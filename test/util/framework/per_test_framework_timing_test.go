@@ -37,6 +37,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	azfake "github.com/Azure/azure-sdk-for-go/sdk/azcore/fake"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v6"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
 
@@ -71,6 +72,24 @@ func TestRecordTestOperationPreservesKindsOutcomesAndNanoseconds(t *testing.T) {
 	}
 	require.Equal(t, start.Format(time.RFC3339Nano), metadata.Steps[0].StartedAt)
 	require.Equal(t, finish.Format(time.RFC3339Nano), metadata.Steps[0].FinishedAt)
+}
+
+func TestDeleteClusterAndRevokeCredentialsRecordStepIDs20260901(t *testing.T) {
+	options := fakeClientOptions(&fakeTransport{do: func(req *http.Request) (*http.Response, error) {
+		return azureBundleResponse(req, http.StatusForbidden, `{"error":{"code":"AuthorizationFailed"}}`)
+	}})
+	factory, err := hcpsdk20260901preview.NewClientFactory(fakeSubscriptionID, &azfake.TokenCredential{}, options)
+	require.NoError(t, err)
+	client := factory.NewHcpOpenShiftClustersClient()
+	tc := &perItOrDescribeTestContext{}
+
+	require.Error(t, tc.DeleteHCPCluster20260901(t.Context(), client, "rg", "cluster", time.Minute))
+	require.Error(t, tc.RevokeCredentialsAndWait20260901(t.Context(), client, "rg", "cluster", time.Minute))
+	require.Len(t, tc.timingMetadata.Steps, 2)
+	require.Equal(t, StepIDDeleteHCPCluster, tc.timingMetadata.Steps[0].ID)
+	require.Equal(t, timing.KindDeleteCluster, tc.timingMetadata.Steps[0].Kind)
+	require.Equal(t, timing.OutcomeFailed, tc.timingMetadata.Steps[0].Outcome)
+	require.Equal(t, StepIDRevokeAdminCredentials, tc.timingMetadata.Steps[1].ID)
 }
 
 func TestCreateNodePoolValidationFailureRecordsFailedOutcomeAllAPIVersions(t *testing.T) {
@@ -510,8 +529,8 @@ func exerciseFailedOperationTiming(tc *perItOrDescribeTestContext) {
 		return nil, fmt.Errorf("offline transport refuses %s %s", req.Method, req.URL.Path)
 	}}
 	var err error
-	tc.clientFactory20240610, err = hcpsdk20240610preview.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
-	gomega.Expect(err).NotTo(gomega.HaveOccurred(), "failed to build the 20240610 client factory for the failed-operation exercise")
+	tc.clientFactory20260901, err = hcpsdk20260901preview.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred(), "failed to build the 20260901 client factory for the failed-operation exercise")
 	tc.clientFactory20261001, err = hcpsdk20261001.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred(), "failed to build the 20261001 client factory for the failed-operation exercise")
 	armOptions := tc.perBinaryInvocationTestContext.getClientFactoryOptions()
@@ -525,7 +544,7 @@ func exerciseFailedOperationTiming(tc *perItOrDescribeTestContext) {
 	shortTimeout := 200 * time.Millisecond
 	_, err = UpdateHCPCluster20261001(context.Background(), tc.clientFactory20261001.NewHcpOpenShiftClustersClient(), "rg", "cluster", hcpsdk20261001.HcpOpenShiftCluster{}, shortTimeout)
 	gomega.Expect(err).To(gomega.HaveOccurred(), "the cluster update must fail when the transport refuses every request")
-	_, err = UpdateNodePoolAndWait20240610(context.Background(), tc.clientFactory20240610.NewNodePoolsClient(), "rg", "cluster", "pool", hcpsdk20240610preview.NodePoolUpdate{}, shortTimeout)
+	_, err = UpdateNodePoolAndWait20260901(context.Background(), tc.clientFactory20260901.NewNodePoolsClient(), "rg", "cluster", "pool", hcpsdk20260901preview.NodePoolUpdate{}, shortTimeout)
 	gomega.Expect(err).To(gomega.HaveOccurred(), "the node pool update must fail when the transport refuses every request")
 	err = DeleteResourceGroup(context.Background(), resourceGroupsFactory.NewResourceGroupsClient(), networkFactory, "rg-target", true, shortTimeout)
 	gomega.Expect(err).To(gomega.HaveOccurred(), "the test-body resource group deletion must fail when the transport refuses every request")

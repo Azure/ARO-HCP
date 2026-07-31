@@ -26,7 +26,6 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -146,8 +145,17 @@ func IsAPINotDeployedError(err error) bool {
 	if !errors.As(err, &respErr) {
 		return false
 	}
-	return respErr.StatusCode == http.StatusNotFound ||
-		strings.Contains(respErr.ErrorCode, "NoRegisteredProviderFound")
+	switch respErr.ErrorCode {
+	case coreapi.CloudErrorCodeInvalidResourceType:
+		return respErr.StatusCode == http.StatusBadRequest
+	case "NoRegisteredProviderFound":
+		return true
+	case "":
+		// An undeployed route can return a bare 404 without an ARM error code.
+		return respErr.StatusCode == http.StatusNotFound
+	default:
+		return false
+	}
 }
 
 type NonConformingClustersError struct {
