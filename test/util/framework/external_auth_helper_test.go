@@ -41,38 +41,38 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 
 	graphutil "github.com/Azure/ARO-HCP/internal/graph/util"
-	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
-	hcpfake20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/fake"
+	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
+	hcpfake20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/fake"
 )
 
-func TestBuildEntraExternalAuth20240610Defaults(t *testing.T) {
-	params := NewDefaultExternalAuthParams20240610()
-	require.Equal(t, ExternalAuthParams20240610{
-		PrefixPolicy:   hcpsdk20240610preview.UsernameClaimPrefixPolicyPrefix,
+func TestBuildEntraExternalAuth20260901Defaults(t *testing.T) {
+	params := NewDefaultExternalAuthParams20260901()
+	require.Equal(t, ExternalAuthParams20260901{
+		PrefixPolicy:   hcpsdk20260901preview.UsernameClaimPrefixPolicyPrefix,
 		SubjectPrefix:  "prefix-",
 		UsernameClaim:  "sub",
 		GroupsClaim:    "groups",
 		IncludeClients: true,
 	}, params)
 
-	props := buildEntraExternalAuth20240610("tenant", "app", params).Properties
-	require.Equal(t, &hcpsdk20240610preview.TokenIssuerProfile{
+	props := BuildEntraExternalAuth20260901("tenant", "app", params).Properties
+	require.Equal(t, &hcpsdk20260901preview.TokenIssuerProfile{
 		URL:       to.Ptr("https://login.microsoftonline.com/tenant/v2.0"),
 		Audiences: []*string{to.Ptr("app")},
 	}, props.Issuer)
-	require.Equal(t, &hcpsdk20240610preview.UsernameClaimProfile{
+	require.Equal(t, &hcpsdk20260901preview.UsernameClaimProfile{
 		Claim:        to.Ptr("sub"),
-		PrefixPolicy: to.Ptr(hcpsdk20240610preview.UsernameClaimPrefixPolicyPrefix),
+		PrefixPolicy: to.Ptr(hcpsdk20260901preview.UsernameClaimPrefixPolicyPrefix),
 		Prefix:       to.Ptr("prefix-"),
 	}, props.Claim.Mappings.Username)
 	require.Equal(t, to.Ptr("groups"), props.Claim.Mappings.Groups.Claim)
 	require.Len(t, props.Clients, 2)
 	for i, want := range []struct {
 		name       string
-		clientType hcpsdk20240610preview.ExternalAuthClientType
+		clientType hcpsdk20260901preview.ExternalAuthClientType
 	}{
-		{"console", hcpsdk20240610preview.ExternalAuthClientTypeConfidential},
-		{"cli", hcpsdk20240610preview.ExternalAuthClientTypePublic},
+		{"console", hcpsdk20260901preview.ExternalAuthClientTypeConfidential},
+		{"cli", hcpsdk20260901preview.ExternalAuthClientTypePublic},
 	} {
 		client := props.Clients[i]
 		require.Equal(t, to.Ptr("app"), client.ClientID)
@@ -82,21 +82,21 @@ func TestBuildEntraExternalAuth20240610Defaults(t *testing.T) {
 	}
 }
 
-func TestBuildEntraExternalAuth20240610NoPrefix(t *testing.T) {
-	params := NewDefaultExternalAuthParams20240610()
-	params.PrefixPolicy = hcpsdk20240610preview.UsernameClaimPrefixPolicyNoPrefix
-	username := buildEntraExternalAuth20240610("tenant", "app", params).Properties.Claim.Mappings.Username
-	require.Equal(t, to.Ptr(hcpsdk20240610preview.UsernameClaimPrefixPolicyNoPrefix), username.PrefixPolicy)
+func TestBuildEntraExternalAuth20260901NoPrefix(t *testing.T) {
+	params := NewDefaultExternalAuthParams20260901()
+	params.PrefixPolicy = hcpsdk20260901preview.UsernameClaimPrefixPolicyNoPrefix
+	username := BuildEntraExternalAuth20260901("tenant", "app", params).Properties.Claim.Mappings.Username
+	require.Equal(t, to.Ptr(hcpsdk20260901preview.UsernameClaimPrefixPolicyNoPrefix), username.PrefixPolicy)
 	require.Nil(t, username.Prefix)
 }
 
-func TestBuildEntraExternalAuth20240610CustomClaimsWithoutClients(t *testing.T) {
-	params := NewDefaultExternalAuthParams20240610()
+func TestBuildEntraExternalAuth20260901CustomClaimsWithoutClients(t *testing.T) {
+	params := NewDefaultExternalAuthParams20260901()
 	params.UsernameClaim = "oid"
 	params.SubjectPrefix = "entra:"
 	params.GroupsClaim = "roles"
 	params.IncludeClients = false
-	props := buildEntraExternalAuth20240610("tenant", "app", params).Properties
+	props := BuildEntraExternalAuth20260901("tenant", "app", params).Properties
 	require.Equal(t, to.Ptr("oid"), props.Claim.Mappings.Username.Claim)
 	require.Equal(t, to.Ptr("entra:"), props.Claim.Mappings.Username.Prefix)
 	require.Equal(t, to.Ptr("roles"), props.Claim.Mappings.Groups.Claim)
@@ -142,47 +142,47 @@ func externalAuthGraphTestContext(t *testing.T, failServicePrincipal bool) *perI
 
 // The fake LRO completes successfully so setup must check the returned resource's
 // provisioning state, just as it does when ARM accepts an operation.
-func externalAuthTestClientFactory(t *testing.T, properties *hcpsdk20240610preview.ExternalAuthProperties) *hcpsdk20240610preview.ClientFactory {
+func externalAuthTestClientFactory(t *testing.T, properties *hcpsdk20260901preview.ExternalAuthProperties) *hcpsdk20260901preview.ClientFactory {
 	t.Helper()
-	result := hcpsdk20240610preview.ExternalAuth{Properties: properties}
-	server := hcpfake20240610preview.ExternalAuthsServer{
-		BeginCreateOrUpdate: func(context.Context, string, string, string, hcpsdk20240610preview.ExternalAuth, *hcpsdk20240610preview.ExternalAuthsClientBeginCreateOrUpdateOptions) (resp azfake.PollerResponder[hcpsdk20240610preview.ExternalAuthsClientCreateOrUpdateResponse], errResp azfake.ErrorResponder) {
-			resp.SetTerminalResponse(http.StatusOK, hcpsdk20240610preview.ExternalAuthsClientCreateOrUpdateResponse{ExternalAuth: result}, nil)
+	result := hcpsdk20260901preview.ExternalAuth{Properties: properties}
+	server := hcpfake20260901preview.ExternalAuthsServer{
+		BeginCreateOrUpdate: func(context.Context, string, string, string, hcpsdk20260901preview.ExternalAuth, *hcpsdk20260901preview.ExternalAuthsClientBeginCreateOrUpdateOptions) (resp azfake.PollerResponder[hcpsdk20260901preview.ExternalAuthsClientCreateOrUpdateResponse], errResp azfake.ErrorResponder) {
+			resp.SetTerminalResponse(http.StatusOK, hcpsdk20260901preview.ExternalAuthsClientCreateOrUpdateResponse{ExternalAuth: result}, nil)
 			return
 		},
-		Get: func(context.Context, string, string, string, *hcpsdk20240610preview.ExternalAuthsClientGetOptions) (resp azfake.Responder[hcpsdk20240610preview.ExternalAuthsClientGetResponse], errResp azfake.ErrorResponder) {
-			resp.SetResponse(http.StatusOK, hcpsdk20240610preview.ExternalAuthsClientGetResponse{ExternalAuth: result}, nil)
+		Get: func(context.Context, string, string, string, *hcpsdk20260901preview.ExternalAuthsClientGetOptions) (resp azfake.Responder[hcpsdk20260901preview.ExternalAuthsClientGetResponse], errResp azfake.ErrorResponder) {
+			resp.SetResponse(http.StatusOK, hcpsdk20260901preview.ExternalAuthsClientGetResponse{ExternalAuth: result}, nil)
 			return
 		},
 	}
-	factory, err := hcpsdk20240610preview.NewClientFactory(fakeSubscriptionID, &azfake.TokenCredential{}, fakeClientOptions(hcpfake20240610preview.NewExternalAuthsServerTransport(&server)))
+	factory, err := hcpsdk20260901preview.NewClientFactory(fakeSubscriptionID, &azfake.TokenCredential{}, fakeClientOptions(hcpfake20260901preview.NewExternalAuthsServerTransport(&server)))
 	require.NoError(t, err)
 	return factory
 }
 
-func TestSetupEntraExternalAuth20240610(t *testing.T) {
-	succeeded := &hcpsdk20240610preview.ExternalAuthProperties{ProvisioningState: to.Ptr(hcpsdk20240610preview.ExternalAuthProvisioningStateSucceeded)}
-	failed := &hcpsdk20240610preview.ExternalAuthProperties{ProvisioningState: to.Ptr(hcpsdk20240610preview.ExternalAuthProvisioningStateFailed)}
+func TestSetupEntraExternalAuth20260901(t *testing.T) {
+	succeeded := &hcpsdk20260901preview.ExternalAuthProperties{ProvisioningState: to.Ptr(hcpsdk20260901preview.ExternalAuthProvisioningStateSucceeded)}
+	failed := &hcpsdk20260901preview.ExternalAuthProperties{ProvisioningState: to.Ptr(hcpsdk20260901preview.ExternalAuthProvisioningStateFailed)}
 	for _, tt := range []struct {
 		name        string
-		policy      hcpsdk20240610preview.UsernameClaimPrefixPolicy
-		properties  *hcpsdk20240610preview.ExternalAuthProperties
+		policy      hcpsdk20260901preview.UsernameClaimPrefixPolicy
+		properties  *hcpsdk20260901preview.ExternalAuthProperties
 		wantSubject string
 		wantError   string
 	}{
-		{"prefix", hcpsdk20240610preview.UsernameClaimPrefixPolicyPrefix, succeeded, "custom-sp-object-id", ""},
-		{"no prefix", hcpsdk20240610preview.UsernameClaimPrefixPolicyNoPrefix, succeeded, "sp-object-id", ""},
-		{"missing properties", hcpsdk20240610preview.UsernameClaimPrefixPolicyPrefix, nil, "", "returned no provisioning state"},
-		{"missing state", hcpsdk20240610preview.UsernameClaimPrefixPolicyPrefix, &hcpsdk20240610preview.ExternalAuthProperties{}, "", "returned no provisioning state"},
-		{"failed", hcpsdk20240610preview.UsernameClaimPrefixPolicyPrefix, failed, "", `provisioning state is "Failed", expected Succeeded`},
+		{"prefix", hcpsdk20260901preview.UsernameClaimPrefixPolicyPrefix, succeeded, "custom-sp-object-id", ""},
+		{"no prefix", hcpsdk20260901preview.UsernameClaimPrefixPolicyNoPrefix, succeeded, "sp-object-id", ""},
+		{"missing properties", hcpsdk20260901preview.UsernameClaimPrefixPolicyPrefix, nil, "", "returned no provisioning state"},
+		{"missing state", hcpsdk20260901preview.UsernameClaimPrefixPolicyPrefix, &hcpsdk20260901preview.ExternalAuthProperties{}, "", "returned no provisioning state"},
+		{"failed", hcpsdk20260901preview.UsernameClaimPrefixPolicyPrefix, failed, "", `provisioning state is "Failed", expected Succeeded`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			tc := externalAuthGraphTestContext(t, false)
-			tc.clientFactory20240610 = externalAuthTestClientFactory(t, tt.properties)
-			params := NewDefaultExternalAuthParams20240610()
+			tc.clientFactory20260901 = externalAuthTestClientFactory(t, tt.properties)
+			params := NewDefaultExternalAuthParams20260901()
 			params.PrefixPolicy = tt.policy
 			params.SubjectPrefix = "custom-"
-			auth, err := tc.SetupEntraExternalAuth20240610(t.Context(), "rg", "cluster", "auth", params)
+			auth, err := tc.SetupEntraExternalAuth20260901(t.Context(), "rg", "cluster", "auth", params)
 			require.Equal(t, []graphutil.ApplicationCleanupTarget{{ApplicationObjectID: "app-object-id", ServicePrincipalObjectID: "sp-object-id"}}, tc.knownAppRegistrations)
 			if tt.wantError != "" {
 				require.ErrorContains(t, err, tt.wantError)
@@ -196,14 +196,14 @@ func TestSetupEntraExternalAuth20240610(t *testing.T) {
 	}
 }
 
-func TestSetupExternalAuthAccess20240610StopsOnSetupFailure(t *testing.T) {
+func TestSetupExternalAuthAccess20260901StopsOnSetupFailure(t *testing.T) {
 	tc := externalAuthGraphTestContext(t, true)
 	bindingRequests := 0
 	admin := &rest.Config{Host: "https://cluster.example.test", Transport: manifestRoundTripper(func(*http.Request) (*http.Response, error) {
 		bindingRequests++
 		return nil, errors.New("unexpected role-binding request")
 	})}
-	auth, cfg, err := tc.SetupExternalAuthAccess20240610(t.Context(), "rg", "cluster", "auth", admin)
+	auth, cfg, err := tc.SetupExternalAuthAccess20260901(t.Context(), "rg", "cluster", "auth", admin)
 	require.ErrorContains(t, err, "register Entra app and service principal")
 	require.Nil(t, auth)
 	require.Nil(t, cfg)

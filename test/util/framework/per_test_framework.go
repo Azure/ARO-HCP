@@ -807,7 +807,7 @@ func (tc *perItOrDescribeTestContext) cleanupResourceGroup(ctx context.Context, 
 		return err
 	}
 
-	hcpClientFactory, err := tc.Get20240610ClientFactory(ctx)
+	hcpClientFactory, err := tc.Get20260901ClientFactory(ctx)
 	if err != nil {
 		return err
 	}
@@ -815,7 +815,7 @@ func (tc *perItOrDescribeTestContext) cleanupResourceGroup(ctx context.Context, 
 	var nonConformantErr error
 	ginkgo.GinkgoLogr.Info("deleting all hcp clusters in resource group", "resourceGroup", resourceGroupName)
 	if err := tc.recordCleanupStage(StepIDDeleteHCPClusters, fmt.Sprintf("Delete clusters in %s", resourceGroupName), func() error {
-		return tc.DeleteAllHCPClusters20240610(ctx, hcpClientFactory.NewHcpOpenShiftClustersClient(), resourceGroupName, timeout)
+		return tc.DeleteAllHCPClusters20260901(ctx, hcpClientFactory.NewHcpOpenShiftClustersClient(), resourceGroupName, timeout)
 	}); err != nil {
 		if errors.Is(err, &NonConformingClustersError{}) {
 			nonConformantErr = err
