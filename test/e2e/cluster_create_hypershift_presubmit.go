@@ -95,9 +95,9 @@ var _ = Describe("ARO-HCP HyperShift Presubmit", func() {
 			Expect(err).NotTo(HaveOccurred(), "HCP cluster %s/%s should provision", *resourceGroup.Name, clusterName)
 
 			By("verifying the cluster is viable")
-			adminRESTConfig, err := tc.GetAdminRESTConfigForHCPCluster20240610(
+			adminRESTConfig, err := tc.GetAdminRESTConfigForHCPCluster20260901(
 				ctx,
-				tc.Get20240610ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(),
+				tc.Get20260901ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(),
 				*resourceGroup.Name,
 				clusterName,
 				framework.GetAdminRESTConfigTimeout,
@@ -128,7 +128,7 @@ var _ = Describe("ARO-HCP HyperShift Presubmit", func() {
 			// rollout from completing. Configure Console login through the RP as the
 			// OCP version install test does.
 			By("configuring an ephemeral Dex provider for Console login")
-			consoleFixture, err := tc.SetupConsoleFixture20240610(ctx, *resourceGroup.Name, clusterName, adminRESTConfig, 15*time.Minute)
+			consoleFixture, err := tc.SetupConsoleFixture20260901(ctx, *resourceGroup.Name, clusterName, adminRESTConfig, 15*time.Minute)
 			Expect(err).NotTo(HaveOccurred(), "failed to set up Console login fixture for cluster %q", clusterName)
 
 			By("verifying Console login and access to a namespaced marker")

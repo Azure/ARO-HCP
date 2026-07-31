@@ -30,7 +30,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/msi/armmsi"
 
-	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
+	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	"github.com/Azure/ARO-HCP/test/util/framework"
 	"github.com/Azure/ARO-HCP/test/util/labels"
 )
@@ -64,7 +64,7 @@ var _ = Describe("Customer", func() {
 			resourceGroup, err := tc.NewResourceGroup(ctx, "delete-fic-rg", tc.Location())
 			Expect(err).NotTo(HaveOccurred(), "failed to create customer resource group")
 
-			clusterParams := framework.NewDefaultClusterParams20240610()
+			clusterParams := framework.NewDefaultClusterParams20260901()
 			clusterParams.ClusterName = customerClusterName
 			managedResourceGroupName := framework.SuffixName(*resourceGroup.Name, "-managed", 64)
 			clusterParams.ManagedResourceGroupName = managedResourceGroupName
@@ -81,7 +81,7 @@ var _ = Describe("Customer", func() {
 				framework.WithTimeout(45*time.Minute),
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to deploy customer infrastructure")
-			clusterParams, err = framework.PopulateClusterParamsFromCustomerInfraDeployment20240610(clusterParams, customerInfraResult)
+			clusterParams, err = framework.PopulateClusterParamsFromCustomerInfraDeployment20260901(clusterParams, customerInfraResult)
 			Expect(err).NotTo(HaveOccurred(), "failed to populate cluster params from customer infra deployment")
 
 			By("deploying dedicated managed identities in the customer resource group")
@@ -106,7 +106,7 @@ var _ = Describe("Customer", func() {
 				framework.WithTimeout(45*time.Minute),
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to deploy dedicated managed identities")
-			clusterParams, err = framework.PopulateClusterParamsFromManagedIdentitiesDeployment20240610(clusterParams, managedIdentitiesResult)
+			clusterParams, err = framework.PopulateClusterParamsFromManagedIdentitiesDeployment20260901(clusterParams, managedIdentitiesResult)
 			Expect(err).NotTo(HaveOccurred(), "failed to populate cluster params from managed identities deployment")
 
 			By("reading the data plane operator identities from the cluster payload")
@@ -115,21 +115,22 @@ var _ = Describe("Customer", func() {
 			Expect(dataPlaneIdentityIDs).NotTo(BeEmpty(), "expected the cluster payload to declare data plane operator identities")
 
 			By("creating the HCP cluster")
-			err = tc.CreateHCPClusterFromParam20240610(
+			err = tc.CreateHCPClusterFromParam20260901(
 				ctx,
 				GinkgoLogr,
 				*resourceGroup.Name,
 				clusterParams,
+				nil,
 				framework.ClusterCreationTimeout,
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to create HCP cluster %q", customerClusterName)
 
-			hcpClient := tc.Get20240610ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient()
+			hcpClient := tc.Get20260901ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient()
 			cluster, err := hcpClient.Get(ctx, *resourceGroup.Name, customerClusterName, nil)
 			Expect(err).NotTo(HaveOccurred(), "failed to get cluster %q", customerClusterName)
 			Expect(cluster.Properties).NotTo(BeNil(), "cluster %q properties were nil", customerClusterName)
 			Expect(cluster.Properties.ProvisioningState).NotTo(BeNil(), "cluster %q provisioning state was nil", customerClusterName)
-			Expect(*cluster.Properties.ProvisioningState).To(Equal(hcpsdk20240610preview.ProvisioningStateSucceeded),
+			Expect(*cluster.Properties.ProvisioningState).To(Equal(hcpsdk20260901preview.ProvisioningStateSucceeded),
 				"expected cluster %q to be Succeeded", customerClusterName)
 			Expect(cluster.Properties.Platform).NotTo(BeNil(), "cluster %q platform was nil", customerClusterName)
 			Expect(cluster.Properties.Platform.IssuerURL).NotTo(BeNil(), "cluster %q has no OIDC issuer URL", customerClusterName)
@@ -159,7 +160,7 @@ var _ = Describe("Customer", func() {
 				"expected the data plane identities of cluster %q to receive a federated identity credential", customerClusterName)
 
 			By("deleting the HCP cluster")
-			err = tc.DeleteHCPCluster20240610(
+			err = tc.DeleteHCPCluster20260901(
 				ctx,
 				hcpClient,
 				*resourceGroup.Name,

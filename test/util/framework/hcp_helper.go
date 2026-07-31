@@ -26,7 +26,6 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -145,7 +144,7 @@ func isTransientUpdateError(err error) bool {
 
 // IsAPINotDeployedError returns true if the error indicates the API version
 // has not been rolled out to this region yet.
-// It matches HTTP 404 (generic not-found), the ARM "NoRegisteredProviderFound"
+// It matches HTTP 404 without an error code, the ARM "NoRegisteredProviderFound"
 // error code, and the frontend's HTTP 400 "InvalidResourceType" response for
 // unrecognized API versions.
 func IsAPINotDeployedError(err error) bool {
@@ -153,17 +152,17 @@ func IsAPINotDeployedError(err error) bool {
 	if !errors.As(err, &respErr) {
 		return false
 	}
-	if respErr.StatusCode == http.StatusNotFound {
+	switch respErr.ErrorCode {
+	case coreapi.CloudErrorCodeInvalidResourceType:
+		return respErr.StatusCode == http.StatusBadRequest
+	case "NoRegisteredProviderFound":
 		return true
+	case "":
+		// An undeployed route can return a bare 404 without an ARM error code.
+		return respErr.StatusCode == http.StatusNotFound
+	default:
+		return false
 	}
-	if strings.Contains(respErr.ErrorCode, "NoRegisteredProviderFound") {
-		return true
-	}
-	if respErr.StatusCode == http.StatusBadRequest &&
-		respErr.ErrorCode == coreapi.CloudErrorCodeInvalidResourceType {
-		return true
-	}
-	return false
 }
 
 type NonConformingClustersError struct {

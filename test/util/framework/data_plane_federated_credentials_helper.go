@@ -69,7 +69,7 @@ func ListFederatedIdentityCredentials(
 
 // DataPlaneOperatorIdentityIDs returns the resource IDs of the data plane
 // operator identities declared in the cluster payload, keyed by operator name.
-func DataPlaneOperatorIdentityIDs(params ClusterParams20240610) (map[string]*azcorearm.ResourceID, error) {
+func DataPlaneOperatorIdentityIDs(params ClusterParams20260901) (map[string]*azcorearm.ResourceID, error) {
 	if params.UserAssignedIdentitiesProfile == nil {
 		return nil, fmt.Errorf("cluster parameters have no user assigned identities profile")
 	}
