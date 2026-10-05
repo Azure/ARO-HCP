@@ -207,9 +207,9 @@ clustersService:
   deployDebugJobs: false
   environment: arohcpci02
   image:
-    digest: sha256:c15d66ac379cfc1159ee5a06b6c1485a5bd05522b9cca04b1fd5d49f3a4c3f91
-    registry: quay.io
-    repository: app-sre/aro-hcp-clusters-service
+    digest: sha256:a20e5fca3db5308ebe93cf442a9ba0f55c1a7436c5261bda2e9d8d05aee94254
+    registry: arohcpsvcdev.azurecr.io
+    repository: cluster-service/aro-hcp-clusters-service-asampaio
   k8s:
     deploymentStrategy:
       rollingUpdate:
@@ -507,11 +507,12 @@ hcpRecovery:
     replicas: 2
     serviceAccountName: hcp-recovery
 hypershift:
-  additionalInstallArg: --enable-cpo-overrides --disable-capi-migration
+  additionalInstallArg: --enable-cpo-overrides --disable-capi-migration --tech-preview-no-upgrade=true
+    --enable-standalone-karpenter-operator=true
   image:
-    digest: sha256:dc136c9beba7c3151fb0350ea6639e0968a5746eb238670c213d285c4960806c
-    registry: quay.io
-    repository: redhat-services-prod/crt-redhat-acm-tenant/hypershift/hypershift-operator
+    digest: sha256:8598aac54e0c6487d567ac0880d5c26df052f195d16adf2b32b5eb5d1cba4d21
+    registry: arohcpsvcdev.azurecr.io
+    repository: asampaio-hypershift:karpenter
   limitClusterSizes: true
   metricsSet:
     performanceMetrics: false
