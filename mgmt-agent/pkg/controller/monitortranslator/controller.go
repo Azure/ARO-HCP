@@ -40,15 +40,18 @@ const (
 	MonitorTranslatorControllerName = "monitor-translator"
 	fieldManager                    = "mgmt-agent-monitor-translator"
 
-	// ksmNameLabelKey/ksmNameLabelValue identify the per-HCP kube-state-metrics
-	// monitor that the ksmhcp controller creates directly in the configured
-	// monitoring API group (must stay in sync with ksmhcp's resource label). The
-	// translator must never translate it: in AMA mode ksmhcp already emits the
-	// azmonitoring resource, so translating the source would collide on the same
-	// name/namespace object. ExcludeKSMSelector filters it out at the informer.
+	// ksmNameLabelKey and ksmNameLabelValues identify the per-HCP
+	// kube-state-metrics monitors that the ksmhcp controller creates
+	// directly in the configured monitoring API group (must stay in sync
+	// with ksmhcp's resource names: the base collector and the secondary
+	// cluster-scoped collector). The translator must never translate them:
+	// in AMA mode ksmhcp already emits the azmonitoring resource, so
+	// translating the source would collide on the same name/namespace
+	// object. ExcludeKSMSelector filters them out at the informer.
 	ksmNameLabelKey    = "app.kubernetes.io/name"
 	ksmNameLabelValue  = "kube-state-metrics-hcp"
-	ExcludeKSMSelector = ksmNameLabelKey + "!=" + ksmNameLabelValue
+	ksmClusterValue    = "kube-state-metrics-hcp-cluster"
+	ExcludeKSMSelector = ksmNameLabelKey + " notin (" + ksmNameLabelValue + "," + ksmClusterValue + ")"
 )
 
 var (
@@ -214,10 +217,12 @@ func hasHCPOwner(obj *unstructured.Unstructured) bool {
 	return false
 }
 
-// isKSMManaged reports whether the monitor is the kube-state-metrics monitor the
-// ksmhcp controller manages directly, which the translator must leave alone.
+// isKSMManaged reports whether the monitor belongs to one of the
+// kube-state-metrics collectors the ksmhcp controller manages directly,
+// which the translator must leave alone.
 func isKSMManaged(obj *unstructured.Unstructured) bool {
-	return obj.GetLabels()[ksmNameLabelKey] == ksmNameLabelValue
+	value := obj.GetLabels()[ksmNameLabelKey]
+	return value == ksmNameLabelValue || value == ksmClusterValue
 }
 
 func (c *MonitorTranslatorController) syncHandler(ctx context.Context, key string) error {

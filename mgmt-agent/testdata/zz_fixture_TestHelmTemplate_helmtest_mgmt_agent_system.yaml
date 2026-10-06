@@ -680,6 +680,30 @@ rules:
   verbs:
   - update
 - apiGroups:
+  - apps
+  resources:
+  - deployments
+  resourceNames:
+  - kube-state-metrics-hcp-cluster
+  verbs:
+  - delete
+- apiGroups:
+  - ""
+  resources:
+  - services
+  resourceNames:
+  - kube-state-metrics-hcp-cluster
+  verbs:
+  - delete
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  resourceNames:
+  - kube-state-metrics-hcp-cluster-crs-config
+  verbs:
+  - delete
+- apiGroups:
   - cluster.open-cluster-management.io
   resources:
   - managedclusters

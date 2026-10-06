@@ -1,0 +1,99 @@
+# One reviewed resource set. See README.md, section "Resource sets".
+#
+# A catalog change needs an agent release. The controller embeds this file.
+# The id must match the file name. The selector matches one scalar string
+# under the HCP spec. The retention rules guard on the metric families this
+# set owns, so they cannot touch another set or the base collector.
+id: karpenter
+select:
+  specEquals:
+    path: [autoNode, provisionerConfig, name]
+    value: Karpenter
+resources:
+- scope: Cluster
+  crs:
+    groupVersionKind:
+      group: karpenter.sh
+      version: v1
+      kind: NodePool
+    resourcePlural: nodepools
+    metricNamePrefix: karpenter_nodepool
+    labelsFromPath:
+      name: [metadata, name]
+    metrics:
+    - name: status_condition_transition_time_seconds
+      help: Unix timestamp when the Karpenter NodePool status condition last changed
+      each:
+        type: Gauge
+        gauge:
+          path: [status, conditions]
+          labelsFromPath:
+            condition: [type]
+            status: [status]
+            reason: [reason]
+          valueFrom: [lastTransitionTime]
+    - name: status_nodes
+      help: Current number of nodes managed by the Karpenter NodePool
+      each:
+        type: Gauge
+        gauge:
+          path: [status, resources, nodes]
+- scope: Cluster
+  crs:
+    groupVersionKind:
+      group: karpenter.sh
+      version: v1
+      kind: NodeClaim
+    resourcePlural: nodeclaims
+    metricNamePrefix: karpenter_nodeclaim
+    labelsFromPath:
+      name: [metadata, name]
+    metrics:
+    - name: status_condition_transition_time_seconds
+      help: Unix timestamp when the Karpenter NodeClaim status condition last changed
+      each:
+        type: Gauge
+        gauge:
+          path: [status, conditions]
+          labelsFromPath:
+            condition: [type]
+            status: [status]
+            reason: [reason]
+          valueFrom: [lastTransitionTime]
+- scope: Cluster
+  crs:
+    groupVersionKind:
+      group: karpenter.hypershift.openshift.io
+      version: v1alpha1
+      kind: OpenShiftAzureNodeClass
+    resourcePlural: openshiftazurenodeclasses
+    metricNamePrefix: karpenter_openshiftazurenodeclass
+    labelsFromPath:
+      name: [metadata, name]
+    metrics:
+    - name: status_condition_transition_time_seconds
+      help: Unix timestamp when the Karpenter OpenShiftAzureNodeClass status condition last changed
+      each:
+        type: Gauge
+        gauge:
+          path: [status, conditions]
+          labelsFromPath:
+            condition: [type]
+            status: [status]
+            reason: [reason]
+          valueFrom: [lastTransitionTime]
+metricRelabelings:
+# Mark NodeClaim InstanceTerminating=True. The drop rule below exempts it.
+- sourceLabels: [__name__, condition, status]
+  targetLabel: __tmp_karpenter_retained_true_condition
+  regex: karpenter_nodeclaim_status_condition_transition_time_seconds;(InstanceTerminating);True
+  replacement: "true"
+  action: replace
+# Drop every other True-valued condition transition sample. The marker label
+# is last, so an unmarked sample joins with an empty trailing field.
+- sourceLabels: [__name__, status, __tmp_karpenter_retained_true_condition]
+  regex: (karpenter_nodepool_status_condition_transition_time_seconds|karpenter_nodeclaim_status_condition_transition_time_seconds|karpenter_openshiftazurenodeclass_status_condition_transition_time_seconds);True;
+  action: drop
+# Remove the temporary marker before ingestion.
+- regex: __tmp_karpenter_retained_true_condition
+  action: labeldrop

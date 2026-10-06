@@ -1,0 +1,46 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  labels:
+    app.kubernetes.io/name: kube-state-metrics-hcp-cluster
+  name: kube-state-metrics-hcp-cluster
+  namespace: ocm-arohcppers-abc123-xyz
+  ownerReferences:
+  - apiVersion: hypershift.openshift.io/v1beta1
+    kind: HostedControlPlane
+    name: test-hcp
+    uid: uid-123
+spec:
+  endpoints:
+  - interval: 30s
+    metricRelabelings:
+    - action: replace
+      replacement: ocm-arohcppers-abc123-xyz
+      targetLabel: hostedcontrolplane
+    - action: replace
+      regex: karpenter_nodeclaim_status_condition_transition_time_seconds;(InstanceTerminating);True
+      replacement: "true"
+      sourceLabels:
+      - __name__
+      - condition
+      - status
+      targetLabel: __tmp_karpenter_retained_true_condition
+    - action: drop
+      regex: (karpenter_nodepool_status_condition_transition_time_seconds|karpenter_nodeclaim_status_condition_transition_time_seconds|karpenter_openshiftazurenodeclass_status_condition_transition_time_seconds);True;
+      sourceLabels:
+      - __name__
+      - status
+      - __tmp_karpenter_retained_true_condition
+    - action: labeldrop
+      regex: __tmp_karpenter_retained_true_condition
+    port: http-metrics
+    relabelings:
+    - action: replace
+      replacement: hcp
+      targetLabel: microsoft_metrics_include_label
+  namespaceSelector:
+    matchNames:
+    - ocm-arohcppers-abc123-xyz
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kube-state-metrics-hcp-cluster

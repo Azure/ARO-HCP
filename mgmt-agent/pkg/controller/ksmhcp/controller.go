@@ -52,8 +52,10 @@ const (
 	labelApp     = "app.kubernetes.io/name"
 	fieldManager = "mgmt-agent-ksm-hcp"
 
-	// LabelSelector filters informers to only cache resources managed by this controller.
-	LabelSelector = labelApp + "=" + resourceName
+	// LabelSelector filters informers to only cache resources managed by
+	// this controller. It covers the base collector and the secondary
+	// cluster-scoped collector.
+	LabelSelector = labelApp + " in (" + resourceName + "," + secondaryResourceName + ")"
 
 	// serviceNetworkKubeconfigSecret is the well-known secret name created by
 	// HyperShift's control-plane-operator (manifests/kas.go:KASServiceKubeconfigSecret)
@@ -111,6 +113,9 @@ type KSMHCPController struct {
 	// monitoringAPIGroup is the API group of the ServiceMonitor the controller
 	// creates (monitoring.coreos.com by default, azmonitoring.coreos.com in AMA mode).
 	monitoringAPIGroup string
+	// loadResourceSetCatalog returns the embedded resource set catalog. It
+	// is a field so tests can inject a synthetic catalog.
+	loadResourceSetCatalog func() (*resourceSetCatalog, error)
 }
 
 // NewKSMHCPController creates a new KSMHCPController.
@@ -143,8 +148,9 @@ func NewKSMHCPController(
 			configMapInformer.HasSynced,
 			serviceMonitorInformer.HasSynced,
 		},
-		workqueue: workqueue.NewTypedRateLimitingQueueWithConfig(workqueue.DefaultTypedControllerRateLimiter[string](), workqueue.TypedRateLimitingQueueConfig[string]{Name: "KSMHCP"}),
-		ksmImage:  ksmImage,
+		workqueue:              workqueue.NewTypedRateLimitingQueueWithConfig(workqueue.DefaultTypedControllerRateLimiter[string](), workqueue.TypedRateLimitingQueueConfig[string]{Name: "KSMHCP"}),
+		ksmImage:               ksmImage,
+		loadResourceSetCatalog: defaultResourceSetCatalog,
 	}
 
 	enqueueHCP := cache.ResourceEventHandlerFuncs{
@@ -416,8 +422,155 @@ func (c *KSMHCPController) reconcile(ctx context.Context, hcp *hypershiftv1beta1
 		return fmt.Errorf("failed to delete stale servicemonitor in %s: %w", ns, err)
 	}
 
+	if err := c.reconcileSecondaryCollector(ctx, hcp); err != nil {
+		return err
+	}
+
 	logger.Info("Reconciled KSM resources for HostedControlPlane")
 	return nil
+}
+
+// reconcileSecondaryCollector renders the selected resource sets and
+// applies one secondary, cluster-scoped collector. An empty selection
+// removes the secondary objects. An invalid catalog is an error, never a
+// deselection: the base collector above stays applied either way.
+func (c *KSMHCPController) reconcileSecondaryCollector(ctx context.Context, hcp *hypershiftv1beta1.HostedControlPlane) error {
+	logger := klog.FromContext(ctx)
+	ns := hcp.Namespace
+
+	ownerRef := metav1.OwnerReference{
+		APIVersion: "hypershift.openshift.io/v1beta1",
+		Kind:       "HostedControlPlane",
+		Name:       hcp.Name,
+		UID:        hcp.UID,
+	}
+
+	catalog, err := c.loadResourceSetCatalog()
+	if err != nil {
+		logger.Error(err, "Invalid resource set catalog; reconciling the base collector only")
+		return fmt.Errorf("invalid resource set catalog: %w", err)
+	}
+	selected, err := catalog.Select(hcp.Spec)
+	if err != nil {
+		return fmt.Errorf("failed to select resource sets for HostedControlPlane %s/%s: %w", ns, hcp.Name, err)
+	}
+
+	if len(selected) == 0 {
+		if err := c.deleteSecondaryResources(ctx, hcp); err != nil {
+			return fmt.Errorf("failed to remove the secondary collector in %s: %w", ns, err)
+		}
+	} else {
+		config, err := renderSecondaryCollector(selected)
+		if err != nil {
+			return fmt.Errorf("failed to render the secondary collector in %s: %w", ns, err)
+		}
+
+		configMap := buildSecondaryConfigMap(ns, ownerRef, config)
+		if err := c.applyConfigMap(ctx, configMap); err != nil {
+			return fmt.Errorf("failed to apply secondary configmap in %s: %w", ns, err)
+		}
+		deployment := buildSecondaryDeployment(ns, c.ksmImage, serviceNetworkKubeconfigSecret, serviceNetworkKubeconfigKey, ownerRef, config)
+		if err := c.applyDeployment(ctx, deployment); err != nil {
+			return fmt.Errorf("failed to apply secondary deployment in %s: %w", ns, err)
+		}
+		service := buildSecondaryService(ns, ownerRef)
+		if err := c.applyService(ctx, service); err != nil {
+			return fmt.Errorf("failed to apply secondary service in %s: %w", ns, err)
+		}
+		serviceMonitor, err := buildSecondaryServiceMonitor(ns, c.monitoringAPIGroup, ownerRef, config)
+		if err != nil {
+			return fmt.Errorf("failed to build secondary servicemonitor in %s: %w", ns, err)
+		}
+		if err := c.applyServiceMonitor(ctx, serviceMonitor); err != nil {
+			return fmt.Errorf("failed to apply secondary servicemonitor in %s: %w", ns, err)
+		}
+	}
+
+	if err := c.deleteStaleSecondaryServiceMonitor(ctx, ns); err != nil {
+		return fmt.Errorf("failed to delete stale secondary servicemonitor in %s: %w", ns, err)
+	}
+	return nil
+}
+
+// deleteSecondaryResources removes the secondary collector objects on an
+// empty selection. It deletes only objects this HostedControlPlane owns.
+// It uses the observed object UID as a delete precondition, so a foreign
+// object under a reserved name survives.
+func (c *KSMHCPController) deleteSecondaryResources(ctx context.Context, hcp *hypershiftv1beta1.HostedControlPlane) error {
+	logger := klog.FromContext(ctx)
+	ns := hcp.Namespace
+
+	deployment, err := c.kubeClientset.AppsV1().Deployments(ns).Get(ctx, secondaryResourceName, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+	case err != nil:
+		return fmt.Errorf("failed to get secondary deployment in %s: %w", ns, err)
+	case ownedByHCP(deployment, hcp.UID):
+		if err := c.kubeClientset.AppsV1().Deployments(ns).Delete(ctx, secondaryResourceName, metav1.DeleteOptions{
+			Preconditions: &metav1.Preconditions{UID: ptr.To(deployment.UID)},
+		}); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("failed to delete secondary deployment in %s: %w", ns, err)
+		}
+	default:
+		logger.Info("Secondary deployment has a foreign owner; leaving it in place", "namespace", ns, "name", secondaryResourceName)
+	}
+
+	service, err := c.kubeClientset.CoreV1().Services(ns).Get(ctx, secondaryResourceName, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+	case err != nil:
+		return fmt.Errorf("failed to get secondary service in %s: %w", ns, err)
+	case ownedByHCP(service, hcp.UID):
+		if err := c.kubeClientset.CoreV1().Services(ns).Delete(ctx, secondaryResourceName, metav1.DeleteOptions{
+			Preconditions: &metav1.Preconditions{UID: ptr.To(service.UID)},
+		}); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("failed to delete secondary service in %s: %w", ns, err)
+		}
+	default:
+		logger.Info("Secondary service has a foreign owner; leaving it in place", "namespace", ns, "name", secondaryResourceName)
+	}
+
+	configMap, err := c.kubeClientset.CoreV1().ConfigMaps(ns).Get(ctx, secondaryConfigMapName, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+	case err != nil:
+		return fmt.Errorf("failed to get secondary configmap in %s: %w", ns, err)
+	case ownedByHCP(configMap, hcp.UID):
+		if err := c.kubeClientset.CoreV1().ConfigMaps(ns).Delete(ctx, secondaryConfigMapName, metav1.DeleteOptions{
+			Preconditions: &metav1.Preconditions{UID: ptr.To(configMap.UID)},
+		}); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("failed to delete secondary configmap in %s: %w", ns, err)
+		}
+	default:
+		logger.Info("Secondary configmap has a foreign owner; leaving it in place", "namespace", ns, "name", secondaryConfigMapName)
+	}
+
+	monitor, err := c.dynamicClient.Resource(ServiceMonitorGVRForGroup(c.monitoringAPIGroup)).Namespace(ns).Get(ctx, secondaryResourceName, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err), meta.IsNoMatchError(err):
+	case err != nil:
+		return fmt.Errorf("failed to get secondary servicemonitor in %s: %w", ns, err)
+	case ownedByHCP(monitor, hcp.UID):
+		if err := c.dynamicClient.Resource(ServiceMonitorGVRForGroup(c.monitoringAPIGroup)).Namespace(ns).Delete(ctx, secondaryResourceName, metav1.DeleteOptions{
+			Preconditions: &metav1.Preconditions{UID: ptr.To(monitor.GetUID())},
+		}); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("failed to delete secondary servicemonitor in %s: %w", ns, err)
+		}
+	default:
+		logger.Info("Secondary servicemonitor has a foreign owner; leaving it in place", "namespace", ns, "name", secondaryResourceName)
+	}
+	return nil
+}
+
+// ownedByHCP reports whether obj carries an owner reference to the
+// HostedControlPlane with the given UID.
+func ownedByHCP(obj metav1.Object, hcpUID types.UID) bool {
+	for _, ref := range obj.GetOwnerReferences() {
+		if ref.APIVersion == "hypershift.openshift.io/v1beta1" && ref.Kind == "HostedControlPlane" && ref.UID == hcpUID {
+			return true
+		}
+	}
+	return false
 }
 
 // deleteStaleServiceMonitor removes the kube-state-metrics ServiceMonitor from
@@ -438,6 +591,24 @@ func (c *KSMHCPController) deleteStaleServiceMonitor(ctx context.Context, namesp
 	case apierrors.IsNotFound(err), meta.IsNoMatchError(err):
 		// Nothing to clean up, or the other group's CRD is not installed on this
 		// cluster (e.g. azmonitoring is absent on a pure-OSS management cluster).
+		return nil
+	default:
+		return err
+	}
+}
+
+// deleteStaleSecondaryServiceMonitor removes the secondary collector's
+// ServiceMonitor from the *other* monitoring API group after a switch. It
+// matches the base cleanup: it deletes by name, without an owner check.
+// See deleteStaleServiceMonitor for the rationale.
+func (c *KSMHCPController) deleteStaleSecondaryServiceMonitor(ctx context.Context, namespace string) error {
+	staleGVR := ServiceMonitorGVRForGroup(otherMonitoringGroup(c.monitoringAPIGroup))
+	err := c.dynamicClient.Resource(staleGVR).Namespace(namespace).Delete(ctx, secondaryResourceName, metav1.DeleteOptions{})
+	switch {
+	case err == nil:
+		klog.FromContext(ctx).V(4).Info("Deleted stale secondary ServiceMonitor from previous monitoring API group", "group", staleGVR.Group)
+		return nil
+	case apierrors.IsNotFound(err), meta.IsNoMatchError(err):
 		return nil
 	default:
 		return err
