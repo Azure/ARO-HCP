@@ -23,6 +23,7 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v6"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/msi/armmsi"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v6"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armdeploymentstacks/v2"
@@ -80,6 +81,9 @@ type ServiceManagedIdentityClientBuilder interface {
 	// FederatedIdentityCredentialsClient returns a new Federated Identity Credentials
 	// client authenticated as the cluster's Service Managed Identity.
 	FederatedIdentityCredentialsClient(ctx context.Context, clusterIdentityURL string, smiResourceID *azcorearm.ResourceID, subscriptionID string) (FederatedIdentityCredentialsClient, error)
+	// DiskEncryptionSetsClient returns a new Disk Encryption Sets client
+	// authenticated as the cluster's Service Managed Identity.
+	DiskEncryptionSetsClient(ctx context.Context, clusterIdentityURL string, smiResourceID *azcorearm.ResourceID, subscriptionID string) (DiskEncryptionSetsClient, error)
 }
 
 type serviceManagedIdentityClientBuilder struct {
@@ -154,6 +158,14 @@ func (b *serviceManagedIdentityClientBuilder) FederatedIdentityCredentialsClient
 		return nil, utils.TrackError(fmt.Errorf("failed to get credentials for service managed identity: %w", err))
 	}
 	return armmsi.NewFederatedIdentityCredentialsClient(subscriptionID, creds, b.azCoreARMClientOptions)
+}
+
+func (b *serviceManagedIdentityClientBuilder) DiskEncryptionSetsClient(ctx context.Context, clusterIdentityURL string, smiResourceID *azcorearm.ResourceID, subscriptionID string) (DiskEncryptionSetsClient, error) {
+	creds, err := b.credentialsForServiceManagedIdentity(ctx, clusterIdentityURL, smiResourceID)
+	if err != nil {
+		return nil, utils.TrackError(fmt.Errorf("failed to get credentials for service managed identity: %w", err))
+	}
+	return armcompute.NewDiskEncryptionSetsClient(subscriptionID, creds, b.azCoreARMClientOptions)
 }
 
 func NewServiceManagedIdentityClientBuilder(fpaMIdataplaneClientBuilder FPAMIDataplaneClientBuilder, options *azcorearm.ClientOptions) ServiceManagedIdentityClientBuilder {
