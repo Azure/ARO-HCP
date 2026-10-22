@@ -1,6 +1,6 @@
 module github.com/Azure/ARO-HCP/tooling/grafanactl
 
-go 1.26.0
+go 1.26.10
 
 require (
 	github.com/Azure/ARO-Tools/tools/grafanactl v0.0.0-20261201231009-43e50b349a7b
