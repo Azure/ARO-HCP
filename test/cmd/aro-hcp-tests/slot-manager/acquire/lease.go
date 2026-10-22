@@ -88,7 +88,7 @@ func (o *runner) finalizeAcquiredLease(ctx context.Context, pool catalog.Pool, l
 	if err != nil {
 		return err
 	}
-	request := assets.LeaseRequest{AcquiredSlotState: state, SelectedClusterProfileDir: profile, LeaseJournal: journal}
+	request := assets.LeaseRequest{AcquiredSlotState: state, SelectedClusterProfileDir: profile, LeaseJournal: journal, IdentityConsumerGuardMode: o.IdentityConsumerGuardMode}
 	if err := o.AssetRegistry.AcquireLeases(ctx, request, o.AssetInventories); err != nil {
 		return err
 	}

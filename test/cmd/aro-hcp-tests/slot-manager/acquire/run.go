@@ -45,6 +45,8 @@ type RunConfig struct {
 	AssetRegistry          *assets.Registry
 	DisabledAssetAdmission []assets.Kind
 	AdmissionTimeout       time.Duration
+	// IdentityConsumerGuardMode carries the resolved consumer guard policy into asset admission and teardown.
+	IdentityConsumerGuardMode string
 	ResolveSubscriptions   func(context.Context, string, string, string, string) (catalog.ResolvedSubscriptions, error)
 	Now                    func() time.Time
 	Sleep                  func(context.Context, time.Duration) error

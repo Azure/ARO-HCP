@@ -24,6 +24,80 @@ Admission sweeps the same ground at the slot level: it checks that every contain
 
 Containers are provisioned by `apply-pool-assets` (see [Managing Slot Assets](#managing-slot-assets)). A pool marks its E2E identities `provisioning: unmanaged` when another team owns the subscription and provisions the containers itself; that changes who runs the provisioning, not whether admission applies. The catalog also lets a pool provision more containers than it leases (`identity_container_provisioning_count`), which is how a reduction in leased capacity is staged safely; see [Changing Capacity](e2e-capacity.md#changing-capacity).
 
+## Temporary Identity Consumer Guard
+
+The guard protects identities still needed by surviving HCPs or node pools.
+The catalog explicitly sets `identity_consumer_guard: enforce` for **INT, STG
+and PROD**. Unconfigured environments and direct test runs default to `disabled`.
+There is no environment-name bypass; an explicit policy works in any environment.
+
+#### Acquisition
+
+Enforcement scans every HCP and node-pool page once per acquisition, not once
+per container. Failed and Deleting resources still count as consumers.
+
+```mermaid
+flowchart TD
+    scan["Scan all HCPs and node pools"] --> complete{"Complete inventory?"}
+    complete -->|No| stop["Stop before cleanup"]
+    complete -->|Yes| exclude["Exclude in-use containers"]
+    exclude --> capacity{"Configured safe capacity available?"}
+    capacity -->|No| stop
+    capacity -->|Yes| clean["Clean only the safe containers"]
+    clean -->|Success| publish["Persist and export the safe subset"]
+```
+
+Excluded containers stay untouched and owned by the slot. Admission requires the
+full slot capacity by default. An explicit
+`--asset-admission-option=e2e_identities.minimum-containers=N` accepts a positive
+minimum for reduced-capacity runs. Size this for the suite's reservation and
+parallelism needs, not merely one spec. Cleanup failures prevent publication.
+
+#### Teardown
+
+Enforcement inventories consumers once for the spec, then cleans and releases
+safe containers independently. Referenced containers retain their FICs, RBAC,
+and busy reservations. Tracked assignments are associated with containers by
+principal; a busy principal's assignments remain protected even at another
+container's scope. Ambiguous tracked assignments remain when any container is
+in use. An incomplete inventory blocks all cleanup. A container becomes free
+only after its tracked assignments and container cleanup succeed.
+
+A node-pool list `404` triggers a GET of its exact parent HCP. Only a confirmed
+`ResourceNotFound` or `ResourceGroupNotFound` permits the scan to discard that
+consumer and continue. A surviving parent or any other failure remains blocking.
+
+#### Controls and logs
+
+| Setting | Consumer protection | Identity cleanup |
+| --- | --- | --- |
+| `--identity-consumer-guard=disabled` (unconfigured default) | No consumer ARM calls | Full set |
+| `--identity-consumer-guard=enforce` | Excludes in-use containers; blocks on incomplete scans | Safe containers only |
+| `--identity-consumer-guard=audit` | Logs findings but allows reuse, even after scan errors | Full set |
+| `--disable-asset-admission=e2e_identities` | Configured guard still applies | Skipped during acquisition only |
+
+Acquisition cleans RBAC only; per-spec teardown also cleans FICs.
+
+Policy precedence is CLI flag, `ARO_HCP_IDENTITY_CONSUMER_GUARD`, catalog
+environment policy, then `disabled`. Slot-manager exports the resolved mode to
+tests. Direct test runs can set the variable themselves. Unknown values are
+rejected. Cleanup errors still block reuse in every mode.
+
+Enabled scans log phase, mode, subscription, containers, job/build and decision.
+Matches identify the consumer and identity; teardown also records the spec.
+
+**Audit mode removes protection, not cleanup.** Keep enforcement until RP
+recovery after missing RBAC is verified. This temporary guard cannot repair
+already-stuck clusters or prevent an external writer from creating a consumer
+after the scan.
+
+#### Local validation
+
+Run `go test ./cmd/aro-hcp-tests/... ./util/framework` from `test/` before
+requesting E2E validation. The CLI package's concurrency and upgrade-cohort
+tests consume a published admitted lease; slot-manager-only tests do not cover
+that boundary. Lease fixtures must distinguish owned containers from the
+admitted subset available to the runner.
 ## Mock Identities
 
 DEV has no Microsoft first-party application and no Managed Identities Data Plane, so CI substitutes ordinary Entra service principals for them. [DEV Mock Identities](dev-mock-identities.md) explains what each one stands in for and which roles it needs. This page covers how they attach to slots.
