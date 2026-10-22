@@ -403,12 +403,15 @@ func TestSuiteConcurrencyMetadata(t *testing.T) {
 func sourceIdentityLease(t *testing.T) string {
 	t.Helper()
 	contract := lease.NewRuntimeContractBuilder()
-	request := assets.LeaseRequest{AcquiredSlotState: &lease.AcquiredSlotState{Slot: catalog.ExpandedSlot{
-		IdentityContainerCount: 10,
-		Assets: catalog.ResolvedAssets{E2EIdentities: &catalog.ResolvedE2EIdentitiesAsset{
-			ResourceGroups: []string{"identity-rg-02", "identity-rg-01"},
-		}},
-	}}}
+	request := assets.LeaseRequest{AcquiredSlotState: &lease.AcquiredSlotState{
+		AdmittedIdentityContainers: []string{"identity-rg-02", "identity-rg-01"},
+		Slot: catalog.ExpandedSlot{
+			IdentityContainerCount: 10,
+			Assets: catalog.ResolvedAssets{E2EIdentities: &catalog.ResolvedE2EIdentitiesAsset{
+				ResourceGroups: []string{"identity-rg-02", "identity-rg-01", "identity-rg-03"},
+			}},
+		},
+	}}
 	if err := e2eidentities.NewHandler().PublishLease(context.Background(), request, contract); err != nil {
 		t.Fatal(err)
 	}
