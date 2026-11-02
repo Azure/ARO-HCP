@@ -91,7 +91,7 @@ func roundTripNodePool(t *testing.T, original *coreapi.NodePool) {
 	v := version{}
 	externalObj := v.NewNodePool(original)
 
-	roundTrippedObj, err := externalObj.ConvertToInternal(nil)
+	roundTrippedObj, err := externalObj.ConvertToInternal(original)
 	require.NoError(t, err)
 
 	if !equality.Semantic.DeepEqual(original, roundTrippedObj) {
