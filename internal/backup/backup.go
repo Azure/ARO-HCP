@@ -209,7 +209,9 @@ func NewBackup(backupName, resourceID, kmsKeyFingerprint, hostedClusterNamespace
 		DataMover("velero").
 		SnapshotMoveData(true). // Set to false if using HcpEtcdBackup
 		CSISnapshotTimeout(10 * time.Minute).
-		ItemOperationTimeout(15 * time.Minute).
+		// Allow time for the data mover to upload the snapshot. Even a freshly
+		// provisioned hosted cluster can take 15 minutes.
+		ItemOperationTimeout(20 * time.Minute).
 		Hooks(etcdBackupHooks(controlPlaneNamespace))
 	return backup.Result()
 }
