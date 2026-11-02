@@ -62,7 +62,7 @@ const (
 
 // Backup timeouts
 const (
-	BackupWaitTimeout  = 11 * time.Minute
+	BackupWaitTimeout  = 30 * time.Minute
 	BackupWaitInterval = 30 * time.Second
 )
 
