@@ -402,8 +402,8 @@ func (c *clusterResourcesController) processClusterResources(ctx context.Context
 				}
 				ready, err := c.overlayDesiredHostedClusterVersion(ctx, &unstructuredObj, spc)
 				if err != nil {
-					errs = append(errs, utils.TrackError(fmt.Errorf("failed to overlay desired HostedCluster version for %s: %w", resourceKey, err)))
-					continue
+					// Keep the existing ApplyDesire when the accepted release is incomplete.
+					return utils.TrackError(fmt.Errorf("failed to overlay desired HostedCluster version for %s: %w", resourceKey, err))
 				}
 				if !ready {
 					logger.Info("HostedCluster not ready for overlay because of missing ServiceProviderCluster DesiredHostedCluster prerequisites, skipping HostedCluster ApplyDesire createOrUpdate")
@@ -492,11 +492,16 @@ func (c *clusterResourcesController) processClusterResources(ctx context.Context
 	return errors.Join(errs...)
 }
 
-// overlayDesiredHostedClusterVersion unconditionally overlays the HostedCluster
-// version fields from SPC.Spec.DesiredHostedCluster. It returns ready=false
-// when DesiredHostedCluster has not yet been populated or when it's been populated but
+// overlayDesiredHostedClusterVersion overlays the HostedCluster version fields
+// from SPC.Spec.DesiredHostedCluster. It returns ready=false when
+// DesiredHostedCluster has not yet been populated or when it's been populated but
 // the expected release image is not set. This is because we shouldn't apply whatever CS tells us until we can
 // apply the overlay correctly, for which we require the release image to be set.
+//
+// The in-band release is only applied after upgrade validation accepted the
+// desired minor version: until then the Cluster Service content is applied
+// unchanged. Out-of-band pins are not subject to minor upgrade validation and
+// keep flowing through spec.controlPlaneRelease.
 func (c *clusterResourcesController) overlayDesiredHostedClusterVersion(ctx context.Context, hostedCluster *unstructured.Unstructured, spc *coreapi.ServiceProviderCluster) (bool, error) {
 	logger := utils.LoggerFromContext(ctx)
 	desiredHostedCluster := spc.Spec.DesiredHostedCluster
@@ -504,14 +509,32 @@ func (c *clusterResourcesController) overlayDesiredHostedClusterVersion(ctx cont
 		logger.Info("ServiceProviderCluster DesiredHostedCluster is nil, skipping HostedCluster overlay")
 		return false, nil
 	}
+	acceptedMinorVersion := spc.Spec.ControlPlaneVersion.AcceptedMinorVersion
+	desiredVersion := spc.Spec.ControlPlaneVersion.DesiredVersion
+	if desiredVersion == nil {
+		if acceptedMinorVersion != nil {
+			return false, utils.TrackError(fmt.Errorf("desired control plane version is missing for accepted minor version %s", *acceptedMinorVersion))
+		}
+		logger.Info("ServiceProviderCluster DesiredVersion is nil, skipping HostedCluster overlay")
+		return false, nil
+	}
 	if len(desiredHostedCluster.Spec.Release.Image) == 0 {
+		if acceptedMinorVersion != nil {
+			return false, utils.TrackError(fmt.Errorf("release image is missing for accepted control plane minor version %s and desired version %s", *acceptedMinorVersion, desiredVersion))
+		}
 		logger.Info("ServiceProviderCluster DesiredHostedCluster release image is empty, skipping HostedCluster overlay")
 		return false, nil
 	}
 
-	if spc.Spec.ControlPlaneVersion.DesiredVersion == nil {
-		logger.Info("ServiceProviderCluster DesiredVersion is nil, skipping HostedCluster overlay")
-		return false, nil
+	outOfBand := desiredHostedCluster.Spec.ControlPlaneRelease != nil && len(desiredHostedCluster.Spec.ControlPlaneRelease.Image) != 0
+	if !outOfBand {
+		if acceptedMinorVersion == nil {
+			logger.Info("ServiceProviderCluster accepted minor version is nil, applying Cluster Service content unchanged")
+			return true, nil
+		}
+		if expected := fmt.Sprintf("%d.%d", desiredVersion.Major, desiredVersion.Minor); *acceptedMinorVersion != expected {
+			return false, utils.TrackError(fmt.Errorf("desired control plane version %s does not match accepted minor version %s", desiredVersion, *acceptedMinorVersion))
+		}
 	}
 
 	if err := unstructured.SetNestedField(hostedCluster.Object, desiredHostedCluster.Spec.Release.Image, "spec", "release", "image"); err != nil {
@@ -523,7 +546,7 @@ func (c *clusterResourcesController) overlayDesiredHostedClusterVersion(ctx cont
 		annotations = make(map[string]string)
 	}
 
-	if desiredHostedCluster.Spec.ControlPlaneRelease != nil && len(desiredHostedCluster.Spec.ControlPlaneRelease.Image) != 0 {
+	if outOfBand {
 		if err := unstructured.SetNestedField(hostedCluster.Object, desiredHostedCluster.Spec.ControlPlaneRelease.Image, "spec", "controlPlaneRelease", "image"); err != nil {
 			return false, utils.TrackError(fmt.Errorf("setting spec.controlPlaneRelease.image: %w", err))
 		}
