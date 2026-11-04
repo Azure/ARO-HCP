@@ -22,147 +22,171 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/semaphore"
+
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	armauthorization "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/authorization/armauthorization/v3"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/msi/armmsi"
 )
 
-// CleanupContainer removes residual FICs and role assignments from a single
-// MI container resource group. It is used both at startup (sweep all
-// containers) and after a child process exits (per-container cleanup).
-// identityNames is the list of well-known MSI role names inside the container
-// (e.g. from framework.NewDefaultIdentities().ToSlice()).
-func CleanupContainer(
-	ctx context.Context,
+// DefaultCleanupWorkers is the run-wide container cleanup budget: how many
+// sequential chains of ARM requests a Cleaner runs at once, across every
+// container it cleans. It matches slot-manager's default identity admission
+// cleanup budget (--cleanup-workers=1), because ARM throttles these calls per
+// subscription and principal. Raise it only with evidence that more is safe.
+const DefaultCleanupWorkers = 1
+
+// Cleaner removes residual FICs and role assignments from MI containers. It is
+// the single cleanup coordinator for a run: every CleanupContainer call on the
+// same Cleaner shares one worker budget, so the ARM requests in flight for
+// container cleanup stay bounded however many containers are released at once.
+type Cleaner struct {
+	logger                *slog.Logger
+	ficsClient            *armmsi.FederatedIdentityCredentialsClient
+	roleAssignmentsClient *armauthorization.RoleAssignmentsClient
+	subscriptionID        string
+	identityNames         []string
+	budget                *semaphore.Weighted
+	taskTimeout           time.Duration
+}
+
+// NewCleaner returns a Cleaner that runs at most workers cleanup tasks at once
+// across all of its CleanupContainer calls. identityNames lists the MSI names
+// inside each container (e.g. framework.NewDefaultIdentities().ToSlice()).
+// taskTimeout bounds each task once it holds a worker, so time spent queueing
+// behind other containers does not count against it; zero disables it.
+func NewCleaner(
 	logger *slog.Logger,
 	ficsClient *armmsi.FederatedIdentityCredentialsClient,
 	roleAssignmentsClient *armauthorization.RoleAssignmentsClient,
 	subscriptionID string,
-	resourceGroup string,
 	identityNames []string,
-) error {
-	var errs []error
-
-	if err := cleanupFICs(ctx, logger, ficsClient, resourceGroup, identityNames); err != nil {
-		errs = append(errs, fmt.Errorf("FIC cleanup: %w", err))
+	workers int,
+	taskTimeout time.Duration,
+) *Cleaner {
+	return &Cleaner{
+		logger:                logger,
+		ficsClient:            ficsClient,
+		roleAssignmentsClient: roleAssignmentsClient,
+		subscriptionID:        subscriptionID,
+		identityNames:         identityNames,
+		budget:                semaphore.NewWeighted(int64(max(workers, 1))),
+		taskTimeout:           taskTimeout,
 	}
-
-	if err := cleanupRoleAssignments(ctx, logger, roleAssignmentsClient, subscriptionID, resourceGroup); err != nil {
-		errs = append(errs, fmt.Errorf("role assignment cleanup: %w", err))
-	}
-
-	return errors.Join(errs...)
 }
 
-// CleanupAllContainers runs CleanupContainer on every container in the pool.
-// It is intended to be called once at binary start to sanitize residual Azure
-// state from prior crashed runs.
-func CleanupAllContainers(
-	ctx context.Context,
-	logger *slog.Logger,
-	creds azcore.TokenCredential,
-	subscriptionID string,
-	containers []string,
-	identityNames []string,
-) error {
-	if len(containers) == 0 {
-		return nil
-	}
-
-	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, nil)
-	if err != nil {
-		return fmt.Errorf("failed to create MSI client factory: %w", err)
-	}
-	ficsClient := msiClientFactory.NewFederatedIdentityCredentialsClient()
-
-	roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, nil)
-	if err != nil {
-		return fmt.Errorf("failed to create role assignments client: %w", err)
-	}
-
-	logger.Info("Starting startup reconciliation sweep", "containers", len(containers))
-
-	var mu sync.Mutex
-	var errs []error
-	var wg sync.WaitGroup
-
-	for _, rg := range containers {
-		wg.Add(1)
-		go func(resourceGroup string) {
-			defer wg.Done()
-			containerLogger := logger.With("resourceGroup", resourceGroup)
-			containerLogger.Info("Sweeping container for residual state")
-
-			if err := CleanupContainer(ctx, containerLogger, ficsClient, roleAssignmentsClient, subscriptionID, resourceGroup, identityNames); err != nil {
-				mu.Lock()
-				errs = append(errs, fmt.Errorf("container %s: %w", resourceGroup, err))
-				mu.Unlock()
+// CleanupContainer removes residual FICs and role assignments from a single MI
+// container resource group. Every identity's FICs and the container's role
+// assignments are attempted and all errors are joined.
+func (c *Cleaner) CleanupContainer(ctx context.Context, resourceGroup string) error {
+	logger := c.logger.With("resourceGroup", resourceGroup)
+	tasks := make([]func(context.Context) error, 0, len(c.identityNames)+1)
+	for _, identity := range c.identityNames {
+		tasks = append(tasks, func(ctx context.Context) error {
+			if err := cleanupIdentityFICs(ctx, logger, c.ficsClient, resourceGroup, identity); err != nil {
+				return fmt.Errorf("FIC cleanup: %w", err)
 			}
-		}(rg)
+			return nil
+		})
 	}
-
-	wg.Wait()
-
-	if len(errs) > 0 {
-		return fmt.Errorf("startup reconciliation sweep: %w", errors.Join(errs...))
-	}
-
-	logger.Info("Startup reconciliation sweep complete", "containers", len(containers))
-	return nil
+	tasks = append(tasks, func(ctx context.Context) error {
+		if err := cleanupRoleAssignments(ctx, logger, c.roleAssignmentsClient, c.subscriptionID, resourceGroup); err != nil {
+			return fmt.Errorf("role assignment cleanup: %w", err)
+		}
+		return nil
+	})
+	return runBudgeted(ctx, c.budget, c.taskTimeout, tasks)
 }
 
-func cleanupFICs(
+func cleanupIdentityFICs(
 	ctx context.Context,
 	logger *slog.Logger,
 	ficsClient *armmsi.FederatedIdentityCredentialsClient,
 	resourceGroup string,
-	identityNames []string,
+	identity string,
 ) error {
-	var mu sync.Mutex
 	var errs []error
-	var wg sync.WaitGroup
-
-	for _, identityName := range identityNames {
-		wg.Add(1)
-		go func(identity string) {
-			defer wg.Done()
-
-			var identityErrs []error
-			pager := ficsClient.NewListPager(resourceGroup, identity, nil)
-			for pager.More() {
-				page, err := pager.NextPage(ctx)
-				if err != nil {
-					var respErr *azcore.ResponseError
-					if errors.As(err, &respErr) && respErr.StatusCode == http.StatusNotFound {
-						break
-					}
-					identityErrs = append(identityErrs, fmt.Errorf("list FICs for %q: %w", identity, err))
-					break
-				}
-				for _, fic := range page.Value {
-					if _, err := ficsClient.Delete(ctx, resourceGroup, identity, *fic.Name, nil); err != nil {
-						var respErr *azcore.ResponseError
-						if errors.As(err, &respErr) && respErr.StatusCode == http.StatusNotFound {
-							continue
-						}
-						identityErrs = append(identityErrs, fmt.Errorf("delete FIC %q on %q: %w", *fic.Name, identity, err))
-					} else {
-						logger.Info("Deleted residual FIC", "identity", identity, "fic", *fic.Name)
-					}
-				}
+	pager := ficsClient.NewListPager(resourceGroup, identity, nil)
+	for pager.More() {
+		page, err := pager.NextPage(ctx)
+		if err != nil {
+			var respErr *azcore.ResponseError
+			if errors.As(err, &respErr) && respErr.StatusCode == http.StatusNotFound {
+				break
 			}
+			errs = append(errs, fmt.Errorf("list FICs for %q: %w", identity, err))
+			break
+		}
+		for _, fic := range page.Value {
+			if _, err := ficsClient.Delete(ctx, resourceGroup, identity, *fic.Name, nil); err != nil {
+				var respErr *azcore.ResponseError
+				if errors.As(err, &respErr) && respErr.StatusCode == http.StatusNotFound {
+					continue
+				}
+				errs = append(errs, fmt.Errorf("delete FIC %q on %q: %w", *fic.Name, identity, err))
+			} else {
+				logger.Info("Deleted residual FIC", "identity", identity, "fic", *fic.Name)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
 
-			if len(identityErrs) > 0 {
+// runBudgeted runs every task, each holding one unit of budget while it runs,
+// and joins their errors. budget may be shared with concurrent callers, which
+// is what bounds the work across them. A worker is acquired before a task is
+// started, so queued tasks hold no goroutine. A failing task does not stop the
+// others, so every failure is reported. Once ctx is done no further task
+// starts, and the context error is part of the result. timeout, when positive,
+// bounds each task from the moment it holds a worker.
+func runBudgeted(ctx context.Context, budget *semaphore.Weighted, timeout time.Duration, tasks []func(context.Context) error) error {
+	var (
+		group errgroup.Group
+		mu    sync.Mutex
+		errs  []error
+	)
+	for _, task := range tasks {
+		// Acquire can succeed on a done ctx when a worker is free, so check first.
+		if ctx.Err() != nil {
+			break
+		}
+		if err := budget.Acquire(ctx, 1); err != nil {
+			break
+		}
+		group.Go(func() error {
+			defer budget.Release(1)
+			taskCtx, cancel := ctx, context.CancelFunc(func() {})
+			if timeout > 0 {
+				taskCtx, cancel = context.WithTimeout(ctx, timeout)
+			}
+			defer cancel()
+			if err := runTask(taskCtx, task); err != nil {
 				mu.Lock()
-				errs = append(errs, identityErrs...)
+				errs = append(errs, err)
 				mu.Unlock()
 			}
-		}(identityName)
+			// Never return err: errgroup would otherwise record only the
+			// first one, and the remaining tasks must still run.
+			return nil
+		})
 	}
-
-	wg.Wait()
+	_ = group.Wait()
+	errs = append(errs, ctx.Err())
 	return errors.Join(errs...)
+}
+
+func runTask(ctx context.Context, task func(context.Context) error) (err error) {
+	// Turn a panic into a task error when ReallyCrash is false, without
+	// bypassing the process crash policy when it is true.
+	defer utilruntime.HandleCrash(func(value interface{}) {
+		err = fmt.Errorf("cleanup task panicked: %v", value)
+	})
+	return task(ctx)
 }
 
 // ScopeWithinResourceGroup reports whether assignmentScope is the resource
