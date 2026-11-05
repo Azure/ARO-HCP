@@ -50,11 +50,6 @@ const (
 // OIDCTokenAcquisitionTimeout allows a newly created Entra credential to propagate.
 const OIDCTokenAcquisitionTimeout = 2 * time.Minute
 
-// Identity assignment
-const (
-	IdentityContainerAssignmentRetryInterval = 60 * time.Second
-)
-
 // Operator verifier timeouts
 const (
 	IngressDNSVerifyTimeout         = 10 * time.Minute
