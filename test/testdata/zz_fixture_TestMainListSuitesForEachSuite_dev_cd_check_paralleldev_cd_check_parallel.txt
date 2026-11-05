@@ -63,7 +63,6 @@ Customer should be able to lifecycle and confirm external auth on a cluster
 Customer should be able to create an HCP cluster and manage ImageDigestMirrors
 Customer should be able to cordon, drain, and uncordon a node in an HCP cluster
 Nodepool Ephemeral OS Disk should create a nodepool with ephemeral OS disk when autoRepair is enabled
-Nodepool IP Forwarding should create a nodepool with ipForwarding=AllowAllAddresses and have the Azure NIC configured accordingly
 Nodepool OS Disk Encryption should create a nodepool with customer-managed disk encryption via DES
 Customer should be able to use workload identity via the cluster OIDC issuer URL
 Update HCPOpenShiftCluster Positive creates a cluster and updates tags with a PATCH request
@@ -72,6 +71,7 @@ Customer should be able to create an HCP cluster with Image Registry not present
 Engineering want metrics from HCP to be present in Azure Monitor Workspace
 Customer should be able to list available HCP OpenShift versions and validate response content
 SRE should be able to perform alert processing rule CRUD operations
+Customer should create a cluster using v20270201 API and verify cluster health
 Customer should be able to issue the default ingress serving certificate from Let's Encrypt using cert-manager with ACME DNS-01 challenges for cluster version 5.2
 Customer should be able to issue the default ingress serving certificate from Let's Encrypt using cert-manager with ACME DNS-01 challenges for cluster version 5.3
 Customer should be able to issue the default ingress serving certificate from Let's Encrypt using cert-manager with ACME DNS-01 challenges for cluster version 5.4
@@ -121,5 +121,6 @@ Fleet should have registered stamps with ready management clusters
 Fleet should have HCP resource requirements data
 Fleet should have scheduling data for ready management clusters
 Engineering want metrics from SVC and MGMT clusters to be present in Azure Monitor WOrkspace
+Nodepool IP Forwarding should create a nodepool with ipForwarding=AllowAllAddresses, have the Azure NIC configured accordingly, and reject a PATCH that changes it
 Customer should be able to list available HCP Operator Identity Role Sets and validate response content
 Customer should be able to get a specific HCP Operator Identity Role Set by version
