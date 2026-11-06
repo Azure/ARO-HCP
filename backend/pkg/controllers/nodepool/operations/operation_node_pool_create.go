@@ -115,6 +115,11 @@ func (c *operationNodePoolCreate) newStatusCalculators() (operationbase.Operatio
 		&nodePoolCreateClusterServiceCheck{nodePoolLister: c.nodePoolLister, clusterServiceClient: c.clusterServiceClient},
 		&nodePoolCreateHypershiftCheck{nodePoolLister: c.nodePoolLister, readDesireLister: c.readDesireLister},
 		&nodePoolCreateValidationCheck{clock: c.clock, nodePoolLister: c.nodePoolLister, subscriptionLister: c.subscriptionLister, serviceProviderNodePoolLister: c.serviceProviderNodePoolLister},
+		&nodePoolCreateDesiredVersionResolutionCheck{
+			nodePoolLister:                c.nodePoolLister,
+			serviceProviderNodePoolLister: c.serviceProviderNodePoolLister,
+			resourcesDBClient:             c.resourcesDBClient,
+		},
 	)
 }
 
