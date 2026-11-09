@@ -1932,18 +1932,26 @@ github.com/openshift/cluster-version-operator/pkg/clusterconditions
 github.com/openshift/cluster-version-operator/pkg/clusterconditions/always
 # github.com/openshift/hypershift v0.1.76
 ## explicit; go 1.25.7
+github.com/openshift/hypershift/client/applyconfiguration
 github.com/openshift/hypershift/client/applyconfiguration/auditlogpersistence/v1alpha1
 github.com/openshift/hypershift/client/applyconfiguration/certificates/v1alpha1
 github.com/openshift/hypershift/client/applyconfiguration/hypershift/v1beta1
+github.com/openshift/hypershift/client/applyconfiguration/internal
 github.com/openshift/hypershift/client/applyconfiguration/karpenter/v1
 github.com/openshift/hypershift/client/applyconfiguration/scheduling/v1alpha1
 github.com/openshift/hypershift/client/clientset/clientset
+github.com/openshift/hypershift/client/clientset/clientset/fake
 github.com/openshift/hypershift/client/clientset/clientset/scheme
 github.com/openshift/hypershift/client/clientset/clientset/typed/auditlogpersistence/v1alpha1
+github.com/openshift/hypershift/client/clientset/clientset/typed/auditlogpersistence/v1alpha1/fake
 github.com/openshift/hypershift/client/clientset/clientset/typed/certificates/v1alpha1
+github.com/openshift/hypershift/client/clientset/clientset/typed/certificates/v1alpha1/fake
 github.com/openshift/hypershift/client/clientset/clientset/typed/hypershift/v1beta1
+github.com/openshift/hypershift/client/clientset/clientset/typed/hypershift/v1beta1/fake
 github.com/openshift/hypershift/client/clientset/clientset/typed/karpenter/v1
+github.com/openshift/hypershift/client/clientset/clientset/typed/karpenter/v1/fake
 github.com/openshift/hypershift/client/clientset/clientset/typed/scheduling/v1alpha1
+github.com/openshift/hypershift/client/clientset/clientset/typed/scheduling/v1alpha1/fake
 github.com/openshift/hypershift/client/informers/externalversions
 github.com/openshift/hypershift/client/informers/externalversions/auditlogpersistence
 github.com/openshift/hypershift/client/informers/externalversions/auditlogpersistence/v1alpha1
@@ -3223,6 +3231,10 @@ k8s.io/api/storagemigration/v1beta1
 k8s.io/apiextensions-apiserver/pkg/apis/apiextensions
 k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1
 k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1beta1
+k8s.io/apiextensions-apiserver/pkg/apiserver/schema
+k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel
+k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel/model
+k8s.io/apiextensions-apiserver/pkg/apiserver/validation
 k8s.io/apiextensions-apiserver/pkg/client/applyconfiguration/apiextensions/v1
 k8s.io/apiextensions-apiserver/pkg/client/applyconfiguration/apiextensions/v1beta1
 k8s.io/apiextensions-apiserver/pkg/client/applyconfiguration/internal
@@ -3230,6 +3242,7 @@ k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset
 k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/scheme
 k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/typed/apiextensions/v1
 k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/typed/apiextensions/v1beta1
+k8s.io/apiextensions-apiserver/pkg/features
 # k8s.io/apimachinery v0.37.1
 ## explicit; go 1.26.0
 k8s.io/apimachinery/pkg/api/apitesting
@@ -3379,6 +3392,7 @@ k8s.io/apiserver/pkg/cel/common
 k8s.io/apiserver/pkg/cel/environment
 k8s.io/apiserver/pkg/cel/lazy
 k8s.io/apiserver/pkg/cel/library
+k8s.io/apiserver/pkg/cel/metrics
 k8s.io/apiserver/pkg/cel/mutation
 k8s.io/apiserver/pkg/cel/mutation/dynamic
 k8s.io/apiserver/pkg/cel/openapi
@@ -3533,6 +3547,7 @@ k8s.io/client-go/dynamic/dynamicinformer
 k8s.io/client-go/dynamic/dynamiclister
 k8s.io/client-go/dynamic/fake
 k8s.io/client-go/features
+k8s.io/client-go/features/testing
 k8s.io/client-go/gentype
 k8s.io/client-go/informers
 k8s.io/client-go/informers/admissionregistration
@@ -3916,6 +3931,7 @@ k8s.io/kube-openapi/pkg/validation/errors
 k8s.io/kube-openapi/pkg/validation/spec
 k8s.io/kube-openapi/pkg/validation/strfmt
 k8s.io/kube-openapi/pkg/validation/strfmt/bson
+k8s.io/kube-openapi/pkg/validation/validate
 # k8s.io/kubectl v0.37.1
 ## explicit; go 1.26.0
 k8s.io/kubectl/pkg/apps
