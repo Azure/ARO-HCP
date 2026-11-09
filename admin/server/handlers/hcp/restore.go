@@ -142,17 +142,8 @@ func (h *PostRestoreHandler) ServeHTTP(writer http.ResponseWriter, request *http
 	if details.cluster.ServiceProviderProperties.DeletionTimestamp != nil {
 		return coreapi.NewCloudError(http.StatusConflict, coreapi.CloudErrorCodeConflict, "", "HCP cluster is being deleted")
 	}
-	terminalIDs := make(map[int]bool)
-	for _, status := range details.serviceProviderCluster.Status.Recoveries {
-		if !status.State.IsTerminal() {
-			return coreapi.NewCloudError(http.StatusConflict, coreapi.CloudErrorCodeConflict, "", "recovery already in progress (id: %d)", status.RecoveryID)
-		}
-		terminalIDs[status.RecoveryID] = true
-	}
-	for _, pending := range details.serviceProviderCluster.Spec.RecoveryRequests {
-		if !terminalIDs[pending.RecoveryID] {
-			return coreapi.NewCloudError(http.StatusConflict, coreapi.CloudErrorCodeConflict, "", "recovery already queued (id: %d)", pending.RecoveryID)
-		}
+	if err := checkNoRecoveryInFlight(details.serviceProviderCluster); err != nil {
+		return err
 	}
 	id := len(details.serviceProviderCluster.Status.Recoveries) + 1
 	replacement := details.serviceProviderCluster.DeepCopy()
@@ -181,6 +172,22 @@ func (h *PostRestoreHandler) ServeHTTP(writer http.ResponseWriter, request *http
 type GetRestoreStatusHandler struct {
 	resourcesDBClient    corecosmosstorage.ResourcesDBClient
 	kubeApplierDBClients kubeappliercosmosstorage.KubeApplierDBClients
+}
+
+func checkNoRecoveryInFlight(spc *coreapi.ServiceProviderCluster) error {
+	terminalIDs := make(map[int]bool)
+	for _, status := range spc.Status.Recoveries {
+		if !status.State.IsTerminal() {
+			return coreapi.NewCloudError(http.StatusConflict, coreapi.CloudErrorCodeConflict, "", "recovery already in progress (id: %d)", status.RecoveryID)
+		}
+		terminalIDs[status.RecoveryID] = true
+	}
+	for _, pending := range spc.Spec.RecoveryRequests {
+		if !terminalIDs[pending.RecoveryID] {
+			return coreapi.NewCloudError(http.StatusConflict, coreapi.CloudErrorCodeConflict, "", "recovery already queued (id: %d)", pending.RecoveryID)
+		}
+	}
+	return nil
 }
 
 func NewGetRestoreStatusHandler(resourcesDBClient corecosmosstorage.ResourcesDBClient, kubeApplierDBClients kubeappliercosmosstorage.KubeApplierDBClients) *GetRestoreStatusHandler {

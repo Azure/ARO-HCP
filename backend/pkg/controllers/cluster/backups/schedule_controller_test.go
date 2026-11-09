@@ -588,7 +588,7 @@ func TestBackupScheduleSyncer_SyncOnce(t *testing.T) {
 			_, err := readDesireCRUD.Get(ctx, ad.ResourceID.Name)
 			require.NoError(t, err, "ReadDesire %s must remain until deletion is confirmed", ad.ResourceID.Name)
 			if !confirmedDeletions[ad.ResourceID.Name] {
-				assert.False(t, isDesireSuccessful(ad.Status.Conditions), "ApplyDesire %s must wait for deletion confirmation", ad.ResourceID.Name)
+				assert.False(t, backup.IsDesireSuccessful(ad.Status.Conditions), "ApplyDesire %s must wait for deletion confirmation", ad.ResourceID.Name)
 			}
 			ad.Status.Conditions = []metav1.Condition{
 				{Type: kubeapplierapi.ConditionTypeSuccessfullyDeleted, Status: metav1.ConditionTrue},

@@ -107,7 +107,7 @@ func TestBuildReadDesireFromApplyDesire(t *testing.T) {
 	name := backupApplyDesireName("hourly")
 	applyDesire := makeApplyDesire(name)
 
-	readDesire, err := buildReadDesireFromApplyDesire("test-sub", "test-rg", "test-cluster", applyDesire)
+	readDesire, err := backup.BuildReadDesireFromApplyDesire("test-sub", "test-rg", "test-cluster", applyDesire)
 	require.NoError(t, err)
 	require.NotNil(t, readDesire)
 
