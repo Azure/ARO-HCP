@@ -1,0 +1,30 @@
+// hcp-recovery logs: the HCPRecovery controller and the short-lived worker Pods it creates
+// (snapshot-transfer, etcd-health-check) run in the SHARED `hcp-recovery` namespace on the
+// management cluster, not in the per-HCP control-plane namespace. They therefore carry no
+// `ocm-arohcp<cluster-id>` namespace token and are excluded by both the HCP-scoped
+// `hostedControlPlaneLogs` query and the `cid`-scoped services queries, even though every
+// line they emit is about one specific HCP's etcd restore. Without this query a must-gather
+// taken for a failed restore contains none of the evidence for that restore.
+//
+// Scoped to the management cluster(s) hosting the queried HCP via ClusterNames. Not scoped to
+// a single HCP: the pod name carries the HCPRecovery name, so filter on containerPod when more
+// than one recovery ran in the window.
+{{if .NoTruncation}}set notruncation;
+{{end -}}
+containerLogs
+| where timestamp between ({{.TimestampMin}} .. {{.TimestampMax}})
+| where cluster has_any ({{.ClusterNames}})
+| where namespace_name == "hcp-recovery"
+// container/containerPod are renamed off the reserved container_name/pod_name columns so they
+// survive into the custom-logs output (known columns are consumed by the gatherer and dropped
+// from each row).
+//   container = "hcp-recovery" (the controller) or "worker" (a recovery worker Pod).
+//   containerPod = the pod name, which for worker Pods is "<HCPRecovery name>-<step>".
+| extend
+    container = container_name,
+    containerPod = column_ifexists("pod_name", "")
+| project timestamp, log, container, containerPod
+| order by timestamp {{.OrderBy}}
+{{- if gt .Limit 0}}
+| limit {{.Limit}}
+{{- end}}

@@ -409,7 +409,7 @@ services_all = $(join services_svc,services_mgmt)
 # This sections is used to reference pipeline runs and should replace
 # the usage of `svc-deploy.sh` script in the future.
 services_svc_pipelines = backend frontend cluster-service
-services_mgmt_pipelines = secret-sync-controller hypershiftoperator mgmt-agent swift-recorder
+services_mgmt_pipelines = secret-sync-controller hypershiftoperator mgmt-agent swift-recorder hcp-recovery
 %.deploy_pipeline: $(ORAS_LINK) $(YQ)
 	$(eval export dirname=$(subst .,/,$(basename $@)))
 	./templatize.sh $(DEPLOY_ENV) -p $(shell $(YQ) .serviceGroup ./$(dirname)/pipeline.yaml) -P run
@@ -478,7 +478,7 @@ generate-kiota:
 PERS_OVERRIDE_FILE ?= /tmp/personal-dev-override.yaml
 
 build-services: $(TEMPLATIZE)
-	$(MAKE) $(BUILD_SERVICES_OPTS) build-frontend build-backend build-admin build-sessiongate build-mgmt-agent build-swift-recorder build-kube-applier build-fleet build-aro-hcp-exporter build-toolbox
+	$(MAKE) $(BUILD_SERVICES_OPTS) build-frontend build-backend build-admin build-sessiongate build-mgmt-agent build-swift-recorder build-kube-applier build-fleet build-aro-hcp-exporter build-toolbox build-hcp-recovery
 .PHONY: build-services
 
 build-frontend:
@@ -521,6 +521,10 @@ build-toolbox:
 	$(MAKE) -C toolbox build-and-push
 .PHONY: build-toolbox
 
+build-hcp-recovery:
+	$(MAKE) -C hcp-recovery/ build-and-push
+.PHONY: build-hcp-recovery
+
 record-services-override: $(YQ) $(ORAS)
 	$(MAKE) -C frontend record-override OVERRIDE_CONFIG_FILE=/tmp/_frontend-override.yaml
 	$(MAKE) -C backend record-override OVERRIDE_CONFIG_FILE=/tmp/_backend-override.yaml
@@ -532,6 +536,7 @@ record-services-override: $(YQ) $(ORAS)
 	$(MAKE) -C fleet record-override OVERRIDE_CONFIG_FILE=/tmp/_fleet-override.yaml
 	$(MAKE) -C tooling/aro-hcp-exporter record-override OVERRIDE_CONFIG_FILE=/tmp/_aro-hcp-exporter-override.yaml
 	$(MAKE) -C toolbox record-override OVERRIDE_CONFIG_FILE=/tmp/_toolbox-override.yaml
+	$(MAKE) -C hcp-recovery record-override OVERRIDE_CONFIG_FILE=/tmp/_hcp-recovery-override.yaml
 	$(YQ) eval-all '. as $$item ireduce ({}; . * $$item)' \
 	  /tmp/_frontend-override.yaml \
 	  /tmp/_backend-override.yaml \
@@ -543,6 +548,7 @@ record-services-override: $(YQ) $(ORAS)
 	  /tmp/_fleet-override.yaml \
 	  /tmp/_aro-hcp-exporter-override.yaml \
 	  /tmp/_toolbox-override.yaml \
+	  /tmp/_hcp-recovery-override.yaml \
 	  > $(PERS_OVERRIDE_FILE)
 .PHONY: record-services-override
 
@@ -551,7 +557,7 @@ record-services-override: $(YQ) $(ORAS)
 #
 latest-services-override: $(YQ)
 	@pids=(); \
-	for module in frontend backend admin sessiongate mgmt-agent swift-recorder kube-applier fleet tooling/aro-hcp-exporter toolbox; do \
+	for module in frontend backend admin sessiongate mgmt-agent swift-recorder kube-applier fleet tooling/aro-hcp-exporter toolbox hcp-recovery; do \
 		$(MAKE) -C "$$module" record-latest-override OVERRIDE_CONFIG_FILE="/tmp/_$$(basename "$$module")-override.yaml" & \
 		pids+=($$!); \
 	done; \
@@ -567,6 +573,7 @@ latest-services-override: $(YQ)
 	  /tmp/_fleet-override.yaml \
 	  /tmp/_aro-hcp-exporter-override.yaml \
 	  /tmp/_toolbox-override.yaml \
+	  /tmp/_hcp-recovery-override.yaml \
 	  > $(PERS_OVERRIDE_FILE)
 .PHONY: latest-services-override
 
