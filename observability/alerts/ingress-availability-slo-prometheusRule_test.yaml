@@ -97,7 +97,7 @@ tests:
         short_window: 5m
         slo: ingress-availability
       exp_annotations:
-        summary: "Ingress canary availability critically degraded for bbb (resource_id: /subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/bbb)"
+        summary: "Ingress canary availability critically degraded for bbb"
         description: |
           More than 7.2% of synthetic canary route observations failed in both the last 5 minutes and the last hour for HCP cluster bbb, indicating an active fast error budget burn (14.4x) that would exhaust the 99.5% SLO budget in ~50 hours.
           Resource ID: /subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/bbb
@@ -119,7 +119,7 @@ tests:
         short_window: 30m
         slo: ingress-availability
       exp_annotations:
-        summary: "Ingress canary availability degraded for bbb (resource_id: /subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/bbb)"
+        summary: "Ingress canary availability degraded for bbb"
         description: |
           More than 3% of synthetic canary route observations failed in both the last 30 minutes and the last 6 hours for HCP cluster bbb, indicating an active medium error budget burn (6x) that would exhaust the 99.5% SLO budget in ~5 days.
           Resource ID: /subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/bbb
@@ -190,7 +190,7 @@ tests:
         short_window: 6h
         slo: ingress-availability
       exp_annotations:
-        summary: "Ingress canary availability trending below SLO for ccc (resource_id: /subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/ccc)"
+        summary: "Ingress canary availability trending below SLO for ccc"
         description: |
           More than 0.5% of synthetic canary route observations failed in both the last 6 hours and the last 3 days for HCP cluster ccc, consuming the error budget at the SLO rate. No immediate customer impact but trend requires investigation.
           Resource ID: /subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/ccc
@@ -249,7 +249,7 @@ tests:
         short_window: 5m
         slo: ingress-availability
       exp_annotations:
-        summary: "Ingress canary availability critically degraded for hhh (resource_id: /subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hhh)"
+        summary: "Ingress canary availability critically degraded for hhh"
         description: |
           More than 7.2% of synthetic canary route observations failed in both the last 5 minutes and the last hour for HCP cluster hhh, indicating an active fast error budget burn (14.4x) that would exhaust the 99.5% SLO budget in ~50 hours.
           Resource ID: /subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hhh
@@ -309,7 +309,7 @@ tests:
         short_window: 5m
         slo: ingress-availability
       exp_annotations:
-        summary: "Ingress canary availability critically degraded for ggg (resource_id: /subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/ggg)"
+        summary: "Ingress canary availability critically degraded for ggg"
         description: |
           More than 7.2% of synthetic canary route observations failed in both the last 5 minutes and the last hour for HCP cluster ggg, indicating an active fast error budget burn (14.4x) that would exhaust the 99.5% SLO budget in ~50 hours.
           Resource ID: /subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/ggg
@@ -349,7 +349,7 @@ tests:
         severity: "4"
         slo: ingress-availability
       exp_annotations:
-        summary: "Ingress canary has stopped reporting for silent (resource_id: /subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/silent)"
+        summary: "Ingress canary has stopped reporting for silent"
         description: |
           HCP cluster silent was emitting synthetic canary route observations but has reported none in the last 10 minutes. This is a loss of the ingress availability/latency signal, not a confirmed failure -- investigate whether ingress-operator or the canary route itself is down.
           Resource ID: /subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/silent
@@ -396,7 +396,7 @@ tests:
         severity: "4"
         slo: ingress-availability
       exp_annotations:
-        summary: "Ingress canary has stopped reporting for silent-long (resource_id: /subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/silent-long)"
+        summary: "Ingress canary has stopped reporting for silent-long"
         description: |
           HCP cluster silent-long was emitting synthetic canary route observations but has reported none in the last 10 minutes. This is a loss of the ingress availability/latency signal, not a confirmed failure -- investigate whether ingress-operator or the canary route itself is down.
           Resource ID: /subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/silent-long
@@ -455,7 +455,7 @@ tests:
         short_window: 5m
         slo: ingress-availability
       exp_annotations:
-        summary: "Ingress canary availability critically degraded for recovered-fast (resource_id: /subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/recovered-fast)"
+        summary: "Ingress canary availability critically degraded for recovered-fast"
         description: |
           More than 7.2% of synthetic canary route observations failed in both the last 5 minutes and the last hour for HCP cluster recovered-fast, indicating an active fast error budget burn (14.4x) that would exhaust the 99.5% SLO budget in ~50 hours.
           Resource ID: /subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/recovered-fast

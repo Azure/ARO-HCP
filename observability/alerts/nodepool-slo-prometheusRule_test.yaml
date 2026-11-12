@@ -37,7 +37,7 @@ tests:
         subscription_id: "sub-3"
       exp_annotations:
         correlationId: "userJourneyNodePoolUpdateStuckOperation/mgmt-1//sub/3/np/stuck"
-        summary: "mgmt-1: Node Pool update for /sub/3/np/stuck stuck in updating past the 90-minute deadline"
+        summary: "Node Pool update stuck in updating past the 90-minute deadline"
         description: "Node pool update operation for /sub/3/np/stuck has been in updating phase for over 105 minutes (past the 90-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
   # A stuck update only fires the update alert.
@@ -93,7 +93,7 @@ tests:
         subscription_id: "sub-c2"
       exp_annotations:
         correlationId: "userJourneyNodePoolCreateStuckOperation/mgmt-1//sub/c2/np/stuck-create"
-        summary: "mgmt-1: Node Pool create for /sub/c2/np/stuck-create stuck in provisioning past the 60-minute deadline"
+        summary: "Node Pool create stuck in provisioning past the 60-minute deadline"
         description: "Node pool create operation for /sub/c2/np/stuck-create has been in provisioning phase for over 75 minutes (past the 60-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
 # ========================================
@@ -128,7 +128,7 @@ tests:
         subscription_id: "sub-c3"
       exp_annotations:
         correlationId: "userJourneyNodePoolCreateStuckOperation/mgmt-1//sub/c3/np/stuck-accepted"
-        summary: "mgmt-1: Node Pool create for /sub/c3/np/stuck-accepted stuck in accepted past the 60-minute deadline"
+        summary: "Node Pool create stuck in accepted past the 60-minute deadline"
         description: "Node pool create operation for /sub/c3/np/stuck-accepted has been in accepted phase for over 75 minutes (past the 60-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
 # ========================================
@@ -163,7 +163,7 @@ tests:
         subscription_id: "sub-7"
       exp_annotations:
         correlationId: "userJourneyNodePoolDeleteStuckOperation/mgmt-1//sub/7/np/stuck-del"
-        summary: "mgmt-1: Node Pool delete for /sub/7/np/stuck-del stuck in deleting past the 50-minute deadline"
+        summary: "Node Pool delete stuck in deleting past the 50-minute deadline"
         description: "Node pool delete operation for /sub/7/np/stuck-del has been in deleting phase for over 65 minutes (past the 50-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
 # ========================================
@@ -202,7 +202,7 @@ tests:
         subscription_id: "sub-8"
       exp_annotations:
         correlationId: "userJourneyNodePoolDeleteStuckOperation/mgmt-1//sub/8/np/flap-del"
-        summary: "mgmt-1: Node Pool delete for /sub/8/np/flap-del stuck in deleting past the 50-minute deadline"
+        summary: "Node Pool delete stuck in deleting past the 50-minute deadline"
         description: "Node pool delete operation for /sub/8/np/flap-del has been in deleting phase for over 65 minutes (past the 50-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
   # Raw condition FALSE here (start_time reset → age < 3900s) but the resource is
@@ -222,7 +222,7 @@ tests:
         subscription_id: "sub-8"
       exp_annotations:
         correlationId: "userJourneyNodePoolDeleteStuckOperation/mgmt-1//sub/8/np/flap-del"
-        summary: "mgmt-1: Node Pool delete for /sub/8/np/flap-del stuck in deleting past the 50-minute deadline"
+        summary: "Node Pool delete stuck in deleting past the 50-minute deadline"
         description: "Node pool delete operation for /sub/8/np/flap-del has been in deleting phase for over 65 minutes (past the 50-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
   # Raw condition true again after re-crossing 3900s — still one continuous alert.
@@ -241,7 +241,7 @@ tests:
         subscription_id: "sub-8"
       exp_annotations:
         correlationId: "userJourneyNodePoolDeleteStuckOperation/mgmt-1//sub/8/np/flap-del"
-        summary: "mgmt-1: Node Pool delete for /sub/8/np/flap-del stuck in deleting past the 50-minute deadline"
+        summary: "Node Pool delete stuck in deleting past the 50-minute deadline"
         description: "Node pool delete operation for /sub/8/np/flap-del has been in deleting phase for over 65 minutes (past the 50-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
 # ========================================
@@ -274,7 +274,7 @@ tests:
         subscription_id: "sub-9"
       exp_annotations:
         correlationId: "userJourneyNodePoolDeleteStuckOperation/mgmt-1//sub/9/np/done-del"
-        summary: "mgmt-1: Node Pool delete for /sub/9/np/done-del stuck in deleting past the 50-minute deadline"
+        summary: "Node Pool delete stuck in deleting past the 50-minute deadline"
         description: "Node pool delete operation for /sub/9/np/done-del has been in deleting phase for over 65 minutes (past the 50-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
   # 6h after the last stuck sample (100m + 360m = 460m) the hold expires → resolved.
@@ -310,7 +310,7 @@ tests:
         exclude_internal_subscriptions: "true"
       exp_annotations:
         correlationId: "userJourneyNodePoolUpdateStuckOperation/mgmt-1//sub/e2e/np/stuck"
-        summary: "mgmt-1: Node Pool update for /sub/e2e/np/stuck stuck in updating past the 90-minute deadline"
+        summary: "Node Pool update stuck in updating past the 90-minute deadline"
         description: "Node pool update operation for /sub/e2e/np/stuck has been in updating phase for over 105 minutes (past the 90-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
 # ========================================
@@ -353,7 +353,7 @@ tests:
         subscription_id: "sub-10"
       exp_annotations:
         correlationId: "userJourneyNodePoolUpdateStuckOperation/mgmt-1//sub/10/np/dup"
-        summary: "mgmt-1: Node Pool update for /sub/10/np/dup stuck in updating past the 90-minute deadline"
+        summary: "Node Pool update stuck in updating past the 90-minute deadline"
         description: "Node pool update operation for /sub/10/np/dup has been in updating phase for over 105 minutes (past the 90-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
 # ========================================
@@ -1048,7 +1048,7 @@ tests:
         subscription_id: "sub-x1"
       exp_annotations:
         correlationId: "userJourneyNodePoolUpdateStuckOperation/mgmt-1//sub/x1/np/cross-update"
-        summary: "mgmt-1: Node Pool update for /sub/x1/np/cross-update stuck in deleting past the 90-minute deadline"
+        summary: "Node Pool update stuck in deleting past the 90-minute deadline"
         description: "Node pool update operation for /sub/x1/np/cross-update has been in deleting phase for over 105 minutes (past the 90-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
 - interval: 1m
@@ -1073,7 +1073,7 @@ tests:
         subscription_id: "sub-x2"
       exp_annotations:
         correlationId: "userJourneyNodePoolDeleteStuckOperation/mgmt-1//sub/x2/np/cross-delete"
-        summary: "mgmt-1: Node Pool delete for /sub/x2/np/cross-delete stuck in updating past the 50-minute deadline"
+        summary: "Node Pool delete stuck in updating past the 50-minute deadline"
         description: "Node pool delete operation for /sub/x2/np/cross-delete has been in updating phase for over 65 minutes (past the 50-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
 - interval: 1m
@@ -1098,6 +1098,6 @@ tests:
         subscription_id: "sub-x3"
       exp_annotations:
         correlationId: "userJourneyNodePoolCreateStuckOperation/mgmt-1//sub/x3/np/cross-create"
-        summary: "mgmt-1: Node Pool create for /sub/x3/np/cross-create stuck in updating past the 60-minute deadline"
+        summary: "Node Pool create stuck in updating past the 60-minute deadline"
         description: "Node pool create operation for /sub/x3/np/cross-create has been in updating phase for over 75 minutes (past the 60-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
