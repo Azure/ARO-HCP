@@ -16,6 +16,7 @@ package controlplaneversion
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -27,6 +28,11 @@ import (
 
 // ARO-HCP specific user agent; put whatever you like in here to identify yourself.
 var userAgent = "AROHCPFixme/0.1"
+
+var (
+	ErrNoReleasesInChannel           = errors.New("no releases found")
+	ErrInsufficientReleasesForOffset = errors.New("not enough for the requested")
+)
 
 // SelectControlPlaneVersion retrieves a release from a chosen
 // OpenShift update service channel with a chosen offset.  For
@@ -47,10 +53,10 @@ func SelectControlPlaneVersion(ctx context.Context, roundTripper RoundTrip, upda
 	}
 
 	if len(releases) == 0 {
-		return nil, fmt.Errorf("no releases found in %s", updateService)
+		return nil, fmt.Errorf("%w in %s", ErrNoReleasesInChannel, updateService)
 	}
 	if int(offset) >= len(releases) {
-		return nil, fmt.Errorf("%d releases found in %s, which is not enough for the requested %d offset", len(releases), updateService, offset)
+		return nil, fmt.Errorf("%d releases found in %s, which is %w %d offset", len(releases), updateService, ErrInsufficientReleasesForOffset, offset)
 	}
 	return &releases[offset], nil
 }
