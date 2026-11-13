@@ -18,8 +18,10 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v6"
 )
 
@@ -144,4 +146,110 @@ func GetNodeOutboundLoadBalancerState(ctx context.Context, tc interface {
 	}
 
 	return state, nil
+}
+
+// NodeEffectiveDefaultRoute is the 0.0.0.0/0 route Azure reports as actually in
+// effect on a worker node's NIC, as opposed to what a route table says should be
+// there. Source distinguishes Azure's built-in route ("Default") from one the
+// customer installed via a route table ("User").
+type NodeEffectiveDefaultRoute struct {
+	// NICName is the NIC the route was read from, for log attribution.
+	NICName string
+	// Source is the armnetwork EffectiveRouteSource value, e.g. "Default" or "User".
+	Source string
+	// NextHopType is e.g. "Internet", "VirtualAppliance", "None".
+	NextHopType string
+	// NextHopIPAddresses is populated for VirtualAppliance next hops.
+	NextHopIPAddresses []string
+}
+
+// GetNodeEffectiveDefaultRoute reads the effective route table of the first NIC
+// in the managed resource group that is attached to a VM, and returns the route
+// matching 0.0.0.0/0.
+//
+// This exists because every prior UDR test asserted on what was *deployed*
+// (a NAT Gateway was attached, no LB outbound rule was created) and never on
+// what the node's data path actually resolved to. Azure always supplies a
+// built-in default route, so "a route exists" is not evidence; Source == "User"
+// is. All worker NICs in a node pool share one subnet and therefore one
+// effective default route, so reading the first is sufficient.
+func GetNodeEffectiveDefaultRoute(ctx context.Context, tc interface {
+	SubscriptionID(ctx context.Context) (string, error)
+	AzureCredential() (azcore.TokenCredential, error)
+}, managedResourceGroup string) (NodeEffectiveDefaultRoute, error) {
+	subscriptionID, err := tc.SubscriptionID(ctx)
+	if err != nil {
+		return NodeEffectiveDefaultRoute{}, fmt.Errorf("failed to get subscription ID: %w", err)
+	}
+
+	azCreds, err := tc.AzureCredential()
+	if err != nil {
+		return NodeEffectiveDefaultRoute{}, fmt.Errorf("failed to get Azure credentials: %w", err)
+	}
+
+	nicClient, err := armnetwork.NewInterfacesClient(subscriptionID, azCreds, nil)
+	if err != nil {
+		return NodeEffectiveDefaultRoute{}, fmt.Errorf("failed to create network interfaces client: %w", err)
+	}
+
+	var nicName string
+	pager := nicClient.NewListPager(managedResourceGroup, nil)
+	for pager.More() && nicName == "" {
+		page, err := pager.NextPage(ctx)
+		if err != nil {
+			return NodeEffectiveDefaultRoute{}, fmt.Errorf("failed to list network interfaces in %q: %w", managedResourceGroup, err)
+		}
+		for _, nic := range page.Value {
+			// An unattached NIC has no effective route table; GetEffectiveRouteTable
+			// fails on it rather than returning an empty result.
+			if nic.Name == nil || nic.Properties == nil || nic.Properties.VirtualMachine == nil {
+				continue
+			}
+			nicName = *nic.Name
+			break
+		}
+	}
+	if nicName == "" {
+		return NodeEffectiveDefaultRoute{}, fmt.Errorf("found no VM-attached network interface in managed resource group %q", managedResourceGroup)
+	}
+
+	poller, err := nicClient.BeginGetEffectiveRouteTable(ctx, managedResourceGroup, nicName, nil)
+	if err != nil {
+		return NodeEffectiveDefaultRoute{}, fmt.Errorf("failed to begin reading effective route table for NIC %q: %w", nicName, err)
+	}
+	result, err := poller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{Frequency: 5 * time.Second})
+	if err != nil {
+		return NodeEffectiveDefaultRoute{}, fmt.Errorf("failed to read effective route table for NIC %q: %w", nicName, err)
+	}
+
+	for _, route := range result.Value {
+		if route == nil {
+			continue
+		}
+		isDefault := false
+		for _, prefix := range route.AddressPrefix {
+			if prefix != nil && *prefix == "0.0.0.0/0" {
+				isDefault = true
+				break
+			}
+		}
+		if !isDefault {
+			continue
+		}
+		effective := NodeEffectiveDefaultRoute{NICName: nicName}
+		if route.Source != nil {
+			effective.Source = string(*route.Source)
+		}
+		if route.NextHopType != nil {
+			effective.NextHopType = string(*route.NextHopType)
+		}
+		for _, hop := range route.NextHopIPAddress {
+			if hop != nil {
+				effective.NextHopIPAddresses = append(effective.NextHopIPAddresses, *hop)
+			}
+		}
+		return effective, nil
+	}
+
+	return NodeEffectiveDefaultRoute{}, fmt.Errorf("no 0.0.0.0/0 route found in the effective route table of NIC %q in %q", nicName, managedResourceGroup)
 }

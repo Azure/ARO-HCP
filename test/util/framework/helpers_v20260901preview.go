@@ -81,6 +81,16 @@ type ClusterParams20260901 struct {
 	// the customer-infra bicep deployment's natGatewayPublicIP output when
 	// attachNatGateway is set. Empty when no NAT Gateway was attached.
 	NatGatewayPublicIP string
+	// UdrAppliancePublicIP is the UDR virtual appliance's public IP, populated
+	// from the customer-infra bicep deployment's udrAppliancePublicIP output when
+	// attachUdrAppliance is set. This is the address traffic routed through the
+	// user-defined route is expected to egress from. Empty when no appliance was
+	// attached.
+	UdrAppliancePublicIP string
+	// UdrApplianceNextHopIP is the UDR virtual appliance's private IP, i.e. the
+	// nextHopIpAddress of the 0.0.0.0/0 route installed on the primary subnet.
+	// Empty when no appliance was attached.
+	UdrApplianceNextHopIP string
 }
 
 type NodePoolParams20260901 struct {
@@ -235,6 +245,14 @@ func PopulateClusterParamsFromCustomerInfraDeployment20260901(
 	if err != nil {
 		return params, fmt.Errorf("failed to get natGatewayPublicIP from customer infra deployment: %w", err)
 	}
+	udrAppliancePublicIP, err := GetOutputValueString(customerInfraDeploymentResult, "udrAppliancePublicIP")
+	if err != nil {
+		return params, fmt.Errorf("failed to get udrAppliancePublicIP from customer infra deployment: %w", err)
+	}
+	udrApplianceNextHopIP, err := GetOutputValueString(customerInfraDeploymentResult, "udrApplianceNextHopIP")
+	if err != nil {
+		return params, fmt.Errorf("failed to get udrApplianceNextHopIP from customer infra deployment: %w", err)
+	}
 	params.KeyVaultName = keyVaultName
 	params.EtcdEncryptionKeyVersion = etcdEncryptionKeyVersion
 	params.EtcdEncryptionKeyName = etcdEncryptionKeyName
@@ -245,6 +263,8 @@ func PopulateClusterParamsFromCustomerInfraDeployment20260901(
 	params.NsgName = nsgName
 	params.SubnetName = subnetName
 	params.NatGatewayPublicIP = natGatewayPublicIP
+	params.UdrAppliancePublicIP = udrAppliancePublicIP
+	params.UdrApplianceNextHopIP = udrApplianceNextHopIP
 	return params, nil
 }
 
