@@ -13,11 +13,12 @@
 // limitations under the License.
 
 // Package capacityreporting populates ManagementClusterScheduling documents
-// in Cosmos. It contains three controllers:
+// in Cosmos. It contains reporting and pressure controllers:
 // EnsureCapacityReadDesireController ensures the CapacityReport ReadDesire
 // exists, CapacityReportingController writes observed capacity from the
 // mirrored CR, and ScaleCeilingReportingController computes maximum
-// scheduling capacity from AKS agent pool scaling limits.
+// scheduling capacity from AKS agent pool scaling limits. The pressure
+// controller evaluates resource reserves and the health/freshness of this data.
 package capacityreporting
 
 import (
