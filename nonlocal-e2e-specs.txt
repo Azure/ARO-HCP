@@ -17,6 +17,7 @@
   "should create an HCP cluster and validate TLS certificates",
   "should deny pods with images from disallowed registries",
   "should report alerts that are new since a control plane upgrade",
+  "should see Available resource health for an HCP cluster with a node pool",
   "should successfully provision a nodepool with a disk encryption set when the Reader role is added after creation",
   "validates node pool stability after full region upgrade"
 ]
