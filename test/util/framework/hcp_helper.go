@@ -165,6 +165,45 @@ func IsAPINotDeployedError(err error) bool {
 	return false
 }
 
+// IsAPIVersionNotServed returns true only when the error states that the API
+// version is not served.
+//
+// It returns true only for HTTP 400 with the exact code InvalidResourceType or
+// NoRegisteredProviderFound. It does not match a bare 404. It does not match
+// another status code with one of these codes, for example a 500.
+func IsAPIVersionNotServed(err error) bool {
+	var respErr *azcore.ResponseError
+	if !errors.As(err, &respErr) || respErr.StatusCode != http.StatusBadRequest {
+		return false
+	}
+	switch respErr.ErrorCode {
+	case coreapi.CloudErrorCodeInvalidResourceType, "NoRegisteredProviderFound":
+		return true
+	}
+	return false
+}
+
+// classifyAPIVersionProbeError classifies the error from a probe request for a
+// resource that does not exist. It returns true when the service serves the API
+// version. A 404 with a known not-found code counts as served. The function
+// returns all other errors, so that the caller fails and does not skip.
+func classifyAPIVersionProbeError(err error) (bool, error) {
+	if err == nil {
+		return true, nil
+	}
+	if IsAPIVersionNotServed(err) {
+		return false, nil
+	}
+	var respErr *azcore.ResponseError
+	if errors.As(err, &respErr) && respErr.StatusCode == http.StatusNotFound {
+		switch respErr.ErrorCode {
+		case coreapi.CloudErrorCodeResourceGroupNotFound, coreapi.CloudErrorCodeResourceNotFound, coreapi.CloudErrorCodeNotFound:
+			return true, nil
+		}
+	}
+	return false, fmt.Errorf("failed to probe the v20270201 API: %w", err)
+}
+
 type NonConformingClustersError struct {
 	clusters []string
 }
