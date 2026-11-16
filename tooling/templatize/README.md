@@ -53,3 +53,43 @@ target enforces the budget.
 
 Both targets use `--dev-mode` to validate one region. This controls regional
 coverage independently of budget enforcement.
+
+### Deployment stack scopes
+
+`make validate-config-pipelines` also runs `pipeline validate-stack-scopes`, which
+fails when two executions of the same cloud and environment would deploy the
+same `ARMStack` step into the same subscription and resource group.
+
+For every `ARMStack` step (except `operation: delete`), the check renders the
+resource group for every region the step executes in, following
+`executionConstraints` the way rollouts do, and for stamps 1 and 2 of stamped
+resource groups. Each region and stamp deploys its own deployment stack, so two
+executions that land in the same scope (the resource group, or the subscription
+for `deploymentLevel: Subscription`) manage the same resources with two stacks.
+When they run different commits, one stack deletes what the other one still
+deploys. For example, two regions of one geography listed for a step whose
+resource group is per geography:
+
+```yaml
+- name: kusto-infra
+  resourceGroup: '{{ .kusto.rg }}'   # hcp-kusto-<env>-<geo>
+  executionConstraints:
+  - environments: [prod]
+    regions: [eastus2, centralus]    # both render hcp-kusto-prod-us
+```
+
+To fix a collision, give the step one execution per scope: move it to its own
+resource group entry that targets the same resource group but lists a single
+region per environment in its `executionConstraints`, move it to a region- or
+stamp-scoped resource group, or keep it as `action: ARM`.
+
+The check compares scopes, not resource IDs, so it also flags a step whose
+executions deploy different resources (for example, names include the region).
+List such a step, or one where only one execution deploys anything, in
+`exemptions` in `cmd/pipeline/stackscopes/check.go` with the reason; the check
+then prints the collision as exempt instead of failing.
+
+The check reads the int/stg/prod environments from
+`config/config.msft.clouds-overlay.yaml`; stacks defined only outside this
+repository are not covered, and the local dev runner ignores
+`executionConstraints`.
