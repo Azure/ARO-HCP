@@ -32,7 +32,8 @@ DEEPCOPY_GEN="${DEEPCOPY_GEN:-deepcopy-gen}"
   github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi \
   github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/fleetapi \
   github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/kubeapplierapi \
-  github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/azureresourcesapi
+  github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/azureresourcesapi \
+  github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi
 
 # Post-process generated files.
 #
@@ -51,7 +52,8 @@ for f in \
   "${REPO_ROOT}/arohcp-cosmos-client/api/coreapi/zz_generated.deepcopy.go" \
   "${REPO_ROOT}/arohcp-cosmos-client/api/fleetapi/zz_generated.deepcopy.go" \
   "${REPO_ROOT}/arohcp-cosmos-client/api/kubeapplierapi/zz_generated.deepcopy.go" \
-  "${REPO_ROOT}/arohcp-cosmos-client/api/azureresourcesapi/zz_generated.deepcopy.go"; do
+  "${REPO_ROOT}/arohcp-cosmos-client/api/azureresourcesapi/zz_generated.deepcopy.go" \
+  "${REPO_ROOT}/arohcp-cosmos-client/api/billingapi/zz_generated.deepcopy.go"; do
 
   if [[ ! -f "${f}" ]]; then
     continue
@@ -92,7 +94,7 @@ for f in \
     "${f}"
 
   # Fix value-type time.Time fields.
-  for field in LastTransitionTime StartTime ExpirationTimestamp EndOfLifeTimestamp; do
+  for field in LastTransitionTime StartTime ExpirationTimestamp EndOfLifeTimestamp CreationTime; do
     os::util::sed \
       "s/in\.${field}\.DeepCopyInto(&out\.${field})/out.${field} = in.${field}/g" \
       "${f}"
