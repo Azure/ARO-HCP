@@ -48,6 +48,7 @@ Customer should create a cluster using v20260901preview API and verify cluster h
 FIPS Mode Support with v2026-09-01 API should create an HCP cluster with FIPS mode enabled via cryptoRestrictions property
 Customer should be able to create an HCP cluster and manage pull secrets
 Customer should be able to create an HCP cluster with back-level version 4.20
+Nodepool OS Disk Encryption should successfully provision a nodepool with a disk encryption set when the Reader role is added after creation
 Customer should be able to delete a nodepool
 Customer should upgrade a nodepool to a version without Cincinnati upgrade edge z-stream upgrade without Cincinnati edge in 4.20
 Customer should downgrade a nodepool version z-stream downgrade from 4.21.zLatest to 4.21.zPrevious
