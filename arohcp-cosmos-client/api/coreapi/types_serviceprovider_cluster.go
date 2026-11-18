@@ -95,7 +95,7 @@ type ServiceProviderClusterSpec struct {
 	// We will only explicitly set the fields we care about, but serialization may store additional empty fields.
 	// Once this contains the critical values, we will create it on management clusters.
 	// We may or may not choose to store the actual state in status.  We may choose to store the actual state independently.
-	// Written by: HostedClusterReleaseImagesManagement, IngressServingCertificateK8sResources, KubeAPIServerServingCertificateK8sResources, Control plane upgrade validation (future)
+	// Written by: HostedClusterReleaseImagesManagement, IngressServingCertificateK8sResources, KubeAPIServerServingCertificateK8sResources
 	DesiredHostedCluster *v1beta1.HostedCluster `json:"desiredHostedCluster,omitempty"`
 
 	// DesiredHostedClusterControlPlaneSize is the SRE-selected control plane
@@ -152,11 +152,8 @@ type ServiceProviderClusterSpecVersion struct {
 	DesiredVersion *semver.Version `json:"desired_version,omitempty"`
 
 	// AcceptedMinorVersion is the major.minor version accepted for control plane
-	// upgrades (for example, "4.20"). It remains unset until a validator accepts
-	// a minor version, so deploying the release writer alone has no effect.
-	// The validator also supplies the release image for the selected exact
-	// DesiredVersion in Spec.DesiredHostedCluster.Spec.Release.Image.
-	// Written by: Control plane upgrade validation (future)
+	// upgrades (for example, "4.20"). Acceptance is independent of exact
+	// payload resolution and does not indicate that an upgrade has completed.
 	AcceptedMinorVersion *string `json:"accepted_minor_version,omitempty"`
 
 	// DesiredVersionLastTransitionTime is when DesiredVersion last changed. It is

@@ -18,7 +18,14 @@ import (
 	"github.com/blang/semver/v4"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/fleetapi"
 )
+
+// HasActiveControlPlaneRolloutPin reports whether the rollout still selects its pinned version.
+func HasActiveControlPlaneRolloutPin(spec *fleetapi.ControlPlaneVersionRolloutSpec) bool {
+	pin := spec.PinnedVersion
+	return pin.ExactVersion != nil && (pin.UntilExactVersion == nil || spec.BestExactVersion == nil || !spec.BestExactVersion.GT(*pin.UntilExactVersion))
+}
 
 // FindLowestAndHighestClusterVersion returns (lowest, highest) *semver.Version from activeVersions.
 // When activeVersions is empty, it returns (nil, nil).

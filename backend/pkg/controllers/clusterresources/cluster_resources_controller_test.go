@@ -35,12 +35,10 @@ import (
 	utilsclock "k8s.io/utils/clock"
 	clocktesting "k8s.io/utils/clock/testing"
 	"k8s.io/utils/lru"
-	"k8s.io/utils/ptr"
 
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 
 	arohcpv1alpha1 "github.com/openshift-online/ocm-sdk-go/arohcp/v1alpha1"
-	"github.com/openshift/hypershift/api/hypershift/v1beta1"
 	hsv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
@@ -120,8 +118,7 @@ func newSPC(mcResourceID *azcorearm.ResourceID) *coreapi.ServiceProviderCluster 
 		},
 		Spec: coreapi.ServiceProviderClusterSpec{
 			ControlPlaneVersion: coreapi.ServiceProviderClusterSpecVersion{
-				DesiredVersion:       func() *semver.Version { v := semver.MustParse("4.19.15"); return &v }(),
-				AcceptedMinorVersion: ptr.To("4.19"),
+				DesiredVersion: func() *semver.Version { v := semver.MustParse("4.19.15"); return &v }(),
 			},
 			DesiredHostedCluster: &hsv1beta1.HostedCluster{
 				Spec: hsv1beta1.HostedClusterSpec{
@@ -251,71 +248,6 @@ func TestLegacyIngressDesireSuppression(test *testing.T) {
 	require.NotContains(test, desireNames, strings.ToLower(DesireNameKubeAPIServerServingCertSecretSync))
 	require.NotContains(test, desireNames, strings.ToLower(DesireNameKubeAPIServerServingCertSecretProviderClass))
 	require.Contains(test, desireNames, strings.ToLower("HostedCluster"))
-}
-
-func TestAcceptedReleaseInHostedClusterDesire(t *testing.T) {
-	for _, tt := range []struct {
-		name                 string
-		acceptedMinorVersion *string
-		desiredVersion       *semver.Version
-		wantImage            string
-	}{
-		{
-			name:           "unset accepted minor preserves Cluster Service release",
-			desiredVersion: ptr.To(semver.MustParse("4.20.2")),
-			wantImage:      "registry.example/old@sha256:abc",
-		},
-		{
-			name:                 "accepted minor replaces Cluster Service release",
-			acceptedMinorVersion: ptr.To("4.20"),
-			desiredVersion:       ptr.To(semver.MustParse("4.20.2")),
-			wantImage:            "registry.example/new@sha256:def",
-		},
-		{
-			name:                 "accepted minor covers later z-stream",
-			acceptedMinorVersion: ptr.To("4.20"),
-			desiredVersion:       ptr.To(semver.MustParse("4.20.3")),
-			wantImage:            "registry.example/new@sha256:def",
-		},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx := utils.ContextWithLogger(t.Context(), testr.New(t))
-			client := kubeappliercosmosstoragetesting.NewMockKubeApplierDBClient()
-			clients := kubeappliercosmosstoragetesting.NewMockKubeApplierDBClients()
-			clients.Register(testManagementClusterResourceID, client)
-			managementClusters := &fleetlistertesting.SliceManagementClusterLister{ManagementClusters: []*fleetapi.ManagementCluster{{CosmosMetadata: coreapi.CosmosMetadata{ResourceID: testManagementClusterResourceID}}}}
-			spc := newSPC(testManagementClusterResourceID)
-			spc.Spec.ControlPlaneVersion.AcceptedMinorVersion = tt.acceptedMinorVersion
-			spc.Spec.ControlPlaneVersion.DesiredVersion = tt.desiredVersion
-			spc.Spec.DesiredHostedCluster = &v1beta1.HostedCluster{Spec: v1beta1.HostedClusterSpec{
-				Release: v1beta1.Release{Image: "registry.example/new@sha256:def"},
-			}}
-			csClient := ocm.NewMockClusterServiceClientSpec(gomock.NewController(t))
-			csClient.EXPECT().GetClusterResources(gomock.Any(), gomock.Any()).Return(buildClusterResources(map[string]string{
-				"hosted": `{"apiVersion":"hypershift.openshift.io/v1beta1","kind":"HostedCluster","metadata":{"name":"test-cluster","namespace":"hc"},"spec":{"release":{"image":"registry.example/old@sha256:abc"}}}`,
-			}), nil)
-			syncer := &clusterResourcesController{
-				clusterLister:                &corelistertesting.SliceClusterLister{Clusters: []*coreapi.Cluster{newCluster()}},
-				serviceProviderClusterLister: &corelistertesting.SliceServiceProviderClusterLister{ServiceProviderClusters: []*coreapi.ServiceProviderCluster{spc}},
-				clustersServiceClient:        csClient,
-				kubeApplierDBClients:         clients,
-				applyDesireLister:            &kubeapplierlistertesting.DBApplyDesireLister{Clients: clients, Lister: managementClusters},
-				readDesireLister:             &kubeapplierlistertesting.DBReadDesireLister{Clients: clients, Lister: managementClusters},
-				resourcesCache:               lru.New(resourcesCacheCapacity),
-				clock:                        utilsclock.RealClock{},
-			}
-			require.NoError(t, syncer.SyncOnce(ctx, testKey()))
-			desires, err := syncer.applyDesireLister.ListForCluster(ctx, testSubscriptionID, testResourceGroupName, testClusterName)
-			require.NoError(t, err)
-			require.Len(t, desires, 1)
-			var hostedCluster unstructured.Unstructured
-			require.NoError(t, json.Unmarshal(desires[0].Spec.ServerSideApply.KubeContent.Raw, &hostedCluster))
-			image, found, err := unstructured.NestedString(hostedCluster.Object, "spec", "release", "image")
-			require.NoError(t, err)
-			require.True(t, found)
-			assert.Equal(t, tt.wantImage, image)
-		})
-	}
 }
 
 func TestSyncOnce(t *testing.T) {
@@ -1629,10 +1561,9 @@ func TestHostedClusterOverlayNotReadyDoesNotDelete(t *testing.T) {
 	_, err = crud.Create(ctx, staleDesire, nil)
 	require.NoError(t, err)
 
-	// SPC with overlay not ready: the desired minor is not accepted yet and the
-	// release image is not resolved, so the overlay returns ready=false.
+	// SPC with overlay not ready: DesiredHostedCluster.Spec.Release.Image nil -> overlay returns ready=false.
 	spc := newSPC(testManagementClusterResourceID)
-	spc.Spec.ControlPlaneVersion.AcceptedMinorVersion = nil
+	// Use empty release image to trigger not-ready path.
 	spc.Spec.DesiredHostedCluster.Spec.Release.Image = ""
 
 	cluster := newCluster()
@@ -1852,6 +1783,32 @@ func TestOverlayDesiredHostedClusterVersion(t *testing.T) {
 	c := &clusterResourcesController{}
 	ctx := utils.ContextWithLogger(context.Background(), logr.Discard())
 
+	t.Run("projects the previous accepted release and channel while the next minor is pending", func(t *testing.T) {
+		hc := newHostedCluster()
+		require.NoError(t, unstructured.SetNestedField(hc.Object, "stable-4.20", "spec", "channel"))
+		desired := &hsv1beta1.HostedCluster{Spec: hsv1beta1.HostedClusterSpec{
+			Release: hsv1beta1.Release{Image: releaseImage},
+			Channel: "stable-4.19",
+		}}
+		serviceProviderCluster := newSPC(desired)
+		acceptedMinor := "4.19"
+		requestedRelease := semver.MustParse("4.20.1")
+		serviceProviderCluster.Spec.ControlPlaneVersion.AcceptedMinorVersion = &acceptedMinor
+		serviceProviderCluster.Spec.ControlPlaneVersion.DesiredVersion = &requestedRelease
+		ready, err := c.overlayDesiredHostedClusterVersion(ctx, hc, serviceProviderCluster)
+		require.NoError(t, err)
+		require.True(t, ready)
+		channel, found, err := unstructured.NestedString(hc.Object, "spec", "channel")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, "stable-4.19", channel)
+		image, found, err := unstructured.NestedString(hc.Object, "spec", "release", "image")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, releaseImage, image)
+		assert.Equal(t, releaseImage, hc.GetAnnotations()[hsv1beta1.ForceUpgradeToAnnotation])
+	})
+
 	t.Run("not ready when DesiredHostedCluster is nil", func(t *testing.T) {
 		hc := newHostedCluster()
 		origImg, _, _ := unstructured.NestedString(hc.Object, "spec", "release", "image")
@@ -1915,10 +1872,8 @@ func TestOverlayDesiredHostedClusterVersion(t *testing.T) {
 		desired := &hsv1beta1.HostedCluster{}
 		desired.Spec.Release.Image = releaseImage
 		desired.Spec.ControlPlaneRelease = nil
-		spc := newSPC(desired)
-		spc.Spec.ControlPlaneVersion.AcceptedMinorVersion = ptr.To("4.19")
 
-		ready, err := c.overlayDesiredHostedClusterVersion(ctx, hc, spc)
+		ready, err := c.overlayDesiredHostedClusterVersion(ctx, hc, newSPC(desired))
 		require.NoError(t, err)
 		assert.True(t, ready)
 
@@ -1954,10 +1909,8 @@ func TestOverlayDesiredHostedClusterVersion(t *testing.T) {
 		hc.SetAnnotations(map[string]string{"example.com/keep": "yes"})
 		desired := &hsv1beta1.HostedCluster{}
 		desired.Spec.Release.Image = releaseImage
-		spc := newSPC(desired)
-		spc.Spec.ControlPlaneVersion.AcceptedMinorVersion = ptr.To("4.19")
 
-		ready, err := c.overlayDesiredHostedClusterVersion(ctx, hc, spc)
+		ready, err := c.overlayDesiredHostedClusterVersion(ctx, hc, newSPC(desired))
 		require.NoError(t, err)
 		assert.True(t, ready)
 		assert.Equal(t, "yes", hc.GetAnnotations()["example.com/keep"])
@@ -1975,10 +1928,8 @@ func TestOverlayDesiredHostedClusterVersion(t *testing.T) {
 		desired.Spec.Release.Image = releaseImage
 		desired.Spec.ControlPlaneRelease = nil
 		desired.SetAnnotations(map[string]string{hsv1beta1.ForceUpgradeToAnnotation: releaseImage})
-		spc := newSPC(desired)
-		spc.Spec.ControlPlaneVersion.AcceptedMinorVersion = ptr.To("4.19")
 
-		ready, err := c.overlayDesiredHostedClusterVersion(ctx, hc, spc)
+		ready, err := c.overlayDesiredHostedClusterVersion(ctx, hc, newSPC(desired))
 		require.NoError(t, err)
 		assert.True(t, ready)
 
@@ -2001,10 +1952,8 @@ func TestOverlayDesiredHostedClusterVersion(t *testing.T) {
 		desired := &hsv1beta1.HostedCluster{}
 		desired.Spec.Release.Image = releaseImage
 		desired.Spec.ControlPlaneRelease = &hsv1beta1.Release{Image: ""}
-		spc := newSPC(desired)
-		spc.Spec.ControlPlaneVersion.AcceptedMinorVersion = ptr.To("4.19")
 
-		ready, err := c.overlayDesiredHostedClusterVersion(ctx, hc, spc)
+		ready, err := c.overlayDesiredHostedClusterVersion(ctx, hc, newSPC(desired))
 		require.NoError(t, err)
 		assert.True(t, ready)
 		_, hasCP, _ := unstructured.NestedString(hc.Object, "spec", "controlPlaneRelease", "image")
