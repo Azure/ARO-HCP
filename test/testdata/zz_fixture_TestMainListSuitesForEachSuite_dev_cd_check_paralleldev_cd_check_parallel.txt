@@ -83,6 +83,31 @@ SRE can pause schedules to stop backup execution for an HCP cluster
 Customer should be able to create an HCP cluster and manage ImageDigestMirrors
 Customer should be able to create an HCP cluster with Image Registry not present
 Engineering want metrics from HCP to be present in Azure Monitor Workspace
+Deployment stack adoption adopts a pre-existing NSG into a deployment stack without altering it
+Deployment stack deletion-drift behavior recreates the NSG on re-apply (BypassStackOutOfSyncError=false, NSG still in template) after the managed NSG is deleted out of band
+Deployment stack deletion-drift behavior recreates the NSG on re-apply (BypassStackOutOfSyncError=true, NSG in template) after it is deleted out of band
+Deployment stack deletion-drift behavior converges on re-apply (BypassStackOutOfSyncError=false, NSG dropped from template) after it is deleted out of band
+Deployment stack deletion-drift behavior converges on re-apply (BypassStackOutOfSyncError=true, NSG dropped from template) after it is deleted out of band
+Deployment stack migration (moving a managed resource between stacks without impact) migrates an NSG from one stack to another without deleting or recreating it
+Deployment stack out-of-sync behavior re-applies (BypassStackOutOfSyncError=false) after a managed NSG is modified out of band, reconciling the drift
+Deployment stack out-of-sync behavior deletes (BypassStackOutOfSyncError=false) after a managed NSG is modified out of band (Deny None, drift tolerated on delete)
+Deployment stack out-of-sync behavior re-applies (BypassStackOutOfSyncError=true) after a managed NSG is modified out of band
+Deployment stack out-of-sync behavior deletes (BypassStackOutOfSyncError=true) after a managed NSG is modified out of band
+Deployment stack out-of-sync behavior re-applies after flipping to BypassStackOutOfSyncError=false then modifying the NSG out of band (Deny Settings None, drift tolerated on re-apply)
+Deployment stack out-of-sync behavior deletes after flipping to BypassStackOutOfSyncError=false then modifying the NSG out of band (Deny Settings None, drift tolerated on delete)
+Deployment stack out-of-sync behavior re-applies (BypassStackOutOfSyncError=false) even when the template matches the out-of-band value (Deny Settings None, drift tolerated on re-apply)
+Deployment stack out-of-sync behavior re-applies (BypassStackOutOfSyncError=true) with a template matching the out-of-band value
+Deployment stack out-of-sync behavior allows and observes an out-of-band NSG modification independent of BypassStackOutOfSyncError=false
+Deployment stack out-of-sync behavior allows and observes an out-of-band NSG modification independent of BypassStackOutOfSyncError=true
+Deployment stack reconcile behavior deletes a resource dropped from the template when the stack uses onUnmanage=delete
+Deployment stack reconcile behavior leaves a resource dropped from the template in place when the stack uses onUnmanage=detach
+Deployment stack reconcile behavior reconciles a pre-existing resource's rule description to the template on adoption (BypassStackOutOfSyncError=false, no recreation)
+Deployment stack reconcile behavior flattens a nested deployment in the same resource group (manages the leaf NSG, not the deployment)
+Deployment stack scope behavior allows a second deployment stack to declare the same resource with an identical template (no deny)
+Deployment stack scope behavior allows a second stack to overwrite the same resource with a different description (variant)
+Deployment stack scope behavior succeeds when an RG-scoped stack uses a nested deployment that references a pre-existing different RG, and it defines a new resource within it
+Deployment stack unmanage behavior deletes a stack-managed NSG when the stack (onUnmanage=delete) is deleted
+Deployment stack unmanage behavior leaves a stack-managed NSG in place when the stack (onUnmanage=detach) is deleted
 Customer should be able to list available HCP OpenShift versions and validate response content
 SRE should be able to perform alert processing rule CRUD operations
 Customer should be able to issue the default ingress serving certificate from Let's Encrypt using cert-manager with ACME DNS-01 challenges for cluster version 5.3
