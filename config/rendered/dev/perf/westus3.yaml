@@ -141,6 +141,7 @@ backend:
   backupScheduleState: Enabled
   clusterScopedIdentitiesConfig:
     roleSetName: dev
+  enableHostedClusterDataPlaneIdentityWriter: false
   exitOnPanic: true
   image:
     digest: ""
