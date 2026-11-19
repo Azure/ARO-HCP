@@ -136,3 +136,9 @@ alone does not establish teardown or crash-recovery correctness. The
 [recorded Azure response fixtures](../../backend/pkg/controllers/stackdesires/testdata/azure-errors/README.md)
 supply error-classification evidence for offline controller tests; they are not
 end-to-end cluster lifecycle validation or guarantees for every provider and scope.
+
+The general deployment-stack adoption behavior (a stack taking over a pre-existing
+resource declared with identical attributes, without mutation or recreate) is exercised
+end-to-end by [`test/e2e/deployment_stack_adoption.go`](../../test/e2e/deployment_stack_adoption.go)
+using a Network Security Group stand-in. This validates the stack mechanism itself, not
+role/deny-assignment-specific adoption, which still requires its own validation.
