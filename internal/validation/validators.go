@@ -152,6 +152,28 @@ func VersionMustBeAtLeastMajorMinor(ctx context.Context, op operation.Operation,
 	return nil
 }
 
+// EUSVersionMustBeOCP4EvenMinor rejects an eus channel-group version that is not an even-numbered
+// OpenShift 4.x minor line. EUS is published only for even 4.y minors (e.g. 4.20, 4.22), never for
+// odd minors or OCP 5.x, so any other version selects a channel that can never resolve.
+func EUSVersionMustBeOCP4EvenMinor(_ context.Context, _ operation.Operation, fldPath *field.Path, value, channelGroup *string) field.ErrorList {
+	if value == nil || len(*value) == 0 {
+		return nil
+	}
+	if channelGroup == nil || *channelGroup != metadataapi.ChannelGroupEus {
+		return nil
+	}
+
+	version, err := semver.ParseTolerant(*value)
+	if err != nil {
+		return field.ErrorList{field.Invalid(fldPath, value, err.Error())}
+	}
+	if version.Major != 4 || version.Minor%2 != 0 {
+		return field.ErrorList{field.Invalid(fldPath, value, "channel group \"eus\" supports only even-numbered 4.x minor versions (for example 4.20 or 4.22)")}
+	}
+
+	return nil
+}
+
 func VersionMayNotDecrease(_ context.Context, op operation.Operation, fldPath *field.Path, value, oldValue *string) field.ErrorList {
 	if value == nil {
 		return nil
