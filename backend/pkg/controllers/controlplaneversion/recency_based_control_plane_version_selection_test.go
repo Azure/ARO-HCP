@@ -75,11 +75,11 @@ func TestSelectControlPlaneVersionInstall(t *testing.T) {
 				},
 			},
 			offset:        1,
-			expectedError: "1 releases found in https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20, which is not enough for the requested 1 offset",
+			expectedError: "not enough releases in channel for requested offset: 1 releases found in https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20 for the requested 1 offset",
 		},
 		{
 			name:          "empty graph",
-			expectedError: "no releases found in https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20",
+			expectedError: "no releases found in channel: https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20",
 		},
 		{
 			// The channel graph lists prior-minor nodes; the offset must not spill
@@ -93,7 +93,7 @@ func TestSelectControlPlaneVersionInstall(t *testing.T) {
 				},
 			},
 			offset:        1,
-			expectedError: "1 releases found in https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20, which is not enough for the requested 1 offset",
+			expectedError: "not enough releases in channel for requested offset: 1 releases found in https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20 for the requested 1 offset",
 		},
 		{
 			// A graph with no node in the channel's own minor yields no releases,
@@ -105,7 +105,7 @@ func TestSelectControlPlaneVersionInstall(t *testing.T) {
 					makeNode("4.19.10"),
 				},
 			},
-			expectedError: "no releases found in https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20",
+			expectedError: "no releases found in channel: https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20",
 		},
 	}
 	for _, tt := range tests {

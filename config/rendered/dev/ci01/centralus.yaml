@@ -207,9 +207,9 @@ clustersService:
   deployDebugJobs: false
   environment: arohcpci01
   image:
-    digest: sha256:c15d66ac379cfc1159ee5a06b6c1485a5bd05522b9cca04b1fd5d49f3a4c3f91
-    registry: quay.io
-    repository: app-sre/aro-hcp-clusters-service
+    digest: sha256:e1625de3ba13657d26dbfc7ae0e903ff98c1227f20b2c438a8b5ded2cc4eb370
+    registry: arohcpsvcdev.azurecr.io
+    repository: cmarches/aro-hcp-clusters-service
   k8s:
     deploymentStrategy:
       rollingUpdate:
