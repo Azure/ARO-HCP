@@ -19,6 +19,9 @@ import (
 	"fmt"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
+	utilsclock "k8s.io/utils/clock"
 	"k8s.io/utils/ptr"
 
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
@@ -48,6 +51,11 @@ const ManagedResourceGroupControllerName = "EnsureManagedResourceGroup"
 // treating the in-progress state as an error.
 const managedResourceGroupProvisioningRequeueInterval = 10 * time.Second
 
+// Poll less frequently during deletion to reduce ARM calls and Cosmos writes
+// while waiting for the resource group to disappear. The shorter provisioning
+// interval helps avoid delaying cluster creation.
+const managedResourceGroupDeletionRequeueInterval = 30 * time.Second
+
 // managedResourceGroupSyncer ensures the cluster's managed resource group (MRG)
 // exists in Azure and reflects its state onto
 // ServiceProviderCluster.Status.AzureResources.ManagedResourceGroup.
@@ -69,10 +77,11 @@ type managedResourceGroupSyncer struct {
 	azureFPAClientBuilder        azureclient.FirstPartyApplicationClientBuilder
 
 	// enqueueAfter lets the syncer schedule a delayed re-processing of a cluster key
-	// (bypassing the workqueue's rate limiter) when Azure reports the managed resource
-	// group is still provisioning. It is wired from the controller in
-	// NewManagedResourceGroupController.
+	// (bypassing the workqueue's rate limiter) during provisioning and deletion.
+	// It is wired from the controller in NewManagedResourceGroupController.
 	enqueueAfter controllerutils.AfterEnqueuer
+
+	clock utilsclock.PassiveClock
 }
 
 var _ controllerutils.ClusterSyncer = (*managedResourceGroupSyncer)(nil)
@@ -98,6 +107,7 @@ func NewManagedResourceGroupController(
 		serviceProviderClusterLister: serviceProviderClusterLister,
 		subscriptionLister:           subscriptionLister,
 		azureFPAClientBuilder:        azureFPAClientBuilder,
+		clock:                        utilsclock.RealClock{},
 	}
 
 	controller := controllerutils.NewClusterWatchingController(
@@ -105,15 +115,15 @@ func NewManagedResourceGroupController(
 		resourcesDBClient,
 		informers,
 		kubeApplierInformers,
-		5*time.Minute,
+		time.Minute,
 		syncer,
 	)
 	controller.AddInterestingResource(coreapi.ClusterResourceType, "*")
 	controller.AddInterestingResource(coreapi.ServiceProviderClusterResourceType, coreapi.ServiceProviderClusterResourceName)
 	controller.AddInterestingResource(azcorearm.SubscriptionResourceType, "*")
 
-	// The syncer schedules its own fast requeue (via EnqueueAfter) when Azure reports the
-	// managed resource group is still provisioning, rather than relying on error-based
+	// The syncer schedules its own requeues (via EnqueueAfter) while Azure is still
+	// provisioning or deleting the resource group, rather than relying on error-based
 	// rate-limited requeue. genericWatchingController implements AfterEnqueuer; assert it here
 	// so a wiring regression fails loudly at startup.
 	if enqueuer, ok := controller.(controllerutils.AfterEnqueuer); ok {
@@ -125,7 +135,7 @@ func NewManagedResourceGroupController(
 	return controller
 }
 
-// NeedsWork reports whether SyncOnce has anything to do.
+// needsWork reports whether SyncOnce should query Azure now.
 //
 //   - While the cluster is being deleted there is work only while a reference is
 //     still set: we re-check Azure until the managed resource group is gone, then
@@ -133,16 +143,25 @@ func NewManagedResourceGroupController(
 //   - While the cluster is not being deleted there is work only until the managed
 //     resource group is confirmed as AzureResource; it is immutable, so once
 //     confirmed there is nothing new to observe.
-func (c *managedResourceGroupSyncer) NeedsWork(cluster *coreapi.Cluster, serviceProviderCluster *coreapi.ServiceProviderCluster) bool {
+func (c *managedResourceGroupSyncer) needsWork(cluster *coreapi.Cluster, serviceProviderCluster *coreapi.ServiceProviderCluster) bool {
 	managedResourceGroup := serviceProviderCluster.Status.AzureResources.ManagedResourceGroup
 	if cluster.ServiceProviderProperties.DeletionTimestamp != nil {
-		return managedResourceGroup.PendingAzureResource != nil || managedResourceGroup.AzureResource != nil
+		if managedResourceGroup.AzureResource == nil {
+			// A pending reference can only carry a provisioning deadline.
+			return managedResourceGroup.PendingAzureResource != nil
+		}
+	} else if managedResourceGroup.AzureResource != nil {
+		return false
 	}
-	return managedResourceGroup.AzureResource == nil
+
+	if recheck := serviceProviderCluster.Spec.EarliestRecheckTimesByController[ManagedResourceGroupControllerName]; recheck != nil && c.clock.Now().Before(recheck.Time) {
+		return false
+	}
+	return true
 }
 
 // SyncOnce reads the cluster and ServiceProviderCluster from the informer caches,
-// short-circuits via NeedsWork, and then dispatches to the deletion or
+// short-circuits via needsWork, and then dispatches to the deletion or
 // non-deletion (reconcile) path. The non-deletion path creates the resource group
 // when it is missing; deletion remains observe-only (Cluster Service owns it), unless the managed
 // resource group has been orphaned.
@@ -166,12 +185,12 @@ func (c *managedResourceGroupSyncer) SyncOnce(ctx context.Context, key controlle
 	}
 
 	// Short-circuit on the cheap lister reads before doing anything fallible.
-	if !c.NeedsWork(cluster, existingServiceProviderCluster) {
+	if !c.needsWork(cluster, existingServiceProviderCluster) {
 		return nil
 	}
 
 	if cluster.ServiceProviderProperties.DeletionTimestamp != nil {
-		return c.deleteManagedResourceGroup(ctx, cluster, existingServiceProviderCluster)
+		return c.deleteManagedResourceGroup(ctx, key, cluster, existingServiceProviderCluster)
 	}
 	return c.reconcileManagedResourceGroup(ctx, key, cluster, existingServiceProviderCluster)
 }
@@ -195,8 +214,7 @@ func (c *managedResourceGroupSyncer) SyncOnce(ctx context.Context, key controlle
 // separate, inline calls: validateManagedResourceGroup classifies ownership and provisioning
 // state without side effects, then — based on its result — this function itself either schedules
 // a requeue (in-progress state), returns an error (owned by another cluster, or a
-// failed/terminal state), or calls persistManagedResourceGroup to record it as AzureResource
-// (Succeeded). The requeue (EnqueueAfter) happens here, not inside a helper.
+// failed/terminal state), or records the confirmed reference (Succeeded).
 func (c *managedResourceGroupSyncer) reconcileManagedResourceGroup(ctx context.Context, key controllerutils.HCPClusterKey, cluster *coreapi.Cluster, existingServiceProviderCluster *coreapi.ServiceProviderCluster) error {
 	// A cluster should always have a managed resource group name recorded on its
 	// CustomerProperties. If it is empty, something is wrong upstream; return a hard
@@ -242,10 +260,9 @@ func (c *managedResourceGroupSyncer) reconcileManagedResourceGroup(ctx context.C
 			return err
 		}
 		if requeue {
-			c.enqueueAfter.EnqueueAfter(key, managedResourceGroupProvisioningRequeueInterval)
-			return nil
+			return c.scheduleRecheck(ctx, key, cluster, existingServiceProviderCluster, managedResourceGroupProvisioningRequeueInterval)
 		}
-		return c.persistManagedResourceGroup(ctx, cluster, existingServiceProviderCluster, managedResourceGroupID)
+		return c.confirmManagedResourceGroupReference(ctx, cluster, existingServiceProviderCluster, managedResourceGroupID)
 	case getErr != nil:
 		return utils.TrackError(fmt.Errorf("failed to get managed resource group %q: %w", managedResourceGroupID.Name, getErr))
 	default:
@@ -256,17 +273,16 @@ func (c *managedResourceGroupSyncer) reconcileManagedResourceGroup(ctx context.C
 			return err
 		}
 		if requeue {
-			c.enqueueAfter.EnqueueAfter(key, managedResourceGroupProvisioningRequeueInterval)
-			return nil
+			return c.scheduleRecheck(ctx, key, cluster, existingServiceProviderCluster, managedResourceGroupProvisioningRequeueInterval)
 		}
-		return c.persistManagedResourceGroup(ctx, cluster, existingServiceProviderCluster, managedResourceGroupID)
+		return c.confirmManagedResourceGroupReference(ctx, cluster, existingServiceProviderCluster, managedResourceGroupID)
 	}
 }
 
 // createManagedResourceGroup creates (or updates) the managed resource group in Azure with
 // the desired Location and ManagedBy = this cluster's ID, and returns the resulting resource
 // group. The caller is responsible for validating it (ownership + provisioning state) before
-// persisting it (see validateManagedResourceGroup / persistManagedResourceGroup).
+// persisting it (see validateManagedResourceGroup / confirmManagedResourceGroupReference).
 //
 // CreateOrUpdate is idempotent: if the resource group was created concurrently with a matching
 // ManagedBy, Azure returns it unchanged. A conflicting ManagedBy or Location (for example a
@@ -332,15 +348,15 @@ func validateManagedResourceGroup(cluster *coreapi.Cluster, managedResourceGroup
 	}
 }
 
-// persistManagedResourceGroup records the managed resource group as the confirmed AzureResource:
-// it clears the PendingAzureResource marker, sets AzureResource, and persists the change (a
-// no-op write when nothing changed). It performs no validation and no requeuing; callers must
-// validate with validateManagedResourceGroup first.
-func (c *managedResourceGroupSyncer) persistManagedResourceGroup(ctx context.Context, cluster *coreapi.Cluster, existingServiceProviderCluster *coreapi.ServiceProviderCluster, managedResourceGroupID *azcorearm.ResourceID) error {
+// confirmManagedResourceGroupReference records the confirmed AzureResource and
+// clears the pending marker and recheck deadline. Callers must verify ownership.
+// The provisioning path must also verify that creation has completed.
+func (c *managedResourceGroupSyncer) confirmManagedResourceGroupReference(ctx context.Context, cluster *coreapi.Cluster, existingServiceProviderCluster *coreapi.ServiceProviderCluster, managedResourceGroupID *azcorearm.ResourceID) error {
 	replacement := existingServiceProviderCluster.DeepCopy()
 	reference := &replacement.Status.AzureResources.ManagedResourceGroup
 	reference.PendingAzureResource = nil
 	reference.AzureResource = managedResourceGroupID
+	delete(replacement.Spec.EarliestRecheckTimesByController, ManagedResourceGroupControllerName)
 	_, err := c.persistIfChanged(ctx, cluster, existingServiceProviderCluster, replacement)
 	return utils.TrackError(err)
 }
@@ -349,8 +365,9 @@ func (c *managedResourceGroupSyncer) persistManagedResourceGroup(ctx context.Con
 // is being deleted and reflects its state so the cluster child-resources cleanup
 // gate can decide when it is safe to remove the ServiceProviderCluster document.
 //
-// NeedsWork guarantees a reference is still set when we reach here, so we derive the
-// managed resource group ID from that reference, query Azure and:
+// needsWork guarantees a reference is still set when we reach here, so we derive the
+// managed resource group ID from that reference, query Azure once the persisted
+// earliest recheck time has elapsed, and:
 //
 //   - not found: clear both references so the deletion gate opens.
 //   - other error: return the error so the gate stays closed until we can positively
@@ -362,11 +379,10 @@ func (c *managedResourceGroupSyncer) persistManagedResourceGroup(ctx context.Con
 //     AzureResource (ownership is already established on this path), then leave the reference
 //     in place so the gate stays closed. If Cluster Service deletion has completed and left the
 //     group orphaned, begin deleting it; otherwise Cluster Service owns the resource group's
-//     deletion. TODO: begin deletion.
-func (c *managedResourceGroupSyncer) deleteManagedResourceGroup(ctx context.Context, cluster *coreapi.Cluster, existingServiceProviderCluster *coreapi.ServiceProviderCluster) error {
+//     deletion. Persist the next recheck time and enqueue a delayed poll.
+func (c *managedResourceGroupSyncer) deleteManagedResourceGroup(ctx context.Context, key controllerutils.HCPClusterKey, cluster *coreapi.Cluster, existingServiceProviderCluster *coreapi.ServiceProviderCluster) error {
 	logger := utils.LoggerFromContext(ctx)
-
-	// A reference is guaranteed set here (see NeedsWork). Prefer the confirmed
+	// A reference is guaranteed set here (see needsWork). Prefer the confirmed
 	// AzureResource, falling back to the PendingAzureResource marker.
 	currentReference := existingServiceProviderCluster.Status.AzureResources.ManagedResourceGroup
 	managedResourceGroupID := currentReference.AzureResource
@@ -379,6 +395,7 @@ func (c *managedResourceGroupSyncer) deleteManagedResourceGroup(ctx context.Cont
 		return utils.TrackError(err)
 	}
 
+	logger.V(2).Info("polling managed resource group during cluster deletion", "managedResourceGroup", managedResourceGroupID.Name)
 	getResponse, getErr := rgClient.Get(ctx, managedResourceGroupID.Name, nil)
 	switch {
 	case isNotFound(getErr):
@@ -410,15 +427,15 @@ func (c *managedResourceGroupSyncer) deleteManagedResourceGroup(ctx context.Cont
 		// AzureResource no-op while the cluster is deleting, and the deletion gate treats
 		// pending and confirmed references identically.
 		if currentReference.AzureResource == nil {
-			if err := c.promoteManagedResourceGroupReferenceToConfirmed(ctx, cluster, existingServiceProviderCluster, managedResourceGroupID); err != nil {
-				return utils.TrackError(err)
-			}
+			// The SPC update re-enqueues this key so the next sync observes the confirmed reference.
+			return utils.TrackError(c.confirmManagedResourceGroupReference(ctx, cluster, existingServiceProviderCluster, managedResourceGroupID))
 		}
 
 		if getResponse.Properties == nil || getResponse.Properties.ProvisioningState == nil {
 			return utils.TrackError(fmt.Errorf("managed resource group %q has no provisioning state", managedResourceGroupID.Name))
 		}
 		provisioningState := *getResponse.Properties.ProvisioningState
+		deleting := provisioningState == string(armresources.ProvisioningStateDeleting)
 
 		// If Cluster Service deletion has completed and the managed resource group
 		// is still not in a deleting state, it has been orphaned and therefore we
@@ -426,7 +443,7 @@ func (c *managedResourceGroupSyncer) deleteManagedResourceGroup(ctx context.Cont
 		if cluster.ServiceProviderProperties.DeletionTimestamp != nil &&
 			cluster.ServiceProviderProperties.ClusterServiceDeletionTimestamp != nil &&
 			(cluster.ServiceProviderProperties.ClusterServiceID == nil || cluster.ServiceProviderProperties.ClusterServiceID.String() == "") &&
-			provisioningState != string(armresources.ProvisioningStateDeleting) {
+			!deleting {
 			logger.Info("deleting orphaned managed resource group", "managedResourceGroup", managedResourceGroupID.Name,
 				"managedBy", getResponse.ManagedBy, "provisioningState", provisioningState)
 			_, err := rgClient.BeginDelete(ctx, managedResourceGroupID.Name, nil)
@@ -443,28 +460,9 @@ func (c *managedResourceGroupSyncer) deleteManagedResourceGroup(ctx context.Cont
 			// on the next sync(s) the reference will be cleared once the MRG no longer exists.
 		}
 
-		// TODO: The above logic is only to remove orphaned managed resource groups
-		// while Cluster Service is still responsible for processing the deletion.
-		// Changes here are still required to move the responsibility of deleting the
-		// managed resource group to the RP.
-		return nil
+		// Cluster Service may not have started Azure deletion yet; bound GETs while waiting.
+		return c.scheduleRecheck(ctx, key, cluster, existingServiceProviderCluster, managedResourceGroupDeletionRequeueInterval)
 	}
-}
-
-// promoteManagedResourceGroupReferenceToConfirmed moves a pending managed resource group
-// reference to the confirmed AzureResource (clearing the pending marker) and persists the
-// change. Unlike persistManagedResourceGroup it makes no claim about the Azure provisioning
-// state; callers must have validated ownership (ManagedBy == this cluster) first. It is used
-// on the deletion path to record ownership for a resource group whose creation was confirmed
-// in Azure but never persisted as confirmed. persistIfChanged makes this a no-op write when
-// the reference is already confirmed.
-func (c *managedResourceGroupSyncer) promoteManagedResourceGroupReferenceToConfirmed(ctx context.Context, cluster *coreapi.Cluster, existingServiceProviderCluster *coreapi.ServiceProviderCluster, managedResourceGroupID *azcorearm.ResourceID) error {
-	replacement := existingServiceProviderCluster.DeepCopy()
-	reference := &replacement.Status.AzureResources.ManagedResourceGroup
-	reference.PendingAzureResource = nil
-	reference.AzureResource = managedResourceGroupID
-	_, err := c.persistIfChanged(ctx, cluster, existingServiceProviderCluster, replacement)
-	return utils.TrackError(err)
 }
 
 // clearManagedResourceGroupReferences clears both the pending and confirmed managed
@@ -476,8 +474,32 @@ func (c *managedResourceGroupSyncer) clearManagedResourceGroupReferences(ctx con
 	reference := &replacement.Status.AzureResources.ManagedResourceGroup
 	reference.PendingAzureResource = nil
 	reference.AzureResource = nil
+	delete(replacement.Spec.EarliestRecheckTimesByController, ManagedResourceGroupControllerName)
 	_, err := c.persistIfChanged(ctx, cluster, existingServiceProviderCluster, replacement)
 	return err
+}
+
+// scheduleRecheck persists the deadline before scheduling a poll. On an ETag
+// conflict, the informer delivers the newer SPC and the controller tries again.
+func (c *managedResourceGroupSyncer) scheduleRecheck(ctx context.Context, key controllerutils.HCPClusterKey, cluster *coreapi.Cluster, existing *coreapi.ServiceProviderCluster, interval time.Duration) error {
+	replacement := existing.DeepCopy()
+	if replacement.Spec.EarliestRecheckTimesByController == nil {
+		replacement.Spec.EarliestRecheckTimesByController = map[string]*metav1.Time{}
+	}
+	// Cosmos serializes metav1.Time at second precision. Round up so the
+	// persisted deadline does not allow a poll before the jittered interval.
+	deadline := metav1.NewTime(c.clock.Now().Add(wait.Jitter(interval, 0.5)).Truncate(time.Second).Add(time.Second))
+	replacement.Spec.EarliestRecheckTimesByController[ManagedResourceGroupControllerName] = &deadline
+	updated, err := c.persistIfChanged(ctx, cluster, existing, replacement)
+	if err != nil {
+		return err
+	}
+	// On an ETag conflict, persistIfChanged returns the existing SPC.
+	// Only schedule a delayed poll once the deadline has been persisted.
+	if updated != existing {
+		c.enqueueAfter.EnqueueAfter(key, deadline.Sub(c.clock.Now()))
+	}
+	return nil
 }
 
 // persistIfChanged replaces the ServiceProviderCluster when replacement differs
