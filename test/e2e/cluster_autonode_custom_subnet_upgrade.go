@@ -41,6 +41,8 @@ var _ = Describe("Customer", func() {
 		labels.RequireNothing, labels.Medium, labels.Slow, labels.Positive, labels.AroRpApiCompatible, labels.CreateCluster,
 		labels.MIContainers(1),
 		func(ctx context.Context) {
+			ensureCPOImageOverride()
+
 			tc := framework.NewTestContext()
 
 			By("checking that the v20270201 API is deployed before creating Azure resources")
