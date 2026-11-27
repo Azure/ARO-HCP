@@ -21,6 +21,8 @@ import (
 	"net/http"
 	"time"
 
+	utilsclock "k8s.io/utils/clock"
+
 	arohcpv1alpha1 "github.com/openshift-online/ocm-sdk-go/arohcp/v1alpha1"
 	ocmerrors "github.com/openshift-online/ocm-sdk-go/errors"
 
@@ -35,17 +37,30 @@ import (
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
 
+// readyExternalAuthDeletionGracePeriod is how long a Ready Cluster Service
+// ExternalAuth may remain after delete dispatch before that Ready is treated
+// as stuck. DeleteExternalAuth only means Cluster Service accepted the
+// request. A healthy delete leaves Ready briefly for uninstalling and then
+// 404; clearing ClusterServiceID on that first Ready observation would let
+// Cosmos delete the document while Cluster Service still owns the
+// ExternalAuth. After this grace, a persistent Ready with
+// ClusterServiceDeletionTimestamp set is the ARO-28935 stuck-delete case and
+// we clear ClusterServiceID to break the deadlock (AC: clear on Ready when
+// dispatch has completed).
+const readyExternalAuthDeletionGracePeriod = 2 * time.Minute
+
 // externalAuthClusterServiceIDClearer clears ClusterServiceID after the
-// cluster-service ExternalAuth itself has been confirmed gone. This runs
-// after the delete dispatch controller has already issued the delete
-// request (ClusterServiceDeletionTimestamp is set). We poll
-// cluster-service for the ExternalAuth and zero out the stored
-// ClusterServiceID only when CS returns 404. Ready or uninstalling means
-// Cluster Service still owns the ExternalAuth (and the IdP may still be
-// active); we wait. Stuck deletes are failed by
-// DeleteOperationCompletionDeadline on OperationExternalAuthDelete rather
-// than by clearing the ID while CS still reports Ready.
+// cluster-service ExternalAuth itself has been confirmed gone, or when CS
+// stays Ready past readyExternalAuthDeletionGracePeriod after dispatch
+// (ARO-28935). This runs after the delete dispatch controller has already
+// issued the delete request (ClusterServiceDeletionTimestamp is set). We
+// poll cluster-service and clear the stored ClusterServiceID when CS returns
+// 404, or when it still returns Ready after the grace period and DELETE was
+// accepted (or the accepted flag is unset on a pre-field document). Ready is
+// not treated as terminal when dispatch recorded that DELETE was not
+// accepted (parent-cluster uninstalling 400); that path waits for 404.
 type externalAuthClusterServiceIDClearer struct {
+	clock                utilsclock.PassiveClock
 	externalAuthLister   corelisters.ExternalAuthLister
 	resourcesDBClient    corecosmosstorage.ResourcesDBClient
 	clusterServiceClient ocm.ClusterServiceClientSpec
@@ -56,12 +71,14 @@ var _ controllerutils.ExternalAuthSyncer = (*externalAuthClusterServiceIDClearer
 const ExternalAuthDeletionClusterServiceIDClearerControllerName = "ExternalAuthDeletionClusterServiceIDClearer"
 
 func NewExternalAuthClusterServiceIDClearerController(
+	clock utilsclock.PassiveClock,
 	resourcesDBClient corecosmosstorage.ResourcesDBClient,
 	clusterServiceClient ocm.ClusterServiceClientSpec,
 	informers coreinformers.BackendInformers,
 ) controllerutils.Controller {
 	_, externalAuthLister := informers.ExternalAuths()
 	syncer := &externalAuthClusterServiceIDClearer{
+		clock:                clock,
 		externalAuthLister:   externalAuthLister,
 		resourcesDBClient:    resourcesDBClient,
 		clusterServiceClient: clusterServiceClient,
@@ -90,9 +107,13 @@ func (c *externalAuthClusterServiceIDClearer) NeedsWork(externalAuth *coreapi.Ex
 }
 
 // SyncOnce reads the ExternalAuth from cluster-service. ClusterServiceID is
-// cleared only when cluster-service reports 404. Ready means teardown has
-// not been observed yet (including the brief Ready window after an accepted
-// DELETE). Uninstalling and any other in-progress state also wait.
+// cleared when cluster-service reports 404, or when it still reports Ready
+// after readyExternalAuthDeletionGracePeriod from dispatch and DELETE was
+// accepted (or the accepted flag is unset on a pre-field document). Ready
+// inside that grace, or after an explicit non-accepted dispatch
+// (parent-cluster uninstalling 400), waits. Uninstalling (and any other
+// in-progress state) means cluster-service is still processing; we retry on
+// the next sync.
 func (c *externalAuthClusterServiceIDClearer) SyncOnce(ctx context.Context, key controllerutils.HCPExternalAuthKey) error {
 	logger := utils.LoggerFromContext(ctx)
 
@@ -135,13 +156,31 @@ func (c *externalAuthClusterServiceIDClearer) SyncOnce(ctx context.Context, key 
 	}
 
 	if clusterServiceExternalAuthIsReady(csExternalAuth) {
-		// Accepted DELETE is not completion. CS usually leaves Ready briefly
-		// before uninstalling then 404. A persistent Ready is a stuck delete;
-		// OperationExternalAuthDelete fails it via DeleteOperationCompletionDeadline.
-		logger.Info("cluster-service ExternalAuth still Ready after delete dispatch. Waiting for 404",
-			"clusterServiceID", csID.String(),
-			"clusterServiceDeletionTimestamp", externalAuth.ServiceProviderProperties.ClusterServiceDeletionTimestamp.Time)
-		return nil
+		if clusterServiceExternalAuthDeleteExplicitlyRejected(externalAuth) {
+			// Dispatch stamped ClusterServiceDeletionTimestamp because the parent
+			// cluster is uninstalling (400); CS never accepted DELETE for this
+			// ExternalAuth. Wait for 404 rather than dropping the ID while CS
+			// still owns the object. A nil flag is not rejection: those are
+			// in-flight documents dispatched before the field existed.
+			logger.Info("cluster-service ExternalAuth still Ready, DELETE was not accepted. Waiting for 404",
+				"clusterServiceID", csID.String())
+			return nil
+		}
+		if !c.readyExternalAuthDeletionGraceElapsed(externalAuth) {
+			// Accepted DELETE (or a pre-field dispatch) is not completion. CS
+			// usually leaves Ready for uninstalling before 404. The informer
+			// event from stamping the dispatch timestamp observes this Ready.
+			logger.Info("cluster-service ExternalAuth still Ready after delete dispatch. Waiting for async deletion to leave Ready",
+				"clusterServiceID", csID.String(),
+				"clusterServiceDeletionTimestamp", externalAuth.ServiceProviderProperties.ClusterServiceDeletionTimestamp.Time)
+			return nil
+		}
+		// CS stayed Ready for the full grace with ClusterServiceDeletionTimestamp
+		// set (ARO-28935). Clearing the ID unblocks ExternalAuthDeletionController
+		// so the ARM operation can complete instead of waiting forever.
+		logger.Info("cluster-service ExternalAuth still Ready after delete grace. Clearing ClusterServiceID",
+			"clusterServiceID", csID.String())
+		return c.clearClusterServiceID(ctx, externalAuthCRUD, externalAuth)
 	}
 
 	// ExternalAuth still exists in cluster-service in a non-Ready state
@@ -163,11 +202,32 @@ func (c *externalAuthClusterServiceIDClearer) clearClusterServiceID(ctx context.
 	return nil
 }
 
-// clusterServiceExternalAuthIsReady reports whether Cluster Service still
-// considers the ExternalAuth Ready. Ready is not deletion completion.
+// clusterServiceExternalAuthIsReady reports the Cluster Service state. Ready is
+// both the normal state before an accepted DELETE transitions to uninstalling
+// and the state Cluster Service keeps when a delete never finishes. A single
+// Ready observation is not completion; callers apply readyExternalAuthDeletionGracePeriod.
 func clusterServiceExternalAuthIsReady(csExternalAuth *arohcpv1alpha1.ExternalAuth) bool {
 	if csExternalAuth == nil {
 		return false
 	}
 	return csExternalAuth.Status().State().Value() == string(operationbase.ExternalAuthStateReady)
+}
+
+// readyExternalAuthDeletionGraceElapsed reports whether dispatch is old enough
+// that a still-Ready ExternalAuth is the stuck-delete case rather than an
+// asynchronous delete that has not left Ready yet.
+func (c *externalAuthClusterServiceIDClearer) readyExternalAuthDeletionGraceElapsed(externalAuth *coreapi.ExternalAuth) bool {
+	dispatchedAt := externalAuth.ServiceProviderProperties.ClusterServiceDeletionTimestamp
+	if dispatchedAt == nil {
+		return false
+	}
+	return c.clock.Since(dispatchedAt.Time) >= readyExternalAuthDeletionGracePeriod
+}
+
+// clusterServiceExternalAuthDeleteExplicitlyRejected reports that dispatch
+// recorded Cluster Service did not accept DELETE. A nil flag is left unset on
+// documents stamped before this field existed; those must not wait for 404.
+func clusterServiceExternalAuthDeleteExplicitlyRejected(externalAuth *coreapi.ExternalAuth) bool {
+	accepted := externalAuth.ServiceProviderProperties.ClusterServiceExternalAuthDeleteAccepted
+	return accepted != nil && !*accepted
 }
