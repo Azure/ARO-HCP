@@ -26,6 +26,8 @@ import (
 	"go.uber.org/mock/gomock"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clocktesting "k8s.io/utils/clock/testing"
+	"k8s.io/utils/ptr"
 
 	arohcpv1alpha1 "github.com/openshift-online/ocm-sdk-go/arohcp/v1alpha1"
 
@@ -45,6 +47,23 @@ func TestExternalAuthClusterServiceIDClearer_SyncOnce(t *testing.T) {
 		ea.ServiceProviderProperties.DeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-time.Hour)}
 		ea.ServiceProviderProperties.ClusterServiceDeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-30 * time.Minute)}
 	}
+	withAcceptedCSDeleteExternalAuthOptsFunc := func(ea *coreapi.ExternalAuth) {
+		withDeletionStampsExternalAuthOptsFunc(ea)
+		ea.ServiceProviderProperties.ClusterServiceExternalAuthDeleteAccepted = ptr.To(true)
+	}
+	withRecentAcceptedCSDeleteExternalAuthOptsFunc := func(ea *coreapi.ExternalAuth) {
+		ea.ServiceProviderProperties.DeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-time.Minute)}
+		ea.ServiceProviderProperties.ClusterServiceDeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-time.Second)}
+		ea.ServiceProviderProperties.ClusterServiceExternalAuthDeleteAccepted = ptr.To(true)
+	}
+	withRecentPreChangeDispatchExternalAuthOptsFunc := func(ea *coreapi.ExternalAuth) {
+		ea.ServiceProviderProperties.DeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-time.Minute)}
+		ea.ServiceProviderProperties.ClusterServiceDeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-time.Second)}
+	}
+	withRejectedCSDeleteExternalAuthOptsFunc := func(ea *coreapi.ExternalAuth) {
+		withDeletionStampsExternalAuthOptsFunc(ea)
+		ea.ServiceProviderProperties.ClusterServiceExternalAuthDeleteAccepted = ptr.To(false)
+	}
 
 	verifyClusterServiceIDUnchanged := func(t *testing.T, ctx context.Context, db *corecosmosstoragetesting.MockResourcesDBClient) {
 		t.Helper()
@@ -54,6 +73,13 @@ func TestExternalAuthClusterServiceIDClearer_SyncOnce(t *testing.T) {
 		require.NotNil(t, stored.ServiceProviderProperties.ClusterServiceID, "ClusterServiceID should not be nil")
 		assert.Equal(t, testExternalAuthCSIDStr, stored.ServiceProviderProperties.ClusterServiceID.String(),
 			"ClusterServiceID should be unchanged")
+	}
+	verifyClusterServiceIDCleared := func(t *testing.T, ctx context.Context, db *corecosmosstoragetesting.MockResourcesDBClient) {
+		t.Helper()
+		stored, err := db.HCPClusters(testSubscriptionID, testResourceGroupName).
+			ExternalAuth(testClusterName).Get(ctx, testExternalAuthName)
+		require.NoError(t, err)
+		assert.Nil(t, stored.ServiceProviderProperties.ClusterServiceID, "expected ClusterServiceID to be cleared")
 	}
 
 	testCases := []struct {
@@ -115,7 +141,55 @@ func TestExternalAuthClusterServiceIDClearer_SyncOnce(t *testing.T) {
 			verifyDB: verifyClusterServiceIDUnchanged,
 		},
 		{
-			name: "CS returns Ready after delete dispatch -- wait for 404",
+			name: "CS returns Ready within grace after accepted delete -- wait",
+			existingExternalAuth: newTestExternalAuth(t, func(ea *coreapi.ExternalAuth) {
+				withRecentAcceptedCSDeleteExternalAuthOptsFunc(ea)
+			}),
+			setupMockCSClient: func(mock *ocm.MockClusterServiceClientSpec) {
+				mock.EXPECT().
+					GetExternalAuth(gomock.Any(), metadataapi.Must(metadataapi.NewInternalID(testExternalAuthCSIDStr))).
+					Return(newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady)), nil)
+			},
+			verifyDB: verifyClusterServiceIDUnchanged,
+		},
+		{
+			name: "CS returns Ready after accepted delete and grace period -- clear ClusterServiceID (AC2)",
+			existingExternalAuth: newTestExternalAuth(t, func(ea *coreapi.ExternalAuth) {
+				withAcceptedCSDeleteExternalAuthOptsFunc(ea)
+			}),
+			setupMockCSClient: func(mock *ocm.MockClusterServiceClientSpec) {
+				mock.EXPECT().
+					GetExternalAuth(gomock.Any(), metadataapi.Must(metadataapi.NewInternalID(testExternalAuthCSIDStr))).
+					Return(newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady)), nil)
+			},
+			verifyDB: verifyClusterServiceIDCleared,
+		},
+		{
+			name: "CS returns Ready after parent-cluster uninstall dispatch -- wait",
+			existingExternalAuth: newTestExternalAuth(t, func(ea *coreapi.ExternalAuth) {
+				withRejectedCSDeleteExternalAuthOptsFunc(ea)
+			}),
+			setupMockCSClient: func(mock *ocm.MockClusterServiceClientSpec) {
+				mock.EXPECT().
+					GetExternalAuth(gomock.Any(), metadataapi.Must(metadataapi.NewInternalID(testExternalAuthCSIDStr))).
+					Return(newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady)), nil)
+			},
+			verifyDB: verifyClusterServiceIDUnchanged,
+		},
+		{
+			name: "CS returns Ready within grace after pre-change dispatch -- wait",
+			existingExternalAuth: newTestExternalAuth(t, func(ea *coreapi.ExternalAuth) {
+				withRecentPreChangeDispatchExternalAuthOptsFunc(ea)
+			}),
+			setupMockCSClient: func(mock *ocm.MockClusterServiceClientSpec) {
+				mock.EXPECT().
+					GetExternalAuth(gomock.Any(), metadataapi.Must(metadataapi.NewInternalID(testExternalAuthCSIDStr))).
+					Return(newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady)), nil)
+			},
+			verifyDB: verifyClusterServiceIDUnchanged,
+		},
+		{
+			name: "CS returns Ready after pre-change dispatch and grace period -- clear ClusterServiceID (AC2)",
 			existingExternalAuth: newTestExternalAuth(t, func(ea *coreapi.ExternalAuth) {
 				withDeletionStampsExternalAuthOptsFunc(ea)
 			}),
@@ -124,7 +198,7 @@ func TestExternalAuthClusterServiceIDClearer_SyncOnce(t *testing.T) {
 					GetExternalAuth(gomock.Any(), metadataapi.Must(metadataapi.NewInternalID(testExternalAuthCSIDStr))).
 					Return(newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady)), nil)
 			},
-			verifyDB: verifyClusterServiceIDUnchanged,
+			verifyDB: verifyClusterServiceIDCleared,
 		},
 		{
 			name: "CS returns 404 -- clear ClusterServiceID",
@@ -136,13 +210,7 @@ func TestExternalAuthClusterServiceIDClearer_SyncOnce(t *testing.T) {
 					GetExternalAuth(gomock.Any(), metadataapi.Must(metadataapi.NewInternalID(testExternalAuthCSIDStr))).
 					Return(nil, fakeOCMNotFoundError())
 			},
-			verifyDB: func(t *testing.T, ctx context.Context, db *corecosmosstoragetesting.MockResourcesDBClient) {
-				t.Helper()
-				stored, err := db.HCPClusters(testSubscriptionID, testResourceGroupName).
-					ExternalAuth(testClusterName).Get(ctx, testExternalAuthName)
-				require.NoError(t, err)
-				assert.Nil(t, stored.ServiceProviderProperties.ClusterServiceID, "expected ClusterServiceID to be cleared")
-			},
+			verifyDB: verifyClusterServiceIDCleared,
 		},
 		{
 			name: "CS returns one of the not handled errors -- propagated, no clear",
@@ -185,6 +253,7 @@ func TestExternalAuthClusterServiceIDClearer_SyncOnce(t *testing.T) {
 			}
 
 			syncer := &externalAuthClusterServiceIDClearer{
+				clock:                clocktesting.NewFakePassiveClock(fixedNow),
 				externalAuthLister:   &corelistertesting.SliceExternalAuthLister{ExternalAuths: externalAuthsForLister},
 				resourcesDBClient:    mockResourcesDBClient,
 				clusterServiceClient: mockCSClient,

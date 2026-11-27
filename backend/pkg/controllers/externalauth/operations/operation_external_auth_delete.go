@@ -197,12 +197,12 @@ func (c *operationExternalAuthDelete) externalAuthDeletionOperationState(ctx con
 
 	csExternalAuthStatus := csExternalAuth.Status()
 
-	// Ready means Cluster Service still owns the ExternalAuth (IdP may still
-	// be active). Wait for uninstalling/404; do not treat Ready as completion.
-	// Stuck Ready is failed via DeleteOperationCompletionDeadline.
+	// Ready may be the brief post-DELETE window or the ARO-28935 stuck case.
+	// The ID clearer clears ClusterServiceID on 404 or Ready-past-grace; once
+	// the Cosmos document is deleted this controller marks the operation Succeeded.
 	if csExternalAuthStatus.State().Value() == string(operationbase.ExternalAuthStateReady) {
-		logger.Info("cluster-service ExternalAuth in Ready state. Waiting for cluster-service deletion to leave Ready")
-		return operationbase.NewOperationState(operation.Status, "Waiting for cluster-service external auth deletion"), nil
+		logger.Info("cluster-service ExternalAuth in Ready state. Waiting until Cosmos ExternalAuth document is deleted.")
+		return operationbase.NewOperationState(operation.Status, "Waiting for external auth document deletion"), nil
 	}
 
 	newOperationStatus, newOperationError, err := operationbase.ConvertExternalAuthStatus(operation, csExternalAuthStatus)
