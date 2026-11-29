@@ -5,8 +5,10 @@ package toolchain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	gh "github.com/google/go-github/v69/github"
@@ -59,11 +61,8 @@ func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeT
 	if err != nil {
 		return empty, fmt.Errorf("open publication checkout: %w", err)
 	}
-	if _, err := repo.NativeGit(ctx, nil, "", "-c", "credential.helper=!gh auth git-credential", "push", "https://github.com/"+plan.Repo+".git", head+":refs/heads/"+branch); err != nil {
-		return empty, fmt.Errorf("push verified Go candidate: %w", err)
-	}
 	marker := "<!-- depctl-go-toolchain:" + plan.Target + " -->"
-	receipt, err := client.Publish(ctx, automation.PublicationRequest{
+	receipt, err := publishPushedCandidate(ctx, repo, "https://github.com/"+plan.Repo+".git", api, client.Publish, automation.PublicationRequest{
 		HeadRepository: plan.Repo, HeadRef: branch, ExpectedHead: head, BaseRef: "main", ExpectedBase: plan.BaseSHA,
 		Actor: actor, Marker: marker, Title: "fix(toolchain): bump Go to " + plan.Target,
 		Body:          "### What\n\nBumps the Go compiler pins to " + plan.Target + ".\n\n### Testing\n\nThe candidate passes regeneration and repository checks with the target compiler.\n\n" + marker,
@@ -85,4 +84,31 @@ func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeT
 		}
 	}
 	return receipt, nil
+}
+
+// PublishPushedCandidate cleans up the candidate branch on publication failure only if it has no PR.
+func publishPushedCandidate(ctx context.Context, repo *repository.Repo, remote string, api *gh.Client, publish func(context.Context, automation.PublicationRequest) (automation.Receipt, error), request automation.PublicationRequest) (automation.Receipt, error) {
+	ref := "refs/heads/" + request.HeadRef
+	if _, err := repo.NativeGit(ctx, nil, "", "-c", "credential.helper=!gh auth git-credential", "push", "--force-with-lease="+ref+":", remote, request.ExpectedHead+":"+ref); err != nil {
+		return automation.Receipt{}, fmt.Errorf("push verified Go candidate: %w", err)
+	}
+	receipt, err := publish(ctx, request)
+	if err == nil || receipt.Number != 0 {
+		return receipt, err
+	}
+	owner, name, _ := strings.Cut(request.HeadRepository, "/")
+	pulls, response, readErr := api.PullRequests.List(ctx, owner, name, &gh.PullRequestListOptions{
+		State: "all", Head: owner + ":" + request.HeadRef, ListOptions: gh.ListOptions{PerPage: 1},
+	})
+	if readErr != nil {
+		return receipt, errors.Join(err, fmt.Errorf("check candidate branch PRs before cleanup: %w", readErr))
+	}
+	if pulls == nil || len(pulls) != 0 || response.NextPage != 0 {
+		return receipt, err
+	}
+	// The lease prevents deletion if the branch no longer points at our candidate.
+	if _, deleteErr := repo.NativeGit(ctx, nil, "", "-c", "credential.helper=!gh auth git-credential", "push", "--force-with-lease="+ref+":"+request.ExpectedHead, remote, ":"+ref); deleteErr != nil {
+		return receipt, errors.Join(err, fmt.Errorf("clean up unpublished candidate branch: %w", deleteErr))
+	}
+	return receipt, err
 }

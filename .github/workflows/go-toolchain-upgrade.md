@@ -25,6 +25,8 @@ safe-outputs:
   noop:
     report-as-issue: false
 jobs:
+  agent:
+    if: ${{ !cancelled() && (needs.upgrade.result == 'failure' || needs.upgrade.result == 'success') }}
   upgrade:
     name: Prepare a verified Go patch draft
     needs: []

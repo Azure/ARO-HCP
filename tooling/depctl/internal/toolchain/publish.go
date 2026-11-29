@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 )
@@ -54,7 +55,7 @@ func RecheckPublication(ctx context.Context, root string, plan Plan) error {
 	if err != nil {
 		return fmt.Errorf("recheck compiler builders: %w", err)
 	}
-	if len(fresh) != len(plan.Builders) || !slices.Equal(configs, plan.ReleaseConfigs) {
+	if len(fresh) != len(plan.Builders) || !slices.EqualFunc(configs, plan.ReleaseConfigs, sameReleaseConfig) {
 		return blockedf("compiler builder inventory changed")
 	}
 	for i, prior := range plan.Builders {
@@ -63,6 +64,21 @@ func RecheckPublication(ctx context.Context, root string, plan Plan) error {
 		}
 	}
 	return draftNotificationsSafe(ctx)
+}
+
+// SameReleaseConfig compares the source path and content while preserving revision metadata for audit.
+func sameReleaseConfig(fresh, prior string) bool {
+	freshRef, freshDigest, ok := strings.Cut(fresh, "#sha256:")
+	if !ok {
+		return false
+	}
+	priorRef, priorDigest, ok := strings.Cut(prior, "#sha256:")
+	if !ok || freshDigest != priorDigest {
+		return false
+	}
+	freshPath, _, _ := strings.Cut(freshRef, "@")
+	priorPath, priorRevision, ok := strings.Cut(priorRef, "@")
+	return ok && freshPath == priorPath && publicationSHA.MatchString(priorRevision)
 }
 
 // PublicationCandidate checks the candidate is one clean commit on the exact trusted base.
