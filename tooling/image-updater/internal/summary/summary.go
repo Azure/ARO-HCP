@@ -60,32 +60,51 @@ const htmlTemplate = `<!DOCTYPE html>
 <title>Image updater summary</title>
 <style>
 :root{color-scheme:light dark}
-body{box-sizing:border-box;margin:0;padding:0 10px 2px;max-width:64rem;font-family:system-ui,sans-serif;font-size:11px;line-height:1.25;color:#1f2328;background:#fff}
-.meta{margin:4px 0 2px;color:#59636e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-table{border-collapse:collapse;margin:2px 0 0;width:100%}
-th,td{padding:0 8px;text-align:left;border-bottom:1px solid #d1d9e0;white-space:nowrap}
-td.name{white-space:normal}
-thead th{background:#f6f8fa;font-weight:600}
-code{font-family:ui-monospace,monospace;font-size:11px;line-height:1.2}
-a{color:#0969da}
+body{box-sizing:border-box;margin:0;padding:12px 16px;max-width:72rem;font-family:system-ui,sans-serif;font-size:13px;line-height:1.4;color:#1f2328;background:#fff}
+.meta{display:flex;flex-wrap:wrap;gap:4px 18px;margin:0 0 10px;color:#59636e;font-size:12px}
+.meta code{font-size:12px}
+table{border-collapse:collapse;width:100%;margin:0}
+th{padding:5px 10px;text-align:left;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:#59636e;border-bottom:1px solid #d0d7de}
+td{padding:4px 10px;text-align:left;border-bottom:1px solid #e6eaef;white-space:nowrap}
+tbody tr:last-child td{border-bottom:0}
+td.name{font-weight:600;white-space:normal}
+code{font-family:ui-monospace,monospace;font-size:12px}
+.badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:600}
+.badge.ok{background:#dafbe1;color:#1a7f37}
+.badge.muted{background:#eaeef2;color:#57606a}
+a{color:#0969da;text-decoration:none}
+a:hover{text-decoration:underline}
 @media (prefers-color-scheme: dark){
 body{color:#e6edf3;background:#0d1117}
 .meta{color:#9198a1}
-th,td{border-color:#3d444d}
-thead th{background:#151b23}
+th{color:#9198a1;border-color:#30363d}
+td{border-color:#21262d}
+.badge.ok{background:#12261e;color:#3fb950}
+.badge.muted{background:#21262d;color:#9198a1}
 a{color:#4493f8}
 }
 </style>
 </head>
 <body>
-<p class="meta">{{.Branch}} at <code>{{short .Revision}}</code> · {{.TemplatizeSource}} · components changed: {{.UpdatedComponents}} · generated {{.GeneratedAt}}{{if .PullRequest.URL}} · <a href="{{.PullRequest.URL}}">pull request #{{.PullRequest.Number}}</a> at <code>{{short .PullRequest.HeadSHA}}</code>{{end}}{{if .JobURL}} · <a href="{{.JobURL}}">job log</a>{{end}}</p>
+<div class="meta">
+<span>{{.Branch}} at <code>{{short .Revision}}</code></span>
+<span>{{.TemplatizeSource}}</span>
+<span><strong>{{.UpdatedComponents}}</strong> components changed</span>
+<span>generated {{.GeneratedAt}}</span>
+{{- if .PullRequest.URL}}
+<span>pull request <a href="{{.PullRequest.URL}}">#{{.PullRequest.Number}}</a> at <code>{{short .PullRequest.HeadSHA}}</code></span>
+{{- end}}
+{{- if .JobURL}}
+<span><a href="{{.JobURL}}">job log</a></span>
+{{- end}}
+</div>
 <table>
 <thead>
 <tr><th>Component</th><th>Old digest</th><th>New digest</th><th class="tag">Tag</th><th class="date">Date</th><th>Status</th></tr>
 </thead>
 <tbody>
 {{- range .Updates}}
-<tr><td class="name">{{.Name}}</td><td class="digest"><code>{{short .OldDigest}}</code></td><td class="digest"><code>{{short .NewDigest}}</code></td><td class="tag">{{.Tag}}</td><td class="date">{{.Date}}</td><td>{{.Status}}</td></tr>
+<tr><td class="name">{{.Name}}</td><td class="digest"><code>{{short .OldDigest}}</code></td><td class="digest"><code>{{short .NewDigest}}</code></td><td class="tag">{{.Tag}}</td><td class="date">{{.Date}}</td><td>{{if eq .Status "updated"}}<span class="badge ok">updated</span>{{else}}<span class="badge muted">{{.Status}}</span>{{end}}</td></tr>
 {{- end}}
 </tbody>
 </table>
