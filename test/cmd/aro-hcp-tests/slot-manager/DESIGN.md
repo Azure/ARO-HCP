@@ -174,18 +174,25 @@ the acquired region; they must not select it again.
 
 Candidate pools come from one of two mutually exclusive routes. The legacy route
 filters by `--allowed-subscriptions` and `--allowed-locations`. The selector
-route is chosen by the explicit presence of `--pool-selector` or
-`--placement-region` (or `POOL_SELECTOR` / `PLACEMENT_REGION`, each replaced by a
-nonempty `MULTISTAGE_PARAM_OVERRIDE_<name>`), even when empty. An empty selector
-selects every pool in the environment. The selector is a Kubernetes-style label
-selector (`=`, `==`, `!=`, `in`, `notin`, existence) scoped to the resolved
-environment. It matches the reserved `pool.name` label and optional pool
-`labels` whose keys use the `slots.aro-hcp.azure.com/` prefix; unknown keys are
-rejected, and `!=`/`notin` match pools that lack the key. `--placement-region` is
-a hard runtime region: it filters pools in fixed-region environments and is
-validated against the permitted regions in weighted and runtime-selected ones.
-The selector route rejects `--allowed-subscriptions`, `--allowed-locations`, and
-a second placement source (`MULTISTAGE_PARAM_OVERRIDE_LOCATION`).
+route is chosen by an explicitly supplied `--pool-selector` or
+`--placement-region` flag, even when empty, or by a nonempty `POOL_SELECTOR` /
+`PLACEMENT_REGION` environment value. Each environment value is replaced by a
+nonempty `MULTISTAGE_PARAM_OVERRIDE_<name>`. An empty environment value means
+"not set", because CI injects declared step environment variables even when they
+are empty. An empty selector selects every pool in the environment. The selector
+is a Kubernetes-style label selector (`=`, `==`, `!=`, `in`, `notin`,
+existence) scoped to the resolved environment. It matches the reserved
+`pool.name` label and optional pool `labels` whose keys use the
+`slots.aro-hcp.azure.com/` prefix; unknown keys are rejected, and `!=`/`notin`
+match pools that lack the key. `--placement-region` is a hard runtime region. In
+fixed-region environments it filters pools by region. In weighted environments
+it must be one of the declared regions, and the weights are not consulted. In
+runtime-selected environments it is accepted as given: the permitted regions for
+PROD, STG and INT are maintained outside slot-manager, so validating them here
+would duplicate that list, and the consumer is responsible for supplying a
+region its environment supports. The selector route rejects
+`--allowed-subscriptions`, `--allowed-locations`, and a second placement source
+(`MULTISTAGE_PARAM_OVERRIDE_LOCATION`).
 
 Every pool requires `slot_assets.e2e_identities`; missing or null is invalid.
 `slot_assets` entries for other kinds are opt-in, and their presence makes them

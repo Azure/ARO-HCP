@@ -93,16 +93,76 @@ environments:
           e2e_identities: {allocation: dedicated, resource_group_prefix: msi-b, resource_group_count: 1}
 `
 
+const selectorPlanRegionModeCatalogYAML = `version: 2
+environments:
+  weighted:
+    deployment_environment: {name: ci02}
+    pools:
+      - name: weighted-a
+        subscriptions: {e2e: weighted-sub-a}
+        region_mode: weighted
+        regions: [westus3, centralus]
+        resource_type: weighted-a
+        slot_count: 1
+        slot_assets:
+          e2e_identities: {allocation: dedicated, provisioning_region: westus3, resource_group_prefix: msi-wa, resource_group_count: 1}
+      - name: weighted-b
+        subscriptions: {e2e: weighted-sub-b}
+        region_mode: weighted
+        regions: [westus3, centralus]
+        resource_type: weighted-b
+        slot_count: 1
+        slot_assets:
+          e2e_identities: {allocation: dedicated, provisioning_region: westus3, resource_group_prefix: msi-wb, resource_group_count: 1}
+  runtime:
+    deployment_environment: {name: prod}
+    pools:
+      - name: runtime-a
+        subscriptions: {e2e: runtime-sub}
+        region: uksouth
+        region_mode: runtime-selected
+        resource_type: runtime-a
+        slot_count: 1
+        slot_assets:
+          e2e_identities: {allocation: dedicated, resource_group_prefix: msi-ra, resource_group_count: 1}
+`
+
 func TestNewPlanPoolSelector(t *testing.T) {
 	t.Parallel()
 	slotCatalog := loadCatalogFromYAML(t, selectorPlanCatalogYAML)
 
 	for _, test := range []struct {
-		name      string
-		mutate    func(*PlanInput)
-		wantPools []string
-		wantErr   string
+		name        string
+		catalogYAML string
+		environment string
+		mutate      func(*PlanInput)
+		wantPools   []string
+		wantRegion  string
+		wantErr     string
 	}{
+		{
+			name:        "weighted placement must be a declared region and bypasses the weights",
+			catalogYAML: selectorPlanRegionModeCatalogYAML,
+			environment: "weighted",
+			mutate:      func(in *PlanInput) { in.PlacementRegion = "centralus" },
+			wantPools:   []string{"weighted-a", "weighted-b"},
+			wantRegion:  "centralus",
+		},
+		{
+			name:        "weighted placement outside the declared regions",
+			catalogYAML: selectorPlanRegionModeCatalogYAML,
+			environment: "weighted",
+			mutate:      func(in *PlanInput) { in.PlacementRegion = "australiaeast" },
+			wantErr:     "is not allowed for weighted environment",
+		},
+		{
+			name:        "runtime-selected placement is accepted as given",
+			catalogYAML: selectorPlanRegionModeCatalogYAML,
+			environment: "runtime",
+			mutate:      func(in *PlanInput) { in.PlacementRegion = "eastus2" },
+			wantPools:   []string{"runtime-a"},
+			wantRegion:  "eastus2",
+		},
 		{
 			name:      "explicit empty selector selects every pool",
 			mutate:    func(in *PlanInput) { in.PoolSelectorSet = true },
@@ -114,9 +174,10 @@ func TestNewPlanPoolSelector(t *testing.T) {
 			wantPools: []string{"dev-a"},
 		},
 		{
-			name:      "placement region alone selects the route and filters fixed pools",
-			mutate:    func(in *PlanInput) { in.PlacementRegion = "eastus2" },
-			wantPools: []string{"dev-b"},
+			name:       "placement region alone selects the route and filters fixed pools",
+			mutate:     func(in *PlanInput) { in.PlacementRegion = "eastus2" },
+			wantPools:  []string{"dev-b"},
+			wantRegion: "eastus2",
 		},
 		{
 			name: "placement region and selector combine",
@@ -166,12 +227,21 @@ func TestNewPlanPoolSelector(t *testing.T) {
 				in.PoolSelectorSet = true
 				in.SelectedLocation = "eastus2"
 			},
-			wantPools: []string{"dev-b"},
+			wantPools:  []string{"dev-b"},
+			wantRegion: "eastus2",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			in := PlanInput{Catalog: slotCatalog, Environment: "dev"}
+			testCatalog := slotCatalog
+			if test.catalogYAML != "" {
+				testCatalog = loadCatalogFromYAML(t, test.catalogYAML)
+			}
+			environment := test.environment
+			if environment == "" {
+				environment = "dev"
+			}
+			in := PlanInput{Catalog: testCatalog, Environment: environment}
 			test.mutate(&in)
 			plan, err := NewPlan(in)
 			if test.wantErr != "" {
@@ -189,6 +259,9 @@ func TestNewPlanPoolSelector(t *testing.T) {
 			}
 			if !slices.Equal(got, test.wantPools) {
 				t.Fatalf("candidate pools = %v, want %v", got, test.wantPools)
+			}
+			if plan.RegionSelection.RuntimeRegion != test.wantRegion {
+				t.Fatalf("runtime region = %q, want %q", plan.RegionSelection.RuntimeRegion, test.wantRegion)
 			}
 		})
 	}
