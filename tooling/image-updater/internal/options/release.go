@@ -239,13 +239,16 @@ func (v *ValidatedReleaseOptions) Complete(_ context.Context) (*CompletedRelease
 				if err != nil {
 					return nil, fmt.Errorf("filter the %s bundle: %w", v.Bundle, err)
 				}
+				if err := validateTargetsInsideRepo(filtered, v.Repo); err != nil {
+					return nil, err
+				}
 				prepared, err := buildUpdater(filtered, false, false, updatesPath, "json")
 				if err != nil {
 					return nil, err
 				}
 				return releaseUpdater{updater: prepared}, nil
 			},
-			Renderer:  makeRenderer{repo: v.Repo},
+			Renderer:  makeRenderer{repo: v.Repo, prebuilt: v.Prebuilt},
 			Publisher: publishCommand{headRepo: v.HeadRepo, token: token},
 		},
 	}}, nil
@@ -316,17 +319,22 @@ func (r releaseUpdater) Update(ctx context.Context) error {
 }
 
 // makeRenderer runs the repository render targets.
-type makeRenderer struct{ repo string }
+type makeRenderer struct {
+	repo     string
+	prebuilt bool
+}
 
 // Render runs the render targets in order.
 func (m makeRenderer) Render(ctx context.Context) error {
 	for _, args := range [][]string{
 		{"yamlfmt"},
-		{"update-helm-fixtures"},
 		{"-C", "config", "materialize"},
 	} {
 		command := exec.CommandContext(ctx, "make", args...)
 		command.Dir = m.repo
+		if m.prebuilt && args[0] == "-C" {
+			command.Env = append(os.Environ(), "TEMPLATIZE_USE_PREBUILT=1")
+		}
 		if output, err := command.CombinedOutput(); err != nil {
 			return fmt.Errorf("make %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(output)))
 		}
@@ -427,4 +435,26 @@ func buildTokenSource(dryRun bool, tokenPath, appIDPath, appKeyPath, headRepo st
 	return func(ctx context.Context) (string, error) {
 		return source.Token(ctx, headRepo)
 	}, nil
+}
+
+// validateTargetsInsideRepo rejects target paths that resolve outside the checkout,
+// which the tool would otherwise edit relative to the process working directory.
+func validateTargetsInsideRepo(cfg *config.Config, repo string) error {
+	root, err := filepath.Abs(repo)
+	if err != nil {
+		return fmt.Errorf("resolve --repo %s: %w", repo, err)
+	}
+	prefix := root + string(os.PathSeparator)
+	for name, image := range cfg.Images {
+		for _, target := range image.Targets {
+			absolute, err := filepath.Abs(target.FilePath)
+			if err != nil {
+				return fmt.Errorf("resolve the %s target %s: %w", name, target.FilePath, err)
+			}
+			if !strings.HasPrefix(absolute, prefix) {
+				return fmt.Errorf("target %s of %s resolves to %s, outside --repo %s; run the command from the directory the configuration targets are relative to", target.FilePath, name, absolute, repo)
+			}
+		}
+	}
+	return nil
 }

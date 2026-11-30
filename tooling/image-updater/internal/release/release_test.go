@@ -205,6 +205,9 @@ func TestRunSkipsBundleWithoutChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to read the no-change report: %v", err)
 	}
+	if !strings.Contains(string(report), `"updates": []`) {
+		t.Fatalf("no-change report does not carry an empty array: %s", report)
+	}
 	if !strings.Contains(string(report), `"updated_components": 0`) {
 		t.Fatalf("no-change report counts changes: %s", report)
 	}

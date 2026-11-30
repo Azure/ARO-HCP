@@ -149,6 +149,12 @@ cd tooling/image-updater
   --artifact-dir "${ARTIFACT_DIR}"
 ```
 
+The command resets the checkout and removes untracked files under `config/`,
+`tooling/image-updater/` and the helm fixture paths, so each bundle starts
+clean; do not point it at a checkout with untracked work in those paths. Target
+paths are resolved against the process working directory and must resolve inside
+`--repo`; the command refuses a configuration that points outside the checkout.
+
 Defaults derive from the bundle: branch `bot/image-updater-<bundle>`, marker
 `<!-- aro-hcp-image-updater-<bundle> -->`, title and commit message
 `chore: update <bundle> image digests`. Use `--token-file` instead of the App

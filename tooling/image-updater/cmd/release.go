@@ -64,6 +64,10 @@ func runRelease(cmd *cobra.Command, opts *options.RawReleaseOptions) error {
 	}
 	if result.NoChanges {
 		fmt.Fprintf(cmd.OutOrStdout(), "bundle %s has no changes\n", completed.Bundle())
+		return nil
+	}
+	if result.DryRun {
+		fmt.Fprintf(cmd.OutOrStdout(), "dry run: committed the %s bundle locally without publishing\n", completed.Bundle())
 	}
 	return nil
 }

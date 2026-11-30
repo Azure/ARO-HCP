@@ -23,6 +23,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/output"
@@ -237,4 +238,19 @@ func ChangedComponents(updates []Update) int {
 		}
 	}
 	return changed
+}
+
+// PullRequestFromURL derives the pull request identity from its URL.
+func PullRequestFromURL(url string) PullRequest {
+	if url == "" {
+		return PullRequest{}
+	}
+	number := 0
+	trimmed := strings.TrimSuffix(url, "/")
+	if index := strings.LastIndex(trimmed, "/"); index >= 0 {
+		if parsed, err := strconv.Atoi(trimmed[index+1:]); err == nil {
+			number = parsed
+		}
+	}
+	return PullRequest{Number: number, URL: url}
 }

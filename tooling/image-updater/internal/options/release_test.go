@@ -571,3 +571,21 @@ func TestReleaseCompleteToleratesBrokenStartingConfiguration(t *testing.T) {
 		})
 	}
 }
+
+// TestReleaseUpdaterRejectsTargetsOutsideRepo covers the target containment guard.
+func TestReleaseUpdaterRejectsTargetsOutsideRepo(t *testing.T) {
+	raw := validReleaseOptions(t)
+	validated, err := raw.Validate(context.Background())
+	if err != nil {
+		t.Fatalf("Validate returned an error: %v", err)
+	}
+	completed, err := validated.Complete(context.Background())
+	if err != nil {
+		t.Fatalf("Complete returned an error: %v", err)
+	}
+
+	_, err = completed.Deps.NewUpdater(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "outside --repo") {
+		t.Fatalf("NewUpdater error is %v", err)
+	}
+}

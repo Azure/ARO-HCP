@@ -189,7 +189,7 @@ func (c *CompletedSummaryOptions) Run() error {
 // back to an explicit URL before the run has published anything.
 func readPullRequest(receiptPath, url string) (summary.PullRequest, error) {
 	if receiptPath == "" {
-		return pullRequestFromURL(url), nil
+		return summary.PullRequestFromURL(url), nil
 	}
 
 	data, err := os.ReadFile(receiptPath)
@@ -206,16 +206,4 @@ func readPullRequest(receiptPath, url string) (summary.PullRequest, error) {
 	}
 
 	return summary.PullRequest{Number: receipt.Number, URL: receipt.URL, HeadSHA: receipt.HeadSHA}, nil
-}
-
-// pullRequestFromURL builds the pull request identity from a URL.
-func pullRequestFromURL(url string) summary.PullRequest {
-	if url == "" {
-		return summary.PullRequest{}
-	}
-	number := 0
-	if _, err := fmt.Sscanf(url[strings.LastIndex(url, "/")+1:], "%d", &number); err != nil {
-		number = 0
-	}
-	return summary.PullRequest{Number: number, URL: url}
 }
