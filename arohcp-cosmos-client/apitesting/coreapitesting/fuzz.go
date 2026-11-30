@@ -203,6 +203,14 @@ func CommonRoundTripFuzzFuncs() []interface{} {
 			c.FillNoCustom(j)
 			j.ActiveOperationID = ""
 			j.ClusterServiceID = nil
+			// Internal-only deletion/operation fields are not present on the ARM
+			// ExternalAuth wire type, so they cannot survive ConvertToInternal(nil).
+			j.DeletionTimestamp = nil
+			j.ClusterServiceDeletionTimestamp = nil
+			j.ClusterServiceExternalAuthDeleteAccepted = nil
+			j.CreateOperationCompletionDeadline = nil
+			j.UpdateOperationCompletionDeadline = nil
+			j.DeleteOperationCompletionDeadline = nil
 		},
 		func(j *coreapi.CustomerManagedEncryptionProfile, c randfill.Continue) {
 			c.FillNoCustom(j)

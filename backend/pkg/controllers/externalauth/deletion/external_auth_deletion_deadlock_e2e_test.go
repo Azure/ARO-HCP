@@ -44,10 +44,10 @@ import (
 // TestARO28935ExternalAuthDeletionPaths_EndToEnd walks clearer → Cosmos deleter
 // for every acceptance / deadlock path that must not leave ARM delete hung:
 //
-//  AC1: CS 404 → clear ClusterServiceID → Cosmos document deleted
-//  AC2: CS Ready past grace after accepted DELETE → clear → Cosmos deleted
-//  grace: Ready inside the 2m window → ID kept, Cosmos not deleted yet
-//  rejected: parent-cluster uninstall stamped delete-not-accepted → wait for 404
+//	AC1: CS 404 → clear ClusterServiceID → Cosmos document deleted
+//	AC2: CS Ready past grace after accepted DELETE → clear → Cosmos deleted
+//	grace: Ready inside the 2m window → ID kept, Cosmos not deleted yet
+//	rejected: parent-cluster uninstall stamped delete-not-accepted → wait for 404
 func TestARO28935ExternalAuthDeletionPaths_EndToEnd(t *testing.T) {
 	fixedNow := time.Date(2026, time.August, 6, 13, 50, 0, 0, time.UTC)
 
