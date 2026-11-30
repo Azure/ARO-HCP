@@ -225,9 +225,11 @@ func TestOperationExternalAuthDelete_SynchronizeOperation(t *testing.T) {
 }
 
 // TestARO28935OperationExternalAuthDelete_CompletesAfterCosmosGone covers the
-// customer-visible end of AC1/AC2: while Cluster Service stays Ready the
-// operation waits, and once ExternalAuthDeletionController has removed the
-// Cosmos document (after the ID clearer unblocked it), the operation Succeeds.
+// customer-visible end of the delete path: while Cluster Service stays Ready
+// the operation waits, and once ExternalAuthDeletionController has removed the
+// Cosmos document (after the ID clearer observed CS 404), the operation Succeeds.
+// Stuck Ready redispatches via clearing ClusterServiceDeletionTimestamp until
+// DeleteOperationCompletionDeadline; that deadline fails the operation.
 func TestARO28935OperationExternalAuthDelete_CompletesAfterCosmosGone(t *testing.T) {
 	fixture := operationtesting.NewExternalAuthTestFixture()
 	ctx := utils.ContextWithLogger(context.Background(), testr.New(t))

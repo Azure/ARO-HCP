@@ -135,5 +135,6 @@ Customer should upgrade control plane minor version when pods cannot be created 
 Customer should upgrade control plane minor version when pods cannot be created from 5.9 minor to 5.10 minor
 Customer should upgrade control plane minor version when pods cannot be created from 5.10 minor to 5.11 minor
 Customer should upgrade control plane minor version when pods cannot be created from 5.11 minor to 5.12 minor
+Customer should be able to delete an external auth config and have the ARM operation complete
 Customer should be able to list available HCP Operator Identity Role Sets and validate response content
 Customer should be able to get a specific HCP Operator Identity Role Set by version

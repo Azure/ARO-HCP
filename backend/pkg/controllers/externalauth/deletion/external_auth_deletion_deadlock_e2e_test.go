@@ -28,8 +28,6 @@ import (
 	clocktesting "k8s.io/utils/clock/testing"
 	"k8s.io/utils/ptr"
 
-	arohcpv1alpha1 "github.com/openshift-online/ocm-sdk-go/arohcp/v1alpha1"
-
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
@@ -41,105 +39,70 @@ import (
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
 
-// TestARO28935ExternalAuthDeletionPaths_EndToEnd walks clearer → Cosmos deleter
-// for every acceptance / deadlock path that must not leave ARM delete hung:
+// TestARO28935ExternalAuthDeletionPaths_EndToEnd checks clearer → Cosmos deleter
+// chaining for Option 2. Ready-branch variants live in the clearer unit tests;
+// this covers the cross-controller outcomes that matter:
 //
-//  AC1: CS 404 → clear ClusterServiceID → Cosmos document deleted
-//  AC2: CS Ready past grace after accepted DELETE → clear → Cosmos deleted
-//  grace: Ready inside the 2m window → ID kept, Cosmos not deleted yet
-//  rejected: parent-cluster uninstall stamped delete-not-accepted → wait for 404
+//	AC1: CS 404 → clear ID → Cosmos deleted
+//	Ready past grace → clear dispatch stamp (keep ID; deleter idle)
+//	Ready past delete deadline → keep stamp (stop redispatches; deleter idle)
 func TestARO28935ExternalAuthDeletionPaths_EndToEnd(t *testing.T) {
 	fixedNow := time.Date(2026, time.August, 6, 13, 50, 0, 0, time.UTC)
+	csID := metadataapi.Must(metadataapi.NewInternalID(testExternalAuthCSIDStr))
 
-	type csResponse struct {
-		ea  *arohcpv1alpha1.ExternalAuth
-		err error
+	withDeletingPastGrace := func(ea *coreapi.ExternalAuth) {
+		ea.ServiceProviderProperties.DeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-30 * time.Minute)}
+		ea.ServiceProviderProperties.ClusterServiceDeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-29 * time.Minute)}
+		ea.ServiceProviderProperties.ClusterServiceExternalAuthDeleteAccepted = ptr.To(true)
+		ea.Properties.ProvisioningState = coreapi.ProvisioningStateDeleting
 	}
 
 	testCases := []struct {
-		name                  string
-		mutateEA              func(*coreapi.ExternalAuth)
-		cs                    csResponse
-		wantClusterServiceID  bool
-		wantCosmosDeleted     bool
-		wantDeletionNeedsWork bool
+		name                         string
+		mutateEA                     func(*coreapi.ExternalAuth)
+		setupMockCS                  func(mock *ocm.MockClusterServiceClientSpec)
+		wantClusterServiceID         bool
+		wantClusterServiceDeletionTs bool
+		wantCosmosDeleted            bool
+		wantDeletionNeedsWork        bool
 	}{
 		{
-			name: "AC1: CS 404 clears ClusterServiceID and Cosmos document is deleted",
-			mutateEA: func(ea *coreapi.ExternalAuth) {
-				ea.ServiceProviderProperties.DeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-30 * time.Minute)}
-				ea.ServiceProviderProperties.ClusterServiceDeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-29 * time.Minute)}
-				ea.ServiceProviderProperties.ClusterServiceExternalAuthDeleteAccepted = ptr.To(true)
-				ea.Properties.ProvisioningState = coreapi.ProvisioningStateDeleting
+			name:     "AC1: CS 404 clears ClusterServiceID and Cosmos document is deleted",
+			mutateEA: withDeletingPastGrace,
+			setupMockCS: func(mock *ocm.MockClusterServiceClientSpec) {
+				mock.EXPECT().GetExternalAuth(gomock.Any(), csID).Return(nil, fakeOCMNotFoundError())
 			},
-			cs:                    csResponse{err: fakeOCMNotFoundError()},
-			wantClusterServiceID:  false,
-			wantCosmosDeleted:     true,
-			wantDeletionNeedsWork: true,
+			wantClusterServiceID:         false,
+			wantClusterServiceDeletionTs: true,
+			wantCosmosDeleted:            true,
+			wantDeletionNeedsWork:        true,
 		},
 		{
-			name: "AC2: Ready past grace after accepted delete clears ClusterServiceID and Cosmos document is deleted",
-			mutateEA: func(ea *coreapi.ExternalAuth) {
-				ea.ServiceProviderProperties.DeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-30 * time.Minute)}
-				ea.ServiceProviderProperties.ClusterServiceDeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-29 * time.Minute)}
-				ea.ServiceProviderProperties.ClusterServiceExternalAuthDeleteAccepted = ptr.To(true)
-				ea.Properties.ProvisioningState = coreapi.ProvisioningStateDeleting
+			name:     "Ready past grace clears ClusterServiceDeletionTimestamp for dispatch redispatch",
+			mutateEA: withDeletingPastGrace,
+			setupMockCS: func(mock *ocm.MockClusterServiceClientSpec) {
+				mock.EXPECT().GetExternalAuth(gomock.Any(), csID).
+					Return(newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady)), nil)
 			},
-			cs:                    csResponse{ea: newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady))},
-			wantClusterServiceID:  false,
-			wantCosmosDeleted:     true,
-			wantDeletionNeedsWork: true,
+			wantClusterServiceID:         true,
+			wantClusterServiceDeletionTs: false,
+			wantCosmosDeleted:            false,
+			wantDeletionNeedsWork:        false,
 		},
 		{
-			name: "AC2 pre-field: Ready past grace with nil accepted flag clears ClusterServiceID and Cosmos document is deleted",
+			name: "Ready past grace past delete deadline keeps ClusterServiceDeletionTimestamp",
 			mutateEA: func(ea *coreapi.ExternalAuth) {
-				ea.ServiceProviderProperties.DeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-30 * time.Minute)}
-				ea.ServiceProviderProperties.ClusterServiceDeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-29 * time.Minute)}
-				ea.Properties.ProvisioningState = coreapi.ProvisioningStateDeleting
+				withDeletingPastGrace(ea)
+				ea.ServiceProviderProperties.DeleteOperationCompletionDeadline = &metav1.Time{Time: fixedNow.Add(-time.Minute)}
 			},
-			cs:                    csResponse{ea: newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady))},
-			wantClusterServiceID:  false,
-			wantCosmosDeleted:     true,
-			wantDeletionNeedsWork: true,
-		},
-		{
-			name: "Ready within grace after accepted delete keeps ClusterServiceID and Cosmos document",
-			mutateEA: func(ea *coreapi.ExternalAuth) {
-				ea.ServiceProviderProperties.DeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-time.Minute)}
-				ea.ServiceProviderProperties.ClusterServiceDeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-time.Second)}
-				ea.ServiceProviderProperties.ClusterServiceExternalAuthDeleteAccepted = ptr.To(true)
-				ea.Properties.ProvisioningState = coreapi.ProvisioningStateDeleting
+			setupMockCS: func(mock *ocm.MockClusterServiceClientSpec) {
+				mock.EXPECT().GetExternalAuth(gomock.Any(), csID).
+					Return(newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady)), nil)
 			},
-			cs:                    csResponse{ea: newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady))},
-			wantClusterServiceID:  true,
-			wantCosmosDeleted:     false,
-			wantDeletionNeedsWork: false,
-		},
-		{
-			name: "Ready after parent-cluster uninstall (delete not accepted) keeps ClusterServiceID and Cosmos document",
-			mutateEA: func(ea *coreapi.ExternalAuth) {
-				ea.ServiceProviderProperties.DeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-30 * time.Minute)}
-				ea.ServiceProviderProperties.ClusterServiceDeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-29 * time.Minute)}
-				ea.ServiceProviderProperties.ClusterServiceExternalAuthDeleteAccepted = ptr.To(false)
-				ea.Properties.ProvisioningState = coreapi.ProvisioningStateDeleting
-			},
-			cs:                    csResponse{ea: newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady))},
-			wantClusterServiceID:  true,
-			wantCosmosDeleted:     false,
-			wantDeletionNeedsWork: false,
-		},
-		{
-			name: "CS uninstalling keeps ClusterServiceID and Cosmos document",
-			mutateEA: func(ea *coreapi.ExternalAuth) {
-				ea.ServiceProviderProperties.DeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-30 * time.Minute)}
-				ea.ServiceProviderProperties.ClusterServiceDeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-29 * time.Minute)}
-				ea.ServiceProviderProperties.ClusterServiceExternalAuthDeleteAccepted = ptr.To(true)
-				ea.Properties.ProvisioningState = coreapi.ProvisioningStateDeleting
-			},
-			cs:                    csResponse{ea: newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateUninstalling))},
-			wantClusterServiceID:  true,
-			wantCosmosDeleted:     false,
-			wantDeletionNeedsWork: false,
+			wantClusterServiceID:         true,
+			wantClusterServiceDeletionTs: true,
+			wantCosmosDeleted:            false,
+			wantDeletionNeedsWork:        false,
 		},
 	}
 
@@ -167,9 +130,7 @@ func TestARO28935ExternalAuthDeletionPaths_EndToEnd(t *testing.T) {
 				"deletion controller must not delete while ClusterServiceID is set")
 
 			mockCS := ocm.NewMockClusterServiceClientSpec(ctrl)
-			mockCS.EXPECT().
-				GetExternalAuth(gomock.Any(), metadataapi.Must(metadataapi.NewInternalID(testExternalAuthCSIDStr))).
-				Return(tc.cs.ea, tc.cs.err)
+			tc.setupMockCS(mockCS)
 
 			clearer := &externalAuthClusterServiceIDClearer{
 				clock:                clocktesting.NewFakePassiveClock(fixedNow),
@@ -183,16 +144,19 @@ func TestARO28935ExternalAuthDeletionPaths_EndToEnd(t *testing.T) {
 				ExternalAuth(testClusterName).Get(ctx, testExternalAuthName)
 			require.NoError(t, err)
 			if tc.wantClusterServiceID {
-				require.NotNil(t, afterClear.ServiceProviderProperties.ClusterServiceID,
-					"ClusterServiceID must remain set until clearer decides to unblock deletion")
+				require.NotNil(t, afterClear.ServiceProviderProperties.ClusterServiceID)
 				assert.Equal(t, testExternalAuthCSIDStr, afterClear.ServiceProviderProperties.ClusterServiceID.String())
 			} else {
-				assert.Nil(t, afterClear.ServiceProviderProperties.ClusterServiceID,
-					"ClusterServiceID must be cleared so ExternalAuthDeletionController can delete Cosmos")
+				assert.Nil(t, afterClear.ServiceProviderProperties.ClusterServiceID)
+			}
+			if tc.wantClusterServiceDeletionTs {
+				require.NotNil(t, afterClear.ServiceProviderProperties.ClusterServiceDeletionTimestamp)
+			} else {
+				assert.Nil(t, afterClear.ServiceProviderProperties.ClusterServiceDeletionTimestamp)
+				assert.Nil(t, afterClear.ServiceProviderProperties.ClusterServiceExternalAuthDeleteAccepted)
 			}
 
-			assert.Equal(t, tc.wantDeletionNeedsWork, (&externalAuthDeletionController{}).NeedsWork(afterClear),
-				"deletion controller NeedsWork mismatch after clearer")
+			assert.Equal(t, tc.wantDeletionNeedsWork, (&externalAuthDeletionController{}).NeedsWork(afterClear))
 
 			deleter := &externalAuthDeletionController{
 				externalAuthLister: &corelistertesting.SliceExternalAuthLister{ExternalAuths: []*coreapi.ExternalAuth{afterClear}},
@@ -203,10 +167,9 @@ func TestARO28935ExternalAuthDeletionPaths_EndToEnd(t *testing.T) {
 			_, err = db.HCPClusters(testSubscriptionID, testResourceGroupName).
 				ExternalAuth(testClusterName).Get(ctx, testExternalAuthName)
 			if tc.wantCosmosDeleted {
-				assert.True(t, cosmosstorageutils.IsNotFoundError(err),
-					"Cosmos ExternalAuth document must be gone so OperationExternalAuthDelete can Succeed")
+				require.True(t, cosmosstorageutils.IsNotFoundError(err), "expected Cosmos ExternalAuth deleted")
 			} else {
-				require.NoError(t, err, "Cosmos ExternalAuth document must remain until ClusterServiceID is cleared")
+				require.NoError(t, err, "Cosmos ExternalAuth must remain")
 			}
 		})
 	}

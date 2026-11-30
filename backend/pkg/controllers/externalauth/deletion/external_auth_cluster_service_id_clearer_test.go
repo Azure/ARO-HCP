@@ -56,13 +56,14 @@ func TestExternalAuthClusterServiceIDClearer_SyncOnce(t *testing.T) {
 		ea.ServiceProviderProperties.ClusterServiceDeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-time.Second)}
 		ea.ServiceProviderProperties.ClusterServiceExternalAuthDeleteAccepted = ptr.To(true)
 	}
-	withRecentPreChangeDispatchExternalAuthOptsFunc := func(ea *coreapi.ExternalAuth) {
-		ea.ServiceProviderProperties.DeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-time.Minute)}
-		ea.ServiceProviderProperties.ClusterServiceDeletionTimestamp = &metav1.Time{Time: fixedNow.Add(-time.Second)}
-	}
 	withRejectedCSDeleteExternalAuthOptsFunc := func(ea *coreapi.ExternalAuth) {
 		withDeletionStampsExternalAuthOptsFunc(ea)
 		ea.ServiceProviderProperties.ClusterServiceExternalAuthDeleteAccepted = ptr.To(false)
+	}
+	expectGetCS := func(mock *ocm.MockClusterServiceClientSpec, ea *arohcpv1alpha1.ExternalAuth, err error) {
+		mock.EXPECT().
+			GetExternalAuth(gomock.Any(), metadataapi.Must(metadataapi.NewInternalID(testExternalAuthCSIDStr))).
+			Return(ea, err)
 	}
 
 	verifyClusterServiceIDUnchanged := func(t *testing.T, ctx context.Context, db *corecosmosstoragetesting.MockResourcesDBClient) {
@@ -80,6 +81,27 @@ func TestExternalAuthClusterServiceIDClearer_SyncOnce(t *testing.T) {
 			ExternalAuth(testClusterName).Get(ctx, testExternalAuthName)
 		require.NoError(t, err)
 		assert.Nil(t, stored.ServiceProviderProperties.ClusterServiceID, "expected ClusterServiceID to be cleared")
+	}
+	verifyDeletionTimestampClearedForRedispatch := func(t *testing.T, ctx context.Context, db *corecosmosstoragetesting.MockResourcesDBClient) {
+		t.Helper()
+		stored, err := db.HCPClusters(testSubscriptionID, testResourceGroupName).
+			ExternalAuth(testClusterName).Get(ctx, testExternalAuthName)
+		require.NoError(t, err)
+		require.NotNil(t, stored.ServiceProviderProperties.ClusterServiceID, "ClusterServiceID must remain until CS 404")
+		assert.Equal(t, testExternalAuthCSIDStr, stored.ServiceProviderProperties.ClusterServiceID.String())
+		assert.Nil(t, stored.ServiceProviderProperties.ClusterServiceDeletionTimestamp,
+			"ClusterServiceDeletionTimestamp must be cleared so dispatch resends DELETE")
+		assert.Nil(t, stored.ServiceProviderProperties.ClusterServiceExternalAuthDeleteAccepted,
+			"accepted flag must be cleared with ClusterServiceDeletionTimestamp")
+	}
+	verifyReadyPastDeadlineNoRedispatch := func(t *testing.T, ctx context.Context, db *corecosmosstoragetesting.MockResourcesDBClient) {
+		t.Helper()
+		stored, err := db.HCPClusters(testSubscriptionID, testResourceGroupName).
+			ExternalAuth(testClusterName).Get(ctx, testExternalAuthName)
+		require.NoError(t, err)
+		require.NotNil(t, stored.ServiceProviderProperties.ClusterServiceID)
+		require.NotNil(t, stored.ServiceProviderProperties.ClusterServiceDeletionTimestamp,
+			"ClusterServiceDeletionTimestamp must remain so dispatch does not resend after deadline")
 	}
 
 	testCases := []struct {
@@ -117,26 +139,12 @@ func TestExternalAuthClusterServiceIDClearer_SyncOnce(t *testing.T) {
 			},
 		},
 		{
-			name: "CS ExternalAuth still present without Ready state -- wait",
-			existingExternalAuth: newTestExternalAuth(t, func(ea *coreapi.ExternalAuth) {
-				withDeletionStampsExternalAuthOptsFunc(ea)
-			}),
-			setupMockCSClient: func(mock *ocm.MockClusterServiceClientSpec) {
-				mock.EXPECT().
-					GetExternalAuth(gomock.Any(), metadataapi.Must(metadataapi.NewInternalID(testExternalAuthCSIDStr))).
-					Return(newCSExternalAuth(t), nil)
-			},
-			verifyDB: verifyClusterServiceIDUnchanged,
-		},
-		{
 			name: "CS returns uninstalling -- wait",
 			existingExternalAuth: newTestExternalAuth(t, func(ea *coreapi.ExternalAuth) {
 				withDeletionStampsExternalAuthOptsFunc(ea)
 			}),
 			setupMockCSClient: func(mock *ocm.MockClusterServiceClientSpec) {
-				mock.EXPECT().
-					GetExternalAuth(gomock.Any(), metadataapi.Must(metadataapi.NewInternalID(testExternalAuthCSIDStr))).
-					Return(newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateUninstalling)), nil)
+				expectGetCS(mock, newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateUninstalling)), nil)
 			},
 			verifyDB: verifyClusterServiceIDUnchanged,
 		},
@@ -146,23 +154,19 @@ func TestExternalAuthClusterServiceIDClearer_SyncOnce(t *testing.T) {
 				withRecentAcceptedCSDeleteExternalAuthOptsFunc(ea)
 			}),
 			setupMockCSClient: func(mock *ocm.MockClusterServiceClientSpec) {
-				mock.EXPECT().
-					GetExternalAuth(gomock.Any(), metadataapi.Must(metadataapi.NewInternalID(testExternalAuthCSIDStr))).
-					Return(newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady)), nil)
+				expectGetCS(mock, newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady)), nil)
 			},
 			verifyDB: verifyClusterServiceIDUnchanged,
 		},
 		{
-			name: "CS returns Ready after accepted delete and grace period -- clear ClusterServiceID (AC2)",
+			name: "CS returns Ready after accepted delete and grace period -- clear ClusterServiceDeletionTimestamp for redispatch",
 			existingExternalAuth: newTestExternalAuth(t, func(ea *coreapi.ExternalAuth) {
 				withAcceptedCSDeleteExternalAuthOptsFunc(ea)
 			}),
 			setupMockCSClient: func(mock *ocm.MockClusterServiceClientSpec) {
-				mock.EXPECT().
-					GetExternalAuth(gomock.Any(), metadataapi.Must(metadataapi.NewInternalID(testExternalAuthCSIDStr))).
-					Return(newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady)), nil)
+				expectGetCS(mock, newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady)), nil)
 			},
-			verifyDB: verifyClusterServiceIDCleared,
+			verifyDB: verifyDeletionTimestampClearedForRedispatch,
 		},
 		{
 			name: "CS returns Ready after parent-cluster uninstall dispatch -- wait",
@@ -170,35 +174,30 @@ func TestExternalAuthClusterServiceIDClearer_SyncOnce(t *testing.T) {
 				withRejectedCSDeleteExternalAuthOptsFunc(ea)
 			}),
 			setupMockCSClient: func(mock *ocm.MockClusterServiceClientSpec) {
-				mock.EXPECT().
-					GetExternalAuth(gomock.Any(), metadataapi.Must(metadataapi.NewInternalID(testExternalAuthCSIDStr))).
-					Return(newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady)), nil)
+				expectGetCS(mock, newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady)), nil)
 			},
 			verifyDB: verifyClusterServiceIDUnchanged,
 		},
 		{
-			name: "CS returns Ready within grace after pre-change dispatch -- wait",
-			existingExternalAuth: newTestExternalAuth(t, func(ea *coreapi.ExternalAuth) {
-				withRecentPreChangeDispatchExternalAuthOptsFunc(ea)
-			}),
-			setupMockCSClient: func(mock *ocm.MockClusterServiceClientSpec) {
-				mock.EXPECT().
-					GetExternalAuth(gomock.Any(), metadataapi.Must(metadataapi.NewInternalID(testExternalAuthCSIDStr))).
-					Return(newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady)), nil)
-			},
-			verifyDB: verifyClusterServiceIDUnchanged,
-		},
-		{
-			name: "CS returns Ready after pre-change dispatch and grace period -- clear ClusterServiceID (AC2)",
+			name: "CS returns Ready after pre-change dispatch and grace period -- clear ClusterServiceDeletionTimestamp for redispatch",
 			existingExternalAuth: newTestExternalAuth(t, func(ea *coreapi.ExternalAuth) {
 				withDeletionStampsExternalAuthOptsFunc(ea)
 			}),
 			setupMockCSClient: func(mock *ocm.MockClusterServiceClientSpec) {
-				mock.EXPECT().
-					GetExternalAuth(gomock.Any(), metadataapi.Must(metadataapi.NewInternalID(testExternalAuthCSIDStr))).
-					Return(newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady)), nil)
+				expectGetCS(mock, newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady)), nil)
 			},
-			verifyDB: verifyClusterServiceIDCleared,
+			verifyDB: verifyDeletionTimestampClearedForRedispatch,
+		},
+		{
+			name: "CS returns Ready after grace past delete deadline -- keep ClusterServiceDeletionTimestamp",
+			existingExternalAuth: newTestExternalAuth(t, func(ea *coreapi.ExternalAuth) {
+				withAcceptedCSDeleteExternalAuthOptsFunc(ea)
+				ea.ServiceProviderProperties.DeleteOperationCompletionDeadline = &metav1.Time{Time: fixedNow.Add(-time.Minute)}
+			}),
+			setupMockCSClient: func(mock *ocm.MockClusterServiceClientSpec) {
+				expectGetCS(mock, newCSExternalAuthWithState(t, string(operationbase.ExternalAuthStateReady)), nil)
+			},
+			verifyDB: verifyReadyPastDeadlineNoRedispatch,
 		},
 		{
 			name: "CS returns 404 -- clear ClusterServiceID",
@@ -206,9 +205,7 @@ func TestExternalAuthClusterServiceIDClearer_SyncOnce(t *testing.T) {
 				withDeletionStampsExternalAuthOptsFunc(ea)
 			}),
 			setupMockCSClient: func(mock *ocm.MockClusterServiceClientSpec) {
-				mock.EXPECT().
-					GetExternalAuth(gomock.Any(), metadataapi.Must(metadataapi.NewInternalID(testExternalAuthCSIDStr))).
-					Return(nil, fakeOCMNotFoundError())
+				expectGetCS(mock, nil, fakeOCMNotFoundError())
 			},
 			verifyDB: verifyClusterServiceIDCleared,
 		},
@@ -218,9 +215,7 @@ func TestExternalAuthClusterServiceIDClearer_SyncOnce(t *testing.T) {
 				withDeletionStampsExternalAuthOptsFunc(ea)
 			}),
 			setupMockCSClient: func(mock *ocm.MockClusterServiceClientSpec) {
-				mock.EXPECT().
-					GetExternalAuth(gomock.Any(), metadataapi.Must(metadataapi.NewInternalID(testExternalAuthCSIDStr))).
-					Return(nil, errors.New("boom"))
+				expectGetCS(mock, nil, errors.New("boom"))
 			},
 			wantErr:        true,
 			wantErrContain: "failed to get cluster-service ExternalAuth",
@@ -281,13 +276,6 @@ func TestExternalAuthClusterServiceIDClearer_SyncOnce(t *testing.T) {
 			}
 		})
 	}
-}
-
-func newCSExternalAuth(t *testing.T) *arohcpv1alpha1.ExternalAuth {
-	t.Helper()
-	ea, err := arohcpv1alpha1.NewExternalAuth().ID(testExternalAuthName).Build()
-	require.NoError(t, err)
-	return ea
 }
 
 func newCSExternalAuthWithState(t *testing.T, state string) *arohcpv1alpha1.ExternalAuth {

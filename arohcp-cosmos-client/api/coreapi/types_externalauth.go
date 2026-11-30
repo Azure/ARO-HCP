@@ -111,19 +111,18 @@ type ExternalAuthServiceProviderProperties struct {
 	// A nil value indicates that the ExternalAuth deletion has not been requested.
 	// Written by: Frontend DELETE ExternalAuth
 	DeletionTimestamp *metav1.Time `json:"deletionTimestamp,omitempty"`
-	// ClusterServiceDeletionTimestamp is written when a dispatch of a Cluster
-	// Service Delete ExternalAuth request against Cluster Service for this
-	// external auth has been handled. That includes an accepted DELETE, a
-	// parent-cluster uninstalling 400, a timed-out missing ID, or a timed-out 404.
-	// Written by: ExternalAuthClusterServiceDeleteDispatch
+	// ClusterServiceDeletionTimestamp is written when a Cluster Service DELETE
+	// ExternalAuth dispatch has been handled (accepted DELETE, parent-cluster
+	// uninstalling 400, timed-out missing ID, or timed-out 404). Cleared by the
+	// ID clearer on Ready-past-grace (before delete deadline) so dispatch resends.
+	// Written by: ExternalAuthClusterServiceDeleteDispatch, ExternalAuthDeletionClusterServiceIDClearer (clears for redispatch)
 	ClusterServiceDeletionTimestamp *metav1.Time `json:"clusterServiceDeletionTimestamp,omitempty"`
-	// ClusterServiceExternalAuthDeleteAccepted is set when dispatch stamps
-	// ClusterServiceDeletionTimestamp. true means Cluster Service accepted DELETE;
-	// false means it did not (parent-cluster uninstalling 400, missing ID, or
-	// timed-out 404). nil means the document was dispatched before this field
-	// existed; the ID clearer treats Ready as terminal in that case so in-flight
-	// deletions keep the ARO-28935 unblock instead of waiting forever for 404.
-	// Written by: ExternalAuthClusterServiceDeleteDispatch
+	// ClusterServiceExternalAuthDeleteAccepted is set with
+	// ClusterServiceDeletionTimestamp: true = CS accepted DELETE; false = not
+	// accepted (parent uninstall 400, missing ID, timed-out 404). nil = pre-field
+	// document or cleared for Ready-past-grace redispatch (treated like accepted
+	// for that path). ClusterServiceID is cleared only on CS 404.
+	// Written by: ExternalAuthClusterServiceDeleteDispatch, ExternalAuthDeletionClusterServiceIDClearer (clears for redispatch)
 	ClusterServiceExternalAuthDeleteAccepted *bool `json:"clusterServiceExternalAuthDeleteAccepted,omitempty"`
 
 	// CreateOperationCompletionDeadline bounds the accepted creation attempt to 30 minutes.
