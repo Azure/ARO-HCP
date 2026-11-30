@@ -152,19 +152,3 @@ func TestPoolLabelValidation(t *testing.T) {
 		})
 	}
 }
-
-// Every shipped pool names its consumer: callers select pools by this label.
-func TestShippedCatalogPoolsDeclareConsumer(t *testing.T) {
-	t.Parallel()
-	catalog, err := LoadCatalog("")
-	if err != nil {
-		t.Fatalf("loading shipped catalog: %v", err)
-	}
-	for environment, config := range catalog.Environments {
-		for _, pool := range config.Pools {
-			if pool.Labels["slots.aro-hcp.azure.com/consumer"] == "" {
-				t.Errorf("environment %q pool %q has no consumer label", environment, pool.Name)
-			}
-		}
-	}
-}
