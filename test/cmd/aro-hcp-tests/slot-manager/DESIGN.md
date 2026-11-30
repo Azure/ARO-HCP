@@ -185,13 +185,15 @@ environment. It matches the reserved `pool.name` label and optional pool `labels
 whose keys use the `slots.aro-hcp.azure.com/` prefix. Every other operator
 (negation, set membership, existence) and every unknown key is rejected, so a
 typo or a stale label cannot silently select a different set of pools. Callers
-that need a set of pools name it with a label (for example
-`consumer=aro-hcp-int`) rather than with a more expressive selector.
+that need a set of pools name it with a label rather than with a more expressive
+selector, for example
+`--pool-selector=slots.aro-hcp.azure.com/consumer=aro-hcp-int`.
 
 `ALLOWED_SUBSCRIPTIONS` is not a routing input. It narrows the candidate pools in
 both routes, which is how a job pins a tenant while selecting pools by label. The
-PROD canary relies on this: it selects the `consumer=aro-hcp-prod` pools and
-pins `ALLOWED_SUBSCRIPTIONS` to the test-tenant subscription for one region.
+PROD canary relies on this: it selects the
+`slots.aro-hcp.azure.com/consumer=aro-hcp-prod` pools and pins
+`ALLOWED_SUBSCRIPTIONS` to the test-tenant subscription for one region.
 
 There is no fixed region mode and no `ALLOWED_LOCATIONS`: a pool's identity is
 its labels and subscription, and its region is a property of the run. This keeps
