@@ -44,13 +44,52 @@ type PlanInput struct {
 	SelectedLocation     string
 	LocationWeights      string
 	BuildID              string
+
+	// PoolSelector is a Kubernetes-style label selector over the pools of the
+	// resolved environment and PlacementRegion a hard runtime region. Either
+	// one, or its *Set flag (explicit presence, even when empty), selects the
+	// pool selector route. That route cannot be combined with
+	// AllowedSubscriptions/AllowedLocations (or their *Set flags) nor with
+	// SelectedLocation.
+	PoolSelector            string
+	PlacementRegion         string
+	PoolSelectorSet         bool
+	PlacementRegionSet      bool
+	AllowedSubscriptionsSet bool
+	AllowedLocationsSet     bool
+}
+
+// usesPoolSelector reports whether the request uses the pool selector route.
+// An empty selector is valid and selects every pool in the environment.
+func (in PlanInput) usesPoolSelector() bool {
+	return in.PoolSelectorSet || in.PlacementRegionSet || in.PoolSelector != "" || in.PlacementRegion != ""
+}
+
+func (in PlanInput) validatePoolSelectorRequest() error {
+	switch {
+	case !in.usesPoolSelector():
+		return nil
+	case in.PlacementRegionSet && strings.TrimSpace(in.PlacementRegion) == "":
+		return fmt.Errorf("--placement-region must not be empty when explicitly supplied")
+	case in.AllowedSubscriptionsSet || in.AllowedLocationsSet || len(in.AllowedSubscriptions) != 0 || len(in.AllowedLocations) != 0:
+		return fmt.Errorf("--pool-selector/--placement-region cannot be combined with --allowed-subscriptions or --allowed-locations")
+	case strings.TrimSpace(in.PlacementRegion) != "" && strings.TrimSpace(in.SelectedLocation) != "":
+		return fmt.Errorf("--placement-region and MULTISTAGE_PARAM_OVERRIDE_LOCATION are duplicate placement sources")
+	}
+	return nil
 }
 
 // NewPlan resolves the environment and candidate pools for in and chooses the
 // runtime region.
 func NewPlan(in PlanInput) (*Plan, error) {
+	if err := in.validatePoolSelectorRequest(); err != nil {
+		return nil, err
+	}
 	slotCatalog := in.Catalog
 	selectedLocation := strings.TrimSpace(in.SelectedLocation)
+	if placement := strings.TrimSpace(in.PlacementRegion); placement != "" {
+		selectedLocation = placement
+	}
 	environment := strings.TrimSpace(in.Environment)
 	var err error
 	if environment == "" {
@@ -62,7 +101,12 @@ func NewPlan(in PlanInput) (*Plan, error) {
 		return nil, fmt.Errorf("unknown environment %q", environment)
 	}
 
-	candidatePools, err := slotCatalog.CandidatePools(environment, sets.New(in.AllowedSubscriptions...), sets.New(in.AllowedLocations...), selectedLocation)
+	var candidatePools []catalog.Pool
+	if in.usesPoolSelector() {
+		candidatePools, err = slotCatalog.SelectPools(environment, strings.TrimSpace(in.PoolSelector), selectedLocation)
+	} else {
+		candidatePools, err = slotCatalog.CandidatePools(environment, sets.New(in.AllowedSubscriptions...), sets.New(in.AllowedLocations...), selectedLocation)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -172,6 +172,21 @@ Region selection is pool behavior:
 An explicit permitted location override takes precedence. Downstream steps use
 the acquired region; they must not select it again.
 
+Candidate pools come from one of two mutually exclusive routes. The legacy route
+filters by `--allowed-subscriptions` and `--allowed-locations`. The selector
+route is chosen by the explicit presence of `--pool-selector` or
+`--placement-region` (or `POOL_SELECTOR` / `PLACEMENT_REGION`, each replaced by a
+nonempty `MULTISTAGE_PARAM_OVERRIDE_<name>`), even when empty. An empty selector
+selects every pool in the environment. The selector is a Kubernetes-style label
+selector (`=`, `==`, `!=`, `in`, `notin`, existence) scoped to the resolved
+environment. It matches the reserved `pool.name` label and optional pool
+`labels` whose keys use the `slots.aro-hcp.azure.com/` prefix; unknown keys are
+rejected, and `!=`/`notin` match pools that lack the key. `--placement-region` is
+a hard runtime region: it filters pools in fixed-region environments and is
+validated against the permitted regions in weighted and runtime-selected ones.
+The selector route rejects `--allowed-subscriptions`, `--allowed-locations`, and
+a second placement source (`MULTISTAGE_PARAM_OVERRIDE_LOCATION`).
+
 Every pool requires `slot_assets.e2e_identities`; missing or null is invalid.
 `slot_assets` entries for other kinds are opt-in, and their presence makes them
 required. Each asset uses `allocation: dedicated` or `allocation: leased`.

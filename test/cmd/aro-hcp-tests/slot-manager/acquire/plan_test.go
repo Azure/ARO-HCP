@@ -15,6 +15,7 @@
 package acquire
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -66,5 +67,129 @@ func TestResolveLeasedSlotRejectsResourceOutsideSelectedPool(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "not part of selected pool") {
 		t.Fatalf("expected selected pool mismatch error, got %v", err)
+	}
+}
+
+const selectorPlanCatalogYAML = `version: 2
+environments:
+  dev:
+    deployment_environment: {name: ci01}
+    pools:
+      - name: dev-a
+        subscriptions: {e2e: dev-sub-a}
+        region: westus3
+        resource_type: dev-a
+        slot_count: 1
+        labels:
+          slots.aro-hcp.azure.com/tier: gold
+        slot_assets:
+          e2e_identities: {allocation: dedicated, resource_group_prefix: msi-a, resource_group_count: 1}
+      - name: dev-b
+        subscriptions: {e2e: dev-sub-b}
+        region: eastus2
+        resource_type: dev-b
+        slot_count: 1
+        slot_assets:
+          e2e_identities: {allocation: dedicated, resource_group_prefix: msi-b, resource_group_count: 1}
+`
+
+func TestNewPlanPoolSelector(t *testing.T) {
+	t.Parallel()
+	slotCatalog := loadCatalogFromYAML(t, selectorPlanCatalogYAML)
+
+	for _, test := range []struct {
+		name      string
+		mutate    func(*PlanInput)
+		wantPools []string
+		wantErr   string
+	}{
+		{
+			name:      "explicit empty selector selects every pool",
+			mutate:    func(in *PlanInput) { in.PoolSelectorSet = true },
+			wantPools: []string{"dev-a", "dev-b"},
+		},
+		{
+			name:      "selector by label",
+			mutate:    func(in *PlanInput) { in.PoolSelector = "slots.aro-hcp.azure.com/tier=gold" },
+			wantPools: []string{"dev-a"},
+		},
+		{
+			name:      "placement region alone selects the route and filters fixed pools",
+			mutate:    func(in *PlanInput) { in.PlacementRegion = "eastus2" },
+			wantPools: []string{"dev-b"},
+		},
+		{
+			name: "placement region and selector combine",
+			mutate: func(in *PlanInput) {
+				in.PoolSelector = "pool.name=dev-a"
+				in.PlacementRegion = "eastus2"
+			},
+			wantErr: "no pool matching selector",
+		},
+		{
+			name:      "legacy route is unchanged without selector inputs",
+			mutate:    func(in *PlanInput) { in.AllowedLocations = []string{"eastus2"} },
+			wantPools: []string{"dev-b"},
+		},
+		{
+			name:    "explicit empty placement region",
+			mutate:  func(in *PlanInput) { in.PlacementRegionSet = true },
+			wantErr: "--placement-region must not be empty",
+		},
+		{
+			name: "allowed subscriptions conflict",
+			mutate: func(in *PlanInput) {
+				in.PoolSelectorSet = true
+				in.AllowedSubscriptions = []string{"dev-sub-a"}
+			},
+			wantErr: "cannot be combined",
+		},
+		{
+			name: "allowed locations flag conflict even when empty",
+			mutate: func(in *PlanInput) {
+				in.PoolSelector = "pool.name=dev-a"
+				in.AllowedLocationsSet = true
+			},
+			wantErr: "cannot be combined",
+		},
+		{
+			name: "placement region duplicates location override",
+			mutate: func(in *PlanInput) {
+				in.PlacementRegion = "westus3"
+				in.SelectedLocation = "westus3"
+			},
+			wantErr: "duplicate placement sources",
+		},
+		{
+			name: "location override still applies to the selector route",
+			mutate: func(in *PlanInput) {
+				in.PoolSelectorSet = true
+				in.SelectedLocation = "eastus2"
+			},
+			wantPools: []string{"dev-b"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			in := PlanInput{Catalog: slotCatalog, Environment: "dev"}
+			test.mutate(&in)
+			plan, err := NewPlan(in)
+			if test.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantErr) {
+					t.Fatalf("NewPlan error = %v, want containing %q", err, test.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("NewPlan: %v", err)
+			}
+			var got []string
+			for _, pool := range plan.CandidatePools {
+				got = append(got, pool.Name)
+			}
+			if !slices.Equal(got, test.wantPools) {
+				t.Fatalf("candidate pools = %v, want %v", got, test.wantPools)
+			}
+		})
 	}
 }

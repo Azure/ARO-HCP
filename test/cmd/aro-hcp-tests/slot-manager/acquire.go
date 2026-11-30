@@ -27,6 +27,7 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/Azure/ARO-HCP/test/cmd/aro-hcp-tests/slot-manager/acquire"
 	"github.com/Azure/ARO-HCP/test/cmd/aro-hcp-tests/slot-manager/assets"
@@ -56,6 +57,8 @@ func DefaultAcquireOptions() *RawAcquireOptions {
 		AllowedSubscriptions:   allowedSubscriptions,
 		AllowedLocations:       allowedLocations,
 		SelectedLocation:       selectedLocation,
+		PoolSelector:           effectiveAcquireEnv("POOL_SELECTOR"),
+		PlacementRegion:        effectiveAcquireEnv("PLACEMENT_REGION"),
 		LocationWeights:        strings.TrimSpace(os.Getenv("LOCATION_WEIGHTS")),
 		BuildID:                strings.TrimSpace(os.Getenv("BUILD_ID")),
 		SharedDir:              strings.TrimSpace(os.Getenv("SHARED_DIR")),
@@ -95,6 +98,18 @@ func defaultSetupAzureGlobalLogger(path string) (io.Closer, error) {
 	return azureGlobalLoggerLogFile, nil
 }
 
+// effectiveAcquireEnv lets a nonempty MULTISTAGE_PARAM_OVERRIDE_<name> replace the baseline <name>.
+func effectiveAcquireEnv(name string) string {
+	if value := strings.TrimSpace(os.Getenv("MULTISTAGE_PARAM_OVERRIDE_" + name)); value != "" {
+		return value
+	}
+	return strings.TrimSpace(os.Getenv(name))
+}
+
+func (o *RawAcquireOptions) flagChanged(name string) bool {
+	return o.flags != nil && o.flags.Changed(name)
+}
+
 func defaultAcquireSelectors() ([]string, []string, string) {
 	allowedSubscriptions := splitSelectorValues(os.Getenv("ALLOWED_SUBSCRIPTIONS"))
 	selectedLocation := strings.TrimSpace(os.Getenv("MULTISTAGE_PARAM_OVERRIDE_LOCATION"))
@@ -132,6 +147,9 @@ func normalizeValues(parts []string) []string {
 }
 
 func BindAcquireOptions(opts *RawAcquireOptions, cmd *cobra.Command) error {
+	opts.flags = cmd.Flags()
+	cmd.Flags().StringVar(&opts.PoolSelector, "pool-selector", opts.PoolSelector, "Kubernetes-style label selector for pools in the resolved environment; pool.name is always available. Selects the pool selector API.")
+	cmd.Flags().StringVar(&opts.PlacementRegion, "placement-region", opts.PlacementRegion, "Hard runtime placement region. Selects the pool selector API.")
 	cmd.Flags().StringVar(&opts.ClusterProfileDir, "cluster-profile-dir", opts.ClusterProfileDir, "Path to CLUSTER_PROFILE_DIR")
 	cmd.Flags().StringSliceVar(&opts.ClusterProfileDirs, "cluster-profile-dirs", opts.ClusterProfileDirs, "Optional list of cluster profile dirs to resolve the leased subscription's owning tenant/credentials across. Falls back to --cluster-profile-dir when unset.")
 	cmd.Flags().StringVar(&opts.Environment, "environment", opts.Environment, "Logical slot environment (dev, dev-xs, int, stg, prod).")
@@ -168,6 +186,9 @@ type RawAcquireOptions struct {
 	AllowedSubscriptions   []string
 	AllowedLocations       []string
 	SelectedLocation       string
+	PoolSelector           string
+	PlacementRegion        string
+	flags                  *pflag.FlagSet
 	LocationWeights        string
 	BuildID                string
 	SharedDir              string
@@ -302,14 +323,20 @@ func (o *ValidatedAcquireOptions) Complete(_ context.Context) (*AcquireOptions, 
 		return nil, err
 	}
 	plan, err := acquire.NewPlan(acquire.PlanInput{
-		Catalog:              slotCatalog,
-		Environment:          o.Environment,
-		DeployEnv:            o.DeployEnv,
-		AllowedSubscriptions: o.AllowedSubscriptions,
-		AllowedLocations:     o.AllowedLocations,
-		SelectedLocation:     o.SelectedLocation,
-		LocationWeights:      o.LocationWeights,
-		BuildID:              o.BuildID,
+		Catalog:                 slotCatalog,
+		Environment:             o.Environment,
+		DeployEnv:               o.DeployEnv,
+		AllowedSubscriptions:    o.AllowedSubscriptions,
+		AllowedLocations:        o.AllowedLocations,
+		PoolSelector:            o.PoolSelector,
+		PlacementRegion:         o.PlacementRegion,
+		PoolSelectorSet:         o.flagChanged("pool-selector"),
+		PlacementRegionSet:      o.flagChanged("placement-region"),
+		AllowedSubscriptionsSet: o.flagChanged("allowed-subscriptions"),
+		AllowedLocationsSet:     o.flagChanged("allowed-locations"),
+		SelectedLocation:        o.SelectedLocation,
+		LocationWeights:         o.LocationWeights,
+		BuildID:                 o.BuildID,
 	})
 	if err != nil {
 		return nil, err
