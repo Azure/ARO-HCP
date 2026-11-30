@@ -168,16 +168,9 @@ func (v *ValidatedReleaseOptions) Complete(_ context.Context) (*CompletedRelease
 	if err != nil {
 		return nil, fmt.Errorf("load the configuration: %w", err)
 	}
-	if err := cfg.ValidateBundles(); err != nil {
-		return nil, fmt.Errorf("invalid bundles: %w", err)
-	}
-	groups, ok := cfg.Bundles[v.Bundle]
-	if !ok {
-		return nil, fmt.Errorf("bundle %q is not configured", v.Bundle)
-	}
-	if len(groups) == 0 {
-		return nil, fmt.Errorf("bundle %q has no groups", v.Bundle)
-	}
+	// The starting checkout may differ from the base commit; the bundle is
+	// resolved against the restored configuration when the run starts.
+	groups := cfg.Bundles[v.Bundle]
 	updatesPath := v.UpdatesPath
 	if updatesPath == "" {
 		updatesPath = filepath.Join(os.TempDir(), fmt.Sprintf("image-updater-updates-%s.json", v.Bundle))
