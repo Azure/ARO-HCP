@@ -100,7 +100,7 @@ func NewPlan(in PlanInput) (*Plan, error) {
 		allPools := candidatePools
 		candidatePools = filterByAllowedSubscriptions(candidatePools, allowedSubscriptions)
 		if len(candidatePools) == 0 {
-			return nil, fmt.Errorf("no pool matching selector %q in environment %q has an allowed subscription; allowed subscriptions: %s, matched pools: %s", strings.TrimSpace(in.PoolSelector), environment, strings.Join(sets.List(allowedSubscriptions), ","), strings.Join(poolNames(allPools), ","))
+			return nil, fmt.Errorf("no pool matching selector %q in environment %q has an allowed subscription; allowed_subscriptions=%q, matched pools: %s", strings.TrimSpace(in.PoolSelector), environment, strings.Join(sets.List(allowedSubscriptions), ","), strings.Join(poolNames(allPools), ","))
 		}
 	} else {
 		candidatePools, err = slotCatalog.CandidatePools(environment, allowedSubscriptions)

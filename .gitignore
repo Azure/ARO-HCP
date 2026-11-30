@@ -55,5 +55,4 @@ timing-metadata-*
 !/image-sync/oc-mirror/acrauth/vendor/**
 
 # azure-global-logger.log lands in the working directory when ARTIFACT_DIR is unset.
-/azure-global-logger.log
-/test/azure-global-logger.log
+**/azure-global-logger.log

@@ -93,6 +93,8 @@ func (c *Catalog) selectPoolsByLabels(environment, expression string) ([]Pool, e
 		if operator := requirement.Operator(); operator != selection.Equals && operator != selection.DoubleEquals {
 			return nil, fmt.Errorf("environment %q selector requirement %q uses operator %q; only key=value equality is supported", environment, requirement.String(), operator)
 		}
+		// Equals and DoubleEquals always carry exactly one value: Kubernetes rejects
+		// any other arity when it parses the requirement.
 		requirements = append(requirements, poolRequirement{key: requirement.Key(), value: requirement.Values().UnsortedList()[0]})
 	}
 	matches := make([]Pool, 0, len(env.Pools))

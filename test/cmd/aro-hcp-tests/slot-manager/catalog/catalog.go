@@ -85,7 +85,7 @@ type Pool struct {
 	SlotAssets                         SlotAssets         `yaml:"slot_assets,omitempty"`
 	Region                             string             `yaml:"region,omitempty"`
 	Regions                            []string           `yaml:"regions,omitempty"`
-	RegionMode                         RegionMode         `yaml:"region_mode,omitempty"`
+	RegionMode                         RegionMode         `yaml:"region_mode"`
 	ResourceType                       string             `yaml:"resource_type"`
 	SlotCount                          int                `yaml:"slot_count"`
 	IdentityContainerProvisioningCount int                `yaml:"identity_container_provisioning_count,omitempty"`
