@@ -19,7 +19,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -29,8 +28,6 @@ const (
 	generatorRecipe  = "api/Makefile"
 	nestedPodmanPath = "dev-infrastructure/openshift-ci/Dockerfile.nested-podman"
 )
-
-var compilerLine = regexp.MustCompile(`^[ \t]*(go|toolchain)(?:[ \t]|$)`)
 
 // ValidCheckoutPath rejects paths that are absolute, empty, or contain traversal.
 func validCheckoutPath(name string) bool {

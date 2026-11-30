@@ -41,10 +41,10 @@ func RecheckPublication(ctx context.Context, root string, plan Plan) error {
 	}
 	open, err := openUpgrades(ctx, plan.Repo)
 	if err != nil {
-		return fmt.Errorf("recheck open Go upgrades: %w", err)
+		return fmt.Errorf("recheck automated Go upgrade proposals: %w", err)
 	}
 	if len(open) > 0 {
-		return blockedf("Go upgrade PR #%d is already open", open[0].Number)
+		return blockedf("automated Go upgrade PR #%d is already open", open[0].Number)
 	}
 	checkout, err := os.OpenRoot(root)
 	if err != nil {

@@ -129,7 +129,7 @@ func ciImageStream(stream map[string]string) (string, error) {
 
 // LiveProwCompilers discovers compiler roots across main configs at one immutable release commit.
 func liveProwCompilers(ctx context.Context, localRoot, target string) (map[compilerImage][]string, []string, error) {
-	revision, err := defaultHead(ctx, releaseRepository, readGitHub)
+	revision, err := defaultHead(ctx, releaseRepository)
 	if err != nil {
 		return nil, nil, fmt.Errorf("resolve %s default branch: %w", releaseRepository, err)
 	}
@@ -137,7 +137,7 @@ func liveProwCompilers(ctx context.Context, localRoot, target string) (map[compi
 		Name string `json:"name"`
 		Type string `json:"type"`
 	}
-	if err := readGitHub(ctx, "repos/"+releaseRepository+"/contents/"+releaseConfigDir+"?ref="+revision, &items, false); err != nil {
+	if err := readGitHub(ctx, "repos/"+releaseRepository+"/contents/"+releaseConfigDir+"?ref="+revision, &items); err != nil {
 		return nil, nil, fmt.Errorf("list Prow config variants: %w", err)
 	}
 	names := make(map[string]struct{})
@@ -159,7 +159,7 @@ func liveProwCompilers(ctx context.Context, localRoot, target string) (map[compi
 	configs := make([]string, 0, len(names))
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		source := releaseConfigDir + "/" + name
-		text, err := readGitHubFile(ctx, readGitHub, releaseRepository, source, revision)
+		text, err := readGitHubFile(ctx, releaseRepository, source, revision)
 		if err != nil {
 			return nil, configs, fmt.Errorf("read Prow config %s: %w", source, err)
 		}

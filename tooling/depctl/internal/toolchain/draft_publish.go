@@ -20,7 +20,6 @@ import (
 // PublishDraft pushes the validated candidate and verifies the resulting owned draft.
 func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeToken string) (automation.Receipt, error) {
 	var empty automation.Receipt
-	const actor = "aro-hcp-robot[bot]"
 	if readToken == "" || writeToken == "" || readToken == writeToken {
 		return empty, fmt.Errorf("draft publication requires distinct read and write tokens")
 	}
@@ -33,10 +32,10 @@ func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeT
 	}
 	open, err := openUpgrades(ctx, plan.Repo)
 	if err != nil {
-		return empty, fmt.Errorf("check draft overlap: %w", err)
+		return empty, fmt.Errorf("check for duplicate automated Go drafts: %w", err)
 	}
 	if len(open) != 0 {
-		return empty, blockedf("Go upgrade PR #%d is already open", open[0].Number)
+		return empty, blockedf("automated Go upgrade PR #%d is already open", open[0].Number)
 	}
 	if err := draftNotificationsSafe(ctx); err != nil {
 		return empty, err
@@ -52,11 +51,11 @@ func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeT
 	if err != nil {
 		return empty, fmt.Errorf("configure GitHub writer: %w", err)
 	}
-	client, err = client.WithActor(actor)
+	client, err = client.WithActor(goUpgradeActor)
 	if err != nil {
 		return empty, fmt.Errorf("bind draft owner: %w", err)
 	}
-	branch := "automated-go-toolchain-" + plan.Target + "-" + head
+	branch := goUpgradeBranchPrefix + plan.Target + "-" + head
 	repo, err := repository.Open(root)
 	if err != nil {
 		return empty, fmt.Errorf("open publication checkout: %w", err)
@@ -64,7 +63,7 @@ func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeT
 	marker := "<!-- depctl-go-toolchain:" + plan.Target + " -->"
 	receipt, err := publishPushedCandidate(ctx, repo, "https://github.com/"+plan.Repo+".git", api, client.Publish, automation.PublicationRequest{
 		HeadRepository: plan.Repo, HeadRef: branch, ExpectedHead: head, BaseRef: "main", ExpectedBase: plan.BaseSHA,
-		Actor: actor, Marker: marker, Title: "fix(toolchain): bump Go to " + plan.Target,
+		Actor: goUpgradeActor, Marker: marker, Title: "fix(toolchain): bump Go to " + plan.Target,
 		Body:          "### What\n\nBumps the Go compiler pins to " + plan.Target + ".\n\n### Testing\n\nThe candidate passes regeneration and repository checks with the target compiler.\n\n" + marker,
 		ExpectedFiles: paths,
 	})
