@@ -141,29 +141,6 @@ func TestNewPlanPoolSelector(t *testing.T) {
 		wantErr     string
 	}{
 		{
-			name:        "weighted placement must be a declared region and bypasses the weights",
-			catalogYAML: selectorPlanRegionModeCatalogYAML,
-			environment: "weighted",
-			mutate:      func(in *PlanInput) { in.PlacementRegion = "centralus" },
-			wantPools:   []string{"weighted-a", "weighted-b"},
-			wantRegion:  "centralus",
-		},
-		{
-			name:        "weighted placement outside the declared regions",
-			catalogYAML: selectorPlanRegionModeCatalogYAML,
-			environment: "weighted",
-			mutate:      func(in *PlanInput) { in.PlacementRegion = "australiaeast" },
-			wantErr:     "is not allowed for weighted environment",
-		},
-		{
-			name:        "runtime-selected placement is accepted as given",
-			catalogYAML: selectorPlanRegionModeCatalogYAML,
-			environment: "runtime",
-			mutate:      func(in *PlanInput) { in.PlacementRegion = "eastus2" },
-			wantPools:   []string{"runtime-a"},
-			wantRegion:  "eastus2",
-		},
-		{
 			name:      "explicit empty selector selects every pool",
 			mutate:    func(in *PlanInput) { in.PoolSelectorSet = true },
 			wantPools: []string{"dev-a", "dev-b"},
@@ -174,7 +151,7 @@ func TestNewPlanPoolSelector(t *testing.T) {
 			wantPools: []string{"dev-a"},
 		},
 		{
-			name:       "placement region alone selects the route and filters fixed pools",
+			name:       "placement region alone keeps the legacy route and filters fixed pools",
 			mutate:     func(in *PlanInput) { in.PlacementRegion = "eastus2" },
 			wantPools:  []string{"dev-b"},
 			wantRegion: "eastus2",
@@ -198,12 +175,20 @@ func TestNewPlanPoolSelector(t *testing.T) {
 			wantErr: "--placement-region must not be empty",
 		},
 		{
-			name: "allowed subscriptions conflict",
+			name: "allowed subscriptions narrow the selector result",
 			mutate: func(in *PlanInput) {
 				in.PoolSelectorSet = true
-				in.AllowedSubscriptions = []string{"dev-sub-a"}
+				in.AllowedSubscriptions = []string{"dev-sub-b"}
 			},
-			wantErr: "cannot be combined",
+			wantPools: []string{"dev-b"},
+		},
+		{
+			name: "allowed subscriptions with no matching pool",
+			mutate: func(in *PlanInput) {
+				in.PoolSelectorSet = true
+				in.AllowedSubscriptions = []string{"prod-sub"}
+			},
+			wantErr: "has an allowed subscription",
 		},
 		{
 			name: "allowed locations flag conflict even when empty",
@@ -211,15 +196,25 @@ func TestNewPlanPoolSelector(t *testing.T) {
 				in.PoolSelector = "pool.name=dev-a"
 				in.AllowedLocationsSet = true
 			},
-			wantErr: "cannot be combined",
+			wantErr: "cannot be combined with --allowed-locations",
 		},
 		{
-			name: "placement region duplicates location override",
+			name: "placement region conflicts with the location override",
 			mutate: func(in *PlanInput) {
 				in.PlacementRegion = "westus3"
-				in.SelectedLocation = "westus3"
+				in.SelectedLocation = "eastus2"
 			},
-			wantErr: "duplicate placement sources",
+			wantErr: "conflicts with MULTISTAGE_PARAM_OVERRIDE_LOCATION",
+		},
+		{
+			name: "placement region agreeing with the location override is accepted",
+			mutate: func(in *PlanInput) {
+				in.PoolSelectorSet = true
+				in.PlacementRegion = "eastus2"
+				in.SelectedLocation = "eastus2"
+			},
+			wantPools:  []string{"dev-b"},
+			wantRegion: "eastus2",
 		},
 		{
 			name: "location override still applies to the selector route",
@@ -229,6 +224,40 @@ func TestNewPlanPoolSelector(t *testing.T) {
 			},
 			wantPools:  []string{"dev-b"},
 			wantRegion: "eastus2",
+		},
+		{
+			name:        "weighted placement must be a declared region and bypasses the weights",
+			catalogYAML: selectorPlanRegionModeCatalogYAML,
+			environment: "weighted",
+			mutate:      func(in *PlanInput) { in.PlacementRegion = "centralus" },
+			wantPools:   []string{"weighted-a", "weighted-b"},
+			wantRegion:  "centralus",
+		},
+		{
+			name:        "weighted placement through the selector route",
+			catalogYAML: selectorPlanRegionModeCatalogYAML,
+			environment: "weighted",
+			mutate: func(in *PlanInput) {
+				in.PoolSelectorSet = true
+				in.PlacementRegion = "centralus"
+			},
+			wantPools:  []string{"weighted-a", "weighted-b"},
+			wantRegion: "centralus",
+		},
+		{
+			name:        "weighted placement outside the declared regions",
+			catalogYAML: selectorPlanRegionModeCatalogYAML,
+			environment: "weighted",
+			mutate:      func(in *PlanInput) { in.PlacementRegion = "australiaeast" },
+			wantErr:     "is not allowed for weighted environment",
+		},
+		{
+			name:        "runtime-selected placement is accepted as given",
+			catalogYAML: selectorPlanRegionModeCatalogYAML,
+			environment: "runtime",
+			mutate:      func(in *PlanInput) { in.PlacementRegion = "eastus2" },
+			wantPools:   []string{"runtime-a"},
+			wantRegion:  "eastus2",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

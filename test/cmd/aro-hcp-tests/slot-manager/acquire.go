@@ -149,7 +149,7 @@ func normalizeValues(parts []string) []string {
 func BindAcquireOptions(opts *RawAcquireOptions, cmd *cobra.Command) error {
 	opts.flags = cmd.Flags()
 	cmd.Flags().StringVar(&opts.PoolSelector, "pool-selector", opts.PoolSelector, "Comma-separated pool label requirements (key=value, all must match) in the resolved environment; pool.name is always available. Selects the pool selector API.")
-	cmd.Flags().StringVar(&opts.PlacementRegion, "placement-region", opts.PlacementRegion, "Hard runtime placement region. Selects the pool selector API.")
+	cmd.Flags().StringVar(&opts.PlacementRegion, "placement-region", opts.PlacementRegion, "Hard runtime region; an alias of MULTISTAGE_PARAM_OVERRIDE_LOCATION and must agree with it. It never selects the pool selector API.")
 	cmd.Flags().StringVar(&opts.ClusterProfileDir, "cluster-profile-dir", opts.ClusterProfileDir, "Path to CLUSTER_PROFILE_DIR")
 	cmd.Flags().StringSliceVar(&opts.ClusterProfileDirs, "cluster-profile-dirs", opts.ClusterProfileDirs, "Optional list of cluster profile dirs to resolve the leased subscription's owning tenant/credentials across. Falls back to --cluster-profile-dir when unset.")
 	cmd.Flags().StringVar(&opts.Environment, "environment", opts.Environment, "Logical slot environment (dev, dev-xs, int, stg, prod).")
@@ -323,20 +323,19 @@ func (o *ValidatedAcquireOptions) Complete(_ context.Context) (*AcquireOptions, 
 		return nil, err
 	}
 	plan, err := acquire.NewPlan(acquire.PlanInput{
-		Catalog:                 slotCatalog,
-		Environment:             o.Environment,
-		DeployEnv:               o.DeployEnv,
-		AllowedSubscriptions:    o.AllowedSubscriptions,
-		AllowedLocations:        o.AllowedLocations,
-		PoolSelector:            o.PoolSelector,
-		PlacementRegion:         o.PlacementRegion,
-		PoolSelectorSet:         o.flagChanged("pool-selector"),
-		PlacementRegionSet:      o.flagChanged("placement-region"),
-		AllowedSubscriptionsSet: o.flagChanged("allowed-subscriptions"),
-		AllowedLocationsSet:     o.flagChanged("allowed-locations"),
-		SelectedLocation:        o.SelectedLocation,
-		LocationWeights:         o.LocationWeights,
-		BuildID:                 o.BuildID,
+		Catalog:              slotCatalog,
+		Environment:          o.Environment,
+		DeployEnv:            o.DeployEnv,
+		AllowedSubscriptions: o.AllowedSubscriptions,
+		AllowedLocations:     o.AllowedLocations,
+		PoolSelector:         o.PoolSelector,
+		PlacementRegion:      o.PlacementRegion,
+		PoolSelectorSet:      o.flagChanged("pool-selector"),
+		PlacementRegionSet:   o.flagChanged("placement-region"),
+		AllowedLocationsSet:  o.flagChanged("allowed-locations"),
+		SelectedLocation:     o.SelectedLocation,
+		LocationWeights:      o.LocationWeights,
+		BuildID:              o.BuildID,
 	})
 	if err != nil {
 		return nil, err

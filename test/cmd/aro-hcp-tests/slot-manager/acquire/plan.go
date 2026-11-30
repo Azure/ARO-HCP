@@ -45,38 +45,68 @@ type PlanInput struct {
 	LocationWeights      string
 	BuildID              string
 
-	// PoolSelector is a Kubernetes-style label selector over the pools of the
-	// resolved environment and PlacementRegion a hard runtime region. Either
-	// one, or its *Set flag (explicit presence, even when empty), selects the
-	// pool selector route. That route cannot be combined with
-	// AllowedSubscriptions/AllowedLocations (or their *Set flags) nor with
-	// SelectedLocation.
-	PoolSelector            string
-	PlacementRegion         string
-	PoolSelectorSet         bool
-	PlacementRegionSet      bool
-	AllowedSubscriptionsSet bool
-	AllowedLocationsSet     bool
+	// PoolSelector selects the pool selector route, whether set explicitly as
+	// an empty flag or supplied as a nonempty value. An empty selector selects
+	// every pool in the environment. AllowedSubscriptions filters whichever
+	// route resolves the pools; AllowedLocations is legacy-only.
+	PoolSelector        string
+	PoolSelectorSet     bool
+	AllowedLocationsSet bool
+
+	// PlacementRegion is a hard runtime region, an alias of SelectedLocation.
+	// It never selects the route.
+	PlacementRegion    string
+	PlacementRegionSet bool
 }
 
 // usesPoolSelector reports whether the request uses the pool selector route.
-// An empty selector is valid and selects every pool in the environment.
 func (in PlanInput) usesPoolSelector() bool {
-	return in.PoolSelectorSet || in.PlacementRegionSet || in.PoolSelector != "" || in.PlacementRegion != ""
+	return in.PoolSelectorSet || strings.TrimSpace(in.PoolSelector) != ""
+}
+
+// placement returns the hard runtime region for the request. PlacementRegion and
+// SelectedLocation are aliases; supplying both with different values is an error
+// so a job cannot silently acquire a slot in a region it did not ask for.
+func (in PlanInput) placement() (string, error) {
+	placementRegion := strings.TrimSpace(in.PlacementRegion)
+	selectedLocation := strings.TrimSpace(in.SelectedLocation)
+	switch {
+	case in.PlacementRegionSet && placementRegion == "":
+		return "", fmt.Errorf("--placement-region must not be empty when explicitly supplied")
+	case placementRegion != "" && selectedLocation != "" && placementRegion != selectedLocation:
+		return "", fmt.Errorf("--placement-region %q conflicts with MULTISTAGE_PARAM_OVERRIDE_LOCATION %q; they are aliases, so both must name the same region", placementRegion, selectedLocation)
+	case placementRegion != "":
+		return placementRegion, nil
+	default:
+		return selectedLocation, nil
+	}
 }
 
 func (in PlanInput) validatePoolSelectorRequest() error {
-	switch {
-	case !in.usesPoolSelector():
+	if !in.usesPoolSelector() {
 		return nil
-	case in.PlacementRegionSet && strings.TrimSpace(in.PlacementRegion) == "":
-		return fmt.Errorf("--placement-region must not be empty when explicitly supplied")
-	case in.AllowedSubscriptionsSet || in.AllowedLocationsSet || len(in.AllowedSubscriptions) != 0 || len(in.AllowedLocations) != 0:
-		return fmt.Errorf("--pool-selector/--placement-region cannot be combined with --allowed-subscriptions or --allowed-locations")
-	case strings.TrimSpace(in.PlacementRegion) != "" && strings.TrimSpace(in.SelectedLocation) != "":
-		return fmt.Errorf("--placement-region and MULTISTAGE_PARAM_OVERRIDE_LOCATION are duplicate placement sources")
+	}
+	if in.AllowedLocationsSet || len(in.AllowedLocations) != 0 {
+		return fmt.Errorf("--pool-selector cannot be combined with --allowed-locations; use --placement-region instead")
 	}
 	return nil
+}
+
+// filterByAllowedSubscriptions intersects the candidate pools with the allowed
+// subscriptions in both routes. Subscription pinning is orthogonal to pool
+// selection: it is how a job pins a specific tenant, for example the PROD canary
+// pinning the test-tenant subscription per region.
+func filterByAllowedSubscriptions(pools []catalog.Pool, allowed sets.Set[string]) []catalog.Pool {
+	if allowed.Len() == 0 {
+		return pools
+	}
+	kept := make([]catalog.Pool, 0, len(pools))
+	for _, pool := range pools {
+		if allowed.Has(pool.Subscriptions.E2E) {
+			kept = append(kept, pool)
+		}
+	}
+	return kept
 }
 
 // NewPlan resolves the environment and candidate pools for in and chooses the
@@ -85,13 +115,12 @@ func NewPlan(in PlanInput) (*Plan, error) {
 	if err := in.validatePoolSelectorRequest(); err != nil {
 		return nil, err
 	}
-	slotCatalog := in.Catalog
-	selectedLocation := strings.TrimSpace(in.SelectedLocation)
-	if placement := strings.TrimSpace(in.PlacementRegion); placement != "" {
-		selectedLocation = placement
+	selectedLocation, err := in.placement()
+	if err != nil {
+		return nil, err
 	}
+	slotCatalog := in.Catalog
 	environment := strings.TrimSpace(in.Environment)
-	var err error
 	if environment == "" {
 		environment, err = slotCatalog.ResolveEnvironmentForDeployEnv(in.DeployEnv)
 		if err != nil {
@@ -101,14 +130,23 @@ func NewPlan(in PlanInput) (*Plan, error) {
 		return nil, fmt.Errorf("unknown environment %q", environment)
 	}
 
+	allowedSubscriptions := sets.New(in.AllowedSubscriptions...)
 	var candidatePools []catalog.Pool
 	if in.usesPoolSelector() {
 		candidatePools, err = slotCatalog.SelectPools(environment, strings.TrimSpace(in.PoolSelector), selectedLocation)
+		if err != nil {
+			return nil, err
+		}
+		allPools := candidatePools
+		candidatePools = filterByAllowedSubscriptions(candidatePools, allowedSubscriptions)
+		if len(candidatePools) == 0 {
+			return nil, fmt.Errorf("no pool matching selector %q in environment %q has an allowed subscription; allowed subscriptions: %s, matched pools: %s", strings.TrimSpace(in.PoolSelector), environment, strings.Join(sets.List(allowedSubscriptions), ","), strings.Join(poolNames(allPools), ","))
+		}
 	} else {
-		candidatePools, err = slotCatalog.CandidatePools(environment, sets.New(in.AllowedSubscriptions...), sets.New(in.AllowedLocations...), selectedLocation)
-	}
-	if err != nil {
-		return nil, err
+		candidatePools, err = slotCatalog.CandidatePools(environment, allowedSubscriptions, sets.New(in.AllowedLocations...), selectedLocation)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if in.DeployEnv != "" && in.DeployEnv != slotCatalog.Environments[environment].DeploymentEnvironment.Name {
 		return nil, fmt.Errorf("environment %q has no candidate pool with deploy_env %q", environment, in.DeployEnv)
@@ -123,6 +161,14 @@ func NewPlan(in PlanInput) (*Plan, error) {
 		return nil, err
 	}
 	return &Plan{PoolEnvironment: environment, CandidatePools: candidatePools, RegionSelection: regionSelection}, nil
+}
+
+func poolNames(pools []catalog.Pool) []string {
+	names := make([]string, 0, len(pools))
+	for _, pool := range pools {
+		names = append(names, pool.Name)
+	}
+	return names
 }
 
 func (p *Plan) ResolveLeasedSlot(pool catalog.Pool, resourceName string) (*catalog.ExpandedSlot, error) {
