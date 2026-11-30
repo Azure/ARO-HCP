@@ -148,7 +148,7 @@ func normalizeValues(parts []string) []string {
 
 func BindAcquireOptions(opts *RawAcquireOptions, cmd *cobra.Command) error {
 	opts.flags = cmd.Flags()
-	cmd.Flags().StringVar(&opts.PoolSelector, "pool-selector", opts.PoolSelector, "Kubernetes-style label selector for pools in the resolved environment; pool.name is always available. Selects the pool selector API.")
+	cmd.Flags().StringVar(&opts.PoolSelector, "pool-selector", opts.PoolSelector, "Comma-separated pool label requirements (key=value, all must match) in the resolved environment; pool.name is always available. Selects the pool selector API.")
 	cmd.Flags().StringVar(&opts.PlacementRegion, "placement-region", opts.PlacementRegion, "Hard runtime placement region. Selects the pool selector API.")
 	cmd.Flags().StringVar(&opts.ClusterProfileDir, "cluster-profile-dir", opts.ClusterProfileDir, "Path to CLUSTER_PROFILE_DIR")
 	cmd.Flags().StringSliceVar(&opts.ClusterProfileDirs, "cluster-profile-dirs", opts.ClusterProfileDirs, "Optional list of cluster profile dirs to resolve the leased subscription's owning tenant/credentials across. Falls back to --cluster-profile-dir when unset.")

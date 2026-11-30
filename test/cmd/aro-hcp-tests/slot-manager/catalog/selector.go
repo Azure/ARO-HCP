@@ -45,11 +45,9 @@ func validatePoolLabels(environment string, pool Pool) error {
 	return nil
 }
 
-// SelectPools applies scalar selectors only within the resolved environment, then a hard
+// SelectPools applies the selector only within the resolved environment, then a hard
 // placement: in a fixed-region environment only pools of that region remain (weighted and
 // runtime-selected environments validate placement when the region is resolved).
-// Negative predicates retain Kubernetes absent-key semantics; use an existence
-// guard when a negative match must also require presence.
 func (c *Catalog) SelectPools(environment, expression, placement string) ([]Pool, error) {
 	matches, err := c.selectPoolsByLabels(environment, expression)
 	if err != nil || placement == "" {
@@ -71,6 +69,24 @@ func (c *Catalog) SelectPools(environment, expression, placement string) ([]Pool
 	return placed, nil
 }
 
+// poolRequirement is one key=value equality requirement.
+type poolRequirement struct {
+	key   string
+	value string
+}
+
+func (r poolRequirement) matches(pool Pool) bool {
+	if r.key == poolNameLabel {
+		return pool.Name == r.value
+	}
+	value, found := pool.Labels[r.key]
+	return found && value == r.value
+}
+
+// selectPoolsByLabels accepts the equality subset of the Kubernetes label selector syntax: a
+// comma-separated list of key=value requirements that must all match. Keys are pool.name or a
+// declared pool label; unknown keys and any other operator are rejected so a typo cannot
+// silently widen or narrow the selection.
 func (c *Catalog) selectPoolsByLabels(environment, expression string) ([]Pool, error) {
 	env, found := c.Environments[environment]
 	if !found {
@@ -86,31 +102,37 @@ func (c *Catalog) selectPoolsByLabels(environment, expression string) ([]Pool, e
 			known.Insert(key)
 		}
 	}
-	requirements, _ := selector.Requirements()
-	for _, requirement := range requirements {
+	rawRequirements, _ := selector.Requirements()
+	requirements := make([]poolRequirement, 0, len(rawRequirements))
+	for _, requirement := range rawRequirements {
 		if !known.Has(requirement.Key()) {
 			return nil, fmt.Errorf("environment %q selector requirement %q uses unknown key %q", environment, requirement.String(), requirement.Key())
 		}
-		switch requirement.Operator() {
-		case selection.Equals, selection.DoubleEquals, selection.NotEquals, selection.In, selection.NotIn, selection.Exists, selection.DoesNotExist:
-		default:
-			return nil, fmt.Errorf("environment %q selector requirement %q uses unsupported operator %q", environment, requirement.String(), requirement.Operator())
+		if operator := requirement.Operator(); operator != selection.Equals && operator != selection.DoubleEquals {
+			return nil, fmt.Errorf("environment %q selector requirement %q uses operator %q; only key=value equality is supported", environment, requirement.String(), operator)
 		}
+		requirements = append(requirements, poolRequirement{key: requirement.Key(), value: requirement.Values().UnsortedList()[0]})
 	}
 	matches := make([]Pool, 0, len(env.Pools))
 	for _, pool := range env.Pools {
-		if selector.Matches(selectionLabels{name: pool.Name, custom: pool.Labels}) {
+		matched := true
+		for _, requirement := range requirements {
+			if !requirement.matches(pool) {
+				matched = false
+				break
+			}
+		}
+		if matched {
 			matches = append(matches, pool)
 		}
 	}
 	if len(matches) == 0 {
 		exclusions := make([]string, 0, len(env.Pools))
 		for _, pool := range env.Pools {
-			projected := selectionLabels{name: pool.Name, custom: pool.Labels}
-			var reasons []string
+			reasons := make([]string, 0, len(requirements))
 			for _, requirement := range requirements {
-				if !requirement.Matches(projected) {
-					reasons = append(reasons, requirement.String())
+				if !requirement.matches(pool) {
+					reasons = append(reasons, requirement.key+"="+requirement.value)
 				}
 			}
 			exclusions = append(exclusions, fmt.Sprintf("pool %q: selector mismatch [%s]", pool.Name, strings.Join(reasons, ", ")))
@@ -118,33 +140,4 @@ func (c *Catalog) selectPoolsByLabels(environment, expression string) ([]Pool, e
 		return nil, fmt.Errorf("no pool found for environment %q matching selector %q; exclusions: %s", environment, expression, strings.Join(exclusions, "; "))
 	}
 	return matches, nil
-}
-
-// selectionLabels projects the reserved name without allocating or copying labels.
-type selectionLabels struct {
-	name   string
-	custom map[string]string
-}
-
-func (p selectionLabels) Has(key string) bool {
-	if key == poolNameLabel {
-		return true
-	}
-	_, found := p.custom[key]
-	return found
-}
-
-func (p selectionLabels) Get(key string) string {
-	if key == poolNameLabel {
-		return p.name
-	}
-	return p.custom[key]
-}
-
-func (p selectionLabels) Lookup(key string) (string, bool) {
-	if key == poolNameLabel {
-		return p.name, true
-	}
-	value, found := p.custom[key]
-	return value, found
 }

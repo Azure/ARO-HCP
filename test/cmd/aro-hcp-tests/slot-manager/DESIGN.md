@@ -180,11 +180,14 @@ route is chosen by an explicitly supplied `--pool-selector` or
 nonempty `MULTISTAGE_PARAM_OVERRIDE_<name>`. An empty environment value means
 "not set", because CI injects declared step environment variables even when they
 are empty. An empty selector selects every pool in the environment. The selector
-is a Kubernetes-style label selector (`=`, `==`, `!=`, `in`, `notin`,
-existence) scoped to the resolved environment. It matches the reserved
-`pool.name` label and optional pool `labels` whose keys use the
-`slots.aro-hcp.azure.com/` prefix; unknown keys are rejected, and `!=`/`notin`
-match pools that lack the key. `--placement-region` is a hard runtime region. In
+is a comma-separated list of `key=value` requirements, all of which must match,
+scoped to the resolved environment. It matches the reserved `pool.name` label
+and optional pool `labels` whose keys use the `slots.aro-hcp.azure.com/`
+prefix. Every other operator (negation, set membership, existence) and every
+unknown key is rejected, so a typo or a stale label cannot silently select a
+different set of pools. Callers that need a set of pools name it with a label
+(for example `consumer=aro-hcp-int`) rather than with a more expressive
+selector. `--placement-region` is a hard runtime region. In
 fixed-region environments it filters pools by region. In weighted environments
 it must be one of the declared regions, and the weights are not consulted. In
 runtime-selected environments it is accepted as given: the permitted regions for
