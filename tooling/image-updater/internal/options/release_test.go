@@ -153,9 +153,6 @@ func TestReleaseComplete(t *testing.T) {
 	if request.Bundle != "control-plane" {
 		t.Fatalf("bundle is %q", request.Bundle)
 	}
-	if len(request.Groups) != 1 || request.Groups[0] != "cs" {
-		t.Fatalf("groups are %#v", request.Groups)
-	}
 	if request.Branch != "bot/image-updater-control-plane" {
 		t.Fatalf("branch is %q", request.Branch)
 	}
@@ -378,9 +375,6 @@ func TestReleaseUpdaterUsesRestoredBundle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Complete returned an error: %v", err)
 	}
-	if len(completed.Request.Groups) != 1 || completed.Request.Groups[0] != "g2" {
-		t.Fatalf("the starting checkout did not report the dirty groups: %#v", completed.Request.Groups)
-	}
 
 	if err := (gitCommand{repo: directory}).Reset(context.Background(), base); err != nil {
 		t.Fatalf("Reset returned an error: %v", err)
@@ -457,9 +451,6 @@ func TestReleaseUpdaterAcceptsBundleMissingFromStartingCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Complete returned an error for a bundle that exists at the base commit: %v", err)
 	}
-	if len(completed.Request.Groups) != 0 {
-		t.Fatalf("the starting checkout unexpectedly has bundle groups: %#v", completed.Request.Groups)
-	}
 
 	if err := (gitCommand{repo: directory}).Reset(context.Background(), baseCommit); err != nil {
 		t.Fatalf("Reset returned an error: %v", err)
@@ -479,5 +470,96 @@ func TestReleaseUpdaterAcceptsBundleMissingFromStartingCheckout(t *testing.T) {
 		if name != "one" || image.Group != "g1" {
 			t.Fatalf("unexpected component %q from group %q", name, image.Group)
 		}
+	}
+}
+
+// TestReleaseCompleteToleratesBrokenStartingConfiguration covers a checkout whose config is deleted or malformed.
+func TestReleaseCompleteToleratesBrokenStartingConfiguration(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(t *testing.T, path string)
+	}{
+		{
+			name: "deleted",
+			mutate: func(t *testing.T, path string) {
+				t.Helper()
+				if err := os.Remove(path); err != nil {
+					t.Fatalf("failed to delete the config: %v", err)
+				}
+			},
+		},
+		{
+			name: "malformed",
+			mutate: func(t *testing.T, path string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte("bundles: [\n"), 0o600); err != nil {
+					t.Fatalf("failed to corrupt the config: %v", err)
+				}
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			directory := t.TempDir()
+			run := func(args ...string) string {
+				t.Helper()
+				command := exec.Command("git", append([]string{"-C", directory}, args...)...)
+				command.Env = append(os.Environ(),
+					"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+					"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
+				output, err := command.CombinedOutput()
+				if err != nil {
+					t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, output)
+				}
+				return strings.TrimSpace(string(output))
+			}
+
+			target := filepath.Join(directory, "one.yaml")
+			if err := os.WriteFile(target, []byte("image:\n  digest: sha256:0000\n"), 0o600); err != nil {
+				t.Fatalf("failed to write the target: %v", err)
+			}
+			configPath := filepath.Join(directory, "image-updater.yaml")
+			base := "bundles:\n  b1:\n  - g1\nimages:\n  one:\n    group: g1\n    source:\n      image: quay.io/test/one\n    targets:\n    - jsonPath: image.digest\n      filePath: " + target + "\n"
+			run("init", "--quiet")
+			if err := os.WriteFile(configPath, []byte(base), 0o600); err != nil {
+				t.Fatalf("failed to write the base config: %v", err)
+			}
+			run("add", ".")
+			run("commit", "--quiet", "-m", "base")
+			baseCommit := run("rev-parse", "HEAD")
+
+			test.mutate(t, configPath)
+
+			raw := DefaultReleaseOptions()
+			raw.ConfigPath = configPath
+			raw.Bundle = "b1"
+			raw.BaseCommit = baseCommit
+			raw.Repo = directory
+			raw.DryRun = true
+			validated, err := raw.Validate(context.Background())
+			if err != nil {
+				t.Fatalf("Validate returned an error: %v", err)
+			}
+			completed, err := validated.Complete(context.Background())
+			if err != nil {
+				t.Fatalf("Complete read the starting configuration: %v", err)
+			}
+
+			if err := (gitCommand{repo: directory}).Reset(context.Background(), baseCommit); err != nil {
+				t.Fatalf("Reset returned an error: %v", err)
+			}
+			prepared, err := completed.Deps.NewUpdater(context.Background())
+			if err != nil {
+				t.Fatalf("NewUpdater returned an error: %v", err)
+			}
+			updater, ok := prepared.(releaseUpdater)
+			if !ok {
+				t.Fatalf("NewUpdater returned %T", prepared)
+			}
+			if len(updater.updater.Config.Images) != 1 {
+				t.Fatalf("the restored bundle has %d components", len(updater.updater.Config.Images))
+			}
+		})
 	}
 }

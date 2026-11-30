@@ -164,13 +164,8 @@ type CompletedReleaseOptions struct {
 
 // Complete loads the bundle, its components and the publication dependencies.
 func (v *ValidatedReleaseOptions) Complete(_ context.Context) (*CompletedReleaseOptions, error) {
-	cfg, err := config.LoadStrict(v.ConfigPath)
-	if err != nil {
-		return nil, fmt.Errorf("load the configuration: %w", err)
-	}
-	// The starting checkout may differ from the base commit; the bundle is
-	// resolved against the restored configuration when the run starts.
-	groups := cfg.Bundles[v.Bundle]
+	// The starting checkout may differ from the base commit; the configuration
+	// is loaded and the bundle resolved after the reset restores the files.
 	updatesPath := v.UpdatesPath
 	if updatesPath == "" {
 		updatesPath = filepath.Join(os.TempDir(), fmt.Sprintf("image-updater-updates-%s.json", v.Bundle))
@@ -200,7 +195,6 @@ func (v *ValidatedReleaseOptions) Complete(_ context.Context) (*CompletedRelease
 	return &CompletedReleaseOptions{completedReleaseOptions: &completedReleaseOptions{
 		Request: release.Request{
 			Bundle:        v.Bundle,
-			Groups:        groups,
 			Repo:          v.Repo,
 			Base:          v.Base,
 			BaseCommit:    v.BaseCommit,

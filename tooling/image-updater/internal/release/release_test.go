@@ -93,7 +93,6 @@ func testRequest(t *testing.T) Request {
 	}
 	return Request{
 		Bundle:        "control-plane",
-		Groups:        []string{"cs", "hypershift-stack"},
 		Base:          "main",
 		BaseCommit:    "0123456789abcdef0123456789abcdef01234567",
 		HeadRepo:      "Azure/ARO-HCP",

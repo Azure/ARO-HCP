@@ -62,7 +62,6 @@ type Dependencies struct {
 // Request describes one bundle publication.
 type Request struct {
 	Bundle        string
-	Groups        []string
 	Repo          string
 	Base          string
 	BaseCommit    string
