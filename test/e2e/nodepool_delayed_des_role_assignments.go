@@ -94,7 +94,7 @@ var _ = Describe("Nodepool OS Disk Encryption", func() {
 					"keyVaultSoftDeleteRetentionInDays": 7,
 				},
 				TestArtifactsFS,
-				framework.RBACScopeResourceNodePoolDES,
+				framework.RBACScopeResource,
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to create cluster customer resources")
 
