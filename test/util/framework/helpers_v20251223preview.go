@@ -92,9 +92,10 @@ type NodePoolParams20251223 struct {
 	// Labels are Kubernetes labels propagated to NodePool nodes.
 	Labels []*hcpsdk20251223preview.Label
 	// Taints are Kubernetes taints applied to NodePool nodes.
-	Taints          []*hcpsdk20251223preview.Taint
-	Tags            map[string]*string
-	EncryptionSetID string
+	Taints                 []*hcpsdk20251223preview.Taint
+	Tags                   map[string]*string
+	EncryptionSetID        string
+	EnableEncryptionAtHost bool
 }
 
 // ---------------------------------------------------------------------------
@@ -467,6 +468,10 @@ func BuildNodePoolFromParams20251223(
 
 	if parameters.EncryptionSetID != "" {
 		nodePool.Properties.Platform.OSDisk.EncryptionSetID = to.Ptr(parameters.EncryptionSetID)
+	}
+
+	if parameters.EnableEncryptionAtHost {
+		nodePool.Properties.Platform.EnableEncryptionAtHost = to.Ptr(true)
 	}
 
 	if parameters.AutoScaling != nil {
