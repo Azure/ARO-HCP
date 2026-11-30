@@ -5,12 +5,16 @@ metadata:
   name: ext-authz
   namespace: '{{ .Release.Namespace }}'
 spec:
+  selector:
+    matchLabels:
+      app: admin-api
   action: CUSTOM
   provider:
     name: ext-authz
   rules:
   - to:
     - operation:
+        ports: ["{{ .Values.service.port }}"]
         paths: ["/*"]
         notPaths: ["/metrics"]
 {{- end }}

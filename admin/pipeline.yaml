@@ -12,6 +12,12 @@ resourceGroups:
     parameters: ../dev-infrastructure/configurations/output-global.tmpl.bicepparam
     deploymentLevel: ResourceGroup
     outputOnly: true
+  - name: geneva-output
+    action: ARM
+    template: ../dev-infrastructure/templates/entra-app-lookup.bicep
+    parameters: ../dev-infrastructure/configurations/geneva-identities-lookup.tmpl.bicepparam
+    deploymentLevel: ResourceGroup
+    outputOnly: true
   - name: mirror-image
     action: ImageMirror
     targetACR:
@@ -81,6 +87,14 @@ resourceGroups:
       step: output
       name: kustoUri
     inputVariables:
+      genevaActionsAppId:
+        resourceGroup: global
+        step: geneva-output
+        name: appId
+      genevaActionsTenantId:
+        resourceGroup: global
+        step: geneva-output
+        name: tenantId
       tenantId:
         resourceGroup: service
         step: output

@@ -1,0 +1,17 @@
+{{- if eq .Values.mise.deploy true }}
+apiVersion: security.istio.io/v1beta1
+kind: RequestAuthentication
+metadata:
+  name: admin-api-request-auth
+  namespace: '{{ .Release.Namespace }}'
+spec:
+  selector:
+    matchLabels:
+      app: admin-api
+  jwtRules:
+  - issuer: "{{ .Values.auth.authority }}"
+    jwksUri: "{{ .Values.auth.jwksUri }}"
+    audiences:
+    - "{{ .Values.auth.audience }}"
+    forwardOriginalToken: true
+{{- end }}

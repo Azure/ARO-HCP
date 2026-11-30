@@ -258,6 +258,34 @@ spec:
       tenantID: '__tenantId__'
   serviceAccountName: 'admin-api'
 ---
+# Source: ARO HCP Admin API/templates/admin.authorizationpolicy.yaml
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-geneva-actions
+  namespace: 'aro-hcp-admin-api'
+spec:
+  selector:
+    matchLabels:
+      app: admin-api
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        namespaces: ["aks-istio-ingress"]
+        requestPrincipals: ["https://sts.windows.net/__genevaActionsTenantId__/*"]
+    to:
+    - operation:
+        ports: ["8443"]
+    when:
+    - key: request.auth.claims[appid]
+      values: ["__genevaActionsAppId__"]
+  - to:
+    - operation:
+        ports: ["8444"]
+        methods: ["GET"]
+        paths: ["/metrics", "/healthz/live", "/healthz/ready"]
+---
 # Source: ARO HCP Admin API/templates/ext-authz.authorizationpolicy.yaml
 apiVersion: security.istio.io/v1beta1
 kind: AuthorizationPolicy
@@ -265,12 +293,16 @@ metadata:
   name: ext-authz
   namespace: 'aro-hcp-admin-api'
 spec:
+  selector:
+    matchLabels:
+      app: admin-api
   action: CUSTOM
   provider:
     name: ext-authz
   rules:
   - to:
     - operation:
+        ports: ["8443"]
         paths: ["/*"]
         notPaths: ["/metrics"]
 ---
@@ -295,7 +327,7 @@ spec:
     filters:
     - type: RequestHeaderModifier
       requestHeaderModifier:
-        add:
+        set:
         - name: mise-inbound-policies-to-filter
           value: "Geneva Actions"
     backendRefs:
@@ -315,6 +347,23 @@ spec:
   portLevelMtls:
     8444:
       mode: PERMISSIVE
+---
+# Source: ARO HCP Admin API/templates/admin.requestauthentication.yaml
+apiVersion: security.istio.io/v1beta1
+kind: RequestAuthentication
+metadata:
+  name: admin-api-request-auth
+  namespace: 'aro-hcp-admin-api'
+spec:
+  selector:
+    matchLabels:
+      app: admin-api
+  jwtRules:
+  - issuer: "https://sts.windows.net/__genevaActionsTenantId__/"
+    jwksUri: "https://login.microsoftonline.com/__genevaActionsTenantId__/discovery/v2.0/keys"
+    audiences:
+    - "https://management.azure.com"
+    forwardOriginalToken: true
 ---
 # Source: ARO HCP Admin API/templates/admin.fpa.secretproviderclass.yaml
 apiVersion: secrets-store.csi.x-k8s.io/v1
@@ -412,7 +461,7 @@ spec:
         regex: '.+'
     headers:
       request:
-        add:
+        set:
           mise-inbound-policies-to-filter: "Geneva Actions"
     route:
     - destination:

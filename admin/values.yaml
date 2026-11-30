@@ -51,6 +51,11 @@ azure:
 mise:
   policyLabel: "{{ .mise.genevaActions.policyLabel }}"
   deploy: {{ .mise.deploy }}
+auth:
+  authority: "https://{{ .mise.genevaActions.authorityFQDN }}/__genevaActionsTenantId__/"
+  jwksUri: "https://{{ .mise.arm.authorityFQDN }}/__genevaActionsTenantId__/discovery/v2.0/keys"
+  audience: "https://{{ .mise.genevaActions.audienceFQDN }}"
+  applicationId: "__genevaActionsAppId__"
 clustersService:
   namespace: "{{ .clustersService.k8s.namespace }}"
 cosmosDB:

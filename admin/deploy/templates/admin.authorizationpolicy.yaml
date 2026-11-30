@@ -1,0 +1,28 @@
+{{- if eq .Values.mise.deploy true }}
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-geneva-actions
+  namespace: '{{ .Release.Namespace }}'
+spec:
+  selector:
+    matchLabels:
+      app: admin-api
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        namespaces: ["aks-istio-ingress"]
+        requestPrincipals: ["{{ .Values.auth.authority }}*"]
+    to:
+    - operation:
+        ports: ["{{ .Values.service.port }}"]
+    when:
+    - key: request.auth.claims[appid]
+      values: ["{{ required "Geneva Actions application ID is required when MISE is enabled" .Values.auth.applicationId }}"]
+  - to:
+    - operation:
+        ports: ["8444"]
+        methods: ["GET"]
+        paths: ["/metrics", "/healthz/live", "/healthz/ready"]
+{{- end }}

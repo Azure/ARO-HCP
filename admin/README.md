@@ -146,8 +146,19 @@ For a narrowly scoped retry, use the single-cluster endpoint on the failed IDs.
 Authentication and authorization is layered across infrastructure and application:
 
 1. **Geneva Actions authenticates to Entra ID**: mints its bearer token by authenticating as our `arohcp-ga-{env}` Entra service principal, using a Subject Name/Issuer (SNI) certificate it reads from our `arohcp-{env}-geneva-kv` Key Vault — no client secret is shared with Geneva.
-2. **MISE** (external authorization via Istio): validates the Geneva Actions bearer token, proving the request comes from an authorized Geneva Action. Applied to all paths except `/metrics`.
-3. **`WithClientPrincipal` middleware**: requires the `X-Ms-Client-Principal-Name` header on specific routes, returning 401 if missing. This header is set by Geneva Actions to identify the user or service principal who triggered the action. The Admin API trusts this header because MISE has already verified the caller is Geneva Actions.
+2. **Ingress routing**: overwrites `mise-inbound-policies-to-filter` with the configured Geneva Actions policy. Caller-supplied policy values must never be appended or trusted.
+3. **MISE** (external authorization via Istio): validates the Geneva Actions bearer token, proving the request comes from an authorized Geneva Action. Applied to all paths except `/metrics`.
+4. **Admin API Istio policies**: independently validate the token's signature, issuer and audience and require its `appid` claim to match the Geneva Actions application ID resolved by the deployment pipeline. API access must originate from the ingress namespace. The original bearer token is retained for MISE validation. Only metrics and health probes on port 8444 are allowed without a JWT. These policies are enabled with `mise.deploy`, preserving MISE-disabled development behavior.
+5. **`WithClientPrincipal` middleware**: requires the `X-Ms-Client-Principal-Name` header on specific routes, returning 401 if missing. This header is set by Geneva Actions to identify the user or service principal who triggered the action. It is delegated identity, not authentication: the Admin API trusts it only after the infrastructure policies authenticate the Geneva Actions caller.
+
+Before production rollout, verify the effective gateway and workload policies in an
+isolated environment using the deployed MISE version. Requests with caller-supplied,
+duplicate, mixed-case or comma-separated policy headers must not select another
+service's policy. Missing tokens, wrong issuers or audiences, and non-Geneva Actions
+application tokens must not reach administrative handlers, even with forged
+principal headers. Confirm legitimate Geneva Actions calls, metrics scraping and
+health probes still work. Helm tests validate rendered policy configuration; they
+do not replace these live authentication checks.
 
 ```mermaid
 sequenceDiagram
