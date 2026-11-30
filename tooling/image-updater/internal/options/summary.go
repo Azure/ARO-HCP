@@ -20,7 +20,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -163,7 +162,7 @@ func (c *CompletedSummaryOptions) Run() error {
 		if err := summary.RenderHTML(&page, c.Report); err != nil {
 			return err
 		}
-		if err := writeArtifact(c.Output, page.Bytes()); err != nil {
+		if err := summary.WriteArtifact(c.Output, page.Bytes()); err != nil {
 			return fmt.Errorf("write the HTML summary: %w", err)
 		}
 	}
@@ -173,7 +172,7 @@ func (c *CompletedSummaryOptions) Run() error {
 		if err := summary.RenderMarkdown(&body, c.Report); err != nil {
 			return err
 		}
-		if err := writeArtifact(c.BodyOut, body.Bytes()); err != nil {
+		if err := summary.WriteArtifact(c.BodyOut, body.Bytes()); err != nil {
 			return fmt.Errorf("write the pull request body: %w", err)
 		}
 	}
@@ -185,7 +184,7 @@ func (c *CompletedSummaryOptions) Run() error {
 	if err := summary.EncodeJSON(&encoded, c.Report); err != nil {
 		return err
 	}
-	if err := writeArtifact(c.JSONOut, encoded.Bytes()); err != nil {
+	if err := summary.WriteArtifact(c.JSONOut, encoded.Bytes()); err != nil {
 		return fmt.Errorf("write the JSON summary: %w", err)
 	}
 
@@ -251,35 +250,4 @@ func pullRequestFromURL(url string) summary.PullRequest {
 		number = 0
 	}
 	return summary.PullRequest{Number: number, URL: url}
-}
-
-// writeArtifact replaces path atomically, so a failed write leaves the
-// previous artifact intact.
-func writeArtifact(path string, content []byte) error {
-	directory := filepath.Dir(path)
-	if err := os.MkdirAll(directory, 0o755); err != nil {
-		return fmt.Errorf("create the artifact directory: %w", err)
-	}
-
-	temporary, err := os.CreateTemp(directory, "."+filepath.Base(path)+".*")
-	if err != nil {
-		return fmt.Errorf("create the temporary artifact: %w", err)
-	}
-	defer os.Remove(temporary.Name())
-
-	if _, err := temporary.Write(content); err != nil {
-		temporary.Close()
-		return err
-	}
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(temporary.Name(), 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(temporary.Name(), path); err != nil {
-		return fmt.Errorf("replace %s: %w", path, err)
-	}
-
-	return nil
 }

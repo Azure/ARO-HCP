@@ -17,6 +17,8 @@ package summary
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -129,5 +131,31 @@ func TestRenderMarkdown(t *testing.T) {
 	}
 	if strings.Contains(body, "thanos") {
 		t.Fatalf("body contains the unchanged component: %s", body)
+	}
+}
+
+// TestWriteArtifactReplacesAtomically covers the artifact replacement.
+func TestWriteArtifactReplacesAtomically(t *testing.T) {
+	directory := t.TempDir()
+	path := filepath.Join(directory, "summary.html")
+	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+		t.Fatalf("failed to seed the artifact: %v", err)
+	}
+	if err := WriteArtifact(path, []byte("new")); err != nil {
+		t.Fatalf("WriteArtifact returned an error: %v", err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("failed to read the artifact: %v", err)
+	}
+	if string(content) != "new" {
+		t.Fatalf("artifact content is %q", content)
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatalf("failed to read the directory: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("directory has %d entries, want only the artifact", len(entries))
 	}
 }

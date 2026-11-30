@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -170,4 +172,32 @@ func RenderMarkdown(out io.Writer, report Report) error {
 // markdownCell escapes a table cell value.
 func markdownCell(value string) string {
 	return strings.ReplaceAll(value, "|", "\\|")
+}
+
+// WriteArtifact replaces path atomically, so a failed write leaves the previous
+// artifact intact.
+func WriteArtifact(path string, content []byte) error {
+	directory := filepath.Dir(path)
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		return fmt.Errorf("create the artifact directory: %w", err)
+	}
+	temporary, err := os.CreateTemp(directory, "."+filepath.Base(path)+".*")
+	if err != nil {
+		return fmt.Errorf("create the temporary artifact: %w", err)
+	}
+	defer os.Remove(temporary.Name())
+	if _, err := temporary.Write(content); err != nil {
+		temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(temporary.Name(), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(temporary.Name(), path); err != nil {
+		return fmt.Errorf("replace %s: %w", path, err)
+	}
+	return nil
 }
