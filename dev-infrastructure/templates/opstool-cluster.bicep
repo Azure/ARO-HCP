@@ -88,9 +88,6 @@ param podSubnetPrefix string
 @description('Kubernetes version')
 param kubernetesVersion string
 
-@description('Istio control plane versions to use with AKS. CSV format')
-param istioVersions string
-
 @description('Network dataplane plugin for the AKS cluster')
 param aksNetworkDataplane string = 'cilium'
 
@@ -243,8 +240,11 @@ module opstoolCluster '../modules/aks-cluster-base.bicep' = {
     aksEtcdKVEnableSoftDelete: aksEtcdKVEnableSoftDelete
     aksClusterOutboundIPAddressIPTags: aksClusterOutboundIPAddressIPTags
     kubernetesVersion: kubernetesVersion
+    // Mesh revisions are owned by the istio-upgrade pipeline step (reading
+    // svc.istio.versions); bicep must not set them, or the deployment is
+    // blocked whenever config drifts from the installed revisions. See
+    // aks-cluster-base.bicep.
     deployIstio: true
-    istioVersions: split(istioVersions, ',')
     vnetName: vnetName
     nodeSubnetId: nodeSubnetCreation.outputs.subnetId
     podSubnetPrefix: podSubnetPrefix

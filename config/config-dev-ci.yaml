@@ -25,6 +25,18 @@ clouds:
         acr:
           name: "arohcpsvcdev"
           resourceGroup: "global"
+        # Read by the IstioUpgrade pipeline step (templatize reads these exact
+        # svc.istio paths), not by bicep. ingressGatewayIPAddressName and
+        # regionRG are empty: unlike svc, opstool has no dedicated PIP for the
+        # AKS-managed external gateway — the shared opstool-gateway PIP is
+        # owned by the Gateway-API gateway Service via the dev-ci gateway
+        # chart, so the step must not annotate the managed gateway with it.
+        # Empty values make the step skip ingress annotation entirely.
+        istio:
+          tag: "prod-stable"
+          versions: "asm-1-30"
+          ingressGatewayIPAddressName: ""
+      regionRG: ""
       monitoring:
         alertRuleOwningTeamTag: ""
       global:
@@ -78,8 +90,6 @@ clouds:
             osDiskSizeGB: 64
             zones: "1"
             zoneRedundantMode: "Disabled"
-        istio:
-          versions: "asm-1-30"
         monitoring:
           workspaceName: "opstool-monitor-{{ .ctx.regionShort }}"
         prometheus:
