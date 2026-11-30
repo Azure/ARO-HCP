@@ -45,28 +45,10 @@ func validatePoolLabels(environment string, pool Pool) error {
 	return nil
 }
 
-// SelectPools applies the selector only within the resolved environment, then a hard
-// placement: in a fixed-region environment only pools of that region remain (weighted and
-// runtime-selected environments validate placement when the region is resolved).
-func (c *Catalog) SelectPools(environment, expression, placement string) ([]Pool, error) {
-	matches, err := c.selectPoolsByLabels(environment, expression)
-	if err != nil || placement == "" {
-		return matches, err
-	}
-	mode, err := c.RegionModeForEnvironment(environment)
-	if err != nil || mode != RegionModeFixed {
-		return matches, err
-	}
-	placed := matches[:0:0]
-	for _, pool := range matches {
-		if pool.Region == placement {
-			placed = append(placed, pool)
-		}
-	}
-	if len(placed) == 0 {
-		return nil, fmt.Errorf("no pool matching selector %q in environment %q is placed in %q", expression, environment, placement)
-	}
-	return placed, nil
+// SelectPools returns the pools of environment that match the selector. Region is
+// not a pool selector: the acquire route chooses the runtime region separately.
+func (c *Catalog) SelectPools(environment, expression string) ([]Pool, error) {
+	return c.selectPoolsByLabels(environment, expression)
 }
 
 // poolRequirement is one key=value equality requirement.

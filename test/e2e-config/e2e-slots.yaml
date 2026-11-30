@@ -353,27 +353,13 @@ environments:
     deployment_environment:
       name: int
     pools:
-    - name: shard0
-      labels:
-        slots.aro-hcp.azure.com/consumer: retired-int
-      subscriptions:
-        e2e: "ARO SRE Team - INT (EA Subscription 3)"
-      region: uksouth
-      region_mode: fixed
-      resource_type: aro-hcp-int-shard0-slot
-      slot_count: 1
-      slot_assets:
-        e2e_identities:
-          allocation: dedicated
-          resource_group_prefix: aro-hcp-msi-container-int-shard0
-          resource_group_count: 20
     - name: westus3-shard0
       labels:
         slots.aro-hcp.azure.com/consumer: aro-hcp-int
       subscriptions:
         e2e: "ARO SRE Team - INT (EA Subscription 3)"
       region: westus3
-      region_mode: fixed
+      region_mode: runtime-selected
       resource_type: aro-hcp-int-westus3-shard0-slot
       slot_count: 1
       identity_container_provisioning_count: 100
@@ -397,7 +383,7 @@ environments:
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Stage - 00"
       region: westus3
-      region_mode: fixed
+      region_mode: runtime-selected
       resource_type: aro-hcp-stg-shard0-slot
       slot_count: 1
       identity_container_provisioning_count: 100
@@ -420,7 +406,7 @@ environments:
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Stage - 01 (MCA Sponsorship)"
       region: westus3
-      region_mode: fixed
+      region_mode: runtime-selected
       resource_type: aro-hcp-stg-shard1-slot
       slot_count: 1
       identity_container_provisioning_count: 100

@@ -32,6 +32,7 @@ environments:
       - name: aro-hcp-dev-shard0-westus3-slot
         subscriptions: {e2e: dev-shard-0}
         region: westus3
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-shard0-westus3-slot
         slot_count: 2
         slot_assets:
@@ -42,6 +43,7 @@ environments:
       - name: aro-hcp-dev-shard1-eastus2-slot
         subscriptions: {e2e: dev-shard-1}
         region: eastus2
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-shard1-eastus2-slot
         slot_count: 1
         slot_assets:
@@ -55,6 +57,7 @@ environments:
       - name: aro-hcp-prod-uksouth-slot
         subscriptions: {e2e: prod}
         region: uksouth
+        region_mode: runtime-selected
         resource_type: aro-hcp-prod-uksouth-slot
         slot_count: 3
         slot_assets:
@@ -286,7 +289,7 @@ func TestResolvePool(t *testing.T) {
 
 	catalog := loadSyntheticCatalog(t)
 
-	pool, err := catalog.ResolvePool("dev", sets.New("dev-shard-0"), sets.New("westus3"), "")
+	pool, err := catalog.ResolvePool("dev", sets.New("dev-shard-0"))
 	if err != nil {
 		t.Fatalf("expected pool resolution to succeed: %v", err)
 	}
@@ -295,12 +298,12 @@ func TestResolvePool(t *testing.T) {
 	}
 }
 
-func TestCandidatePoolsFixedPreservesCatalogOrder(t *testing.T) {
+func TestCandidatePoolsPreservesCatalogOrder(t *testing.T) {
 	t.Parallel()
 
 	catalog := loadSyntheticCatalog(t)
 
-	pools, err := catalog.CandidatePools("dev", nil, nil, "")
+	pools, err := catalog.CandidatePools("dev", nil)
 	if err != nil {
 		t.Fatalf("expected candidate pool resolution to succeed: %v", err)
 	}
@@ -315,29 +318,12 @@ func TestCandidatePoolsFixedPreservesCatalogOrder(t *testing.T) {
 	}
 }
 
-func TestCandidatePoolsFixedFiltersByAllowedLocations(t *testing.T) {
-	t.Parallel()
-
-	catalog := loadSyntheticCatalog(t)
-
-	pools, err := catalog.CandidatePools("dev", nil, sets.New("eastus2"), "")
-	if err != nil {
-		t.Fatalf("expected candidate pool resolution to succeed: %v", err)
-	}
-	if len(pools) != 1 {
-		t.Fatalf("expected 1 candidate pool, got %d", len(pools))
-	}
-	if pools[0].ResourceType != "aro-hcp-dev-shard1-eastus2-slot" {
-		t.Fatalf("unexpected candidate resource type %q", pools[0].ResourceType)
-	}
-}
-
 func TestCandidatePoolsFiltersByAllowedSubscriptions(t *testing.T) {
 	t.Parallel()
 
 	catalog := loadSyntheticCatalog(t)
 
-	pools, err := catalog.CandidatePools("dev", sets.New("dev-shard-1"), nil, "")
+	pools, err := catalog.CandidatePools("dev", sets.New("dev-shard-1"))
 	if err != nil {
 		t.Fatalf("expected candidate pool resolution to succeed: %v", err)
 	}
@@ -349,30 +335,18 @@ func TestCandidatePoolsFiltersByAllowedSubscriptions(t *testing.T) {
 	}
 }
 
-func TestCandidatePoolsFixedSelectedLocationOverrideTakesPrecedenceOverAllowedLocations(t *testing.T) {
+func TestLoadCatalogRequiresRegionMode(t *testing.T) {
 	t.Parallel()
 
-	catalog := loadSyntheticCatalog(t)
-
-	pools, err := catalog.CandidatePools("dev", nil, sets.New("westus3"), "eastus2")
-	if err != nil {
-		t.Fatalf("expected candidate pool resolution to succeed: %v", err)
+	catalogPath := filepath.Join(t.TempDir(), "e2e-slots.yaml")
+	catalogYAML := strings.Replace(syntheticCatalogYAML, "        region_mode: runtime-selected\n", "", 1)
+	if err := os.WriteFile(catalogPath, []byte(catalogYAML), 0o644); err != nil {
+		t.Fatalf("expected catalog write to succeed: %v", err)
 	}
-	if len(pools) != 1 {
-		t.Fatalf("expected 1 candidate pool, got %d", len(pools))
-	}
-	if pools[0].ResourceType != "aro-hcp-dev-shard1-eastus2-slot" {
-		t.Fatalf("unexpected candidate resource type %q", pools[0].ResourceType)
-	}
-}
 
-func TestLoadCatalogDefaultsRegionModeToFixed(t *testing.T) {
-	t.Parallel()
-
-	catalog := loadSyntheticCatalog(t)
-
-	if got := catalog.Environments["dev"].Pools[0].RegionMode; got != RegionModeFixed {
-		t.Fatalf("expected default region_mode %q, got %q", RegionModeFixed, got)
+	_, err := LoadCatalog(catalogPath)
+	if err == nil || !strings.Contains(err.Error(), "must declare region_mode") {
+		t.Fatalf("expected a missing region_mode error, got %v", err)
 	}
 }
 
@@ -380,7 +354,7 @@ func TestLoadCatalogRejectsInvalidRegionMode(t *testing.T) {
 	t.Parallel()
 
 	catalogPath := filepath.Join(t.TempDir(), "e2e-slots.yaml")
-	catalogYAML := strings.Replace(syntheticCatalogYAML, "region: westus3", "region: westus3\n        region_mode: invalid", 1)
+	catalogYAML := strings.Replace(syntheticCatalogYAML, "region_mode: runtime-selected", "region_mode: invalid", 1)
 	if err := os.WriteFile(catalogPath, []byte(catalogYAML), 0o644); err != nil {
 		t.Fatalf("expected invalid catalog write to succeed: %v", err)
 	}
@@ -389,50 +363,8 @@ func TestLoadCatalogRejectsInvalidRegionMode(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected invalid region mode to fail catalog loading")
 	}
-	if !strings.Contains(err.Error(), `invalid region_mode "invalid"`) {
+	if !strings.Contains(err.Error(), `region_mode="invalid"`) {
 		t.Fatalf("expected invalid region mode error, got %v", err)
-	}
-}
-
-func TestLoadCatalogValidatesRegionModeYAMLType(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name       string
-		value      string
-		shouldLoad bool
-	}{
-		{name: "explicit empty string", value: `""`, shouldLoad: true},
-		{name: "mapping", value: `{}`},
-		{name: "sequence", value: `[]`},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			catalogPath := filepath.Join(t.TempDir(), "e2e-slots.yaml")
-			catalogYAML := strings.Replace(syntheticCatalogYAML, "region: westus3", "region: westus3\n        region_mode: "+test.value, 1)
-			if err := os.WriteFile(catalogPath, []byte(catalogYAML), 0o644); err != nil {
-				t.Fatalf("expected catalog write to succeed: %v", err)
-			}
-
-			catalog, err := LoadCatalog(catalogPath)
-			if test.shouldLoad {
-				if err != nil {
-					t.Fatalf("expected catalog to load: %v", err)
-				}
-				if got := catalog.Environments["dev"].Pools[0].RegionMode; got != RegionModeFixed {
-					t.Fatalf("expected empty region_mode to default to %q, got %q", RegionModeFixed, got)
-				}
-				return
-			}
-
-			if err == nil {
-				t.Fatal("expected non-string region_mode to fail catalog loading")
-			}
-			if !strings.Contains(err.Error(), "region_mode must be a string") {
-				t.Fatalf("expected region mode type error, got %v", err)
-			}
-		})
 	}
 }
 
@@ -441,14 +373,14 @@ func TestCatalogValidateRejectsInvalidProgrammaticRegionMode(t *testing.T) {
 
 	catalog := loadSyntheticCatalog(t)
 	environment := catalog.Environments["dev"]
-	environment.Pools[0].RegionMode = RegionMode(99)
+	environment.Pools[0].RegionMode = RegionMode("nope")
 	catalog.Environments["dev"] = environment
 
 	err := catalog.Validate()
 	if err == nil {
 		t.Fatal("expected invalid programmatic region mode to fail validation")
 	}
-	if !strings.Contains(err.Error(), "invalid region_mode") {
+	if !strings.Contains(err.Error(), "must declare region_mode") {
 		t.Fatalf("expected invalid region mode error, got %v", err)
 	}
 }
@@ -464,7 +396,8 @@ environments:
       - name: aro-hcp-prod-uksouth-slot
         subscriptions: {e2e: prod-sub-1}
         region: uksouth
-        region_mode: fixed
+        region_mode: runtime-selected
+        regions: [uksouth]
         resource_type: aro-hcp-prod-uksouth-slot
         slot_count: 1
         slot_assets:
@@ -506,7 +439,7 @@ environments:
       - name: aro-hcp-dev-westus3-slot
         subscriptions: {e2e: dev-sub-1}
         region: westus3
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-westus3-slot
         slot_count: 1
         slot_assets:
@@ -548,16 +481,16 @@ environments:
             resource_group_count: 1
 `)
 
-	pool, err := catalog.ResolvePool("prod", nil, sets.New("eastus2"), "")
+	pool, err := catalog.ResolvePool("prod", nil)
 	if err != nil {
-		t.Fatalf("expected runtime-selected pool resolution to ignore region: %v", err)
+		t.Fatalf("expected pool resolution to ignore region: %v", err)
 	}
 	if pool.ResourceType != "aro-hcp-prod-shard0-slot" {
 		t.Fatalf("unexpected resource type %q", pool.ResourceType)
 	}
 }
 
-func TestCandidatePoolsRuntimeSelectedIgnoresRegion(t *testing.T) {
+func TestCandidatePoolsIgnoreRegion(t *testing.T) {
 	t.Parallel()
 
 	catalog := loadCatalogFromYAML(t, `version: 2
@@ -589,9 +522,9 @@ environments:
             resource_group_count: 1
 `)
 
-	pools, err := catalog.CandidatePools("prod", nil, sets.New("eastus2"), "")
+	pools, err := catalog.CandidatePools("prod", nil)
 	if err != nil {
-		t.Fatalf("expected runtime-selected candidate pool resolution to ignore region: %v", err)
+		t.Fatalf("expected candidate pool resolution to ignore region: %v", err)
 	}
 	if len(pools) != 2 {
 		t.Fatalf("expected 2 candidate pools, got %d", len(pools))
@@ -647,9 +580,9 @@ environments:
 		t.Fatalf("unexpected weighted regions: got %v want %v", got, want)
 	}
 
-	pools, err := catalog.CandidatePools("dev", nil, sets.New("eastus2"), "")
+	pools, err := catalog.CandidatePools("dev", nil)
 	if err != nil {
-		t.Fatalf("expected weighted candidates to ignore ALLOWED_LOCATIONS: %v", err)
+		t.Fatalf("expected weighted candidates to ignore region: %v", err)
 	}
 	if len(pools) != 2 {
 		t.Fatalf("expected 2 weighted candidate pools, got %d", len(pools))
@@ -759,7 +692,7 @@ environments:
             resource_group_count: 1
 `)
 
-	_, err := catalog.ResolvePool("prod", nil, sets.New("eastus2"), "")
+	_, err := catalog.ResolvePool("prod", nil)
 	if err == nil {
 		t.Fatal("expected runtime-selected pool resolution to require subscription selector when multiple pools exist")
 	}

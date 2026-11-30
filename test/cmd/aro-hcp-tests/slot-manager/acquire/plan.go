@@ -40,7 +40,6 @@ type PlanInput struct {
 	Environment          string
 	DeployEnv            string
 	AllowedSubscriptions []string
-	AllowedLocations     []string
 	SelectedLocation     string
 	LocationWeights      string
 	BuildID              string
@@ -48,48 +47,14 @@ type PlanInput struct {
 	// PoolSelector selects the pool selector route, whether set explicitly as
 	// an empty flag or supplied as a nonempty value. An empty selector selects
 	// every pool in the environment. AllowedSubscriptions filters whichever
-	// route resolves the pools; AllowedLocations is legacy-only.
-	PoolSelector        string
-	PoolSelectorSet     bool
-	AllowedLocationsSet bool
-
-	// PlacementRegion is a hard runtime region, an alias of SelectedLocation.
-	// It never selects the route.
-	PlacementRegion    string
-	PlacementRegionSet bool
+	// route resolves the pools.
+	PoolSelector    string
+	PoolSelectorSet bool
 }
 
 // usesPoolSelector reports whether the request uses the pool selector route.
 func (in PlanInput) usesPoolSelector() bool {
 	return in.PoolSelectorSet || strings.TrimSpace(in.PoolSelector) != ""
-}
-
-// placement returns the hard runtime region for the request. PlacementRegion and
-// SelectedLocation are aliases; supplying both with different values is an error
-// so a job cannot silently acquire a slot in a region it did not ask for.
-func (in PlanInput) placement() (string, error) {
-	placementRegion := strings.TrimSpace(in.PlacementRegion)
-	selectedLocation := strings.TrimSpace(in.SelectedLocation)
-	switch {
-	case in.PlacementRegionSet && placementRegion == "":
-		return "", fmt.Errorf("--placement-region must not be empty when explicitly supplied")
-	case placementRegion != "" && selectedLocation != "" && placementRegion != selectedLocation:
-		return "", fmt.Errorf("--placement-region %q conflicts with MULTISTAGE_PARAM_OVERRIDE_LOCATION %q; they are aliases, so both must name the same region", placementRegion, selectedLocation)
-	case placementRegion != "":
-		return placementRegion, nil
-	default:
-		return selectedLocation, nil
-	}
-}
-
-func (in PlanInput) validatePoolSelectorRequest() error {
-	if !in.usesPoolSelector() {
-		return nil
-	}
-	if in.AllowedLocationsSet || len(in.AllowedLocations) != 0 {
-		return fmt.Errorf("--pool-selector cannot be combined with --allowed-locations; use --placement-region instead")
-	}
-	return nil
 }
 
 // filterByAllowedSubscriptions intersects the candidate pools with the allowed
@@ -112,14 +77,9 @@ func filterByAllowedSubscriptions(pools []catalog.Pool, allowed sets.Set[string]
 // NewPlan resolves the environment and candidate pools for in and chooses the
 // runtime region.
 func NewPlan(in PlanInput) (*Plan, error) {
-	if err := in.validatePoolSelectorRequest(); err != nil {
-		return nil, err
-	}
-	selectedLocation, err := in.placement()
-	if err != nil {
-		return nil, err
-	}
 	slotCatalog := in.Catalog
+	selectedLocation := strings.TrimSpace(in.SelectedLocation)
+	var err error
 	environment := strings.TrimSpace(in.Environment)
 	if environment == "" {
 		environment, err = slotCatalog.ResolveEnvironmentForDeployEnv(in.DeployEnv)
@@ -133,7 +93,7 @@ func NewPlan(in PlanInput) (*Plan, error) {
 	allowedSubscriptions := sets.New(in.AllowedSubscriptions...)
 	var candidatePools []catalog.Pool
 	if in.usesPoolSelector() {
-		candidatePools, err = slotCatalog.SelectPools(environment, strings.TrimSpace(in.PoolSelector), selectedLocation)
+		candidatePools, err = slotCatalog.SelectPools(environment, strings.TrimSpace(in.PoolSelector))
 		if err != nil {
 			return nil, err
 		}
@@ -143,7 +103,7 @@ func NewPlan(in PlanInput) (*Plan, error) {
 			return nil, fmt.Errorf("no pool matching selector %q in environment %q has an allowed subscription; allowed subscriptions: %s, matched pools: %s", strings.TrimSpace(in.PoolSelector), environment, strings.Join(sets.List(allowedSubscriptions), ","), strings.Join(poolNames(allPools), ","))
 		}
 	} else {
-		candidatePools, err = slotCatalog.CandidatePools(environment, allowedSubscriptions, sets.New(in.AllowedLocations...), selectedLocation)
+		candidatePools, err = slotCatalog.CandidatePools(environment, allowedSubscriptions)
 		if err != nil {
 			return nil, err
 		}

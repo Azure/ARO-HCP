@@ -39,6 +39,7 @@ func TestRewriteGenerateBoskosAndValidateBoskosConfig(t *testing.T) {
 						Name:          "dev",
 						Subscriptions: catalog.PoolSubscriptions{E2E: "dev"},
 						Region:        "westus3",
+						RegionMode:    catalog.RegionModeRuntimeSelected,
 						ResourceType:  "aro-hcp-dev-westus3-slot",
 						SlotCount:     1,
 						SlotAssets:    catalog.SlotAssets{E2EIdentities: &catalog.E2EIdentitiesAsset{Allocation: catalog.AllocationDedicated, ResourceGroupPrefix: "aro-hcp-msi-container-dev", ResourceGroupCount: 20}},
@@ -52,6 +53,7 @@ func TestRewriteGenerateBoskosAndValidateBoskosConfig(t *testing.T) {
 						Name:          "int",
 						Subscriptions: catalog.PoolSubscriptions{E2E: "int"},
 						Region:        "uksouth",
+						RegionMode:    catalog.RegionModeRuntimeSelected,
 						ResourceType:  "aro-hcp-int-uksouth-slot",
 						SlotCount:     1,
 						SlotAssets:    catalog.SlotAssets{E2EIdentities: &catalog.E2EIdentitiesAsset{Allocation: catalog.AllocationDedicated, ResourceGroupPrefix: "aro-hcp-msi-container-int", ResourceGroupCount: 20}},
@@ -65,6 +67,7 @@ func TestRewriteGenerateBoskosAndValidateBoskosConfig(t *testing.T) {
 						Name:          "prod",
 						Subscriptions: catalog.PoolSubscriptions{E2E: "prod"},
 						Region:        "uksouth",
+						RegionMode:    catalog.RegionModeRuntimeSelected,
 						ResourceType:  "aro-hcp-prod-uksouth-slot",
 						SlotCount:     2,
 						SlotAssets:    catalog.SlotAssets{E2EIdentities: &catalog.E2EIdentitiesAsset{Allocation: catalog.AllocationDedicated, ResourceGroupPrefix: "aro-hcp-msi-container-prod", ResourceGroupCount: 15}},
@@ -204,6 +207,7 @@ environments:
     pools:
     - name: shard0
       region: westus3
+      region_mode: runtime-selected
       slot_count: 2
       subscriptions: {e2e: customer}
       slot_assets:
@@ -217,6 +221,7 @@ environments:
     pools:
     - name: shard1
       region: centralus
+      region_mode: runtime-selected
       slot_count: 3
       subscriptions: {e2e: other-customer}
       slot_assets:

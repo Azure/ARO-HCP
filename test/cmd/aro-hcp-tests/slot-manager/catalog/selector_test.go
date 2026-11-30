@@ -28,6 +28,7 @@ environments:
       - name: dev-a
         subscriptions: {e2e: dev-sub-a}
         region: westus3
+        region_mode: runtime-selected
         resource_type: dev-a
         slot_count: 1
         labels:
@@ -38,6 +39,7 @@ environments:
       - name: dev-b
         subscriptions: {e2e: dev-sub-b}
         region: eastus2
+        region_mode: runtime-selected
         resource_type: dev-b
         slot_count: 1
         labels:
@@ -47,6 +49,7 @@ environments:
       - name: dev-c
         subscriptions: {e2e: dev-sub-c}
         region: westus3
+        region_mode: runtime-selected
         resource_type: dev-c
         slot_count: 1
         slot_assets:
@@ -88,7 +91,6 @@ func TestSelectPools(t *testing.T) {
 		name        string
 		environment string
 		expression  string
-		placement   string
 		want        []string
 		wantErr     string
 	}{
@@ -100,9 +102,6 @@ func TestSelectPools(t *testing.T) {
 		{name: "not equals is not supported", environment: "dev", expression: "slots.aro-hcp.azure.com/tier!=gold", wantErr: `only key=value equality is supported`},
 		{name: "requirements are ANDed", environment: "dev", expression: "slots.aro-hcp.azure.com/tier=gold,slots.aro-hcp.azure.com/capz=true", want: []string{"dev-a"}},
 		{name: "requirement order does not matter", environment: "dev", expression: "pool.name=dev-a,slots.aro-hcp.azure.com/tier=gold", want: []string{"dev-a"}},
-		{name: "placement filters fixed environment", environment: "dev", placement: "westus3", want: []string{"dev-a", "dev-c"}},
-		{name: "placement combines with selector", environment: "dev", expression: "pool.name=dev-b", placement: "eastus2", want: []string{"dev-b"}},
-		{name: "placement ignored for runtime-selected pool regions", environment: "prod", placement: "eastus2", want: []string{"prod-a", "prod-b"}},
 		{name: "selector is scoped to the environment", environment: "prod", expression: "pool.name=dev-a", wantErr: "no pool found"},
 		{name: "unknown key", environment: "dev", expression: "slots.aro-hcp.azure.com/nope=1", wantErr: `unknown key "slots.aro-hcp.azure.com/nope"`},
 		{name: "unknown environment", environment: "nope", wantErr: `unknown environment "nope"`},
@@ -110,11 +109,10 @@ func TestSelectPools(t *testing.T) {
 		{name: "set membership is not supported", environment: "dev", expression: "pool.name in (dev-a,dev-b)", wantErr: `only key=value equality is supported`},
 		{name: "greater than is not supported", environment: "dev", expression: "slots.aro-hcp.azure.com/tier>1", wantErr: `only key=value equality is supported`},
 		{name: "no match", environment: "dev", expression: "pool.name=dev-z", wantErr: "no pool found"},
-		{name: "placement without pool", environment: "dev", expression: "pool.name=dev-b", placement: "westus3", wantErr: `is placed in "westus3"`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			pools, err := catalog.SelectPools(test.environment, test.expression, test.placement)
+			pools, err := catalog.SelectPools(test.environment, test.expression)
 			if test.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), test.wantErr) {
 					t.Fatalf("SelectPools error = %v, want containing %q", err, test.wantErr)

@@ -34,6 +34,7 @@ environments:
     - name: limited
       subscriptions: {e2e: limited-sub}
       region: westus3
+      region_mode: runtime-selected
       slot_count: 2
       slot_assets:
         e2e_identities:
@@ -46,6 +47,7 @@ environments:
     - name: unrestricted
       subscriptions: {e2e: unrestricted-sub}
       region: westus3
+      region_mode: runtime-selected
       slot_count: 1
       slot_assets:
         e2e_identities:
@@ -54,7 +56,7 @@ environments:
           resource_group_count: 1
 `)
 	for _, subscription := range []string{"limited-sub", "unrestricted-sub"} {
-		pool, err := catalog.ResolvePool("dev", sets.New(subscription), nil, "westus3")
+		pool, err := catalog.ResolvePool("dev", sets.New(subscription))
 		if err != nil {
 			t.Fatal(err)
 		}

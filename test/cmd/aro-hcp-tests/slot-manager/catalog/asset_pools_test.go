@@ -32,6 +32,7 @@ environments:
     pools:
     - name: shard0
       region: westus3
+      region_mode: runtime-selected
       slot_count: 2
       subscriptions: {e2e: customer}
       slot_assets:
@@ -45,6 +46,7 @@ environments:
     pools:
     - name: shard1
       region: centralus
+      region_mode: runtime-selected
       slot_count: 3
       subscriptions: {e2e: other-customer}
       slot_assets:
@@ -80,7 +82,7 @@ func TestAssetInventoryContainsCanonicalNames(t *testing.T) {
 func TestAssetInventoryAggregatesWholeCatalog(t *testing.T) {
 	t.Parallel()
 	catalog := loadCatalogFromYAML(t, independentCatalog)
-	pools, err := catalog.CandidatePools("dev", nil, nil, "")
+	pools, err := catalog.CandidatePools("dev", nil)
 	if err != nil || len(pools) != 1 {
 		t.Fatalf("selecting one consumer: %v, %v", pools, err)
 	}
@@ -178,6 +180,7 @@ func TestMixedPoolsRequireInfrastructureOnlyForConsumers(t *testing.T) {
 	input := strings.Replace(independentCatalog, "    pools:\n", `    pools:
     - name: e2e-only
       region: westus3
+      region_mode: runtime-selected
       slot_count: 1
       subscriptions: {e2e: e2e-only}
       slot_assets:
@@ -221,7 +224,7 @@ func TestDedicatedIdentityPrefixesRemainDistinct(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			pool := func(name, prefix, subscription string) Pool {
 				return Pool{
-					Name: name, Region: "westus3", SlotCount: 2,
+					Name: name, Region: "westus3", RegionMode: RegionModeRuntimeSelected, SlotCount: 2,
 					Subscriptions: PoolSubscriptions{E2E: subscription},
 					SlotAssets: SlotAssets{E2EIdentities: &E2EIdentitiesAsset{
 						Allocation: AllocationDedicated, ResourceGroupPrefix: prefix, ResourceGroupCount: 102,
