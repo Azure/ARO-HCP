@@ -45,6 +45,7 @@ type PullRequest struct {
 type Report struct {
 	Revision          string      `json:"revision"`
 	Branch            string      `json:"branch"`
+	Bundle            string      `json:"bundle,omitempty"`
 	TemplatizeSource  string      `json:"templatize_source"`
 	GeneratedAt       string      `json:"generated_at"`
 	JobURL            string      `json:"job_url,omitempty"`
@@ -91,6 +92,9 @@ a{color:#4493f8}
 <div class="meta">
 <span>{{.Branch}} at <code>{{short .Revision}}</code></span>
 <span>{{.TemplatizeSource}}</span>
+{{- if .Bundle}}
+<span>bundle <strong>{{.Bundle}}</strong></span>
+{{- end}}
 <span><strong>{{.UpdatedComponents}}</strong> components changed</span>
 <span>generated {{.GeneratedAt}}</span>
 {{- if .PullRequest.URL}}
