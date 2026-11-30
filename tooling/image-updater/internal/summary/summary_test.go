@@ -26,6 +26,7 @@ func testReport() Report {
 	return Report{
 		Revision:          "0123456789abcdef",
 		Branch:            "main",
+		Bundle:            "control-plane",
 		TemplatizeSource:  "prebuilt from the image",
 		GeneratedAt:       "2026-11-27T12:00:00Z",
 		JobURL:            "https://prow.ci.openshift.org/view/gs/example/run",
@@ -49,7 +50,9 @@ func TestRenderHTML(t *testing.T) {
 	for _, want := range []string{
 		"main at",
 		"<code>0123456789abcdef</code>",
+		"bundle <strong>control-plane</strong>",
 		"prebuilt from the image",
+		"bundle <strong>control-plane</strong>",
 		"<strong>1</strong> components changed",
 		`href="https://github.com/Azure/ARO-HCP/pull/42"`,
 		`href="https://prow.ci.openshift.org/view/gs/example/run"`,

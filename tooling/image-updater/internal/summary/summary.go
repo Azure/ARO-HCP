@@ -45,6 +45,7 @@ type PullRequest struct {
 type Report struct {
 	Revision          string      `json:"revision"`
 	Branch            string      `json:"branch"`
+	Bundle            string      `json:"bundle,omitempty"`
 	TemplatizeSource  string      `json:"templatize_source"`
 	GeneratedAt       string      `json:"generated_at"`
 	JobURL            string      `json:"job_url,omitempty"`
@@ -60,8 +61,9 @@ const htmlTemplate = `<!DOCTYPE html>
 <title>Image updater summary</title>
 <style>
 :root{color-scheme:light dark}
-body{box-sizing:border-box;margin:0;padding:12px 16px;max-width:72rem;font-family:system-ui,sans-serif;font-size:13px;line-height:1.4;color:#1f2328;background:#fff}
-.meta{display:flex;flex-wrap:wrap;gap:4px 18px;margin:0 0 10px;color:#59636e;font-size:12px}
+body{box-sizing:border-box;margin:0;max-width:72rem;font-family:system-ui,sans-serif;font-size:13px;line-height:1.4;color:#1f2328;background:#fff}
+.card{display:flex;flex-direction:column;gap:10px;padding:12px 16px}
+.meta{display:flex;flex-wrap:wrap;gap:4px 18px;margin:0;color:#59636e;font-size:12px}
 .meta code{font-size:12px}
 table{border-collapse:collapse;width:100%;margin:0}
 th{padding:5px 10px;text-align:left;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:#59636e;border-bottom:1px solid #d0d7de}
@@ -86,9 +88,13 @@ a{color:#4493f8}
 </style>
 </head>
 <body>
+<div class="card">
 <div class="meta">
 <span>{{.Branch}} at <code>{{short .Revision}}</code></span>
 <span>{{.TemplatizeSource}}</span>
+{{- if .Bundle}}
+<span>bundle <strong>{{.Bundle}}</strong></span>
+{{- end}}
 <span><strong>{{.UpdatedComponents}}</strong> components changed</span>
 <span>generated {{.GeneratedAt}}</span>
 {{- if .PullRequest.URL}}
@@ -108,6 +114,7 @@ a{color:#4493f8}
 {{- end}}
 </tbody>
 </table>
+</div>
 </body>
 </html>
 `

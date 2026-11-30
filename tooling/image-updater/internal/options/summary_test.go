@@ -275,6 +275,7 @@ func TestSummaryBodyWithoutReceipt(t *testing.T) {
 	raw := &RawSummaryOptions{
 		UpdatesPath: writeSummaryFixture(t, "updates.json", testUpdatesJSON),
 		BodyPath:    filepath.Join(t.TempDir(), "body.md"),
+		Bundle:      "control-plane",
 	}
 
 	validated, err := raw.Validate(context.Background())

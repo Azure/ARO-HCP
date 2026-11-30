@@ -39,6 +39,7 @@ type RawSummaryOptions struct {
 	BodyPath       string
 	Revision       string
 	Branch         string
+	Bundle         string
 	PullRequestURL string
 	JobURL         string
 	Prebuilt       bool
@@ -65,6 +66,7 @@ func BindSummaryOptions(opts *RawSummaryOptions, cmd *cobra.Command) error {
 	cmd.Flags().StringVar(&opts.BodyPath, "body-output", "", "Path to write the pull request body in markdown")
 	cmd.Flags().StringVar(&opts.Revision, "revision", "", "Revision the run checked out")
 	cmd.Flags().StringVar(&opts.Branch, "branch", "", "Branch the run published to")
+	cmd.Flags().StringVar(&opts.Bundle, "bundle", "", "Bundle this report covers")
 	cmd.Flags().StringVar(&opts.PullRequestURL, "pull-request-url", "", "Pull request URL to show when no publish receipt exists yet")
 	cmd.Flags().StringVar(&opts.JobURL, "job-url", "", "Prow job URL to link from the summary")
 	cmd.Flags().BoolVar(&opts.Prebuilt, "prebuilt", false, "Whether the run used the prebuilt templatize")
@@ -140,6 +142,7 @@ func (v *ValidatedSummaryOptions) Complete(_ context.Context) (*CompletedSummary
 		Report: summary.Report{
 			Revision:          v.Revision,
 			Branch:            v.Branch,
+			Bundle:            v.Bundle,
 			TemplatizeSource:  templatizeSource,
 			GeneratedAt:       time.Now().UTC().Format(time.RFC3339),
 			JobURL:            v.JobURL,
