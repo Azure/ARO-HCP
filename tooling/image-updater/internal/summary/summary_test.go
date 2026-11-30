@@ -50,13 +50,13 @@ func TestRenderHTML(t *testing.T) {
 		"main at",
 		"<code>0123456789abcdef</code>",
 		"prebuilt from the image",
-		"components changed: 1",
+		"<strong>1</strong> components changed",
 		`href="https://github.com/Azure/ARO-HCP/pull/42"`,
 		`href="https://prow.ci.openshift.org/view/gs/example/run"`,
 		"#42",
 		"<td class=\"name\">hypershift</td>",
 		"<td class=\"date\">2026-11-27 09:12</td>",
-		"<td>unchanged</td>",
+		"<span class=\"badge muted\">unchanged</span>",
 	} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("page does not contain %q", want)
