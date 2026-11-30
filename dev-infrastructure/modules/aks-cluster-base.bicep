@@ -425,18 +425,19 @@ resource aksCluster 'Microsoft.ContainerService/managedClusters@2026-04-02-previ
           mode: 'Istio'
           // ISTIO REVISION DECOUPLING
           //
-          // Mesh revisions are managed in two places:
-          //   1. Here (bicep) — sets serviceMeshProfile.istio.revisions at cluster create
-          //   2. IstioUpgrade pipeline step (svc-pipeline.yaml) — manages revisions at
-          //      deploy time via ARO-Tools istio-upgrade, reading svc.istio.versions
-          //      from config
+          // Mesh revisions are owned by the deployment tooling, not bicep:
+          // svc seeds revisions at bootstrap via the aks-cluster-create tool,
+          // and the IstioUpgrade pipeline step (reading svc.istio.versions from
+          // config) reconciles them at deploy time via ARO-Tools istio-upgrade.
           //
-          // If bicep always set a concrete revision list, every ARM deployment would
-          // overwrite whatever the pipeline step had installed — potentially rolling
-          // back a completed upgrade. So istioVersions defaults to [], and we omit
-          // the revisions property entirely (ARM treats explicit null as "clear",
-          // which could wipe existing mesh revisions). Callers only pass a value
-          // for initial cluster bootstrap; after that, the pipeline step owns it.
+          // If bicep set a concrete revision list, the deployment would be
+          // blocked whenever it drifted from the installed revisions — AKS
+          // rejects revision changes that aren't valid upgrade transitions
+          // (a stale pin after the step upgrades, or a jump ahead of it),
+          // leaving the cluster untouched but the pipeline red. So
+          // istioVersions defaults to [] and we omit the revisions property
+          // entirely; omitted revisions are preserved as-installed (ARM
+          // treats explicit null as "clear", which could wipe them).
           istio: union(
             {
               components: {

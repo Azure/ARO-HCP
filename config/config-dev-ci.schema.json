@@ -46,6 +46,7 @@
     "Configuration": {
       "type": "object",
       "properties": {
+        "regionRG": { "type": "string", "description": "Resource group of the ingress gateway public IP; empty disables the step's ingress annotation" },
         "svc": {
           "type": "object",
           "properties": {
@@ -68,6 +69,15 @@
                 "name": { "type": "string" },
                 "resourceGroup": { "type": "string" },
                 "id": { "type": "string", "description": "Full resource ID of the ACR" }
+              }
+            },
+            "istio": {
+              "type": "object",
+              "description": "Consumed by the IstioUpgrade pipeline step (templatize reads svc.istio.*), not by bicep",
+              "properties": {
+                "tag": { "type": "string", "description": "Stable revision tag alias flipped by the upgrade step" },
+                "versions": { "type": "string", "description": "Target mesh revision, e.g. asm-1-30" },
+                "ingressGatewayIPAddressName": { "type": "string", "description": "Static public IP the ingress gateway is pinned to" }
               }
             }
           }
@@ -148,12 +158,6 @@
                 "systemAgentPool": { "$ref": "#/$defs/AgentPoolConfig" },
                 "userAgentPool": { "$ref": "#/$defs/AgentPoolConfig" },
                 "infraAgentPool": { "$ref": "#/$defs/AgentPoolConfig" }
-              }
-            },
-            "istio": {
-              "type": "object",
-              "properties": {
-                "versions": { "type": "string" }
               }
             },
             "monitoring": {
