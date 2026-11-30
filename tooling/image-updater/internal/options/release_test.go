@@ -313,3 +313,84 @@ func TestPublishCommandDryRunSkipsReceipt(t *testing.T) {
 		t.Fatalf("a dry run returned URL %q", url)
 	}
 }
+
+// TestReleaseUpdaterUsesRestoredBundle covers a bundle whose groups change between revisions.
+func TestReleaseUpdaterUsesRestoredBundle(t *testing.T) {
+	directory := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		command := exec.Command("git", append([]string{"-C", directory}, args...)...)
+		command.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
+		output, err := command.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, output)
+		}
+		return strings.TrimSpace(string(output))
+	}
+
+	one := filepath.Join(directory, "one.yaml")
+	two := filepath.Join(directory, "two.yaml")
+	for _, path := range []string{one, two} {
+		if err := os.WriteFile(path, []byte("image:\n  digest: sha256:0000\n"), 0o600); err != nil {
+			t.Fatalf("failed to write a target: %v", err)
+		}
+	}
+	configPath := filepath.Join(directory, "image-updater.yaml")
+	baseConfig := func(firstGroup, secondGroup string) string {
+		return "bundles:\n  b1:\n  - " + firstGroup + "\n  b2:\n  - " + secondGroup + "\n" +
+			"images:\n  one:\n    group: g1\n    source:\n      image: quay.io/test/one\n    targets:\n    - jsonPath: image.digest\n      filePath: " + one + "\n" +
+			"  two:\n    group: g2\n    source:\n      image: quay.io/test/two\n    targets:\n    - jsonPath: image.digest\n      filePath: " + two + "\n"
+	}
+	run("init", "--quiet")
+	if err := os.WriteFile(configPath, []byte(baseConfig("g1", "g2")), 0o600); err != nil {
+		t.Fatalf("failed to write the base config: %v", err)
+	}
+	run("add", ".")
+	run("commit", "--quiet", "-m", "base")
+	base := run("rev-parse", "HEAD")
+
+	// A dirty checkout swaps the groups between the bundles.
+	if err := os.WriteFile(configPath, []byte(baseConfig("g2", "g1")), 0o600); err != nil {
+		t.Fatalf("failed to write the dirty config: %v", err)
+	}
+
+	raw := DefaultReleaseOptions()
+	raw.ConfigPath = configPath
+	raw.Bundle = "b1"
+	raw.BaseCommit = base
+	raw.Repo = directory
+	raw.DryRun = true
+	validated, err := raw.Validate(context.Background())
+	if err != nil {
+		t.Fatalf("Validate returned an error: %v", err)
+	}
+	completed, err := validated.Complete(context.Background())
+	if err != nil {
+		t.Fatalf("Complete returned an error: %v", err)
+	}
+	if len(completed.Request.Groups) != 1 || completed.Request.Groups[0] != "g2" {
+		t.Fatalf("the starting checkout did not report the dirty groups: %#v", completed.Request.Groups)
+	}
+
+	if err := (gitCommand{repo: directory}).Reset(context.Background(), base); err != nil {
+		t.Fatalf("Reset returned an error: %v", err)
+	}
+	prepared, err := completed.Deps.NewUpdater(context.Background())
+	if err != nil {
+		t.Fatalf("NewUpdater returned an error: %v", err)
+	}
+	updater, ok := prepared.(releaseUpdater)
+	if !ok {
+		t.Fatalf("NewUpdater returned %T", prepared)
+	}
+	for name, image := range updater.updater.Config.Images {
+		if image.Group != "g1" {
+			t.Fatalf("component %q from group %q was selected for the restored bundle", name, image.Group)
+		}
+	}
+	if len(updater.updater.Config.Images) != 1 {
+		t.Fatalf("the restored bundle has %d components", len(updater.updater.Config.Images))
+	}
+}

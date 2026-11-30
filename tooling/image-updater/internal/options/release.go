@@ -228,12 +228,22 @@ func (v *ValidatedReleaseOptions) Complete(_ context.Context) (*CompletedRelease
 		Deps: release.Dependencies{
 			Git: gitCommand{repo: v.Repo},
 			NewUpdater: func(context.Context) (release.Updater, error) {
-				// Read the configuration and its targets after the reset restored them.
+				// Read the configuration, its bundle and its targets after the reset restored them.
 				fresh, err := config.LoadStrict(v.ConfigPath)
 				if err != nil {
 					return nil, fmt.Errorf("reload the configuration: %w", err)
 				}
-				filtered, err := fresh.FilterByGroups(groups)
+				if err := fresh.ValidateBundles(); err != nil {
+					return nil, fmt.Errorf("invalid bundles at the base commit: %w", err)
+				}
+				freshGroups, ok := fresh.Bundles[v.Bundle]
+				if !ok {
+					return nil, fmt.Errorf("bundle %q is not configured at the base commit", v.Bundle)
+				}
+				if len(freshGroups) == 0 {
+					return nil, fmt.Errorf("bundle %q has no groups at the base commit", v.Bundle)
+				}
+				filtered, err := fresh.FilterByGroups(freshGroups)
 				if err != nil {
 					return nil, fmt.Errorf("filter the %s bundle: %w", v.Bundle, err)
 				}
