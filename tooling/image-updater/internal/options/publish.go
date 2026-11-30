@@ -237,28 +237,5 @@ func normalizePaths(entries []string) ([]string, error) {
 
 // tokenSource returns the credential publication uses, read before connecting.
 func (v *ValidatedPublishOptions) tokenSource() (publish.TokenSource, error) {
-	if v.DryRun && v.TokenPath == "" && v.AppIDPath == "" {
-		return func(context.Context) (string, error) {
-			return "", fmt.Errorf("a dry run never authenticates")
-		}, nil
-	}
-	if v.TokenPath != "" {
-		data, err := os.ReadFile(v.TokenPath)
-		if err != nil {
-			return nil, fmt.Errorf("read the GitHub token: %w", err)
-		}
-		value := strings.TrimSpace(string(data))
-		if value == "" {
-			return nil, fmt.Errorf("the GitHub token file is empty")
-		}
-		return func(context.Context) (string, error) { return value, nil }, nil
-	}
-	appID, err := os.ReadFile(v.AppIDPath)
-	if err != nil {
-		return nil, fmt.Errorf("read the GitHub App ID: %w", err)
-	}
-	source := publish.AppTokenSource{AppID: strings.TrimSpace(string(appID)), KeyPath: v.AppKeyPath}
-	return func(ctx context.Context) (string, error) {
-		return source.Token(ctx, v.HeadRepo)
-	}, nil
+	return buildTokenSource(v.DryRun, v.TokenPath, v.AppIDPath, v.AppKeyPath, v.HeadRepo)
 }
