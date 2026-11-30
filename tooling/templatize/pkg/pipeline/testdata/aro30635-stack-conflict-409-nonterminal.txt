@@ -1,0 +1,12 @@
+failed to run ARM step: failed to create or update deployment stack at resource group scope: PUT https://management.example.com/subscriptions/00000000-0000-0000-0000-00000000cafe/resourceGroups/synthetic-shared-resources/providers/Microsoft.Resources/deploymentStacks/synthetic-stack-name-00000000000000000000000000000
+--------------------------------------------------------------------------------
+RESPONSE 409: 409 Conflict
+ERROR CODE: DeploymentStackInNonTerminalState
+--------------------------------------------------------------------------------
+{
+  "error": {
+    "code": "DeploymentStackInNonTerminalState",
+    "message": "The deployment stack resource '/subscriptions/00000000-0000-0000-0000-00000000cafe/resourceGroups/synthetic-shared-resources/providers/Microsoft.Resources/deploymentStacks/synthetic-stack-name-00000000000000000000000000000' could not be updated as it is currently in a non-terminal state 'Deploying'."
+  }
+}
+--------------------------------------------------------------------------------

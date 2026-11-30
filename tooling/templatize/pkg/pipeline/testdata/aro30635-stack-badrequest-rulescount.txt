@@ -1,0 +1,28 @@
+failed to run ARM step: failed to wait for deployment stack at resource group scope: GET https://management.example.com/subscriptions/00000000-0000-0000-0000-00000000cafe/providers/Microsoft.Resources/locations/westus2/deploymentStackOperationStatus/00000000-0000-4000-8000-000000000011
+--------------------------------------------------------------------------------
+RESPONSE 200: 200 OK
+ERROR CODE: DeploymentStackDeploymentFailed
+--------------------------------------------------------------------------------
+{
+  "id": "/subscriptions/00000000-0000-0000-0000-00000000cafe/providers/Microsoft.Resources/locations/westus2/deploymentStackOperationStatus/00000000-0000-4000-8000-000000000011",
+  "name": "00000000-0000-4000-8000-000000000011",
+  "status": "failed",
+  "error": {
+    "code": "DeploymentStackDeploymentFailed",
+    "message": "One or more resources could not be deployed. Correlation id: '00000000-0000-4000-8000-000000000012'.",
+    "details": [
+      {
+        "code": "DeploymentFailed",
+        "target": "/subscriptions/00000000-0000-0000-0000-00000000cafe/resourceGroups/synthetic-underlay-rg/providers/Microsoft.Resources/deployments/synthetic-deployment-name-0000000000000000000000000",
+        "message": "At least one resource deployment operation failed. Please list deployment operations for details. Please see https://aka.ms/arm-deployment-operations for usage details. Correlation ID: 00000000-0000-4000-8000-000000000012",
+        "details": [
+          {
+            "code": "BadRequest",
+            "message": "Property name: Rules.Count, Attempted value: 22, Error: 'Rules Count' must be between 1 and 20. You entered 22. Activity ID: 00000000-0000-4000-8000-000000000013."
+          }
+        ]
+      }
+    ]
+  }
+}
+--------------------------------------------------------------------------------

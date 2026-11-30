@@ -340,12 +340,20 @@ resourceGroups:
     # first-time region rollout this can also fail with the ARM RP
     # propagation-lag variants seen elsewhere in this repo (e.g. shortly after
     # rpRegistration completes for a brand new subscription). See AROSLSRE-1708.
+    # RequestTimeout matches transient Azure-side resource creation timeouts
+    # (e.g. Cosmos DB account creation via the rp-cosmos-account module,
+    # ARO-30635). ARM reports those as a terminal DeploymentFailed with the
+    # nested RequestTimeout code inside an otherwise-200 response, so no
+    # transport-level retry policy can act on them; only re-submitting the
+    # deployment can recover, which is what this step-level retry does.
     automatedRetry:
       errorContainsAny:
       - "Internal error"
       - "InternalServerError"
       - "Internal server error"
       - "500 Internal Server Error"
+      - "RequestTimeout"
+      - "exceeded maximum alloted time"
       maximumRetryCount: 4
       durationBetweenRetries: 2m
     variables:
