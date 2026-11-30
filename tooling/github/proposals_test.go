@@ -69,6 +69,21 @@ func TestOpenProposalsSelectsOnlyOwnedProposals(t *testing.T) {
 	}
 }
 
+func TestOpenProposalsIgnoresHumanAndOtherAutomationPRs(t *testing.T) {
+	const actor = "aro-hcp-robot[bot]"
+	const prefix = "automated-go-toolchain-"
+	client := proposalClient(t,
+		proposalPull(8282, "contributor", "feat/writtenby", "Adds a module to go.work."),
+		proposalPull(8283, "contributor", prefix+"lookalike", "Human Go upgrade."),
+		proposalPull(8284, actor, "automated-tool-version-update", "Updates another tool."),
+		proposalPull(8285, actor, prefix+"1.26.11-"+testHead, "Updates Go."),
+	)
+	numbers, err := client.OpenProposals(t.Context(), actor, "", prefix)
+	if err != nil || len(numbers) != 1 || numbers[0] != 8285 {
+		t.Fatalf("automated Go proposals = %v, %v; want [8285]", numbers, err)
+	}
+}
+
 func TestOpenProposalsRejectsAnEmptySelector(t *testing.T) {
 	client := proposalClient(t)
 	for _, tc := range []struct {

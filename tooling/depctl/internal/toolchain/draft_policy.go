@@ -13,12 +13,12 @@ import (
 // DraftNotificationsSafe verifies that Prow will not request human reviews for drafts.
 func draftNotificationsSafe(ctx context.Context) error {
 	const repo = "openshift/release"
-	sha, err := defaultHead(ctx, repo, readGitHub)
+	sha, err := defaultHead(ctx, repo)
 	if err != nil {
 		return err
 	}
 	for i, path := range []string{"core-services/prow/02_config/_plugins.yaml", "core-services/prow/02_config/Azure/_pluginconfig.yaml", "core-services/prow/02_config/Azure/ARO-HCP/_pluginconfig.yaml"} {
-		body, err := readGitHubFile(ctx, readGitHub, repo, path, sha)
+		body, err := readGitHubFile(ctx, repo, path, sha)
 		if err != nil {
 			return err
 		}
