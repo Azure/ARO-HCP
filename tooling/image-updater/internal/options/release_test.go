@@ -1,0 +1,212 @@
+// Copyright 2026 Microsoft Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package options
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const releaseConfig = `bundles:
+  control-plane:
+  - cs
+  observability:
+  - obs
+images:
+  clusters-service:
+    group: cs
+    source:
+      image: quay.io/test/clusters-service
+    targets:
+    - jsonPath: image.digest
+      filePath: TARGET
+  kube-events:
+    group: obs
+    source:
+      image: quay.io/test/kube-events
+    targets:
+    - jsonPath: image.digest
+      filePath: TARGET
+`
+
+// writeReleaseConfig writes a configuration and its target file into a temp dir.
+func writeReleaseConfig(t *testing.T) (*RawReleaseOptions, string) {
+	t.Helper()
+	directory := t.TempDir()
+	target := filepath.Join(directory, "config.yaml")
+	if err := os.WriteFile(target, []byte("image:\n  digest: sha256:0000\n"), 0o600); err != nil {
+		t.Fatalf("failed to write the target: %v", err)
+	}
+	configPath := filepath.Join(directory, "image-updater.yaml")
+	content := strings.ReplaceAll(releaseConfig, "TARGET", target)
+	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
+		t.Fatalf("failed to write the config: %v", err)
+	}
+	return DefaultReleaseOptions(), configPath
+}
+
+// validReleaseOptions returns options that pass validation.
+func validReleaseOptions(t *testing.T) *RawReleaseOptions {
+	t.Helper()
+	raw, configPath := writeReleaseConfig(t)
+	raw.ConfigPath = configPath
+	raw.Bundle = "control-plane"
+	raw.BaseCommit = "0123456789abcdef0123456789abcdef01234567"
+	raw.Repo = t.TempDir()
+	raw.DryRun = true
+	return raw
+}
+
+// TestReleaseValidate covers the validation boundary.
+func TestReleaseValidate(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(*RawReleaseOptions)
+		wantErr string
+	}{
+		{
+			name:   "dry run needs no credentials",
+			mutate: func(*RawReleaseOptions) {},
+		},
+		{
+			name:    "bundle is required",
+			mutate:  func(o *RawReleaseOptions) { o.Bundle = " " },
+			wantErr: "--bundle is required",
+		},
+		{
+			name:    "base commit must be a full SHA",
+			mutate:  func(o *RawReleaseOptions) { o.BaseCommit = "abc123" },
+			wantErr: "--base-commit must be a full 40-character lowercase commit SHA",
+		},
+		{
+			name:    "repository must exist",
+			mutate:  func(o *RawReleaseOptions) { o.Repo = filepath.Join(t.TempDir(), "missing") },
+			wantErr: "--repo",
+		},
+		{
+			name: "publication needs credentials",
+			mutate: func(o *RawReleaseOptions) {
+				o.DryRun = false
+			},
+			wantErr: "publication requires",
+		},
+		{
+			name: "token file must exist",
+			mutate: func(o *RawReleaseOptions) {
+				o.DryRun = false
+				o.TokenPath = filepath.Join(t.TempDir(), "missing")
+			},
+			wantErr: "read the GitHub token",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			raw := validReleaseOptions(t)
+			test.mutate(raw)
+
+			_, err := raw.Validate(context.Background())
+			if test.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate returned an error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), test.wantErr) {
+				t.Fatalf("Validate error %v does not contain %q", err, test.wantErr)
+			}
+		})
+	}
+}
+
+// TestReleaseComplete covers bundle resolution and the derived defaults.
+func TestReleaseComplete(t *testing.T) {
+	raw := validReleaseOptions(t)
+	validated, err := raw.Validate(context.Background())
+	if err != nil {
+		t.Fatalf("Validate returned an error: %v", err)
+	}
+	completed, err := validated.Complete(context.Background())
+	if err != nil {
+		t.Fatalf("Complete returned an error: %v", err)
+	}
+
+	request := completed.Request
+	if request.Bundle != "control-plane" {
+		t.Fatalf("bundle is %q", request.Bundle)
+	}
+	if len(request.Groups) != 1 || request.Groups[0] != "cs" {
+		t.Fatalf("groups are %#v", request.Groups)
+	}
+	if request.Branch != "bot/image-updater-control-plane" {
+		t.Fatalf("branch is %q", request.Branch)
+	}
+	if request.Marker != "<!-- aro-hcp-image-updater-control-plane -->" {
+		t.Fatalf("marker is %q", request.Marker)
+	}
+	if request.Title != "chore: update control-plane image digests" {
+		t.Fatalf("title is %q", request.Title)
+	}
+	if !strings.HasSuffix(request.UpdatesPath, "image-updater-updates-control-plane.json") {
+		t.Fatalf("updates path is %q", request.UpdatesPath)
+	}
+	if completed.Bundle() != "control-plane" {
+		t.Fatalf("Bundle() is %q", completed.Bundle())
+	}
+}
+
+// TestReleaseCompleteRejectsUnknownBundle covers an unknown bundle name.
+func TestReleaseCompleteRejectsUnknownBundle(t *testing.T) {
+	raw := validReleaseOptions(t)
+	raw.Bundle = "missing"
+	validated, err := raw.Validate(context.Background())
+	if err != nil {
+		t.Fatalf("Validate returned an error: %v", err)
+	}
+
+	_, err = validated.Complete(context.Background())
+	if err == nil || !strings.Contains(err.Error(), `bundle "missing" is not configured`) {
+		t.Fatalf("Complete error is %v", err)
+	}
+}
+
+// TestReleaseCompleteRejectsInvalidBundles covers a configuration whose bundles do not partition the groups.
+func TestReleaseCompleteRejectsInvalidBundles(t *testing.T) {
+	raw, configPath := writeReleaseConfig(t)
+	raw.ConfigPath = configPath
+	raw.Bundle = "control-plane"
+	raw.BaseCommit = "0123456789abcdef0123456789abcdef01234567"
+	raw.Repo = t.TempDir()
+	raw.DryRun = true
+	content, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("failed to read the config: %v", err)
+	}
+	if err := os.WriteFile(configPath, []byte(strings.Replace(string(content), "  observability:\n  - obs\n", "", 1)), 0o600); err != nil {
+		t.Fatalf("failed to rewrite the config: %v", err)
+	}
+
+	validated, err := raw.Validate(context.Background())
+	if err != nil {
+		t.Fatalf("Validate returned an error: %v", err)
+	}
+	_, err = validated.Complete(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "groups not in any bundle: obs") {
+		t.Fatalf("Complete error is %v", err)
+	}
+}
