@@ -178,11 +178,6 @@ func (v *ValidatedReleaseOptions) Complete(_ context.Context) (*CompletedRelease
 	if len(groups) == 0 {
 		return nil, fmt.Errorf("bundle %q has no groups", v.Bundle)
 	}
-	bundleConfig, err := cfg.FilterByGroups(groups)
-	if err != nil {
-		return nil, fmt.Errorf("filter the %s bundle: %w", v.Bundle, err)
-	}
-
 	updatesPath := v.UpdatesPath
 	if updatesPath == "" {
 		updatesPath = filepath.Join(os.TempDir(), fmt.Sprintf("image-updater-updates-%s.json", v.Bundle))
@@ -204,10 +199,6 @@ func (v *ValidatedReleaseOptions) Complete(_ context.Context) (*CompletedRelease
 		commitMessage = fmt.Sprintf("chore: update %s image digests", v.Bundle)
 	}
 
-	updaterOptions, err := buildUpdater(bundleConfig, false, false, updatesPath, "json")
-	if err != nil {
-		return nil, fmt.Errorf("prepare the updater: %w", err)
-	}
 	token, err := buildTokenSource(v.DryRun, v.TokenPath, v.AppIDPath, v.AppKeyPath, v.HeadRepo)
 	if err != nil {
 		return nil, err
@@ -235,8 +226,23 @@ func (v *ValidatedReleaseOptions) Complete(_ context.Context) (*CompletedRelease
 			AllowedPaths:  regexp.MustCompile(defaultAllowedPaths),
 		},
 		Deps: release.Dependencies{
-			Git:       gitCommand{repo: v.Repo},
-			Updater:   releaseUpdater{updater: updaterOptions},
+			Git: gitCommand{repo: v.Repo},
+			NewUpdater: func(context.Context) (release.Updater, error) {
+				// Read the configuration and its targets after the reset restored them.
+				fresh, err := config.LoadStrict(v.ConfigPath)
+				if err != nil {
+					return nil, fmt.Errorf("reload the configuration: %w", err)
+				}
+				filtered, err := fresh.FilterByGroups(groups)
+				if err != nil {
+					return nil, fmt.Errorf("filter the %s bundle: %w", v.Bundle, err)
+				}
+				prepared, err := buildUpdater(filtered, false, false, updatesPath, "json")
+				if err != nil {
+					return nil, err
+				}
+				return releaseUpdater{updater: prepared}, nil
+			},
 			Renderer:  makeRenderer{repo: v.Repo},
 			Publisher: publishCommand{headRepo: v.HeadRepo, token: token},
 		},
@@ -341,6 +347,9 @@ func (p publishCommand) Publish(ctx context.Context, input publish.Input) (strin
 	}
 	if err := options.Run(ctx); err != nil {
 		return "", err
+	}
+	if input.DryRun {
+		return "", nil
 	}
 	var decoded struct {
 		URL string

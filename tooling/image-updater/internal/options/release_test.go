@@ -21,6 +21,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/publish"
 )
 
 const releaseConfig = `bundles:
@@ -260,5 +262,54 @@ func TestGitCommandResetRemovesUntrackedOutputs(t *testing.T) {
 	}
 	if string(content) != "image: base\n" {
 		t.Fatalf("tracked file content is %q", content)
+	}
+}
+
+// TestPublishCommandDryRunSkipsReceipt covers a successful dry run.
+func TestPublishCommandDryRunSkipsReceipt(t *testing.T) {
+	directory := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		command := exec.Command("git", append([]string{"-C", directory}, args...)...)
+		command.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, output)
+		}
+	}
+	run("init", "--quiet")
+	if err := os.WriteFile(filepath.Join(directory, "config.yaml"), []byte("image: base\n"), 0o600); err != nil {
+		t.Fatalf("failed to write the config: %v", err)
+	}
+	run("add", ".")
+	run("commit", "--quiet", "-m", "base")
+	if err := os.WriteFile(filepath.Join(directory, "config.yaml"), []byte("image: updated\n"), 0o600); err != nil {
+		t.Fatalf("failed to update the config: %v", err)
+	}
+
+	adapter := publishCommand{
+		headRepo: "Azure/ARO-HCP",
+		token:    func(context.Context) (string, error) { return "unused", nil },
+	}
+	url, err := adapter.Publish(context.Background(), publish.Input{
+		Repo:          directory,
+		Base:          "main",
+		HeadRepo:      "Azure/ARO-HCP",
+		Branch:        "bot/image-updater-control-plane",
+		Title:         "chore: update control-plane image digests",
+		Marker:        "<!-- aro-hcp-image-updater-control-plane -->",
+		CommitMessage: "chore: update control-plane image digests",
+		GitName:       "test",
+		GitEmail:      "test@example.com",
+		Paths:         []string{"config.yaml"},
+		Body:          []byte("body"),
+		DryRun:        true,
+	})
+	if err != nil {
+		t.Fatalf("a dry run returned an error: %v", err)
+	}
+	if url != "" {
+		t.Fatalf("a dry run returned URL %q", url)
 	}
 }

@@ -49,13 +49,14 @@ type Publisher interface {
 	Publish(ctx context.Context, input publish.Input) (string, error)
 }
 
-// Dependencies are the injected operations of a run.
+// Dependencies are the injected operations of a run. NewUpdater runs after the
+// checkout reset, so the YAML editors read the restored files.
 type Dependencies struct {
-	Git       Git
-	Updater   Updater
-	Renderer  Renderer
-	Publisher Publisher
-	Now       func() time.Time
+	Git        Git
+	NewUpdater func(ctx context.Context) (Updater, error)
+	Renderer   Renderer
+	Publisher  Publisher
+	Now        func() time.Time
 }
 
 // Request describes one bundle publication.
@@ -92,7 +93,7 @@ func Run(ctx context.Context, request Request, deps Dependencies) (Result, error
 	if request.AllowedPaths == nil {
 		return Result{}, fmt.Errorf("an allowed path pattern is required")
 	}
-	if deps.Git == nil || deps.Updater == nil || deps.Renderer == nil || deps.Publisher == nil {
+	if deps.Git == nil || deps.NewUpdater == nil || deps.Renderer == nil || deps.Publisher == nil {
 		return Result{}, fmt.Errorf("all release dependencies are required")
 	}
 	now := deps.Now
@@ -103,7 +104,11 @@ func Run(ctx context.Context, request Request, deps Dependencies) (Result, error
 	if err := deps.Git.Reset(ctx, request.BaseCommit); err != nil {
 		return Result{}, fmt.Errorf("reset the checkout: %w", err)
 	}
-	if err := deps.Updater.Update(ctx); err != nil {
+	updater, err := deps.NewUpdater(ctx)
+	if err != nil {
+		return Result{}, fmt.Errorf("prepare the %s updater: %w", request.Bundle, err)
+	}
+	if err := updater.Update(ctx); err != nil {
 		return Result{}, fmt.Errorf("update the %s bundle: %w", request.Bundle, err)
 	}
 	if err := deps.Renderer.Render(ctx); err != nil {
@@ -114,6 +119,10 @@ func Run(ctx context.Context, request Request, deps Dependencies) (Result, error
 		return Result{}, fmt.Errorf("list the %s changes: %w", request.Bundle, err)
 	}
 	if len(changes) == 0 {
+		updates, _ := summary.ReadUpdates(request.UpdatesPath)
+		if err := writeArtifacts(request, updates, "", now().UTC()); err != nil {
+			return Result{NoChanges: true}, fmt.Errorf("write the %s artifacts: %w", request.Bundle, err)
+		}
 		return Result{NoChanges: true}, nil
 	}
 	paths, err := publishablePaths(changes, request.AllowedPaths)

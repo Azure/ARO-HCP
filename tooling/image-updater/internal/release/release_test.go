@@ -114,13 +114,27 @@ func testDeps() (*fakeGit, *fakeUpdater, *fakeRenderer, *fakePublisher) {
 	return &fakeGit{changes: []string{"config/config.yaml"}}, &fakeUpdater{}, &fakeRenderer{}, &fakePublisher{url: "https://github.com/Azure/ARO-HCP/pull/42"}
 }
 
+// depsFor wires the fakes into release dependencies.
+func depsFor(git *fakeGit, updater *fakeUpdater, renderer *fakeRenderer, publisher *fakePublisher) Dependencies {
+	return Dependencies{
+		Git:       git,
+		Renderer:  renderer,
+		Publisher: publisher,
+		NewUpdater: func(context.Context) (Updater, error) {
+			return updater, nil
+		},
+	}
+}
+
 // TestRunPublishesBundle covers the happy path.
 func TestRunPublishesBundle(t *testing.T) {
 	request := testRequest(t)
 	git, updater, renderer, publisher := testDeps()
 	now := func() time.Time { return time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC) }
+	deps := depsFor(git, updater, renderer, publisher)
+	deps.Now = now
 
-	result, err := Run(context.Background(), request, Dependencies{Git: git, Updater: updater, Renderer: renderer, Publisher: publisher, Now: now})
+	result, err := Run(context.Background(), request, deps)
 	if err != nil {
 		t.Fatalf("Run returned an error: %v", err)
 	}
@@ -167,8 +181,11 @@ func TestRunSkipsBundleWithoutChanges(t *testing.T) {
 	request := testRequest(t)
 	git, updater, renderer, publisher := testDeps()
 	git.changes = nil
+	if err := os.WriteFile(request.UpdatesPath, []byte("[]"), 0o600); err != nil {
+		t.Fatalf("failed to write empty updates: %v", err)
+	}
 
-	result, err := Run(context.Background(), request, Dependencies{Git: git, Updater: updater, Renderer: renderer, Publisher: publisher})
+	result, err := Run(context.Background(), request, depsFor(git, updater, renderer, publisher))
 	if err != nil {
 		t.Fatalf("Run returned an error: %v", err)
 	}
@@ -178,6 +195,18 @@ func TestRunSkipsBundleWithoutChanges(t *testing.T) {
 	if publisher.called {
 		t.Fatalf("publication ran for an empty change set")
 	}
+	for _, name := range []string{"image-updater-control-plane.html", "image-updater-control-plane.json"} {
+		if _, err := os.Stat(filepath.Join(request.ArtifactDir, name)); err != nil {
+			t.Fatalf("no-change bundle did not write %s: %v", name, err)
+		}
+	}
+	report, err := os.ReadFile(filepath.Join(request.ArtifactDir, "image-updater-control-plane.json"))
+	if err != nil {
+		t.Fatalf("failed to read the no-change report: %v", err)
+	}
+	if !strings.Contains(string(report), `"updated_components": 0`) {
+		t.Fatalf("no-change report counts changes: %s", report)
+	}
 }
 
 // TestRunRejectsUnexpectedPaths covers the allowlist.
@@ -186,7 +215,7 @@ func TestRunRejectsUnexpectedPaths(t *testing.T) {
 	git, updater, renderer, publisher := testDeps()
 	git.changes = []string{"dev-infrastructure/modules/x.bicep"}
 
-	_, err := Run(context.Background(), request, Dependencies{Git: git, Updater: updater, Renderer: renderer, Publisher: publisher})
+	_, err := Run(context.Background(), request, depsFor(git, updater, renderer, publisher))
 	if err == nil || !strings.Contains(err.Error(), "unexpected change outside the digest outputs") {
 		t.Fatalf("error is %v", err)
 	}
@@ -230,7 +259,7 @@ func TestRunStopsOnUpdaterFailure(t *testing.T) {
 			git, updater, renderer, publisher := testDeps()
 			test.arrange(git, updater, renderer, publisher)
 
-			_, err := Run(context.Background(), request, Dependencies{Git: git, Updater: updater, Renderer: renderer, Publisher: publisher})
+			_, err := Run(context.Background(), request, depsFor(git, updater, renderer, publisher))
 			if err == nil || !strings.Contains(err.Error(), test.wantErr) {
 				t.Fatalf("error %v does not contain %q", err, test.wantErr)
 			}
@@ -244,5 +273,24 @@ func TestRunRejectsMissingDependencies(t *testing.T) {
 	_, err := Run(context.Background(), request, Dependencies{})
 	if err == nil || !strings.Contains(err.Error(), "all release dependencies are required") {
 		t.Fatalf("error is %v", err)
+	}
+}
+
+// TestRunPreparesUpdaterAfterReset covers the editor ordering.
+func TestRunPreparesUpdaterAfterReset(t *testing.T) {
+	request := testRequest(t)
+	git, updater, renderer, publisher := testDeps()
+	preparedAfterReset := false
+	deps := depsFor(git, updater, renderer, publisher)
+	deps.NewUpdater = func(context.Context) (Updater, error) {
+		preparedAfterReset = git.resetTo == request.BaseCommit
+		return updater, nil
+	}
+
+	if _, err := Run(context.Background(), request, deps); err != nil {
+		t.Fatalf("Run returned an error: %v", err)
+	}
+	if !preparedAfterReset {
+		t.Fatalf("the updater was prepared before the checkout reset")
 	}
 }

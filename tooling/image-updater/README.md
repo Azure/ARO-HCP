@@ -131,11 +131,16 @@ resets the checkout to the base commit, resolves only the bundle's components,
 runs the repository render targets, publishes on the bundle branch and writes
 the bundle card and JSON report.
 
+Run from `tooling/image-updater`, because the target paths in the configuration
+are relative to that directory; `--repo` points at the checkout root used for
+git and the render targets:
+
 ```bash
+cd tooling/image-updater
 ./image-updater release \
   --config config.yaml \
   --bundle control-plane \
-  --repo . \
+  --repo ../.. \
   --base main \
   --base-commit "$(git rev-parse HEAD)" \
   --head-repo Azure/ARO-HCP \
