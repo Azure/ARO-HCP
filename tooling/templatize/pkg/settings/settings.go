@@ -15,11 +15,8 @@
 package settings
 
 import (
-	"context"
 	"fmt"
 	"os"
-	"os/exec"
-	"strings"
 
 	"sigs.k8s.io/yaml"
 )
@@ -45,10 +42,63 @@ type Parameters struct {
 	Region string `json:"region"`
 	// CxStamp is the stamp for which this environment is rendered.
 	CxStamp string `json:"cxStamp"`
-	// RegionShortOverride is a shell-ism that, when run through `echo`, outputs a replacement for the short region variable from the EV2 central config.
-	RegionShortOverride string `json:"regionShortOverride"`
-	// RegionShortSuffix is a shell-ism that, when run through `echo`, outputs a suffix for the short region variable.
-	RegionShortSuffix string `json:"regionShortSuffix"`
+	// RegionShortOverride replaces the short region variable from the EV2 central config.
+	RegionShortOverride *RegionShortSource `json:"regionShortOverride"`
+	// RegionShortSuffix appends to the short region variable.
+	RegionShortSuffix *RegionShortSource `json:"regionShortSuffix"`
+}
+
+// RegionShortSource builds a region short value from a slice of an environment
+// variable, optionally wrapped in literal text. The slice is never taken from a
+// shell, so the settings file cannot execute anything.
+type RegionShortSource struct {
+	// Variable is the name of the environment variable to slice.
+	Variable string `json:"variable"`
+	// Prefix is literal text prepended to the slice.
+	Prefix string `json:"prefix,omitempty"`
+	// Offset is the zero-based start of the slice. Negative values count back from the end of the value.
+	Offset int `json:"offset,omitempty"`
+	// Length is the number of bytes to keep. Zero keeps the rest of the value, and values past the end are truncated.
+	Length int `json:"length,omitempty"`
+}
+
+// Resolve returns the region short value. A missing variable contributes an
+// empty slice, and an offset outside of the value also contributes an empty
+// slice, so only a negative length or an incomplete source is an error.
+func (s *RegionShortSource) Resolve() (string, error) {
+	if s == nil {
+		return "", nil
+	}
+
+	if s.Length < 0 {
+		return "", fmt.Errorf("length %d must not be negative", s.Length)
+	}
+
+	if s.Variable == "" {
+		if s.Offset != 0 || s.Length != 0 {
+			return "", fmt.Errorf("offset and length require a variable")
+		}
+		if s.Prefix == "" {
+			return "", fmt.Errorf("variable or prefix is required")
+		}
+		return s.Prefix, nil
+	}
+
+	value := os.Getenv(s.Variable)
+	offset := s.Offset
+	if offset < 0 {
+		offset += len(value)
+	}
+	if offset < 0 || offset > len(value) {
+		return s.Prefix, nil
+	}
+
+	end := len(value)
+	if s.Length > 0 && offset+s.Length < end {
+		end = offset + s.Length
+	}
+
+	return s.Prefix + value[offset:end], nil
 }
 
 func Load(path string) (*Settings, error) {
@@ -71,21 +121,25 @@ type EnvironmentParameters struct {
 	RegionShortSuffix   string
 }
 
-func (s *Settings) Resolve(ctx context.Context, cloud, environment string) (EnvironmentParameters, error) {
+// Resolve looks up the environment for a cloud and returns its resolved parameters.
+func (s *Settings) Resolve(cloud, environment string) (EnvironmentParameters, error) {
 	var env *Environment
-	for _, e := range s.Environments {
-		if e.Defaults.Cloud == cloud && e.Name == environment {
-			env = &e
+	for i := range s.Environments {
+		if s.Environments[i].Defaults.Cloud == cloud && s.Environments[i].Name == environment {
+			env = &s.Environments[i]
+			break
 		}
 	}
 	if env == nil {
 		return EnvironmentParameters{}, fmt.Errorf("cloud %s environment %s not found", cloud, environment)
 	}
 
-	return Resolve(ctx, *env)
+	return Resolve(*env)
 }
 
-func Resolve(ctx context.Context, environment Environment) (EnvironmentParameters, error) {
+// Resolve returns the parameters of an environment with its region short
+// override and suffix resolved.
+func Resolve(environment Environment) (EnvironmentParameters, error) {
 	out := EnvironmentParameters{
 		Cloud:       environment.Defaults.Cloud,
 		Ev2Cloud:    environment.Defaults.Ev2Cloud,
@@ -93,23 +147,18 @@ func Resolve(ctx context.Context, environment Environment) (EnvironmentParameter
 		Region:      environment.Defaults.Region,
 		Stamp:       environment.Defaults.CxStamp,
 	}
-	if environment.Defaults.RegionShortSuffix != "" {
-		evaluator := exec.CommandContext(ctx, "bash", "-c", fmt.Sprintf("echo %s", environment.Defaults.RegionShortSuffix))
-		evaluator.Env = os.Environ()
-		evaluated, err := evaluator.CombinedOutput()
-		if err != nil {
-			return EnvironmentParameters{}, fmt.Errorf("failed to evaluate region short suffix: %w; output: %s", err, string(evaluated))
-		}
-		out.RegionShortSuffix = strings.TrimSpace(string(evaluated))
+
+	suffix, err := environment.Defaults.RegionShortSuffix.Resolve()
+	if err != nil {
+		return EnvironmentParameters{}, fmt.Errorf("resolving region short suffix: %w", err)
 	}
-	if environment.Defaults.RegionShortOverride != "" {
-		evaluator := exec.CommandContext(ctx, "bash", "-c", fmt.Sprintf("echo %s", environment.Defaults.RegionShortOverride))
-		evaluator.Env = os.Environ()
-		evaluated, err := evaluator.CombinedOutput()
-		if err != nil {
-			return EnvironmentParameters{}, fmt.Errorf("failed to evaluate region short override: %w; output: %s", err, string(evaluated))
-		}
-		out.RegionShortOverride = strings.TrimSpace(string(evaluated))
+	out.RegionShortSuffix = suffix
+
+	override, err := environment.Defaults.RegionShortOverride.Resolve()
+	if err != nil {
+		return EnvironmentParameters{}, fmt.Errorf("resolving region short override: %w", err)
 	}
+	out.RegionShortOverride = override
+
 	return out, nil
 }
