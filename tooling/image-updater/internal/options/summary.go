@@ -25,7 +25,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/output"
 	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/summary"
 )
 
@@ -117,7 +116,7 @@ type CompletedSummaryOptions struct {
 
 // Complete reads the run artifacts into a summary report.
 func (v *ValidatedSummaryOptions) Complete(_ context.Context) (*CompletedSummaryOptions, error) {
-	updates, err := readUpdates(v.UpdatesPath)
+	updates, err := summary.ReadUpdates(v.UpdatesPath)
 	if err != nil {
 		return nil, err
 	}
@@ -130,12 +129,7 @@ func (v *ValidatedSummaryOptions) Complete(_ context.Context) (*CompletedSummary
 	if v.Prebuilt {
 		templatizeSource = "prebuilt from the image"
 	}
-	updated := 0
-	for _, update := range updates {
-		if update.Status != "unchanged" {
-			updated++
-		}
-	}
+	updated := summary.ChangedComponents(updates)
 
 	return &CompletedSummaryOptions{completedSummaryOptions: &completedSummaryOptions{
 		Report: summary.Report{
@@ -189,32 +183,6 @@ func (c *CompletedSummaryOptions) Run() error {
 	}
 
 	return nil
-}
-
-// readUpdates parses the update results file.
-func readUpdates(path string) ([]summary.Update, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read the update results %s: %w", path, err)
-	}
-
-	var results []output.UpdateResult
-	if err := json.Unmarshal(data, &results); err != nil {
-		return nil, fmt.Errorf("parse the update results %s: %w", path, err)
-	}
-
-	updates := make([]summary.Update, 0, len(results))
-	for _, result := range results {
-		updates = append(updates, summary.Update{
-			Name:      result.Name,
-			OldDigest: result.OldDigest,
-			NewDigest: result.NewDigest,
-			Tag:       result.Tag,
-			Date:      result.Date,
-			Status:    result.Status,
-		})
-	}
-	return updates, nil
 }
 
 // readPullRequest reads the published pull request from the receipt, or falls

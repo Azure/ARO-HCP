@@ -18,15 +18,12 @@ package release
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/output"
 	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/publish"
 	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/summary"
 )
@@ -123,7 +120,7 @@ func Run(ctx context.Context, request Request, deps Dependencies) (Result, error
 	if err != nil {
 		return Result{}, fmt.Errorf("validate the %s changes: %w", request.Bundle, err)
 	}
-	updates, err := readUpdates(request.UpdatesPath)
+	updates, err := summary.ReadUpdates(request.UpdatesPath)
 	if err != nil {
 		return Result{}, err
 	}
@@ -148,7 +145,7 @@ func Run(ctx context.Context, request Request, deps Dependencies) (Result, error
 		return Result{}, fmt.Errorf("publish the %s bundle: %w", request.Bundle, err)
 	}
 
-	result := Result{URL: url, Components: changedComponents(updates)}
+	result := Result{URL: url, Components: summary.ChangedComponents(updates)}
 	if err := writeArtifacts(request, updates, url, now().UTC()); err != nil {
 		return result, fmt.Errorf("write the %s artifacts: %w", request.Bundle, err)
 	}
@@ -165,41 +162,6 @@ func publishablePaths(changes []string, allowed *regexp.Regexp) ([]string, error
 		paths = append(paths, path)
 	}
 	return paths, nil
-}
-
-// readUpdates parses the update results file.
-func readUpdates(path string) ([]summary.Update, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read the update results %s: %w", path, err)
-	}
-	var results []output.UpdateResult
-	if err := json.Unmarshal(data, &results); err != nil {
-		return nil, fmt.Errorf("parse the update results %s: %w", path, err)
-	}
-	updates := make([]summary.Update, 0, len(results))
-	for _, result := range results {
-		updates = append(updates, summary.Update{
-			Name:      result.Name,
-			OldDigest: result.OldDigest,
-			NewDigest: result.NewDigest,
-			Tag:       result.Tag,
-			Date:      result.Date,
-			Status:    result.Status,
-		})
-	}
-	return updates, nil
-}
-
-// changedComponents counts the reported components that changed.
-func changedComponents(updates []summary.Update) int {
-	changed := 0
-	for _, update := range updates {
-		if update.Status != "unchanged" {
-			changed++
-		}
-	}
-	return changed
 }
 
 // renderBody builds the pull request body for one bundle.
@@ -238,7 +200,7 @@ func writeArtifacts(request Request, updates []summary.Update, url string, gener
 		GeneratedAt:       generated.Format(time.RFC3339),
 		JobURL:            request.JobURL,
 		Updates:           updates,
-		UpdatedComponents: changedComponents(updates),
+		UpdatedComponents: summary.ChangedComponents(updates),
 		PullRequest:       pullRequest(url),
 	}
 

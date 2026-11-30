@@ -24,6 +24,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/output"
 )
 
 // Update describes one component's resolved digest.
@@ -200,4 +202,39 @@ func WriteArtifact(path string, content []byte) error {
 		return fmt.Errorf("replace %s: %w", path, err)
 	}
 	return nil
+}
+
+// ReadUpdates parses the update results file into summary updates.
+func ReadUpdates(path string) ([]Update, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read the update results %s: %w", path, err)
+	}
+	var results []output.UpdateResult
+	if err := json.Unmarshal(data, &results); err != nil {
+		return nil, fmt.Errorf("parse the update results %s: %w", path, err)
+	}
+	updates := make([]Update, 0, len(results))
+	for _, result := range results {
+		updates = append(updates, Update{
+			Name:      result.Name,
+			OldDigest: result.OldDigest,
+			NewDigest: result.NewDigest,
+			Tag:       result.Tag,
+			Date:      result.Date,
+			Status:    result.Status,
+		})
+	}
+	return updates, nil
+}
+
+// ChangedComponents counts the reported components that changed.
+func ChangedComponents(updates []Update) int {
+	changed := 0
+	for _, update := range updates {
+		if update.Status != "unchanged" {
+			changed++
+		}
+	}
+	return changed
 }
