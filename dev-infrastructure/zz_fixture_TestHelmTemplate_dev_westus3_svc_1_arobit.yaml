@@ -201,7 +201,7 @@ data:
 
     [FILTER]
         # Drop noisy kube-proxy topology.go INFO messages that generate 10x log volume
-        # spikes during EndpointSlice reconciliation on mgmt clusters (ICM 825611890).
+        # spikes during EndpointSlice reconciliation on mgmt clusters.
         Name    grep
         Alias   filter.drop_kube_proxy_topology_noise
         Match   kubernetes.var.log.containers.kube-proxy*
@@ -738,7 +738,7 @@ spec:
         app: arobit-forwarder
         azure.workload.identity/use: "true"
       annotations:
-        checksum/configmap: 8ea7f1f2c0e3158881a92b1f1d0e8e379c3ade4bdddda5453d6d978b887749c4
+        checksum/configmap: 6a4eae1d27a8d27c3d1e61e36e9174d073a8f500915d6755599201afc5d5aeaa
     spec:
       priorityClassName: service-lifecycle-critical
       serviceAccountName: 'arobit-forwarder'

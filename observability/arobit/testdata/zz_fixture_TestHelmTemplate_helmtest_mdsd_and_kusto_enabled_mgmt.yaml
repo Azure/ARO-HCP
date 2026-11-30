@@ -203,7 +203,7 @@ data:
 
     [FILTER]
         # Drop noisy kube-proxy topology.go INFO messages that generate 10x log volume
-        # spikes during EndpointSlice reconciliation on mgmt clusters (ICM 825611890).
+        # spikes during EndpointSlice reconciliation on mgmt clusters.
         Name    grep
         Alias   filter.drop_kube_proxy_topology_noise
         Match   kubernetes.var.log.containers.kube-proxy*
@@ -261,6 +261,20 @@ data:
         K8S-Logging.Exclude On
         Kube_Meta_Cache_TTL 300
         Buffer_Size         64k
+
+    [FILTER]
+        # AROSLSRE-2896: konnectivity-server (sidecar in each HCP kube-apiserver pod)
+        # logs "Receive channel from agent is full" at klog V(2) for every packet
+        # that waits on a busy agent stream. It runs at -v=4, so this one line is
+        # a large share of HCP container log volume. It is flow control, not data
+        # loss (the packet is still delivered). konnectivity-server's own
+        # full_receive_channels gauge still shows connections blocked at scrape time.
+        # The regex only matches single-line records, so a record that multiline
+        # merged with a following stack trace is kept.
+        Name    grep
+        Alias   filter.drop_konnectivity_receive_channel_full
+        Match   kubernetes.var.log.containers.kube-apiserver-*_ocm-*_konnectivity-server-*
+        Exclude log \A[^\n]*Receive channel from agent is full[^\n]*\z
 
     [FILTER]
         # Only re-tag ocm-* namespaces (minority of traffic). Non-ocm records keep
@@ -1073,7 +1087,7 @@ spec:
         app: arobit-forwarder
         azure.workload.identity/use: "true"
       annotations:
-        checksum/configmap: f470b296a648e59f096f3b2cff432806a1ec6cb0c5d3d7cad8ffcba5fce49b01
+        checksum/configmap: fa9412723552b057fcb3fdaa9b68a56bee842ff57506983ef7c70c7734805386
     spec:
       priorityClassName: service-lifecycle-critical
       serviceAccountName: 'arobit-forwarder'
