@@ -31,7 +31,7 @@ import (
 
 func TestNewAutoNodeProfile(t *testing.T) {
 	require.Nil(t, newAutoNodeProfile(coreapi.DefaultAutoNodeMode))
-	require.Equal(t, &generated.AutoNodeProfile{Mode: ptr.To(generated.AutoNodeModeEnabled)}, newAutoNodeProfile(coreapi.AutoNode))
+	require.Equal(t, &generated.AutoNodeProfile{Mode: ptr.To(generated.AutoNodeModeEnabled)}, newAutoNodeProfile(coreapi.AutoNodeKarpenter))
 	cluster := &HcpOpenShiftCluster{}
 	SetDefaultValuesCluster(cluster)
 	require.Nil(t, cluster.Properties.AutoNode, "defaults must not add an AutoNode profile")
@@ -39,7 +39,7 @@ func TestNewAutoNodeProfile(t *testing.T) {
 
 func TestNormalizeAutoNode(t *testing.T) {
 	enabledCluster := &coreapi.Cluster{}
-	enabledCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNode
+	enabledCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
 	tests := []struct {
 		name      string
 		mode      *generated.AutoNodeMode
@@ -49,19 +49,19 @@ func TestNormalizeAutoNode(t *testing.T) {
 		wantError string
 	}{
 		{name: "omitted mode"},
-		{name: "create enabled", mode: ptr.To(generated.AutoNodeModeEnabled), wantTags: map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNode)}},
+		{name: "create enabled", mode: ptr.To(generated.AutoNodeModeEnabled), wantTags: map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNodeKarpenter)}},
 		{name: "create disabled", mode: ptr.To(generated.AutoNodeModeDisabled)},
 		{name: "invalid mode", mode: ptr.To(generated.AutoNodeMode("invalid")), wantError: "must be"},
-		{name: "replace tags on enabled cluster", mode: ptr.To(generated.AutoNodeModeEnabled), existing: enabledCluster, tags: map[string]string{"foo": "bar"}, wantTags: map[string]string{"foo": "bar", metadataapi.TagClusterAutoNode: string(coreapi.AutoNode)}},
+		{name: "replace tags on enabled cluster", mode: ptr.To(generated.AutoNodeModeEnabled), existing: enabledCluster, tags: map[string]string{"foo": "bar"}, wantTags: map[string]string{"foo": "bar", metadataapi.TagClusterAutoNode: string(coreapi.AutoNodeKarpenter)}},
 		{name: "omit tags on enabled cluster", mode: ptr.To(generated.AutoNodeModeEnabled), existing: enabledCluster},
 		{name: "reject disabling enabled cluster", mode: ptr.To(generated.AutoNodeModeDisabled), existing: enabledCluster, tags: map[string]string{"foo": "bar"}, wantError: "cannot be changed"},
 		{name: "disabled remains disabled", mode: ptr.To(generated.AutoNodeModeDisabled), existing: &coreapi.Cluster{}, tags: map[string]string{"foo": "bar"}, wantTags: map[string]string{"foo": "bar"}},
-		{name: "enable on update reaches admission", mode: ptr.To(generated.AutoNodeModeEnabled), existing: &coreapi.Cluster{}, wantTags: map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNode)}},
-		{name: "create disabled with legacy enabled tag", mode: ptr.To(generated.AutoNodeModeDisabled), tags: map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNode)}, wantError: "conflicts with tags"},
-		{name: "create disabled with upper-case legacy enabled tag", mode: ptr.To(generated.AutoNodeModeDisabled), tags: map[string]string{strings.ToUpper(metadataapi.TagClusterAutoNode): string(coreapi.AutoNode)}, wantError: "conflicts with tags"},
+		{name: "enable on update reaches admission", mode: ptr.To(generated.AutoNodeModeEnabled), existing: &coreapi.Cluster{}, wantTags: map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNodeKarpenter)}},
+		{name: "create disabled with legacy enabled tag", mode: ptr.To(generated.AutoNodeModeDisabled), tags: map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNodeKarpenter)}, wantError: "conflicts with tags"},
+		{name: "create disabled with upper-case legacy enabled tag", mode: ptr.To(generated.AutoNodeModeDisabled), tags: map[string]string{strings.ToUpper(metadataapi.TagClusterAutoNode): string(coreapi.AutoNodeKarpenter)}, wantError: "conflicts with tags"},
 		{name: "create disabled with empty legacy tag", mode: ptr.To(generated.AutoNodeModeDisabled), tags: map[string]string{metadataapi.TagClusterAutoNode: ""}, wantTags: map[string]string{metadataapi.TagClusterAutoNode: ""}},
-		{name: "create enabled replaces upper-case empty tag", mode: ptr.To(generated.AutoNodeModeEnabled), tags: map[string]string{strings.ToUpper(metadataapi.TagClusterAutoNode): ""}, wantTags: map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNode)}},
-		{name: "update enabled replaces upper-case enabled tag", mode: ptr.To(generated.AutoNodeModeEnabled), existing: enabledCluster, tags: map[string]string{strings.ToUpper(metadataapi.TagClusterAutoNode): string(coreapi.AutoNode), "foo": "bar"}, wantTags: map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNode), "foo": "bar"}},
+		{name: "create enabled replaces upper-case empty tag", mode: ptr.To(generated.AutoNodeModeEnabled), tags: map[string]string{strings.ToUpper(metadataapi.TagClusterAutoNode): ""}, wantTags: map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNodeKarpenter)}},
+		{name: "update enabled replaces upper-case enabled tag", mode: ptr.To(generated.AutoNodeModeEnabled), existing: enabledCluster, tags: map[string]string{strings.ToUpper(metadataapi.TagClusterAutoNode): string(coreapi.AutoNodeKarpenter), "foo": "bar"}, wantTags: map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNodeKarpenter), "foo": "bar"}},
 		{name: "create enabled with conflicting tag value", mode: ptr.To(generated.AutoNodeModeEnabled), tags: map[string]string{metadataapi.TagClusterAutoNode: "foo"}, wantError: "conflicts with tags"},
 	}
 	for _, tt := range tests {
@@ -101,11 +101,11 @@ func TestAutoNodeConversion(t *testing.T) {
 		})
 	}
 	internal := &coreapi.Cluster{}
-	internal.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNode
-	internal.Tags = map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNode)}
+	internal.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
+	internal.Tags = map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNodeKarpenter)}
 	external := versionedInterface.NewCluster(internal).(*HcpOpenShiftCluster)
 	require.Equal(t, generated.AutoNodeModeEnabled, *external.Properties.AutoNode.Mode)
 	converted, err := external.ConvertToInternal(internal)
 	require.NoError(t, err)
-	require.Equal(t, string(coreapi.AutoNode), converted.Tags[metadataapi.TagClusterAutoNode])
+	require.Equal(t, string(coreapi.AutoNodeKarpenter), converted.Tags[metadataapi.TagClusterAutoNode])
 }

@@ -227,14 +227,14 @@ func mutateClusterExperimentalFeatures(_ context.Context, admissionContext *Clus
 
 	autoNodeValue := lookupTag(tags, metadataapi.TagClusterAutoNode)
 	switch coreapi.AutoNodeMode(autoNodeValue) {
-	case coreapi.AutoNode:
-		experimentalFeatures.AutoNode = coreapi.AutoNode
+	case coreapi.AutoNodeKarpenter:
+		experimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
 	case coreapi.DefaultAutoNodeMode:
 		// absent or empty
 	default:
 		errs = append(errs, field.Invalid(
 			tagsPath.Key(metadataapi.TagClusterAutoNode), autoNodeValue,
-			fmt.Sprintf("must be %q or empty", coreapi.AutoNode),
+			fmt.Sprintf("must be %q or empty", coreapi.AutoNodeKarpenter),
 		))
 	}
 
@@ -545,7 +545,7 @@ var conditionallyRequiredDataPlaneOperatorIdentities = []conditionallyRequiredDa
 	{
 		operatorName: string(azure.ClusterOperatorIdentifierAutoNode),
 		isEnabled: func(experimentalFeatures *coreapi.ExperimentalFeatures) bool {
-			return experimentalFeatures.AutoNode == coreapi.AutoNode
+			return experimentalFeatures.AutoNode == coreapi.AutoNodeKarpenter
 		},
 		enabledBy: "the AutoNode experimental feature is enabled",
 	},

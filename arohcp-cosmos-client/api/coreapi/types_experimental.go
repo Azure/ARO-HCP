@@ -101,5 +101,5 @@ type AutoNodeMode string
 
 const (
 	DefaultAutoNodeMode AutoNodeMode = ""
-	AutoNode            AutoNodeMode = "Karpenter"
+	AutoNodeKarpenter   AutoNodeMode = "Karpenter"
 )

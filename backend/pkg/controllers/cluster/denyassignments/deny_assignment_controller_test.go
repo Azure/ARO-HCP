@@ -323,7 +323,7 @@ func TestConditionalAutoNodeExclusion(t *testing.T) {
 
 	t.Run("AutoNode enabled excludes the expected definitions", func(t *testing.T) {
 		cluster := newTestCluster(func(c *coreapi.Cluster) {
-			c.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNode
+			c.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
 			c.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.DataPlaneOperators[operatorAutoNode] = testIdentityResourceID("dp-autonode")
 		})
 		assert.Equal(t,
@@ -339,7 +339,7 @@ func TestConditionalAutoNodeExclusion(t *testing.T) {
 		// Excluding the operator here anyway would make collectExcludedPrincipalIDs
 		// hard-error looking it up, permanently wedging these deny assignments.
 		cluster := newTestCluster(func(c *coreapi.Cluster) {
-			c.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNode
+			c.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
 		})
 		assert.Empty(t, definitionsWithAutoNode(cluster).UnsortedList(),
 			"no deny assignment should exclude the autonode operator when no autonode identity is configured")

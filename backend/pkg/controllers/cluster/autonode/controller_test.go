@@ -104,7 +104,7 @@ func testAutoNodeIdentityResourceID() *azcorearm.ResourceID {
 }
 
 func withExperimentalAutoNode(c *coreapi.Cluster) {
-	c.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNode
+	c.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
 }
 
 func newTestServiceProviderCluster(opts ...func(*coreapi.ServiceProviderCluster)) *coreapi.ServiceProviderCluster {

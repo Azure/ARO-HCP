@@ -712,7 +712,7 @@ func withImmutableAttributes(clusterBuilder *arohcpv1alpha1.ClusterBuilder, clus
 	// permanent drift. mutateClusterExperimentalFeatures (internal/admission) makes
 	// ExperimentalFeatures.AutoNode sticky post-create so this create-only signal
 	// never needs a matching update path.
-	if cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode == coreapi.AutoNode {
+	if cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode == coreapi.AutoNodeKarpenter {
 		clusterBuilder.AutoNode(arohcpv1alpha1.NewClusterAutoNode().Mode(csAutoNodeModeEnabled))
 	}
 

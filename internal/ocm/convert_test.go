@@ -1612,7 +1612,7 @@ func TestBuildCSCluster(t *testing.T) {
 			cluster: &coreapi.Cluster{
 				ServiceProviderProperties: coreapi.ClusterServiceProviderProperties{
 					ExperimentalFeatures: coreapi.ExperimentalFeatures{
-						AutoNode: coreapi.AutoNode,
+						AutoNode: coreapi.AutoNodeKarpenter,
 					},
 				},
 			},
@@ -1642,7 +1642,7 @@ func TestBuildCSCluster(t *testing.T) {
 			cluster: &coreapi.Cluster{
 				ServiceProviderProperties: coreapi.ClusterServiceProviderProperties{
 					ExperimentalFeatures: coreapi.ExperimentalFeatures{
-						AutoNode: coreapi.AutoNode,
+						AutoNode: coreapi.AutoNodeKarpenter,
 					},
 				},
 			},

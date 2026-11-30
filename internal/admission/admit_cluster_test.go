@@ -268,9 +268,9 @@ func TestMutateCluster(t *testing.T) {
 		{
 			name:             "AFEC registered with autonode tag only",
 			subscription:     afecRegistered,
-			tags:             map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNode)},
+			tags:             map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNodeKarpenter)},
 			expectErrors:     []utils.ExpectedError{},
-			expectedAutoNode: coreapi.AutoNode,
+			expectedAutoNode: coreapi.AutoNodeKarpenter,
 		},
 		{
 			name:         "AFEC registered but autonode tag has invalid value",
@@ -283,16 +283,16 @@ func TestMutateCluster(t *testing.T) {
 		{
 			name:               "no AFEC registered ignores autonode tag",
 			subscription:       noAFEC,
-			tags:               map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNode)},
+			tags:               map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNodeKarpenter)},
 			expectErrors:       []utils.ExpectedError{},
 			expectZeroFeatures: true,
 		},
 		{
 			name:             "AFEC registered with case insensitive autonode tag",
 			subscription:     afecRegistered,
-			tags:             map[string]string{"ARO-HCP.Experimental.Cluster.AutoNode": string(coreapi.AutoNode)},
+			tags:             map[string]string{"ARO-HCP.Experimental.Cluster.AutoNode": string(coreapi.AutoNodeKarpenter)},
 			expectErrors:     []utils.ExpectedError{},
-			expectedAutoNode: coreapi.AutoNode,
+			expectedAutoNode: coreapi.AutoNodeKarpenter,
 		},
 		{
 			name:               "AFEC registered with max-creation-duration tag is recognized",
@@ -681,7 +681,7 @@ func TestMutateClusterExperimentalFeaturesAutoNodeUpdate(t *testing.T) {
 			// as an explicit attempt to disable (see the "disable" case below).
 			name:         "explicit tags rewrite dropping the autonode key is rejected, same as disabling",
 			subscription: afecRegistered,
-			oldAutoNode:  coreapi.AutoNode,
+			oldAutoNode:  coreapi.AutoNodeKarpenter,
 			tags:         map[string]string{},
 			expectErrors: []utils.ExpectedError{
 				{FieldPath: "tags", Message: "cannot be changed after cluster creation"},
@@ -690,16 +690,16 @@ func TestMutateClusterExperimentalFeaturesAutoNodeUpdate(t *testing.T) {
 		{
 			name:             "AutoNode carried forward even when the AFEC is deregistered (Gap A)",
 			subscription:     noAFEC,
-			oldAutoNode:      coreapi.AutoNode,
+			oldAutoNode:      coreapi.AutoNodeKarpenter,
 			tags:             map[string]string{},
 			expectErrors:     []utils.ExpectedError{},
-			expectedAutoNode: coreapi.AutoNode,
+			expectedAutoNode: coreapi.AutoNodeKarpenter,
 		},
 		{
 			name:         "tag-driven attempt to newly enable AutoNode on update is rejected",
 			subscription: afecRegistered,
 			oldAutoNode:  coreapi.DefaultAutoNodeMode,
-			tags:         map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNode)},
+			tags:         map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNodeKarpenter)},
 			expectErrors: []utils.ExpectedError{
 				{FieldPath: "tags", Message: "cannot be changed after cluster creation"},
 			},
@@ -707,7 +707,7 @@ func TestMutateClusterExperimentalFeaturesAutoNodeUpdate(t *testing.T) {
 		{
 			name:         "tag-driven attempt to disable AutoNode on update is rejected",
 			subscription: afecRegistered,
-			oldAutoNode:  coreapi.AutoNode,
+			oldAutoNode:  coreapi.AutoNodeKarpenter,
 			tags:         map[string]string{metadataapi.TagClusterAutoNode: ""},
 			expectErrors: []utils.ExpectedError{
 				{FieldPath: "tags", Message: "cannot be changed after cluster creation"},
@@ -716,10 +716,10 @@ func TestMutateClusterExperimentalFeaturesAutoNodeUpdate(t *testing.T) {
 		{
 			name:             "matching tag on update is a no-op",
 			subscription:     afecRegistered,
-			oldAutoNode:      coreapi.AutoNode,
-			tags:             map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNode)},
+			oldAutoNode:      coreapi.AutoNodeKarpenter,
+			tags:             map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNodeKarpenter)},
 			expectErrors:     []utils.ExpectedError{},
-			expectedAutoNode: coreapi.AutoNode,
+			expectedAutoNode: coreapi.AutoNodeKarpenter,
 		},
 	}
 
@@ -770,14 +770,14 @@ func TestMutateClusterExperimentalFeaturesSiblingFieldsStayTagReactive(t *testin
 	}
 
 	oldCluster := &coreapi.Cluster{}
-	oldCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNode
+	oldCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
 	oldCluster.ServiceProviderProperties.ExperimentalFeatures.ControlPlaneAvailability = coreapi.SingleReplicaControlPlane
 
 	// New request drops the single-replica tag but keeps the autonode tag: the
 	// sibling field must revert to its default, while AutoNode stays enabled.
 	newCluster := &coreapi.Cluster{
 		TrackedResource: coreapi.TrackedResource{
-			Tags: map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNode)},
+			Tags: map[string]string{metadataapi.TagClusterAutoNode: string(coreapi.AutoNodeKarpenter)},
 		},
 	}
 	newCluster.ServiceProviderProperties.ExperimentalFeatures = oldCluster.ServiceProviderProperties.ExperimentalFeatures
@@ -791,9 +791,9 @@ func TestMutateClusterExperimentalFeaturesSiblingFieldsStayTagReactive(t *testin
 
 	utils.VerifyErrorsMatch(t, []utils.ExpectedError{}, errs)
 
-	if newCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode != coreapi.AutoNode {
+	if newCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode != coreapi.AutoNodeKarpenter {
 		t.Errorf("expected AutoNode to remain %q, got %q",
-			coreapi.AutoNode, newCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode)
+			coreapi.AutoNodeKarpenter, newCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode)
 	}
 	if newCluster.ServiceProviderProperties.ExperimentalFeatures.ControlPlaneAvailability != coreapi.DefaultControlPlaneAvailability {
 		t.Errorf("expected ControlPlaneAvailability to revert to default, got %q",

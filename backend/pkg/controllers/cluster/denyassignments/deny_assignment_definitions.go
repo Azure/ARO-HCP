@@ -247,7 +247,7 @@ func isKMSEncryptionEnabled(cluster *coreapi.Cluster) bool {
 }
 
 func isAutoNodeEnabled(cluster *coreapi.Cluster) bool {
-	return cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode == coreapi.AutoNode
+	return cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode == coreapi.AutoNodeKarpenter
 }
 
 func autoNodeIdentityPresent(cluster *coreapi.Cluster) bool {

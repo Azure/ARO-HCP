@@ -393,7 +393,7 @@ func newImageDigestMirrors(from []coreapi.ImageDigestMirror) []*generated.ImageD
 
 // newAutoNodeProfile omits inactive AutoNode state from responses.
 func newAutoNodeProfile(autoNode coreapi.AutoNodeMode) *generated.AutoNodeProfile {
-	if autoNode != coreapi.AutoNode {
+	if autoNode != coreapi.AutoNodeKarpenter {
 		return nil
 	}
 	return &generated.AutoNodeProfile{Mode: ptr.To(generated.AutoNodeModeEnabled)}
@@ -702,7 +702,7 @@ func normalizeAutoNode(p *generated.AutoNodeProfile, existing *coreapi.Cluster, 
 	var requested coreapi.AutoNodeMode
 	switch *p.Mode {
 	case generated.AutoNodeModeEnabled:
-		requested = coreapi.AutoNode
+		requested = coreapi.AutoNodeKarpenter
 	case generated.AutoNodeModeDisabled:
 		requested = coreapi.DefaultAutoNodeMode
 	default:
@@ -716,11 +716,11 @@ func normalizeAutoNode(p *generated.AutoNodeProfile, existing *coreapi.Cluster, 
 	if existing != nil {
 		inherited = existing.ServiceProviderProperties.ExperimentalFeatures.AutoNode
 	}
-	if requested == coreapi.AutoNode {
+	if requested == coreapi.AutoNodeKarpenter {
 		// Check for conflicts before any tag change. An empty value or the
 		// enabled value does not conflict.
 		if errs := autoNodeTagConflicts(*p.Mode, out.Tags, func(v string) bool {
-			return v == "" || v == string(coreapi.AutoNode)
+			return v == "" || v == string(coreapi.AutoNodeKarpenter)
 		}); len(errs) > 0 {
 			return errs
 		}
@@ -736,7 +736,7 @@ func normalizeAutoNode(p *generated.AutoNodeProfile, existing *coreapi.Cluster, 
 					delete(out.Tags, k)
 				}
 			}
-			out.Tags[metadataapi.TagClusterAutoNode] = string(coreapi.AutoNode)
+			out.Tags[metadataapi.TagClusterAutoNode] = string(coreapi.AutoNodeKarpenter)
 		}
 		return nil
 	}

@@ -326,7 +326,7 @@ func TestAdmitClusterRequiresAutoNodeDataPlaneIdentity(t *testing.T) {
 
 	t.Run("enabled and missing is rejected on create", func(t *testing.T) {
 		cluster := autoNodeCapableClusterTestCase()
-		cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNode
+		cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
 
 		errs := AdmitCluster(ctx, operatorIdentitiesAdmissionContext(nil), operation.Operation{Type: operation.Create}, cluster, nil)
 		require.True(t, hasErrorContaining(errs,
@@ -337,7 +337,7 @@ func TestAdmitClusterRequiresAutoNodeDataPlaneIdentity(t *testing.T) {
 
 	t.Run("enabled and supplied is accepted", func(t *testing.T) {
 		cluster := autoNodeCapableClusterTestCase()
-		cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNode
+		cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
 		cluster.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.DataPlaneOperators["autonode"] =
 			metadataapi.Must(azcorearm.ParseResourceID(testOperatorIdentityPrefix + "autonode-dataplane-identity"))
 
@@ -360,7 +360,7 @@ func TestAdmitClusterRequiresAutoNodeDataPlaneIdentity(t *testing.T) {
 	t.Run("enabled but unsupported for version is accepted", func(t *testing.T) {
 		// The shared fixture defaults to 4.20, below autonode's real MinVersionInclusive of 4.22.
 		cluster := coreapitesting.MinimumValidClusterTestCase()
-		cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNode
+		cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
 
 		errs := AdmitCluster(ctx, operatorIdentitiesAdmissionContext(nil), operation.Operation{Type: operation.Create}, cluster, nil)
 		for _, err := range errs {
@@ -371,7 +371,7 @@ func TestAdmitClusterRequiresAutoNodeDataPlaneIdentity(t *testing.T) {
 
 	t.Run("enabled with an unparseable version is accepted", func(t *testing.T) {
 		cluster := autoNodeCapableClusterTestCase()
-		cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNode
+		cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
 		cluster.CustomerProperties.Version.ID = "not-a-version"
 
 		errs := AdmitCluster(ctx, operatorIdentitiesAdmissionContext(nil), operation.Operation{Type: operation.Create}, cluster, nil)
@@ -388,7 +388,7 @@ func TestAdmitClusterRequiresAutoNodeDataPlaneIdentity(t *testing.T) {
 		delete(config.DataPlaneOperatorsIdentities, azure.ClusterOperatorIdentifierAutoNode)
 
 		cluster := autoNodeCapableClusterTestCase()
-		cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNode
+		cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
 
 		errs := AdmitCluster(ctx, operatorIdentitiesAdmissionContext(config), operation.Operation{Type: operation.Create}, cluster, nil)
 		for _, err := range errs {
@@ -402,9 +402,9 @@ func TestAdmitClusterRequiresAutoNodeDataPlaneIdentity(t *testing.T) {
 		// predates this check (AutoNode enabled without the identity ever being required) must not
 		// start failing on every future unrelated update.
 		oldCluster := autoNodeCapableClusterTestCase()
-		oldCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNode
+		oldCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
 		newCluster := autoNodeCapableClusterTestCase()
-		newCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNode
+		newCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
 
 		errs := AdmitCluster(ctx, operatorIdentitiesAdmissionContext(nil), operation.Operation{Type: operation.Update}, newCluster, oldCluster)
 		for _, err := range errs {

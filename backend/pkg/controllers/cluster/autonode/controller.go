@@ -124,7 +124,7 @@ func (s *autoNodeSyncer) SyncOnce(ctx context.Context, key controllerutils.HCPCl
 	}
 
 	// Existing clusters are unaffected unless they requested AutoNode at creation.
-	autoNodeRequested := existingCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode == coreapi.AutoNode
+	autoNodeRequested := existingCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode == coreapi.AutoNodeKarpenter
 	if !autoNodeRequested {
 		return nil
 	}
@@ -234,7 +234,7 @@ func needsDeletionWork(existingCluster coreapi.Cluster, serviceProviderCluster c
 	if existingCluster.ServiceProviderProperties.DeletionTimestamp == nil {
 		return false
 	}
-	if existingCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode != coreapi.AutoNode {
+	if existingCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode != coreapi.AutoNodeKarpenter {
 		return false
 	}
 	return serviceProviderCluster.Status.ManagementClusterResourceID != nil
