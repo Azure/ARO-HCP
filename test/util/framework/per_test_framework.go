@@ -190,7 +190,7 @@ func (r operationRecorder) Record(kind, name string, startedAt, finishedAt time.
 	if r.tc == nil {
 		return
 	}
-	r.tc.recordOperationFromGeneration(r.generation, kind, name, startedAt, finishedAt, operationErr)
+	r.tc.recordOperationFromGeneration(r.generation, "", kind, name, startedAt, finishedAt, operationErr)
 }
 
 // testBodyOperation reports whether the operation started before framework cleanup.
@@ -344,7 +344,7 @@ func (tc *perItOrDescribeTestContext) deleteCreatedResources(ctx context.Context
 	startTime := time.Now()
 	defer func() {
 		finishTime := time.Now()
-		tc.RecordTestStep("Delete created resources", startTime, finishTime)
+		tc.RecordTestStepID(StepIDDeleteCreatedResources, "Delete created resources", startTime, finishTime)
 	}()
 
 	// Always release identity containers — they are shared pool resources,
@@ -545,7 +545,7 @@ func runResourceGroupCleanup(
 func (tc *perItOrDescribeTestContext) collectDebugInfo(ctx context.Context) {
 	startedAt := time.Now()
 	defer func() {
-		tc.recordTestSpan(timing.KindTestStep, "Collect debug info", "", startedAt, time.Now())
+		tc.recordTestSpan(StepIDCollectDebugInfo, timing.KindTestStep, "Collect debug info", "", startedAt, time.Now())
 	}()
 	ginkgo.GinkgoLogr.Info("collecting debug info")
 	tc.contextLock.RLock()
@@ -785,7 +785,7 @@ func (tc *perItOrDescribeTestContext) cleanupResourceGroup(ctx context.Context, 
 	startTime := time.Now()
 	defer func() {
 		finishTime := time.Now()
-		tc.RecordTestOperation(timing.KindResourceGroupCleanup, fmt.Sprintf("Clean up resource group %s", resourceGroupName), startTime, finishTime, operationErr)
+		tc.RecordTestOperationID(timing.KindResourceGroupCleanup, StepIDCleanupResourceGroupNoRP, fmt.Sprintf("Clean up resource group %s", resourceGroupName), startTime, finishTime, operationErr)
 	}()
 
 	resourceClientFactory, err := tc.GetARMResourcesClientFactory(ctx)
@@ -805,7 +805,7 @@ func (tc *perItOrDescribeTestContext) cleanupResourceGroup(ctx context.Context, 
 
 	var nonConformantErr error
 	ginkgo.GinkgoLogr.Info("deleting all hcp clusters in resource group", "resourceGroup", resourceGroupName)
-	if err := tc.recordCleanupStage(fmt.Sprintf("Delete clusters in %s", resourceGroupName), func() error {
+	if err := tc.recordCleanupStage(StepIDDeleteHCPClusters, fmt.Sprintf("Delete clusters in %s", resourceGroupName), func() error {
 		return tc.DeleteAllHCPClusters20240610(ctx, hcpClientFactory.NewHcpOpenShiftClustersClient(), resourceGroupName, timeout)
 	}); err != nil {
 		if errors.Is(err, &NonConformingClustersError{}) {
@@ -845,7 +845,7 @@ func (tc *perItOrDescribeTestContext) cleanupResourceGroup(ctx context.Context, 
 			// returns only the deletable (non-locked) groups still present, so the deny-locked
 			// ones never block the wait. A deletable group still present here is a genuine anomaly.
 			var stillPendingManagedResourceGroups []string
-			waitErr := tc.recordCleanupStage(fmt.Sprintf("Wait for managed resource groups in %s", resourceGroupName), func() error {
+			waitErr := tc.recordCleanupStage(StepIDWaitManagedResourceGroup, fmt.Sprintf("Wait for managed resource groups in %s", resourceGroupName), func() error {
 				var err error
 				stillPendingManagedResourceGroups, err = tc.waitForManagedResourceGroupsDeletion(ctx, resourceGroupName, 10*time.Minute)
 				return err
@@ -859,7 +859,7 @@ func (tc *perItOrDescribeTestContext) cleanupResourceGroup(ctx context.Context, 
 	}
 
 	ginkgo.GinkgoLogr.Info("deleting resource group", "resourceGroup", resourceGroupName)
-	if err := tc.recordCleanupStage(fmt.Sprintf("Delete resource group %s", resourceGroupName), func() error {
+	if err := tc.recordCleanupStage(StepIDDeleteResourceGroup, fmt.Sprintf("Delete resource group %s", resourceGroupName), func() error {
 		return DeleteResourceGroup(ctx, resourceClientFactory.NewResourceGroupsClient(), networkClientFactory, resourceGroupName, false, timeout)
 	}); err != nil {
 		return fmt.Errorf("failed to cleanup resource group: %w", err)
@@ -904,7 +904,7 @@ func (tc *perItOrDescribeTestContext) cleanupResourceGroupNoRP(ctx context.Conte
 
 	for _, managedRG := range managedResourceGroups {
 		ginkgo.GinkgoLogr.Info("deleting managed resource group", "resourceGroup", managedRG, "parentResourceGroup", resourceGroupName)
-		if err := tc.recordCleanupStage(fmt.Sprintf("Delete managed resource group %s", managedRG), func() error {
+		if err := tc.recordCleanupStage(StepIDDeleteManagedResourceGroup, fmt.Sprintf("Delete managed resource group %s", managedRG), func() error {
 			return DeleteResourceGroup(ctx, resourceClientFactory.NewResourceGroupsClient(), networkClientFactory, managedRG, true, timeout)
 		}); err != nil {
 			if isIgnorableResourceGroupCleanupError(err) {
@@ -923,7 +923,7 @@ func (tc *perItOrDescribeTestContext) cleanupResourceGroupNoRP(ctx context.Conte
 	}
 
 	ginkgo.GinkgoLogr.Info("deleting resource group", "resourceGroup", resourceGroupName)
-	if err := tc.recordCleanupStage(fmt.Sprintf("Delete resource group %s", resourceGroupName), func() error {
+	if err := tc.recordCleanupStage(StepIDDeleteResourceGroup, fmt.Sprintf("Delete resource group %s", resourceGroupName), func() error {
 		return DeleteResourceGroup(ctx, resourceClientFactory.NewResourceGroupsClient(), networkClientFactory, resourceGroupName, false, timeout)
 	}); err != nil {
 		return fmt.Errorf("failed to cleanup resource group: %w", err)
@@ -944,13 +944,13 @@ func (tc *perItOrDescribeTestContext) purgeDeletedVaultsInResourceGroup(ctx cont
 	purgeWG.Add(2)
 	go func() {
 		defer purgeWG.Done()
-		tc.recordBestEffortCleanupStage(fmt.Sprintf("Purge deleted Key Vaults in %s", resourceGroupName), func() {
+		tc.recordBestEffortCleanupStage(StepIDPurgeDeletedKeyVaults, fmt.Sprintf("Purge deleted Key Vaults in %s", resourceGroupName), func() {
 			tc.purgeDeletedKeyVaultsInResourceGroup(ctx, resourceGroupName)
 		})
 	}()
 	go func() {
 		defer purgeWG.Done()
-		tc.recordBestEffortCleanupStage(fmt.Sprintf("Purge deleted Managed HSMs in %s", resourceGroupName), func() {
+		tc.recordBestEffortCleanupStage(StepIDPurgeDeletedManagedHSMs, fmt.Sprintf("Purge deleted Managed HSMs in %s", resourceGroupName), func() {
 			tc.purgeDeletedManagedHSMsInResourceGroup(ctx, resourceGroupName)
 		})
 	}()
@@ -1602,47 +1602,57 @@ func (tc *perItOrDescribeTestContext) RecordKnownDeployment(resourceGroup, deplo
 
 // RecordTestStep records a generic span without assigning an operation kind or outcome.
 func (tc *perItOrDescribeTestContext) RecordTestStep(name string, startTime, finishTime time.Time) {
-	tc.recordTestSpan("", name, "", startTime, finishTime)
+	tc.recordTestSpan("", "", name, "", startTime, finishTime)
+}
+
+// RecordTestStepID records a generic span tagged with a machine-readable step ID.
+func (tc *perItOrDescribeTestContext) RecordTestStepID(id, name string, startTime, finishTime time.Time) {
+	tc.recordTestSpan(id, "", name, "", startTime, finishTime)
 }
 
 // RecordTestOperation records an operation's kind and returned error independently of the spec outcome.
 func (tc *perItOrDescribeTestContext) RecordTestOperation(kind, name string, startTime, finishTime time.Time, operationErr error) {
+	tc.RecordTestOperationID(kind, "", name, startTime, finishTime, operationErr)
+}
+
+// RecordTestOperationID records a typed operation tagged with a step ID.
+func (tc *perItOrDescribeTestContext) RecordTestOperationID(kind, id, name string, startTime, finishTime time.Time, operationErr error) {
 	outcome := timing.OutcomeSucceeded
 	if operationErr != nil {
 		outcome = timing.OutcomeFailed
 	}
-	tc.recordTestSpan(kind, name, outcome, startTime, finishTime)
+	tc.recordTestSpan(id, kind, name, outcome, startTime, finishTime)
 }
 
 // Records an observed span unless its enclosing timing artifact is already finalized.
-func (tc *perItOrDescribeTestContext) recordTestSpan(kind, name, outcome string, startTime, finishTime time.Time) {
+func (tc *perItOrDescribeTestContext) recordTestSpan(id, kind, name, outcome string, startTime, finishTime time.Time) {
 	tc.contextLock.Lock()
 	defer tc.contextLock.Unlock()
 	if tc.timingFinalized {
 		return
 	}
-	tc.appendTestSpanUnlocked(kind, name, outcome, startTime, finishTime)
+	tc.appendTestSpanUnlocked(id, kind, name, outcome, startTime, finishTime)
 }
 
 // recordCleanupStage runs one cleanup stage and records its span with the stage outcome.
 // The span is pinned to the spec that started the stage, so a stage that returns after
 // Ginkgo's timeout cannot land in the next spec's artifact.
-func (tc *perItOrDescribeTestContext) recordCleanupStage(name string, run func() error) (operationErr error) {
+func (tc *perItOrDescribeTestContext) recordCleanupStage(id, name string, run func() error) (operationErr error) {
 	startedAt := time.Now()
 	generation := tc.specGenerationNow()
 	defer func() {
-		tc.recordOperationFromGeneration(generation, "", name, startedAt, time.Now(), operationErr)
+		tc.recordOperationFromGeneration(generation, id, "", name, startedAt, time.Now(), operationErr)
 	}()
 	return run()
 }
 
 // recordBestEffortCleanupStage runs a stage that reports no error, recording only its duration.
 // Purge helpers log and suppress their failures, so an outcome here would be fabricated.
-func (tc *perItOrDescribeTestContext) recordBestEffortCleanupStage(name string, run func()) {
+func (tc *perItOrDescribeTestContext) recordBestEffortCleanupStage(id, name string, run func()) {
 	startedAt := time.Now()
 	generation := tc.specGenerationNow()
 	run()
-	tc.recordStageFromGeneration(generation, "", name, "", startedAt, time.Now())
+	tc.recordStageFromGeneration(generation, id, "", name, "", startedAt, time.Now())
 }
 
 // specGenerationNow reads the current spec generation.
@@ -1653,27 +1663,28 @@ func (tc *perItOrDescribeTestContext) specGenerationNow() uint64 {
 }
 
 // recordStageFromGeneration appends a span only while the spec that began it is still current.
-func (tc *perItOrDescribeTestContext) recordStageFromGeneration(generation uint64, kind, name, outcome string, startTime, finishTime time.Time) {
+func (tc *perItOrDescribeTestContext) recordStageFromGeneration(generation uint64, id, kind, name, outcome string, startTime, finishTime time.Time) {
 	tc.contextLock.Lock()
 	defer tc.contextLock.Unlock()
 	if tc.timingFinalized || tc.specGeneration != generation {
 		return
 	}
-	tc.appendTestSpanUnlocked(kind, name, outcome, startTime, finishTime)
+	tc.appendTestSpanUnlocked(id, kind, name, outcome, startTime, finishTime)
 }
 
 // recordOperationFromGeneration appends a span only while the spec that began it is still current.
-func (tc *perItOrDescribeTestContext) recordOperationFromGeneration(generation uint64, kind, name string, startTime, finishTime time.Time, operationErr error) {
+func (tc *perItOrDescribeTestContext) recordOperationFromGeneration(generation uint64, id, kind, name string, startTime, finishTime time.Time, operationErr error) {
 	outcome := timing.OutcomeSucceeded
 	if operationErr != nil {
 		outcome = timing.OutcomeFailed
 	}
-	tc.recordStageFromGeneration(generation, kind, name, outcome, startTime, finishTime)
+	tc.recordStageFromGeneration(generation, id, kind, name, outcome, startTime, finishTime)
 }
 
 // appendTestSpanUnlocked stores one span; the caller holds contextLock.
-func (tc *perItOrDescribeTestContext) appendTestSpanUnlocked(kind, name, outcome string, startTime, finishTime time.Time) {
+func (tc *perItOrDescribeTestContext) appendTestSpanUnlocked(id, kind, name, outcome string, startTime, finishTime time.Time) {
 	tc.timingMetadata.Steps = append(tc.timingMetadata.Steps, timing.StepTimingMetadata{
+		ID:         id,
 		Kind:       kind,
 		Name:       name,
 		Outcome:    outcome,
@@ -1769,7 +1780,7 @@ func (tc *perItOrDescribeTestContext) closeTimingSpanUnlocked(index int, finishe
 func (tc *perItOrDescribeTestContext) harvestDeploymentOperations(ctx context.Context) {
 	startedAt := time.Now()
 	defer func() {
-		tc.recordTestSpan(timing.KindTestStep, "Harvest deployment operations", "", startedAt, time.Now())
+		tc.recordTestSpan("", timing.KindTestStep, "Harvest deployment operations", "", startedAt, time.Now())
 	}()
 	tc.contextLock.RLock()
 	deployments := slices.Clone(tc.knownDeployments)
@@ -1828,7 +1839,7 @@ func (tc *perItOrDescribeTestContext) recordTestStepSpans(report types.SpecRepor
 	}
 	for _, span := range deriveTestStepSpans(report, phaseStart, phaseEnd) {
 		// A derived step has no per-step result of its own, so its outcome stays unknown.
-		tc.recordTestSpan(timing.KindTestStep, span.name, "", span.startedAt, span.finishedAt)
+		tc.recordTestSpan("", timing.KindTestStep, span.name, "", span.startedAt, span.finishedAt)
 	}
 }
 

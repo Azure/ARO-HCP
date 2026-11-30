@@ -37,7 +37,7 @@ const (
 func (tc *perItOrDescribeTestContext) CreateDiskEncryptionSet(ctx context.Context, resourceGroupName, keyVaultName, clusterName, location string, readerPrincipalIDs ...string) (string, error) {
 	startTime := time.Now()
 	defer func() {
-		tc.RecordTestStep("Create disk encryption set", startTime, time.Now())
+		tc.RecordTestStepID(StepIDCreateDiskEncryptionSet, "Create disk encryption set", startTime, time.Now())
 	}()
 
 	subscriptionID, err := tc.SubscriptionID(ctx)

@@ -41,6 +41,10 @@ type SpecTimingMetadata struct {
 }
 
 type StepTimingMetadata struct {
+	// ID is a machine-readable identifier for the step, suitable for post-hoc
+	// aggregation: steps with the same ID are the same logical operation across
+	// runs, while Name may carry dynamic resource names.
+	ID   string `json:"id,omitempty"`
 	Name string `json:"name"`
 	// Kind identifies an operation for duration summaries without parsing its label.
 	Kind string `json:"kind,omitempty"`

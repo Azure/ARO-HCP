@@ -296,7 +296,7 @@ func (tc *perItOrDescribeTestContext) CreateClusterCustomerResources20240610(ctx
 	startTime := time.Now()
 	defer func() {
 		finishTime := time.Now()
-		tc.RecordTestStep(fmt.Sprintf("Deploy customer resources in resource group %s", *resourceGroup.Name), startTime, finishTime)
+		tc.RecordTestStepID(StepIDDeployCustomerResources, fmt.Sprintf("Deploy customer resources in resource group %s", *resourceGroup.Name), startTime, finishTime)
 	}()
 
 	// Generate unique deployment names by combining cluster name with random suffix
@@ -401,7 +401,7 @@ func (tc *perItOrDescribeTestContext) CreateNodePoolFromParam20240610(
 	startTime := time.Now()
 	defer func() {
 		finishTime := time.Now()
-		tc.RecordTestOperation(timing.KindCreateNodePool, fmt.Sprintf("Deploy node pool %s", parameters.NodePoolName), startTime, finishTime, operationErr)
+		tc.RecordTestOperationID(timing.KindCreateNodePool, StepIDDeployNodePool, fmt.Sprintf("Deploy node pool %s", parameters.NodePoolName), startTime, finishTime, operationErr)
 	}()
 
 	nodePoolName := parameters.NodePoolName
@@ -456,7 +456,7 @@ func (tc *perItOrDescribeTestContext) GetAdminRESTConfigForHCPCluster20240610(
 	startTime := time.Now()
 	defer func() {
 		finishTime := time.Now()
-		tc.RecordTestStep("Collect admin credentials for cluster", startTime, finishTime)
+		tc.RecordTestStepID(StepIDCollectAdminCredentials, "Collect admin credentials for cluster", startTime, finishTime)
 	}()
 
 	adminCredentialRequestPoller, err := hcpClient.BeginRequestAdminCredential(
@@ -518,7 +518,7 @@ func (tc *perItOrDescribeTestContext) RevokeCredentialsAndWait20240610(
 	startTime := time.Now()
 	defer func() {
 		finishTime := time.Now()
-		tc.RecordTestStep("Collect revoke admin credentials for cluster", startTime, finishTime)
+		tc.RecordTestStepID(StepIDRevokeAdminCredentials, "Collect revoke admin credentials for cluster", startTime, finishTime)
 	}()
 
 	poller, err := hcpClient.BeginRevokeCredentials(ctx, resourceGroupName, hcpClusterName, nil)
@@ -597,7 +597,7 @@ func (tc *perItOrDescribeTestContext) DeleteHCPCluster20240610(
 ) (operationErr error) {
 	startTime := time.Now()
 	defer func() {
-		tc.RecordTestOperation(timing.KindDeleteCluster, fmt.Sprintf("Delete cluster %s/%s", resourceGroupName, hcpClusterName), startTime, time.Now(), operationErr)
+		tc.RecordTestOperationID(timing.KindDeleteCluster, StepIDDeleteHCPCluster, fmt.Sprintf("Delete cluster %s/%s", resourceGroupName, hcpClusterName), startTime, time.Now(), operationErr)
 	}()
 
 	ctx, cancel := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("timeout '%f' minutes exceeded during DeleteHCPCluster for cluster %s in resource group %s", timeout.Minutes(), hcpClusterName, resourceGroupName))
