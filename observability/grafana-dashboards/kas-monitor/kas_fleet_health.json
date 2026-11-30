@@ -75,7 +75,7 @@
           "showLineNumbers": false,
           "showMiniMap": false
         },
-        "content": "### KAS Fleet Health Dashboard\n\nFleet-wide view of kube-apiserver health across all HCP clusters: **error rates** and **traffic**.\n\nUses pre-computed recording rules (`kas:apiserver_request_*`). Error rate = 5xx responses / total requests.\n\n**Related dashboards**: [KAS Availability SLO](/d/fezhc0hbfefb4f/kas-api-slo) · [KAS Golden Signals](/d/hcp-kas-golden-signals/kas-golden-signals) (per-cluster drill-in)\n\nError-rate buckets and the fleet rate stats add the selected regional workspaces together. Each datasource is already one region. Latency panels are not on this dashboard until the latency recording rules exist.",
+        "content": "### KAS Fleet Health Dashboard\n\nFleet-wide view of kube-apiserver health across all HCP clusters: **error rates** and **traffic**.\n\nUses pre-computed recording rules (`kas:apiserver_request_*`). Error rate = 5xx responses / total requests.\n\n**Related dashboards**: [KAS Availability SLO](/d/fezhc0hbfefb4f/kas-api-slo) · [KAS Golden Signals](/d/hcp-kas-golden-signals/kas-golden-signals) (per-cluster drill-in)\n\nError-rate buckets, the fleet rate stats, and the Fleet Total chart add the selected regional workspaces together. Each datasource is already one region. Latency panels are not on this dashboard until the latency recording rules exist.",
         "mode": "markdown"
       },
       "pluginVersion": "11.6.3",
@@ -1351,7 +1351,54 @@
       ],
       "title": "Fleet Total Request Rate",
       "type": "timeseries",
-      "description": "Request rate for each selected regional workspace. The stats beside this chart add those rates across workspaces."
+      "description": "Request rate and 5xx rate summed across the selected regional workspaces. Each line is one series for the whole selection.",
+      "transformations": [
+        {
+          "id": "seriesToRows",
+          "options": {}
+        },
+        {
+          "id": "groupBy",
+          "options": {
+            "fields": {
+              "Time": {
+                "aggregations": [],
+                "operation": "groupby"
+              },
+              "Metric": {
+                "aggregations": [],
+                "operation": "groupby"
+              },
+              "Value": {
+                "aggregations": [
+                  "sum"
+                ],
+                "operation": "aggregate"
+              }
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "desc": false,
+                "field": "Time"
+              }
+            ]
+          }
+        },
+        {
+          "id": "groupingToMatrix",
+          "options": {
+            "columnField": "Metric",
+            "emptyValue": "null",
+            "rowField": "Time",
+            "valueField": "Value (sum)"
+          }
+        }
+      ]
     },
     {
       "collapsed": false,
