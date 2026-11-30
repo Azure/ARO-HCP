@@ -20,6 +20,8 @@ environments:
     # At the current role-assignment cost, five full runs consume 7,615 of the
     # 8,000-assignment quota, leaving 385 assignments of gross headroom.
     - name: shard0
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters (EA Subscription)"
       region_mode: weighted
@@ -41,6 +43,8 @@ environments:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard1
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters 2 (EA Subscription)"
       region_mode: weighted
@@ -62,6 +66,8 @@ environments:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard2
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 02"
       region_mode: weighted
@@ -83,6 +89,8 @@ environments:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard3
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 03"
       region_mode: weighted
@@ -104,6 +112,8 @@ environments:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard5
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 05 (MCA Sponsorship)"
       region_mode: weighted
@@ -126,6 +136,8 @@ environments:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard6
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 06 (MCA Sponsorship)"
       region_mode: weighted
@@ -148,6 +160,8 @@ environments:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard7
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 07 (MCA Sponsorship)"
       region_mode: weighted
@@ -170,6 +184,8 @@ environments:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard8
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 08 (MCA Sponsorship)"
       region_mode: weighted
@@ -192,6 +208,8 @@ environments:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard9
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 09 (MCA Sponsorship)"
       region_mode: weighted
@@ -214,6 +232,8 @@ environments:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard10
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 10 (MCA Sponsorship)"
       region_mode: weighted
@@ -236,6 +256,8 @@ environments:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: hypershift
+      labels:
+        slots.aro-hcp.azure.com/consumer: hypershift-dev
       subscriptions:
         e2e: "Hypershift Managed Azure"
       region_mode: weighted
@@ -281,6 +303,8 @@ environments:
     # config) — otherwise excess specs block waiting for a free identity
     # container and the suite eventually times out.
     - name: shard4
+      labels:
+        slots.aro-hcp.azure.com/consumer: shared-dev-xs
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 04"
       region_mode: weighted
@@ -305,6 +329,8 @@ environments:
     # up to 6 concurrent HCPs per run. Keep the broader ci01 jobs on the
     # existing two-slot dev/hypershift pool.
     - name: hypershift
+      labels:
+        slots.aro-hcp.azure.com/consumer: hypershift-dev-xs
       subscriptions:
         e2e: "Hypershift Managed Azure"
       region_mode: weighted
@@ -337,6 +363,8 @@ environments:
       name: int
     pools:
     - name: shard0
+      labels:
+        slots.aro-hcp.azure.com/consumer: retired-int
       subscriptions:
         e2e: "ARO SRE Team - INT (EA Subscription 3)"
       region: uksouth
@@ -349,6 +377,8 @@ environments:
           resource_group_prefix: aro-hcp-msi-container-int-shard0
           resource_group_count: 20
     - name: westus3-shard0
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-int
       subscriptions:
         e2e: "ARO SRE Team - INT (EA Subscription 3)"
       region: westus3
@@ -371,6 +401,8 @@ environments:
       name: stg
     pools:
     - name: shard0
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-stg
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Stage - 00"
       region: westus3
@@ -392,6 +424,8 @@ environments:
           resource_group_prefix: aro-hcp-msi-container-stg
           resource_group_count: 75
     - name: shard1
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-stg
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Stage - 01 (MCA Sponsorship)"
       region: westus3
@@ -426,6 +460,8 @@ environments:
     # created in AME. See the "Deny Assignments" section in
     # docs/ci/e2e-capacity.md for the full explanation.
     - name: shard0
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-prod
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Prod - 00"
       region: uksouth
@@ -455,6 +491,8 @@ environments:
           resource_group_prefix: aro-hcp-msi-container-prod
           resource_group_count: 25
     - name: shard1
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-prod
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Prod - 01"
       region: uksouth
@@ -485,6 +523,8 @@ environments:
           resource_group_prefix: aro-hcp-msi-container-prod
           resource_group_count: 25
     - name: shard2
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-prod
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Prod - 02 (MCA Sponsorship)"
       region: uksouth
@@ -515,6 +555,8 @@ environments:
           resource_group_prefix: aro-hcp-msi-container-prod
           resource_group_count: 25
     - name: shard3
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-prod
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Prod - 03 (MCA Sponsorship)"
       region: uksouth
@@ -545,6 +587,8 @@ environments:
           resource_group_prefix: aro-hcp-msi-container-prod
           resource_group_count: 25
     - name: shard4
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-prod
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Prod - 04 (MCA Sponsorship)"
       region: uksouth
@@ -575,6 +619,8 @@ environments:
           resource_group_prefix: aro-hcp-msi-container-prod
           resource_group_count: 25
     - name: shard5
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-prod
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Prod - 05 (MCA Sponsorship)"
       region: uksouth
@@ -611,6 +657,8 @@ environments:
     # step resolves this sub's owning tenant/service principal from the
     # /var/run/aro-hcp-prod cluster profile via SELECTED_CLUSTER_PROFILE_DIR.
     - name: testtenant
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-prod
       subscriptions:
         e2e: "ARO HCP E2E"
       region: uksouth

@@ -152,11 +152,18 @@ func TestPoolLabelValidation(t *testing.T) {
 	}
 }
 
-// Pool names are exposed as the pool.name label, so every shipped pool name (validated
-// at load) must be a valid label value.
-func TestShippedCatalogLoadsWithPoolNameLabels(t *testing.T) {
+// Every shipped pool names its consumer: callers select pools by this label.
+func TestShippedCatalogPoolsDeclareConsumer(t *testing.T) {
 	t.Parallel()
-	if _, err := LoadCatalog(""); err != nil {
+	catalog, err := LoadCatalog("")
+	if err != nil {
 		t.Fatalf("loading shipped catalog: %v", err)
+	}
+	for environment, config := range catalog.Environments {
+		for _, pool := range config.Pools {
+			if pool.Labels["slots.aro-hcp.azure.com/consumer"] == "" {
+				t.Errorf("environment %q pool %q has no consumer label", environment, pool.Name)
+			}
+		}
 	}
 }
