@@ -784,7 +784,7 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "count(max without(prometheus_replica) (backend_externalauth_condition_degraded{subscription_id=~\"$subscription_id\", subscription_id!~\"${exclude_subs:raw}\", resource_id=~\"$resource_id\", condition=\"false\"}))",
+          "expr": "count(max without(prometheus_replica) (backend_externalauth_condition_degraded{subscription_id=~\"$subscription_id\", subscription_id!~\"${exclude_subs:raw}\", resource_id=~\"$resource_id\", condition=\"false\"})) or (count(max without(prometheus_replica) (backend_externalauth_condition_degraded{subscription_id=~\"$subscription_id\", subscription_id!~\"${exclude_subs:raw}\", resource_id=~\"$resource_id\", condition=~\"true|false|unknown\"})) * 0)",
           "legendFormat": "__auto",
           "range": false,
           "refId": "A",
@@ -793,7 +793,7 @@
       ],
       "title": "Healthy ExternalAuths",
       "type": "stat",
-      "description": "ExternalAuths whose user-facing Degraded condition is false. Unknown is not counted. No series shows No data: the condition is not set, and that is not a healthy count of zero.",
+      "description": "ExternalAuths whose user-facing Degraded condition is false. Unknown is not counted. 0 means the condition gauge is present and none of the reported conditions are false. No condition series shows No data, not 0.",
       "transformations": [
         {
           "id": "seriesToRows",
@@ -2922,7 +2922,7 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "100 * (count by (cluster) (max without(prometheus_replica) (backend_externalauth_provision_state{subscription_id=~\"$subscription_id\", subscription_id!~\"${exclude_subs:raw}\", resource_id=~\"$resource_id\", phase=\"succeeded\"})) / count by (cluster) (max without(prometheus_replica) (backend_externalauth_provision_state{subscription_id=~\"$subscription_id\", subscription_id!~\"${exclude_subs:raw}\", resource_id=~\"$resource_id\"})))",
+          "expr": "100 * ((count by (cluster) (max without(prometheus_replica) (backend_externalauth_provision_state{subscription_id=~\"$subscription_id\", subscription_id!~\"${exclude_subs:raw}\", resource_id=~\"$resource_id\", phase=\"succeeded\"})) or (count by (cluster) (max without(prometheus_replica) (backend_externalauth_provision_state{subscription_id=~\"$subscription_id\", subscription_id!~\"${exclude_subs:raw}\", resource_id=~\"$resource_id\"})) * 0)) / count by (cluster) (max without(prometheus_replica) (backend_externalauth_provision_state{subscription_id=~\"$subscription_id\", subscription_id!~\"${exclude_subs:raw}\", resource_id=~\"$resource_id\"})))",
           "legendFormat": "{{cluster}}",
           "range": true,
           "refId": "A"
@@ -2930,7 +2930,7 @@
       ],
       "title": "Provisioned Ratio Over Time",
       "type": "timeseries",
-      "description": "Succeeded ExternalAuths divided by all ExternalAuths, one line per cluster. The fleet percentage is the Provisioned Ratio stat, which adds the succeeded counts and the total counts across clusters before dividing. Dividing first and then averaging the lines would not be the fleet ratio."
+      "description": "Succeeded ExternalAuths divided by all ExternalAuths, one line per cluster. A cluster with ExternalAuths and zero successes stays at 0%. A cluster with no ExternalAuths has no line. The fleet percentage is the Provisioned Ratio stat, which adds the succeeded counts and the total counts across clusters before dividing. Dividing first and then averaging the lines would not be the fleet ratio."
     },
     {
       "datasource": {
