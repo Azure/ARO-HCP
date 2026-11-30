@@ -97,6 +97,11 @@ func TestReleaseValidate(t *testing.T) {
 			wantErr: "--base-commit must be a full 40-character lowercase commit SHA",
 		},
 		{
+			name:    "actor must be a login",
+			mutate:  func(o *RawReleaseOptions) { o.Actor = "bad actor" },
+			wantErr: "--actor must be a GitHub login without spaces",
+		},
+		{
 			name:    "repository must exist",
 			mutate:  func(o *RawReleaseOptions) { o.Repo = filepath.Join(t.TempDir(), "missing") },
 			wantErr: "--repo",
@@ -152,6 +157,9 @@ func TestReleaseComplete(t *testing.T) {
 	request := completed.Request
 	if request.Bundle != "control-plane" {
 		t.Fatalf("bundle is %q", request.Bundle)
+	}
+	if request.Actor != "aro-hcp-robot[bot]" {
+		t.Fatalf("actor is %q", request.Actor)
 	}
 	if request.Branch != "bot/image-updater-control-plane" {
 		t.Fatalf("branch is %q", request.Branch)

@@ -102,6 +102,7 @@ func testRequest(t *testing.T) Request {
 		CommitMessage: "chore: update control-plane image digests",
 		GitName:       "bot",
 		GitEmail:      "bot@example.com",
+		Actor:         "aro-hcp-robot[bot]",
 		UpdatesPath:   updatesPath,
 		ArtifactDir:   t.TempDir(),
 		AllowedPaths:  regexp.MustCompile(`^(config/.*|tooling/image-updater/config\.yaml)$`),
@@ -148,6 +149,9 @@ func TestRunPublishesBundle(t *testing.T) {
 	}
 	if git.resetTo != request.BaseCommit {
 		t.Fatalf("reset to %q", git.resetTo)
+	}
+	if publisher.input.Actor != request.Actor {
+		t.Fatalf("publication actor is %q", publisher.input.Actor)
 	}
 	if publisher.input.Branch != request.Branch || publisher.input.Marker != request.Marker {
 		t.Fatalf("publication identity is %#v", publisher.input)

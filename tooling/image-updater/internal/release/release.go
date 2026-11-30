@@ -72,6 +72,7 @@ type Request struct {
 	CommitMessage string
 	GitName       string
 	GitEmail      string
+	Actor         string
 	UpdatesPath   string
 	ArtifactDir   string
 	JobURL        string
@@ -146,6 +147,7 @@ func Run(ctx context.Context, request Request, deps Dependencies) (Result, error
 		CommitMessage: request.CommitMessage,
 		GitName:       request.GitName,
 		GitEmail:      request.GitEmail,
+		Actor:         request.Actor,
 		Paths:         paths,
 		Body:          body,
 		DryRun:        request.DryRun,

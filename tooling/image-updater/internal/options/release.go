@@ -52,6 +52,7 @@ type RawReleaseOptions struct {
 	CommitMessage string
 	GitName       string
 	GitEmail      string
+	Actor         string
 	AppIDPath     string
 	AppKeyPath    string
 	TokenPath     string
@@ -65,13 +66,12 @@ type RawReleaseOptions struct {
 // DefaultReleaseOptions returns defaults for the release command.
 func DefaultReleaseOptions() *RawReleaseOptions {
 	return &RawReleaseOptions{
-		Repo:        ".",
-		Base:        "main",
-		HeadRepo:    "Azure/ARO-HCP",
-		GitName:     "aro-hcp-robot[bot]",
-		GitEmail:    "aro-hcp-robot[bot]@users.noreply.github.com",
-		JobURL:      "",
-		ArtifactDir: "",
+		Repo:     ".",
+		Base:     "main",
+		HeadRepo: "Azure/ARO-HCP",
+		GitName:  "aro-hcp-robot[bot]",
+		GitEmail: "aro-hcp-robot[bot]@users.noreply.github.com",
+		Actor:    "aro-hcp-robot[bot]",
 	}
 }
 
@@ -90,6 +90,7 @@ func BindReleaseOptions(opts *RawReleaseOptions, cmd *cobra.Command) error {
 	flags.StringVar(&opts.CommitMessage, "commit-message", "", "Commit message for the bundle update")
 	flags.StringVar(&opts.GitName, "git-name", opts.GitName, "Commit author name")
 	flags.StringVar(&opts.GitEmail, "git-email", opts.GitEmail, "Commit author email")
+	flags.StringVar(&opts.Actor, "actor", opts.Actor, "Login the pull request is published as")
 	flags.StringVar(&opts.AppIDPath, "app-id-file", "", "File holding the GitHub App ID")
 	flags.StringVar(&opts.AppKeyPath, "app-key-file", "", "File holding the GitHub App private key")
 	flags.StringVar(&opts.TokenPath, "token-file", "", "File holding a GitHub token, instead of App credentials")
@@ -131,6 +132,9 @@ func (o *RawReleaseOptions) Validate(_ context.Context) (*ValidatedReleaseOption
 	}
 	if !info.IsDir() {
 		return nil, fmt.Errorf("--repo %s is not a directory", o.Repo)
+	}
+	if strings.TrimSpace(o.Actor) != o.Actor || o.Actor == "" || strings.ContainsAny(o.Actor, "/\r\n\t ") {
+		return nil, fmt.Errorf("--actor must be a GitHub login without spaces")
 	}
 	if !o.DryRun {
 		if o.TokenPath == "" && (o.AppIDPath == "" || o.AppKeyPath == "") {
@@ -205,6 +209,7 @@ func (v *ValidatedReleaseOptions) Complete(_ context.Context) (*CompletedRelease
 			CommitMessage: commitMessage,
 			GitName:       v.GitName,
 			GitEmail:      v.GitEmail,
+			Actor:         v.Actor,
 			UpdatesPath:   updatesPath,
 			ArtifactDir:   v.ArtifactDir,
 			JobURL:        v.JobURL,
