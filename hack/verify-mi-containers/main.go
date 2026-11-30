@@ -18,8 +18,9 @@
 // missing a labels.MIContainers(N) decorator. It also verifies that the
 // declared container count matches the integer literal passed to
 // AssignIdentityContainers inside the test function body. It also enforces
-// that the one intentional resource-scoped RBAC test remains the complete
-// customer-resource-group deletion lifecycle test.
+// that every spec using framework.RBACScopeResource is on the explicit
+// allowlist (allowedResourceScopedTests) and each allowlisted spec is present
+// exactly once.
 //
 // Exit code is 1 if any violations are found.
 package main
@@ -44,7 +45,20 @@ var skipFiles = map[string]bool{
 const (
 	resourceScopedTestFile = "cluster_delete_cx_rg.go"
 	resourceScopedTestName = "should be able to create an HCP cluster then delete it by deleting the customer resource group"
+	nodePoolDESTestFile    = "nodepool_delayed_des_role_assignments.go"
+	nodePoolDESTestName    = "should successfully provision a nodepool with a disk encryption set when the Reader role is added after creation"
 )
+
+// allowedResourceScopedTests is the explicit allowlist of It() specs permitted to use framework.RBACScopeResource.
+var allowedResourceScopedTests = []resourceScopedTest{
+	{file: resourceScopedTestFile, name: resourceScopedTestName},
+	{file: nodePoolDESTestFile, name: nodePoolDESTestName},
+}
+
+type resourceScopedTest struct {
+	file string
+	name string
+}
 
 type resourceScopedSpec struct {
 	file string
@@ -172,47 +186,50 @@ func countResourceScopedRBACUses(specCall *ast.CallExpr) int {
 }
 
 func validateResourceScopedSpecs(specs []resourceScopedSpec) []string {
-	if len(specs) != 1 {
-		var locations []string
-		for _, spec := range specs {
-			locations = append(locations, fmt.Sprintf("%s:%d: %s(%q)", spec.file, spec.line, spec.kind, spec.name))
-		}
-		foundLocations := ""
-		if len(locations) > 0 {
-			foundLocations = ": " + strings.Join(locations, ", ")
-		}
-		return []string{fmt.Sprintf(
-			"expected exactly one framework.RBACScopeResource spec (%s: It(%q)); found %d%s",
-			resourceScopedTestFile,
-			resourceScopedTestName,
-			len(specs),
-			foundLocations,
-		)}
+	allowed := make(map[resourceScopedTest]bool, len(allowedResourceScopedTests))
+	for _, a := range allowedResourceScopedTests {
+		allowed[a] = true
 	}
 
-	spec := specs[0]
-	if filepath.Base(spec.file) != resourceScopedTestFile || spec.kind != "It" || spec.name != resourceScopedTestName {
-		return []string{fmt.Sprintf(
-			"%s:%d: %s(%q) uses framework.RBACScopeResource; expected %s: It(%q)",
-			spec.file,
-			spec.line,
-			spec.kind,
-			spec.name,
-			resourceScopedTestFile,
-			resourceScopedTestName,
-		)}
+	var violations []string
+	seen := make(map[resourceScopedTest]int)
+	for _, spec := range specs {
+		key := resourceScopedTest{file: filepath.Base(spec.file), name: spec.name}
+		if spec.kind != "It" || !allowed[key] {
+			violations = append(violations, fmt.Sprintf(
+				"%s:%d: %s(%q) uses framework.RBACScopeResource; per-resource RBAC scope is restricted to the allowlist in hack/verify-mi-containers",
+				spec.file,
+				spec.line,
+				spec.kind,
+				spec.name,
+			))
+			continue
+		}
+		seen[key]++
+		if spec.uses != 1 {
+			violations = append(violations, fmt.Sprintf(
+				"%s:%d: %s(%q) uses framework.RBACScopeResource %d times; expected exactly once",
+				spec.file,
+				spec.line,
+				spec.kind,
+				spec.name,
+				spec.uses,
+			))
+		}
 	}
-	if spec.uses != 1 {
-		return []string{fmt.Sprintf(
-			"%s:%d: %s(%q) uses framework.RBACScopeResource %d times; expected exactly once",
-			spec.file,
-			spec.line,
-			spec.kind,
-			spec.name,
-			spec.uses,
-		)}
+
+	for _, a := range allowedResourceScopedTests {
+		if seen[a] != 1 {
+			violations = append(violations, fmt.Sprintf(
+				"expected exactly one framework.RBACScopeResource spec in %s: It(%q); found %d",
+				a.file,
+				a.name,
+				seen[a],
+			))
+		}
 	}
-	return nil
+
+	return violations
 }
 
 func checkDir(dir string) ([]string, error) {
