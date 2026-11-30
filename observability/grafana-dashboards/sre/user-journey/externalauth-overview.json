@@ -4416,7 +4416,7 @@
             "uid": "$datasource"
           },
           "editorMode": "code",
-          "expr": "sum(max without(prometheus_replica) (rate(cosmos_request_units_total{namespace=\"aro-hcp\", source_kind=\"controller\", source=~\"(?i)(externalauth.*|operationexternalauth.*)\"}[5m])))",
+          "expr": "sum(max without(prometheus_replica) (rate(cosmos_request_units_total{namespace=\"aro-hcp\", source_kind=\"controller\", source=~\"(?i).*externalauth.*\"}[5m])))",
           "legendFormat": "__auto",
           "range": false,
           "refId": "A",
