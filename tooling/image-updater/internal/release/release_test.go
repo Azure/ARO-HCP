@@ -181,9 +181,7 @@ func TestRunSkipsBundleWithoutChanges(t *testing.T) {
 	request := testRequest(t)
 	git, updater, renderer, publisher := testDeps()
 	git.changes = nil
-	if err := os.WriteFile(request.UpdatesPath, []byte("[]"), 0o600); err != nil {
-		t.Fatalf("failed to write empty updates: %v", err)
-	}
+	// The results path keeps a changed component from a previous run.
 
 	result, err := Run(context.Background(), request, depsFor(git, updater, renderer, publisher))
 	if err != nil {
@@ -206,6 +204,16 @@ func TestRunSkipsBundleWithoutChanges(t *testing.T) {
 	}
 	if !strings.Contains(string(report), `"updated_components": 0`) {
 		t.Fatalf("no-change report counts changes: %s", report)
+	}
+	if strings.Contains(string(report), "hypershift") {
+		t.Fatalf("no-change report reused the previous results file: %s", report)
+	}
+	page, err := os.ReadFile(filepath.Join(request.ArtifactDir, "image-updater-control-plane.html"))
+	if err != nil {
+		t.Fatalf("failed to read the no-change card: %v", err)
+	}
+	if strings.Contains(string(page), "hypershift") {
+		t.Fatalf("no-change card reused the previous results file: %s", page)
 	}
 }
 

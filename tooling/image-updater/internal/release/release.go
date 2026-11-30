@@ -119,8 +119,9 @@ func Run(ctx context.Context, request Request, deps Dependencies) (Result, error
 		return Result{}, fmt.Errorf("list the %s changes: %w", request.Bundle, err)
 	}
 	if len(changes) == 0 {
-		updates, _ := summary.ReadUpdates(request.UpdatesPath)
-		if err := writeArtifacts(request, updates, "", now().UTC()); err != nil {
+		// Report the empty result directly: the results file may still hold a
+		// previous run's changes.
+		if err := writeArtifacts(request, nil, "", now().UTC()); err != nil {
 			return Result{NoChanges: true}, fmt.Errorf("write the %s artifacts: %w", request.Bundle, err)
 		}
 		return Result{NoChanges: true}, nil
