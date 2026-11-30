@@ -256,11 +256,21 @@ func (c *CompletedReleaseOptions) Bundle() string {
 // gitCommand runs git in the checkout.
 type gitCommand struct{ repo string }
 
-// Reset moves the checkout to revision.
+// Reset moves the checkout to revision and removes untracked digest outputs,
+// so a previous bundle cannot leave files behind for the next one.
 func (g gitCommand) Reset(ctx context.Context, revision string) error {
 	command := exec.CommandContext(ctx, "git", "-C", g.repo, "reset", "--quiet", "--hard", revision)
 	if output, err := command.CombinedOutput(); err != nil {
 		return fmt.Errorf("git reset: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	for _, pathspec := range [][]string{
+		{"--", "config", "tooling/image-updater"},
+		{"--", "*zz_fixture_TestHelmTemplate*"},
+	} {
+		args := append([]string{"-C", g.repo, "clean", "--quiet", "-fd"}, pathspec...)
+		if output, err := exec.CommandContext(ctx, "git", args...).CombinedOutput(); err != nil {
+			return fmt.Errorf("git clean: %w: %s", err, strings.TrimSpace(string(output)))
+		}
 	}
 	return nil
 }

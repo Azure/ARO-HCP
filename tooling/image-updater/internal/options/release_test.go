@@ -17,6 +17,7 @@ package options
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -208,5 +209,56 @@ func TestReleaseCompleteRejectsInvalidBundles(t *testing.T) {
 	_, err = validated.Complete(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "groups not in any bundle: obs") {
 		t.Fatalf("Complete error is %v", err)
+	}
+}
+
+// TestGitCommandResetRemovesUntrackedOutputs covers checkout isolation between bundles.
+func TestGitCommandResetRemovesUntrackedOutputs(t *testing.T) {
+	directory := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		command := exec.Command("git", append([]string{"-C", directory}, args...)...)
+		command.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com")
+		output, err := command.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, output)
+		}
+		return strings.TrimSpace(string(output))
+	}
+
+	run("init", "--quiet")
+	if err := os.MkdirAll(filepath.Join(directory, "config"), 0o755); err != nil {
+		t.Fatalf("failed to create config: %v", err)
+	}
+	tracked := filepath.Join(directory, "config", "tracked.yaml")
+	if err := os.WriteFile(tracked, []byte("image: base\n"), 0o600); err != nil {
+		t.Fatalf("failed to write the tracked file: %v", err)
+	}
+	run("add", ".")
+	run("commit", "--quiet", "-m", "base")
+	base := run("rev-parse", "HEAD")
+
+	leftover := filepath.Join(directory, "config", "leftover.yaml")
+	if err := os.WriteFile(leftover, []byte("rendered: true\n"), 0o600); err != nil {
+		t.Fatalf("failed to write the leftover: %v", err)
+	}
+	if err := os.WriteFile(tracked, []byte("image: modified\n"), 0o600); err != nil {
+		t.Fatalf("failed to modify the tracked file: %v", err)
+	}
+
+	if err := (gitCommand{repo: directory}).Reset(context.Background(), base); err != nil {
+		t.Fatalf("Reset returned an error: %v", err)
+	}
+	if _, err := os.Stat(leftover); !os.IsNotExist(err) {
+		t.Fatalf("untracked render output survived the reset: %v", err)
+	}
+	content, err := os.ReadFile(tracked)
+	if err != nil {
+		t.Fatalf("failed to read the tracked file: %v", err)
+	}
+	if string(content) != "image: base\n" {
+		t.Fatalf("tracked file content is %q", content)
 	}
 }
