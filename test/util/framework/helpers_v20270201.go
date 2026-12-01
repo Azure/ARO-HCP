@@ -125,11 +125,11 @@ func NewDefaultClusterParams20270201() ClusterParams20270201 {
 		ChannelGroup:                DefaultOpenshiftChannelGroup(),
 		// NOTE: The E2E subscription must have the ExperimentalReleaseFeatures AFEC
 		// registered for these tags to be honored.
-		Tags: map[string]*string{
+		Tags: WithJobTags(map[string]*string{
 			metadataapi.TagClusterSizeOverride:        to.Ptr(string(coreapi.MinimalControlPlanePodSizing)),
 			metadataapi.TagClusterMaxCreationDuration: to.Ptr((ClusterCreationTimeout - time.Minute).String()),
 			metadataapi.TagClusterMaxDeletionDuration: to.Ptr((HCPClusterDeletionTimeout - time.Minute).String()),
-		},
+		}),
 	}
 	applyCPOImageOverride(params.Tags)
 	return params
@@ -149,9 +149,9 @@ func NewDefaultNodePoolParams20270201() NodePoolParams20270201 {
 		AutoRepair:             true,
 		// NOTE: The E2E subscription must have the ExperimentalReleaseFeatures AFEC
 		// registered for these tags to be honored.
-		Tags: map[string]*string{
+		Tags: WithJobTags(map[string]*string{
 			metadataapi.TagNodePoolMaxCreationDuration: to.Ptr((NodePoolCreationTimeout - time.Minute).String()),
-		},
+		}),
 	}
 }
 
@@ -352,16 +352,6 @@ func (tc *perItOrDescribeTestContext) CreateHCPClusterFromParam20270201(
 	}
 	clusterName := parameters.ClusterName
 
-	startTime := time.Now()
-	defer func() {
-		finishTime := time.Now()
-		kind, format := timing.KindCreateCluster, "Deploy HCP cluster %s/%s (v20270201)"
-		if timeout <= 0 {
-			kind, format = timing.KindCreateClusterRequest, "Submit HCP cluster %s/%s (v20270201)"
-		}
-		tc.RecordTestOperation(kind, fmt.Sprintf(format, resourceGroupName, clusterName), startTime, finishTime, operationErr)
-	}()
-
 	cluster, err := BuildHCPClusterFromParams20270201(parameters, tc.Location(), imageDigestMirrors)
 	if err != nil {
 		return fmt.Errorf("failed to build HCP cluster %s: %w", clusterName, err)
@@ -469,7 +459,7 @@ func BuildHCPClusterFromParams20270201(
 	cluster := hcpsdk20270201.HcpOpenShiftCluster{
 		Location: to.Ptr(location),
 		Identity: identity,
-		Tags:     tags,
+		Tags:     WithJobTags(tags),
 		Properties: &hcpsdk20270201.HcpOpenShiftClusterProperties{
 			Version: &hcpsdk20270201.VersionProfile{
 				ID:           to.Ptr(versionID),
@@ -546,7 +536,16 @@ func CreateHCPClusterAndWait20270201(
 	hcpClusterName string,
 	cluster hcpsdk20270201.HcpOpenShiftCluster,
 	timeout time.Duration,
-) (*hcpsdk20270201.HcpOpenShiftCluster, error) {
+) (createdCluster *hcpsdk20270201.HcpOpenShiftCluster, operationErr error) {
+	recorder := beginOperation()
+	startTime := time.Now()
+	defer func() {
+		kind, format := timing.KindCreateCluster, "Deploy HCP cluster %s/%s (v20270201)"
+		if timeout <= 0*time.Second {
+			kind, format = timing.KindCreateClusterRequest, "Submit HCP cluster %s/%s (v20270201)"
+		}
+		recorder.Record(kind, fmt.Sprintf(format, resourceGroupName, hcpClusterName), startTime, time.Now(), operationErr)
+	}()
 	if timeout > 0*time.Second {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeoutCause(ctx, timeout, fmt.Errorf("timeout '%f' minutes exceeded during CreateHCPCluster20270201AndWait for cluster %s in resource group %s", timeout.Minutes(), hcpClusterName, resourceGroupName))
@@ -555,6 +554,7 @@ func CreateHCPClusterAndWait20270201(
 
 	logger.Info("Starting HCP cluster creation (v20270201)", "clusterName", hcpClusterName, "resourceGroup", resourceGroupName)
 	createCtx, createAttempts := withRequestAttemptTracker(ctx)
+	cluster.Tags = WithJobTags(cluster.Tags)
 	poller, err := hcpClient.BeginCreateOrUpdate(createCtx, resourceGroupName, hcpClusterName, cluster, nil)
 	if err != nil {
 		poller, err = resumeInFlightHCPClusterCreate20270201(ctx, hcpClient, resourceGroupName, hcpClusterName, createAttempts, err)
@@ -599,7 +599,12 @@ func UpdateHCPCluster20270201(
 	hcpClusterName string,
 	update hcpsdk20270201.HcpOpenShiftCluster,
 	timeout time.Duration,
-) (*hcpsdk20270201.HcpOpenShiftCluster, error) {
+) (hcpOpenShiftCluster *hcpsdk20270201.HcpOpenShiftCluster, operationErr error) {
+	recorder := beginOperation()
+	startTime := time.Now()
+	defer func() {
+		recorder.Record(timing.KindUpdateCluster, fmt.Sprintf("Update HCP cluster %s/%s (v20270201)", resourceGroupName, hcpClusterName), startTime, time.Now(), operationErr)
+	}()
 	ctx, cancel := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("timeout '%f' minutes exceeded during UpdateHCPCluster20270201 for cluster %s in resource group %s", timeout.Minutes(), hcpClusterName, resourceGroupName))
 	defer cancel()
 
@@ -613,7 +618,6 @@ func UpdateHCPCluster20270201(
 	}
 	update.Tags = updateTimeoutTags(update.Tags, metadataapi.TagClusterMaxUpdateDuration, timeout)
 
-	var hcpOpenShiftCluster *hcpsdk20270201.HcpOpenShiftCluster
 	var lastTransientErr error
 	attempt := 0
 
@@ -666,7 +670,7 @@ func BuildNodePoolFromParams20270201(
 
 	nodePool := hcpsdk20270201.NodePool{
 		Location: to.Ptr(location),
-		Tags:     parameters.Tags,
+		Tags:     WithJobTags(parameters.Tags),
 		Properties: &hcpsdk20270201.NodePoolProperties{
 			Version: &hcpsdk20270201.NodePoolVersionProfile{
 				ID:           to.Ptr(parameters.OpenshiftVersionId),
@@ -718,6 +722,7 @@ func CreateNodePoolAndWait20270201(
 	ctx, cancel := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("timeout '%f' minutes exceeded during CreateNodePoolAndWait20270201 for nodepool %s in cluster %s in resource group %s", timeout.Minutes(), nodePoolName, hcpClusterName, resourceGroupName))
 	defer cancel()
 	createCtx, createAttempts := withRequestAttemptTracker(ctx)
+	nodePool.Tags = WithJobTags(nodePool.Tags)
 	poller, err := nodePoolsClient.BeginCreateOrUpdate(createCtx, resourceGroupName, hcpClusterName, nodePoolName, nodePool, nil)
 	if err != nil {
 		poller, err = resumeInFlightNodePoolCreate20270201(ctx, nodePoolsClient, resourceGroupName, hcpClusterName, nodePoolName, createAttempts, err)

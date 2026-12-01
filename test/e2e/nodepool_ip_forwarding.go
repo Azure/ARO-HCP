@@ -55,6 +55,17 @@ var _ = Describe("Nodepool IP Forwarding", func() {
 
 			tc := framework.NewTestContext()
 
+			By("probing v20270201 API availability before creating any Azure resources")
+			probePager := tc.Get20270201ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient().NewListBySubscriptionPager(nil)
+			_, probeErr := probePager.NextPage(ctx)
+			if framework.IsAPINotDeployedError(probeErr) {
+				if time.Now().Before(timeBombDeadline) {
+					Skip(fmt.Sprintf("v20270201 API not yet deployed; skipping until %s", timeBombDeadline.Format(time.RFC3339)))
+				}
+				Fail(fmt.Sprintf("v20270201 API still not deployed as of %s deadline", timeBombDeadline.Format(time.RFC3339)))
+			}
+			Expect(probeErr).NotTo(HaveOccurred(), "failed to probe v20270201 API availability")
+
 			if tc.UsePooledIdentities() {
 				err := tc.AssignIdentityContainers(ctx, 1, framework.IdentityContainerAssignmentRetryInterval)
 				Expect(err).NotTo(HaveOccurred(), "failed to assign pooled identity containers")
@@ -195,5 +206,59 @@ var _ = Describe("Nodepool IP Forwarding", func() {
 			Expect(afterRejectedPatch.Properties.Platform.IPForwarding).ToNot(BeNil(), "nodepool response Properties.Platform.IPForwarding was nil")
 			Expect(*afterRejectedPatch.Properties.Platform.IPForwarding).To(Equal(hcpsdk20270201.IPForwardingAllowAllAddresses),
 				"expected nodepool %q ipForwarding to remain AllowAllAddresses after rejected PATCH", customerNodePoolName)
+
+			// Covers the create-time default path only, not the backfill-on-read migration risk for pools that predate this change.
+			const defaultNodePoolName = "ipfwd-np-default"
+			By("creating a second node pool without specifying ipForwarding via v20261001, which predates the field")
+			defaultNodePoolParams := framework.NewDefaultNodePoolParams20261001()
+			defaultNodePoolParams.ClusterName = customerClusterName
+			defaultNodePoolParams.NodePoolName = defaultNodePoolName
+			defaultNodePoolParams.Replicas = int32(1)
+
+			err = tc.CreateNodePoolFromParam20261001(ctx,
+				GinkgoLogr,
+				*resourceGroup.Name,
+				managedResourceGroupName,
+				customerClusterName,
+				defaultNodePoolParams,
+				framework.NodePoolCreationTimeout,
+			)
+			Expect(err).NotTo(HaveOccurred(), "failed to create node pool %q without specifying ipForwarding", defaultNodePoolName)
+
+			By("verifying the node pool ARM resource reports ipForwarding defaulted to InterfaceAddressesOnly")
+			defaultNodePool, err := framework.GetNodePool20270201(ctx,
+				nodePoolsClient,
+				*resourceGroup.Name,
+				customerClusterName,
+				defaultNodePoolName,
+			)
+			Expect(err).NotTo(HaveOccurred(), "failed to get node pool %q for cluster %q", defaultNodePoolName, customerClusterName)
+			Expect(defaultNodePool.Properties).ToNot(BeNil(), "nodepool response Properties was nil")
+			Expect(defaultNodePool.Properties.Platform).ToNot(BeNil(), "nodepool response Properties.Platform was nil")
+			Expect(defaultNodePool.Properties.Platform.IPForwarding).ToNot(BeNil(), "nodepool response Properties.Platform.IPForwarding was nil")
+			Expect(*defaultNodePool.Properties.Platform.IPForwarding).To(Equal(hcpsdk20270201.IPForwardingInterfaceAddressesOnly),
+				"expected nodepool %q ipForwarding to default to InterfaceAddressesOnly", defaultNodePoolName)
+
+			By("waiting for the second node pool's node to be ready and schedulable")
+			Expect(verifiers.VerifyNodePoolReadyAndSchedulableNodeCount(defaultNodePoolName, int(defaultNodePoolParams.Replicas)).Verify(ctx, adminRESTConfig)).To(
+				Succeed(), "expected %d ready and schedulable node(s) in node pool %q", defaultNodePoolParams.Replicas, defaultNodePoolName,
+			)
+
+			By("verifying the defaulted node pool's node(s) have the restrictive (non-forwarding) Azure NIC setting")
+			defaultNodeList, err := kubeClient.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+			Expect(err).NotTo(HaveOccurred(), "failed to list nodes in cluster %q", customerClusterName)
+
+			defaultPoolNodes, err := framework.SelectNodesBelongingToNodePool(defaultNodeList.Items, defaultNodePoolName)
+			Expect(err).NotTo(HaveOccurred(), "failed to select nodes for node pool %q", defaultNodePoolName)
+			Expect(defaultPoolNodes).NotTo(BeEmpty(), "expected at least one node for node pool %q", defaultNodePoolName)
+
+			for i := range defaultPoolNodes {
+				node := &defaultPoolNodes[i]
+				nic, err := framework.ResolveNodePrimaryNIC(ctx, computeFactory, networkFactory, node)
+				Expect(err).NotTo(HaveOccurred(), "failed to resolve primary network interface for node %s", node.Name)
+				Expect(nic.Properties).ToNot(BeNil(), "network interface for node %s has no properties", node.Name)
+				Expect(nic.Properties.EnableIPForwarding).ToNot(BeNil(), "network interface for node %s has no EnableIPForwarding value", node.Name)
+				Expect(*nic.Properties.EnableIPForwarding).To(BeFalse(), "expected network interface for node %s to have IP forwarding disabled by default", node.Name)
+			}
 		})
 })
