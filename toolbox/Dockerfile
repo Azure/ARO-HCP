@@ -11,20 +11,34 @@ COPY . .
 ARG ARO_HCP_REVISION
 ARG ARO_HCP_COMMIT_TIME
 ENV CGO_ENABLED=1 GOFIPS140=latest
-# The reported kubectl version is derived from the vendored module itself, so
-# it can never drift from the code that was actually built (the failure mode
-# of an independently set version label). The ARO-HCP revision is recorded
-# separately in the image labels, not misrepresented as a Kubernetes commit.
-# The build fails unless the binary carries the FIPS build provenance.
-RUN KUBECTL_VERSION=$(GOFLAGS= go list -m -f {{.Version}} k8s.io/kubectl) && \
+# The reported client version is derived from vendor/modules.txt (v0.37.1 ->
+# v1.37.1) and stamped with its major and minor components, so kubectl reports
+# the Kubernetes version that matches the code that was built and never
+# triggers a false client/server skew warning. Reading the vendored module list
+# keeps this step offline; `go list -m` needs the module graph, which the
+# builder image's empty module cache cannot supply. The ARO-HCP revision is
+# recorded separately in the image labels, not misrepresented as a Kubernetes
+# commit. The build fails unless the binary carries the FIPS build provenance.
+RUN KUBECTL_VERSION=$(grep -E '^# k8s.io/kubectl ' vendor/modules.txt | cut -d' ' -f3) && \
+    test -n "${KUBECTL_VERSION}" && \
+    KUBERNETES_VERSION="v1.${KUBECTL_VERSION#v0.}" && \
+    KUBERNETES_MINOR="${KUBERNETES_VERSION#v1.}" && \
+    KUBERNETES_MINOR="${KUBERNETES_MINOR%%.*}" && \
     go test ./toolbox/... && \
     go run ./toolbox/cmd/verify-skew ./config/config.yaml "${KUBECTL_VERSION}" && \
     go build -trimpath \
       -ldflags "-s -w \
-        -X k8s.io/client-go/pkg/version.gitVersion=${KUBECTL_VERSION} \
-        -X k8s.io/component-base/version.gitVersion=${KUBECTL_VERSION}" \
+        -X k8s.io/client-go/pkg/version.gitVersion=${KUBERNETES_VERSION} \
+        -X k8s.io/client-go/pkg/version.gitMajor=1 \
+        -X k8s.io/client-go/pkg/version.gitMinor=${KUBERNETES_MINOR} \
+        -X k8s.io/component-base/version.gitVersion=${KUBERNETES_VERSION} \
+        -X k8s.io/component-base/version.gitMajor=1 \
+        -X k8s.io/component-base/version.gitMinor=${KUBERNETES_MINOR}" \
       -o /out/kubectl github.com/Azure/ARO-HCP/toolbox && \
-    /out/kubectl version --client -o json | grep -q "\"gitVersion\": \"${KUBECTL_VERSION}\"" && \
+    /out/kubectl version --client -o json > /tmp/kubectl-version.json && \
+    grep -q "\"gitVersion\": \"${KUBERNETES_VERSION}\"" /tmp/kubectl-version.json && \
+    grep -q "\"major\": \"1\"" /tmp/kubectl-version.json && \
+    grep -q "\"minor\": \"${KUBERNETES_MINOR}\"" /tmp/kubectl-version.json && \
     go version -m /out/kubectl | grep -q 'GOFIPS140=latest' && \
     go version -m /out/kubectl | grep -q 'microsoft_systemcrypto=1' && \
     go version -m /out/kubectl | grep -q 'CGO_ENABLED=1'

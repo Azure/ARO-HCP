@@ -26,6 +26,7 @@ import (
 var kubernetesVersion = regexp.MustCompile(`^(?:v)?1\.(\d+)(?:\.\d+)?$`)
 var kubectlModuleVersion = regexp.MustCompile(`^v0\.(\d+)\.\d+$`)
 
+// Returns the minor number of a Kubernetes version string such as "1.36" or "1.36.6".
 func parseMinorVersion(version string) (int, error) {
 	matches := kubernetesVersion.FindStringSubmatch(version)
 	if matches == nil {
@@ -38,6 +39,8 @@ func parseMinorVersion(version string) (int, error) {
 	return minor, nil
 }
 
+// Ensures the kubectl module version stays within one minor version of the AKS
+// versions configured for both the svc and mgmt clusters.
 func checkSkew(configData []byte, kubectlVersion string) error {
 	matches := kubectlModuleVersion.FindStringSubmatch(kubectlVersion)
 	if matches == nil {
@@ -84,6 +87,7 @@ func checkSkew(configData []byte, kubectlVersion string) error {
 	return nil
 }
 
+// Runs the skew check for the given config file and kubectl module version.
 func main() {
 	if len(os.Args) != 3 {
 		fmt.Fprintln(os.Stderr, "usage: verify-skew <config-file> <kubectl-module-version>")
