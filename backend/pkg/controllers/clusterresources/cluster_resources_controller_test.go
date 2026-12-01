@@ -1336,7 +1336,7 @@ func TestProcessClusterResourcesNodePoolIPForwarding(t *testing.T) {
 
 		syncer, npCRUD := newSyncer(newNodePool(metadataapi.IPForwardingAllowAllAddresses))
 		require.NoError(t, syncer.processClusterResources(ctx, testKey(), testManagementClusterResourceID,
-			buildClusterResources(map[string]string{"node-pool": nodePoolCR}), "abc123"),
+			buildClusterResources(map[string]string{"node-pool": nodePoolCR}), "abc123", nil),
 			"processClusterResources should succeed")
 
 		desire, err := npCRUD.Get(ctx, DesireNameNodePool)
@@ -1348,7 +1348,7 @@ func TestProcessClusterResourcesNodePoolIPForwarding(t *testing.T) {
 		var np unstructured.Unstructured
 		require.NoError(t, json.Unmarshal(desire.Spec.ServerSideApply.KubeContent.Raw, &np))
 		assert.Equal(t, "NodePool", np.GetKind())
-		assert.Equal(t, v1beta1.GroupVersion.String(), np.GetAPIVersion())
+		assert.Equal(t, hsv1beta1.GroupVersion.String(), np.GetAPIVersion())
 
 		ipForwarding, found, err := unstructured.NestedString(np.Object, "spec", "platform", "azure", "ipForwarding")
 		require.NoError(t, err, "failed to extract ipForwarding field")
@@ -1362,7 +1362,7 @@ func TestProcessClusterResourcesNodePoolIPForwarding(t *testing.T) {
 
 		syncer, npCRUD := newSyncer(newNodePool(""))
 		require.NoError(t, syncer.processClusterResources(ctx, testKey(), testManagementClusterResourceID,
-			buildClusterResources(map[string]string{"node-pool": nodePoolCR}), "abc123"),
+			buildClusterResources(map[string]string{"node-pool": nodePoolCR}), "abc123", nil),
 			"processClusterResources should succeed")
 
 		desire, err := npCRUD.Get(ctx, DesireNameNodePool)
