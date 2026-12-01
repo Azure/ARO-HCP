@@ -94,7 +94,7 @@ func (s *RegionShortSource) Resolve() (string, error) {
 	}
 
 	end := len(value)
-	if s.Length > 0 && offset+s.Length < end {
+	if remaining := end - offset; s.Length > 0 && s.Length < remaining {
 		end = offset + s.Length
 	}
 
@@ -127,7 +127,6 @@ func (s *Settings) Resolve(cloud, environment string) (EnvironmentParameters, er
 	for i := range s.Environments {
 		if s.Environments[i].Defaults.Cloud == cloud && s.Environments[i].Name == environment {
 			env = &s.Environments[i]
-			break
 		}
 	}
 	if env == nil {

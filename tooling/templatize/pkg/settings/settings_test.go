@@ -15,6 +15,7 @@
 package settings
 
 import (
+	"math"
 	"path/filepath"
 	"testing"
 )
@@ -61,6 +62,12 @@ func TestRegionShortSourceResolve(t *testing.T) {
 			source: &RegionShortSource{Variable: "VAR", Offset: 3, Length: 100},
 			env:    map[string]string{"VAR": "abcde"},
 			want:   "de",
+		},
+		{
+			name:   "oversized length with an offset takes the remainder",
+			source: &RegionShortSource{Variable: "VAR", Offset: 2, Length: math.MaxInt},
+			env:    map[string]string{"VAR": "abcde"},
+			want:   "cde",
 		},
 		{
 			name:   "offset past the end resolves to nothing",
