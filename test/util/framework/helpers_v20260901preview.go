@@ -541,11 +541,11 @@ func CreateHCPClusterAndWait20260901(
 	recorder := beginOperation()
 	startTime := time.Now()
 	defer func() {
-		kind, format := timing.KindCreateCluster, "Deploy HCP cluster %s/%s (v20260901preview)"
+		kind, format, id := timing.KindCreateCluster, "Deploy HCP cluster %s/%s (v20260901preview)", StepIDDeployHCPCluster
 		if timeout <= 0*time.Second {
-			kind, format = timing.KindCreateClusterRequest, "Submit HCP cluster %s/%s (v20260901preview)"
+			kind, format, id = timing.KindCreateClusterRequest, "Submit HCP cluster %s/%s (v20260901preview)", ""
 		}
-		recorder.Record(kind, fmt.Sprintf(format, resourceGroupName, hcpClusterName), startTime, time.Now(), operationErr)
+		recorder.RecordID(kind, id, fmt.Sprintf(format, resourceGroupName, hcpClusterName), startTime, time.Now(), operationErr)
 	}()
 	if timeout > 0*time.Second {
 		var cancel context.CancelFunc

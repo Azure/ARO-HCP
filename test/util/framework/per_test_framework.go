@@ -187,10 +187,15 @@ func beginOperation() operationRecorder {
 
 // Record records the finished operation on the spec that started it.
 func (r operationRecorder) Record(kind, name string, startedAt, finishedAt time.Time, operationErr error) {
+	r.RecordID(kind, "", name, startedAt, finishedAt, operationErr)
+}
+
+// RecordID records the finished operation tagged with a step ID.
+func (r operationRecorder) RecordID(kind, id, name string, startedAt, finishedAt time.Time, operationErr error) {
 	if r.tc == nil {
 		return
 	}
-	r.tc.recordOperationFromGeneration(r.generation, "", kind, name, startedAt, finishedAt, operationErr)
+	r.tc.recordOperationFromGeneration(r.generation, id, kind, name, startedAt, finishedAt, operationErr)
 }
 
 // testBodyOperation reports whether the operation started before framework cleanup.
@@ -785,7 +790,7 @@ func (tc *perItOrDescribeTestContext) cleanupResourceGroup(ctx context.Context, 
 	startTime := time.Now()
 	defer func() {
 		finishTime := time.Now()
-		tc.RecordTestOperationID(timing.KindResourceGroupCleanup, StepIDCleanupResourceGroupNoRP, fmt.Sprintf("Clean up resource group %s", resourceGroupName), startTime, finishTime, operationErr)
+		tc.RecordTestOperationID(timing.KindResourceGroupCleanup, StepIDCleanupResourceGroup, fmt.Sprintf("Clean up resource group %s", resourceGroupName), startTime, finishTime, operationErr)
 	}()
 
 	resourceClientFactory, err := tc.GetARMResourcesClientFactory(ctx)
@@ -884,7 +889,7 @@ func (tc *perItOrDescribeTestContext) cleanupResourceGroupNoRP(ctx context.Conte
 	startTime := time.Now()
 	defer func() {
 		finishTime := time.Now()
-		tc.RecordTestOperation(timing.KindResourceGroupCleanup, fmt.Sprintf("Clean up resource group %s (no RP)", resourceGroupName), startTime, finishTime, operationErr)
+		tc.RecordTestOperationID(timing.KindResourceGroupCleanup, StepIDCleanupResourceGroupNoRP, fmt.Sprintf("Clean up resource group %s (no RP)", resourceGroupName), startTime, finishTime, operationErr)
 	}()
 
 	managedResourceGroups, err := tc.findManagedResourceGroups(ctx, resourceGroupName)

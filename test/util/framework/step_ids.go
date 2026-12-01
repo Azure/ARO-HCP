@@ -42,6 +42,7 @@ const (
 	StepIDWaitManagedResourceGroup   = "wait-managed-resource-group-deletion"
 	StepIDDeleteResourceGroup        = "delete-resource-group"
 	StepIDDeleteManagedResourceGroup = "delete-managed-resource-group"
+	StepIDCleanupResourceGroup       = "cleanup-resource-group"
 	StepIDCleanupResourceGroupNoRP   = "cleanup-resource-group-no-rp"
 	StepIDCleanupAppRegistrations    = "cleanup-app-registrations"
 	StepIDPurgeDeletedKeyVaults      = "purge-deleted-key-vaults"

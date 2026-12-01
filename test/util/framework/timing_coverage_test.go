@@ -308,3 +308,20 @@ func TestStepIDsAreRecordedForAggregation(t *testing.T) {
 		require.NotEmpty(t, step.Name, "step %q lost its name", step.ID)
 	}
 }
+
+func TestOperationRecorderCarriesStepIDs(t *testing.T) {
+	tc := &perItOrDescribeTestContext{timingMetadata: timing.SpecTimingMetadata{}}
+	recorder := operationRecorder{tc: tc}
+	now := time.Now()
+	recorder.RecordID(timing.KindCreateCluster, StepIDDeployHCPCluster, "Deploy HCP cluster rg/c", now, now, nil)
+
+	require.Len(t, tc.timingMetadata.Steps, 1)
+	require.Equal(t, StepIDDeployHCPCluster, tc.timingMetadata.Steps[0].ID)
+	require.Equal(t, timing.KindCreateCluster, tc.timingMetadata.Steps[0].Kind)
+}
+
+func TestCleanupStepIDsAreDistinct(t *testing.T) {
+	// A shared constant would make aggregations conflate the RP-managed and
+	// no-RP cleanup paths, so the two flows must not be able to collapse.
+	require.NotEqual(t, StepIDCleanupResourceGroup, StepIDCleanupResourceGroupNoRP)
+}
