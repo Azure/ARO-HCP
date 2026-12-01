@@ -396,7 +396,9 @@ func (tc *perItOrDescribeTestContext) deleteCreatedResources(ctx context.Context
 		ginkgo.GinkgoLogr.Error(err, "failed to cleanup role assignments after resource group deletion")
 	}
 
+	cleanupApplicationsStart := time.Now()
 	err = graphClient.CleanupApplications(ctx, appRegistrations)
+	tc.RecordTestStepID(StepIDCleanupAppRegistrations, "Clean up app registrations", cleanupApplicationsStart, time.Now())
 	if err != nil {
 		ginkgo.GinkgoLogr.Error(err, "at least one app registration failed to delete and purge")
 	}
@@ -1236,7 +1238,7 @@ func (tc *perItOrDescribeTestContext) runOCAdmInspect(ctx context.Context, clust
 
 	startTime := time.Now()
 	defer func() {
-		tc.RecordTestStep(fmt.Sprintf("oc adm inspect %s", clusterKey), startTime, time.Now())
+		tc.RecordTestStepID(StepIDOCAdmInspect, fmt.Sprintf("oc adm inspect %s", clusterKey), startTime, time.Now())
 	}()
 
 	kubeconfigContent, err := GenerateKubeconfig(restConfig)
