@@ -36,25 +36,23 @@ var ErrBlocked = errors.New("go toolchain upgrade blocked")
 
 // Plan binds an official stable patch to the exact base and its readiness evidence.
 type Plan struct {
-	Schema         int               `json:"schema"`
-	Status         string            `json:"status"`
-	Repo           string            `json:"repo"`
-	Current        string            `json:"current"`
-	Target         string            `json:"target"`
-	BaseSHA        string            `json:"base_sha"`
-	Reason         string            `json:"reason"`
-	Builders       []builderEvidence `json:"builders"`
-	ReleaseConfigs []string          `json:"release_configs"`
-	OverlappingPRs []Upgrade         `json:"overlapping_prs"`
+	Schema         int       `json:"schema"`
+	Status         string    `json:"status"`
+	Repo           string    `json:"repo"`
+	Current        string    `json:"current"`
+	Target         string    `json:"target"`
+	BaseSHA        string    `json:"base_sha"`
+	Reason         string    `json:"reason"`
+	OverlappingPRs []Upgrade `json:"overlapping_prs"`
 }
 
 // MakePlan discovers toolchain readiness without changing the checkout or remote state.
 func MakePlan(ctx context.Context, root, repo string, client *http.Client) (Plan, error) {
-	plan := Plan{Schema: 1, Repo: repo, Status: "blocked", Builders: []builderEvidence{}, ReleaseConfigs: []string{}, OverlappingPRs: []Upgrade{}}
+	plan := Plan{Schema: 1, Repo: repo, Status: "blocked", OverlappingPRs: []Upgrade{}}
 	if repo != Repository || client == nil {
 		return plan, fmt.Errorf("toolchain planning requires %s and a release HTTP client", Repository)
 	}
-	if err := populatePlan(ctx, root, client, &plan); err != nil {
+	if err := populatePlan(ctx, root, client, &plan, verifyDefaultHead, openUpgrades); err != nil {
 		if errors.Is(err, ErrBlocked) {
 			plan.Reason = err.Error()
 			return plan, nil
@@ -65,7 +63,8 @@ func MakePlan(ctx context.Context, root, repo string, client *http.Client) (Plan
 }
 
 // PopulatePlan stops at the first unverified prerequisite.
-func populatePlan(ctx context.Context, root string, client *http.Client, plan *Plan) error {
+func populatePlan(ctx context.Context, root string, client *http.Client, plan *Plan,
+	verifyBase func(context.Context, string, string) error, listUpgrades func(context.Context, string) ([]Upgrade, error)) error {
 	repo, err := repository.Open(root)
 	if err != nil {
 		return fmt.Errorf("open checkout: %w", err)
@@ -86,7 +85,7 @@ func populatePlan(ctx context.Context, root string, client *http.Client, plan *P
 		return fmt.Errorf("--root must name the top-level Git checkout")
 	}
 	plan.BaseSHA = sha
-	if err := verifyDefaultHead(ctx, plan.Repo, plan.BaseSHA); err != nil {
+	if err := verifyBase(ctx, plan.Repo, plan.BaseSHA); err != nil {
 		return fmt.Errorf("verify checkout revision: %w", err)
 	}
 	checkout, err := os.OpenRoot(root)
@@ -110,20 +109,14 @@ func populatePlan(ctx context.Context, root string, client *http.Client, plan *P
 		plan.Status, plan.Reason = "current", fmt.Sprintf("workspace already requests Go %s", plan.Target)
 		return nil
 	}
-	plan.OverlappingPRs, err = openUpgrades(ctx, plan.Repo)
+	plan.OverlappingPRs, err = listUpgrades(ctx, plan.Repo)
 	if err != nil {
 		return fmt.Errorf("inspect existing upgrades: %w", err)
 	}
 	if len(plan.OverlappingPRs) != 0 {
 		return blockedf("automated Go upgrade PR #%d is already open", plan.OverlappingPRs[0].Number)
 	}
-	builders, configs, err := builderReadiness(ctx, checkout, plan.Target)
-	plan.Builders = append(plan.Builders, builders...)
-	plan.ReleaseConfigs = append(plan.ReleaseConfigs, configs...)
-	if err != nil {
-		return fmt.Errorf("verify CI builders: %w", err)
-	}
-	plan.Status, plan.Reason = "ready", fmt.Sprintf("official Go %s and all discovered builders are ready", plan.Target)
+	plan.Status, plan.Reason = "ready", fmt.Sprintf("official Go %s is ready for candidate preparation", plan.Target)
 	return nil
 }
 

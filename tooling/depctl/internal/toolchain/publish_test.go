@@ -21,26 +21,6 @@ import (
 	automation "github.com/Azure/ARO-HCP/tooling/github"
 )
 
-func TestSameReleaseConfig(t *testing.T) {
-	const path = "ci-operator/config/Azure/ARO-HCP/main.yaml"
-	fresh := path + "@" + strings.Repeat("a", 40) + "#sha256:" + strings.Repeat("c", 64)
-	for _, test := range []struct {
-		name, path, digest string
-		want               bool
-	}{
-		{"unrelated revision advance", path, strings.Repeat("c", 64), true},
-		{"changed config content", path, strings.Repeat("d", 64), false},
-		{"renamed config", "other.yaml", strings.Repeat("c", 64), false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			prior := test.path + "@" + strings.Repeat("b", 40) + "#sha256:" + test.digest
-			if got := sameReleaseConfig(fresh, prior); got != test.want {
-				t.Fatalf("config comparison = %t, want %t", got, test.want)
-			}
-		})
-	}
-}
-
 func TestPublishPushedCandidateRecoversFromCreateFailure(t *testing.T) {
 	for _, test := range []struct{ name, pulls string }{
 		{"retry can recreate orphaned ref", `[]`},

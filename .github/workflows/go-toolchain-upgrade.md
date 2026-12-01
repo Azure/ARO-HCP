@@ -51,7 +51,7 @@ jobs:
         cache: false
     - name: Build trusted depctl
       run: make -C tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
-    - name: Check patch and builder readiness
+    - name: Select the Go patch and check for duplicate drafts
       id: plan
       env:
         GH_TOKEN: ${{ github.token }}
@@ -117,6 +117,9 @@ jobs:
 The trusted upgrade job decides whether a Go patch is ready, prepares and tests
 it, and can publish a draft. Do not propose or apply checkout changes, request
 reviewers, or publish anything. Use the job outcome and its readiness evidence
-to summarize what happened. When blocked, give the specific builder, existing
-PR, or failing validation step that needs attention. Use `noop` with that
-summary. Never treat a blocked or failed upgrade as published.
+to summarize what happened. When blocked, give the existing PR, stale base,
+or failing validation step that needs attention. Use `noop` with that summary.
+Never treat a blocked or failed upgrade as published.
+
+The workflow opens drafts only. Required Prow checks validate the candidate in
+the actual CI builders before merge.
