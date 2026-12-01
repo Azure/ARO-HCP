@@ -238,6 +238,10 @@ clouds:
               org: "Azure"
               name: "ARO-HCP"
             excludeJobs: ""
+            # These jobs run every day (add-ons only once); tracking keeps each
+            # job's latest run exported after it leaves the retention window.
+            trackedJobs: "periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-add-ons,periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-control-plane,periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-observability"
+            gcsBucket: "test-platform-results-public"
           # Tenants are keyed by name. redHat0 monitors every ci.<env>
           # subscription (infrastructure + E2E) in the ci.<env>.regions regions;
           # its subscription list is derived by the tenant-quota chart.

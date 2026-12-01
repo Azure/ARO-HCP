@@ -19,6 +19,8 @@ data:
         org: "{{ .Values.prow.repository.org }}"
         name: "{{ .Values.prow.repository.name }}"
       excludeJobs: {{ if .Values.prow.excludeJobs }}{{ splitList "," .Values.prow.excludeJobs | toJson }}{{ else }}[]{{ end }}
+      trackedJobs: {{ if .Values.prow.trackedJobs }}{{ splitList "," .Values.prow.trackedJobs | toJson }}{{ else }}[]{{ end }}
+      gcsBucket: {{ .Values.prow.gcsBucket | quote }}
     ciJobOutcomes:
       {{- toYaml .Values.ciJobOutcomes | nindent 6 }}
     ciFailurePatterns:

@@ -255,6 +255,48 @@ func TestConfigValidate(t *testing.T) {
 			},
 		},
 		{
+			name: "prow empty tracked job",
+			cfg:  minimalValidConfig(),
+			mutate: func(cfg *Config) {
+				cfg.Prow = validProwConfig()
+				cfg.Prow.TrackedJobs = []string{" "}
+			},
+			wantErrSub: "prow.trackedJobs[0] must not be empty",
+		},
+		{
+			name: "prow tracked job that is also excluded",
+			cfg:  minimalValidConfig(),
+			mutate: func(cfg *Config) {
+				cfg.Prow = validProwConfig()
+				cfg.Prow.ExcludeJobs = []string{"job-a"}
+				cfg.Prow.TrackedJobs = []string{" job-a "}
+			},
+			wantErrSub: `prow.trackedJobs[0] "job-a" is also excluded`,
+		},
+		{
+			name: "prow tracked jobs are trimmed and deduplicated",
+			cfg:  minimalValidConfig(),
+			mutate: func(cfg *Config) {
+				cfg.Prow = validProwConfig()
+				cfg.Prow.TrackedJobs = []string{" job-b ", "job-a", "job-b"}
+			},
+			assertions: func(t *testing.T, cfg Config) {
+				t.Helper()
+				if !slices.Equal(cfg.Prow.TrackedJobs, []string{"job-a", "job-b"}) {
+					t.Fatalf("prow trackedJobs: got %v, want [job-a job-b]", cfg.Prow.TrackedJobs)
+				}
+			},
+		},
+		{
+			name: "prow gcsBucket must be a bucket name",
+			cfg:  minimalValidConfig(),
+			mutate: func(cfg *Config) {
+				cfg.Prow = validProwConfig()
+				cfg.Prow.GCSBucket = "gs://test-platform-results-public"
+			},
+			wantErrSub: "prow.gcsBucket must be a bucket name",
+		},
+		{
 			name:       "no tenants",
 			cfg:        Config{},
 			wantErrSub: "at least one tenant must be configured",
