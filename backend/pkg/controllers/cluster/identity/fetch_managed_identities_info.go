@@ -23,7 +23,6 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	utilcache "k8s.io/apimachinery/pkg/util/cache"
 	"k8s.io/apimachinery/pkg/util/wait"
 	utilsclock "k8s.io/utils/clock"
 	"k8s.io/utils/ptr"
@@ -58,25 +57,14 @@ const (
 	// Spec.EarliestRecheckTimesByController entry.
 	managedIdentitiesRecheckJitter = 0.5
 
-	// managedIdentityARMGetCacheTTL is how long a successful ARM User Assigned
+	// userAssignedIdentityARMGetCacheTTL is how long a successful ARM User Assigned
 	// Identities Get result is reused instead of issuing the Get again. This is
 	// a short response-reuse window that suppresses rapid repeated ARM reads
 	// across retries of the same work. It is unrelated to
 	// managedIdentitiesRecheckInterval, which is the jittered hourly gate
 	// deciding when the identity metadata sources are consulted at all.
-	managedIdentityARMGetCacheTTL = time.Minute
+	userAssignedIdentityARMGetCacheTTL = time.Minute
 )
-
-// managedIdentityARMGetCacheKey identifies one cached successful ARM User
-// Assigned Identities Get result. Both components are lowercased full ARM
-// resource IDs, so subscription and resource group are part of the key.
-// Entries are kept per HCP cluster because the Get is authorized as that
-// cluster's Service Managed Identity and must not be reused for another
-// cluster.
-type managedIdentityARMGetCacheKey struct {
-	hcpClusterResourceID string
-	identityResourceID   string
-}
 
 // identityToResolve describes one unique managed identity resource ID for which
 // FetchManagedIdentitiesInfo should retrieve metadata from the sources that
@@ -147,13 +135,11 @@ type fetchManagedIdentitiesInfoSyncer struct {
 	// smiClientBuilder is used to build the ARM User Assigned Identities client
 	// authenticated as the cluster's Service Managed Identity.
 	smiClientBuilder azureclient.ServiceManagedIdentityClientBuilder
-	// armIdentityGetCache holds recent successful ARM User Assigned Identities
-	// Get results keyed by managedIdentityARMGetCacheKey, with values of type
-	// *coreapi.IdentityMetadataValue. Entries expire after
-	// managedIdentityARMGetCacheTTL and are never invalidated otherwise, so a
-	// resolver pass may reuse a recent successful observation instead of
-	// contacting ARM. Errors are never cached. Must be non-nil.
-	armIdentityGetCache *utilcache.Expiring
+	// armIdentityGetCache reuses recent successful ARM User Assigned Identities
+	// Get results for managedIdentityARMGetCacheTTL, so a resolver pass may
+	// serve a recent successful observation instead of contacting ARM. Errors
+	// are never cached. Must be non-nil.
+	armIdentityGetCache *userAssignedIdentityCache
 }
 
 var _ controllerutils.ClusterSyncer = (*fetchManagedIdentitiesInfoSyncer)(nil)
@@ -217,7 +203,7 @@ func NewFetchManagedIdentitiesInfoController(
 		hardcodedIdentity:            hardcodedIdentity,
 		fpaMIdataplaneClientBuilder:  fpaMIdataplaneClientBuilder,
 		smiClientBuilder:             smiClientBuilder,
-		armIdentityGetCache:          utilcache.NewExpiring(),
+		armIdentityGetCache:          newUserAssignedIdentityCache(userAssignedIdentityARMGetCacheTTL),
 	}
 
 	controller := controllerutils.NewClusterWatchingController(
@@ -640,8 +626,6 @@ func (c *fetchManagedIdentitiesInfoSyncer) resolveManagedIdentitiesMetadataFromA
 	cluster *coreapi.Cluster,
 	desiredIdentities map[string]*identityToResolve,
 ) (map[string]*coreapi.IdentityMetadataValue, []error) {
-	logger := utils.LoggerFromContext(ctx)
-
 	// Sort resource ID keys for deterministic processing order.
 	sortedIdentityResourceIDKeys := slices.Sorted(maps.Keys(desiredIdentities))
 
@@ -670,64 +654,67 @@ func (c *fetchManagedIdentitiesInfoSyncer) resolveManagedIdentitiesMetadataFromA
 		return nil, []error{utils.TrackError(fmt.Errorf("failed to get User Assigned Identities Client: %w", err))}
 	}
 
-	hcpClusterResourceIDKey := strings.ToLower(cluster.ID.String())
-
 	metadata := make(map[string]*coreapi.IdentityMetadataValue)
 	var errs []error
 	for _, identity := range armIdentities {
 		resourceIDKey := strings.ToLower(identity.resourceID.String())
-		cacheKey := managedIdentityARMGetCacheKey{
-			hcpClusterResourceID: hcpClusterResourceIDKey,
-			identityResourceID:   resourceIDKey,
-		}
-		// Reuse a recent successful Get result instead of calling ARM again.
-		// Hits do not extend the entry's lifetime: expiry is measured from
-		// insertion only.
-		if cached, ok := c.armIdentityGetCache.Get(cacheKey); ok {
-			metadata[resourceIDKey] = cached.(*coreapi.IdentityMetadataValue).DeepCopy()
-			continue
-		}
-		// If the Service Managed Identity does not have permissions to do a GET over the identity resource ID it is querying, this call
-		// fails and the controller accumulates the error.
-		currentMI, err := userAssignedIdentitiesClient.Get(ctx, identity.resourceID.ResourceGroupName, identity.resourceID.Name, nil)
-		if azureclient.IsResourceNotFoundErr(err) {
-			// The identity is not found in Azure. Keep the source entry so the
-			// ServiceProviderCluster still lists that ARM was queried, but leave
-			// ClientID/PrincipalID/TenantID nil and record why in RetrievalError.
-			// This is an expected, potentially transient state rather than a sync
-			// failure, so it is not accumulated into errs and therefore never reaches
-			// ReportSyncError's logging. We log it here so it's logged in an unaltered form.
-			logger.Info("User Assigned Managed Identity not found in Azure", "managedIdentityResourceID", resourceIDKey, "error", err.Error())
-			metadata[resourceIDKey] = c.identityMetadataValueFromRetrievalError(err)
-			continue
-		}
+
+		identityMetadata, err := c.armIdentityGetCache.getCachedUserAssignedIdentity(cluster.ID, identity.resourceID,
+			func() (*coreapi.IdentityMetadataValue, error) {
+				return c.getUserAssignedIdentity(ctx, userAssignedIdentitiesClient, identity)
+			})
 		if err != nil {
-			// On any other Get failure, ClientID/PrincipalID/TenantID stay nil
-			// because previously resolved values are no longer trustworthy, and
-			// RetrievalError records the truncated Azure error. Accumulate the
-			// failure and keep going so successfully resolved identities can still
-			// be persisted; the accumulated error is returned so the workqueue
-			// retry re-queries Azure.
-			metadata[resourceIDKey] = c.identityMetadataValueFromRetrievalError(err)
-			errs = append(errs, utils.TrackError(fmt.Errorf("failed to get User Assigned Managed Identity %s from ARM User Assigned Identities API: %w", resourceIDKey, err)))
-			continue
+			// The failure is also recorded in identityMetadata.RetrievalError,
+			// which must still be persisted, so this does not skip the rest of
+			// the iteration.
+			errs = append(errs, err)
 		}
-		if currentMI.Properties == nil {
-			propsErr := fmt.Errorf("unexpected User Assigned Managed Identity %s Properties is nil", resourceIDKey)
-			metadata[resourceIDKey] = c.identityMetadataValueFromRetrievalError(propsErr)
-			errs = append(errs, utils.TrackError(propsErr))
-			continue
-		}
-		// The Get succeeded and the response is well formed, so cache a detached
-		// copy for managedIdentityARMGetCacheTTL. This happens independently of
-		// any later Cosmos write: a database failure does not invalidate a
-		// successful ARM observation.
-		resolved := c.identityMetadataValueFromARMIdentity(&currentMI.Identity)
-		c.armIdentityGetCache.Set(cacheKey, resolved.DeepCopy(), managedIdentityARMGetCacheTTL)
-		metadata[resourceIDKey] = resolved
+		metadata[resourceIDKey] = identityMetadata
 	}
 
 	return metadata, errs
+}
+
+// getUserAssignedIdentity gets one identity's ClientID, PrincipalID, and
+// TenantID from the ARM User Assigned Identities API.
+//
+// It always returns a non-nil IdentityMetadataValue. On success that value
+// holds the metadata and a nil RetrievalError. On any failure, including a
+// not-found identity and an error-free response with nil Properties, the
+// metadata fields stay nil and RetrievalError records the redacted, truncated
+// reason, so callers can persist that the source was queried.
+//
+// The returned error is what the caller should accumulate: it is nil for a
+// not-found identity, which is an expected and potentially transient state
+// rather than a sync failure, and non-nil for every other failure.
+func (c *fetchManagedIdentitiesInfoSyncer) getUserAssignedIdentity(ctx context.Context, userAssignedIdentitiesClient azureclient.UserAssignedIdentitiesClient,
+	identity *identityToResolve) (*coreapi.IdentityMetadataValue, error) {
+	logger := utils.LoggerFromContext(ctx)
+	resourceIDKey := strings.ToLower(identity.resourceID.String())
+
+	// If the Service Managed Identity does not have permissions to do a GET over the identity resource ID it is querying, this call
+	// fails and the controller accumulates the error.
+	currentMI, err := userAssignedIdentitiesClient.Get(ctx, identity.resourceID.ResourceGroupName, identity.resourceID.Name, nil)
+	if azureclient.IsResourceNotFoundErr(err) {
+		// The identity is not found in Azure. Keep the source entry so the
+		// ServiceProviderCluster still lists that ARM was queried, but leave
+		// ClientID/PrincipalID/TenantID nil and record why in RetrievalError.
+		// This is an expected, potentially transient state rather than a sync
+		// failure, so it is not accumulated into errs and therefore never reaches
+		// ReportSyncError's logging. We log it here so it's logged in an unaltered form.
+		logger.Info("User Assigned Managed Identity not found in Azure", "managedIdentityResourceID", resourceIDKey, "error", err.Error())
+		return c.identityMetadataValueFromRetrievalError(err), nil
+	}
+	if err != nil {
+		return c.identityMetadataValueFromRetrievalError(err),
+			utils.TrackError(fmt.Errorf("failed to get User Assigned Managed Identity %s from ARM User Assigned Identities API: %w", resourceIDKey, err))
+	}
+	if currentMI.Properties == nil {
+		propsErr := fmt.Errorf("unexpected User Assigned Managed Identity %s Properties is nil", resourceIDKey)
+		return c.identityMetadataValueFromRetrievalError(propsErr), utils.TrackError(propsErr)
+	}
+
+	return c.identityMetadataValueFromARMIdentity(&currentMI.Identity), nil
 }
 
 // identityMetadataValueFromHardcodedIdentity maps the controller's hardcoded
