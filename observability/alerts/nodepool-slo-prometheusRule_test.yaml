@@ -1000,6 +1000,236 @@ tests:
   - eval_time: 210m
     alertname: userJourneyNodePoolErrorsDegradation
 # ========================================
+# Latency alert tests
+# ========================================
+# The latency alerts use the p95 recording rules
+# (latency:backend_resource_operation:p95_1h), which compute
+# quantile(0.95, ltt - start_time) over succeeded operations whose
+# terminal transition landed within the 1h window. Each verb has its own
+# threshold (create 2700s, update 4050s, delete 2250s).
+#
+# Design: a single succeeded operation supplies the full p95 value
+# (quantile of a single value = that value). The for: 15m hold requires
+# the condition to be true for 5 consecutive minutes. We set the
+# completion time so the operation sits inside the 1h window for the
+# entire evaluation period.
+# ========================================
+# Latency positive: create p95 above 45m threshold
+# ========================================
+# A single node pool create completes at t=10m with duration 3000s (50m).
+# start_time = 10*60 - 3000 = -2400? No: start_time and ltt are absolute epoch
+# times. In promtool, time() starts at 0. So:
+#   start_time = 0, ltt = 3000, duration = 3000s.
+# The operation appears (phase_info=1 for succeeded) from t=0 onward.
+# At t=10m, time()=600s, time()-ltt = 600-3000 < 0 → not in window (ltt is in
+# the future). We need ltt ≤ time(). So set ltt = 0 (operation completed at epoch)
+# and start_time = 0 - 3000 = -3000. But negative start_time is odd.
+#
+# Simpler: operation appears at t=60m, start_time=600 (started at t=10m),
+# ltt=3600 (completed at t=60m), duration=3600-600=3000s.
+# At t=70m: time()=4200, time()-3600=600 < 3600 ✓ (within 1h window).
+# p95 = 3000s > 2700s → fires. for: 15m satisfied at 75m.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat-create-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1x40"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat-create-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 3600x40"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat-create-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 600x40"
+  alert_rule_test:
+  # p95 = 3000s > 2700s, for: 5m satisfied by t=70m (condition true from ~61m)
+  - eval_time: 70m
+    alertname: userJourneyNodePoolCreateLatencyP95
+    exp_alerts:
+    - exp_labels:
+        cluster: "mgmt-1"
+        component: slo
+        operation_type: "create"
+        resource_type: "microsoft.redhatopenshift/hcpopenshiftclusters/nodepools"
+        phase: "succeeded"
+        severity: "4"
+        exclude_internal_subscriptions: "true"
+        slo: nodepool-latency
+        long_window: 1h
+      exp_annotations:
+        correlationId: "userJourneyNodePoolCreateLatency/mgmt-1"
+        summary: "mgmt-1: Node Pool create p95 latency exceeds 45 minutes"
+        description: "The p95 completed node pool create latency on mgmt-1 exceeded 45 minutes (2700s) over the last hour. Operations approaching the 60-minute deadline indicate degrading performance."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+  # Does not fire for other verbs
+  - eval_time: 70m
+    alertname: userJourneyNodePoolUpdateLatencyP95
+  - eval_time: 70m
+    alertname: userJourneyNodePoolDeleteLatencyP95
+# ========================================
+# Latency negative: create p95 below 45m threshold — no alert
+# ========================================
+# A single node pool create completes at t=60m with duration 2400s (40m).
+# start_time=1200 (started at t=20m), ltt=3600 (completed at t=60m),
+# duration=3600-1200=2400s < 2700s → does not fire.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat-create-ok", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1x40"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat-create-ok", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 3600x40"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat-create-ok", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1200x40"
+  alert_rule_test:
+  - eval_time: 70m
+    alertname: userJourneyNodePoolCreateLatencyP95
+# ========================================
+# Latency: failed operations do not fire the latency alert
+# ========================================
+# A slow node pool create that failed (phase="failed") must not fire the latency
+# alert because we only measure succeeded operations.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat-failed", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="failed", cluster="mgmt-1"}'
+    values: "_x60 1x40"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat-failed", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="failed", cluster="mgmt-1"}'
+    values: "_x60 3600x40"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat-failed", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="failed", cluster="mgmt-1"}'
+    values: "_x60 600x40"
+  alert_rule_test:
+  # Duration 3000s > 2700s but phase is "failed" not "succeeded" → no alert
+  - eval_time: 70m
+    alertname: userJourneyNodePoolCreateLatencyP95
+# ========================================
+# 6h latency alert tests
+# ========================================
+# The 6h latency alerts use latency:backend_resource_operation:p95_6h,
+# which computes quantile(0.95, ltt - start_time) over succeeded operations
+# whose terminal transition landed within the 6h window. Same thresholds as
+# the 1h tier but with for: 30m hold.
+#
+# Design: same as the 1h tests — a single succeeded operation supplies the
+# full p95 value. The for: 30m hold requires the condition to be true for
+# 30 consecutive minutes.
+# ========================================
+# 6h latency positive: create p95 above 45m threshold
+# ========================================
+# A single node pool create completes at t=60m with duration 3000s (50m).
+# ltt=3600 (t=60m), start_time=600 (t=10m), duration=3600-600=3000s > 2700s.
+# for: 30m satisfied at t=95m (condition true from ~61m + 30m + margin).
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat6h-create-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1x50"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat6h-create-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 3600x50"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat6h-create-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 600x50"
+  alert_rule_test:
+  # p95 = 3000s > 2700s, for: 30m satisfied by t=95m
+  - eval_time: 95m
+    alertname: userJourneyNodePoolCreateLatencyP956h
+    exp_alerts:
+    - exp_labels:
+        cluster: "mgmt-1"
+        component: slo
+        operation_type: "create"
+        resource_type: "microsoft.redhatopenshift/hcpopenshiftclusters/nodepools"
+        phase: "succeeded"
+        severity: "4"
+        exclude_internal_subscriptions: "true"
+        slo: nodepool-latency
+        long_window: 6h
+      exp_annotations:
+        correlationId: "userJourneyNodePoolCreateLatency/mgmt-1"
+        summary: "mgmt-1: Node Pool create p95 latency exceeds 45 minutes over 6h"
+        description: "The p95 completed node pool create latency on mgmt-1 exceeded 45 minutes (2700s) over the last 6 hours. Sustained latency near the 60-minute deadline indicates degrading performance."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+  # Does not fire for other verbs or windows
+  - eval_time: 95m
+    alertname: userJourneyNodePoolUpdateLatencyP956h
+  - eval_time: 95m
+    alertname: userJourneyNodePoolDeleteLatencyP956h
+# ========================================
+# 6h latency negative: create p95 below 45m threshold — no alert
+# ========================================
+# A single node pool create completes at t=60m with duration 2400s (40m).
+# start_time=1200 (started at t=20m), ltt=3600 (completed at t=60m),
+# duration=3600-1200=2400s < 2700s → does not fire.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat6h-create-ok", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1x50"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat6h-create-ok", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 3600x50"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat6h-create-ok", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1200x50"
+  alert_rule_test:
+  - eval_time: 95m
+    alertname: userJourneyNodePoolCreateLatencyP956h
+# ========================================
+# 3d latency alert tests
+# ========================================
+# The 3d latency alerts use latency:backend_resource_operation:p95_3d,
+# which computes quantile(0.95, ltt - start_time) over succeeded operations
+# whose terminal transition landed within the 3d window. Same thresholds as
+# the 1h and 6h tiers but with for: 6h hold.
+#
+# Design: a single succeeded operation supplies the full p95 value. The
+# for: 6h hold requires the condition to be true for 6 hours (360 minutes).
+# We set the completion time so the operation sits inside the 3d window for
+# the entire evaluation period.
+# ========================================
+# 3d latency positive: create p95 above 45m threshold
+# ========================================
+# start_time=0, ltt=3000 (duration=3000s > 2700s). The operation appears from
+# t=0 as phase=succeeded with fixed start_time/ltt. The 3d window check at
+# t=365m: time()=21900, 21900-3000=18900 < 259200 ✓. for: 6h at t=365m.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat3d-create-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "1x380"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat3d-create-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "3000x380"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat3d-create-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "0x380"
+  alert_rule_test:
+  # p95 = 3000s > 2700s, for: 6h satisfied by t=365m (condition true from ~51m)
+  - eval_time: 365m
+    alertname: userJourneyNodePoolCreateLatencyP953d
+    exp_alerts:
+    - exp_labels:
+        cluster: "mgmt-1"
+        component: slo
+        operation_type: "create"
+        resource_type: "microsoft.redhatopenshift/hcpopenshiftclusters/nodepools"
+        phase: "succeeded"
+        severity: "4"
+        exclude_internal_subscriptions: "true"
+        slo: nodepool-latency
+        long_window: 3d
+      exp_annotations:
+        correlationId: "userJourneyNodePoolCreateLatency/mgmt-1"
+        summary: "mgmt-1: Node Pool create p95 latency exceeds 45 minutes over 3d"
+        description: "The p95 completed node pool create latency on mgmt-1 exceeded 45 minutes (2700s) over the last 3 days, indicating a sustained trend toward the 60-minute deadline."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+  # Does not fire for other verbs
+  - eval_time: 365m
+    alertname: userJourneyNodePoolUpdateLatencyP953d
+  - eval_time: 365m
+    alertname: userJourneyNodePoolDeleteLatencyP953d
+# ========================================
+# 3d latency negative: create p95 below 45m threshold — no alert
+# ========================================
+# start_time=0, ltt=2400 (duration=2400s < 2700s) → does not fire.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat3d-create-ok", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "1x380"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat3d-create-ok", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "2400x380"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat3d-create-ok", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "0x380"
+  alert_rule_test:
+  - eval_time: 365m
+    alertname: userJourneyNodePoolCreateLatencyP953d
+# ========================================
 # Test: Cross-phase stuck operations
 # ========================================
 # The phase follows the Cluster Service node pool state, not the operation verb,
