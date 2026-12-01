@@ -136,6 +136,78 @@ spec:
         description: "Node pool delete operation for {{ $labels.resource_id }} has been in {{ $labels.phase }} phase for over 2 hours. Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
   # ========================================
+  # Node Pool SLO Alerts — Latency
+  # ========================================
+  # Latency alerts on the existing p95 recording rules
+  # (latency:backend_resource_operation:p95_1h), filtered to node pools and
+  # succeeded operations only. Each verb has its own threshold set from the
+  # operation deadline (create 60m, update 90m, delete 50m) at ~75% of the
+  # deadline so the alert fires well before the deadline would fail the
+  # operation:
+  #   create p95 target: 2700s (45m, 75% of 60m)
+  #   update p95 target: 4050s (67.5m, 75% of 90m)
+  #   delete p95 target: 2250s (37.5m, 75% of 50m)
+  #
+  # Only succeeded operations are measured (phase="succeeded") — failed
+  # operations hit the error burn-rate alerts instead, and including them
+  # would skew the latency signal.
+  - name: arohcp_nodepool_slo_latency_alerts
+    labels:
+      component: slo
+    rules:
+    - alert: userJourneyNodePoolUpdateLatencyP95
+      expr: |
+        latency:backend_resource_operation:p95_1h{resource_type=~".*nodepools", operation_type="update", phase="succeeded"} > 4050
+      for: 5m
+      labels:
+        exclude_internal_subscriptions: "true"
+        severity: "4"
+        slo: nodepool-latency
+        long_window: 1h
+      annotations:
+        correlationId: "userJourneyNodePoolUpdateLatency/{{ $labels.cluster }}"
+        summary: "{{ $labels.cluster }}: Node Pool update p95 latency exceeds 67.5 minutes"
+        description: "The p95 completed node pool update latency on {{ $labels.cluster }} exceeded 67.5 minutes (4050s) over the last hour. Operations approaching the 90-minute deadline indicate degrading performance."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+    # ----------------------------------------
+    # 6h window latency alerts
+    # ----------------------------------------
+    # Same thresholds as the 1h tier but over a 6h window, catching sustained
+    # latency degradation that a noisy 1h window might miss.
+    - alert: userJourneyNodePoolUpdateLatencyP956h
+      expr: |
+        latency:backend_resource_operation:p95_6h{resource_type=~".*nodepools", operation_type="update", phase="succeeded"} > 4050
+      for: 30m
+      labels:
+        exclude_internal_subscriptions: "true"
+        severity: "4"
+        slo: nodepool-latency
+        long_window: 6h
+      annotations:
+        correlationId: "userJourneyNodePoolUpdateLatency/{{ $labels.cluster }}"
+        summary: "{{ $labels.cluster }}: Node Pool update p95 latency exceeds 67.5 minutes over 6h"
+        description: "The p95 completed node pool update latency on {{ $labels.cluster }} exceeded 67.5 minutes (4050s) over the last 6 hours. Sustained latency near the 90-minute deadline indicates degrading performance."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+    # ----------------------------------------
+    # 3d window latency alerts
+    # ----------------------------------------
+    # Slowest tier: catches gradual latency creep over 3 days that shorter
+    # windows smooth out.
+    - alert: userJourneyNodePoolUpdateLatencyP953d
+      expr: |
+        latency:backend_resource_operation:p95_3d{resource_type=~".*nodepools", operation_type="update", phase="succeeded"} > 4050
+      for: 6h
+      labels:
+        exclude_internal_subscriptions: "true"
+        severity: "4"
+        slo: nodepool-latency
+        long_window: 3d
+      annotations:
+        correlationId: "userJourneyNodePoolUpdateLatency/{{ $labels.cluster }}"
+        summary: "{{ $labels.cluster }}: Node Pool update p95 latency exceeds 67.5 minutes over 3d"
+        description: "The p95 completed node pool update latency on {{ $labels.cluster }} exceeded 67.5 minutes (4050s) over the last 3 days, indicating a sustained trend toward the 90-minute deadline."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+  # ========================================
   # Node Pool User Journey Alerts — Saturation (removed)
   # ========================================
   # Queue depth alert removed (ARO-29991): redundant with
