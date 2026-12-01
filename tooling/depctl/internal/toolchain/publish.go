@@ -8,10 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"reflect"
 	"regexp"
-	"slices"
-	"strings"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 )
@@ -34,8 +31,11 @@ func ReadPublicationPlan(path string) (Plan, error) {
 	return plan, nil
 }
 
-// RecheckPublication verifies the exact base, open upgrade inventory and current builder evidence.
+// RecheckPublication verifies the candidate, exact base, duplicate inventory, and draft notification policy.
 func RecheckPublication(ctx context.Context, root string, plan Plan) error {
+	if _, _, err := PublicationCandidate(ctx, root, plan); err != nil {
+		return fmt.Errorf("recheck Go upgrade candidate: %w", err)
+	}
 	if err := verifyDefaultHead(ctx, plan.Repo, plan.BaseSHA); err != nil {
 		return err
 	}
@@ -46,39 +46,7 @@ func RecheckPublication(ctx context.Context, root string, plan Plan) error {
 	if len(open) > 0 {
 		return blockedf("automated Go upgrade PR #%d is already open", open[0].Number)
 	}
-	checkout, err := os.OpenRoot(root)
-	if err != nil {
-		return fmt.Errorf("open readiness files: %w", err)
-	}
-	defer checkout.Close()
-	fresh, configs, err := builderReadiness(ctx, checkout, plan.Target)
-	if err != nil {
-		return fmt.Errorf("recheck compiler builders: %w", err)
-	}
-	if len(fresh) != len(plan.Builders) || !slices.EqualFunc(configs, plan.ReleaseConfigs, sameReleaseConfig) {
-		return blockedf("compiler builder inventory changed")
-	}
-	for i, prior := range plan.Builders {
-		if !reflect.DeepEqual(prior, fresh[i]) {
-			return blockedf("compiler builder evidence changed for %s", prior.Image)
-		}
-	}
 	return draftNotificationsSafe(ctx)
-}
-
-// SameReleaseConfig compares the source path and content while preserving revision metadata for audit.
-func sameReleaseConfig(fresh, prior string) bool {
-	freshRef, freshDigest, ok := strings.Cut(fresh, "#sha256:")
-	if !ok {
-		return false
-	}
-	priorRef, priorDigest, ok := strings.Cut(prior, "#sha256:")
-	if !ok || freshDigest != priorDigest {
-		return false
-	}
-	freshPath, _, _ := strings.Cut(freshRef, "@")
-	priorPath, priorRevision, ok := strings.Cut(priorRef, "@")
-	return ok && freshPath == priorPath && publicationSHA.MatchString(priorRevision)
 }
 
 // PublicationCandidate checks the candidate is one clean commit on the exact trusted base.

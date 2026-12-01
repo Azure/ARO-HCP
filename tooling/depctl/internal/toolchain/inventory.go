@@ -14,47 +14,13 @@
 
 package toolchain
 
-import (
-	"fmt"
-	"os"
-	"path"
-	"path/filepath"
-	"strings"
-	"unicode/utf8"
-)
+import "strings"
 
 const (
 	devcontainerPath = ".devcontainer/devcontainer.json"
 	generatorRecipe  = "api/Makefile"
 	nestedPodmanPath = "dev-infrastructure/openshift-ci/Dockerfile.nested-podman"
 )
-
-// ValidCheckoutPath rejects paths that are absolute, empty, or contain traversal.
-func validCheckoutPath(name string) bool {
-	return name != "." && utf8.ValidString(name) && path.Clean(name) == name && filepath.IsLocal(filepath.FromSlash(name))
-}
-
-// ReadRegularFile refuses non-regular files and paths outside the checkout.
-func readRegularFile(checkout *os.Root, name string) (string, error) {
-	if !validCheckoutPath(name) {
-		return "", fmt.Errorf("unsafe tracked path %q", name)
-	}
-	info, err := checkout.Lstat(name)
-	if err != nil {
-		return "", fmt.Errorf("not a regular checkout file %q: %w", name, err)
-	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("not a regular checkout file %q", name)
-	}
-	content, err := checkout.ReadFile(name)
-	if err != nil {
-		return "", fmt.Errorf("read checkout file %q: %w", name, err)
-	}
-	if !utf8.Valid(content) {
-		return "", fmt.Errorf("checkout file %q is not valid UTF-8", name)
-	}
-	return string(content), nil
-}
 
 // StableDirectiveVersion normalizes a bare Go language minimum to a patch version.
 func stableDirectiveVersion(value string) string {

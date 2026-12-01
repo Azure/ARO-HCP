@@ -36,21 +36,19 @@ var ErrBlocked = errors.New("go toolchain upgrade blocked")
 
 // Plan binds an official stable patch to the exact base and its readiness evidence.
 type Plan struct {
-	Schema         int               `json:"schema"`
-	Status         string            `json:"status"`
-	Repo           string            `json:"repo"`
-	Current        string            `json:"current"`
-	Target         string            `json:"target"`
-	BaseSHA        string            `json:"base_sha"`
-	Reason         string            `json:"reason"`
-	Builders       []builderEvidence `json:"builders"`
-	ReleaseConfigs []string          `json:"release_configs"`
-	OverlappingPRs []Upgrade         `json:"overlapping_prs"`
+	Schema         int       `json:"schema"`
+	Status         string    `json:"status"`
+	Repo           string    `json:"repo"`
+	Current        string    `json:"current"`
+	Target         string    `json:"target"`
+	BaseSHA        string    `json:"base_sha"`
+	Reason         string    `json:"reason"`
+	OverlappingPRs []Upgrade `json:"overlapping_prs"`
 }
 
 // MakePlan discovers toolchain readiness without changing the checkout or remote state.
 func MakePlan(ctx context.Context, root, repo string, client *http.Client) (Plan, error) {
-	plan := Plan{Schema: 1, Repo: repo, Status: "blocked", Builders: []builderEvidence{}, ReleaseConfigs: []string{}, OverlappingPRs: []Upgrade{}}
+	plan := Plan{Schema: 1, Repo: repo, Status: "blocked", OverlappingPRs: []Upgrade{}}
 	if repo != Repository || client == nil {
 		return plan, fmt.Errorf("toolchain planning requires %s and a release HTTP client", Repository)
 	}
@@ -117,13 +115,7 @@ func populatePlan(ctx context.Context, root string, client *http.Client, plan *P
 	if len(plan.OverlappingPRs) != 0 {
 		return blockedf("automated Go upgrade PR #%d is already open", plan.OverlappingPRs[0].Number)
 	}
-	builders, configs, err := builderReadiness(ctx, checkout, plan.Target)
-	plan.Builders = append(plan.Builders, builders...)
-	plan.ReleaseConfigs = append(plan.ReleaseConfigs, configs...)
-	if err != nil {
-		return fmt.Errorf("verify CI builders: %w", err)
-	}
-	plan.Status, plan.Reason = "ready", fmt.Sprintf("official Go %s and all discovered builders are ready", plan.Target)
+	plan.Status, plan.Reason = "ready", fmt.Sprintf("official Go %s is ready for candidate preparation", plan.Target)
 	return nil
 }
 
