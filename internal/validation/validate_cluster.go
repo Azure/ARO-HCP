@@ -600,6 +600,7 @@ func validateVersionProfile(ctx context.Context, op operation.Operation, fldPath
 		errs = append(errs, validate.Enum(ctx, op, fldPath.Child("channelGroup"), &newObj.ChannelGroup, nil, metadataapi.AllowedChannelGroupsWithExperimentalFlag, nil)...)
 	}
 	errs = append(errs, rejectUnsupportedChannelGroupUpdate(op, fldPath, newObj.ChannelGroup, safe.Field(oldObj, toVersionChannelGroup))...)
+	errs = append(errs, EUSVersionMustBeOCP4EvenMinor(ctx, op, fldPath.Child("id"), &newObj.ID, &newObj.ChannelGroup)...)
 
 	return errs
 }

@@ -39,7 +39,9 @@ import (
 	"github.com/Azure/ARO-HCP/test/util/verifiers"
 )
 
-const eusSeededMinVersionMinor uint64 = 20
+// EUS is OCP4-only; its channels are published in even numbers up to 4.22,
+// which is the latest and last EUS version
+const eusControlPlaneVersionLine = "4.22"
 
 var _ = Describe("ARO-HCP", func() {
 
@@ -52,44 +54,16 @@ var _ = Describe("ARO-HCP", func() {
 		labels.StartPriority(70),
 		func(ctx context.Context) {
 			const channelGroup = metadataapi.ChannelGroupEus
-
-			// EUS channels are only published for selected OpenShift minor lines, so resolve the
-			// default control plane minor and verify an eus-<minor> release exists before burning
-			// resources. If the channel has no release, skip rather than fail.
-			defaultVersion := framework.DefaultOpenshiftControlPlaneVersionId()
-			parsedDefault, err := semver.ParseTolerant(defaultVersion)
-			Expect(err).NotTo(HaveOccurred(), "failed to parse default control-plane version %q", defaultVersion)
-
 			offset := clusterversion.GetZStreamOffset(channelGroup)
-			startMinor := parsedDefault.Minor
-			if startMinor%2 != 0 {
-				startMinor--
-			}
-
-			var desiredVersion *configv1.Release
-			var minorLine string
-			var resolveErrs []string
-			for minor := startMinor; minor >= eusSeededMinVersionMinor; minor -= 2 {
-				candidateMinor := fmt.Sprintf("%d.%d", parsedDefault.Major, minor)
-				channel := fmt.Sprintf("%s-%s", channelGroup, candidateMinor)
-				release, selErr := framework.SelectControlPlaneVersion(ctx, http.DefaultTransport.RoundTrip, nil, channel, offset)
-				if selErr != nil {
-					// Only a confirmed absence of releases means this minor's eus channel is unavailable;
-					// operational or parsing failures must fail the test rather than silently skip.
-					Expect(framework.IsReleaseAbsenceError(selErr)).To(BeTrue(), fmt.Sprintf("failed to resolve %s channel: %v", channel, selErr))
-					resolveErrs = append(resolveErrs, fmt.Sprintf("%s: %v", channel, selErr))
-					continue
-				}
-				if release == nil {
-					resolveErrs = append(resolveErrs, fmt.Sprintf("%s: no version resolved", channel))
-					continue
-				}
-				desiredVersion = release
-				minorLine = candidateMinor
-				break
+			minorLine := eusControlPlaneVersionLine
+			channel := fmt.Sprintf("%s-%s", channelGroup, minorLine)
+			desiredVersion, err := framework.SelectControlPlaneVersion(ctx, http.DefaultTransport.RoundTrip, nil, channel, offset)
+			if err != nil {
+				Expect(framework.IsReleaseAbsenceError(err)).To(BeTrue(), fmt.Sprintf("failed to resolve %s channel: %v", channel, err))
+				Skip(fmt.Sprintf("no eus channel resolved for %s: %v", channel, err))
 			}
 			if desiredVersion == nil {
-				Skip(fmt.Sprintf("no eus channel resolved for minors %d.%d down to %d.%d: %s", parsedDefault.Major, startMinor, parsedDefault.Major, eusSeededMinVersionMinor, strings.Join(resolveErrs, "; ")))
+				Skip(fmt.Sprintf("no version resolved for %s channel", channel))
 			}
 
 			clusterParams := framework.NewDefaultClusterParams20251223()
@@ -100,7 +74,7 @@ var _ = Describe("ARO-HCP", func() {
 			clusterParams.OpenshiftVersionId = minorLine
 
 			suffix := rand.String(6)
-			versionLabel := strings.ReplaceAll(minorLine, ".", "-") // e.g. "4.20" -> "4-20"
+			versionLabel := strings.ReplaceAll(minorLine, ".", "-") // e.g. "4.22" -> "4-22"
 			clusterName := "cluster-eus-" + versionLabel + "-" + suffix
 			clusterParams.ClusterName = clusterName
 
