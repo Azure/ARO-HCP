@@ -53,7 +53,7 @@ func TestRecordTestOperationPreservesKindsOutcomesAndNanoseconds(t *testing.T) {
 	start := time.Date(2026, 10, 30, 12, 0, 0, 123456789, time.UTC)
 	finish := start.Add(987654321 * time.Nanosecond)
 	tc.RecordTestOperation(timing.KindDeleteCluster, "a label independent of operation kind", start, finish, nil)
-	tc.RecordTestStep("Release leased identities", start, finish)
+	tc.RecordTestStepID(StepIDReleaseIdentities, "Release leased identities", start, finish)
 	for _, err := range []error{errors.New("HTTP 400"), context.DeadlineExceeded, errors.New("invalid parameters")} {
 		tc.RecordTestOperation(timing.KindCreateNodePool, "unsuccessful attempt", start, finish, err)
 	}
