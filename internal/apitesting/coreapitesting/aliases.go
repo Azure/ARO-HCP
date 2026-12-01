@@ -22,12 +22,12 @@ import (
 // next to the API types they fuzz. These aliases keep existing callers of this
 // package working.
 var (
-	FuzzArmResourceID        = cosmosclientcoreapitesting.FuzzArmResourceID
-	FuzzInternalID           = cosmosclientcoreapitesting.FuzzInternalID
-	GenName                  = cosmosclientcoreapitesting.GenName
-	FuzzerFor                = cosmosclientcoreapitesting.FuzzerFor
-	DeepCopyFuzzerFor        = cosmosclientcoreapitesting.DeepCopyFuzzerFor
-	DoDeepCopyTest           = cosmosclientcoreapitesting.DoDeepCopyTest
-	CommonRoundTripFuzzFuncs = cosmosclientcoreapitesting.CommonRoundTripFuzzFuncs
-	CommonDeepCopyFuzzFuncs  = cosmosclientcoreapitesting.CommonDeepCopyFuzzFuncs
+	FuzzArmResourceID       = cosmosclientcoreapitesting.FuzzArmResourceID
+	FuzzInternalID          = cosmosclientcoreapitesting.FuzzInternalID
+	GenName                 = cosmosclientcoreapitesting.GenName
+	FuzzerFor               = cosmosclientcoreapitesting.FuzzerFor
+	DeepCopyFuzzerFor       = cosmosclientcoreapitesting.DeepCopyFuzzerFor
+	DoDeepCopyTest          = cosmosclientcoreapitesting.DoDeepCopyTest
+	RoundTripFuzzFuncs      = cosmosclientcoreapitesting.RoundTripFuzzFuncs
+	CommonDeepCopyFuzzFuncs = cosmosclientcoreapitesting.CommonDeepCopyFuzzFuncs
 )
