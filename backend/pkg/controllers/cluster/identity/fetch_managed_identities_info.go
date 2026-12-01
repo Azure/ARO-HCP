@@ -23,6 +23,7 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	utilcache "k8s.io/apimachinery/pkg/util/cache"
 	"k8s.io/apimachinery/pkg/util/wait"
 	utilsclock "k8s.io/utils/clock"
 	"k8s.io/utils/ptr"
@@ -56,7 +57,26 @@ const (
 	// managedIdentitiesRecheckInterval when setting this controller's
 	// Spec.EarliestRecheckTimesByController entry.
 	managedIdentitiesRecheckJitter = 0.5
+
+	// managedIdentityARMGetCacheTTL is how long a successful ARM User Assigned
+	// Identities Get result is reused instead of issuing the Get again. This is
+	// a short response-reuse window that suppresses rapid repeated ARM reads
+	// across retries of the same work. It is unrelated to
+	// managedIdentitiesRecheckInterval, which is the jittered hourly gate
+	// deciding when the identity metadata sources are consulted at all.
+	managedIdentityARMGetCacheTTL = time.Minute
 )
+
+// managedIdentityARMGetCacheKey identifies one cached successful ARM User
+// Assigned Identities Get result. Both components are lowercased full ARM
+// resource IDs, so subscription and resource group are part of the key.
+// Entries are kept per HCP cluster because the Get is authorized as that
+// cluster's Service Managed Identity and must not be reused for another
+// cluster.
+type managedIdentityARMGetCacheKey struct {
+	hcpClusterResourceID string
+	identityResourceID   string
+}
 
 // identityToResolve describes one unique managed identity resource ID for which
 // FetchManagedIdentitiesInfo should retrieve metadata from the sources that
@@ -127,6 +147,13 @@ type fetchManagedIdentitiesInfoSyncer struct {
 	// smiClientBuilder is used to build the ARM User Assigned Identities client
 	// authenticated as the cluster's Service Managed Identity.
 	smiClientBuilder azureclient.ServiceManagedIdentityClientBuilder
+	// armIdentityGetCache holds recent successful ARM User Assigned Identities
+	// Get results keyed by managedIdentityARMGetCacheKey, with values of type
+	// *coreapi.IdentityMetadataValue. Entries expire after
+	// managedIdentityARMGetCacheTTL and are never invalidated otherwise, so a
+	// resolver pass may reuse a recent successful observation instead of
+	// contacting ARM. Errors are never cached. Must be non-nil.
+	armIdentityGetCache *utilcache.Expiring
 }
 
 var _ controllerutils.ClusterSyncer = (*fetchManagedIdentitiesInfoSyncer)(nil)
@@ -190,6 +217,7 @@ func NewFetchManagedIdentitiesInfoController(
 		hardcodedIdentity:            hardcodedIdentity,
 		fpaMIdataplaneClientBuilder:  fpaMIdataplaneClientBuilder,
 		smiClientBuilder:             smiClientBuilder,
+		armIdentityGetCache:          utilcache.NewExpiring(),
 	}
 
 	controller := controllerutils.NewClusterWatchingController(
@@ -602,6 +630,11 @@ func (c *fetchManagedIdentitiesInfoSyncer) resolveManagedIdentitiesMetadataFromM
 // are accumulated. Successfully resolved identities have RetrievalError nil.
 // Returns a nil map when there are no ARM identities or when the client cannot
 // be built.
+//
+// A successful Get is cached per cluster and identity for
+// managedIdentityARMGetCacheTTL, so a pass may serve a recent successful
+// observation without contacting ARM. Errors and malformed responses are never
+// cached and always result in a fresh Get on the next pass.
 func (c *fetchManagedIdentitiesInfoSyncer) resolveManagedIdentitiesMetadataFromARMUserAssignedIdentitiesAPI(
 	ctx context.Context,
 	cluster *coreapi.Cluster,
@@ -637,10 +670,23 @@ func (c *fetchManagedIdentitiesInfoSyncer) resolveManagedIdentitiesMetadataFromA
 		return nil, []error{utils.TrackError(fmt.Errorf("failed to get User Assigned Identities Client: %w", err))}
 	}
 
+	hcpClusterResourceIDKey := strings.ToLower(cluster.ID.String())
+
 	metadata := make(map[string]*coreapi.IdentityMetadataValue)
 	var errs []error
 	for _, identity := range armIdentities {
 		resourceIDKey := strings.ToLower(identity.resourceID.String())
+		cacheKey := managedIdentityARMGetCacheKey{
+			hcpClusterResourceID: hcpClusterResourceIDKey,
+			identityResourceID:   resourceIDKey,
+		}
+		// Reuse a recent successful Get result instead of calling ARM again.
+		// Hits do not extend the entry's lifetime: expiry is measured from
+		// insertion only.
+		if cached, ok := c.armIdentityGetCache.Get(cacheKey); ok {
+			metadata[resourceIDKey] = cached.(*coreapi.IdentityMetadataValue).DeepCopy()
+			continue
+		}
 		// If the Service Managed Identity does not have permissions to do a GET over the identity resource ID it is querying, this call
 		// fails and the controller accumulates the error.
 		currentMI, err := userAssignedIdentitiesClient.Get(ctx, identity.resourceID.ResourceGroupName, identity.resourceID.Name, nil)
@@ -672,7 +718,13 @@ func (c *fetchManagedIdentitiesInfoSyncer) resolveManagedIdentitiesMetadataFromA
 			errs = append(errs, utils.TrackError(propsErr))
 			continue
 		}
-		metadata[resourceIDKey] = c.identityMetadataValueFromARMIdentity(&currentMI.Identity)
+		// The Get succeeded and the response is well formed, so cache a detached
+		// copy for managedIdentityARMGetCacheTTL. This happens independently of
+		// any later Cosmos write: a database failure does not invalidate a
+		// successful ARM observation.
+		resolved := c.identityMetadataValueFromARMIdentity(&currentMI.Identity)
+		c.armIdentityGetCache.Set(cacheKey, resolved.DeepCopy(), managedIdentityARMGetCacheTTL)
+		metadata[resourceIDKey] = resolved
 	}
 
 	return metadata, errs
