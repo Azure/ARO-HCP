@@ -25,6 +25,7 @@ import (
 	"syscall"
 
 	_ "github.com/Azure/ARO-HCP/test/e2e"
+	_ "github.com/Azure/ARO-HCP/test/e2e/hypershift"
 
 	"github.com/go-logr/stdr"
 	"github.com/spf13/cobra"
