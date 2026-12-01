@@ -69,7 +69,7 @@ func runPublish(cmd *cobra.Command, raw *options.RawPublishOptions) error {
 
 	err = completed.Run(cmd.Context())
 	if errors.Is(err, publish.ErrUnchanged) {
-		fmt.Fprintln(cmd.OutOrStdout(), "no publication needed: the branch already carries the change set and its checks are not failing")
+		fmt.Fprintln(cmd.ErrOrStderr(), "no publication needed: the branch already carries the change set and its checks are not failing")
 		return nil
 	}
 	return err

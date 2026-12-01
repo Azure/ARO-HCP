@@ -78,6 +78,7 @@ type gitRecorder struct {
 	remoteBase   string
 	branchTip    string
 	trees        map[string]string
+	fetched      []string
 	pushes       []string
 	pushExpected []string
 	err          error
@@ -111,6 +112,10 @@ func (r *gitRecorder) ops() gitOps {
 				}
 			}
 			return rev, r.err
+		},
+		fetch: func(_ context.Context, rev string) error {
+			r.fetched = append(r.fetched, rev)
+			return r.err
 		},
 		push: func(_ context.Context, branch, expected string) error {
 			r.pushes = append(r.pushes, branch)
@@ -306,7 +311,7 @@ func TestRunPublishesRollingProposal(t *testing.T) {
 			if !request.ReadyForReview {
 				t.Error("ReadyForReview = false, want true")
 			}
-			if want := "digest summary\n" + testMarker + "\n"; request.Body != want {
+			if want := "digest summary\n" + testMarker + "\n\n<!-- image-updater-tree: " + testHeadSHA + " -->"; request.Body != want {
 				t.Errorf("Body = %q, want %q", request.Body, want)
 			}
 			if len(request.ExpectedFiles) != len(test.files) {
@@ -407,14 +412,48 @@ func TestRunStopsOnContextCancellation(t *testing.T) {
 	}
 }
 
+// TestNewOptionsHonoursInjectedCIReader covers the option precedence.
+func TestNewOptionsHonoursInjectedCIReader(t *testing.T) {
+	injected := fakeCI{ci: githublib.CommitCI{Statuses: []githublib.Status{{Context: "injected", State: "success"}}}}
+	options, err := NewOptions(Input{
+		Repo:       ".",
+		Base:       "main",
+		BaseCommit: testBaseSHA,
+		HeadRepo:   "Azure/ARO-HCP",
+		Branch:     testBranch,
+		Title:      "title",
+		Marker:     testMarker,
+		Paths:      []string{testFile},
+	}, WithToken(func(context.Context) (string, error) { return "unused", nil }), WithCIReader(func(context.Context) (CIReader, error) {
+		return injected, nil
+	}))
+	if err != nil {
+		t.Fatalf("NewOptions returned an error: %v", err)
+	}
+	reader, err := options.ciFor(context.Background())
+	if err != nil {
+		t.Fatalf("ciFor returned an error: %v", err)
+	}
+	ci, err := reader.CI(context.Background(), testHeadSHA)
+	if err != nil {
+		t.Fatalf("CI returned an error: %v", err)
+	}
+	if len(ci.Statuses) != 1 || ci.Statuses[0].Context != "injected" {
+		t.Fatalf("the default reader replaced the injected one: %#v", ci)
+	}
+}
+
 // TestRunSkipsUnchangedBranchWithHealthyChecks covers the skip decision.
 func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 	tests := []struct {
-		name     string
-		open     []githublib.PullRequest
-		ci       githublib.CommitCI
-		ciErr    error
-		wantSkip bool
+		name       string
+		open       []githublib.PullRequest
+		labels     []string
+		body       string
+		ci         githublib.CommitCI
+		ciErr      error
+		wantSkip   bool
+		wantMarker bool
 	}{
 		{
 			name:     "green checks skip the publication",
@@ -429,10 +468,35 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 			wantSkip: true,
 		},
 		{
-			name:     "failing status republishes to retest",
+			name:     "newer success supersedes an older failure",
 			open:     []githublib.PullRequest{ownedProposal()},
+			ci:       githublib.CommitCI{Statuses: []githublib.Status{{ID: 1, Context: "ci/prow/e2e", State: "failure", CreatedAt: "2026-12-01T10:00:00Z"}, {ID: 2, Context: "ci/prow/e2e", State: "success", CreatedAt: "2026-12-01T11:00:00Z"}}},
+			wantSkip: true,
+		},
+		{
+			name:     "newer pending supersedes an older failure",
+			open:     []githublib.PullRequest{ownedProposal()},
+			ci:       githublib.CommitCI{Statuses: []githublib.Status{{ID: 1, Context: "ci/prow/e2e", State: "failure", CreatedAt: "2026-12-01T10:00:00Z"}, {ID: 2, Context: "ci/prow/e2e", State: "pending", CreatedAt: "2026-12-01T11:00:00Z"}}},
+			wantSkip: true,
+		},
+		{
+			name:       "failing status republishes to retest",
+			open:       []githublib.PullRequest{ownedProposal()},
+			ci:         githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/e2e", State: "failure"}}},
+			wantSkip:   false,
+			wantMarker: true,
+		},
+		{
+			name:     "held proposal is left for a human",
+			labels:   []string{"do-not-merge/hold"},
 			ci:       githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/e2e", State: "failure"}}},
-			wantSkip: false,
+			wantSkip: true,
+		},
+		{
+			name:     "a tree that was already retested is left for a human",
+			body:     "previous summary\n" + testMarker + "\n<!-- image-updater-tree: same -->\n",
+			ci:       githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/e2e", State: "failure"}}},
+			wantSkip: true,
 		},
 		{
 			name:     "cancelled check republishes to retest",
@@ -470,7 +534,18 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 				branchTip:  testTipSHA,
 				trees:      map[string]string{testHeadSHA: "same", testTipSHA: "same"},
 			}
-			publisher := &fakePublisher{open: test.open}
+			open := test.open
+			if test.labels != nil || test.body != "" {
+				prior := ownedProposal()
+				if test.labels != nil {
+					prior.Labels = test.labels
+				}
+				if test.body != "" {
+					prior.Body = test.body
+				}
+				open = []githublib.PullRequest{prior}
+			}
+			publisher := &fakePublisher{open: open}
 			var out bytes.Buffer
 			options := newTestOptions(git, publisher, &out)
 			options.ciFor = func(context.Context) (CIReader, error) {
@@ -484,6 +559,9 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 				}
 				if len(git.pushes) != 0 || len(publisher.published) != 0 {
 					t.Fatalf("skipped run pushed=%v published=%d", git.pushes, len(publisher.published))
+				}
+				if len(git.fetched) != 1 || git.fetched[0] != testTipSHA {
+					t.Fatalf("the branch tip was not fetched before comparison: %v", git.fetched)
 				}
 				var receipt githublib.Receipt
 				if err := json.Unmarshal(out.Bytes(), &receipt); err != nil {
@@ -499,6 +577,9 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 			}
 			if len(git.pushes) != 1 || len(publisher.published) != 1 {
 				t.Fatalf("republished run pushed=%v published=%d", git.pushes, len(publisher.published))
+			}
+			if test.wantMarker && !strings.Contains(publisher.published[0].Body, "<!-- image-updater-tree: same -->") {
+				t.Fatalf("published body does not record the tree: %s", publisher.published[0].Body)
 			}
 		})
 	}

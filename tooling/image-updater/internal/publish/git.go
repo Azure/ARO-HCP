@@ -38,6 +38,8 @@ type gitOps struct {
 	remoteTip func(ctx context.Context, ref string) (string, error)
 	// tree returns the tree object of a revision.
 	tree func(ctx context.Context, rev string) (string, error)
+	// fetch downloads one revision so its tree can be compared locally.
+	fetch func(ctx context.Context, rev string) error
 	// push publishes HEAD to branch while pinning the expected remote tip.
 	push func(ctx context.Context, branch, expectedTip string) error
 }
@@ -111,11 +113,11 @@ func gitOpsFor(repository, remoteURL string, token TokenSource) gitOps {
 			return splitLines(out), nil
 		},
 		tree: func(ctx context.Context, rev string) (string, error) {
-			out, err := run(ctx, repository, "rev-parse", rev+"^{tree}")
-			if err != nil {
-				return "", fmt.Errorf("rev-parse %s^{tree}: %w", rev, err)
-			}
-			return strings.TrimSpace(string(out)), nil
+			return run(ctx, "rev-parse", rev+"^{tree}")
+		},
+		fetch: func(ctx context.Context, rev string) error {
+			_, err := run(ctx, "fetch", "--quiet", "--depth=1", remoteURL, rev)
+			return err
 		},
 		remoteTip: func(ctx context.Context, ref string) (string, error) {
 			out, err := run(ctx, "ls-remote", remoteURL, "refs/heads/"+ref)
