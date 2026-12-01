@@ -39,14 +39,8 @@ func PrepareCandidate(ctx context.Context, root, base, target string, output io.
 	if err != nil {
 		return fmt.Errorf("capture compiler pin edits: %w", err)
 	}
-	if err := runCandidateStep(ctx, root, output, "npm", "ci", "--prefix", "api", "--legacy-peer-deps"); err != nil {
-		return err
-	}
 	var first []byte
 	for pass := range 2 {
-		if err := runCandidateStep(ctx, root, output, "make", "-C", "api", "models", "testsdk"); err != nil {
-			return err
-		}
 		if err := runCandidateStep(ctx, root, output, "make", "all-tidy"); err != nil {
 			return err
 		}
@@ -91,26 +85,22 @@ func PrepareCandidate(ctx context.Context, root, base, target string, output io.
 	return nil
 }
 
-// CompilerPinDiff isolates the files preparation edits from generated content.
+// CompilerPinDiff protects compiler declarations and the API generation recipe during regeneration.
 func compilerPinDiff(ctx context.Context, repo *repository.Repo, base string) ([]byte, error) {
 	return repo.NativeGit(ctx, nil, "", "diff", "--binary", "--no-ext-diff", base, "--",
 		"*.mod", "*.work", generatorRecipe, devcontainerPath, nestedPodmanPath)
 }
 
-// AllowedCandidatePath permits scoped pins, checksum changes, and existing generator outputs.
+// AllowedCandidatePath limits a Go patch to compiler pins and Go dependency metadata.
 func allowedCandidatePath(path string) bool {
 	switch path {
-	case "go.work", "go.work.sum", generatorRecipe, devcontainerPath, nestedPodmanPath, "vendor/modules.txt", "image-sync/oc-mirror/acrauth/vendor/modules.txt":
+	case "go.work", "go.work.sum", devcontainerPath, nestedPodmanPath, "vendor/modules.txt", "image-sync/oc-mirror/acrauth/vendor/modules.txt":
 		return true
 	}
-	if strings.HasPrefix(path, ".bingo/") {
+	if strings.HasPrefix(path, ".bingo/") || strings.HasPrefix(path, "internal/azureapi/") || strings.HasPrefix(path, "test/sdk/") {
 		return false
 	}
-	if versionPath, ok := strings.CutPrefix(path, "internal/azureapi/"); ok {
-		versionName, generatedPath, versioned := strings.Cut(versionPath, "/")
-		return versioned && versionName != "" && strings.HasPrefix(generatedPath, "generated/")
-	}
-	return strings.HasSuffix(path, "/go.mod") || strings.HasSuffix(path, "/go.sum") || strings.HasPrefix(path, "test/sdk/")
+	return strings.HasSuffix(path, "/go.mod") || strings.HasSuffix(path, "/go.sum")
 }
 
 // ValidateCandidate runs the regular repository gates with the exact target compiler and a clean candidate commit.
