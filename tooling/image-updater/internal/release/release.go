@@ -218,7 +218,7 @@ func writeArtifacts(request Request, updates []summary.Update, url string, gener
 	if err := summary.RenderHTML(&page, report); err != nil {
 		return err
 	}
-	if err := summary.WriteArtifact(fmt.Sprintf("%s/image-updater-%s.html", request.ArtifactDir, request.Bundle), []byte(page.String())); err != nil {
+	if err := summary.WriteArtifact(fmt.Sprintf("%s/image-updater-summary-%s.html", request.ArtifactDir, request.Bundle), []byte(page.String())); err != nil {
 		return err
 	}
 
@@ -226,5 +226,5 @@ func writeArtifacts(request Request, updates []summary.Update, url string, gener
 	if err := summary.EncodeJSON(&encoded, report); err != nil {
 		return err
 	}
-	return summary.WriteArtifact(fmt.Sprintf("%s/image-updater-%s.json", request.ArtifactDir, request.Bundle), []byte(encoded.String()))
+	return summary.WriteArtifact(fmt.Sprintf("%s/image-updater-summary-%s.json", request.ArtifactDir, request.Bundle), []byte(encoded.String()))
 }

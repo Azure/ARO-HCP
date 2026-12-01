@@ -163,14 +163,14 @@ func TestRunPublishesBundle(t *testing.T) {
 		}
 	}
 
-	page, err := os.ReadFile(filepath.Join(request.ArtifactDir, "image-updater-control-plane.html"))
+	page, err := os.ReadFile(filepath.Join(request.ArtifactDir, "image-updater-summary-control-plane.html"))
 	if err != nil {
 		t.Fatalf("failed to read the card: %v", err)
 	}
 	if !strings.Contains(string(page), "pull/42") || !strings.Contains(string(page), "bundle <strong>control-plane</strong>") {
 		t.Fatalf("card does not carry the bundle and pull request: %s", page)
 	}
-	report, err := os.ReadFile(filepath.Join(request.ArtifactDir, "image-updater-control-plane.json"))
+	report, err := os.ReadFile(filepath.Join(request.ArtifactDir, "image-updater-summary-control-plane.json"))
 	if err != nil {
 		t.Fatalf("failed to read the report: %v", err)
 	}
@@ -196,12 +196,12 @@ func TestRunSkipsBundleWithoutChanges(t *testing.T) {
 	if publisher.called {
 		t.Fatalf("publication ran for an empty change set")
 	}
-	for _, name := range []string{"image-updater-control-plane.html", "image-updater-control-plane.json"} {
+	for _, name := range []string{"image-updater-summary-control-plane.html", "image-updater-summary-control-plane.json"} {
 		if _, err := os.Stat(filepath.Join(request.ArtifactDir, name)); err != nil {
 			t.Fatalf("no-change bundle did not write %s: %v", name, err)
 		}
 	}
-	report, err := os.ReadFile(filepath.Join(request.ArtifactDir, "image-updater-control-plane.json"))
+	report, err := os.ReadFile(filepath.Join(request.ArtifactDir, "image-updater-summary-control-plane.json"))
 	if err != nil {
 		t.Fatalf("failed to read the no-change report: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestRunSkipsBundleWithoutChanges(t *testing.T) {
 	if strings.Contains(string(report), "hypershift") {
 		t.Fatalf("no-change report reused the previous results file: %s", report)
 	}
-	page, err := os.ReadFile(filepath.Join(request.ArtifactDir, "image-updater-control-plane.html"))
+	page, err := os.ReadFile(filepath.Join(request.ArtifactDir, "image-updater-summary-control-plane.html"))
 	if err != nil {
 		t.Fatalf("failed to read the no-change card: %v", err)
 	}
