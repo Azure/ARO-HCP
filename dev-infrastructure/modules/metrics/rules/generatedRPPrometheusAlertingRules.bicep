@@ -756,6 +756,109 @@ resource arohcpNodepoolSloErrorAlerts 'Microsoft.AlertsManagement/prometheusRule
   }
 }
 
+resource arohcpNodepoolSloLatencyAlerts 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
+  name: 'arohcp_nodepool_slo_latency_alerts'
+  location: location
+  properties: {
+    interval: 'PT1M'
+    rules: [
+      {
+        actions: [
+          for g in actionGroups: {
+            actionGroupId: g
+            actionProperties: {
+              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.CorrelationId': '#$.annotations.correlationId#'
+            }
+          }
+        ]
+        alert: 'userJourneyNodePoolDeleteLatencyP95'
+        enabled: true
+        labels: {
+          component: 'slo'
+          long_window: '1h'
+          severity: '4'
+          slo: 'nodepool-latency'
+        }
+        annotations: {
+          correlationId: 'userJourneyNodePoolDeleteLatency/{{ $labels.cluster }}'
+          description: 'The p95 completed node pool delete latency on {{ $labels.cluster }} exceeded 37.5 minutes (2250s) over the last hour. Operations approaching the 50-minute deadline indicate degrading performance.'
+          info: 'The p95 completed node pool delete latency on {{ $labels.cluster }} exceeded 37.5 minutes (2250s) over the last hour. Operations approaching the 50-minute deadline indicate degrading performance.'
+          runbook_url: 'https://aka.ms/arohcp-runbook-nodepool'
+          summary: '{{ $labels.cluster }}: Node Pool delete p95 latency exceeds 37.5 minutes'
+          title: '{{ $labels.cluster }}: Node Pool delete p95 latency exceeds 37.5 minutes'
+        }
+        expression: '(latency:backend_resource_operation:p95_1h{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"} > 2250) unless on (subscription_id) internal_subscription:info'
+        for: 'PT5M'
+        severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
+      }
+      {
+        actions: [
+          for g in actionGroups: {
+            actionGroupId: g
+            actionProperties: {
+              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.CorrelationId': '#$.annotations.correlationId#'
+            }
+          }
+        ]
+        alert: 'userJourneyNodePoolDeleteLatencyP956h'
+        enabled: true
+        labels: {
+          component: 'slo'
+          long_window: '6h'
+          severity: '4'
+          slo: 'nodepool-latency'
+        }
+        annotations: {
+          correlationId: 'userJourneyNodePoolDeleteLatency/{{ $labels.cluster }}'
+          description: 'The p95 completed node pool delete latency on {{ $labels.cluster }} exceeded 37.5 minutes (2250s) over the last 6 hours. Sustained latency near the 50-minute deadline indicates degrading performance.'
+          info: 'The p95 completed node pool delete latency on {{ $labels.cluster }} exceeded 37.5 minutes (2250s) over the last 6 hours. Sustained latency near the 50-minute deadline indicates degrading performance.'
+          runbook_url: 'https://aka.ms/arohcp-runbook-nodepool'
+          summary: '{{ $labels.cluster }}: Node Pool delete p95 latency exceeds 37.5 minutes over 6h'
+          title: '{{ $labels.cluster }}: Node Pool delete p95 latency exceeds 37.5 minutes over 6h'
+        }
+        expression: '(latency:backend_resource_operation:p95_6h{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"} > 2250) unless on (subscription_id) internal_subscription:info'
+        for: 'PT30M'
+        severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
+      }
+      {
+        actions: [
+          for g in actionGroups: {
+            actionGroupId: g
+            actionProperties: {
+              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.CorrelationId': '#$.annotations.correlationId#'
+            }
+          }
+        ]
+        alert: 'userJourneyNodePoolDeleteLatencyP953d'
+        enabled: true
+        labels: {
+          component: 'slo'
+          long_window: '3d'
+          severity: '4'
+          slo: 'nodepool-latency'
+        }
+        annotations: {
+          correlationId: 'userJourneyNodePoolDeleteLatency/{{ $labels.cluster }}'
+          description: 'The p95 completed node pool delete latency on {{ $labels.cluster }} exceeded 37.5 minutes (2250s) over the last 3 days, indicating a sustained trend toward the 50-minute deadline.'
+          info: 'The p95 completed node pool delete latency on {{ $labels.cluster }} exceeded 37.5 minutes (2250s) over the last 3 days, indicating a sustained trend toward the 50-minute deadline.'
+          runbook_url: 'https://aka.ms/arohcp-runbook-nodepool'
+          summary: '{{ $labels.cluster }}: Node Pool delete p95 latency exceeds 37.5 minutes over 3d'
+          title: '{{ $labels.cluster }}: Node Pool delete p95 latency exceeds 37.5 minutes over 3d'
+        }
+        expression: '(latency:backend_resource_operation:p95_3d{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"} > 2250) unless on (subscription_id) internal_subscription:info'
+        for: 'PT6H'
+        severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
+      }
+    ]
+    scopes: [
+      azureMonitoring
+    ]
+  }
+}
+
 resource arohcpNodepoolSloWindowedErrorAlerts 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
   name: 'arohcp_nodepool_slo_windowed_error_alerts'
   location: location

@@ -7159,6 +7159,57 @@
         thresholds: []
         unsupported: ""
 - source: dev-infrastructure/modules/metrics/rules/generatedRPPrometheusAlertingRules.bicep
+  group: arohcp_nodepool_slo_latency_alerts
+  alert: userJourneyNodePoolDeleteLatencyP95
+  occurrence: 1
+  input: (latency:backend_resource_operation:p95_1h{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"} > 2250) unless on (subscription_id) internal_subscription:info
+  plan:
+    expression: (latency:backend_resource_operation:p95_1h{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"} > 2250) unless on (subscription_id) internal_subscription:info
+    conditions:
+      - expression: (latency:backend_resource_operation:p95_1h{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"} > 2250) unless on (subscription_id) (internal_subscription:info)
+        path: root/unless:left
+        queries:
+          - expression: (latency:backend_resource_operation:p95_1h{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"}) unless on (subscription_id) (internal_subscription:info)
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 2250
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedRPPrometheusAlertingRules.bicep
+  group: arohcp_nodepool_slo_latency_alerts
+  alert: userJourneyNodePoolDeleteLatencyP953d
+  occurrence: 1
+  input: (latency:backend_resource_operation:p95_3d{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"} > 2250) unless on (subscription_id) internal_subscription:info
+  plan:
+    expression: (latency:backend_resource_operation:p95_3d{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"} > 2250) unless on (subscription_id) internal_subscription:info
+    conditions:
+      - expression: (latency:backend_resource_operation:p95_3d{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"} > 2250) unless on (subscription_id) (internal_subscription:info)
+        path: root/unless:left
+        queries:
+          - expression: (latency:backend_resource_operation:p95_3d{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"}) unless on (subscription_id) (internal_subscription:info)
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 2250
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedRPPrometheusAlertingRules.bicep
+  group: arohcp_nodepool_slo_latency_alerts
+  alert: userJourneyNodePoolDeleteLatencyP956h
+  occurrence: 1
+  input: (latency:backend_resource_operation:p95_6h{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"} > 2250) unless on (subscription_id) internal_subscription:info
+  plan:
+    expression: (latency:backend_resource_operation:p95_6h{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"} > 2250) unless on (subscription_id) internal_subscription:info
+    conditions:
+      - expression: (latency:backend_resource_operation:p95_6h{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"} > 2250) unless on (subscription_id) (internal_subscription:info)
+        path: root/unless:left
+        queries:
+          - expression: (latency:backend_resource_operation:p95_6h{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"}) unless on (subscription_id) (internal_subscription:info)
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 2250
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedRPPrometheusAlertingRules.bicep
   group: arohcp_nodepool_slo_windowed_error_alerts
   alert: userJourneyNodePoolErrors1h
   occurrence: 1
@@ -12262,6 +12313,60 @@
           - expression: max by (cluster, environment, region, subscription_id, resource_id, resource_type, operation_type, phase) (max_over_time((((time() - backend_resource_operation_start_time_seconds{operation_type="update",resource_type=~".*nodepools"}) and backend_resource_operation_phase_info{operation_type="update",phase=~"accepted|provisioning|updating|deleting",resource_type=~".*nodepools"} == 1) > 7200)[6h:5m]))
             role: signal
         thresholds: []
+        unsupported: ""
+- source: observability/alerts/nodepool-slo-prometheusRule.yaml
+  group: arohcp_nodepool_slo_latency_alerts
+  alert: userJourneyNodePoolDeleteLatencyP95
+  occurrence: 1
+  input: |
+    latency:backend_resource_operation:p95_1h{resource_type=~".*nodepools", operation_type="delete", phase="succeeded"} > 2250
+  plan:
+    expression: latency:backend_resource_operation:p95_1h{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"} > 2250
+    conditions:
+      - expression: latency:backend_resource_operation:p95_1h{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"} > 2250
+        path: root
+        queries:
+          - expression: latency:backend_resource_operation:p95_1h{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"}
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 2250
+        unsupported: ""
+- source: observability/alerts/nodepool-slo-prometheusRule.yaml
+  group: arohcp_nodepool_slo_latency_alerts
+  alert: userJourneyNodePoolDeleteLatencyP953d
+  occurrence: 1
+  input: |
+    latency:backend_resource_operation:p95_3d{resource_type=~".*nodepools", operation_type="delete", phase="succeeded"} > 2250
+  plan:
+    expression: latency:backend_resource_operation:p95_3d{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"} > 2250
+    conditions:
+      - expression: latency:backend_resource_operation:p95_3d{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"} > 2250
+        path: root
+        queries:
+          - expression: latency:backend_resource_operation:p95_3d{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"}
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 2250
+        unsupported: ""
+- source: observability/alerts/nodepool-slo-prometheusRule.yaml
+  group: arohcp_nodepool_slo_latency_alerts
+  alert: userJourneyNodePoolDeleteLatencyP956h
+  occurrence: 1
+  input: |
+    latency:backend_resource_operation:p95_6h{resource_type=~".*nodepools", operation_type="delete", phase="succeeded"} > 2250
+  plan:
+    expression: latency:backend_resource_operation:p95_6h{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"} > 2250
+    conditions:
+      - expression: latency:backend_resource_operation:p95_6h{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"} > 2250
+        path: root
+        queries:
+          - expression: latency:backend_resource_operation:p95_6h{operation_type="delete",phase="succeeded",resource_type=~".*nodepools"}
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 2250
         unsupported: ""
 - source: observability/alerts/nodepool-slo-prometheusRule.yaml
   group: arohcp_nodepool_slo_windowed_error_alerts

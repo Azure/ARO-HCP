@@ -1000,6 +1000,143 @@ tests:
   - eval_time: 210m
     alertname: userJourneyNodePoolErrorsDegradation
 # ========================================
+# Latency alert tests
+# ========================================
+# The latency alerts use the p95 recording rules
+# (latency:backend_resource_operation:p95_1h), which compute
+# quantile(0.95, ltt - start_time) over succeeded operations whose
+# terminal transition landed within the 1h window. Each verb has its own
+# threshold (create 2700s, update 4050s, delete 2250s).
+#
+# Design: a single succeeded operation supplies the full p95 value
+# (quantile of a single value = that value). The for: 5m hold requires
+# the condition to be true for 5 consecutive minutes. We set the
+# completion time so the operation sits inside the 1h window for the
+# entire evaluation period.
+# ========================================
+# Latency positive: delete p95 above 37.5m threshold
+# ========================================
+# A single node pool delete completes at t=60m with duration 2400s (40m).
+# ltt=3600 (t=60m), start_time=1200 (t=20m), duration=3600-1200=2400s > 2250s.
+# At t=80m: time()=4800, time()-3600=1200 < 3600 ✓.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat-delete-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1x40"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat-delete-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 3600x40"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat-delete-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1200x40"
+  alert_rule_test:
+  # p95 = 2400s > 2250s, for: 5m satisfied by t=70m
+  - eval_time: 70m
+    alertname: userJourneyNodePoolDeleteLatencyP95
+    exp_alerts:
+    - exp_labels:
+        cluster: "mgmt-1"
+        component: slo
+        operation_type: "delete"
+        resource_type: "microsoft.redhatopenshift/hcpopenshiftclusters/nodepools"
+        phase: "succeeded"
+        severity: "4"
+        exclude_internal_subscriptions: "true"
+        slo: nodepool-latency
+        long_window: 1h
+      exp_annotations:
+        correlationId: "userJourneyNodePoolDeleteLatency/mgmt-1"
+        summary: "mgmt-1: Node Pool delete p95 latency exceeds 37.5 minutes"
+        description: "The p95 completed node pool delete latency on mgmt-1 exceeded 37.5 minutes (2250s) over the last hour. Operations approaching the 50-minute deadline indicate degrading performance."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+# ========================================
+# 6h latency alert tests
+# ========================================
+# The 6h latency alerts use latency:backend_resource_operation:p95_6h,
+# which computes quantile(0.95, ltt - start_time) over succeeded operations
+# whose terminal transition landed within the 6h window. Same thresholds as
+# the 1h tier but with for: 30m hold.
+#
+# Design: same as the 1h tests — a single succeeded operation supplies the
+# full p95 value. The for: 30m hold requires the condition to be true for
+# 30 consecutive minutes.
+# ========================================
+# 6h latency positive: delete p95 above 37.5m threshold
+# ========================================
+# A single node pool delete completes at t=60m with duration 2400s (40m).
+# ltt=3600 (t=60m), start_time=1200 (t=20m), duration=3600-1200=2400s > 2250s.
+# for: 30m satisfied at t=95m.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat6h-delete-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1x50"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat6h-delete-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 3600x50"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat6h-delete-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1200x50"
+  alert_rule_test:
+  # p95 = 2400s > 2250s, for: 30m satisfied by t=95m
+  - eval_time: 95m
+    alertname: userJourneyNodePoolDeleteLatencyP956h
+    exp_alerts:
+    - exp_labels:
+        cluster: "mgmt-1"
+        component: slo
+        operation_type: "delete"
+        resource_type: "microsoft.redhatopenshift/hcpopenshiftclusters/nodepools"
+        phase: "succeeded"
+        severity: "4"
+        exclude_internal_subscriptions: "true"
+        slo: nodepool-latency
+        long_window: 6h
+      exp_annotations:
+        correlationId: "userJourneyNodePoolDeleteLatency/mgmt-1"
+        summary: "mgmt-1: Node Pool delete p95 latency exceeds 37.5 minutes over 6h"
+        description: "The p95 completed node pool delete latency on mgmt-1 exceeded 37.5 minutes (2250s) over the last 6 hours. Sustained latency near the 50-minute deadline indicates degrading performance."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+# ========================================
+# 3d latency alert tests
+# ========================================
+# The 3d latency alerts use latency:backend_resource_operation:p95_3d,
+# which computes quantile(0.95, ltt - start_time) over succeeded operations
+# whose terminal transition landed within the 3d window. Same thresholds as
+# the 1h and 6h tiers but with for: 6h hold.
+#
+# Design: a single succeeded operation supplies the full p95 value. The
+# for: 6h hold requires the condition to be true for 6 hours (360 minutes).
+# We set the completion time so the operation sits inside the 3d window for
+# the entire evaluation period.
+# ========================================
+# 3d latency positive: delete p95 above 37.5m threshold
+# ========================================
+# start_time=0, ltt=2400 (duration=2400s > 2250s). for: 6h at t=365m.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat3d-delete-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="succeeded", cluster="mgmt-1"}'
+    values: "1x380"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat3d-delete-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="succeeded", cluster="mgmt-1"}'
+    values: "2400x380"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat3d-delete-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="succeeded", cluster="mgmt-1"}'
+    values: "0x380"
+  alert_rule_test:
+  # p95 = 2400s > 2250s, for: 6h satisfied by t=365m
+  - eval_time: 365m
+    alertname: userJourneyNodePoolDeleteLatencyP953d
+    exp_alerts:
+    - exp_labels:
+        cluster: "mgmt-1"
+        component: slo
+        operation_type: "delete"
+        resource_type: "microsoft.redhatopenshift/hcpopenshiftclusters/nodepools"
+        phase: "succeeded"
+        severity: "4"
+        exclude_internal_subscriptions: "true"
+        slo: nodepool-latency
+        long_window: 3d
+      exp_annotations:
+        correlationId: "userJourneyNodePoolDeleteLatency/mgmt-1"
+        summary: "mgmt-1: Node Pool delete p95 latency exceeds 37.5 minutes over 3d"
+        description: "The p95 completed node pool delete latency on mgmt-1 exceeded 37.5 minutes (2250s) over the last 3 days, indicating a sustained trend toward the 50-minute deadline."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+# ========================================
 # Test: Cross-phase stuck operations
 # ========================================
 # The phase follows the Cluster Service node pool state, not the operation verb,
