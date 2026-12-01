@@ -41,13 +41,14 @@ import (
 
 type initialExternalAuthPrefixCase struct {
 	policy           hcpsdk20240610preview.UsernameClaimPrefixPolicy
+	prefix           string
 	expectedUsername func(issuerURL, servicePrincipalID string) string
 }
 
 var _ = Describe("Customer", func() {
-	// Initial creation using Prefix is already covered by external_auth_create.go.
-	// Keep that coverage independent, and cover the policies that previously only
-	// appeared after an ExternalAuth update here.
+	// Test every username prefix policy when creating an ExternalAuth resource for
+	// the first time. In particular, NoPrefix must not rely on a policy transition,
+	// because that would miss initial-create API serialization regressions.
 	DescribeTable("should apply the requested username prefix policy when creating an external auth resource for the first time",
 		labels.MIContainers(1),
 		func(ctx context.Context, testCase initialExternalAuthPrefixCase) {
@@ -110,6 +111,13 @@ var _ = Describe("Customer", func() {
 			Expect(err).NotTo(HaveOccurred(), "failed to add client secret to Entra application registration")
 
 			issuerURL := fmt.Sprintf("https://login.microsoftonline.com/%s/v2.0", tc.TenantID())
+			usernameMapping := &hcpsdk20240610preview.UsernameClaimProfile{
+				Claim:        to.Ptr("sub"),
+				PrefixPolicy: to.Ptr(testCase.policy),
+			}
+			if testCase.prefix != "" {
+				usernameMapping.Prefix = to.Ptr(testCase.prefix)
+			}
 			externalAuth := hcpsdk20240610preview.ExternalAuth{
 				Properties: &hcpsdk20240610preview.ExternalAuthProperties{
 					Issuer: &hcpsdk20240610preview.TokenIssuerProfile{
@@ -118,11 +126,8 @@ var _ = Describe("Customer", func() {
 					},
 					Claim: &hcpsdk20240610preview.ExternalAuthClaimProfile{
 						Mappings: &hcpsdk20240610preview.TokenClaimMappingsProfile{
-							Username: &hcpsdk20240610preview.UsernameClaimProfile{
-								Claim:        to.Ptr("sub"),
-								PrefixPolicy: to.Ptr(testCase.policy),
-							},
-							Groups: &hcpsdk20240610preview.GroupClaimProfile{Claim: to.Ptr("groups")},
+							Username: usernameMapping,
+							Groups:   &hcpsdk20240610preview.GroupClaimProfile{Claim: to.Ptr("groups")},
 						},
 					},
 					Clients: []*hcpsdk20240610preview.ExternalAuthClientProfile{
@@ -173,7 +178,12 @@ var _ = Describe("Customer", func() {
 			gotUsernameMapping := getResponse.Properties.Claim.Mappings.Username
 			Expect(gotUsernameMapping.PrefixPolicy).NotTo(BeNil(), "got external auth username prefix policy was nil")
 			Expect(*gotUsernameMapping.PrefixPolicy).To(Equal(testCase.policy), "GET should preserve the requested username prefix policy")
-			Expect(gotUsernameMapping.Prefix).To(BeNil(), "GET should not return an explicit username prefix for policy %s", testCase.policy)
+			if testCase.prefix == "" {
+				Expect(gotUsernameMapping.Prefix).To(BeNil(), "GET should not return an explicit username prefix for policy %s", testCase.policy)
+			} else {
+				Expect(gotUsernameMapping.Prefix).NotTo(BeNil(), "GET should return the explicit username prefix for policy %s", testCase.policy)
+				Expect(*gotUsernameMapping.Prefix).To(Equal(testCase.prefix), "GET should preserve the explicit username prefix")
+			}
 
 			By("obtaining an Entra OIDC token")
 			Expect(tc.TenantID()).NotTo(BeEmpty(), "tenant ID must not be empty for OIDC authentication")
@@ -232,6 +242,14 @@ var _ = Describe("Customer", func() {
 				policy: hcpsdk20240610preview.UsernameClaimPrefixPolicyNoPrefix,
 				expectedUsername: func(_ string, servicePrincipalID string) string {
 					return servicePrincipalID
+				},
+			}),
+		Entry("with an explicit Prefix", labels.RequireNothing, labels.High, labels.Positive, labels.AroRpApiCompatible,
+			initialExternalAuthPrefixCase{
+				policy: hcpsdk20240610preview.UsernameClaimPrefixPolicyPrefix,
+				prefix: "initial-",
+				expectedUsername: func(_ string, servicePrincipalID string) string {
+					return "initial-" + servicePrincipalID
 				},
 			}),
 		Entry("with None", labels.RequireNothing, labels.High, labels.Positive, labels.AroRpApiCompatible,
