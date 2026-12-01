@@ -204,7 +204,7 @@ defaults:
     image:
       registry: mcr.microsoft.com
       repository: aks/msi-acrpull
-      digest: sha256:267697be88449eb020f149c98e0bff9dc4d9d2acdbc2cb993209030fc9eb6972 # v1.31.3 (2026-11-04 18:57)
+      digest: sha256:f121af0009b72c06935b609a701e1ec900deb52e0076d6beb98226fc061dbde3 # v1.31.4 (2026-11-19 16:53)
   # AKS Runtime Image
   aksCommandRuntime:
     image:
@@ -352,7 +352,7 @@ defaults:
     providerImage:
       registry: mcr.microsoft.com
       repository: oss/v2/azure/secrets-store/provider-azure
-      digest: sha256:53e35fba301a1d015794c8158185e735e09518ff451b049075614368d29e3755 # v1.8.2 (2026-11-16 09:05)
+      digest: sha256:33b2efc3a2c9d2139e47c7055c208b6720ba595cc9187adb60fb0ed8e34b2ecd # v1.8.2 (2026-11-25 15:24)
     k8s:
       namespace: secret-sync-controller
       serviceAccountName: secrets-store-sync-controller-manager
