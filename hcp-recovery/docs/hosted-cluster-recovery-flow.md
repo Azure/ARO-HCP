@@ -15,7 +15,7 @@ backup based on incident time or determine whether its contents are application-
 | Component | Responsibility | Persistent progress |
 |---|---|---|
 | Admin API, service cluster | Accept a backup ID, reject concurrent recovery/deletion, assign a positive integer recovery ID. | Append to Cosmos `ServiceProviderCluster.spec.recoveryRequests`. |
-| Backend `Recovery` controller | Pause backup schedules, submit the management-cluster operation through kube-applier, mirror its terminal outcome, and resume schedules on success. | `ServiceProviderCluster.status.recoveries` and `spec.backupScheduleState`. |
+| Backend `Recovery` controller | Pause backup schedules, submit the operation through kube-applier, mirror its outcome, and restore schedule policy on success. | `ServiceProviderCluster.status.recoveries` and `spec.backupScheduleState`. |
 | Backend `BackupSchedule` controller and kube-applier | Apply desired Schedule/HCPRecovery resources and report observed resources through ReadDesires. | Cosmos ApplyDesires/ReadDesires; Kubernetes resources on the management cluster. |
 | Management-cluster `HCPRecovery` controller | Quiesce the control plane, restore volumes, rebuild etcd, verify, and resume HyperShift. | `HCPRecovery.status.phase`, conditions, snapshot details, and timestamps. |
 | Velero and short-lived recovery Pods | Perform volume restoration and the filesystem/etcd operations. | Velero Restore status and Pod status/termination messages. |
@@ -64,22 +64,27 @@ sequenceDiagram
     MC-->>KA: Observe HCPRecovery status
     KA->>RD: Mirror observed HCPRecovery content
     RD-->>Recovery: HCPRecovery content
-    Recovery->>SPC: Record InProgress while CR is nonterminal
-    Recovery->>KA: Purge the acknowledged HCPRecovery ApplyDesire
-    alt HCPRecovery Completed
-        Recovery->>SPC: Set backupScheduleState Enabled
-        BackupSchedule->>KA: Reconcile schedules subject to global configuration
-        KA->>MC: Clear Velero Schedule pause
-        KA-->>Recovery: Schedule ReadDesires observed unpaused
+    alt HCPRecovery nonterminal
+        Recovery->>SPC: Record InProgress and keep observing
+    else HCPRecovery Completed
+        Recovery->>SPC: Record InProgress and set backupScheduleState Enabled
+        BackupSchedule->>KA: Reconcile schedules under deployment policy and cluster override
+        KA->>MC: Apply effective pause state
+        KA-->>Recovery: All Schedule ReadDesires match policy
         Recovery->>SPC: Record Completed and completedAt
-    else HCPRecovery Failed
+    else HCPRecovery Failed or confirmed gone while InProgress
         Recovery->>SPC: Record Failed and completedAt, keep schedules disabled
     end
+    Note over Recovery,KA: Once InProgress or terminal, purge the Successful ApplyDesire on a subsequent pass
     Operator->>Admin: GET cluster restore with ID
     Admin->>SPC: Read request and backend progress
     Admin->>RD: Read observed HCPRecovery, if available
     Admin-->>Operator: Recovery state, timestamps, and observed CR status
 ```
+
+The same handoff as a rendered diagram:
+[Full PNG](images/recovery-request-flow.png) · [Graphviz source](images/recovery-request-flow.dot)
+(regenerate with `bash hcp-recovery/docs/images/render.sh`).
 
 The routes are `POST` and `GET` on the admin HCP resource's `/restore` suffix;
 GET reports one recovery with `?ID=<id>` or lists all recoveries newest first without it;
@@ -89,12 +94,14 @@ desires were ensured, not that Kubernetes creation has already been observed.
 `recoveryState` is the backend's coarse state. GET also returns the last observed CR
 `status` once available; its absence means there is no observation to report, not that recovery failed.
 
-`recoveryState` **lags** `status.phase`. On an observed `Completed` CR the backend first
-sets the per-cluster backup setting back to `Enabled` and keeps the recovery `InProgress`;
-it records `Completed` only once every configured schedule has been observed unpaused on
-the management cluster, the mirror image of the pause gate it waits on before submitting.
-A deployment-wide pause that the cluster's backup schedule override does not lift therefore
-holds the recovery at `InProgress` even though the restore itself is finished.
+`recoveryState` can lag `status.phase`. When the CR reports `Completed`, the backend
+sets `spec.backupScheduleState=Enabled` and records `InProgress`. It records `Completed`
+only when every configured Velero Schedule has a successful ReadDesire showing the
+expected name, namespace, and `spec.paused` value. **Completed does not necessarily
+mean backups are running.** Under the [schedule policy](../../backend/pkg/controllers/cluster/backups/config.go),
+a deployment-wide `Disabled` setting keeps schedules paused unless the cluster has
+`BackupScheduleOverride=Enabled`. Before submission, the per-cluster `Disabled`
+setting always forces a pause, even with that override.
 
 The backend creates the CR in `hcp-recovery`, named
 `<hosted-cluster-namespace>-<recovery-id>`, distinct from the API's integer `id`.
@@ -118,14 +125,15 @@ cannot resurrect it.
 That also changes what a vanished CR means. While a recovery is `InProgress`, a
 recovery ReadDesire that kube-applier reports `Successful` with **no** kubeContent means
 the HCPRecovery is gone from the management cluster. The backend cannot resubmit — the
-ApplyDesire is already purged and the etcd volumes may be half-rewritten — so it records
-`Failed` and leaves backup schedules disabled.
+delivery is already acknowledged and the etcd volumes may be half-rewritten — so it records
+`Failed` and disables backup schedules. A missing ReadDesire is not proof of deletion:
+the backend ensures the observer again without resubmitting the CR.
 
-Cluster deletion cancels a recovery rather than waiting for it. The backend replaces
-the recovery ApplyDesire with a `Delete` desire built from the ReadDesire's persisted
-target, and retires the ReadDesire only after kube-applier confirms the HCPRecovery is
-gone. Deleting a cluster mid-recovery therefore removes the CR while the control plane
-may still be paused and scaled down.
+Cluster deletion cancels a recovery rather than waiting for it. The backend requests
+deletion through the existing ApplyDesire or, if already purged, builds a `Delete`
+desire from the ReadDesire's persisted target. After kube-applier reports
+`SuccessfullyDeleted`, the backend removes the ReadDesire before purging the delete
+desire. The control plane may still be paused and scaled down.
 
 Sources: [admin handlers](../../admin/server/handlers/hcp/restore.go),
 [route registration](../../admin/server/server/admin.go),
@@ -143,7 +151,7 @@ the controller and CRD enforce forward-only transitions.
 ```mermaid
 flowchart TD
     New["HCPRecovery created: phase unset"] --> Preparing
-    Preparing["Preparing<br/>Validate inputs; capture etcd runtime<br/>Request pause; check both HyperShift reconcilers<br/>Scale KAS and etcd to zero; delete PVCs; verify quiescence"]
+    Preparing["Preparing<br/>Validate inputs; wait for NoConflictingRecovery<br/>Request pause; check both HyperShift reconcilers<br/>Scale KAS and etcd to zero; delete PVCs; verify quiescence"]
     Preparing -->|"Live safety checks pass"| Restoring
     Restoring["Restoring<br/>Create Velero Restore; wait for Completed<br/>Stop restored etcd Pods; distribute one canonical snapshot<br/>Rebuild every member; remove recovery Pods"]
     Restoring -->|"Members rebuilt; volumes released"| Resuming
@@ -156,6 +164,10 @@ flowchart TD
     Failed["Failed<br/>completedAt set; reap this recovery's worker Pods<br/>WorkerPodsCleanedUp=True; no further reconciliation"]
 ```
 
+The pipeline with its gates and selected failure paths, including the etcd rebuild
+covered in [section 3](#3-how-one-snapshot-becomes-one-etcd-cluster):
+[Full PNG](images/etcd-recovery-deep-dive.png) · [Graphviz source](images/etcd-recovery-deep-dive.dot)
+
 ### Phase gates and the reasons for them
 
 | Phase | Ordered work and exit gate |
@@ -163,8 +175,7 @@ flowchart TD
 | `Preparing` | Validate the backup and target, then confirm no other recovery is still working on this control plane and nothing it left behind still holds the etcd volumes (`NoConflictingRecovery`, see [below](#a-recovery-will-not-start-on-a-control-plane-another-one-has-not-finished-with)). Then request the HostedCluster pause. Check both HyperShift reconcilers before scaling `deployment/kube-apiserver` and then `statefulset/etcd` to zero. Wait for zero reported replicas, delete PVCs labeled `app=etcd`, and verify quiescence against the live API. See the [preparation gates](#preparation-gates) below. |
 | `Restoring` | Persist `<recovery-name>` as `status.restoreName` before creating the Restore in `velero`. Request `restorePVs=true`, `existingResourcePolicy=update`, resource kinds `pvc`, `pv`, `statefulsets`, and a 15-minute item-operation timeout. Wait for Velero `Completed`; `Failed`, `FailedValidation`, or `PartiallyFailed` fail the recovery. Velero brings the StatefulSet back at its backed-up size, allowing WaitForFirstConsumer volume binding/restoration. Scale etcd to zero **again** and confirm `app=etcd` Pods are absent from cache and live API. Create `etcd-holder-0/1/2`, each mounting its own `data-etcd-N` claim, and wait for Ready. A holder or restore Pod already occupying one of those fixed names that this recovery did not create — or that runs a command this controller would not run — is deleted and recreated rather than adopted, surfacing `EtcdHolderStalePod` or `EtcdRestoreStalePod`. Run the snapshot transfer Pod; require success and persist `status.etcdSnapshot` and `EtcdSnapshotDistributed=True`. Delete holders and confirm absence, then create `etcd-restore-0/1/2` to rebuild every member. Require all three Pods to succeed, record `EtcdSnapshotRestored=True`, and delete them. Advance only after the restore Pods are absent. KAS remains down and the HostedCluster paused throughout. |
 | `Resuming` | Set etcd replicas directly to **three**, not 1, then 2, then 3. Require three Ready etcd Pods (`EtcdScaledUp=True`), then run the health-check Pod. Record `EtcdHealthy=True` only on success and request health-check Pod cleanup. Only then clear the HostedCluster pause with a merge patch setting `pausedUntil=null` and record `HostedClusterUnpaused=True`. Wait for HostedCluster conditions `EtcdAvailable=True` and `Available=True`, then set `HealthChecked=True`, phase `Completed`, and `completedAt`. HyperShift, not this controller, brings KAS and its dependents back. |
-
-| `Failed` | Delete every Pod labelled with this recovery's name — `snapshot-transfer` and `etcd-health-check` in the controller's namespace, then `etcd-holder-N` and `etcd-restore-N` in the control-plane namespace — one per pass, and record `WorkerPodsCleanedUp=True` once none remain. No other work: the phase does not advance, nothing is unpaused, and nothing is retried. |
+| `Failed` | Delete this recovery's transfer and health-check Pods, then its holder and restore Pods, one per pass. Record `WorkerPodsCleanedUp=True` once none remain. Cleanup can retry; the restore does not restart or roll back. |
 
 These are three active phases, plus terminal `Completed` and `Failed`. The volume,
 snapshot, and health operations remain ordered steps within their phase; their
@@ -180,7 +191,10 @@ reconciliations do not undo startup by replaying the post-Velero scale-down.
    (case-insensitive). The backup must include exactly the HostedCluster and
    control-plane namespaces; `excludedNamespaces` must not contain either name or `*`.
    For a customer-managed key (CMK), validate the observed active key as described below.
-2. Patch **only the HostedCluster** to `spec.pausedUntil="true"`.
+2. Wait for [`NoConflictingRecovery=True`](../pkg/controller/conflicting_recovery.go).
+   An active recovery or one still cleaning up blocks this step. Remove leftover
+   holder and restore Pods from finished or missing recoveries before proceeding.
+3. Patch **only the HostedCluster** to `spec.pausedUntil="true"`.
    Look up the same-named HostedControlPlane in `spec.controlPlaneNamespace`.
    If either object reports `ReconciliationActive=True`, record
    `HostedClusterPaused=False` with reason `HostedClusterPausePending` and wait
@@ -188,7 +202,7 @@ reconciliations do not undo startup by replaying the post-Velero scale-down.
    triggers a retry; a missing, `Unknown`, or `False` **condition** on an existing
    object does not block this check. Two explicit `False` acknowledgements are
    not required.
-3. Before entering `Restoring`, require no KAS/etcd Pods or etcd PVCs in either
+4. Before entering `Restoring`, require no KAS/etcd Pods or etcd PVCs in either
    cache or live lists. Also re-read the HostedCluster pause field, the
    HostedControlPlane's `ReconciliationActive` condition, and both workloads'
    desired and reported replica counts from the API. A live active HostedControlPlane
@@ -261,8 +275,8 @@ sequenceDiagram
         T->>T: Verify staged SHA-256
     end
     loop Each noncanonical holder needing a copy
-        T->>H12: Stream to backup.db.copy, then rename to backup.db
-        T->>H12: Verify copied checksum
+        T->>H12: Stream to backup.db.copy
+        T->>H12: Verify copied checksum before renaming to backup.db
     end
     T->>H0: Verify final SHA-256 and revision
     T->>H12: Verify final SHA-256 and revision
@@ -271,6 +285,7 @@ sequenceDiagram
     C->>H0: Delete holder
     C->>H12: Delete holders
     Note over C,R: Wait until holders are absent before reusing volumes
+    C->>T: Request transfer Pod deletion without waiting for absence
     C->>R: Create one offline restore Pod per PVC
     R->>R: Remove old data, etcdutl restore with shared membership
     R->>R: Check member directory exists, consume backup.db
@@ -288,6 +303,10 @@ sequenceDiagram
     HC-->>C: EtcdAvailable=True and Available=True
     C->>C: Mark Completed
 ```
+
+The `Restoring` band of
+[Full PNG](images/etcd-recovery-deep-dive.png) · [Graphviz source](images/etcd-recovery-deep-dive.dot)
+carries the same sequence alongside the phases either side of it.
 
 ### Worker contracts
 
@@ -360,12 +379,14 @@ flowchart TD
     Terminal -->|"Completed"| Stop["No recovery actions"]
     Terminal -->|"Failed"| Reap["Reap this recovery's worker Pods<br/>until WorkerPodsCleanedUp=True"]
     Terminal -->|"No"| Step["Run ordered steps for current phase"]
-    Reap --> Wait
+    Reap -->|"Cleanup pending"| Wait
+    Reap -->|"Cleanup recorded"| Stop
     Step -->|"Mutation or status write"| Wait["Return; observe next event"]
     Step -->|"Waiting for resource change"| Wait
     Step -->|"API/cache error"| Retry["Set diagnostic condition if changed<br/>Otherwise return error for rate-limited retry"]
     Retry --> Queue
-    Step -->|"Permanent error in any phase"| Fail["Set Failed and completedAt<br/>Stop automatic recovery"]
+    Step -->|"Permanent error in any active phase"| Fail["Set Failed and completedAt<br/>Stop the restore pipeline"]
+    Fail --> Wait
     Wait --> Event
 ```
 
@@ -381,7 +402,7 @@ enqueue a recovery: the handlers use the following scopes and filters.
 
 | Resource | Watch scope | What enqueues a recovery |
 |---|---|---|
-| HCPRecovery | Controller namespace | Add, update (including status), or delete, keyed by namespace/name. |
+| HCPRecovery | Controller namespace | Adds, updates (including status), and deletes enqueue the recovery and others targeting the same control-plane namespace. |
 | HostedCluster / HostedControlPlane | All namespaces | HostedCluster updates; HostedControlPlane adds, updates, and deletes. Both use the recovery index on HostedCluster and control-plane namespaces. |
 | Deployment / StatefulSet | All namespaces | Deployment adds, or updates where desired or reported replicas change; `etcd` StatefulSet updates when desired, reported, or ready replicas change. Other StatefulSets are ignored. |
 | Pod / PVC | All namespaces | Updates and deletes. KAS, etcd, holder, and restore Pods map by namespace; transfer and health Pods map by recovery-name label. PVC events map by namespace. |
@@ -408,7 +429,7 @@ be running if the health gate failed. The backend keeps backup schedules disable
 failure. Diagnose the last condition and resource state before planning another attempt;
 do not reset phase or delete the CR as a substitute for cleanup.
 
-**Worker Pods are reaped on failure.** A permanent error stops the pipeline where it
+**[Worker Pods are reaped on failure](../pkg/controller/failed.go).** A permanent error stops the pipeline where it
 stood, so the step that would have deleted the current stage's worker Pods never runs.
 The `Failed` phase therefore runs one more step of its own: it deletes every Pod
 labelled with this recovery's name — `snapshot-transfer` and `etcd-health-check` in the
@@ -447,16 +468,15 @@ no owner reference they outlive even deletion of the recovery that made them. Ad
 a previous attempt's `etcd-restore-N` would otherwise fail the new recovery with the
 old one's error.
 
-One residual remains: a new HCPRecovery that reused a previous one's *name* would still
-adopt its Pods. Recovery names are `<hostedClusterNamespace>-<recoveryID>` with a
-monotonic ID, so this requires an operator to re-apply an identical desire.
+Reusing a recovery name could still cause matching cross-namespace holder or restore
+Pods to be adopted. Transfer and health-check Pods must also match the new CR's UID.
 
 ## A recovery will not start on a control plane another one has not finished with
 
 The admin API rejects a second recovery while one is in flight, but it gates on the
-Cosmos recovery state, and that goes terminal the moment this controller reports phase
-`Failed` — which is *before* the `Failed` phase reaps the worker Pods the stopped
-pipeline left running. The admin API also runs on the service cluster against Cosmos,
+Cosmos recovery state. The backend can observe `Failed` and record it in Cosmos
+*before* the management-cluster controller finishes cleaning up worker Pods.
+The admin API also runs on the service cluster against Cosmos,
 with no view of Pods or volumes here. So `Preparing` has its own gate,
 `NoConflictingRecovery`, which runs after input validation (an unusable backup still
 fails fast) and before the pause (nothing destructive happens behind it).
@@ -498,6 +518,10 @@ Start with `GET /restore?ID=<id>` on the admin HCP resource. Look at
 `recoveryState` for the backend handoff, then `status.phase` and each condition's
 `reason` and `message` for the management-cluster step. The status in this response
 is a mirrored observation, not a live Kubernetes read.
+
+The [mgmt-agent resource watcher](../../mgmt-agent/pkg/controller/resourcewatcher.go)
+also logs HCPRecovery events as `resource event` with the namespace, name, and
+object. These logs are for diagnosis; kube-applier supplies the admin API's observation.
 
 With the management-cluster context selected, list the HCPRecoveries to find the
 HostedCluster namespace for the target cluster resource ID. Set `RECOVERY_ID` to
