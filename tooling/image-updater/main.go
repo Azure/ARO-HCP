@@ -65,6 +65,7 @@ checking for new image versions and updating configuration files accordingly.`,
 	for _, newCommand := range []func() (*cobra.Command, error){
 		cmd.NewValidateCommand,
 		cmd.NewSummaryCommand,
+		cmd.NewReleaseCommand,
 	} {
 		subcommand, err := newCommand()
 		if err != nil {

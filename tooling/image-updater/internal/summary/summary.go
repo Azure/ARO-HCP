@@ -21,7 +21,12 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
+
+	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/output"
 )
 
 // Update describes one component's resolved digest.
@@ -170,4 +175,82 @@ func RenderMarkdown(out io.Writer, report Report) error {
 // markdownCell escapes a table cell value.
 func markdownCell(value string) string {
 	return strings.ReplaceAll(value, "|", "\\|")
+}
+
+// WriteArtifact replaces path atomically, so a failed write leaves the previous
+// artifact intact.
+func WriteArtifact(path string, content []byte) error {
+	directory := filepath.Dir(path)
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		return fmt.Errorf("create the artifact directory: %w", err)
+	}
+	temporary, err := os.CreateTemp(directory, "."+filepath.Base(path)+".*")
+	if err != nil {
+		return fmt.Errorf("create the temporary artifact: %w", err)
+	}
+	defer os.Remove(temporary.Name())
+	if _, err := temporary.Write(content); err != nil {
+		temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(temporary.Name(), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(temporary.Name(), path); err != nil {
+		return fmt.Errorf("replace %s: %w", path, err)
+	}
+	return nil
+}
+
+// ReadUpdates parses the update results file into summary updates.
+func ReadUpdates(path string) ([]Update, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read the update results %s: %w", path, err)
+	}
+	var results []output.UpdateResult
+	if err := json.Unmarshal(data, &results); err != nil {
+		return nil, fmt.Errorf("parse the update results %s: %w", path, err)
+	}
+	updates := make([]Update, 0, len(results))
+	for _, result := range results {
+		updates = append(updates, Update{
+			Name:      result.Name,
+			OldDigest: result.OldDigest,
+			NewDigest: result.NewDigest,
+			Tag:       result.Tag,
+			Date:      result.Date,
+			Status:    result.Status,
+		})
+	}
+	return updates, nil
+}
+
+// ChangedComponents counts the reported components that changed.
+func ChangedComponents(updates []Update) int {
+	changed := 0
+	for _, update := range updates {
+		if update.Status != "unchanged" {
+			changed++
+		}
+	}
+	return changed
+}
+
+// PullRequestFromURL derives the pull request identity from its URL.
+func PullRequestFromURL(url string) PullRequest {
+	if url == "" {
+		return PullRequest{}
+	}
+	number := 0
+	trimmed := strings.TrimSuffix(url, "/")
+	if index := strings.LastIndex(trimmed, "/"); index >= 0 {
+		if parsed, err := strconv.Atoi(trimmed[index+1:]); err == nil {
+			number = parsed
+		}
+	}
+	return PullRequest{Number: number, URL: url}
 }

@@ -6,6 +6,7 @@ A tool that automatically fetches the latest container image digests from regist
 
 - [Quick Start](#quick-start)
 - [Bundle Partition](#bundle-partition)
+- [Releasing One Bundle](#releasing-one-bundle)
 - [Run Summary](#run-summary)
 - [Supported Registries](#supported-registries)
 - [How It Works](#how-it-works)
@@ -122,6 +123,42 @@ The receipt is optional: generate the body before publishing with
 links an existing pull request, and `--job-url` links the run that produced the
 card. The markdown body lists only changed components; the HTML and JSON
 artifacts keep the complete result set.
+
+## Releasing One Bundle
+
+`image-updater release` publishes a single bundle as its own pull request. It
+resets the checkout to the base commit, resolves only the bundle's components,
+runs the repository render targets, publishes on the bundle branch and writes
+the bundle card and JSON report.
+
+Run from `tooling/image-updater`, because the target paths in the configuration
+are relative to that directory; `--repo` points at the checkout root used for
+git and the render targets:
+
+```bash
+cd tooling/image-updater
+./image-updater release \
+  --config config.yaml \
+  --bundle control-plane \
+  --repo ../.. \
+  --base main \
+  --base-commit "$(git rev-parse HEAD)" \
+  --head-repo Azure/ARO-HCP \
+  --app-id-file /path/app-id \
+  --app-key-file /path/app-key \
+  --artifact-dir "${ARTIFACT_DIR}"
+```
+
+The command resets the checkout and removes untracked files under `config/`,
+`tooling/image-updater/` and the helm fixture paths, so each bundle starts
+clean; do not point it at a checkout with untracked work in those paths. Target
+paths are resolved against the process working directory and must resolve inside
+`--repo`; the command refuses a configuration that points outside the checkout.
+
+Defaults derive from the bundle: branch `bot/image-updater-<bundle>`, marker
+`<!-- aro-hcp-image-updater-<bundle> -->`, title and commit message
+`chore: update <bundle> image digests`. Use `--token-file` instead of the App
+credentials, and `--dry-run` to commit locally without publishing.
 
 ## Supported Registries
 

@@ -21,10 +21,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/clients"
 	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/config"
 	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/updater"
-	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/yaml"
 )
 
 // RawUpdateOptions contains the raw command-line input
@@ -174,50 +172,9 @@ func (o *RawUpdateOptions) Validate(ctx context.Context) (*ValidatedUpdateOption
 	}, nil
 }
 
-// Complete creates all necessary clients and resources for execution and returns a ready-to-execute Updater
+// Complete creates the registry clients, YAML editors and updater for the configuration.
 func (v *ValidatedUpdateOptions) Complete(_ context.Context) (*updater.Updater, error) {
-
-	// Create registry clients - one client per registry+auth combination
-	// Key format: "registry:useAuth" (e.g., "quay.io:true", "quay.io:false")
-	registryClients := make(map[string]clients.RegistryClient)
-	for _, imageConfig := range v.Config.Images {
-		registry, _, err := imageConfig.Source.ParseImageReference()
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse image reference: %w", err)
-		}
-
-		// Determine useAuth for this specific image - default to false if not specified
-		useAuth := false
-		if imageConfig.Source.UseAuth != nil {
-			useAuth = *imageConfig.Source.UseAuth
-		}
-
-		// Create a unique key for this registry+auth combination
-		clientKey := fmt.Sprintf("%s:%t", registry, useAuth)
-		if _, exists := registryClients[clientKey]; !exists {
-			client, err := clients.NewRegistryClient(registry, useAuth)
-			if err != nil {
-				return nil, fmt.Errorf("failed to create registry client for %s (useAuth=%t): %w", registry, useAuth, err)
-			}
-			registryClients[clientKey] = client
-		}
-	}
-
-	// Initialize YAML editors for target files
-	yamlEditors := make(map[string]yaml.EditorInterface)
-	for _, imageConfig := range v.Config.Images {
-		for _, target := range imageConfig.Targets {
-			if _, exists := yamlEditors[target.FilePath]; !exists {
-				editor, err := yaml.NewEditor(target.FilePath)
-				if err != nil {
-					return nil, fmt.Errorf("failed to create YAML editor for %s: %w", target.FilePath, err)
-				}
-				yamlEditors[target.FilePath] = editor
-			}
-		}
-	}
-
-	return updater.New(v.Config, v.DryRun, v.ForceUpdate, registryClients, yamlEditors, v.OutputFile, v.OutputFormat), nil
+	return buildUpdater(v.Config, v.DryRun, v.ForceUpdate, v.OutputFile, v.OutputFormat)
 }
 
 // validateConfig ensures the configuration is complete and valid

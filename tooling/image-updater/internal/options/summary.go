@@ -20,13 +20,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/output"
 	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/summary"
 )
 
@@ -118,7 +116,7 @@ type CompletedSummaryOptions struct {
 
 // Complete reads the run artifacts into a summary report.
 func (v *ValidatedSummaryOptions) Complete(_ context.Context) (*CompletedSummaryOptions, error) {
-	updates, err := readUpdates(v.UpdatesPath)
+	updates, err := summary.ReadUpdates(v.UpdatesPath)
 	if err != nil {
 		return nil, err
 	}
@@ -131,12 +129,7 @@ func (v *ValidatedSummaryOptions) Complete(_ context.Context) (*CompletedSummary
 	if v.Prebuilt {
 		templatizeSource = "prebuilt from the image"
 	}
-	updated := 0
-	for _, update := range updates {
-		if update.Status != "unchanged" {
-			updated++
-		}
-	}
+	updated := summary.ChangedComponents(updates)
 
 	return &CompletedSummaryOptions{completedSummaryOptions: &completedSummaryOptions{
 		Report: summary.Report{
@@ -163,7 +156,7 @@ func (c *CompletedSummaryOptions) Run() error {
 		if err := summary.RenderHTML(&page, c.Report); err != nil {
 			return err
 		}
-		if err := writeArtifact(c.Output, page.Bytes()); err != nil {
+		if err := summary.WriteArtifact(c.Output, page.Bytes()); err != nil {
 			return fmt.Errorf("write the HTML summary: %w", err)
 		}
 	}
@@ -173,7 +166,7 @@ func (c *CompletedSummaryOptions) Run() error {
 		if err := summary.RenderMarkdown(&body, c.Report); err != nil {
 			return err
 		}
-		if err := writeArtifact(c.BodyOut, body.Bytes()); err != nil {
+		if err := summary.WriteArtifact(c.BodyOut, body.Bytes()); err != nil {
 			return fmt.Errorf("write the pull request body: %w", err)
 		}
 	}
@@ -185,44 +178,18 @@ func (c *CompletedSummaryOptions) Run() error {
 	if err := summary.EncodeJSON(&encoded, c.Report); err != nil {
 		return err
 	}
-	if err := writeArtifact(c.JSONOut, encoded.Bytes()); err != nil {
+	if err := summary.WriteArtifact(c.JSONOut, encoded.Bytes()); err != nil {
 		return fmt.Errorf("write the JSON summary: %w", err)
 	}
 
 	return nil
 }
 
-// readUpdates parses the update results file.
-func readUpdates(path string) ([]summary.Update, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read the update results %s: %w", path, err)
-	}
-
-	var results []output.UpdateResult
-	if err := json.Unmarshal(data, &results); err != nil {
-		return nil, fmt.Errorf("parse the update results %s: %w", path, err)
-	}
-
-	updates := make([]summary.Update, 0, len(results))
-	for _, result := range results {
-		updates = append(updates, summary.Update{
-			Name:      result.Name,
-			OldDigest: result.OldDigest,
-			NewDigest: result.NewDigest,
-			Tag:       result.Tag,
-			Date:      result.Date,
-			Status:    result.Status,
-		})
-	}
-	return updates, nil
-}
-
 // readPullRequest reads the published pull request from the receipt, or falls
 // back to an explicit URL before the run has published anything.
 func readPullRequest(receiptPath, url string) (summary.PullRequest, error) {
 	if receiptPath == "" {
-		return pullRequestFromURL(url), nil
+		return summary.PullRequestFromURL(url), nil
 	}
 
 	data, err := os.ReadFile(receiptPath)
@@ -239,47 +206,4 @@ func readPullRequest(receiptPath, url string) (summary.PullRequest, error) {
 	}
 
 	return summary.PullRequest{Number: receipt.Number, URL: receipt.URL, HeadSHA: receipt.HeadSHA}, nil
-}
-
-// pullRequestFromURL builds the pull request identity from a URL.
-func pullRequestFromURL(url string) summary.PullRequest {
-	if url == "" {
-		return summary.PullRequest{}
-	}
-	number := 0
-	if _, err := fmt.Sscanf(url[strings.LastIndex(url, "/")+1:], "%d", &number); err != nil {
-		number = 0
-	}
-	return summary.PullRequest{Number: number, URL: url}
-}
-
-// writeArtifact replaces path atomically, so a failed write leaves the
-// previous artifact intact.
-func writeArtifact(path string, content []byte) error {
-	directory := filepath.Dir(path)
-	if err := os.MkdirAll(directory, 0o755); err != nil {
-		return fmt.Errorf("create the artifact directory: %w", err)
-	}
-
-	temporary, err := os.CreateTemp(directory, "."+filepath.Base(path)+".*")
-	if err != nil {
-		return fmt.Errorf("create the temporary artifact: %w", err)
-	}
-	defer os.Remove(temporary.Name())
-
-	if _, err := temporary.Write(content); err != nil {
-		temporary.Close()
-		return err
-	}
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(temporary.Name(), 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(temporary.Name(), path); err != nil {
-		return fmt.Errorf("replace %s: %w", path, err)
-	}
-
-	return nil
 }
