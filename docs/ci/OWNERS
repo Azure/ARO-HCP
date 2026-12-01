@@ -1,0 +1,4 @@
+filters:
+  '^hypershift-v2-presubmit\.md$':
+    approvers:
+    - hypershift-approvers
