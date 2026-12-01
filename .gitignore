@@ -53,3 +53,6 @@ timing-metadata-*
 # Keep all generated dependency files, including paths matched above.
 !/vendor/**
 !/image-sync/oc-mirror/acrauth/vendor/**
+
+# azure-global-logger.log lands in the working directory when ARTIFACT_DIR is unset.
+**/azure-global-logger.log

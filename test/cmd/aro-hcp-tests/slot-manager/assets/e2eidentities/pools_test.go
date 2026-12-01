@@ -132,7 +132,7 @@ environments:
       - name: aro-hcp-dev-westus3-slot
         subscriptions: {e2e: managed-sub}
         region: westus3
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-westus3-slot
         slot_count: 1
         slot_assets:
@@ -143,7 +143,7 @@ environments:
       - name: aro-hcp-dev-eastus2-slot
         subscriptions: {e2e: unmanaged-sub}
         region: eastus2
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-eastus2-slot
         slot_count: 1
         slot_assets:
@@ -187,7 +187,7 @@ environments:
       - name: aro-hcp-dev-westus3-slot
         subscriptions: {e2e: managed-sub}
         region: westus3
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-westus3-slot
         slot_count: 1
         slot_assets:
@@ -198,7 +198,7 @@ environments:
       - name: aro-hcp-dev-eastus2-slot
         subscriptions: {e2e: unmanaged-sub}
         region: eastus2
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-eastus2-slot
         slot_count: 1
         slot_assets:
@@ -242,7 +242,7 @@ environments:
       - name: aro-hcp-dev-westus3-slot
         subscriptions: {e2e: managed-sub}
         region: westus3
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-westus3-slot
         slot_count: 1
         slot_assets:
@@ -253,7 +253,7 @@ environments:
       - name: aro-hcp-dev-eastus2-slot
         subscriptions: {e2e: unmanaged-sub}
         region: eastus2
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-eastus2-slot
         slot_count: 1
         slot_assets:
@@ -334,7 +334,7 @@ environments:
       - name: aro-hcp-dev-westus3-slot
         subscriptions: {e2e: shared-sub}
         region: westus3
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-westus3-slot
         slot_count: 1
         slot_assets:
@@ -345,7 +345,7 @@ environments:
       - name: aro-hcp-dev-eastus2-slot
         subscriptions: {e2e: shared-sub}
         region: eastus2
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-eastus2-slot
         slot_count: 1
         slot_assets:

@@ -50,6 +50,7 @@ environments:
     pools:
     - name: shard0
       region: westus3
+      region_mode: runtime-selected
       slot_count: 1
       subscriptions: {e2e: dev-e2e}
       slot_assets:
@@ -66,6 +67,7 @@ environments:
     pools:
     - name: shard1
       region: centralus
+      region_mode: runtime-selected
       slot_count: 3
       subscriptions: {e2e: other-e2e}
       slot_assets:
@@ -598,11 +600,11 @@ func TestUnsupportedAssetsAndConflictingSelectorsFailBeforeNetwork(t *testing.T)
 			case "missing demanded infra binding":
 				options.CatalogPath = writeAcquireTestCatalogFromYAML(t, strings.Replace(lifecycleCatalog, "name: ci01, infrastructure_subscription: dev-infra", "name: ci01", 1))
 			case "unknown admission kind":
-				options.CatalogPath = writeAcquireTestCatalog(t, catalog.RegionModeFixed, "westus3")
+				options.CatalogPath = writeAcquireTestCatalog(t, catalog.RegionModeRuntimeSelected, "westus3")
 				options.DisabledAssetAdmission = []string{"e2e-identities"}
 				expected = `--disable-asset-admission: unknown asset kind "e2e-identities"`
 			case "conflicting selector":
-				options.CatalogPath = writeAcquireTestCatalog(t, catalog.RegionModeFixed, "westus3")
+				options.CatalogPath = writeAcquireTestCatalog(t, catalog.RegionModeRuntimeSelected, "westus3")
 				options.DeployEnv = "prod"
 				expected = "no candidate pool with deploy_env"
 			}
@@ -705,6 +707,7 @@ environments:
     pools:
     - name: shard0
       region: westus3
+      region_mode: runtime-selected
       slot_count: 1
       subscriptions: {e2e: dev-e2e}
 `
@@ -736,6 +739,7 @@ func TestE2EOnlySelectedPoolNeverResolvesInfrastructure(t *testing.T) {
 	t.Parallel()
 	e2ePool := `    - name: e2e-only
       region: westus3
+      region_mode: runtime-selected
       slot_count: 1
       subscriptions: {e2e: dev-e2e}
       slot_assets:

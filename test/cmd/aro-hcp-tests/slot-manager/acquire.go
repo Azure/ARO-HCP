@@ -27,6 +27,7 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/Azure/ARO-HCP/test/cmd/aro-hcp-tests/slot-manager/acquire"
 	"github.com/Azure/ARO-HCP/test/cmd/aro-hcp-tests/slot-manager/assets"
@@ -43,7 +44,7 @@ const (
 )
 
 func DefaultAcquireOptions() *RawAcquireOptions {
-	allowedSubscriptions, allowedLocations, selectedLocation := defaultAcquireSelectors()
+	allowedSubscriptions, selectedLocation := defaultAcquireSelectors()
 	admissionTimeout := strings.TrimSpace(os.Getenv("ARO_HCP_ADMISSION_TIMEOUT"))
 	if admissionTimeout == "" {
 		admissionTimeout = DefaultAdmissionTimeout.String()
@@ -54,8 +55,8 @@ func DefaultAcquireOptions() *RawAcquireOptions {
 		Environment:            strings.TrimSpace(os.Getenv("ARO_HCP_SLOT_ENV")),
 		DeployEnv:              strings.TrimSpace(os.Getenv(leaseenv.RuntimeDeployEnvironment)),
 		AllowedSubscriptions:   allowedSubscriptions,
-		AllowedLocations:       allowedLocations,
 		SelectedLocation:       selectedLocation,
+		PoolSelector:           effectiveAcquireEnv("POOL_SELECTOR"),
 		LocationWeights:        strings.TrimSpace(os.Getenv("LOCATION_WEIGHTS")),
 		BuildID:                strings.TrimSpace(os.Getenv("BUILD_ID")),
 		SharedDir:              strings.TrimSpace(os.Getenv("SHARED_DIR")),
@@ -95,14 +96,20 @@ func defaultSetupAzureGlobalLogger(path string) (io.Closer, error) {
 	return azureGlobalLoggerLogFile, nil
 }
 
-func defaultAcquireSelectors() ([]string, []string, string) {
-	allowedSubscriptions := splitSelectorValues(os.Getenv("ALLOWED_SUBSCRIPTIONS"))
-	selectedLocation := strings.TrimSpace(os.Getenv("MULTISTAGE_PARAM_OVERRIDE_LOCATION"))
-	if selectedLocation != "" {
-		return allowedSubscriptions, nil, selectedLocation
+// effectiveAcquireEnv lets a nonempty MULTISTAGE_PARAM_OVERRIDE_<name> replace the baseline <name>.
+func effectiveAcquireEnv(name string) string {
+	if value := strings.TrimSpace(os.Getenv("MULTISTAGE_PARAM_OVERRIDE_" + name)); value != "" {
+		return value
 	}
+	return strings.TrimSpace(os.Getenv(name))
+}
 
-	return allowedSubscriptions, splitSelectorValues(os.Getenv("ALLOWED_LOCATIONS")), ""
+func (o *RawAcquireOptions) flagChanged(name string) bool {
+	return o.flags != nil && o.flags.Changed(name)
+}
+
+func defaultAcquireSelectors() ([]string, string) {
+	return splitSelectorValues(os.Getenv("ALLOWED_SUBSCRIPTIONS")), strings.TrimSpace(os.Getenv("MULTISTAGE_PARAM_OVERRIDE_LOCATION"))
 }
 
 func splitSelectorValues(raw string) []string {
@@ -132,12 +139,13 @@ func normalizeValues(parts []string) []string {
 }
 
 func BindAcquireOptions(opts *RawAcquireOptions, cmd *cobra.Command) error {
+	opts.flags = cmd.Flags()
+	cmd.Flags().StringVar(&opts.PoolSelector, "pool-selector", opts.PoolSelector, "Comma-separated pool label requirements (key=value, all must match) in the resolved environment; pool.name is always available. Selects the pool selector API.")
 	cmd.Flags().StringVar(&opts.ClusterProfileDir, "cluster-profile-dir", opts.ClusterProfileDir, "Path to CLUSTER_PROFILE_DIR")
 	cmd.Flags().StringSliceVar(&opts.ClusterProfileDirs, "cluster-profile-dirs", opts.ClusterProfileDirs, "Optional list of cluster profile dirs to resolve the leased subscription's owning tenant/credentials across. Falls back to --cluster-profile-dir when unset.")
 	cmd.Flags().StringVar(&opts.Environment, "environment", opts.Environment, "Logical slot environment (dev, dev-xs, int, stg, prod).")
 	cmd.Flags().StringVar(&opts.DeployEnv, "deploy-env", opts.DeployEnv, "Optional deploy environment compatibility selector/assertion (ci00, ci01, ci02, int, stg, prod).")
 	cmd.Flags().StringSliceVar(&opts.AllowedSubscriptions, "allowed-subscriptions", opts.AllowedSubscriptions, "Optional catalog subscriptions.e2e values allowed for candidate pool selection.")
-	cmd.Flags().StringSliceVar(&opts.AllowedLocations, "allowed-locations", opts.AllowedLocations, "Optional Azure regions allowed for fixed-mode candidate pool selection.")
 	cmd.Flags().StringVar(&opts.LocationWeights, "location-weights", opts.LocationWeights, "Weighted-mode location weights as comma-separated location=weight entries.")
 	cmd.Flags().StringVar(&opts.BuildID, "build-id", opts.BuildID, "Stable per-run key used for deterministic weighted location selection.")
 	cmd.Flags().StringVar(&opts.SharedDir, "shared-dir", opts.SharedDir, "Path to SHARED_DIR")
@@ -166,8 +174,9 @@ type RawAcquireOptions struct {
 	Environment            string
 	DeployEnv              string
 	AllowedSubscriptions   []string
-	AllowedLocations       []string
 	SelectedLocation       string
+	PoolSelector           string
+	flags                  *pflag.FlagSet
 	LocationWeights        string
 	BuildID                string
 	SharedDir              string
@@ -306,7 +315,8 @@ func (o *ValidatedAcquireOptions) Complete(_ context.Context) (*AcquireOptions, 
 		Environment:          o.Environment,
 		DeployEnv:            o.DeployEnv,
 		AllowedSubscriptions: o.AllowedSubscriptions,
-		AllowedLocations:     o.AllowedLocations,
+		PoolSelector:         o.PoolSelector,
+		PoolSelectorSet:      o.flagChanged("pool-selector"),
 		SelectedLocation:     o.SelectedLocation,
 		LocationWeights:      o.LocationWeights,
 		BuildID:              o.BuildID,

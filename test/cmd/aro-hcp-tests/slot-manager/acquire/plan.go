@@ -40,10 +40,38 @@ type PlanInput struct {
 	Environment          string
 	DeployEnv            string
 	AllowedSubscriptions []string
-	AllowedLocations     []string
 	SelectedLocation     string
 	LocationWeights      string
 	BuildID              string
+
+	// PoolSelector selects the pool selector route, whether set explicitly as
+	// an empty flag or supplied as a nonempty value. An empty selector selects
+	// every pool in the environment. AllowedSubscriptions filters whichever
+	// route resolves the pools.
+	PoolSelector    string
+	PoolSelectorSet bool
+}
+
+// usesPoolSelector reports whether the request uses the pool selector route.
+func (in PlanInput) usesPoolSelector() bool {
+	return in.PoolSelectorSet || strings.TrimSpace(in.PoolSelector) != ""
+}
+
+// filterByAllowedSubscriptions intersects the candidate pools with the allowed
+// subscriptions in both routes. Subscription pinning is orthogonal to pool
+// selection: it is how a job pins a specific tenant, for example the PROD canary
+// pinning the test-tenant subscription per region.
+func filterByAllowedSubscriptions(pools []catalog.Pool, allowed sets.Set[string]) []catalog.Pool {
+	if allowed.Len() == 0 {
+		return pools
+	}
+	kept := make([]catalog.Pool, 0, len(pools))
+	for _, pool := range pools {
+		if allowed.Has(pool.Subscriptions.E2E) {
+			kept = append(kept, pool)
+		}
+	}
+	return kept
 }
 
 // NewPlan resolves the environment and candidate pools for in and chooses the
@@ -51,8 +79,8 @@ type PlanInput struct {
 func NewPlan(in PlanInput) (*Plan, error) {
 	slotCatalog := in.Catalog
 	selectedLocation := strings.TrimSpace(in.SelectedLocation)
-	environment := strings.TrimSpace(in.Environment)
 	var err error
+	environment := strings.TrimSpace(in.Environment)
 	if environment == "" {
 		environment, err = slotCatalog.ResolveEnvironmentForDeployEnv(in.DeployEnv)
 		if err != nil {
@@ -62,9 +90,23 @@ func NewPlan(in PlanInput) (*Plan, error) {
 		return nil, fmt.Errorf("unknown environment %q", environment)
 	}
 
-	candidatePools, err := slotCatalog.CandidatePools(environment, sets.New(in.AllowedSubscriptions...), sets.New(in.AllowedLocations...), selectedLocation)
-	if err != nil {
-		return nil, err
+	allowedSubscriptions := sets.New(in.AllowedSubscriptions...)
+	var candidatePools []catalog.Pool
+	if in.usesPoolSelector() {
+		candidatePools, err = slotCatalog.SelectPools(environment, strings.TrimSpace(in.PoolSelector))
+		if err != nil {
+			return nil, err
+		}
+		allPools := candidatePools
+		candidatePools = filterByAllowedSubscriptions(candidatePools, allowedSubscriptions)
+		if len(candidatePools) == 0 {
+			return nil, fmt.Errorf("no pool matching selector %q in environment %q has an allowed subscription; allowed_subscriptions=%q, matched pools: %s", strings.TrimSpace(in.PoolSelector), environment, strings.Join(sets.List(allowedSubscriptions), ","), strings.Join(poolNames(allPools), ","))
+		}
+	} else {
+		candidatePools, err = slotCatalog.CandidatePools(environment, allowedSubscriptions)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if in.DeployEnv != "" && in.DeployEnv != slotCatalog.Environments[environment].DeploymentEnvironment.Name {
 		return nil, fmt.Errorf("environment %q has no candidate pool with deploy_env %q", environment, in.DeployEnv)
@@ -79,6 +121,14 @@ func NewPlan(in PlanInput) (*Plan, error) {
 		return nil, err
 	}
 	return &Plan{PoolEnvironment: environment, CandidatePools: candidatePools, RegionSelection: regionSelection}, nil
+}
+
+func poolNames(pools []catalog.Pool) []string {
+	names := make([]string, 0, len(pools))
+	for _, pool := range pools {
+		names = append(names, pool.Name)
+	}
+	return names
 }
 
 func (p *Plan) ResolveLeasedSlot(pool catalog.Pool, resourceName string) (*catalog.ExpandedSlot, error) {

@@ -39,55 +39,16 @@ const (
 )
 
 const (
-	RegionModeFixed RegionMode = iota
-	RegionModeRuntimeSelected
-	RegionModeWeighted
+	RegionModeRuntimeSelected RegionMode = "runtime-selected"
+	RegionModeWeighted        RegionMode = "weighted"
 )
 
-type RegionMode int
-
-func (m RegionMode) String() string {
-	switch m {
-	case RegionModeFixed:
-		return "fixed"
-	case RegionModeRuntimeSelected:
-		return "runtime-selected"
-	case RegionModeWeighted:
-		return "weighted"
-	default:
-		return fmt.Sprintf("RegionMode(%d)", m)
-	}
-}
+// RegionMode is declared explicitly by every pool: there is no meaningful
+// default, and an environment uses a single mode for all of its pools.
+type RegionMode string
 
 func (m RegionMode) IsValid() bool {
-	switch m {
-	case RegionModeFixed, RegionModeRuntimeSelected, RegionModeWeighted:
-		return true
-	default:
-		return false
-	}
-}
-
-func (m *RegionMode) UnmarshalYAML(node *yaml.Node) error {
-	if node.Kind != yaml.ScalarNode || node.Tag != "!!str" {
-		return fmt.Errorf("region_mode must be a string")
-	}
-
-	switch value := strings.TrimSpace(node.Value); value {
-	case "", RegionModeFixed.String():
-		*m = RegionModeFixed
-	case RegionModeRuntimeSelected.String():
-		*m = RegionModeRuntimeSelected
-	case RegionModeWeighted.String():
-		*m = RegionModeWeighted
-	default:
-		return fmt.Errorf("invalid region_mode %q", value)
-	}
-	return nil
-}
-
-func (m RegionMode) MarshalYAML() (any, error) {
-	return m.String(), nil
+	return m == RegionModeRuntimeSelected || m == RegionModeWeighted
 }
 
 type Catalog struct {
@@ -124,11 +85,13 @@ type Pool struct {
 	SlotAssets                         SlotAssets         `yaml:"slot_assets,omitempty"`
 	Region                             string             `yaml:"region,omitempty"`
 	Regions                            []string           `yaml:"regions,omitempty"`
-	RegionMode                         RegionMode         `yaml:"region_mode,omitempty"`
+	RegionMode                         RegionMode         `yaml:"region_mode"`
 	ResourceType                       string             `yaml:"resource_type"`
 	SlotCount                          int                `yaml:"slot_count"`
 	IdentityContainerProvisioningCount int                `yaml:"identity_container_provisioning_count,omitempty"`
 	VMFamilyPolicy                     PoolVMFamilyPolicy `yaml:"vm_family_policy,omitempty"`
+	// Labels are optional scalar selector data; see selector.go.
+	Labels map[string]string `yaml:"labels,omitempty"`
 }
 
 const (
@@ -262,7 +225,7 @@ func (c *Catalog) Validate() error {
 		}
 
 		seenPoolNames := map[string]struct{}{}
-		environmentRegionMode := RegionModeFixed
+		var environmentRegionMode RegionMode
 		environmentRegionModeSet := false
 		var environmentRegions []string
 		for i := range environment.Pools {
@@ -285,7 +248,7 @@ func (c *Catalog) Validate() error {
 
 			switch {
 			case !pool.RegionMode.IsValid():
-				return fmt.Errorf("environment %q pool %s has invalid region_mode %q", environmentName, describePool(*pool), pool.RegionMode)
+				return fmt.Errorf("environment %q pool %s must declare region_mode %q or %q", environmentName, describePool(*pool), RegionModeRuntimeSelected, RegionModeWeighted)
 			case pool.RegionMode == RegionModeWeighted && pool.Region != "":
 				return fmt.Errorf("environment %q weighted pool %s must not declare region", environmentName, describePool(*pool))
 			case pool.RegionMode == RegionModeWeighted && len(pool.Regions) == 0:
@@ -342,6 +305,9 @@ func ValidateDeploymentEnvironmentName(name string) error {
 }
 
 func validatePool(environmentName string, pool *Pool) error {
+	if err := validatePoolLabels(environmentName, *pool); err != nil {
+		return err
+	}
 	if asset := pool.SlotAssets.MockIdentities; asset != nil {
 		if environmentName != "dev" && environmentName != "dev-xs" {
 			return fmt.Errorf("mock_identities is restricted to dev and dev-xs")
@@ -423,36 +389,25 @@ func (c *Catalog) ResolveEnvironmentForDeployEnv(deployEnv string) (string, erro
 	}
 }
 
-func (c *Catalog) ResolvePool(environment string, allowedSubscriptions, allowedLocations sets.Set[string], selectedLocation string) (Pool, error) {
-	matches, err := c.CandidatePools(environment, allowedSubscriptions, allowedLocations, selectedLocation)
+func (c *Catalog) ResolvePool(environment string, allowedSubscriptions sets.Set[string]) (Pool, error) {
+	matches, err := c.CandidatePools(environment, allowedSubscriptions)
 	if err != nil {
 		return Pool{}, err
 	}
 
-	switch len(matches) {
-	case 1:
+	if len(matches) == 1 {
 		return matches[0], nil
-	default:
-		environmentRegionMode, err := c.RegionModeForEnvironment(environment)
-		if err != nil {
-			return Pool{}, err
-		}
-		if environmentRegionMode == RegionModeRuntimeSelected || environmentRegionMode == RegionModeWeighted {
-			return Pool{}, fmt.Errorf("environment %q has %d matching pools; narrow ALLOWED_SUBSCRIPTIONS to a single pool", environment, len(matches))
-		}
-		return Pool{}, fmt.Errorf("environment %q has %d matching pools; narrow ALLOWED_SUBSCRIPTIONS and/or ALLOWED_LOCATIONS to a single pool", environment, len(matches))
 	}
+	return Pool{}, fmt.Errorf("environment %q has %d matching pools; narrow ALLOWED_SUBSCRIPTIONS to a single pool", environment, len(matches))
 }
 
-func (c *Catalog) CandidatePools(environment string, allowedSubscriptions, allowedLocations sets.Set[string], selectedLocation string) ([]Pool, error) {
+// CandidatePools returns the pools of environment whose E2E subscription is
+// allowed, in catalog order. Region is not a pool selector: the acquire route
+// chooses the runtime region separately.
+func (c *Catalog) CandidatePools(environment string, allowedSubscriptions sets.Set[string]) ([]Pool, error) {
 	environmentConfig, found := c.Environments[environment]
 	if !found {
 		return nil, fmt.Errorf("unknown environment %q", environment)
-	}
-
-	environmentRegionMode, err := c.RegionModeForEnvironment(environment)
-	if err != nil {
-		return nil, err
 	}
 
 	matches := make([]Pool, 0, len(environmentConfig.Pools))
@@ -460,51 +415,30 @@ func (c *Catalog) CandidatePools(environment string, allowedSubscriptions, allow
 		if allowedSubscriptions.Len() > 0 && !allowedSubscriptions.Has(pool.Subscriptions.E2E) {
 			continue
 		}
-		if environmentRegionMode == RegionModeFixed {
-			if selectedLocation != "" && pool.Region != selectedLocation {
-				continue
-			}
-			if selectedLocation == "" && allowedLocations.Len() > 0 && !allowedLocations.Has(pool.Region) {
-				continue
-			}
-		}
 		matches = append(matches, pool)
 	}
-
 	if len(matches) > 0 {
 		return matches, nil
 	}
-
-	selectors := []string{}
-	if allowedSubscriptions.Len() > 0 {
-		selectors = append(selectors, fmt.Sprintf("allowed_subscriptions=%q", strings.Join(sets.List(allowedSubscriptions), ",")))
-	}
-	if environmentRegionMode == RegionModeFixed {
-		if selectedLocation != "" {
-			selectors = append(selectors, fmt.Sprintf("selected_location=%q", selectedLocation))
-		} else if allowedLocations.Len() > 0 {
-			selectors = append(selectors, fmt.Sprintf("allowed_locations=%q", strings.Join(sets.List(allowedLocations), ",")))
-		}
-	}
-	if len(selectors) == 0 {
+	if allowedSubscriptions.Len() == 0 {
 		return nil, fmt.Errorf("environment %q has no pools", environment)
 	}
-	return nil, fmt.Errorf("no pool found for environment %q matching %s", environment, strings.Join(selectors, ", "))
+	return nil, fmt.Errorf("no pool found for environment %q matching allowed_subscriptions=%q", environment, strings.Join(sets.List(allowedSubscriptions), ","))
 }
 
 func (c *Catalog) RegionModeForEnvironment(environment string) (RegionMode, error) {
 	environmentConfig, found := c.Environments[environment]
 	if !found {
-		return RegionModeFixed, fmt.Errorf("unknown environment %q", environment)
+		return "", fmt.Errorf("unknown environment %q", environment)
 	}
 	if len(environmentConfig.Pools) == 0 {
-		return RegionModeFixed, fmt.Errorf("environment %q has no pools", environment)
+		return "", fmt.Errorf("environment %q has no pools", environment)
 	}
 
 	regionMode := environmentConfig.Pools[0].EffectiveRegionMode()
 	for _, pool := range environmentConfig.Pools[1:] {
 		if candidate := pool.EffectiveRegionMode(); candidate != regionMode {
-			return RegionModeFixed, fmt.Errorf("environment %q mixes region_mode values %q and %q", environment, regionMode, candidate)
+			return "", fmt.Errorf("environment %q mixes region_mode values %q and %q", environment, regionMode, candidate)
 		}
 	}
 	return regionMode, nil

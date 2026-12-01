@@ -155,8 +155,9 @@ func TestAcquireCompleteRegionModeMatrix(t *testing.T) {
 
 	type testCase struct {
 		regionMode         catalog.RegionMode
-		allowedLocations   string
 		override           string
+		weights            string
+		buildID            string
 		wantRuntimeRegion  string
 		wantPoolRegion     string
 		wantErrorSubstring string
@@ -164,105 +165,50 @@ func TestAcquireCompleteRegionModeMatrix(t *testing.T) {
 
 	cases := []testCase{
 		{
-			regionMode:        catalog.RegionModeFixed,
-			allowedLocations:  "",
-			override:          "",
+			regionMode:        catalog.RegionModeRuntimeSelected,
 			wantRuntimeRegion: fixedRegion,
 			wantPoolRegion:    fixedRegion,
 		},
 		{
-			regionMode:        catalog.RegionModeFixed,
-			allowedLocations:  fixedRegion,
-			override:          "",
-			wantRuntimeRegion: fixedRegion,
+			regionMode:        catalog.RegionModeRuntimeSelected,
+			override:          alternateRegion,
+			wantRuntimeRegion: alternateRegion,
 			wantPoolRegion:    fixedRegion,
 		},
 		{
-			regionMode:        catalog.RegionModeFixed,
-			allowedLocations:  strings.Join([]string{fixedRegion, alternateRegion}, ","),
-			override:          "",
-			wantRuntimeRegion: fixedRegion,
-			wantPoolRegion:    fixedRegion,
-		},
-		{
-			regionMode:         catalog.RegionModeFixed,
-			allowedLocations:   alternateRegion,
-			override:           "",
-			wantErrorSubstring: "no pool found",
-		},
-		{
-			regionMode:        catalog.RegionModeFixed,
-			allowedLocations:  fixedRegion,
+			regionMode:        catalog.RegionModeWeighted,
 			override:          fixedRegion,
 			wantRuntimeRegion: fixedRegion,
-			wantPoolRegion:    fixedRegion,
 		},
 		{
-			regionMode:         catalog.RegionModeFixed,
-			allowedLocations:   fixedRegion,
+			regionMode:         catalog.RegionModeWeighted,
 			override:           alternateRegion,
-			wantErrorSubstring: "no pool found",
+			wantErrorSubstring: "is not allowed for weighted environment",
 		},
 		{
-			regionMode:        catalog.RegionModeRuntimeSelected,
-			allowedLocations:  "",
-			override:          "",
-			wantRuntimeRegion: fixedRegion,
-			wantPoolRegion:    fixedRegion,
-		},
-		{
-			regionMode:        catalog.RegionModeRuntimeSelected,
-			allowedLocations:  fixedRegion,
-			override:          "",
-			wantRuntimeRegion: fixedRegion,
-			wantPoolRegion:    fixedRegion,
-		},
-		{
-			regionMode:        catalog.RegionModeRuntimeSelected,
-			allowedLocations:  alternateRegion,
-			override:          "",
-			wantRuntimeRegion: fixedRegion,
-			wantPoolRegion:    fixedRegion,
-		},
-		{
-			regionMode:        catalog.RegionModeRuntimeSelected,
-			allowedLocations:  strings.Join([]string{fixedRegion, alternateRegion}, ","),
-			override:          "",
-			wantRuntimeRegion: fixedRegion,
-			wantPoolRegion:    fixedRegion,
-		},
-		{
-			regionMode:        catalog.RegionModeRuntimeSelected,
-			allowedLocations:  "",
-			override:          alternateRegion,
-			wantRuntimeRegion: alternateRegion,
-			wantPoolRegion:    fixedRegion,
-		},
-		{
-			regionMode:        catalog.RegionModeRuntimeSelected,
-			allowedLocations:  fixedRegion,
-			override:          alternateRegion,
-			wantRuntimeRegion: alternateRegion,
-			wantPoolRegion:    fixedRegion,
+			regionMode: catalog.RegionModeWeighted,
+			weights:    "westus3=1,centralus=1,canadacentral=1",
+			buildID:    "123",
 		},
 	}
 
 	for _, tc := range cases {
-		testName := fmt.Sprintf(
-			"regionMode=%s/allowedLocations=%q/override=%q",
-			tc.regionMode,
-			tc.allowedLocations,
-			tc.override,
-		)
+		testName := fmt.Sprintf("regionMode=%s/override=%q", tc.regionMode, tc.override)
 		t.Run(testName, func(t *testing.T) {
 			clusterProfileDir := writeAcquireTestClusterProfile(t, "ARO HCP E2E Hosted Clusters (EA Subscription)")
-			catalogPath := writeAcquireTestCatalog(t, tc.regionMode, fixedRegion)
+			var catalogPath string
+			if tc.regionMode == catalog.RegionModeWeighted {
+				catalogPath = writeWeightedAcquireTestCatalog(t)
+			} else {
+				catalogPath = writeAcquireTestCatalog(t, tc.regionMode, fixedRegion)
+			}
 
 			t.Setenv("CLUSTER_PROFILE_DIR", clusterProfileDir)
 			t.Setenv(leaseenv.RuntimeDeployEnvironment, "ci01")
 			t.Setenv("SHARED_DIR", t.TempDir())
 			t.Setenv("LEASE_PROXY_SERVER_URL", "http://lease-proxy.example.com")
-			t.Setenv("ALLOWED_LOCATIONS", tc.allowedLocations)
+			t.Setenv("LOCATION_WEIGHTS", tc.weights)
+			t.Setenv("BUILD_ID", tc.buildID)
 			t.Setenv("MULTISTAGE_PARAM_OVERRIDE_LOCATION", tc.override)
 
 			opts := DefaultAcquireOptions()
@@ -291,10 +237,14 @@ func TestAcquireCompleteRegionModeMatrix(t *testing.T) {
 			if got := len(completed.CandidatePools); got != 1 {
 				t.Fatalf("expected exactly one candidate pool, got %d", got)
 			}
-			if got := completed.RuntimeRegionForPool(completed.CandidatePools[0]); got != tc.wantRuntimeRegion {
-				t.Fatalf("expected runtime region %q, got %q", tc.wantRuntimeRegion, got)
+			if tc.wantRuntimeRegion != "" {
+				if got := completed.RuntimeRegionForPool(completed.CandidatePools[0]); got != tc.wantRuntimeRegion {
+					t.Fatalf("expected runtime region %q, got %q", tc.wantRuntimeRegion, got)
+				}
+			} else if got := completed.RuntimeRegionForPool(completed.CandidatePools[0]); got != "westus3" && got != "centralus" && got != "canadacentral" {
+				t.Fatalf("expected a declared weighted region, got %q", got)
 			}
-			if completed.CandidatePools[0].Region != tc.wantPoolRegion {
+			if tc.wantPoolRegion != "" && completed.CandidatePools[0].Region != tc.wantPoolRegion {
 				t.Fatalf("expected selected pool region %q, got %q", tc.wantPoolRegion, completed.CandidatePools[0].Region)
 			}
 		})
@@ -318,7 +268,6 @@ func TestDefaultAcquireOptionsLeaseWaitDefaults(t *testing.T) {
 
 func TestDefaultAcquireOptionsSelectorDefaults(t *testing.T) {
 	t.Setenv("ALLOWED_SUBSCRIPTIONS", "dev-sub-a, dev-sub-b, dev-sub-a")
-	t.Setenv("ALLOWED_LOCATIONS", "centralus, eastus2")
 	t.Setenv("LOCATION_WEIGHTS", "westus3=1, centralus=2")
 	t.Setenv("BUILD_ID", "12345")
 
@@ -326,9 +275,6 @@ func TestDefaultAcquireOptionsSelectorDefaults(t *testing.T) {
 
 	if got, want := opts.AllowedSubscriptions, []string{"dev-sub-a", "dev-sub-b"}; !equalStrings(got, want) {
 		t.Fatalf("unexpected allowed subscriptions: got %v want %v", got, want)
-	}
-	if got, want := opts.AllowedLocations, []string{"centralus", "eastus2"}; !equalStrings(got, want) {
-		t.Fatalf("unexpected allowed locations: got %v want %v", got, want)
 	}
 	if opts.SelectedLocation != "" {
 		t.Fatalf("expected empty selected location by default, got %q", opts.SelectedLocation)
@@ -424,27 +370,14 @@ func TestEffectiveClusterProfileDirs(t *testing.T) {
 	}
 }
 
-func TestDefaultAcquireOptionsDoesNotUseLegacyLocationForSelection(t *testing.T) {
-	t.Setenv("LOCATION", "westus3")
-
-	opts := DefaultAcquireOptions()
-
-	if got := len(opts.AllowedLocations); got != 0 {
-		t.Fatalf("expected legacy LOCATION to be ignored for acquire-side selection, got %v", opts.AllowedLocations)
-	}
-}
-
-func TestDefaultAcquireOptionsOverrideSuppressesAllowedLocationDefault(t *testing.T) {
-	t.Setenv("ALLOWED_LOCATIONS", "centralus, eastus2")
+func TestDefaultAcquireOptionsReadsTheLocationOverride(t *testing.T) {
+	t.Setenv("LOCATION", "centralus")
 	t.Setenv("MULTISTAGE_PARAM_OVERRIDE_LOCATION", "westus3")
 
 	opts := DefaultAcquireOptions()
 
 	if opts.SelectedLocation != "westus3" {
 		t.Fatalf("expected selected location %q, got %q", "westus3", opts.SelectedLocation)
-	}
-	if got := len(opts.AllowedLocations); got != 0 {
-		t.Fatalf("expected allowed locations to be ignored when override is set, got %v", opts.AllowedLocations)
 	}
 }
 
@@ -460,7 +393,7 @@ environments:
       - name: aro-hcp-dev-centralus-a-slot
         subscriptions: {e2e: dev-sub-a}
         region: centralus
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-centralus-a-slot
         slot_count: 1
         slot_assets:
@@ -471,7 +404,7 @@ environments:
       - name: aro-hcp-dev-centralus-b-slot
         subscriptions: {e2e: dev-sub-b}
         region: centralus
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-centralus-b-slot
         slot_count: 1
         slot_assets:
@@ -482,7 +415,7 @@ environments:
       - name: aro-hcp-dev-canadacentral-c-slot
         subscriptions: {e2e: dev-sub-c}
         region: canadacentral
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-canadacentral-c-slot
         slot_count: 1
         slot_assets:
@@ -506,7 +439,6 @@ environments:
 	err := acquireForTest(t, &RawAcquireOptions{
 		ClusterProfileDir:   clusterProfileDir,
 		DeployEnv:           "ci01",
-		AllowedLocations:    []string{"centralus"},
 		SharedDir:           sharedDir,
 		CatalogPath:         catalogPath,
 		LeaseProxyServerURL: server.URL,
@@ -562,7 +494,7 @@ environments:
       - name: aro-hcp-dev-centralus-a-slot
         subscriptions: {e2e: dev-sub-a}
         region: centralus
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-centralus-a-slot
         slot_count: 1
         slot_assets:
@@ -573,7 +505,7 @@ environments:
       - name: aro-hcp-dev-centralus-b-slot
         subscriptions: {e2e: dev-sub-b}
         region: centralus
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-centralus-b-slot
         slot_count: 1
         slot_assets:
@@ -597,7 +529,6 @@ environments:
 	err := acquireForTest(t, &RawAcquireOptions{
 		ClusterProfileDir:   clusterProfileDir,
 		DeployEnv:           "ci01",
-		AllowedLocations:    []string{"centralus"},
 		SharedDir:           sharedDir,
 		CatalogPath:         catalogPath,
 		LeaseProxyServerURL: server.URL,
@@ -754,7 +685,6 @@ environments:
 	err := acquireForTest(t, &RawAcquireOptions{
 		ClusterProfileDir:   clusterProfileDir,
 		DeployEnv:           "ci01",
-		AllowedLocations:    []string{"eastus2"},
 		LocationWeights:     "westus3=1,centralus=1,canadacentral=1",
 		BuildID:             "0",
 		SharedDir:           sharedDir,
@@ -809,7 +739,7 @@ environments:
       - name: aro-hcp-dev-centralus-a-slot
         subscriptions: {e2e: dev-sub-a}
         region: centralus
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-centralus-a-slot
         slot_count: 1
         slot_assets:
@@ -820,7 +750,7 @@ environments:
       - name: aro-hcp-dev-centralus-b-slot
         subscriptions: {e2e: dev-sub-b}
         region: centralus
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-centralus-b-slot
         slot_count: 1
         slot_assets:
@@ -844,7 +774,6 @@ environments:
 	err := acquireForTest(t, &RawAcquireOptions{
 		ClusterProfileDir:   clusterProfileDir,
 		DeployEnv:           "ci01",
-		AllowedLocations:    []string{"centralus"},
 		SharedDir:           sharedDir,
 		CatalogPath:         catalogPath,
 		LeaseProxyServerURL: server.URL,
@@ -876,7 +805,7 @@ environments:
       - name: aro-hcp-dev-centralus-a-slot
         subscriptions: {e2e: dev-sub-a}
         region: centralus
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-centralus-a-slot
         slot_count: 1
         slot_assets:
@@ -887,7 +816,7 @@ environments:
       - name: aro-hcp-dev-centralus-b-slot
         subscriptions: {e2e: dev-sub-b}
         region: centralus
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-centralus-b-slot
         slot_count: 1
         slot_assets:
@@ -909,7 +838,6 @@ environments:
 	completed := completeAcquireForTest(t, &RawAcquireOptions{
 		ClusterProfileDir:   clusterProfileDir,
 		DeployEnv:           "ci01",
-		AllowedLocations:    []string{"centralus"},
 		SharedDir:           t.TempDir(),
 		CatalogPath:         catalogPath,
 		LeaseProxyServerURL: server.URL,
@@ -949,7 +877,7 @@ environments:
       - name: aro-hcp-dev-centralus-a-slot
         subscriptions: {e2e: dev-sub-a}
         region: centralus
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-centralus-a-slot
         slot_count: 1
         slot_assets:
@@ -960,7 +888,7 @@ environments:
       - name: aro-hcp-dev-centralus-b-slot
         subscriptions: {e2e: dev-sub-b}
         region: centralus
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-centralus-b-slot
         slot_count: 1
         slot_assets:
@@ -983,7 +911,6 @@ environments:
 	completed := completeAcquireForTest(t, &RawAcquireOptions{
 		ClusterProfileDir:   clusterProfileDir,
 		DeployEnv:           "ci01",
-		AllowedLocations:    []string{"centralus"},
 		SharedDir:           t.TempDir(),
 		CatalogPath:         catalogPath,
 		LeaseProxyServerURL: server.URL,
@@ -1024,7 +951,7 @@ environments:
       - name: aro-hcp-dev-centralus-a-slot
         subscriptions: {e2e: dev-sub-a}
         region: centralus
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-centralus-a-slot
         slot_count: 1
         slot_assets:
@@ -1045,7 +972,6 @@ environments:
 	completed := completeAcquireForTest(t, &RawAcquireOptions{
 		ClusterProfileDir:   clusterProfileDir,
 		DeployEnv:           "ci01",
-		AllowedLocations:    []string{"centralus"},
 		SharedDir:           t.TempDir(),
 		CatalogPath:         catalogPath,
 		LeaseProxyServerURL: server.URL,
@@ -1083,7 +1009,7 @@ environments:
       - name: aro-hcp-dev-centralus-a-slot
         subscriptions: {e2e: dev-sub-a}
         region: centralus
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-centralus-a-slot
         slot_count: 1
         slot_assets:
@@ -1101,7 +1027,6 @@ environments:
 	completed := completeAcquireForTest(t, &RawAcquireOptions{
 		ClusterProfileDir:   clusterProfileDir,
 		DeployEnv:           "ci01",
-		AllowedLocations:    []string{"centralus"},
 		SharedDir:           t.TempDir(),
 		CatalogPath:         catalogPath,
 		LeaseProxyServerURL: server.URL,
@@ -1145,7 +1070,7 @@ environments:
       - name: aro-hcp-dev-centralus-a-slot
         subscriptions: {e2e: dev-sub-a}
         region: centralus
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-centralus-a-slot
         slot_count: 1
         slot_assets:
@@ -1165,7 +1090,6 @@ environments:
 	completed := completeAcquireForTest(t, &RawAcquireOptions{
 		ClusterProfileDir:   clusterProfileDir,
 		DeployEnv:           "ci01",
-		AllowedLocations:    []string{"centralus"},
 		SharedDir:           t.TempDir(),
 		CatalogPath:         catalogPath,
 		LeaseProxyServerURL: server.URL,
@@ -1207,7 +1131,7 @@ environments:
       - name: aro-hcp-dev-centralus-a-slot
         subscriptions: {e2e: dev-sub-a}
         region: centralus
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-centralus-a-slot
         slot_count: 1
         slot_assets:
@@ -1228,7 +1152,6 @@ environments:
 	err := acquireForTest(t, &RawAcquireOptions{
 		ClusterProfileDir:   clusterProfileDir,
 		DeployEnv:           "ci01",
-		AllowedLocations:    []string{"centralus"},
 		SharedDir:           sharedDir,
 		CatalogPath:         catalogPath,
 		LeaseProxyServerURL: server.URL,
@@ -1271,7 +1194,7 @@ environments:
       - name: aro-hcp-dev-centralus-a-slot
         subscriptions: {e2e: dev-sub-a}
         region: centralus
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-centralus-a-slot
         slot_count: 1
         slot_assets:
@@ -1289,7 +1212,6 @@ environments:
 	options := completeAcquireForTest(t, &RawAcquireOptions{
 		ClusterProfileDir:   clusterProfileDir,
 		DeployEnv:           "ci01",
-		AllowedLocations:    []string{"centralus"},
 		SharedDir:           sharedDir,
 		CatalogPath:         catalogPath,
 		LeaseProxyServerURL: server.URL,
@@ -1323,7 +1245,7 @@ environments:
       - name: aro-hcp-dev-centralus-a-slot
         subscriptions: {e2e: dev-sub-a}
         region: centralus
-        region_mode: fixed
+        region_mode: runtime-selected
         resource_type: aro-hcp-dev-centralus-a-slot
         slot_count: 1
         slot_assets:
@@ -1348,7 +1270,6 @@ environments:
 	options := completeAcquireForTest(t, &RawAcquireOptions{
 		ClusterProfileDir:   clusterProfileDir,
 		DeployEnv:           "ci01",
-		AllowedLocations:    []string{"centralus"},
 		SharedDir:           sharedDir,
 		CatalogPath:         catalogPath,
 		LeaseProxyServerURL: server.URL,
