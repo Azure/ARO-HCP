@@ -116,7 +116,9 @@ func TestPrepareManifests(t *testing.T) {
 func TestAllowedCandidatePathExcludesAPIRegen(t *testing.T) {
 	for path, want := range map[string]bool{
 		"internal/azureapi/v20261001/generated/models.go": false,
+		"internal/azureapi/v20261001/go.mod":              false,
 		"test/sdk/v20261001/models.go":                    false,
+		"test/sdk/v20261001/go.sum":                       false,
 		generatorRecipe:                                   false,
 		"tooling/depctl/go.mod":                           true,
 		"vendor/modules.txt":                              true,
