@@ -127,6 +127,13 @@ validate-pool-assets: $(ARO_HCP_TESTS)
 		$${SUBSCRIPTION:+--subscription "$$SUBSCRIPTION"}
 .PHONY: validate-pool-assets
 
+# Validate that every managed slot subscription has an expired-resource-group
+# cleanup job with the expected cluster profile in openshift/release. Runs from
+# the repository root so the default catalog path resolves.
+validate-cleanup-coverage:
+	cd $(TEST_DIR).. && go run ./test/cmd/cleanup-coverage $(CLEANUP_COVERAGE_ARGS)
+.PHONY: validate-cleanup-coverage
+
 # Prepare an externally owned subscription: providers, subscription RBAC, E2E identity
 # containers and slot mock grants. SUBSCRIPTION is the catalog display name, as for
 # apply-pool-assets. Depends on $(ARO_HCP_TESTS) so the embedded templates are fresh.
