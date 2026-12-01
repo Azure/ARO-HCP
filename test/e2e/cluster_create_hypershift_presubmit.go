@@ -34,6 +34,7 @@ import (
 var _ = Describe("ARO-HCP HyperShift Presubmit", func() {
 	It("should create a cluster and nodepool to completion",
 		labels.HypershiftPresubmit,
+		labels.HypershiftPresubmitOnly,
 		labels.RequireNothing,
 		labels.Critical,
 		labels.Positive,
@@ -53,6 +54,7 @@ var _ = Describe("ARO-HCP HyperShift Presubmit", func() {
 				Binary:               os.Getenv("HYPERSHIFT_V2_BINARY"),
 				ManagementKubeconfig: os.Getenv("HYPERSHIFT_V2_MANAGEMENT_KUBECONFIG"),
 				ArtifactDir:          filepath.Join(tc.LogDirPath, "hypershift-v2"),
+				LabelFilter:          os.Getenv("HYPERSHIFT_V2_LABEL_FILTER"),
 			}
 			if v2.Binary != "" {
 				Expect(v2.Validate()).To(Succeed(), "HyperShift v2 prerequisites should be available before cluster creation")
@@ -149,12 +151,12 @@ var _ = Describe("ARO-HCP HyperShift Presubmit", func() {
 			Expect(err).NotTo(HaveOccurred(), "failed to verify simple web app runs on cluster %q", clusterName)
 
 			if v2.Binary != "" {
-				By("running the upstream HyperShift v2 HostedCluster conditions check")
+				By("running the upstream HyperShift v2 checks")
 				subscriptionID, err := tc.SubscriptionID(ctx)
 				Expect(err).NotTo(HaveOccurred(), "failed to resolve the customer subscription for v2 cluster discovery")
 				resourceID := clusterResourceID(subscriptionID, *resourceGroup.Name, clusterName)
-				err = framework.RunHyperShiftV2Conditions(ctx, v2, resourceID, GinkgoWriter)
-				Expect(err).NotTo(HaveOccurred(), "upstream HyperShift v2 conditions check should pass for cluster %q", clusterName)
+				err = framework.RunHyperShiftV2(ctx, v2, resourceID, GinkgoWriter)
+				Expect(err).NotTo(HaveOccurred(), "upstream HyperShift v2 checks should pass for cluster %q", clusterName)
 			}
 		},
 	)

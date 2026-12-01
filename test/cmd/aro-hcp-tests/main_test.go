@@ -288,6 +288,113 @@ func TestMainListSuitesForEachSuite(t *testing.T) {
 	}
 }
 
+func TestHyperShiftPresubmitSuiteKeepsRequiredNativeScenarios(t *testing.T) {
+	t.Setenv("ARO_HCP_SUITE_PARALLELISM", "")
+	t.Setenv("AROHCP_ENV", "")
+	sharedScenarios := []string{
+		"should be able to test admin credentials before cluster ready, then full admin credential lifecycle",
+		"should allow API access only from authorized VM IP",
+		"should create a cluster with private ingress using v20260901preview and verify the ingress is internal",
+	}
+	tests := []struct {
+		name    string
+		suite   string
+		include []string
+		exclude []string
+	}{
+		{
+			name:  "When hypershift-presubmit/parallel is listed, it should include all four required scenarios",
+			suite: "hypershift-presubmit/parallel",
+			include: []string{
+				"should create a cluster and nodepool to completion",
+				sharedScenarios[0],
+				sharedScenarios[1],
+				sharedScenarios[2],
+			},
+		},
+		{
+			name:    "When integration/parallel is listed, it should retain shared scenarios and exclude the presubmit-only cluster test",
+			suite:   "integration/parallel",
+			include: sharedScenarios,
+			exclude: []string{"should create a cluster and nodepool to completion"},
+		},
+		{
+			name:    "When stage/parallel is listed, it should retain shared scenarios and exclude the presubmit-only cluster test",
+			suite:   "stage/parallel",
+			include: sharedScenarios,
+			exclude: []string{"should create a cluster and nodepool to completion"},
+		},
+		{
+			name:    "When prod/parallel is listed, it should retain shared scenarios and exclude the presubmit-only cluster test",
+			suite:   "prod/parallel",
+			include: sharedScenarios,
+			exclude: []string{"should create a cluster and nodepool to completion"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			names := listTestNamesForSuite(t, tt.suite)
+			for _, suffix := range tt.include {
+				if !hasTestNameSuffix(names, suffix) {
+					t.Errorf("suite %q did not select required scenario suffix %q", tt.suite, suffix)
+				}
+			}
+			for _, suffix := range tt.exclude {
+				if hasTestNameSuffix(names, suffix) {
+					t.Errorf("suite %q unexpectedly selected presubmit-only scenario suffix %q", tt.suite, suffix)
+				}
+			}
+		})
+	}
+}
+
+func listTestNamesForSuite(t *testing.T, suite string) []string {
+	t.Helper()
+	output, err := os.CreateTemp(t.TempDir(), "suite-tests-*.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.Close()
+
+	root, err := setupCli()
+	if err != nil {
+		t.Fatalf("setting up CLI: %v", err)
+	}
+	root.SetArgs([]string{"list", "tests", "--suite", suite, "--output", "names"})
+	originalStdout := os.Stdout
+	os.Stdout = output
+	err = root.Execute()
+	os.Stdout = originalStdout
+	if err != nil {
+		t.Fatalf("listing tests in suite %q: %v", suite, err)
+	}
+	if _, err := output.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	contents, err := io.ReadAll(output)
+	if err != nil {
+		t.Fatalf("reading tests in suite %q: %v", suite, err)
+	}
+	trimmed := strings.TrimSpace(string(contents))
+	if trimmed == "" {
+		return nil
+	}
+	lines := strings.Split(trimmed, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSpace(lines[i])
+	}
+	return lines
+}
+
+func hasTestNameSuffix(names []string, suffix string) bool {
+	for _, name := range names {
+		if strings.HasSuffix(name, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 func listSuites(t *testing.T) map[string]e.Suite {
 	t.Helper()
 	output, err := os.CreateTemp(t.TempDir(), "suites-*.json")
@@ -1078,6 +1185,52 @@ func TestExpectFailureSuiteSelection(t *testing.T) {
 					t.Fatalf("in development, ExpectFailure spec with labels %v must be excluded from rp-api-compat-all/parallel", xfailLabels)
 				}
 			})
+		}
+	})
+}
+
+func TestHypershiftPresubmitSuiteSelection(t *testing.T) {
+	t.Setenv("AROHCP_ENV", "")
+	t.Setenv("ARO_HCP_SUITE_PARALLELISM", "")
+	specs := listSpecs(t)
+	suites := listSuites(t)
+	suite, ok := suites["hypershift-presubmit/parallel"]
+	if !ok {
+		t.Fatal("hypershift-presubmit/parallel suite is not registered")
+	}
+	requiredScenarios := []string{
+		"should create a cluster and nodepool to completion",
+		"should allow API access only from authorized VM IP",
+		"should be able to test admin credentials before cluster ready, then full admin credential lifecycle",
+		"should create a cluster with private ingress using v20260901preview and verify the ingress is internal",
+	}
+	for _, expectedName := range requiredScenarios {
+		expectedName := expectedName
+		t.Run("When the suite includes "+expectedName, func(t *testing.T) {
+			found := false
+			for i := range specs {
+				if !strings.HasSuffix(specs[i].Name, expectedName) {
+					continue
+				}
+				found = true
+				if !selectedBy(t, suite, &specs[i]) {
+					t.Fatalf("required native scenario %q is not selected by the HyperShift presubmit suite", expectedName)
+				}
+			}
+			if !found {
+				t.Fatalf("required native scenario %q is not registered", expectedName)
+			}
+		})
+	}
+
+	t.Run("When a native RP scenario has the presubmit label, it should be selected", func(t *testing.T) {
+		if !selectedBy(t, suite, specWithLabels("authorized CIDRs", labels.HypershiftPresubmit[0], labels.AroRpApiCompatible[0])) {
+			t.Fatal("RP-compatible HyperShift presubmit scenario should be selected")
+		}
+	})
+	t.Run("When a test lacks the presubmit label, it should be excluded", func(t *testing.T) {
+		if selectedBy(t, suite, specWithLabels("unrelated API compatibility", labels.AroRpApiCompatible[0])) {
+			t.Fatal("RP-compatible scenario without the HyperShift presubmit label should be excluded")
 		}
 	})
 }

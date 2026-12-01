@@ -37,17 +37,27 @@ import (
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 )
 
-const (
-	hyperShiftV2ConditionsName  = "should have all expected conditions with correct status"
-	hyperShiftV2ConditionsLabel = "hosted-cluster-conditions"
-)
+// DefaultHyperShiftV2LabelFilter selects the Managed Azure-compatible
+// HyperShift v2 feature groups when callers do not supply HYPERSHIFT_V2_LABEL_FILTER.
+const DefaultHyperShiftV2LabelFilter = "(hosted-cluster-health || hosted-cluster-security || hosted-cluster-node-communication || hosted-cluster-metrics || control-plane-workloads || azure-workload-identity) && !lifecycle"
 
-// HyperShiftV2Config supplies the executable, management access, and artifact
-// destination for verifying a cluster owned by the ARO-HCP test scenario.
+const hyperShiftV2LifecycleInforming = "informing"
+
+// HyperShiftV2Config supplies the executable, management access, artifact
+// destination, and Ginkgo label filter for verifying a cluster owned by an
+// ARO-HCP test scenario.
 type HyperShiftV2Config struct {
 	Binary               string
 	ManagementKubeconfig string
 	ArtifactDir          string
+	LabelFilter          string
+}
+
+func (c HyperShiftV2Config) effectiveLabelFilter() string {
+	if filter := strings.TrimSpace(c.LabelFilter); filter != "" {
+		return filter
+	}
+	return DefaultHyperShiftV2LabelFilter
 }
 
 // Validate checks local prerequisites before the scenario provisions resources.
@@ -71,17 +81,18 @@ func (c HyperShiftV2Config) Validate() error {
 	return nil
 }
 
-// RunHyperShiftV2Conditions runs the existing upstream conditions check against
-// the unique HostedCluster annotated with resourceID. It preserves native JUnit
-// and process output, and fails when the expected check did not execute or pass.
+// RunHyperShiftV2 runs the configured upstream checks against the unique
+// HostedCluster annotated with resourceID. It preserves native JUnit and process
+// output and fails when no passing checks executed or any blocking check failed.
 // The caller retains ownership of cluster readiness, diagnostics, and deletion.
-func RunHyperShiftV2Conditions(ctx context.Context, config HyperShiftV2Config, resourceID string, output io.Writer) error {
+func RunHyperShiftV2(ctx context.Context, config HyperShiftV2Config, resourceID string, output io.Writer) error {
 	if err := config.Validate(); err != nil {
 		return err
 	}
 	if _, err := azcorearm.ParseResourceID(resourceID); err != nil {
 		return fmt.Errorf("invalid ARO-HCP resource ID: %w", err)
 	}
+	labelFilter := config.effectiveLabelFilter()
 	ctx, cancel := context.WithTimeout(ctx, hyperShiftV2RunTimeout)
 	defer cancel()
 	managementConfig, err := clientcmd.BuildConfigFromFlags("", config.ManagementKubeconfig)
@@ -101,15 +112,15 @@ func RunHyperShiftV2Conditions(ctx context.Context, config HyperShiftV2Config, r
 		return fmt.Errorf("create v2 artifact directory: %w", err)
 	}
 	// A new directory prevents a stale report from satisfying this invocation.
-	dir, err := os.MkdirTemp(config.ArtifactDir, "conditions-")
+	dir, err := os.MkdirTemp(config.ArtifactDir, "run-")
 	if err != nil {
 		return fmt.Errorf("create v2 invocation directory: %w", err)
 	}
 	metadata, err := json.MarshalIndent(struct {
-		ResourceID string               `json:"resourceID"`
-		Target     types.NamespacedName `json:"target"`
-		Label      string               `json:"label"`
-	}{resourceID, target, hyperShiftV2ConditionsLabel}, "", "  ")
+		ResourceID  string               `json:"resourceID"`
+		Target      types.NamespacedName `json:"target"`
+		LabelFilter string               `json:"labelFilter"`
+	}{resourceID, target, labelFilter}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode v2 target metadata: %w", err)
 	}
@@ -122,14 +133,7 @@ func RunHyperShiftV2Conditions(ctx context.Context, config HyperShiftV2Config, r
 	}
 	defer logFile.Close()
 	junitPath := filepath.Join(dir, "junit_hypershift_v2.xml")
-	cmd := exec.CommandContext(ctx, config.Binary,
-		"-test.run=^TestE2EV2$",
-		"--ginkgo.label-filter="+hyperShiftV2ConditionsLabel,
-		"--ginkgo.fail-on-empty",
-		"--ginkgo.no-color",
-		"--ginkgo.timeout="+hyperShiftV2ChildTimeout.String(),
-		"--e2e.junit-report="+junitPath,
-	)
+	cmd := exec.CommandContext(ctx, config.Binary, hyperShiftV2Args(labelFilter, junitPath)...)
 	cmd.Env = append(os.Environ(),
 		"KUBECONFIG="+config.ManagementKubeconfig,
 		"KUBECONFIG_SOURCE=", "KUBECONFIG_TARGET=", "E2E_SHOW_ENV_HELP=",
@@ -142,9 +146,20 @@ func RunHyperShiftV2Conditions(ctx context.Context, config HyperShiftV2Config, r
 	cmd.WaitDelay = hyperShiftV2WaitDelay
 	runErr := cmd.Run()
 	if runErr != nil {
-		runErr = fmt.Errorf("run HyperShift v2 conditions for %s: %w", target, errors.Join(runErr, ctx.Err()))
+		runErr = fmt.Errorf("run HyperShift v2 checks (%s) for %s: %w", labelFilter, target, errors.Join(runErr, ctx.Err()))
 	}
 	return errors.Join(runErr, validateHyperShiftV2JUnit(junitPath))
+}
+
+func hyperShiftV2Args(labelFilter, junitPath string) []string {
+	return []string{
+		"-test.run=^TestE2EV2$",
+		"--ginkgo.label-filter=" + labelFilter,
+		"--ginkgo.fail-on-empty",
+		"--ginkgo.no-color",
+		"--ginkgo.timeout=" + hyperShiftV2ChildTimeout.String(),
+		"--e2e.junit-report=" + junitPath,
+	}
 }
 
 func resolveHyperShiftV2Target(ctx context.Context, client dynamic.Interface, resourceID string) (types.NamespacedName, error) {
@@ -166,6 +181,32 @@ func resolveHyperShiftV2Target(ctx context.Context, client dynamic.Interface, re
 	return matches[0], nil
 }
 
+type hyperShiftV2JUnitProperty struct {
+	Name  string `xml:"name,attr"`
+	Value string `xml:"value,attr"`
+}
+
+type hyperShiftV2JUnitTestcase struct {
+	Name       string                      `xml:"name,attr"`
+	Lifecycle  string                      `xml:"lifecycle,attr"`
+	Properties []hyperShiftV2JUnitProperty `xml:"properties>property"`
+	Skipped    *struct{}                   `xml:"skipped"`
+	Failure    *struct{}                   `xml:"failure"`
+	Error      *struct{}                   `xml:"error"`
+}
+
+func (tc hyperShiftV2JUnitTestcase) isInforming() bool {
+	if tc.Lifecycle == hyperShiftV2LifecycleInforming {
+		return true
+	}
+	for _, prop := range tc.Properties {
+		if prop.Name == "lifecycle" && prop.Value == hyperShiftV2LifecycleInforming {
+			return true
+		}
+	}
+	return false
+}
+
 func validateHyperShiftV2JUnit(path string) error {
 	report, err := os.Open(path)
 	if err != nil {
@@ -173,7 +214,13 @@ func validateHyperShiftV2JUnit(path string) error {
 	}
 	defer report.Close()
 	decoder := xml.NewDecoder(report)
-	count := 0
+
+	var (
+		rootSeen     bool
+		hasTestsuite bool
+		total        int
+		passed       int
+	)
 	for {
 		token, err := decoder.Token()
 		if errors.Is(err, io.EOF) {
@@ -183,28 +230,54 @@ func validateHyperShiftV2JUnit(path string) error {
 			return fmt.Errorf("decode HyperShift v2 JUnit report: %w", err)
 		}
 		start, ok := token.(xml.StartElement)
-		if !ok || start.Name.Local != "testcase" {
+		if !ok {
 			continue
 		}
-		var testcase struct {
-			Name    string    `xml:"name,attr"`
-			Skipped *struct{} `xml:"skipped"`
-			Failure *struct{} `xml:"failure"`
-			Error   *struct{} `xml:"error"`
+		if !rootSeen {
+			rootSeen = true
+			switch start.Name.Local {
+			case "testsuite":
+				hasTestsuite = true
+			case "testsuites":
+			default:
+				return fmt.Errorf("malformed HyperShift v2 JUnit report %s: unexpected root element %q", path, start.Name.Local)
+			}
+			continue
 		}
+		if start.Name.Local == "testsuite" {
+			hasTestsuite = true
+			continue
+		}
+		if start.Name.Local != "testcase" {
+			continue
+		}
+		var testcase hyperShiftV2JUnitTestcase
 		if err := decoder.DecodeElement(&testcase, &start); err != nil {
 			return fmt.Errorf("decode HyperShift v2 testcase: %w", err)
 		}
-		count++
-		if !strings.HasSuffix(testcase.Name, hyperShiftV2ConditionsName) {
-			return fmt.Errorf("unexpected HyperShift v2 testcase %q", testcase.Name)
+		if strings.TrimSpace(testcase.Name) == "" {
+			return fmt.Errorf("malformed HyperShift v2 testcase without a name in %s", path)
 		}
-		if testcase.Skipped != nil || testcase.Failure != nil || testcase.Error != nil {
-			return fmt.Errorf("HyperShift v2 conditions testcase %q did not pass; see %s", testcase.Name, path)
+		total++
+		if testcase.Failure != nil || testcase.Error != nil {
+			if !testcase.isInforming() {
+				return fmt.Errorf("blocking HyperShift v2 testcase %q failed; see %s", testcase.Name, path)
+			}
+			continue
 		}
+		if testcase.Skipped != nil {
+			continue
+		}
+		passed++
 	}
-	if count != 1 {
-		return fmt.Errorf("expected exactly one executed HyperShift v2 conditions testcase, found %d in %s", count, path)
+	if !rootSeen || !hasTestsuite {
+		return fmt.Errorf("malformed HyperShift v2 JUnit report %s: missing testsuite element", path)
+	}
+	if total == 0 {
+		return fmt.Errorf("empty HyperShift v2 JUnit report %s", path)
+	}
+	if passed == 0 {
+		return fmt.Errorf("no passing HyperShift v2 testcases in %s", path)
 	}
 	return nil
 }
