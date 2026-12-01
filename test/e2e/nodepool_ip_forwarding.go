@@ -208,7 +208,7 @@ var _ = Describe("Nodepool IP Forwarding", func() {
 				"expected nodepool %q ipForwarding to remain AllowAllAddresses after rejected PATCH", customerNodePoolName)
 
 			// Covers the create-time default path only, not the backfill-on-read migration risk for pools that predate this change.
-			const defaultNodePoolName = "ipfwd-np-default"
+			const defaultNodePoolName = "ipfwd-np-def"
 			By("creating a second node pool without specifying ipForwarding via v20261001, which predates the field")
 			defaultNodePoolParams := framework.NewDefaultNodePoolParams20261001()
 			defaultNodePoolParams.ClusterName = customerClusterName
