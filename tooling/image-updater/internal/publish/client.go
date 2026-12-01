@@ -27,6 +27,21 @@ import (
 // TokenSource returns the credential used to push and publish.
 type TokenSource func(ctx context.Context) (string, error)
 
+// CIReader reads the head-bound checks and statuses of a proposal.
+type CIReader interface {
+	CI(ctx context.Context, head string) (githublib.CommitCI, error)
+}
+
+// newCIReader binds the shared client to the installation token for read-only CI evidence.
+func newCIReader(repository, token string) (CIReader, error) {
+	api := gh.NewClient(&http.Client{Transport: &tokenTransport{token: token}})
+	client, err := githublib.NewClient(repository, api)
+	if err != nil {
+		return nil, fmt.Errorf("build the CI client: %w", err)
+	}
+	return client, nil
+}
+
 // newPublisher binds the shared client to the installation token and actor.
 func newPublisher(repository, token, actor string) (Publisher, error) {
 	api := gh.NewClient(&http.Client{Transport: &tokenTransport{token: token}})

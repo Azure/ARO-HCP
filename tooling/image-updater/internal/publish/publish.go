@@ -33,6 +33,10 @@ import (
 // errNoChanges reports a run whose commit does not differ from the base branch.
 var errNoChanges = errors.New("no committed changes differ from the base branch")
 
+// ErrUnchanged reports a branch that already carries the change set and whose
+// checks are not failing, so republishing would only restart CI.
+var ErrUnchanged = errors.New("the branch already carries the change set and its checks are not failing")
+
 // publishBackoff bounds publication retries while GitHub catches up with the pushed branch.
 // Steps bounds the loop, so no Cap is needed: with a Cap, the last delay can end the loop
 // without a following attempt.
@@ -75,18 +79,30 @@ func WithWriter(out io.Writer) Option {
 	return func(options *Options) { options.out = out }
 }
 
+// WithLog sets where a run writes progress messages, separate from the receipt.
+func WithLog(log io.Writer) Option {
+	return func(options *Options) { options.log = log }
+}
+
+// WithCIReader sets where the skip decision reads check evidence.
+func WithCIReader(provider func(ctx context.Context) (CIReader, error)) Option {
+	return func(options *Options) { options.ciFor = provider }
+}
+
 // Options is the completed publication that Run executes.
 type Options struct {
 	input        Input
 	out          io.Writer
+	log          io.Writer
 	token        TokenSource
 	git          gitOps
 	publisherFor func(ctx context.Context) (Publisher, error)
+	ciFor        func(ctx context.Context) (CIReader, error)
 }
 
 // NewOptions completes the input with git and publication dependencies.
 func NewOptions(input Input, options ...Option) (*Options, error) {
-	completed := &Options{input: input, out: io.Discard}
+	completed := &Options{input: input, out: io.Discard, log: io.Discard}
 	for _, option := range options {
 		option(completed)
 	}
@@ -100,6 +116,13 @@ func NewOptions(input Input, options ...Option) (*Options, error) {
 			return nil, err
 		}
 		return newPublisher(input.HeadRepo, value, input.Actor)
+	}
+	completed.ciFor = func(ctx context.Context) (CIReader, error) {
+		value, err := completed.token(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return newCIReader(input.HeadRepo, value)
 	}
 	return completed, nil
 }
@@ -162,6 +185,27 @@ func (o *Options) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if branchTip != "" && prior != nil {
+		skip, err := o.unchangedAndHealthy(ctx, head, branchTip, prior)
+		if err != nil {
+			return err
+		}
+		if skip {
+			receipt := githublib.Receipt{
+				Number:   prior.Number,
+				URL:      prior.URL(o.input.HeadRepo),
+				Author:   prior.Author,
+				HeadRepo: prior.HeadRepo,
+				Base:     prior.BaseRef,
+				HeadSHA:  prior.HeadSHA,
+			}
+			fmt.Fprintf(o.log, "publish: %s already carries the change set and its checks are not failing, skipping\n", o.input.Branch)
+			if err := o.writeReceipt(receipt); err != nil {
+				return err
+			}
+			return ErrUnchanged
+		}
+	}
 	if err := o.git.push(ctx, o.input.Branch, branchTip); err != nil {
 		return err
 	}
@@ -170,9 +214,62 @@ func (o *Options) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("publish the pull request: %w", err)
 	}
+	return o.writeReceipt(receipt)
+}
+
+// writeReceipt emits the publication receipt as JSON.
+func (o *Options) writeReceipt(receipt githublib.Receipt) error {
 	encoder := json.NewEncoder(o.out)
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(receipt)
+}
+
+// unchangedAndHealthy reports whether the branch already holds the committed
+// tree and its checks are not failing. Unknown evidence republishes.
+func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip string, prior *githublib.PullRequest) (bool, error) {
+	headTree, err := o.git.tree(ctx, head)
+	if err != nil {
+		return false, err
+	}
+	tipTree, err := o.git.tree(ctx, branchTip)
+	if err != nil {
+		return false, err
+	}
+	if headTree != tipTree {
+		return false, nil
+	}
+	reader, err := o.ciFor(ctx)
+	if err != nil {
+		fmt.Fprintf(o.log, "publish: cannot read CI (%v), republishing\n", err)
+		return false, nil
+	}
+	ci, err := reader.CI(ctx, prior.HeadSHA)
+	if err != nil {
+		fmt.Fprintf(o.log, "publish: cannot read the checks of %s (%v), republishing\n", prior.HeadSHA, err)
+		return false, nil
+	}
+	if failed := failingChecks(ci); len(failed) > 0 {
+		fmt.Fprintf(o.log, "publish: republishing to retest failing checks: %s\n", strings.Join(failed, ", "))
+		return false, nil
+	}
+	return true, nil
+}
+
+// failingChecks lists checks and statuses that need a retest.
+func failingChecks(ci githublib.CommitCI) []string {
+	var failed []string
+	for _, status := range ci.Statuses {
+		if status.State == "failure" || status.State == "error" {
+			failed = append(failed, "status/"+status.Context)
+		}
+	}
+	for _, check := range ci.Checks {
+		switch check.Conclusion {
+		case "failure", "cancelled", "timed_out", "action_required", "startup_failure":
+			failed = append(failed, "check/"+check.Name)
+		}
+	}
+	return failed
 }
 
 // publishWithRetry retries pre-write conflicts while GitHub catches up with the pushed branch.

@@ -67,16 +67,17 @@ func (r *fakeRenderer) Render(context.Context) error {
 }
 
 type fakePublisher struct {
-	input  publish.Input
-	url    string
-	err    error
-	called bool
+	input     publish.Input
+	url       string
+	unchanged bool
+	err       error
+	called    bool
 }
 
-func (p *fakePublisher) Publish(_ context.Context, input publish.Input) (string, error) {
+func (p *fakePublisher) Publish(_ context.Context, input publish.Input) (string, bool, error) {
 	p.called = true
 	p.input = input
-	return p.url, p.err
+	return p.url, p.unchanged, p.err
 }
 
 const testUpdates = `[
@@ -306,5 +307,29 @@ func TestRunPreparesUpdaterAfterReset(t *testing.T) {
 	}
 	if !preparedAfterReset {
 		t.Fatalf("the updater was prepared before the checkout reset")
+	}
+}
+
+// TestRunReportsUnchangedBranch covers a branch that already holds the change set.
+func TestRunReportsUnchangedBranch(t *testing.T) {
+	request := testRequest(t)
+	git, updater, renderer, publisher := testDeps()
+	publisher.unchanged = true
+	publisher.url = "https://github.com/Azure/ARO-HCP/pull/42"
+
+	result, err := Run(context.Background(), request, depsFor(git, updater, renderer, publisher))
+	if err != nil {
+		t.Fatalf("Run returned an error: %v", err)
+	}
+	if !result.NoChanges {
+		t.Fatalf("an unchanged branch was reported as a change: %#v", result)
+	}
+	if result.URL != publisher.url {
+		t.Fatalf("result URL is %q", result.URL)
+	}
+	for _, name := range []string{"image-updater-summary-control-plane.html", "image-updater-summary-control-plane.json"} {
+		if _, err := os.Stat(filepath.Join(request.ArtifactDir, name)); err != nil {
+			t.Fatalf("unchanged bundle did not write %s: %v", name, err)
+		}
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -76,6 +77,7 @@ type gitRecorder struct {
 	files        []string
 	remoteBase   string
 	branchTip    string
+	trees        map[string]string
 	pushes       []string
 	pushExpected []string
 	err          error
@@ -101,6 +103,14 @@ func (r *gitRecorder) ops() gitOps {
 				return r.remoteBase, r.err
 			}
 			return r.branchTip, r.err
+		},
+		tree: func(_ context.Context, rev string) (string, error) {
+			if r.trees != nil {
+				if tree, ok := r.trees[rev]; ok {
+					return tree, r.err
+				}
+			}
+			return rev, r.err
 		},
 		push: func(_ context.Context, branch, expected string) error {
 			r.pushes = append(r.pushes, branch)
@@ -129,9 +139,21 @@ func newTestOptions(git *gitRecorder, publisher *fakePublisher, out *bytes.Buffe
 			Body:          []byte("digest summary"),
 		},
 		out:          out,
+		log:          io.Discard,
 		git:          git.ops(),
 		publisherFor: func(context.Context) (Publisher, error) { return publisher, nil },
 	}
+}
+
+// fakeCI serves fixed check evidence.
+type fakeCI struct {
+	ci  githublib.CommitCI
+	err error
+}
+
+// CI returns the configured evidence.
+func (f fakeCI) CI(context.Context, string) (githublib.CommitCI, error) {
+	return f.ci, f.err
 }
 
 // ownedProposal returns the rolling proposal owned by the bot.
@@ -382,5 +404,102 @@ func TestRunStopsOnContextCancellation(t *testing.T) {
 	}
 	if len(publisher.published) != 1 {
 		t.Errorf("published %d requests, want 1", len(publisher.published))
+	}
+}
+
+// TestRunSkipsUnchangedBranchWithHealthyChecks covers the skip decision.
+func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
+	tests := []struct {
+		name     string
+		open     []githublib.PullRequest
+		ci       githublib.CommitCI
+		ciErr    error
+		wantSkip bool
+	}{
+		{
+			name:     "green checks skip the publication",
+			open:     []githublib.PullRequest{ownedProposal()},
+			ci:       githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/lint", State: "success"}}, Checks: []githublib.Check{{Name: "Analyze", Conclusion: "success"}}},
+			wantSkip: true,
+		},
+		{
+			name:     "pending checks skip the publication",
+			open:     []githublib.PullRequest{ownedProposal()},
+			ci:       githublib.CommitCI{Checks: []githublib.Check{{Name: "Analyze", Conclusion: ""}}},
+			wantSkip: true,
+		},
+		{
+			name:     "failing status republishes to retest",
+			open:     []githublib.PullRequest{ownedProposal()},
+			ci:       githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/e2e", State: "failure"}}},
+			wantSkip: false,
+		},
+		{
+			name:     "cancelled check republishes to retest",
+			open:     []githublib.PullRequest{ownedProposal()},
+			ci:       githublib.CommitCI{Checks: []githublib.Check{{Name: "Analyze", Conclusion: "cancelled"}}},
+			wantSkip: false,
+		},
+		{
+			name:     "timed out check republishes to retest",
+			open:     []githublib.PullRequest{ownedProposal()},
+			ci:       githublib.CommitCI{Checks: []githublib.Check{{Name: "e2e", Conclusion: "timed_out"}}},
+			wantSkip: false,
+		},
+		{
+			name:     "unreadable CI republishes",
+			open:     []githublib.PullRequest{ownedProposal()},
+			ciErr:    errors.New("api unavailable"),
+			wantSkip: false,
+		},
+		{
+			name:     "branch without a proposal publishes",
+			open:     nil,
+			ci:       githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/lint", State: "success"}}},
+			wantSkip: false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			git := &gitRecorder{
+				committed:  []string{testFile},
+				head:       testHeadSHA,
+				baseCommit: testBaseSHA,
+				files:      []string{testFile},
+				branchTip:  testTipSHA,
+				trees:      map[string]string{testHeadSHA: "same", testTipSHA: "same"},
+			}
+			publisher := &fakePublisher{open: test.open}
+			var out bytes.Buffer
+			options := newTestOptions(git, publisher, &out)
+			options.ciFor = func(context.Context) (CIReader, error) {
+				return fakeCI{ci: test.ci, err: test.ciErr}, nil
+			}
+
+			err := options.Run(context.Background())
+			if test.wantSkip {
+				if !errors.Is(err, ErrUnchanged) {
+					t.Fatalf("Run error = %v, want ErrUnchanged", err)
+				}
+				if len(git.pushes) != 0 || len(publisher.published) != 0 {
+					t.Fatalf("skipped run pushed=%v published=%d", git.pushes, len(publisher.published))
+				}
+				var receipt githublib.Receipt
+				if err := json.Unmarshal(out.Bytes(), &receipt); err != nil {
+					t.Fatalf("receipt is not JSON: %v", err)
+				}
+				if receipt.Number != 42 {
+					t.Fatalf("receipt number = %d", receipt.Number)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Run returned an error: %v", err)
+			}
+			if len(git.pushes) != 1 || len(publisher.published) != 1 {
+				t.Fatalf("republished run pushed=%v published=%d", git.pushes, len(publisher.published))
+			}
+		})
 	}
 }

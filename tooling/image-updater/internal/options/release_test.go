@@ -305,7 +305,7 @@ func TestPublishCommandDryRunSkipsReceipt(t *testing.T) {
 		headRepo: "Azure/ARO-HCP",
 		token:    func(context.Context) (string, error) { return "unused", nil },
 	}
-	url, err := adapter.Publish(context.Background(), publish.Input{
+	url, _, err := adapter.Publish(context.Background(), publish.Input{
 		Repo:          directory,
 		Base:          "main",
 		HeadRepo:      "Azure/ARO-HCP",

@@ -43,9 +43,10 @@ type Renderer interface {
 	Render(ctx context.Context) error
 }
 
-// Publisher commits the change set and returns the pull request URL.
+// Publisher commits the change set and returns the pull request URL, plus
+// whether the branch already carried the same tree with healthy checks.
 type Publisher interface {
-	Publish(ctx context.Context, input publish.Input) (string, error)
+	Publish(ctx context.Context, input publish.Input) (url string, unchanged bool, err error)
 }
 
 // Dependencies are the injected operations of a run. NewUpdater runs after the
@@ -136,7 +137,7 @@ func Run(ctx context.Context, request Request, deps Dependencies) (Result, error
 	}
 	body := renderBody(request, updates, now().UTC())
 
-	url, err := deps.Publisher.Publish(ctx, publish.Input{
+	url, unchanged, err := deps.Publisher.Publish(ctx, publish.Input{
 		Repo:          request.Repo,
 		Base:          request.Base,
 		BaseCommit:    request.BaseCommit,
@@ -157,6 +158,13 @@ func Run(ctx context.Context, request Request, deps Dependencies) (Result, error
 	}
 
 	result := Result{URL: url, Components: summary.ChangedComponents(updates), DryRun: request.DryRun}
+	if unchanged {
+		result.NoChanges = true
+		if err := writeArtifacts(request, updates, url, now().UTC()); err != nil {
+			return result, fmt.Errorf("write the %s artifacts: %w", request.Bundle, err)
+		}
+		return result, nil
+	}
 	if err := writeArtifacts(request, updates, url, now().UTC()); err != nil {
 		return result, fmt.Errorf("write the %s artifacts: %w", request.Bundle, err)
 	}

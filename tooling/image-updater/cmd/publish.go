@@ -15,9 +15,13 @@
 package cmd
 
 import (
+	"errors"
+	"fmt"
+
 	"github.com/spf13/cobra"
 
 	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/options"
+	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/publish"
 )
 
 // NewPublishCommand builds the command that publishes the digest update.
@@ -63,5 +67,10 @@ func runPublish(cmd *cobra.Command, raw *options.RawPublishOptions) error {
 		return err
 	}
 
-	return completed.Run(cmd.Context())
+	err = completed.Run(cmd.Context())
+	if errors.Is(err, publish.ErrUnchanged) {
+		fmt.Fprintln(cmd.OutOrStdout(), "no publication needed: the branch already carries the change set and its checks are not failing")
+		return nil
+	}
+	return err
 }

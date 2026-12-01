@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -348,29 +349,37 @@ type publishCommand struct {
 	token    publish.TokenSource
 }
 
-// Publish commits the bundle and returns its pull request URL.
-func (p publishCommand) Publish(ctx context.Context, input publish.Input) (string, error) {
+// Publish commits the bundle and returns its pull request URL and whether the
+// branch already carried the change set with healthy checks.
+func (p publishCommand) Publish(ctx context.Context, input publish.Input) (string, bool, error) {
 	var receipt bytes.Buffer
 	options, err := publish.NewOptions(input, publish.WithToken(p.token), publish.WithWriter(&receipt))
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
+	unchanged := false
 	if err := options.Run(ctx); err != nil {
-		return "", err
+		if !errors.Is(err, publish.ErrUnchanged) {
+			return "", false, err
+		}
+		unchanged = true
 	}
 	if input.DryRun {
-		return "", nil
+		return "", false, nil
 	}
 	var decoded struct {
 		URL string
 	}
 	if err := json.Unmarshal(receipt.Bytes(), &decoded); err != nil {
-		return "", fmt.Errorf("parse the publish receipt: %w", err)
+		return "", false, fmt.Errorf("parse the publish receipt: %w", err)
 	}
 	if decoded.URL == "" {
-		return "", fmt.Errorf("publish returned no pull request URL")
+		if unchanged {
+			return "", true, nil
+		}
+		return "", false, fmt.Errorf("publish returned no pull request URL")
 	}
-	return decoded.URL, nil
+	return decoded.URL, unchanged, nil
 }
 
 // buildUpdater resolves the registry clients and YAML editors a configuration needs.
