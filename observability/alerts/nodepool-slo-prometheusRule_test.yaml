@@ -4,11 +4,11 @@ rule_files:
 evaluation_interval: 1m
 tests:
 # ========================================
-# Test 4: Stuck operation — operation in "updating" for > 2 hours
+# Test 4: Stuck operation — update in "updating" past the 90-minute deadline
 # ========================================
-# start_time is 0 (epoch). At eval_time=150m (9000s), delta = 9000 > 7200 threshold.
+# start_time is 0 (epoch). At eval_time=150m (9000s), delta = 9000 > 6300 threshold.
 # The alert has for: 15m, so it fires after the threshold is crossed for 15 minutes.
-# Threshold crossed at 120m, plus 15m for duration = 135m. Eval at 150m confirms firing.
+# Threshold crossed at 105m, plus 15m for duration = 120m. Eval at 150m confirms firing.
 - interval: 1m
   input_series:
   - series: 'backend_resource_operation_start_time_seconds{resource_id="/sub/3/np/stuck", subscription_id="sub-3", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="update", phase="updating", cluster="mgmt-1"}'
@@ -16,7 +16,7 @@ tests:
   - series: 'backend_resource_operation_phase_info{resource_id="/sub/3/np/stuck", subscription_id="sub-3", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="update", phase="updating", cluster="mgmt-1"}'
     values: "1+0x155"
   alert_rule_test:
-  # At 150m (9000s), time() - 0 = 9000 > 7200, and for: 15m is satisfied
+  # At 150m (9000s), time() - 0 = 9000 > 6300, and for: 15m is satisfied
   - eval_time: 150m
     alertname: userJourneyNodePoolUpdateStuckOperation
     exp_alerts:
@@ -32,8 +32,8 @@ tests:
         subscription_id: "sub-3"
       exp_annotations:
         correlationId: "userJourneyNodePoolUpdateStuckOperation/mgmt-1//sub/3/np/stuck"
-        summary: "mgmt-1: Node Pool update for /sub/3/np/stuck stuck in updating for over 2 hours"
-        description: "Node pool update operation for /sub/3/np/stuck has been in updating phase for over 2 hours. Stuck operations are invisible to success/failure SLIs and require investigation."
+        summary: "mgmt-1: Node Pool update for /sub/3/np/stuck stuck in updating past the 90-minute deadline"
+        description: "Node pool update operation for /sub/3/np/stuck has been in updating phase for over 105 minutes (past the 90-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
   # A stuck update only fires the update alert.
   - eval_time: 150m
@@ -41,12 +41,12 @@ tests:
   - eval_time: 150m
     alertname: userJourneyNodePoolDeleteStuckOperation
 # ========================================
-# Test 5: No stuck operation — operation in "updating" for < 2 hours
+# Test 5: No stuck operation — update in "updating" under the 90-minute deadline
 # ========================================
 # Operation started recently, should not trigger stuck alert.
 - interval: 1m
   input_series:
-  # start_time=600 (recent). At eval_time=90m, time()=5400. delta=4800 < 7200.
+  # start_time=600 (recent). At eval_time=90m, time()=5400. delta=4800 < 6300.
   - series: 'backend_resource_operation_start_time_seconds{resource_id="/sub/4/np/recent", subscription_id="sub-4", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="update", phase="updating", cluster="mgmt-1"}'
     values: "600+0x95"
   - series: 'backend_resource_operation_phase_info{resource_id="/sub/4/np/recent", subscription_id="sub-4", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="update", phase="updating", cluster="mgmt-1"}'
@@ -55,10 +55,11 @@ tests:
   - eval_time: 90m
     alertname: userJourneyNodePoolUpdateStuckOperation
 # ========================================
-# Test 10: Stuck create operation — provisioning for > 2 hours
+# Test 10: Stuck create operation — provisioning past the 60-minute deadline
 # ========================================
-# start_time is 0 (epoch). At eval_time=150m (9000s), delta = 9000 > 7200 threshold.
+# start_time is 0 (epoch). At eval_time=150m (9000s), delta = 9000 > 4500 threshold.
 # The alert has for: 15m, so it fires after the threshold is crossed for 15 minutes.
+# Threshold crossed at 75m, plus 15m for duration = 90m. Eval at 150m confirms firing.
 - interval: 1m
   input_series:
   - series: 'backend_resource_operation_start_time_seconds{resource_id="/sub/c2/np/stuck-create", subscription_id="sub-c2", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="provisioning", cluster="mgmt-1"}'
@@ -66,7 +67,7 @@ tests:
   - series: 'backend_resource_operation_phase_info{resource_id="/sub/c2/np/stuck-create", subscription_id="sub-c2", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="provisioning", cluster="mgmt-1"}'
     values: "1+0x155"
   alert_rule_test:
-  # At 150m (9000s), time() - 0 = 9000 > 7200, and for: 15m is satisfied
+  # At 150m (9000s), time() - 0 = 9000 > 4500, and for: 15m is satisfied
   - eval_time: 150m
     alertname: userJourneyNodePoolCreateStuckOperation
     exp_alerts:
@@ -82,14 +83,14 @@ tests:
         subscription_id: "sub-c2"
       exp_annotations:
         correlationId: "userJourneyNodePoolCreateStuckOperation/mgmt-1//sub/c2/np/stuck-create"
-        summary: "mgmt-1: Node Pool create for /sub/c2/np/stuck-create stuck in provisioning for over 2 hours"
-        description: "Node pool create operation for /sub/c2/np/stuck-create has been in provisioning phase for over 2 hours. Stuck operations are invisible to success/failure SLIs and require investigation."
+        summary: "mgmt-1: Node Pool create for /sub/c2/np/stuck-create stuck in provisioning past the 60-minute deadline"
+        description: "Node pool create operation for /sub/c2/np/stuck-create has been in provisioning phase for over 75 minutes (past the 60-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
 # ========================================
-# Test 11: Stuck create operation — accepted phase for > 2 hours
+# Test 11: Stuck create operation — accepted phase past the 60-minute deadline
 # ========================================
 # A create operation that never advances past "accepted" should also fire.
-# start_time is 0 (epoch). At eval_time=150m (9000s), delta = 9000 > 7200 threshold.
+# start_time is 0 (epoch). At eval_time=150m (9000s), delta = 9000 > 4500 threshold.
 - interval: 1m
   input_series:
   - series: 'backend_resource_operation_start_time_seconds{resource_id="/sub/c3/np/stuck-accepted", subscription_id="sub-c3", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="accepted", cluster="mgmt-1"}'
@@ -112,13 +113,14 @@ tests:
         subscription_id: "sub-c3"
       exp_annotations:
         correlationId: "userJourneyNodePoolCreateStuckOperation/mgmt-1//sub/c3/np/stuck-accepted"
-        summary: "mgmt-1: Node Pool create for /sub/c3/np/stuck-accepted stuck in accepted for over 2 hours"
-        description: "Node pool create operation for /sub/c3/np/stuck-accepted has been in accepted phase for over 2 hours. Stuck operations are invisible to success/failure SLIs and require investigation."
+        summary: "mgmt-1: Node Pool create for /sub/c3/np/stuck-accepted stuck in accepted past the 60-minute deadline"
+        description: "Node pool create operation for /sub/c3/np/stuck-accepted has been in accepted phase for over 75 minutes (past the 60-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
 # ========================================
-# Test 12: Stuck delete operation
+# Test 12: Stuck delete operation — past the 50-minute deadline
 # ========================================
-# Verifies that delete operations stuck for >2h also trigger the alert.
+# Verifies that delete operations stuck past the deadline trigger the alert.
+# Threshold 3900s crossed at 65m, plus for: 15m = 80m. Eval at 150m confirms firing.
 - interval: 1m
   input_series:
   - series: 'backend_resource_operation_start_time_seconds{resource_id="/sub/7/np/stuck-del", subscription_id="sub-7", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="deleting", cluster="mgmt-1"}'
@@ -141,16 +143,16 @@ tests:
         subscription_id: "sub-7"
       exp_annotations:
         correlationId: "userJourneyNodePoolDeleteStuckOperation/mgmt-1//sub/7/np/stuck-del"
-        summary: "mgmt-1: Node Pool delete for /sub/7/np/stuck-del stuck in deleting for over 2 hours"
-        description: "Node pool delete operation for /sub/7/np/stuck-del has been in deleting phase for over 2 hours. Stuck operations are invisible to success/failure SLIs and require investigation."
+        summary: "mgmt-1: Node Pool delete for /sub/7/np/stuck-del stuck in deleting past the 50-minute deadline"
+        description: "Node pool delete operation for /sub/7/np/stuck-del has been in deleting phase for over 65 minutes (past the 50-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
 # ========================================
 # Test 13: Stuck delete that flaps (backend retry resets start_time)
 # ========================================
 # A genuinely-wedged delete stays in "deleting" the whole time, but the backend
-# retries the operation at t=240m and resets
+# retries the operation at t=120m and resets
 # backend_resource_operation_start_time_seconds, so (time() - start_time) briefly
-# drops below the 7200s threshold (raw condition false for t=240..360m). The
+# drops below the 3900s threshold (raw condition false for t=120..185m). The
 # max_over_time(...[6h:]) hold must keep the SAME alert firing across this gap so a
 # continuously-stuck resource maps to a single long-lived IcM incident instead of a
 # fresh incident every few hours.
@@ -159,12 +161,32 @@ tests:
   # phase stays "deleting" throughout
   - series: 'backend_resource_operation_phase_info{resource_id="/sub/8/np/flap-del", subscription_id="sub-8", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="deleting", cluster="mgmt-1"}'
     values: "1+0x480"
-  # start_time=0 until t=239m (age crosses 7200s at t=120m); backend retries at
-  # t=240m so start_time jumps to 14400s and age re-crosses 7200s only at t=360m.
+  # start_time=0 until t=119m (age crosses 3900s at t=65m); backend retries at
+  # t=120m so start_time jumps to 7200s and age re-crosses 3900s only at t=185m.
   - series: 'backend_resource_operation_start_time_seconds{resource_id="/sub/8/np/flap-del", subscription_id="sub-8", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="deleting", cluster="mgmt-1"}'
-    values: "0+0x239 14400+0x240"
+    values: "0+0x119 7200+0x360"
   alert_rule_test:
-  # Raw condition true (age 9000s > 7200s) → firing.
+  # Raw condition true (age 6000s > 3900s) → firing.
+  - eval_time: 100m
+    alertname: userJourneyNodePoolDeleteStuckOperation
+    exp_alerts:
+    - exp_labels:
+        cluster: "mgmt-1"
+        component: slo
+        operation_type: "delete"
+        phase: "deleting"
+        resource_id: "/sub/8/np/flap-del"
+        resource_type: "microsoft.redhatopenshift/hcpopenshiftclusters/nodepools"
+        severity: "4"
+        exclude_internal_subscriptions: "true"
+        subscription_id: "sub-8"
+      exp_annotations:
+        correlationId: "userJourneyNodePoolDeleteStuckOperation/mgmt-1//sub/8/np/flap-del"
+        summary: "mgmt-1: Node Pool delete for /sub/8/np/flap-del stuck in deleting past the 50-minute deadline"
+        description: "Node pool delete operation for /sub/8/np/flap-del has been in deleting phase for over 65 minutes (past the 50-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+  # Raw condition FALSE here (start_time reset → age < 3900s) but the resource is
+  # still wedged. The 6h hold keeps the same alert firing → no resolve, no duplicate.
   - eval_time: 150m
     alertname: userJourneyNodePoolDeleteStuckOperation
     exp_alerts:
@@ -180,11 +202,10 @@ tests:
         subscription_id: "sub-8"
       exp_annotations:
         correlationId: "userJourneyNodePoolDeleteStuckOperation/mgmt-1//sub/8/np/flap-del"
-        summary: "mgmt-1: Node Pool delete for /sub/8/np/flap-del stuck in deleting for over 2 hours"
-        description: "Node pool delete operation for /sub/8/np/flap-del has been in deleting phase for over 2 hours. Stuck operations are invisible to success/failure SLIs and require investigation."
+        summary: "mgmt-1: Node Pool delete for /sub/8/np/flap-del stuck in deleting past the 50-minute deadline"
+        description: "Node pool delete operation for /sub/8/np/flap-del has been in deleting phase for over 65 minutes (past the 50-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
-  # Raw condition FALSE here (start_time reset → age < 7200s) but the resource is
-  # still wedged. The 6h hold keeps the same alert firing → no resolve, no duplicate.
+  # Raw condition true again after re-crossing 3900s — still one continuous alert.
   - eval_time: 300m
     alertname: userJourneyNodePoolDeleteStuckOperation
     exp_alerts:
@@ -200,43 +221,24 @@ tests:
         subscription_id: "sub-8"
       exp_annotations:
         correlationId: "userJourneyNodePoolDeleteStuckOperation/mgmt-1//sub/8/np/flap-del"
-        summary: "mgmt-1: Node Pool delete for /sub/8/np/flap-del stuck in deleting for over 2 hours"
-        description: "Node pool delete operation for /sub/8/np/flap-del has been in deleting phase for over 2 hours. Stuck operations are invisible to success/failure SLIs and require investigation."
-        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
-  # Raw condition true again after re-crossing 7200s — still one continuous alert.
-  - eval_time: 470m
-    alertname: userJourneyNodePoolDeleteStuckOperation
-    exp_alerts:
-    - exp_labels:
-        cluster: "mgmt-1"
-        component: slo
-        operation_type: "delete"
-        phase: "deleting"
-        resource_id: "/sub/8/np/flap-del"
-        resource_type: "microsoft.redhatopenshift/hcpopenshiftclusters/nodepools"
-        severity: "4"
-        exclude_internal_subscriptions: "true"
-        subscription_id: "sub-8"
-      exp_annotations:
-        correlationId: "userJourneyNodePoolDeleteStuckOperation/mgmt-1//sub/8/np/flap-del"
-        summary: "mgmt-1: Node Pool delete for /sub/8/np/flap-del stuck in deleting for over 2 hours"
-        description: "Node pool delete operation for /sub/8/np/flap-del has been in deleting phase for over 2 hours. Stuck operations are invisible to success/failure SLIs and require investigation."
+        summary: "mgmt-1: Node Pool delete for /sub/8/np/flap-del stuck in deleting past the 50-minute deadline"
+        description: "Node pool delete operation for /sub/8/np/flap-del has been in deleting phase for over 65 minutes (past the 50-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
 # ========================================
 # Test 14: Stuck delete completes — alert clears after the 6h hold
 # ========================================
-# The resource is wedged (deleting) through t=150m, then the operation completes
+# The resource is wedged (deleting) through t=100m, then the operation completes
 # (phase_info flips to 0). The 6h hold keeps the alert firing for a while (still
 # firing at t=300m) but it resolves once there has been no stuck sample for 6h (not
-# firing at t=520m). Confirms the stickiness is bounded and does not fire forever.
+# firing at t=470m). Confirms the stickiness is bounded and does not fire forever.
 - interval: 1m
   input_series:
   - series: 'backend_resource_operation_phase_info{resource_id="/sub/9/np/done-del", subscription_id="sub-9", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="deleting", cluster="mgmt-1"}'
-    values: "1+0x150 0+0x400"
+    values: "1+0x100 0+0x400"
   - series: 'backend_resource_operation_start_time_seconds{resource_id="/sub/9/np/done-del", subscription_id="sub-9", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="deleting", cluster="mgmt-1"}'
-    values: "0+0x551"
+    values: "0+0x501"
   alert_rule_test:
-  # Within the 6h hold after the last stuck sample (t=150m) → still firing.
+  # Within the 6h hold after the last stuck sample (t=100m) → still firing.
   - eval_time: 300m
     alertname: userJourneyNodePoolDeleteStuckOperation
     exp_alerts:
@@ -252,11 +254,11 @@ tests:
         subscription_id: "sub-9"
       exp_annotations:
         correlationId: "userJourneyNodePoolDeleteStuckOperation/mgmt-1//sub/9/np/done-del"
-        summary: "mgmt-1: Node Pool delete for /sub/9/np/done-del stuck in deleting for over 2 hours"
-        description: "Node pool delete operation for /sub/9/np/done-del has been in deleting phase for over 2 hours. Stuck operations are invisible to success/failure SLIs and require investigation."
+        summary: "mgmt-1: Node Pool delete for /sub/9/np/done-del stuck in deleting past the 50-minute deadline"
+        description: "Node pool delete operation for /sub/9/np/done-del has been in deleting phase for over 65 minutes (past the 50-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
-  # 6h after the last stuck sample (150m + 360m = 510m) the hold expires → resolved.
-  - eval_time: 520m
+  # 6h after the last stuck sample (100m + 360m = 460m) the hold expires → resolved.
+  - eval_time: 470m
     alertname: userJourneyNodePoolDeleteStuckOperation
 # ========================================
 # Test 15: Stuck operation fires for all subscriptions at YAML level
@@ -288,8 +290,8 @@ tests:
         exclude_internal_subscriptions: "true"
       exp_annotations:
         correlationId: "userJourneyNodePoolUpdateStuckOperation/mgmt-1//sub/e2e/np/stuck"
-        summary: "mgmt-1: Node Pool update for /sub/e2e/np/stuck stuck in updating for over 2 hours"
-        description: "Node pool update operation for /sub/e2e/np/stuck has been in updating phase for over 2 hours. Stuck operations are invisible to success/failure SLIs and require investigation."
+        summary: "mgmt-1: Node Pool update for /sub/e2e/np/stuck stuck in updating past the 90-minute deadline"
+        description: "Node pool update operation for /sub/e2e/np/stuck has been in updating phase for over 105 minutes (past the 90-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
 # ========================================
 # Test 16: Duplicate stuck series across a volatile label collapse into one alert
@@ -331,8 +333,8 @@ tests:
         subscription_id: "sub-10"
       exp_annotations:
         correlationId: "userJourneyNodePoolUpdateStuckOperation/mgmt-1//sub/10/np/dup"
-        summary: "mgmt-1: Node Pool update for /sub/10/np/dup stuck in updating for over 2 hours"
-        description: "Node pool update operation for /sub/10/np/dup has been in updating phase for over 2 hours. Stuck operations are invisible to success/failure SLIs and require investigation."
+        summary: "mgmt-1: Node Pool update for /sub/10/np/dup stuck in updating past the 90-minute deadline"
+        description: "Node pool update operation for /sub/10/np/dup has been in updating phase for over 105 minutes (past the 90-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
 # ========================================
 # Windowed error alert tests (stateless, last_transition-windowed)
@@ -1000,6 +1002,438 @@ tests:
   - eval_time: 210m
     alertname: userJourneyNodePoolErrorsDegradation
 # ========================================
+# Latency alert tests
+# ========================================
+# The latency alerts use the p95 recording rules
+# (latency:backend_resource_operation:p95_1h), which compute
+# quantile(0.95, ltt - start_time) over succeeded operations whose
+# terminal transition landed within the 1h window. Each verb has its own
+# threshold (create 2700s, update 4050s, delete 2250s).
+#
+# Design: a single succeeded operation supplies the full p95 value
+# (quantile of a single value = that value). The for: 15m hold requires
+# the condition to be true for 15 consecutive minutes. We set the
+# completion time so the operation sits inside the 1h window for the
+# entire evaluation period.
+# ========================================
+# Latency positive: create p95 above 45m threshold
+# ========================================
+# A single node pool create completes at t=10m with duration 3000s (50m).
+# start_time = 10*60 - 3000 = -2400? No: start_time and ltt are absolute epoch
+# times. In promtool, time() starts at 0. So:
+#   start_time = 0, ltt = 3000, duration = 3000s.
+# The operation appears (phase_info=1 for succeeded) from t=0 onward.
+# At t=10m, time()=600s, time()-ltt = 600-3000 < 0 → not in window (ltt is in
+# the future). We need ltt ≤ time(). So set ltt = 0 (operation completed at epoch)
+# and start_time = 0 - 3000 = -3000. But negative start_time is odd.
+#
+# Simpler: operation appears at t=60m, start_time=600 (started at t=10m),
+# ltt=3600 (completed at t=60m), duration=3600-600=3000s.
+# At t=70m: time()=4200, time()-3600=600 < 3600 ✓ (within 1h window).
+# p95 = 3000s > 2700s → fires. for: 15m satisfied at 75m.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat-create-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1x40"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat-create-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 3600x40"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat-create-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 600x40"
+  alert_rule_test:
+  # p95 = 3000s > 2700s, for: 15m satisfied by t=80m (condition true from ~61m)
+  - eval_time: 80m
+    alertname: userJourneyNodePoolCreateLatencyP95
+    exp_alerts:
+    - exp_labels:
+        cluster: "mgmt-1"
+        component: slo
+        operation_type: "create"
+        resource_type: "microsoft.redhatopenshift/hcpopenshiftclusters/nodepools"
+        phase: "succeeded"
+        severity: "4"
+        exclude_internal_subscriptions: "true"
+        slo: nodepool-latency
+        long_window: 1h
+      exp_annotations:
+        correlationId: "userJourneyNodePoolCreateLatencyP95/mgmt-1"
+        summary: "mgmt-1: Node Pool create p95 latency exceeds 45 minutes"
+        description: "The p95 completed node pool create latency on mgmt-1 exceeded 45 minutes (2700s) over the last hour. Operations approaching the 60-minute deadline indicate degrading performance."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+  # Does not fire for other verbs
+  - eval_time: 80m
+    alertname: userJourneyNodePoolUpdateLatencyP95
+  - eval_time: 80m
+    alertname: userJourneyNodePoolDeleteLatencyP95
+# ========================================
+# Latency negative: create p95 below 45m threshold — no alert
+# ========================================
+# A single node pool create completes at t=60m with duration 2400s (40m).
+# start_time=1200 (started at t=20m), ltt=3600 (completed at t=60m),
+# duration=3600-1200=2400s < 2700s → does not fire.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat-create-ok", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1x40"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat-create-ok", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 3600x40"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat-create-ok", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1200x40"
+  alert_rule_test:
+  - eval_time: 80m
+    alertname: userJourneyNodePoolCreateLatencyP95
+# ========================================
+# Latency positive: update p95 above 67.5m threshold
+# ========================================
+# A single node pool update completes at t=60m with duration 4200s (70m).
+# start_time=3600-4200=-600? No. Set: appear at t=80m, start_time=600 (t=10m),
+# ltt=5400 (t=90m? No, ltt must be ≤ time() at eval). Let me think again.
+# ltt=4800 (t=80m), start_time=600 (t=10m), duration=4800-600=4200s > 4050s.
+# At t=90m: time()=5400, time()-4800=600 < 3600 ✓.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat-update-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="update", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x80 1x30"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat-update-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="update", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x80 4800x30"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat-update-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="update", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x80 600x30"
+  alert_rule_test:
+  # p95 = 4200s > 4050s, for: 15m satisfied by t=100m
+  - eval_time: 100m
+    alertname: userJourneyNodePoolUpdateLatencyP95
+    exp_alerts:
+    - exp_labels:
+        cluster: "mgmt-1"
+        component: slo
+        operation_type: "update"
+        resource_type: "microsoft.redhatopenshift/hcpopenshiftclusters/nodepools"
+        phase: "succeeded"
+        severity: "4"
+        exclude_internal_subscriptions: "true"
+        slo: nodepool-latency
+        long_window: 1h
+      exp_annotations:
+        correlationId: "userJourneyNodePoolUpdateLatencyP95/mgmt-1"
+        summary: "mgmt-1: Node Pool update p95 latency exceeds 67.5 minutes"
+        description: "The p95 completed node pool update latency on mgmt-1 exceeded 67.5 minutes (4050s) over the last hour. Operations approaching the 90-minute deadline indicate degrading performance."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+# ========================================
+# Latency positive: delete p95 above 37.5m threshold
+# ========================================
+# A single node pool delete completes at t=60m with duration 2400s (40m).
+# ltt=3600 (t=60m), start_time=1200 (t=20m), duration=3600-1200=2400s > 2250s.
+# At t=80m: time()=4800, time()-3600=1200 < 3600 ✓.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat-delete-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1x40"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat-delete-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 3600x40"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat-delete-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1200x40"
+  alert_rule_test:
+  # p95 = 2400s > 2250s, for: 15m satisfied by t=80m
+  - eval_time: 80m
+    alertname: userJourneyNodePoolDeleteLatencyP95
+    exp_alerts:
+    - exp_labels:
+        cluster: "mgmt-1"
+        component: slo
+        operation_type: "delete"
+        resource_type: "microsoft.redhatopenshift/hcpopenshiftclusters/nodepools"
+        phase: "succeeded"
+        severity: "4"
+        exclude_internal_subscriptions: "true"
+        slo: nodepool-latency
+        long_window: 1h
+      exp_annotations:
+        correlationId: "userJourneyNodePoolDeleteLatencyP95/mgmt-1"
+        summary: "mgmt-1: Node Pool delete p95 latency exceeds 37.5 minutes"
+        description: "The p95 completed node pool delete latency on mgmt-1 exceeded 37.5 minutes (2250s) over the last hour. Operations approaching the 50-minute deadline indicate degrading performance."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+# ========================================
+# Latency: failed operations do not fire the latency alert
+# ========================================
+# A slow node pool create that failed (phase="failed") must not fire the latency
+# alert because we only measure succeeded operations.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat-failed", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="failed", cluster="mgmt-1"}'
+    values: "_x60 1x40"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat-failed", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="failed", cluster="mgmt-1"}'
+    values: "_x60 3600x40"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat-failed", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="failed", cluster="mgmt-1"}'
+    values: "_x60 600x40"
+  alert_rule_test:
+  # Duration 3000s > 2700s but phase is "failed" not "succeeded" → no alert
+  - eval_time: 80m
+    alertname: userJourneyNodePoolCreateLatencyP95
+# ========================================
+# 6h latency alert tests
+# ========================================
+# The 6h latency alerts use latency:backend_resource_operation:p95_6h,
+# which computes quantile(0.95, ltt - start_time) over succeeded operations
+# whose terminal transition landed within the 6h window. Same thresholds as
+# the 1h tier but with for: 30m hold.
+#
+# Design: same as the 1h tests — a single succeeded operation supplies the
+# full p95 value. The for: 30m hold requires the condition to be true for
+# 30 consecutive minutes.
+# ========================================
+# 6h latency positive: create p95 above 45m threshold
+# ========================================
+# A single node pool create completes at t=60m with duration 3000s (50m).
+# ltt=3600 (t=60m), start_time=600 (t=10m), duration=3600-600=3000s > 2700s.
+# for: 30m satisfied at t=95m (condition true from ~61m + 30m + margin).
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat6h-create-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1x50"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat6h-create-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 3600x50"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat6h-create-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 600x50"
+  alert_rule_test:
+  # p95 = 3000s > 2700s, for: 30m satisfied by t=95m
+  - eval_time: 95m
+    alertname: userJourneyNodePoolCreateLatencyP956h
+    exp_alerts:
+    - exp_labels:
+        cluster: "mgmt-1"
+        component: slo
+        operation_type: "create"
+        resource_type: "microsoft.redhatopenshift/hcpopenshiftclusters/nodepools"
+        phase: "succeeded"
+        severity: "4"
+        exclude_internal_subscriptions: "true"
+        slo: nodepool-latency
+        long_window: 6h
+      exp_annotations:
+        correlationId: "userJourneyNodePoolCreateLatencyP956h/mgmt-1"
+        summary: "mgmt-1: Node Pool create p95 latency exceeds 45 minutes over 6h"
+        description: "The p95 completed node pool create latency on mgmt-1 exceeded 45 minutes (2700s) over the last 6 hours. Sustained latency near the 60-minute deadline indicates degrading performance."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+  # Does not fire for other verbs or windows
+  - eval_time: 95m
+    alertname: userJourneyNodePoolUpdateLatencyP956h
+  - eval_time: 95m
+    alertname: userJourneyNodePoolDeleteLatencyP956h
+# ========================================
+# 6h latency positive: update p95 above 67.5m threshold
+# ========================================
+# A single node pool update completes at t=80m with duration 4200s (70m).
+# ltt=4800 (t=80m), start_time=600 (t=10m), duration=4800-600=4200s > 4050s.
+# for: 30m satisfied at t=115m.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat6h-update-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="update", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x80 1x50"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat6h-update-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="update", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x80 4800x50"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat6h-update-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="update", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x80 600x50"
+  alert_rule_test:
+  # p95 = 4200s > 4050s, for: 30m satisfied by t=115m
+  - eval_time: 115m
+    alertname: userJourneyNodePoolUpdateLatencyP956h
+    exp_alerts:
+    - exp_labels:
+        cluster: "mgmt-1"
+        component: slo
+        operation_type: "update"
+        resource_type: "microsoft.redhatopenshift/hcpopenshiftclusters/nodepools"
+        phase: "succeeded"
+        severity: "4"
+        exclude_internal_subscriptions: "true"
+        slo: nodepool-latency
+        long_window: 6h
+      exp_annotations:
+        correlationId: "userJourneyNodePoolUpdateLatencyP956h/mgmt-1"
+        summary: "mgmt-1: Node Pool update p95 latency exceeds 67.5 minutes over 6h"
+        description: "The p95 completed node pool update latency on mgmt-1 exceeded 67.5 minutes (4050s) over the last 6 hours. Sustained latency near the 90-minute deadline indicates degrading performance."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+# ========================================
+# 6h latency positive: delete p95 above 37.5m threshold
+# ========================================
+# A single node pool delete completes at t=60m with duration 2400s (40m).
+# ltt=3600 (t=60m), start_time=1200 (t=20m), duration=3600-1200=2400s > 2250s.
+# for: 30m satisfied at t=95m.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat6h-delete-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1x50"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat6h-delete-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 3600x50"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat6h-delete-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1200x50"
+  alert_rule_test:
+  # p95 = 2400s > 2250s, for: 30m satisfied by t=95m
+  - eval_time: 95m
+    alertname: userJourneyNodePoolDeleteLatencyP956h
+    exp_alerts:
+    - exp_labels:
+        cluster: "mgmt-1"
+        component: slo
+        operation_type: "delete"
+        resource_type: "microsoft.redhatopenshift/hcpopenshiftclusters/nodepools"
+        phase: "succeeded"
+        severity: "4"
+        exclude_internal_subscriptions: "true"
+        slo: nodepool-latency
+        long_window: 6h
+      exp_annotations:
+        correlationId: "userJourneyNodePoolDeleteLatencyP956h/mgmt-1"
+        summary: "mgmt-1: Node Pool delete p95 latency exceeds 37.5 minutes over 6h"
+        description: "The p95 completed node pool delete latency on mgmt-1 exceeded 37.5 minutes (2250s) over the last 6 hours. Sustained latency near the 50-minute deadline indicates degrading performance."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+# ========================================
+# 6h latency negative: create p95 below 45m threshold — no alert
+# ========================================
+# A single node pool create completes at t=60m with duration 2400s (40m).
+# start_time=1200 (started at t=20m), ltt=3600 (completed at t=60m),
+# duration=3600-1200=2400s < 2700s → does not fire.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat6h-create-ok", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1x50"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat6h-create-ok", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 3600x50"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat6h-create-ok", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "_x60 1200x50"
+  alert_rule_test:
+  - eval_time: 95m
+    alertname: userJourneyNodePoolCreateLatencyP956h
+# ========================================
+# 3d latency alert tests
+# ========================================
+# The 3d latency alerts use latency:backend_resource_operation:p95_3d,
+# which computes quantile(0.95, ltt - start_time) over succeeded operations
+# whose terminal transition landed within the 3d window. Same thresholds as
+# the 1h and 6h tiers but with for: 6h hold.
+#
+# Design: a single succeeded operation supplies the full p95 value. The
+# for: 6h hold requires the condition to be true for 6 hours (360 minutes).
+# We set the completion time so the operation sits inside the 3d window for
+# the entire evaluation period.
+# ========================================
+# 3d latency positive: create p95 above 45m threshold
+# ========================================
+# start_time=0, ltt=3000 (duration=3000s > 2700s). The operation appears from
+# t=0 as phase=succeeded with fixed start_time/ltt. The 3d window check at
+# t=365m: time()=21900, 21900-3000=18900 < 259200 ✓. for: 6h at t=365m.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat3d-create-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "1x380"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat3d-create-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "3000x380"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat3d-create-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "0x380"
+  alert_rule_test:
+  # p95 = 3000s > 2700s, for: 6h satisfied by t=365m (condition true from ~51m)
+  - eval_time: 365m
+    alertname: userJourneyNodePoolCreateLatencyP953d
+    exp_alerts:
+    - exp_labels:
+        cluster: "mgmt-1"
+        component: slo
+        operation_type: "create"
+        resource_type: "microsoft.redhatopenshift/hcpopenshiftclusters/nodepools"
+        phase: "succeeded"
+        severity: "4"
+        exclude_internal_subscriptions: "true"
+        slo: nodepool-latency
+        long_window: 3d
+      exp_annotations:
+        correlationId: "userJourneyNodePoolCreateLatencyP953d/mgmt-1"
+        summary: "mgmt-1: Node Pool create p95 latency exceeds 45 minutes over 3d"
+        description: "The p95 completed node pool create latency on mgmt-1 exceeded 45 minutes (2700s) over the last 3 days, indicating a sustained trend toward the 60-minute deadline."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+  # Does not fire for other verbs
+  - eval_time: 365m
+    alertname: userJourneyNodePoolUpdateLatencyP953d
+  - eval_time: 365m
+    alertname: userJourneyNodePoolDeleteLatencyP953d
+# ========================================
+# 3d latency positive: update p95 above 67.5m threshold
+# ========================================
+# start_time=0, ltt=4200 (duration=4200s > 4050s). for: 6h at t=365m.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat3d-update-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="update", phase="succeeded", cluster="mgmt-1"}'
+    values: "1x380"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat3d-update-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="update", phase="succeeded", cluster="mgmt-1"}'
+    values: "4200x380"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat3d-update-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="update", phase="succeeded", cluster="mgmt-1"}'
+    values: "0x380"
+  alert_rule_test:
+  # p95 = 4200s > 4050s, for: 6h satisfied by t=365m
+  - eval_time: 365m
+    alertname: userJourneyNodePoolUpdateLatencyP953d
+    exp_alerts:
+    - exp_labels:
+        cluster: "mgmt-1"
+        component: slo
+        operation_type: "update"
+        resource_type: "microsoft.redhatopenshift/hcpopenshiftclusters/nodepools"
+        phase: "succeeded"
+        severity: "4"
+        exclude_internal_subscriptions: "true"
+        slo: nodepool-latency
+        long_window: 3d
+      exp_annotations:
+        correlationId: "userJourneyNodePoolUpdateLatencyP953d/mgmt-1"
+        summary: "mgmt-1: Node Pool update p95 latency exceeds 67.5 minutes over 3d"
+        description: "The p95 completed node pool update latency on mgmt-1 exceeded 67.5 minutes (4050s) over the last 3 days, indicating a sustained trend toward the 90-minute deadline."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+# ========================================
+# 3d latency positive: delete p95 above 37.5m threshold
+# ========================================
+# start_time=0, ltt=2400 (duration=2400s > 2250s). for: 6h at t=365m.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat3d-delete-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="succeeded", cluster="mgmt-1"}'
+    values: "1x380"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat3d-delete-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="succeeded", cluster="mgmt-1"}'
+    values: "2400x380"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat3d-delete-1", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="delete", phase="succeeded", cluster="mgmt-1"}'
+    values: "0x380"
+  alert_rule_test:
+  # p95 = 2400s > 2250s, for: 6h satisfied by t=365m
+  - eval_time: 365m
+    alertname: userJourneyNodePoolDeleteLatencyP953d
+    exp_alerts:
+    - exp_labels:
+        cluster: "mgmt-1"
+        component: slo
+        operation_type: "delete"
+        resource_type: "microsoft.redhatopenshift/hcpopenshiftclusters/nodepools"
+        phase: "succeeded"
+        severity: "4"
+        exclude_internal_subscriptions: "true"
+        slo: nodepool-latency
+        long_window: 3d
+      exp_annotations:
+        correlationId: "userJourneyNodePoolDeleteLatencyP953d/mgmt-1"
+        summary: "mgmt-1: Node Pool delete p95 latency exceeds 37.5 minutes over 3d"
+        description: "The p95 completed node pool delete latency on mgmt-1 exceeded 37.5 minutes (2250s) over the last 3 days, indicating a sustained trend toward the 50-minute deadline."
+        runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
+# ========================================
+# 3d latency negative: create p95 below 45m threshold — no alert
+# ========================================
+# start_time=0, ltt=2400 (duration=2400s < 2700s) → does not fire.
+- interval: 1m
+  input_series:
+  - series: 'backend_resource_operation_phase_info{resource_id="/np/lat3d-create-ok", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "1x380"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_id="/np/lat3d-create-ok", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "2400x380"
+  - series: 'backend_resource_operation_start_time_seconds{resource_id="/np/lat3d-create-ok", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", operation_type="create", phase="succeeded", cluster="mgmt-1"}'
+    values: "0x380"
+  alert_rule_test:
+  - eval_time: 365m
+    alertname: userJourneyNodePoolCreateLatencyP953d
+# ========================================
 # Test: Cross-phase stuck operations
 # ========================================
 # The phase follows the Cluster Service node pool state, not the operation verb,
@@ -1026,8 +1460,8 @@ tests:
         subscription_id: "sub-x1"
       exp_annotations:
         correlationId: "userJourneyNodePoolUpdateStuckOperation/mgmt-1//sub/x1/np/cross-update"
-        summary: "mgmt-1: Node Pool update for /sub/x1/np/cross-update stuck in deleting for over 2 hours"
-        description: "Node pool update operation for /sub/x1/np/cross-update has been in deleting phase for over 2 hours. Stuck operations are invisible to success/failure SLIs and require investigation."
+        summary: "mgmt-1: Node Pool update for /sub/x1/np/cross-update stuck in deleting past the 90-minute deadline"
+        description: "Node pool update operation for /sub/x1/np/cross-update has been in deleting phase for over 105 minutes (past the 90-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
 - interval: 1m
   input_series:
@@ -1051,8 +1485,8 @@ tests:
         subscription_id: "sub-x2"
       exp_annotations:
         correlationId: "userJourneyNodePoolDeleteStuckOperation/mgmt-1//sub/x2/np/cross-delete"
-        summary: "mgmt-1: Node Pool delete for /sub/x2/np/cross-delete stuck in updating for over 2 hours"
-        description: "Node pool delete operation for /sub/x2/np/cross-delete has been in updating phase for over 2 hours. Stuck operations are invisible to success/failure SLIs and require investigation."
+        summary: "mgmt-1: Node Pool delete for /sub/x2/np/cross-delete stuck in updating past the 50-minute deadline"
+        description: "Node pool delete operation for /sub/x2/np/cross-delete has been in updating phase for over 65 minutes (past the 50-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
 - interval: 1m
   input_series:
@@ -1076,6 +1510,6 @@ tests:
         subscription_id: "sub-x3"
       exp_annotations:
         correlationId: "userJourneyNodePoolCreateStuckOperation/mgmt-1//sub/x3/np/cross-create"
-        summary: "mgmt-1: Node Pool create for /sub/x3/np/cross-create stuck in updating for over 2 hours"
-        description: "Node pool create operation for /sub/x3/np/cross-create has been in updating phase for over 2 hours. Stuck operations are invisible to success/failure SLIs and require investigation."
+        summary: "mgmt-1: Node Pool create for /sub/x3/np/cross-create stuck in updating past the 60-minute deadline"
+        description: "Node pool create operation for /sub/x3/np/cross-create has been in updating phase for over 75 minutes (past the 60-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
