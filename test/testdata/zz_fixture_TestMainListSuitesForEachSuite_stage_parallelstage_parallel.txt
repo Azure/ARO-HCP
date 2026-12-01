@@ -1,3 +1,4 @@
+Customer should upgrade and update a nodepool from 4.22.z to 5.0.zLatest
 Customer should upgrade a nodepool skipping one minor version (+2) from 4.20.z to 4.22.zLatest
 Authorized CIDRs Connectivity should allow API access only from authorized VM IP
 Customer should be able to create a cluster and node pools with aggregated advanced features

@@ -412,10 +412,9 @@ func nodeReadyAndSchedulable(node *corev1.Node) bool {
 }
 
 // ocpToK8sMinor maps known OCP major.minor versions to the Kubernetes minor version they ship.
-// This is an explicit allowlist rather than an arithmetic offset: the OCP-to-Kubernetes minor
-// mapping has held steady at +13 across 4.14-4.22, but that does not hold across the 4.x to 5.x
-// major bump, so an unlisted OCP version fails loudly here instead of silently producing an
-// unverified expected value. Add an entry whenever we start testing against a new OCP minor.
+// The Kubernetes minor cannot be derived from the OCP version, so every OCP version we test must
+// be listed explicitly; an unlisted version fails loudly instead of silently producing an
+// unverified expected value. Add an entry whenever we start testing against a new OCP release.
 var ocpToK8sMinor = map[string]uint64{
 	"4.14": 27, // OCP 4.14 = k8s 1.27
 	"4.15": 28, // OCP 4.15 = k8s 1.28
