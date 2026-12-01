@@ -812,6 +812,7 @@ spec:
             --enable-size-tagging=true \
             --limit-crd-install=Azure \
             --additional-operator-env-vars IMAGE_SHARED_INGRESS_HAPROXY=arohcpocpdev.azurecr.io/redhat-user-workloads/crt-redhat-acm-tenant/hypershift-shared-ingress-main@sha256:1234567890 \
+            --control-plane-release-pull-secret-name acr-pull-ocp-control-plane-embargo-pull-binding \
             --enable-cpo-overrides --disable-capi-migration
       restartPolicy: Never
       serviceAccountName: hypershift-installer
