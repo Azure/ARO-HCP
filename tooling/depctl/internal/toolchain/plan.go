@@ -52,7 +52,7 @@ func MakePlan(ctx context.Context, root, repo string, client *http.Client) (Plan
 	if repo != Repository || client == nil {
 		return plan, fmt.Errorf("toolchain planning requires %s and a release HTTP client", Repository)
 	}
-	if err := populatePlan(ctx, root, client, &plan); err != nil {
+	if err := populatePlan(ctx, root, client, &plan, verifyDefaultHead, openUpgrades); err != nil {
 		if errors.Is(err, ErrBlocked) {
 			plan.Reason = err.Error()
 			return plan, nil
@@ -63,7 +63,8 @@ func MakePlan(ctx context.Context, root, repo string, client *http.Client) (Plan
 }
 
 // PopulatePlan stops at the first unverified prerequisite.
-func populatePlan(ctx context.Context, root string, client *http.Client, plan *Plan) error {
+func populatePlan(ctx context.Context, root string, client *http.Client, plan *Plan,
+	verifyBase func(context.Context, string, string) error, listUpgrades func(context.Context, string) ([]Upgrade, error)) error {
 	repo, err := repository.Open(root)
 	if err != nil {
 		return fmt.Errorf("open checkout: %w", err)
@@ -84,7 +85,7 @@ func populatePlan(ctx context.Context, root string, client *http.Client, plan *P
 		return fmt.Errorf("--root must name the top-level Git checkout")
 	}
 	plan.BaseSHA = sha
-	if err := verifyDefaultHead(ctx, plan.Repo, plan.BaseSHA); err != nil {
+	if err := verifyBase(ctx, plan.Repo, plan.BaseSHA); err != nil {
 		return fmt.Errorf("verify checkout revision: %w", err)
 	}
 	checkout, err := os.OpenRoot(root)
@@ -108,7 +109,7 @@ func populatePlan(ctx context.Context, root string, client *http.Client, plan *P
 		plan.Status, plan.Reason = "current", fmt.Sprintf("workspace already requests Go %s", plan.Target)
 		return nil
 	}
-	plan.OverlappingPRs, err = openUpgrades(ctx, plan.Repo)
+	plan.OverlappingPRs, err = listUpgrades(ctx, plan.Repo)
 	if err != nil {
 		return fmt.Errorf("inspect existing upgrades: %w", err)
 	}
