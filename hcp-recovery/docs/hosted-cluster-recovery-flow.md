@@ -81,6 +81,10 @@ sequenceDiagram
     Admin-->>Operator: Recovery state, timestamps, and observed CR status
 ```
 
+The same handoff as a rendered diagram:
+[Full PNG](images/recovery-request-flow.png) · [Graphviz source](images/recovery-request-flow.dot)
+(regenerate with `bash hcp-recovery/docs/images/render.sh`).
+
 The routes are `POST` and `GET` on the admin HCP resource's `/restore` suffix;
 GET reports one recovery with `?ID=<id>` or lists all recoveries newest first without it;
 POST accepts `{"backupID":"<velero-backup-name>"}`.
@@ -155,6 +159,10 @@ flowchart TD
     Resuming -.->|"Permanent error"| Failed
     Failed["Failed<br/>completedAt set; no further reconciliation"]
 ```
+
+The pipeline with its per-step gates and every failure edge, including the etcd rebuild
+covered in [section 3](#3-how-one-snapshot-becomes-one-etcd-cluster):
+[Full PNG](images/etcd-recovery-deep-dive.png) · [Graphviz source](images/etcd-recovery-deep-dive.dot)
 
 ### Phase gates and the reasons for them
 
@@ -287,6 +295,10 @@ sequenceDiagram
     HC-->>C: EtcdAvailable=True and Available=True
     C->>C: Mark Completed
 ```
+
+The `Restoring` band of
+[Full PNG](images/etcd-recovery-deep-dive.png) · [Graphviz source](images/etcd-recovery-deep-dive.dot)
+carries the same sequence alongside the phases either side of it.
 
 ### Worker contracts
 

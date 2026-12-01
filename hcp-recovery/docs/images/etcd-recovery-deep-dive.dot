@@ -1,0 +1,75 @@
+digraph etcd_recovery_deep_dive {
+  graph [rankdir=TB, bgcolor="white", pad="0.3", nodesep="0.4", ranksep="0.5", fontname="DejaVu Sans", fontsize=18, labelloc=t, label="HCPRecovery deep dive · phase pipeline and the etcd rebuild", dpi=110, compound=true];
+  node [shape=box, style="rounded,filled", fillcolor="#e6f0fa", color="#35648a", fontname="DejaVu Sans", fontsize=12, margin="0.16,0.10"];
+  edge [color="#536577", fontname="DejaVu Sans", fontsize=10, arrowsize=0.7];
+
+  created [label="HCPRecovery created\nspec immutable, phase unset", fillcolor="#eee7fb", color="#7b59a4"];
+
+  subgraph cluster_preparing {
+    graph [label="Preparing · reject before mutating, then quiesce", style="rounded", color="#7b59a4", fontname="DejaVu Sans", fontsize=13, fontcolor="#7b59a4", margin=14];
+    validate [label="validateRecoveryInputs\nBackup exists, not deleting, phase Completed\nhcp-cluster-azure-resource-id matches spec,\nHostedCluster and control-plane Namespace\nincludedNamespaces is exactly the two namespaces", fillcolor="#eee7fb", color="#7b59a4"];
+    cmk [label="CMK gates\nno rotation in ReadOnlyDeploy / WritePromote / Migrating\nbackup fingerprint equals the active key fingerprint\nelse BackupKMSKeyFingerprintMismatch", shape=hexagon, style="filled", fillcolor="#fbf1dd", color="#857456"];
+    runtime [label="collectEtcdInformation\ncapture etcd image, runAsUser, fsGroup", fillcolor="#eee7fb", color="#7b59a4"];
+    pausehc [label="pauseHostedCluster\nmerge patch spec.pausedUntil = true", fillcolor="#eee7fb", color="#7b59a4"];
+    quiet [label="GATE\nReconciliationActive not True on both\nHostedCluster and HostedControlPlane", shape=hexagon, style="filled", fillcolor="#fbf1dd", color="#857456"];
+    scaledown [label="Scale kube-apiserver and etcd to 0\ndelete the app=etcd PVCs", fillcolor="#eee7fb", color="#7b59a4"];
+    validatedown [label="GATE validateScaledDown\nno KAS or etcd pods, no etcd PVCs,\nchecked in cache AND live", shape=hexagon, style="filled", fillcolor="#fbf1dd", color="#857456"];
+  }
+
+  subgraph cluster_restoring {
+    graph [label="Restoring · one snapshot becomes one cluster", style="rounded", color="#35648a", fontname="DejaVu Sans", fontsize=13, fontcolor="#35648a", margin=14];
+    velero [label="Velero Restore, name = recovery name\nrestorePVs, existingResourcePolicy update\nincludedResources pvc, pv, statefulsets\npersist status.restoreName first", fillcolor="#e6f0fa", color="#35648a"];
+    verwait [label="GATE\nRestore phase Completed\nFailed, FailedValidation and PartiallyFailed\nare permanent errors", shape=hexagon, style="filled", fillcolor="#fbf1dd", color="#857456"];
+    scaledown2 [label="Second etcd scale-down\nthe Restore recreates the StatefulSet at 3,\nso the pods come back and remount the volumes", fillcolor="#e6f0fa", color="#35648a"];
+    podsgone [label="GATE validateEtcdPodsGone\ncache AND live: no etcd pod still holds a PVC,\nor the holders sit unschedulable forever", shape=hexagon, style="filled", fillcolor="#fbf1dd", color="#857456"];
+    holders [label="etcd-holder-0 / -1 / -2\none zonal ReadWriteOnce PVC each\netcd image and pod identity, no API token", fillcolor="#e6f0fa", color="#35648a"];
+    transfer [label="etcd-snapshot-transfer pod\nmounts no PVC, stages on emptyDir\ncanonical member is etcd-0\nstream to backup.db.copy then rename\n30 minute retry deadline in the script", fillcolor="#e6f0fa", color="#35648a"];
+    gateshot [label="GATE\nidentical SHA-256 AND revision\non all three volumes", shape=hexagon, style="filled", fillcolor="#fbf1dd", color="#857456"];
+    persist [label="Persist status.etcdSnapshot\nsourceMember, sha256, revision\ncheckpoint before deleting the holders", fillcolor="#e6f0fa", color="#35648a"];
+    restorepods [label="etcd-restore-0 / -1 / -2\netcdutl snapshot restore, one PVC each\nsame --initial-cluster and token etcd-cluster\n--bump-revision 1000000000 --mark-compacted\nonly --name and the peer URL differ", fillcolor="#e6f0fa", color="#35648a"];
+    idem [label="Idempotency key is backup.db, not the data dir\nVelero restores the old data dir onto every volume,\nso keying on it would skip the restore entirely", shape=note, style="filled", fillcolor="#f2f4f6", color="#536577", fontsize=10];
+  }
+
+  subgraph cluster_resuming {
+    graph [label="Resuming · prove it is one cluster, then hand back", style="rounded", color="#4c8053", fontname="DejaVu Sans", fontsize=13, fontcolor="#4c8053", margin=14];
+    scaleup [label="Scale the etcd StatefulSet straight to 3\nall members share one membership list,\nso they boot as one cluster, not a join", fillcolor="#e4f2e5", color="#4c8053"];
+    health [label="etcd-health-check pod\nexecs etcdctl in etcd-0 against all 3 endpoints\n10 minute retry deadline in the script", fillcolor="#e4f2e5", color="#4c8053"];
+    gatehealth [label="GATE\n3 started members, none a learner\none cluster ID, one Raft term, one leader\nrevision at least 1000000000\n3 healthy endpoints", shape=hexagon, style="filled", fillcolor="#fbf1dd", color="#857456"];
+    unpause [label="unpauseHostedCluster\nexplicit null clears spec.pausedUntil\nnothing before this may run unpaused", fillcolor="#e4f2e5", color="#4c8053"];
+    hcready [label="GATE\nHostedCluster EtcdAvailable = True\nand Available = True", shape=hexagon, style="filled", fillcolor="#fbf1dd", color="#857456"];
+  }
+
+  completed [label="Completed\nHealthChecked = True, completedAt set", fillcolor="#e4f2e5", color="#4c8053"];
+  failed [label="Failed\ncompletedAt set, no further reconciliation\nno rollback, no unpause, no cleanup\nbackend leaves backup schedules Disabled", fillcolor="#fae8e6", color="#a4594f"];
+
+  created -> validate;
+  validate -> cmk;
+  cmk -> runtime [label="compatible"];
+  runtime -> pausehc;
+  pausehc -> quiet;
+  quiet -> scaledown [label="both reconcilers quiet"];
+  scaledown -> validatedown;
+  validatedown -> velero [label="live checks pass", lhead=cluster_restoring, ltail=cluster_preparing];
+  velero -> verwait;
+  verwait -> scaledown2 [label="Completed"];
+  scaledown2 -> podsgone;
+  podsgone -> holders [label="volumes free"];
+  holders -> transfer [label="all Ready"];
+  transfer -> gateshot;
+  gateshot -> persist [label="match"];
+  persist -> restorepods [label="holders deleted and absent"];
+  idem -> restorepods [style=dotted, color="#857456", arrowhead=none];
+  restorepods -> scaleup [label="all three Succeeded, pods deleted", lhead=cluster_resuming, ltail=cluster_restoring];
+  scaleup -> health [label="3 pods Ready"];
+  health -> gatehealth;
+  gatehealth -> unpause [label="healthy"];
+  unpause -> hcready;
+  hcready -> completed;
+
+  cmk -> failed [label="invalid input: rejected before any mutation", style=dashed, color="#a4594f"];
+  validatedown -> failed [label="permanent error", style=dashed, color="#a4594f"];
+  verwait -> failed [label="permanent error", style=dashed, color="#a4594f"];
+  gateshot -> failed [label="transfer pod Failed", style=dashed, color="#a4594f"];
+  restorepods -> failed [label="restore pod Failed", style=dashed, color="#a4594f"];
+  gatehealth -> failed [label="health check Failed\netcd may already be running", style=dashed, color="#a4594f"];
+}
