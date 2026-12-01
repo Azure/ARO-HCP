@@ -279,7 +279,7 @@ spec:
     filters:
     - type: RequestHeaderModifier
       requestHeaderModifier:
-        add:
+        set:
         - name: mise-inbound-policies-to-filter
           value: "Geneva Actions"
     backendRefs:
@@ -396,7 +396,7 @@ spec:
         regex: '.+'
     headers:
       request:
-        add:
+        set:
           mise-inbound-policies-to-filter: "Geneva Actions"
     route:
     - destination:

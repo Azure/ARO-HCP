@@ -435,7 +435,7 @@ spec:
         regex: '.+'
     headers:
       request:
-        add:
+        set:
           mise-inbound-policies-to-filter: "ARM Policy"
     route:
     - destination:
