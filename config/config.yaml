@@ -480,9 +480,9 @@ defaults:
   # Hypershift
   hypershift:
     image:
-      registry: quay.io
-      repository: redhat-services-prod/crt-redhat-acm-tenant/hypershift/hypershift-operator
-      digest: sha256:253aec94d67f93a5a9fe93382d6b187611306e4beaab56199111df81119e53b7 # 18351c33867d956a4d18398ac15a8dd27359e802 (2026-11-13 23:25)
+      registry: arohcpsvcdev.azurecr.io
+      repository: mchitimb/hypershift 
+      digest: sha256:062c76c03a9760fd8ac999a6a7662d133de92f5d71840a7e287b83a76e1fef37
     namespace: hypershift
     additionalInstallArg: '--enable-cpo-overrides --disable-capi-migration'
     # By default we set it to empty as this tag is only required for msft environments. We override
@@ -1188,7 +1188,7 @@ defaults:
     image:
       registry: quay.io
       repository: app-sre/aro-hcp-clusters-service
-      digest: sha256:52fd7478f2c9640f3325f4fd7b07523076d1aba460e0e84efd6ef68fde20dae7 # f33f327dcf11b614ecb0197b7f304ab0256b995a (2026-11-16 14:49)
+      digest: sha256:c0453dbde99bd9e80b5aa1608983dae8d373bbe83aa93b9246e1cd1c4118b2b5
     # controls how many HCPs can be placed on an MC, sadly not configurable per MC
     provisionShardClusterLimit: 100
     provisionShardStatus: active

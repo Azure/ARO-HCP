@@ -7,12 +7,16 @@
 # 2. Coordinate rollout scheduling with SRE
 # 3. Run: UPDATE_NODE_ROLLOUT_FIXTURE=true go test -run TestNodeRolloutConfig -count=1 ./...
 additionalInstallArgs:
+- --control-plane-release-pull-secret-name acr-pull-ocp-control-plane-embargo-pull-binding
 - --enable-cpo-overrides
 - --metrics-set=SRE
 registryOverrides:
 - quay.io/openshift-release-dev/ocp-release-nightly=arohcpocpdev.azurecr.io/openshift-release-dev/ocp-release-nightly
+- quay.io/openshift-release-dev/ocp-release-priv=arohcpocpcontrolplaneembargodev.azurecr.io/openshift-release-dev/ocp-release-priv
 - quay.io/openshift-release-dev/ocp-release=arohcpocpdev.azurecr.io/openshift-release-dev/ocp-release
+- quay.io/openshift-release-dev/ocp-v4.0-art-dev-priv=arohcpocpcontrolplaneembargodev.azurecr.io/openshift-release-dev/ocp-v4.0-art-dev-priv
 - quay.io/openshift-release-dev/ocp-v4.0-art-dev=arohcpocpdev.azurecr.io/openshift-release-dev/ocp-v4.0-art-dev
+- quay.io/openshift-release-dev/ocp-v5.0-art-dev-priv=arohcpocpcontrolplaneembargodev.azurecr.io/openshift-release-dev/ocp-v5.0-art-dev-priv
 - quay.io/openshift-release-dev/ocp-v5.0-art-dev=arohcpocpdev.azurecr.io/openshift-release-dev/ocp-v5.0-art-dev
 - quay.io/redhat-user-workloads/crt-redhat-acm-tenant=arohcpocpdev.azurecr.io/quay-cache/redhat-user-workloads/crt-redhat-acm-tenant
 - registry.redhat.io/redhat=arohcpocpdev.azurecr.io/redhat

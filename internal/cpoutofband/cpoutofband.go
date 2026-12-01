@@ -141,6 +141,27 @@ func OutOfBandControlPlaneReleaseImage(version string) (string, bool) {
 	return image, true
 }
 
+// LatestPrereleaseForMinor returns the highest out-of-band prerelease on the
+// given release line. A stable X.Y.Z allowlist entry is not a prerelease and
+// is ignored.
+func LatestPrereleaseForMinor(major, minor uint64) (semver.Version, bool) {
+	mu.RLock()
+	defer mu.RUnlock()
+	var best semver.Version
+	found := false
+	for version := range outOfBandControlPlaneReleaseImages {
+		parsed, err := semver.Parse(version)
+		if err != nil || parsed.Major != major || parsed.Minor != minor || len(parsed.Pre) == 0 {
+			continue
+		}
+		if !found || parsed.GT(best) {
+			best = parsed
+			found = true
+		}
+	}
+	return best, found
+}
+
 // isDigestPinnedImageReference reports whether image is a container image
 // reference pinned by sha256 digest: <name>@sha256:<64-character hex digest>,
 // with the digest as the reference's tail. A tag is rejected even though the

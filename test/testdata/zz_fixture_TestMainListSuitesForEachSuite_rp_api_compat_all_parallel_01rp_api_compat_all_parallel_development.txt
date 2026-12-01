@@ -1,3 +1,20 @@
+SRE pins the control plane version rollout to an out-of-band version for 4.20
+SRE pins the control plane version rollout to an out-of-band version for 4.21
+SRE pins the control plane version rollout to an out-of-band version for 4.22
+SRE pins the control plane version rollout to an out-of-band version for 4.23
+SRE pins the control plane version rollout to an out-of-band version for 5.0
+SRE pins the control plane version rollout to an out-of-band version for 5.1
+SRE pins the control plane version rollout to an out-of-band version for 5.2
+SRE pins the control plane version rollout to an out-of-band version for 5.3
+SRE pins the control plane version rollout to an out-of-band version for 5.4
+SRE pins the control plane version rollout to an out-of-band version for 5.5
+SRE pins the control plane version rollout to an out-of-band version for 5.6
+SRE pins the control plane version rollout to an out-of-band version for 5.7
+SRE pins the control plane version rollout to an out-of-band version for 5.8
+SRE pins the control plane version rollout to an out-of-band version for 5.9
+SRE pins the control plane version rollout to an out-of-band version for 5.10
+SRE pins the control plane version rollout to an out-of-band version for 5.11
+SRE pins the control plane version rollout to an out-of-band version for 5.12
 Customer should upgrade a nodepool skipping one minor version (+2) from 4.20.z to 4.22.zLatest
 Authorized CIDRs Connectivity should allow API access only from authorized VM IP
 Customer should be able to create a cluster and node pools with aggregated advanced features
