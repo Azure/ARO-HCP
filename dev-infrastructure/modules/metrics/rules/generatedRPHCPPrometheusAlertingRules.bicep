@@ -912,8 +912,8 @@ resource arohcpClusterAutoscalerHealthAlerts 'Microsoft.AlertsManagement/prometh
         }
         annotations: {
           correlationId: 'UserJourneyClusterAutoscalerMetricsAbsent/{{ $labels.cluster }}/{{ $labels.namespace }}'
-          description: 'No cluster autoscaler metrics have been received from hosted cluster {{ $labels.namespace }} for over 15 minutes. The autoscaler pod may be down, or its telemetry may not be reaching the HCP Azure Monitor Workspace. Investigate the cluster-autoscaler Deployment in that namespace and the scrape/remote-write path from its management cluster.'
-          info: 'No cluster autoscaler metrics have been received from hosted cluster {{ $labels.namespace }} for over 15 minutes. The autoscaler pod may be down, or its telemetry may not be reaching the HCP Azure Monitor Workspace. Investigate the cluster-autoscaler Deployment in that namespace and the scrape/remote-write path from its management cluster.'
+          description: 'No cluster autoscaler metrics have been received from hosted cluster {{ $labels.namespace }} for over 15 minutes while its cluster-autoscaler Deployment still desires a replica. The autoscaler pod is likely down or crash-looping, or the cluster-autoscaler PodMonitor can no longer scrape it. Check the cluster-autoscaler pod status and logs in that namespace, and the cluster-autoscaler PodMonitor target.'
+          info: 'No cluster autoscaler metrics have been received from hosted cluster {{ $labels.namespace }} for over 15 minutes while its cluster-autoscaler Deployment still desires a replica. The autoscaler pod is likely down or crash-looping, or the cluster-autoscaler PodMonitor can no longer scrape it. Check the cluster-autoscaler pod status and logs in that namespace, and the cluster-autoscaler PodMonitor target.'
           runbook_url: 'https://aka.ms/arohcp-runbook-cluster-autoscaler'
           summary: '{{ $labels.namespace }}: cluster autoscaler metrics absent'
           title: '{{ $labels.namespace }}: cluster autoscaler metrics absent'

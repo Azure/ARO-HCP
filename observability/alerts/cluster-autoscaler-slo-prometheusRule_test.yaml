@@ -113,7 +113,7 @@ tests:
         slo: cluster-autoscaler-health
       exp_annotations:
         summary: "ocm-dev-abc-cluster21-01: cluster autoscaler metrics absent"
-        description: "No cluster autoscaler metrics have been received from hosted cluster ocm-dev-abc-cluster21-01 for over 15 minutes. The autoscaler pod may be down, or its telemetry may not be reaching the HCP Azure Monitor Workspace. Investigate the cluster-autoscaler Deployment in that namespace and the scrape/remote-write path from its management cluster."
+        description: "No cluster autoscaler metrics have been received from hosted cluster ocm-dev-abc-cluster21-01 for over 15 minutes while its cluster-autoscaler Deployment still desires a replica. The autoscaler pod is likely down or crash-looping, or the cluster-autoscaler PodMonitor can no longer scrape it. Check the cluster-autoscaler pod status and logs in that namespace, and the cluster-autoscaler PodMonitor target."
         correlationId: 'UserJourneyClusterAutoscalerMetricsAbsent/mgmt-1/ocm-dev-abc-cluster21-01'
         runbook_url: "https://aka.ms/arohcp-runbook-cluster-autoscaler"
 # ========================================
@@ -163,7 +163,7 @@ tests:
         slo: cluster-autoscaler-health
       exp_annotations:
         summary: "ocm-dev-abc-cluster22-01: cluster autoscaler metrics absent"
-        description: "No cluster autoscaler metrics have been received from hosted cluster ocm-dev-abc-cluster22-01 for over 15 minutes. The autoscaler pod may be down, or its telemetry may not be reaching the HCP Azure Monitor Workspace. Investigate the cluster-autoscaler Deployment in that namespace and the scrape/remote-write path from its management cluster."
+        description: "No cluster autoscaler metrics have been received from hosted cluster ocm-dev-abc-cluster22-01 for over 15 minutes while its cluster-autoscaler Deployment still desires a replica. The autoscaler pod is likely down or crash-looping, or the cluster-autoscaler PodMonitor can no longer scrape it. Check the cluster-autoscaler pod status and logs in that namespace, and the cluster-autoscaler PodMonitor target."
         correlationId: 'UserJourneyClusterAutoscalerMetricsAbsent/mgmt-2/ocm-dev-abc-cluster22-01'
         runbook_url: "https://aka.ms/arohcp-runbook-cluster-autoscaler"
 # ========================================
@@ -190,7 +190,7 @@ tests:
         slo: cluster-autoscaler-health
       exp_annotations:
         summary: "ocm-dev-abc-cluster21-01: cluster autoscaler metrics absent"
-        description: "No cluster autoscaler metrics have been received from hosted cluster ocm-dev-abc-cluster21-01 for over 15 minutes. The autoscaler pod may be down, or its telemetry may not be reaching the HCP Azure Monitor Workspace. Investigate the cluster-autoscaler Deployment in that namespace and the scrape/remote-write path from its management cluster."
+        description: "No cluster autoscaler metrics have been received from hosted cluster ocm-dev-abc-cluster21-01 for over 15 minutes while its cluster-autoscaler Deployment still desires a replica. The autoscaler pod is likely down or crash-looping, or the cluster-autoscaler PodMonitor can no longer scrape it. Check the cluster-autoscaler pod status and logs in that namespace, and the cluster-autoscaler PodMonitor target."
         correlationId: 'UserJourneyClusterAutoscalerMetricsAbsent/mgmt-1/ocm-dev-abc-cluster21-01'
         runbook_url: "https://aka.ms/arohcp-runbook-cluster-autoscaler"
   # Telemetry resumed -> resolved.
