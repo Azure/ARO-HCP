@@ -1,0 +1,61 @@
+// Copyright 2026 Microsoft Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Taxonomy classifications of failed CI tests, one row for each completed
+// analysis. Only the classification is stored; job and test names come from
+// ciJobOutcomes and ciTestNames. A test can be re-analyzed and an export can be
+// retried, so readers keep the latest row per failed test:
+//
+//     ciTestClassifications
+//     | summarize arg_max(analyzedAt, *) by buildId, source, testId
+//     | join kind=inner (ciJobOutcomes | distinct buildId, jobName, family) on buildId
+//     | join kind=inner (ciTestNames | distinct testId, name) on testId
+//
+// buildId, source and testId are the key of ciTestResults: testId is the
+// lowercase hex SHA-256 of the test name, and source is the producer of the raw
+// result (e2e, observability, rp-provision or rp-upgrade). source is needed
+// because an upgrade job reports the same step names, and so the same testIds,
+// under both rp-provision and rp-upgrade.
+//
+// l1Category and l2Subcategory hold the taxonomy values from hcpctl's agent
+// schema; l2Subcategory is set only for "Product Failures" and is empty
+// otherwise. confidence is null when no score was reported, which is not a
+// score of 0.
+// Retention inherits the ServiceLogs database policy (90 days).
+.create-merge table ciTestClassifications (
+    buildId: string,
+    source: string,
+    testId: string,
+    l1Category: string,
+    l2Subcategory: string,
+    confidence: real,
+    analyzedAt: datetime
+)
+with (
+    docstring = "Taxonomy classification and confidence of failed CI tests, keyed by buildId, source and testId like ciTestResults",
+    folder = "CI"
+)
+
+.create-or-alter table ciTestClassifications ingestion json mapping "ciTestClassificationsMapping"
+```
+[
+  {"column":"buildId","path":"$['buildId']","datatype":"string"},
+  {"column":"source","path":"$['source']","datatype":"string"},
+  {"column":"testId","path":"$['testId']","datatype":"string"},
+  {"column":"l1Category","path":"$['l1Category']","datatype":"string"},
+  {"column":"l2Subcategory","path":"$['l2Subcategory']","datatype":"string"},
+  {"column":"confidence","path":"$['confidence']","datatype":"real"},
+  {"column":"analyzedAt","path":"$['analyzedAt']","datatype":"datetime"}
+]
+```
