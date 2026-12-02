@@ -28,6 +28,67 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 )
 
+func TestOpenshiftVersionAtMostOneMinorSkew(t *testing.T) {
+	tests := []struct {
+		name          string
+		previous      string
+		desired       string
+		expectedError string
+	}{
+		{
+			name:          "4.21 has no cross-major upgrade",
+			previous:      "4.21.0",
+			desired:       "5.0.0",
+			expectedError: "invalid upgrade path from 4.21.0 to 5.0.0: cross-major upgrade from 4.21 is not supported",
+		},
+		{
+			name:          "4.20 has no cross-major upgrade",
+			previous:      "4.20.0",
+			desired:       "5.0.0",
+			expectedError: "invalid upgrade path from 4.20.0 to 5.0.0: cross-major upgrade from 4.20 is not supported",
+		},
+		{
+			name:          "mapped source with wrong target",
+			previous:      "4.22.0",
+			desired:       "5.1.0",
+			expectedError: "invalid upgrade path from 4.22.0 to 5.1.0: cross-major upgrade from 4.22 is only allowed to 5.0",
+		},
+		{
+			name:     "4.22 can upgrade to 5.0",
+			previous: "4.22.0",
+			desired:  "5.0.0",
+		},
+		{
+			name:     "4.23 can upgrade to 5.1",
+			previous: "4.23.0",
+			desired:  "5.1.0",
+		},
+		{
+			name:          "skipping a major version",
+			previous:      "4.0.0",
+			desired:       "6.0.0",
+			expectedError: "invalid upgrade path from 4.0.0 to 6.0.0: skipping major versions is not allowed",
+		},
+		{name: "empty previous version", desired: "5.0.0"},
+		{name: "empty desired version", previous: "4.21.0"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := OpenshiftVersionAtMostOneMinorSkew(tt.previous, tt.desired)
+			if len(tt.expectedError) == 0 {
+				if err != nil {
+					t.Fatalf("expected no error, got %v", err)
+				}
+				return
+			}
+			if err == nil || err.Error() != tt.expectedError {
+				t.Fatalf("expected error %q, got %v", tt.expectedError, err)
+			}
+		})
+	}
+}
+
 func TestHostPort(t *testing.T) {
 	ctx := context.Background()
 	op := operation.Operation{Type: operation.Create}

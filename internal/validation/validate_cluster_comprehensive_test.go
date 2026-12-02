@@ -2643,7 +2643,7 @@ func TestValidateClusterUpdate(t *testing.T) {
 			}(),
 			opOptions: testFeatureOptions(metadataapi.FeatureExperimentalReleaseFeatures),
 			expectErrors: []utils.ExpectedError{
-				{Message: "cross-major upgrade from 4.20 is only allowed to", FieldPath: "customerProperties.version.id"},
+				{Message: "cross-major upgrade from 4.20 is not supported", FieldPath: "customerProperties.version.id"},
 			},
 		},
 		{
