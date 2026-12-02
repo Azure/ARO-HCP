@@ -29,17 +29,21 @@ type queryBillingIterator struct {
 	singlePage        bool
 	continuationToken string
 	err               error
+
+	// onUnreadable, when set, is given each document that cannot be decoded,
+	// and the iteration continues instead of stopping.
+	onUnreadable func(UnreadableBillingDocument)
 }
 
 // newQueryBillingIterator is a failable push iterator for billing document queries.
-func newQueryBillingIterator(pager *runtime.Pager[azcosmos.QueryItemsResponse]) cosmosstorageutils.DBClientIterator[BillingDocument] {
+func newQueryBillingIterator(pager *runtime.Pager[azcosmos.QueryItemsResponse]) *queryBillingIterator {
 	return &queryBillingIterator{pager: pager}
 }
 
 // newQueryBillingSinglePageIterator is a failable push iterator for billing documents
 // that stops at the end of the first page and includes a continuation token if
 // additional items are available.
-func newQueryBillingSinglePageIterator(pager *runtime.Pager[azcosmos.QueryItemsResponse]) cosmosstorageutils.DBClientIterator[BillingDocument] {
+func newQueryBillingSinglePageIterator(pager *runtime.Pager[azcosmos.QueryItemsResponse]) *queryBillingIterator {
 	return &queryBillingIterator{pager: pager, singlePage: true}
 }
 
@@ -58,6 +62,10 @@ func (iter *queryBillingIterator) Items(ctx context.Context) cosmosstorageutils.
 			for _, itemJSON := range response.Items {
 				var doc BillingDocument
 				if err := json.Unmarshal(itemJSON, &doc); err != nil {
+					if iter.onUnreadable != nil {
+						iter.onUnreadable(UnreadableBillingDocument{ID: storedDocumentID(itemJSON), Err: err})
+						continue
+					}
 					iter.err = err
 					return
 				}
@@ -81,4 +89,16 @@ func (iter *queryBillingIterator) GetContinuationToken() string {
 // GetError returns any error that occurred during iteration.
 func (iter *queryBillingIterator) GetError() error {
 	return iter.err
+}
+
+// storedDocumentID returns the "id" of a stored document that could not be
+// decoded, or "" if the ID cannot be read either.
+func storedDocumentID(data []byte) string {
+	var doc struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return ""
+	}
+	return doc.ID
 }

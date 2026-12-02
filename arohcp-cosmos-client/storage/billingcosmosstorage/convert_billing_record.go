@@ -70,6 +70,16 @@ func billingDocumentToRecord(doc *BillingDocument) (*billingapi.BillingRecord, e
 		return nil, fmt.Errorf("billing document %q: %w", doc.ID, err)
 	}
 
+	// Billing's reader before this client kept the last string value under any
+	// "resourceId" key in any letter case, "resourceID" included, as the cluster
+	// ID, and a later null did not clear it. This client never reads the cluster
+	// ID from "resourceID", and a null under any other spelling clears it. So a
+	// document that has a value under such a key but no cluster ID is refused,
+	// instead of becoming a record without a cluster ID.
+	if doc.ResourceID == nil && doc.HasResourceIDKeyValue {
+		return nil, fmt.Errorf("billing document %q: a \"resourceId\" key in some letter case has a value, but no cluster resource ID was read from it", doc.ID)
+	}
+
 	record := &billingapi.BillingRecord{
 		CosmosMetadata: coreapi.CosmosMetadata{
 			ResourceID:        resourceID,

@@ -15,6 +15,7 @@
 package billingcosmosstorage
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -62,6 +63,67 @@ type BillingDocument struct {
 	// The ARM resource ID of the managed resource group of the HCP cluster
 	// Written by: CreateBillingDoc, ReconcileBillingManagedResourceGroup
 	ManagedResourceGroup string `json:"managedResourceGroup,omitempty"`
+
+	// HasResourceIDKeyValue is set by UnmarshalJSON when the data it decodes has
+	// a key that is "resourceId" in any letter case, "resourceID" included: it
+	// says whether no cluster ID was read from the data although such a key has
+	// a value that is not null. It is never stored.
+	HasResourceIDKeyValue bool `json:"-"`
+}
+
+// resourceIDKeyValues records whether a stored document has a key that is
+// "resourceId" in any letter case, and whether any such key has a value that
+// is not null.
+type resourceIDKeyValues struct {
+	found    bool
+	hasValue bool
+}
+
+func (v *resourceIDKeyValues) UnmarshalJSON(data []byte) error {
+	v.found = true
+	if string(data) != "null" {
+		v.hasValue = true
+	}
+	return nil
+}
+
+// UnmarshalJSON decodes a stored billing document. Go matches JSON keys to
+// struct fields without regard to case, so a "resourceID" key (the billing
+// record's own resource ID, which documents get from migration stage 1 on)
+// would otherwise be decoded into ResourceID, the cluster's "resourceId".
+// Declaring "resourceID" as a separate key means that exact key is never read
+// as the cluster's ID. Everything else decodes as before, including keys that
+// differ from "resourceId" only in letter case, such as "resourceid": they
+// still fill ResourceID, and when a document has several, the last one wins.
+func (doc *BillingDocument) UnmarshalJSON(data []byte) error {
+	// plainBillingDocument has the fields of BillingDocument but not this
+	// method, so decoding into it does not call UnmarshalJSON again.
+	type plainBillingDocument BillingDocument
+	decoded := struct {
+		*plainBillingDocument
+		// RecordResourceID takes the record's resource ID, which stage 0 does not use.
+		RecordResourceID json.RawMessage `json:"resourceID"`
+	}{plainBillingDocument: (*plainBillingDocument)(doc)}
+	// Every key that is "resourceId" in any letter case decodes into the only
+	// field of keys, so keys sees each of them. When the data has such a key,
+	// the cluster ID comes from the data alone, so decoding into a document
+	// that already has one gives the same result as decoding into a new one.
+	var keys struct {
+		ResourceID resourceIDKeyValues `json:"resourceId"`
+	}
+	if err := json.Unmarshal(data, &keys); err != nil {
+		return err
+	}
+	if keys.ResourceID.found {
+		doc.ResourceID = nil
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	if keys.ResourceID.found {
+		doc.HasResourceIDKeyValue = doc.ResourceID == nil && keys.ResourceID.hasValue
+	}
+	return nil
 }
 
 func NewBillingDocument(id string, resourceID *azcorearm.ResourceID) *BillingDocument {
@@ -92,12 +154,32 @@ func (p *BillingDocumentPatchOperations) SetOrphanedSince(observedAt *time.Time)
 	p.SetCondition("FROM c WHERE NOT IS_DEFINED(c.deletionTime) OR IS_NULL(c.deletionTime)")
 }
 
+// SetManagedResourceGroup appends a set operation for the ManagedResourceGroup
+// field that only applies while the record is active.
+func (p *BillingDocumentPatchOperations) SetManagedResourceGroup(resourceGroupID string) {
+	p.AppendSet("/managedResourceGroup", resourceGroupID)
+	p.SetCondition("FROM c WHERE NOT IS_DEFINED(c.deletionTime) OR IS_NULL(c.deletionTime)")
+}
+
+// SetLastBillingTimeOfVMEvent appends a set operation for the
+// LastBillingTimeOfVMEvent field. It adds no condition: the HCP Billing service
+// keeps billing usage up to the deletion time after a record gets one.
+func (p *BillingDocumentPatchOperations) SetLastBillingTimeOfVMEvent(billedUntil time.Time) {
+	p.AppendSet("/lastBillingTimeOfVMEvent", billedUntil)
+}
+
+// SetLastBillingTimeOfMngtEvent appends a set operation for the
+// LastBillingTimeOfMngtEvent field. It adds no condition: the HCP Billing
+// service keeps billing usage up to the deletion time after a record gets one.
+func (p *BillingDocumentPatchOperations) SetLastBillingTimeOfMngtEvent(billedUntil time.Time) {
+	p.AppendSet("/lastBillingTimeOfMngtEvent", billedUntil)
+}
+
 // NewActiveBillingManagedResourceGroupPatch sets only the managed RG of an active
 // record, preserving concurrent billing watermarks and rejecting closed records.
 func NewActiveBillingManagedResourceGroupPatch(resourceGroupID string) BillingDocumentPatchOperations {
 	var patch BillingDocumentPatchOperations
-	patch.AppendSet("/managedResourceGroup", resourceGroupID)
-	patch.SetCondition("FROM c WHERE NOT IS_DEFINED(c.deletionTime) OR IS_NULL(c.deletionTime)")
+	patch.SetManagedResourceGroup(resourceGroupID)
 	return patch
 }
 
