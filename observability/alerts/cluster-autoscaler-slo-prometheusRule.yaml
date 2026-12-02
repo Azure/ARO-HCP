@@ -34,10 +34,9 @@ spec:
       component: slo
     rules:
     # The autoscaler main loop has not run recently: the control loop is wedged
-    # while the pod is still running. NOTE: this alert does NOT fire when the
-    # autoscaler pod is down — the upstream metric disappears and the recording
-    # rule produces no series. A separate absent-detection alert is needed for
-    # the down-pod case (follow-up).
+    # while the pod is still running. A down or crash-looping pod produces no
+    # metric for this rule and is covered by
+    # UserJourneyClusterAutoscalerMetricsAbsent instead.
     - alert: UserJourneyClusterAutoscalerStalled
       expr: |
         health:cluster_autoscaler:seconds_since_last_activity > 600
@@ -47,7 +46,7 @@ spec:
         slo: cluster-autoscaler-health
       annotations:
         summary: "{{ $labels.namespace }}: cluster autoscaler main loop stalled"
-        description: "The cluster autoscaler for hosted cluster {{ $labels.namespace }} has not completed a main loop iteration in over 10 minutes, sustained for 15 minutes. The autoscaler pod is running but its control loop is wedged; no scaling is happening for this hosted cluster. Note: this alert only fires while the pod is running — a truly dead autoscaler pod produces no metric and requires separate absent-detection. This is an autoscaler malfunction, independent of the customer's autoscaling configuration."
+        description: "The cluster autoscaler for hosted cluster {{ $labels.namespace }} has not completed a main loop iteration in over 10 minutes, sustained for 15 minutes. The autoscaler pod is running but its control loop is wedged; no scaling is happening for this hosted cluster. A down or crash-looping autoscaler pod is reported by UserJourneyClusterAutoscalerMetricsAbsent instead. This is an autoscaler malfunction, independent of the customer's autoscaling configuration."
         correlationId: 'UserJourneyClusterAutoscalerStalled/{{ $labels.cluster }}/{{ $labels.namespace }}'
         runbook_url: "https://aka.ms/arohcp-runbook-cluster-autoscaler"
     # This hosted cluster's autoscaler metrics have been missing for the whole
