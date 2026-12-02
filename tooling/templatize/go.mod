@@ -8,7 +8,7 @@ require (
 	github.com/Azure/ARO-Tools/pipelines v0.0.0-20261119152653-bc31149d518c
 	github.com/Azure/ARO-Tools/testutil v0.0.0-20261119152653-bc31149d518c
 	github.com/Azure/ARO-Tools/tools/cmdutils v0.0.0-20261119152653-bc31149d518c
-	github.com/Azure/ARO-Tools/tools/grafanactl v0.0.0-20261119152653-bc31149d518c
+	github.com/Azure/ARO-Tools/tools/grafanactl v0.0.0-20261201231009-43e50b349a7b
 	github.com/Azure/ARO-Tools/tools/helm v0.0.0-20261119152653-bc31149d518c
 	github.com/Azure/ARO-Tools/tools/istio-upgrade v0.0.0-20261119152653-bc31149d518c
 	github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261119152653-bc31149d518c
