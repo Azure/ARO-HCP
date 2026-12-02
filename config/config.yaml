@@ -482,7 +482,7 @@ defaults:
     image:
       registry: quay.io
       repository: redhat-services-prod/crt-redhat-acm-tenant/hypershift/hypershift-operator
-      digest: sha256:3326967f59c0da6cd28778546fe9e72cbc9b281d02f7307a99720828e31b2f60 # f9574dc7a237f29096cbd7f14c7b5b146a465645 (2026-12-01 20:17)
+      digest: sha256:072e0d3c32bd77a680a677803d2960e063e6f2a52c0b83ac94f30ded1506a1f8 # 91a6ebb766f9873bb65e7c5c516aec539070e7d7 (2026-12-02 01:17)
     namespace: hypershift
     additionalInstallArg: '--enable-cpo-overrides --disable-capi-migration'
     # By default we set it to empty as this tag is only required for msft environments. We override
@@ -1188,7 +1188,7 @@ defaults:
     image:
       registry: quay.io
       repository: app-sre/aro-hcp-clusters-service
-      digest: sha256:c0453dbde99bd9e80b5aa1608983dae8d373bbe83aa93b9246e1cd1c4118b2b5 # c9de55db646f1ee99d8a210c5e27939cad41ba9c (2026-11-27 10:10)
+      digest: sha256:c15d66ac379cfc1159ee5a06b6c1485a5bd05522b9cca04b1fd5d49f3a4c3f91 # 362e539fbc702a62dd040c8c8038bfce1fe5ca3b (2026-12-02 09:26)
     # controls how many HCPs can be placed on an MC, sadly not configurable per MC
     provisionShardClusterLimit: 100
     provisionShardStatus: active
