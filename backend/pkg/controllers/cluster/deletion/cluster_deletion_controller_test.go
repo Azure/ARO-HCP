@@ -33,6 +33,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/azureresourcesapihelpers"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/billingcosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/azureresourcescosmosstoragetesting"
@@ -222,6 +223,48 @@ func TestClusterDeletionController_SyncOnce(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClusterDeletionHandsBillingIdentityToOperation(t *testing.T) {
+	ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
+	now := time.Now().UTC()
+	cluster := newTestCluster(t, func(c *coreapi.Cluster) {
+		c.ServiceProviderProperties.DeletionTimestamp = &metav1.Time{Time: now.Add(-time.Hour)}
+		c.ServiceProviderProperties.ClusterServiceDeletionTimestamp = &metav1.Time{Time: now.Add(-time.Minute)}
+		c.ServiceProviderProperties.ClusterServiceID = nil
+		c.ServiceProviderProperties.ActiveOperationID = "delete-operation"
+		c.ServiceProviderProperties.BillingDocumentCosmosID = "billing-incarnation"
+	})
+	op := &coreapi.Operation{
+		OperationID: metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/" + testSubscriptionID + "/providers/Microsoft.RedHatOpenShift/locations/westus3/hcpOperationStatuses/delete-operation")),
+		ExternalID:  cluster.ID, Request: cosmosstorageutils.OperationRequestDelete,
+		Status: coreapi.ProvisioningStateDeleting, StartTime: now.Add(-time.Hour),
+	}
+	op.SetPartitionKey(testSubscriptionID)
+	op.SetResourceID(op.ComputeLogicalResourceID())
+	resources, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, []any{cluster, op})
+	require.NoError(t, err)
+	billing := billingcosmosstoragetesting.NewMockBillingDBClient()
+	doc := billingcosmosstorage.NewBillingDocument("billing-incarnation", cluster.ID)
+	doc.CreationTime = now.Add(-2 * time.Hour)
+	require.NoError(t, billing.BillingDocs(testSubscriptionID).Create(ctx, doc))
+	controller := &clusterDeletionController{
+		clusterLister:                &corelistertesting.SliceClusterLister{Clusters: []*coreapi.Cluster{cluster}},
+		serviceProviderClusterLister: &corelistertesting.SliceServiceProviderClusterLister{},
+		resourcesDBClient:            resources, billingDBClient: billing,
+		azureResourcesDBClient: azureresourcescosmosstoragetesting.NewMockAzureResourcesDBClient(),
+		passiveClock:           clocktesting.NewFakePassiveClock(now),
+	}
+	require.NoError(t, controller.SyncOnce(ctx, controllerutils.HCPClusterKey{SubscriptionID: testSubscriptionID, ResourceGroupName: testResourceGroupName, HCPClusterName: testClusterName}))
+	_, err = resources.HCPClusters(testSubscriptionID, testResourceGroupName).Get(ctx, testClusterName)
+	require.True(t, cosmosstorageutils.IsNotFoundError(err))
+	persisted, err := resources.Operations(testSubscriptionID).Get(ctx, "delete-operation")
+	require.NoError(t, err)
+	require.Equal(t, "billing-incarnation", persisted.ClusterDeletionBillingDocumentID)
+	require.Equal(t, coreapi.ProvisioningStateDeleting, persisted.Status)
+	unchanged, err := billing.BillingDocs(testSubscriptionID).GetByID(ctx, doc.ID)
+	require.NoError(t, err)
+	require.Nil(t, unchanged.DeletionTime, "operation completion must select the hosting cutoff")
 }
 
 func TestClusterDeletionController_NeedsWork(t *testing.T) {

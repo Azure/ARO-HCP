@@ -124,9 +124,10 @@ func (c *clusterDeletionController) NeedsWork(cluster *coreapi.Cluster) bool {
 //  2. All external auth documents are deleted.
 //  3. All other Cosmos child resources are deleted.
 //
-// Before removing the cluster document, the corresponding billing document is
-// marked as deleted (idempotent). Returns nil without acting when NeedsWork is
-// false or any precondition is not yet met.
+// Before removing the cluster document, its billing identity is retained on the
+// active DELETE operation, which records the cutoff when completing. Cleanup
+// without an active operation records a fallback cutoff directly. Returns nil
+// without acting when NeedsWork is false or any precondition is not yet met.
 func (c *clusterDeletionController) SyncOnce(ctx context.Context, key controllerutils.HCPClusterKey) error {
 	logger := utils.LoggerFromContext(ctx)
 
@@ -231,12 +232,10 @@ func (c *clusterDeletionController) SyncOnce(ctx context.Context, key controller
 		return nil
 	}
 
-	// Mark billing document as deleted before deleting the cluster document.
-	// This is idempotent: if the billing document was already marked or never
-	// existed, MarkBillingDocumentDeleted returns nil.
-	// ErrAmbiguousResult (multiple billing docs for one cluster) is a data
-	// integrity issue that retrying won't fix, so we log and continue.
-	err = controllerutils.MarkBillingDocumentDeleted(ctx, c.billingDBClient, cluster.ID, c.passiveClock.Now())
+	// Preserve the billing identity before removing the cluster. The operation
+	// controller owns the common endTime/cutoff and must not rediscover a newer
+	// cluster incarnation by ARM ID after this document is gone.
+	err = c.prepareBillingCompletion(ctx, cluster)
 	if errors.Is(err, cosmosstorageutils.ErrAmbiguousResult) {
 		logger.Error(err, "Failed to mark CosmosDB billing record for deletion")
 	} else if err != nil {
@@ -251,6 +250,38 @@ func (c *clusterDeletionController) SyncOnce(ctx context.Context, key controller
 	logger.Info("cluster deleted from Cosmos")
 
 	return nil
+}
+
+func (c *clusterDeletionController) prepareBillingCompletion(ctx context.Context, cluster *coreapi.Cluster) error {
+	if name := cluster.ServiceProviderProperties.ActiveOperationID; name != "" {
+		crud := c.resourcesDBClient.Operations(cluster.ID.SubscriptionID)
+		op, err := crud.Get(ctx, name)
+		if err != nil && !cosmosstorageutils.IsNotFoundError(err) {
+			return err
+		}
+		if err == nil && !op.Status.IsTerminal() && op.Request == cosmosstorageutils.OperationRequestDelete &&
+			op.ExternalID != nil && strings.EqualFold(op.ExternalID.String(), cluster.ID.String()) {
+			id := cluster.ServiceProviderProperties.BillingDocumentCosmosID
+			if id == "" {
+				// Failed creates need not have billing. Preserve the existing cleanup
+				// behavior for legacy clusters without a billing-document link.
+				return controllerutils.MarkBillingDocumentDeleted(ctx, c.billingDBClient, cluster.ID, c.passiveClock.Now())
+			}
+			if op.ClusterDeletionBillingDocumentID == id {
+				return nil
+			}
+			if op.ClusterDeletionBillingDocumentID != "" {
+				return fmt.Errorf("delete operation has a different billing document identity")
+			}
+			replacement := op.DeepCopy()
+			replacement.ClusterDeletionBillingDocumentID = id
+			_, err = crud.Replace(ctx, replacement, nil)
+			return err
+		}
+	}
+	// Cleanup can continue after a DELETE has failed or its operation has
+	// expired. There is no successful user-visible endTime in that case.
+	return controllerutils.MarkBillingDocumentDeleted(ctx, c.billingDBClient, cluster.ID, c.passiveClock.Now())
 }
 
 func (c *clusterDeletionController) deletePreconditionTLSCertificatesCleared(ctx context.Context, key controllerutils.HCPClusterKey) (bool, error) {

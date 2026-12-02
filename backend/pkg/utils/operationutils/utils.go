@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-logr/logr"
 
@@ -293,6 +294,12 @@ func NeedToPatchOperation(oldOperation *coreapi.Operation, newOperationStatus co
 
 // PatchOperation patches the status and error fields of an OperationDocument.
 func PatchOperation(ctx context.Context, clock utilsclock.PassiveClock, resourcesDBClient corecosmosstorage.ResourcesDBClient, oldOperation *coreapi.Operation, newOperationStatus coreapi.ProvisioningState, newOperationError *coreapi.CloudErrorBody, postAsyncNotificationFn PostAsyncNotificationFunc) error {
+	return PatchOperationAt(ctx, clock.Now(), resourcesDBClient, oldOperation, newOperationStatus, newOperationError, postAsyncNotificationFn)
+}
+
+// PatchOperationAt publishes a state transition at an already persisted time.
+// Callers coordinating multiple documents must reuse that time across retries.
+func PatchOperationAt(ctx context.Context, transitionTime time.Time, resourcesDBClient corecosmosstorage.ResourcesDBClient, oldOperation *coreapi.Operation, newOperationStatus coreapi.ProvisioningState, newOperationError *coreapi.CloudErrorBody, postAsyncNotificationFn PostAsyncNotificationFunc) error {
 	logger := utils.LoggerFromContext(ctx)
 
 	if !NeedToPatchOperation(oldOperation, newOperationStatus, newOperationError) {
@@ -302,7 +309,7 @@ func PatchOperation(ctx context.Context, clock utilsclock.PassiveClock, resource
 	}
 
 	operationToWrite := oldOperation.DeepCopy()
-	operationToWrite.LastTransitionTime = clock.Now()
+	operationToWrite.LastTransitionTime = transitionTime
 	operationToWrite.Status = newOperationStatus
 	if newOperationError != nil {
 		operationToWrite.Error = newOperationError
