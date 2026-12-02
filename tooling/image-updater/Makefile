@@ -2,7 +2,7 @@
 
 export AZURE_TOKEN_CREDENTIALS ?= dev
 
-BINARY_NAME := image-updater
+BINARY_NAME := imgctl
 CONFIG_FILE := config.yaml
 COMPONENTS ?=
 GROUPS ?=
@@ -44,7 +44,7 @@ clean:
 
 help:
 	@echo "Available targets:"
-	@echo "  build              - Build the image-updater binary"
+	@echo "  build              - Build the imgctl binary"
 	@echo "  update             - Build and run the updater (tags/digests mode)"
 	@echo "  update-repositories - Check and update repository versions"
 	@echo "  validate           - Validate the configuration and its bundle partition"

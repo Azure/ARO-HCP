@@ -33,7 +33,7 @@ git checkout -b bump-<name> main
 
 ```bash
 cd tooling/image-updater
-./image-updater update --config config.yaml --tags --components <name> --output-format markdown
+./imgctl update --config config.yaml --tags --components <name> --output-format markdown
 ```
 
 Example: `--components hypershift`
@@ -42,7 +42,7 @@ Example: `--components hypershift`
 
 ```bash
 cd tooling/image-updater
-./image-updater update --config config.yaml --tags --output-format markdown
+./imgctl update --config config.yaml --tags --output-format markdown
 ```
 
 ### Bump All Except Some Components
@@ -51,14 +51,14 @@ Use `--exclude-components` to skip specific components:
 
 ```bash
 cd tooling/image-updater
-./image-updater update --config config.yaml --tags --exclude-components maestro,hypershift --output-format markdown
+./imgctl update --config config.yaml --tags --exclude-components maestro,hypershift --output-format markdown
 ```
 
 ### Bump by Group
 
 ```bash
 cd tooling/image-updater
-./image-updater update --config config.yaml --tags --groups hypershift-stack --output-format markdown
+./imgctl update --config config.yaml --tags --groups hypershift-stack --output-format markdown
 ```
 
 ### Post-Bump Steps
@@ -80,7 +80,7 @@ single commit. The commit message is used directly as the PR title and body,
 so format it carefully:
 
 - **Title**: `chore: bump <component-name(s)> image(s)`
-- **Body**: The markdown table output from the `image-updater update` command
+- **Body**: The markdown table output from the `imgctl update` command
 
 The `--output-format markdown` flag produces a table like:
 
@@ -104,7 +104,7 @@ produces unnecessary changes when nothing has actually been updated.
 To preview changes without writing:
 
 ```bash
-./image-updater update --config config.yaml --tags --components hypershift --dry-run --output-format markdown
+./imgctl update --config config.yaml --tags --components hypershift --dry-run --output-format markdown
 ```
 
 ### Repository Version Upgrade
@@ -124,7 +124,7 @@ One of `--tags` or `--repositories` must be specified; omitting both returns an 
 cd tooling/image-updater
 
 # Dry run — report only, no file changes
-./image-updater update --config config.yaml --repositories --dry-run
+./imgctl update --config config.yaml --repositories --dry-run
 
 # Update repo versions in both config files
 make update-repositories

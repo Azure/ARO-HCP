@@ -38,9 +38,9 @@ func main() {
 	var logVerbosity int
 
 	rootCmd := &cobra.Command{
-		Use:   "image-updater",
+		Use:   "imgctl",
 		Short: "Updates container image digests in ARO-HCP configuration files",
-		Long: `image-updater automatically fetches the latest image digests from container registries
+		Long: `imgctl automatically fetches the latest image digests from container registries
 and updates the corresponding digests in ARO-HCP configuration files.
 
 This tool helps maintain up-to-date container images by automating the process of

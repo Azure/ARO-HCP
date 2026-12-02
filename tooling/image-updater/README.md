@@ -51,16 +51,16 @@ A tool that automatically fetches the latest container image digests from regist
 make update
 
 # Preview changes without modifying files
-./image-updater update --config config.yaml --tags --dry-run
+./imgctl update --config config.yaml --tags --dry-run
 
 # Update specific components only
-./image-updater update --config config.yaml --tags --components hypershift,secretSyncController
+./imgctl update --config config.yaml --tags --components hypershift,secretSyncController
 
 # Update all images in a group
-./image-updater update --config config.yaml --tags --groups hypershift-stack
+./imgctl update --config config.yaml --tags --groups hypershift-stack
 
 # Save output to file
-./image-updater update --config config.yaml --tags --output-file results.md --output-format markdown
+./imgctl update --config config.yaml --tags --output-file results.md --output-format markdown
 ```
 
 ## Bundle Partition
@@ -88,7 +88,7 @@ Validate the configuration and its bundle coverage before changing either:
 ```bash
 make validate
 # or
-./image-updater validate --config config.yaml
+./imgctl validate --config config.yaml
 ```
 
 The repository `make verify` target runs the same check, so a component whose
@@ -96,12 +96,12 @@ group belongs to no bundle fails CI.
 
 ## Run Summary
 
-`image-updater summary` turns the artifacts of a completed run into a
+`imgctl summary` turns the artifacts of a completed run into a
 self-contained HTML page and an optional JSON file, so a run records what it
 did instead of leaving only transient log lines.
 
 ```bash
-./image-updater summary \
+./imgctl summary \
   --updates /tmp/image-updater-output.json \
   --receipt /tmp/image-updater-publish.out \
   --revision "$(git rev-parse HEAD)" \
@@ -126,7 +126,7 @@ artifacts keep the complete result set.
 
 ## Releasing One Bundle
 
-`image-updater release` publishes a single bundle as its own pull request. It
+`imgctl release` publishes a single bundle as its own pull request. It
 resets the checkout to the base commit, resolves only the bundle's components,
 runs the repository render targets, publishes on the bundle branch and writes
 the bundle card and JSON report.
@@ -137,7 +137,7 @@ git and the render targets:
 
 ```bash
 cd tooling/image-updater
-./image-updater release \
+./imgctl release \
   --config config.yaml \
   --bundle control-plane \
   --repo ../.. \
@@ -227,16 +227,16 @@ All registries support anonymous access by default for public images. Private re
 
 ```bash
 # Update all images with latest digests
-./image-updater update --config config.yaml --tags
+./imgctl update --config config.yaml --tags
 
 # Preview changes first
-./image-updater update --config config.yaml --tags --dry-run
+./imgctl update --config config.yaml --tags --dry-run
 
 # Update only specific components
-./image-updater update --config config.yaml --tags --components hypershift,secretSyncController
+./imgctl update --config config.yaml --tags --components hypershift,secretSyncController
 
 # Exclude certain components
-./image-updater update --config config.yaml --tags --exclude-components secretSyncController
+./imgctl update --config config.yaml --tags --exclude-components secretSyncController
 ```
 
 ### Groups
@@ -245,16 +245,16 @@ Each image belongs to a `group`, allowing you to update logically related images
 
 ```bash
 # Update all images in the hypershift-stack group
-./image-updater update --config config.yaml --tags --groups hypershift-stack
+./imgctl update --config config.yaml --tags --groups hypershift-stack
 
 # Update multiple groups at once
-./image-updater update --config config.yaml --tags --groups hypershift-stack,velero
+./imgctl update --config config.yaml --tags --groups hypershift-stack,velero
 
 # Combine groups with individual components (union)
-./image-updater update --config config.yaml --tags --components secretSyncController --groups hypershift-stack
+./imgctl update --config config.yaml --tags --components secretSyncController --groups hypershift-stack
 
 # Update a group but exclude specific components
-./image-updater update --config config.yaml --tags --groups hypershift-stack --exclude-components hypershift-shared-ingress
+./imgctl update --config config.yaml --tags --groups hypershift-stack --exclude-components hypershift-shared-ingress
 
 # Using Makefile
 make update GROUPS=hypershift-stack,velero
@@ -267,10 +267,10 @@ Example groups include `cs`, `hypershift-stack`, `prom-stack`, `obs-agents`, `ve
 
 ```bash
 # Save results as markdown
-./image-updater update --config config.yaml --tags --output-file results.md --output-format markdown
+./imgctl update --config config.yaml --tags --output-file results.md --output-format markdown
 
 # Save as JSON for automation
-./image-updater update --config config.yaml --tags --output-file results.json --output-format json
+./imgctl update --config config.yaml --tags --output-file results.json --output-format json
 
 # Use Makefile variables
 make update OUTPUT_FILE=results.md OUTPUT_FORMAT=markdown
@@ -280,10 +280,10 @@ make update OUTPUT_FILE=results.md OUTPUT_FORMAT=markdown
 
 ```bash
 # Enable verbose logging (shows retry attempts, API calls)
-./image-updater update --config config.yaml --tags -v=2
+./imgctl update --config config.yaml --tags -v=2
 
 # Combine with dry-run for debugging without changes
-./image-updater update --config config.yaml --tags --dry-run -v=2
+./imgctl update --config config.yaml --tags --dry-run -v=2
 ```
 
 ### Pinning Images and Rolling Back
@@ -334,10 +334,10 @@ make -C config materialize
 
 ### Publishing the Digest Pull Request
 
-`image-updater publish` turns the committed digest update into one pull request through the shared `tooling/github` library:
+`imgctl publish` turns the committed digest update into one pull request through the shared `tooling/github` library:
 
 ```bash
-./image-updater publish --body-file /tmp/image-updater-output.md \
+./imgctl publish --body-file /tmp/image-updater-output.md \
   --base-commit "$(git rev-parse HEAD)" \
   --paths tooling/image-updater/config.yaml \
   --paths-file /tmp/publishable-paths.txt \
@@ -632,13 +632,13 @@ Write results to file in different formats:
 
 ```bash
 # Table format (default)
-./image-updater update --config config.yaml --tags --output-file results.txt
+./imgctl update --config config.yaml --tags --output-file results.txt
 
 # Markdown format
-./image-updater update --config config.yaml --tags --output-file results.md --output-format markdown
+./imgctl update --config config.yaml --tags --output-file results.md --output-format markdown
 
 # JSON format
-./image-updater update --config config.yaml --tags --output-file results.json --output-format json
+./imgctl update --config config.yaml --tags --output-file results.json --output-format json
 ```
 
 ## Command Reference
@@ -760,13 +760,13 @@ acm-operator:
 
 ```bash
 # Dry run — report only, no file changes
-./image-updater update --config config.yaml --repositories --dry-run
+./imgctl update --config config.yaml --repositories --dry-run
 
 # Update config files with new repo names
 make update-repositories
 
 # Or directly:
-./image-updater update --config config.yaml --repositories
+./imgctl update --config config.yaml --repositories
 ```
 
 > **Important**: A new repo existing does NOT mean it is GA. Always confirm GA status in the relevant release channel before merging any upgrade PR.
