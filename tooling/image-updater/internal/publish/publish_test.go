@@ -28,6 +28,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v69/github"
+
 	"k8s.io/apimachinery/pkg/util/wait"
 
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
