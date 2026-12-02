@@ -1,6 +1,6 @@
 module github.com/Azure/ARO-HCP/tooling/github
 
-go 1.26.0
+go 1.26.11
 
 require github.com/google/go-github/v69 v69.2.0
 

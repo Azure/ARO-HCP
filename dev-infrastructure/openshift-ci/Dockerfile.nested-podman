@@ -33,7 +33,7 @@ RUN dnf install -y git go make pass qrencode net-tools tree && dnf clean all
 # the dnf package only bootstraps the download. The "+auto" suffix still allows
 # an upgrade when a module genuinely requires a newer Go (e.g. the gotestsum
 # install in the CI step).
-ENV GOTOOLCHAIN=go1.26.0+auto
+ENV GOTOOLCHAIN=go1.26.11+auto
 
 # Integration jobs install Go tools into this GOPATH at runtime.
 RUN mkdir -p /opt/app-root && chmod 777 /opt/app-root
