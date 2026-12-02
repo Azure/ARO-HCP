@@ -174,6 +174,14 @@ func TestDevTiles(t *testing.T) {
 		}
 	})
 
+	// A range ending at midnight has no row for the day that starts at its end.
+	t.Run("daily outcomes do not add a day after a midnight end", func(t *testing.T) {
+		_, rows := run(t, compose(tileKQL("overview", "daily-outcomes"), map[string]string{
+			"_startTime": "datetime(2026-11-24)", "_endTime": "datetime(2026-11-25)",
+		}))
+		require.Len(t, rows, 1)
+	})
+
 	// The failures of one run come out rp-provision, e2e, observability, rp-upgrade (union does not keep order unless numbered).
 	t.Run("run failures keep their order", func(t *testing.T) {
 		_, rows := run(t, compose("_failures | summarize n = count(), at = min(runStartedAt) by buildId | where n > 1 | top 1 by n desc | project buildId, day = tostring(startofday(at))", nil))

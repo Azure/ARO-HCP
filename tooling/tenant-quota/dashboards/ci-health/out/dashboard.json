@@ -1204,7 +1204,7 @@
         "kind": "inline"
       },
       "id": "ae0bbd3b-50ec-5243-8807-12cbefa56f52",
-      "text": "// Daily outcome volume (always daily, independent of _granularity). Days without runs are filled with zeros.\nlet _from = max_of(_startTime, datetime(2026-11-04));\nlet days = range Day from startofday(_from) to startofday(_endTime) step 1d | project Day;\nlet counts = _runs\n    | summarize Success = countif(lane == \"success\"), Provision = countif(lane == \"provision\"), Upgrade = countif(lane == \"upgrade\"), E2E = countif(lane == \"e2e\"), Obs = countif(lane == \"observability\"), Other = countif(lane == \"other\")\n        by Day = startofday(startedAt);\ndays\n| join kind=leftouter counts on Day\n| project Day,\n    [\"Success\"] = coalesce(Success, 0),\n    [\"rp-provision failure\"] = coalesce(Provision, 0),\n    [\"rp-upgrade failure\"] = coalesce(Upgrade, 0),\n    [\"E2E failure\"] = coalesce(E2E, 0),\n    [\"observability failure\"] = coalesce(Obs, 0),\n    [\"Other failure\"] = coalesce(Other, 0)\n| order by Day asc",
+      "text": "// Daily outcome volume (always daily, independent of _granularity). Days without runs are filled with zeros.\nlet _from = max_of(_startTime, datetime(2026-11-04));\nlet days = range Day from startofday(_from) to startofday(_endTime - 1tick) step 1d | project Day;\nlet counts = _runs\n    | summarize Success = countif(lane == \"success\"), Provision = countif(lane == \"provision\"), Upgrade = countif(lane == \"upgrade\"), E2E = countif(lane == \"e2e\"), Obs = countif(lane == \"observability\"), Other = countif(lane == \"other\")\n        by Day = startofday(startedAt);\ndays\n| join kind=leftouter counts on Day\n| project Day,\n    [\"Success\"] = coalesce(Success, 0),\n    [\"rp-provision failure\"] = coalesce(Provision, 0),\n    [\"rp-upgrade failure\"] = coalesce(Upgrade, 0),\n    [\"E2E failure\"] = coalesce(E2E, 0),\n    [\"observability failure\"] = coalesce(Obs, 0),\n    [\"Other failure\"] = coalesce(Other, 0)\n| order by Day asc",
       "usedVariables": [
         "_endTime",
         "_env",
@@ -2696,7 +2696,7 @@
         "width": 12,
         "height": 6
       },
-      "markdownText": "**Run log.** Every run of the selected UTC day (*Day*), newest first. Filters: *Environment*, *Failed at*, *Search* (case-insensitive substring over job, build id, tests, patterns and raw messages). *Failed test / step* is the failing test or pipeline step, or the number of them. Right-click the *Select* cell of a run row, then *Cross-filter*, to fill the failure tiles below; **Full JUnit** shows the complete failure text of the run's first failure (or of the one you cross-filter in the failures list). Right-click a failure row and choose *Drillthrough* to open it in Failures.\n\n*Data starts 2026-11-04 (UTC); ABORTED runs are excluded; Environment *All* = dev, int, stg, prod (select `other` explicitly for jobs outside the CIHealth map).*",
+      "markdownText": "**Run log.** Every run of the selected UTC day (*Day*), newest first. Filters: *Environment*, *Failed at*, *Search* (case-insensitive substring over job, build id, tests, patterns and raw messages). *Failed test / step* is the failing test or pipeline step, or the number of them. Right-click the *Select* cell of a run row, then *Cross-filter*, to fill the failure tiles below; **Full JUnit** shows the complete failure text of the run's first failure (or of the one you cross-filter in the failures list). Right-click a failure row and choose *Drillthrough* to open it in Failures.\n\nThe Failures page filters by its own *Time range* (the Run log's *Day* does not carry over): for a run older than that range, widen the range there or the failure will not be listed.\n\n*Data starts 2026-11-04 (UTC); ABORTED runs are excluded; Environment *All* = dev, int, stg, prod (select `other` explicitly for jobs outside the CIHealth map).*",
       "pageId": "42f5254f-ef27-51a0-877a-1be7ac23c2bc",
       "title": "About this page",
       "visualOptions": {},
@@ -2829,7 +2829,7 @@
         "kind": "query",
         "queryId": "adcd420b-05da-595f-8cd7-a6fb495cd630"
       },
-      "title": "Failures of the selected run (right-click Select > Cross-filter to show one in Full JUnit)",
+      "title": "Failures of the selected run (right-click Select > Cross-filter to show one in Full JUnit; Drillthrough opens Failures, which uses its own time range)",
       "visualOptions": {
         "crossFilter": [
           {

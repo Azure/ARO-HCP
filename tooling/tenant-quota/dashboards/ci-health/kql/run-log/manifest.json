@@ -67,7 +67,7 @@
     },
     {
       "id": "run-failures",
-      "title": "Failures of the selected run (right-click Select > Cross-filter to show one in Full JUnit)",
+      "title": "Failures of the selected run (right-click Select > Cross-filter to show one in Full JUnit; Drillthrough opens Failures, which uses its own time range)",
       "visualType": "table",
       "visualOptions": {},
       "drillthrough": [
