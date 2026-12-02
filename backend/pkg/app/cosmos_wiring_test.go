@@ -410,6 +410,7 @@ func TestBackendStorageRegistrations(t *testing.T) {
 	}
 	for _, controllerContext := range contexts {
 		names := BackendStorageControllerNames(controllerContext)
+		require.Contains(t, names, "hcpalertepisodes")
 		if controllerContext.OrphanedMRGCleanupConfig.Enabled() {
 			require.Contains(t, names, "managedresourcegroupwatching")
 		} else {

@@ -30,9 +30,13 @@ metadata:
   namespace: 'aro-hcp'
 data:
   config.yaml: |
+    hcpAzureMonitorWorkspaceId: "__hcpAzureMonitorWorkspaceId__"
     cloudEnvironment: "AzurePublicCloud"
     managedIdentitiesDataPlaneAudienceResource: "https://dummy.org"
     tenantID: "__tenantId__"
+    kusto:
+      endpoint: "__kustoUri__"
+      monitoringEventsDatabase: "MonitoringEvents"
     ocpImagesACR:
       resourceID: "__ocpAcrResourceId__"
       hostname: "__ocpAcrHostname__"
@@ -136,7 +140,7 @@ spec:
         azure.workload.identity/use: "true"
       annotations:
         checksum/backendservicekeyvault: '67b31416c594e3f1f3e7754fc18a9da8bf47bfa45d09f9ed568db2d0d14a2544'
-        checksum/azureruntimeconfig: 'c8f5e412a88baa1f4bb6002c144f2f96aaacda2e3b91e833b4d45b2da6683870'
+        checksum/azureruntimeconfig: '015ada04363528ac2f4ab6857b5e3fd8b1774c3be2024ad565f9c9783bb59052'
     spec:
       topologySpreadConstraints:
       - maxSkew: 1
