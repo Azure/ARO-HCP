@@ -381,3 +381,176 @@ tests:
   - eval_time: 45m
     alertname: userJourneyClusterUpgradeStuckInDesired
     exp_alerts: []
+# ========================================
+# Stuck-deleting cluster retried every few hours: provision state goes failed -> deleting -> failed.
+# The failed delete operation keeps the alert suppressed between retries, so it does not
+# resolve during each retry and re-fire as a new incident.
+# ========================================
+- interval: 1m
+  input_series:
+  - series: 'backend_cluster_version_info{cluster="svc-1", resource_id="/sub/5/rg/c11", subscription_id="sub-5", cluster_uuid="uuid-11", version="4.19.20", state="completed"}'
+    values: "1+0x300"
+  - series: 'backend_cluster_version_info{cluster="svc-1", resource_id="/sub/5/rg/c11", subscription_id="sub-5", cluster_uuid="uuid-11", version="4.19.21", state="desired"}'
+    values: "1x10 0x290"
+  - series: 'backend_cluster_version_info{cluster="svc-1", resource_id="/sub/5/rg/c11", subscription_id="sub-5", cluster_uuid="uuid-11", version="4.19.21", state="partial"}'
+    values: "0x10 1x290"
+  - series: 'backend_cluster_provision_state{cluster="svc-1", resource_id="/sub/5/rg/c11", subscription_id="sub-5", phase="failed"}'
+    values: "1x59 _x50 1x69 _x50 1x70"
+  - series: 'backend_cluster_provision_state{cluster="svc-1", resource_id="/sub/5/rg/c11", subscription_id="sub-5", phase="deleting"}'
+    values: "_x60 1x49 _x70 1x49 _x71"
+  - series: 'backend_resource_operation_phase_info{cluster="svc-1", resource_id="/sub/5/rg/c11", subscription_id="sub-5", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters", operation_type="delete", phase="failed"}'
+    values: "1x59 _x50 1x69 _x50 1x70"
+  - series: 'backend_resource_operation_phase_info{cluster="svc-1", resource_id="/sub/5/rg/c11", subscription_id="sub-5", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters", operation_type="delete", phase="deleting"}'
+    values: "_x60 1x49 _x70 1x49 _x71"
+  alert_rule_test:
+  - eval_time: 50m
+    alertname: userJourneyClusterUpgradeStuckInProgress
+    exp_alerts: []
+  - eval_time: 130m
+    alertname: userJourneyClusterUpgradeStuckInProgress
+    exp_alerts: []
+  - eval_time: 300m
+    alertname: userJourneyClusterUpgradeStuckInProgress
+    exp_alerts: []
+# ========================================
+# Failed cluster without a delete operation (e.g. failed update) still alerts on a stuck upgrade.
+# ========================================
+- interval: 1m
+  input_series:
+  - series: 'backend_cluster_version_info{cluster="svc-1", resource_id="/sub/5/rg/c12", subscription_id="sub-5", cluster_uuid="uuid-12", version="4.19.20", state="completed"}'
+    values: "1+0x50"
+  - series: 'backend_cluster_version_info{cluster="svc-1", resource_id="/sub/5/rg/c12", subscription_id="sub-5", cluster_uuid="uuid-12", version="4.19.21", state="desired"}'
+    values: "1x10 0x40"
+  - series: 'backend_cluster_version_info{cluster="svc-1", resource_id="/sub/5/rg/c12", subscription_id="sub-5", cluster_uuid="uuid-12", version="4.19.21", state="partial"}'
+    values: "0x10 1x40"
+  - series: 'backend_cluster_provision_state{cluster="svc-1", resource_id="/sub/5/rg/c12", subscription_id="sub-5", phase="failed"}'
+    values: "1+0x50"
+  - series: 'backend_resource_operation_phase_info{cluster="svc-1", resource_id="/sub/5/rg/c12", subscription_id="sub-5", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters", operation_type="update", phase="failed"}'
+    values: "1+0x50"
+  alert_rule_test:
+  - eval_time: 40m
+    alertname: userJourneyClusterUpgradeStuckInProgress
+    exp_alerts:
+    - exp_labels:
+        alertname: userJourneyClusterUpgradeStuckInProgress
+        cluster: "svc-1"
+        cluster_uuid: "uuid-12"
+        resource_id: "/sub/5/rg/c12"
+        subscription_id: "sub-5"
+        version: "4.19.21"
+        state: "partial"
+        severity: "4"
+        slo: cluster-upgrade-complete
+        component: "slo"
+      exp_annotations:
+        summary: "svc-1: Cluster version change on /sub/5/rg/c12 to version 4.19.21 stuck"
+        description: |
+          Cluster version change (upgrade or rollback) to 4.19.21 has been in progress for over 30 minutes without reaching completed. With the alert pending for 5 minutes, paging starts after ~35 minutes. Completed is when the target version change has finished and is reported as complete on the HCP cluster. Investigate backend_cluster_version_info on the affected cluster.
+          Service Cluster: svc-1
+        runbook_url: "https://aka.ms/arohcp-runbook-cluster-upgrade"
+        correlationId: "userJourneyClusterUpgradeStuckInProgress/svc-1/sub/5/rg/c12/4.19.21"
+# ========================================
+# Cluster recreated with the same name after a succeeded delete, whose later update failed.
+# The old succeeded delete operation series stays for the 7-day TTL and must not suppress
+# the new cluster's stuck upgrade.
+# ========================================
+- interval: 1m
+  input_series:
+  - series: 'backend_cluster_version_info{cluster="svc-1", resource_id="/sub/5/rg/c15", subscription_id="sub-5", cluster_uuid="uuid-15", version="4.19.20", state="completed"}'
+    values: "1+0x50"
+  - series: 'backend_cluster_version_info{cluster="svc-1", resource_id="/sub/5/rg/c15", subscription_id="sub-5", cluster_uuid="uuid-15", version="4.19.21", state="desired"}'
+    values: "1x10 0x40"
+  - series: 'backend_cluster_version_info{cluster="svc-1", resource_id="/sub/5/rg/c15", subscription_id="sub-5", cluster_uuid="uuid-15", version="4.19.21", state="partial"}'
+    values: "0x10 1x40"
+  - series: 'backend_cluster_provision_state{cluster="svc-1", resource_id="/sub/5/rg/c15", subscription_id="sub-5", phase="failed"}'
+    values: "1+0x50"
+  - series: 'backend_resource_operation_phase_info{cluster="svc-1", resource_id="/sub/5/rg/c15", subscription_id="sub-5", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters", operation_type="delete", phase="succeeded"}'
+    values: "1+0x50"
+  alert_rule_test:
+  - eval_time: 40m
+    alertname: userJourneyClusterUpgradeStuckInProgress
+    exp_alerts:
+    - exp_labels:
+        alertname: userJourneyClusterUpgradeStuckInProgress
+        cluster: "svc-1"
+        cluster_uuid: "uuid-15"
+        resource_id: "/sub/5/rg/c15"
+        subscription_id: "sub-5"
+        version: "4.19.21"
+        state: "partial"
+        severity: "4"
+        slo: cluster-upgrade-complete
+        component: "slo"
+      exp_annotations:
+        summary: "svc-1: Cluster version change on /sub/5/rg/c15 to version 4.19.21 stuck"
+        description: |
+          Cluster version change (upgrade or rollback) to 4.19.21 has been in progress for over 30 minutes without reaching completed. With the alert pending for 5 minutes, paging starts after ~35 minutes. Completed is when the target version change has finished and is reported as complete on the HCP cluster. Investigate backend_cluster_version_info on the affected cluster.
+          Service Cluster: svc-1
+        runbook_url: "https://aka.ms/arohcp-runbook-cluster-upgrade"
+        correlationId: "userJourneyClusterUpgradeStuckInProgress/svc-1/sub/5/rg/c15/4.19.21"
+# ========================================
+# Healthy cluster with a stale failed delete operation, such as an older delete surfaced by a
+# relist after the cluster was recreated with the same name. Only failed clusters are excluded.
+# ========================================
+- interval: 1m
+  input_series:
+  - series: 'backend_cluster_version_info{cluster="svc-1", resource_id="/sub/5/rg/c16", subscription_id="sub-5", cluster_uuid="uuid-16", version="4.19.20", state="completed"}'
+    values: "1+0x50"
+  - series: 'backend_cluster_version_info{cluster="svc-1", resource_id="/sub/5/rg/c16", subscription_id="sub-5", cluster_uuid="uuid-16", version="4.19.21", state="desired"}'
+    values: "1x10 0x40"
+  - series: 'backend_cluster_version_info{cluster="svc-1", resource_id="/sub/5/rg/c16", subscription_id="sub-5", cluster_uuid="uuid-16", version="4.19.21", state="partial"}'
+    values: "0x10 1x40"
+  - series: 'backend_cluster_provision_state{cluster="svc-1", resource_id="/sub/5/rg/c16", subscription_id="sub-5", phase="succeeded"}'
+    values: "1+0x50"
+  - series: 'backend_resource_operation_phase_info{cluster="svc-1", resource_id="/sub/5/rg/c16", subscription_id="sub-5", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters", operation_type="delete", phase="failed"}'
+    values: "1+0x50"
+  alert_rule_test:
+  - eval_time: 40m
+    alertname: userJourneyClusterUpgradeStuckInProgress
+    exp_alerts:
+    - exp_labels:
+        alertname: userJourneyClusterUpgradeStuckInProgress
+        cluster: "svc-1"
+        cluster_uuid: "uuid-16"
+        resource_id: "/sub/5/rg/c16"
+        subscription_id: "sub-5"
+        version: "4.19.21"
+        state: "partial"
+        severity: "4"
+        slo: cluster-upgrade-complete
+        component: "slo"
+      exp_annotations:
+        summary: "svc-1: Cluster version change on /sub/5/rg/c16 to version 4.19.21 stuck"
+        description: |
+          Cluster version change (upgrade or rollback) to 4.19.21 has been in progress for over 30 minutes without reaching completed. With the alert pending for 5 minutes, paging starts after ~35 minutes. Completed is when the target version change has finished and is reported as complete on the HCP cluster. Investigate backend_cluster_version_info on the affected cluster.
+          Service Cluster: svc-1
+        runbook_url: "https://aka.ms/arohcp-runbook-cluster-upgrade"
+        correlationId: "userJourneyClusterUpgradeStuckInProgress/svc-1/sub/5/rg/c16/4.19.21"
+# ========================================
+# Stuck-deleting cluster retried every few hours while the upgrade is still in desired.
+# The failed delete operation keeps StuckInDesired suppressed between retries.
+# ========================================
+- interval: 1m
+  input_series:
+  - series: 'backend_cluster_version_info{cluster="svc-1", resource_id="/sub/5/rg/c17", subscription_id="sub-5", cluster_uuid="uuid-17", version="4.19.20", state="completed"}'
+    values: "1+0x300"
+  - series: 'backend_cluster_version_info{cluster="svc-1", resource_id="/sub/5/rg/c17", subscription_id="sub-5", cluster_uuid="uuid-17", version="4.19.21", state="desired"}'
+    values: "1+0x300"
+  - series: 'backend_cluster_provision_state{cluster="svc-1", resource_id="/sub/5/rg/c17", subscription_id="sub-5", phase="failed"}'
+    values: "1x59 _x50 1x69 _x50 1x70"
+  - series: 'backend_cluster_provision_state{cluster="svc-1", resource_id="/sub/5/rg/c17", subscription_id="sub-5", phase="deleting"}'
+    values: "_x60 1x49 _x70 1x49 _x71"
+  - series: 'backend_resource_operation_phase_info{cluster="svc-1", resource_id="/sub/5/rg/c17", subscription_id="sub-5", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters", operation_type="delete", phase="failed"}'
+    values: "1x59 _x50 1x69 _x50 1x70"
+  - series: 'backend_resource_operation_phase_info{cluster="svc-1", resource_id="/sub/5/rg/c17", subscription_id="sub-5", resource_type="microsoft.redhatopenshift/hcpopenshiftclusters", operation_type="delete", phase="deleting"}'
+    values: "_x60 1x49 _x70 1x49 _x71"
+  alert_rule_test:
+  - eval_time: 50m
+    alertname: userJourneyClusterUpgradeStuckInDesired
+    exp_alerts: []
+  - eval_time: 170m
+    alertname: userJourneyClusterUpgradeStuckInDesired
+    exp_alerts: []
+  - eval_time: 290m
+    alertname: userJourneyClusterUpgradeStuckInDesired
+    exp_alerts: []
