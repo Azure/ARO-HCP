@@ -370,13 +370,35 @@ var _ = Describe("Authorized CIDRs", func() {
 					kubeconfigB64,
 				)
 
+				// Observed-unavailable state from the last poll, for delta-only
+				// logging and for the targeted failure diagnostic below.
+				var lastUnavailableOperators string
+				var lastUnavailableOperatorNames []string
+
 				Eventually(func(g Gomega) {
 					output, err := framework.RunVMCommand(ctx, tc, *resourceGroup.Name, vmName, clusterOperatorsCmd, 2*time.Minute)
 					g.Expect(err).NotTo(HaveOccurred(), "kubectl get clusteroperators should succeed from authorized VM")
 
 					unavailableOperators := parseUnavailableResources(output)
+					if len(unavailableOperators) > 0 {
+						// Delta-only logging: emit a line only when the unavailable set
+						// changes between polls (test/AGENTS.md polling rules).
+						if operatorSetRepr := strings.Join(unavailableOperators, ", "); operatorSetRepr != lastUnavailableOperators {
+							GinkgoLogr.Info("ClusterOperators not yet available from authorized VM", "unavailable", unavailableOperators)
+							lastUnavailableOperators = operatorSetRepr
+						}
+						lastUnavailableOperatorNames = unavailableOperatorNames(output)
+					}
 					g.Expect(unavailableOperators).To(BeEmpty(), "All ClusterOperators should report Available=True, but these are not available: %v", unavailableOperators)
-				}, 10*time.Minute, 20*time.Second).Should(Succeed())
+				}, 10*time.Minute, 20*time.Second).Should(Succeed(), func() string {
+					// The runner is CIDR-blocked from the cluster API at this point,
+					// so post-mortem collection must go through the authorized VM.
+					// Fetch the full status conditions (reason and message) of only
+					// the unavailable operators to identify the proximate cause
+					// inline (e.g. image-registry NoReplicasAvailable), keeping the
+					// output well under the 4KB run-command limit.
+					return collectUnavailableOperatorConditions(ctx, tc, *resourceGroup.Name, vmName, kubeconfigB64, lastUnavailableOperatorNames)
+				})
 
 				By("updating cluster to remove VM from authorized CIDRs")
 				// Get the current cluster state
@@ -457,4 +479,55 @@ func parseUnavailableResources(output string, skip ...string) []string {
 	}
 
 	return unavailable
+}
+
+// unavailableOperatorNames extracts operator names from the gate command's
+// output, which contains one "name:status" line per operator whose Available
+// condition is not True (healthy operators are filtered out on the VM).
+func unavailableOperatorNames(output string) []string {
+	var names []string
+	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			names = append(names, strings.SplitN(line, ":", 2)[0])
+		}
+	}
+	return names
+}
+
+// collectUnavailableOperatorConditions fetches the full status conditions
+// (status, reason, and message per condition type) of the named ClusterOperators
+// via kubectl on the authorized VM.
+//
+// It exists because the test runner is blocked from the cluster API by the
+// authorized-CIDR restriction under test, so the usual post-mortem collection
+// from the runner cannot work while the restriction is in force. Collecting
+// from the VM keeps the failure self-diagnosing: an operator's own reason and
+// message (e.g. image-registry "NoReplicasAvailable: The deployment does not
+// have available replicas") identify the proximate cause without artifact
+// spelunking. Output covers only the unavailable operators, staying well under
+// the 4KB run-command output limit.
+func collectUnavailableOperatorConditions(
+	ctx context.Context,
+	tc interface {
+		SubscriptionID(ctx context.Context) (string, error)
+		AzureCredential() (azcore.TokenCredential, error)
+	},
+	resourceGroup, vmName, kubeconfigB64 string,
+	operatorNames []string,
+) string {
+	if len(operatorNames) == 0 {
+		return "no unavailable operator names were captured by the last poll"
+	}
+
+	kubectlArgs := fmt.Sprintf(
+		`get clusteroperators %s -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{range .status.conditions[*]}  {.type}={.status} reason={.reason} message={.message}{"\n"}{end}{end}'`,
+		strings.Join(operatorNames, " "),
+	)
+	output, err := framework.RunKubectlOnVM(ctx, tc, resourceGroup, vmName, kubeconfigB64, kubectlArgs, 2*time.Minute)
+	if err != nil {
+		GinkgoLogr.Error(err, "failed to collect status conditions of unavailable ClusterOperators from authorized VM",
+			"operators", operatorNames)
+		return fmt.Sprintf("failed to collect status conditions of unavailable ClusterOperators %v from authorized VM: %v", operatorNames, err)
+	}
+	return fmt.Sprintf("status conditions of unavailable ClusterOperators %v from authorized VM:\n%s", operatorNames, output)
 }
