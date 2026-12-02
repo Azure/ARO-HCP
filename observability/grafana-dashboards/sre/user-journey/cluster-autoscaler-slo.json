@@ -19,11 +19,11 @@
   "links": [],
   "panels": [
     {
-      "gridPos": { "h": 4, "w": 24, "x": 0, "y": 0 },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 0 },
       "id": 1,
       "options": {
         "code": { "language": "plaintext", "showLineNumbers": false, "showMiniMap": false },
-        "content": "### Cluster Autoscaler SLO Dashboard\n\nHealth and capacity of the HyperShift per-hosted-cluster cluster-autoscaler.\n\n- **cluster** = management cluster, **namespace** = hosted control plane (`ocm-*`).\n- Series exist **only for hosted clusters with at least one autoscaling-enabled NodePool** — HyperShift scales the autoscaler to zero otherwise, so an empty dashboard for a cluster is expected, not a fault.\n\n**Metrics source:** the `nodes:/pods:/health:/errors:cluster_autoscaler:*` recording rules (the dedup across Prometheus agent replicas and the `(cluster, namespace)` aggregation are done in the rules), shared with the `UserJourneyClusterAutoscaler*` alerts. Requires the recording rules to be deployed and evaluated in the target HCP Azure Monitor Workspace.\n\n**Runbook:** https://aka.ms/arohcp-runbook-cluster-autoscaler",
+        "content": "### Cluster Autoscaler SLO Dashboard\n\nHealth and capacity of the HyperShift per-hosted-cluster cluster-autoscaler.\n\n- **cluster** = management cluster, **namespace** = hosted control plane (`ocm-*`).\n- Series exist **only for hosted clusters with at least one autoscaling-enabled NodePool** — HyperShift scales the autoscaler to zero otherwise, so an empty dashboard for a cluster is expected, not a fault.\n\n**Metrics source:** the `nodes:/pods:/health:/errors:cluster_autoscaler:*` recording rules (the dedup across Prometheus agent replicas and the `(cluster, namespace)` aggregation are done in the rules), shared with the `UserJourneyClusterAutoscaler*` alerts. Requires the recording rules to be deployed and evaluated in the target HCP Azure Monitor Workspace.\n\n**Alerting:** only `UserJourneyClusterAutoscalerMetricsAbsent` (pod down / not scraped) and `UserJourneyClusterAutoscalerStalled` (main loop wedged) alert per hosted cluster. Safe-to-autoscale, failed scale-ups and internal errors are shown here but not alerted, because per cluster they are usually customer-caused (VM quota, unready nodes, a webhook blocking the API).\n\n**Runbook:** https://aka.ms/arohcp-runbook-cluster-autoscaler",
         "mode": "markdown"
       },
       "pluginVersion": "11.6.9",
@@ -43,7 +43,7 @@
         },
         "overrides": []
       },
-      "gridPos": { "h": 6, "w": 4, "x": 0, "y": 4 },
+      "gridPos": { "h": 6, "w": 4, "x": 0, "y": 8 },
       "id": 2,
       "options": {
         "colorMode": "background",
@@ -71,7 +71,7 @@
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
       "description": "Ready worker nodes the autoscaler currently manages (summed across selected hosted clusters).",
       "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [ { "color": "blue" } ] } }, "overrides": [] },
-      "gridPos": { "h": 6, "w": 4, "x": 4, "y": 4 },
+      "gridPos": { "h": 6, "w": 4, "x": 4, "y": 8 },
       "id": 3,
       "options": {
         "colorMode": "value",
@@ -99,7 +99,7 @@
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
       "description": "Maximum nodes the autoscaler may scale to (ceiling).",
       "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [ { "color": "purple" } ] } }, "overrides": [] },
-      "gridPos": { "h": 6, "w": 4, "x": 8, "y": 4 },
+      "gridPos": { "h": 6, "w": 4, "x": 8, "y": 8 },
       "id": 4,
       "options": {
         "colorMode": "value",
@@ -137,7 +137,7 @@
         },
         "overrides": []
       },
-      "gridPos": { "h": 6, "w": 4, "x": 12, "y": 4 },
+      "gridPos": { "h": 6, "w": 4, "x": 12, "y": 8 },
       "id": 5,
       "options": {
         "colorMode": "background",
@@ -165,7 +165,7 @@
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
       "description": "Pods the scheduler could not place, which the autoscaler is trying to resolve. Sustained > 0 means unmet demand.",
       "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [ { "color": "green" }, { "color": "yellow", "value": 1 }, { "color": "red", "value": 10 } ] } }, "overrides": [] },
-      "gridPos": { "h": 6, "w": 4, "x": 16, "y": 4 },
+      "gridPos": { "h": 6, "w": 4, "x": 16, "y": 8 },
       "id": 6,
       "options": {
         "colorMode": "background",
@@ -193,7 +193,7 @@
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
       "description": "Worker nodes currently pending deletion by the autoscaler (summed across selected hosted clusters).",
       "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [ { "color": "orange" } ] } }, "overrides": [] },
-      "gridPos": { "h": 6, "w": 4, "x": 20, "y": 4 },
+      "gridPos": { "h": 6, "w": 4, "x": 20, "y": 8 },
       "id": 7,
       "options": {
         "colorMode": "value",
@@ -221,7 +221,7 @@
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
       "description": "Ready nodes vs the ceiling per hosted cluster. When Ready meets Max with pending pods, the ceiling needs raising.",
       "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" }, "custom": { "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never" }, "unit": "short" }, "overrides": [] },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 10 },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
       "id": 8,
       "options": { "legend": { "calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "pluginVersion": "11.6.9",
@@ -248,7 +248,7 @@
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
       "description": "Unschedulable pods over time per hosted cluster.",
       "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" }, "custom": { "drawStyle": "line", "fillOpacity": 20, "lineWidth": 2, "showPoints": "never" }, "unit": "short" }, "overrides": [] },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 10 },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
       "id": 9,
       "options": { "legend": { "calcs": ["max"], "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "pluginVersion": "11.6.9",
@@ -268,7 +268,7 @@
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
       "description": "Scale-up and scale-down node events (per-second rate, 15m window) driven by the autoscaler.",
       "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" }, "custom": { "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never" }, "unit": "short" }, "overrides": [] },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 18 },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 22 },
       "id": 10,
       "options": { "legend": { "calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "pluginVersion": "11.6.9",
@@ -293,9 +293,9 @@
     },
     {
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
-      "description": "Failed scale-up attempts and internal autoscaler errors (per-second rate, 15m window). Non-zero means the autoscaler cannot satisfy demand.",
+      "description": "Failed scale-up attempts and internal autoscaler errors (per-second rate, 15m window). Non-zero means the autoscaler cannot satisfy demand. Not alerted per cluster: usually customer-caused (VM quota, a webhook blocking the API).",
       "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" }, "custom": { "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never" }, "unit": "short" }, "overrides": [] },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 18 },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 22 },
       "id": 11,
       "options": { "legend": { "calcs": ["max"], "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "pluginVersion": "11.6.9",
@@ -333,7 +333,7 @@
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 26 },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 30 },
       "id": 15,
       "options": { "legend": { "calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "pluginVersion": "11.6.9",
@@ -362,7 +362,7 @@
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 34 },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 38 },
       "id": 12,
       "options": { "legend": { "calcs": ["max"], "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "pluginVersion": "11.6.9",
@@ -392,7 +392,7 @@
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 34 },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 38 },
       "id": 13,
       "options": { "legend": { "calcs": ["max"], "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "pluginVersion": "11.6.9",
@@ -418,7 +418,7 @@
           { "matcher": { "id": "byName", "options": "Unschedulable" }, "properties": [ { "id": "custom.cellOptions", "value": { "type": "color-background" } }, { "id": "thresholds", "value": { "mode": "absolute", "steps": [ { "color": "green" }, { "color": "red", "value": 1 } ] } } ] }
         ]
       },
-      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 42 },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 46 },
       "id": 14,
       "options": { "cellHeight": "sm", "footer": { "countRows": false, "fields": "", "reducer": ["sum"], "show": false }, "showHeader": true },
       "pluginVersion": "11.6.9",
