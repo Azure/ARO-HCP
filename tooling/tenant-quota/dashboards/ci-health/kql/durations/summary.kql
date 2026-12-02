@@ -1,0 +1,9 @@
+// Summary of the population selected by the filters (outcome rule and source/test filters applied).
+let failedExcluded = toscalar(_durPool | where isempty(_source) or source in (_source) | where isempty(_test) or testKey in (_test) | where _outcome == "passed" and failed | count);
+union
+    (print Order = 1, Metric = "Tests", Value = toscalar(_dur | summarize dcount(testKey))),
+    (print Order = 2, Metric = "Runs", Value = toscalar(_dur | summarize dcount(buildId))),
+    (print Order = 3, Metric = "Samples", Value = toscalar(_dur | count)),
+    (print Order = 4, Metric = "Failed samples excluded", Value = failedExcluded)
+| order by Order asc
+| project Metric, Value

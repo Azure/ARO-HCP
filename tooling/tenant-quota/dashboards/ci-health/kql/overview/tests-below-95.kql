@@ -1,0 +1,21 @@
+// Pass rate per e2e test over the selected runs. NOT the Sippy snapshot.
+// A test counts once per run: it passed in a run when no row of that (run, test) failed (ciTestResults has a few duplicate rows per run/test).
+// Only source == "e2e" (observability is failures-only, rp-* are pipeline steps, not tests).
+let perRun = _runs
+    | project buildId
+    | join kind=inner (
+        ciTestResults
+        | where source == "e2e"
+        | summarize anyFailed = max(failed) by buildId, testId
+      ) on buildId
+    | project buildId, testId, anyFailed;
+perRun
+| summarize Runs = count(), Passed = countif(not(anyFailed)) by testId
+| where Runs >= 10
+| extend rate = 100.0 * Passed / Runs
+| where rate < 95.0
+| join kind=leftouter (ciTestNames | summarize testName = take_any(name) by testId) on testId
+| extend testName = coalesce(testName, testId)
+| order by rate asc, Runs desc, testName asc
+| take 20
+| project ["Pass rate (%)"] = round(rate, 1), Runs, ["Test name"] = testName

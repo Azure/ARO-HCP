@@ -1,0 +1,20 @@
+// Summary stats (multistat): patterns, failures matched (raw occurrences), total runs (all runs in window+env), runs affected (distinct).
+let searchHits = ciTestResults
+    | where failed and isnotempty(_search) and message contains _search
+    | join kind=leftsemi (_runs | project buildId) on buildId
+    | project buildId, source, testId, messageHash = hash_sha256(message)
+    | distinct buildId, source, testId, messageHash
+    | extend sampleHit = true;
+let fl = _failures
+    | where isempty(_failedAt) or source in (_failedAt)
+    | where _includeUnclassified == "true" or outcome !in ("fallback", "pending")
+    | lookup kind=leftouter searchHits on buildId, source, testId, messageHash
+    | where isempty(_search) or canonical contains _search or testName contains _search or jobName contains _search or sampleHit == true
+    | project-away sampleHit;
+union
+    (print Order = 1, Metric = "Failure patterns", Value = toscalar(fl | distinct env, source, key | count)),
+    (print Order = 2, Metric = "Failures matched", Value = toscalar(fl | count)),
+    (print Order = 3, Metric = "Total runs", Value = toscalar(_runs | count)),
+    (print Order = 4, Metric = "Runs affected", Value = toscalar(fl | summarize count_distinct(buildId)))
+| order by Order asc
+| project Metric, Value

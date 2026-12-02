@@ -1,0 +1,20 @@
+// The selected test(s)/step(s): one row per item with its weighted impact (token budget, see Overview), raw failed runs and dates.
+let nRuns = toscalar(_failItems | summarize count_distinct(buildId));
+let from = max_of(_startTime, datetime({{DATA_FLOOR}}));
+let mid = from + (_endTime - from) / 2;
+let r = _failItems
+    | where isnotempty(_failTest) and testKey in (_failTest)
+    | summarize Weighted = sum(w), FailedRuns = count(), Exclusive = countif(items == 1), Early = countif(runStartedAt < mid), Recent = countif(runStartedAt >= mid),
+        envs = make_set(env), First = min(runStartedAt), Last = max(runStartedAt) by testKey, source, testId, testName
+    | order by Weighted desc, FailedRuns desc, testName asc
+    | project
+        ["Test / step"] = iff(isempty(testName), testId, testName),
+        ["Failed at"] = source,
+        Env = strcat_array(array_sort_asc(envs), ", "),
+        ["Weighted impact (%)"] = round(100.0 * Weighted / nRuns, 1),
+        ["Failed runs"] = FailedRuns,
+        ["Runs fixed if only this is fixed"] = Exclusive,
+        ["Change (2nd vs 1st half)"] = Recent - Early,
+        ["First failed (UTC)"] = First,
+        ["Last failed (UTC)"] = Last;
+union r, (print ["Test / step"] = iff(isempty(_failTest), "Select a test/step in the Test / step filter above, or open it from the Overview (right-click a row or bar > Drillthrough).", "No failures for the selected test/step with the current filters/window.") | where toscalar(r | count) == 0)

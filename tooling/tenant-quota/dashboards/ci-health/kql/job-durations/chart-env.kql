@@ -1,0 +1,7 @@
+// Duration of the selected statistic per environment and bucket, minutes. All buckets plotted; thin buckets (< 5 runs) are listed in the warning table.
+let pick = (a: real, p50: real, p90: real, p95: real) { case(_stat == "AVG", a, _stat == "P90", p90, _stat == "P95", p95, p50) };
+_jobDur
+| summarize a = avg(durM), percentiles(durM, 50, 90, 95) by bucket, env
+| extend v = pick(a, percentile_durM_50, percentile_durM_90, percentile_durM_95)
+| project ["Date (UTC)"] = bucket, Environment = env, ["Duration (min)"] = round(v, 1)
+| order by Environment asc, ["Date (UTC)"] asc

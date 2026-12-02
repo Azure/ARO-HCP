@@ -1,0 +1,10 @@
+// Environment per job, derived from the job name (distinct jobs seen in ciJobOutcomes).
+// int: integration[-canary-arm-endpoint]-e2e-parallel; stg: stage[...]; prod: prod[...]; dev: any other e2e-parallel; other: no e2e-parallel.
+ciJobOutcomes
+| distinct jobName
+| extend env = case(
+    jobName matches regex @"integration(-canary-arm-endpoint)?-e2e-parallel", "int",
+    jobName matches regex @"stage(-canary-arm-endpoint)?-e2e-parallel", "stg",
+    jobName matches regex @"prod(-canary-arm-endpoint)?-e2e-parallel", "prod",
+    jobName contains "e2e-parallel", "dev",
+    "other")

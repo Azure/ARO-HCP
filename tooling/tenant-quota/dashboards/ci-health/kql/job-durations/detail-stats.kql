@@ -1,0 +1,9 @@
+// Selected job (cross-filter on Select): AVG, P50, P90, P95 per bucket in minutes. Ignores the Job filter; follows the Run result filter.
+_jobDurAll
+| where isnotempty(_selJob) and jobName == _selJob
+| where _runResult == "all" or (_runResult == "success" and not(runFailed)) or (_runResult == "failed" and runFailed)
+| summarize a = avg(durM), percentiles(durM, 50, 90, 95) by bucket
+| extend S = pack_array(pack("s", "AVG", "v", a), pack("s", "P50", "v", percentile_durM_50), pack("s", "P90", "v", percentile_durM_90), pack("s", "P95", "v", percentile_durM_95))
+| mv-expand S
+| project ["Date (UTC)"] = bucket, Statistic = tostring(S.s), ["Duration (min)"] = round(todouble(S.v), 1)
+| order by Statistic asc, ["Date (UTC)"] asc

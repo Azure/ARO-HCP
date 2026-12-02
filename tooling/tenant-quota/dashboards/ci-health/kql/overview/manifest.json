@@ -1,0 +1,199 @@
+{
+  "tiles": [
+    {
+      "id": "kpi-cards",
+      "title": "Runs and success rate (all runs)",
+      "visualType": "multistat",
+      "visualOptions": {
+        "multiStat__labelColumn": "Metric",
+        "multiStat__valueColumn": "Value",
+        "multiStat__displayOrientation": "horizontal",
+        "multiStat__textSize": "auto",
+        "multiStat__slot": {
+          "width": 4,
+          "height": 1
+        }
+      },
+      "layout": {
+        "x": 12,
+        "y": 0,
+        "width": 12,
+        "height": 6
+      }
+    },
+    {
+      "id": "lane-breakdown",
+      "title": "Outcome lanes and stage success rates",
+      "visualType": "table",
+      "visualOptions": {},
+      "layout": {
+        "x": 0,
+        "y": 6,
+        "width": 12,
+        "height": 10
+      }
+    },
+    {
+      "id": "daily-outcomes",
+      "title": "Daily run outcomes (click a day to open the Run log)",
+      "visualType": "stackedcolumn",
+      "visualOptions": {
+        "xColumn": "Day",
+        "yColumns": [
+          "Success",
+          "rp-provision failure",
+          "rp-upgrade failure",
+          "E2E failure",
+          "observability failure",
+          "Other failure"
+        ]
+      },
+      "drillthrough": [
+        {
+          "toPage": "run-log",
+          "pairs": [
+            {
+              "column": "Day",
+              "parameter": "_day"
+            }
+          ]
+        }
+      ],
+      "layout": {
+        "x": 12,
+        "y": 6,
+        "width": 12,
+        "height": 10
+      }
+    },
+    {
+      "id": "where-to-start-note",
+      "title": "Where to start",
+      "hideTitle": true,
+      "visualType": "markdownCard",
+      "layout": {
+        "x": 0,
+        "y": 16,
+        "width": 24,
+        "height": 4
+      },
+      "visualOptions": {},
+      "markdownText": "### Where to start\nEvery failed run has one token, split evenly across the distinct tests/steps that failed in it: a failure that is the only one in its run counts 1, one of four co-failures counts 0.25. **Weighted impact** is an item's share of those tokens, so the column adds up to 100% and ranks what is most worth fixing; **Cumulative** is the running total. **Failed runs** is the raw count; **Runs fixed if only this is fixed** counts runs where it was the only failure.\n\n**To see an item's failures: right-click a row's *Select* cell (or a bar) > *Drillthrough*.**"
+    },
+    {
+      "id": "top-failing-bar",
+      "title": "Top 20 failing tests/steps by weighted impact. RIGHT-CLICK a bar > Drillthrough to open Test detail",
+      "visualType": "bar",
+      "layout": {
+        "x": 0,
+        "y": 20,
+        "width": 24,
+        "height": 12
+      },
+      "visualOptions": {
+        "xColumn": "Test / step",
+        "yColumns": [
+          "Weighted failed runs"
+        ],
+        "hideLegend": true
+      },
+      "drillthrough": [
+        {
+          "toPage": "test-detail",
+          "pairs": [
+            {
+              "column": "testKey",
+              "parameter": "_failTest"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "failure-budget",
+      "title": "Failure budget: tests/steps ranked by weighted impact. RIGHT-CLICK a row's Select cell > Drillthrough to open Test detail",
+      "visualType": "table",
+      "layout": {
+        "x": 0,
+        "y": 32,
+        "width": 24,
+        "height": 15
+      },
+      "visualOptions": {},
+      "renderLinks": [
+        {
+          "urlColumn": "prowUrl",
+          "displayColumn": "Latest run"
+        }
+      ],
+      "drillthrough": [
+        {
+          "toPage": "test-detail",
+          "pairs": [
+            {
+              "column": "Select",
+              "parameter": "_failTest"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reliability-chart",
+      "title": "Success rate over time (per day or week)",
+      "visualType": "line",
+      "visualOptions": {
+        "xColumn": "Period start (UTC)",
+        "yColumns": [
+          "Success rate (%)"
+        ],
+        "seriesColumns": [
+          "Series"
+        ],
+        "yAxisMinimumValue": 0,
+        "yAxisMaximumValue": 100
+      },
+      "layout": {
+        "x": 0,
+        "y": 47,
+        "width": 24,
+        "height": 11
+      }
+    },
+    {
+      "id": "tests-below-95",
+      "title": "E2E tests below 95% pass rate over the selected runs",
+      "visualType": "table",
+      "visualOptions": {},
+      "layout": {
+        "x": 0,
+        "y": 58,
+        "width": 12,
+        "height": 12
+      }
+    },
+    {
+      "id": "top-patterns",
+      "title": "Top failure patterns by impact (click Pattern key to open Failures)",
+      "visualType": "table",
+      "visualOptions": {},
+      "drillthrough": [
+        {
+          "toPage": "failure-patterns",
+          "pairs": [
+            {
+              "column": "Pattern key",
+              "parameter": "_pattern"
+            }
+          ]
+        }
+      ],
+      "layout": {
+        "x": 12,
+        "y": 58,
+        "width": 12,
+        "height": 12
+      }
+    }
+  ]
+}

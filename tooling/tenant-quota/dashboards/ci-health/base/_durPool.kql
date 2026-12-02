@@ -1,0 +1,14 @@
+// One row per test result of the runs in _runs (window, environment, family, job filters applied) for the duration sources.
+// Duration = finishedAt - startedAt for every source (e2e includes setup, test body and cleanup). Observability is not a duration.
+_runs
+| project buildId, runStartedAt = startedAt
+| join kind=inner (
+    ciTestResults
+    | where source in ("e2e", "rp-provision", "rp-upgrade")
+    | extend dur = finishedAt - startedAt
+    | where isnotnull(dur) and dur >= 0s
+    | project buildId, source, testId, failed, durS = todouble(dur / 1s), setupS = iff(source == "e2e", todouble((testStartTime - startedAt) / 1s), real(null)), bodyS = iff(source == "e2e", todouble((cleanupStartTime - testStartTime) / 1s), real(null)), cleanupS = iff(source == "e2e", todouble((finishedAt - cleanupStartTime) / 1s), real(null))
+  ) on buildId
+| lookup (ciTestNames | summarize name = take_any(name) by testId | extend name = replace_regex(name, @"^Run pipeline step Microsoft\.Azure\.ARO\.HCP\.", "")) on testId
+| extend testKey = strcat(source, "|", testId)
+| extend bucket = iff(_granularity == "weekly", bin_at(startofday(runStartedAt), 7d, datetime(2026-11-02)), startofday(runStartedAt))

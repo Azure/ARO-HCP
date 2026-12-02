@@ -1,0 +1,17 @@
+// Daily reference counts (not distinct runs) for the selected pattern, trailing N UTC days ending on the window end; N = clamp(floor((end-start)/1d)+1, 7, 14).
+let wStart = max_of(_startTime, datetime({{DATA_FLOOR}}));
+let wEnd = _endTime;
+let nDays = toint(min_of(max_of(tolong((wEnd - wStart) / 1d) + 1, 7), 14));
+let lastDay = startofday(wEnd - 1tick);
+let firstDay = lastDay - (nDays - 1) * 1d;
+let counts = _failures
+    | where isnotempty(_pattern) and key == _pattern
+    | where isempty(_failedAt) or source in (_failedAt)
+    | extend day = startofday(coalesce(testStartedAt, runStartedAt))
+    | where day between (firstDay .. lastDay)
+    | summarize Failures = count() by day;
+range Day from firstDay to lastDay step 1d
+| where isnotempty(_pattern)
+| join kind=leftouter counts on $left.Day == $right.day
+| project Day, Failures = coalesce(Failures, 0)
+| order by Day asc

@@ -1,0 +1,102 @@
+{
+  "tiles": [
+    {
+      "id": "selected",
+      "title": "Selected test/step",
+      "visualType": "table",
+      "layout": {
+        "x": 12,
+        "y": 0,
+        "width": 12,
+        "height": 6
+      },
+      "visualOptions": {}
+    },
+    {
+      "id": "failures",
+      "title": "Failure of the selected test/step (right-click Select > Cross-filter to show one in Full JUnit)",
+      "visualType": "table",
+      "layout": {
+        "x": 0,
+        "y": 6,
+        "width": 24,
+        "height": 10
+      },
+      "visualOptions": {},
+      "crossFilter": [
+        {
+          "column": "Select",
+          "parameter": "_failure"
+        }
+      ],
+      "renderLinks": [
+        {
+          "urlColumn": "prUrl",
+          "displayColumn": "Associated PR"
+        },
+        {
+          "urlColumn": "prowUrl",
+          "displayColumn": "Prow run"
+        }
+      ],
+      "colorRules": [
+        {
+          "name": "Shown in Full JUnit",
+          "column": "Viewing",
+          "operator": "==",
+          "value": "▶ Full JUnit",
+          "color": "blue"
+        }
+      ]
+    },
+    {
+      "id": "full-junit",
+      "title": "Full JUnit",
+      "visualType": "table",
+      "layout": {
+        "x": 0,
+        "y": 16,
+        "width": 24,
+        "height": 18
+      },
+      "visualOptions": {}
+    },
+    {
+      "id": "trend",
+      "title": "Daily failures of the selected test/step (failure references, not distinct runs)",
+      "visualType": "column",
+      "layout": {
+        "x": 0,
+        "y": 34,
+        "width": 12,
+        "height": 10
+      },
+      "visualOptions": {
+        "xColumn": "Day",
+        "yColumns": [
+          "Failures"
+        ],
+        "hideLegend": true,
+        "yAxisMinimumValue": 0
+      }
+    },
+    {
+      "id": "patterns",
+      "title": "Distinct failures for this test/step, by runs affected (right-click Select > Cross-filter to focus one)",
+      "visualType": "table",
+      "layout": {
+        "x": 12,
+        "y": 34,
+        "width": 12,
+        "height": 10
+      },
+      "visualOptions": {},
+      "crossFilter": [
+        {
+          "column": "Select",
+          "parameter": "_pattern"
+        }
+      ]
+    }
+  ]
+}

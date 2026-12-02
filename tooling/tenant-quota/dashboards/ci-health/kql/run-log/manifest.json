@@ -1,0 +1,110 @@
+{
+  "tiles": [
+    {
+      "id": "day-summary",
+      "title": "Day summary (filtered runs)",
+      "visualType": "multistat",
+      "visualOptions": {
+        "multiStat__labelColumn": "Metric",
+        "multiStat__valueColumn": "Value",
+        "multiStat__textSize": "auto",
+        "multiStat__displayOrientation": "horizontal",
+        "multiStat__slot": {
+          "width": 4,
+          "height": 1
+        }
+      },
+      "layout": {
+        "x": 12,
+        "y": 0,
+        "width": 12,
+        "height": 6
+      }
+    },
+    {
+      "id": "runs-table",
+      "title": "Runs (right-click a row > Cross-filter on Select to select it)",
+      "visualType": "table",
+      "visualOptions": {},
+      "renderLinks": [
+        {
+          "urlColumn": "prowUrl",
+          "displayColumn": "Job"
+        },
+        {
+          "urlColumn": "prUrl",
+          "displayColumn": "PR"
+        }
+      ],
+      "crossFilter": [
+        {
+          "column": "Select",
+          "parameter": "_runId"
+        }
+      ],
+      "layout": {
+        "x": 0,
+        "y": 6,
+        "width": 24,
+        "height": 16
+      },
+      "colorRules": [
+        {
+          "name": "Passed run",
+          "column": "Result",
+          "operator": "==",
+          "value": "passed",
+          "color": "green"
+        },
+        {
+          "name": "Failed run",
+          "column": "Result",
+          "operator": "==",
+          "value": "failed",
+          "color": "red"
+        }
+      ]
+    },
+    {
+      "id": "run-failures",
+      "title": "Failures of the selected run (right-click Select > Cross-filter to show one in Full JUnit)",
+      "visualType": "table",
+      "visualOptions": {},
+      "drillthrough": [
+        {
+          "toPage": "failure-patterns",
+          "pairs": [
+            {
+              "column": "key",
+              "parameter": "_pattern"
+            }
+          ]
+        }
+      ],
+      "layout": {
+        "x": 0,
+        "y": 22,
+        "width": 24,
+        "height": 8
+      },
+      "crossFilter": [
+        {
+          "column": "Select",
+          "parameter": "_failure"
+        }
+      ]
+    },
+    {
+      "id": "run-junit",
+      "title": "Full JUnit",
+      "visualType": "table",
+      "visualOptions": {},
+      "layout": {
+        "x": 0,
+        "y": 30,
+        "width": 24,
+        "height": 18
+      }
+    }
+  ]
+}

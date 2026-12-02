@@ -1,0 +1,31 @@
+// Day summary (not in the original): counts over the same runs the runs table shows (env, failed-at and search filters applied).
+let perRun = _failuresDay
+    | summarize
+        failureRowsN = count(),
+        textHits = countif(isnotempty(_search) and (testName contains _search or canonical contains _search))
+        by buildId;
+let msgHits = ciTestResults
+    | where isnotempty(_search) and failed
+    | join kind=leftsemi (_runsDay | project buildId) on buildId
+    | where message contains _search
+    | summarize msgHit = count() by buildId;
+_runsDay
+| lookup kind=leftouter perRun on buildId
+| lookup kind=leftouter msgHits on buildId
+| extend failedSrc = coalesce(failedSources, dynamic([]))
+| where isempty(_failedAt) or array_length(_failedAt) == 0
+    or array_length(set_intersect(failedSrc, _failedAt)) > 0
+    or (runFailed and array_length(failedSrc) == 0 and array_index_of(_failedAt, "none") >= 0)
+| where isempty(_search)
+    or jobName contains _search or buildId contains _search
+    or coalesce(textHits, 0) > 0 or coalesce(msgHit, 0) > 0
+| summarize
+    Runs = count(),
+    Failed = countif(runFailed),
+    Passed = countif(not(runFailed)),
+    NoDetails = countif(runFailed and coalesce(failureRowsN, 0) == 0)
+| extend slot = range(0, 3)
+| mv-expand slot to typeof(long)
+| project
+    Metric = case(slot == 0, "Runs", slot == 1, "Failed", slot == 2, "Passed", "Failed without failure details"),
+    Value = case(slot == 0, Runs, slot == 1, Failed, slot == 2, Passed, NoDetails)

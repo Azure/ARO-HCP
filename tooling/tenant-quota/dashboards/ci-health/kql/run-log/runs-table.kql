@@ -1,0 +1,53 @@
+// Run log: one row per run of the selected day (_runsDay), CIHealth's nine logical columns split into plain columns.
+// Joins use `lookup` against right sides that are unique per buildId, so no fan-out (one output row per run).
+let fmtRuntime = (secs: long) {
+    case(isnull(secs) or secs < 0, "n/a",
+         secs < 60, strcat(secs, "s"),
+         secs < 3600, strcat(secs / 60, "m ", secs % 60, "s"),
+         strcat(secs / 3600, "h ", (secs % 3600) / 60, "m ", secs % 60, "s"))
+};
+let perRun = _failuresDay
+    | summarize
+        failedTestsN = count_distinct(testId),
+        oneTest = take_any(testName),
+        failureRowsN = count(),
+        canon = make_set_if(canonical, isnotempty(canonical)),
+        pendingRows = countif(isempty(canonical)),
+        textHits = countif(isnotempty(_search) and (testName contains _search or canonical contains _search))
+        by buildId;
+// Raw failure messages are only scanned when a search term is set (the constant-false filter short-circuits otherwise).
+let msgHits = ciTestResults
+    | where isnotempty(_search) and failed
+    | join kind=leftsemi (_runsDay | project buildId) on buildId
+    | where message contains _search
+    | summarize msgHit = count() by buildId;
+_runsDay
+| lookup kind=leftouter perRun on buildId
+| lookup kind=leftouter msgHits on buildId
+| extend failedSrc = coalesce(failedSources, dynamic([]))
+| where isempty(_failedAt) or array_length(_failedAt) == 0
+    or array_length(set_intersect(failedSrc, _failedAt)) > 0
+    or (runFailed and array_length(failedSrc) == 0 and array_index_of(_failedAt, "none") >= 0)
+| where isempty(_search)
+    or jobName contains _search or buildId contains _search
+    or coalesce(textHits, 0) > 0 or coalesce(msgHit, 0) > 0
+| extend nf = coalesce(failedTestsN, 0), rowsN = coalesce(failureRowsN, 0), nCanon = array_length(canon), pend = coalesce(pendingRows, 0)
+| extend secs = tolong(round((finishedAt - startedAt) / 1s))
+| order by startedAt desc, jobName asc, prowUrl asc
+| project
+    Select = buildId,
+    ["Time (UTC)"] = format_datetime(startedAt, "HH:mm:ss"),
+    Runtime = fmtRuntime(secs),
+    Job = replace_regex(jobName, @"^(pull|branch|periodic)-ci-Azure-ARO-HCP-", ""),
+    Region = iff(isempty(runtimeRegion), "n/a", runtimeRegion),
+    ["Failed at"] = iff(array_length(failedSrc) == 0, "n/a", strcat_array(array_sort_asc(failedSrc), ", ")),
+    PR = iff(isnull(prNumber), "n/a", strcat("PR #", prNumber)),
+    ["Failure summary"] = case(
+        rowsN == 0, iff(runFailed, "Failure details unavailable", "n/a"),
+        nCanon == 1 and pend == 0, tostring(canon[0]),
+        nCanon == 0 and rowsN == 1, "Failure pattern pending",
+        strcat("Multiple failures (", nf, ")")),
+    ["Failed test / step"] = case(runFailed and rowsN == 0, "n/a", nf == 1, iff(isempty(oneTest), "n/a", oneTest), nf == 0, "n/a", strcat(nf, " tests/steps failed")),
+    Result = iff(runFailed, "failed", "passed"),
+    prowUrl,
+    prUrl = iff(isnull(prNumber), "", strcat("https://github.com/Azure/ARO-HCP/pull/", prNumber))
