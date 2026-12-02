@@ -241,6 +241,39 @@ func TestRejectPartialPullAndNullPage(t *testing.T) {
 	}
 }
 
+// TestPullRequestReportsAnAbsentPullRequest covers a cleanup that must tell an
+// absent pull request from a failed read: it deletes what belongs to the first
+// and keeps what belongs to the second.
+func TestPullRequestReportsAnAbsentPullRequest(t *testing.T) {
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	})
+
+	_, err := client.PullRequest(context.Background(), 7)
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("PullRequest error = %v, want ErrNotFound", err)
+	}
+	if errors.Is(err, ErrEvidenceIncomplete) {
+		t.Error("an absent pull request must not read as incomplete evidence")
+	}
+}
+
+// TestPullRequestKeepsOtherFailuresUnwrapped pins that only 404 gained a
+// sentinel. A different failure must not read as an absent pull request.
+func TestPullRequestKeepsOtherFailuresUnwrapped(t *testing.T) {
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+
+	_, err := client.PullRequest(context.Background(), 7)
+	if err == nil {
+		t.Fatal("PullRequest succeeded, want an error")
+	}
+	if errors.Is(err, ErrNotFound) {
+		t.Errorf("error = %v, want a server failure not to read as an absent pull request", err)
+	}
+}
+
 func TestPaginationRejectsMissingOrRepeatedPages(t *testing.T) {
 	for name, next := range map[string]int{"cycle": 1, "skipped": 3} {
 		t.Run(name, func(t *testing.T) {

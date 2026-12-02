@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
@@ -105,7 +106,11 @@ func (c *Client) PullRequest(ctx context.Context, number int) (PullRequest, erro
 		return PullRequest{}, err
 	}
 	var raw json.RawMessage
-	if _, err = c.api.Do(ctx, req, &raw); err != nil {
+	response, err := c.api.Do(ctx, req, &raw)
+	if err != nil {
+		if response != nil && response.StatusCode == http.StatusNotFound {
+			return PullRequest{}, fmt.Errorf("read pull request %d: %w: %w", number, ErrNotFound, err)
+		}
 		return PullRequest{}, err
 	}
 	p, err := decodePull(raw)
