@@ -16,6 +16,7 @@ package toolchain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,11 +25,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/testkit"
 )
 
+// TestReadWorkspaceVersion verifies workspace directives are read without changing the file.
 func TestReadWorkspaceVersion(t *testing.T) {
 	for _, test := range []struct {
 		name, content, workspace, toolchain string
@@ -63,11 +66,13 @@ func TestReadWorkspaceVersion(t *testing.T) {
 
 type plannerTransport func(*http.Request) (*http.Response, error)
 
+// RoundTrip serves planner requests through an injected handler.
 func (f plannerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
-func TestPlanReadyWithoutDockerOrProw(t *testing.T) {
+// TestPlanBuilderReadiness verifies that only sufficient Prow proof enables work.
+func TestPlanBuilderReadiness(t *testing.T) {
 	ctx := t.Context()
 	fixture, err := testkit.CreateFixture(ctx, t.TempDir())
 	if err != nil {
@@ -96,26 +101,80 @@ func TestPlanReadyWithoutDockerOrProw(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
-	client := &http.Client{Transport: plannerTransport(func(req *http.Request) (*http.Response, error) {
-		if req.URL.String() != officialGoReleases {
-			return nil, fmt.Errorf("unexpected network request: %s", req.URL)
-		}
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
-			`[{"version":"go1.26.11","stable":true}]`))}, nil
-	})}
-	plan := Plan{Repo: Repository, Status: "blocked"}
-	if err := populatePlan(ctx, fixture.Dir, client, &plan,
-		func(_ context.Context, repo, sha string) error {
-			if repo != Repository || sha != base {
-				return fmt.Errorf("unexpected default head verification: %s at %s", repo, sha)
+	finished := time.Now().Add(-time.Hour).Truncate(time.Second).UTC()
+	for _, tt := range []struct {
+		name, target, builder, status, blocker string
+		openPR, wantEvidence                   bool
+	}{
+		{name: "ready for new PR", target: "1.26.11", builder: "go1.26.11", status: "ready", wantEvidence: true},
+		{name: "ready for maintenance", target: "1.26.11", builder: "go1.26.12", status: "blocked", blocker: "PR #42 is already open", openPR: true, wantEvidence: true},
+		{name: "old builder blocks new PR", target: "1.26.11", builder: "go1.26.10", status: "blocked", blocker: "older than official Go 1.26.11"},
+		{name: "old builder blocks maintenance", target: "1.26.11", builder: "go1.26.10", status: "blocked", blocker: "older than official Go 1.26.11", openPR: true},
+		{name: "pending builder blocks maintenance", target: "1.26.11", status: "blocked", blocker: "finished.json is not available yet", openPR: true},
+		{name: "current without readiness lookup", target: "1.26.0", status: "current"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &http.Client{Transport: plannerTransport(func(req *http.Request) (*http.Response, error) {
+				var data string
+				switch req.URL.String() {
+				case officialGoReleases:
+					data = fmt.Sprintf(`[{"version":"go%s","stable":true}]`, tt.target)
+				case builderResultsRoot + "latest-build.txt":
+					if tt.status == "current" {
+						return nil, fmt.Errorf("current plan requested Prow evidence")
+					}
+					data = "12345\n"
+				case builderResultsRoot + "12345/finished.json":
+					if tt.builder == "" {
+						return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+					}
+					data = fmt.Sprintf(`{"result":"SUCCESS","passed":true,"timestamp":%d}`, finished.Unix())
+				case builderResultsRoot + "12345/artifacts/test/build-log.txt":
+					data = builderMarker + tt.builder + "\n"
+				default:
+					return nil, fmt.Errorf("unexpected network request: %s", req.URL)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(data))}, nil
+			})}
+			plan := Plan{Repo: Repository, Status: "blocked"}
+			err := populatePlan(ctx, fixture.Dir, client, &plan,
+				func(_ context.Context, repo, sha string) error {
+					if repo != Repository || sha != base {
+						return fmt.Errorf("unexpected default head verification: %s at %s", repo, sha)
+					}
+					return nil
+				},
+				func(context.Context, string) ([]Upgrade, error) {
+					if tt.status == "current" {
+						return nil, fmt.Errorf("current plan requested upgrade backlog")
+					}
+					if tt.openPR {
+						return []Upgrade{{Number: 42}}, nil
+					}
+					return nil, nil
+				},
+			)
+			if tt.blocker != "" {
+				if !errors.Is(err, ErrBlocked) || !strings.Contains(err.Error(), tt.blocker) {
+					t.Fatalf("error = %v, want blocked with %q", err, tt.blocker)
+				}
 			}
-			return nil
-		},
-		func(context.Context, string) ([]Upgrade, error) { return nil, nil },
-	); err != nil {
-		t.Fatal(err)
-	}
-	if plan.Status != "ready" || plan.Target != "1.26.11" || plan.BaseSHA != base {
-		t.Fatalf("plan = %+v, want ready for Go 1.26.11 at %s", plan, base)
+			if tt.blocker == "" && err != nil {
+				t.Fatal(err)
+			}
+			if plan.Status != tt.status || plan.Target != tt.target || plan.BaseSHA != base {
+				t.Fatalf("plan = %+v, want %s for Go %s at %s", plan, tt.status, tt.target, base)
+			}
+			if tt.wantEvidence {
+				want := BuilderEvidence{Version: tt.builder, BuildID: "12345", FinishedAt: finished}
+				if plan.Builder == nil || *plan.Builder != want {
+					t.Fatalf("builder evidence = %+v, want %+v", plan.Builder, want)
+				}
+				return
+			}
+			if plan.Builder != nil {
+				t.Fatalf("builder evidence = %+v, want none", plan.Builder)
+			}
+		})
 	}
 }
