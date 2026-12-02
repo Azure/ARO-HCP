@@ -1,0 +1,209 @@
+// Copyright 2026 Microsoft Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package options
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/summary"
+)
+
+// RawSummaryOptions holds the summary command input.
+type RawSummaryOptions struct {
+	UpdatesPath    string
+	ReceiptPath    string
+	OutputPath     string
+	JSONPath       string
+	BodyPath       string
+	Revision       string
+	Branch         string
+	Bundle         string
+	PullRequestURL string
+	JobURL         string
+	Prebuilt       bool
+}
+
+// receiptFile mirrors the publish receipt fields the summary reads.
+type receiptFile struct {
+	Number  int
+	URL     string
+	HeadSHA string
+}
+
+// DefaultSummaryOptions returns defaults for the summary command.
+func DefaultSummaryOptions() *RawSummaryOptions {
+	return &RawSummaryOptions{}
+}
+
+// BindSummaryOptions binds the summary flags to the raw options.
+func BindSummaryOptions(opts *RawSummaryOptions, cmd *cobra.Command) error {
+	cmd.Flags().StringVar(&opts.UpdatesPath, "updates", "", "Path to the update results in JSON format")
+	cmd.Flags().StringVar(&opts.ReceiptPath, "receipt", "", "Path to the publish receipt in JSON format")
+	cmd.Flags().StringVar(&opts.OutputPath, "output", "", "Path to write the HTML summary")
+	cmd.Flags().StringVar(&opts.JSONPath, "json-output", "", "Path to write the JSON summary")
+	cmd.Flags().StringVar(&opts.BodyPath, "body-output", "", "Path to write the pull request body in markdown")
+	cmd.Flags().StringVar(&opts.Revision, "revision", "", "Revision the run checked out")
+	cmd.Flags().StringVar(&opts.Branch, "branch", "", "Branch the run published to")
+	cmd.Flags().StringVar(&opts.Bundle, "bundle", "", "Bundle this report covers")
+	cmd.Flags().StringVar(&opts.PullRequestURL, "pull-request-url", "", "Pull request URL to show when no publish receipt exists yet")
+	cmd.Flags().StringVar(&opts.JobURL, "job-url", "", "Prow job URL to link from the summary")
+	cmd.Flags().BoolVar(&opts.Prebuilt, "prebuilt", false, "Whether the run used the prebuilt templatize")
+
+	if err := cmd.MarkFlagRequired("updates"); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// validatedSummaryOptions is a private wrapper that enforces a call of Validate() before Complete() can be invoked.
+type validatedSummaryOptions struct {
+	*RawSummaryOptions
+}
+
+// ValidatedSummaryOptions contains validated summary inputs.
+type ValidatedSummaryOptions struct {
+	*validatedSummaryOptions
+}
+
+// Validate checks the input before any artifact is read.
+func (o *RawSummaryOptions) Validate(_ context.Context) (*ValidatedSummaryOptions, error) {
+	if strings.TrimSpace(o.UpdatesPath) == "" {
+		return nil, fmt.Errorf("--updates is required")
+	}
+	if strings.TrimSpace(o.OutputPath) == "" && strings.TrimSpace(o.JSONPath) == "" && strings.TrimSpace(o.BodyPath) == "" {
+		return nil, fmt.Errorf("one of --output, --json-output or --body-output is required")
+	}
+	if (strings.TrimSpace(o.OutputPath) != "" || strings.TrimSpace(o.JSONPath) != "") && strings.TrimSpace(o.Revision) == "" {
+		return nil, fmt.Errorf("--revision is required with --output or --json-output")
+	}
+
+	return &ValidatedSummaryOptions{validatedSummaryOptions: &validatedSummaryOptions{RawSummaryOptions: o}}, nil
+}
+
+// completedSummaryOptions is a private wrapper that enforces a call of Complete() before the report can be written.
+type completedSummaryOptions struct {
+	Report  summary.Report
+	Output  string
+	JSONOut string
+	BodyOut string
+}
+
+// CompletedSummaryOptions contains the parsed run evidence and its destinations.
+type CompletedSummaryOptions struct {
+	*completedSummaryOptions
+}
+
+// Complete reads the run artifacts into a summary report.
+func (v *ValidatedSummaryOptions) Complete(_ context.Context) (*CompletedSummaryOptions, error) {
+	updates, err := summary.ReadUpdates(v.UpdatesPath)
+	if err != nil {
+		return nil, err
+	}
+	pullRequest, err := readPullRequest(v.ReceiptPath, v.PullRequestURL)
+	if err != nil {
+		return nil, err
+	}
+
+	templatizeSource := "built from source"
+	if v.Prebuilt {
+		templatizeSource = "prebuilt from the image"
+	}
+	updated := summary.ChangedComponents(updates)
+
+	return &CompletedSummaryOptions{completedSummaryOptions: &completedSummaryOptions{
+		Report: summary.Report{
+			Revision:          v.Revision,
+			Branch:            v.Branch,
+			Bundle:            v.Bundle,
+			TemplatizeSource:  templatizeSource,
+			GeneratedAt:       time.Now().UTC().Format(time.RFC3339),
+			JobURL:            v.JobURL,
+			Updates:           updates,
+			PullRequest:       pullRequest,
+			UpdatedComponents: updated,
+		},
+		Output:  v.OutputPath,
+		JSONOut: v.JSONPath,
+		BodyOut: v.BodyPath,
+	}}, nil
+}
+
+// Run writes the HTML and optional JSON summaries.
+func (c *CompletedSummaryOptions) Run() error {
+	if c.Output != "" {
+		var page bytes.Buffer
+		if err := summary.RenderHTML(&page, c.Report); err != nil {
+			return err
+		}
+		if err := summary.WriteArtifact(c.Output, page.Bytes()); err != nil {
+			return fmt.Errorf("write the HTML summary: %w", err)
+		}
+	}
+
+	if c.BodyOut != "" {
+		var body bytes.Buffer
+		if err := summary.RenderMarkdown(&body, c.Report); err != nil {
+			return err
+		}
+		if err := summary.WriteArtifact(c.BodyOut, body.Bytes()); err != nil {
+			return fmt.Errorf("write the pull request body: %w", err)
+		}
+	}
+
+	if c.JSONOut == "" {
+		return nil
+	}
+	var encoded bytes.Buffer
+	if err := summary.EncodeJSON(&encoded, c.Report); err != nil {
+		return err
+	}
+	if err := summary.WriteArtifact(c.JSONOut, encoded.Bytes()); err != nil {
+		return fmt.Errorf("write the JSON summary: %w", err)
+	}
+
+	return nil
+}
+
+// readPullRequest reads the published pull request from the receipt, or falls
+// back to an explicit URL before the run has published anything.
+func readPullRequest(receiptPath, url string) (summary.PullRequest, error) {
+	if receiptPath == "" {
+		return summary.PullRequestFromURL(url), nil
+	}
+
+	data, err := os.ReadFile(receiptPath)
+	if err != nil {
+		return summary.PullRequest{}, fmt.Errorf("read the publish receipt %s: %w", receiptPath, err)
+	}
+
+	var receipt receiptFile
+	if err := json.Unmarshal(data, &receipt); err != nil {
+		return summary.PullRequest{}, fmt.Errorf("parse the publish receipt %s: %w", receiptPath, err)
+	}
+	if receipt.URL == "" {
+		return summary.PullRequest{}, fmt.Errorf("publish receipt %s has no pull request URL", receiptPath)
+	}
+
+	return summary.PullRequest{Number: receipt.Number, URL: receipt.URL, HeadSHA: receipt.HeadSHA}, nil
+}

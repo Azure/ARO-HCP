@@ -137,7 +137,7 @@ verify: verify-deepcopy verify-json-format verify-generate verify-yamlfmt verify
 .PHONY: verify
 
 verify-image-updater-bundles:
-	go -C tooling/image-updater run . validate --config config.yaml
+	go -C tooling/imgctl run . validate --config config.yaml
 .PHONY: verify-image-updater-bundles
 
 verify-schema:
@@ -734,7 +734,7 @@ cleanup: $(TEMPLATIZE)
 
 # Image Updater
 image-updater:
-	@$(MAKE) -C tooling/image-updater update
+	@$(MAKE) -C tooling/imgctl update
 .PHONY: image-updater
 
 # Component updater (shared version bumper; Istio wired today — tooling/component-updater/README.md)
