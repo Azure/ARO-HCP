@@ -34,7 +34,8 @@ spec:
   - name: arohcp_cluster_autoscaler_recording_rules
     interval: 1m
     rules:
-    # Ready worker nodes the autoscaler currently manages for the hosted cluster.
+    # Ready worker nodes in the hosted cluster. Upstream counts every node, so
+    # this includes nodes from fixed-size (non-autoscaled) NodePools.
     - record: nodes:cluster_autoscaler:ready_count
       expr: |
         sum by (cluster, namespace) (
@@ -42,7 +43,10 @@ spec:
             cluster_autoscaler_nodes_count{state="ready", namespace=~"ocm-.*"}
           )
         )
-    # Ceiling the autoscaler may scale to (maximum number of nodes in all node groups).
+    # Ceiling of the autoscaled NodePools: upstream reports the sum of the
+    # autoscaled node groups' max sizes, capped by maxNodesTotal when set. It
+    # excludes fixed-size NodePools, so it is not comparable 1:1 with
+    # ready_count (no ready/max ratio is recorded for that reason).
     - record: nodes:cluster_autoscaler:max_count
       expr: |
         max by (cluster, namespace) (
@@ -50,13 +54,6 @@ spec:
             cluster_autoscaler_max_nodes_count{namespace=~"ocm-.*"}
           )
         )
-    # Fraction of the ceiling currently in use. 1.0 means the autoscaler is at
-    # its limit and cannot add capacity for further pending pods.
-    - record: nodes:cluster_autoscaler:capacity_ratio
-      expr: |
-        nodes:cluster_autoscaler:ready_count
-        /
-        clamp_min(nodes:cluster_autoscaler:max_count, 1)
     # Pods the scheduler could not place that the autoscaler is trying to make
     # room for. Sustained non-zero means demand is unmet.
     - record: pods:cluster_autoscaler:unschedulable_count
