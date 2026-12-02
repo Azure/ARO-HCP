@@ -27,17 +27,7 @@ func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeT
 	if err != nil {
 		return empty, err
 	}
-	if err := verifyDefaultHead(ctx, plan.Repo, plan.BaseSHA); err != nil {
-		return empty, err
-	}
-	open, err := openUpgrades(ctx, plan.Repo)
-	if err != nil {
-		return empty, fmt.Errorf("check for duplicate automated Go drafts: %w", err)
-	}
-	if len(open) != 0 {
-		return empty, blockedf("automated Go upgrade PR #%d is already open", open[0].Number)
-	}
-	if err := draftNotificationsSafe(ctx); err != nil {
+	if err := checkPublicationReadiness(ctx, plan); err != nil {
 		return empty, err
 	}
 	transport := &http.Client{Timeout: time.Minute}
@@ -63,7 +53,8 @@ func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeT
 	marker := "<!-- depctl-go-toolchain:" + plan.Target + " -->"
 	receipt, err := publishPushedCandidate(ctx, repo, "https://github.com/"+plan.Repo+".git", api, client.Publish, automation.PublicationRequest{
 		HeadRepository: plan.Repo, HeadRef: branch, ExpectedHead: head, BaseRef: "main", ExpectedBase: plan.BaseSHA,
-		Actor: goUpgradeActor, Marker: marker, Title: "fix(toolchain): bump Go to " + plan.Target,
+		AllowBaseAdvance: true,
+		Actor:            goUpgradeActor, Marker: marker, Title: "fix(toolchain): bump Go to " + plan.Target,
 		Body:          "### What\n\nBumps the Go compiler pins to " + plan.Target + ".\n\n### Testing\n\nThe candidate passes regeneration and repository checks with the target compiler.\n\n" + marker,
 		ExpectedFiles: paths,
 	})

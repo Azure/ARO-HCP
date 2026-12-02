@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go/version"
 	"os"
 	"regexp"
 
@@ -31,13 +32,28 @@ func ReadPublicationPlan(path string) (Plan, error) {
 	return plan, nil
 }
 
-// RecheckPublication verifies the candidate, exact base, duplicate inventory, and draft notification policy.
+// RecheckPublication verifies the candidate and whether it is still needed and safe to publish.
 func RecheckPublication(ctx context.Context, root string, plan Plan) error {
 	if _, _, err := PublicationCandidate(ctx, root, plan); err != nil {
 		return fmt.Errorf("recheck Go upgrade candidate: %w", err)
 	}
-	if err := verifyDefaultHead(ctx, plan.Repo, plan.BaseSHA); err != nil {
-		return err
+	return checkPublicationReadiness(ctx, plan)
+}
+
+// Checks the live target version, duplicate inventory, and draft notification policy.
+func checkPublicationReadiness(ctx context.Context, plan Plan) error {
+	base, err := defaultHead(ctx, plan.Repo)
+	if err != nil {
+		return fmt.Errorf("resolve current publication base: %w", err)
+	}
+	if base != plan.BaseSHA {
+		body, err := readGitHubFile(ctx, plan.Repo, "go.work", base)
+		if err != nil {
+			return fmt.Errorf("read current workspace compiler directives: %w", err)
+		}
+		if err := checkPublicationTarget(body, plan.Target); err != nil {
+			return err
+		}
 	}
 	open, err := openUpgrades(ctx, plan.Repo)
 	if err != nil {
@@ -47,6 +63,25 @@ func RecheckPublication(ctx context.Context, root string, plan Plan) error {
 		return blockedf("automated Go upgrade PR #%d is already open", open[0].Number)
 	}
 	return draftNotificationsSafe(ctx)
+}
+
+// Blocks a candidate when main already requires its target Go version or newer.
+func checkPublicationTarget(body, target string) error {
+	workspace, err := parseWorkspaceVersion([]byte(body))
+	if err != nil {
+		return fmt.Errorf("inspect current workspace version: %w", err)
+	}
+	current := "go" + stableDirectiveVersion(workspace.Go)
+	if !version.IsValid(current) {
+		return fmt.Errorf("missing or invalid Go version in current go.work")
+	}
+	if version.Compare(current, "go"+target) >= 0 {
+		return blockedf("main already requires Go %s", workspace.Go)
+	}
+	if version.Compare(workspace.Toolchain, "go"+target) > 0 {
+		return blockedf("main already requests newer toolchain %s", workspace.Toolchain)
+	}
+	return nil
 }
 
 // PublicationCandidate checks the candidate is one clean commit on the exact trusted base.

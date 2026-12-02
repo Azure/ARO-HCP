@@ -29,7 +29,7 @@ import (
 
 // PublicationRequest describes a caller-prepared, already-pushed branch. Publish never changes Git refs.
 // HeadRepository is the exact source repository, including a fork when publishing across repositories.
-// ExpectedBase is the required base branch tip, checked read-only before and after publication.
+// ExpectedBase is the required base branch tip unless AllowBaseAdvance is set.
 // Marker must be an exact standalone HTML comment owned by the caller, not a substring of another marker.
 // Existing proposals retain their readiness; new proposals default to drafts.
 type PublicationRequest struct {
@@ -43,8 +43,10 @@ type PublicationRequest struct {
 	ExpectedHead   string
 	BaseRef        string
 	ExpectedBase   string
-	Actor          string
-	Marker         string
+	// AllowBaseAdvance accepts a target tip that still contains ExpectedBase.
+	AllowBaseAdvance bool
+	Actor            string
+	Marker           string
 	// PreviousMarker authorizes the exact prior marker during an ownership-preserving update only.
 	// Post-write verification always requires Marker and the new exact body.
 	PreviousMarker string
@@ -79,20 +81,26 @@ func (c *Client) branchHead(ctx context.Context, repository, ref string) (string
 	return v.GetCommit().GetSHA(), nil
 }
 
-// PublicationHeads checks the caller's prepared branch and explicit read-only base expectation.
+// PublicationHeads checks the exact source tip and the caller's target history requirement.
 func (c *Client) publicationHeads(ctx context.Context, r PublicationRequest) error {
 	head, err := c.branchHead(ctx, r.HeadRepository, r.HeadRef)
 	if err != nil {
 		return err
 	}
+	if head != r.ExpectedHead {
+		return ErrConflict
+	}
 	base, err := c.branchHead(ctx, c.owner+"/"+c.repo, r.BaseRef)
 	if err != nil {
 		return err
 	}
-	if head != r.ExpectedHead || base != r.ExpectedBase {
+	if base == r.ExpectedBase {
+		return nil
+	}
+	if !r.AllowBaseAdvance {
 		return ErrConflict
 	}
-	return nil
+	return c.BaseContains(ctx, base, r.ExpectedBase)
 }
 
 // OwnedPulls inventories all open proposals before selecting an exact owned identity.

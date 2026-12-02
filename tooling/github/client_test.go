@@ -311,6 +311,9 @@ func TestPublicationReadinessIsExplicitAndExistingReadinessIsPreserved(t *testin
 		existing, ready, draft bool
 		createError            int
 		acceptedOnError        bool
+		allowAdvance           bool
+		baseBefore, baseAfter  string
+		compareStatus          string
 	}{
 		{name: "default draft", draft: true},
 		{name: "explicit ready", ready: true},
@@ -318,6 +321,9 @@ func TestPublicationReadinessIsExplicitAndExistingReadinessIsPreserved(t *testin
 		{name: "existing draft despite ready request", existing: true, ready: true, draft: true},
 		{name: "transient create failure", draft: true, createError: http.StatusInternalServerError},
 		{name: "create accepted despite server error", draft: true, createError: http.StatusInternalServerError, acceptedOnError: true},
+		{name: "draft with advancing main", draft: true, allowAdvance: true, baseBefore: strings.Repeat("c", 40), baseAfter: strings.Repeat("d", 40), compareStatus: "ahead"},
+		{name: "strict publication rejects newer main", draft: true, baseBefore: strings.Repeat("c", 40)},
+		{name: "moving base rejects rewritten history", draft: true, allowAdvance: true, baseBefore: strings.Repeat("c", 40), compareStatus: "diverged"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -334,8 +340,17 @@ func TestPublicationReadinessIsExplicitAndExistingReadinessIsPreserved(t *testin
 					sha := testHead
 					if strings.HasSuffix(r.URL.Path, "/main") {
 						sha = testBase
+						if tc.baseBefore != "" {
+							sha = tc.baseBefore
+						}
+						if published && tc.baseAfter != "" {
+							sha = tc.baseAfter
+						}
 					}
 					respond(t, w, &gh.Branch{Commit: &gh.RepositoryCommit{SHA: &sha}})
+				case r.URL.Path == "/repos/owner/repo/compare/"+testBase+"..."+tc.baseBefore,
+					r.URL.Path == "/repos/owner/repo/compare/"+testBase+"..."+tc.baseAfter:
+					respond(t, w, &gh.CommitsComparison{Status: gh.Ptr(tc.compareStatus)})
 				case r.URL.Path == "/repos/owner/repo/pulls" && r.Method == "POST":
 					writes++
 					var request gh.NewPullRequest
@@ -372,7 +387,13 @@ func TestPublicationReadinessIsExplicitAndExistingReadinessIsPreserved(t *testin
 					w.WriteHeader(404)
 				}
 			})
-			receipt, err := client.Publish(context.Background(), PublicationRequest{HeadRepository: "owner/repo", HeadRef: "update", ExpectedHead: testHead, BaseRef: "main", ExpectedBase: testBase, Actor: "robot", Marker: "<!-- owned -->", Title: "title", Body: "body\n<!-- owned -->", ExpectedFiles: []string{"expected"}, ReadyForReview: tc.ready})
+			receipt, err := client.Publish(context.Background(), PublicationRequest{HeadRepository: "owner/repo", HeadRef: "update", ExpectedHead: testHead, BaseRef: "main", ExpectedBase: testBase, AllowBaseAdvance: tc.allowAdvance, Actor: "robot", Marker: "<!-- owned -->", Title: "title", Body: "body\n<!-- owned -->", ExpectedFiles: []string{"expected"}, ReadyForReview: tc.ready})
+			if tc.baseBefore != "" && tc.compareStatus != "ahead" {
+				if err == nil || published {
+					t.Fatalf("publication must reject this base before creating a PR: %+v, %v", receipt, err)
+				}
+				return
+			}
 			if err != nil || receipt.Outcome != "observed" || receipt.Number != 7 || p.GetDraft() != tc.draft {
 				t.Fatalf("%+v %v", receipt, err)
 			}

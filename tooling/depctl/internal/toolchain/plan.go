@@ -139,6 +139,12 @@ func readWorkspaceVersion(checkout *os.Root) (workspaceVersion, error) {
 	if err != nil {
 		return result, fmt.Errorf("read go.work: %w", err)
 	}
+	return parseWorkspaceVersion(data)
+}
+
+// Parses the declared Go and toolchain versions without applying compiler defaults.
+func parseWorkspaceVersion(data []byte) (workspaceVersion, error) {
+	var result workspaceVersion
 	file, err := modfile.ParseWork("go.work", data, nil)
 	if err != nil {
 		return result, fmt.Errorf("parse workspace compiler directives: %w", err)
