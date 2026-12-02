@@ -17,8 +17,10 @@ package prometheusrules
 import (
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/Azure/ARO-HCP/tooling/prometheus-rules/internal"
+	"github.com/Azure/ARO-HCP/tooling/prometheus-rules/internal/metricgate"
 )
 
 // CorrelationMapEntry re-exports the internal type for callers.
@@ -77,4 +79,15 @@ func GenerateCorrelationMap(configFilePaths []string) ([]CorrelationMapEntry, er
 		all = append(all, entries...)
 	}
 	return all, nil
+}
+
+// VerifyAlertMetricsOptions configures VerifyAlertMetrics.
+type VerifyAlertMetricsOptions = metricgate.Options
+
+// VerifyAlertMetrics runs the alert metric gate: every alerting rule that is
+// new, or whose expression changed, relative to the base commit must only use
+// metrics that already exist on the base branch or are exempted. It writes a
+// report to out and returns false when the gate found violations.
+func VerifyAlertMetrics(opts VerifyAlertMetricsOptions, out io.Writer) (bool, error) {
+	return metricgate.Run(opts, out)
 }

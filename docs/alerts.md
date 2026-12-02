@@ -94,6 +94,83 @@ the metric in its own PR first, separately from the alert rule.
 
 Keeping the metric and the alert in separate PRs ensures an untested alert is
 never deployed to production alongside the metric it depends on.
+
+#### The alert metric gate
+
+CI enforces this policy. `make -C observability alerts` first runs
+`make -C observability verify-alert-metrics`, so the `observability-prometheus`
+presubmit fails when an alerting rule that is **new, or whose `expr` changed**,
+uses a metric that does not exist on the base branch. Changes to labels,
+annotations, `for` or severity, and formatting-only `expr` changes, are not
+checked. Deleted alerts are ignored.
+
+A metric exists on the base branch when a rule there records it (`record:`), a
+hand-written Bicep recording rule declares it (such as `underlay_clusters`), or
+any rule there references it in its `expr`. Histogram, summary and counter
+series of the same family count as the same metric: if `foo_count` exists,
+`foo_bucket` does too. Only the rule files listed in the
+`observability/alerts-*.yaml` and `observability/recording-rules-*.yaml` configs
+count, and each `expr` is read before any generator rewrite.
+
+Each failing metric is reported with one of these codes:
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `recorded-in-same-pr` | The metric is a recording rule that this PR adds. | Land the recording rule in its own PR first. |
+| `introduced-in-same-pr` | The metric name first appears in this PR, for example in new instrumentation or exporter config. | Land the metric in its own PR first and wait for it to reach PROD. |
+| `unknown-metric` | No rule on the base branch records or references the metric, and this PR does not obviously add it. | Confirm that the metric is emitted in PROD, then add an exemption (see below). |
+
+Only files that can emit a metric count for `introduced-in-same-pr`. Rule files
+and the files next to them, rule tests, Grafana dashboards and docs use metrics
+without emitting them, so a name that first appears there is `unknown-metric`.
+
+The base commit is Prow's `PULL_BASE_SHA` in presubmit and batch jobs.
+Rehearsals, periodics and postsubmits skip the check. Locally the base is the
+merge base of `HEAD` with `upstream/main` or `origin/main`, whichever is newer,
+so a stale `main` in your fork does not widen the comparison. If neither exists,
+the check prints a warning and is skipped. Set `BASE_REF` to compare against
+another revision, for example
+`make -C observability verify-alert-metrics BASE_REF=upstream/main`. The check
+reads the base revision with `git show` and never writes to the repository.
+
+##### Exemptions
+
+If a metric already exists in PROD but no rule has used it so far (typically an
+upstream exporter metric), add it to
+[`observability/alert-metric-exemptions.yaml`](../observability/alert-metric-exemptions.yaml)
+in the same PR as the alert. The file is reviewed like any other change:
+
+```yaml
+exemptions:
+- metric: kube_pod_container_status_restarts_total  # exact name, or use `regex:`
+  reason: Upstream kube-state-metrics metric, already emitted in PROD
+  jira: ARO-12345  # optional
+```
+
+Each entry needs either `metric` (an exact name) or `regex` (an RE2 expression
+matched against the whole metric name), and a `reason`. Unknown keys, a missing
+`reason` and duplicate entries fail the check. An exemption also overrides the
+other codes, so only add one when you are sure the metric is in PROD. Once
+a rule on `main` references an exempted metric, the exemption is no longer
+needed and the check prints a "stale exemption" warning. Remove the entry when
+you see it.
+
+##### Limitations
+
+- Go metrics whose names are assembled from `Namespace`, `Subsystem` and `Name`
+  never appear as a full name in the code. An alert on such a metric reports
+  `unknown-metric` unless a rule already uses it, even when it exists in PROD.
+  Add an exemption in that case.
+- The check works on metric names only. A new label value on an existing metric
+  (for example a new `job` on `up`) is not detected.
+- Selectors without a static metric name (`{__name__=~"..."}`) are not checked;
+  the check prints a warning for them.
+- Only alerting rules are gated. Changing a recording rule's `expr` is not checked.
+- Tide tests batches of PRs together, so a batch containing both a metric PR and
+  an alert PR that uses it can fail. Merge the metric PR first.
+- The check cannot tell whether a metric that is merged on `main` has reached
+  PROD yet. Verify that before you open the alert PR.
+
 ### 1. Create the rule file
 
 Create `<service>/alerts/<service>-prometheusRule.yaml` following the `PrometheusRule` CRD format:
@@ -258,7 +335,7 @@ If the metrics are already present in PROD, you can verify your alerts:
 
 ### 5. Generate Bicep & Run Tests
 
-The rules need to be converted from the `.yaml` representation and merged into `.bicep` files (located in [/dev-infrastructure/modules/metrics/rules](/dev-infrastructure/modules/metrics/rules)). Use the following command before committing — it will also run Prometheus rule tests via promtool:
+The rules need to be converted from the `.yaml` representation and merged into `.bicep` files (located in [/dev-infrastructure/modules/metrics/rules](/dev-infrastructure/modules/metrics/rules)). Use the following command before committing — it will also run the [alert metric gate](#the-alert-metric-gate) and Prometheus rule tests via promtool:
 
 ```bash
 make -C observability/ alerts

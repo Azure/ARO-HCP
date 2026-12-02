@@ -1,0 +1,19 @@
+# Metrics that new or changed alerting rules may use although no rule on the
+# base branch records or references them.
+#
+# The alert metric gate (`make -C observability verify-alert-metrics`, run by
+# `make -C observability alerts`) requires every metric used by a new or
+# changed alert to already exist on the base branch, so that a new metric lands
+# in a separate PR and reaches PROD before an alert depends on it. See
+# docs/alerts.md, "New metrics: use a separate PR".
+#
+# Add a metric here only when it is already emitted in PROD, for example an
+# upstream exporter metric that no rule has used so far. Every entry needs
+# either `metric` (an exact metric name) or `regex` (an RE2 expression matched
+# against the whole metric name), and a `reason`. `jira` is optional.
+#
+# exemptions:
+# - metric: kube_pod_container_status_restarts_total
+#   reason: Upstream kube-state-metrics metric, already emitted in PROD
+#   jira: ARO-12345
+exemptions: []

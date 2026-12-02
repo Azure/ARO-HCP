@@ -34,12 +34,43 @@ func main() {
 	var promtoolPath string
 	var correlationMap bool
 	var preserveAggregationLabels string
+	var verifyAlertMetrics bool
+	var baseRef string
+	var exemptionsFile string
 
 	flag.CommandLine.StringVar(&configFilePath, "config-file", "", "Path to configuration")
 	flag.CommandLine.StringVar(&promtoolPath, "promtool-path", "promtool", "Path to promtool binary ")
 	flag.CommandLine.BoolVar(&correlationMap, "correlation-map", false, "Output a YAML correlation map instead of generating Bicep")
 	flag.CommandLine.StringVar(&preserveAggregationLabels, "preserve-aggregation-labels", "region", "Comma-separated labels that must survive every aggregation in a rule's PromQL")
+	flag.CommandLine.BoolVar(&verifyAlertMetrics, "verify-alert-metrics", false, "Fail when a new or changed alert uses a metric that does not exist on the base branch; rule configs are passed as arguments")
+	flag.CommandLine.StringVar(&baseRef, "base-ref", "", "Git revision to compare against with --verify-alert-metrics (default: PULL_BASE_SHA in Prow presubmits, the merge base of HEAD with upstream/main or origin/main locally)")
+	flag.CommandLine.StringVar(&exemptionsFile, "exemptions-file", "", "Alert metric exemptions file for --verify-alert-metrics")
 	flag.Parse()
+
+	if verifyAlertMetrics {
+		if correlationMap {
+			logrus.Fatal("--verify-alert-metrics and --correlation-map cannot be combined")
+		}
+		configs := flag.Args()
+		if configFilePath != "" {
+			configs = append([]string{configFilePath}, configs...)
+		}
+		if len(configs) == 0 {
+			logrus.Fatal("at least one config file must be provided via --config-file or as arguments")
+		}
+		passed, err := prometheusrules.VerifyAlertMetrics(prometheusrules.VerifyAlertMetricsOptions{
+			ConfigFiles:    configs,
+			ExemptionsFile: exemptionsFile,
+			BaseRef:        baseRef,
+		}, os.Stdout)
+		if err != nil {
+			logrus.WithError(err).Fatal("alert metric gate could not run")
+		}
+		if !passed {
+			os.Exit(1)
+		}
+		return
+	}
 
 	if correlationMap {
 		configs := flag.Args()

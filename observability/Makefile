@@ -37,9 +37,16 @@ verify-rule: $(LOCAL_RULE)
 	fi
 .PHONY: verify-rule
 
-alerts: verify-no-prom-alerts-in-bicep
+alerts: verify-no-prom-alerts-in-bicep verify-alert-metrics
 	EXTRA_FLAGS=$(GENERATOR_FLAGS) make -C ../tooling/prometheus-rules alerts
 .PHONY: alerts
+
+# Fail when a new or changed alert uses a metric that does not exist on the base
+# branch (docs/alerts.md, "New metrics: use a separate PR"). Set BASE_REF to
+# compare against a specific revision.
+verify-alert-metrics:
+	$(MAKE) -C ../tooling/prometheus-rules verify-alert-metrics
+.PHONY: verify-alert-metrics
 
 correlation-map:
 	@make -C ../tooling/prometheus-rules correlation-map OUTPUT=$(OUTPUT)

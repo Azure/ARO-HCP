@@ -59,6 +59,9 @@ Note: `run`, `alerts`, and `recording-rules` automatically run `fmt-devinfra` af
 
 - `--config-file` (required): Path to configuration YAML file
 - `--force-info-severity`: Override all alert severities to "info" level (useful for testing)
+- `--verify-alert-metrics`: Run the [alert metric gate](#alert-metric-gate) instead of generating rules. Rule configs are passed as arguments.
+- `--base-ref`: With `--verify-alert-metrics`, the git revision to compare against (default: derived from the Prow environment, see below)
+- `--exemptions-file`: With `--verify-alert-metrics`, the exemptions file (`observability/alert-metric-exemptions.yaml`)
 
 ## Configuration
 
@@ -93,6 +96,32 @@ All rules in `rulesFolders` **must** have corresponding test files:
 - Test file: `alerts_test.yaml`
 
 Tests are executed using `promtool test rules` during the generation process. If any test fails, the generation will abort.
+
+## Alert Metric Gate
+
+`make verify-alert-metrics` (also run by `make -C observability alerts`, and therefore by the `observability-prometheus` presubmit) enforces the policy in [docs/alerts.md, "New metrics: use a separate PR"](../../docs/alerts.md#new-metrics-use-a-separate-pr). It fails when an alerting rule that is new, or whose `expr` changed, uses a metric that does not exist on the base branch.
+
+```bash
+make verify-alert-metrics                         # compare with the base commit (see below)
+make verify-alert-metrics BASE_REF=upstream/main  # compare with a specific revision
+go run . --verify-alert-metrics --exemptions-file ../../observability/alert-metric-exemptions.yaml \
+  [--base-ref <rev>] <alerts-*.yaml and recording-rules-*.yaml configs>
+```
+
+How it works:
+
+1. **Base commit.** The `--base-ref` flag (`BASE_REF` in make) wins. Otherwise, Prow rehearsals (`JOB_NAME=rehearse-*`) and jobs that do not test a pull request (`JOB_TYPE` periodic or postsubmit) print `SKIP` and pass. Presubmit and batch jobs use `PULL_BASE_SHA`, which must be set and present in the clone; anything else is an error. Local runs use the merge base of `HEAD` with `upstream/main` or `origin/main`, whichever is newer, and print a warning and pass when neither exists.
+2. **Rules.** The configs are loaded like the generator loads them (`rulesFolders` without `*_test` files, `untestedRules`, and the `rulesFolders` of `testDependencies`), from the working tree for the head side and with `git show <base>:<path>` for the base side. The base revision is never checked out, and nothing is written to the repository. A rule file that only the head configs list counts as entirely new. When a head config does not exist at base (for example after a rename), the base side also loads the rule configs that exist at base in the same directory, so a rename does not make every alert look new.
+3. **Gated alerts.** An alert is gated when its file, group and name do not exist at base, or when its normalized expression (parsed and re-printed by the PromQL parser) changed. Expressions are compared as written in the rule files, before output replacements and the generator's PromQL rewrites. Label, annotation, `for` and severity changes are not gated, and deleted alerts are ignored.
+4. **Metrics.** The metric names of each gated alert are taken from the PromQL AST: every vector selector's name, or the value of an equality `__name__` matcher. A regex or negative `__name__` matcher prints a warning and is not checked.
+5. **Classification.** A metric passes when it is exempted, or when it is known on the base branch: recorded by a base rule or by a recording rule in a hand-written Bicep file (`record: '...'`, for example `underlay_clusters`), or referenced by any base rule's `expr`. Series of the same family (`_bucket`, `_count`, `_sum`, `_total`, `_created`) count as the same metric. Otherwise it fails as:
+   - `recorded-in-same-pr`: a recording rule that this change adds;
+   - `introduced-in-same-pr`: the name (or a sibling's) is on a line that the change adds and appears nowhere in the base tree (`git grep -w`). Added lines in rule files and the files next to them (such as the upstream rule copy and its patch), rule configs, generated rule output, `*_test.yaml`, `testdata/`, Grafana dashboards, docs and the exemptions file do not count: they use metrics without emitting them. For local runs, uncommitted and untracked files are part of the change;
+   - `unknown-metric`: anything else.
+
+   Every violation is reported in one pass, sorted by file, group, alert and metric, and the command exits with status 1.
+
+The exemptions file lists metrics that already exist in PROD (exact `metric:` or anchored `regex:`, with a mandatory `reason:` and an optional `jira:`). Unknown keys and missing reasons are errors. An exemption that is no longer needed, because a base rule now references the metric, prints a "stale exemption" warning. See [docs/alerts.md](../../docs/alerts.md#the-alert-metric-gate) for the author-facing guide and the known limitations.
 
 ## Severity Mapping
 
@@ -154,11 +183,20 @@ go test -cover ./...
 .
 ├── main.go              # CLI entry point
 ├── main_test.go         # CLI tests
+├── gate_git_test.go     # End-to-end tests of --verify-alert-metrics against git repositories
 ├── internal/
 │   ├── generator.go     # Core rule generation logic
 │   ├── generator_test.go
 │   ├── writer.go        # Expression replacement utilities
-│   └── writer_test.go
+│   ├── writer_test.go
+│   └── metricgate/      # Alert metric gate (--verify-alert-metrics)
+│       ├── base.go      # Base commit resolution
+│       ├── exemptions.go
+│       ├── extract.go   # Metric names from PromQL
+│       ├── gate.go      # Change detection and classification (no I/O)
+│       ├── git.go       # git show/diff/grep access to the base revision
+│       ├── rules.go     # Rule loading from the working tree or a git revision
+│       └── verify.go    # Entry point
 └── README.md
 ```
 

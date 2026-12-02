@@ -100,6 +100,20 @@ correlation-map:
 	go run ./... --correlation-map $(ALERT_CONFIGS) > $(OUTPUT)
 .PHONY: correlation-map
 
+RECORDING_RULE_CONFIGS = \
+	../../observability/recording-rules-services.yaml \
+	../../observability/recording-rules-hcps.yaml
+
+ALERT_METRIC_EXEMPTIONS ?= ../../observability/alert-metric-exemptions.yaml
+
+# Fail when a new or changed alert uses a metric that does not exist on the base
+# branch (docs/alerts.md, "New metrics: use a separate PR"). The base commit is
+# PULL_BASE_SHA in Prow presubmits and the merge base of HEAD with upstream/main
+# or origin/main locally; set BASE_REF to compare against another revision.
+verify-alert-metrics:
+	go run ./... --verify-alert-metrics --exemptions-file $(ALERT_METRIC_EXEMPTIONS) $(if $(BASE_REF),--base-ref $(BASE_REF)) $(ALERT_CONFIGS) $(RECORDING_RULE_CONFIGS)
+.PHONY: verify-alert-metrics
+
 # Always consult Go's build cache, including for dependency-only changes.
 .PHONY: force-go-build
 force-go-build:

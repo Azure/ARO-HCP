@@ -140,6 +140,14 @@ func readRulesFile(filename string) (*monitoringv1.PrometheusRule, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read input rules: %v", err)
 	}
+	return ParseRulesFile(rawRules, filename)
+}
+
+// ParseRulesFile parses the content of a PrometheusRule rule file. The
+// filename is only used in error messages. It is shared with callers that
+// read rule files from somewhere other than the working tree (for example a
+// git revision), so that every caller applies the same schema and checks.
+func ParseRulesFile(rawRules []byte, filename string) (*monitoringv1.PrometheusRule, error) {
 	var rules monitoringv1.PrometheusRule
 	if err := yaml.Unmarshal(rawRules, &rules); err != nil {
 		return nil, fmt.Errorf("failed to parse input rules: %v", err)
