@@ -357,7 +357,7 @@ var _ = Describe("SRE", func() {
 		},
 		Entry("and restore a deleted ConfigMap on 4.22 "+framework.DefaultOpenshiftChannelGroup(),
 			labels.RequireNothing, labels.Critical, labels.Positive,
-			labels.AroRpApiCompatible, labels.DevelopmentOnly, labels.Slow,
+			labels.AroRpApiCompatible, labels.DevelopmentOnly,
 			"4.22", framework.DefaultOpenshiftChannelGroup(),
 			recoveryScenario{
 				preBackup:   createRecoveryTestConfigMap,
@@ -367,7 +367,7 @@ var _ = Describe("SRE", func() {
 		),
 		Entry("and reject a backup taken before CMK rotation on 4.22 "+framework.DefaultOpenshiftChannelGroup(),
 			labels.RequireNothing, labels.High, labels.Negative,
-			labels.DevelopmentOnly, labels.Slow,
+			labels.DevelopmentOnly,
 			"4.22", framework.DefaultOpenshiftChannelGroup(),
 			recoveryScenario{
 				rotateCMKAfterBackup:  true,
@@ -383,7 +383,7 @@ var _ = Describe("SRE", func() {
 		),
 		Entry("after scaling a single node pool from two to three nodes on 4.22 "+framework.DefaultOpenshiftChannelGroup(),
 			labels.RequireNothing, labels.Critical, labels.Positive,
-			labels.AroRpApiCompatible, labels.DevelopmentOnly, labels.Slow,
+			labels.AroRpApiCompatible, labels.DevelopmentOnly,
 			"4.22", framework.DefaultOpenshiftChannelGroup(),
 			recoveryScenario{
 				preBackup: func(ctx context.Context, env *recoveryTestEnv) {
@@ -407,7 +407,7 @@ var _ = Describe("SRE", func() {
 		),
 		Entry("after scaling a single node pool from three to two nodes on 4.22 "+framework.DefaultOpenshiftChannelGroup(),
 			labels.RequireNothing, labels.Critical, labels.Positive,
-			labels.AroRpApiCompatible, labels.DevelopmentOnly, labels.Slow,
+			labels.AroRpApiCompatible, labels.DevelopmentOnly,
 			"4.22", framework.DefaultOpenshiftChannelGroup(),
 			recoveryScenario{
 				initialNodePoolReplicas: 3,
@@ -444,7 +444,7 @@ var _ = Describe("SRE", func() {
 		// pair with edges today is 4.20 -> 4.21, so a stable entry would have to drop a minor.
 		Entry("after upgrading the control plane from 4.21 to 4.22 candidate",
 			labels.RequireNothing, labels.Critical, labels.Positive,
-			labels.AroRpApiCompatible, labels.DevelopmentOnly, labels.Slow,
+			labels.AroRpApiCompatible, labels.DevelopmentOnly,
 			"4.21", "candidate",
 			recoveryScenario{
 				upgradeMinor: "4.22",
