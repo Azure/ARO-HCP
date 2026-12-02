@@ -152,6 +152,15 @@ func (c *Client) OpenPullRequests(ctx context.Context) ([]PullRequest, error) {
 		if err != nil {
 			return nil, fmt.Errorf("list open pull requests: %w", err)
 		}
+		if v.Labels == nil {
+			return nil, fmt.Errorf("list open pull requests: missing labels: %w", ErrEvidenceIncomplete)
+		}
+		for _, label := range v.Labels {
+			if label == nil || label.GetName() == "" {
+				return nil, fmt.Errorf("list open pull requests: missing label name: %w", ErrEvidenceIncomplete)
+			}
+			p.Labels = append(p.Labels, label.GetName())
+		}
 		if p.BaseRepo != c.owner+"/"+c.repo || p.State != "open" {
 			return nil, fmt.Errorf("open pull request inventory contains a foreign target or state: %w", ErrEvidenceIncomplete)
 		}

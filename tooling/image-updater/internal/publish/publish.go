@@ -37,9 +37,10 @@ var errNoChanges = errors.New("no committed changes differ from the base branch"
 // retested once and then left for a human.
 const treeMarkerPrefix = "<!-- image-updater-tree: "
 
-// ErrUnchanged reports a branch that already carries the change set and whose
-// checks are not failing, so republishing would only restart CI.
-var ErrUnchanged = errors.New("the branch already carries the change set and its checks are not failing")
+// ErrUnchanged reports that no publication is needed. The reason is logged at
+// the decision point: the branch may already carry the change set, may have
+// exhausted its automatic retest, or may be held.
+var ErrUnchanged = errors.New("no publication needed")
 
 // ErrHeld reports a proposal left untouched because a do-not-merge label
 // protects it, so the branch may not carry the rendered updates.
@@ -215,7 +216,6 @@ func (o *Options) Run(ctx context.Context) error {
 				Base:     prior.BaseRef,
 				HeadSHA:  prior.HeadSHA,
 			}
-			fmt.Fprintf(o.log, "publish: %s already carries the change set and its checks are not failing, skipping\n", o.input.Branch)
 			if err := o.writeReceipt(receipt); err != nil {
 				return err
 			}
@@ -280,6 +280,7 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, headTree, branchTip s
 		fmt.Fprintf(o.log, "publish: republishing to retest failing checks: %s\n", strings.Join(failed, ", "))
 		return decision{retest: true}, nil
 	}
+	fmt.Fprintf(o.log, "publish: %s already carries the change set with healthy checks, skipping\n", o.input.Branch)
 	return decision{skip: true}, nil
 }
 
@@ -366,6 +367,9 @@ func (o *Options) ownedProposal(ctx context.Context, publisher Publisher, branch
 	}
 	if prior.Author != o.input.Actor || !hasMarker(prior.Body, o.input.Marker) {
 		return nil, fmt.Errorf("proposal %d uses the rolling branch but is not owned by %s: %w", prior.Number, o.input.Actor, githublib.ErrConflict)
+	}
+	if prior.BaseRepo != o.input.HeadRepo || prior.BaseRef != o.input.Base {
+		return nil, fmt.Errorf("proposal %d targets %s@%s, not %s@%s: %w", prior.Number, prior.BaseRepo, prior.BaseRef, o.input.HeadRepo, o.input.Base, githublib.ErrConflict)
 	}
 	if prior.HeadSHA != branchTip {
 		return nil, fmt.Errorf("proposal %d head %s differs from branch tip %q: %w", prior.Number, prior.HeadSHA, branchTip, githublib.ErrConflict)

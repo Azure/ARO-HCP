@@ -20,10 +20,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	gh "github.com/google/go-github/v69/github"
 	"k8s.io/apimachinery/pkg/util/wait"
 
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
@@ -682,5 +686,108 @@ func TestPublicationRetestsAFailingTreeOnce(t *testing.T) {
 	}
 	if len(secondGit.pushes) != 0 || len(secondPublisher.published) != 0 {
 		t.Fatalf("repeated failure pushed=%v published=%d", secondGit.pushes, len(secondPublisher.published))
+	}
+}
+
+// TestProposalRetargetedAwayFromBaseIsRejected covers a skip on a moved target.
+func TestProposalRetargetedAwayFromBaseIsRejected(t *testing.T) {
+	prior := ownedProposal()
+	prior.BaseRef = "release"
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}}
+	var out bytes.Buffer
+	err := newTestOptions(git, publisher, &out).Run(context.Background())
+	if !errors.Is(err, githublib.ErrConflict) {
+		t.Fatalf("Run error = %v, want ErrConflict", err)
+	}
+	if out.Len() != 0 || len(git.pushes) != 0 || len(publisher.published) != 0 {
+		t.Fatalf("retargeted proposal wrote receipt=%q pushes=%v published=%d", out.String(), git.pushes, len(publisher.published))
+	}
+}
+
+// TestSkipReasonsAreNotReportedAsHealthyChecks covers the held and retried paths.
+func TestSkipReasonsAreNotReportedAsHealthyChecks(t *testing.T) {
+	cases := []struct {
+		name   string
+		labels []string
+		body   string
+		want   string
+	}{
+		{name: "held", labels: []string{"do-not-merge/hold"}, want: "held"},
+		{name: "already retested", body: "summary\n" + testMarker + "\n<!-- image-updater-tree: same -->", want: "already retested"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			prior := ownedProposal()
+			prior.Labels = test.labels
+			if test.body != "" {
+				prior.Body = test.body
+			}
+			git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
+			publisher := &fakePublisher{open: []githublib.PullRequest{prior}}
+			var log bytes.Buffer
+			options := newTestOptions(git, publisher, &bytes.Buffer{})
+			options.log = &log
+			options.ciFor = func(context.Context) (CIReader, error) {
+				return fakeCI{ci: githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/e2e", State: "failure"}}}}, nil
+			}
+			if err := options.Run(context.Background()); !errors.Is(err, ErrUnchanged) {
+				t.Fatalf("Run error = %v, want ErrUnchanged", err)
+			}
+			if !strings.Contains(log.String(), test.want) {
+				t.Fatalf("log does not name the reason: %s", log.String())
+			}
+			if strings.Contains(log.String(), "healthy checks") || strings.Contains(log.String(), "checks are not failing") {
+				t.Fatalf("skip claims healthy checks: %s", log.String())
+			}
+		})
+	}
+}
+
+// TestHeldProposalFromAPIResponseIsNotPushed covers label evidence end to end.
+func TestHeldProposalFromAPIResponseIsNotPushed(t *testing.T) {
+	writes := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/repos/Azure/ARO-HCP/pulls" {
+			writes++
+			t.Errorf("unexpected API request %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]any{{
+			"number": 42,
+			"user":   map[string]any{"login": testActor},
+			"state":  "open",
+			"draft":  false,
+			"title":  "Automated - Update component image digests",
+			"body":   "digest summary\n" + testMarker,
+			"labels": []map[string]any{{"name": "do-not-merge/hold"}},
+			"head": map[string]any{
+				"ref":  testBranch,
+				"sha":  testTipSHA,
+				"repo": map[string]any{"full_name": "Azure/ARO-HCP"},
+			},
+			"base": map[string]any{
+				"ref":  "main",
+				"repo": map[string]any{"full_name": "Azure/ARO-HCP"},
+			},
+		}})
+	}))
+	defer server.Close()
+	api := gh.NewClient(server.Client())
+	api.BaseURL, _ = url.Parse(server.URL + "/")
+	client, err := githublib.NewClient("Azure/ARO-HCP", api)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "head-tree", testTipSHA: "tip-tree"}}
+	options := newTestOptions(git, &fakePublisher{}, &bytes.Buffer{})
+	options.publisherFor = func(context.Context) (Publisher, error) { return client, nil }
+	err = options.Run(context.Background())
+	if !errors.Is(err, ErrHeld) || !errors.Is(err, ErrUnchanged) {
+		t.Fatalf("Run error = %v, want ErrHeld", err)
+	}
+	if len(git.pushes) != 0 || writes != 0 {
+		t.Fatalf("held proposal pushed=%v apiWrites=%d", git.pushes, writes)
 	}
 }
