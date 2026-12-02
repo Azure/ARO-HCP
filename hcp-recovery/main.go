@@ -25,11 +25,11 @@ import (
 func main() {
 	rootCmd, err := cmd.NewRootCmd()
 	if err != nil {
-		log.Println(fmt.Errorf("mgmt-agent error: %v", err))
+		log.Println(fmt.Errorf("hcp-recovery error: %v", err))
 		os.Exit(1)
 	}
 	if err := rootCmd.Execute(); err != nil {
-		log.Println(fmt.Errorf("mgmt-agent error: %v", err))
+		log.Println(fmt.Errorf("hcp-recovery error: %v", err))
 		os.Exit(1)
 	}
 }
