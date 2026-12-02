@@ -36,9 +36,9 @@ type gitOps struct {
 	changedFiles func(ctx context.Context, from string) ([]string, error)
 	// remoteTip returns the current tip of ref on the remote, or "" when absent.
 	remoteTip func(ctx context.Context, ref string) (string, error)
-	// tree returns the tree object of a revision.
-	tree func(ctx context.Context, rev string) (string, error)
-	// fetch downloads one revision so its tree can be compared locally.
+	// sameFiles reports whether paths have identical content in from and to.
+	sameFiles func(ctx context.Context, from, to string, paths []string) (bool, error)
+	// fetch downloads one revision so its files can be compared locally.
 	fetch func(ctx context.Context, rev string) error
 	// push publishes HEAD to branch while pinning the expected remote tip.
 	push func(ctx context.Context, branch, expectedTip string) error
@@ -112,8 +112,12 @@ func gitOpsFor(repository, remoteURL string, token TokenSource) gitOps {
 			}
 			return splitLines(out), nil
 		},
-		tree: func(ctx context.Context, rev string) (string, error) {
-			return run(ctx, "rev-parse", rev+"^{tree}")
+		sameFiles: func(ctx context.Context, from, to string, paths []string) (bool, error) {
+			out, err := run(ctx, append([]string{"diff", "--name-only", from, to, "--"}, paths...)...)
+			if err != nil {
+				return false, err
+			}
+			return out == "", nil
 		},
 		fetch: func(ctx context.Context, rev string) error {
 			_, err := run(ctx, "fetch", "--quiet", "--depth=1", remoteURL, rev)

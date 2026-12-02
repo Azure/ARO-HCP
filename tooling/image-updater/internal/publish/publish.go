@@ -33,9 +33,9 @@ import (
 // errNoChanges reports a run whose commit does not differ from the base branch.
 var errNoChanges = errors.New("no committed changes differ from the base branch")
 
-// treeMarkerPrefix records the tree a publication carried, so a failing tree is
-// retested once and then left for a human.
-const treeMarkerPrefix = "<!-- image-updater-tree: "
+// headMarkerPrefix records the head a publication carried, so a failing head is
+// retested once and then left for a human even when the base moves.
+const headMarkerPrefix = "<!-- image-updater-head: "
 
 // ErrUnchanged reports that no publication is needed. The reason is logged at
 // the decision point: the branch may already carry the change set, may have
@@ -160,10 +160,6 @@ func (o *Options) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read the commit to publish: %w", err)
 	}
-	headTree, err := o.git.tree(ctx, head)
-	if err != nil {
-		return fmt.Errorf("read the committed tree: %w", err)
-	}
 	baseCommit, err := o.git.revParse(ctx, o.input.BaseCommit)
 	if err != nil {
 		return fmt.Errorf("read the preparation base %s: %w", o.input.BaseCommit, err)
@@ -202,7 +198,7 @@ func (o *Options) Run(ctx context.Context) error {
 	}
 	retest := false
 	if branchTip != "" && prior != nil {
-		decided, err := o.unchangedAndHealthy(ctx, headTree, branchTip, prior)
+		decided, err := o.unchangedAndHealthy(ctx, head, branchTip, files, prior)
 		if err != nil {
 			return err
 		}
@@ -228,7 +224,7 @@ func (o *Options) Run(ctx context.Context) error {
 	if err := o.git.push(ctx, o.input.Branch, branchTip); err != nil {
 		return err
 	}
-	request := o.publicationRequest(head, headTree, baseCommit, files, prior, retest)
+	request := o.publicationRequest(head, baseCommit, files, prior, retest)
 	receipt, err := o.publishWithRetry(ctx, publisher, request)
 	if err != nil {
 		return fmt.Errorf("publish the pull request: %w", err)
@@ -243,9 +239,11 @@ func (o *Options) writeReceipt(receipt githublib.Receipt) error {
 	return encoder.Encode(receipt)
 }
 
-// unchangedAndHealthy reports whether the branch already holds the committed
-// tree and its checks are not failing. Unknown evidence republishes.
-func (o *Options) unchangedAndHealthy(ctx context.Context, headTree, branchTip string, prior *githublib.PullRequest) (decision, error) {
+// unchangedAndHealthy reports whether the branch already holds the published
+// files and its checks are not failing. Comparing the bundle files rather than
+// the whole tree keeps a moved base from forcing a republish; Prow tests the
+// merge with the current base. Unknown evidence republishes.
+func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip string, files []string, prior *githublib.PullRequest) (decision, error) {
 	if held(prior.Labels) {
 		fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
 		return decision{skip: true, held: true}, nil
@@ -254,12 +252,12 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, headTree, branchTip s
 		fmt.Fprintf(o.log, "publish: cannot fetch the branch tip %s (%v), republishing\n", branchTip, err)
 		return decision{}, nil
 	}
-	tipTree, err := o.git.tree(ctx, branchTip)
+	same, err := o.git.sameFiles(ctx, branchTip, head, files)
 	if err != nil {
-		fmt.Fprintf(o.log, "publish: cannot read the branch tree (%v), republishing\n", err)
+		fmt.Fprintf(o.log, "publish: cannot compare the branch files (%v), republishing\n", err)
 		return decision{}, nil
 	}
-	if headTree != tipTree {
+	if !same {
 		return decision{}, nil
 	}
 	reader, err := o.ciFor(ctx)
@@ -273,8 +271,8 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, headTree, branchTip s
 		return decision{}, nil
 	}
 	if failed := failingChecks(ci); len(failed) > 0 {
-		if hasTreeMarker(prior.Body, headTree) {
-			fmt.Fprintf(o.log, "publish: %s already retested this tree, leaving it for a human: %s\n", o.input.Branch, strings.Join(failed, ", "))
+		if hasHeadMarker(prior.Body, prior.HeadSHA) {
+			fmt.Fprintf(o.log, "publish: %s already retested this head, leaving it for a human: %s\n", o.input.Branch, strings.Join(failed, ", "))
 			return decision{skip: true}, nil
 		}
 		fmt.Fprintf(o.log, "publish: republishing to retest failing checks: %s\n", strings.Join(failed, ", "))
@@ -380,7 +378,7 @@ func (o *Options) ownedProposal(ctx context.Context, publisher Publisher, branch
 }
 
 // publicationRequest binds the pushed commit and the authorized proposal text.
-func (o *Options) publicationRequest(head, tree, baseCommit string, files []string, prior *githublib.PullRequest, retest bool) githublib.PublicationRequest {
+func (o *Options) publicationRequest(head, baseCommit string, files []string, prior *githublib.PullRequest, retest bool) githublib.PublicationRequest {
 	request := githublib.PublicationRequest{
 		HeadRepository: o.input.HeadRepo,
 		HeadRef:        o.input.Branch,
@@ -390,7 +388,7 @@ func (o *Options) publicationRequest(head, tree, baseCommit string, files []stri
 		Actor:          o.input.Actor,
 		Marker:         o.input.Marker,
 		Title:          o.input.Title,
-		Body:           bodyFor(string(o.input.Body)+"\n"+o.input.Marker+"\n", tree, retest, prior),
+		Body:           bodyFor(string(o.input.Body)+"\n"+o.input.Marker+"\n", head, retest, prior),
 		ExpectedFiles:  files,
 		ReadyForReview: true,
 	}
@@ -413,29 +411,29 @@ func hasMarker(body, marker string) bool {
 	return false
 }
 
-// decision is the outcome of comparing the committed tree with the branch.
+// decision is the outcome of comparing the published files with the branch.
 type decision struct {
 	skip bool
 	// retest reports that the publication exists to rerun CI on a fresh head
-	// of an unchanged, failing tree.
+	// of unchanged, failing checks.
 	retest bool
 	held   bool
 }
 
-// bodyFor records the published tree when the publication retests a failing
-// tree. It preserves a marker that already matches the tree, so a republish
-// with unreadable CI does not erase the retry history.
-func bodyFor(body, tree string, retest bool, prior *githublib.PullRequest) string {
-	mark := retest || (prior != nil && hasTreeMarker(prior.Body, tree))
+// bodyFor records the published head when the publication retests failing
+// checks. It preserves the retry history when the previous head was already
+// retested, so a republish with unreadable CI does not grant another retry.
+func bodyFor(body, head string, retest bool, prior *githublib.PullRequest) string {
+	mark := retest || (prior != nil && hasHeadMarker(prior.Body, prior.HeadSHA))
 	if !mark {
 		return strings.TrimRight(body, "\n")
 	}
-	return strings.TrimRight(body, "\n") + "\n\n" + treeMarkerPrefix + tree + " -->"
+	return strings.TrimRight(body, "\n") + "\n\n" + headMarkerPrefix + head + " -->"
 }
 
-// hasTreeMarker reports whether the body records the same tree.
-func hasTreeMarker(body, tree string) bool {
-	return strings.Contains(body, treeMarkerPrefix+tree+" -->")
+// hasHeadMarker reports whether the body records that head as retested.
+func hasHeadMarker(body, head string) bool {
+	return strings.Contains(body, headMarkerPrefix+head+" -->")
 }
 
 // held reports whether a do-not-merge label protects the proposal.

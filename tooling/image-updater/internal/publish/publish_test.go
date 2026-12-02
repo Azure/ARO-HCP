@@ -83,6 +83,7 @@ type gitRecorder struct {
 	remoteBase   string
 	branchTip    string
 	trees        map[string]string
+	filesEqual   *bool
 	fetched      []string
 	pushes       []string
 	pushExpected []string
@@ -110,13 +111,14 @@ func (r *gitRecorder) ops() gitOps {
 			}
 			return r.branchTip, r.err
 		},
-		tree: func(_ context.Context, rev string) (string, error) {
-			if r.trees != nil {
-				if tree, ok := r.trees[rev]; ok {
-					return tree, r.err
-				}
+		sameFiles: func(_ context.Context, from, to string, _ []string) (bool, error) {
+			if r.filesEqual != nil {
+				return *r.filesEqual, r.err
 			}
-			return rev, r.err
+			if r.trees == nil {
+				return from == to, r.err
+			}
+			return r.trees[from] == r.trees[to], r.err
 		},
 		fetch: func(_ context.Context, rev string) error {
 			r.fetched = append(r.fetched, rev)
@@ -522,7 +524,7 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 		},
 		{
 			name:     "a tree that was already retested is left for a human",
-			body:     "previous summary\n" + testMarker + "\n<!-- image-updater-tree: same -->\n",
+			body:     "previous summary\n" + testMarker + "\n<!-- image-updater-head: " + testTipSHA + " -->\n",
 			ci:       githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/e2e", State: "failure"}}},
 			wantSkip: true,
 		},
@@ -616,8 +618,8 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 			if len(git.pushes) != 1 || len(publisher.published) != 1 {
 				t.Fatalf("republished run pushed=%v published=%d", git.pushes, len(publisher.published))
 			}
-			if test.wantMarker && !strings.Contains(publisher.published[0].Body, "<!-- image-updater-tree: same -->") {
-				t.Fatalf("published body does not record the tree: %s", publisher.published[0].Body)
+			if test.wantMarker && !strings.Contains(publisher.published[0].Body, "<!-- image-updater-head: "+testHeadSHA+" -->") {
+				t.Fatalf("published body does not record the head: %s", publisher.published[0].Body)
 			}
 		})
 	}
@@ -654,14 +656,15 @@ func TestPublicationRetestsAFailingTreeOnce(t *testing.T) {
 		t.Fatalf("first failure pushed=%v published=%d", firstGit.pushes, len(firstPublisher.published))
 	}
 	retested := firstPublisher.published[0].Body
-	if !strings.Contains(retested, "<!-- image-updater-tree: same -->") {
-		t.Fatalf("retest publication did not record the tree: %s", retested)
+	if !strings.Contains(retested, "<!-- image-updater-head: "+testHeadSHA+" -->") {
+		t.Fatalf("retest publication did not record the head: %s", retested)
 	}
 
 	// A republish with unreadable CI preserves the marker.
 	unreadablePrior := ownedProposal()
+	unreadablePrior.HeadSHA = testHeadSHA
 	unreadablePrior.Body = retested
-	unreadableGit := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
+	unreadableGit := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testHeadSHA, trees: map[string]string{testHeadSHA: "same"}}
 	unreadablePublisher := &fakePublisher{open: []githublib.PullRequest{unreadablePrior}}
 	unreadable := newTestOptions(unreadableGit, unreadablePublisher, &bytes.Buffer{})
 	unreadable.ciFor = func(context.Context) (CIReader, error) { return nil, errors.New("api unavailable") }
@@ -672,14 +675,15 @@ func TestPublicationRetestsAFailingTreeOnce(t *testing.T) {
 		t.Fatalf("unreadable CI pushed=%v published=%d", unreadableGit.pushes, len(unreadablePublisher.published))
 	}
 	retested = unreadablePublisher.published[0].Body
-	if !strings.Contains(retested, "<!-- image-updater-tree: same -->") {
+	if !strings.Contains(retested, "<!-- image-updater-head: "+testHeadSHA+" -->") {
 		t.Fatalf("unreadable CI erased the retest marker: %s", retested)
 	}
 
-	// Repeated failure on the same tree does not push again.
+	// Repeated failure on the same head does not push again.
 	secondPrior := ownedProposal()
+	secondPrior.HeadSHA = testHeadSHA
 	secondPrior.Body = retested
-	secondGit := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
+	secondGit := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testHeadSHA, trees: map[string]string{testHeadSHA: "same"}}
 	secondPublisher := &fakePublisher{open: []githublib.PullRequest{secondPrior}}
 	err := build(secondGit, secondPublisher).Run(context.Background())
 	if !errors.Is(err, ErrUnchanged) {
@@ -687,6 +691,24 @@ func TestPublicationRetestsAFailingTreeOnce(t *testing.T) {
 	}
 	if len(secondGit.pushes) != 0 || len(secondPublisher.published) != 0 {
 		t.Fatalf("repeated failure pushed=%v published=%d", secondGit.pushes, len(secondPublisher.published))
+	}
+}
+
+// TestMovedBaseWithMatchingFilesSkips covers a base advance that leaves the
+// bundle files untouched: the branch is not force-pushed.
+func TestMovedBaseWithMatchingFilesSkips(t *testing.T) {
+	same := true
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "new-base", testTipSHA: "old-base"}, filesEqual: &same}
+	publisher := &fakePublisher{open: []githublib.PullRequest{ownedProposal()}}
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.ciFor = func(context.Context) (CIReader, error) {
+		return fakeCI{ci: githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/e2e", State: "success"}}}}, nil
+	}
+	if err := options.Run(context.Background()); !errors.Is(err, ErrUnchanged) {
+		t.Fatalf("Run error = %v, want ErrUnchanged", err)
+	}
+	if len(git.pushes) != 0 || len(publisher.published) != 0 {
+		t.Fatalf("moved base pushed=%v published=%d", git.pushes, len(publisher.published))
 	}
 }
 
@@ -715,7 +737,7 @@ func TestSkipReasonsAreNotReportedAsHealthyChecks(t *testing.T) {
 		want   string
 	}{
 		{name: "held", labels: []string{"do-not-merge/hold"}, want: "held"},
-		{name: "already retested", body: "summary\n" + testMarker + "\n<!-- image-updater-tree: same -->", want: "already retested"},
+		{name: "already retested", body: "summary\n" + testMarker + "\n<!-- image-updater-head: " + testTipSHA + " -->", want: "already retested"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
