@@ -262,6 +262,8 @@ resourceGroups:
     # secrets removed from data/encryptedsecrets.yaml whose vault copies housekeeping deletes (comma-separated, no spaces)
     - name: RETIRED_KEY_VAULT_SECRETS
       value: quay-io-bearer
+    - name: JOB_NAME_PREFIX
+      configRef: imageSync.ocMirror.jobNamePrefix
     shellIdentity:
       input:
         resourceGroup: singleton
