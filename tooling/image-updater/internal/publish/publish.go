@@ -377,7 +377,7 @@ func (o *Options) publicationRequest(head, tree, baseCommit string, files []stri
 		Actor:          o.input.Actor,
 		Marker:         o.input.Marker,
 		Title:          o.input.Title,
-		Body:           bodyFor(string(o.input.Body)+"\n"+o.input.Marker+"\n", tree, retest),
+		Body:           bodyFor(string(o.input.Body)+"\n"+o.input.Marker+"\n", tree, retest, prior),
 		ExpectedFiles:  files,
 		ReadyForReview: true,
 	}
@@ -406,10 +406,12 @@ type decision struct {
 	retest bool
 }
 
-// bodyFor records the published tree only when the publication retests a
-// failing tree, so an initial publication can still be retested once.
-func bodyFor(body, tree string, retest bool) string {
-	if !retest {
+// bodyFor records the published tree when the publication retests a failing
+// tree. It preserves a marker that already matches the tree, so a republish
+// with unreadable CI does not erase the retry history.
+func bodyFor(body, tree string, retest bool, prior *githublib.PullRequest) string {
+	mark := retest || (prior != nil && hasTreeMarker(prior.Body, tree))
+	if !mark {
 		return strings.TrimRight(body, "\n")
 	}
 	return strings.TrimRight(body, "\n") + "\n\n" + treeMarkerPrefix + tree + " -->"

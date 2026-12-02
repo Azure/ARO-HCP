@@ -646,6 +646,24 @@ func TestPublicationRetestsAFailingTreeOnce(t *testing.T) {
 		t.Fatalf("retest publication did not record the tree: %s", retested)
 	}
 
+	// A republish with unreadable CI preserves the marker.
+	unreadablePrior := ownedProposal()
+	unreadablePrior.Body = retested
+	unreadableGit := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
+	unreadablePublisher := &fakePublisher{open: []githublib.PullRequest{unreadablePrior}}
+	unreadable := newTestOptions(unreadableGit, unreadablePublisher, &bytes.Buffer{})
+	unreadable.ciFor = func(context.Context) (CIReader, error) { return nil, errors.New("api unavailable") }
+	if err := unreadable.Run(context.Background()); err != nil {
+		t.Fatalf("unreadable CI returned an error: %v", err)
+	}
+	if len(unreadableGit.pushes) != 1 || len(unreadablePublisher.published) != 1 {
+		t.Fatalf("unreadable CI pushed=%v published=%d", unreadableGit.pushes, len(unreadablePublisher.published))
+	}
+	retested = unreadablePublisher.published[0].Body
+	if !strings.Contains(retested, "<!-- image-updater-tree: same -->") {
+		t.Fatalf("unreadable CI erased the retest marker: %s", retested)
+	}
+
 	// Repeated failure on the same tree does not push again.
 	secondPrior := ownedProposal()
 	secondPrior.Body = retested
