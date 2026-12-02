@@ -770,6 +770,11 @@ resourceGroups:
         resourceGroup: kusto
         step: output
         name: kustoResourceId
+    - name: backendPrincipalId
+      input:
+        resourceGroup: service
+        step: cluster-output
+        name: backendPrincipalId
     - name: adminApiPrincipalId
       input:
         resourceGroup: service
