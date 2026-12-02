@@ -50,7 +50,7 @@
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": { "calcs": ["min"], "fields": "", "values": false },
         "textMode": "auto"
       },
       "pluginVersion": "11.6.9",
@@ -65,11 +65,17 @@
         }
       ],
       "title": "Safe To Autoscale",
+      "transformations": [
+        { "id": "seriesToRows", "options": {} },
+        { "id": "merge", "options": {} },
+        { "id": "organize", "options": { "excludeByName": { "Time": true, "Metric": true } } },
+        { "id": "reduce", "options": { "mode": "reduceFields", "reducers": ["min"] } }
+      ],
       "type": "stat"
     },
     {
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
-      "description": "Ready worker nodes across all NodePools, including fixed-size ones (summed across selected hosted clusters).",
+      "description": "Ready worker nodes across all NodePools, including fixed-size ones (summed across selected hosted clusters and regions).",
       "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [ { "color": "blue" } ] } }, "overrides": [] },
       "gridPos": { "h": 6, "w": 4, "x": 4, "y": 8 },
       "id": 3,
@@ -78,7 +84,7 @@
         "graphMode": "area",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": { "calcs": ["sum"], "fields": "", "values": false },
         "textMode": "auto"
       },
       "pluginVersion": "11.6.9",
@@ -93,11 +99,17 @@
         }
       ],
       "title": "Ready Nodes",
+      "transformations": [
+        { "id": "seriesToRows", "options": {} },
+        { "id": "merge", "options": {} },
+        { "id": "organize", "options": { "excludeByName": { "Time": true, "Metric": true } } },
+        { "id": "reduce", "options": { "mode": "reduceFields", "reducers": ["sum"] } }
+      ],
       "type": "stat"
     },
     {
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
-      "description": "Autoscaling ceiling: sum of the autoscaled NodePools' max sizes, capped by maxNodesTotal (summed across selected hosted clusters). Fixed-size NodePools are not included.",
+      "description": "Autoscaling ceiling: sum of the autoscaled NodePools' max sizes, capped by maxNodesTotal (summed across selected hosted clusters and regions). Fixed-size NodePools are not included.",
       "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [ { "color": "purple" } ] } }, "overrides": [] },
       "gridPos": { "h": 6, "w": 4, "x": 8, "y": 8 },
       "id": 4,
@@ -106,7 +118,7 @@
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": { "calcs": ["sum"], "fields": "", "values": false },
         "textMode": "auto"
       },
       "pluginVersion": "11.6.9",
@@ -121,6 +133,12 @@
         }
       ],
       "title": "Max Nodes (Ceiling)",
+      "transformations": [
+        { "id": "seriesToRows", "options": {} },
+        { "id": "merge", "options": {} },
+        { "id": "organize", "options": { "excludeByName": { "Time": true, "Metric": true } } },
+        { "id": "reduce", "options": { "mode": "reduceFields", "reducers": ["sum"] } }
+      ],
       "type": "stat"
     },
     {
@@ -134,7 +152,7 @@
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": { "calcs": ["sum"], "fields": "", "values": false },
         "textMode": "auto"
       },
       "pluginVersion": "11.6.9",
@@ -149,6 +167,12 @@
         }
       ],
       "title": "Autoscalers Missing Metrics",
+      "transformations": [
+        { "id": "seriesToRows", "options": {} },
+        { "id": "merge", "options": {} },
+        { "id": "organize", "options": { "excludeByName": { "Time": true, "Metric": true } } },
+        { "id": "reduce", "options": { "mode": "reduceFields", "reducers": ["sum"] } }
+      ],
       "type": "stat"
     },
     {
@@ -162,7 +186,7 @@
         "graphMode": "area",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": { "calcs": ["sum"], "fields": "", "values": false },
         "textMode": "auto"
       },
       "pluginVersion": "11.6.9",
@@ -177,6 +201,12 @@
         }
       ],
       "title": "Unschedulable Pods",
+      "transformations": [
+        { "id": "seriesToRows", "options": {} },
+        { "id": "merge", "options": {} },
+        { "id": "organize", "options": { "excludeByName": { "Time": true, "Metric": true } } },
+        { "id": "reduce", "options": { "mode": "reduceFields", "reducers": ["sum"] } }
+      ],
       "type": "stat"
     },
     {
@@ -190,7 +220,7 @@
         "graphMode": "area",
         "justifyMode": "auto",
         "orientation": "auto",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": { "calcs": ["sum"], "fields": "", "values": false },
         "textMode": "auto"
       },
       "pluginVersion": "11.6.9",
@@ -205,6 +235,12 @@
         }
       ],
       "title": "Pending Node Deletions",
+      "transformations": [
+        { "id": "seriesToRows", "options": {} },
+        { "id": "merge", "options": {} },
+        { "id": "organize", "options": { "excludeByName": { "Time": true, "Metric": true } } },
+        { "id": "reduce", "options": { "mode": "reduceFields", "reducers": ["sum"] } }
+      ],
       "type": "stat"
     },
     {
