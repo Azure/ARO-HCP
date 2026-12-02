@@ -62,7 +62,7 @@ tests:
         slo: cluster-autoscaler-health
       exp_annotations:
         summary: "ocm-dev-abc-cluster21-01: cluster autoscaler main loop stalled"
-        description: "The cluster autoscaler for hosted cluster ocm-dev-abc-cluster21-01 has not completed a main loop iteration in over 10 minutes, sustained for 15 minutes. The autoscaler pod is running but its control loop is wedged; no scaling is happening for this hosted cluster. Note: this alert only fires while the pod is running — a truly dead autoscaler pod produces no metric and requires separate absent-detection. This is an autoscaler malfunction, independent of the customer's autoscaling configuration."
+        description: "The cluster autoscaler for hosted cluster ocm-dev-abc-cluster21-01 has not completed a main loop iteration in over 10 minutes, sustained for 15 minutes. The autoscaler pod is running but its control loop is wedged; no scaling is happening for this hosted cluster. A down or crash-looping autoscaler pod is reported by UserJourneyClusterAutoscalerMetricsAbsent instead. This is an autoscaler malfunction, independent of the customer's autoscaling configuration."
         correlationId: 'UserJourneyClusterAutoscalerStalled/mgmt-1/ocm-dev-abc-cluster21-01'
         runbook_url: "https://aka.ms/arohcp-runbook-cluster-autoscaler"
 # ========================================

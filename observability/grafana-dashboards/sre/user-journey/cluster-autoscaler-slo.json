@@ -352,7 +352,7 @@
     },
     {
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
-      "description": "Seconds since the autoscaler main loop last ran, per hosted cluster. Sustained growth indicates a stalled (wedged-but-running) autoscaler. When the pod is down, this panel goes empty — absent-detection is a separate concern.",
+      "description": "Seconds since the autoscaler main loop last ran, per hosted cluster. Sustained growth indicates a stalled (wedged-but-running) autoscaler (UserJourneyClusterAutoscalerStalled). When the pod is down this panel goes empty; see Autoscaler Metric Availability (UserJourneyClusterAutoscalerMetricsAbsent).",
       "fieldConfig": {
         "defaults": {
           "color": { "mode": "palette-classic" },

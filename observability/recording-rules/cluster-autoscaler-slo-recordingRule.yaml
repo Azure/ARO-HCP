@@ -77,10 +77,10 @@ spec:
           )
         )
     # Seconds since the autoscaler's main loop last ran. A growing value means the
-    # control loop is wedged while the pod is still running. NOTE: when the
-    # autoscaler pod is down (or scaled to zero), the upstream metric disappears
-    # and this rule produces no series — it does NOT detect a dead pod. A
-    # separate absent-detection mechanism is needed for that case (follow-up).
+    # control loop is wedged while the pod is still running. When the pod is
+    # down (or scaled to zero) the upstream metric disappears and this rule
+    # produces no series; a down pod is detected through
+    # health:cluster_autoscaler:metrics_availability instead.
     - record: health:cluster_autoscaler:seconds_since_last_activity
       expr: |
         time()
