@@ -464,6 +464,7 @@
       {
         "current": {},
         "datasource": { "type": "prometheus", "uid": "$datasource" },
+        "allValue": ".*",
         "includeAll": true,
         "multi": true,
         "name": "cluster",
@@ -475,6 +476,7 @@
       {
         "current": {},
         "datasource": { "type": "prometheus", "uid": "$datasource" },
+        "allValue": ".*",
         "includeAll": true,
         "multi": true,
         "name": "namespace",
