@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -250,7 +251,7 @@ func (v *ValidatedReleaseOptions) Complete(_ context.Context) (*CompletedRelease
 				return releaseUpdater{updater: prepared}, nil
 			},
 			Renderer:  makeRenderer{repo: v.Repo, prebuilt: v.Prebuilt},
-			Publisher: publishCommand{headRepo: v.HeadRepo, token: token},
+			Publisher: publishCommand{headRepo: v.HeadRepo, token: token, log: os.Stderr},
 		},
 	}}, nil
 }
@@ -347,12 +348,17 @@ func (m makeRenderer) Render(ctx context.Context) error {
 type publishCommand struct {
 	headRepo string
 	token    publish.TokenSource
+	log      io.Writer
 }
 
 // Publish commits the bundle and reports its pull request URL and outcome.
 func (p publishCommand) Publish(ctx context.Context, input publish.Input) (string, release.Outcome, error) {
 	var receipt bytes.Buffer
-	options, err := publish.NewOptions(input, publish.WithToken(p.token), publish.WithWriter(&receipt))
+	log := p.log
+	if log == nil {
+		log = os.Stderr
+	}
+	options, err := publish.NewOptions(input, publish.WithToken(p.token), publish.WithWriter(&receipt), publish.WithLog(log))
 	if err != nil {
 		return "", release.Published, err
 	}
