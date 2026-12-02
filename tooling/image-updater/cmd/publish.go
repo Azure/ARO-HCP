@@ -16,7 +16,6 @@ package cmd
 
 import (
 	"errors"
-	"fmt"
 
 	"github.com/spf13/cobra"
 
@@ -67,9 +66,14 @@ func runPublish(cmd *cobra.Command, raw *options.RawPublishOptions) error {
 		return err
 	}
 
-	err = completed.Run(cmd.Context())
+	return publishResult(completed.Run(cmd.Context()))
+}
+
+// publishResult maps a publication outcome to the command result. A skipped
+// publication is logged by the publisher with its reason, so the command adds
+// no line that could contradict it.
+func publishResult(err error) error {
 	if errors.Is(err, publish.ErrUnchanged) {
-		fmt.Fprintln(cmd.ErrOrStderr(), "no publication needed: the branch already carries the change set")
 		return nil
 	}
 	return err
