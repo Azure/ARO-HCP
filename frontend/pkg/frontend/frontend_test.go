@@ -1415,3 +1415,18 @@ func newHTTPServer(ctx context.Context, f *Frontend, mockResourcesDBClient *core
 
 	return ts
 }
+
+func TestGetSubscriptionDifferences_QuotaID(t *testing.T) {
+	withQuotaID := func(quotaID *string) *coreapi.Subscription {
+		return &coreapi.Subscription{
+			State:      coreapi.SubscriptionStateRegistered,
+			Properties: &coreapi.SubscriptionProperties{QuotaId: quotaID},
+		}
+	}
+	quotaA := "FooOffer_2014-09-01"
+	quotaB := "BarOffer_2014-09-01"
+
+	assert.Empty(t, getSubscriptionDifferences(withQuotaID(&quotaA), withQuotaID(&quotaA)))
+	assert.Len(t, getSubscriptionDifferences(withQuotaID(&quotaA), withQuotaID(&quotaB)), 1)
+	assert.Len(t, getSubscriptionDifferences(withQuotaID(nil), withQuotaID(&quotaA)), 1)
+}
