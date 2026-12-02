@@ -107,8 +107,8 @@ did instead of leaving only transient log lines.
   --revision "$(git rev-parse HEAD)" \
   --branch main \
   --prebuilt \
-  --output "${ARTIFACT_DIR}/image-updater-summary.html" \
-  --json-output "${ARTIFACT_DIR}/image-updater-summary.json" \
+  --output "${ARTIFACT_DIR}/imgctl-summary.html" \
+  --json-output "${ARTIFACT_DIR}/imgctl-summary.json" \
   --body-output /tmp/image-updater-body.md \
   --job-url "${PROW_JOB_URL}"
 ```
