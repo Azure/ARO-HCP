@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package publish
+package gitops
 
 import (
 	"context"
@@ -59,13 +59,13 @@ func writeFile(t *testing.T, repository, name, content string) {
 func TestGitCommitStagesOnlyIntendedPaths(t *testing.T) {
 	repository := newRepository(t)
 	base := runGit(t, repository, "rev-parse", "HEAD")
-	ops := gitOpsFor(repository, "https://example.invalid/ARO-HCP.git", func(context.Context) (string, error) {
+	ops := New(repository, "https://example.invalid/ARO-HCP.git", func(context.Context) (string, error) {
 		return "", os.ErrPermission
 	})
 	writeFile(t, repository, "a.txt", "two\n")
 	writeFile(t, repository, "unrelated.txt", "noise\n")
 
-	committed, err := ops.commit(context.Background(), "chore: update", "bot", "bot@example.com", []string{"a.txt"})
+	committed, err := ops.Commit(context.Background(), "chore: update", "bot", "bot@example.com", []string{"a.txt"})
 	if err != nil {
 		t.Fatalf("commit() error = %v", err)
 	}
@@ -79,7 +79,7 @@ func TestGitCommitStagesOnlyIntendedPaths(t *testing.T) {
 	if status = runGit(t, repository, "status", "--porcelain"); strings.Contains(status, "a.txt") {
 		t.Errorf("intended file was left unstaged: %s", status)
 	}
-	files, err := ops.changedFiles(context.Background(), base)
+	files, err := ops.ChangedFiles(context.Background(), base)
 	if err != nil {
 		t.Fatalf("changedFiles() error = %v", err)
 	}
@@ -91,14 +91,14 @@ func TestGitCommitStagesOnlyIntendedPaths(t *testing.T) {
 // TestGitCommitRefusesPreStagedChanges covers the index guard.
 func TestGitCommitRefusesPreStagedChanges(t *testing.T) {
 	repository := newRepository(t)
-	ops := gitOpsFor(repository, "https://example.invalid/ARO-HCP.git", func(context.Context) (string, error) {
+	ops := New(repository, "https://example.invalid/ARO-HCP.git", func(context.Context) (string, error) {
 		return "", os.ErrPermission
 	})
 	writeFile(t, repository, "a.txt", "two\n")
 	writeFile(t, repository, "staged.txt", "noise\n")
 	runGit(t, repository, "add", "staged.txt")
 
-	_, err := ops.commit(context.Background(), "chore: update", "bot", "bot@example.com", []string{"a.txt"})
+	_, err := ops.Commit(context.Background(), "chore: update", "bot", "bot@example.com", []string{"a.txt"})
 	if err == nil || !strings.Contains(err.Error(), "already has staged changes") {
 		t.Fatalf("commit() error = %v, want a staged-index refusal", err)
 	}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 	automation "github.com/Azure/ARO-HCP/tooling/github"
+	"github.com/Azure/ARO-HCP/tooling/github/gitops"
 )
 
 // Native publication Git uses only a private repository and a caller-validated remote.
@@ -36,18 +37,14 @@ func (g nativePublicationGit) run(ctx context.Context, input []byte, args ...str
 
 // RemoteHead rejects missing, duplicate, malformed or mismatched advertised refs without displaying remote diagnostics.
 func (g nativePublicationGit) remoteHead(ctx context.Context, branch string) (string, error) {
-	output, err := g.run(ctx, nil, "ls-remote", "--heads", g.remote, "refs/heads/"+branch)
+	run := gitops.Runner(func(ctx context.Context, input []byte, args ...string) (string, error) {
+		return g.run(ctx, input, args...)
+	})
+	tip, err := gitops.RemoteTip(ctx, run, g.remote, branch)
 	if err != nil {
-		return "", fmt.Errorf("read remote publication branch failed")
+		return "", fmt.Errorf("read remote publication branch failed: %w", err)
 	}
-	if output == "" {
-		return "", nil
-	}
-	fields := strings.Fields(output)
-	if len(fields) != 2 || !nativeSHA.MatchString(fields[0]) || fields[1] != "refs/heads/"+branch {
-		return "", fmt.Errorf("ambiguous remote publication branch")
-	}
-	return fields[0], nil
+	return tip, nil
 }
 
 // Fetch downloads exact refs into the private object database without hooks or local configuration.
