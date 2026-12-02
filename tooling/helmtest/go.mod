@@ -1,6 +1,6 @@
 module github.com/Azure/ARO-HCP/tooling/helmtest
 
-go 1.26.0
+go 1.26.11
 
 require (
 	github.com/Azure/ARO-Tools/config v0.0.0-20261119152653-bc31149d518c
