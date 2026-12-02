@@ -482,7 +482,7 @@ defaults:
     image:
       registry: quay.io
       repository: redhat-services-prod/crt-redhat-acm-tenant/hypershift/hypershift-operator
-      digest: sha256:072e0d3c32bd77a680a677803d2960e063e6f2a52c0b83ac94f30ded1506a1f8 # 91a6ebb766f9873bb65e7c5c516aec539070e7d7 (2026-12-02 01:17)
+      digest: sha256:dc136c9beba7c3151fb0350ea6639e0968a5746eb238670c213d285c4960806c # 16401e8a35d40bc66cc077206f5cdb27fb4fece1 (2026-12-02 19:17)
     namespace: hypershift
     additionalInstallArg: '--enable-cpo-overrides --disable-capi-migration'
     # By default we set it to empty as this tag is only required for msft environments. We override
