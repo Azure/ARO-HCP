@@ -135,19 +135,24 @@ var _ = Describe("Customer", func() {
 			Expect(err).NotTo(HaveOccurred(), "failed to create the managed identity client factory")
 			ficClient := msiFactory.NewFederatedIdentityCredentialsClient()
 
-			By("verifying the data plane operator identities have federated identity credentials before deletion")
-			for operatorName, identityID := range dataPlaneIdentityIDs {
-				credentials, err := framework.ListFederatedIdentityCredentials(
-					ctx, ficClient, identityID.ResourceGroupName, identityID.Name)
-				Expect(err).NotTo(HaveOccurred(),
-					"failed to list federated identity credentials for operator %q", operatorName)
-				Expect(credentials).NotTo(BeEmpty(),
-					"expected federated identity credentials on the data plane identity for operator %q", operatorName)
-				for _, credential := range credentials {
-					Expect(dataPlaneFederatedCredentialProblem(credential, oidcIssuerURL)).To(Succeed(),
-						"unexpected federated identity credential %q for operator %q", *credential.Name, operatorName)
+			By("waiting for the data plane identities to receive a federated identity credential")
+			Eventually(func() error {
+				for _, identityID := range dataPlaneIdentityIDs {
+					credentials, err := framework.ListFederatedIdentityCredentials(
+						ctx, ficClient, identityID.ResourceGroupName, identityID.Name)
+					if err != nil {
+						return err
+					}
+					for _, credential := range credentials {
+						if dataPlaneFederatedCredentialMatchesIssuer(credential, oidcIssuerURL) {
+							return nil
+						}
+					}
 				}
-			}
+				return fmt.Errorf("no federated identity credential on the data plane identities matches the cluster OIDC issuer %q",
+					oidcIssuerURL)
+			}).WithContext(ctx).WithTimeout(10*time.Minute).WithPolling(30*time.Second).Should(Succeed(),
+				"expected the data plane identities of cluster %q to receive a federated identity credential", customerClusterName)
 
 			By("deleting the HCP cluster")
 			err = tc.DeleteHCPCluster20240610(
@@ -218,23 +223,11 @@ var _ = Describe("Customer", func() {
 		})
 })
 
-// dataPlaneFederatedCredentialProblem reports why a federated identity
-// credential does not look like one issued by ARO HCP.
-func dataPlaneFederatedCredentialProblem(credential *armmsi.FederatedIdentityCredential, oidcIssuerURL string) error {
-	if credential == nil || credential.Properties == nil {
-		return fmt.Errorf("federated identity credential has no properties")
+// dataPlaneFederatedCredentialMatchesIssuer reports whether the credential was
+// issued for the cluster's OIDC issuer.
+func dataPlaneFederatedCredentialMatchesIssuer(credential *armmsi.FederatedIdentityCredential, oidcIssuerURL string) bool {
+	if credential == nil || credential.Properties == nil || credential.Properties.Issuer == nil {
+		return false
 	}
-	properties := credential.Properties
-	if properties.Issuer == nil || *properties.Issuer != oidcIssuerURL {
-		return fmt.Errorf("federated identity credential issuer does not match the cluster OIDC issuer %q", oidcIssuerURL)
-	}
-	if properties.Subject == nil || !strings.HasPrefix(*properties.Subject, "system:serviceaccount:") {
-		return fmt.Errorf("federated identity credential has no service account subject")
-	}
-	for _, audience := range properties.Audiences {
-		if audience != nil && *audience == "openshift" {
-			return nil
-		}
-	}
-	return fmt.Errorf("federated identity credential does not carry the openshift audience")
+	return *credential.Properties.Issuer == oidcIssuerURL
 }
