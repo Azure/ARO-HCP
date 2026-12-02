@@ -135,6 +135,8 @@ github.com/Azure/ARO-Tools/tools/cmdutils
 ## explicit; go 1.25.0
 github.com/Azure/ARO-Tools/tools/grafanactl/cmd/base
 github.com/Azure/ARO-Tools/tools/grafanactl/cmd/clean
+github.com/Azure/ARO-Tools/tools/grafanactl/cmd/dashboard
+github.com/Azure/ARO-Tools/tools/grafanactl/cmd/folder
 github.com/Azure/ARO-Tools/tools/grafanactl/cmd/list
 github.com/Azure/ARO-Tools/tools/grafanactl/cmd/manage
 github.com/Azure/ARO-Tools/tools/grafanactl/cmd/modify
