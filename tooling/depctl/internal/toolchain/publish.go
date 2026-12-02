@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go/version"
 	"os"
 	"regexp"
 
@@ -25,28 +26,71 @@ func ReadPublicationPlan(path string) (Plan, error) {
 	if err := json.Unmarshal(data, &plan); err != nil {
 		return plan, fmt.Errorf("decode readiness evidence: %w", err)
 	}
-	if plan.Schema != 1 || plan.Status != "ready" || plan.Repo != Repository || !publicationSHA.MatchString(plan.BaseSHA) || !patchVersion.MatchString("go"+plan.Target) {
+	maintenance := plan.Status == "blocked" && len(plan.OverlappingPRs) == 1
+	if plan.Schema != 1 || plan.Repo != Repository || !publicationSHA.MatchString(plan.BaseSHA) || !patchVersion.MatchString("go"+plan.Target) ||
+		plan.Status != "ready" && !maintenance {
 		return plan, fmt.Errorf("invalid publication readiness evidence")
 	}
 	return plan, nil
 }
 
-// RecheckPublication verifies the candidate, exact base, duplicate inventory, and draft notification policy.
+// RecheckPublication verifies the candidate and whether it is still needed and safe to publish.
 func RecheckPublication(ctx context.Context, root string, plan Plan) error {
 	if _, _, err := PublicationCandidate(ctx, root, plan); err != nil {
 		return fmt.Errorf("recheck Go upgrade candidate: %w", err)
 	}
-	if err := verifyDefaultHead(ctx, plan.Repo, plan.BaseSHA); err != nil {
-		return err
+	_, err := checkPublicationReadiness(ctx, plan)
+	return err
+}
+
+// Checks the live target version and duplicate inventory, returning the checked base SHA.
+func checkPublicationReadiness(ctx context.Context, plan Plan) (string, error) {
+	base, err := defaultHead(ctx, plan.Repo)
+	if err != nil {
+		return "", fmt.Errorf("resolve current publication base: %w", err)
+	}
+	if err := checkPublicationBase(ctx, plan, base); err != nil {
+		return "", err
 	}
 	open, err := openUpgrades(ctx, plan.Repo)
 	if err != nil {
-		return fmt.Errorf("recheck automated Go upgrade proposals: %w", err)
+		return "", fmt.Errorf("recheck automated Go upgrade proposals: %w", err)
 	}
 	if len(open) > 0 {
-		return blockedf("automated Go upgrade PR #%d is already open", open[0].Number)
+		return "", blockedf("automated Go upgrade PR #%d is already open", open[0].Number)
 	}
-	return draftNotificationsSafe(ctx)
+	return base, nil
+}
+
+// Checks the workspace compiler requirement at an immutable base not already trusted by the plan.
+func checkPublicationBase(ctx context.Context, plan Plan, base string) error {
+	if base == plan.BaseSHA {
+		return nil
+	}
+	body, err := readGitHubFile(ctx, plan.Repo, "go.work", base)
+	if err != nil {
+		return fmt.Errorf("read workspace compiler directives at %s: %w", base, err)
+	}
+	return checkPublicationTarget(body, plan.Target)
+}
+
+// Blocks a candidate when main already requires its target Go version or newer.
+func checkPublicationTarget(body, target string) error {
+	workspace, err := parseWorkspaceVersion([]byte(body))
+	if err != nil {
+		return fmt.Errorf("inspect current workspace version: %w", err)
+	}
+	current := "go" + stableDirectiveVersion(workspace.Go)
+	if !version.IsValid(current) {
+		return fmt.Errorf("missing or invalid Go version in current go.work")
+	}
+	if version.Compare(current, "go"+target) >= 0 {
+		return blockedf("main already requires Go %s", workspace.Go)
+	}
+	if version.Compare(workspace.Toolchain, "go"+target) > 0 {
+		return blockedf("main already requests newer toolchain %s", workspace.Toolchain)
+	}
+	return nil
 }
 
 // PublicationCandidate checks the candidate is one clean commit on the exact trusted base.

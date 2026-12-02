@@ -17,7 +17,7 @@ import (
 	automation "github.com/Azure/ARO-HCP/tooling/github"
 )
 
-// PublishDraft pushes the validated candidate and verifies the resulting owned draft.
+// PublishDraft pushes the prepared candidate and verifies the owned pull request is ready for review.
 func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeToken string) (automation.Receipt, error) {
 	var empty automation.Receipt
 	if readToken == "" || writeToken == "" || readToken == writeToken {
@@ -27,17 +27,8 @@ func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeT
 	if err != nil {
 		return empty, err
 	}
-	if err := verifyDefaultHead(ctx, plan.Repo, plan.BaseSHA); err != nil {
-		return empty, err
-	}
-	open, err := openUpgrades(ctx, plan.Repo)
+	base, err := checkPublicationReadiness(ctx, plan)
 	if err != nil {
-		return empty, fmt.Errorf("check for duplicate automated Go drafts: %w", err)
-	}
-	if len(open) != 0 {
-		return empty, blockedf("automated Go upgrade PR #%d is already open", open[0].Number)
-	}
-	if err := draftNotificationsSafe(ctx); err != nil {
 		return empty, err
 	}
 	transport := &http.Client{Timeout: time.Minute}
@@ -61,26 +52,27 @@ func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeT
 		return empty, fmt.Errorf("open publication checkout: %w", err)
 	}
 	marker := "<!-- depctl-go-toolchain:" + plan.Target + " -->"
+	checkedBases := map[string]bool{base: true}
 	receipt, err := publishPushedCandidate(ctx, repo, "https://github.com/"+plan.Repo+".git", api, client.Publish, automation.PublicationRequest{
 		HeadRepository: plan.Repo, HeadRef: branch, ExpectedHead: head, BaseRef: "main", ExpectedBase: plan.BaseSHA,
-		Actor: goUpgradeActor, Marker: marker, Title: "fix(toolchain): bump Go to " + plan.Target,
-		Body:          "### What\n\nBumps the Go compiler pins to " + plan.Target + ".\n\n### Testing\n\nThe candidate passes regeneration and repository checks with the target compiler.\n\n" + marker,
+		AllowBaseAdvance: true,
+		ValidateCreateBase: func(ctx context.Context, base string) error {
+			if checkedBases[base] {
+				return nil
+			}
+			if err := checkPublicationBase(ctx, plan, base); err != nil {
+				return err
+			}
+			checkedBases[base] = true
+			return nil
+		},
+		ReadyForReview: true,
+		Actor:          goUpgradeActor, Marker: marker, Title: "fix(toolchain): bump Go to " + plan.Target,
+		Body:          "### What\n\nBumps the Go compiler pins to " + plan.Target + ".\n\n### Testing\n\nProw checks the bump before merge.\n\n" + marker,
 		ExpectedFiles: paths,
 	})
 	if err != nil {
-		return receipt, fmt.Errorf("publish and verify draft: %w", err)
-	}
-	pull, _, err := api.PullRequests.Get(ctx, "Azure", "ARO-HCP", receipt.Number)
-	if err != nil {
-		return receipt, fmt.Errorf("check draft reviewers: %w: %w", automation.ErrIndeterminate, err)
-	}
-	if !pull.GetDraft() || len(pull.RequestedTeams) != 0 {
-		return receipt, fmt.Errorf("published proposal is not an unassigned draft: %w", automation.ErrIndeterminate)
-	}
-	for _, reviewer := range pull.RequestedReviewers {
-		if reviewer.GetType() != "Bot" {
-			return receipt, fmt.Errorf("published draft has a human reviewer request: %w", automation.ErrIndeterminate)
-		}
+		return receipt, fmt.Errorf("publish and verify Go toolchain PR: %w", err)
 	}
 	return receipt, nil
 }

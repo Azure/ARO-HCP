@@ -21,6 +21,29 @@ import (
 	automation "github.com/Azure/ARO-HCP/tooling/github"
 )
 
+func TestPublicationRejectsSupersededGoPatch(t *testing.T) {
+	for _, tt := range []struct {
+		name, workspace string
+		blocked         bool
+		invalid         bool
+	}{
+		{name: "unrelated main updates", workspace: "go 1.26.0\n\nuse ./tooling/depctl\n"},
+		{name: "target compiler present but Go directive still needs bump", workspace: "go 1.26.0\n\ntoolchain go1.26.11\n"},
+		{name: "patch already merged", workspace: "go 1.26.11\n", blocked: true},
+		{name: "higher patch merged", workspace: "go 1.26.12\n", blocked: true},
+		{name: "new Go release line", workspace: "go 1.27\n", blocked: true},
+		{name: "newer explicit toolchain", workspace: "go 1.26.0\n\ntoolchain go1.26.12\n", blocked: true},
+		{name: "missing compiler evidence", workspace: "use ./tooling/depctl\n", invalid: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkPublicationTarget(tt.workspace, "1.26.11")
+			if (err != nil) != (tt.blocked || tt.invalid) || errors.Is(err, ErrBlocked) != tt.blocked {
+				t.Fatalf("publication version check = %v, want blocked=%t invalid=%t", err, tt.blocked, tt.invalid)
+			}
+		})
+	}
+}
+
 func TestPublishPushedCandidateRecoversFromCreateFailure(t *testing.T) {
 	for _, test := range []struct{ name, pulls string }{
 		{"retry can recreate orphaned ref", `[]`},

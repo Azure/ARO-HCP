@@ -29,7 +29,7 @@ import (
 
 // PublicationRequest describes a caller-prepared, already-pushed branch. Publish never changes Git refs.
 // HeadRepository is the exact source repository, including a fork when publishing across repositories.
-// ExpectedBase is the required base branch tip, checked read-only before and after publication.
+// ExpectedBase is the required base branch tip unless AllowBaseAdvance is set.
 // Marker must be an exact standalone HTML comment owned by the caller, not a substring of another marker.
 // Existing proposals retain their readiness; new proposals default to drafts.
 type PublicationRequest struct {
@@ -43,8 +43,13 @@ type PublicationRequest struct {
 	ExpectedHead   string
 	BaseRef        string
 	ExpectedBase   string
-	Actor          string
-	Marker         string
+	// AllowBaseAdvance accepts a target tip that still contains ExpectedBase.
+	AllowBaseAdvance bool
+	Actor            string
+	Marker           string
+	// ValidateCreateBase optionally checks the immutable base SHA just before each create attempt.
+	// It is not used for updates or to verify a proposal that already exists.
+	ValidateCreateBase func(context.Context, string) error
 	// PreviousMarker authorizes the exact prior marker during an ownership-preserving update only.
 	// Post-write verification always requires Marker and the new exact body.
 	PreviousMarker string
@@ -79,20 +84,29 @@ func (c *Client) branchHead(ctx context.Context, repository, ref string) (string
 	return v.GetCommit().GetSHA(), nil
 }
 
-// PublicationHeads checks the caller's prepared branch and explicit read-only base expectation.
-func (c *Client) publicationHeads(ctx context.Context, r PublicationRequest) error {
+// PublicationHeads checks the exact source tip and returns the base tip after checking its history.
+func (c *Client) publicationHeads(ctx context.Context, r PublicationRequest) (string, error) {
 	head, err := c.branchHead(ctx, r.HeadRepository, r.HeadRef)
 	if err != nil {
-		return err
+		return "", err
+	}
+	if head != r.ExpectedHead {
+		return "", ErrConflict
 	}
 	base, err := c.branchHead(ctx, c.owner+"/"+c.repo, r.BaseRef)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if head != r.ExpectedHead || base != r.ExpectedBase {
-		return ErrConflict
+	if base == r.ExpectedBase {
+		return base, nil
 	}
-	return nil
+	if !r.AllowBaseAdvance {
+		return "", ErrConflict
+	}
+	if err := c.BaseContains(ctx, base, r.ExpectedBase); err != nil {
+		return "", fmt.Errorf("check publication base ancestry: %w", err)
+	}
+	return base, nil
 }
 
 // OwnedPulls inventories all open proposals before selecting an exact owned identity.
@@ -306,7 +320,7 @@ func (c *Client) verifyFiles(ctx context.Context, number int, expected []string)
 // Publish finds, creates or updates exactly one owned proposal and verifies all remote evidence.
 // Only transient create errors are retried, after checking for an existing proposal and rechecking refs.
 // Concurrent publishers require external serialization.
-// GitHub cannot atomically condition PR metadata writes on the head or current text.
+// GitHub cannot atomically condition PR writes on the branch tips or current text.
 func (c *Client) Publish(ctx context.Context, r PublicationRequest) (Receipt, error) {
 	receipt := Receipt{RequestedHead: r.ExpectedHead, Outcome: "not-applicable"}
 	if err := c.validatePublication(r); err != nil {
@@ -320,7 +334,7 @@ func (c *Client) Publish(ctx context.Context, r PublicationRequest) (Receipt, er
 		return receipt, ErrConflict
 	}
 	receipt.Author = actor
-	if err = c.publicationHeads(ctx, r); err != nil {
+	if _, err := c.publicationHeads(ctx, r); err != nil {
 		return receipt, err
 	}
 	owned, err := c.ownedPulls(ctx, r)
@@ -338,8 +352,14 @@ func (c *Client) Publish(ctx context.Context, r PublicationRequest) (Receipt, er
 			return receipt, err
 		}
 	}
-	if err = c.publicationHeads(ctx, r); err != nil {
+	base, err := c.publicationHeads(ctx, r)
+	if err != nil {
 		return receipt, err
+	}
+	if prior == nil && r.ValidateCreateBase != nil {
+		if err := r.ValidateCreateBase(ctx, base); err != nil {
+			return receipt, fmt.Errorf("validate base %s before creating proposal: %w", base, err)
+		}
 	}
 	receipt.Outcome = "requested"
 	if prior == nil {
@@ -385,7 +405,7 @@ func (c *Client) Publish(ctx context.Context, r PublicationRequest) (Receipt, er
 		receipt.Outcome = "indeterminate"
 		return receipt, indeterminate("verify proposal files", err)
 	}
-	if err = c.publicationHeads(ctx, r); err != nil {
+	if _, err := c.publicationHeads(ctx, r); err != nil {
 		receipt.Outcome = "indeterminate"
 		return receipt, indeterminate("verify publication branch heads", err)
 	}
@@ -453,8 +473,14 @@ func (c *Client) createProposal(ctx context.Context, r PublicationRequest) (int,
 		if attempt == maxRetries {
 			return 0, indeterminate("create proposal", err)
 		}
-		if err := c.publicationHeads(ctx, r); err != nil {
+		base, err := c.publicationHeads(ctx, r)
+		if err != nil {
 			return 0, indeterminate("recheck refs before retrying proposal creation", err)
+		}
+		if r.ValidateCreateBase != nil {
+			if err := r.ValidateCreateBase(ctx, base); err != nil {
+				return 0, indeterminate("validate base "+base+" before retrying proposal creation", err)
+			}
 		}
 	}
 }
