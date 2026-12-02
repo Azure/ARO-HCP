@@ -220,6 +220,34 @@ func TestAssessEligibleReleaseRequiresGreenRequiredChecks(t *testing.T) {
 	}
 }
 
+// TestAssessEligibleReleaseUsesNormalizedRequiredGate covers mixed-case status contexts.
+func TestAssessEligibleReleaseUsesNormalizedRequiredGate(t *testing.T) {
+	pull := robotToolPull()
+	pull.Labels = append(pull.Labels, HoldLabel)
+	snapshot := forge.Snapshot{
+		Pull:    pull,
+		Commits: []string{headSHA},
+		Comments: []forge.Comment{{
+			ID: 1, Author: MergeBot,
+			Body:      "/hold\n\nRevision " + headSHA + " was retested 3 times: holding\n",
+			CreatedAt: timeFixture, UpdatedAt: timeFixture,
+		}},
+		HoldEvents: []forge.HoldEvent{{ID: 1, Event: "labeled", Actor: ProwBot, CreatedAt: timeFixture}},
+		Statuses: []forge.Status{
+			{ID: 1, Context: "ci/pipeline-gate", State: "success", CreatedAt: timeFixture},
+			{ID: 2, Context: "CI/Pipeline-Gate", State: "success", CreatedAt: timeLater},
+			{ID: 3, Context: "ci/prow/e2e-parallel", State: "success", CreatedAt: timeFixture},
+		},
+	}
+	decision, err := Assess("Azure/ARO-HCP", pull.Number, headSHA, snapshot)
+	if err != nil {
+		t.Fatalf("Assess() error = %v", err)
+	}
+	if !decision.CanReleaseHold || decision.ReleaseStatus != ReleaseEligible {
+		t.Fatalf("mixed-case gate blocked release: %+v (%v)", decision.ReleaseStatus, decision.ReleaseBlockers)
+	}
+}
+
 func TestAssessConsumesPerHeadRecoveryBudget(t *testing.T) {
 	pull := robotToolPull()
 	pull.Labels = append(pull.Labels, HoldLabel)

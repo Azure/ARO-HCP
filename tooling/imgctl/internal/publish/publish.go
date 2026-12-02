@@ -29,6 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
+	"github.com/Azure/ARO-HCP/tooling/github/eligibility"
 )
 
 // errNoChanges reports a run whose commit does not differ from the base branch.
@@ -251,7 +252,7 @@ func (o *Options) writeReceipt(receipt githublib.Receipt) error {
 // the whole tree keeps a moved base from forcing a republish; Prow tests the
 // merge with the current base. Unknown evidence republishes.
 func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip string, files []string, prior *githublib.PullRequest) (decision, error) {
-	if held(prior.Labels) {
+	if eligibility.HeldLabel(prior.Labels) {
 		fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
 		return decision{skip: true, held: true}, nil
 	}
@@ -283,7 +284,7 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip strin
 		fmt.Fprintf(o.log, "publish: cannot read the checks of %s (%v), republishing\n", prior.HeadSHA, err)
 		return decision{sameFiles: true}, nil
 	}
-	if failed := failingChecks(ci); len(failed) > 0 {
+	if failed := eligibility.FailingChecks(ci); len(failed) > 0 {
 		if hasHeadMarker(prior.Body, prior.HeadSHA) {
 			fmt.Fprintf(o.log, "publish: %s already retested this head, leaving it for a human: %s\n", o.input.Branch, strings.Join(failed, ", "))
 			return decision{skip: true}, nil
@@ -293,33 +294,6 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip strin
 	}
 	fmt.Fprintf(o.log, "publish: %s already carries the change set with healthy checks, skipping\n", o.input.Branch)
 	return decision{skip: true, sameFiles: true}, nil
-}
-
-// failingChecks lists checks and statuses that need a retest, using the newest
-// status per context because the API returns the complete history.
-func failingChecks(ci githublib.CommitCI) []string {
-	latest := make(map[string]githublib.Status, len(ci.Statuses))
-	for _, status := range ci.Statuses {
-		// GitHub defines the status context case-insensitively.
-		key := strings.ToLower(status.Context)
-		current, seen := latest[key]
-		if !seen || status.CreatedAt > current.CreatedAt || (status.CreatedAt == current.CreatedAt && status.ID > current.ID) {
-			latest[key] = status
-		}
-	}
-	var failed []string
-	for _, status := range latest {
-		if status.State == "failure" || status.State == "error" {
-			failed = append(failed, "status/"+status.Context)
-		}
-	}
-	for _, check := range ci.Checks {
-		switch check.Conclusion {
-		case "failure", "cancelled", "timed_out", "action_required", "startup_failure":
-			failed = append(failed, "check/"+check.Name)
-		}
-	}
-	return failed
 }
 
 // publishWithRetry retries pre-write conflicts while GitHub catches up with the pushed branch.
@@ -490,14 +464,4 @@ func sortedPaths(paths []string) []string {
 	sorted := append([]string{}, paths...)
 	sort.Strings(sorted)
 	return sorted
-}
-
-// held reports whether a do-not-merge label protects the proposal.
-func held(labels []string) bool {
-	for _, label := range labels {
-		if strings.HasPrefix(label, "do-not-merge/") {
-			return true
-		}
-	}
-	return false
 }

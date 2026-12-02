@@ -25,14 +25,16 @@ import (
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/model"
+	automation "github.com/Azure/ARO-HCP/tooling/github"
+	"github.com/Azure/ARO-HCP/tooling/github/eligibility"
 )
 
 // Maintenance constants preserved from the current automation.
 const (
-	Robot     = "aro-hcp-robot[bot]"
-	MergeBot  = "openshift-merge-bot[bot]"
-	ProwBot   = "openshift-ci[bot]"
-	HoldLabel = "do-not-merge/hold"
+	Robot     = eligibility.Robot
+	MergeBot  = eligibility.MergeBot
+	ProwBot   = eligibility.ProwBot
+	HoldLabel = eligibility.HoldLabel
 
 	UpgradeTitle    = "chore(gh-aw): [auto] upgrade agentic workflows (AROSLSRE-2267)"
 	DependencyTitle = "fix(deps): "
@@ -62,14 +64,11 @@ const (
 )
 
 var (
-	shaPattern       = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	retryHoldPattern = regexp.MustCompile(`^/hold\s*\n\s*\nRevision ([0-9a-f]{40}) was retested ([1-9][0-9]*) times: holding\s*$`)
-	holdCommand      = regexp.MustCompile(`(?im)^/hold(?:\s.*)?$`)
-	cancelCommand    = regexp.MustCompile(`(?im)^/(?:remove-hold|hold\s+cancel|unhold)(?:\s.*)?$`)
-	upgradeBranch    = regexp.MustCompile(`^upgrade-agentic-workflows-[A-Za-z0-9_-]+$`)
-	anyURL           = regexp.MustCompile(`https://[^\s)<>]+`)
-	requiredChecks   = []string{"ci/pipeline-gate", "ci/prow/e2e-parallel"}
-	failingStates    = map[string]bool{
+	shaPattern     = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	upgradeBranch  = regexp.MustCompile(`^upgrade-agentic-workflows-[A-Za-z0-9_-]+$`)
+	anyURL         = regexp.MustCompile(`https://[^\s)<>]+`)
+	requiredChecks = []string{"ci/pipeline-gate", "ci/prow/e2e-parallel"}
+	failingStates  = map[string]bool{
 		"failure": true, "error": true, "timed_out": true, "cancelled": true,
 		"action_required": true, "startup_failure": true,
 	}
@@ -104,95 +103,32 @@ func OwnedKind(pull PullRequest, repository string) (string, error) {
 	return "", nil
 }
 
-// ActiveHolds replays hold and cancel commands in chronological order.
-//
-// A cancellation clears the author's own holds, and the two trusted bots may
-// clear an evidenced merge-bot retry hold. Any other cross-author cancellation
-// is ignored, so a bot cannot release a human hold.
+// ActiveHolds delegates hold replay to the shared eligibility policy.
 func ActiveHolds(comments []forge.Comment, commits map[string]bool) ([]model.ActiveHold, bool, error) {
-	seen := map[int]forge.Comment{}
-	ordered := make([]forge.Comment, 0, len(comments))
-	for _, comment := range comments {
-		if comment.ID <= 0 {
-			return nil, false, fmt.Errorf("%w: comment identity is missing", forge.ErrEvidenceIncomplete)
-		}
-		if existing, duplicate := seen[comment.ID]; duplicate {
-			if existing != comment {
-				return nil, false, errors.New("conflicting duplicate comment evidence")
-			}
-			continue
-		}
-		seen[comment.ID] = comment
-		ordered = append(ordered, comment)
+	converted := make([]automation.Comment, len(comments))
+	for index, comment := range comments {
+		converted[index] = automation.Comment(comment)
 	}
-	sort.SliceStable(ordered, func(left, right int) bool {
-		leftTime, err := parseTime(ordered[left].CreatedAt)
-		if err != nil {
-			return false
-		}
-		rightTime, err := parseTime(ordered[right].CreatedAt)
-		if err != nil {
-			return true
-		}
-		if leftTime.Equal(rightTime) {
-			return ordered[left].ID < ordered[right].ID
-		}
-		return leftTime.Before(rightTime)
-	})
-	var active []model.ActiveHold
-	cancellationPending := false
-	for _, comment := range ordered {
-		if _, err := parseTime(comment.CreatedAt); err != nil {
-			return nil, false, err
-		}
-		command := ""
-		switch {
-		case cancelCommand.MatchString(comment.Body):
-			command = "cancel"
-		case holdCommand.MatchString(comment.Body):
-			command = "hold"
-		}
-		if command == "" {
-			continue
-		}
-		if comment.Author == "" {
-			return nil, false, fmt.Errorf("%w: hold command author is unavailable", forge.ErrEvidenceIncomplete)
-		}
-		edited, err := isEdited(comment)
-		if err != nil {
-			return nil, false, err
-		}
-		retry := retryHoldPattern.FindStringSubmatch(comment.Body)
-		knownRetry := comment.Author == MergeBot && !edited && command == "hold" &&
-			retry != nil && commits[retry[1]]
-		if command == "cancel" && !edited {
-			remaining := make([]model.ActiveHold, 0, len(active))
-			for _, hold := range active {
-				own := hold.Author == comment.Author
-				botRetry := (comment.Author == Robot || comment.Author == MergeBot) && hold.Kind == "retry-exhaustion"
-				if own || botRetry {
-					cancellationPending = cancellationPending || botRetry
-					continue
-				}
-				remaining = append(remaining, hold)
-			}
-			active = remaining
-			continue
-		}
-		kind := "human"
-		switch {
-		case knownRetry:
-			kind = "retry-exhaustion"
-		case comment.Author == Robot || comment.Author == MergeBot || edited:
-			kind = "unexplained"
-		}
-		hold := model.ActiveHold{CommentID: comment.ID, Author: comment.Author, Kind: kind}
-		if knownRetry {
-			hold.SHA = retry[1]
-		}
-		active = append(active, hold)
+	holds, pending, err := eligibility.ActiveHolds(converted, commits)
+	if err != nil {
+		return nil, false, eligibilityError(err)
 	}
-	return active, cancellationPending && len(active) == 0, nil
+	active := make([]model.ActiveHold, len(holds))
+	for index, hold := range holds {
+		active[index] = model.ActiveHold{CommentID: hold.CommentID, Author: hold.Author, Kind: hold.Kind, SHA: hold.SHA}
+	}
+	return active, pending, nil
+}
+
+// eligibilityError maps shared evidence failures onto the depctl boundary.
+func eligibilityError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, eligibility.ErrEvidenceIncomplete) {
+		return fmt.Errorf("%w: %v", forge.ErrEvidenceIncomplete, err)
+	}
+	return err
 }
 
 // CIEvidence requires positive non-Tide CI and rejects failing, pending or
@@ -200,31 +136,20 @@ func ActiveHolds(comments []forge.Comment, commits map[string]bool) ([]model.Act
 // Requires positive non-Tide CI and rejects failing, pending or
 // unknown current-head evidence.
 func CIEvidence(statuses []forge.Status, checks []forge.Check, expectedHead string) (model.CIEvidence, error) {
-	latest := map[string]forge.Status{}
-	for _, status := range statuses {
+	converted := make([]automation.Status, len(statuses))
+	for index, status := range statuses {
 		if status.Context == "" {
 			return model.CIEvidence{}, fmt.Errorf("%w: status context is missing", forge.ErrEvidenceIncomplete)
 		}
 		if status.ID <= 0 {
 			return model.CIEvidence{}, fmt.Errorf("%w: status identity is missing", forge.ErrEvidenceIncomplete)
 		}
-		created, err := parseTime(status.CreatedAt)
-		if err != nil {
+		if _, err := parseTime(status.CreatedAt); err != nil {
 			return model.CIEvidence{}, err
 		}
-		existing, ok := latest[status.Context]
-		if !ok {
-			latest[status.Context] = status
-			continue
-		}
-		existingTime, err := parseTime(existing.CreatedAt)
-		if err != nil {
-			return model.CIEvidence{}, err
-		}
-		if created.After(existingTime) || (created.Equal(existingTime) && status.ID > existing.ID) {
-			latest[status.Context] = status
-		}
+		converted[index] = automation.Status(status)
 	}
+	latest := eligibility.LatestStatuses(converted)
 	evidence := model.CIEvidence{}
 	positive := map[string]bool{}
 	for _, status := range latest {
@@ -232,7 +157,9 @@ func CIEvidence(statuses []forge.Status, checks []forge.Check, expectedHead stri
 			continue
 		}
 		if status.State == "success" {
-			positive[status.Context] = true
+			// Status contexts are case-insensitive, so required-gate lookups use
+			// the normalized key. Check-run names stay exact.
+			positive[strings.ToLower(status.Context)] = true
 			continue
 		}
 		evidence.Blocked = append(evidence.Blocked, model.BlockedCheck{
@@ -274,42 +201,14 @@ func CIEvidence(statuses []forge.Status, checks []forge.Check, expectedHead stri
 	return evidence, nil
 }
 
-// TrustedHoldLabel reports whether the current hold label was set by a trusted
-// Prow controller, using the latest label event.
-// Reports whether the current hold label was set by a trusted
-// Prow controller, using the latest label event.
+// TrustedHoldLabel delegates hold-label provenance to the shared eligibility policy.
 func TrustedHoldLabel(events []forge.HoldEvent) (bool, error) {
-	if len(events) == 0 {
-		return false, nil
+	converted := make([]automation.HoldEvent, len(events))
+	for index, event := range events {
+		converted[index] = automation.HoldEvent(event)
 	}
-	type recorded struct {
-		event forge.HoldEvent
-		time  time.Time
-	}
-	var entries []recorded
-	seen := map[int]forge.HoldEvent{}
-	for _, event := range events {
-		if previous, ok := seen[event.ID]; ok && previous != event {
-			return false, errors.New("conflicting hold label history")
-		}
-		seen[event.ID] = event
-		if event.ID <= 0 || (event.Event != "labeled" && event.Event != "unlabeled") || event.Actor == "" {
-			return false, fmt.Errorf("%w: hold label provenance is missing", forge.ErrEvidenceIncomplete)
-		}
-		created, err := parseTime(event.CreatedAt)
-		if err != nil {
-			return false, err
-		}
-		entries = append(entries, recorded{event: event, time: created})
-	}
-	sort.SliceStable(entries, func(left, right int) bool {
-		if entries[left].time.Equal(entries[right].time) {
-			return entries[left].event.ID < entries[right].event.ID
-		}
-		return entries[left].time.Before(entries[right].time)
-	})
-	last := entries[len(entries)-1].event
-	return last.Event == "labeled" && (last.Actor == ProwBot || last.Actor == MergeBot), nil
+	trusted, err := eligibility.TrustedHoldLabel(converted)
+	return trusted, eligibilityError(err)
 }
 
 // Assess builds the read-only maintenance decision for one proposal.
@@ -600,17 +499,4 @@ func parseTime(value string) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("%w: evidence timestamp %q is not RFC3339", forge.ErrEvidenceIncomplete, value)
 	}
 	return parsed.UTC(), nil
-}
-
-// Reports whether a comment was edited after creation.
-func isEdited(comment forge.Comment) (bool, error) {
-	created, err := parseTime(comment.CreatedAt)
-	if err != nil {
-		return false, err
-	}
-	updated, err := parseTime(comment.UpdatedAt)
-	if err != nil {
-		return false, err
-	}
-	return !created.Equal(updated), nil
 }
