@@ -124,6 +124,22 @@ var (
 	nodeRegistry = []NodeDetector{neverReady}
 )
 
+// DetectorAnnotationKey is the node annotation naming the detector whose firing
+// put the wedged label on the node. The controller writes it with the label, and
+// Decide reads it so that only that detector's own success evidence can retire
+// the label.
+const DetectorAnnotationKey = "node-health.aro-hcp.azure.com/detector"
+
+// isPodDetector reports whether name belongs to a registered PodDetector.
+func isPodDetector(name string) bool {
+	for _, d := range podRegistry {
+		if d.Name() == name {
+			return true
+		}
+	}
+	return false
+}
+
 // AnyApplies reports whether any detector owns this node. It reads only the
 // node, so a caller can answer the ownership question before doing the work of
 // gathering the node's Pods and Events. Decide applies the same gate, so a node
@@ -246,13 +262,24 @@ func Decide(node *corev1.Node, events []*corev1.Event, pods []*corev1.Pod, now t
 		return DecisionUnknown, Snapshot{}
 	}
 
+	// Recovery has to be shown on the path the label is about. When a pod
+	// detector put the label on, only a success inside that detector's own
+	// success scope can take it off. Counting another detector's wider scope would
+	// accept overlay pods getting sandboxes as recovery from a delegated-NIC
+	// wedge, and it would do so exactly when the stuck pods holding the floor are
+	// deleted.
+	recoveryFrom := ""
+	if owner := node.Annotations[DetectorAnnotationKey]; isPodDetector(owner) {
+		recoveryFrom = owner
+	}
+
 	sawSuccess := false
 	for _, d := range podRegistry {
 		if !d.Applies(node) {
 			continue
 		}
 		snap := d.Evaluate(events, pods, now)
-		if snap.Pods != nil && snap.Pods.RecentSuccess {
+		if snap.Pods != nil && snap.Pods.RecentSuccess && (recoveryFrom == "" || recoveryFrom == d.Name()) {
 			sawSuccess = true
 		}
 		if d.MeetsThreshold(snap, now) {

@@ -868,6 +868,51 @@ func TestOverlaySuccessDoesNotSuppressASwiftWedge(t *testing.T) {
 	}
 }
 
+// TestOverlaySuccessDoesNotClearASwiftLabel is the other half of
+// TestOverlaySuccessDoesNotSuppressASwiftWedge. Once the stuck pods that held the
+// floor are deleted, swift-vf-teardown stops firing, and overlay sandboxes seen
+// by the unscoped cni-plugin-not-initialized detector must not count as recovery
+// from a delegated-NIC wedge.
+//
+// Pinned to prod-eastasia-mgmt-1 node aks-userswft1-11076210-vmss000000 on
+// 2026-11-30, where the label was cleared at 20:41:42Z and 21:12:41Z, each time
+// as a stuck router was deleted, while no delegated-NIC pod ever got a sandbox.
+func TestOverlaySuccessDoesNotClearASwiftLabel(t *testing.T) {
+	labeled := func(detector string) *corev1.Node {
+		n := testNode(true, true)
+		n.Annotations = map[string]string{DetectorAnnotationKey: detector}
+		return n
+	}
+	const mtpnc = "Failed to get IP address from CNS: network is not ready - mtpnc is not ready"
+	// One router still stuck past dwell and one just arrived: below the floor.
+	events := []*corev1.Event{
+		failEventFor("router-a", ago(20*time.Second), mtpnc),
+		failEventFor("router-b", ago(10*time.Second), mtpnc),
+	}
+	pods := []*corev1.Pod{
+		withSwiftNIC(stuckPod("router-a", ago(30*time.Minute))),
+		withSwiftNIC(stuckPod("router-b", ago(30*time.Second))),
+		startedPod("ignition-server", ago(1*time.Minute), false),
+	}
+
+	if got, _ := Decide(labeled(swiftVFTeardown.Name()), events, pods, testNow); got != DecisionUnknown {
+		t.Errorf("overlay success cleared a swift-vf-teardown label: Decide() = %v, want Unknown", got)
+	}
+
+	recovered := append(pods, withSwiftNIC(startedPod("router-c", ago(1*time.Minute), false)))
+	if got, _ := Decide(labeled(swiftVFTeardown.Name()), events, recovered, testNow); got != DecisionHealthy {
+		t.Errorf("a delegated-NIC success must clear the label: Decide() = %v, want Healthy", got)
+	}
+
+	if got, _ := Decide(labeled(cniPluginNotInitialized.Name()), events, pods, testNow); got != DecisionHealthy {
+		t.Errorf("any sandbox must still clear a cni-plugin-not-initialized label: Decide() = %v, want Healthy", got)
+	}
+
+	if got, _ := Decide(testNode(true, true), events, pods, testNow); got != DecisionHealthy {
+		t.Errorf("unlabeled node: Decide() = %v, want Healthy", got)
+	}
+}
+
 // TestSuccessScopeDefaultsToEveryPod pins the zero value: a detector that does
 // not set a scope keeps counting every pod, so adding the field cannot silently
 // change a detector that did not opt in.

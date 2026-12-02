@@ -14,6 +14,8 @@
 
 package nodehealth
 
+import "github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/nodehealth/detectors"
+
 const (
 	// ControllerName is the single source of truth for this controller's name.
 	// It feeds the workqueue name, which surfaces as a Prometheus label on the
@@ -29,8 +31,9 @@ const (
 	// labelValue is the value applied to labelKey on a wedged node.
 	labelValue = "wedged"
 
-	// annotationDetector records the name of the detector that fired.
-	annotationDetector = "node-health.aro-hcp.azure.com/detector"
+	// annotationDetector records the name of the detector that fired. Decide
+	// reads it back to scope recovery to that detector.
+	annotationDetector = detectors.DetectorAnnotationKey
 	// annotationReason records a short human-readable explanation for the label.
 	annotationReason = "node-health.aro-hcp.azure.com/reason"
 	// annotationSignature records the detector signature that classified most of
