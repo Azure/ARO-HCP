@@ -1,0 +1,315 @@
+// Copyright 2026 Microsoft Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//	http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+package metrics
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/stretchr/testify/require"
+
+	"k8s.io/client-go/tools/cache"
+
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
+	"github.com/Azure/ARO-HCP/backend/pkg/controllers/controllerconfig"
+)
+
+const testClusterExternalID = "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-1"
+
+type stubSubscriptionLister struct {
+	subscriptions map[string]*coreapi.Subscription
+}
+
+func (s *stubSubscriptionLister) List(_ context.Context) ([]*coreapi.Subscription, error) {
+	var out []*coreapi.Subscription
+	for _, sub := range s.subscriptions {
+		out = append(out, sub)
+	}
+	return out, nil
+}
+
+func (s *stubSubscriptionLister) Get(_ context.Context, subscriptionID string) (*coreapi.Subscription, error) {
+	sub, ok := s.subscriptions[subscriptionID]
+	if !ok {
+		return nil, cosmosstorageutils.NewNotFoundError()
+	}
+	return sub, nil
+}
+
+func subscriptionWithQuotaID(quotaID *string) *coreapi.Subscription {
+	return &coreapi.Subscription{Properties: &coreapi.SubscriptionProperties{QuotaId: quotaID}}
+}
+
+func ptrTo[T any](v T) *T { return &v }
+
+var (
+	testLeaderStart = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	afterLeader     = testLeaderStart.Add(time.Minute)
+)
+
+func newTestLifecycleHandler(t *testing.T, subscriptions map[string]*coreapi.Subscription, prefixes []string) (*operationLifecycleMetricsHandler, *prometheus.Registry) {
+	t.Helper()
+
+	leaderStart := controllerconfig.NewLeaderStart()
+	leaderStart.Set(testLeaderStart)
+	reg := prometheus.NewRegistry()
+	handler, ok := NewOperationLifecycleMetricsHandler(reg, &stubSubscriptionLister{subscriptions: subscriptions}, leaderStart, prefixes).(*operationLifecycleMetricsHandler)
+	require.True(t, ok)
+	return handler, reg
+}
+
+func totalValue(h *operationLifecycleMetricsHandler, operationType, phase, subscriptionType string) float64 {
+	return testutil.ToFloat64(h.total.WithLabelValues("microsoft.redhatopenshift/hcpopenshiftclusters", operationType, phase, subscriptionType))
+}
+
+func startedValue(h *operationLifecycleMetricsHandler, operationType, subscriptionType string) float64 {
+	return testutil.ToFloat64(h.started.WithLabelValues("microsoft.redhatopenshift/hcpopenshiftclusters", operationType, subscriptionType))
+}
+
+func durationSampleCount(t *testing.T, reg *prometheus.Registry, operationType, phase, subscriptionType string) (uint64, []uint64) {
+	t.Helper()
+	families, err := reg.Gather()
+	require.NoError(t, err)
+	for _, family := range families {
+		if family.GetName() != "backend_resource_operation_duration_seconds" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			labels := map[string]string{}
+			for _, label := range metric.GetLabel() {
+				labels[label.GetName()] = label.GetValue()
+			}
+			if labels["resource_type"] == "microsoft.redhatopenshift/hcpopenshiftclusters" &&
+				labels["operation_type"] == operationType && labels["phase"] == phase && labels["subscription_type"] == subscriptionType {
+				var cumulative []uint64
+				for _, bucket := range metric.GetHistogram().GetBucket() {
+					cumulative = append(cumulative, bucket.GetCumulativeCount())
+				}
+				return metric.GetHistogram().GetSampleCount(), cumulative
+			}
+		}
+	}
+	t.Fatalf("histogram series not found")
+	return 0, nil
+}
+
+func TestOperationLifecycleMetricsHandler_ZeroInitializedSeries(t *testing.T) {
+	handler, _ := newTestLifecycleHandler(t, nil, nil)
+
+	require.Equal(t, 66, testutil.CollectAndCount(handler.total))
+	require.Equal(t, 66, testutil.CollectAndCount(handler.duration))
+	require.Equal(t, 22, testutil.CollectAndCount(handler.started))
+	require.Equal(t, 0.0, totalValue(handler, "requestcredential", "failed", "customer"))
+	require.Equal(t, 0.0, testutil.ToFloat64(handler.total.WithLabelValues("microsoft.redhatopenshift/hcpopenshiftclusters/nodepools", "delete", "canceled", "internal")))
+	require.Equal(t, 0.0, testutil.ToFloat64(handler.started.WithLabelValues("microsoft.redhatopenshift/hcpopenshiftclusters/externalauths", "update", "internal")))
+}
+
+func TestOperationLifecycleMetricsHandler_TerminalPhases(t *testing.T) {
+	tests := []struct {
+		status coreapi.ProvisioningState
+		phase  string
+	}{
+		{coreapi.ProvisioningStateSucceeded, "succeeded"},
+		{coreapi.ProvisioningStateFailed, "failed"},
+		{coreapi.ProvisioningStateCanceled, "canceled"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.phase, func(t *testing.T) {
+			handler, reg := newTestLifecycleHandler(t, nil, nil)
+			op := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, tt.status, testClusterExternalID, afterLeader, afterLeader.Add(25*time.Minute))
+
+			handler.Sync(context.Background(), op)
+
+			require.Equal(t, 1.0, totalValue(handler, "create", tt.phase, "customer"))
+			require.Equal(t, 1.0, startedValue(handler, "create", "customer"))
+			count, buckets := durationSampleCount(t, reg, "create", tt.phase, "customer")
+			require.Equal(t, uint64(1), count)
+			// 25 minutes lands in the 1800s bucket (index 6) and not in 1200s (index 5).
+			require.Equal(t, uint64(0), buckets[5])
+			require.Equal(t, uint64(1), buckets[6])
+		})
+	}
+}
+
+func TestOperationLifecycleMetricsHandler_NonTerminalOnlyCountsStarted(t *testing.T) {
+	handler, reg := newTestLifecycleHandler(t, nil, nil)
+	op := newTestOperation(t, "op-1", coreapi.OperationRequestDelete, coreapi.ProvisioningStateDeleting, testClusterExternalID, afterLeader, afterLeader)
+
+	handler.Sync(context.Background(), op)
+
+	require.Equal(t, 1.0, startedValue(handler, "delete", "customer"))
+	for _, phase := range []string{"succeeded", "failed", "canceled"} {
+		require.Equal(t, 0.0, totalValue(handler, "delete", phase, "customer"))
+		count, _ := durationSampleCount(t, reg, "delete", phase, "customer")
+		require.Equal(t, uint64(0), count)
+	}
+}
+
+func TestOperationLifecycleMetricsHandler_CountsOncePerOperation(t *testing.T) {
+	handler, reg := newTestLifecycleHandler(t, nil, nil)
+	op := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateProvisioning, testClusterExternalID, afterLeader, afterLeader)
+
+	handler.Sync(context.Background(), op)
+	handler.Sync(context.Background(), op)
+	op.Status = coreapi.ProvisioningStateSucceeded
+	op.LastTransitionTime = afterLeader.Add(10 * time.Minute)
+	handler.Sync(context.Background(), op)
+	handler.Sync(context.Background(), op)
+
+	require.Equal(t, 1.0, startedValue(handler, "create", "customer"))
+	require.Equal(t, 1.0, totalValue(handler, "create", "succeeded", "customer"))
+	count, _ := durationSampleCount(t, reg, "create", "succeeded", "customer")
+	require.Equal(t, uint64(1), count)
+}
+
+func TestOperationLifecycleMetricsHandler_SkipsWorkFromPreviousLeader(t *testing.T) {
+	handler, _ := newTestLifecycleHandler(t, nil, nil)
+	beforeLeader := testLeaderStart.Add(-time.Hour)
+
+	finishedEarlier := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateSucceeded, testClusterExternalID, beforeLeader, beforeLeader.Add(30*time.Minute))
+	handler.Sync(context.Background(), finishedEarlier)
+	require.Equal(t, 0.0, startedValue(handler, "create", "customer"))
+	require.Equal(t, 0.0, totalValue(handler, "create", "succeeded", "customer"))
+
+	// Started under the previous leader, finished under this one.
+	finishedNow := newTestOperation(t, "op-2", coreapi.OperationRequestCreate, coreapi.ProvisioningStateFailed, testClusterExternalID, beforeLeader, afterLeader)
+	handler.Sync(context.Background(), finishedNow)
+	require.Equal(t, 0.0, startedValue(handler, "create", "customer"))
+	require.Equal(t, 1.0, totalValue(handler, "create", "failed", "customer"))
+}
+
+func TestOperationLifecycleMetricsHandler_SkipsBeforeLeaderElected(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	handler, ok := NewOperationLifecycleMetricsHandler(reg, &stubSubscriptionLister{}, controllerconfig.NewLeaderStart(), nil).(*operationLifecycleMetricsHandler)
+	require.True(t, ok)
+	op := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateSucceeded, testClusterExternalID, afterLeader, afterLeader)
+
+	handler.Sync(context.Background(), op)
+
+	require.Equal(t, 0.0, startedValue(handler, "create", "customer"))
+	require.Equal(t, 0.0, totalValue(handler, "create", "succeeded", "customer"))
+	require.Empty(t, handler.countedKeys)
+}
+
+func TestOperationLifecycleMetricsHandler_SkipsMissingIDs(t *testing.T) {
+	handler, _ := newTestLifecycleHandler(t, nil, nil)
+
+	noExternalID := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateSucceeded, "", afterLeader, afterLeader)
+	handler.Sync(context.Background(), noExternalID)
+
+	noOperationID := newTestOperation(t, "op-2", coreapi.OperationRequestCreate, coreapi.ProvisioningStateSucceeded, testClusterExternalID, afterLeader, afterLeader)
+	noOperationID.OperationID = nil
+	handler.Sync(context.Background(), noOperationID)
+
+	require.Equal(t, 0.0, startedValue(handler, "create", "customer"))
+	require.Equal(t, 0.0, totalValue(handler, "create", "succeeded", "customer"))
+	require.Empty(t, handler.countedKeys)
+	require.Empty(t, handler.startedKeys)
+}
+
+func TestOperationLifecycleMetricsHandler_ZeroStartTimeSkipsHistogram(t *testing.T) {
+	handler, reg := newTestLifecycleHandler(t, nil, nil)
+	op := newTestOperation(t, "op-1", coreapi.OperationRequestUpdate, coreapi.ProvisioningStateSucceeded, testClusterExternalID, time.Time{}, afterLeader)
+
+	handler.Sync(context.Background(), op)
+
+	require.Equal(t, 1.0, totalValue(handler, "update", "succeeded", "customer"))
+	require.Equal(t, 0.0, startedValue(handler, "update", "customer"))
+	count, _ := durationSampleCount(t, reg, "update", "succeeded", "customer")
+	require.Equal(t, uint64(0), count)
+}
+
+func TestOperationLifecycleMetricsHandler_SubscriptionType(t *testing.T) {
+	subscriptions := map[string]*coreapi.Subscription{
+		"sub-foo":      subscriptionWithQuotaID(ptrTo("foooffer_2014-09-01")),
+		"sub-bar":      subscriptionWithQuotaID(ptrTo("BarOffer_2014-09-01")),
+		"sub-customer": subscriptionWithQuotaID(ptrTo("OtherOffer_2014-09-01")),
+		"sub-nilquota": subscriptionWithQuotaID(nil),
+		"sub-nilprops": {},
+	}
+	prefixes := []string{"BarOffer_", " FooOffer_ ", ""}
+
+	tests := []struct {
+		subscriptionID string
+		prefixes       []string
+		expected       string
+	}{
+		{"sub-foo", prefixes, "internal"},
+		{"sub-bar", prefixes, "internal"},
+		{"sub-customer", prefixes, "customer"},
+		{"sub-nilquota", prefixes, "customer"},
+		{"sub-nilprops", prefixes, "customer"},
+		{"sub-missing", prefixes, "customer"},
+		{"sub-foo", nil, "customer"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.subscriptionID+"/"+tt.expected, func(t *testing.T) {
+			handler, _ := newTestLifecycleHandler(t, subscriptions, tt.prefixes)
+			require.Equal(t, tt.expected, handler.subscriptionTypeMetricLabel(context.Background(), tt.subscriptionID))
+		})
+	}
+}
+
+func TestOperationLifecycleMetricsHandler_LabelsAreLowercase(t *testing.T) {
+	handler, reg := newTestLifecycleHandler(t, map[string]*coreapi.Subscription{
+		"SUB-1": subscriptionWithQuotaID(ptrTo("FooOffer_2014-09-01")),
+	}, []string{"FooOffer_"})
+	op := newTestOperation(t, "op-1", coreapi.OperationRequestSystemAdminCredentialRevocation, coreapi.ProvisioningStateSucceeded,
+		"/subscriptions/SUB-1/resourceGroups/RG/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/Cluster-1", afterLeader, afterLeader.Add(time.Minute))
+
+	handler.Sync(context.Background(), op)
+
+	families, err := reg.Gather()
+	require.NoError(t, err)
+	for _, family := range families {
+		for _, metric := range family.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				require.Equal(t, strings.ToLower(label.GetValue()), label.GetValue())
+			}
+		}
+	}
+	require.Equal(t, 1.0, totalValue(handler, "revokecredentials", "succeeded", "internal"))
+	require.Equal(t, 1.0, startedValue(handler, "revokecredentials", "internal"))
+}
+
+func TestOperationLifecycleControllerSyncResource_DeleteClearsKeys(t *testing.T) {
+	op := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateSucceeded, testClusterExternalID, afterLeader, afterLeader.Add(time.Minute))
+	indexer := cache.NewIndexer(resourceIDStoreKeyForObject, cache.Indexers{})
+	require.NoError(t, indexer.Add(op))
+
+	handler, _ := newTestLifecycleHandler(t, nil, nil)
+	controller := &Controller[*coreapi.Operation]{
+		name:    OperationLifecycleMetricsControllerName,
+		indexer: indexer,
+		handler: handler,
+	}
+
+	key, err := resourceIDStoreKeyForObject(op)
+	require.NoError(t, err)
+	require.NoError(t, controller.syncResource(context.Background(), key))
+	require.Contains(t, handler.countedKeys, key)
+	require.Contains(t, handler.startedKeys, key)
+
+	require.NoError(t, indexer.Delete(op))
+	require.NoError(t, controller.syncResource(context.Background(), key))
+	require.Empty(t, handler.countedKeys)
+	require.Empty(t, handler.startedKeys)
+	// Counters are cumulative and are not decremented when the operation ages out.
+	require.Equal(t, 1.0, totalValue(handler, "create", "succeeded", "customer"))
+}

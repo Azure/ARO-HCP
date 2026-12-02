@@ -146,6 +146,7 @@ backend:
     digest: ""
     registry: arohcpsvcdev.azurecr.io
     repository: arohcpbackend
+  internalSubscriptionQuotaIdPrefixes: ""
   k8s:
     namespace: aro-hcp
     replicas: 2
