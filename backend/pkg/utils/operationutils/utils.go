@@ -751,7 +751,11 @@ func SetDeleteOperationAsCompleted(ctx context.Context, clock utilsclock.Passive
 	}
 
 	// Save a final "succeeded" operation status until TTL expires.
-	err = PatchOperation(ctx, clock, resourcesDBClient, operation, coreapi.ProvisioningStateSucceeded, nil, postAsyncNotificationFn)
+	completedAt := operation.ClusterDeletionCompletionTime
+	if completedAt.IsZero() {
+		completedAt = clock.Now()
+	}
+	err = PatchOperationAt(ctx, completedAt, resourcesDBClient, operation, coreapi.ProvisioningStateSucceeded, nil, postAsyncNotificationFn)
 	if err != nil {
 		return utils.TrackError(err)
 	}

@@ -66,13 +66,10 @@ type Operation struct {
 	StartTime time.Time `json:"startTime,omitempty"`
 	// LastTransitionTime marks the most recent state change
 	LastTransitionTime time.Time `json:"lastTransitionTime,omitempty"`
-	// ClusterDeletionBillingDocumentID identifies the cluster incarnation whose
-	// hosting cutoff must match this DELETE operation's endTime.
+	// ClusterDeletionCompletionTime records when cluster cleanup finished. The
+	// deleter reuses it as the billing cutoff, and successful DELETE completion
+	// exposes it as endTime. Persisting it makes both writes stable across retries.
 	// Written by: ClusterDeletionController
-	ClusterDeletionBillingDocumentID string `json:"clusterDeletionBillingDocumentId,omitempty"`
-	// ClusterDeletionCompletionTime is selected once after cluster removal and
-	// retained across retries of the billing and terminal-operation writes.
-	// Written by: OperationClusterDelete
 	ClusterDeletionCompletionTime time.Time `json:"clusterDeletionCompletionTime,omitzero"`
 	// Status is the current operation status, using the same set of values
 	// as the resource's provisioning state

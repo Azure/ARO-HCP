@@ -225,7 +225,7 @@ func TestClusterDeletionController_SyncOnce(t *testing.T) {
 	}
 }
 
-func TestClusterDeletionHandsBillingIdentityToOperation(t *testing.T) {
+func TestClusterDeletionRecordsSharedCompletionTime(t *testing.T) {
 	ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
 	now := time.Now().UTC()
 	cluster := newTestCluster(t, func(c *coreapi.Cluster) {
@@ -260,11 +260,11 @@ func TestClusterDeletionHandsBillingIdentityToOperation(t *testing.T) {
 	require.True(t, cosmosstorageutils.IsNotFoundError(err))
 	persisted, err := resources.Operations(testSubscriptionID).Get(ctx, "delete-operation")
 	require.NoError(t, err)
-	require.Equal(t, "billing-incarnation", persisted.ClusterDeletionBillingDocumentID)
+	require.Equal(t, now, persisted.ClusterDeletionCompletionTime)
 	require.Equal(t, coreapi.ProvisioningStateDeleting, persisted.Status)
 	unchanged, err := billing.BillingDocs(testSubscriptionID).GetByID(ctx, doc.ID)
 	require.NoError(t, err)
-	require.Nil(t, unchanged.DeletionTime, "operation completion must select the hosting cutoff")
+	require.Equal(t, &now, unchanged.DeletionTime, "cluster deletion must stop billing at the recorded completion time")
 }
 
 func TestClusterDeletionController_NeedsWork(t *testing.T) {

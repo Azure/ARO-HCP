@@ -63,9 +63,8 @@ const OperationClusterDeleteControllerName = "OperationClusterDelete"
 //   - While the Cluster Cosmos document is present, it reconciles the
 //     operation and the cluster status.
 //   - When the Cluster Cosmos document is deleted (by the clusterDeletionController),
-//     it records one timestamp for the billing cutoff and successful operation
-//     endTime. Legacy operations without a billing identity retain the shared
-//     resource-cleanup completion path.
+//     it marks the operation Succeeded, exposing the deleter's recorded cleanup
+//     completion time as endTime. Legacy operations use the current time.
 //
 // Operation documents relevant to this controller will have the following values:
 //
@@ -146,7 +145,7 @@ func (c *operationClusterDelete) SynchronizeOperation(ctx context.Context, key c
 	cluster, err := clusterCRUD.Get(ctx, operation.ExternalID.Name)
 	if cosmosstorageutils.IsNotFoundError(err) {
 		logger.Info("cluster document deleted - completing operation")
-		err = c.completeDeletion(ctx, operation)
+		err = operationbase.SetDeleteOperationAsCompleted(ctx, c.clock, c.resourcesDBClient, operation, operationbase.PostAsyncNotificationFn(c.notificationClient))
 		if err != nil {
 			return utils.TrackError(err)
 		}
@@ -154,13 +153,6 @@ func (c *operationClusterDelete) SynchronizeOperation(ctx context.Context, key c
 	}
 	if err != nil {
 		return utils.TrackError(fmt.Errorf("failed to get cluster: %w", err))
-	}
-	if operation.ClusterDeletionBillingDocumentID != "" &&
-		cluster.ServiceProviderProperties.ClusterUID != "" &&
-		cluster.ServiceProviderProperties.ClusterUID != operation.ClusterDeletionBillingDocumentID {
-		// The original cluster is gone and the ARM name has been reused. Finish
-		// only the recorded incarnation's billing; do not touch the new resource.
-		return c.completeDeletion(ctx, operation)
 	}
 
 	if operation.OperationID.Name != cluster.ServiceProviderProperties.ActiveOperationID {
@@ -198,53 +190,6 @@ func (c *operationClusterDelete) SynchronizeOperation(ctx context.Context, key c
 	}
 
 	return nil
-}
-
-// completeDeletion gives customers one reproducible hosting endpoint: the
-// successful DELETE's endTime. Billing and operations live in different Cosmos
-// containers, so persist the chosen time before either final write and publish
-// success only after billing has accepted it.
-func (c *operationClusterDelete) completeDeletion(ctx context.Context, operation *coreapi.Operation) error {
-	if operation.ClusterDeletionBillingDocumentID == "" {
-		// In-flight operations created before this protocol, and clusters that
-		// never acquired a billing document, retain their existing completion path.
-		return operationbase.SetDeleteOperationAsCompleted(ctx, c.clock, c.resourcesDBClient, operation, operationbase.PostAsyncNotificationFn(c.notificationClient))
-	}
-	billing := c.billingDBClient.BillingDocs(operation.ExternalID.SubscriptionID)
-	doc, err := billing.GetByID(ctx, operation.ClusterDeletionBillingDocumentID)
-	if err != nil {
-		return fmt.Errorf("read deletion billing document: %w", err)
-	}
-	if doc.ResourceID == nil || !strings.EqualFold(doc.ResourceID.String(), operation.ExternalID.String()) ||
-		!strings.EqualFold(doc.SubscriptionID, operation.ExternalID.SubscriptionID) {
-		return fmt.Errorf("delete operation billing identity mismatch")
-	}
-	if operation.ClusterDeletionCompletionTime.IsZero() || (doc.DeletionTime != nil && !doc.DeletionTime.Equal(operation.ClusterDeletionCompletionTime)) {
-		replacement := operation.DeepCopy()
-		replacement.ClusterDeletionCompletionTime = c.clock.Now()
-		// A legacy deleter or orphan cleanup may already have stopped billing,
-		// including a concurrent cutoff written after our timestamp was selected.
-		// Never move an established cutoff or extend usage already emitted.
-		if doc.DeletionTime != nil {
-			replacement.ClusterDeletionCompletionTime = *doc.DeletionTime
-		}
-		if replacement.ClusterDeletionCompletionTime.Before(operation.StartTime) {
-			return fmt.Errorf("billing cutoff predates DELETE operation")
-		}
-		operation, err = c.resourcesDBClient.Operations(operation.OperationID.SubscriptionID).Replace(ctx, replacement, nil)
-		if err != nil {
-			return err
-		}
-	}
-	cutoff := operation.ClusterDeletionCompletionTime
-	if doc.DeletionTime == nil {
-		var patch billingcosmosstorage.BillingDocumentPatchOperations
-		patch.SetDeletionTime(cutoff)
-		if err := billing.PatchByID(ctx, doc.ID, patch); err != nil {
-			return err
-		}
-	}
-	return operationbase.PatchOperationAt(ctx, cutoff, c.resourcesDBClient, operation, coreapi.ProvisioningStateSucceeded, nil, operationbase.PostAsyncNotificationFn(c.notificationClient))
 }
 
 func (c *operationClusterDelete) shouldReconcileOperationAndResourceStatus(cluster *coreapi.Cluster) bool {
