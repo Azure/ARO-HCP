@@ -92,7 +92,7 @@ for f in \
     "${f}"
 
   # Fix value-type time.Time fields.
-  for field in LastTransitionTime StartTime ExpirationTimestamp EndOfLifeTimestamp ClusterDeletionCompletionTime; do
+  for field in LastTransitionTime StartTime ExpirationTimestamp EndOfLifeTimestamp; do
     os::util::sed \
       "s/in\.${field}\.DeepCopyInto(&out\.${field})/out.${field} = in.${field}/g" \
       "${f}"

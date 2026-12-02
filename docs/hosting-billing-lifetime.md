@@ -1,26 +1,29 @@
 # Customer-visible hosting lifetime
 
-For a successfully provisioned cluster deleted through the normal ARM DELETE
-flow, hosting usage runs from `systemData.createdAt` to the successful DELETE
-operation's `endTime`. Customers can retain the final response from the
-`Azure-AsyncOperation` URL to calculate their expected hosting duration, subject
-to the billing emitter's quantity rounding.
+For a successfully provisioned cluster whose DELETE operation records an explicit
+billing-document link, hosting usage runs from `systemData.createdAt` to the
+successful DELETE operation's `endTime`. Customers can retain the final response
+from the `Azure-AsyncOperation` URL to calculate their expected hosting duration,
+subject to the billing emitter's quantity rounding.
 
-The cluster deletion controller remains responsible for deciding when cleanup is
-finished. Its final handler records that time on the active DELETE operation,
-writes the same value to the billing document's `deletionTime`, then deletes the
-cluster document. On retry it reads and reuses the recorded time.
+The frontend copies the cluster's `billingDocumentCosmosID` onto the DELETE
+operation in the transaction that creates the operation and marks the cluster
+deleting. An absent link remains absent: it is not inferred from the cluster UID
+or ARM resource ID. This also applies to the shared subscription-deletion path.
 
-The operation controller observes that the cluster is gone and publishes success
-using the recorded time as `lastTransitionTime`, exposed by ARM as `endTime`.
-It does not read or write billing documents. The timestamp describes cleanup
-completion, not when a later poll or notification observes success.
+The cluster deletion controller is unchanged: it records the billing cutoff and
+then removes the cluster document. After observing removal, the operation
+controller reads the explicitly linked billing document through its lister and
+publishes success using `deletionTime` as `lastTransitionTime`, exposed by ARM as
+`endTime`. It never writes billing state. The saved ID identifies the original
+billing document even after the cluster document disappears.
 
-The operation and billing documents live in different Cosmos containers. Saving
-the timestamp before stopping billing ensures that retries and lost responses do
-not move the cutoff. Billing must be stopped before the cluster is removed.
+If the link is absent (including legacy operations), completion uses the current
+time, as before. If a link is present but its document or cutoff has not reached
+the cache, completion retries rather than substituting a different timestamp.
+Linked resource/subscription identity must match. Retries reuse the established
+billing cutoff, even if it predates a retried DELETE request.
 
-Failed or expired DELETE operations, orphan cleanup, and legacy deletions without
-a recorded completion time retain their existing behavior. Existing billing
-cutoffs are never overwritten and previously emitted usage is not recalculated;
-these fallback paths do not establish the successful-DELETE timestamp contract.
+Existing cutoffs and previously emitted usage are not rewritten. This change
+exposes the billing service's existing endpoint to the customer; it does not
+change when the deletion controller stops billing.
