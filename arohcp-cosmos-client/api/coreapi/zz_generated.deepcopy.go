@@ -1944,7 +1944,6 @@ func (in *Operation) DeepCopyInto(out *Operation) {
 	}
 	out.StartTime = in.StartTime
 	out.LastTransitionTime = in.LastTransitionTime
-	out.ClusterDeletionCompletionTime = in.ClusterDeletionCompletionTime
 	if in.Error != nil {
 		in, out := &in.Error, &out.Error
 		*out = new(CloudErrorBody)

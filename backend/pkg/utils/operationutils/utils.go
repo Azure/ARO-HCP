@@ -706,6 +706,16 @@ func convertInflightCheckDetails(inflightCheck *arohcpv1alpha1.InflightCheck) (s
 
 // SetDeleteOperationAsCompleted updates Cosmos DB to reflect a completed resource deletion.
 func SetDeleteOperationAsCompleted(ctx context.Context, clock utilsclock.PassiveClock, resourcesDBClient corecosmosstorage.ResourcesDBClient, operation *coreapi.Operation, postAsyncNotificationFn PostAsyncNotificationFunc) error {
+	return setDeleteOperationAsCompleted(ctx, clock, resourcesDBClient, operation, postAsyncNotificationFn, nil)
+}
+
+// SetDeleteOperationAsCompletedAt exposes an established billing cutoff as the
+// successful DELETE endTime without changing the billing document.
+func SetDeleteOperationAsCompletedAt(ctx context.Context, resourcesDBClient corecosmosstorage.ResourcesDBClient, operation *coreapi.Operation, postAsyncNotificationFn PostAsyncNotificationFunc, completedAt time.Time) error {
+	return setDeleteOperationAsCompleted(ctx, nil, resourcesDBClient, operation, postAsyncNotificationFn, &completedAt)
+}
+
+func setDeleteOperationAsCompleted(ctx context.Context, clock utilsclock.PassiveClock, resourcesDBClient corecosmosstorage.ResourcesDBClient, operation *coreapi.Operation, postAsyncNotificationFn PostAsyncNotificationFunc, completionTime *time.Time) error {
 	// Delete the resource document first. If it fails the backend will retry
 	// by virtue of the operation document still having a non-terminal status.
 	untypedCRUD, err := resourcesDBClient.UntypedCRUD(*operation.ExternalID)
@@ -751,8 +761,10 @@ func SetDeleteOperationAsCompleted(ctx context.Context, clock utilsclock.Passive
 	}
 
 	// Save a final "succeeded" operation status until TTL expires.
-	completedAt := operation.ClusterDeletionCompletionTime
-	if completedAt.IsZero() {
+	var completedAt time.Time
+	if completionTime != nil {
+		completedAt = *completionTime
+	} else {
 		completedAt = clock.Now()
 	}
 	err = PatchOperationAt(ctx, completedAt, resourcesDBClient, operation, coreapi.ProvisioningStateSucceeded, nil, postAsyncNotificationFn)
