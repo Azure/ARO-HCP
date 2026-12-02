@@ -25,6 +25,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/publish"
+	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/setup"
 )
 
 // repositoryPattern matches one owner/name repository reference.
@@ -237,5 +238,5 @@ func normalizePaths(entries []string) ([]string, error) {
 
 // tokenSource returns the credential publication uses, read before connecting.
 func (v *ValidatedPublishOptions) tokenSource() (publish.TokenSource, error) {
-	return buildTokenSource(v.DryRun, v.TokenPath, v.AppIDPath, v.AppKeyPath, v.HeadRepo)
+	return setup.BuildTokenSource(v.DryRun, v.TokenPath, v.AppIDPath, v.AppKeyPath, v.HeadRepo)
 }

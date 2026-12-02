@@ -29,12 +29,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/clients"
 	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/config"
 	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/publish"
 	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/release"
+	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/setup"
 	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/updater"
-	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/yaml"
 )
 
 // defaultAllowedPaths are the paths a digest update may change.
@@ -193,7 +192,7 @@ func (v *ValidatedReleaseOptions) Complete(_ context.Context) (*CompletedRelease
 		commitMessage = fmt.Sprintf("chore: update %s image digests", v.Bundle)
 	}
 
-	token, err := buildTokenSource(v.DryRun, v.TokenPath, v.AppIDPath, v.AppKeyPath, v.HeadRepo)
+	token, err := setup.BuildTokenSource(v.DryRun, v.TokenPath, v.AppIDPath, v.AppKeyPath, v.HeadRepo)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +243,7 @@ func (v *ValidatedReleaseOptions) Complete(_ context.Context) (*CompletedRelease
 				if err := validateTargetsInsideRepo(filtered, v.Repo); err != nil {
 					return nil, err
 				}
-				prepared, err := buildUpdater(filtered, false, false, updatesPath, "json")
+				prepared, err := setup.BuildUpdater(filtered, false, false, updatesPath, "json")
 				if err != nil {
 					return nil, err
 				}
@@ -389,70 +388,6 @@ func (p publishCommand) Publish(ctx context.Context, input publish.Input) (strin
 		return "", release.Published, fmt.Errorf("publish returned no pull request URL")
 	}
 	return decoded.URL, outcome, nil
-}
-
-// buildUpdater resolves the registry clients and YAML editors a configuration needs.
-func buildUpdater(cfg *config.Config, dryRun, forceUpdate bool, outputFile, outputFormat string) (*updater.Updater, error) {
-	registryClients := make(map[string]clients.RegistryClient)
-	for _, imageConfig := range cfg.Images {
-		registry, _, err := imageConfig.Source.ParseImageReference()
-		if err != nil {
-			return nil, fmt.Errorf("parse image reference: %w", err)
-		}
-		useAuth := false
-		if imageConfig.Source.UseAuth != nil {
-			useAuth = *imageConfig.Source.UseAuth
-		}
-		clientKey := fmt.Sprintf("%s:%t", registry, useAuth)
-		if _, exists := registryClients[clientKey]; !exists {
-			client, err := clients.NewRegistryClient(registry, useAuth)
-			if err != nil {
-				return nil, fmt.Errorf("create registry client for %s (useAuth=%t): %w", registry, useAuth, err)
-			}
-			registryClients[clientKey] = client
-		}
-	}
-	yamlEditors := make(map[string]yaml.EditorInterface)
-	for _, imageConfig := range cfg.Images {
-		for _, target := range imageConfig.Targets {
-			if _, exists := yamlEditors[target.FilePath]; !exists {
-				editor, err := yaml.NewEditor(target.FilePath)
-				if err != nil {
-					return nil, fmt.Errorf("create YAML editor for %s: %w", target.FilePath, err)
-				}
-				yamlEditors[target.FilePath] = editor
-			}
-		}
-	}
-	return updater.New(cfg, dryRun, forceUpdate, registryClients, yamlEditors, outputFile, outputFormat), nil
-}
-
-// buildTokenSource returns the GitHub credential publication uses.
-func buildTokenSource(dryRun bool, tokenPath, appIDPath, appKeyPath, headRepo string) (publish.TokenSource, error) {
-	if dryRun && tokenPath == "" && appIDPath == "" {
-		return func(context.Context) (string, error) {
-			return "", fmt.Errorf("a dry run never authenticates")
-		}, nil
-	}
-	if tokenPath != "" {
-		data, err := os.ReadFile(tokenPath)
-		if err != nil {
-			return nil, fmt.Errorf("read the GitHub token: %w", err)
-		}
-		value := strings.TrimSpace(string(data))
-		if value == "" {
-			return nil, fmt.Errorf("the GitHub token file is empty")
-		}
-		return func(context.Context) (string, error) { return value, nil }, nil
-	}
-	appID, err := os.ReadFile(appIDPath)
-	if err != nil {
-		return nil, fmt.Errorf("read the GitHub App ID: %w", err)
-	}
-	source := publish.AppTokenSource{AppID: strings.TrimSpace(string(appID)), KeyPath: appKeyPath}
-	return func(ctx context.Context) (string, error) {
-		return source.Token(ctx, headRepo)
-	}, nil
 }
 
 // validateTargetsInsideRepo rejects target paths that resolve outside the checkout,

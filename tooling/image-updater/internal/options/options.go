@@ -22,6 +22,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/config"
+	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/setup"
 	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/updater"
 )
 
@@ -174,7 +175,7 @@ func (o *RawUpdateOptions) Validate(ctx context.Context) (*ValidatedUpdateOption
 
 // Complete creates the registry clients, YAML editors and updater for the configuration.
 func (v *ValidatedUpdateOptions) Complete(_ context.Context) (*updater.Updater, error) {
-	return buildUpdater(v.Config, v.DryRun, v.ForceUpdate, v.OutputFile, v.OutputFormat)
+	return setup.BuildUpdater(v.Config, v.DryRun, v.ForceUpdate, v.OutputFile, v.OutputFormat)
 }
 
 // validateConfig ensures the configuration is complete and valid
