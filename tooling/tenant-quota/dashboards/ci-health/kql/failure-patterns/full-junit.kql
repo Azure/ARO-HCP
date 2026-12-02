@@ -8,7 +8,8 @@ let sel = _failures
     | where isempty(_failedAt) or source in (_failedAt)
     | extend fid = strcat(buildId, "|", source, "|", testId, "|", substring(messageHash, 0, 12))
     | extend at = coalesce(testStartedAt, runStartedAt);
-let newest = toscalar(sel | summarize arg_max(at, fid) by buildId | top 1 by at desc | project fid);
+// Same ordering as the failures list (newest, then buildId desc, fid asc), so the text shown is the row marked "Full JUnit".
+let newest = toscalar(sel | summarize at = max(at) by fid, buildId | order by at desc, buildId desc, fid asc | take 1 | project fid);
 let chosen = coalesce(toscalar(sel | where fid == _failure | project fid | take 1), newest);
 let pick = sel | where fid == chosen | take 1;
 let b = toscalar(pick | project buildId);

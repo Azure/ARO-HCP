@@ -141,6 +141,62 @@ func TestDevTiles(t *testing.T) {
 		}
 	})
 
+	tileKQL := func(page, id string) string {
+		for _, p := range spec.Pages {
+			for _, tile := range p.Tiles {
+				if p.ID == page && tile.ID == id {
+					return tile.KQL
+				}
+			}
+		}
+		t.Fatalf("no tile %s/%s", page, id)
+		return ""
+	}
+
+	// A one-day window plots the days it touches (two at most), not a week of zeros.
+	t.Run("trends stay inside a short window", func(t *testing.T) {
+		_, rows := run(t, compose("_failures | where isnotempty(key) | summarize n = count() by key | top 1 by n desc | project key", nil))
+		if len(rows) == 0 {
+			t.Skip("no failure pattern in the default window")
+		}
+		pattern, err := rows[0].StringByIndex(0)
+		require.NoError(t, err)
+		_, rows = run(t, compose("_failItems | summarize n = count() by testKey | top 1 by n desc | project testKey", nil))
+		require.NotEmpty(t, rows)
+		testKey, err := rows[0].StringByIndex(0)
+		require.NoError(t, err)
+		short := map[string]string{"_startTime": "ago(1d)", "_pattern": fmt.Sprintf("%q", pattern), "_failTest": fmt.Sprintf("dynamic([%q])", testKey)}
+		for _, id := range []string{"failure-patterns/trend", "test-detail/trend"} {
+			page, tile, _ := strings.Cut(id, "/")
+			_, days := run(t, compose(tileKQL(page, tile), short))
+			require.NotEmpty(t, days, id)
+			require.LessOrEqual(t, len(days), 2, id)
+		}
+	})
+
+	// The failures of one run come out rp-provision, e2e, observability, rp-upgrade (union does not keep order unless numbered).
+	t.Run("run failures keep their order", func(t *testing.T) {
+		_, rows := run(t, compose("_failures | summarize n = count(), at = min(runStartedAt) by buildId | where n > 1 | top 1 by n desc | project buildId, day = tostring(startofday(at))", nil))
+		if len(rows) == 0 {
+			t.Skip("no run with several failures in the default window")
+		}
+		buildID, err := rows[0].StringByIndex(0)
+		require.NoError(t, err)
+		day, err := rows[0].StringByIndex(1)
+		require.NoError(t, err)
+		columns, failures := run(t, compose(tileKQL("run-log", "run-failures"), map[string]string{"_runId": fmt.Sprintf("%q", buildID), "_day": fmt.Sprintf("datetime(%s)", day)}))
+		at := indexOf(columns, "Failed at")
+		require.GreaterOrEqual(t, at, 0)
+		rank := map[string]int{"rp-provision": 0, "e2e": 1, "observability": 2, "rp-upgrade": 3}
+		last := -1
+		for _, row := range failures {
+			source, err := row.StringByIndex(at)
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, rank[source], last, "run %s: %s after a later source", buildID, source)
+			last = rank[source]
+		}
+	})
+
 	t.Run("lanes partition the runs", func(t *testing.T) {
 		text, err := os.ReadFile("ci-health/checks/lane-invariants.kql")
 		require.NoError(t, err)
