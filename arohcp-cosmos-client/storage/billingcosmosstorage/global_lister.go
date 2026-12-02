@@ -31,7 +31,7 @@ type cosmosBillingGlobalLister struct {
 	containerClient *azcosmos.ContainerClient
 }
 
-func (l *cosmosBillingGlobalLister) List(ctx context.Context, options *cosmosstorageutils.DBClientListResourceDocsOptions) (cosmosstorageutils.DBClientIterator[BillingDocument], error) {
+func (l *cosmosBillingGlobalLister) List(ctx context.Context, options *cosmosstorageutils.DBClientListResourceDocsOptions) (cosmosstorageutils.DBClientIterator[billingDocument], error) {
 	return listBillingDocuments(l.containerClient, "SELECT * FROM c", nil, options, nil), nil
 }
 
@@ -44,7 +44,7 @@ type cosmosBillingLocationLister struct {
 
 // List lists the location's documents. Each document that cannot be decoded is
 // given to onUnreadable and skipped.
-func (l *cosmosBillingLocationLister) List(ctx context.Context, options *cosmosstorageutils.DBClientListResourceDocsOptions, onUnreadable func(UnreadableBillingDocument)) (cosmosstorageutils.DBClientIterator[BillingDocument], error) {
+func (l *cosmosBillingLocationLister) List(ctx context.Context, options *cosmosstorageutils.DBClientListResourceDocsOptions, onUnreadable func(UnreadableBillingDocument)) (cosmosstorageutils.DBClientIterator[billingDocument], error) {
 	if l.location == "" {
 		return nil, errors.New("location is required")
 	}
@@ -58,7 +58,7 @@ func (l *cosmosBillingLocationLister) List(ctx context.Context, options *cosmoss
 // PageSizeHint returns one page and a continuation token for the next one.
 // When onUnreadable is set, each document that cannot be decoded is given to
 // it and skipped instead of stopping the iteration.
-func listBillingDocuments(containerClient *azcosmos.ContainerClient, query string, parameters []azcosmos.QueryParameter, options *cosmosstorageutils.DBClientListResourceDocsOptions, onUnreadable func(UnreadableBillingDocument)) cosmosstorageutils.DBClientIterator[BillingDocument] {
+func listBillingDocuments(containerClient *azcosmos.ContainerClient, query string, parameters []azcosmos.QueryParameter, options *cosmosstorageutils.DBClientListResourceDocsOptions, onUnreadable func(UnreadableBillingDocument)) cosmosstorageutils.DBClientIterator[billingDocument] {
 	queryOptions := azcosmos.QueryOptions{
 		PageSizeHint:    -1,
 		QueryParameters: parameters,

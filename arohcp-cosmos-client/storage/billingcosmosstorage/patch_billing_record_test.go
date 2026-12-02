@@ -59,14 +59,14 @@ func TestBillingRecordPatchWritesTodaysStoredChanges(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		patch func(*BillingRecordPatch)
-		today func() BillingDocumentPatchOperations
+		today func() billingDocumentPatchOperations
 		want  string
 	}{
 		{
 			name:  "SetDeletionTime",
 			patch: func(p *BillingRecordPatch) { p.SetDeletionTime(testCutoff) },
-			today: func() BillingDocumentPatchOperations {
-				var ops BillingDocumentPatchOperations
+			today: func() billingDocumentPatchOperations {
+				var ops billingDocumentPatchOperations
 				ops.SetDeletionTime(testCutoff)
 				return ops
 			},
@@ -75,8 +75,8 @@ func TestBillingRecordPatchWritesTodaysStoredChanges(t *testing.T) {
 		{
 			name:  "SetOrphanedSince",
 			patch: func(p *BillingRecordPatch) { p.SetOrphanedSince(&testObservedAt) },
-			today: func() BillingDocumentPatchOperations {
-				var ops BillingDocumentPatchOperations
+			today: func() billingDocumentPatchOperations {
+				var ops billingDocumentPatchOperations
 				ops.SetOrphanedSince(&testObservedAt)
 				return ops
 			},
@@ -85,8 +85,8 @@ func TestBillingRecordPatchWritesTodaysStoredChanges(t *testing.T) {
 		{
 			name:  "SetOrphanedSince to clear it",
 			patch: func(p *BillingRecordPatch) { p.SetOrphanedSince(nil) },
-			today: func() BillingDocumentPatchOperations {
-				var ops BillingDocumentPatchOperations
+			today: func() billingDocumentPatchOperations {
+				var ops billingDocumentPatchOperations
 				ops.SetOrphanedSince(nil)
 				return ops
 			},
@@ -95,8 +95,10 @@ func TestBillingRecordPatchWritesTodaysStoredChanges(t *testing.T) {
 		{
 			name:  "SetManagedResourceGroup",
 			patch: func(p *BillingRecordPatch) { p.SetManagedResourceGroup(testManagedResourceGroup) },
-			today: func() BillingDocumentPatchOperations {
-				return NewActiveBillingManagedResourceGroupPatch(testManagedResourceGroup)
+			today: func() billingDocumentPatchOperations {
+				var ops billingDocumentPatchOperations
+				ops.SetManagedResourceGroup(testManagedResourceGroup)
+				return ops
 			},
 			want: `{"condition":"` + activeBillingRecordCondition + `","operations":[{"op":"set","path":"/managedResourceGroup","value":"` + testManagedResourceGroup + `"}]}`,
 		},

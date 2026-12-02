@@ -27,9 +27,8 @@ import (
 )
 
 // BillingRecordCRUD reads, writes and deletes billing records within one
-// subscription partition. It runs the same Cosmos operations as BillingDocCRUD,
-// plus a delete, and converts between records and stored documents, so callers
-// never depend on the stored document layout.
+// subscription partition. It converts between records and stored documents, so
+// callers never depend on the stored document layout.
 type BillingRecordCRUD interface {
 	// Get returns the billing record whose name (its Cosmos document ID) is name.
 	Get(ctx context.Context, name string) (*billingapi.BillingRecord, error)
@@ -107,12 +106,6 @@ type UnreadableBillingDocument struct {
 	Err error
 }
 
-// billingDocStore is the document layer that billingRecordCRUD converts records for.
-type billingDocStore interface {
-	BillingDocCRUD
-	deleteByID(ctx context.Context, billingDocID string) error
-}
-
 type billingRecordCRUD struct {
 	docs billingDocStore
 }
@@ -176,10 +169,10 @@ func (c *billingRecordCRUD) PatchActiveForCluster(ctx context.Context, clusterRe
 }
 
 func (c *billingRecordCRUD) Delete(ctx context.Context, name string) error {
-	return c.docs.deleteByID(ctx, name)
+	return c.docs.DeleteByID(ctx, name)
 }
 
-func billingDocumentsToRecords(docs []*BillingDocument) ([]*billingapi.BillingRecord, error) {
+func billingDocumentsToRecords(docs []*billingDocument) ([]*billingapi.BillingRecord, error) {
 	var records []*billingapi.BillingRecord
 	for _, doc := range docs {
 		record, err := billingDocumentToRecord(doc)
@@ -192,12 +185,12 @@ func billingDocumentsToRecords(docs []*BillingDocument) ([]*billingapi.BillingRe
 }
 
 type billingRecordGlobalLister struct {
-	docs cosmosstorageutils.GlobalLister[BillingDocument]
+	docs cosmosstorageutils.GlobalLister[billingDocument]
 }
 
 var _ cosmosstorageutils.GlobalLister[billingapi.BillingRecord] = &billingRecordGlobalLister{}
 
-func newBillingRecordGlobalLister(docs cosmosstorageutils.GlobalLister[BillingDocument]) *billingRecordGlobalLister {
+func newBillingRecordGlobalLister(docs cosmosstorageutils.GlobalLister[billingDocument]) *billingRecordGlobalLister {
 	return &billingRecordGlobalLister{docs: docs}
 }
 
@@ -254,7 +247,7 @@ func (it *billingRecordLocationIterator) Unreadable() []UnreadableBillingDocumen
 // is reported by GetError, the same way an undecodable document is today,
 // unless onUnreadable is set.
 type billingRecordIterator struct {
-	docs cosmosstorageutils.DBClientIterator[BillingDocument]
+	docs cosmosstorageutils.DBClientIterator[billingDocument]
 	err  error
 
 	// onUnreadable, when set, is given each document that cannot be converted,

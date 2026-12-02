@@ -26,30 +26,34 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 )
 
-// BillingDocCRUD provides a CRUD interface for managing billing documents
-// within a subscription partition.
-type BillingDocCRUD interface {
+// billingDocStore reads and writes the stored billing documents of one
+// subscription partition. Only the billing record client uses it, so callers
+// never depend on the stored document layout.
+type billingDocStore interface {
 	// Create a new billing document
-	Create(ctx context.Context, doc *BillingDocument) error
+	Create(ctx context.Context, doc *billingDocument) error
 
 	// GetByID retrieves a billing document by its ID
-	GetByID(ctx context.Context, billingDocID string) (*BillingDocument, error)
+	GetByID(ctx context.Context, billingDocID string) (*billingDocument, error)
 
 	// List returns an iterator for all billing documents in the given subscription partition.
 	// This includes both active and deleted billing documents.
-	List(ctx context.Context) (cosmosstorageutils.DBClientIterator[BillingDocument], error)
+	List(ctx context.Context) (cosmosstorageutils.DBClientIterator[billingDocument], error)
 
 	// ListActive lists all active billing documents (without deletion time) for the subscription
-	ListActive(ctx context.Context) ([]*BillingDocument, error)
+	ListActive(ctx context.Context) ([]*billingDocument, error)
 
 	// ListActiveForCluster lists active billing documents for a specific cluster
-	ListActiveForCluster(ctx context.Context, resourceID *azcorearm.ResourceID) ([]*BillingDocument, error)
+	ListActiveForCluster(ctx context.Context, resourceID *azcorearm.ResourceID) ([]*billingDocument, error)
 
 	// PatchByID applies field updates with the supplied server-side condition.
-	PatchByID(ctx context.Context, billingDocID string, ops BillingDocumentPatchOperations) error
+	PatchByID(ctx context.Context, billingDocID string, ops billingDocumentPatchOperations) error
 
 	// PatchByClusterID patches all active billing documents for a cluster
-	PatchByClusterID(ctx context.Context, resourceID *azcorearm.ResourceID, ops BillingDocumentPatchOperations) error
+	PatchByClusterID(ctx context.Context, resourceID *azcorearm.ResourceID, ops billingDocumentPatchOperations) error
+
+	// DeleteByID deletes a billing document.
+	DeleteByID(ctx context.Context, billingDocID string) error
 }
 
 type billingDocCRUD struct {
@@ -57,24 +61,16 @@ type billingDocCRUD struct {
 	subscriptionID  string
 }
 
-// NewBillingDocCRUD creates a new BillingDocCRUD instance for a subscription
-func NewBillingDocCRUD(containerClient *azcosmos.ContainerClient, subscriptionID string) BillingDocCRUD {
-	return &billingDocCRUD{
-		containerClient: containerClient,
-		subscriptionID:  subscriptionID,
-	}
-}
+var _ billingDocStore = &billingDocCRUD{}
 
-var _ BillingDocCRUD = &billingDocCRUD{}
-
-func (b *billingDocCRUD) List(ctx context.Context) (cosmosstorageutils.DBClientIterator[BillingDocument], error) {
+func (b *billingDocCRUD) List(ctx context.Context) (cosmosstorageutils.DBClientIterator[billingDocument], error) {
 	pk := cosmosstorageutils.NewPartitionKey(b.subscriptionID)
 	query := "SELECT * FROM c"
 	pager := b.containerClient.NewQueryItemsPager(query, pk, nil)
 	return newQueryBillingIterator(pager), nil
 }
 
-func (b *billingDocCRUD) Create(ctx context.Context, doc *BillingDocument) error {
+func (b *billingDocCRUD) Create(ctx context.Context, doc *billingDocument) error {
 	if doc.ResourceID == nil {
 		return errors.New("BillingDocument is missing a ResourceID")
 	}
@@ -101,7 +97,7 @@ func (b *billingDocCRUD) Create(ctx context.Context, doc *BillingDocument) error
 	return nil
 }
 
-func (b *billingDocCRUD) GetByID(ctx context.Context, billingDocID string) (*BillingDocument, error) {
+func (b *billingDocCRUD) GetByID(ctx context.Context, billingDocID string) (*billingDocument, error) {
 	pk := cosmosstorageutils.NewPartitionKey(b.subscriptionID)
 
 	response, err := b.containerClient.ReadItem(ctx, pk, billingDocID, nil)
@@ -109,7 +105,7 @@ func (b *billingDocCRUD) GetByID(ctx context.Context, billingDocID string) (*Bil
 		return nil, fmt.Errorf("failed to read billing document: %w", err)
 	}
 
-	var doc BillingDocument
+	var doc billingDocument
 	err = json.Unmarshal(response.Value, &doc)
 	if err != nil {
 		return nil, fmt.Errorf("failed to unmarshal billing document: %w", err)
@@ -118,7 +114,7 @@ func (b *billingDocCRUD) GetByID(ctx context.Context, billingDocID string) (*Bil
 	return &doc, nil
 }
 
-func (b *billingDocCRUD) ListActive(ctx context.Context) ([]*BillingDocument, error) {
+func (b *billingDocCRUD) ListActive(ctx context.Context) ([]*billingDocument, error) {
 	pk := cosmosstorageutils.NewPartitionKey(b.subscriptionID)
 
 	// Both absent and null cutoffs mean billing is still active.
@@ -127,7 +123,7 @@ func (b *billingDocCRUD) ListActive(ctx context.Context) ([]*BillingDocument, er
 
 	queryPager := b.containerClient.NewQueryItemsPager(query, pk, &opt)
 
-	var billingDocs []*BillingDocument
+	var billingDocs []*billingDocument
 	for queryPager.More() {
 		queryResponse, err := queryPager.NextPage(ctx)
 		if err != nil {
@@ -135,7 +131,7 @@ func (b *billingDocCRUD) ListActive(ctx context.Context) ([]*BillingDocument, er
 		}
 
 		for _, item := range queryResponse.Items {
-			var doc BillingDocument
+			var doc billingDocument
 			err = json.Unmarshal(item, &doc)
 			if err != nil {
 				return nil, fmt.Errorf("failed to unmarshal Billing container item for subscription '%s': %w", b.subscriptionID, err)
@@ -147,7 +143,7 @@ func (b *billingDocCRUD) ListActive(ctx context.Context) ([]*BillingDocument, er
 	return billingDocs, nil
 }
 
-func (b *billingDocCRUD) ListActiveForCluster(ctx context.Context, resourceID *azcorearm.ResourceID) ([]*BillingDocument, error) {
+func (b *billingDocCRUD) ListActiveForCluster(ctx context.Context, resourceID *azcorearm.ResourceID) ([]*billingDocument, error) {
 	pk := cosmosstorageutils.NewPartitionKey(b.subscriptionID)
 
 	// An explicit null cutoff is active, just like an absent field.
@@ -165,7 +161,7 @@ func (b *billingDocCRUD) ListActiveForCluster(ctx context.Context, resourceID *a
 
 	queryPager := b.containerClient.NewQueryItemsPager(query, pk, &opt)
 
-	var billingDocs []*BillingDocument
+	var billingDocs []*billingDocument
 	for queryPager.More() {
 		queryResponse, err := queryPager.NextPage(ctx)
 		if err != nil {
@@ -173,7 +169,7 @@ func (b *billingDocCRUD) ListActiveForCluster(ctx context.Context, resourceID *a
 		}
 
 		for _, item := range queryResponse.Items {
-			var doc BillingDocument
+			var doc billingDocument
 			err = json.Unmarshal(item, &doc)
 			if err != nil {
 				return nil, fmt.Errorf("failed to unmarshal Billing container item for '%s': %w", resourceID, err)
@@ -185,7 +181,7 @@ func (b *billingDocCRUD) ListActiveForCluster(ctx context.Context, resourceID *a
 	return billingDocs, nil
 }
 
-func (b *billingDocCRUD) PatchByID(ctx context.Context, billingDocID string, ops BillingDocumentPatchOperations) error {
+func (b *billingDocCRUD) PatchByID(ctx context.Context, billingDocID string, ops billingDocumentPatchOperations) error {
 	pk := cosmosstorageutils.NewPartitionKey(b.subscriptionID)
 
 	_, err := b.containerClient.PatchItem(ctx, pk, billingDocID, ops.PatchOperations, nil)
@@ -196,10 +192,8 @@ func (b *billingDocCRUD) PatchByID(ctx context.Context, billingDocID string, ops
 	return nil
 }
 
-// deleteByID deletes a billing document. It is not part of BillingDocCRUD, so
-// implementations of that interface outside this package, such as test mocks,
-// do not need it; only BillingRecordCRUD.Delete uses it.
-func (b *billingDocCRUD) deleteByID(ctx context.Context, billingDocID string) error {
+// DeleteByID deletes a billing document.
+func (b *billingDocCRUD) DeleteByID(ctx context.Context, billingDocID string) error {
 	pk := cosmosstorageutils.NewPartitionKey(b.subscriptionID)
 
 	_, err := b.containerClient.DeleteItem(ctx, pk, billingDocID, nil)
@@ -210,7 +204,7 @@ func (b *billingDocCRUD) deleteByID(ctx context.Context, billingDocID string) er
 	return nil
 }
 
-func (b *billingDocCRUD) PatchByClusterID(ctx context.Context, resourceID *azcorearm.ResourceID, ops BillingDocumentPatchOperations) error {
+func (b *billingDocCRUD) PatchByClusterID(ctx context.Context, resourceID *azcorearm.ResourceID, ops billingDocumentPatchOperations) error {
 	// Patching needs only identity; unrelated legacy fields must
 	// not prevent recording a billing cutoff.
 	// Match both unset representations; the patch condition rechecks eligibility at write time.

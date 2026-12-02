@@ -60,7 +60,7 @@ func storedRecordResourceID(subscriptionID, documentID string) (*azcorearm.Resou
 // record that controllers work with. The current flat layout stores no instance
 // version, so reads report version 1, as CosmosGenericToInternal does for legacy
 // documents.
-func billingDocumentToRecord(doc *BillingDocument) (*billingapi.BillingRecord, error) {
+func billingDocumentToRecord(doc *billingDocument) (*billingapi.BillingRecord, error) {
 	if doc == nil {
 		return nil, errors.New("billing document is nil")
 	}
@@ -106,7 +106,7 @@ func billingDocumentToRecord(doc *BillingDocument) (*billingapi.BillingRecord, e
 // billingRecordToDocument converts a billing record into the stored document
 // layout. The document ID and subscription come from the record's resource ID,
 // so a record converted from a document writes back to that same document.
-func billingRecordToDocument(record *billingapi.BillingRecord) (*BillingDocument, error) {
+func billingRecordToDocument(record *billingapi.BillingRecord) (*billingDocument, error) {
 	if record == nil {
 		return nil, errors.New("billing record is nil")
 	}
@@ -116,7 +116,7 @@ func billingRecordToDocument(record *billingapi.BillingRecord) (*BillingDocument
 		return nil, errors.New("billing record has no resource ID")
 	}
 
-	return &BillingDocument{
+	return &billingDocument{
 		BaseDocument: cosmosstorageutils.BaseDocument{
 			ID:         resourceID.Name,
 			CosmosETag: record.CosmosETag,
