@@ -199,7 +199,7 @@ var _ = Describe("Customer", func() {
 						operatorName, len(names), strings.Join(names, ", "))
 				}
 				return nil
-			}, dataPlaneFICCleanupTimeout, 30*time.Second).Should(Succeed(),
+			}).WithContext(ctx).WithTimeout(dataPlaneFICCleanupTimeout).WithPolling(30*time.Second).Should(Succeed(),
 				"expected the data plane federated identity credentials to be removed after deleting cluster %q", customerClusterName)
 
 			By("verifying the data plane operator identities still exist")
