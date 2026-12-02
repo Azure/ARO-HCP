@@ -51,6 +51,8 @@ type Controller[T coreapi.CosmosPersistable] struct {
 
 const OperationPhaseMetricsControllerName = "OperationPhaseMetrics"
 
+const OperationLifecycleMetricsControllerName = "OperationLifecycleMetrics"
+
 const ClusterMetricsControllerName = "ClusterMetrics"
 
 const ClusterVersionMetricsControllerName = "ClusterVersionMetrics"

@@ -252,6 +252,25 @@ func TestExcludedSubscriptionAFECFlagsParseAtCLI(t *testing.T) {
 	}
 }
 
+func TestInternalSubscriptionQuotaIDPrefixesParseAtCLI(t *testing.T) {
+	f := validBaseFlags()
+	cmd := &cobra.Command{}
+	f.AddFlags(cmd)
+
+	err := cmd.Flags().Set("internal-subscription-quota-id-prefixes", "FooOffer_,BarOffer_")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.validate(); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{"FooOffer_", "BarOffer_"}
+	if !slices.Equal(f.InternalSubscriptionQuotaIDPrefixes, want) {
+		t.Fatalf("internal subscription quotaId prefixes = %v, want %v", f.InternalSubscriptionQuotaIDPrefixes, want)
+	}
+}
+
 func TestValidateOrphanedMRGCleanupRunningMode(t *testing.T) {
 	// Valid modes
 	for _, mode := range []string{"delete", "dry-run"} {
