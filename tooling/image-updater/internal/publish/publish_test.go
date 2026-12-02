@@ -792,3 +792,41 @@ func TestHeldProposalFromAPIResponseIsNotPushed(t *testing.T) {
 		t.Fatalf("held proposal pushed=%v apiWrites=%d", git.pushes, writes)
 	}
 }
+
+// TestNilInjectedCIReaderRepublishes exercises the constructor path: a provider
+// that yields no reader is unavailable evidence and republishes.
+func TestNilInjectedCIReaderRepublishes(t *testing.T) {
+	input := Input{
+		Repo:          ".",
+		Base:          "main",
+		BaseCommit:    testBaseSHA,
+		HeadRepo:      "Azure/ARO-HCP",
+		Branch:        testBranch,
+		Title:         "Automated - Update component image digests",
+		Marker:        testMarker,
+		CommitMessage: "chore: update component image digests",
+		GitName:       testActor,
+		GitEmail:      "aro-hcp-robot[bot]@users.noreply.github.com",
+		Actor:         testActor,
+		Paths:         []string{testFile},
+		Body:          []byte("digest summary"),
+	}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
+	publisher := &fakePublisher{open: []githublib.PullRequest{ownedProposal()}}
+	options, err := NewOptions(input,
+		WithToken(func(context.Context) (string, error) { return "token", nil }),
+		WithWriter(&bytes.Buffer{}),
+		WithCIReader(func(context.Context) (CIReader, error) { return nil, nil }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options.git = git.ops()
+	options.publisherFor = func(context.Context) (Publisher, error) { return publisher, nil }
+	if err := options.Run(context.Background()); err != nil {
+		t.Fatalf("nil reader returned an error: %v", err)
+	}
+	if len(git.pushes) != 1 || len(publisher.published) != 1 {
+		t.Fatalf("nil reader pushed=%v published=%d", git.pushes, len(publisher.published))
+	}
+}
