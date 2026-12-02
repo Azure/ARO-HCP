@@ -179,7 +179,13 @@ func (h *operationLifecycleMetricsHandler) Sync(ctx context.Context, op *coreapi
 
 	resourceType := resourceIDToTypeMetricLabel(op.ExternalID)
 	operationType := operationTypeMetricLabel(op.Request)
-	subscriptionType := h.subscriptionTypeMetricLabel(ctx, op.ExternalID.SubscriptionID)
+	subscriptionType, subscriptionKnown := h.subscriptionTypeMetricLabel(ctx, op.ExternalID.SubscriptionID)
+	if !subscriptionKnown && !op.Status.IsTerminal() {
+		// Informers are not ordered, so the operation can arrive before its
+		// subscription. Leave the keys unmarked so a later update counts it
+		// once the subscription is cached.
+		return
+	}
 
 	if countStarted {
 		h.started.WithLabelValues(resourceType, operationType, subscriptionType).Inc()
@@ -207,22 +213,26 @@ func (h *operationLifecycleMetricsHandler) Delete(key string) {
 	delete(h.startedKeys, key)
 }
 
-// subscriptionTypeMetricLabel returns internal when the subscription's billing
-// quotaId starts with one of the configured prefixes, and customer otherwise,
-// including when the subscription is not in the cache.
-func (h *operationLifecycleMetricsHandler) subscriptionTypeMetricLabel(ctx context.Context, subscriptionID string) string {
+// subscriptionTypeMetricLabel returns internal when the subscription's quotaId
+// starts with one of the configured prefixes, and customer otherwise. The
+// second return value is false when the subscription is not in the cache, in
+// which case the label falls back to customer.
+func (h *operationLifecycleMetricsHandler) subscriptionTypeMetricLabel(ctx context.Context, subscriptionID string) (string, bool) {
 	if len(h.internalPrefixes) == 0 || h.subscriptionLister == nil {
-		return subscriptionTypeCustomer
+		return subscriptionTypeCustomer, true
 	}
 	subscription, err := h.subscriptionLister.Get(ctx, subscriptionID)
-	if err != nil || subscription == nil || subscription.Properties == nil || subscription.Properties.QuotaId == nil {
-		return subscriptionTypeCustomer
+	if err != nil || subscription == nil {
+		return subscriptionTypeCustomer, false
+	}
+	if subscription.Properties == nil || subscription.Properties.QuotaId == nil {
+		return subscriptionTypeCustomer, true
 	}
 	quotaID := strings.ToLower(*subscription.Properties.QuotaId)
 	for _, prefix := range h.internalPrefixes {
 		if strings.HasPrefix(quotaID, prefix) {
-			return subscriptionTypeInternal
+			return subscriptionTypeInternal, true
 		}
 	}
-	return subscriptionTypeCustomer
+	return subscriptionTypeCustomer, true
 }
