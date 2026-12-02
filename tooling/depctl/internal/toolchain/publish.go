@@ -26,7 +26,8 @@ func ReadPublicationPlan(path string) (Plan, error) {
 	if err := json.Unmarshal(data, &plan); err != nil {
 		return plan, fmt.Errorf("decode readiness evidence: %w", err)
 	}
-	if plan.Schema != 1 || plan.Status != "ready" || plan.Repo != Repository || !publicationSHA.MatchString(plan.BaseSHA) || !patchVersion.MatchString("go"+plan.Target) {
+	if plan.Schema != 1 || plan.Repo != Repository || !publicationSHA.MatchString(plan.BaseSHA) || !patchVersion.MatchString("go"+plan.Target) ||
+		!(plan.Status == "ready" || plan.Status == "blocked" && len(plan.OverlappingPRs) == 1) {
 		return plan, fmt.Errorf("invalid publication readiness evidence")
 	}
 	return plan, nil
@@ -40,7 +41,7 @@ func RecheckPublication(ctx context.Context, root string, plan Plan) error {
 	return checkPublicationReadiness(ctx, plan)
 }
 
-// Checks the live target version, duplicate inventory, and draft notification policy.
+// Checks the live target version and duplicate inventory before publication.
 func checkPublicationReadiness(ctx context.Context, plan Plan) error {
 	base, err := defaultHead(ctx, plan.Repo)
 	if err != nil {
@@ -62,7 +63,7 @@ func checkPublicationReadiness(ctx context.Context, plan Plan) error {
 	if len(open) > 0 {
 		return blockedf("automated Go upgrade PR #%d is already open", open[0].Number)
 	}
-	return draftNotificationsSafe(ctx)
+	return nil
 }
 
 // Blocks a candidate when main already requires its target Go version or newer.

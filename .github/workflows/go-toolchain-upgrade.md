@@ -28,7 +28,7 @@ jobs:
   agent:
     if: ${{ !cancelled() && (needs.upgrade.result == 'failure' || needs.upgrade.result == 'success') }}
   upgrade:
-    name: Prepare a verified Go patch draft
+    name: Prepare and publish a Go patch
     needs: []
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -51,14 +51,14 @@ jobs:
         cache: false
     - name: Build trusted depctl
       run: make -C tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
-    - name: Select the Go patch and check for duplicate drafts
+    - name: Select the Go patch and check for an existing bump
       id: plan
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         "$RUNNER_TEMP/depctl" toolchain plan > "$RUNNER_TEMP/go-toolchain-plan.json"
-        jq -r '"status=\(.status)\ntarget=\(.target // "")\nbase=\(.base_sha)"' "$RUNNER_TEMP/go-toolchain-plan.json" >> "$GITHUB_OUTPUT"
+        jq -r '"status=\(.status)\ntarget=\(.target // "")\nbase=\(.base_sha)\nmaintain=\(.status == "blocked" and (.overlapping_prs | length) == 1)"' "$RUNNER_TEMP/go-toolchain-plan.json" >> "$GITHUB_OUTPUT"
         jq -r '.reason' "$RUNNER_TEMP/go-toolchain-plan.json" >> "$GITHUB_STEP_SUMMARY"
     - name: Set up the exact target Go compiler
       if: steps.plan.outputs.status == 'ready'
@@ -66,7 +66,7 @@ jobs:
       with:
         go-version: ${{ steps.plan.outputs.target }}
         cache: false
-    - name: Prepare and validate the candidate
+    - name: Prepare and commit the candidate
       if: steps.plan.outputs.status == 'ready'
       env:
         BASE: ${{ steps.plan.outputs.base }}
@@ -75,16 +75,15 @@ jobs:
         set -euo pipefail
         "$RUNNER_TEMP/depctl" toolchain prepare --base "$BASE" --target "$TARGET"
         git -c user.name='aro-hcp-robot[bot]' -c user.email='aro-hcp-robot[bot]@users.noreply.github.com' commit -am "fix(toolchain): bump Go to $TARGET"
-        "$RUNNER_TEMP/depctl" toolchain validate --target "$TARGET"
     - name: Recheck publication readiness
       id: recheck
       if: steps.plan.outputs.status == 'ready'
       env:
         GH_TOKEN: ${{ github.token }}
       run: '"$RUNNER_TEMP/depctl" toolchain recheck --plan "$RUNNER_TEMP/go-toolchain-plan.json" >> "$GITHUB_OUTPUT"'
-    - name: Mint the scoped draft publication token
+    - name: Mint the scoped publication token
       id: writer
-      if: steps.recheck.outputs.ready == 'true'
+      if: steps.recheck.outputs.ready == 'true' || steps.plan.outputs.maintain == 'true'
       uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
       with:
         client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
@@ -92,8 +91,8 @@ jobs:
         repositories: ${{ github.event.repository.name }}
         permission-contents: write
         permission-pull-requests: write
-    - name: Publish only the validated draft
-      if: steps.recheck.outputs.ready == 'true'
+    - name: Publish or update the Go bump PR
+      if: steps.recheck.outputs.ready == 'true' || steps.plan.outputs.maintain == 'true'
       env:
         GH_TOKEN: ${{ steps.writer.outputs.token }}
         CI_TOKEN: ${{ github.token }}
@@ -109,12 +108,9 @@ jobs:
 
 # Explain Go toolchain upgrade outcomes
 
-The trusted upgrade job decides whether a Go patch is ready, prepares and tests
-it, and can publish a draft. Do not propose or apply checkout changes, request
-reviewers, or publish anything. Use the job outcome and its readiness evidence
-to summarize what happened. When blocked, give the existing PR, stale base,
-or failing validation step that needs attention. Use `noop` with that summary.
-Never treat a blocked or failed upgrade as published.
-
-The workflow opens drafts only. Required Prow checks validate the candidate in
-the actual CI builders before merge.
+The trusted upgrade job opens Go patch PRs ready for review and updates an
+existing owned PR only when it is still needed and GitHub reports it behind
+and mergeable. Prow checks the proposed bump and Tide gates the merge. Do not
+change the checkout, request reviewers, or publish anything from the agent.
+Summarize the observed job outcome with `noop`. Never report a blocked or
+failed upgrade as published.

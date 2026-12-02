@@ -76,12 +76,20 @@ func (v validatedPublication) Complete(output io.Writer) (publication, error) {
 	return result, nil
 }
 
-// Run reports normal readiness blockers without opening an invalid draft.
+// Run rechecks a candidate, publishes it, or maintains the existing Go PR.
 func (o publication) Run(ctx context.Context) error {
 	if o.publish {
+		if o.plan.Status == "blocked" {
+			outcome, err := toolchain.MaintainUpgrade(ctx, o.plan, o.readToken, o.writeToken)
+			if err != nil {
+				return fmt.Errorf("maintain Go toolchain PR: %w", err)
+			}
+			_, err = fmt.Fprintln(o.output, outcome)
+			return err
+		}
 		receipt, err := toolchain.PublishDraft(ctx, o.root, o.plan, o.readToken, o.writeToken)
 		if err != nil {
-			return fmt.Errorf("publish Go toolchain draft: %w", err)
+			return fmt.Errorf("publish Go toolchain PR: %w", err)
 		}
 		return json.NewEncoder(o.output).Encode(receipt)
 	}
