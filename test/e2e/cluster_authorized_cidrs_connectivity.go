@@ -504,8 +504,14 @@ func unavailableOperatorNames(output string) []string {
 // from the VM keeps the failure self-diagnosing: an operator's own reason and
 // message (e.g. image-registry "NoReplicasAvailable: The deployment does not
 // have available replicas") identify the proximate cause without artifact
-// spelunking. Output covers only the unavailable operators, staying well under
-// the 4KB run-command output limit.
+// spelunking.
+//
+// Each operator is queried on its own: kubectl returns a single object rather
+// than a List when exactly one resource name is given, so a shared
+// .items[*]-style jsonpath would silently render nothing for the (most
+// common) single-offender case. The combined output is bounded well under the
+// 4KB run-command output limit because condition messages are emitted verbatim
+// and can be long; the original byte count is reported when truncation occurs.
 func collectUnavailableOperatorConditions(
 	ctx context.Context,
 	tc interface {
@@ -519,11 +525,14 @@ func collectUnavailableOperatorConditions(
 		return "no unavailable operator names were captured by the last poll"
 	}
 
-	kubectlArgs := fmt.Sprintf(
-		`get clusteroperators %s -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{range .status.conditions[*]}  {.type}={.status} reason={.reason} message={.message}{"\n"}{end}{end}'`,
+	const maxConditionBytes = 3500
+	script := fmt.Sprintf(
+		`echo '%s' | base64 -d > /tmp/kubeconfig && for op in %s; do echo "=== $op ==="; kubectl --kubeconfig=/tmp/kubeconfig get clusteroperators "$op" -o jsonpath='{range .status.conditions[*]}  {.type}={.status} reason={.reason} message={.message}{"\n"}{end}' 2>/dev/null; done > /tmp/co-conditions && bytes=$(wc -c < /tmp/co-conditions) && if [ "$bytes" -gt %[3]d ]; then echo "(truncated from $bytes bytes)"; head -c %[3]d /tmp/co-conditions; else cat /tmp/co-conditions; fi`,
+		kubeconfigB64,
 		strings.Join(operatorNames, " "),
+		maxConditionBytes,
 	)
-	output, err := framework.RunKubectlOnVM(ctx, tc, resourceGroup, vmName, kubeconfigB64, kubectlArgs, 2*time.Minute)
+	output, err := framework.RunVMCommand(ctx, tc, resourceGroup, vmName, script, 2*time.Minute)
 	if err != nil {
 		GinkgoLogr.Error(err, "failed to collect status conditions of unavailable ClusterOperators from authorized VM",
 			"operators", operatorNames)
