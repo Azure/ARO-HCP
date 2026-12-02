@@ -12,4 +12,7 @@ param clusterLogPrincipalId = '__clusterLogPrincipalId__'
 param adminApiPrincipalId = '__adminApiPrincipalId__'
 param exporterPrincipalId = '__exporterPrincipalId__'
 
+param backendPrincipalId = '__backendPrincipalId__'
+param monitoringEventsDatabaseName = '{{ .kusto.monitoringEventsDatabase }}'
+
 param clusterType = 'svc'
