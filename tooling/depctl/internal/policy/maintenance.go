@@ -25,11 +25,11 @@ import (
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/model"
-	automation "github.com/Azure/ARO-HCP/tooling/github"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
 	"github.com/Azure/ARO-HCP/tooling/github/eligibility"
 )
 
-// Maintenance constants preserved from the current automation.
+// Maintenance constants preserved from the current githublib.
 const (
 	Robot     = eligibility.Robot
 	MergeBot  = eligibility.MergeBot
@@ -105,9 +105,9 @@ func OwnedKind(pull PullRequest, repository string) (string, error) {
 
 // ActiveHolds delegates hold replay to the shared eligibility policy.
 func ActiveHolds(comments []forge.Comment, commits map[string]bool) ([]model.ActiveHold, bool, error) {
-	converted := make([]automation.Comment, len(comments))
+	converted := make([]githublib.Comment, len(comments))
 	for index, comment := range comments {
-		converted[index] = automation.Comment(comment)
+		converted[index] = githublib.Comment(comment)
 	}
 	holds, pending, err := eligibility.ActiveHolds(converted, commits)
 	if err != nil {
@@ -136,7 +136,7 @@ func eligibilityError(err error) error {
 // Requires positive non-Tide CI and rejects failing, pending or
 // unknown current-head evidence.
 func CIEvidence(statuses []forge.Status, checks []forge.Check, expectedHead string) (model.CIEvidence, error) {
-	converted := make([]automation.Status, len(statuses))
+	converted := make([]githublib.Status, len(statuses))
 	for index, status := range statuses {
 		if status.Context == "" {
 			return model.CIEvidence{}, fmt.Errorf("%w: status context is missing", forge.ErrEvidenceIncomplete)
@@ -147,7 +147,7 @@ func CIEvidence(statuses []forge.Status, checks []forge.Check, expectedHead stri
 		if _, err := parseTime(status.CreatedAt); err != nil {
 			return model.CIEvidence{}, err
 		}
-		converted[index] = automation.Status(status)
+		converted[index] = githublib.Status(status)
 	}
 	latest := eligibility.LatestStatuses(converted)
 	evidence := model.CIEvidence{}
@@ -203,9 +203,9 @@ func CIEvidence(statuses []forge.Status, checks []forge.Check, expectedHead stri
 
 // TrustedHoldLabel delegates hold-label provenance to the shared eligibility policy.
 func TrustedHoldLabel(events []forge.HoldEvent) (bool, error) {
-	converted := make([]automation.HoldEvent, len(events))
+	converted := make([]githublib.HoldEvent, len(events))
 	for index, event := range events {
-		converted[index] = automation.HoldEvent(event)
+		converted[index] = githublib.HoldEvent(event)
 	}
 	trusted, err := eligibility.TrustedHoldLabel(converted)
 	return trusted, eligibilityError(err)

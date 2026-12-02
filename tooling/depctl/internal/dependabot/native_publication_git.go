@@ -15,7 +15,7 @@ import (
 	gh "github.com/google/go-github/v69/github"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
-	automation "github.com/Azure/ARO-HCP/tooling/github"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
 	"github.com/Azure/ARO-HCP/tooling/github/gitops"
 )
 
@@ -78,11 +78,11 @@ func (g nativePublicationGit) publish(ctx context.Context, base, branch, old, he
 		return nil
 	}
 	if _, err := g.run(ctx, nil, "push", "--porcelain", g.remote, head+":refs/heads/"+branch); err != nil {
-		return fmt.Errorf("push replacement failed; inspect remote before retry: %w", automation.ErrIndeterminate)
+		return fmt.Errorf("push replacement failed; inspect remote before retry: %w", githublib.ErrIndeterminate)
 	}
 	current, err = g.remoteHead(ctx, branch)
 	if err != nil || current != head {
-		return fmt.Errorf("pushed branch could not be verified: %w", automation.ErrIndeterminate)
+		return fmt.Errorf("pushed branch could not be verified: %w", githublib.ErrIndeterminate)
 	}
 	return nil
 }

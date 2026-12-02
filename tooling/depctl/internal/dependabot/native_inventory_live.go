@@ -29,7 +29,7 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/model"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
-	automation "github.com/Azure/ARO-HCP/tooling/github"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
 type nativeInventoryKey struct {
@@ -149,7 +149,7 @@ func (p *NativePublisher) nativeInventorySource(ctx context.Context, pull *githu
 	snapshot, err := p.nativePublicationSnapshot(ctx, number, head, nativePublicationBot)
 	if err != nil {
 		var policyErr *NativePolicyError
-		if !errors.As(err, &policyErr) && !errors.Is(err, automation.ErrConflict) && !errors.Is(err, automation.ErrEvidenceIncomplete) {
+		if !errors.As(err, &policyErr) && !errors.Is(err, githublib.ErrConflict) && !errors.Is(err, githublib.ErrEvidenceIncomplete) {
 			return nil, evidence, fmt.Errorf("read source snapshot: %w", err)
 		}
 		evidence.err = err
@@ -264,7 +264,7 @@ func (p *NativePublisher) nativeInventoryReplacements(ctx context.Context) ([]na
 }
 
 // NativeInventoryClosureRequests accepts only exact current-head commands from the trusted robot.
-func nativeInventoryClosureRequests(head string, comments []automation.Comment) []int {
+func nativeInventoryClosureRequests(head string, comments []githublib.Comment) []int {
 	prefix := "<!-- " + nativePublicationMarker + "close:" + head + ":"
 	seen := make(map[int]bool)
 	requests := []int{}

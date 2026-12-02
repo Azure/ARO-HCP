@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	automation "github.com/Azure/ARO-HCP/tooling/github"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
 // TestNativePublicationFileLimit exercises strict artifact reading and the public publisher at the complete-inventory boundary.
@@ -21,9 +21,9 @@ func TestNativePublicationFileLimit(t *testing.T) {
 		name  string
 		files int
 	}{
-		{name: "2999 accepted", files: automation.MaxPublicationFiles - 1},
-		{name: "3000 rejected", files: automation.MaxPublicationFiles},
-		{name: "3001 rejected", files: automation.MaxPublicationFiles + 1},
+		{name: "2999 accepted", files: githublib.MaxPublicationFiles - 1},
+		{name: "3000 rejected", files: githublib.MaxPublicationFiles},
+		{name: "3001 rejected", files: githublib.MaxPublicationFiles + 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newNativeIntegrationFixture(t)
@@ -54,7 +54,7 @@ func TestNativePublicationFileLimit(t *testing.T) {
 			remoteBefore := f.remoteGit("show-ref")
 			localBefore := f.git("show-ref")
 			branchBefore := f.git("symbolic-ref", "HEAD")
-			rejected := test.files >= automation.MaxPublicationFiles
+			rejected := test.files >= githublib.MaxPublicationFiles
 			if rejected {
 				f.boundary = func(route string) { t.Errorf("rejected request accessed GitHub: %s", route) }
 			}

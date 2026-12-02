@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	automation "github.com/Azure/ARO-HCP/tooling/github"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
 // Native publication sources bind positive PR identities to immutable commits.
@@ -288,8 +288,8 @@ func nativeValidatePublicationRequest(request nativePublicationRequest) ([]strin
 	if err != nil {
 		return nil, fmt.Errorf("validate publication patch paths: %w", err)
 	}
-	if len(paths) >= automation.MaxPublicationFiles {
-		return nil, fmt.Errorf("publication patch must contain fewer than %d files", automation.MaxPublicationFiles)
+	if len(paths) >= githublib.MaxPublicationFiles {
+		return nil, fmt.Errorf("publication patch must contain fewer than %d files", githublib.MaxPublicationFiles)
 	}
 	return paths, nil
 }

@@ -21,7 +21,7 @@ import (
 
 	"github.com/google/go-github/v69/github"
 
-	automation "github.com/Azure/ARO-HCP/tooling/github"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
 // TestNativePublicationMetadata checks exact ownership schemas and integer preservation.
@@ -121,28 +121,28 @@ func TestNativePublicationHolds(t *testing.T) {
 	timestamp := "2026-01-01T00:00:00Z"
 	tests := []struct {
 		name        string
-		comments    []automation.Comment
-		events      []automation.HoldEvent
+		comments    []githublib.Comment
+		events      []githublib.HoldEvent
 		held        bool
 		wantBlocked bool
 		wantError   bool
 	}{
 		{name: "no holds"},
-		{name: "human hold without label", comments: []automation.Comment{{ID: 1, Author: "human", Body: "/hold", CreatedAt: timestamp, UpdatedAt: timestamp}}, wantBlocked: true},
+		{name: "human hold without label", comments: []githublib.Comment{{ID: 1, Author: "human", Body: "/hold", CreatedAt: timestamp, UpdatedAt: timestamp}}, wantBlocked: true},
 		{name: "unknown hold label", held: true, wantBlocked: true},
-		{name: "trusted label without command", held: true, events: []automation.HoldEvent{{ID: 1, Event: "labeled", Actor: policyProwBotForNativeTest, CreatedAt: timestamp}}, wantBlocked: true},
-		{name: "bot unexplained hold", comments: []automation.Comment{{ID: 1, Author: nativePublicationRobot, Body: "/hold", CreatedAt: timestamp, UpdatedAt: timestamp}}, wantBlocked: true},
-		{name: "trusted retry exhaustion", held: true, events: []automation.HoldEvent{{ID: 1, Event: "labeled", Actor: policyProwBotForNativeTest, CreatedAt: timestamp}}, comments: []automation.Comment{{ID: 1, Author: "openshift-merge-bot[bot]", Body: "/hold\n\nRevision " + sha + " was retested 3 times: holding", CreatedAt: timestamp, UpdatedAt: timestamp}}},
-		{name: "retry head absent from branch", comments: []automation.Comment{{ID: 1, Author: "openshift-merge-bot[bot]", Body: "/hold\n\nRevision " + strings.Repeat("b", 40) + " was retested 3 times: holding", CreatedAt: timestamp, UpdatedAt: timestamp}}, wantBlocked: true},
-		{name: "edited retry is unexplained", comments: []automation.Comment{{ID: 1, Author: "openshift-merge-bot[bot]", Body: "/hold\n\nRevision " + sha + " was retested 3 times: holding", CreatedAt: timestamp, UpdatedAt: "2026-01-01T00:00:01Z"}}, wantBlocked: true},
-		{name: "trusted retry cancellation pending", held: true, events: []automation.HoldEvent{{ID: 1, Event: "labeled", Actor: policyProwBotForNativeTest, CreatedAt: timestamp}}, comments: []automation.Comment{{ID: 1, Author: "openshift-merge-bot[bot]", Body: "/hold\n\nRevision " + sha + " was retested 3 times: holding", CreatedAt: timestamp, UpdatedAt: timestamp}, {ID: 2, Author: nativePublicationRobot, Body: "/hold cancel", CreatedAt: timestamp, UpdatedAt: timestamp}}},
-		{name: "own cancellation", comments: []automation.Comment{{ID: 1, Author: "human", Body: "/hold", CreatedAt: timestamp, UpdatedAt: timestamp}, {ID: 2, Author: "human", Body: "/hold cancel", CreatedAt: timestamp, UpdatedAt: timestamp}}},
-		{name: "foreign cancellation cannot clear human", comments: []automation.Comment{{ID: 1, Author: "human", Body: "/hold", CreatedAt: timestamp, UpdatedAt: timestamp}, {ID: 2, Author: nativePublicationRobot, Body: "/hold cancel", CreatedAt: timestamp, UpdatedAt: timestamp}}, wantBlocked: true},
-		{name: "bad history", held: true, events: []automation.HoldEvent{{ID: 1, Event: "labeled", Actor: policyProwBotForNativeTest, CreatedAt: "bad"}}, wantError: true},
+		{name: "trusted label without command", held: true, events: []githublib.HoldEvent{{ID: 1, Event: "labeled", Actor: policyProwBotForNativeTest, CreatedAt: timestamp}}, wantBlocked: true},
+		{name: "bot unexplained hold", comments: []githublib.Comment{{ID: 1, Author: nativePublicationRobot, Body: "/hold", CreatedAt: timestamp, UpdatedAt: timestamp}}, wantBlocked: true},
+		{name: "trusted retry exhaustion", held: true, events: []githublib.HoldEvent{{ID: 1, Event: "labeled", Actor: policyProwBotForNativeTest, CreatedAt: timestamp}}, comments: []githublib.Comment{{ID: 1, Author: "openshift-merge-bot[bot]", Body: "/hold\n\nRevision " + sha + " was retested 3 times: holding", CreatedAt: timestamp, UpdatedAt: timestamp}}},
+		{name: "retry head absent from branch", comments: []githublib.Comment{{ID: 1, Author: "openshift-merge-bot[bot]", Body: "/hold\n\nRevision " + strings.Repeat("b", 40) + " was retested 3 times: holding", CreatedAt: timestamp, UpdatedAt: timestamp}}, wantBlocked: true},
+		{name: "edited retry is unexplained", comments: []githublib.Comment{{ID: 1, Author: "openshift-merge-bot[bot]", Body: "/hold\n\nRevision " + sha + " was retested 3 times: holding", CreatedAt: timestamp, UpdatedAt: "2026-01-01T00:00:01Z"}}, wantBlocked: true},
+		{name: "trusted retry cancellation pending", held: true, events: []githublib.HoldEvent{{ID: 1, Event: "labeled", Actor: policyProwBotForNativeTest, CreatedAt: timestamp}}, comments: []githublib.Comment{{ID: 1, Author: "openshift-merge-bot[bot]", Body: "/hold\n\nRevision " + sha + " was retested 3 times: holding", CreatedAt: timestamp, UpdatedAt: timestamp}, {ID: 2, Author: nativePublicationRobot, Body: "/hold cancel", CreatedAt: timestamp, UpdatedAt: timestamp}}},
+		{name: "own cancellation", comments: []githublib.Comment{{ID: 1, Author: "human", Body: "/hold", CreatedAt: timestamp, UpdatedAt: timestamp}, {ID: 2, Author: "human", Body: "/hold cancel", CreatedAt: timestamp, UpdatedAt: timestamp}}},
+		{name: "foreign cancellation cannot clear human", comments: []githublib.Comment{{ID: 1, Author: "human", Body: "/hold", CreatedAt: timestamp, UpdatedAt: timestamp}, {ID: 2, Author: nativePublicationRobot, Body: "/hold cancel", CreatedAt: timestamp, UpdatedAt: timestamp}}, wantBlocked: true},
+		{name: "bad history", held: true, events: []githublib.HoldEvent{{ID: 1, Event: "labeled", Actor: policyProwBotForNativeTest, CreatedAt: "bad"}}, wantError: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			snapshot := automation.Snapshot{Commits: []string{sha}, Comments: test.comments, HoldEvents: test.events}
+			snapshot := githublib.Snapshot{Commits: []string{sha}, Comments: test.comments, HoldEvents: test.events}
 			if test.held {
 				snapshot.Pull.Labels = []string{"do-not-merge/hold"}
 			}
