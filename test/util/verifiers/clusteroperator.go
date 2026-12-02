@@ -190,8 +190,8 @@ const conditionMessageLimit = 200
 // available replicas"), which is the first clue for triage.
 func collapseConditionMessage(message string) string {
 	flat := strings.Join(strings.Fields(message), " ")
-	if len(flat) > conditionMessageLimit {
-		flat = flat[:conditionMessageLimit] + "..."
+	if runes := []rune(flat); len(runes) > conditionMessageLimit {
+		flat = string(runes[:conditionMessageLimit]) + "..."
 	}
 	return flat
 }

@@ -86,15 +86,18 @@ func TestVerifyAllClusterOperatorsAvailableReportsReasonAndMessage(t *testing.T)
 	body, err := json.Marshal(clusterOperators)
 	require.NoError(t, err)
 
-	// The poll interval is 20s; an already-expiring context makes the first
-	// (immediate) poll the only one, so the test returns promptly with the
-	// timeout report carrying the last observation.
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	// Cancel the context from inside the transport after the first response is
+	// served, so the first (immediate) poll completes and records its
+	// observation, and the poll loop then exits on the cancelled context
+	// instead of waiting out the 20s interval. This is deterministic: the test
+	// does not depend on a wall-clock timeout firing at the right moment.
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	config := &rest.Config{
 		Host: "https://api.example",
 		Transport: imagePullRoundTripper(func(request *http.Request) (*http.Response, error) {
+			defer cancel()
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Header:     http.Header{"Content-Type": []string{"application/json"}},
@@ -108,5 +111,8 @@ func TestVerifyAllClusterOperatorsAvailableReportsReasonAndMessage(t *testing.T)
 	require.Contains(t, err.Error(), "image-registry")
 	require.Contains(t, err.Error(), "reason=NoReplicasAvailable")
 	require.Contains(t, err.Error(), `message="Available: The deployment does not have available replicas NodeCADaemonAvailable: The daemon set node-ca has available replicas"`)
+	// The message is rendered with %q, so a newline that survived the collapse
+	// would appear as the literal two-character sequence backslash-n. Checking
+	// for that sequence (not an actual newline) is what proves the flattening.
 	require.NotContains(t, err.Error(), "\\n")
 }
