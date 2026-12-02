@@ -484,7 +484,10 @@ func parseUnavailableResources(output string, skip ...string) []string {
 
 // unavailableOperatorNames extracts operator names from the gate command's
 // output, which contains one "name:status" line per operator whose Available
-// condition is not True (healthy operators are filtered out on the VM).
+// condition is not True (healthy operators are filtered out on the VM). The
+// status is empty when an operator has no Available condition at all — the
+// gate still counts it as unavailable, so the name must be kept for the
+// diagnostics to cover the same set of failures as the gate.
 //
 // Only lines that match the expected "name:status" shape and carry a valid
 // Kubernetes resource name are accepted: the names are interpolated into a
@@ -497,7 +500,7 @@ func unavailableOperatorNames(output string) []string {
 	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
 		line = strings.TrimSpace(line)
 		parts := strings.SplitN(line, ":", 2)
-		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		if len(parts) != 2 || parts[0] == "" {
 			continue
 		}
 		if operatorNamePattern.MatchString(parts[0]) {
