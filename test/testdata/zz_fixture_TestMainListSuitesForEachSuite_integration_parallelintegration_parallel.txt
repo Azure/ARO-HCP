@@ -54,6 +54,7 @@ Customer should upgrade a nodepool to a version without Cincinnati upgrade edge 
 Customer should downgrade a nodepool version z-stream downgrade from 4.21.zLatest to 4.21.zPrevious
 Customer should be able to test admin credentials before cluster ready, then full admin credential lifecycle
 ARO HCP Service should successfully provision cluster when MI role assignments are added after cluster creation
+Customer should remove the data plane federated identity credentials when deleting an HCP cluster
 Customer should create an HCP cluster and validate TLS certificates
 Customer should be able to create several HCP clusters in their customer resource group, but not in the same managed resource group
 Customer should be able to lifecycle and confirm external auth on a cluster
