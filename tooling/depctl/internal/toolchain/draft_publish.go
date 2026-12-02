@@ -14,12 +14,12 @@ import (
 	gh "github.com/google/go-github/v69/github"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
-	automation "github.com/Azure/ARO-HCP/tooling/github"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
 // PublishDraft pushes the prepared candidate and verifies the owned pull request is ready for review.
-func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeToken string) (automation.Receipt, error) {
-	var empty automation.Receipt
+func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeToken string) (githublib.Receipt, error) {
+	var empty githublib.Receipt
 	if readToken == "" || writeToken == "" || readToken == writeToken {
 		return empty, fmt.Errorf("draft publication requires distinct read and write tokens")
 	}
@@ -34,7 +34,7 @@ func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeT
 	transport := &http.Client{Timeout: time.Minute}
 	api := gh.NewClient(transport).WithAuthToken(readToken)
 	writer := gh.NewClient(transport).WithAuthToken(writeToken)
-	client, err := automation.NewClient(plan.Repo, api)
+	client, err := githublib.NewClient(plan.Repo, api)
 	if err != nil {
 		return empty, fmt.Errorf("configure GitHub reader: %w", err)
 	}
@@ -53,7 +53,7 @@ func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeT
 	}
 	marker := "<!-- depctl-go-toolchain:" + plan.Target + " -->"
 	checkedBases := map[string]bool{base: true}
-	receipt, err := publishPushedCandidate(ctx, repo, "https://github.com/"+plan.Repo+".git", api, client.Publish, automation.PublicationRequest{
+	receipt, err := publishPushedCandidate(ctx, repo, "https://github.com/"+plan.Repo+".git", api, client.Publish, githublib.PublicationRequest{
 		HeadRepository: plan.Repo, HeadRef: branch, ExpectedHead: head, BaseRef: "main", ExpectedBase: plan.BaseSHA,
 		AllowBaseAdvance: true,
 		ValidateCreateBase: func(ctx context.Context, base string) error {
@@ -78,10 +78,10 @@ func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeT
 }
 
 // PublishPushedCandidate cleans up the candidate branch on publication failure only if it has no PR.
-func publishPushedCandidate(ctx context.Context, repo *repository.Repo, remote string, api *gh.Client, publish func(context.Context, automation.PublicationRequest) (automation.Receipt, error), request automation.PublicationRequest) (automation.Receipt, error) {
+func publishPushedCandidate(ctx context.Context, repo *repository.Repo, remote string, api *gh.Client, publish func(context.Context, githublib.PublicationRequest) (githublib.Receipt, error), request githublib.PublicationRequest) (githublib.Receipt, error) {
 	ref := "refs/heads/" + request.HeadRef
 	if _, err := repo.NativeGit(ctx, nil, "", "-c", "credential.helper=!gh auth git-credential", "push", "--force-with-lease="+ref+":", remote, request.ExpectedHead+":"+ref); err != nil {
-		return automation.Receipt{}, fmt.Errorf("push verified Go candidate: %w", err)
+		return githublib.Receipt{}, fmt.Errorf("push verified Go candidate: %w", err)
 	}
 	receipt, err := publish(ctx, request)
 	if err == nil || receipt.Number != 0 {

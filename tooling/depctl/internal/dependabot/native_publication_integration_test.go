@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	automation "github.com/Azure/ARO-HCP/tooling/github"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
 // TestNativePublicationIntegrationCreatesAndReuses proves real content, readiness, attribution and idempotence.
@@ -305,7 +305,7 @@ func TestNativePublicationIntegrationRaces(t *testing.T) {
 					t.Fatal("race accepted")
 				}
 			}
-			if mode == "concurrent normal push" && !errors.Is(err, automation.ErrIndeterminate) {
+			if mode == "concurrent normal push" && !errors.Is(err, githublib.ErrIndeterminate) {
 				t.Fatalf("push failure lost uncertainty: %v", err)
 			}
 			got := f.remoteGit("for-each-ref", "--format=%(objectname)", "refs/heads/"+f.branch)
@@ -375,7 +375,7 @@ func TestNativePublicationIntegrationUncertainMutations(t *testing.T) {
 			f.writes = nil
 			f.failWrite = mutation
 			_, err := f.publish(request)
-			if !errors.Is(err, automation.ErrIndeterminate) {
+			if !errors.Is(err, githublib.ErrIndeterminate) {
 				t.Fatalf("uncertainty lost: %v", err)
 			}
 			wantWrites := []string{mutation}
@@ -448,7 +448,7 @@ func TestNativePublicationIntegrationMergedSuccession(t *testing.T) {
 			orphan := ""
 			if mode == "interrupted next release" {
 				f.failWrite = "POST pulls"
-				if _, err := f.publish(request); !errors.Is(err, automation.ErrIndeterminate) {
+				if _, err := f.publish(request); !errors.Is(err, githublib.ErrIndeterminate) {
 					t.Fatalf("expected uncertain create: %v", err)
 				}
 				orphan = f.remoteGit("rev-parse", "refs/heads/"+f.branch)
@@ -478,7 +478,7 @@ func TestNativePublicationIntegrationRejectsInexactOrphans(t *testing.T) {
 			f := newNativeIntegrationFixture(t)
 			request := f.request("v1.1.0", "2", 1)
 			f.failWrite = "POST pulls"
-			if _, err := f.publish(request); !errors.Is(err, automation.ErrIndeterminate) {
+			if _, err := f.publish(request); !errors.Is(err, githublib.ErrIndeterminate) {
 				t.Fatalf("expected interrupted publication: %v", err)
 			}
 			orphan := f.remoteGit("rev-parse", "refs/heads/"+f.branch)
@@ -661,7 +661,7 @@ func TestNativePublicationIntegrationClosedAfterRecheck(t *testing.T) {
 		pull["state"] = "closed"
 	}
 	_, err := f.publish(request)
-	if !closed || !errors.Is(err, automation.ErrConflict) {
+	if !closed || !errors.Is(err, githublib.ErrConflict) {
 		t.Fatalf("closure did not fail with shared identity conflict: closed=%t err=%v", closed, err)
 	}
 	if len(f.writes) != 0 || len(f.pulls) != pullCount || pull["state"] != "closed" || pull["title"] != title || pull["body"] != body || pull["draft"] != draft {

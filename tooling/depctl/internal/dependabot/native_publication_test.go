@@ -20,7 +20,7 @@ import (
 	gh "github.com/google/go-github/v69/github"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
-	automation "github.com/Azure/ARO-HCP/tooling/github"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
 // Native publication request fixtures represent an actual editable regular text file.
@@ -308,7 +308,7 @@ func TestNativePublicationFixedLabelGuards(t *testing.T) {
 			if (err != nil) != test.wantError {
 				t.Fatalf("wantError=%v err=%v", test.wantError, err)
 			}
-			if test.createStatus == http.StatusInternalServerError && !errors.Is(err, automation.ErrIndeterminate) {
+			if test.createStatus == http.StatusInternalServerError && !errors.Is(err, githublib.ErrIndeterminate) {
 				t.Fatalf("creation uncertainty not preserved: %v", err)
 			}
 		})

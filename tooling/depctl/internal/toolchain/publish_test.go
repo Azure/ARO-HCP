@@ -18,7 +18,7 @@ import (
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/testkit"
-	automation "github.com/Azure/ARO-HCP/tooling/github"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
 func TestPublicationRejectsSupersededGoPatch(t *testing.T) {
@@ -63,7 +63,7 @@ func TestPublishPushedCandidateRecoversFromCreateFailure(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			request := automation.PublicationRequest{HeadRepository: Repository, HeadRef: "automated-go-toolchain-candidate", ExpectedHead: fixture.BaseSHA}
+			request := githublib.PublicationRequest{HeadRepository: Repository, HeadRef: "automated-go-toolchain-candidate", ExpectedHead: fixture.BaseSHA}
 			ref := "refs/heads/" + request.HeadRef
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet || r.URL.Path != "/repos/Azure/ARO-HCP/pulls" || r.URL.Query().Get("state") != "all" || r.URL.Query().Get("head") != "Azure:"+request.HeadRef {
@@ -83,11 +83,11 @@ func TestPublishPushedCandidateRecoversFromCreateFailure(t *testing.T) {
 				return exec.CommandContext(ctx, "git", "--git-dir", remote, "show-ref", "--hash", "--verify", ref).Output()
 			}
 			createErr := errors.New("draft create failed")
-			_, err = publishPushedCandidate(ctx, repo, remote, api, func(context.Context, automation.PublicationRequest) (automation.Receipt, error) {
+			_, err = publishPushedCandidate(ctx, repo, remote, api, func(context.Context, githublib.PublicationRequest) (githublib.Receipt, error) {
 				if out, err := remoteHead(); err != nil || strings.TrimSpace(string(out)) != fixture.BaseSHA {
 					t.Fatalf("branch missing at publication: %q, %v", out, err)
 				}
-				return automation.Receipt{}, createErr
+				return githublib.Receipt{}, createErr
 			}, request)
 			if err != createErr {
 				t.Fatalf("publish error = %v, want original create error", err)
@@ -102,8 +102,8 @@ func TestPublishPushedCandidateRecoversFromCreateFailure(t *testing.T) {
 			if err == nil {
 				t.Fatalf("orphaned branch still exists at %s", out)
 			}
-			receipt, err := publishPushedCandidate(ctx, repo, remote, api, func(context.Context, automation.PublicationRequest) (automation.Receipt, error) {
-				return automation.Receipt{Number: 123}, nil
+			receipt, err := publishPushedCandidate(ctx, repo, remote, api, func(context.Context, githublib.PublicationRequest) (githublib.Receipt, error) {
+				return githublib.Receipt{Number: 123}, nil
 			}, request)
 			if err != nil || receipt.Number != 123 {
 				t.Fatalf("retry receipt = %+v, %v", receipt, err)

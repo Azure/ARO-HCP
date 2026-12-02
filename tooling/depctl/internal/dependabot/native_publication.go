@@ -18,7 +18,7 @@ import (
 	gh "github.com/google/go-github/v69/github"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
-	automation "github.com/Azure/ARO-HCP/tooling/github"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
 var errNativePublicationBaseMoved = errors.New("main moved; rebuild and validate against the new base")
@@ -27,7 +27,7 @@ var errNativePublicationBaseMoved = errors.New("main moved; rebuild and validate
 type NativePublisher struct {
 	repository, owner, repo string
 	api, ci, writer         *gh.Client
-	shared                  *automation.Client
+	shared                  *githublib.Client
 }
 
 // NativePublisherOption configures an authenticated publisher dependency without reading credentials.
@@ -75,7 +75,7 @@ func NewNativePublisher(repository string, options ...NativePublisherOption) (*N
 	if p.api == nil || p.ci == nil {
 		return nil, fmt.Errorf("native maintenance requires injected API and CI clients")
 	}
-	shared, err := automation.NewClient(repository, p.api)
+	shared, err := githublib.NewClient(repository, p.api)
 	if err != nil {
 		return nil, fmt.Errorf("construct publication reader: %w", err)
 	}
@@ -106,7 +106,7 @@ type NativePublishOptions struct {
 // Publish prepares an isolated Git tree, defers stale candidates before pushing, and publishes through the shared PR library.
 func (p *NativePublisher) Publish(ctx context.Context, options NativePublishOptions) (result map[string]any, err error) {
 	defer func() {
-		if errors.Is(err, errNativePublicationBaseMoved) && !errors.Is(err, automation.ErrIndeterminate) {
+		if errors.Is(err, errNativePublicationBaseMoved) && !errors.Is(err, githublib.ErrIndeterminate) {
 			result = map[string]any{"status": "deferred", "reason": err.Error()}
 			err = nil
 		}
@@ -173,7 +173,7 @@ func (p *NativePublisher) Publish(ctx context.Context, options NativePublishOpti
 		return nil, err
 	}
 	if err := p.recheckPublication(ctx, request, authorization, head, previous); err != nil {
-		return nil, fmt.Errorf("recheck after branch publication; inspect remote before retry: %w: %w", automation.ErrIndeterminate, err)
+		return nil, fmt.Errorf("recheck after branch publication; inspect remote before retry: %w: %w", githublib.ErrIndeterminate, err)
 	}
 	previousMarker := ""
 	if authorization.existing != nil {
@@ -183,7 +183,7 @@ func (p *NativePublisher) Publish(ctx context.Context, options NativePublishOpti
 			}
 		}
 	}
-	receipt, err := p.shared.Publish(ctx, automation.PublicationRequest{
+	receipt, err := p.shared.Publish(ctx, githublib.PublicationRequest{
 		ExpectedNumber: authorization.existing.GetNumber(),
 		ExpectedTitle:  authorization.existing.GetTitle(), ExpectedBody: authorization.existing.GetBody(),
 		HeadRepository: p.repository, HeadRef: branch, ExpectedHead: head,
@@ -196,17 +196,17 @@ func (p *NativePublisher) Publish(ctx context.Context, options NativePublishOpti
 	}
 	if authorization.existing == nil || !nativePublicationHasLabel(authorization.existing, nativePublicationLabel) {
 		if _, _, err := p.writer.Issues.AddLabelsToIssue(ctx, p.owner, p.repo, receipt.Number, []string{nativePublicationLabel}); err != nil {
-			return nil, fmt.Errorf("label replacement; inspect before retry: %w: %w", automation.ErrIndeterminate, err)
+			return nil, fmt.Errorf("label replacement; inspect before retry: %w: %w", githublib.ErrIndeterminate, err)
 		}
 	}
 	final, err := p.pullDetail(ctx, receipt.Number)
 	if err != nil {
-		return nil, fmt.Errorf("read published replacement: %w: %w", automation.ErrIndeterminate, err)
+		return nil, fmt.Errorf("read published replacement: %w: %w", githublib.ErrIndeterminate, err)
 	}
 	metadata, err := p.validateReplacement(final, false, false)
 	expected, decodeErr := nativePublicationMetadata(marker)
 	if err != nil || decodeErr != nil || final.GetHead().GetSHA() != head || final.GetTitle() != title || final.GetBody() != body || !reflect.DeepEqual(metadata, expected) {
-		return nil, fmt.Errorf("published replacement verification failed: %w", automation.ErrIndeterminate)
+		return nil, fmt.Errorf("published replacement verification failed: %w", githublib.ErrIndeterminate)
 	}
 	return map[string]any{"number": receipt.Number, "head_sha": head, "group": authorization.group["group"], "reused": authorization.existing != nil, "unchanged": unchanged}, nil
 }
@@ -341,7 +341,7 @@ func (p *NativePublisher) ensurePublicationLabel(ctx context.Context) error {
 		_, _, createErr := p.writer.Issues.CreateLabel(ctx, p.owner, p.repo, &gh.Label{Name: gh.Ptr(nativePublicationLabel), Color: gh.Ptr("0366d6"), Description: gh.Ptr("Validated native Dependabot replacement maintained by gh-aw-recompile")})
 		response = nil
 		if createErr != nil && (!errors.As(createErr, &response) || response.Response == nil || response.Response.StatusCode != http.StatusUnprocessableEntity) {
-			return fmt.Errorf("create fixed label; inspect before retry: %w: %w", automation.ErrIndeterminate, createErr)
+			return fmt.Errorf("create fixed label; inspect before retry: %w: %w", githublib.ErrIndeterminate, createErr)
 		}
 		label, _, err = p.api.Issues.GetLabel(ctx, p.owner, p.repo, nativePublicationLabel)
 	}

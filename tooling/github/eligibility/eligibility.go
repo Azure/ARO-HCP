@@ -1,0 +1,256 @@
+// Copyright 2026 Microsoft Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Package policy holds the proposal eligibility rules shared by the automation
+// CLIs: hold replay, hold-label provenance and failing-check classification.
+package eligibility
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/Azure/ARO-HCP/tooling/github"
+)
+
+// Actors and labels shared by the ARO-HCP automation bots.
+const (
+	Robot     = "aro-hcp-robot[bot]"
+	MergeBot  = "openshift-merge-bot[bot]"
+	ProwBot   = "openshift-ci[bot]"
+	HoldLabel = "do-not-merge/hold"
+)
+
+// ErrEvidenceIncomplete reports evidence that cannot support a decision.
+var ErrEvidenceIncomplete = errors.New("remote evidence is incomplete")
+
+var (
+	retryHoldPattern = regexp.MustCompile(`^/hold\s*\n\s*\nRevision ([0-9a-f]{40}) was retested ([1-9][0-9]*) times: holding\s*$`)
+	holdCommand      = regexp.MustCompile(`(?im)^/hold(?:\s.*)?$`)
+	cancelCommand    = regexp.MustCompile(`(?im)^/(?:remove-hold|hold\s+cancel|unhold)(?:\s.*)?$`)
+)
+
+// ActiveHold is one hold command still in force.
+type ActiveHold struct {
+	CommentID int
+	Author    string
+	Kind      string
+	SHA       string
+}
+
+// ActiveHolds replays hold and cancel commands in chronological order.
+//
+// A cancellation clears the author's own holds, and the two trusted bots may
+// clear an evidenced merge-bot retry hold. Any other cross-author cancellation
+// is ignored, so a bot cannot release a human hold.
+func ActiveHolds(comments []github.Comment, commits map[string]bool) ([]ActiveHold, bool, error) {
+	seen := map[int]github.Comment{}
+	ordered := make([]github.Comment, 0, len(comments))
+	for _, comment := range comments {
+		if comment.ID <= 0 {
+			return nil, false, fmt.Errorf("%w: comment identity is missing", ErrEvidenceIncomplete)
+		}
+		if existing, duplicate := seen[comment.ID]; duplicate {
+			if existing != comment {
+				return nil, false, errors.New("conflicting duplicate comment evidence")
+			}
+			continue
+		}
+		seen[comment.ID] = comment
+		ordered = append(ordered, comment)
+	}
+	sort.SliceStable(ordered, func(left, right int) bool {
+		leftTime, err := parseTime(ordered[left].CreatedAt)
+		if err != nil {
+			return false
+		}
+		rightTime, err := parseTime(ordered[right].CreatedAt)
+		if err != nil {
+			return true
+		}
+		if leftTime.Equal(rightTime) {
+			return ordered[left].ID < ordered[right].ID
+		}
+		return leftTime.Before(rightTime)
+	})
+	var active []ActiveHold
+	cancellationPending := false
+	for _, comment := range ordered {
+		if _, err := parseTime(comment.CreatedAt); err != nil {
+			return nil, false, err
+		}
+		command := ""
+		switch {
+		case cancelCommand.MatchString(comment.Body):
+			command = "cancel"
+		case holdCommand.MatchString(comment.Body):
+			command = "hold"
+		}
+		if command == "" {
+			continue
+		}
+		if comment.Author == "" {
+			return nil, false, fmt.Errorf("%w: hold command author is unavailable", ErrEvidenceIncomplete)
+		}
+		edited, err := isEdited(comment)
+		if err != nil {
+			return nil, false, err
+		}
+		retry := retryHoldPattern.FindStringSubmatch(comment.Body)
+		knownRetry := comment.Author == MergeBot && !edited && command == "hold" &&
+			retry != nil && commits[retry[1]]
+		if command == "cancel" && !edited {
+			remaining := make([]ActiveHold, 0, len(active))
+			for _, hold := range active {
+				own := hold.Author == comment.Author
+				botRetry := (comment.Author == Robot || comment.Author == MergeBot) && hold.Kind == "retry-exhaustion"
+				if own || botRetry {
+					cancellationPending = cancellationPending || botRetry
+					continue
+				}
+				remaining = append(remaining, hold)
+			}
+			active = remaining
+			continue
+		}
+		kind := "human"
+		switch {
+		case knownRetry:
+			kind = "retry-exhaustion"
+		case comment.Author == Robot || comment.Author == MergeBot || edited:
+			kind = "unexplained"
+		}
+		hold := ActiveHold{CommentID: comment.ID, Author: comment.Author, Kind: kind}
+		if knownRetry {
+			hold.SHA = retry[1]
+		}
+		active = append(active, hold)
+	}
+	return active, cancellationPending && len(active) == 0, nil
+}
+
+// TrustedHoldLabel reports whether the current hold label was set by a trusted
+// Prow controller, using the latest label event.
+func TrustedHoldLabel(events []github.HoldEvent) (bool, error) {
+	if len(events) == 0 {
+		return false, nil
+	}
+	type recorded struct {
+		event github.HoldEvent
+		time  time.Time
+	}
+	var entries []recorded
+	seen := map[int]github.HoldEvent{}
+	for _, event := range events {
+		if previous, ok := seen[event.ID]; ok && previous != event {
+			return false, errors.New("conflicting hold label history")
+		}
+		seen[event.ID] = event
+		if event.ID <= 0 || (event.Event != "labeled" && event.Event != "unlabeled") || event.Actor == "" {
+			return false, fmt.Errorf("%w: hold label provenance is missing", ErrEvidenceIncomplete)
+		}
+		created, err := parseTime(event.CreatedAt)
+		if err != nil {
+			return false, err
+		}
+		entries = append(entries, recorded{event: event, time: created})
+	}
+	sort.SliceStable(entries, func(left, right int) bool {
+		if entries[left].time.Equal(entries[right].time) {
+			return entries[left].event.ID < entries[right].event.ID
+		}
+		return entries[left].time.Before(entries[right].time)
+	})
+	last := entries[len(entries)-1].event
+	return last.Event == "labeled" && (last.Actor == ProwBot || last.Actor == MergeBot), nil
+}
+
+// LatestStatuses returns the newest status per context. Contexts are
+// case-insensitive, as GitHub defines them, and the newest spelling is kept.
+func LatestStatuses(statuses []github.Status) map[string]github.Status {
+	type recorded struct {
+		status github.Status
+		at     time.Time
+	}
+	latest := make(map[string]recorded, len(statuses))
+	for _, status := range statuses {
+		at, err := time.Parse(time.RFC3339Nano, status.CreatedAt)
+		if err != nil {
+			at = time.Time{}
+		}
+		key := strings.ToLower(status.Context)
+		current, seen := latest[key]
+		if !seen || at.After(current.at) || (at.Equal(current.at) && status.ID > current.status.ID) {
+			latest[key] = recorded{status: status, at: at}
+		}
+	}
+	result := make(map[string]github.Status, len(latest))
+	for key, entry := range latest {
+		result[key] = entry.status
+	}
+	return result
+}
+
+// FailingChecks lists checks and statuses that need a retest, using the newest
+// status per context because the API returns the complete history.
+func FailingChecks(ci github.CommitCI) []string {
+	var failed []string
+	for _, status := range LatestStatuses(ci.Statuses) {
+		if status.State == "failure" || status.State == "error" {
+			failed = append(failed, "status/"+status.Context)
+		}
+	}
+	for _, check := range ci.Checks {
+		switch check.Conclusion {
+		case "failure", "cancelled", "timed_out", "action_required", "startup_failure":
+			failed = append(failed, "check/"+check.Name)
+		}
+	}
+	return failed
+}
+
+// HeldLabel reports whether any do-not-merge label protects a proposal.
+func HeldLabel(labels []string) bool {
+	for _, label := range labels {
+		if strings.HasPrefix(label, "do-not-merge/") {
+			return true
+		}
+	}
+	return false
+}
+
+// parseTime parses an RFC3339 evidence timestamp.
+func parseTime(value string) (time.Time, error) {
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%w: evidence timestamp %q is not RFC3339", ErrEvidenceIncomplete, value)
+	}
+	return parsed.UTC(), nil
+}
+
+// isEdited reports whether a comment was edited after creation.
+func isEdited(comment github.Comment) (bool, error) {
+	created, err := parseTime(comment.CreatedAt)
+	if err != nil {
+		return false, err
+	}
+	updated, err := parseTime(comment.UpdatedAt)
+	if err != nil {
+		return false, err
+	}
+	return !created.Equal(updated), nil
+}

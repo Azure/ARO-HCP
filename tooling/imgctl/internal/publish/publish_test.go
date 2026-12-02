@@ -91,54 +91,69 @@ type gitRecorder struct {
 	err          error
 }
 
-// ops builds the injectable git surface from the recorded state.
-func (r *gitRecorder) ops() gitOps {
-	return gitOps{
-		stagedPaths: func(context.Context) ([]string, error) { return nil, r.err },
-		commit: func(_ context.Context, _ string, _ string, _ string, paths []string) ([]string, error) {
-			r.commitPaths = paths
-			return r.committed, r.err
-		},
-		head: func(context.Context) (string, error) { return r.head, r.err },
-		revParse: func(context.Context, string) (string, error) {
-			return r.baseCommit, r.err
-		},
-		changedFiles: func(context.Context, string) ([]string, error) {
-			return r.files, r.err
-		},
-		remoteTip: func(_ context.Context, ref string) (string, error) {
-			if ref == "main" {
-				return r.remoteBase, r.err
-			}
-			return r.branchTip, r.err
-		},
-		sameFiles: func(_ context.Context, from, to string, paths []string) (bool, error) {
-			for _, path := range paths {
-				for _, differences := range r.differing {
-					if path == differences {
-						return false, r.err
-					}
-				}
-			}
-			if r.filesEqual != nil {
-				return *r.filesEqual, r.err
-			}
-			if r.trees == nil {
-				return from == to, r.err
-			}
-			return r.trees[from] == r.trees[to], r.err
-		},
-		fetch: func(_ context.Context, rev string) error {
-			r.fetched = append(r.fetched, rev)
-			return r.err
-		},
-		push: func(_ context.Context, branch, expected string) error {
-			r.pushes = append(r.pushes, branch)
-			r.pushExpected = append(r.pushExpected, expected)
-			return r.err
-		},
-	}
+// recordingGit adapts the recorded state to the git interface.
+type recordingGit struct{ recorder *gitRecorder }
+
+// Commit records the intended paths and reports the committed files.
+func (g recordingGit) Commit(_ context.Context, _ string, _ string, _ string, paths []string) ([]string, error) {
+	g.recorder.commitPaths = paths
+	return g.recorder.committed, g.recorder.err
 }
+
+// Head returns the prepared commit.
+func (g recordingGit) Head(context.Context) (string, error) { return g.recorder.head, g.recorder.err }
+
+// RevParse returns the preparation base.
+func (g recordingGit) RevParse(context.Context, string) (string, error) {
+	return g.recorder.baseCommit, g.recorder.err
+}
+
+// ChangedFiles returns the recorded change set.
+func (g recordingGit) ChangedFiles(context.Context, string) ([]string, error) {
+	return g.recorder.files, g.recorder.err
+}
+
+// RemoteTip distinguishes the base from the publication branch.
+func (g recordingGit) RemoteTip(_ context.Context, ref string) (string, error) {
+	if ref == "main" {
+		return g.recorder.remoteBase, g.recorder.err
+	}
+	return g.recorder.branchTip, g.recorder.err
+}
+
+// SameFiles applies the recorded content differences.
+func (g recordingGit) SameFiles(_ context.Context, from, to string, paths []string) (bool, error) {
+	for _, path := range paths {
+		for _, differences := range g.recorder.differing {
+			if path == differences {
+				return false, g.recorder.err
+			}
+		}
+	}
+	if g.recorder.filesEqual != nil {
+		return *g.recorder.filesEqual, g.recorder.err
+	}
+	if g.recorder.trees == nil {
+		return from == to, g.recorder.err
+	}
+	return g.recorder.trees[from] == g.recorder.trees[to], g.recorder.err
+}
+
+// Fetch records the fetched revision.
+func (g recordingGit) Fetch(_ context.Context, rev string) error {
+	g.recorder.fetched = append(g.recorder.fetched, rev)
+	return g.recorder.err
+}
+
+// Push records the published branch and lease.
+func (g recordingGit) Push(_ context.Context, branch, expected string) error {
+	g.recorder.pushes = append(g.recorder.pushes, branch)
+	g.recorder.pushExpected = append(g.recorder.pushExpected, expected)
+	return g.recorder.err
+}
+
+// ops builds the injectable git surface from the recorded state.
+func (r *gitRecorder) ops() gitOps { return recordingGit{recorder: r} }
 
 // newTestOptions builds publication options over the recorded state.
 func newTestOptions(git *gitRecorder, publisher *fakePublisher, out *bytes.Buffer) *Options {

@@ -26,7 +26,7 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/model"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
-	automation "github.com/Azure/ARO-HCP/tooling/github"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
 const (
@@ -54,8 +54,8 @@ type nativePublicationSnapshot struct {
 	blocked             bool
 	holds               []model.ActiveHold
 	cancellationPending bool
-	comments            []automation.Comment
-	ci                  automation.CommitCI
+	comments            []githublib.Comment
+	ci                  githublib.CommitCI
 }
 
 // NativePublicationMetadata validates the exact ownership marker and its immutable source identities.
@@ -178,7 +178,7 @@ func (p *NativePublisher) validateReplacement(pull *github.PullRequest, merged, 
 }
 
 // NativePublicationBlockedHolds uses shared hold replay without letting native-source CI authorize writes.
-func nativePublicationBlockedHolds(snapshot automation.Snapshot) (holds []model.ActiveHold, pending, blocked bool, err error) {
+func nativePublicationBlockedHolds(snapshot githublib.Snapshot) (holds []model.ActiveHold, pending, blocked bool, err error) {
 	comments := make([]forge.Comment, len(snapshot.Comments))
 	for index, comment := range snapshot.Comments {
 		comments[index] = forge.Comment(comment)
@@ -315,7 +315,7 @@ func (p *NativePublisher) nativePublicationSnapshot(ctx context.Context, number 
 	}
 	result.pull = pull
 	result.comments = shared.Comments
-	result.ci = automation.CommitCI{Statuses: shared.Statuses, Checks: shared.Checks}
+	result.ci = githublib.CommitCI{Statuses: shared.Statuses, Checks: shared.Checks}
 	return result, nil
 }
 

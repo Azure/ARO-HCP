@@ -29,6 +29,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
+	"github.com/Azure/ARO-HCP/tooling/github/eligibility"
+	"github.com/Azure/ARO-HCP/tooling/github/gitops"
 )
 
 // errNoChanges reports a run whose commit does not differ from the base branch.
@@ -98,6 +100,18 @@ func WithLog(log io.Writer) Option {
 	return func(options *Options) { options.log = log }
 }
 
+// gitOps is the git surface publication needs, injectable for tests.
+type gitOps interface {
+	Commit(ctx context.Context, message, name, email string, paths []string) ([]string, error)
+	Head(ctx context.Context) (string, error)
+	RevParse(ctx context.Context, rev string) (string, error)
+	ChangedFiles(ctx context.Context, from string) ([]string, error)
+	SameFiles(ctx context.Context, from, to string, paths []string) (bool, error)
+	Fetch(ctx context.Context, rev string) error
+	RemoteTip(ctx context.Context, ref string) (string, error)
+	Push(ctx context.Context, branch, expectedTip string) error
+}
+
 // WithCIReader sets where the skip decision reads check evidence.
 func WithCIReader(provider func(ctx context.Context) (CIReader, error)) Option {
 	return func(options *Options) { options.ciFor = provider }
@@ -123,7 +137,7 @@ func NewOptions(input Input, options ...Option) (*Options, error) {
 	if completed.token == nil {
 		return nil, fmt.Errorf("publication requires a token source")
 	}
-	completed.git = defaultGit(input.Repo, input.HeadRepo, completed.token)
+	completed.git = gitops.New(input.Repo, "https://github.com/"+input.HeadRepo+".git", gitops.TokenSource(completed.token))
 	completed.publisherFor = func(ctx context.Context) (Publisher, error) {
 		value, err := completed.token(ctx)
 		if err != nil {
@@ -150,7 +164,7 @@ func (o *Options) Input() Input {
 
 // Run commits the intended changes, publishes them and reports the verified receipt.
 func (o *Options) Run(ctx context.Context) error {
-	committed, err := o.git.commit(ctx, o.input.CommitMessage, o.input.GitName, o.input.GitEmail, o.input.Paths)
+	committed, err := o.git.Commit(ctx, o.input.CommitMessage, o.input.GitName, o.input.GitEmail, o.input.Paths)
 	if err != nil {
 		return fmt.Errorf("commit the digest update: %w", err)
 	}
@@ -161,25 +175,25 @@ func (o *Options) Run(ctx context.Context) error {
 	if len(committed) == 0 {
 		return fmt.Errorf("%w: nothing differs from %s", errNoChanges, o.input.Base)
 	}
-	head, err := o.git.head(ctx)
+	head, err := o.git.Head(ctx)
 	if err != nil {
 		return fmt.Errorf("read the commit to publish: %w", err)
 	}
-	baseCommit, err := o.git.revParse(ctx, o.input.BaseCommit)
+	baseCommit, err := o.git.RevParse(ctx, o.input.BaseCommit)
 	if err != nil {
 		return fmt.Errorf("read the preparation base %s: %w", o.input.BaseCommit, err)
 	}
-	files, err := o.git.changedFiles(ctx, baseCommit)
+	files, err := o.git.ChangedFiles(ctx, baseCommit)
 	if err != nil {
 		return fmt.Errorf("list the published files: %w", err)
 	}
 	if len(files) == 0 {
 		return fmt.Errorf("%w: nothing differs from %s", errNoChanges, o.input.Base)
 	}
-	if err := onlyIntended(files, o.input.Paths); err != nil {
+	if err := gitops.OnlyIntended(files, o.input.Paths); err != nil {
 		return fmt.Errorf("the committed change set is not the intended one: %w: %w", githublib.ErrConflict, err)
 	}
-	remoteBase, err := o.git.remoteTip(ctx, o.input.Base)
+	remoteBase, err := o.git.RemoteTip(ctx, o.input.Base)
 	if err != nil {
 		return fmt.Errorf("read the %s tip: %w", o.input.Base, err)
 	}
@@ -189,7 +203,7 @@ func (o *Options) Run(ctx context.Context) error {
 	if remoteBase != "" {
 		baseCommit = remoteBase
 	}
-	branchTip, err := o.git.remoteTip(ctx, o.input.Branch)
+	branchTip, err := o.git.RemoteTip(ctx, o.input.Branch)
 	if err != nil {
 		return fmt.Errorf("read the %s tip: %w", o.input.Branch, err)
 	}
@@ -228,7 +242,7 @@ func (o *Options) Run(ctx context.Context) error {
 			return ErrUnchanged
 		}
 	}
-	if err := o.git.push(ctx, o.input.Branch, branchTip); err != nil {
+	if err := o.git.Push(ctx, o.input.Branch, branchTip); err != nil {
 		return err
 	}
 	request := o.publicationRequest(head, baseCommit, files, prior, retest, contentUnchanged)
@@ -251,11 +265,11 @@ func (o *Options) writeReceipt(receipt githublib.Receipt) error {
 // the whole tree keeps a moved base from forcing a republish; Prow tests the
 // merge with the current base. Unknown evidence republishes.
 func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip string, files []string, prior *githublib.PullRequest) (decision, error) {
-	if held(prior.Labels) {
+	if eligibility.HeldLabel(prior.Labels) {
 		fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
 		return decision{skip: true, held: true}, nil
 	}
-	if err := o.git.fetch(ctx, branchTip); err != nil {
+	if err := o.git.Fetch(ctx, branchTip); err != nil {
 		fmt.Fprintf(o.log, "publish: cannot fetch the branch tip %s (%v), republishing\n", branchTip, err)
 		return decision{}, nil
 	}
@@ -265,7 +279,7 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip strin
 		return decision{}, nil
 	}
 	paths := unionPaths(files, priorFiles)
-	same, err := o.git.sameFiles(ctx, branchTip, head, paths)
+	same, err := o.git.SameFiles(ctx, branchTip, head, paths)
 	if err != nil {
 		fmt.Fprintf(o.log, "publish: cannot compare the branch files (%v), republishing\n", err)
 		return decision{}, nil
@@ -283,7 +297,7 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip strin
 		fmt.Fprintf(o.log, "publish: cannot read the checks of %s (%v), republishing\n", prior.HeadSHA, err)
 		return decision{sameFiles: true}, nil
 	}
-	if failed := failingChecks(ci); len(failed) > 0 {
+	if failed := eligibility.FailingChecks(ci); len(failed) > 0 {
 		if hasHeadMarker(prior.Body, prior.HeadSHA) {
 			fmt.Fprintf(o.log, "publish: %s already retested this head, leaving it for a human: %s\n", o.input.Branch, strings.Join(failed, ", "))
 			return decision{skip: true}, nil
@@ -293,33 +307,6 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip strin
 	}
 	fmt.Fprintf(o.log, "publish: %s already carries the change set with healthy checks, skipping\n", o.input.Branch)
 	return decision{skip: true, sameFiles: true}, nil
-}
-
-// failingChecks lists checks and statuses that need a retest, using the newest
-// status per context because the API returns the complete history.
-func failingChecks(ci githublib.CommitCI) []string {
-	latest := make(map[string]githublib.Status, len(ci.Statuses))
-	for _, status := range ci.Statuses {
-		// GitHub defines the status context case-insensitively.
-		key := strings.ToLower(status.Context)
-		current, seen := latest[key]
-		if !seen || status.CreatedAt > current.CreatedAt || (status.CreatedAt == current.CreatedAt && status.ID > current.ID) {
-			latest[key] = status
-		}
-	}
-	var failed []string
-	for _, status := range latest {
-		if status.State == "failure" || status.State == "error" {
-			failed = append(failed, "status/"+status.Context)
-		}
-	}
-	for _, check := range ci.Checks {
-		switch check.Conclusion {
-		case "failure", "cancelled", "timed_out", "action_required", "startup_failure":
-			failed = append(failed, "check/"+check.Name)
-		}
-	}
-	return failed
 }
 
 // publishWithRetry retries pre-write conflicts while GitHub catches up with the pushed branch.
@@ -490,14 +477,4 @@ func sortedPaths(paths []string) []string {
 	sorted := append([]string{}, paths...)
 	sort.Strings(sorted)
 	return sorted
-}
-
-// held reports whether a do-not-merge label protects the proposal.
-func held(labels []string) bool {
-	for _, label := range labels {
-		if strings.HasPrefix(label, "do-not-merge/") {
-			return true
-		}
-	}
-	return false
 }
