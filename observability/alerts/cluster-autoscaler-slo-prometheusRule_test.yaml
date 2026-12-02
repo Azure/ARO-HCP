@@ -66,7 +66,35 @@ tests:
         correlationId: 'UserJourneyClusterAutoscalerStalled/mgmt-1/ocm-dev-abc-cluster21-01'
         runbook_url: "https://aka.ms/arohcp-runbook-cluster-autoscaler"
 # ========================================
-# Test 3: Autoscaler telemetry absent — UserJourneyClusterAutoscalerMetricsAbsent
+# Test 3: Stalled recovery — the main loop wedges at 0-29m (last_activity frozen
+# at 0) and resumes at 30m (last_activity tracks wall clock again). The alert
+# fires once the 600s threshold has held for 15m and must resolve as soon as the
+# loop is running again.
+# ========================================
+- interval: 1m
+  input_series:
+  - series: 'cluster_autoscaler_last_activity{activity="main", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
+    values: "0x29 1800+60x40"
+  alert_rule_test:
+  - eval_time: 27m
+    alertname: UserJourneyClusterAutoscalerStalled
+    exp_alerts:
+    - exp_labels:
+        cluster: "mgmt-1"
+        namespace: "ocm-dev-abc-cluster21-01"
+        component: slo
+        severity: "4"
+        slo: cluster-autoscaler-health
+      exp_annotations:
+        summary: "ocm-dev-abc-cluster21-01: cluster autoscaler main loop stalled"
+        description: "The cluster autoscaler for hosted cluster ocm-dev-abc-cluster21-01 has not completed a main loop iteration in over 10 minutes, sustained for 15 minutes. The autoscaler pod is running but its control loop is wedged; no scaling is happening for this hosted cluster. A down or crash-looping autoscaler pod is reported by UserJourneyClusterAutoscalerMetricsAbsent instead. This is an autoscaler malfunction, independent of the customer's autoscaling configuration."
+        correlationId: 'UserJourneyClusterAutoscalerStalled/mgmt-1/ocm-dev-abc-cluster21-01'
+        runbook_url: "https://aka.ms/arohcp-runbook-cluster-autoscaler"
+  # Main loop running again -> resolved.
+  - eval_time: 35m
+    alertname: UserJourneyClusterAutoscalerStalled
+# ========================================
+# Test 4: Autoscaler telemetry absent — UserJourneyClusterAutoscalerMetricsAbsent
 # fires. The autoscaler stops emitting while its Deployment still desires one
 # replica (kube_deployment_spec_replicas stays at 1), so
 # health:cluster_autoscaler:metrics_availability reads 0 for this hosted cluster
@@ -117,7 +145,7 @@ tests:
         correlationId: 'UserJourneyClusterAutoscalerMetricsAbsent/mgmt-1/ocm-dev-abc-cluster21-01'
         runbook_url: "https://aka.ms/arohcp-runbook-cluster-autoscaler"
 # ========================================
-# Test 4: Deleted / fully gone hosted cluster must NOT page. Both the autoscaler
+# Test 5: Deleted / fully gone hosted cluster must NOT page. Both the autoscaler
 # metrics AND the cluster-autoscaler Deployment disappear, so the recording rule
 # emits no series at all (neither 1 nor 0) and the alert stays silent. This is
 # the cluster-teardown case: absence of telemetry is expected, not an incident.
@@ -134,7 +162,7 @@ tests:
   - eval_time: 25m
     alertname: UserJourneyClusterAutoscalerMetricsAbsent
 # ========================================
-# Test 5: Per-cluster attribution — only the silent hosted cluster alerts; the
+# Test 6: Per-cluster attribution — only the silent hosted cluster alerts; the
 # healthy cluster on the same management cluster stays quiet. Guards against a
 # regression to a fleet-wide (label-less) expression that would page for every
 # cluster when one is silent.
@@ -167,7 +195,7 @@ tests:
         correlationId: 'UserJourneyClusterAutoscalerMetricsAbsent/mgmt-2/ocm-dev-abc-cluster22-01'
         runbook_url: "https://aka.ms/arohcp-runbook-cluster-autoscaler"
 # ========================================
-# Test 6: Recovery — the alert must resolve once telemetry returns. Autoscaler
+# Test 7: Recovery — the alert must resolve once telemetry returns. Autoscaler
 # reports 0-9m, silent 10-34m, reporting again from 35m. The rule reads 0 long
 # enough to fire (~25m) and must stop firing once fresh samples refill the 1m
 # window (evaluated at 40m).
@@ -197,7 +225,7 @@ tests:
   - eval_time: 40m
     alertname: UserJourneyClusterAutoscalerMetricsAbsent
 # ========================================
-# Test 7: Autoscaling not enabled must NOT page. When no NodePool sets
+# Test 8: Autoscaling not enabled must NOT page. When no NodePool sets
 # spec.autoScaling, HyperShift sets the cluster-autoscaler Deployment's replicas
 # to 0, so no autoscaler is expected and no cluster_autoscaler_* series ever
 # exist. health:cluster_autoscaler:metrics_availability must emit nothing at all
