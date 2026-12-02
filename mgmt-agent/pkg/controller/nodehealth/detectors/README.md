@@ -19,6 +19,12 @@ returns one of:
   wedged label.
 - `DecisionHealthy`: recovery is positively observed (a pod on the node got a
   sandbox inside the window). The controller ensures the node is not labeled.
+  While the node carries the wedged label and its
+  `node-health.aro-hcp.azure.com/detector` annotation names a pod detector that
+  still applies to the node, only a success inside that detector's own success
+  scope counts, so overlay sandboxes cannot retire a `swift-vf-teardown` label.
+  Otherwise a success from any applicable detector counts, so a label can always
+  be retired on positive evidence.
 - `DecisionUnknown`: the evidence is insufficient, so leave the label exactly as it
   is. This covers a `NotReady` node (deferred to node lifecycle) and a node that is
   simply quiet: no storm and no success either. Because `Unknown` never removes a
