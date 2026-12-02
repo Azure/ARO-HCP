@@ -509,9 +509,11 @@ func unavailableOperatorNames(output string) []string {
 // Each operator is queried on its own: kubectl returns a single object rather
 // than a List when exactly one resource name is given, so a shared
 // .items[*]-style jsonpath would silently render nothing for the (most
-// common) single-offender case. The combined output is bounded well under the
-// 4KB run-command output limit because condition messages are emitted verbatim
-// and can be long; the original byte count is reported when truncation occurs.
+// common) single-offender case. A per-query failure is recorded inline and the
+// loop continues, so the report always prints, with partial results, even when
+// some or all queries fail. The combined output is bounded well under the 4KB
+// run-command output limit because condition messages are emitted verbatim and
+// can be long; the original byte count is reported when truncation occurs.
 func collectUnavailableOperatorConditions(
 	ctx context.Context,
 	tc interface {
@@ -527,7 +529,7 @@ func collectUnavailableOperatorConditions(
 
 	const maxConditionBytes = 3500
 	script := fmt.Sprintf(
-		`echo '%s' | base64 -d > /tmp/kubeconfig && for op in %s; do echo "=== $op ==="; kubectl --kubeconfig=/tmp/kubeconfig get clusteroperators "$op" -o jsonpath='{range .status.conditions[*]}  {.type}={.status} reason={.reason} message={.message}{"\n"}{end}' 2>/dev/null; done > /tmp/co-conditions && bytes=$(wc -c < /tmp/co-conditions) && if [ "$bytes" -gt %[3]d ]; then echo "(truncated from $bytes bytes)"; head -c %[3]d /tmp/co-conditions; else cat /tmp/co-conditions; fi`,
+		`echo '%s' | base64 -d > /tmp/kubeconfig; : > /tmp/co-conditions; for op in %s; do echo "=== $op ===" >> /tmp/co-conditions; out=$(kubectl --kubeconfig=/tmp/kubeconfig get clusteroperators "$op" -o jsonpath='{range .status.conditions[*]}  {.type}={.status} reason={.reason} message={.message}{"\n"}{end}' 2>&1); if [ $? -ne 0 ]; then echo "  (kubectl get clusteroperators $op failed: $out)" >> /tmp/co-conditions; else printf '%%s\n' "$out" >> /tmp/co-conditions; fi; done; bytes=$(wc -c < /tmp/co-conditions); if [ "$bytes" -gt %[3]d ]; then echo "(truncated from $bytes bytes)"; head -c %[3]d /tmp/co-conditions; else cat /tmp/co-conditions; fi`,
 		kubeconfigB64,
 		strings.Join(operatorNames, " "),
 		maxConditionBytes,
