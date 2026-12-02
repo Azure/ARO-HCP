@@ -349,37 +349,40 @@ type publishCommand struct {
 	token    publish.TokenSource
 }
 
-// Publish commits the bundle and returns its pull request URL and whether the
-// branch already carried the change set with healthy checks.
-func (p publishCommand) Publish(ctx context.Context, input publish.Input) (string, bool, error) {
+// Publish commits the bundle and reports its pull request URL and outcome.
+func (p publishCommand) Publish(ctx context.Context, input publish.Input) (string, release.Outcome, error) {
 	var receipt bytes.Buffer
 	options, err := publish.NewOptions(input, publish.WithToken(p.token), publish.WithWriter(&receipt))
 	if err != nil {
-		return "", false, err
+		return "", release.Published, err
 	}
-	unchanged := false
+	outcome := release.Published
 	if err := options.Run(ctx); err != nil {
-		if !errors.Is(err, publish.ErrUnchanged) {
-			return "", false, err
+		switch {
+		case errors.Is(err, publish.ErrHeld):
+			outcome = release.Held
+		case errors.Is(err, publish.ErrUnchanged):
+			outcome = release.Unchanged
+		default:
+			return "", release.Published, err
 		}
-		unchanged = true
 	}
 	if input.DryRun {
-		return "", false, nil
+		return "", release.Published, nil
 	}
 	var decoded struct {
 		URL string
 	}
 	if err := json.Unmarshal(receipt.Bytes(), &decoded); err != nil {
-		return "", false, fmt.Errorf("parse the publish receipt: %w", err)
+		return "", release.Published, fmt.Errorf("parse the publish receipt: %w", err)
 	}
 	if decoded.URL == "" {
-		if unchanged {
-			return "", true, nil
+		if outcome != release.Published {
+			return "", outcome, nil
 		}
-		return "", false, fmt.Errorf("publish returned no pull request URL")
+		return "", release.Published, fmt.Errorf("publish returned no pull request URL")
 	}
-	return decoded.URL, unchanged, nil
+	return decoded.URL, outcome, nil
 }
 
 // buildUpdater resolves the registry clients and YAML editors a configuration needs.

@@ -41,6 +41,10 @@ const treeMarkerPrefix = "<!-- image-updater-tree: "
 // checks are not failing, so republishing would only restart CI.
 var ErrUnchanged = errors.New("the branch already carries the change set and its checks are not failing")
 
+// ErrHeld reports a proposal left untouched because a do-not-merge label
+// protects it, so the branch may not carry the rendered updates.
+var ErrHeld = errors.New("the proposal is held and was left for a human")
+
 // publishBackoff bounds publication retries while GitHub catches up with the pushed branch.
 // Steps bounds the loop, so no Cap is needed: with a Cap, the last delay can end the loop
 // without a following attempt.
@@ -215,6 +219,9 @@ func (o *Options) Run(ctx context.Context) error {
 			if err := o.writeReceipt(receipt); err != nil {
 				return err
 			}
+			if decided.held {
+				return fmt.Errorf("%w: %w", ErrUnchanged, ErrHeld)
+			}
 			return ErrUnchanged
 		}
 	}
@@ -241,7 +248,7 @@ func (o *Options) writeReceipt(receipt githublib.Receipt) error {
 func (o *Options) unchangedAndHealthy(ctx context.Context, headTree, branchTip string, prior *githublib.PullRequest) (decision, error) {
 	if held(prior.Labels) {
 		fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
-		return decision{skip: true}, nil
+		return decision{skip: true, held: true}, nil
 	}
 	if err := o.git.fetch(ctx, branchTip); err != nil {
 		fmt.Fprintf(o.log, "publish: cannot fetch the branch tip %s (%v), republishing\n", branchTip, err)
@@ -402,8 +409,11 @@ func hasMarker(body, marker string) bool {
 
 // decision is the outcome of comparing the committed tree with the branch.
 type decision struct {
-	skip   bool
+	skip bool
+	// retest reports that the publication exists to rerun CI on a fresh head
+	// of an unchanged, failing tree.
 	retest bool
+	held   bool
 }
 
 // bodyFor records the published tree when the publication retests a failing

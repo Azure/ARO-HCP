@@ -455,6 +455,7 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 		ci         githublib.CommitCI
 		ciErr      error
 		wantSkip   bool
+		wantHeld   bool
 		wantMarker bool
 	}{
 		{
@@ -493,18 +494,21 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 			labels:   []string{"do-not-merge/hold"},
 			ci:       githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/e2e", State: "failure"}}},
 			wantSkip: true,
+			wantHeld: true,
 		},
 		{
 			name:     "held proposal is not republished even with unreadable CI",
 			labels:   []string{"do-not-merge/hold"},
 			ciErr:    errors.New("api unavailable"),
 			wantSkip: true,
+			wantHeld: true,
 		},
 		{
 			name:      "held proposal is not republished even with a different tree",
 			labels:    []string{"do-not-merge/hold"},
 			different: true,
 			wantSkip:  true,
+			wantHeld:  true,
 		},
 		{
 			name:      "a nil reader republishes instead of panicking",
@@ -582,6 +586,9 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 			if test.wantSkip {
 				if !errors.Is(err, ErrUnchanged) {
 					t.Fatalf("Run error = %v, want ErrUnchanged", err)
+				}
+				if errors.Is(err, ErrHeld) != test.wantHeld {
+					t.Fatalf("Run error = %v, held = %t, want %t", err, errors.Is(err, ErrHeld), test.wantHeld)
 				}
 				if len(git.pushes) != 0 || len(publisher.published) != 0 {
 					t.Fatalf("skipped run pushed=%v published=%d", git.pushes, len(publisher.published))
