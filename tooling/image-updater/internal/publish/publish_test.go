@@ -311,7 +311,7 @@ func TestRunPublishesRollingProposal(t *testing.T) {
 			if !request.ReadyForReview {
 				t.Error("ReadyForReview = false, want true")
 			}
-			if want := "digest summary\n" + testMarker + "\n\n<!-- image-updater-tree: " + testHeadSHA + " -->"; request.Body != want {
+			if want := "digest summary\n" + testMarker; request.Body != want {
 				t.Errorf("Body = %q, want %q", request.Body, want)
 			}
 			if len(request.ExpectedFiles) != len(test.files) {
@@ -450,6 +450,8 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 		open       []githublib.PullRequest
 		labels     []string
 		body       string
+		different  bool
+		nilReader  bool
 		ci         githublib.CommitCI
 		ciErr      error
 		wantSkip   bool
@@ -493,6 +495,23 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 			wantSkip: true,
 		},
 		{
+			name:     "held proposal is not republished even with unreadable CI",
+			labels:   []string{"do-not-merge/hold"},
+			ciErr:    errors.New("api unavailable"),
+			wantSkip: true,
+		},
+		{
+			name:      "held proposal is not republished even with a different tree",
+			labels:    []string{"do-not-merge/hold"},
+			different: true,
+			wantSkip:  true,
+		},
+		{
+			name:      "a nil reader republishes instead of panicking",
+			nilReader: true,
+			wantSkip:  false,
+		},
+		{
 			name:     "a tree that was already retested is left for a human",
 			body:     "previous summary\n" + testMarker + "\n<!-- image-updater-tree: same -->\n",
 			ci:       githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/e2e", State: "failure"}}},
@@ -526,13 +545,17 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			trees := map[string]string{testHeadSHA: "same", testTipSHA: "same"}
+			if test.different {
+				trees = map[string]string{testHeadSHA: "head-tree", testTipSHA: "tip-tree"}
+			}
 			git := &gitRecorder{
 				committed:  []string{testFile},
 				head:       testHeadSHA,
 				baseCommit: testBaseSHA,
 				files:      []string{testFile},
 				branchTip:  testTipSHA,
-				trees:      map[string]string{testHeadSHA: "same", testTipSHA: "same"},
+				trees:      trees,
 			}
 			open := test.open
 			if test.labels != nil || test.body != "" {
@@ -549,6 +572,9 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 			var out bytes.Buffer
 			options := newTestOptions(git, publisher, &out)
 			options.ciFor = func(context.Context) (CIReader, error) {
+				if test.nilReader {
+					return nil, nil
+				}
 				return fakeCI{ci: test.ci, err: test.ciErr}, nil
 			}
 
@@ -560,7 +586,7 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 				if len(git.pushes) != 0 || len(publisher.published) != 0 {
 					t.Fatalf("skipped run pushed=%v published=%d", git.pushes, len(publisher.published))
 				}
-				if len(git.fetched) != 1 || git.fetched[0] != testTipSHA {
+				if test.labels == nil && (len(git.fetched) != 1 || git.fetched[0] != testTipSHA) {
 					t.Fatalf("the branch tip was not fetched before comparison: %v", git.fetched)
 				}
 				var receipt githublib.Receipt
@@ -582,5 +608,54 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 				t.Fatalf("published body does not record the tree: %s", publisher.published[0].Body)
 			}
 		})
+	}
+}
+
+// TestPublicationRetestsAFailingTreeOnce covers the publish, failure, retry, skip lifecycle.
+func TestPublicationRetestsAFailingTreeOnce(t *testing.T) {
+	failing := githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/e2e", State: "failure"}}}
+	build := func(git *gitRecorder, publisher *fakePublisher) *Options {
+		options := newTestOptions(git, publisher, &bytes.Buffer{})
+		options.ciFor = func(context.Context) (CIReader, error) { return fakeCI{ci: failing}, nil }
+		return options
+	}
+
+	// Initial publication carries no retest marker.
+	publisher := &fakePublisher{}
+	initialGit := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}}
+	if err := build(initialGit, publisher).Run(context.Background()); err != nil {
+		t.Fatalf("initial publication returned an error: %v", err)
+	}
+	if len(publisher.published) != 1 || strings.Contains(publisher.published[0].Body, "image-updater-tree") {
+		t.Fatalf("initial publication body = %q", publisher.published[0].Body)
+	}
+
+	// First failure republishes and records the tree.
+	prior := ownedProposal()
+	prior.Body = publisher.published[0].Body
+	firstGit := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
+	firstPublisher := &fakePublisher{open: []githublib.PullRequest{prior}}
+	if err := build(firstGit, firstPublisher).Run(context.Background()); err != nil {
+		t.Fatalf("first failure returned an error: %v", err)
+	}
+	if len(firstGit.pushes) != 1 || len(firstPublisher.published) != 1 {
+		t.Fatalf("first failure pushed=%v published=%d", firstGit.pushes, len(firstPublisher.published))
+	}
+	retested := firstPublisher.published[0].Body
+	if !strings.Contains(retested, "<!-- image-updater-tree: same -->") {
+		t.Fatalf("retest publication did not record the tree: %s", retested)
+	}
+
+	// Repeated failure on the same tree does not push again.
+	secondPrior := ownedProposal()
+	secondPrior.Body = retested
+	secondGit := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
+	secondPublisher := &fakePublisher{open: []githublib.PullRequest{secondPrior}}
+	err := build(secondGit, secondPublisher).Run(context.Background())
+	if !errors.Is(err, ErrUnchanged) {
+		t.Fatalf("repeated failure error = %v, want ErrUnchanged", err)
+	}
+	if len(secondGit.pushes) != 0 || len(secondPublisher.published) != 0 {
+		t.Fatalf("repeated failure pushed=%v published=%d", secondGit.pushes, len(secondPublisher.published))
 	}
 }

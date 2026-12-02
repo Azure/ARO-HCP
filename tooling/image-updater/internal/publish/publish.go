@@ -195,12 +195,14 @@ func (o *Options) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	retest := false
 	if branchTip != "" && prior != nil {
-		skip, err := o.unchangedAndHealthy(ctx, headTree, branchTip, prior)
+		decided, err := o.unchangedAndHealthy(ctx, headTree, branchTip, prior)
 		if err != nil {
 			return err
 		}
-		if skip {
+		retest = decided.retest
+		if decided.skip {
 			receipt := githublib.Receipt{
 				Number:   prior.Number,
 				URL:      prior.URL(o.input.HeadRepo),
@@ -219,7 +221,7 @@ func (o *Options) Run(ctx context.Context) error {
 	if err := o.git.push(ctx, o.input.Branch, branchTip); err != nil {
 		return err
 	}
-	request := o.publicationRequest(head, headTree, baseCommit, files, prior)
+	request := o.publicationRequest(head, headTree, baseCommit, files, prior, retest)
 	receipt, err := o.publishWithRetry(ctx, publisher, request)
 	if err != nil {
 		return fmt.Errorf("publish the pull request: %w", err)
@@ -236,42 +238,42 @@ func (o *Options) writeReceipt(receipt githublib.Receipt) error {
 
 // unchangedAndHealthy reports whether the branch already holds the committed
 // tree and its checks are not failing. Unknown evidence republishes.
-func (o *Options) unchangedAndHealthy(ctx context.Context, headTree, branchTip string, prior *githublib.PullRequest) (bool, error) {
+func (o *Options) unchangedAndHealthy(ctx context.Context, headTree, branchTip string, prior *githublib.PullRequest) (decision, error) {
+	if held(prior.Labels) {
+		fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
+		return decision{skip: true}, nil
+	}
 	if err := o.git.fetch(ctx, branchTip); err != nil {
 		fmt.Fprintf(o.log, "publish: cannot fetch the branch tip %s (%v), republishing\n", branchTip, err)
-		return false, nil
+		return decision{}, nil
 	}
 	tipTree, err := o.git.tree(ctx, branchTip)
 	if err != nil {
 		fmt.Fprintf(o.log, "publish: cannot read the branch tree (%v), republishing\n", err)
-		return false, nil
+		return decision{}, nil
 	}
 	if headTree != tipTree {
-		return false, nil
+		return decision{}, nil
 	}
 	reader, err := o.ciFor(ctx)
-	if err != nil {
-		fmt.Fprintf(o.log, "publish: cannot read CI (%v), republishing\n", err)
-		return false, nil
+	if err != nil || reader == nil {
+		fmt.Fprintf(o.log, "publish: CI evidence is unavailable, republishing\n")
+		return decision{}, nil
 	}
 	ci, err := reader.CI(ctx, prior.HeadSHA)
 	if err != nil {
 		fmt.Fprintf(o.log, "publish: cannot read the checks of %s (%v), republishing\n", prior.HeadSHA, err)
-		return false, nil
-	}
-	if held(prior.Labels) {
-		fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
-		return true, nil
+		return decision{}, nil
 	}
 	if failed := failingChecks(ci); len(failed) > 0 {
 		if hasTreeMarker(prior.Body, headTree) {
 			fmt.Fprintf(o.log, "publish: %s already retested this tree, leaving it for a human: %s\n", o.input.Branch, strings.Join(failed, ", "))
-			return true, nil
+			return decision{skip: true}, nil
 		}
 		fmt.Fprintf(o.log, "publish: republishing to retest failing checks: %s\n", strings.Join(failed, ", "))
-		return false, nil
+		return decision{retest: true}, nil
 	}
-	return true, nil
+	return decision{skip: true}, nil
 }
 
 // failingChecks lists checks and statuses that need a retest, using the newest
@@ -365,7 +367,7 @@ func (o *Options) ownedProposal(ctx context.Context, publisher Publisher, branch
 }
 
 // publicationRequest binds the pushed commit and the authorized proposal text.
-func (o *Options) publicationRequest(head, tree, baseCommit string, files []string, prior *githublib.PullRequest) githublib.PublicationRequest {
+func (o *Options) publicationRequest(head, tree, baseCommit string, files []string, prior *githublib.PullRequest, retest bool) githublib.PublicationRequest {
 	request := githublib.PublicationRequest{
 		HeadRepository: o.input.HeadRepo,
 		HeadRef:        o.input.Branch,
@@ -375,7 +377,7 @@ func (o *Options) publicationRequest(head, tree, baseCommit string, files []stri
 		Actor:          o.input.Actor,
 		Marker:         o.input.Marker,
 		Title:          o.input.Title,
-		Body:           withTreeMarker(string(o.input.Body)+"\n"+o.input.Marker+"\n", tree),
+		Body:           bodyFor(string(o.input.Body)+"\n"+o.input.Marker+"\n", tree, retest),
 		ExpectedFiles:  files,
 		ReadyForReview: true,
 	}
@@ -398,8 +400,18 @@ func hasMarker(body, marker string) bool {
 	return false
 }
 
-// withTreeMarker records the published tree in the body.
-func withTreeMarker(body, tree string) string {
+// decision is the outcome of comparing the committed tree with the branch.
+type decision struct {
+	skip   bool
+	retest bool
+}
+
+// bodyFor records the published tree only when the publication retests a
+// failing tree, so an initial publication can still be retested once.
+func bodyFor(body, tree string, retest bool) string {
+	if !retest {
+		return strings.TrimRight(body, "\n")
+	}
 	return strings.TrimRight(body, "\n") + "\n\n" + treeMarkerPrefix + tree + " -->"
 }
 
