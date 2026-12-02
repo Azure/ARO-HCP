@@ -257,6 +257,8 @@ resourceGroups:
     variables:
     - name: GLOBAL_RESOURCE_GROUP
       configRef: global.rg
+    - name: JOB_NAME_PREFIX
+      configRef: imageSync.ocMirror.jobNamePrefix
     shellIdentity:
       input:
         resourceGroup: singleton
