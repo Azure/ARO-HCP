@@ -17,6 +17,9 @@ let prev = materialize(
     | join kind=leftouter _envMap on jobName
     | extend env = coalesce(env, "other")
     | where iff(isempty(_env), env != "other", env in (_env))
+    | extend family = case(jobName startswith "branch-ci", "gating", jobName startswith "periodic-ci", "periodic", jobName startswith "pull-ci", "presubmit", "other")
+    | where isempty(_family) or family in (_family)
+    | where isempty(_job) or jobName in (_job)
     | summarize pN = count(), pS = countif(not(failed))
 );
 let k = materialize(

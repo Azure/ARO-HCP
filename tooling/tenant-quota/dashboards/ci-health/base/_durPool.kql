@@ -7,7 +7,9 @@ _runs
     | where source in ("e2e", "rp-provision", "rp-upgrade")
     | extend dur = finishedAt - startedAt
     | where isnotnull(dur) and dur >= 0s
-    | project buildId, source, testId, failed, durS = todouble(dur / 1s), setupS = iff(source == "e2e", todouble((testStartTime - startedAt) / 1s), real(null)), bodyS = iff(source == "e2e", todouble((cleanupStartTime - testStartTime) / 1s), real(null)), cleanupS = iff(source == "e2e", todouble((finishedAt - cleanupStartTime) / 1s), real(null))
+    // The collector writes a missing phase time as year one; the phase split is only valid when all three are real and ordered.
+    | extend phasesOk = source == "e2e" and testStartTime >= datetime(2000-01-01) and cleanupStartTime >= datetime(2000-01-01) and startedAt <= testStartTime and testStartTime <= cleanupStartTime and cleanupStartTime <= finishedAt
+    | project buildId, source, testId, failed, durS = todouble(dur / 1s), setupS = iff(phasesOk, todouble((testStartTime - startedAt) / 1s), real(null)), bodyS = iff(phasesOk, todouble((cleanupStartTime - testStartTime) / 1s), real(null)), cleanupS = iff(phasesOk, todouble((finishedAt - cleanupStartTime) / 1s), real(null))
   ) on buildId
 | lookup (ciTestNames | summarize name = take_any(name) by testId | extend name = replace_regex(name, @"^Run pipeline step Microsoft\.Azure\.ARO\.HCP\.", "")) on testId
 | extend testKey = strcat(source, "|", testId)

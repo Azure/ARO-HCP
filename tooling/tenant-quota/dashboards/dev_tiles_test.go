@@ -152,9 +152,24 @@ func TestDevTiles(t *testing.T) {
 	t.Run("previous-window helper agrees with _runs", func(t *testing.T) {
 		text, err := os.ReadFile("ci-health/checks/prev-window.kql")
 		require.NoError(t, err)
-		columns, rows := run(t, compose(strings.ReplaceAll(string(text), "{{DATA_FLOOR}}", spec.DataFloor), nil))
-		require.Len(t, rows, 1)
-		require.Equal(t, []bool{true, true}, boolColumns(t, rows[0], columns, "matchN", "matchS"))
+		check := strings.ReplaceAll(string(text), "{{DATA_FLOOR}}", spec.DataFloor)
+		_, jobRows := run(t, compose("_runsPool | summarize n = count() by jobName | top 1 by n desc | project jobName", nil))
+		require.Len(t, jobRows, 1)
+		job, err := jobRows[0].StringByIndex(0)
+		require.NoError(t, err)
+		for name, overrides := range map[string]map[string]string{
+			"defaults":         nil,
+			"presubmit family": {"_family": `dynamic(["presubmit"])`},
+			"gating family":    {"_family": `dynamic(["gating"])`},
+			"one job":          {"_job": fmt.Sprintf("dynamic([%q])", job)},
+			"dev environment":  {"_env": `dynamic(["dev"])`},
+		} {
+			t.Run(name, func(t *testing.T) {
+				columns, rows := run(t, compose(check, overrides))
+				require.Len(t, rows, 1)
+				require.Equal(t, []bool{true, true}, boolColumns(t, rows[0], columns, "matchN", "matchS"))
+			})
+		}
 	})
 }
 

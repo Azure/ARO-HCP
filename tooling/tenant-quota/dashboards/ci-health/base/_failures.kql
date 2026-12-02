@@ -9,8 +9,9 @@
 // rp-provision/rp-upgrade step names always start with this prefix; dropping it leaves ServiceGroup/ResourceGroup/Step.
 | lookup (ciTestNames | distinct testId, name | project testId, testName = replace_regex(name, @"^Run pipeline step Microsoft\.Azure\.ARO\.HCP\.", "")) on testId
 | lookup (
-    ciFailurePatterns
-    | summarize arg_max(computedAt, *) by resultKey
+    // The active extractor version's results only (empty without control rows), one row per raw failure identity.
+    ciFailurePatternActive()
+    | summarize arg_max(computedAt, *) by buildId, source, testId, messageHash
     | project buildId, source, testId, messageHash, extractorVersion, findings
   ) on buildId, source, testId, messageHash
 // testKey: numeric hash of source|testId as a string (< 1e9, exact in JavaScript); the value of the Test / step parameter and of drillthroughs.
