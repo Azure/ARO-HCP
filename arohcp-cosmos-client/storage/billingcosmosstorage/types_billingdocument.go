@@ -33,7 +33,9 @@ import (
 type BillingDocument struct {
 	cosmosstorageutils.BaseDocument
 
-	// The cluster creation time represents the time when the cluster was provisioned successfully
+	// CreationTime is the hosting billing start, copied from the cluster's systemData.createdAt.
+	// If that timestamp is absent, CreateBillingDoc uses its current time when creating the document.
+	// Written by: CreateBillingDoc
 	CreationTime time.Time `json:"creationTime,omitempty"`
 	// The cluster deletion time
 	DeletionTime *time.Time `json:"deletionTime,omitempty"`
