@@ -66,11 +66,6 @@ jobs:
       with:
         go-version: ${{ steps.plan.outputs.target }}
         cache: false
-    - name: Set up Node for API regeneration
-      if: steps.plan.outputs.status == 'ready'
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-      with:
-        node-version: '22'
     - name: Prepare and validate the candidate
       if: steps.plan.outputs.status == 'ready'
       env:

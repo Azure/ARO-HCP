@@ -72,7 +72,7 @@ func TestPrepareManifests(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.HasPrefix(name, ".bingo/") || strings.HasPrefix(name, "test/sdk/") {
+		if name == generatorRecipe || strings.HasPrefix(name, ".bingo/") || strings.HasPrefix(name, "test/sdk/") {
 			if string(text) != original {
 				t.Fatalf("protected %s changed: %s", name, text)
 			}
@@ -91,7 +91,7 @@ func TestPrepareManifests(t *testing.T) {
 	if err := validateCompilerPins(root, target); err != nil {
 		t.Fatalf("prepared pins rejected: %v", err)
 	}
-	for _, stale := range []string{"go.work", "application/go.mod", "image-sync/oc-mirror/acrauth/go.mod", "api/Makefile"} {
+	for _, stale := range []string{"go.work", "application/go.mod", "image-sync/oc-mirror/acrauth/go.mod", devcontainerPath} {
 		t.Run("stale "+stale, func(t *testing.T) {
 			path := filepath.Join(root, stale)
 			content, err := os.ReadFile(path)
@@ -113,11 +113,15 @@ func TestPrepareManifests(t *testing.T) {
 	}
 }
 
-func TestAllowedCandidatePathAzureModels(t *testing.T) {
+func TestAllowedCandidatePathExcludesAPIRegen(t *testing.T) {
 	for path, want := range map[string]bool{
-		"internal/azureapi/v20261001/generated/models.go": true,
-		"internal/azureapi/readonly_test.go":              false,
+		"internal/azureapi/v20261001/generated/models.go": false,
 		"internal/azureapi/v20261001/go.mod":              false,
+		"test/sdk/v20261001/models.go":                    false,
+		"test/sdk/v20261001/go.sum":                       false,
+		generatorRecipe:                                   false,
+		"tooling/depctl/go.mod":                           true,
+		"vendor/modules.txt":                              true,
 	} {
 		if got := allowedCandidatePath(path); got != want {
 			t.Errorf("allowedCandidatePath(%q) = %t, want %t", path, got, want)

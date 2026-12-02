@@ -168,8 +168,7 @@ func compilerCommandOutput(ctx context.Context, root string, args ...string) ([]
 // PrepareConfigPins computes exact compiler-pin edits without touching neighboring settings.
 func prepareConfigPins(root, target string) (map[string][]byte, error) {
 	patterns := map[string]*regexp.Regexp{
-		"api/Makefile":                    regexp.MustCompile(`(?m)^(.*printf 'module github\.com/Azure/ARO-HCP/internal/azureapi/\$\(VERSION\)/generated\\n\\ngo )([0-9]+\.[0-9]+\.[0-9]+)(\\n'.*)$`),
-		".devcontainer/devcontainer.json": regexp.MustCompile(`(?m)^(\s*"ghcr\.io/devcontainers/features/go:1": \{\s*"version": ")([0-9]+\.[0-9]+\.[0-9]+)(")`),
+		".devcontainer/devcontainer.json":                          regexp.MustCompile(`(?m)^(\s*"ghcr\.io/devcontainers/features/go:1": \{\s*"version": ")([0-9]+\.[0-9]+\.[0-9]+)(")`),
 		"dev-infrastructure/openshift-ci/Dockerfile.nested-podman": regexp.MustCompile(`(?m)^(ENV GOTOOLCHAIN=go)([0-9]+\.[0-9]+\.[0-9]+)(\+auto)$`),
 	}
 	files := make(map[string][]byte, len(patterns))
