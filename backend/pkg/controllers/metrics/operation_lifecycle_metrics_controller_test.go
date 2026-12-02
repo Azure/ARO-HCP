@@ -217,8 +217,14 @@ func TestOperationLifecycleMetricsHandler_SkipsMissingIDs(t *testing.T) {
 	noOperationID.OperationID = nil
 	handler.Sync(context.Background(), noOperationID)
 
+	implicit := newTestOperation(t, "op-3", coreapi.OperationRequestDelete, coreapi.ProvisioningStateSucceeded, testClusterExternalID, afterLeader, afterLeader)
+	implicit.TenantID = ""
+	handler.Sync(context.Background(), implicit)
+
 	require.Equal(t, 0.0, startedValue(handler, "create", "customer"))
 	require.Equal(t, 0.0, totalValue(handler, "create", "succeeded", "customer"))
+	require.Equal(t, 0.0, startedValue(handler, "delete", "customer"))
+	require.Equal(t, 0.0, totalValue(handler, "delete", "succeeded", "customer"))
 	require.Empty(t, handler.countedKeys)
 	require.Empty(t, handler.startedKeys)
 }

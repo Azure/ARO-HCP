@@ -153,8 +153,11 @@ func (h *operationLifecycleMetricsHandler) Sync(ctx context.Context, op *coreapi
 			"cosmos_doc_id", resourceIDMetricLabel(op.GetResourceID()))
 		return
 	}
-	if op.OperationID == nil {
-		// Implicit operations (child-resource cleanup) are not customer requests.
+	if op.OperationID == nil || len(op.TenantID) == 0 {
+		// Implicit operations are not customer requests. The frontend creates
+		// child deletions during a cluster delete, and every deletion during
+		// subscription cleanup, without the triggering request, so they have
+		// no tenant ID. Requests through ARM always carry one.
 		return
 	}
 
