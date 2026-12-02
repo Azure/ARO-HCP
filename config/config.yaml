@@ -217,7 +217,7 @@ defaults:
       image:
         registry: mcr.microsoft.com
         repository: oss/v2/fluent/fluent-bit
-        digest: sha256:633d504c74adbc37de0d7ac1b30de49ce163d73d9525095dfab470f68e5d4c07 # v5.2.1 (2026-12-02 10:16)
+        digest: sha256:2db8412a633f5455f1b34a96f41cc50214ef4605ba238993b383d68ba5b27884 # v5.2.1 (2026-11-25 10:40)
       resources:
         requests:
           cpu: 250m
@@ -249,7 +249,7 @@ defaults:
       image:
         registry: mcr.microsoft.com
         repository: geneva/distroless/mdsd
-        digest: sha256:62cea74df25a2e2b17545238daeab7287d00358ace738458c5e3e7d3812c4734 # 1.46.1-20261203-1 (2026-12-03 03:36)
+        digest: sha256:057b58f76a47a1e3426d1faa461a42ba01a0c19801f41cc0b8d30e54ab65b036 # 1.46.1-20261201-2 (2026-12-01 05:36)
   # Kube Events
   kubeEvents:
     enabled: true
@@ -482,7 +482,7 @@ defaults:
     image:
       registry: quay.io
       repository: redhat-services-prod/crt-redhat-acm-tenant/hypershift/hypershift-operator
-      digest: sha256:b4682bda7e72e174d57b98ddfac80d2a8a10c1b0b4895f7c66bc7b373c805126 # a0a701a8e71e9a81123ea8407f18524e6e12e481 (2026-12-03 16:46)
+      digest: sha256:3326967f59c0da6cd28778546fe9e72cbc9b281d02f7307a99720828e31b2f60 # f9574dc7a237f29096cbd7f14c7b5b146a465645 (2026-12-01 20:17)
     namespace: hypershift
     additionalInstallArg: '--enable-cpo-overrides --disable-capi-migration'
     # By default we set it to empty as this tag is only required for msft environments. We override
@@ -732,13 +732,13 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus-operator
-          sha: 57540e37e65498050afc5e3eaeaffd9e91a3502fe85643e1810e2f62312d9332 # v0.95.2 (2026-12-02 14:26)
+          sha: d444e2db2e5a6de3247a7d69870114ccd67ba37c603801b3e1bf92a2e23c3fac # v0.95.2 (2026-11-17 18:29)
         version: ""
       prometheusSpec:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus
-          sha: e7385d8e585502359224aed9cb15e66ee3a2f49d743d04848bbc12b3c9cda424 # v3.16.0 (2026-12-02 14:48)
+          sha: 1c3ca370b3e626a449f3ef19a93ad10d306e85f63077842b3a136c6ed3f47b65 # v3.16.0 (2026-11-17 19:15)
         version: ""
         resources:
           requests:
@@ -752,12 +752,12 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus-config-reloader
-          sha: 9180d7b0a419e2dc461a6c343017736829c2276613cc6cc51a7ea1a154c69700 # v0.95.2 (2026-12-02 14:18)
+          sha: c69983d1e282592eb5d02d5815c0474f8acb6c4666adf068fe490e4cdb86ce02 # v0.95.2 (2026-11-17 18:15)
       kubeStateMetrics:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: kubernetes/kube-state-metrics
-          digest: sha256:5602f8249fd999c5d5bed19e32a1b31cf0cd1cc09a10f750b6f33f9d2d2fda33 # v2.20.0 (2026-12-02 11:14)
+          digest: sha256:dca83c497a31458f720f633ef16adcbe2c0c8355b0f4254b74c556f8d38d9a31 # v2.20.0 (2026-11-17 15:00)
       admissionWebhook:
         patch:
           image:
@@ -871,13 +871,13 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus-operator
-          sha: 57540e37e65498050afc5e3eaeaffd9e91a3502fe85643e1810e2f62312d9332 # v0.95.2 (2026-12-02 14:26)
+          sha: d444e2db2e5a6de3247a7d69870114ccd67ba37c603801b3e1bf92a2e23c3fac # v0.95.2 (2026-11-17 18:29)
         version: ""
       prometheusSpec:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus
-          sha: e7385d8e585502359224aed9cb15e66ee3a2f49d743d04848bbc12b3c9cda424 # v3.16.0 (2026-12-02 14:48)
+          sha: 1c3ca370b3e626a449f3ef19a93ad10d306e85f63077842b3a136c6ed3f47b65 # v3.16.0 (2026-11-17 19:15)
         resources:
           requests:
             cpu: NONE
@@ -890,12 +890,12 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus-config-reloader
-          sha: 9180d7b0a419e2dc461a6c343017736829c2276613cc6cc51a7ea1a154c69700 # v0.95.2 (2026-12-02 14:18)
+          sha: c69983d1e282592eb5d02d5815c0474f8acb6c4666adf068fe490e4cdb86ce02 # v0.95.2 (2026-11-17 18:15)
       kubeStateMetrics:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: kubernetes/kube-state-metrics
-          digest: sha256:5602f8249fd999c5d5bed19e32a1b31cf0cd1cc09a10f750b6f33f9d2d2fda33 # v2.20.0 (2026-12-02 11:14)
+          digest: sha256:dca83c497a31458f720f633ef16adcbe2c0c8355b0f4254b74c556f8d38d9a31 # v2.20.0 (2026-11-17 15:00)
       admissionWebhook:
         patch:
           image:
@@ -1186,9 +1186,9 @@ defaults:
   # Cluster Service
   clustersService:
     image:
-      registry: quay.io
-      repository: app-sre/aro-hcp-clusters-service
-      digest: sha256:c15d66ac379cfc1159ee5a06b6c1485a5bd05522b9cca04b1fd5d49f3a4c3f91 # 362e539fbc702a62dd040c8c8038bfce1fe5ca3b (2026-12-02 09:26)
+      registry: arohcpsvcdev.azurecr.io
+      repository: ocm-rael/aro-hcp-clusters-service
+      digest: sha256:bb56111bd7264fd46db4ca60321cafe974e927faf188279f8cf0a527a85873e0 # CS branch fix/aro-30468: ff4195f0681294f02ea434e522e3a13eaea66f94 (ARO-30468)
     # controls how many HCPs can be placed on an MC, sadly not configurable per MC
     provisionShardClusterLimit: 100
     provisionShardStatus: active
