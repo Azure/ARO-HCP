@@ -48,8 +48,8 @@ func newQueryBillingSinglePageIterator(pager *runtime.Pager[azcosmos.QueryItemsR
 }
 
 // Items returns a push iterator that can be used directly in for/range loops.
-func (iter *queryBillingIterator) Items(ctx context.Context) cosmosstorageutils.DBClientIteratorItem[BillingDocument] {
-	return func(yield func(string, *BillingDocument) bool) {
+func (iter *queryBillingIterator) Items(ctx context.Context) cosmosstorageutils.DBClientIteratorItem[billingDocument] {
+	return func(yield func(string, *billingDocument) bool) {
 		for iter.pager.More() {
 			response, err := iter.pager.NextPage(ctx)
 			if err != nil {
@@ -60,7 +60,7 @@ func (iter *queryBillingIterator) Items(ctx context.Context) cosmosstorageutils.
 				iter.continuationToken = *response.ContinuationToken
 			}
 			for _, itemJSON := range response.Items {
-				var doc BillingDocument
+				var doc billingDocument
 				if err := json.Unmarshal(itemJSON, &doc); err != nil {
 					if iter.onUnreadable != nil {
 						iter.onUnreadable(UnreadableBillingDocument{ID: storedDocumentID(itemJSON), Err: err})

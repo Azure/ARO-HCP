@@ -16,12 +16,7 @@ package billingcosmosstorage
 
 import (
 	"encoding/json"
-	"strings"
 	"time"
-
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/data/azcosmos"
@@ -29,9 +24,9 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 )
 
-// BillingDocument records timestamps of Hosted Control Plane OpenShift cluster
+// billingDocument records timestamps of Hosted Control Plane OpenShift cluster
 // creation and deletion for the purpose of customer billing.
-type BillingDocument struct {
+type billingDocument struct {
 	cosmosstorageutils.BaseDocument
 
 	// The cluster creation time represents the time when the cluster was provisioned successfully
@@ -95,10 +90,10 @@ func (v *resourceIDKeyValues) UnmarshalJSON(data []byte) error {
 // as the cluster's ID. Everything else decodes as before, including keys that
 // differ from "resourceId" only in letter case, such as "resourceid": they
 // still fill ResourceID, and when a document has several, the last one wins.
-func (doc *BillingDocument) UnmarshalJSON(data []byte) error {
-	// plainBillingDocument has the fields of BillingDocument but not this
+func (doc *billingDocument) UnmarshalJSON(data []byte) error {
+	// plainBillingDocument has the fields of billingDocument but not this
 	// method, so decoding into it does not call UnmarshalJSON again.
-	type plainBillingDocument BillingDocument
+	type plainBillingDocument billingDocument
 	decoded := struct {
 		*plainBillingDocument
 		// RecordResourceID takes the record's resource ID, which stage 0 does not use.
@@ -126,8 +121,8 @@ func (doc *BillingDocument) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func NewBillingDocument(id string, resourceID *azcorearm.ResourceID) *BillingDocument {
-	return &BillingDocument{
+func newBillingDocument(id string, resourceID *azcorearm.ResourceID) *billingDocument {
+	return &billingDocument{
 		BaseDocument: cosmosstorageutils.BaseDocument{
 			ID: id,
 		},
@@ -136,27 +131,27 @@ func NewBillingDocument(id string, resourceID *azcorearm.ResourceID) *BillingDoc
 	}
 }
 
-// BillingDocumentPatchOperations represents a patch request for a BillingDocument.
-type BillingDocumentPatchOperations struct {
+// billingDocumentPatchOperations represents a patch request for a billingDocument.
+type billingDocumentPatchOperations struct {
 	azcosmos.PatchOperations
 }
 
 // SetDeletionTime appends a set operation for the DeletionTime field.
-func (p *BillingDocumentPatchOperations) SetDeletionTime(deletionTime time.Time) {
+func (p *billingDocumentPatchOperations) SetDeletionTime(deletionTime time.Time) {
 	p.AppendSet("/deletionTime", deletionTime)
 	// Check at write time: a stale read must not overwrite an existing cutoff.
 	p.SetCondition("FROM c WHERE NOT IS_DEFINED(c.deletionTime) OR IS_NULL(c.deletionTime)")
 }
 
 // SetOrphanedSince records or clears candidacy without changing the billing cutoff.
-func (p *BillingDocumentPatchOperations) SetOrphanedSince(observedAt *time.Time) {
+func (p *billingDocumentPatchOperations) SetOrphanedSince(observedAt *time.Time) {
 	p.AppendSet("/orphanedSince", observedAt)
 	p.SetCondition("FROM c WHERE NOT IS_DEFINED(c.deletionTime) OR IS_NULL(c.deletionTime)")
 }
 
 // SetManagedResourceGroup appends a set operation for the ManagedResourceGroup
 // field that only applies while the record is active.
-func (p *BillingDocumentPatchOperations) SetManagedResourceGroup(resourceGroupID string) {
+func (p *billingDocumentPatchOperations) SetManagedResourceGroup(resourceGroupID string) {
 	p.AppendSet("/managedResourceGroup", resourceGroupID)
 	p.SetCondition("FROM c WHERE NOT IS_DEFINED(c.deletionTime) OR IS_NULL(c.deletionTime)")
 }
@@ -164,60 +159,23 @@ func (p *BillingDocumentPatchOperations) SetManagedResourceGroup(resourceGroupID
 // SetLastBillingTimeOfVMEvent appends a set operation for the
 // LastBillingTimeOfVMEvent field. It adds no condition: the HCP Billing service
 // keeps billing usage up to the deletion time after a record gets one.
-func (p *BillingDocumentPatchOperations) SetLastBillingTimeOfVMEvent(billedUntil time.Time) {
+func (p *billingDocumentPatchOperations) SetLastBillingTimeOfVMEvent(billedUntil time.Time) {
 	p.AppendSet("/lastBillingTimeOfVMEvent", billedUntil)
 }
 
 // SetLastBillingTimeOfMngtEvent appends a set operation for the
 // LastBillingTimeOfMngtEvent field. It adds no condition: the HCP Billing
 // service keeps billing usage up to the deletion time after a record gets one.
-func (p *BillingDocumentPatchOperations) SetLastBillingTimeOfMngtEvent(billedUntil time.Time) {
+func (p *billingDocumentPatchOperations) SetLastBillingTimeOfMngtEvent(billedUntil time.Time) {
 	p.AppendSet("/lastBillingTimeOfMngtEvent", billedUntil)
 }
 
-// NewActiveBillingManagedResourceGroupPatch sets only the managed RG of an active
-// record, preserving concurrent billing watermarks and rejecting closed records.
-func NewActiveBillingManagedResourceGroupPatch(resourceGroupID string) BillingDocumentPatchOperations {
-	var patch BillingDocumentPatchOperations
-	patch.SetManagedResourceGroup(resourceGroupID)
-	return patch
-}
-
-// BillingDocumentList is a list of billing documents for use with Kubernetes informers.
-type BillingDocumentList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
-	ResourceVersion string
-	Items           []BillingDocument `json:"items"`
-}
-
-// GetObjectKind returns the object kind for BillingDocument.
-func (in *BillingDocument) GetObjectKind() schema.ObjectKind {
-	return schema.EmptyObjectKind
-}
-
-// GetObjectMeta returns metadata that allows Kubernetes informer machinery
-// to key billing documents by their ID.
-func (in *BillingDocument) GetObjectMeta() metav1.Object {
-	om := &metav1.ObjectMeta{}
-	om.Name = strings.ToLower(in.ID)
-	// Informers must distinguish changed documents from unchanged relists so
-	// update handlers run even when their periodic resync is not due.
-	om.ResourceVersion = string(in.CosmosETag)
-	return om
-}
-
-// GetObjectKind returns the object kind for BillingDocumentList.
-func (l *BillingDocumentList) GetObjectKind() schema.ObjectKind {
-	return &l.TypeMeta
-}
-
-// DeepCopy creates a deep copy of the BillingDocument.
-func (in *BillingDocument) DeepCopy() *BillingDocument {
+// DeepCopy creates a deep copy of the billingDocument.
+func (in *billingDocument) DeepCopy() *billingDocument {
 	if in == nil {
 		return nil
 	}
-	out := new(BillingDocument)
+	out := new(billingDocument)
 	*out = *in
 
 	if in.DeletionTime != nil {
@@ -245,39 +203,4 @@ func (in *BillingDocument) DeepCopy() *BillingDocument {
 	}
 
 	return out
-}
-
-// DeepCopyObject creates a deep copy of the BillingDocument as runtime.Object.
-func (in *BillingDocument) DeepCopyObject() runtime.Object {
-	if c := in.DeepCopy(); c != nil {
-		return c
-	}
-	return nil
-}
-
-// DeepCopy creates a deep copy of the BillingDocumentList.
-func (in *BillingDocumentList) DeepCopy() *BillingDocumentList {
-	if in == nil {
-		return nil
-	}
-	out := new(BillingDocumentList)
-	*out = *in
-
-	if in.Items != nil {
-		out.Items = make([]BillingDocument, len(in.Items))
-		for i := range in.Items {
-			in.Items[i].DeepCopy()
-			out.Items[i] = *in.Items[i].DeepCopy()
-		}
-	}
-
-	return out
-}
-
-// DeepCopyObject creates a deep copy of the BillingDocumentList as runtime.Object.
-func (in *BillingDocumentList) DeepCopyObject() runtime.Object {
-	if c := in.DeepCopy(); c != nil {
-		return c
-	}
-	return nil
 }

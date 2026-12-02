@@ -162,7 +162,7 @@ func TestBillingRecordLocationListerRequests(t *testing.T) {
 
 // unreadablePage returns one page of stored documents in which the documents
 // between two readable ones cannot be read, and the names of the readable ones.
-func unreadablePage(t *testing.T) (string, []*BillingDocument) {
+func unreadablePage(t *testing.T) (string, []*billingDocument) {
 	t.Helper()
 	first, second := testBillingDocument(t, "uid-1"), testBillingDocument(t, "uid-2")
 	firstJSON, err := json.Marshal(first)
@@ -176,7 +176,7 @@ func unreadablePage(t *testing.T) (string, []*BillingDocument) {
 		`{"id":"uid-no-subscription","location":"eastus","resourceId":"` + testClusterResourceIDString + `"},` +
 		// Cannot be decoded, and not even its ID can be read.
 		`{"id":7,"subscriptionId":"` + testSubscriptionID + `","location":"eastus"},` +
-		string(secondJSON) + `],"_count":5}`, []*BillingDocument{first, second}
+		string(secondJSON) + `],"_count":5}`, []*billingDocument{first, second}
 }
 
 func TestBillingRecordLocationListerSkipsUnreadableDocuments(t *testing.T) {

@@ -17,6 +17,7 @@ package billingcosmosstorage
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -40,7 +41,7 @@ func TestBillingDocumentNeverReadsRecordIDAsClusterID(t *testing.T) {
 		"record ID first":  `{"id":"uid-1","resourceID":"` + testRecordResourceIDString + `","resourceId":"` + testClusterResourceIDString + `"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			var doc BillingDocument
+			var doc billingDocument
 			require.NoError(t, json.Unmarshal([]byte(data), &doc))
 			require.NotNil(t, doc.ResourceID)
 			require.Equal(t, clusterResourceID.String(), doc.ResourceID.String())
@@ -48,14 +49,14 @@ func TestBillingDocumentNeverReadsRecordIDAsClusterID(t *testing.T) {
 	}
 
 	t.Run("the record ID alone is not read as the cluster ID", func(t *testing.T) {
-		var doc BillingDocument
+		var doc billingDocument
 		require.NoError(t, json.Unmarshal([]byte(`{"id":"uid-1","resourceID":"`+testRecordResourceIDString+`"}`), &doc))
 		require.Nil(t, doc.ResourceID)
 		require.True(t, doc.HasResourceIDKeyValue, "converting the document to a record must refuse it")
 	})
 
 	t.Run("the record ID is not written back", func(t *testing.T) {
-		var doc BillingDocument
+		var doc billingDocument
 		require.NoError(t, json.Unmarshal([]byte(`{"id":"uid-1","resourceId":"`+testClusterResourceIDString+`","resourceID":"`+testRecordResourceIDString+`"}`), &doc))
 		encoded, err := json.Marshal(&doc)
 		require.NoError(t, err)
@@ -67,10 +68,10 @@ func TestBillingDocumentNeverReadsRecordIDAsClusterID(t *testing.T) {
 }
 
 // Documents without a "resourceID" key must decode exactly as they did before
-// BillingDocument had its own UnmarshalJSON.
+// billingDocument had its own UnmarshalJSON.
 func TestBillingDocumentDecodesTodaysDocumentsAsBefore(t *testing.T) {
-	// plainBillingDocument decodes the way BillingDocument did before.
-	type plainBillingDocument BillingDocument
+	// plainBillingDocument decodes the way billingDocument did before.
+	type plainBillingDocument billingDocument
 
 	const storedDocument = `{
 		"id": "uid-1", "ttl": 3600,
@@ -81,23 +82,23 @@ func TestBillingDocumentDecodesTodaysDocumentsAsBefore(t *testing.T) {
 		"resourceId": "` + testClusterResourceIDString + `",
 		"managedResourceGroup": "` + testManagedResourceGroup + `"
 	}`
-	var filled BillingDocument
+	var filled billingDocument
 	require.NoError(t, json.Unmarshal([]byte(storedDocument), (*plainBillingDocument)(&filled)))
 
 	for _, tc := range []struct {
 		name    string
-		start   *BillingDocument
+		start   *billingDocument
 		data    string
 		wantErr bool
 	}{
-		{name: "a stored document", start: &BillingDocument{}, data: storedDocument},
+		{name: "a stored document", start: &billingDocument{}, data: storedDocument},
 		{name: "a document that omits fields keeps their values", start: &filled, data: `{"location":"westus","deletionTime":null}`},
 		{name: "resourceId in other letter case still fills ResourceID", start: &filled, data: `{"RESOURCEID":"` + testOtherClusterResourceIDString + `"}`},
 		{name: "of several resourceId keys in any letter case, the last one wins", start: &filled, data: `{"resourceId":"` + testClusterResourceIDString + `","RESOURCEID":"` + testOtherClusterResourceIDString + `"}`},
 		{name: "JSON null changes nothing", start: &filled, data: `null`},
-		{name: "an invalid cluster ID is an error", start: &BillingDocument{}, data: `{"id":"uid-1","resourceId":"not-a-resource-id"}`, wantErr: true},
-		{name: "an empty cluster ID is an error", start: &BillingDocument{}, data: `{"id":"uid-1","resourceId":""}`, wantErr: true},
-		{name: "a field of the wrong type is an error", start: &BillingDocument{}, data: `{"id":"uid-1","creationTime":12}`, wantErr: true},
+		{name: "an invalid cluster ID is an error", start: &billingDocument{}, data: `{"id":"uid-1","resourceId":"not-a-resource-id"}`, wantErr: true},
+		{name: "an empty cluster ID is an error", start: &billingDocument{}, data: `{"id":"uid-1","resourceId":""}`, wantErr: true},
+		{name: "a field of the wrong type is an error", start: &billingDocument{}, data: `{"id":"uid-1","creationTime":12}`, wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want := tc.start.DeepCopy()
@@ -114,6 +115,46 @@ func TestBillingDocumentDecodesTodaysDocumentsAsBefore(t *testing.T) {
 			require.NoError(t, wantErr)
 			require.NoError(t, gotErr)
 			require.Equal(t, want, got)
+		})
+	}
+}
+
+func TestBillingDocumentWatermarks(t *testing.T) {
+	t.Run("preserved in snapshots and independent in deep copies", func(t *testing.T) {
+		const persisted = `{"lastBillingTimeOfVMEvent":"2026-10-09T10:00:00Z","lastBillingTimeOfMngtEvent":"2026-10-09T11:00:00Z"}`
+		var doc billingDocument
+		require.NoError(t, json.Unmarshal([]byte(persisted), &doc))
+		require.NotNil(t, doc.LastBillingTimeOfVMEvent)
+		require.NotNil(t, doc.LastBillingTimeOfMngtEvent)
+		require.Equal(t, time.Date(2026, 10, 9, 10, 0, 0, 0, time.UTC), *doc.LastBillingTimeOfVMEvent)
+		require.Equal(t, time.Date(2026, 10, 9, 11, 0, 0, 0, time.UTC), *doc.LastBillingTimeOfMngtEvent)
+
+		// Diagnostic snapshots serialize the typed billing document back to JSON.
+		snapshot, err := json.Marshal(&doc)
+		require.NoError(t, err)
+		var fields map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(snapshot, &fields))
+		require.JSONEq(t, `"2026-10-09T10:00:00Z"`, string(fields["lastBillingTimeOfVMEvent"]))
+		require.JSONEq(t, `"2026-10-09T11:00:00Z"`, string(fields["lastBillingTimeOfMngtEvent"]))
+
+		copied := doc.DeepCopy()
+		*copied.LastBillingTimeOfVMEvent = copied.LastBillingTimeOfVMEvent.Add(time.Hour)
+		*copied.LastBillingTimeOfMngtEvent = copied.LastBillingTimeOfMngtEvent.Add(time.Hour)
+		require.Equal(t, time.Date(2026, 10, 9, 10, 0, 0, 0, time.UTC), *doc.LastBillingTimeOfVMEvent)
+		require.Equal(t, time.Date(2026, 10, 9, 11, 0, 0, 0, time.UTC), *doc.LastBillingTimeOfMngtEvent)
+	})
+
+	for _, persisted := range []string{`{}`, `{"lastBillingTimeOfVMEvent":null,"lastBillingTimeOfMngtEvent":null}`} {
+		t.Run(persisted, func(t *testing.T) {
+			var doc billingDocument
+			require.NoError(t, json.Unmarshal([]byte(persisted), &doc))
+			copied := doc.DeepCopy()
+			require.Nil(t, copied.LastBillingTimeOfVMEvent)
+			require.Nil(t, copied.LastBillingTimeOfMngtEvent)
+			snapshot, err := json.Marshal(copied)
+			require.NoError(t, err)
+			require.NotContains(t, string(snapshot), "lastBillingTimeOfVMEvent")
+			require.NotContains(t, string(snapshot), "lastBillingTimeOfMngtEvent")
 		})
 	}
 }

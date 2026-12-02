@@ -35,71 +35,71 @@ import (
 // fakeBillingDocCRUD stands in for the document operations that
 // BillingRecordCRUD calls, returning fixed results and recording its inputs.
 type fakeBillingDocCRUD struct {
-	doc      *BillingDocument
-	docs     []*BillingDocument
+	doc      *billingDocument
+	docs     []*billingDocument
 	iterator *fakeBillingDocIterator
 	err      error
 
 	gotName      string
 	gotClusterID *azcorearm.ResourceID
-	gotPatch     *BillingDocumentPatchOperations
-	created      *BillingDocument
+	gotPatch     *billingDocumentPatchOperations
+	created      *billingDocument
 	deleted      string
 }
 
 var _ billingDocStore = &fakeBillingDocCRUD{}
 
-func (f *fakeBillingDocCRUD) deleteByID(_ context.Context, billingDocID string) error {
+func (f *fakeBillingDocCRUD) DeleteByID(_ context.Context, billingDocID string) error {
 	f.deleted = billingDocID
 	return f.err
 }
 
-func (f *fakeBillingDocCRUD) Create(_ context.Context, doc *BillingDocument) error {
+func (f *fakeBillingDocCRUD) Create(_ context.Context, doc *billingDocument) error {
 	f.created = doc
 	return f.err
 }
 
-func (f *fakeBillingDocCRUD) PatchByID(_ context.Context, billingDocID string, ops BillingDocumentPatchOperations) error {
+func (f *fakeBillingDocCRUD) PatchByID(_ context.Context, billingDocID string, ops billingDocumentPatchOperations) error {
 	f.gotName = billingDocID
 	f.gotPatch = &ops
 	return f.err
 }
 
-func (f *fakeBillingDocCRUD) PatchByClusterID(_ context.Context, clusterResourceID *azcorearm.ResourceID, ops BillingDocumentPatchOperations) error {
+func (f *fakeBillingDocCRUD) PatchByClusterID(_ context.Context, clusterResourceID *azcorearm.ResourceID, ops billingDocumentPatchOperations) error {
 	f.gotClusterID = clusterResourceID
 	f.gotPatch = &ops
 	return f.err
 }
 
-func (f *fakeBillingDocCRUD) GetByID(_ context.Context, billingDocID string) (*BillingDocument, error) {
+func (f *fakeBillingDocCRUD) GetByID(_ context.Context, billingDocID string) (*billingDocument, error) {
 	f.gotName = billingDocID
 	return f.doc, f.err
 }
 
-func (f *fakeBillingDocCRUD) List(context.Context) (cosmosstorageutils.DBClientIterator[BillingDocument], error) {
+func (f *fakeBillingDocCRUD) List(context.Context) (cosmosstorageutils.DBClientIterator[billingDocument], error) {
 	if f.err != nil {
 		return nil, f.err
 	}
 	return f.iterator, nil
 }
 
-func (f *fakeBillingDocCRUD) ListActive(context.Context) ([]*BillingDocument, error) {
+func (f *fakeBillingDocCRUD) ListActive(context.Context) ([]*billingDocument, error) {
 	return f.docs, f.err
 }
 
-func (f *fakeBillingDocCRUD) ListActiveForCluster(_ context.Context, clusterResourceID *azcorearm.ResourceID) ([]*BillingDocument, error) {
+func (f *fakeBillingDocCRUD) ListActiveForCluster(_ context.Context, clusterResourceID *azcorearm.ResourceID) ([]*billingDocument, error) {
 	f.gotClusterID = clusterResourceID
 	return f.docs, f.err
 }
 
 type fakeBillingDocIterator struct {
-	docs              []*BillingDocument
+	docs              []*billingDocument
 	err               error
 	continuationToken string
 }
 
-func (f *fakeBillingDocIterator) Items(context.Context) cosmosstorageutils.DBClientIteratorItem[BillingDocument] {
-	return func(yield func(string, *BillingDocument) bool) {
+func (f *fakeBillingDocIterator) Items(context.Context) cosmosstorageutils.DBClientIteratorItem[billingDocument] {
+	return func(yield func(string, *billingDocument) bool) {
 		for _, doc := range f.docs {
 			if !yield(doc.ID, doc) {
 				return
@@ -122,7 +122,7 @@ type fakeBillingDocGlobalLister struct {
 	gotOptions *cosmosstorageutils.DBClientListResourceDocsOptions
 }
 
-func (f *fakeBillingDocGlobalLister) List(_ context.Context, options *cosmosstorageutils.DBClientListResourceDocsOptions) (cosmosstorageutils.DBClientIterator[BillingDocument], error) {
+func (f *fakeBillingDocGlobalLister) List(_ context.Context, options *cosmosstorageutils.DBClientListResourceDocsOptions) (cosmosstorageutils.DBClientIterator[billingDocument], error) {
 	f.gotOptions = options
 	if f.err != nil {
 		return nil, f.err
@@ -130,11 +130,11 @@ func (f *fakeBillingDocGlobalLister) List(_ context.Context, options *cosmosstor
 	return f.iterator, nil
 }
 
-func testBillingDocument(t *testing.T, name string) *BillingDocument {
+func testBillingDocument(t *testing.T, name string) *billingDocument {
 	t.Helper()
 	clusterResourceID, err := azcorearm.ParseResourceID(testClusterResourceIDString)
 	require.NoError(t, err)
-	doc := NewBillingDocument(name, clusterResourceID)
+	doc := newBillingDocument(name, clusterResourceID)
 	doc.CosmosETag = azcore.ETag("etag-" + name)
 	doc.CosmosTimestamp = 1788199837
 	doc.CreationTime = time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
@@ -143,11 +143,11 @@ func testBillingDocument(t *testing.T, name string) *BillingDocument {
 }
 
 // unconvertibleBillingDocument has no subscription, so it cannot be given a record ID.
-func unconvertibleBillingDocument() *BillingDocument {
-	return &BillingDocument{BaseDocument: cosmosstorageutils.BaseDocument{ID: "uid-bad"}}
+func unconvertibleBillingDocument() *billingDocument {
+	return &billingDocument{BaseDocument: cosmosstorageutils.BaseDocument{ID: "uid-bad"}}
 }
 
-func requireRecordFor(t *testing.T, doc *BillingDocument, record *billingapi.BillingRecord) {
+func requireRecordFor(t *testing.T, doc *billingDocument, record *billingapi.BillingRecord) {
 	t.Helper()
 	wantID, err := storedRecordResourceID(doc.SubscriptionID, doc.ID)
 	require.NoError(t, err)
@@ -220,7 +220,7 @@ func TestBillingRecordCRUDListActive(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Run("converts every document in order", func(t *testing.T) {
-				docs := []*BillingDocument{testBillingDocument(t, "uid-1"), testBillingDocument(t, "uid-2")}
+				docs := []*billingDocument{testBillingDocument(t, "uid-1"), testBillingDocument(t, "uid-2")}
 				fake := &fakeBillingDocCRUD{docs: docs}
 
 				records, err := tc.list(t, newBillingRecordCRUD(fake))
@@ -246,7 +246,7 @@ func TestBillingRecordCRUDListActive(t *testing.T) {
 			})
 
 			t.Run("rejects an unconvertible document", func(t *testing.T) {
-				fake := &fakeBillingDocCRUD{docs: []*BillingDocument{testBillingDocument(t, "uid-1"), unconvertibleBillingDocument()}}
+				fake := &fakeBillingDocCRUD{docs: []*billingDocument{testBillingDocument(t, "uid-1"), unconvertibleBillingDocument()}}
 				_, err := tc.list(t, newBillingRecordCRUD(fake))
 				require.ErrorContains(t, err, `billing document "uid-bad"`)
 			})
@@ -256,7 +256,7 @@ func TestBillingRecordCRUDListActive(t *testing.T) {
 
 func TestBillingRecordCRUDList(t *testing.T) {
 	t.Run("converts every document and keeps document names as keys", func(t *testing.T) {
-		docs := []*BillingDocument{testBillingDocument(t, "uid-1"), testBillingDocument(t, "uid-2")}
+		docs := []*billingDocument{testBillingDocument(t, "uid-1"), testBillingDocument(t, "uid-2")}
 		fake := &fakeBillingDocCRUD{iterator: &fakeBillingDocIterator{docs: docs}}
 
 		iter, err := newBillingRecordCRUD(fake).List(t.Context())
@@ -278,7 +278,7 @@ func TestBillingRecordCRUDList(t *testing.T) {
 
 func TestBillingRecordIterator(t *testing.T) {
 	t.Run("stops at an unconvertible document and reports it", func(t *testing.T) {
-		docs := []*BillingDocument{testBillingDocument(t, "uid-1"), unconvertibleBillingDocument(), testBillingDocument(t, "uid-3")}
+		docs := []*billingDocument{testBillingDocument(t, "uid-1"), unconvertibleBillingDocument(), testBillingDocument(t, "uid-3")}
 		iter := &billingRecordIterator{docs: &fakeBillingDocIterator{docs: docs}}
 
 		names, _ := collectRecords(t, iter)
@@ -300,7 +300,7 @@ func TestBillingRecordIterator(t *testing.T) {
 	})
 
 	t.Run("lets the caller stop early", func(t *testing.T) {
-		docs := []*BillingDocument{testBillingDocument(t, "uid-1"), testBillingDocument(t, "uid-2")}
+		docs := []*billingDocument{testBillingDocument(t, "uid-1"), testBillingDocument(t, "uid-2")}
 		iter := &billingRecordIterator{docs: &fakeBillingDocIterator{docs: docs}}
 
 		var names []string
@@ -315,7 +315,7 @@ func TestBillingRecordIterator(t *testing.T) {
 
 func TestBillingRecordGlobalLister(t *testing.T) {
 	t.Run("passes options through and converts every document", func(t *testing.T) {
-		docs := []*BillingDocument{testBillingDocument(t, "uid-1")}
+		docs := []*billingDocument{testBillingDocument(t, "uid-1")}
 		fake := &fakeBillingDocGlobalLister{iterator: &fakeBillingDocIterator{docs: docs}}
 		pageSize := int32(10)
 		options := &cosmosstorageutils.DBClientListResourceDocsOptions{PageSizeHint: &pageSize}

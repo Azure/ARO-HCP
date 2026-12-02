@@ -25,12 +25,12 @@ import (
 )
 
 // BillingRecordPatch is a set of changes to one billing record, named by the
-// record fields they change. It writes the same stored fields with the same
-// conditions as BillingDocumentPatchOperations, so callers never depend on the
-// stored document layout. Cosmos checks one condition per patch: when any
-// change requires an active record, the whole patch requires one.
+// record fields they change. It builds the patch of the stored document
+// itself, so callers never depend on the stored document layout. Cosmos checks
+// one condition per patch: when any change requires an active record, the
+// whole patch requires one.
 type BillingRecordPatch struct {
-	ops BillingDocumentPatchOperations
+	ops billingDocumentPatchOperations
 
 	// changes repeats each stored change on an in-memory record, for ApplyTo.
 	changes []func(*billingapi.BillingRecord)

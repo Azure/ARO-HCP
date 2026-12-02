@@ -79,7 +79,7 @@ func TestBillingDocumentRecordRoundTripPreservesStoredJSON(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var doc BillingDocument
+			var doc billingDocument
 			require.NoError(t, json.Unmarshal([]byte(tc.stored), &doc))
 
 			record, err := billingDocumentToRecord(&doc)
@@ -99,7 +99,7 @@ func TestBillingDocumentToRecordMapsIdentity(t *testing.T) {
 	require.NoError(t, err)
 	deletionTime := time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC)
 
-	doc := NewBillingDocument("cluster-uid", clusterResourceID)
+	doc := newBillingDocument("cluster-uid", clusterResourceID)
 	doc.CosmosETag = azcore.ETag("etag")
 	doc.DeletionTime = &deletionTime
 	doc.CosmosTimestamp = 1788199837
@@ -123,10 +123,10 @@ func TestBillingDocumentToRecordMapsIdentity(t *testing.T) {
 func TestBillingDocumentToRecordRequiresDocumentIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		doc  *BillingDocument
+		doc  *billingDocument
 	}{
-		{name: "missing ID", doc: &BillingDocument{SubscriptionID: "sub"}},
-		{name: "missing subscription", doc: &BillingDocument{BaseDocument: cosmosstorageutils.BaseDocument{ID: "cluster-uid"}}},
+		{name: "missing ID", doc: &billingDocument{SubscriptionID: "sub"}},
+		{name: "missing subscription", doc: &billingDocument{BaseDocument: cosmosstorageutils.BaseDocument{ID: "cluster-uid"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := billingDocumentToRecord(tc.doc)
