@@ -23,7 +23,7 @@
       "id": 1,
       "options": {
         "code": { "language": "plaintext", "showLineNumbers": false, "showMiniMap": false },
-        "content": "### Cluster Autoscaler SLO Dashboard\n\nHealth and capacity of the HyperShift per-hosted-cluster cluster-autoscaler.\n\n- **cluster** = management cluster, **namespace** = hosted control plane (`ocm-*`).\n- Series exist **only for hosted clusters with at least one autoscaling-enabled NodePool** — HyperShift scales the autoscaler to zero otherwise, so an empty dashboard for a cluster is expected, not a fault.\n\n**Metrics source:** the `nodes:/pods:/health:/errors:cluster_autoscaler:*` recording rules (the dedup across Prometheus agent replicas and the `(cluster, namespace)` aggregation are done in the rules), shared with the `UserJourneyClusterAutoscaler*` alerts. Requires the recording rules to be deployed and evaluated in the target HCP Azure Monitor Workspace.\n\n**Alerting:** only `UserJourneyClusterAutoscalerMetricsAbsent` (pod down / not scraped) and `UserJourneyClusterAutoscalerStalled` (main loop wedged) alert per hosted cluster. Safe-to-autoscale, failed scale-ups and internal errors are shown here but not alerted, because per cluster they are usually customer-caused (VM quota, unready nodes, a webhook blocking the API).\n\n**Runbook:** https://aka.ms/arohcp-runbook-cluster-autoscaler",
+        "content": "### Cluster Autoscaler SLO Dashboard\n\nHealth and capacity of the HyperShift per-hosted-cluster cluster-autoscaler.\n\n- **cluster** = management cluster, **namespace** = hosted control plane (`ocm-*`).\n- Series exist **only for hosted clusters with at least one autoscaling-enabled NodePool** — HyperShift scales the autoscaler to zero otherwise, so an empty dashboard for a cluster is expected, not a fault.\n\n**Metrics source:** the `nodes:/pods:/health:/errors:cluster_autoscaler:*` recording rules (the dedup across Prometheus agent replicas and the `(cluster, namespace)` aggregation are done in the rules), shared with the `UserJourneyClusterAutoscaler*` alerts. Requires the recording rules to be deployed and evaluated in the target HCP Azure Monitor Workspace.\n\n**Alerting:** only `UserJourneyClusterAutoscalerMetricsAbsent` (pod down / not scraped) and `UserJourneyClusterAutoscalerStalled` (main loop wedged) alert per hosted cluster. Safe-to-autoscale, failed scale-ups and internal errors are shown here but not alerted, because per cluster they are usually customer-caused (VM quota, unready nodes, a webhook blocking the API).\n\n**Ready vs Max:** Ready counts every node, including fixed-size NodePools; Max is the autoscaling ceiling (sum of autoscaled NodePool maxima, capped by maxNodesTotal). The two are not directly comparable when fixed-size NodePools exist.\n\n**Runbook:** https://aka.ms/arohcp-runbook-cluster-autoscaler",
         "mode": "markdown"
       },
       "pluginVersion": "11.6.9",
@@ -69,7 +69,7 @@
     },
     {
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
-      "description": "Ready worker nodes the autoscaler currently manages (summed across selected hosted clusters).",
+      "description": "Ready worker nodes across all NodePools, including fixed-size ones (summed across selected hosted clusters).",
       "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [ { "color": "blue" } ] } }, "overrides": [] },
       "gridPos": { "h": 6, "w": 4, "x": 4, "y": 8 },
       "id": 3,
@@ -97,7 +97,7 @@
     },
     {
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
-      "description": "Maximum nodes the autoscaler may scale to (ceiling).",
+      "description": "Autoscaling ceiling: sum of the autoscaled NodePools' max sizes, capped by maxNodesTotal (summed across selected hosted clusters). Fixed-size NodePools are not included.",
       "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [ { "color": "purple" } ] } }, "overrides": [] },
       "gridPos": { "h": 6, "w": 4, "x": 8, "y": 8 },
       "id": 4,
@@ -125,18 +125,8 @@
     },
     {
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
-      "description": "Fraction of the node ceiling in use. Near 100% means little headroom to absorb new pods.",
-      "fieldConfig": {
-        "defaults": {
-          "color": { "mode": "thresholds" },
-          "decimals": 0,
-          "max": 1,
-          "min": 0,
-          "thresholds": { "mode": "absolute", "steps": [ { "color": "green" }, { "color": "yellow", "value": 0.8 }, { "color": "red", "value": 1 } ] },
-          "unit": "percentunit"
-        },
-        "overrides": []
-      },
+      "description": "Hosted clusters whose autoscaler is expected (Deployment desires a replica) but is not emitting metrics: pod down, crash-looping or not scraped. Sustained > 0 for 15m fires UserJourneyClusterAutoscalerMetricsAbsent.",
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "decimals": 0, "thresholds": { "mode": "absolute", "steps": [ { "color": "green" }, { "color": "red", "value": 1 } ] } }, "overrides": [] },
       "gridPos": { "h": 6, "w": 4, "x": 12, "y": 8 },
       "id": 5,
       "options": {
@@ -152,13 +142,13 @@
         {
           "datasource": { "type": "prometheus", "uid": "$datasource" },
           "editorMode": "code",
-          "expr": "max(nodes:cluster_autoscaler:capacity_ratio{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
+          "expr": "count(health:cluster_autoscaler:metrics_availability{cluster=~\"$cluster\", namespace=~\"$namespace\"} == 0) or vector(0)",
           "instant": true,
-          "legendFormat": "Capacity",
+          "legendFormat": "Missing metrics",
           "refId": "A"
         }
       ],
-      "title": "Capacity Ratio (max)",
+      "title": "Autoscalers Missing Metrics",
       "type": "stat"
     },
     {
@@ -219,7 +209,7 @@
     },
     {
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
-      "description": "Ready nodes vs the ceiling per hosted cluster. When Ready meets Max with pending pods, the ceiling needs raising.",
+      "description": "Ready nodes vs the autoscaling ceiling per hosted cluster. Ready includes fixed-size NodePools while Max covers only autoscaled NodePools, so Ready can exceed Max when fixed-size NodePools exist.",
       "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" }, "custom": { "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never" }, "unit": "short" }, "overrides": [] },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
       "id": 8,
@@ -230,14 +220,14 @@
           "datasource": { "type": "prometheus", "uid": "$datasource" },
           "editorMode": "code",
           "expr": "sum by (namespace) (nodes:cluster_autoscaler:ready_count{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
-          "legendFormat": "ready — {{namespace}}",
+          "legendFormat": "ready (all NodePools) — {{namespace}}",
           "refId": "A"
         },
         {
           "datasource": { "type": "prometheus", "uid": "$datasource" },
           "editorMode": "code",
           "expr": "max by (namespace) (nodes:cluster_autoscaler:max_count{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
-          "legendFormat": "max — {{namespace}}",
+          "legendFormat": "autoscaling max — {{namespace}}",
           "refId": "B"
         }
       ],
@@ -362,7 +352,7 @@
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 38 },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 38 },
       "id": 12,
       "options": { "legend": { "calcs": ["max"], "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
       "pluginVersion": "11.6.9",
@@ -376,36 +366,6 @@
         }
       ],
       "title": "Time Since Last Main Loop",
-      "type": "timeseries"
-    },
-    {
-      "datasource": { "type": "datasource", "uid": "-- Mixed --" },
-      "description": "Node capacity utilisation (ready / max) per hosted cluster over time.",
-      "fieldConfig": {
-        "defaults": {
-          "color": { "mode": "palette-classic" },
-          "custom": { "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never", "thresholdsStyle": { "mode": "line" } },
-          "max": 1,
-          "min": 0,
-          "thresholds": { "mode": "absolute", "steps": [ { "color": "green" }, { "color": "red", "value": 1 } ] },
-          "unit": "percentunit"
-        },
-        "overrides": []
-      },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 38 },
-      "id": 13,
-      "options": { "legend": { "calcs": ["max"], "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
-      "pluginVersion": "11.6.9",
-      "targets": [
-        {
-          "datasource": { "type": "prometheus", "uid": "$datasource" },
-          "editorMode": "code",
-          "expr": "max by (cluster, namespace) (nodes:cluster_autoscaler:capacity_ratio{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
-          "legendFormat": "{{namespace}}",
-          "refId": "A"
-        }
-      ],
-      "title": "Capacity Ratio Over Time",
       "type": "timeseries"
     },
     {
@@ -439,7 +399,7 @@
               "cluster": "Management Cluster",
               "namespace": "Hosted Cluster",
               "Value #Ready": "Ready",
-              "Value #Max": "Max",
+              "Value #Max": "Autoscaling Max",
               "Value #Unschedulable": "Unschedulable",
               "Value #Safe": "Safe"
             }

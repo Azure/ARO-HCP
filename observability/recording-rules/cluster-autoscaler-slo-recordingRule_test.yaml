@@ -40,11 +40,6 @@ tests:
     exp_samples:
     - labels: 'nodes:cluster_autoscaler:max_count{cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
       value: 6
-  - expr: nodes:cluster_autoscaler:capacity_ratio
-    eval_time: 20m
-    exp_samples:
-    - labels: 'nodes:cluster_autoscaler:capacity_ratio{cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
-      value: 0.5
   - expr: pods:cluster_autoscaler:unschedulable_count
     eval_time: 20m
     exp_samples:

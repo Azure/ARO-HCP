@@ -543,10 +543,6 @@ resource arohcpClusterAutoscalerRecordingRules 'Microsoft.AlertsManagement/prome
         expression: 'max by (cluster, namespace, region) (max without (prometheus_replica) (cluster_autoscaler_max_nodes_count{namespace=~"ocm-.*"}))'
       }
       {
-        record: 'nodes:cluster_autoscaler:capacity_ratio'
-        expression: 'nodes:cluster_autoscaler:ready_count / clamp_min(nodes:cluster_autoscaler:max_count, 1)'
-      }
-      {
         record: 'pods:cluster_autoscaler:unschedulable_count'
         expression: 'sum by (cluster, namespace, region) (max without (prometheus_replica) (cluster_autoscaler_unschedulable_pods_count{namespace=~"ocm-.*"}))'
       }
