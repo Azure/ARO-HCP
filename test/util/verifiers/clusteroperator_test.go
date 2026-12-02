@@ -16,14 +16,20 @@ package verifiers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
+
+	configv1 "github.com/openshift/api/config/v1"
 )
 
 // TestVerifyAllClusterOperatorsAvailableContextExpirationMidRequest covers the
@@ -51,4 +57,56 @@ func TestVerifyAllClusterOperatorsAvailableContextExpirationMidRequest(t *testin
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "rate limiter")
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+// TestVerifyAllClusterOperatorsAvailableReportsReasonAndMessage covers the
+// failure report for an operator whose Available condition is False: the report
+// must carry the condition's reason and a single-line collapse of its message
+// (e.g. image-registry "NoReplicasAvailable: The deployment does not have
+// available replicas"), because that is the first clue for triage and was
+// previously dropped from the output (ARO-30684).
+func TestVerifyAllClusterOperatorsAvailableReportsReasonAndMessage(t *testing.T) {
+	clusterOperators := &configv1.ClusterOperatorList{
+		Items: []configv1.ClusterOperator{
+			{
+				ObjectMeta: metav1.ObjectMeta{Name: "image-registry"},
+				Status: configv1.ClusterOperatorStatus{
+					Conditions: []configv1.ClusterOperatorStatusCondition{
+						{
+							Type:    configv1.OperatorAvailable,
+							Status:  configv1.ConditionFalse,
+							Reason:  "NoReplicasAvailable",
+							Message: "Available: The deployment does not have available replicas\nNodeCADaemonAvailable: The daemon set node-ca has available replicas",
+						},
+					},
+				},
+			},
+		},
+	}
+	body, err := json.Marshal(clusterOperators)
+	require.NoError(t, err)
+
+	// The poll interval is 20s; an already-expiring context makes the first
+	// (immediate) poll the only one, so the test returns promptly with the
+	// timeout report carrying the last observation.
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+
+	config := &rest.Config{
+		Host: "https://api.example",
+		Transport: imagePullRoundTripper(func(request *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(string(body))),
+			}, nil
+		}),
+	}
+
+	err = VerifyAllClusterOperatorsAvailable().Verify(ctx, config)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "image-registry")
+	require.Contains(t, err.Error(), "reason=NoReplicasAvailable")
+	require.Contains(t, err.Error(), `message="Available: The deployment does not have available replicas NodeCADaemonAvailable: The daemon set node-ca has available replicas"`)
+	require.NotContains(t, err.Error(), "\\n")
 }
