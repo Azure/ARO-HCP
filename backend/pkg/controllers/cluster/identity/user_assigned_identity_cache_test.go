@@ -16,7 +16,6 @@ package identity
 import (
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -88,328 +87,174 @@ func countingFetch(results ...identityResult) (func() (*coreapi.IdentityMetadata
 	return fetch, &calls
 }
 
-// resourceIDOf parses an ARM resource ID, panicking on a malformed literal.
-func resourceIDOf(resourceID string) *azcorearm.ResourceID {
-	return metadataapi.Must(azcorearm.ParseResourceID(resourceID))
-}
-
 // clusterResourceID is the HCP cluster the cached reads are authorized for.
 func clusterResourceID() *azcorearm.ResourceID {
-	return resourceIDOf(testCacheClusterResourceID)
+	return metadataapi.Must(azcorearm.ParseResourceID(testCacheClusterResourceID))
 }
 
 // identityResourceID is the managed identity being read.
 func identityResourceID() *azcorearm.ResourceID {
-	return resourceIDOf(testCacheIdentityResourceID)
+	return metadataapi.Must(azcorearm.ParseResourceID(testCacheIdentityResourceID))
 }
 
-func TestUserAssignedIdentityCache_getCachedUserAssignedIdentity(t *testing.T) {
+// Entry expiry, concurrency safety and the rest of the TTL mechanics belong to
+// k8s.io/apimachinery/pkg/util/cache and are tested there. These tests cover
+// only the behaviour this package adds on top of it: which results are
+// cacheable, how entries are keyed, and the copies handed out to callers.
+
+func TestUserAssignedIdentityCache_cachesSuccessfulResults(t *testing.T) {
 	t.Parallel()
 
-	start := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
+	cache := newUserAssignedIdentityCache(testCacheTTL)
+	fetched := resolvedMetadata("client")
+	want := resolvedMetadata("client")
+	fetch, calls := countingFetch(fetched)
 
-	t.Run("a miss fetches and later calls are served from the cache", func(t *testing.T) {
-		t.Parallel()
-		cache := newUserAssignedIdentityCacheWithClock(testCacheTTL, clocktesting.NewFakeClock(start))
-		want := resolvedMetadata("client")
-		fetch, calls := countingFetch(want)
+	got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
+	require.NoError(t, err)
+	// A miss hands the fetched value straight back to the caller.
+	require.Same(t, fetched.metadata, got)
 
-		got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.NoError(t, err)
-		// A miss hands the fetched value straight back to the caller.
-		assert.Same(t, want.metadata, got)
+	// Mutating what the caller owns must not change what the cache serves, so
+	// the entry has to be a copy taken at insertion.
+	*fetched.metadata.ClientID = "mutated"
+	fetched.metadata.PrincipalID = ptr.To("replaced")
 
-		for range 2 {
+	got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
+	require.NoError(t, err)
+	assert.Equal(t, want.metadata, got)
+
+	// The same holds for a value handed out on a hit.
+	*got.ClientID = "mutated again"
+
+	got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
+	require.NoError(t, err)
+	assert.Equal(t, want.metadata, got)
+	assert.Equal(t, 1, *calls)
+}
+
+func TestUserAssignedIdentityCache_neverCachesFailures(t *testing.T) {
+	t.Parallel()
+
+	accumulated := errors.New("simulated azure Get failure")
+
+	testCases := []struct {
+		name   string
+		failed identityResult
+	}{
+		{
+			name:   "a failure that is accumulated",
+			failed: failedMetadata("simulated azure Get failure", accumulated),
+		},
+		{
+			// A not-found identity records a RetrievalError without an
+			// accumulated error and must not be cached either.
+			name:   "a failure that is not accumulated",
+			failed: failedMetadata("ResourceNotFound", nil),
+		},
+		{
+			// Nothing returns a value alongside an error today. Caching one
+			// would serve a value read during a failed call as a success.
+			name:   "a value returned alongside an error",
+			failed: identityResult{metadata: resolvedMetadata("client").metadata, err: accumulated},
+		},
+		{
+			name:   "no value at all",
+			failed: identityResult{err: accumulated},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cache := newUserAssignedIdentityCache(testCacheTTL)
+			succeeded := resolvedMetadata("client-2")
+			fetch, calls := countingFetch(tc.failed, succeeded)
+
+			got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
+			require.ErrorIs(t, err, tc.failed.err)
+			assert.Equal(t, tc.failed.metadata, got)
+
+			// Nothing was cached, so the next call fetches again instead of
+			// serving the failure for the rest of the TTL.
 			got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
 			require.NoError(t, err)
-			assert.Equal(t, want.metadata, got)
-		}
-		assert.Equal(t, 1, *calls)
-	})
+			assert.Equal(t, succeeded.metadata, got)
+			assert.Equal(t, 2, *calls)
+		})
+	}
+}
 
-	t.Run("a hit does not extend the fixed TTL", func(t *testing.T) {
-		t.Parallel()
-		fakeClock := clocktesting.NewFakeClock(start)
-		cache := newUserAssignedIdentityCacheWithClock(testCacheTTL, fakeClock)
-		first := resolvedMetadata("client")
-		second := resolvedMetadata("client-2")
-		fetch, calls := countingFetch(first, second)
+func TestUserAssignedIdentityCache_keysEntriesByClusterAndIdentity(t *testing.T) {
+	t.Parallel()
 
-		get := func() *coreapi.IdentityMetadataValue {
-			got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-			require.NoError(t, err)
-			return got
-		}
+	cache := newUserAssignedIdentityCache(testCacheTTL)
+	forThisCluster := resolvedMetadata("client")
+	forOtherCluster := resolvedMetadata("other-cluster-client")
+	forOtherResourceGroup := resolvedMetadata("other-rg-client")
+	fetch, calls := countingFetch(forThisCluster, forOtherCluster, forOtherResourceGroup)
 
-		got := get()
-		assert.Equal(t, first.metadata, got)
+	got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
+	require.NoError(t, err)
+	assert.Equal(t, forThisCluster.metadata, got)
 
-		fakeClock.Step(30 * time.Second)
-		got = get()
-		assert.Equal(t, first.metadata, got)
-		assert.Equal(t, 1, *calls)
+	// A read authorized as another cluster's Service Managed Identity must not
+	// reuse this cluster's entry.
+	otherCluster := metadataapi.Must(azcorearm.ParseResourceID(testCacheOtherClusterResourceID))
 
-		// The hit at 30 seconds must not have pushed expiry past 60 seconds.
-		fakeClock.Step(31 * time.Second)
-		got = get()
-		assert.Equal(t, second.metadata, got)
-		assert.Equal(t, 2, *calls)
-	})
+	got, err = cache.getCachedUserAssignedIdentity(otherCluster, identityResourceID(), fetch)
+	require.NoError(t, err)
+	assert.Equal(t, forOtherCluster.metadata, got)
 
-	t.Run("an entry expires exactly at its TTL", func(t *testing.T) {
-		t.Parallel()
-		fakeClock := clocktesting.NewFakeClock(start)
-		cache := newUserAssignedIdentityCacheWithClock(testCacheTTL, fakeClock)
-		first := resolvedMetadata("client")
-		second := resolvedMetadata("client-2")
-		fetch, calls := countingFetch(first, second)
+	// Same cluster and identity name, different target resource group.
+	otherIdentity := metadataapi.Must(azcorearm.ParseResourceID(testCacheOtherIdentityResourceID))
 
-		got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.NoError(t, err)
-		assert.Equal(t, first.metadata, got)
+	got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), otherIdentity, fetch)
+	require.NoError(t, err)
+	assert.Equal(t, forOtherResourceGroup.metadata, got)
 
-		fakeClock.Step(testCacheTTL)
-		got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.NoError(t, err)
-		assert.Equal(t, second.metadata, got)
-		assert.Equal(t, 2, *calls)
-	})
+	// ARM resource IDs are case-insensitive, so casing must not split entries.
+	upperCasedCluster := metadataapi.Must(azcorearm.ParseResourceID(strings.ToUpper(testCacheClusterResourceID)))
+	upperCasedIdentity := metadataapi.Must(azcorearm.ParseResourceID(strings.ToUpper(testCacheIdentityResourceID)))
 
-	t.Run("the TTL is measured from insertion and not from the start of the fetch", func(t *testing.T) {
-		t.Parallel()
-		fakeClock := clocktesting.NewFakeClock(start)
-		cache := newUserAssignedIdentityCacheWithClock(testCacheTTL, fakeClock)
-		want := resolvedMetadata("client")
-		fetch, calls := countingFetch(want)
-		// The fetch itself consumes 45 seconds of fake time.
-		slowFetch := func() (*coreapi.IdentityMetadataValue, error) {
-			fakeClock.Step(45 * time.Second)
-			return fetch()
-		}
+	got, err = cache.getCachedUserAssignedIdentity(upperCasedCluster, upperCasedIdentity, fetch)
+	require.NoError(t, err)
+	assert.Equal(t, forThisCluster.metadata, got)
 
-		_, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), slowFetch)
-		require.NoError(t, err)
+	assert.Equal(t, 3, *calls)
+}
 
-		// 50 seconds after the result, so 95 seconds after the fetch started.
-		fakeClock.Step(50 * time.Second)
-		got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), slowFetch)
-		require.NoError(t, err)
-		assert.Equal(t, want.metadata, got)
-		assert.Equal(t, 1, *calls)
-	})
+// TestUserAssignedIdentityCache_usesTheConfiguredTTL checks the one part of
+// expiry this package owns: that the ttl given to the constructor is the
+// lifetime entries actually get. Expiry semantics themselves belong to
+// k8s.io/apimachinery/pkg/util/cache.
+func TestUserAssignedIdentityCache_usesTheConfiguredTTL(t *testing.T) {
+	t.Parallel()
 
-	t.Run("a result carrying a RetrievalError is never cached", func(t *testing.T) {
-		t.Parallel()
-		cache := newUserAssignedIdentityCacheWithClock(testCacheTTL, clocktesting.NewFakeClock(start))
-		accumulated := errors.New("simulated azure Get failure")
-		failed := failedMetadata("simulated azure Get failure", accumulated)
-		// A not-found result records a RetrievalError without an accumulated
-		// error, and must not be cached either.
-		notFound := failedMetadata("ResourceNotFound", nil)
-		succeeded := resolvedMetadata("client")
-		fetch, calls := countingFetch(failed, notFound, succeeded)
+	fakeClock := clocktesting.NewFakeClock(time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC))
+	cache := newUserAssignedIdentityCacheWithClock(testCacheTTL, fakeClock)
+	first := resolvedMetadata("client")
+	second := resolvedMetadata("client-2")
+	fetch, calls := countingFetch(first, second)
 
-		got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.ErrorIs(t, err, accumulated)
-		assert.Equal(t, failed.metadata, got)
+	got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
+	require.NoError(t, err)
+	assert.Equal(t, first.metadata, got)
 
-		got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.NoError(t, err)
-		assert.Equal(t, notFound.metadata, got)
+	// Just inside the configured TTL.
+	fakeClock.Step(testCacheTTL - time.Second)
 
-		got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.NoError(t, err)
-		assert.Equal(t, succeeded.metadata, got)
-		assert.Equal(t, 3, *calls)
-	})
+	got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
+	require.NoError(t, err)
+	assert.Equal(t, first.metadata, got)
+	assert.Equal(t, 1, *calls)
 
-	t.Run("a result that carries both a value and an error is never cached", func(t *testing.T) {
-		t.Parallel()
-		cache := newUserAssignedIdentityCacheWithClock(testCacheTTL, clocktesting.NewFakeClock(start))
-		// No current fetch reports an error without also setting
-		// RetrievalError, so this guards the contract rather than a live path:
-		// a value read during a failed call must never be served later.
-		ambiguous := resolvedMetadata("client")
-		ambiguous.err = errors.New("simulated azure Get failure")
-		succeeded := resolvedMetadata("client-2")
-		fetch, calls := countingFetch(ambiguous, succeeded)
+	// Just past it, so a longer or shorter lifetime than the configured one
+	// shows up here.
+	fakeClock.Step(2 * time.Second)
 
-		got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.ErrorIs(t, err, ambiguous.err)
-		assert.Equal(t, ambiguous.metadata, got)
-
-		got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.NoError(t, err)
-		assert.Equal(t, succeeded.metadata, got)
-		assert.Equal(t, 2, *calls)
-	})
-
-	t.Run("an expired entry is not served after a later failure", func(t *testing.T) {
-		t.Parallel()
-		fakeClock := clocktesting.NewFakeClock(start)
-		cache := newUserAssignedIdentityCacheWithClock(testCacheTTL, fakeClock)
-		accumulated := errors.New("simulated azure Get failure")
-		succeeded := resolvedMetadata("client")
-		failed := failedMetadata("simulated azure Get failure", accumulated)
-		fetch, calls := countingFetch(succeeded, failed)
-
-		got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.NoError(t, err)
-		assert.Equal(t, succeeded.metadata, got)
-
-		fakeClock.Step(testCacheTTL + time.Second)
-		got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.ErrorIs(t, err, accumulated)
-		// The expired success is not served as a fallback.
-		assert.Equal(t, failed.metadata, got)
-		assert.Nil(t, got.ClientID)
-		assert.Equal(t, 2, *calls)
-	})
-
-	t.Run("a nil result is never cached", func(t *testing.T) {
-		t.Parallel()
-		cache := newUserAssignedIdentityCacheWithClock(testCacheTTL, clocktesting.NewFakeClock(start))
-		totalFailure := identityResult{err: errors.New("simulated total failure")}
-		succeeded := resolvedMetadata("client")
-		fetch, calls := countingFetch(totalFailure, succeeded)
-
-		got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.ErrorIs(t, err, totalFailure.err)
-		assert.Nil(t, got)
-
-		got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.NoError(t, err)
-		assert.Equal(t, succeeded.metadata, got)
-		assert.Equal(t, 2, *calls)
-	})
-
-	t.Run("resource ID casing shares one entry", func(t *testing.T) {
-		t.Parallel()
-		cache := newUserAssignedIdentityCacheWithClock(testCacheTTL, clocktesting.NewFakeClock(start))
-		want := resolvedMetadata("client")
-		fetch, calls := countingFetch(want)
-
-		_, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.NoError(t, err)
-
-		upperCasedCluster := resourceIDOf(strings.ToUpper(testCacheClusterResourceID))
-		upperCasedIdentity := resourceIDOf(strings.ToUpper(testCacheIdentityResourceID))
-
-		got, err := cache.getCachedUserAssignedIdentity(upperCasedCluster, upperCasedIdentity, fetch)
-		require.NoError(t, err)
-		assert.Equal(t, want.metadata, got)
-		assert.Equal(t, 1, *calls)
-	})
-
-	t.Run("entries are separated by cluster and by identity", func(t *testing.T) {
-		t.Parallel()
-		cache := newUserAssignedIdentityCacheWithClock(testCacheTTL, clocktesting.NewFakeClock(start))
-		forThisCluster := resolvedMetadata("client")
-		forOtherCluster := resolvedMetadata("other-cluster-client")
-		forOtherResourceGroup := resolvedMetadata("other-rg-client")
-		fetch, calls := countingFetch(forThisCluster, forOtherCluster, forOtherResourceGroup)
-
-		got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.NoError(t, err)
-		assert.Equal(t, forThisCluster.metadata, got)
-
-		// Same identity, different HCP cluster.
-		got, err = cache.getCachedUserAssignedIdentity(resourceIDOf(testCacheOtherClusterResourceID), identityResourceID(), fetch)
-		require.NoError(t, err)
-		assert.Equal(t, forOtherCluster.metadata, got)
-
-		// Same cluster and identity name, different target resource group.
-		got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), resourceIDOf(testCacheOtherIdentityResourceID), fetch)
-		require.NoError(t, err)
-		assert.Equal(t, forOtherResourceGroup.metadata, got)
-
-		assert.Equal(t, 3, *calls)
-	})
-
-	t.Run("cached entries are detached from the fetched and returned values", func(t *testing.T) {
-		t.Parallel()
-		cache := newUserAssignedIdentityCacheWithClock(testCacheTTL, clocktesting.NewFakeClock(start))
-		fetched := resolvedMetadata("client")
-		want := resolvedMetadata("client")
-		fetch, calls := countingFetch(fetched)
-
-		got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.NoError(t, err)
-		require.Same(t, fetched.metadata, got)
-
-		// Mutating the fetched value, which the caller owns, must not change
-		// what the cache serves later.
-		*fetched.metadata.ClientID = "mutated"
-		fetched.metadata.PrincipalID = ptr.To("replaced")
-
-		got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.NoError(t, err)
-		assert.Equal(t, want.metadata, got)
-
-		// The same holds for a value handed out on a hit.
-		*got.ClientID = "mutated again"
-
-		got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.NoError(t, err)
-		assert.Equal(t, want.metadata, got)
-		assert.Equal(t, 1, *calls)
-	})
-
-	t.Run("the constructor honors the configured TTL", func(t *testing.T) {
-		t.Parallel()
-		fakeClock := clocktesting.NewFakeClock(start)
-		cache := newUserAssignedIdentityCacheWithClock(10*time.Second, fakeClock)
-		first := resolvedMetadata("client")
-		second := resolvedMetadata("client-2")
-		fetch, calls := countingFetch(first, second)
-
-		got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.NoError(t, err)
-		assert.Equal(t, first.metadata, got)
-
-		fakeClock.Step(9 * time.Second)
-		got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.NoError(t, err)
-		assert.Equal(t, first.metadata, got)
-		assert.Equal(t, 1, *calls)
-
-		fakeClock.Step(2 * time.Second)
-		got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-		require.NoError(t, err)
-		assert.Equal(t, second.metadata, got)
-		assert.Equal(t, 2, *calls)
-	})
-
-	t.Run("concurrent callers share one cache safely", func(t *testing.T) {
-		t.Parallel()
-		cache := newUserAssignedIdentityCache(testCacheTTL)
-		want := resolvedMetadata("client")
-		var lock sync.Mutex
-		calls := 0
-		fetch := func() (*coreapi.IdentityMetadataValue, error) {
-			lock.Lock()
-			defer lock.Unlock()
-			calls++
-			// Each caller gets its own value, as the real fetch does.
-			return resolvedMetadata("client").metadata, nil
-		}
-
-		var waitGroup sync.WaitGroup
-		for range 16 {
-			waitGroup.Add(1)
-			go func() {
-				defer waitGroup.Done()
-				got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
-				assert.NoError(t, err)
-				assert.Equal(t, want.metadata, got)
-			}()
-		}
-		waitGroup.Wait()
-
-		// Overlapping misses may each fetch; the cache only has to be safe and
-		// eventually serve hits.
-		lock.Lock()
-		defer lock.Unlock()
-		assert.LessOrEqual(t, calls, 16)
-	})
+	got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
+	require.NoError(t, err)
+	assert.Equal(t, second.metadata, got)
+	assert.Equal(t, 2, *calls)
 }

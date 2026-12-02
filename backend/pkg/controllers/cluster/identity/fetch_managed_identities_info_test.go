@@ -1555,7 +1555,9 @@ func TestFetchManagedIdentitiesInfoSyncer_resolveManagedIdentitiesMetadataFromAR
 	t.Parallel()
 
 	lowerDataPlaneOperatorIdentityResourceIDStr := strings.ToLower(testDataPlaneOperatorResourceID)
+	lowerControlPlaneOperatorIdentityResourceIDStr := strings.ToLower(testControlPlaneOperatorIdentityResourceID)
 	dataPlaneOperatorName := strings.ToLower(metadataapi.Must(azcorearm.ParseResourceID(testDataPlaneOperatorResourceID)).Name)
+	controlPlaneOperatorName := strings.ToLower(metadataapi.Must(azcorearm.ParseResourceID(testControlPlaneOperatorIdentityResourceID)).Name)
 	dataPlaneOnly := map[string]*identityToResolve{
 		lowerDataPlaneOperatorIdentityResourceIDStr: newTestIdentityToResolve(testDataPlaneOperatorResourceID, false, true, false),
 	}
@@ -1586,30 +1588,49 @@ func TestFetchManagedIdentitiesInfoSyncer_resolveManagedIdentitiesMetadataFromAR
 
 	t.Run("a failing GET is handled properly; a subsequent successful GET clears the error", func(t *testing.T) {
 		t.Parallel()
+		// One identity succeeds while a peer fails in the same pass, so the
+		// pass has to keep the successful read and still report the failure.
 		client := &scriptedUserAssignedIdentitiesClient{outcomesByName: map[string][]scriptedGetOutcome{
-			dataPlaneOperatorName: {
+			dataPlaneOperatorName: {{response: dataPlaneResponse}},
+			controlPlaneOperatorName: {
 				{err: errors.New("simulated azure Get failure")},
-				{response: dataPlaneResponse},
+				{response: newTestUserAssignedIdentitiesClientGetResponse("op-arm-client", "op-arm-principal", "op-arm-tenant")},
 			},
 		}}
 		syncer := newARMCacheTestSyncer(t, client)
 		cluster := newTestClusterForManagedIdentities()
+		desiredIdentities := map[string]*identityToResolve{
+			lowerDataPlaneOperatorIdentityResourceIDStr:    newTestIdentityToResolve(testDataPlaneOperatorResourceID, false, true, false),
+			lowerControlPlaneOperatorIdentityResourceIDStr: newTestIdentityToResolve(testControlPlaneOperatorIdentityResourceID, true, false, false),
+		}
+		resolvedControlPlaneOperator := &coreapi.IdentityMetadataValue{
+			ClientID:    ptr.To("op-arm-client"),
+			PrincipalID: ptr.To("op-arm-principal"),
+			TenantID:    ptr.To("op-arm-tenant"),
+		}
 
-		// The failure is recorded as a RetrievalError and accumulated, and
-		// nothing is cached, so the next pass retries without waiting for a TTL.
-		got, errs := syncer.resolveManagedIdentitiesMetadataFromARMUserAssignedIdentitiesAPI(context.Background(), cluster, dataPlaneOnly)
+		// The failure is recorded as a RetrievalError and accumulated, while
+		// the peer that succeeded is resolved and cached.
+		got, errs := syncer.resolveManagedIdentitiesMetadataFromARMUserAssignedIdentitiesAPI(context.Background(), cluster, desiredIdentities)
 		assertErrorsContainSubstringsInAnyOrder(t, errs, []string{"failed to get User Assigned Managed Identity"})
 		assertIdentityMetadataValues(t, got, map[string]*coreapi.IdentityMetadataValue{
-			lowerDataPlaneOperatorIdentityResourceIDStr: {RetrievalError: ptr.To("simulated azure Get failure")},
+			lowerDataPlaneOperatorIdentityResourceIDStr:    dataPlaneWant[lowerDataPlaneOperatorIdentityResourceIDStr],
+			lowerControlPlaneOperatorIdentityResourceIDStr: {RetrievalError: ptr.To("simulated azure Get failure")},
 		})
 		assert.Equal(t, 1, client.callsByName[dataPlaneOperatorName])
+		assert.Equal(t, 1, client.callsByName[controlPlaneOperatorName])
 
-		// The retry succeeds, so the metadata replaces the RetrievalError.
-		got, errs = syncer.resolveManagedIdentitiesMetadataFromARMUserAssignedIdentitiesAPI(context.Background(), cluster, dataPlaneOnly)
+		// The retry resolves both identities: the failure is retried without
+		// waiting for a TTL and its metadata replaces the RetrievalError,
+		// while the peer that already succeeded is served from the cache.
+		got, errs = syncer.resolveManagedIdentitiesMetadataFromARMUserAssignedIdentitiesAPI(context.Background(), cluster, desiredIdentities)
 		assert.Empty(t, errs)
-		assertIdentityMetadataValues(t, got, dataPlaneWant)
-		require.Nil(t, got[lowerDataPlaneOperatorIdentityResourceIDStr].RetrievalError)
-		assert.Equal(t, 2, client.callsByName[dataPlaneOperatorName])
+		assertIdentityMetadataValues(t, got, map[string]*coreapi.IdentityMetadataValue{
+			lowerDataPlaneOperatorIdentityResourceIDStr:    dataPlaneWant[lowerDataPlaneOperatorIdentityResourceIDStr],
+			lowerControlPlaneOperatorIdentityResourceIDStr: resolvedControlPlaneOperator,
+		})
+		require.Nil(t, got[lowerControlPlaneOperatorIdentityResourceIDStr].RetrievalError)
+		assert.Equal(t, 1, client.callsByName[dataPlaneOperatorName])
+		assert.Equal(t, 2, client.callsByName[controlPlaneOperatorName])
 	})
-
 }

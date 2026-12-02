@@ -61,7 +61,8 @@ func newUserAssignedIdentityCache(ttl time.Duration) *userAssignedIdentityCache 
 }
 
 // newUserAssignedIdentityCacheWithClock is newUserAssignedIdentityCache with an
-// injectable clock, so tests can expire entries without sleeping.
+// injectable clock, so a test can check that ttl is the lifetime entries
+// actually get without sleeping.
 func newUserAssignedIdentityCacheWithClock(ttl time.Duration, clock utilsclock.Clock) *userAssignedIdentityCache {
 	return &userAssignedIdentityCache{
 		entries: utilcache.NewExpiringWithClock(clock),
