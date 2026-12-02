@@ -196,6 +196,20 @@ func (b *billingDocCRUD) PatchByID(ctx context.Context, billingDocID string, ops
 	return nil
 }
 
+// deleteByID deletes a billing document. It is not part of BillingDocCRUD, so
+// implementations of that interface outside this package, such as test mocks,
+// do not need it; only BillingRecordCRUD.Delete uses it.
+func (b *billingDocCRUD) deleteByID(ctx context.Context, billingDocID string) error {
+	pk := cosmosstorageutils.NewPartitionKey(b.subscriptionID)
+
+	_, err := b.containerClient.DeleteItem(ctx, pk, billingDocID, nil)
+	if err != nil {
+		return fmt.Errorf("failed to delete billing document: %w", err)
+	}
+
+	return nil
+}
+
 func (b *billingDocCRUD) PatchByClusterID(ctx context.Context, resourceID *azcorearm.ResourceID, ops BillingDocumentPatchOperations) error {
 	// Patching needs only identity; unrelated legacy fields must
 	// not prevent recording a billing cutoff.
