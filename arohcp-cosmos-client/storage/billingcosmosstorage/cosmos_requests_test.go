@@ -241,11 +241,11 @@ func TestBillingRecordGlobalListerSkipsDocumentsWithoutARecordID(t *testing.T) {
 func TestBillingListersStopAtUnreadableDocuments(t *testing.T) {
 	for name, list := range map[string]func(*testing.T, *azcosmos.ContainerClient) ([]string, error){
 		"document lister": func(t *testing.T, container *azcosmos.ContainerClient) ([]string, error) {
-			iter, err := NewCosmosBillingGlobalListers(container).BillingDocs().List(t.Context(), nil)
+			iter, err := (&cosmosBillingGlobalLister{containerClient: container}).List(t.Context(), nil)
 			return readNames(t, iter, err)
 		},
 		"record lister": func(t *testing.T, container *azcosmos.ContainerClient) ([]string, error) {
-			iter, err := NewBillingRecordGlobalLister(container).List(t.Context(), nil)
+			iter, err := NewCosmosBillingGlobalListers(container).BillingRecords().List(t.Context(), nil)
 			return readNames(t, iter, err)
 		},
 		"subscription record list": func(t *testing.T, container *azcosmos.ContainerClient) ([]string, error) {
@@ -279,7 +279,7 @@ func readNames[T any](t *testing.T, iter cosmosstorageutils.DBClientIterator[T],
 func TestBillingGlobalListersSendUnchangedQuery(t *testing.T) {
 	for name, list := range map[string]func(context.Context, *azcosmos.ContainerClient) error{
 		"document lister": func(ctx context.Context, container *azcosmos.ContainerClient) error {
-			iter, err := NewCosmosBillingGlobalListers(container).BillingDocs().List(ctx, nil)
+			iter, err := (&cosmosBillingGlobalLister{containerClient: container}).List(ctx, nil)
 			if err != nil {
 				return err
 			}
@@ -288,7 +288,7 @@ func TestBillingGlobalListersSendUnchangedQuery(t *testing.T) {
 			return iter.GetError()
 		},
 		"record lister": func(ctx context.Context, container *azcosmos.ContainerClient) error {
-			iter, err := NewBillingRecordGlobalLister(container).List(ctx, nil)
+			iter, err := NewCosmosBillingGlobalListers(container).BillingRecords().List(ctx, nil)
 			if err != nil {
 				return err
 			}

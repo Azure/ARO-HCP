@@ -64,3 +64,34 @@ func TestNewBillingRecordResourceIDRejectsInvalidClusters(t *testing.T) {
 		})
 	}
 }
+
+func TestNewBillingRecord(t *testing.T) {
+	cluster := newTestCluster(t, "/subscriptions/SUB-1/resourceGroups/rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/my-cluster", "cluster-uid")
+
+	record, err := NewBillingRecord(cluster)
+	require.NoError(t, err)
+	require.Equal(t, "/subscriptions/SUB-1/providers/Microsoft.RedHatOpenShift/billingRecords/cluster-uid", record.ResourceID.String())
+	require.Same(t, cluster.ID, record.ClusterResourceID)
+	require.Equal(t, "sub-1", record.GetPartitionKey())
+
+	_, err = NewBillingRecord(nil)
+	require.ErrorContains(t, err, "cluster is nil")
+	_, err = NewBillingRecord(newTestCluster(t, testClusterResourceID, ""))
+	require.ErrorContains(t, err, "cluster UID is empty")
+}
+
+// Informers key billing records by their lowercased name, the Cosmos document
+// ID, and use the ETag to tell a changed record from an unchanged relist.
+func TestBillingRecordObjectMeta(t *testing.T) {
+	resourceID, err := NewBillingRecordResourceID(newTestCluster(t, testClusterResourceID, "Cluster-UID"))
+	require.NoError(t, err)
+	record := &BillingRecord{}
+	record.ResourceID = resourceID
+	record.CosmosETag = "etag-1"
+
+	meta := record.GetObjectMeta()
+	require.Equal(t, "cluster-uid", meta.GetName())
+	require.Equal(t, "etag-1", meta.GetResourceVersion())
+
+	require.Empty(t, (&BillingRecord{}).GetObjectMeta().GetName(), "a record without a resource ID has no key")
+}

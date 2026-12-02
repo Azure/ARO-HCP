@@ -216,3 +216,31 @@ func TestStoredRecordResourceIDRejectsInvalidKeys(t *testing.T) {
 		})
 	}
 }
+
+// Snapshot logs must keep showing billing documents as stored, because
+// queries over the Cosmos snapshot table read their stored field names. That
+// includes "_ts": must-gather drops snapshot rows without it.
+func TestBillingRecordSnapshotIsTheStoredDocument(t *testing.T) {
+	stored := testBillingDocument(t, "uid-1")
+	stored.DeletionTime = ptrTime(time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC))
+	require.NotZero(t, stored.CosmosTimestamp, "the stored document must have a _ts for this test")
+	record, err := billingDocumentToRecord(stored)
+	require.NoError(t, err)
+
+	snapshot, err := BillingRecordSnapshot(record)
+	require.NoError(t, err)
+	want, err := json.Marshal(stored)
+	require.NoError(t, err)
+	got, err := json.Marshal(snapshot)
+	require.NoError(t, err)
+	require.JSONEq(t, string(want), string(got))
+
+	_, err = BillingRecordSnapshot(nil)
+	require.ErrorContains(t, err, "billing record is nil")
+	_, err = BillingRecordSnapshot(&billingapi.BillingRecord{})
+	require.ErrorContains(t, err, "billing record has no resource ID")
+}
+
+func ptrTime(t time.Time) *time.Time {
+	return &t
+}

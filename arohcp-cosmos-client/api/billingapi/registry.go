@@ -73,3 +73,19 @@ func NewBillingRecordResourceID(cluster *coreapi.Cluster) (*azcorearm.ResourceID
 	}
 	return resourceID, nil
 }
+
+// NewBillingRecord returns a new billing record for cluster, with the resource
+// ID that NewBillingRecordResourceID gives it. The caller sets the billing
+// fields before creating the record.
+func NewBillingRecord(cluster *coreapi.Cluster) (*BillingRecord, error) {
+	resourceID, err := NewBillingRecordResourceID(cluster)
+	if err != nil {
+		return nil, err
+	}
+	record := &BillingRecord{
+		CosmosMetadata:    coreapi.CosmosMetadata{ResourceID: resourceID},
+		ClusterResourceID: cluster.ID,
+	}
+	record.SetPartitionKey(cluster.ID.SubscriptionID)
+	return record, nil
+}

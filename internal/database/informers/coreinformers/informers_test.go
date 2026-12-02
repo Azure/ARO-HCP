@@ -165,6 +165,15 @@ func mustParseResourceID(t *testing.T, id string) *azcorearm.ResourceID {
 	return rid
 }
 
+// newBillingTestCluster returns a cluster with only the UID and resource ID
+// that a billing record is built from.
+func newBillingTestCluster(clusterUID string, clusterResourceID *azcorearm.ResourceID) *coreapi.Cluster {
+	cluster := &coreapi.Cluster{}
+	cluster.ID = clusterResourceID
+	cluster.ServiceProviderProperties.ClusterUID = clusterUID
+	return cluster
+}
+
 // objectEventTracker records informer events in a thread-safe way using
 // generic runtime.Object values so it works with any informer type.
 type objectEventTracker struct {

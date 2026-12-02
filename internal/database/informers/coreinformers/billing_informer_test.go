@@ -29,18 +29,47 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 
-	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/billingcosmosstorage"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/internal/apitesting/coreapitesting"
+	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
 
 type versionedBillingTestLister struct {
-	current atomic.Pointer[billingcosmosstorage.BillingDocument]
+	current atomic.Pointer[billingapi.BillingRecord]
 }
 
-func (l *versionedBillingTestLister) List(context.Context, *cosmosstorageutils.DBClientListResourceDocsOptions) (cosmosstorageutils.DBClientIterator[billingcosmosstorage.BillingDocument], error) {
-	return snapshotTestLister[billingcosmosstorage.BillingDocument]{item: l.current.Load()}, nil
+// The billing informer's store finds a record by its lowercased name, the
+// Cosmos document ID, and indexes it by its subscription.
+func TestBillingRecordStoreKeysAndSubscriptionIndex(t *testing.T) {
+	// The subscription has letters, so the test can tell whether case matters.
+	record, err := billingapi.NewBillingRecord(newBillingTestCluster("Cluster-UID", mustParseResourceID(t, "/subscriptions/SUB-1/resourceGroups/rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster")))
+	require.NoError(t, err)
+	indexer := cache.NewIndexer(cache.DeletionHandlingMetaNamespaceKeyFunc, cache.Indexers{corelisters.BySubscription: billingRecordSubscriptionIndexFunc})
+	require.NoError(t, indexer.Add(record))
+	lister := corelisters.NewBillingLister(indexer)
+
+	got, err := lister.GetByID(t.Context(), "cluster-uid")
+	require.NoError(t, err)
+	require.Same(t, record, got)
+
+	inSubscription, err := lister.ListForSubscription(t.Context(), "SUB-1")
+	require.NoError(t, err)
+	require.Empty(t, inSubscription, "index keys are lowercased subscriptions")
+	inSubscription, err = lister.ListForSubscription(t.Context(), "sub-1")
+	require.NoError(t, err)
+	require.Equal(t, []*billingapi.BillingRecord{record}, inSubscription)
+
+	keys, err := billingRecordSubscriptionIndexFunc(&billingapi.BillingRecord{})
+	require.NoError(t, err)
+	require.Empty(t, keys, "a record without a resource ID has no subscription")
+	_, err = billingRecordSubscriptionIndexFunc(&struct{}{})
+	require.Error(t, err)
+}
+
+func (l *versionedBillingTestLister) List(context.Context, *cosmosstorageutils.DBClientListResourceDocsOptions) (cosmosstorageutils.DBClientIterator[billingapi.BillingRecord], error) {
+	return snapshotTestLister[billingapi.BillingRecord]{item: l.current.Load()}, nil
 }
 
 func TestBillingInformerVersionedUpdates(t *testing.T) {
@@ -66,7 +95,8 @@ func TestBillingInformerVersionedUpdates(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(utils.ContextWithLogger(t.Context(), testr.New(t)), 15*time.Second)
 			defer cancel()
-			initial := billingcosmosstorage.NewBillingDocument("cluster-uid", mustParseResourceID(t, coreapitesting.TestClusterResourceID))
+			initial, err := billingapi.NewBillingRecord(newBillingTestCluster("cluster-uid", mustParseResourceID(t, coreapitesting.TestClusterResourceID)))
+			require.NoError(t, err)
 			initial.CosmosETag = tc.initialETag
 			initial.ManagedResourceGroup = "old-rg"
 			lister := &versionedBillingTestLister{}
@@ -75,8 +105,8 @@ func TestBillingInformerVersionedUpdates(t *testing.T) {
 			updates := make(chan [2]string, 10)
 			registration, err := informer.AddEventHandlerWithOptions(cache.ResourceEventHandlerFuncs{
 				UpdateFunc: func(oldObj, newObj any) {
-					oldDoc := oldObj.(*billingcosmosstorage.BillingDocument)
-					newDoc := newObj.(*billingcosmosstorage.BillingDocument)
+					oldDoc := oldObj.(*billingapi.BillingRecord)
+					newDoc := newObj.(*billingapi.BillingRecord)
 					select {
 					case updates <- [2]string{oldDoc.GetObjectMeta().GetResourceVersion(), newDoc.GetObjectMeta().GetResourceVersion()}:
 					case <-ctx.Done():

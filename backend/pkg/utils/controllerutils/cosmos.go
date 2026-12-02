@@ -31,9 +31,9 @@ import (
 func MarkBillingDocumentDeleted(ctx context.Context, billingDBClient billingcosmosstorage.BillingDBClient, resourceID *azcorearm.ResourceID, deletionTime time.Time) error {
 	logger := utils.LoggerFromContext(ctx)
 
-	var patchOperations billingcosmosstorage.BillingDocumentPatchOperations
-	patchOperations.SetDeletionTime(deletionTime)
-	err := billingDBClient.BillingDocs(resourceID.SubscriptionID).PatchByClusterID(ctx, resourceID, patchOperations)
+	var patch billingcosmosstorage.BillingRecordPatch
+	patch.SetDeletionTime(deletionTime)
+	err := billingDBClient.BillingRecords(resourceID.SubscriptionID).PatchActiveForCluster(ctx, resourceID, patch)
 	if err == nil {
 		logger.Info("Updated billing for cluster deletion")
 	} else if cosmosstorageutils.IsNotFoundError(err) {

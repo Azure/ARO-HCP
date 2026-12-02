@@ -27,8 +27,8 @@ import (
 
 	"k8s.io/client-go/tools/cache"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
-	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/billingcosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/internal/apitesting/coreapitesting"
 	"github.com/Azure/ARO-HCP/internal/utils"
@@ -56,8 +56,10 @@ func TestPollingInformerSnapshots(t *testing.T) {
 			var calls atomic.Int32
 			var informer cache.SharedIndexInformer
 			if container == "billing" {
-				doc := billingcosmosstorage.NewBillingDocument("cluster-uid", resourceID)
-				informer = NewBillingInformerWithRelistDuration(snapshotTestLister[billingcosmosstorage.BillingDocument]{doc, &calls}, time.Hour)
+				record, err := billingapi.NewBillingRecord(newBillingTestCluster("cluster-uid", resourceID))
+				require.NoError(t, err)
+				record.CosmosTimestamp = 1788199837
+				informer = NewBillingInformerWithRelistDuration(snapshotTestLister[billingapi.BillingRecord]{record, &calls}, time.Hour)
 			} else {
 				resourceID = mustParseResourceID(t, resourceID.String()+"/managementClusterContents/default")
 				doc := &coreapi.ManagementClusterContent{}
@@ -95,6 +97,8 @@ func TestPollingInformerSnapshots(t *testing.T) {
 			if container == "billing" {
 				require.Equal(t, "cluster-uid", content["id"])
 				require.Equal(t, resourceID.String(), content["resourceId"])
+				// must-gather drops snapshot rows without "_ts".
+				require.EqualValues(t, 1788199837, content["_ts"])
 			} else {
 				require.Equal(t, resourceID.String(), content["resourceID"])
 				require.Contains(t, content, "properties")

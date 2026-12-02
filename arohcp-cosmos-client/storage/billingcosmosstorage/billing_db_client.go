@@ -17,6 +17,7 @@ package billingcosmosstorage
 import (
 	"github.com/Azure/azure-sdk-for-go/sdk/data/azcosmos"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosclient"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosratelimit"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
@@ -25,13 +26,13 @@ import (
 
 // BillingDBClient provides access to the Cosmos DB Billing container (separate from ARM resource documents).
 type BillingDBClient interface {
-	BillingDocs(subscriptionID string) BillingDocCRUD
+	BillingRecords(subscriptionID string) BillingRecordCRUD
 	BillingGlobalListers() BillingGlobalListers
 }
 
-// BillingGlobalListers exposes cross-partition listers for billing documents (for informers).
+// BillingGlobalListers exposes cross-partition listers for billing records (for informers).
 type BillingGlobalListers interface {
-	BillingDocs() cosmosstorageutils.GlobalLister[BillingDocument]
+	BillingRecords() cosmosstorageutils.GlobalLister[billingapi.BillingRecord]
 }
 
 type billingCosmosDBClient struct {
@@ -53,8 +54,8 @@ func NewBillingDBClient(url, databaseName string, options cosmosclient.Options, 
 	return &billingCosmosDBClient{billing: billing}, nil
 }
 
-func (d *billingCosmosDBClient) BillingDocs(subscriptionID string) BillingDocCRUD {
-	return NewBillingDocCRUD(d.billing, subscriptionID)
+func (d *billingCosmosDBClient) BillingRecords(subscriptionID string) BillingRecordCRUD {
+	return NewBillingRecordCRUD(d.billing, subscriptionID)
 }
 
 func (d *billingCosmosDBClient) BillingGlobalListers() BillingGlobalListers {
@@ -72,8 +73,8 @@ func NewCosmosBillingGlobalListers(billing *azcosmos.ContainerClient) BillingGlo
 	return &cosmosBillingGlobalListers{billing: billing}
 }
 
-func (g *cosmosBillingGlobalListers) BillingDocs() cosmosstorageutils.GlobalLister[BillingDocument] {
-	return &cosmosBillingGlobalLister{containerClient: g.billing}
+func (g *cosmosBillingGlobalListers) BillingRecords() cosmosstorageutils.GlobalLister[billingapi.BillingRecord] {
+	return NewBillingRecordGlobalLister(g.billing)
 }
 
 const billingContainer = "Billing"

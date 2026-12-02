@@ -16,8 +16,7 @@ package billingcosmosstoragetesting
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -28,35 +27,37 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/billingcosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 )
 
-// mockBillingStore holds in-memory billing documents for MockBillingDBClient.
+// mockBillingStore holds in-memory billing records for MockBillingDBClient,
+// keyed by record name (the Cosmos document ID).
 type mockBillingStore struct {
-	mu   sync.RWMutex
-	docs map[string]*billingcosmosstorage.BillingDocument
+	mu      sync.RWMutex
+	records map[string]*billingapi.BillingRecord
 }
 
 func newMockBillingStore() *mockBillingStore {
 	return &mockBillingStore{
-		docs: make(map[string]*billingcosmosstorage.BillingDocument),
+		records: make(map[string]*billingapi.BillingRecord),
 	}
 }
 
 func (s *mockBillingStore) clear() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.docs = make(map[string]*billingcosmosstorage.BillingDocument)
+	s.records = make(map[string]*billingapi.BillingRecord)
 }
 
-func (s *mockBillingStore) snapshot() map[string]*billingcosmosstorage.BillingDocument {
+func (s *mockBillingStore) snapshot() map[string]*billingapi.BillingRecord {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make(map[string]*billingcosmosstorage.BillingDocument, len(s.docs))
-	for k, v := range s.docs {
-		out[k] = v
+	out := make(map[string]*billingapi.BillingRecord, len(s.records))
+	for name, record := range s.records {
+		out[name] = record
 	}
 	return out
 }
@@ -68,23 +69,25 @@ type MockBillingDBClient struct {
 
 var _ billingcosmosstorage.BillingDBClient = (*MockBillingDBClient)(nil)
 
-// NewMockBillingDBClient returns a BillingDBClient with its own empty billing document store.
+// NewMockBillingDBClient returns a BillingDBClient with its own empty billing record store.
 func NewMockBillingDBClient() *MockBillingDBClient {
 	return &MockBillingDBClient{store: newMockBillingStore()}
 }
 
-// GetBillingDocuments returns a copy of all billing documents (for testing).
-func (m *MockBillingDBClient) GetBillingDocuments() map[string]*billingcosmosstorage.BillingDocument {
+// GetBillingRecords returns the stored billing records by name (for testing).
+// The records are the stored values, so a test can change one to act as
+// another writer; reads through BillingRecords return copies.
+func (m *MockBillingDBClient) GetBillingRecords() map[string]*billingapi.BillingRecord {
 	return m.store.snapshot()
 }
 
-// Clear removes all billing documents (for testing). It does not affect a corecosmosstoragetesting.MockResourcesDBClient.
+// Clear removes all billing records (for testing). It does not affect a corecosmosstoragetesting.MockResourcesDBClient.
 func (m *MockBillingDBClient) Clear() {
 	m.store.clear()
 }
 
-func (m *MockBillingDBClient) BillingDocs(subscriptionID string) billingcosmosstorage.BillingDocCRUD {
-	return newMockBillingDocCRUD(m.store, subscriptionID)
+func (m *MockBillingDBClient) BillingRecords(subscriptionID string) billingcosmosstorage.BillingRecordCRUD {
+	return &mockBillingRecordCRUD{store: m.store, subscriptionID: subscriptionID}
 }
 
 func (m *MockBillingDBClient) BillingGlobalListers() billingcosmosstorage.BillingGlobalListers {
@@ -97,172 +100,142 @@ type mockBillingDBGlobalListers struct {
 
 var _ billingcosmosstorage.BillingGlobalListers = (*mockBillingDBGlobalListers)(nil)
 
-func (g *mockBillingDBGlobalListers) BillingDocs() cosmosstorageutils.GlobalLister[billingcosmosstorage.BillingDocument] {
+func (g *mockBillingDBGlobalListers) BillingRecords() cosmosstorageutils.GlobalLister[billingapi.BillingRecord] {
 	return &mockBillingGlobalLister{store: g.store}
 }
 
-// mockBillingDocCRUD implements billingcosmosstorage.BillingDocCRUD for testing.
-type mockBillingDocCRUD struct {
+// mockBillingRecordCRUD implements billingcosmosstorage.BillingRecordCRUD for testing.
+type mockBillingRecordCRUD struct {
 	store          *mockBillingStore
 	subscriptionID string
 }
 
-func newMockBillingDocCRUD(store *mockBillingStore, subscriptionID string) *mockBillingDocCRUD {
-	return &mockBillingDocCRUD{
-		store:          store,
-		subscriptionID: subscriptionID,
-	}
+var _ billingcosmosstorage.BillingRecordCRUD = &mockBillingRecordCRUD{}
+
+func notFound() error {
+	return &azcore.ResponseError{StatusCode: http.StatusNotFound}
 }
 
-func (m *mockBillingDocCRUD) Create(ctx context.Context, doc *billingcosmosstorage.BillingDocument) error {
-	if doc.ResourceID == nil {
-		return fmt.Errorf("BillingDocument is missing a ResourceID")
+// inSubscription reports whether record belongs to the CRUD's subscription,
+// which Cosmos matches through the lowercased partition key.
+func (m *mockBillingRecordCRUD) inSubscription(record *billingapi.BillingRecord) bool {
+	return record.ResourceID != nil && strings.EqualFold(record.ResourceID.SubscriptionID, m.subscriptionID)
+}
+
+func isActive(record *billingapi.BillingRecord) bool {
+	return record.DeletionTime == nil
+}
+
+func (m *mockBillingRecordCRUD) Get(ctx context.Context, name string) (*billingapi.BillingRecord, error) {
+	m.store.mu.RLock()
+	defer m.store.mu.RUnlock()
+
+	record, exists := m.store.records[name]
+	if !exists || !m.inSubscription(record) {
+		return nil, notFound()
+	}
+	return record.DeepCopy(), nil
+}
+
+func (m *mockBillingRecordCRUD) List(ctx context.Context) (cosmosstorageutils.DBClientIterator[billingapi.BillingRecord], error) {
+	return m.list(func(*billingapi.BillingRecord) bool { return true }), nil
+}
+
+func (m *mockBillingRecordCRUD) ListActive(ctx context.Context) ([]*billingapi.BillingRecord, error) {
+	return m.listSlice(isActive), nil
+}
+
+func (m *mockBillingRecordCRUD) ListActiveForCluster(ctx context.Context, clusterResourceID *azcorearm.ResourceID) ([]*billingapi.BillingRecord, error) {
+	return m.listSlice(func(record *billingapi.BillingRecord) bool {
+		return isActive(record) && record.ClusterResourceID != nil &&
+			strings.EqualFold(record.ClusterResourceID.String(), clusterResourceID.String())
+	}), nil
+}
+
+func (m *mockBillingRecordCRUD) list(matches func(*billingapi.BillingRecord) bool) cosmosstorageutils.DBClientIterator[billingapi.BillingRecord] {
+	records := m.listSlice(matches)
+	names := make([]string, 0, len(records))
+	for _, record := range records {
+		names = append(names, record.ResourceID.Name)
+	}
+	return corecosmosstoragetesting.NewMockIterator(names, records)
+}
+
+func (m *mockBillingRecordCRUD) listSlice(matches func(*billingapi.BillingRecord) bool) []*billingapi.BillingRecord {
+	m.store.mu.RLock()
+	defer m.store.mu.RUnlock()
+
+	var records []*billingapi.BillingRecord
+	for _, record := range m.store.records {
+		if m.inSubscription(record) && matches(record) {
+			records = append(records, record.DeepCopy())
+		}
+	}
+	return records
+}
+
+func (m *mockBillingRecordCRUD) Create(ctx context.Context, record *billingapi.BillingRecord) error {
+	if record == nil {
+		return errors.New("billing record is nil")
+	}
+	if record.ResourceID == nil {
+		return errors.New("billing record has no resource ID")
+	}
+	if record.ClusterResourceID == nil {
+		return errors.New("billing record has no cluster resource ID")
 	}
 
 	m.store.mu.Lock()
 	defer m.store.mu.Unlock()
 
-	if _, exists := m.store.docs[doc.ID]; exists {
+	name := record.ResourceID.Name
+	if _, exists := m.store.records[name]; exists {
 		return &azcore.ResponseError{StatusCode: http.StatusConflict}
 	}
 
-	created := doc.DeepCopy()
+	// Store the record the way the billing client reads it back from Cosmos.
+	created := record.DeepCopy()
+	created.ExistingCosmosUID = name
+	created.SetPartitionKey(created.ResourceID.SubscriptionID)
+	created.InstanceVersion = 1
 	created.CosmosETag = azcore.ETag(uuid.NewString())
-	m.store.docs[doc.ID] = created
+	created.CosmosTimestamp = time.Now().Unix()
+	m.store.records[name] = created
 	return nil
 }
 
-func (m *mockBillingDocCRUD) GetByID(ctx context.Context, billingDocID string) (*billingcosmosstorage.BillingDocument, error) {
-	m.store.mu.RLock()
-	defer m.store.mu.RUnlock()
-
-	doc, exists := m.store.docs[billingDocID]
-	if !exists || doc.SubscriptionID != m.subscriptionID {
-		return nil, &azcore.ResponseError{StatusCode: http.StatusNotFound}
-	}
-
-	return doc.DeepCopy(), nil
-}
-
-func (m *mockBillingDocCRUD) List(ctx context.Context) (cosmosstorageutils.DBClientIterator[billingcosmosstorage.BillingDocument], error) {
-	m.store.mu.RLock()
-	defer m.store.mu.RUnlock()
-
-	var ids []string
-	var items []*billingcosmosstorage.BillingDocument
-
-	for id, doc := range m.store.docs {
-		if strings.EqualFold(doc.SubscriptionID, m.subscriptionID) {
-			ids = append(ids, id)
-			items = append(items, doc)
-		}
-	}
-
-	return corecosmosstoragetesting.NewMockIterator(ids, items), nil
-}
-
-func (m *mockBillingDocCRUD) ListActive(ctx context.Context) ([]*billingcosmosstorage.BillingDocument, error) {
-	m.store.mu.RLock()
-	defer m.store.mu.RUnlock()
-
-	var docs []*billingcosmosstorage.BillingDocument
-	for _, doc := range m.store.docs {
-		if strings.EqualFold(doc.SubscriptionID, m.subscriptionID) && doc.DeletionTime == nil {
-			docs = append(docs, doc.DeepCopy())
-		}
-	}
-
-	return docs, nil
-}
-
-func (m *mockBillingDocCRUD) ListActiveForCluster(ctx context.Context, resourceID *azcorearm.ResourceID) ([]*billingcosmosstorage.BillingDocument, error) {
-	m.store.mu.RLock()
-	defer m.store.mu.RUnlock()
-
-	var docs []*billingcosmosstorage.BillingDocument
-	for _, doc := range m.store.docs {
-		if strings.EqualFold(doc.SubscriptionID, m.subscriptionID) && doc.ResourceID != nil && strings.EqualFold(doc.ResourceID.String(), resourceID.String()) && doc.DeletionTime == nil {
-			docs = append(docs, doc.DeepCopy())
-		}
-	}
-
-	return docs, nil
-}
-
-func (m *mockBillingDocCRUD) PatchByID(ctx context.Context, billingDocID string, ops billingcosmosstorage.BillingDocumentPatchOperations) error {
+func (m *mockBillingRecordCRUD) Patch(ctx context.Context, name string, patch billingcosmosstorage.BillingRecordPatch) error {
 	m.store.mu.Lock()
 	defer m.store.mu.Unlock()
 
-	doc, exists := m.store.docs[billingDocID]
-	if !exists || doc.SubscriptionID != m.subscriptionID {
-		return &azcore.ResponseError{StatusCode: http.StatusNotFound}
+	record, exists := m.store.records[name]
+	if !exists || !m.inSubscription(record) {
+		return notFound()
 	}
 
-	data, err := json.Marshal(ops)
-	if err != nil {
+	// ApplyTo makes the same changes as the billing client and, like Cosmos,
+	// rejects a change to a record that already has a deletion time.
+	updated := record.DeepCopy()
+	if err := patch.ApplyTo(updated); err != nil {
 		return err
-	}
-	var patch struct {
-		Condition  string `json:"condition"`
-		Operations []struct {
-			Op, Path string
-			Value    json.RawMessage
-		}
-	}
-	if err := json.Unmarshal(data, &patch); err != nil {
-		return err
-	}
-	if patch.Condition != "" {
-		if patch.Condition != "FROM c WHERE NOT IS_DEFINED(c.deletionTime) OR IS_NULL(c.deletionTime)" {
-			return fmt.Errorf("unsupported mock billing patch condition %q", patch.Condition)
-		}
-		if doc.DeletionTime != nil {
-			return &azcore.ResponseError{StatusCode: http.StatusPreconditionFailed}
-		}
-	}
-	updated := doc.DeepCopy()
-	for _, operation := range patch.Operations {
-		if operation.Op != "set" {
-			return fmt.Errorf("unsupported mock billing patch operation %q", operation.Op)
-		}
-		switch operation.Path {
-		case "/orphanedSince":
-			if err := json.Unmarshal(operation.Value, &updated.OrphanedSince); err != nil {
-				return err
-			}
-		case "/deletionTime":
-			var cutoff time.Time
-			if err := json.Unmarshal(operation.Value, &cutoff); err != nil {
-				return err
-			}
-			updated.DeletionTime = &cutoff
-		case "/managedResourceGroup":
-			if err := json.Unmarshal(operation.Value, &updated.ManagedResourceGroup); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("unsupported mock billing patch path %q", operation.Path)
-		}
 	}
 	updated.CosmosETag = azcore.ETag(uuid.NewString())
-	m.store.docs[billingDocID] = updated
+	updated.CosmosTimestamp = time.Now().Unix()
+	m.store.records[name] = updated
 	return nil
 }
 
-func (m *mockBillingDocCRUD) PatchByClusterID(ctx context.Context, resourceID *azcorearm.ResourceID, ops billingcosmosstorage.BillingDocumentPatchOperations) error {
-	foundDocs, err := m.ListActiveForCluster(ctx, resourceID)
+func (m *mockBillingRecordCRUD) PatchActiveForCluster(ctx context.Context, clusterResourceID *azcorearm.ResourceID, patch billingcosmosstorage.BillingRecordPatch) error {
+	records, err := m.ListActiveForCluster(ctx, clusterResourceID)
 	if err != nil {
 		return err
 	}
-
-	if len(foundDocs) == 0 {
-		return &azcore.ResponseError{
-			StatusCode: http.StatusNotFound,
-		}
+	if len(records) == 0 {
+		return notFound()
 	}
 
-	for _, doc := range foundDocs {
-		if err := m.PatchByID(ctx, doc.ID, ops); err != nil {
+	for _, record := range records {
+		if err := m.Patch(ctx, record.ResourceID.Name, patch); err != nil {
 			if cosmosstorageutils.IsNotFoundError(err) {
 				continue
 			}
@@ -272,4 +245,14 @@ func (m *mockBillingDocCRUD) PatchByClusterID(ctx context.Context, resourceID *a
 	return nil
 }
 
-var _ billingcosmosstorage.BillingDocCRUD = &mockBillingDocCRUD{}
+func (m *mockBillingRecordCRUD) Delete(ctx context.Context, name string) error {
+	m.store.mu.Lock()
+	defer m.store.mu.Unlock()
+
+	record, exists := m.store.records[name]
+	if !exists || !m.inSubscription(record) {
+		return notFound()
+	}
+	delete(m.store.records, name)
+	return nil
+}
