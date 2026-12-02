@@ -25,6 +25,12 @@ func MaintainUpgrade(ctx context.Context, plan Plan, readToken, writeToken strin
 	transport := &http.Client{Timeout: time.Minute}
 	reader := gh.NewClient(transport).WithAuthToken(readToken)
 	writer := gh.NewClient(transport).WithAuthToken(writeToken)
+	return maintainUpgrade(ctx, plan, reader, writer, readGitHubFile)
+}
+
+// Checks the live PR and its base pins before requesting a branch update.
+func maintainUpgrade(ctx context.Context, plan Plan, reader, writer *gh.Client,
+	readFile func(context.Context, string, string, string) (string, error)) (string, error) {
 	const owner, repo = "Azure", "ARO-HCP"
 	number := plan.OverlappingPRs[0].Number
 	pull, _, err := reader.PullRequests.Get(ctx, owner, repo, number)
@@ -32,11 +38,14 @@ func MaintainUpgrade(ctx context.Context, plan Plan, readToken, writeToken strin
 		return "", fmt.Errorf("read Go upgrade PR #%d: %w", number, err)
 	}
 	target, reason := branchUpdateTarget(pull)
+	if target != "" && target != plan.Target {
+		return fmt.Sprintf("Go upgrade PR #%d targets Go %s, not planned Go %s; leaving it open and unchanged", number, target, plan.Target), nil
+	}
 	if reason != "" {
 		return reason, nil
 	}
 	base := pull.GetBase().GetSHA()
-	body, err := readGitHubFile(ctx, plan.Repo, "go.work", base)
+	body, err := readFile(ctx, plan.Repo, "go.work", base)
 	if err != nil {
 		return "", fmt.Errorf("read Go pins for maintenance: %w", err)
 	}
@@ -44,9 +53,21 @@ func MaintainUpgrade(ctx context.Context, plan Plan, readToken, writeToken strin
 		if errors.Is(err, ErrBlocked) {
 			return err.Error(), nil
 		}
-		return "", err
+		return "", fmt.Errorf("check maintenance target for Go upgrade PR #%d: %w", number, err)
 	}
-	_, _, err = writer.PullRequests.UpdateBranch(ctx, owner, repo, number, &gh.PullRequestBranchUpdateOptions{ExpectedHeadSHA: pull.Head.SHA})
+	fresh, _, err := reader.PullRequests.Get(ctx, owner, repo, number)
+	if err != nil {
+		return "", fmt.Errorf("recheck Go upgrade PR #%d before branch update: %w", number, err)
+	}
+	freshTarget, reason := branchUpdateTarget(fresh)
+	if reason != "" {
+		return reason, nil
+	}
+	if freshTarget != target || fresh.GetHead().GetRef() != pull.GetHead().GetRef() ||
+		fresh.GetHead().GetSHA() != pull.GetHead().GetSHA() || fresh.GetBase().GetSHA() != base {
+		return fmt.Sprintf("Go upgrade PR #%d changed during maintenance; leaving its head unchanged", number), nil
+	}
+	_, _, err = writer.PullRequests.UpdateBranch(ctx, owner, repo, number, &gh.PullRequestBranchUpdateOptions{ExpectedHeadSHA: fresh.Head.SHA})
 	var accepted *gh.AcceptedError
 	if err != nil && !errors.As(err, &accepted) {
 		return "", fmt.Errorf("update Go upgrade PR #%d: %w", number, err)
@@ -54,7 +75,7 @@ func MaintainUpgrade(ctx context.Context, plan Plan, readToken, writeToken strin
 	return fmt.Sprintf("Requested a branch update for Go upgrade PR #%d", number), nil
 }
 
-// Checks the live PR identity, hold state, and GitHub mergeability before using the branch target.
+// Identifies the owned branch target and reports why the live PR cannot be updated.
 func branchUpdateTarget(pull *gh.PullRequest) (string, string) {
 	if pull.GetState() != "open" || pull.GetDraft() || pull.GetUser().GetLogin() != goUpgradeActor ||
 		pull.GetHead().GetRepo().GetFullName() != Repository || pull.GetBase().GetRepo().GetFullName() != Repository || pull.GetBase().GetRef() != "main" ||
@@ -70,11 +91,11 @@ func branchUpdateTarget(pull *gh.PullRequest) (string, string) {
 	for _, label := range pull.Labels {
 		switch label.GetName() {
 		case "do-not-merge/hold", "lgtm":
-			return "", "Go PR is held or has LGTM; leaving its head unchanged"
+			return target, "Go PR is held or has LGTM; leaving its head unchanged"
 		}
 	}
 	if pull.GetMergeableState() != "behind" || !pull.GetMergeable() {
-		return "", "Go PR is not both behind main and mergeable; leaving its head unchanged"
+		return target, "Go PR is not both behind main and mergeable; leaving its head unchanged"
 	}
 	return target, ""
 }

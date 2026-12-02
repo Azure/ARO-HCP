@@ -27,7 +27,8 @@ func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeT
 	if err != nil {
 		return empty, err
 	}
-	if err := checkPublicationReadiness(ctx, plan); err != nil {
+	base, err := checkPublicationReadiness(ctx, plan)
+	if err != nil {
 		return empty, err
 	}
 	transport := &http.Client{Timeout: time.Minute}
@@ -51,11 +52,22 @@ func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeT
 		return empty, fmt.Errorf("open publication checkout: %w", err)
 	}
 	marker := "<!-- depctl-go-toolchain:" + plan.Target + " -->"
+	checkedBases := map[string]bool{base: true}
 	receipt, err := publishPushedCandidate(ctx, repo, "https://github.com/"+plan.Repo+".git", api, client.Publish, automation.PublicationRequest{
 		HeadRepository: plan.Repo, HeadRef: branch, ExpectedHead: head, BaseRef: "main", ExpectedBase: plan.BaseSHA,
 		AllowBaseAdvance: true,
-		ReadyForReview:   true,
-		Actor:            goUpgradeActor, Marker: marker, Title: "fix(toolchain): bump Go to " + plan.Target,
+		ValidateCreateBase: func(ctx context.Context, base string) error {
+			if checkedBases[base] {
+				return nil
+			}
+			if err := checkPublicationBase(ctx, plan, base); err != nil {
+				return err
+			}
+			checkedBases[base] = true
+			return nil
+		},
+		ReadyForReview: true,
+		Actor:          goUpgradeActor, Marker: marker, Title: "fix(toolchain): bump Go to " + plan.Target,
 		Body:          "### What\n\nBumps the Go compiler pins to " + plan.Target + ".\n\n### Testing\n\nProw checks the bump before merge.\n\n" + marker,
 		ExpectedFiles: paths,
 	})

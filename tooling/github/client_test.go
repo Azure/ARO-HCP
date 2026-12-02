@@ -305,6 +305,7 @@ func TestPublicationRejectsAmbiguityAndChecksAllFiles(t *testing.T) {
 	}
 }
 
+// TestPublicationReadinessIsExplicitAndExistingReadinessIsPreserved checks readiness and moving-base create guards.
 func TestPublicationReadinessIsExplicitAndExistingReadinessIsPreserved(t *testing.T) {
 	cases := []struct {
 		name                   string
@@ -313,6 +314,8 @@ func TestPublicationReadinessIsExplicitAndExistingReadinessIsPreserved(t *testin
 		acceptedOnError        bool
 		allowAdvance           bool
 		baseBefore, baseAfter  string
+		advanceBeforeCreate    bool
+		rejectBaseAfter        bool
 		compareStatus          string
 	}{
 		{name: "default draft", draft: true},
@@ -322,6 +325,11 @@ func TestPublicationReadinessIsExplicitAndExistingReadinessIsPreserved(t *testin
 		{name: "transient create failure", draft: true, createError: http.StatusInternalServerError},
 		{name: "create accepted despite server error", draft: true, createError: http.StatusInternalServerError, acceptedOnError: true},
 		{name: "draft with advancing main", draft: true, allowAdvance: true, baseBefore: strings.Repeat("c", 40), baseAfter: strings.Repeat("d", 40), compareStatus: "ahead"},
+		{name: "unrelated advance before create", ready: true, allowAdvance: true, baseBefore: strings.Repeat("c", 40), baseAfter: strings.Repeat("d", 40), compareStatus: "ahead", advanceBeforeCreate: true},
+		{name: "superseded before create", ready: true, allowAdvance: true, baseBefore: strings.Repeat("c", 40), baseAfter: strings.Repeat("d", 40), compareStatus: "ahead", advanceBeforeCreate: true, rejectBaseAfter: true},
+		{name: "superseded before retry", ready: true, allowAdvance: true, baseBefore: strings.Repeat("c", 40), baseAfter: strings.Repeat("d", 40), compareStatus: "ahead", advanceBeforeCreate: true, rejectBaseAfter: true, createError: http.StatusInternalServerError},
+		{name: "superseded after successful create", ready: true, allowAdvance: true, baseBefore: strings.Repeat("c", 40), baseAfter: strings.Repeat("d", 40), compareStatus: "ahead", rejectBaseAfter: true},
+		{name: "superseded after create accepted despite server error", ready: true, allowAdvance: true, baseBefore: strings.Repeat("c", 40), baseAfter: strings.Repeat("d", 40), compareStatus: "ahead", rejectBaseAfter: true, createError: http.StatusInternalServerError, acceptedOnError: true},
 		{name: "strict publication rejects newer main", draft: true, baseBefore: strings.Repeat("c", 40)},
 		{name: "moving base rejects rewritten history", draft: true, allowAdvance: true, baseBefore: strings.Repeat("c", 40), compareStatus: "diverged"},
 	}
@@ -329,6 +337,7 @@ func TestPublicationReadinessIsExplicitAndExistingReadinessIsPreserved(t *testin
 		t.Run(tc.name, func(t *testing.T) {
 			existing := tc.existing
 			published := existing
+			advanced := false
 			writes := 0
 			p := testPull()
 			p.Draft = gh.Ptr(tc.draft)
@@ -343,7 +352,7 @@ func TestPublicationReadinessIsExplicitAndExistingReadinessIsPreserved(t *testin
 						if tc.baseBefore != "" {
 							sha = tc.baseBefore
 						}
-						if published && tc.baseAfter != "" {
+						if (published || advanced) && tc.baseAfter != "" {
 							sha = tc.baseAfter
 						}
 					}
@@ -373,6 +382,9 @@ func TestPublicationReadinessIsExplicitAndExistingReadinessIsPreserved(t *testin
 					published = true
 					respond(t, w, p)
 				case r.URL.Path == "/repos/owner/repo/pulls":
+					if tc.advanceBeforeCreate && (tc.createError == 0 || writes > 0) {
+						advanced = true
+					}
 					items := []*gh.PullRequest{}
 					if published {
 						items = append(items, testListedPull(p))
@@ -387,7 +399,31 @@ func TestPublicationReadinessIsExplicitAndExistingReadinessIsPreserved(t *testin
 					w.WriteHeader(404)
 				}
 			})
-			receipt, err := client.Publish(context.Background(), PublicationRequest{HeadRepository: "owner/repo", HeadRef: "update", ExpectedHead: testHead, BaseRef: "main", ExpectedBase: testBase, AllowBaseAdvance: tc.allowAdvance, Actor: "robot", Marker: "<!-- owned -->", Title: "title", Body: "body\n<!-- owned -->", ExpectedFiles: []string{"expected"}, ReadyForReview: tc.ready})
+			request := testPublicationRequest()
+			request.AllowBaseAdvance = tc.allowAdvance
+			request.ReadyForReview = tc.ready
+			superseded := errors.New("base already requires the target Go version")
+			if tc.allowAdvance {
+				request.ValidateCreateBase = func(_ context.Context, base string) error {
+					if tc.rejectBaseAfter && base == tc.baseAfter {
+						return superseded
+					}
+					return nil
+				}
+			}
+			receipt, err := client.Publish(context.Background(), request)
+			if tc.advanceBeforeCreate && tc.rejectBaseAfter {
+				wantWrites := 0
+				wantOutcome := "not-applicable"
+				if tc.createError != 0 {
+					wantWrites = 1
+					wantOutcome = "indeterminate"
+				}
+				if !errors.Is(err, superseded) || receipt.Outcome != wantOutcome || published || writes != wantWrites {
+					t.Fatalf("superseding base must stop creation: receipt=%+v err=%v published=%t writes=%d", receipt, err, published, writes)
+				}
+				return
+			}
 			if tc.baseBefore != "" && tc.compareStatus != "ahead" {
 				if err == nil || published {
 					t.Fatalf("publication must reject this base before creating a PR: %+v, %v", receipt, err)
