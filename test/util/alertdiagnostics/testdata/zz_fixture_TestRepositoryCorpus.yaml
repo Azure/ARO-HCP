@@ -537,6 +537,46 @@
           - operator: ==
             value: 1
         unsupported: ""
+- source: backend/alerts/backend-post-upgrade-prometheusRule.yaml
+  group: backend-post-upgrade
+  alert: BackendHCPAlertRefreshStale
+  occurrence: 1
+  input: |
+    time() - max by (cluster) (
+      backend_hcp_alerts_last_refresh_time_seconds{namespace="aro-hcp"}
+    ) > 900
+  plan:
+    expression: time() - max by (cluster) (backend_hcp_alerts_last_refresh_time_seconds{namespace="aro-hcp"}) > 900
+    conditions:
+      - expression: time() - max by (cluster) (backend_hcp_alerts_last_refresh_time_seconds{namespace="aro-hcp"}) > 900
+        path: root
+        queries:
+          - expression: time() - max by (cluster) (backend_hcp_alerts_last_refresh_time_seconds{namespace="aro-hcp"})
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 900
+        unsupported: ""
+- source: backend/alerts/backend-post-upgrade-prometheusRule.yaml
+  group: backend-post-upgrade
+  alert: HCPPostUpgradeWorkloadAlert
+  occurrence: 1
+  input: |
+    max by (cluster, resource_id, version, region, management_cluster_resource_id) (
+      max_over_time(backend_cluster_upgrade_new_alert_info{namespace="aro-hcp"}[10m])
+    ) == 1
+  plan:
+    expression: max by (cluster, resource_id, version, region, management_cluster_resource_id) (max_over_time(backend_cluster_upgrade_new_alert_info{namespace="aro-hcp"}[10m])) == 1
+    conditions:
+      - expression: max by (cluster, resource_id, version, region, management_cluster_resource_id) (max_over_time(backend_cluster_upgrade_new_alert_info{namespace="aro-hcp"}[10m])) == 1
+        path: root
+        queries:
+          - expression: max by (cluster, resource_id, version, region, management_cluster_resource_id) (max_over_time(backend_cluster_upgrade_new_alert_info{namespace="aro-hcp"}[10m]))
+            role: signal
+        thresholds:
+          - operator: ==
+            value: 1
+        unsupported: ""
 - source: backend/alerts/backend-prometheusRule.yaml
   group: backend
   alert: BackendControllerPanic
@@ -7338,6 +7378,40 @@
         thresholds:
           - operator: '>'
             value: 0
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedRPPrometheusAlertingRules.bicep
+  group: backend-post-upgrade
+  alert: BackendHCPAlertRefreshStale
+  occurrence: 1
+  input: time() - max by (cluster, region) (backend_hcp_alerts_last_refresh_time_seconds{namespace="aro-hcp"}) > 900
+  plan:
+    expression: time() - max by (cluster, region) (backend_hcp_alerts_last_refresh_time_seconds{namespace="aro-hcp"}) > 900
+    conditions:
+      - expression: time() - max by (cluster, region) (backend_hcp_alerts_last_refresh_time_seconds{namespace="aro-hcp"}) > 900
+        path: root
+        queries:
+          - expression: time() - max by (cluster, region) (backend_hcp_alerts_last_refresh_time_seconds{namespace="aro-hcp"})
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 900
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedRPPrometheusAlertingRules.bicep
+  group: backend-post-upgrade
+  alert: HCPPostUpgradeWorkloadAlert
+  occurrence: 1
+  input: max by (cluster, resource_id, version, region, management_cluster_resource_id) (max_over_time(backend_cluster_upgrade_new_alert_info{namespace="aro-hcp"}[10m])) == 1
+  plan:
+    expression: max by (cluster, resource_id, version, region, management_cluster_resource_id) (max_over_time(backend_cluster_upgrade_new_alert_info{namespace="aro-hcp"}[10m])) == 1
+    conditions:
+      - expression: max by (cluster, resource_id, version, region, management_cluster_resource_id) (max_over_time(backend_cluster_upgrade_new_alert_info{namespace="aro-hcp"}[10m])) == 1
+        path: root
+        queries:
+          - expression: max by (cluster, resource_id, version, region, management_cluster_resource_id) (max_over_time(backend_cluster_upgrade_new_alert_info{namespace="aro-hcp"}[10m]))
+            role: signal
+        thresholds:
+          - operator: ==
+            value: 1
         unsupported: ""
 - source: dev-infrastructure/modules/metrics/rules/generatedRPPrometheusAlertingRules.bicep
   group: hypershift-operator-monitor-rules
