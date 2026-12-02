@@ -15,9 +15,12 @@
 package cmd
 
 import (
+	"errors"
+
 	"github.com/spf13/cobra"
 
 	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/options"
+	"github.com/Azure/ARO-HCP/tooling/image-updater/internal/publish"
 )
 
 // NewPublishCommand builds the command that publishes the digest update.
@@ -63,5 +66,15 @@ func runPublish(cmd *cobra.Command, raw *options.RawPublishOptions) error {
 		return err
 	}
 
-	return completed.Run(cmd.Context())
+	return publishResult(completed.Run(cmd.Context()))
+}
+
+// publishResult maps a publication outcome to the command result. A skipped
+// publication is logged by the publisher with its reason, so the command adds
+// no line that could contradict it.
+func publishResult(err error) error {
+	if errors.Is(err, publish.ErrUnchanged) {
+		return nil
+	}
+	return err
 }

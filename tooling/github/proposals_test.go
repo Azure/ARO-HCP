@@ -27,7 +27,7 @@ import (
 func proposalPull(number int, author, head, body string) *gh.PullRequest {
 	return &gh.PullRequest{
 		Number: gh.Ptr(number), User: &gh.User{Login: gh.Ptr(author)},
-		State: gh.Ptr("open"), Draft: gh.Ptr(true), Title: gh.Ptr("title"), Body: gh.Ptr(body),
+		State: gh.Ptr("open"), Draft: gh.Ptr(true), Title: gh.Ptr("title"), Body: gh.Ptr(body), Labels: []*gh.Label{{Name: gh.Ptr("area/tooling")}},
 		Head: &gh.PullRequestBranch{
 			Ref: gh.Ptr(head), SHA: gh.Ptr(testHead),
 			Repo: &gh.Repository{FullName: gh.Ptr("owner/repo")},
@@ -150,5 +150,18 @@ func TestOpenPullRequestsRejectsDuplicateNumbers(t *testing.T) {
 	}
 	if _, err := client.OpenProposals(context.Background(), "robot", "<!-- owned -->", "bot/test-priorities-"); err == nil {
 		t.Fatal("the gate accepted a duplicated inventory")
+	}
+}
+
+// TestOpenPullRequestsCarriesLabels covers label evidence for hold decisions.
+func TestOpenPullRequestsCarriesLabels(t *testing.T) {
+	held := proposalPull(9010, "robot", "bot/test-priorities-1", "body")
+	held.Labels = []*gh.Label{{Name: gh.Ptr("do-not-merge/hold")}}
+	open, err := proposalClient(t, held).OpenPullRequests(context.Background())
+	if err != nil {
+		t.Fatalf("OpenPullRequests returned an error: %v", err)
+	}
+	if len(open) != 1 || len(open[0].Labels) != 1 || open[0].Labels[0] != "do-not-merge/hold" {
+		t.Fatalf("labels = %+v", open)
 	}
 }

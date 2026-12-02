@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 
@@ -32,6 +33,23 @@ import (
 
 // errNoChanges reports a run whose commit does not differ from the base branch.
 var errNoChanges = errors.New("no committed changes differ from the base branch")
+
+// headMarkerPrefix records the head a publication carried, so a failing head is
+// retested once and then left for a human even when the base moves.
+const headMarkerPrefix = "<!-- image-updater-head: "
+
+// filesMarkerPrefix records the paths a publication changed, so a shrinking
+// change set also compares the obsolete proposal paths.
+const filesMarkerPrefix = "<!-- image-updater-files: "
+
+// ErrUnchanged reports that no publication is needed. The reason is logged at
+// the decision point: the branch may already carry the change set, may have
+// exhausted its automatic retest, or may be held.
+var ErrUnchanged = errors.New("no publication needed")
+
+// ErrHeld reports a proposal left untouched because a do-not-merge label
+// protects it, so the branch may not carry the rendered updates.
+var ErrHeld = errors.New("the proposal is held and was left for a human")
 
 // publishBackoff bounds publication retries while GitHub catches up with the pushed branch.
 // Steps bounds the loop, so no Cap is needed: with a Cap, the last delay can end the loop
@@ -75,18 +93,30 @@ func WithWriter(out io.Writer) Option {
 	return func(options *Options) { options.out = out }
 }
 
+// WithLog sets where a run writes progress messages, separate from the receipt.
+func WithLog(log io.Writer) Option {
+	return func(options *Options) { options.log = log }
+}
+
+// WithCIReader sets where the skip decision reads check evidence.
+func WithCIReader(provider func(ctx context.Context) (CIReader, error)) Option {
+	return func(options *Options) { options.ciFor = provider }
+}
+
 // Options is the completed publication that Run executes.
 type Options struct {
 	input        Input
 	out          io.Writer
+	log          io.Writer
 	token        TokenSource
 	git          gitOps
 	publisherFor func(ctx context.Context) (Publisher, error)
+	ciFor        func(ctx context.Context) (CIReader, error)
 }
 
 // NewOptions completes the input with git and publication dependencies.
 func NewOptions(input Input, options ...Option) (*Options, error) {
-	completed := &Options{input: input, out: io.Discard}
+	completed := &Options{input: input, out: io.Discard, log: io.Discard}
 	for _, option := range options {
 		option(completed)
 	}
@@ -100,6 +130,15 @@ func NewOptions(input Input, options ...Option) (*Options, error) {
 			return nil, err
 		}
 		return newPublisher(input.HeadRepo, value, input.Actor)
+	}
+	if completed.ciFor == nil {
+		completed.ciFor = func(ctx context.Context) (CIReader, error) {
+			value, err := completed.token(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return newCIReader(input.HeadRepo, value)
+		}
 	}
 	return completed, nil
 }
@@ -162,17 +201,125 @@ func (o *Options) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	retest := false
+	contentUnchanged := false
+	if branchTip != "" && prior != nil {
+		decided, err := o.unchangedAndHealthy(ctx, head, branchTip, files, prior)
+		if err != nil {
+			return err
+		}
+		retest = decided.retest
+		contentUnchanged = decided.sameFiles
+		if decided.skip {
+			receipt := githublib.Receipt{
+				Number:   prior.Number,
+				URL:      prior.URL(o.input.HeadRepo),
+				Author:   prior.Author,
+				HeadRepo: prior.HeadRepo,
+				Base:     prior.BaseRef,
+				HeadSHA:  prior.HeadSHA,
+			}
+			if err := o.writeReceipt(receipt); err != nil {
+				return err
+			}
+			if decided.held {
+				return fmt.Errorf("%w: %w", ErrUnchanged, ErrHeld)
+			}
+			return ErrUnchanged
+		}
+	}
 	if err := o.git.push(ctx, o.input.Branch, branchTip); err != nil {
 		return err
 	}
-	request := o.publicationRequest(head, baseCommit, files, prior)
+	request := o.publicationRequest(head, baseCommit, files, prior, retest, contentUnchanged)
 	receipt, err := o.publishWithRetry(ctx, publisher, request)
 	if err != nil {
 		return fmt.Errorf("publish the pull request: %w", err)
 	}
+	return o.writeReceipt(receipt)
+}
+
+// writeReceipt emits the publication receipt as JSON.
+func (o *Options) writeReceipt(receipt githublib.Receipt) error {
 	encoder := json.NewEncoder(o.out)
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(receipt)
+}
+
+// unchangedAndHealthy reports whether the branch already holds the published
+// files and its checks are not failing. Comparing the bundle files rather than
+// the whole tree keeps a moved base from forcing a republish; Prow tests the
+// merge with the current base. Unknown evidence republishes.
+func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip string, files []string, prior *githublib.PullRequest) (decision, error) {
+	if held(prior.Labels) {
+		fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
+		return decision{skip: true, held: true}, nil
+	}
+	if err := o.git.fetch(ctx, branchTip); err != nil {
+		fmt.Fprintf(o.log, "publish: cannot fetch the branch tip %s (%v), republishing\n", branchTip, err)
+		return decision{}, nil
+	}
+	priorFiles, known := filesFromMarker(prior.Body)
+	if !known {
+		fmt.Fprintf(o.log, "publish: %s has no file history, republishing\n", o.input.Branch)
+		return decision{}, nil
+	}
+	paths := unionPaths(files, priorFiles)
+	same, err := o.git.sameFiles(ctx, branchTip, head, paths)
+	if err != nil {
+		fmt.Fprintf(o.log, "publish: cannot compare the branch files (%v), republishing\n", err)
+		return decision{}, nil
+	}
+	if !same {
+		return decision{}, nil
+	}
+	reader, err := o.ciFor(ctx)
+	if err != nil || reader == nil {
+		fmt.Fprintf(o.log, "publish: CI evidence is unavailable, republishing\n")
+		return decision{sameFiles: true}, nil
+	}
+	ci, err := reader.CI(ctx, prior.HeadSHA)
+	if err != nil {
+		fmt.Fprintf(o.log, "publish: cannot read the checks of %s (%v), republishing\n", prior.HeadSHA, err)
+		return decision{sameFiles: true}, nil
+	}
+	if failed := failingChecks(ci); len(failed) > 0 {
+		if hasHeadMarker(prior.Body, prior.HeadSHA) {
+			fmt.Fprintf(o.log, "publish: %s already retested this head, leaving it for a human: %s\n", o.input.Branch, strings.Join(failed, ", "))
+			return decision{skip: true}, nil
+		}
+		fmt.Fprintf(o.log, "publish: republishing to retest failing checks: %s\n", strings.Join(failed, ", "))
+		return decision{retest: true, sameFiles: true}, nil
+	}
+	fmt.Fprintf(o.log, "publish: %s already carries the change set with healthy checks, skipping\n", o.input.Branch)
+	return decision{skip: true, sameFiles: true}, nil
+}
+
+// failingChecks lists checks and statuses that need a retest, using the newest
+// status per context because the API returns the complete history.
+func failingChecks(ci githublib.CommitCI) []string {
+	latest := make(map[string]githublib.Status, len(ci.Statuses))
+	for _, status := range ci.Statuses {
+		// GitHub defines the status context case-insensitively.
+		key := strings.ToLower(status.Context)
+		current, seen := latest[key]
+		if !seen || status.CreatedAt > current.CreatedAt || (status.CreatedAt == current.CreatedAt && status.ID > current.ID) {
+			latest[key] = status
+		}
+	}
+	var failed []string
+	for _, status := range latest {
+		if status.State == "failure" || status.State == "error" {
+			failed = append(failed, "status/"+status.Context)
+		}
+	}
+	for _, check := range ci.Checks {
+		switch check.Conclusion {
+		case "failure", "cancelled", "timed_out", "action_required", "startup_failure":
+			failed = append(failed, "check/"+check.Name)
+		}
+	}
+	return failed
 }
 
 // publishWithRetry retries pre-write conflicts while GitHub catches up with the pushed branch.
@@ -234,6 +381,9 @@ func (o *Options) ownedProposal(ctx context.Context, publisher Publisher, branch
 	if prior.Author != o.input.Actor || !hasMarker(prior.Body, o.input.Marker) {
 		return nil, fmt.Errorf("proposal %d uses the rolling branch but is not owned by %s: %w", prior.Number, o.input.Actor, githublib.ErrConflict)
 	}
+	if prior.BaseRepo != o.input.HeadRepo || prior.BaseRef != o.input.Base {
+		return nil, fmt.Errorf("proposal %d targets %s@%s, not %s@%s: %w", prior.Number, prior.BaseRepo, prior.BaseRef, o.input.HeadRepo, o.input.Base, githublib.ErrConflict)
+	}
 	if prior.HeadSHA != branchTip {
 		return nil, fmt.Errorf("proposal %d head %s differs from branch tip %q: %w", prior.Number, prior.HeadSHA, branchTip, githublib.ErrConflict)
 	}
@@ -241,7 +391,7 @@ func (o *Options) ownedProposal(ctx context.Context, publisher Publisher, branch
 }
 
 // publicationRequest binds the pushed commit and the authorized proposal text.
-func (o *Options) publicationRequest(head, baseCommit string, files []string, prior *githublib.PullRequest) githublib.PublicationRequest {
+func (o *Options) publicationRequest(head, baseCommit string, files []string, prior *githublib.PullRequest, retest, contentUnchanged bool) githublib.PublicationRequest {
 	request := githublib.PublicationRequest{
 		HeadRepository: o.input.HeadRepo,
 		HeadRef:        o.input.Branch,
@@ -251,7 +401,7 @@ func (o *Options) publicationRequest(head, baseCommit string, files []string, pr
 		Actor:          o.input.Actor,
 		Marker:         o.input.Marker,
 		Title:          o.input.Title,
-		Body:           string(o.input.Body) + "\n" + o.input.Marker + "\n",
+		Body:           publishedBody(string(o.input.Body)+"\n"+o.input.Marker+"\n", head, files, retest || (contentUnchanged && prior != nil && hasHeadMarker(prior.Body, prior.HeadSHA))),
 		ExpectedFiles:  files,
 		ReadyForReview: true,
 	}
@@ -268,6 +418,84 @@ func (o *Options) publicationRequest(head, baseCommit string, files []string, pr
 func hasMarker(body, marker string) bool {
 	for _, line := range strings.Split(body, "\n") {
 		if line == marker {
+			return true
+		}
+	}
+	return false
+}
+
+// decision is the outcome of comparing the published files with the branch.
+type decision struct {
+	skip bool
+	// retest reports that the publication exists to rerun CI on a fresh head
+	// of unchanged, failing checks.
+	retest bool
+	held   bool
+	// sameFiles reports that the proposal files already match the render.
+	sameFiles bool
+}
+
+// publishedBody adds the optional retest head and the changed paths to the body.
+func publishedBody(body, head string, files []string, retested bool) string {
+	body = strings.TrimRight(body, "\n")
+	if retested {
+		body += "\n\n" + headMarkerPrefix + head + " -->"
+	}
+	encoded, err := json.Marshal(sortedPaths(files))
+	if err != nil {
+		// Paths are strings, so marshal cannot fail.
+		return body
+	}
+	return body + "\n\n" + filesMarkerPrefix + string(encoded) + " -->"
+}
+
+// hasHeadMarker reports whether the body records that head as retested.
+func hasHeadMarker(body, head string) bool {
+	return strings.Contains(body, headMarkerPrefix+head+" -->")
+}
+
+// filesFromMarker reads the changed paths recorded by a publication.
+func filesFromMarker(body string) ([]string, bool) {
+	start := strings.Index(body, filesMarkerPrefix)
+	if start < 0 {
+		return nil, false
+	}
+	start += len(filesMarkerPrefix)
+	end := strings.Index(body[start:], " -->")
+	if end < 0 {
+		return nil, false
+	}
+	var files []string
+	if err := json.Unmarshal([]byte(body[start:start+end]), &files); err != nil {
+		return nil, false
+	}
+	return files, true
+}
+
+// unionPaths returns the unique paths from both lists in sorted order.
+func unionPaths(first, second []string) []string {
+	seen := make(map[string]bool, len(first)+len(second))
+	for _, path := range append(append([]string{}, first...), second...) {
+		seen[path] = true
+	}
+	paths := make([]string, 0, len(seen))
+	for path := range seen {
+		paths = append(paths, path)
+	}
+	return sortedPaths(paths)
+}
+
+// sortedPaths returns a sorted copy of paths.
+func sortedPaths(paths []string) []string {
+	sorted := append([]string{}, paths...)
+	sort.Strings(sorted)
+	return sorted
+}
+
+// held reports whether a do-not-merge label protects the proposal.
+func held(labels []string) bool {
+	for _, label := range labels {
+		if strings.HasPrefix(label, "do-not-merge/") {
 			return true
 		}
 	}

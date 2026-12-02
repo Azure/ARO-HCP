@@ -190,7 +190,7 @@ func (v *ValidatedPublishOptions) Complete(_ context.Context) (*publish.Options,
 		Paths:         paths,
 		Body:          body,
 		DryRun:        v.DryRun,
-	}, publish.WithToken(token), publish.WithWriter(os.Stdout))
+	}, publish.WithToken(token), publish.WithWriter(os.Stdout), publish.WithLog(os.Stderr))
 	if err != nil {
 		return nil, err
 	}

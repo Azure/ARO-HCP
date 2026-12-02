@@ -43,9 +43,23 @@ type Renderer interface {
 	Render(ctx context.Context) error
 }
 
-// Publisher commits the change set and returns the pull request URL.
+// Outcome describes what a publication did.
+type Outcome int
+
+const (
+	// Published reports a new or updated proposal that carries the updates.
+	Published Outcome = iota
+	// Unchanged reports a proposal that already carried the rendered tree.
+	Unchanged
+	// Held reports a proposal left untouched because it is held, which may not
+	// carry the rendered updates.
+	Held
+)
+
+// Publisher commits the change set and returns the pull request URL and what
+// the publication did.
 type Publisher interface {
-	Publish(ctx context.Context, input publish.Input) (string, error)
+	Publish(ctx context.Context, input publish.Input) (url string, outcome Outcome, err error)
 }
 
 // Dependencies are the injected operations of a run. NewUpdater runs after the
@@ -136,7 +150,7 @@ func Run(ctx context.Context, request Request, deps Dependencies) (Result, error
 	}
 	body := renderBody(request, updates, now().UTC())
 
-	url, err := deps.Publisher.Publish(ctx, publish.Input{
+	url, outcome, err := deps.Publisher.Publish(ctx, publish.Input{
 		Repo:          request.Repo,
 		Base:          request.Base,
 		BaseCommit:    request.BaseCommit,
@@ -156,7 +170,20 @@ func Run(ctx context.Context, request Request, deps Dependencies) (Result, error
 		return Result{}, fmt.Errorf("publish the %s bundle: %w", request.Bundle, err)
 	}
 
-	result := Result{URL: url, Components: summary.ChangedComponents(updates), DryRun: request.DryRun}
+	result := Result{URL: url, DryRun: request.DryRun}
+	if outcome == Held {
+		// The held proposal may carry an older tree, so do not report the
+		// rendered updates as present.
+		result.NoChanges = true
+		if err := writeArtifacts(request, []summary.Update{}, url, now().UTC()); err != nil {
+			return result, fmt.Errorf("write the %s artifacts: %w", request.Bundle, err)
+		}
+		return result, nil
+	}
+	result.Components = summary.ChangedComponents(updates)
+	if outcome == Unchanged {
+		result.NoChanges = true
+	}
 	if err := writeArtifacts(request, updates, url, now().UTC()); err != nil {
 		return result, fmt.Errorf("write the %s artifacts: %w", request.Bundle, err)
 	}

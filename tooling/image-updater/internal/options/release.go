@@ -18,7 +18,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -249,7 +251,7 @@ func (v *ValidatedReleaseOptions) Complete(_ context.Context) (*CompletedRelease
 				return releaseUpdater{updater: prepared}, nil
 			},
 			Renderer:  makeRenderer{repo: v.Repo, prebuilt: v.Prebuilt},
-			Publisher: publishCommand{headRepo: v.HeadRepo, token: token},
+			Publisher: publishCommand{headRepo: v.HeadRepo, token: token, log: os.Stderr},
 		},
 	}}, nil
 }
@@ -346,31 +348,47 @@ func (m makeRenderer) Render(ctx context.Context) error {
 type publishCommand struct {
 	headRepo string
 	token    publish.TokenSource
+	log      io.Writer
 }
 
-// Publish commits the bundle and returns its pull request URL.
-func (p publishCommand) Publish(ctx context.Context, input publish.Input) (string, error) {
+// Publish commits the bundle and reports its pull request URL and outcome.
+func (p publishCommand) Publish(ctx context.Context, input publish.Input) (string, release.Outcome, error) {
 	var receipt bytes.Buffer
-	options, err := publish.NewOptions(input, publish.WithToken(p.token), publish.WithWriter(&receipt))
-	if err != nil {
-		return "", err
+	log := p.log
+	if log == nil {
+		log = os.Stderr
 	}
+	options, err := publish.NewOptions(input, publish.WithToken(p.token), publish.WithWriter(&receipt), publish.WithLog(log))
+	if err != nil {
+		return "", release.Published, err
+	}
+	outcome := release.Published
 	if err := options.Run(ctx); err != nil {
-		return "", err
+		switch {
+		case errors.Is(err, publish.ErrHeld):
+			outcome = release.Held
+		case errors.Is(err, publish.ErrUnchanged):
+			outcome = release.Unchanged
+		default:
+			return "", release.Published, err
+		}
 	}
 	if input.DryRun {
-		return "", nil
+		return "", release.Published, nil
 	}
 	var decoded struct {
 		URL string
 	}
 	if err := json.Unmarshal(receipt.Bytes(), &decoded); err != nil {
-		return "", fmt.Errorf("parse the publish receipt: %w", err)
+		return "", release.Published, fmt.Errorf("parse the publish receipt: %w", err)
 	}
 	if decoded.URL == "" {
-		return "", fmt.Errorf("publish returned no pull request URL")
+		if outcome != release.Published {
+			return "", outcome, nil
+		}
+		return "", release.Published, fmt.Errorf("publish returned no pull request URL")
 	}
-	return decoded.URL, nil
+	return decoded.URL, outcome, nil
 }
 
 // buildUpdater resolves the registry clients and YAML editors a configuration needs.
