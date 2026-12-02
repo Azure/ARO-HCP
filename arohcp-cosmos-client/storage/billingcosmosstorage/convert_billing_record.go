@@ -134,6 +134,27 @@ func billingRecordToDocument(record *billingapi.BillingRecord) (*BillingDocument
 	}, nil
 }
 
+// BillingRecordSnapshot returns the Cosmos document that record is stored as,
+// for Cosmos snapshot logs, which show documents in their stored shape. It
+// includes the ETag and "_ts", the time Cosmos DB last saved the document when
+// the record was read, because tools that read snapshot logs order a document's
+// versions by "_ts". The other Cosmos system properties, and a "ttl" set on the
+// stored document, are not part of a record, so they are not included. Callers
+// must not depend on the layout of the result: it follows the stored layout,
+// which the billing migration changes.
+func BillingRecordSnapshot(record *billingapi.BillingRecord) (any, error) {
+	if record == nil {
+		return nil, errors.New("billing record is nil")
+	}
+	doc, err := billingRecordToDocument(record)
+	if err != nil {
+		return nil, err
+	}
+	// billingRecordToDocument leaves "_ts" out, because the client never writes it.
+	doc.CosmosTimestamp = int(record.CosmosTimestamp)
+	return doc, nil
+}
+
 func copyTime(t *time.Time) *time.Time {
 	if t == nil {
 		return nil

@@ -30,8 +30,8 @@ import (
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/data/azcosmos"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
-	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/billingcosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/corecosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	operationtesting "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils/operationtesting"
@@ -39,6 +39,18 @@ import (
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
+
+// newLinkedBillingRecord returns the billing record of the cluster with the
+// given resource ID and UID.
+func newLinkedBillingRecord(t *testing.T, clusterResourceID *azcorearm.ResourceID, clusterUID string) *billingapi.BillingRecord {
+	t.Helper()
+	cluster := &coreapi.Cluster{}
+	cluster.ID = clusterResourceID
+	cluster.ServiceProviderProperties.ClusterUID = clusterUID
+	record, err := billingapi.NewBillingRecord(cluster)
+	require.NoError(t, err, "building the linked billing record")
+	return record
+}
 
 func TestDeleteCompletionUsesExplicitBillingLink(t *testing.T) {
 	for _, tc := range []struct {
@@ -73,30 +85,30 @@ func TestDeleteCompletionUsesExplicitBillingLink(t *testing.T) {
 			op.StartTime = now.Add(-30 * time.Second)
 			db, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, []any{op})
 			require.NoError(t, err)
-			indexer := cache.NewIndexer(func(obj interface{}) (string, error) { return obj.(*billingcosmosstorage.BillingDocument).ID, nil }, cache.Indexers{})
-			doc := billingcosmosstorage.NewBillingDocument("original-billing", fixture.ClusterResourceID)
+			indexer := cache.NewIndexer(cache.DeletionHandlingMetaNamespaceKeyFunc, cache.Indexers{})
+			doc := newLinkedBillingRecord(t, fixture.ClusterResourceID, "original-billing")
 			doc.DeletionTime = &cutoff
 			if tc.open {
 				doc.DeletionTime = nil
 			}
 			if tc.wrongIdentity {
-				doc.ResourceID, err = azcorearm.ParseResourceID(strings.Replace(fixture.ClusterResourceID.String(), fixture.ClusterResourceID.SubscriptionID, "different-subscription", 1))
+				doc.ClusterResourceID, err = azcorearm.ParseResourceID(strings.Replace(fixture.ClusterResourceID.String(), fixture.ClusterResourceID.SubscriptionID, "different-subscription", 1))
 				require.NoError(t, err)
 			}
 			if tc.upperCase {
-				doc.ResourceID, err = azcorearm.ParseResourceID(strings.ToUpper(fixture.ClusterResourceID.String()))
+				doc.ClusterResourceID, err = azcorearm.ParseResourceID(strings.ToUpper(fixture.ClusterResourceID.String()))
 				require.NoError(t, err)
 			}
 			if tc.wrongResource {
-				doc.ResourceID = op.OperationID
+				doc.ClusterResourceID = op.OperationID
 			}
 			if tc.nilResource {
-				doc.ResourceID = nil
+				doc.ClusterResourceID = nil
 			}
 			if !tc.missing {
 				require.NoError(t, indexer.Add(doc))
 			}
-			other := billingcosmosstorage.NewBillingDocument("other-incarnation", fixture.ClusterResourceID)
+			other := newLinkedBillingRecord(t, fixture.ClusterResourceID, "other-incarnation")
 			other.DeletionTime = &now
 			require.NoError(t, indexer.Add(other))
 			controller := &operationClusterDelete{clock: clocktesting.NewFakePassiveClock(now), resourcesDBClient: db, billingLister: corelisters.NewBillingLister(indexer)}
@@ -110,7 +122,6 @@ func TestDeleteCompletionUsesExplicitBillingLink(t *testing.T) {
 				require.NoError(t, getErr)
 				require.False(t, pending.Status.IsTerminal())
 				// The cache catches up; retry must use the recorded cutoff, not now.
-				doc.SubscriptionID = op.ExternalID.SubscriptionID
 				doc.DeletionTime = &cutoff
 				require.NoError(t, indexer.Update(doc))
 				controller.clock = clocktesting.NewFakePassiveClock(now.Add(time.Hour))
@@ -179,9 +190,9 @@ func TestDeleteCompletionRetryKeepsBillingCutoff(t *testing.T) {
 			resources, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, []any{op})
 			require.NoError(t, err)
 			cutoff := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-			doc := billingcosmosstorage.NewBillingDocument("billing", fixture.ClusterResourceID)
+			doc := newLinkedBillingRecord(t, fixture.ClusterResourceID, "billing")
 			doc.DeletionTime = &cutoff
-			indexer := cache.NewIndexer(func(obj interface{}) (string, error) { return obj.(*billingcosmosstorage.BillingDocument).ID, nil }, cache.Indexers{})
+			indexer := cache.NewIndexer(cache.DeletionHandlingMetaNamespaceKeyFunc, cache.Indexers{})
 			require.NoError(t, indexer.Add(doc))
 			controller := &operationClusterDelete{clock: clocktesting.NewFakePassiveClock(cutoff.Add(time.Hour)), resourcesDBClient: &completionWriteFailure{ResourcesDBClient: resources, afterCommit: afterCommit}, billingLister: corelisters.NewBillingLister(indexer)}
 			require.Error(t, controller.SynchronizeOperation(ctx, fixture.OperationKey()))

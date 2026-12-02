@@ -23,13 +23,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestBillingGlobalListers verifies that BillingGlobalListers exposes a billing document global lister.
+// TestBillingGlobalListers verifies that BillingGlobalListers exposes a billing record global lister.
 func TestBillingGlobalListers(t *testing.T) {
 	gl := &cosmosBillingGlobalListers{
 		billing: nil,
 	}
-	lister := gl.BillingDocs()
-	require.NotNil(t, lister, "BillingDocs() should return a non-nil cosmosstorageutils.GlobalLister")
+	lister := gl.BillingRecords()
+	require.NotNil(t, lister, "BillingRecords() should return a non-nil cosmosstorageutils.GlobalLister")
 }
 
 func TestOrphanedSinceSerialization(t *testing.T) {

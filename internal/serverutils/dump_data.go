@@ -223,7 +223,7 @@ func DumpBillingToLogger(ctx context.Context, resourcesDBClient corecosmosstorag
 		return nil
 	}
 
-	billingDoc, err := billingDBClient.BillingDocs(resourceID.SubscriptionID).GetByID(ctx, clusterUID)
+	billingRecord, err := billingDBClient.BillingRecords(resourceID.SubscriptionID).Get(ctx, clusterUID)
 	if cosmosstorageutils.IsNotFoundError(err) {
 		return nil
 	}
@@ -231,11 +231,16 @@ func DumpBillingToLogger(ctx context.Context, resourcesDBClient corecosmosstorag
 		return utils.TrackError(err)
 	}
 
-	logger.Info(fmt.Sprintf("dumping billing document for resourceID %v", billingDoc.ResourceID),
+	// The dump shows the document in its stored layout, like other Cosmos snapshots.
+	snapshot, err := billingcosmosstorage.BillingRecordSnapshot(billingRecord)
+	if err != nil {
+		return utils.TrackError(err)
+	}
+	logger.Info(fmt.Sprintf("dumping billing document for resourceID %v", billingRecord.ClusterResourceID),
 		"snapshotType", "cosmos",
-		"currentResourceID", billingDoc.ResourceID.String(),
-		"objectMetadata", metadataapihelpers.ObjectMetadataForResourceID("billing", billingDoc.ResourceID),
-		"content", billingDoc,
+		"currentResourceID", billingRecord.ClusterResourceID.String(),
+		"objectMetadata", metadataapihelpers.ObjectMetadataForResourceID("billing", billingRecord.ClusterResourceID),
+		"content", snapshot,
 	)
 
 	return nil

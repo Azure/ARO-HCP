@@ -65,3 +65,34 @@ func TestNewBillingRecordResourceIDRejectsInvalidClusters(t *testing.T) {
 		})
 	}
 }
+
+func TestNewBillingRecord(t *testing.T) {
+	cluster := newTestCluster(t, "/subscriptions/SUB-1/resourceGroups/rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/my-cluster", "cluster-uid")
+
+	record, err := NewBillingRecord(cluster)
+	require.NoError(t, err, "creating the record of a valid cluster")
+	require.Empty(t, cmp.Diff("/subscriptions/SUB-1/providers/Microsoft.RedHatOpenShift/billingRecords/cluster-uid", record.ResourceID.String()), "the record ID must keep the subscription's letter case and be named by the UID")
+	require.Same(t, cluster.ID, record.ClusterResourceID, "the record must hold the cluster's own resource ID")
+	require.Empty(t, cmp.Diff("sub-1", record.GetPartitionKey()), "the partition key must be the lowercased subscription ID")
+
+	_, err = NewBillingRecord(nil)
+	require.ErrorContains(t, err, "cluster is nil", "a nil cluster must be refused")
+	_, err = NewBillingRecord(newTestCluster(t, testClusterResourceID, ""))
+	require.ErrorContains(t, err, "cluster UID is empty", "a cluster without a UID must be refused")
+}
+
+// Informers key billing records by their lowercased name, the Cosmos document
+// ID, and use the ETag to tell a changed record from an unchanged relist.
+func TestBillingRecordObjectMeta(t *testing.T) {
+	resourceID, err := NewBillingRecordResourceID(newTestCluster(t, testClusterResourceID, "Cluster-UID"))
+	require.NoError(t, err, "building the record ID")
+	record := &BillingRecord{}
+	record.ResourceID = resourceID
+	record.CosmosETag = "etag-1"
+
+	meta := record.GetObjectMeta()
+	require.Empty(t, cmp.Diff("cluster-uid", meta.GetName()), "informers must key the record by its lowercased name")
+	require.Empty(t, cmp.Diff("etag-1", meta.GetResourceVersion()), "informers must version the record by its ETag")
+
+	require.Empty(t, (&BillingRecord{}).GetObjectMeta().GetName(), "a record without a resource ID has no key")
+}

@@ -203,6 +203,34 @@ func TestStoredRecordResourceIDRejectsInvalidKeys(t *testing.T) {
 	}
 }
 
+// Snapshot logs must keep showing billing documents as stored, because
+// queries over the Cosmos snapshot table read their stored field names. That
+// includes "_ts": must-gather drops snapshot rows without it.
+func TestBillingRecordSnapshotIsTheStoredDocument(t *testing.T) {
+	stored := testBillingDocument(t, "uid-1")
+	stored.DeletionTime = ptrTime(time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC))
+	require.NotZero(t, stored.CosmosTimestamp, "the stored document must have a _ts for this test")
+	record, err := billingDocumentToRecord(stored)
+	require.NoError(t, err, "converting the stored document to a record")
+
+	snapshot, err := BillingRecordSnapshot(record)
+	require.NoError(t, err, "building the record's snapshot")
+	want, err := json.Marshal(stored)
+	require.NoError(t, err, "encoding the stored document")
+	got, err := json.Marshal(snapshot)
+	require.NoError(t, err, "encoding the snapshot")
+	requireEqualJSON(t, string(want), string(got), "the snapshot must be the document exactly as stored")
+
+	_, err = BillingRecordSnapshot(nil)
+	require.ErrorContains(t, err, "billing record is nil", "a nil record must be refused")
+	_, err = BillingRecordSnapshot(&billingapi.BillingRecord{})
+	require.ErrorContains(t, err, "billing record has no resource ID", "a record without a resource ID must be refused")
+}
+
+func ptrTime(t time.Time) *time.Time {
+	return &t
+}
+
 // requireEqualJSON fails the test with the difference between two JSON
 // documents, ignoring formatting and key order.
 func requireEqualJSON(t *testing.T, want, got, msg string) {

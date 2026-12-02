@@ -15,12 +15,46 @@
 package billingapi
 
 import (
+	"strings"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-var _ runtime.Object = &BillingRecord{}
+var (
+	_ runtime.Object            = &BillingRecord{}
+	_ metav1.ObjectMetaAccessor = &BillingRecord{}
+)
 
 func (o *BillingRecord) GetObjectKind() schema.ObjectKind {
 	return schema.EmptyObjectKind
+}
+
+// GetObjectMeta returns metadata that lets Kubernetes informer machinery key a
+// billing record by its name, which is its Cosmos document ID.
+func (o *BillingRecord) GetObjectMeta() metav1.Object {
+	om := &metav1.ObjectMeta{}
+	if o.ResourceID != nil {
+		om.Name = strings.ToLower(o.ResourceID.Name)
+	}
+	// Billing documents store no instance version, so informers use the ETag
+	// to tell a changed record from an unchanged relist.
+	om.ResourceVersion = string(o.CosmosETag)
+	return om
+}
+
+// BillingRecordList is a list of billing records compatible with
+// runtime.Object for use with Kubernetes informer machinery.
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+type BillingRecordList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []BillingRecord `json:"items"`
+}
+
+var _ runtime.Object = &BillingRecordList{}
+
+func (l *BillingRecordList) GetObjectKind() schema.ObjectKind {
+	return &l.TypeMeta
 }
