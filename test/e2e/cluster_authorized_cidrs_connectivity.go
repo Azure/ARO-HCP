@@ -18,6 +18,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -484,11 +485,23 @@ func parseUnavailableResources(output string, skip ...string) []string {
 // unavailableOperatorNames extracts operator names from the gate command's
 // output, which contains one "name:status" line per operator whose Available
 // condition is not True (healthy operators are filtered out on the VM).
+//
+// Only lines that match the expected "name:status" shape and carry a valid
+// Kubernetes resource name are accepted: the names are interpolated into a
+// shell command by collectUnavailableOperatorConditions, so anything malformed
+// is dropped here rather than passed through.
+var operatorNamePattern = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?$`)
+
 func unavailableOperatorNames(output string) []string {
 	var names []string
 	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			names = append(names, strings.SplitN(line, ":", 2)[0])
+		line = strings.TrimSpace(line)
+		parts := strings.SplitN(line, ":", 2)
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			continue
+		}
+		if operatorNamePattern.MatchString(parts[0]) {
+			names = append(names, parts[0])
 		}
 	}
 	return names
@@ -514,6 +527,11 @@ func unavailableOperatorNames(output string) []string {
 // some or all queries fail. The combined output is bounded well under the 4KB
 // run-command output limit because condition messages are emitted verbatim and
 // can be long; the original byte count is reported when truncation occurs.
+//
+// operatorNames are interpolated into the shell script unquoted; this is safe
+// because unavailableOperatorNames only returns strings matching the
+// Kubernetes resource name charset. Temporary files are created with mktemp so
+// concurrent run-command invocations on the same VM cannot collide.
 func collectUnavailableOperatorConditions(
 	ctx context.Context,
 	tc interface {
@@ -529,7 +547,7 @@ func collectUnavailableOperatorConditions(
 
 	const maxConditionBytes = 3500
 	script := fmt.Sprintf(
-		`echo '%s' | base64 -d > /tmp/kubeconfig; : > /tmp/co-conditions; for op in %s; do echo "=== $op ===" >> /tmp/co-conditions; out=$(kubectl --kubeconfig=/tmp/kubeconfig get clusteroperators "$op" -o jsonpath='{range .status.conditions[*]}  {.type}={.status} reason={.reason} message={.message}{"\n"}{end}' 2>&1); if [ $? -ne 0 ]; then echo "  (kubectl get clusteroperators $op failed: $out)" >> /tmp/co-conditions; else printf '%%s\n' "$out" >> /tmp/co-conditions; fi; done; bytes=$(wc -c < /tmp/co-conditions); if [ "$bytes" -gt %[3]d ]; then echo "(truncated from $bytes bytes)"; head -c %[3]d /tmp/co-conditions; else cat /tmp/co-conditions; fi`,
+		`kf=$(mktemp) && co=$(mktemp) && trap 'rm -f "$kf" "$co"' EXIT && echo '%s' | base64 -d > "$kf"; : > "$co"; for op in %s; do echo "=== $op ===" >> "$co"; out=$(kubectl --kubeconfig="$kf" get clusteroperators "$op" -o jsonpath='{range .status.conditions[*]}  {.type}={.status} reason={.reason} message={.message}{"\n"}{end}' 2>&1); if [ $? -ne 0 ]; then echo "  (kubectl get clusteroperators $op failed: $out)" >> "$co"; else printf '%%s\n' "$out" >> "$co"; fi; done; bytes=$(wc -c < "$co"); if [ "$bytes" -gt %[3]d ]; then echo "(truncated from $bytes bytes)"; head -c %[3]d "$co"; else cat "$co"; fi`,
 		kubeconfigB64,
 		strings.Join(operatorNames, " "),
 		maxConditionBytes,
