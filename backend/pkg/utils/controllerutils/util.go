@@ -27,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/cache"
 
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 
@@ -53,6 +54,7 @@ type Controller interface {
 // watching controller. With no interests registered, all events are accepted.
 type WatchingController interface {
 	Controller
+	AddCacheSyncs(...cache.InformerSynced)
 	AddInterestingResource(resourceType azcorearm.ResourceType, resourceName string)
 	// QueueForChildInformers maps direct child events (including deletion) to
 	// this controller's owner key, respecting its resource-interest filter.

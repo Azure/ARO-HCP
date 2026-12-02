@@ -176,8 +176,32 @@ type ServiceProviderClusterPinnedVersion struct {
 	UntilExactVersion *semver.Version `json:"untilExactVersion,omitempty"`
 }
 
+// FiringAlert records an alert that Azure Monitor reported as firing for this cluster.
+type FiringAlert struct {
+	// AlertResourceID identifies the fired Azure Monitor alert instance.
+	// Written by: HCPAlertEpisodes
+	AlertResourceID *azcorearm.ResourceID `json:"alertResourceID"`
+	// AlertName is the value of the Prometheus alertname label.
+	// Written by: HCPAlertEpisodes
+	AlertName string `json:"alertName"`
+	// FiredAt is the time Azure Monitor reports the alert started firing, truncated to seconds.
+	// Written by: HCPAlertEpisodes
+	FiredAt metav1.Time `json:"firedAt"`
+}
+
+// ServiceProviderClusterAlertStatus contains the known alerts for this cluster.
+type ServiceProviderClusterAlertStatus struct {
+	// Firing lists the alerts that are firing for this cluster, limited to the 100 that fired
+	// most recently. It is empty when none are firing and also before the first observation.
+	// Written by: HCPAlertEpisodes
+	Firing []FiringAlert `json:"firing,omitempty"`
+}
+
 // ServiceProviderClusterStatus contains the observed state of the cluster.
 type ServiceProviderClusterStatus struct {
+	// Alerts contains the known alerts for this cluster.
+	Alerts ServiceProviderClusterAlertStatus `json:"alerts,omitempty"`
+
 	// Conditions are the top-level ServiceProviderCluster status conditions.
 	// Each Condition Type represents a condition and it should be unique among all conditions.
 	// +optional

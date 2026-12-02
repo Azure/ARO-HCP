@@ -36,6 +36,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosclient"
 	"github.com/Azure/ARO-HCP/backend/pkg/app"
 	azureclient "github.com/Azure/ARO-HCP/backend/pkg/azure/client"
+	"github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/alertepisodes"
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/backups"
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/controllerconfig"
 	internalazure "github.com/Azure/ARO-HCP/internal/azure"
@@ -475,6 +476,8 @@ func (f *BackendRootCmdFlags) ToBackendOptions(ctx context.Context, cmd *cobra.C
 		return nil, utils.TrackError(fmt.Errorf("failed to create backend identity azure clients: %w", err))
 	}
 
+	alertEpisodesCachedReader := alertepisodes.NewCachedReader(backendIdentityAzureClients.Kusto, azureConfig.AzureRuntimeConfig.Kusto.MonitoringEventsDatabase, f.AzureLocation, azureConfig.AzureRuntimeConfig.HCPAzureMonitorWorkspaceID.String(), legacyregistry.Registerer())
+
 	backendIdentityAzureCachedReaders, err := app.NewBackendIdentityAzureCachedReaders(ctx, backendIdentityAzureClients)
 	if err != nil {
 		return nil, utils.TrackError(fmt.Errorf("failed to create backend identity azure cached readers: %w", err))
@@ -604,6 +607,7 @@ func (f *BackendRootCmdFlags) ToBackendOptions(ctx context.Context, cmd *cobra.C
 	}
 
 	backendOptions := &app.BackendOptions{
+		AlertEpisodesCachedReader:          alertEpisodesCachedReader,
 		AppShortDescriptionName:            cmd.Short,
 		AppVersion:                         cmd.Version,
 		AzureLocation:                      f.AzureLocation,
