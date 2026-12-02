@@ -289,15 +289,17 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, headTree, branchTip s
 func failingChecks(ci githublib.CommitCI) []string {
 	latest := make(map[string]githublib.Status, len(ci.Statuses))
 	for _, status := range ci.Statuses {
-		current, seen := latest[status.Context]
+		// GitHub defines the status context case-insensitively.
+		key := strings.ToLower(status.Context)
+		current, seen := latest[key]
 		if !seen || status.CreatedAt > current.CreatedAt || (status.CreatedAt == current.CreatedAt && status.ID > current.ID) {
-			latest[status.Context] = status
+			latest[key] = status
 		}
 	}
 	var failed []string
-	for context, status := range latest {
+	for _, status := range latest {
 		if status.State == "failure" || status.State == "error" {
-			failed = append(failed, "status/"+context)
+			failed = append(failed, "status/"+status.Context)
 		}
 	}
 	for _, check := range ci.Checks {
