@@ -249,21 +249,50 @@ func TestOperationLifecycleMetricsHandler_SubscriptionType(t *testing.T) {
 		subscriptionID string
 		prefixes       []string
 		expected       string
+		expectedKnown  bool
 	}{
-		{"sub-foo", prefixes, "internal"},
-		{"sub-bar", prefixes, "internal"},
-		{"sub-customer", prefixes, "customer"},
-		{"sub-nilquota", prefixes, "customer"},
-		{"sub-nilprops", prefixes, "customer"},
-		{"sub-missing", prefixes, "customer"},
-		{"sub-foo", nil, "customer"},
+		{"sub-foo", prefixes, "internal", true},
+		{"sub-bar", prefixes, "internal", true},
+		{"sub-customer", prefixes, "customer", true},
+		{"sub-nilquota", prefixes, "customer", true},
+		{"sub-nilprops", prefixes, "customer", true},
+		{"sub-missing", prefixes, "customer", false},
+		{"sub-foo", nil, "customer", true},
+		{"sub-missing", nil, "customer", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.subscriptionID+"/"+tt.expected, func(t *testing.T) {
 			handler, _ := newTestLifecycleHandler(t, subscriptions, tt.prefixes)
-			require.Equal(t, tt.expected, handler.subscriptionTypeMetricLabel(context.Background(), tt.subscriptionID))
+			label, known := handler.subscriptionTypeMetricLabel(context.Background(), tt.subscriptionID)
+			require.Equal(t, tt.expected, label)
+			require.Equal(t, tt.expectedKnown, known)
 		})
 	}
+}
+
+func TestOperationLifecycleMetricsHandler_DefersUntilSubscriptionCached(t *testing.T) {
+	subscriptions := map[string]*coreapi.Subscription{}
+	handler, _ := newTestLifecycleHandler(t, subscriptions, []string{"FooOffer_"})
+
+	accepted := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateAccepted, testClusterExternalID, afterLeader, afterLeader)
+	handler.Sync(context.Background(), accepted)
+	require.Equal(t, 0.0, startedValue(handler, "create", "internal"))
+	require.Equal(t, 0.0, startedValue(handler, "create", "customer"))
+
+	subscriptions["sub-1"] = subscriptionWithQuotaID(ptrTo("FooOffer_2014-09-01"))
+	handler.Sync(context.Background(), accepted)
+	require.Equal(t, 1.0, startedValue(handler, "create", "internal"))
+	require.Equal(t, 0.0, startedValue(handler, "create", "customer"))
+}
+
+func TestOperationLifecycleMetricsHandler_TerminalFallsBackWhenSubscriptionMissing(t *testing.T) {
+	handler, _ := newTestLifecycleHandler(t, nil, []string{"FooOffer_"})
+	op := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateFailed, testClusterExternalID, afterLeader, afterLeader.Add(time.Minute))
+
+	handler.Sync(context.Background(), op)
+
+	require.Equal(t, 1.0, startedValue(handler, "create", "customer"))
+	require.Equal(t, 1.0, totalValue(handler, "create", "failed", "customer"))
 }
 
 func TestOperationLifecycleMetricsHandler_LabelsAreLowercase(t *testing.T) {
