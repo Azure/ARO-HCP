@@ -10,7 +10,7 @@ require (
 	github.com/Azure/ARO-Tools/tools/cmdutils v0.0.0-20261119152653-bc31149d518c
 	github.com/Azure/ARO-Tools/tools/grafanactl v0.0.0-20261119152653-bc31149d518c
 	github.com/Azure/ARO-Tools/tools/helm v0.0.0-20261119152653-bc31149d518c
-	github.com/Azure/ARO-Tools/tools/istio-upgrade v0.0.0-20261119152653-bc31149d518c
+	github.com/Azure/ARO-Tools/tools/istio-upgrade v0.0.0-20261201050613-8ebed72b4e60
 	github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261119152653-bc31149d518c
 	github.com/Azure/ARO-Tools/tools/prow-job-executor v0.0.0-20261119152653-bc31149d518c
 	github.com/Azure/ARO-Tools/tools/registration v0.0.0-20261119152653-bc31149d518c
@@ -326,3 +326,5 @@ require (
 )
 
 replace github.com/go-echarts/go-echarts/v2 => github.com/stevekuznetsov/go-echarts/v2 v2.0.0-20251106144453-30c025b42a65
+
+replace github.com/Azure/ARO-Tools/tools/istio-upgrade => github.com/trevorwilliams2025/ARO-Tools/tools/istio-upgrade v0.0.0-20261201050613-8ebed72b4e60

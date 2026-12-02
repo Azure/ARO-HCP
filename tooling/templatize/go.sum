@@ -79,8 +79,6 @@ github.com/Azure/ARO-Tools/tools/grafanactl v0.0.0-20261119152653-bc31149d518c h
 github.com/Azure/ARO-Tools/tools/grafanactl v0.0.0-20261119152653-bc31149d518c/go.mod h1:UIkeuBd553++TX5b1miwLA+pgHrWX0rXqlvWUsRaAWg=
 github.com/Azure/ARO-Tools/tools/helm v0.0.0-20261119152653-bc31149d518c h1:DfBV5XW+LB7hiUjVfX5Vt0RdU9juevvI2Ad92mK23SE=
 github.com/Azure/ARO-Tools/tools/helm v0.0.0-20261119152653-bc31149d518c/go.mod h1:f8Y6Wc4LEuLQUzQcpPUNpCosuErnoDjAdWNZt+sqFcE=
-github.com/Azure/ARO-Tools/tools/istio-upgrade v0.0.0-20261119152653-bc31149d518c h1:gyUb430T+Gd1ncEXLjbIuB5Maq5+ws5Una2GzGwbEAw=
-github.com/Azure/ARO-Tools/tools/istio-upgrade v0.0.0-20261119152653-bc31149d518c/go.mod h1:/JnKmEAasDQDPLrxQHmK/MszEm+N7/GCK3iy2TT66Qg=
 github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261119152653-bc31149d518c h1:OkMTkjNflcVNqbZ3m2tcs6hYSVJI2M8U/hPbNPpiuSw=
 github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261119152653-bc31149d518c/go.mod h1:IMujSw3fzwUPqJ2fF3b8FISvoeBNydGISZiYyxtCl/4=
 github.com/Azure/ARO-Tools/tools/prow-job-executor v0.0.0-20261119152653-bc31149d518c h1:o2MIDdzwb+u/8WPH5LdDfpeA/gGY+zrdtocfWVGB1Mw=
@@ -851,6 +849,8 @@ github.com/tetratelabs/wazero v1.11.0 h1:+gKemEuKCTevU4d7ZTzlsvgd1uaToIDtlQlmNbw
 github.com/tetratelabs/wazero v1.11.0/go.mod h1:eV28rsN8Q+xwjogd7f4/Pp4xFxO7uOGbLcD/LzB1wiU=
 github.com/tj/assert v0.0.3 h1:Df/BlaZ20mq6kuai7f5z2TvPFiwC3xaWJSDQNiIS3Rk=
 github.com/tj/assert v0.0.3/go.mod h1:Ne6X72Q+TB1AteidzQncjw9PabbMp4PBMZ1k+vd1Pvk=
+github.com/trevorwilliams2025/ARO-Tools/tools/istio-upgrade v0.0.0-20261201050613-8ebed72b4e60 h1:f1J0zItmYnoZ8Ytj+9wHd/daXLH8HY8mfPk1eS48js8=
+github.com/trevorwilliams2025/ARO-Tools/tools/istio-upgrade v0.0.0-20261201050613-8ebed72b4e60/go.mod h1:/JnKmEAasDQDPLrxQHmK/MszEm+N7/GCK3iy2TT66Qg=
 github.com/trivago/tgo v1.0.7 h1:uaWH/XIy9aWYWpjm2CU3RpcqZXmX2ysQ9/Go+d9gyrM=
 github.com/trivago/tgo v1.0.7/go.mod h1:w4dpD+3tzNIIiIfkWWa85w5/B77tlvdZckQ+6PkFnhc=
 github.com/x448/float16 v0.8.4 h1:qLwI1I70+NjRFUR3zs1JPUCgaCXSh3SW62uAKT1mSBM=

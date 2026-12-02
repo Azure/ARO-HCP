@@ -19,15 +19,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/go-logr/logr"
 	"golang.org/x/sync/errgroup"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/utils/ptr"
@@ -45,7 +50,7 @@ type MeshNamespace struct {
 
 func UpdateMeshNamespaceLabels(ctx context.Context, kubeClient *KubeClient, newRevision string) (int, error) {
 	logger := logr.FromContextOrDiscard(ctx).WithName("namespace-labels")
-	namespaces, err := kubeClient.GetMeshNamespaces(ctx)
+	namespaces, err := getMeshNamespacesWithRetry(ctx, kubeClient)
 	if err != nil {
 		return 0, err
 	}
@@ -220,7 +225,7 @@ func migrateWorkloads(ctx context.Context, kubeClient *KubeClient, opts UpgradeO
 const namespaceConcurrencyLimit = 10
 
 func ExecuteRestartAllNamespaces(ctx context.Context, kubeClient *KubeClient, targetRevision string) ([]RestartResult, error) {
-	namespaces, err := kubeClient.GetMeshNamespaces(ctx)
+	namespaces, err := getMeshNamespacesWithRetry(ctx, kubeClient)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list mesh namespaces for restart: %w", err)
 	}
@@ -461,8 +466,67 @@ func listRunningPodsWithSidecar(ctx context.Context, kubeClient *KubeClient, nam
 	return result, nil
 }
 
+// The namespace list does no real work, so it gets a short budget of its own rather
+// than RolloutTimeout, which would eat into the 60-minute overall upgrade timeout.
+// Both are mutated by tests; tests in this package must not use t.Parallel().
+var (
+	namespaceListRetryTimeout = 1 * time.Minute
+	namespaceListPollInterval = 5 * time.Second
+)
+
+// transientLogDedup logs a transient error once while the same call site and reason
+// recur on consecutive polls; reset() on a clean poll re-arms it.
+type transientLogDedup struct {
+	lastMsg, lastReason string
+}
+
+func (d *transientLogDedup) log(logger logr.Logger, msg, reason string, err error) {
+	if msg != d.lastMsg || reason != d.lastReason {
+		logger.Info(msg, "reason", reason, "err", err)
+		d.lastMsg, d.lastReason = msg, reason
+	}
+}
+
+func (d *transientLogDedup) reset() {
+	d.lastMsg, d.lastReason = "", ""
+}
+
+func getMeshNamespacesWithRetry(ctx context.Context, kubeClient *KubeClient) ([]MeshNamespace, error) {
+	logger := logr.FromContextOrDiscard(ctx).WithName("mesh-namespaces")
+	var namespaces []MeshNamespace
+	var lastErr error
+	var logDedup transientLogDedup
+	parent := ctx
+	err := wait.PollUntilContextTimeout(ctx, namespaceListPollInterval, namespaceListRetryTimeout, true, func(ctx context.Context) (bool, error) {
+		ns, err := kubeClient.GetMeshNamespaces(ctx)
+		if err != nil {
+			reason, ok := transientKubeAPIReason(parent, err)
+			if !ok {
+				return false, err
+			}
+			// Don't record an attempt cut off by this poll's own budget; the loop reports the timeout.
+			if ctx.Err() == nil {
+				lastErr = err
+				logDedup.log(logger, "transient error listing mesh namespaces; will retry", reason, err)
+			}
+			return false, nil
+		}
+		namespaces = ns
+		return true, nil
+	})
+	if err != nil {
+		// Attach lastErr only when this budget ran out; permanent errors and the caller's
+		// own timeout pass through unwrapped.
+		if lastErr != nil && wait.Interrupted(err) && parent.Err() == nil {
+			return nil, fmt.Errorf("gave up retrying mesh namespace list: %w (last error: %v)", err, lastErr)
+		}
+		return nil, err
+	}
+	return namespaces, nil
+}
+
 func WaitForRolloutAllNamespaces(ctx context.Context, kubeClient *KubeClient, timeout, pollInterval time.Duration) error {
-	namespaces, err := kubeClient.GetMeshNamespaces(ctx)
+	namespaces, err := getMeshNamespacesWithRetry(ctx, kubeClient)
 	if err != nil {
 		return fmt.Errorf("failed to get mesh namespaces: %w", err)
 	}
@@ -495,17 +559,65 @@ func checkWorkloadPending(kind, name string, desired, updated, ready int32, gene
 	return ""
 }
 
+// transientKubeAPIReason returns a stable dedup label (transport error text embeds the
+// ephemeral port) for retryable apiserver failures. Transport errors are allowlisted so
+// x509, DNS and credential errors fail fast.
+func transientKubeAPIReason(ctx context.Context, err error) (reason string, transient bool) {
+	if ctx.Err() != nil {
+		return "", false
+	}
+	if apierrors.IsTimeout(err) ||
+		apierrors.IsServerTimeout(err) ||
+		apierrors.IsTooManyRequests(err) ||
+		apierrors.IsServiceUnavailable(err) ||
+		apierrors.IsInternalError(err) {
+		return string(apierrors.ReasonForError(err)), true
+	}
+	switch {
+	case errors.Is(err, syscall.ECONNRESET):
+		return "connection-reset", true
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection-refused", true
+	// client-go wraps body-read EOFs with %w, which IsProbableEOF doesn't unwrap.
+	case errors.Is(err, io.ErrUnexpectedEOF), utilnet.IsProbableEOF(err):
+		return "eof", true
+	// net/http's http2 connection-lost error is unexported.
+	case strings.Contains(err.Error(), "http2: client connection lost"):
+		return "http2-connection-lost", true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "net-timeout", true
+	}
+	return "", false
+}
+
 func WaitForRollout(ctx context.Context, kubeClient *KubeClient, namespace string, timeout, pollInterval time.Duration) error {
 	logger := logr.FromContextOrDiscard(ctx).WithName("rollout-wait").WithValues("namespace", namespace)
 	var lastPending string
+	var lastTransientErr error
+	var logDedup transientLogDedup
 	waited := false
 
+	logTransientErr := func(msg, reason string, err error) {
+		lastTransientErr = err
+		logDedup.log(logger, msg, reason, err)
+	}
+
+	parent := ctx
 	err := wait.PollUntilContextTimeout(ctx, pollInterval, timeout, true, func(ctx context.Context) (bool, error) {
 		var pending []string
 
 		deps, err := kubeClient.client.AppsV1().Deployments(namespace).List(ctx, metav1.ListOptions{})
 		if err != nil {
-			return false, fmt.Errorf("failed to list deployments: %w", err)
+			reason, ok := transientKubeAPIReason(parent, err)
+			if !ok {
+				return false, fmt.Errorf("failed to list deployments: %w", err)
+			}
+			if ctx.Err() == nil { // see getMeshNamespacesWithRetry
+				logTransientErr("transient error listing deployments; will retry", reason, err)
+			}
+			return false, nil
 		}
 		for _, d := range deps.Items {
 			if d.Spec.Template.Annotations["sidecar.istio.io/inject"] == "false" {
@@ -519,7 +631,14 @@ func WaitForRollout(ctx context.Context, kubeClient *KubeClient, namespace strin
 
 		sts, err := kubeClient.client.AppsV1().StatefulSets(namespace).List(ctx, metav1.ListOptions{})
 		if err != nil {
-			return false, fmt.Errorf("failed to list statefulsets: %w", err)
+			reason, ok := transientKubeAPIReason(parent, err)
+			if !ok {
+				return false, fmt.Errorf("failed to list statefulsets: %w", err)
+			}
+			if ctx.Err() == nil { // see getMeshNamespacesWithRetry
+				logTransientErr("transient error listing statefulsets; will retry", reason, err)
+			}
+			return false, nil
 		}
 		for _, s := range sts.Items {
 			if s.Spec.Template.Annotations["sidecar.istio.io/inject"] == "false" {
@@ -533,7 +652,14 @@ func WaitForRollout(ctx context.Context, kubeClient *KubeClient, namespace strin
 
 		dss, err := kubeClient.client.AppsV1().DaemonSets(namespace).List(ctx, metav1.ListOptions{})
 		if err != nil {
-			return false, fmt.Errorf("failed to list daemonsets: %w", err)
+			reason, ok := transientKubeAPIReason(parent, err)
+			if !ok {
+				return false, fmt.Errorf("failed to list daemonsets: %w", err)
+			}
+			if ctx.Err() == nil { // see getMeshNamespacesWithRetry
+				logTransientErr("transient error listing daemonsets; will retry", reason, err)
+			}
+			return false, nil
 		}
 		for _, ds := range dss.Items {
 			if ds.Spec.Template.Annotations["sidecar.istio.io/inject"] == "false" {
@@ -543,6 +669,9 @@ func WaitForRollout(ctx context.Context, kubeClient *KubeClient, namespace strin
 				pending = append(pending, p)
 			}
 		}
+
+		lastTransientErr = nil
+		logDedup.reset()
 
 		if len(pending) == 0 {
 			if waited {
@@ -560,7 +689,14 @@ func WaitForRollout(ctx context.Context, kubeClient *KubeClient, namespace strin
 		return false, nil
 	})
 	if err != nil {
-		return fmt.Errorf("rollout did not converge in %s: %w", namespace, err)
+		pendingDesc := "workload state never observed"
+		if lastPending != "" {
+			pendingDesc = fmt.Sprintf("pending=[%s]", lastPending)
+		}
+		if lastTransientErr != nil && parent.Err() == nil {
+			return fmt.Errorf("rollout did not converge in %s: %s: %w (last error: %v)", namespace, pendingDesc, err, lastTransientErr)
+		}
+		return fmt.Errorf("rollout did not converge in %s: %s: %w", namespace, pendingDesc, err)
 	}
 	return nil
 }

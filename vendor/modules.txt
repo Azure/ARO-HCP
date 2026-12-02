@@ -146,7 +146,7 @@ github.com/Azure/ARO-Tools/tools/grafanactl/internal/grafana
 # github.com/Azure/ARO-Tools/tools/helm v0.0.0-20261119152653-bc31149d518c
 ## explicit; go 1.25.0
 github.com/Azure/ARO-Tools/tools/helm
-# github.com/Azure/ARO-Tools/tools/istio-upgrade v0.0.0-20261119152653-bc31149d518c
+# github.com/Azure/ARO-Tools/tools/istio-upgrade v0.0.0-20261201050613-8ebed72b4e60 => github.com/trevorwilliams2025/ARO-Tools/tools/istio-upgrade v0.0.0-20261201050613-8ebed72b4e60
 ## explicit; go 1.25.0
 github.com/Azure/ARO-Tools/tools/istio-upgrade/pkg/istio
 # github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261119152653-bc31149d518c
@@ -4283,6 +4283,7 @@ sigs.k8s.io/structured-merge-diff/v6/value
 sigs.k8s.io/yaml
 sigs.k8s.io/yaml/goyaml.v3
 sigs.k8s.io/yaml/kyaml
+# github.com/Azure/ARO-Tools/tools/istio-upgrade => github.com/trevorwilliams2025/ARO-Tools/tools/istio-upgrade v0.0.0-20261201050613-8ebed72b4e60
 # github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp => ./test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp
 # github.com/Azure/ARO-HCP/test/sdk/v20251223preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp => ./test/sdk/v20251223preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp
 # github.com/Azure/ARO-HCP/test/sdk/v20260630preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp => ./test/sdk/v20260630preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp
