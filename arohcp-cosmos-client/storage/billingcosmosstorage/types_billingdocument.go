@@ -35,8 +35,8 @@ type BillingDocument struct {
 
 	// The cluster creation time represents the time when the cluster was provisioned successfully
 	CreationTime time.Time `json:"creationTime,omitempty"`
-	// The successful cluster DELETE operation's endTime for normal deletion.
-	// Legacy deletion and orphan cleanup may have independently recorded cutoffs.
+	// The cluster deletion cutoff, also exposed as endTime by DELETE operations
+	// that captured an explicit link to this document when they were created.
 	// Written by: ClusterDeletionController, OrphanedBillingCleanup
 	DeletionTime *time.Time `json:"deletionTime,omitempty"`
 	// OrphanedSince is the first observation of an unreferenced billing record,
