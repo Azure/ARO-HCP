@@ -84,6 +84,7 @@ type gitRecorder struct {
 	branchTip    string
 	trees        map[string]string
 	filesEqual   *bool
+	differing    []string
 	fetched      []string
 	pushes       []string
 	pushExpected []string
@@ -111,7 +112,14 @@ func (r *gitRecorder) ops() gitOps {
 			}
 			return r.branchTip, r.err
 		},
-		sameFiles: func(_ context.Context, from, to string, _ []string) (bool, error) {
+		sameFiles: func(_ context.Context, from, to string, paths []string) (bool, error) {
+			for _, path := range paths {
+				for _, differences := range r.differing {
+					if path == differences {
+						return false, r.err
+					}
+				}
+			}
 			if r.filesEqual != nil {
 				return *r.filesEqual, r.err
 			}
@@ -174,7 +182,7 @@ func ownedProposal() githublib.PullRequest {
 		Number:   42,
 		Author:   testActor,
 		Title:    "Automated - Update component image digests",
-		Body:     "previous summary\n" + testMarker + "\n",
+		Body:     "previous summary\n" + testMarker + "\n\n" + filesMarkerPrefix + `["` + testFile + `"]` + " -->",
 		HeadRepo: "Azure/ARO-HCP",
 		HeadRef:  testBranch,
 		HeadSHA:  testTipSHA,
@@ -208,7 +216,7 @@ func TestRunPublishesRollingProposal(t *testing.T) {
 			committed:     []string{testFile},
 			wantNumber:    42,
 			wantTitle:     "Automated - Update component image digests",
-			wantPrevious:  "previous summary\n" + testMarker + "\n",
+			wantPrevious:  ownedProposal().Body,
 			wantLease:     testTipSHA,
 			wantPublishes: 1,
 		},
@@ -318,7 +326,7 @@ func TestRunPublishesRollingProposal(t *testing.T) {
 			if !request.ReadyForReview {
 				t.Error("ReadyForReview = false, want true")
 			}
-			if want := "digest summary\n" + testMarker; request.Body != want {
+			if want := "digest summary\n" + testMarker + "\n\n" + filesMarkerPrefix + `["` + testFile + `"]` + " -->"; request.Body != want {
 				t.Errorf("Body = %q, want %q", request.Body, want)
 			}
 			if len(request.ExpectedFiles) != len(test.files) {
@@ -524,7 +532,7 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 		},
 		{
 			name:     "a tree that was already retested is left for a human",
-			body:     "previous summary\n" + testMarker + "\n<!-- image-updater-head: " + testTipSHA + " -->\n",
+			body:     ownedProposal().Body + "\n\n" + headMarkerPrefix + testTipSHA + " -->",
 			ci:       githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/e2e", State: "failure"}}},
 			wantSkip: true,
 		},
@@ -694,6 +702,60 @@ func TestPublicationRetestsAFailingTreeOnce(t *testing.T) {
 	}
 }
 
+// bodyWithFiles builds a proposal body recording the publication paths.
+func bodyWithFiles(files ...string) string {
+	encoded, _ := json.Marshal(files)
+	return "previous summary\n" + testMarker + "\n\n" + filesMarkerPrefix + string(encoded) + " -->"
+}
+
+// TestShrinkingChangeSetRepublishes covers obsolete proposal paths.
+func TestShrinkingChangeSetRepublishes(t *testing.T) {
+	same := true
+	prior := ownedProposal()
+	prior.Body = bodyWithFiles(testFile, "config/obsolete.yaml")
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, filesEqual: &same, differing: []string{"config/obsolete.yaml"}}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}, receipt: githublib.Receipt{Outcome: "observed"}}
+	if err := newTestOptions(git, publisher, &bytes.Buffer{}).Run(context.Background()); err != nil {
+		t.Fatalf("Run returned an error: %v", err)
+	}
+	if len(git.pushes) != 1 || len(publisher.published) != 1 {
+		t.Fatalf("shrinking change set pushed=%v published=%d", git.pushes, len(publisher.published))
+	}
+}
+
+// TestProposalWithoutFileHistoryRepublishes covers an unverified proposal body.
+func TestProposalWithoutFileHistoryRepublishes(t *testing.T) {
+	same := true
+	prior := ownedProposal()
+	prior.Body = "previous summary\n" + testMarker + "\n"
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, filesEqual: &same}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}, receipt: githublib.Receipt{Outcome: "observed"}}
+	if err := newTestOptions(git, publisher, &bytes.Buffer{}).Run(context.Background()); err != nil {
+		t.Fatalf("Run returned an error: %v", err)
+	}
+	if len(git.pushes) != 1 || len(publisher.published) != 1 {
+		t.Fatalf("proposal without history pushed=%v published=%d", git.pushes, len(publisher.published))
+	}
+}
+
+// TestNewDigestClearsRetryHistory covers a retested proposal with a new digest.
+func TestNewDigestClearsRetryHistory(t *testing.T) {
+	same := true
+	prior := ownedProposal()
+	prior.Body = bodyWithFiles(testFile) + "\n\n" + headMarkerPrefix + testTipSHA + " -->"
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, filesEqual: &same, differing: []string{testFile}}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}, receipt: githublib.Receipt{Outcome: "observed"}}
+	if err := newTestOptions(git, publisher, &bytes.Buffer{}).Run(context.Background()); err != nil {
+		t.Fatalf("Run returned an error: %v", err)
+	}
+	if len(publisher.published) != 1 {
+		t.Fatalf("published %d requests", len(publisher.published))
+	}
+	if strings.Contains(publisher.published[0].Body, headMarkerPrefix) {
+		t.Fatalf("new digest kept the retry marker: %s", publisher.published[0].Body)
+	}
+}
+
 // TestMovedBaseWithMatchingFilesSkips covers a base advance that leaves the
 // bundle files untouched: the branch is not force-pushed.
 func TestMovedBaseWithMatchingFilesSkips(t *testing.T) {
@@ -737,7 +799,7 @@ func TestSkipReasonsAreNotReportedAsHealthyChecks(t *testing.T) {
 		want   string
 	}{
 		{name: "held", labels: []string{"do-not-merge/hold"}, want: "held"},
-		{name: "already retested", body: "summary\n" + testMarker + "\n<!-- image-updater-head: " + testTipSHA + " -->", want: "already retested"},
+		{name: "already retested", body: ownedProposal().Body + "\n\n" + headMarkerPrefix + testTipSHA + " -->", want: "already retested"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
