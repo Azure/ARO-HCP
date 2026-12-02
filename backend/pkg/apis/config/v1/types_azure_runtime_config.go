@@ -42,6 +42,10 @@ type AzureRuntimeConfig struct {
 	// tenant, and permissions granted here are not scoped to any individual
 	// customer's HostedCluster or subscription.
 	ServiceTenantID string `json:"tenantID"`
+	// HCPAzureMonitorWorkspaceID scopes firing alert queries to the regional HCP workspace.
+	HCPAzureMonitorWorkspaceID *azcorearm.ResourceID `json:"hcpAzureMonitorWorkspaceId"`
+	// Kusto identifies the cluster endpoint and database for alert events.
+	Kusto KustoConfig `json:"kusto"`
 	// Azure Container Registry containing OCP Images
 	OCPImagesACR AzureContainerRegistry `json:"ocpImagesACR"`
 	// Data plane identities OIDC configuration
@@ -67,6 +71,13 @@ func (c AzureRuntimeConfig) Validate(ctx context.Context, op operation.Operation
 	errs = append(errs, c.CloudEnvironmentName.Validate(ctx, op, field.NewPath("cloudEnvironment"))...)
 
 	errs = append(errs, validate.RequiredValue(ctx, op, field.NewPath("tenantID"), &c.ServiceTenantID, nil)...)
+
+	errs = append(errs, validate.RequiredPointer(ctx, op, field.NewPath("hcpAzureMonitorWorkspaceId"), c.HCPAzureMonitorWorkspaceID, nil)...)
+	if id := c.HCPAzureMonitorWorkspaceID; id != nil && !strings.EqualFold(id.ResourceType.String(), "Microsoft.Monitor/accounts") {
+		errs = append(errs, field.Invalid(field.NewPath("hcpAzureMonitorWorkspaceId"), id.String(), "expected an Azure Monitor workspace resource ID"))
+	}
+
+	errs = append(errs, c.Kusto.Validate(ctx, op, field.NewPath("kusto"))...)
 
 	errs = append(errs, c.OCPImagesACR.Validate(ctx, op, field.NewPath("ocpImagesACR"))...)
 
@@ -226,5 +237,24 @@ func (c DataPlaneIdentitiesOIDCConfiguration) validateOIDCIssuerBaseURL(ctx cont
 		errs = append(errs, validation.ValidateAzureServiceURL(ctx, op, fldPath, c.OIDCIssuerBaseURL)...)
 	}
 
+	return errs
+}
+
+// KustoConfig configures the backend's connection to Azure Data Explorer.
+type KustoConfig struct {
+	// Endpoint is the HTTPS query URL of the Kusto cluster.
+	Endpoint string `json:"endpoint"`
+	// MonitoringEventsDatabase names the database containing the alertEvents table.
+	MonitoringEventsDatabase string `json:"monitoringEventsDatabase"`
+}
+
+// Validate checks the Kusto cluster endpoint and database name.
+func (k KustoConfig) Validate(ctx context.Context, op operation.Operation, fldPath *field.Path) field.ErrorList {
+	errs := field.ErrorList{}
+	endpoint, err := url.Parse(k.Endpoint)
+	if err != nil || endpoint.Scheme != "https" || len(endpoint.Hostname()) == 0 {
+		errs = append(errs, field.Invalid(fldPath.Child("endpoint"), k.Endpoint, "expected an HTTPS cluster endpoint"))
+	}
+	errs = append(errs, validate.RequiredValue(ctx, op, fldPath.Child("monitoringEventsDatabase"), &k.MonitoringEventsDatabase, nil)...)
 	return errs
 }

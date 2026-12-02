@@ -14,7 +14,10 @@
 
 package client
 
-import "github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azcertificates"
+import (
+	"github.com/Azure/azure-kusto-go/azkustodata"
+	"github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azcertificates"
+)
 
 // BackendIdentityAzureClients is a type that contains the Azure clients that
 // are used to interact with the Azure platform as the backend identity. The
@@ -32,4 +35,6 @@ type BackendIdentityAzureClients struct {
 	// RoleDefinitionsClient is the client used to get Azure RBAC role definitions
 	// (e.g. for resolving role definition IDs to allowed actions).
 	RoleDefinitionsClient RoleDefinitionsClient
+	// Kusto queries alert events and Cosmos resource snapshots using the Backend identity.
+	Kusto *azkustodata.Client
 }

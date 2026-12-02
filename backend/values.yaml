@@ -77,6 +77,9 @@ armPermissionsManagerIdentity:
   # Identity grants the Owner role over each cluster's managed resource group.
   mockFirstPartyApplicationPrincipalId: "{{ .armHelperFPAPrincipalId }}"
 azure:
+  hcpAzureMonitorWorkspaceId: "__hcpAzureMonitorWorkspaceId__"
+  kusto:
+    endpoint: "__kustoUri__"
   cloudEnvironmentName: "{{ .cloudEnvironmentName }}"
   # The Azure Tenant ID where backend service is running. In values.yaml we
   # simply set a hardcoded placeholder. Once the template is instantiated we
