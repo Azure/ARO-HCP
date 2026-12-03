@@ -82,6 +82,46 @@ func VerifyInsightsOperatorHealthy(timeout time.Duration) HostedClusterVerifier 
 	return verifyInsightsOperatorHealthy{timeout: timeout}
 }
 
+type verifyInsightsOperatorEnabled struct {
+	timeout time.Duration
+}
+
+func (v verifyInsightsOperatorEnabled) Name() string {
+	return "VerifyInsightsOperatorEnabled"
+}
+
+func (v verifyInsightsOperatorEnabled) Verify(ctx context.Context, adminRESTConfig *rest.Config) error {
+	return pollUntilReady(ctx, v.Name(), v.timeout, DefaultPollInterval, adminRESTConfig, DefaultDiagnoseTimeout, nil, func(ctx context.Context) error {
+		return v.checkOnce(ctx, adminRESTConfig)
+	})
+}
+
+func (v verifyInsightsOperatorEnabled) checkOnce(ctx context.Context, adminRESTConfig *rest.Config) error {
+	configClient, err := configv1client.NewForConfig(adminRESTConfig)
+	if err != nil {
+		return fmt.Errorf("failed to create config client: %w", err)
+	}
+
+	co, err := configClient.ClusterOperators().Get(ctx, insightsOperatorName, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("failed to get ClusterOperator %q: %w", insightsOperatorName, err)
+	}
+
+	disabled := getClusterOperatorCondition(co.Status.Conditions, "Disabled")
+	if disabled != nil && disabled.Status == configv1.ConditionTrue {
+		return fmt.Errorf("ClusterOperator %q is still Disabled (reason=%s, %s)", insightsOperatorName, disabled.Reason, formatConditions(co.Status.Conditions))
+	}
+
+	return nil
+}
+
+// VerifyInsightsOperatorEnabled polls until the "insights" ClusterOperator
+// no longer reports Disabled=True, confirming the operator has picked up
+// the cloud.openshift.com token and is actively reporting.
+func VerifyInsightsOperatorEnabled(timeout time.Duration) HostedClusterVerifier {
+	return verifyInsightsOperatorEnabled{timeout: timeout}
+}
+
 type verifyClusterVisibleInConsole struct {
 	clientID     string
 	clientSecret string

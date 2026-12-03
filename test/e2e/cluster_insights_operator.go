@@ -50,9 +50,10 @@ var _ = Describe("Customer", func() {
 				pullSecretNamespace  = "kube-system"
 				cloudOpenShiftHost   = "cloud.openshift.com"
 
-				pullSecretMergeTimeout   = 10 * time.Minute
-				insightsHealthTimeout    = 10 * time.Minute
-				consoleVisibilityTimeout = 30 * time.Minute
+				pullSecretMergeTimeout    = 10 * time.Minute
+				insightsHealthTimeout     = 5 * time.Minute
+				insightsEnabledTimeout    = 5 * time.Minute
+				consoleVisibilityTimeout  = 10 * time.Minute
 			)
 			tc := framework.NewTestContext()
 
@@ -188,18 +189,10 @@ var _ = Describe("Customer", func() {
 				Expect(err).NotTo(HaveOccurred(), "failed to wait for cloud.openshift.com token to be merged into global-pull-secret by HCCO")
 			}
 
-			By("lowering the Insights Operator gather interval to accelerate registration")
-			insightsConfig := &corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "insights-config",
-					Namespace: "openshift-insights",
-				},
-				Data: map[string]string{
-					"config.yaml": "dataReporting:\n  interval: 10m\n",
-				},
-			}
-			_, err = kubeClient.CoreV1().ConfigMaps("openshift-insights").Create(ctx, insightsConfig, metav1.CreateOptions{})
-			Expect(err).NotTo(HaveOccurred(), "failed to create insights-config ConfigMap to lower gather interval")
+			By("verifying the Insights Operator is no longer Disabled after token injection")
+			err = verifiers.VerifyInsightsOperatorEnabled(insightsEnabledTimeout).
+				Verify(ctx, adminRESTConfig)
+			Expect(err).NotTo(HaveOccurred(), "Insights Operator did not become enabled after token injection")
 
 			if errors.Is(ocmCredentialsErr, os.ErrNotExist) {
 				Skip("OCM credentials not available, cannot verify console.redhat.com visibility")
