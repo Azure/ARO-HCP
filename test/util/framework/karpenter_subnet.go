@@ -64,7 +64,7 @@ func CreateKarpenterSubnet(ctx context.Context, networkFactory *armnetwork.Clien
 		return "", fmt.Errorf("failed to wait for custom subnet %q: %w", subnetID, err)
 	}
 	if result.ID == nil || !strings.EqualFold(*result.ID, subnetID) {
-		return "", fmt.Errorf("Azure returned subnet ID %q; expected custom subnet %q", ptr.Deref(result.ID, ""), subnetID)
+		return "", fmt.Errorf("subnet creation returned %q; expected the custom subnet %q", ptr.Deref(result.ID, ""), subnetID)
 	}
 	return *result.ID, nil
 }
@@ -77,11 +77,11 @@ func CheckKarpenterNICSubnet(nic *armnetwork.Interface, expectedSubnetID string)
 	}
 	primary := PrimaryIPConfig(nic)
 	if primary == nil || primary.Properties == nil || primary.Properties.Subnet == nil || primary.Properties.Subnet.ID == nil {
-		return fmt.Errorf("Azure NIC has no primary IP configuration with a subnet ID; expected %q", expectedSubnetID)
+		return fmt.Errorf("the NIC has no primary IP configuration with a subnet ID; expected %q", expectedSubnetID)
 	}
 	actualSubnetID := *primary.Properties.Subnet.ID
 	if !strings.EqualFold(actualSubnetID, expectedSubnetID) {
-		return fmt.Errorf("Azure NIC %q uses subnet %q; expected custom subnet %q", ptr.Deref(nic.ID, ""), actualSubnetID, expectedSubnetID)
+		return fmt.Errorf("the NIC %q uses subnet %q; expected the custom subnet %q", ptr.Deref(nic.ID, ""), actualSubnetID, expectedSubnetID)
 	}
 	return nil
 }

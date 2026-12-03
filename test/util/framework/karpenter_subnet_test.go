@@ -43,7 +43,7 @@ func TestCreateKarpenterSubnet(t *testing.T) {
 		status                                             int
 	}{
 		{name: "same VNet", clusterID: clusterSubnetID, subnetName: "karpenter-custom", returnedID: customSubnetID, status: http.StatusOK},
-		{name: "wrong returned subnet", clusterID: clusterSubnetID, subnetName: "karpenter-custom", returnedID: clusterSubnetID, status: http.StatusOK, wantError: "expected custom subnet"},
+		{name: "wrong returned subnet", clusterID: clusterSubnetID, subnetName: "karpenter-custom", returnedID: clusterSubnetID, status: http.StatusOK, wantError: "expected the custom subnet"},
 		{name: "Azure rejects subnet", clusterID: clusterSubnetID, subnetName: "karpenter-custom", status: http.StatusForbidden, wantError: "failed to create custom subnet"},
 		{name: "default name", clusterID: clusterSubnetID, subnetName: "CLUSTER-DEFAULT", wantError: "must be a separate subnet"},
 		{name: "empty name", clusterID: clusterSubnetID, wantError: "must be a separate subnet"},

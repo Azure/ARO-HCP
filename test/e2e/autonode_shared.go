@@ -28,9 +28,10 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 
 	configv1 "github.com/openshift/api/config/v1"
 	configv1client "github.com/openshift/client-go/config/clientset/versioned/typed/config/v1"
@@ -69,12 +70,11 @@ func skipUnlessAPI20270201Deployed(ctx context.Context, clustersClient *hcpsdk20
 
 type karpenterRun struct {
 	resourceName, workloadNamespace, workloadName string
-	nodeSelector                                  map[string]string
 	// nodeNames holds the distinct nodes that run the workload replicas, sorted.
+	// It records what the workload actually used. It is continuity evidence for
+	// the upgrade, never the set of nodes the pool may hold: an untainted pool
+	// also serves unrelated guest demand.
 	nodeNames []string
-	// nodeUIDs maps each node name in nodeNames to its UID, for placement
-	// checks that must survive a node name reuse.
-	nodeUIDs map[string]types.UID
 }
 
 type karpenterRunOptions struct {
@@ -205,7 +205,7 @@ func provisionKarpenterNode(ctx context.Context, adminRESTConfig *rest.Config, c
 	}
 	const workloadNamespace = "autonode-e2e-workload"
 	const workloadName = "autonode-e2e-pending"
-	run := karpenterRun{resourceName: karpenterResourceName, workloadNamespace: workloadNamespace, workloadName: workloadName, nodeSelector: nodeSelector}
+	run := karpenterRun{resourceName: karpenterResourceName, workloadNamespace: workloadNamespace, workloadName: workloadName}
 
 	replicas := options.replicas
 	if replicas == 0 {
@@ -269,24 +269,14 @@ func provisionKarpenterNode(ctx context.Context, adminRESTConfig *rest.Config, c
 		g.Expect(run.nodeNames).To(HaveLen(int(replicas)), "expected %d distinct nodes for %d replicas, observed %v", replicas, replicas, run.nodeNames)
 	}, time.Duration(replicas)*framework.KarpenterWorkloadRunningTimeout, 10*time.Second).Should(Succeed(), "workload pods never reached Running on %d distinct Karpenter-provisioned nodes", replicas)
 
-	// Capture each node's UID. A placement check that matches name and UID
-	// survives a node name reuse during the check.
-	run.nodeUIDs = make(map[string]types.UID, len(run.nodeNames))
-	for _, nodeName := range run.nodeNames {
-		node, err := kubeClient.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
-		Expect(err).NotTo(HaveOccurred(), "failed to get Karpenter node %q for its UID", nodeName)
-		run.nodeUIDs[nodeName] = node.UID
-	}
-
-	By("verifying a simple web app can run on the Karpenter-provisioned node")
-	// The placement check proves the serving pod really runs on the
-	// Karpenter node. A nodeSelector alone only proves intent.
-	webAppOptions := []verifiers.ServingAppOption{}
-	if len(run.nodeNames) == 1 {
-		webAppOptions = append(webAppOptions, verifiers.WithServingPodPlacementCheck(run.nodeNames[0], run.nodeUIDs[run.nodeNames[0]]))
-	}
-	err = verifiers.VerifySimpleWebAppWithOptions(nodeSelector, webAppOptions...).Verify(ctx, adminRESTConfig)
-	Expect(err).NotTo(HaveOccurred(), "failed to verify simple web app runs on cluster %q", clusterName)
+	By("verifying a simple web app runs on a node of the Karpenter NodePool")
+	// The tied check proves the route response came from the serving pod, and
+	// that the pod runs on a live, cloud-linked node of this pool. The pool
+	// can also hold nodes that unrelated guest pods requested, so pool
+	// membership, not co-location with the workload, is the placement
+	// contract.
+	err = verifiers.VerifySimpleWebAppWithOptions(nodeSelector, verifiers.WithServingPodOnKarpenterNodePool(karpenterResourceName)).Verify(ctx, adminRESTConfig)
+	Expect(err).NotTo(HaveOccurred(), "failed to verify a simple web app served from the Karpenter NodePool %q on cluster %q", karpenterResourceName, clusterName)
 	return run
 }
 

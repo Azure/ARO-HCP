@@ -370,7 +370,7 @@ func (v verifyNodePoolUpgrade) Verify(ctx context.Context, adminRESTConfig *rest
 
 // VerifyNodePoolUpgrade verifies after a node pool upgrade (y-stream or z-stream) for nodes in the
 // given node pool only: (1) all those nodes are ready, (2) they report a version in the same
-// major.minor as expectedVersion, and (3) each node's release images differ from previousReleaseImages.
+// major.minor as expectedVersion, and (3) each node reports a cached image name outside previousReleaseImages.
 // nodePoolName must be non-empty. Nodes are selected with
 // framework.SelectNodesBelongingToNodePool (hypershift nodePool label ends with -<nodePoolName>; shortest label wins).
 func VerifyNodePoolUpgrade(expectedVersion string, nodePoolName string, previousReleaseImages set.Set[string]) HostedClusterVerifier {
@@ -530,7 +530,8 @@ func (v verifyNodePoolUpgrade) nodeVersionInMinor(node *corev1.Node, expectedSem
 	return ""
 }
 
-// nodeReleaseImagesUpdated returns a non-empty reason if no release image on the node differs from previous.
+// nodeReleaseImagesUpdated returns a reason if the node reports no new cached image name.
+// A workload image can supply the new name.
 func (v verifyNodePoolUpgrade) nodeReleaseImagesUpdated(node *corev1.Node) string {
 	if len(node.Status.Images) == 0 {
 		return fmt.Sprintf("%s (node has no images yet)", node.Name)
