@@ -541,17 +541,12 @@ record-services-override: $(YQ) $(ORAS)
 # Query ACR for the latest image digest of each service (no build/push)
 #
 latest-services-override: $(YQ)
-	$(MAKE) -C frontend record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_frontend-override.yaml &
-	$(MAKE) -C backend record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_backend-override.yaml &
-	$(MAKE) -C admin record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_admin-override.yaml &
-	$(MAKE) -C sessiongate record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_sessiongate-override.yaml &
-	$(MAKE) -C mgmt-agent record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_mgmt-agent-override.yaml &
-	$(MAKE) -C swift-recorder record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_swift-recorder-override.yaml &
-	$(MAKE) -C kube-applier record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_kube-applier-override.yaml &
-	$(MAKE) -C fleet record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_fleet-override.yaml &
-	$(MAKE) -C tooling/aro-hcp-exporter record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_aro-hcp-exporter-override.yaml &
-	$(MAKE) -C toolbox record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_toolbox-override.yaml &
-	wait
+	@pids=(); \
+	for module in frontend backend admin sessiongate mgmt-agent swift-recorder kube-applier fleet tooling/aro-hcp-exporter toolbox; do \
+		$(MAKE) -C "$$module" record-latest-override OVERRIDE_CONFIG_FILE="/tmp/_$$(basename "$$module")-override.yaml" & \
+		pids+=($$!); \
+	done; \
+	for pid in "$${pids[@]}"; do wait "$$pid" || exit 1; done
 	$(YQ) eval-all '. as $$item ireduce ({}; . * $$item)' \
 	  /tmp/_frontend-override.yaml \
 	  /tmp/_backend-override.yaml \
