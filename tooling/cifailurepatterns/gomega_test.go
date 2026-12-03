@@ -338,3 +338,59 @@ func TestGomegaNestedUnexpectedErrorPreservesAzurePrecedence(t *testing.T) {
 		t.Fatalf("nested assertion displaced Azure detail: %+v", got)
 	}
 }
+
+func TestGomegaMatcherNarrationRetainsFailureCondition(t *testing.T) {
+	t.Parallel()
+
+	var previousKey string
+	for _, reason := range []string{"BackupKMSKeyFingerprintMismatch", "BackupExpired"} {
+		detail := `recovery 1 ended in state Failed, phase "Failed"; expected Completed. conditions: RecoveryInputsValidated=False(` + reason + ")"
+		var reasonKey string
+		for _, narration := range []string{
+			"",
+			"At one point, however, the function did return successfully.\n",
+			"At one point, however, the function did return successfully.\nYet, Eventually failed because the matcher was not satisfied:\n",
+			"At one point, however, the function did return successfully.\nYet, Consistently failed because the matcher was not satisfied:\n",
+		} {
+			raw := "diagnostic π\ncluster recovery should reach Completed\n" + detail + "\n" + narration +
+				"Expected\n    <RecoveryState>: Pending\nto equal\n    <RecoveryState>: Completed"
+			findings := Extract(Input{Text: raw, Source: "e2e", TestName: "recovery reaches Completed"})
+			if len(findings) != 1 {
+				t.Fatalf("matcher narration changed finding cardinality: %+v", findings)
+			}
+			got := findings[0]
+			if !strings.Contains(got.Canonical, "RecoveryInputsValidated=False("+reason+")") ||
+				!strings.Contains(got.Canonical, `state Failed, phase "Failed"; expected Completed`) {
+				t.Fatalf("matcher narration displaced the recovery condition: %+v", got)
+			}
+			if reasonKey != "" && got.Key != reasonKey {
+				t.Fatalf("matcher narration fragmented the same failure: %+v", got)
+			}
+			reasonKey = got.Key
+			start := strings.Index(raw, detail)
+			if len(got.Locations) != 1 || got.Locations[0] != (Location{Start: start, End: start + len(detail)}) {
+				t.Fatalf("selected recovery condition lost its raw byte span: %+v", got)
+			}
+		}
+		if previousKey == reasonKey {
+			t.Fatal("different recovery conditions merged")
+		}
+		previousKey = reasonKey
+	}
+}
+
+func TestGomegaMatcherNarrationPreservesExtendedDiagnosticLines(t *testing.T) {
+	t.Parallel()
+
+	for _, detail := range []string{
+		"At one point, however, the function did return successfully. RecoveryInputsValidated=False(BackupExpired)",
+		"Yet, Eventually failed because the matcher was not satisfied: RecoveryInputsValidated=False(BackupExpired)",
+		"Yet, Consistently failed because the matcher was not satisfied: RecoveryInputsValidated=False(BackupExpired)",
+	} {
+		raw := "recovery should complete\n" + detail + "\nExpected\n    <RecoveryState>: Pending\nto equal\n    <RecoveryState>: Completed"
+		got := Extract(Input{Text: raw})[0]
+		if !strings.Contains(got.Canonical, "RecoveryInputsValidated=False(BackupExpired)") {
+			t.Fatalf("diagnostic text was discarded with narration: %+v", got)
+		}
+	}
+}

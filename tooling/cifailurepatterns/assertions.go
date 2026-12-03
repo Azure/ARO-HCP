@@ -309,6 +309,10 @@ func isNoiseAssertionContextLine(line string) bool {
 	switch lowered {
 	case "expected", "{", "}", "},", "]", "],", "(", ")":
 		return true
+	case "at one point, however, the function did return successfully.",
+		"yet, eventually failed because the matcher was not satisfied:",
+		"yet, consistently failed because the matcher was not satisfied:":
+		return true
 	}
 	if strings.HasPrefix(lowered, "expected") ||
 		strings.HasPrefix(lowered, "learn more here:") ||
