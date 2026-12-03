@@ -527,7 +527,7 @@ func unavailableOperatorNames(output string) []string {
 // .items[*]-style jsonpath would silently render nothing for the (most
 // common) single-offender case. A per-query failure is recorded inline and the
 // loop continues, so the report always prints, with partial results, even when
-// some or all queries fail. The combined output is bounded well under the 4KB
+// some or all queries fail. The combined output is bounded below the 4KB
 // run-command output limit because condition messages are emitted verbatim and
 // can be long; the original byte count is reported when truncation occurs.
 //
@@ -548,7 +548,12 @@ func collectUnavailableOperatorConditions(
 		return "no unavailable operator names were captured by the last poll"
 	}
 
-	const maxConditionBytes = 3500
+	// The managed Run Command instanceView output is documented to keep only
+	// the last 4KB (learn.microsoft.com/.../run-command-managed); truncation
+	// applies only to output exceeding that. Bounding emitted bytes at 4000
+	// stays below the cap under either reading of "4KB", so nothing is ever
+	// cut by the platform, while using most of the available budget.
+	const maxConditionBytes = 4000
 	script := fmt.Sprintf(
 		`kf=$(mktemp) && co=$(mktemp) && trap 'rm -f "$kf" "$co"' EXIT && echo '%s' | base64 -d > "$kf"; : > "$co"; for op in %s; do echo "=== $op ===" >> "$co"; out=$(kubectl --kubeconfig="$kf" get clusteroperators "$op" -o jsonpath='{range .status.conditions[*]}  {.type}={.status} reason={.reason} message={.message}{"\n"}{end}' 2>&1); if [ $? -ne 0 ]; then echo "  (kubectl get clusteroperators $op failed: $out)" >> "$co"; else printf '%%s\n' "$out" >> "$co"; fi; done; bytes=$(wc -c < "$co"); if [ "$bytes" -gt %[3]d ]; then echo "(truncated from $bytes bytes)"; head -c %[3]d "$co"; else cat "$co"; fi`,
 		kubeconfigB64,
