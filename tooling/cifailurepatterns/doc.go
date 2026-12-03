@@ -36,6 +36,10 @@
 // Decoded outer Azure codes are independent of JSON property order; non-JSON
 // evidence retains textual code selection.
 // Short messages remain evidence; only explicit boilerplate is filtered.
+// FleetControllerRetryHotLoop, BackendControllerQueueDepthHigh and
+// BackendControllerRetryHotLoop alerts use their exact name label as the controller
+// subject. Missing, malformed or ambiguous labels retain fallback findings.
+// Other alert families do not infer subjects from arbitrary name labels.
 //
 // Keys use complete normalized evidence, not truncated display strings or other
 // observations in a query window. Callers own input fingerprints, grouping,

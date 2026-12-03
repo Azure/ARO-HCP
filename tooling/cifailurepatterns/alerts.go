@@ -196,9 +196,36 @@ func extractAlertFinding(observation alertObservation) Finding {
 	switch observation.name {
 	case "KubePodNotReady":
 		return extractPodNotReadyAlert(observation)
+	case "FleetControllerRetryHotLoop", "BackendControllerQueueDepthHigh", "BackendControllerRetryHotLoop":
+		return extractControllerAlert(observation)
 	default:
 		return extractGenericAlert(observation)
 	}
+}
+
+// These controller-health alerts identify their workqueue with the name label.
+// Other alert families must not infer subjects from that otherwise arbitrary label.
+func extractControllerAlert(observation alertObservation) Finding {
+	subject := &Subject{Kind: "controller", Name: "unknown"}
+	finding := Finding{RuleID: "alert.controller", Outcome: "fallback", Subject: subject}
+	name := observation.labels["name"]
+	switch {
+	case slices.Contains(observation.reasons, "malformed_alert_labels"):
+		finding.QualityReasons = []string{"malformed_subject_evidence"}
+	case slices.Contains(observation.reasons, "ambiguous_alert_labels"):
+		finding.QualityReasons = []string{"ambiguous_subject_evidence"}
+	case name == "":
+		finding.QualityReasons = []string{"missing_subject_evidence"}
+	case !alertResourceName.MatchString(name):
+		finding.QualityReasons = []string{"malformed_subject_evidence"}
+	default:
+		subject.Name = name
+		subject.ObservedNames = []string{name}
+		finding.Outcome = "matched"
+	}
+	finding.Key = alertIdentityKey(observation, subject.Kind, subject.Name)
+	finding.Canonical = "alert [" + observation.scope + "] " + observation.name + " fired for controller " + subject.Name
+	return finding
 }
 
 func extractPodNotReadyAlert(observation alertObservation) Finding {
