@@ -250,6 +250,7 @@ func TestMainListSuitesForEachSuite(t *testing.T) {
 		{suite: "rp-api-compat-all/parallel", suffix: "rp-api-compat-all-parallel-development", setDevelopmentEnv: true},
 		{suite: "hypershift-presubmit/parallel", suffix: "hypershift-presubmit-parallel"},
 		{suite: "upgrade/in-place", suffix: "upgrade-in-place"},
+		{suite: "admin-api/cosmos-readonly", suffix: "admin-api-cosmos-readonly", setDevelopmentEnv: true},
 	}
 
 	for _, test := range tests {
@@ -335,8 +336,9 @@ func TestSuiteConcurrencyMetadata(t *testing.T) {
 		"prod/parallel": 19, "prod/parallel/slow": 19, "prod/parallel/all": 19,
 		"dev-cd-check/parallel": 20, "rp-api-compat-all/parallel": 24,
 		"rp-api-compat-all/parallel/slow": 24, "hypershift-presubmit/parallel": 24,
-		"expect-failure":   24,
-		"upgrade/in-place": baseline["upgrade/in-place"].Parallelism,
+		"expect-failure":            24,
+		"upgrade/in-place":          baseline["upgrade/in-place"].Parallelism,
+		"admin-api/cosmos-readonly": 1,
 	}
 	for name, want := range fallbacks {
 		if got := baseline[name].Parallelism; got != want {
@@ -377,7 +379,7 @@ func TestSuiteConcurrencyMetadata(t *testing.T) {
 							t.Errorf("%s workers = %d, want %d", name, suites[name].Parallelism, want)
 						}
 						wantPool := 0
-						if pooled == "true" && name != "upgrade/in-place" {
+						if pooled == "true" && name != "upgrade/in-place" && name != "admin-api/cosmos-readonly" {
 							wantPool = DefaultMIContainerCount
 							if lease == acquired {
 								wantPool = 2
@@ -736,6 +738,42 @@ func TestAcquiredLeaseUpgradeCohortUsesActualRunner(t *testing.T) {
 			}
 			if !commandHookRan || !rootHook {
 				t.Fatalf("preserved hooks: command=%t root=%t", commandHookRan, rootHook)
+			}
+		})
+	}
+}
+
+func TestAdminCosmosSuiteIsOptIn(t *testing.T) {
+	for _, environment := range []string{"development", "integration"} {
+		t.Run(environment, func(t *testing.T) {
+			t.Setenv("AROHCP_ENV", environment)
+			t.Setenv("ARO_HCP_SUITE_PARALLELISM", "")
+			suites := listSuites(t)
+			specs := et.ExtensionTestSpecs{
+				{Name: "reader", Labels: sets.New(labels.AdminCosmosReadOnly[0], labels.RequireNothing[0], labels.DevelopmentOnly[0], labels.Positive[0], labels.High[0], "MIContainers:0")},
+				// Even accidental additional usage labels must not enroll these privileged tests.
+				{Name: "reader with ordinary labels", Labels: sets.New(labels.AdminCosmosReadOnly[0], labels.RequireNothing[0], labels.AroRpApiCompatible[0], labels.Positive[0], labels.HypershiftPresubmit[0], labels.UpgradeInPlace[0])},
+				{Name: "slow reader with ordinary labels", Labels: sets.New(labels.AdminCosmosReadOnly[0], labels.RequireNothing[0], labels.AroRpApiCompatible[0], labels.Positive[0], labels.HypershiftPresubmit[0], labels.UpgradeInPlace[0], labels.Slow[0])},
+				{Name: "ordinary", Labels: sets.New(labels.RequireNothing[0], labels.AroRpApiCompatible[0])},
+			}
+			for _, spec := range specs {
+				spec.Source = e.NewExtension("aro-hcp", "payload", "cuj-e2e-tests").Component.Identifier()
+			}
+			for name, suite := range suites {
+				selected := specs.MustFilter(suite.Qualifiers)
+				readerCount := 0
+				for _, spec := range selected {
+					if spec.Labels.Has(labels.AdminCosmosReadOnly[0]) {
+						readerCount++
+					}
+				}
+				if name == "admin-api/cosmos-readonly" {
+					if readerCount != 3 || len(selected) != 3 {
+						t.Errorf("dedicated suite must select only all reader specs, got %d", len(selected))
+					}
+				} else if readerCount != 0 {
+					t.Errorf("ordinary suite %s selected %d privileged reader specs", name, readerCount)
+				}
 			}
 		})
 	}

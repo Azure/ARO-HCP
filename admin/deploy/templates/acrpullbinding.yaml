@@ -1,16 +1,20 @@
+{{- range $reader := list false true }}
+{{- $sa := ternary $.Values.readOnly.serviceAccount $.Values.serviceAccount $reader }}
+---
 apiVersion: acrpull.microsoft.com/v1beta2
 kind: AcrPullBinding
 metadata:
-  name: pull-binding
-  namespace: '{{ .Release.Namespace }}'
+  name: {{ ternary "pull-binding-readonly" "pull-binding" $reader }}
+  namespace: '{{ $.Release.Namespace }}'
 spec:
   acr:
     environment: PublicCloud
-    server: '{{ .Values.pullBinding.registry }}'
-    scope: '{{ .Values.pullBinding.scope }}'
+    server: '{{ $.Values.pullBinding.registry }}'
+    scope: '{{ $.Values.pullBinding.scope }}'
   auth:
     workloadIdentity:
-      serviceAccountRef: '{{ .Values.serviceAccount.name }}'
-      clientID: '{{ .Values.pullBinding.workloadIdentityClientId }}'
-      tenantID: '{{ .Values.pullBinding.workloadIdentityTenantId }}'
-  serviceAccountName: '{{ .Values.serviceAccount.name }}'
+      serviceAccountRef: '{{ $sa.name }}'
+      clientID: '{{ $.Values.pullBinding.workloadIdentityClientId }}'
+      tenantID: '{{ $.Values.pullBinding.workloadIdentityTenantId }}'
+  serviceAccountName: '{{ $sa.name }}'
+{{- end }}

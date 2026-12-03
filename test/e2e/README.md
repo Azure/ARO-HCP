@@ -6,6 +6,70 @@ For more information about ARO HCP environments, see the [ARO HCP Environments d
 
 ## Writing and running new E2E Test cases
 
+### Read-only admin Cosmos (opt-in)
+
+`admin-api/cosmos-readonly` is an explicit, privileged **personal-dev-only**
+suite. Its `Admin-Cosmos-ReadOnly` label is excluded from every ordinary suite,
+including development RP compatibility, upgrade and HyperShift presubmits.
+It creates no HCP clusters or leased MI containers and has no CI enrollment.
+Selected tests fail (never skip) if prerequisites are missing.
+
+Deploy the same digest-pinned admin image in both modes, with ready
+`admin-api` and `admin-api-readonly` Deployments/Services and separate managed
+identities. The reader ServiceAccount must be `admin-api-readonly`, with normal
+Azure workload-identity injection. Resolve the matching personal configuration
+using `ARO_HCP_CONFIG_FILE`, optional `ARO_HCP_CONFIG_FILE_OVERRIDE`,
+`CLOUD=dev` (or `ARO_HCP_CLOUD=dev`), `DEPLOY_ENV=pers`, and `REGION`.
+Set `AROHCP_ENV=development`, `LOCATION`, `AZURE_TENANT_ID` and
+`CUSTOMER_SUBSCRIPTION` to the configured service subscription. The current
+`KUBECONFIG` context must target the configured `svc.aks.name`.
+
+The fixture/operator credential (existing Azure CLI credential, or explicitly
+configured development service principal) needs:
+
+* Kubernetes reads of Deployments, ReplicaSets, Pods and ServiceAccounts, plus
+  `create` on `serviceaccounts/token` for the reader ServiceAccount.
+* ARM read access to both managed identities, the configured Cosmos account and
+  **all** its SQL role assignments (including database/container scopes).
+* ARM create/read/delete access to scratch SQL containers in the configured RP
+  database and Cosmos data-plane permission to seed/read synthetic items.
+* Network access to Cosmos and the service cluster.
+
+Do not grant fixture permissions to the application reader. The test resolves
+the live identity principal, rejects every non-built-in-Reader SQL assignment
+for it, and verifies pod ownership and injected identity metadata. Through the
+read-only endpoint, one spec selects a seeded document; the other submits
+targeted `UPDATE` and `DELETE` queries and verifies the document is unchanged
+after each rejection.
+
+Each spec creates a unique `admin-readonly-e2e-*` container with `/partition`
+and three synthetic documents in two partitions. It refuses collisions,
+registers cleanup immediately after ARM creation is accepted, and deletes only
+its exact container even on failure. It never reuses or modifies RP containers.
+
+From the repository root, after deploying through the existing personal-dev flow:
+
+```bash
+make -C test -f E2ELocal.mk e2e-local/pf/admin-cosmos-readonly \
+  DEPLOY_ENV=pers ARO_HCP_CLOUD=dev SVC_CLUSTER=<personal-service-cluster>
+```
+
+This uses the existing port-forward wrapper for both Services, retaining writer
+port 8444 and using reader port 8445. It supplies the existing personal-dev
+configuration/environment without registering a frontend subscription.
+Alternatively build with `make -C test`, set explicit
+`ADMIN_API_ADDRESS=http://localhost:8444` and
+`ADMIN_API_READONLY_ADDRESS=http://localhost:8445` (no writer fallback), and run
+`./test/aro-hcp-tests run-suite admin-api/cosmos-readonly`.
+The suite exercises the reader Service, not shared ingress. Principal headers
+simulate gateway metadata only. Do not use this suite against shared or higher environments.
+
+**Outstanding release gate:** run authorized missing/invalid-token checks through
+real ingress with MISE enabled, correlate rejection with ext-authz diagnostics,
+and verify enabled audit-sink delivery of caller/container/query/count and Read
+semantics. Personal-dev structured logs and this suite cannot prove MISE or sink
+delivery. Geneva Action configuration and its operator runbook are out of scope.
+
 ### SWIFT Networking
 
 The newer API-version default cluster parameters set `DisableSwift = true` to

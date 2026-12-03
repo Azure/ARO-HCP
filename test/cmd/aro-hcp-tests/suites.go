@@ -42,13 +42,26 @@ func upgradeInPlaceTestsOnly(query string) string {
 
 // Register suite definitions with resolved worker counts and independent MI resource budgets.
 func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCount int, workers suiteConcurrency) {
+	addOrdinarySuite := func(suite e.Suite) {
+		for i, qualifier := range suite.Qualifiers {
+			suite.Qualifiers[i] = fmt.Sprintf(`(%s) && !labels.exists(l, l=="%s")`, qualifier, labels.AdminCosmosReadOnly[0])
+		}
+		ext.AddSuite(suite)
+	}
+	adminTimeout := 10 * time.Minute
+	ext.AddSuite(e.Suite{
+		Name:        "admin-api/cosmos-readonly",
+		Qualifiers:  []string{fmt.Sprintf(`labels.exists(l, l=="%s")`, labels.AdminCosmosReadOnly[0])},
+		Parallelism: workers.resolve(1, false),
+		TestTimeout: &adminTimeout,
+	})
 	// Remember that the label constants are (currently) slices, not items.
 
 	// The tests that a suite is composed of can be filtered by CEL expressions. By
 	// default, the qualifiers only apply to tests from this extension.
 	integrationQuery := fmt.Sprintf(`labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.RequireNothing[0], labels.DevelopmentOnly[0], labels.StageAndProdOnly[0], labels.HypershiftPresubmit[0], labels.ExpectFailureLabelPrefix)
 	integrationTestTimeout := 150 * time.Minute
-	ext.AddSuite(e.Suite{
+	addOrdinarySuite(e.Suite{
 		Name: "integration/parallel",
 		Qualifiers: []string{
 			fastTestsOnly(integrationQuery),
@@ -60,7 +73,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 		ResourcePools: miPools,
 	})
 
-	ext.AddSuite(e.Suite{
+	addOrdinarySuite(e.Suite{
 		Name: "integration/parallel/slow",
 		Qualifiers: []string{
 			slowTestsOnly(integrationQuery),
@@ -71,7 +84,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 		TestTimeout:   &integrationTestTimeout,
 		ResourcePools: miPools,
 	})
-	ext.AddSuite(e.Suite{
+	addOrdinarySuite(e.Suite{
 		Name:       "integration/parallel/all",
 		Qualifiers: []string{integrationQuery},
 		// Keep the same resource limits as the existing Integration suites.
@@ -82,7 +95,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 
 	stageQuery := fmt.Sprintf(`labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.RequireNothing[0], labels.IntegrationOnly[0], labels.DevelopmentOnly[0], labels.HypershiftPresubmit[0], labels.ExpectFailureLabelPrefix)
 	stageTestTimeout := 150 * time.Minute
-	ext.AddSuite(e.Suite{
+	addOrdinarySuite(e.Suite{
 		Name: "stage/parallel",
 		Qualifiers: []string{
 			fastTestsOnly(stageQuery),
@@ -93,7 +106,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 		TestTimeout:   &stageTestTimeout,
 		ResourcePools: miPools,
 	})
-	ext.AddSuite(e.Suite{
+	addOrdinarySuite(e.Suite{
 		Name: "stage/parallel/slow",
 		Qualifiers: []string{
 			slowTestsOnly(stageQuery),
@@ -104,7 +117,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 		TestTimeout:   &stageTestTimeout,
 		ResourcePools: miPools,
 	})
-	ext.AddSuite(e.Suite{
+	addOrdinarySuite(e.Suite{
 		Name:       "stage/parallel/all",
 		Qualifiers: []string{stageQuery},
 		// Keep the same resource limits as the existing Stage suites.
@@ -115,7 +128,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 
 	prodQuery := fmt.Sprintf(`labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.RequireNothing[0], labels.IntegrationOnly[0], labels.DevelopmentOnly[0], labels.HypershiftPresubmit[0], labels.ExpectFailureLabelPrefix)
 	prodTestTimeout := 150 * time.Minute
-	ext.AddSuite(e.Suite{
+	addOrdinarySuite(e.Suite{
 		Name: "prod/parallel",
 		Qualifiers: []string{
 			fastTestsOnly(prodQuery),
@@ -126,7 +139,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 		TestTimeout:   &prodTestTimeout,
 		ResourcePools: miPools,
 	})
-	ext.AddSuite(e.Suite{
+	addOrdinarySuite(e.Suite{
 		Name: "prod/parallel/slow",
 		Qualifiers: []string{
 			slowTestsOnly(prodQuery),
@@ -137,7 +150,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 		TestTimeout:   &prodTestTimeout,
 		ResourcePools: miPools,
 	})
-	ext.AddSuite(e.Suite{
+	addOrdinarySuite(e.Suite{
 		Name:       "prod/parallel/all",
 		Qualifiers: []string{prodQuery},
 		// Keep the same resource limits as the existing Prod suites.
@@ -146,7 +159,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 		ResourcePools: miPools,
 	})
 
-	ext.AddSuite(e.Suite{
+	addOrdinarySuite(e.Suite{
 		Name: "dev-cd-check/parallel",
 		Qualifiers: []string{
 			// Subset of E2E tests to be executed as a final step during ARO
@@ -173,7 +186,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 	rpApiCompatBaseQualifier = fmt.Sprintf(`(%s) && !labels.exists(l, l.startsWith("%s"))`, rpApiCompatBaseQualifier, labels.ExpectFailureLabelPrefix)
 
 	rpApiCompatTestTimeout := 150 * time.Minute
-	ext.AddSuite(e.Suite{
+	addOrdinarySuite(e.Suite{
 		Name:       "rp-api-compat-all/parallel",
 		Qualifiers: []string{fastTestsOnly(rpApiCompatBaseQualifier)},
 		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
@@ -181,7 +194,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 		TestTimeout:   &rpApiCompatTestTimeout,
 		ResourcePools: miPools,
 	})
-	ext.AddSuite(e.Suite{
+	addOrdinarySuite(e.Suite{
 		Name:       "rp-api-compat-all/parallel/slow",
 		Qualifiers: []string{slowTestsOnly(rpApiCompatBaseQualifier)},
 		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
@@ -191,7 +204,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 	})
 
 	hypershiftPresubmitTimeout := 150 * time.Minute
-	ext.AddSuite(e.Suite{
+	addOrdinarySuite(e.Suite{
 		Name:          "hypershift-presubmit/parallel",
 		Qualifiers:    []string{hypershiftPresubmitTestsOnly(fmt.Sprintf(`!labels.exists(l, l.startsWith("%s"))`, labels.ExpectFailureLabelPrefix))},
 		Parallelism:   workers.resolve(24, true),
@@ -210,7 +223,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 	// participant to start; fewer workers deadlock at the barrier waiting for
 	// queued participants.
 	upgradeInPlaceTimeout := 120 * time.Minute
-	ext.AddSuite(e.Suite{
+	addOrdinarySuite(e.Suite{
 		Name:        "upgrade/in-place",
 		Qualifiers:  []string{upgradeInPlaceTestsOnly(fmt.Sprintf(`!labels.exists(l, l.startsWith("%s"))`, labels.ExpectFailureLabelPrefix))},
 		Parallelism: workers.resolve(upgradeInPlaceCount, false),
@@ -226,7 +239,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 	// exclusion keeps that invariant from silently breaking the suite.
 	expectFailureQuery := fmt.Sprintf(`labels.exists(l, l.startsWith("%s")) && !labels.exists(l, l=="%s")`, labels.ExpectFailureLabelPrefix, labels.UpgradeInPlace[0])
 	expectFailureTimeout := 150 * time.Minute
-	ext.AddSuite(e.Suite{
+	addOrdinarySuite(e.Suite{
 		Name:          "expect-failure",
 		Qualifiers:    []string{expectFailureQuery},
 		Parallelism:   workers.resolve(24, true),

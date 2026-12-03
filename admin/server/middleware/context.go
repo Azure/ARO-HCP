@@ -18,6 +18,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/microsoft/go-otel-audit/audit/msgs"
+
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
 
@@ -44,7 +46,17 @@ const (
 	contextKeyHCPResourceID        = contextKey("hcp_resource_id")
 	contextKeyClientPrincipalRef   = contextKey("client_principal_reference")
 	contextKeyPattern              = contextKey("pattern")
+	contextKeyAuditRecord          = contextKey("audit_record")
 )
+
+func ContextWithAuditRecord(ctx context.Context, record *msgs.Record) context.Context {
+	return context.WithValue(ctx, contextKeyAuditRecord, record)
+}
+
+func AuditRecordFromContext(ctx context.Context) *msgs.Record {
+	record, _ := ctx.Value(contextKeyAuditRecord).(*msgs.Record)
+	return record
+}
 
 func ContextWithOriginalUrlPathValue(ctx context.Context, originalUrlPathValue string) context.Context {
 	return context.WithValue(ctx, contextKeyOriginalUrlPathValue, originalUrlPathValue)

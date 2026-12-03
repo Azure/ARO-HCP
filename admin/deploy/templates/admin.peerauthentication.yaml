@@ -6,7 +6,7 @@ metadata:
 spec:
   selector:
     matchLabels:
-      app: admin-api
+      admin-api-workload: "true"
   portLevelMtls:
     8444:
       mode: PERMISSIVE

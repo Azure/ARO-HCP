@@ -13,6 +13,7 @@ DEV_SETTINGS_FILE ?= ../tooling/templatize/settings.yaml
 ARO_HCP_CLOUD ?= dev
 LOCAL_FRONTEND_PORT ?= 8443
 LOCAL_ADMIN_API_PORT ?= 8444
+LOCAL_ADMIN_API_READONLY_PORT ?= 8445
 AROHCP_ENV ?= development
 CUSTOMER_SUBSCRIPTION ?= $$(az account show --output tsv --query 'name')
 AZURE_HOME_TENANT_ID ?= $$(az account show --output tsv --query 'homeTenantId')
@@ -54,6 +55,24 @@ e2e-local/pf/run-test: $(HCPCTL)
 		../hack/run-with-port-forward.sh "${SVC_CLUSTER}" "aro-hcp-admin-api/admin-api/$(LOCAL_ADMIN_API_PORT)/8443" \
 			$(MAKE) -C $(DIR) -f $(THIS) e2e-local/run-test SKIP_CERT_VERIFICATION=true FRONTEND_ADDRESS=http://localhost:$(LOCAL_FRONTEND_PORT) ADMIN_API_ADDRESS=http://localhost:$(LOCAL_ADMIN_API_PORT)
 .PHONY: e2e-local/pf/run-test
+
+# Explicitly opt-in: no frontend registration, HCP cluster or CI enrollment.
+e2e-local/pf/admin-cosmos-readonly: $(ARO_HCP_TESTS) $(HCPCTL)
+	@test "$(DEPLOY_ENV)" = pers -a "$(ARO_HCP_CLOUD)" = dev || \
+		{ echo "admin Cosmos proof requires personal dev (DEPLOY_ENV=pers, ARO_HCP_CLOUD=dev)"; exit 1; }
+	@test -n "$(SVC_CLUSTER)" || { echo "SVC_CLUSTER must identify the configured personal service cluster"; exit 1; }
+	AROHCP_ENV=development \
+	CUSTOMER_SUBSCRIPTION="$(CUSTOMER_SUBSCRIPTION)" \
+	AZURE_TENANT_ID="$(AZURE_HOME_TENANT_ID)" \
+	ADMIN_API_ADDRESS="http://localhost:$(LOCAL_ADMIN_API_PORT)" \
+	ADMIN_API_READONLY_ADDRESS="http://localhost:$(LOCAL_ADMIN_API_READONLY_PORT)" \
+	ARTIFACT_DIR="$(E2E_ARTIFACT_DIR)" \
+	ARO_HCP_CONFIG_FILE="$(CONFIG_FILE)" CLOUD="$(ARO_HCP_CLOUD)" \
+	DEPLOY_ENV="$(DEPLOY_ENV)" REGION="$${LOCATION:-${REGION}}" LOCATION="$${LOCATION:-${REGION}}" \
+	HCPCTL=$(HCPCTL) ../hack/run-with-port-forward.sh "$(SVC_CLUSTER)" "aro-hcp-admin-api/admin-api/$(LOCAL_ADMIN_API_PORT)/8443" \
+		../hack/run-with-port-forward.sh "$(SVC_CLUSTER)" "aro-hcp-admin-api/admin-api-readonly/$(LOCAL_ADMIN_API_READONLY_PORT)/8443" \
+			$(ARO_HCP_TESTS) run-suite admin-api/cosmos-readonly
+.PHONY: e2e-local/pf/admin-cosmos-readonly
 
 e2e-local/gather-snapshot: $(ARO_HCP_TESTS) $(TEMPLATIZE)
 	$(TEMPLATIZE) configuration render \

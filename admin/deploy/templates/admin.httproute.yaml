@@ -13,6 +13,19 @@ spec:
   rules:
   - matches:
     - path:
+        type: Exact
+        value: /admin/v1/cosmos/query
+    filters:
+    - type: RequestHeaderModifier
+      requestHeaderModifier:
+        set:
+        - name: mise-inbound-policies-to-filter
+          value: "{{ .Values.mise.policyLabel }}"
+    backendRefs:
+    - name: admin-api-readonly
+      port: {{ .Values.service.port }}
+  - matches:
+    - path:
         type: PathPrefix
         value: /
     filters:

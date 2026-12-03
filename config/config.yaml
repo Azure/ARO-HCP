@@ -968,6 +968,9 @@ defaults:
       repository: arohcpadminapi
       digest: ""
     managedIdentityName: admin-api
+    readOnly:
+      managedIdentityName: admin-api-readonly
+      serviceAccountName: admin-api-readonly
     k8s:
       replicas: 2
       namespace: aro-hcp-admin-api

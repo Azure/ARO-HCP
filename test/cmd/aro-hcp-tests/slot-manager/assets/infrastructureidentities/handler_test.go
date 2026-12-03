@@ -69,7 +69,7 @@ func TestAcquireLeaseResolvesOneBundle(t *testing.T) {
 	if got == nil || got.Allocation != catalog.AllocationLeased || !reflect.DeepEqual(got.ResourceGroups, []string{"bundle-03"}) {
 		t.Fatalf("resolved asset = %+v", got)
 	}
-	if len(got.Identities) != 30 {
+	if len(got.Identities) != 31 {
 		t.Fatalf("expected complete identity inventory, got %d names", len(got.Identities))
 	}
 }

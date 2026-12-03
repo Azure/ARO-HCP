@@ -1,0 +1,2 @@
+SRE should be able to execute a read-only Cosmos query
+SRE should not be able to write or delete documents in Cosmos

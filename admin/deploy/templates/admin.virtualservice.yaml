@@ -11,6 +11,18 @@ spec:
   http:
   - match:
     - uri:
+        exact: /admin/v1/cosmos/query
+    headers:
+      request:
+        set:
+          mise-inbound-policies-to-filter: "{{ .Values.mise.policyLabel }}"
+    route:
+    - destination:
+        host: admin-api-readonly
+        port:
+          number: {{ .Values.service.port }}
+  - match:
+    - uri:
         regex: '.+'
     headers:
       request:

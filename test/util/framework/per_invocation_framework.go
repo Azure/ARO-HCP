@@ -57,6 +57,7 @@ type perBinaryInvocationTestContext struct {
 	pullSecretPath           string
 	frontendAddress          string
 	adminAPIAddress          string
+	adminAPIReadOnlyAddress  string
 	resourceManagerEndpoint  string
 	skipCertVerification     bool
 	isDevelopmentEnvironment bool
@@ -121,6 +122,7 @@ func invocationContext() *perBinaryInvocationTestContext {
 			pullSecretPath:                       pullSecretPath(),
 			frontendAddress:                      frontendAddress(),
 			adminAPIAddress:                      adminAPIAddress(),
+			adminAPIReadOnlyAddress:              os.Getenv("ADMIN_API_READONLY_ADDRESS"),
 			resourceManagerEndpoint:              resourceManagerEndpoint(),
 			skipCertVerification:                 skipCertVerification(),
 			isDevelopmentEnvironment:             IsDevelopmentEnvironment(),

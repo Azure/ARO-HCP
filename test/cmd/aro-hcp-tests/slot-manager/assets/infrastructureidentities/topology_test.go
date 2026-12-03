@@ -24,11 +24,11 @@ import (
 func TestDefaultTopologyDerivesCompleteBundle(t *testing.T) {
 	t.Parallel()
 	topology := DefaultTopology()
-	if len(topology.ServiceIdentityNames) != 14 || len(topology.ManagementIdentityNames) != 8 {
+	if len(topology.ServiceIdentityNames) != 15 || len(topology.ManagementIdentityNames) != 8 {
 		t.Fatalf("unexpected identity set sizes: service=%d management=%d", len(topology.ServiceIdentityNames), len(topology.ManagementIdentityNames))
 	}
-	if got := len(topology.IdentityInventory()); got != 30 {
-		t.Fatalf("identity inventory must be 14 + 8*2, got %d", got)
+	if got := len(topology.IdentityInventory()); got != 31 {
+		t.Fatalf("identity inventory must be 15 + 8*2, got %d", got)
 	}
 	groups, err := topology.AzureResourceGroups("bundle-03")
 	if err != nil {

@@ -20,6 +20,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+
+	adminserver "github.com/Azure/ARO-HCP/admin/server/server"
 )
 
 func TestValidateAuditServiceTreeID(t *testing.T) {
@@ -53,5 +55,49 @@ func TestValidateAuditServiceTreeID(t *testing.T) {
 				require.NoError(t, err)
 			}
 		})
+	}
+}
+
+func TestReadOnlyStartup(t *testing.T) {
+	t.Setenv("AZURE_TOKEN_CREDENTIALS", "AzureCLICredential")
+	opts := DefaultOptions()
+	require.Equal(t, string(adminserver.ModeReadWrite), opts.Mode)
+	opts.Mode = string(adminserver.ModeReadOnly)
+	opts.Location = "westus3"
+	opts.CosmosURL = "https://cosmos.test"
+	opts.CosmosName = "test"
+	opts.AuditServiceTreeID = uuid.Nil.String()
+	opts.AuditConnectSocket = false
+	// Deliberately unusable writer-only dependencies must not be initialized.
+	opts.Kubeconfig = "/does-not-exist"
+	opts.FpaCertBundlePath = "/does-not-exist"
+	opts.KustoEndpoint = "not-a-url"
+	opts.AprSubscriptionID = "not-a-subscription"
+	validated, err := opts.Validate()
+	require.NoError(t, err)
+	completed, err := validated.Complete(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, adminserver.ModeReadOnly, completed.Mode)
+	require.NotNil(t, completed.QueryDatabaseClient)
+	require.NotNil(t, completed.AuditClient)
+	require.NotNil(t, completed.Registry)
+	require.Nil(t, completed.ResourcesDBClient)
+	require.Nil(t, completed.BillingDBClient)
+	require.Nil(t, completed.FleetDBClient)
+	require.Nil(t, completed.ClusterServiceClient)
+	require.Nil(t, completed.KustoClient)
+	require.Nil(t, completed.FpaCredentialRetriever)
+	require.Nil(t, completed.SessionClient)
+	require.Nil(t, completed.SessionLister)
+	require.Nil(t, completed.KubeApplierDBClients)
+	require.Nil(t, completed.AprClient)
+}
+
+func TestInvalidMode(t *testing.T) {
+	for _, mode := range []string{"", "READONLY", "reader"} {
+		opts := DefaultOptions()
+		opts.Mode = mode
+		_, err := opts.Validate()
+		require.ErrorContains(t, err, "mode must be readwrite or readonly")
 	}
 }

@@ -31,10 +31,12 @@ import (
 	"k8s.io/utils/set"
 
 	"github.com/Azure/azure-kusto-go/kusto"
+	"github.com/Azure/azure-sdk-for-go/sdk/data/azcosmos"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/alertprocessingrules/armalertprocessingrules"
 
 	"github.com/Azure/ARO-HCP/admin/server/handlers/alertmanagement"
 	"github.com/Azure/ARO-HCP/admin/server/handlers/cosmosdump"
+	"github.com/Azure/ARO-HCP/admin/server/handlers/cosmosquery"
 	"github.com/Azure/ARO-HCP/admin/server/handlers/hcp"
 	breakglasshandlers "github.com/Azure/ARO-HCP/admin/server/handlers/hcp/breakglass"
 	hcpresourcerequirementshandlers "github.com/Azure/ARO-HCP/admin/server/handlers/hcpresourcerequirements"
@@ -52,6 +54,20 @@ import (
 	sessiongatev1alpha1 "github.com/Azure/ARO-HCP/sessiongate/pkg/generated/clientset/versioned/typed/sessiongate/v1alpha1"
 	sessiongatelisterv1alpha1 "github.com/Azure/ARO-HCP/sessiongate/pkg/generated/listers/sessiongate/v1alpha1"
 )
+
+type Mode string
+
+const (
+	ModeReadWrite Mode = "readwrite"
+	ModeReadOnly  Mode = "readonly"
+)
+
+func (m Mode) Validate() error {
+	if m != ModeReadWrite && m != ModeReadOnly {
+		return fmt.Errorf("mode must be readwrite or readonly, got %q", m)
+	}
+	return nil
+}
 
 type AdminAPI struct {
 	clustersServiceClient  ocm.ClusterServiceClientSpec
@@ -91,7 +107,12 @@ func NewAdminAPI(
 	alertProcessingRulesClient *armalertprocessingrules.Client,
 	alertProcessingRulesResourceGroup string,
 	alertProcessingRulesScopes []string,
+	mode Mode,
+	queryDatabaseClient *azcosmos.DatabaseClient,
 ) *AdminAPI {
+	if err := mode.Validate(); err != nil {
+		panic(err)
+	}
 	// Pre-mux middleware (runs on all admin routes before pattern matching)
 	middlewareMux := middleware.NewMiddlewareMux(
 		middleware.NewMiddlewareMetrics(metricsRegisterer).HandleRequest,
@@ -101,92 +122,97 @@ func NewAdminAPI(
 		middleware.MiddlewareClientPrincipal,
 	)
 
-	// HCP resource routes
-	hcpMiddleware := middleware.NewMiddleware(
-		middleware.MiddlewareHCPResourceID,
-	)
-	middlewareMux.Handle(
-		middleware.V1HCPResourcePattern("POST", "/breakglass"),
-		hcpMiddleware.HandlerFunc(errorutils.ReportError(breakglasshandlers.NewHCPBreakglassSessionCreationHandler(resourcesDBClient, fleetDBClient, sessionClient, allowedBreakglassGroups, minSessionTTL, maxSessionTTL).ServeHTTP)),
-	)
-	middlewareMux.Handle(
-		middleware.V1HCPResourcePattern("GET", "/breakglass/{sessionName}/kubeconfig"),
-		hcpMiddleware.HandlerFunc(errorutils.ReportError(breakglasshandlers.NewHCPBreakglassSessionKubeconfigHandler(sessionLister, sessionClient).ServeHTTP)),
-	)
-	middlewareMux.Handle(
-		middleware.V1HCPResourcePattern("GET", "/cosmosdump"),
-		hcpMiddleware.HandlerFunc(errorutils.ReportError(cosmosdump.NewCosmosDumpHandler(resourcesDBClient).ServeHTTP)),
-	)
-	middlewareMux.Handle(
-		middleware.V1HCPResourcePattern("GET", "/billingdump"),
-		hcpMiddleware.HandlerFunc(errorutils.ReportError(cosmosdump.NewBillingDumpHandler(resourcesDBClient, billingDBClient).ServeHTTP)),
-	)
-	middlewareMux.Handle(
-		middleware.V1HCPResourcePattern("GET", "/serialconsole"),
-		hcpMiddleware.HandlerFunc(errorutils.ReportError(hcp.NewHCPSerialConsoleHandler(resourcesDBClient, fpaCredentialRetriever).ServeHTTP)),
-	)
-	middlewareMux.Handle(
-		middleware.V1HCPResourcePattern("POST", "/desiredcontrolplanesize"),
-		hcpMiddleware.HandlerFunc(errorutils.ReportError(hcp.NewHCPDesiredControlPlaneSizeHandler(resourcesDBClient).ServeHTTP)),
-	)
-	// Per-cluster pin: use when a single HCP cluster needs an immediate hold or
-	// rollback (ForcedClusterDesiredVersion applies Spec.PinnedVersion). Prefer
-	// the channel-wide progressive or bulk endpoints under /versionrollouts/
-	// when the whole fleet (or many clusters) should move together.
-	middlewareMux.Handle(
-		middleware.V1HCPResourcePattern("POST", "/controlplaneversionpin"),
-		hcpMiddleware.HandlerFunc(errorutils.ReportError(hcp.NewHCPVersionPinHandler(resourcesDBClient).ServeHTTP)),
-	)
-	middlewareMux.Handle(
-		middleware.V1HCPResourcePattern("GET", "/backupschedules"),
-		hcpMiddleware.HandlerFunc(errorutils.ReportError(hcp.NewHCPGetBackupScheduleHandler(resourcesDBClient, kubeApplierDBClients).ServeHTTP)),
-	)
-	middlewareMux.Handle(
-		middleware.V1HCPResourcePattern("PATCH", "/backupschedules"),
-		hcpMiddleware.HandlerFunc(errorutils.ReportError(hcp.NewHCPPatchBackupScheduleHandler(resourcesDBClient).ServeHTTP)),
-	)
-	middlewareMux.Handle(
-		middleware.V1HCPResourcePattern("GET", "/backups"),
-		hcpMiddleware.HandlerFunc(errorutils.ReportError(hcp.NewHCPGetOnDemandBackupsHandler(resourcesDBClient, kubeApplierDBClients).ServeHTTP)),
-	)
+	if mode == ModeReadOnly {
+		middlewareMux.Handle("POST /admin/v1/cosmos/query",
+			errorutils.ReportError(cosmosquery.NewQueryHandler(queryDatabaseClient).ServeHTTP))
+	} else {
+		// HCP resource routes
+		hcpMiddleware := middleware.NewMiddleware(
+			middleware.MiddlewareHCPResourceID,
+		)
+		middlewareMux.Handle(
+			middleware.V1HCPResourcePattern("POST", "/breakglass"),
+			hcpMiddleware.HandlerFunc(errorutils.ReportError(breakglasshandlers.NewHCPBreakglassSessionCreationHandler(resourcesDBClient, fleetDBClient, sessionClient, allowedBreakglassGroups, minSessionTTL, maxSessionTTL).ServeHTTP)),
+		)
+		middlewareMux.Handle(
+			middleware.V1HCPResourcePattern("GET", "/breakglass/{sessionName}/kubeconfig"),
+			hcpMiddleware.HandlerFunc(errorutils.ReportError(breakglasshandlers.NewHCPBreakglassSessionKubeconfigHandler(sessionLister, sessionClient).ServeHTTP)),
+		)
+		middlewareMux.Handle(
+			middleware.V1HCPResourcePattern("GET", "/cosmosdump"),
+			hcpMiddleware.HandlerFunc(errorutils.ReportError(cosmosdump.NewCosmosDumpHandler(resourcesDBClient).ServeHTTP)),
+		)
+		middlewareMux.Handle(
+			middleware.V1HCPResourcePattern("GET", "/billingdump"),
+			hcpMiddleware.HandlerFunc(errorutils.ReportError(cosmosdump.NewBillingDumpHandler(resourcesDBClient, billingDBClient).ServeHTTP)),
+		)
+		middlewareMux.Handle(
+			middleware.V1HCPResourcePattern("GET", "/serialconsole"),
+			hcpMiddleware.HandlerFunc(errorutils.ReportError(hcp.NewHCPSerialConsoleHandler(resourcesDBClient, fpaCredentialRetriever).ServeHTTP)),
+		)
+		middlewareMux.Handle(
+			middleware.V1HCPResourcePattern("POST", "/desiredcontrolplanesize"),
+			hcpMiddleware.HandlerFunc(errorutils.ReportError(hcp.NewHCPDesiredControlPlaneSizeHandler(resourcesDBClient).ServeHTTP)),
+		)
+		// Per-cluster pin: use when a single HCP cluster needs an immediate hold or
+		// rollback (ForcedClusterDesiredVersion applies Spec.PinnedVersion). Prefer
+		// the channel-wide progressive or bulk endpoints under /versionrollouts/
+		// when the whole fleet (or many clusters) should move together.
+		middlewareMux.Handle(
+			middleware.V1HCPResourcePattern("POST", "/controlplaneversionpin"),
+			hcpMiddleware.HandlerFunc(errorutils.ReportError(hcp.NewHCPVersionPinHandler(resourcesDBClient).ServeHTTP)),
+		)
+		middlewareMux.Handle(
+			middleware.V1HCPResourcePattern("GET", "/backupschedules"),
+			hcpMiddleware.HandlerFunc(errorutils.ReportError(hcp.NewHCPGetBackupScheduleHandler(resourcesDBClient, kubeApplierDBClients).ServeHTTP)),
+		)
+		middlewareMux.Handle(
+			middleware.V1HCPResourcePattern("PATCH", "/backupschedules"),
+			hcpMiddleware.HandlerFunc(errorutils.ReportError(hcp.NewHCPPatchBackupScheduleHandler(resourcesDBClient).ServeHTTP)),
+		)
+		middlewareMux.Handle(
+			middleware.V1HCPResourcePattern("GET", "/backups"),
+			hcpMiddleware.HandlerFunc(errorutils.ReportError(hcp.NewHCPGetOnDemandBackupsHandler(resourcesDBClient, kubeApplierDBClients).ServeHTTP)),
+		)
 
-	// Fleet version management routes
-	// Progressive channel-wide pin: z-stream rollout advances clusters to the
-	// pinned version through the usual gates; initial install and minor upgrade
-	// honor it as well.
-	middlewareMux.Handle("POST /admin/v1/versionrollouts/{channel}/pinnedversion",
-		errorutils.ReportError(hcp.NewRolloutVersionPinHandler(fleetDBClient).ServeHTTP))
-	// Immediate bulk pin: applies Spec.PinnedVersion to existing clusters in the
-	// channel right away when progressive rollout is not enough.
-	middlewareMux.Handle("POST /admin/v1/versionrollouts/{channel}/controlplaneversionpin",
-		errorutils.ReportError(hcp.NewFleetControlPlaneVersionPinHandler(resourcesDBClient).ServeHTTP))
+		// Fleet version management routes
+		// Progressive channel-wide pin: z-stream rollout advances clusters to the
+		// pinned version through the usual gates; initial install and minor upgrade
+		// honor it as well.
+		middlewareMux.Handle("POST /admin/v1/versionrollouts/{channel}/pinnedversion",
+			errorutils.ReportError(hcp.NewRolloutVersionPinHandler(fleetDBClient).ServeHTTP))
+		// Immediate bulk pin: applies Spec.PinnedVersion to existing clusters in the
+		// channel right away when progressive rollout is not enough.
+		middlewareMux.Handle("POST /admin/v1/versionrollouts/{channel}/controlplaneversionpin",
+			errorutils.ReportError(hcp.NewFleetControlPlaneVersionPinHandler(resourcesDBClient).ServeHTTP))
 
-	// Stamp management routes
-	middlewareMux.Handle("GET /admin/v1/stamps",
-		errorutils.ReportError(stamphandlers.NewStampListHandler(fleetDBClient).ServeHTTP))
-	middlewareMux.Handle("GET /admin/v1/stamps/{stampIdentifier}",
-		errorutils.ReportError(stamphandlers.NewStampGetHandler(fleetDBClient).ServeHTTP))
-	middlewareMux.Handle("GET /admin/v1/stamps/{stampIdentifier}/managementclusters/{managementClusterName}",
-		errorutils.ReportError(stamphandlers.NewManagementClusterGetHandler(fleetDBClient).ServeHTTP))
-	middlewareMux.Handle("GET /admin/v1/stamps/{stampIdentifier}/managementclusters/{managementClusterName}/scheduling",
-		errorutils.ReportError(stamphandlers.NewManagementClusterSchedulingGetHandler(fleetDBClient).ServeHTTP))
-	middlewareMux.Handle("PUT /admin/v1/stamps/{stampIdentifier}/managementclusters/{managementClusterName}/schedulingpolicy",
-		errorutils.ReportError(stamphandlers.NewManagementClusterSchedulingPolicyPutHandler(fleetDBClient).ServeHTTP))
-	middlewareMux.Handle("POST /admin/v1/stamps/{stampIdentifier}/approval",
-		errorutils.ReportError(stamphandlers.NewStampApprovalHandler(fleetDBClient).ServeHTTP))
-	middlewareMux.Handle("GET /admin/v1/hcpresourcerequirements/{name}",
-		errorutils.ReportError(hcpresourcerequirementshandlers.NewHCPResourceRequirementsGetHandler(fleetDBClient).ServeHTTP))
+		// Stamp management routes
+		middlewareMux.Handle("GET /admin/v1/stamps",
+			errorutils.ReportError(stamphandlers.NewStampListHandler(fleetDBClient).ServeHTTP))
+		middlewareMux.Handle("GET /admin/v1/stamps/{stampIdentifier}",
+			errorutils.ReportError(stamphandlers.NewStampGetHandler(fleetDBClient).ServeHTTP))
+		middlewareMux.Handle("GET /admin/v1/stamps/{stampIdentifier}/managementclusters/{managementClusterName}",
+			errorutils.ReportError(stamphandlers.NewManagementClusterGetHandler(fleetDBClient).ServeHTTP))
+		middlewareMux.Handle("GET /admin/v1/stamps/{stampIdentifier}/managementclusters/{managementClusterName}/scheduling",
+			errorutils.ReportError(stamphandlers.NewManagementClusterSchedulingGetHandler(fleetDBClient).ServeHTTP))
+		middlewareMux.Handle("PUT /admin/v1/stamps/{stampIdentifier}/managementclusters/{managementClusterName}/schedulingpolicy",
+			errorutils.ReportError(stamphandlers.NewManagementClusterSchedulingPolicyPutHandler(fleetDBClient).ServeHTTP))
+		middlewareMux.Handle("POST /admin/v1/stamps/{stampIdentifier}/approval",
+			errorutils.ReportError(stamphandlers.NewStampApprovalHandler(fleetDBClient).ServeHTTP))
+		middlewareMux.Handle("GET /admin/v1/hcpresourcerequirements/{name}",
+			errorutils.ReportError(hcpresourcerequirementshandlers.NewHCPResourceRequirementsGetHandler(fleetDBClient).ServeHTTP))
 
-	// Alert processing rules routes (registered only when the feature is configured).
-	if alertProcessingRulesClient != nil {
-		middlewareMux.Handle("GET /admin/v1/alertprocessingrules",
-			errorutils.ReportError(alertmanagement.NewAlertProcessingRuleListHandler(alertProcessingRulesClient, alertProcessingRulesResourceGroup).ServeHTTP))
-		middlewareMux.Handle("GET /admin/v1/alertprocessingrules/{name}",
-			errorutils.ReportError(alertmanagement.NewAlertProcessingRuleGetHandler(alertProcessingRulesClient, alertProcessingRulesResourceGroup).ServeHTTP))
-		middlewareMux.Handle("PUT /admin/v1/alertprocessingrules/{name}",
-			errorutils.ReportError(alertmanagement.NewAlertProcessingRulePutHandler(alertProcessingRulesClient, alertProcessingRulesResourceGroup, alertProcessingRulesScopes).ServeHTTP))
-		middlewareMux.Handle("DELETE /admin/v1/alertprocessingrules/{name}",
-			errorutils.ReportError(alertmanagement.NewAlertProcessingRuleDeleteHandler(alertProcessingRulesClient, alertProcessingRulesResourceGroup).ServeHTTP))
+		// Alert processing rules routes (registered only when the feature is configured).
+		if alertProcessingRulesClient != nil {
+			middlewareMux.Handle("GET /admin/v1/alertprocessingrules",
+				errorutils.ReportError(alertmanagement.NewAlertProcessingRuleListHandler(alertProcessingRulesClient, alertProcessingRulesResourceGroup).ServeHTTP))
+			middlewareMux.Handle("GET /admin/v1/alertprocessingrules/{name}",
+				errorutils.ReportError(alertmanagement.NewAlertProcessingRuleGetHandler(alertProcessingRulesClient, alertProcessingRulesResourceGroup).ServeHTTP))
+			middlewareMux.Handle("PUT /admin/v1/alertprocessingrules/{name}",
+				errorutils.ReportError(alertmanagement.NewAlertProcessingRulePutHandler(alertProcessingRulesClient, alertProcessingRulesResourceGroup, alertProcessingRulesScopes).ServeHTTP))
+			middlewareMux.Handle("DELETE /admin/v1/alertprocessingrules/{name}",
+				errorutils.ReportError(alertmanagement.NewAlertProcessingRuleDeleteHandler(alertProcessingRulesClient, alertProcessingRulesResourceGroup).ServeHTTP))
+		}
 	}
 
 	// Top-level mux (healthz bypasses all middleware)

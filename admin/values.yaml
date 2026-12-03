@@ -16,6 +16,11 @@ serviceAccount:
   name: "{{ .adminApi.k8s.serviceAccountName }}"
   workloadIdentityClientId: "__adminApiMsiClientId__"
   workloadIdentityTenantId: "__tenantId__"
+readOnly:
+  serviceAccount:
+    name: "{{ .adminApi.readOnly.serviceAccountName }}"
+    workloadIdentityClientId: "__adminApiReadOnlyMsiClientId__"
+    workloadIdentityTenantId: "__tenantId__"
 image:
   registry: "{{ .acr.svc.name }}.azurecr.io"
   repository: "{{ .adminApi.image.repository }}"

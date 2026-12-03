@@ -125,3 +125,25 @@ func TestWithAudit(t *testing.T) {
 		})
 	}
 }
+
+func TestPostAuditOperationType(t *testing.T) {
+	for _, tc := range []struct {
+		path string
+		want msgs.OperationType
+	}{
+		{"/admin/v1/cosmos/query", msgs.Read},
+		{"/admin/v1/stamps/test/approval", msgs.Create},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			client := &testAuditClient{}
+			req := httptest.NewRequest(http.MethodPost, tc.path, nil)
+			req = req.WithContext(utils.ContextWithLogger(t.Context(), testr.New(t)))
+			NewMiddlewareAudit(client).HandleRequest(httptest.NewRecorder(), req, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusUnauthorized)
+			})
+			require.Len(t, client.messages, 1)
+			require.Equal(t, tc.want, client.messages[0].Record.OperationType)
+			require.Equal(t, msgs.Failure, client.messages[0].Record.OperationResult)
+		})
+	}
+}
