@@ -330,9 +330,9 @@ func TestSuiteConcurrencyMetadata(t *testing.T) {
 	t.Setenv(framework.UsePooledIdentitiesEnvvar, "false")
 	baseline := listSuites(t)
 	fallbacks := map[string]int{
-		"integration/parallel": 24, "integration/parallel/slow": 24, "integration/parallel/all": 24,
-		"stage/parallel": 34, "stage/parallel/slow": 34, "stage/parallel/all": 34,
-		"prod/parallel": 19, "prod/parallel/slow": 19, "prod/parallel/all": 19,
+		"integration/parallel": 24, "integration/parallel/all": 24,
+		"stage/parallel": 34, "stage/parallel/all": 34,
+		"prod/parallel": 19, "prod/parallel/all": 19,
 		"dev-cd-check/parallel": 20, "rp-api-compat-all/parallel": 24,
 		"rp-api-compat-all/parallel/slow": 24, "hypershift-presubmit/parallel": 24,
 		"expect-failure":   24,
@@ -497,10 +497,10 @@ func TestSuiteConcurrencyUsesActualRunner(t *testing.T) {
 	}{
 		{name: "original integration default without pooling", suite: "integration/parallel", parallelism: 24, want: 24},
 		{name: "original stage default with pooling", suite: "stage/parallel/all", parallelism: 34, pooled: true, want: 34},
-		{name: "environment without pooling", suite: "integration/parallel/slow", parallelism: 24, env: "60", want: 60},
-		{name: "environment with pooling", suite: "stage/parallel/slow", parallelism: 34, env: "75", pooled: true, want: 75},
+		{name: "environment without pooling", suite: "integration/parallel/all", parallelism: 24, env: "60", want: 60},
+		{name: "environment with pooling", suite: "stage/parallel/all", parallelism: 34, env: "75", pooled: true, want: 75},
 		{name: "explicit exceeds environment", suite: "integration/parallel/all", parallelism: 24, env: "60", explicit: "100", want: 60},
-		{name: "explicit exceeds suite default", suite: "prod/parallel/slow", parallelism: 19, explicit: "100", want: 19},
+		{name: "explicit exceeds suite default", suite: "prod/parallel/all", parallelism: 19, explicit: "100", want: 19},
 		{name: "explicit below environment", suite: "integration/parallel", parallelism: 24, env: "75", explicit: "25", want: 25},
 		{name: "leased pool still limits demand", suite: "stage/parallel", parallelism: 34, env: "100", explicit: "100", pooled: true, demand: 1, want: 75},
 		{name: "upgrade explicit respects suite cap", suite: "upgrade/in-place", parallelism: 20, explicit: "100", want: 20},
@@ -784,44 +784,35 @@ func TestCombinedParallelAllSuitesIncludeFastAndSlow(t *testing.T) {
 	cases := []struct {
 		env  string
 		fast string
-		slow string
 		all  string
 	}{
 		{
 			env:  "Integration",
 			fast: "integration/parallel",
-			slow: "integration/parallel/slow",
 			all:  "integration/parallel/all",
 		},
 		{
 			env:  "Stage",
 			fast: "stage/parallel",
-			slow: "stage/parallel/slow",
 			all:  "stage/parallel/all",
 		},
 		{
 			env:  "Prod",
 			fast: "prod/parallel",
-			slow: "prod/parallel/slow",
 			all:  "prod/parallel/all",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.env, func(t *testing.T) {
 			fast := listNames(tc.fast)
-			slow := listNames(tc.slow)
 			all := listNames(tc.all)
-			if len(fast) == 0 || len(slow) == 0 {
-				t.Fatalf("expected nonempty fast and Slow suites, got %d and %d", len(fast), len(slow))
+			if len(fast) == 0 {
+				t.Fatalf("expected a nonempty %s suite", tc.fast)
 			}
-			for name := range slow {
-				if fast[name] {
-					t.Fatalf("test %q belongs to both fast and Slow suites", name)
-				}
-				fast[name] = true
-			}
-			if len(all) != len(fast) {
-				t.Fatalf("combined %s suite has %d tests, expected %d", tc.env, len(all), len(fast))
+			// The slow-only lanes are gone, so the combined suite is the lane
+			// that still carries the slow specs: a superset of the fast suite.
+			if len(all) < len(fast) {
+				t.Fatalf("combined %s suite has %d tests, fewer than the %d fast tests", tc.env, len(all), len(fast))
 			}
 			for name := range fast {
 				if !all[name] {
@@ -979,13 +970,10 @@ func TestExpectFailureSuiteSelection(t *testing.T) {
 		base []string
 	}{
 		{"integration/parallel", []string{labels.RequireNothing[0]}},
-		{"integration/parallel/slow", []string{labels.RequireNothing[0], labels.Slow[0]}},
 		{"integration/parallel/all", []string{labels.RequireNothing[0]}},
 		{"stage/parallel", []string{labels.RequireNothing[0]}},
-		{"stage/parallel/slow", []string{labels.RequireNothing[0], labels.Slow[0]}},
 		{"stage/parallel/all", []string{labels.RequireNothing[0]}},
 		{"prod/parallel", []string{labels.RequireNothing[0]}},
-		{"prod/parallel/slow", []string{labels.RequireNothing[0], labels.Slow[0]}},
 		{"prod/parallel/all", []string{labels.RequireNothing[0]}},
 		{"dev-cd-check/parallel", []string{labels.AroRpApiCompatible[0], labels.Positive[0]}},
 		{"rp-api-compat-all/parallel", []string{labels.AroRpApiCompatible[0]}},
@@ -1136,7 +1124,6 @@ func TestStartPriorityDoesNotChangeSuiteMembership(t *testing.T) {
 		base  []string
 	}{
 		{"integration/parallel", []string{labels.RequireNothing[0]}},
-		{"integration/parallel/slow", []string{labels.RequireNothing[0], labels.Slow[0]}},
 		{"stage/parallel", []string{labels.RequireNothing[0]}},
 		{"stage/parallel/all", []string{labels.RequireNothing[0]}},
 		{"prod/parallel", []string{labels.RequireNothing[0]}},
