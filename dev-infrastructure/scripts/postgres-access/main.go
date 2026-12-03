@@ -155,10 +155,11 @@ func run(ctx context.Context) error {
 
 	// DefaultAzureCredential resolves to the rollout managed identity in EV2 and
 	// to the operator's `az login` locally; it never prompts interactively.
-	cred, err := azidentity.NewDefaultAzureCredential(nil)
+	defaultCred, err := azidentity.NewDefaultAzureCredential(nil)
 	if err != nil {
 		return fmt.Errorf("azidentity: %w", err)
 	}
+	cred := newRetryingCredential(defaultCred)
 
 	host := cfg.hostOverride
 	if host == "" {
