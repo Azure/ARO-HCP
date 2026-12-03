@@ -243,6 +243,10 @@ spec:
             cpu: 10m
         securityContext:
           allowPrivilegeEscalation: false
+          # Explicitly false: omitting privileged lets an existing value
+          # survive a Helm merge, and the API rejects privileged next to
+          # allowPrivilegeEscalation: false.
+          privileged: false
       # ClusterFirstWithHostNet rather than ClusterFirst because of hostNetwork;
       # nothing here resolves cluster DNS, but the pair must stay consistent.
       dnsPolicy: ClusterFirstWithHostNet

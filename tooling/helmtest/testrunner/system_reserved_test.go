@@ -103,8 +103,12 @@ func TestSystemReserved(t *testing.T) {
 	// node's kubelet EnvironmentFile need uid 0.
 	require.NotNil(t, init.SecurityContext.RunAsUser, "init container must not inherit the image's non-root USER")
 	require.Equal(t, int64(0), *init.SecurityContext.RunAsUser)
-	// Only the init container touches the node, so the long-lived one stays unprivileged.
-	require.Nil(t, main.SecurityContext.Privileged)
+	// Only the init container touches the node, so the long-lived one stays
+	// unprivileged. It states privileged explicitly because a Helm merge keeps
+	// an older value when the field is omitted, and the API rejects privileged
+	// next to allowPrivilegeEscalation: false.
+	require.NotNil(t, main.SecurityContext.Privileged, "main container must state privileged explicitly")
+	require.False(t, *main.SecurityContext.Privileged)
 	require.False(t, *main.SecurityContext.AllowPrivilegeEscalation)
 
 	// chroot swaps the filesystem root but no other namespace: hostPID lets
