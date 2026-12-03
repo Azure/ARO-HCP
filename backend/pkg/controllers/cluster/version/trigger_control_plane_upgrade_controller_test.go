@@ -37,12 +37,16 @@ import (
 	arohcpv1alpha1 "github.com/openshift-online/ocm-sdk-go/arohcp/v1alpha1"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/fleetapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/coreapihelpers"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/fleetapihelpers"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
+	"github.com/Azure/ARO-HCP/internal/cpoutofband"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
 	"github.com/Azure/ARO-HCP/internal/database/listertesting/corelistertesting"
+	fleetlistertesting "github.com/Azure/ARO-HCP/internal/database/listertesting/fleetlistertesting"
 	"github.com/Azure/ARO-HCP/internal/ocm"
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
@@ -306,13 +310,8 @@ func TestTriggerControlPlaneUpgradeSyncer_ShouldTriggerUpgrade(t *testing.T) {
 // TestTriggerControlPlaneUpgradeSyncer_SyncOnce exercises the full SyncOnce path,
 // including the cluster read that now comes from the informer-backed ClusterLister.
 //
-// The cluster and ServiceProviderCluster are placed ONLY in slice-backed cache
-// listers and are deliberately NOT written to any mock ResourcesDBClient. This
-// controller performs no Cosmos writes, so no DB is needed at all. Because the
-// objects live only in the cache, reverting SyncOnce to a live
-// c.resourcesDBClient.HCPClusters(...).Get(...) read would resolve NotFound and
-// return early, so the "triggers upgrade" case would fail — the test genuinely
-// guards the cached read rather than silently accepting a DB read.
+// The normal dispatch case keeps the cluster only in the cache, guarding against
+// accidental replacement of the informer-backed read with a database read.
 func TestTriggerControlPlaneUpgradeSyncer_SyncOnce(t *testing.T) {
 	now := time.Date(2026, 6, 26, 12, 0, 0, 0, time.UTC)
 	testClusterServiceID := metadataapi.Must(metadataapi.NewInternalID(testCSClusterIDStr))
@@ -330,6 +329,19 @@ func TestTriggerControlPlaneUpgradeSyncer_SyncOnce(t *testing.T) {
 			ServiceProviderProperties: coreapi.ClusterServiceProviderProperties{
 				ClusterServiceID: ptr.To(testClusterServiceID),
 			},
+		}
+	}
+	clusterInCacheWithChannel := func(channel string) *coreapi.Cluster {
+		cluster := clusterInCache()
+		cluster.CustomerProperties.Version.ChannelGroup = channel
+		return cluster
+	}
+	newRollout := func(channel string, best *semver.Version) *fleetapi.ControlPlaneVersionRollout {
+		id := metadataapi.Must(fleetapihelpers.ToControlPlaneVersionRolloutResourceID(channel))
+		profile := metadataapi.Must(fleetapihelpers.RolloutVersionFromName(channel))
+		return &fleetapi.ControlPlaneVersionRollout{
+			CosmosMetadata: coreapi.CosmosMetadata{ResourceID: id, PartitionKey: "fleet"},
+			Spec:           fleetapi.ControlPlaneVersionRolloutSpec{Version: profile, BestExactVersion: best},
 		}
 	}
 	spcInCache := func(activeVersion, desiredVersion string) *coreapi.ServiceProviderCluster {
@@ -373,19 +385,21 @@ func TestTriggerControlPlaneUpgradeSyncer_SyncOnce(t *testing.T) {
 	invalidVersionSPC.Status.ControlPlaneVersion.ActiveVersions[0].Version = nil
 
 	tests := []struct {
-		name         string
-		clusters     []*coreapi.Cluster
-		spcs         []*coreapi.ServiceProviderCluster
-		mockSetup    func(*ocm.MockClusterServiceClientSpec)
-		csState      arohcpv1alpha1.ClusterState
-		csError      error
-		wantError    string
-		disabled     bool
-		missingState bool
-		nilStatus    bool
-		unobserved   bool
-		repeat       bool
-		probe        bool
+		name              string
+		clusters          []*coreapi.Cluster
+		spcs              []*coreapi.ServiceProviderCluster
+		mockSetup         func(*ocm.MockClusterServiceClientSpec)
+		csState           arohcpv1alpha1.ClusterState
+		csError           error
+		wantError         string
+		disabled          bool
+		missingState      bool
+		nilStatus         bool
+		unobserved        bool
+		repeat            bool
+		probe             bool
+		outOfBandVersions map[string]string
+		rollouts          []*fleetapi.ControlPlaneVersionRollout
 	}{
 		{
 			name:      "cluster absent from cache returns nil",
@@ -435,6 +449,41 @@ func TestTriggerControlPlaneUpgradeSyncer_SyncOnce(t *testing.T) {
 					PostControlPlaneUpgradePolicy(gomock.Any(), testClusterServiceID, expectedBuilder).
 					Return(metadataapi.Must(expectedBuilder.Build()), nil)
 			},
+		},
+		{
+			name:     "out-of-band same-minor version does not contact CS",
+			clusters: []*coreapi.Cluster{clusterInCache()}, spcs: []*coreapi.ServiceProviderCluster{spcInCache("4.19.15", "4.19.99")},
+			outOfBandVersions: map[string]string{"4.19.99": "quay.io/openshift-release-dev/ocp-release-priv@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+			unobserved:        true, mockSetup: func(*ocm.MockClusterServiceClientSpec) {},
+		},
+		{
+			name:     "cross-minor out-of-band version posts recognized substitute",
+			clusters: []*coreapi.Cluster{clusterInCacheWithChannel("stable")}, spcs: []*coreapi.ServiceProviderCluster{spcInCache("4.19.15", "4.20.99")},
+			outOfBandVersions: map[string]string{"4.20.99": "quay.io/openshift-release-dev/ocp-release-priv@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+			rollouts:          []*fleetapi.ControlPlaneVersionRollout{newRollout("stable-4.20", ptr.To(semver.MustParse("4.20.10")))},
+			probe:             true, unobserved: true,
+			mockSetup: func(mc *ocm.MockClusterServiceClientSpec) {
+				mc.EXPECT().ListControlPlaneUpgradePolicies(testClusterServiceID, "creation_timestamp desc").Return(ocm.NewSimpleControlPlaneUpgradePolicyListIterator(nil, nil))
+				builder := arohcpv1alpha1.NewControlPlaneUpgradePolicy().Version("4.20.10")
+				mc.EXPECT().PostControlPlaneUpgradePolicy(gomock.Any(), testClusterServiceID, builder).Return(metadataapi.Must(builder.Build()), nil)
+			},
+		},
+		{
+			name:              "cross-minor out-of-band dispatch is blocked during uninstallation",
+			clusters:          []*coreapi.Cluster{clusterInCacheWithChannel("stable")},
+			spcs:              []*coreapi.ServiceProviderCluster{spcInCache("4.19.15", "4.20.99")},
+			outOfBandVersions: map[string]string{"4.20.99": "quay.io/openshift-release-dev/ocp-release-priv@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+			rollouts:          []*fleetapi.ControlPlaneVersionRollout{newRollout("stable-4.20", ptr.To(semver.MustParse("4.20.10")))},
+			probe:             true,
+			csState:           arohcpv1alpha1.ClusterStateUninstalling,
+			disabled:          true,
+			mockSetup:         func(*ocm.MockClusterServiceClientSpec) {},
+		},
+		{
+			name:     "cross-minor out-of-band rollout lookup failure does not contact CS",
+			clusters: []*coreapi.Cluster{clusterInCacheWithChannel("stable")}, spcs: []*coreapi.ServiceProviderCluster{spcInCache("4.19.15", "4.20.99")},
+			outOfBandVersions: map[string]string{"4.20.99": "quay.io/openshift-release-dev/ocp-release-priv@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+			wantError:         "not found", unobserved: true, mockSetup: func(*ocm.MockClusterServiceClientSpec) {},
 		},
 		{
 			name:      "RP deletion disables monitoring without calling CS",
@@ -534,6 +583,8 @@ func TestTriggerControlPlaneUpgradeSyncer_SyncOnce(t *testing.T) {
 			defer ctrl.Finish()
 
 			ctx := utils.ContextWithLogger(context.Background(), logr.Discard())
+			cpoutofband.ConfigureControlPlaneVersions(tt.outOfBandVersions)
+			t.Cleanup(func() { cpoutofband.ConfigureControlPlaneVersions(nil) })
 
 			mockClusterServiceClient := ocm.NewMockClusterServiceClientSpec(ctrl)
 			tt.mockSetup(mockClusterServiceClient)
@@ -588,6 +639,7 @@ func TestTriggerControlPlaneUpgradeSyncer_SyncOnce(t *testing.T) {
 				clusterServiceClient:         mockClusterServiceClient,
 				activeOperationLister:        &corelistertesting.SliceActiveOperationLister{},
 				serviceProviderClusterLister: spcLister,
+				rolloutLister:                &fleetlistertesting.SliceControlPlaneVersionRolloutLister{ControlPlaneVersionRollouts: tt.rollouts},
 			}
 
 			key := controllerutils.HCPClusterKey{

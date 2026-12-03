@@ -43,6 +43,9 @@ const (
 	// ServiceProviderCluster is a singleton resource and ARM convention is to
 	// use the name "default" for singleton resources.
 	ServiceProviderClusterResourceName = "default"
+
+	// ControlPlaneUpgradeMonitoringEnabled records the last observed teardown eligibility.
+	ControlPlaneUpgradeMonitoringEnabled = "ControlPlaneUpgradeMonitoringEnabled"
 )
 
 // HostedClusterControlPlaneSize enumerates the SRE-selectable control-plane
@@ -198,6 +201,7 @@ type ServiceProviderClusterStatus struct {
 	// when there is a clear benefit to doing so. We expect the number of conditions at this
 	// level to be kept to a minimum. Take into consideration that conditions at other levels can be specified within
 	// ServiceProviderClusterStatus too.
+	// Written by: TriggerControlPlaneUpgrade
 	Conditions []metav1.Condition `json:"conditions,omitempty" patchStrategy:"merge" patchMergeKey:"type"`
 	// ControlPlaneVersion contains the actual control plane version information.
 	// ActiveVersions contains all versions currently active in the control plane.
