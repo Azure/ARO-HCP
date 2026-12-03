@@ -7,6 +7,7 @@ prometheusRules:
   - alerts/UserJourneyEtcdAvailabilityRecord-prometheusRule.yaml
   - alerts/UserJourneyEtcdLatencyRecord-prometheusRule.yaml
   - recording-rules/ingress-availability-slo-recordingRule.yaml
+  - recording-rules/namespace-hcp-cluster-resource-id-recordingRule.yaml
   - recording-rules/node-drain-recordingRule.yaml
   - alerts/swift-networking-recordingRule-KSM.yaml
   untestedRules: []

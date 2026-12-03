@@ -26,99 +26,6 @@ resource hcpEtcdAvailabilityAlertRules 'Microsoft.AlertsManagement/prometheusRul
             }
           }
         ]
-        alert: 'userJourneyEtcdBackendCommitDurationHigh1h5m'
-        enabled: true
-        labels: {
-          component: 'hcp'
-          long_window: '1h'
-          severity: '4'
-          short_window: '5m'
-          slo: 'etcd-backend-commit-duration'
-        }
-        annotations: {
-          correlationId: 'userJourneyEtcdBackendCommitDurationHigh/{{ $labels.cluster }}/{{ $labels.namespace }}'
-          description: '{{ $labels.namespace }} etcd has 99th percentile backend commit duration of {{ $value }}s (threshold: 100ms). Slow disk performance may impact write performance. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Fast burn (1h/5m).'
-          info: '{{ $labels.namespace }} etcd has 99th percentile backend commit duration of {{ $value }}s (threshold: 100ms). Slow disk performance may impact write performance. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Fast burn (1h/5m).'
-          runbook_url: 'https://aka.ms/arohcp-runbook-etcd'
-          summary: 'etcd backend commit duration is high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
-          title: 'etcd backend commit duration is high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
-        }
-        expression: '((histogram_quantile(0.99, namespace_cluster_pod:etcd_disk_backend_commit_duration_seconds_bucket:rate5m) > 0.1 and histogram_quantile(0.99, namespace_cluster_pod:etcd_disk_backend_commit_duration_seconds_bucket:rate1h) > 0.1) * on (namespace, cluster) group_left (resource_id) label_replace(info:kube_namespace:hcp_cluster_resource_id, "resource_id", "$1", "hcp_cluster_resource_id", "(.*)") * on (namespace, cluster) group_left (subscription_id) label_replace(info:kube_namespace:hcp_cluster_subscription_id, "subscription_id", "$1", "hcp_cluster_subscription_id", "(.*)")) unless on (subscription_id) internal_subscription:info'
-        for: 'PT5M'
-        severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
-      }
-      {
-        actions: [
-          for g in actionGroups: {
-            actionGroupId: g
-            actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
-              'IcM.CorrelationId': '#$.annotations.correlationId#'
-            }
-          }
-        ]
-        alert: 'userJourneyEtcdBackendCommitDurationHigh6h30m'
-        enabled: true
-        labels: {
-          component: 'hcp'
-          long_window: '6h'
-          severity: '4'
-          short_window: '30m'
-          slo: 'etcd-backend-commit-duration'
-        }
-        annotations: {
-          correlationId: 'userJourneyEtcdBackendCommitDurationHigh/{{ $labels.cluster }}/{{ $labels.namespace }}'
-          description: '{{ $labels.namespace }} etcd has 99th percentile backend commit duration of {{ $value }}s (threshold: 100ms). Slow disk performance may impact write performance. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Medium burn (6h/30m).'
-          info: '{{ $labels.namespace }} etcd has 99th percentile backend commit duration of {{ $value }}s (threshold: 100ms). Slow disk performance may impact write performance. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Medium burn (6h/30m).'
-          runbook_url: 'https://aka.ms/arohcp-runbook-etcd'
-          summary: 'etcd backend commit duration is high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
-          title: 'etcd backend commit duration is high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
-        }
-        expression: '((histogram_quantile(0.99, namespace_cluster_pod:etcd_disk_backend_commit_duration_seconds_bucket:rate30m) > 0.1 and histogram_quantile(0.99, namespace_cluster_pod:etcd_disk_backend_commit_duration_seconds_bucket:rate6h) > 0.1) * on (namespace, cluster) group_left (resource_id) label_replace(info:kube_namespace:hcp_cluster_resource_id, "resource_id", "$1", "hcp_cluster_resource_id", "(.*)") * on (namespace, cluster) group_left (subscription_id) label_replace(info:kube_namespace:hcp_cluster_subscription_id, "subscription_id", "$1", "hcp_cluster_subscription_id", "(.*)")) unless on (subscription_id) internal_subscription:info'
-        for: 'PT30M'
-        severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
-      }
-      {
-        actions: [
-          for g in actionGroups: {
-            actionGroupId: g
-            actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
-              'IcM.CorrelationId': '#$.annotations.correlationId#'
-            }
-          }
-        ]
-        alert: 'userJourneyEtcdBackendCommitDurationHigh3d6h'
-        enabled: true
-        labels: {
-          component: 'hcp'
-          long_window: '3d'
-          severity: '4'
-          short_window: '6h'
-          slo: 'etcd-backend-commit-duration'
-        }
-        annotations: {
-          correlationId: 'userJourneyEtcdBackendCommitDurationHigh/{{ $labels.cluster }}/{{ $labels.namespace }}'
-          description: '{{ $labels.namespace }} etcd has 99th percentile backend commit duration of {{ $value }}s (threshold: 100ms). Slow disk performance may impact write performance. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Slow burn (3d/6h).'
-          info: '{{ $labels.namespace }} etcd has 99th percentile backend commit duration of {{ $value }}s (threshold: 100ms). Slow disk performance may impact write performance. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Slow burn (3d/6h).'
-          runbook_url: 'https://aka.ms/arohcp-runbook-etcd'
-          summary: 'etcd backend commit duration is chronically high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
-          title: 'etcd backend commit duration is chronically high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
-        }
-        expression: '((histogram_quantile(0.99, namespace_cluster_pod:etcd_disk_backend_commit_duration_seconds_bucket:rate6h) > 0.1 and histogram_quantile(0.99, namespace_cluster_pod:etcd_disk_backend_commit_duration_seconds_bucket:rate3d) > 0.1) * on (namespace, cluster) group_left (resource_id) label_replace(info:kube_namespace:hcp_cluster_resource_id, "resource_id", "$1", "hcp_cluster_resource_id", "(.*)") * on (namespace, cluster) group_left (subscription_id) label_replace(info:kube_namespace:hcp_cluster_subscription_id, "subscription_id", "$1", "hcp_cluster_subscription_id", "(.*)")) unless on (subscription_id) internal_subscription:info'
-        for: 'PT3H'
-        severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
-      }
-      {
-        actions: [
-          for g in actionGroups: {
-            actionGroupId: g
-            actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
-              'IcM.CorrelationId': '#$.annotations.correlationId#'
-            }
-          }
-        ]
         alert: 'userJourneyEtcdDatabaseHighFragmentation'
         enabled: true
         labels: {
@@ -157,8 +64,8 @@ resource hcpEtcdAvailabilityAlertRules 'Microsoft.AlertsManagement/prometheusRul
         }
         annotations: {
           correlationId: 'userJourneyEtcdDatabaseSizeExceeded/{{ $labels.cluster }}/{{ $labels.namespace }}'
-          description: '{{ $labels.namespace }} etcd database size is {{ $value | humanizePercentage }} of quota (threshold: 85%). Database may need compaction or quota increase. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}.'
-          info: '{{ $labels.namespace }} etcd database size is {{ $value | humanizePercentage }} of quota (threshold: 85%). Database may need compaction or quota increase. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}.'
+          description: '{{ $labels.namespace }} etcd database size is {{ $value | humanizePercentage }} of quota (threshold: 85%). Database may need compaction and defragmentation. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}.'
+          info: '{{ $labels.namespace }} etcd database size is {{ $value | humanizePercentage }} of quota (threshold: 85%). Database may need compaction and defragmentation. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}.'
           runbook_url: 'https://aka.ms/arohcp-runbook-etcd'
           summary: 'etcd database size is too large for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
           title: 'etcd database size is too large for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
@@ -193,7 +100,7 @@ resource hcpEtcdAvailabilityAlertRules 'Microsoft.AlertsManagement/prometheusRul
           title: 'etcd cluster experiencing frequent leader changes for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
         }
         expression: '((max by (namespace, cluster, region) (increase(etcd_server_leader_changes_seen_total[15m])) > 3) * on (namespace, cluster) group_left (resource_id) label_replace(info:kube_namespace:hcp_cluster_resource_id, "resource_id", "$1", "hcp_cluster_resource_id", "(.*)") * on (namespace, cluster) group_left (subscription_id) label_replace(info:kube_namespace:hcp_cluster_subscription_id, "subscription_id", "$1", "hcp_cluster_subscription_id", "(.*)")) unless on (subscription_id) internal_subscription:info'
-        for: 'PT5M'
+        for: 'PT15M'
         severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
       }
       {
@@ -210,7 +117,7 @@ resource hcpEtcdAvailabilityAlertRules 'Microsoft.AlertsManagement/prometheusRul
         enabled: true
         labels: {
           component: 'hcp'
-          severity: '4'
+          severity: '3'
           slo: 'etcd-has-leader'
         }
         annotations: {
@@ -223,7 +130,7 @@ resource hcpEtcdAvailabilityAlertRules 'Microsoft.AlertsManagement/prometheusRul
         }
         expression: '((min without (prometheus_replica) (etcd_server_has_leader) == 0) * on (namespace, cluster) group_left (resource_id) label_replace(info:kube_namespace:hcp_cluster_resource_id, "resource_id", "$1", "hcp_cluster_resource_id", "(.*)") * on (namespace, cluster) group_left (subscription_id) label_replace(info:kube_namespace:hcp_cluster_subscription_id, "subscription_id", "$1", "hcp_cluster_subscription_id", "(.*)")) unless on (subscription_id) internal_subscription:info'
         for: 'PT5M'
-        severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
+        severity: severityCeiling > 0 ? max(3, severityCeiling) : 3
       }
       {
         actions: [
@@ -235,24 +142,24 @@ resource hcpEtcdAvailabilityAlertRules 'Microsoft.AlertsManagement/prometheusRul
             }
           }
         ]
-        alert: 'userJourneyEtcdPeerRoundTripTimeHigh1h5m'
+        alert: 'userJourneyEtcdRequestDurationHigh1h5m'
         enabled: true
         labels: {
           component: 'hcp'
           long_window: '1h'
           severity: '4'
           short_window: '5m'
-          slo: 'etcd-peer-round-trip-time'
+          slo: 'etcd-request-duration'
         }
         annotations: {
-          correlationId: 'userJourneyEtcdPeerRoundTripTimeHigh/{{ $labels.cluster }}/{{ $labels.namespace }}'
-          description: '{{ $labels.namespace }} etcd has 99th percentile peer round-trip time of {{ $value }}s (threshold: 100ms). Network latency between peers may be affecting cluster performance. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Fast burn (1h/5m).'
-          info: '{{ $labels.namespace }} etcd has 99th percentile peer round-trip time of {{ $value }}s (threshold: 100ms). Network latency between peers may be affecting cluster performance. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Fast burn (1h/5m).'
+          correlationId: 'userJourneyEtcdRequestDurationHigh/{{ $labels.cluster }}/{{ $labels.namespace }}'
+          description: '{{ $labels.namespace }} apiserver has 99th percentile etcd request duration of {{ $value }}s (threshold: 1s). Slow etcd requests from the API server may impact API latency and overall cluster responsiveness. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Fast burn (1h/5m).'
+          info: '{{ $labels.namespace }} apiserver has 99th percentile etcd request duration of {{ $value }}s (threshold: 1s). Slow etcd requests from the API server may impact API latency and overall cluster responsiveness. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Fast burn (1h/5m).'
           runbook_url: 'https://aka.ms/arohcp-runbook-etcd'
-          summary: 'etcd peer round-trip time is high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
-          title: 'etcd peer round-trip time is high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
+          summary: 'etcd request duration is high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
+          title: 'etcd request duration is high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
         }
-        expression: '((histogram_quantile(0.99, namespace_cluster:etcd_network_peer_round_trip_time_seconds_bucket:rate5m) > 0.1 and histogram_quantile(0.99, namespace_cluster:etcd_network_peer_round_trip_time_seconds_bucket:rate1h) > 0.1) * on (namespace, cluster) group_left (resource_id) label_replace(info:kube_namespace:hcp_cluster_resource_id, "resource_id", "$1", "hcp_cluster_resource_id", "(.*)") * on (namespace, cluster) group_left (subscription_id) label_replace(info:kube_namespace:hcp_cluster_subscription_id, "subscription_id", "$1", "hcp_cluster_subscription_id", "(.*)")) unless on (subscription_id) internal_subscription:info'
+        expression: '((histogram_quantile(0.99, namespace_cluster_pod:etcd_request_duration_seconds_bucket:rate5m) > 1 and histogram_quantile(0.99, namespace_cluster_pod:etcd_request_duration_seconds_bucket:rate1h) > 1) * on (namespace, cluster) group_left (resource_id) label_replace(info:kube_namespace:hcp_cluster_resource_id, "resource_id", "$1", "hcp_cluster_resource_id", "(.*)") * on (namespace, cluster) group_left (subscription_id) label_replace(info:kube_namespace:hcp_cluster_subscription_id, "subscription_id", "$1", "hcp_cluster_subscription_id", "(.*)")) unless on (subscription_id) internal_subscription:info'
         for: 'PT5M'
         severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
       }
@@ -266,24 +173,24 @@ resource hcpEtcdAvailabilityAlertRules 'Microsoft.AlertsManagement/prometheusRul
             }
           }
         ]
-        alert: 'userJourneyEtcdPeerRoundTripTimeHigh6h30m'
+        alert: 'userJourneyEtcdRequestDurationHigh6h30m'
         enabled: true
         labels: {
           component: 'hcp'
           long_window: '6h'
           severity: '4'
           short_window: '30m'
-          slo: 'etcd-peer-round-trip-time'
+          slo: 'etcd-request-duration'
         }
         annotations: {
-          correlationId: 'userJourneyEtcdPeerRoundTripTimeHigh/{{ $labels.cluster }}/{{ $labels.namespace }}'
-          description: '{{ $labels.namespace }} etcd has 99th percentile peer round-trip time of {{ $value }}s (threshold: 100ms). Network latency between peers may be affecting cluster performance. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Medium burn (6h/30m).'
-          info: '{{ $labels.namespace }} etcd has 99th percentile peer round-trip time of {{ $value }}s (threshold: 100ms). Network latency between peers may be affecting cluster performance. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Medium burn (6h/30m).'
+          correlationId: 'userJourneyEtcdRequestDurationHigh/{{ $labels.cluster }}/{{ $labels.namespace }}'
+          description: '{{ $labels.namespace }} apiserver has 99th percentile etcd request duration of {{ $value }}s (threshold: 1s). Slow etcd requests from the API server may impact API latency and overall cluster responsiveness. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Medium burn (6h/30m).'
+          info: '{{ $labels.namespace }} apiserver has 99th percentile etcd request duration of {{ $value }}s (threshold: 1s). Slow etcd requests from the API server may impact API latency and overall cluster responsiveness. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Medium burn (6h/30m).'
           runbook_url: 'https://aka.ms/arohcp-runbook-etcd'
-          summary: 'etcd peer round-trip time is high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
-          title: 'etcd peer round-trip time is high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
+          summary: 'etcd request duration is high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
+          title: 'etcd request duration is high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
         }
-        expression: '((histogram_quantile(0.99, namespace_cluster:etcd_network_peer_round_trip_time_seconds_bucket:rate30m) > 0.1 and histogram_quantile(0.99, namespace_cluster:etcd_network_peer_round_trip_time_seconds_bucket:rate6h) > 0.1) * on (namespace, cluster) group_left (resource_id) label_replace(info:kube_namespace:hcp_cluster_resource_id, "resource_id", "$1", "hcp_cluster_resource_id", "(.*)") * on (namespace, cluster) group_left (subscription_id) label_replace(info:kube_namespace:hcp_cluster_subscription_id, "subscription_id", "$1", "hcp_cluster_subscription_id", "(.*)")) unless on (subscription_id) internal_subscription:info'
+        expression: '((histogram_quantile(0.99, namespace_cluster_pod:etcd_request_duration_seconds_bucket:rate30m) > 1 and histogram_quantile(0.99, namespace_cluster_pod:etcd_request_duration_seconds_bucket:rate6h) > 1) * on (namespace, cluster) group_left (resource_id) label_replace(info:kube_namespace:hcp_cluster_resource_id, "resource_id", "$1", "hcp_cluster_resource_id", "(.*)") * on (namespace, cluster) group_left (subscription_id) label_replace(info:kube_namespace:hcp_cluster_subscription_id, "subscription_id", "$1", "hcp_cluster_subscription_id", "(.*)")) unless on (subscription_id) internal_subscription:info'
         for: 'PT30M'
         severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
       }
@@ -297,117 +204,24 @@ resource hcpEtcdAvailabilityAlertRules 'Microsoft.AlertsManagement/prometheusRul
             }
           }
         ]
-        alert: 'userJourneyEtcdPeerRoundTripTimeHigh3d6h'
+        alert: 'userJourneyEtcdRequestDurationHigh3d6h'
         enabled: true
         labels: {
           component: 'hcp'
           long_window: '3d'
           severity: '4'
           short_window: '6h'
-          slo: 'etcd-peer-round-trip-time'
+          slo: 'etcd-request-duration'
         }
         annotations: {
-          correlationId: 'userJourneyEtcdPeerRoundTripTimeHigh/{{ $labels.cluster }}/{{ $labels.namespace }}'
-          description: '{{ $labels.namespace }} etcd has 99th percentile peer round-trip time of {{ $value }}s (threshold: 100ms). Network latency between peers may be affecting cluster performance. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Slow burn (3d/6h).'
-          info: '{{ $labels.namespace }} etcd has 99th percentile peer round-trip time of {{ $value }}s (threshold: 100ms). Network latency between peers may be affecting cluster performance. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Slow burn (3d/6h).'
+          correlationId: 'userJourneyEtcdRequestDurationHigh/{{ $labels.cluster }}/{{ $labels.namespace }}'
+          description: '{{ $labels.namespace }} apiserver has 99th percentile etcd request duration of {{ $value }}s (threshold: 1s). Slow etcd requests from the API server may impact API latency and overall cluster responsiveness. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Slow burn (3d/6h).'
+          info: '{{ $labels.namespace }} apiserver has 99th percentile etcd request duration of {{ $value }}s (threshold: 1s). Slow etcd requests from the API server may impact API latency and overall cluster responsiveness. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Slow burn (3d/6h).'
           runbook_url: 'https://aka.ms/arohcp-runbook-etcd'
-          summary: 'etcd peer round-trip time is chronically high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
-          title: 'etcd peer round-trip time is chronically high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
+          summary: 'etcd request duration is chronically high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
+          title: 'etcd request duration is chronically high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
         }
-        expression: '((histogram_quantile(0.99, namespace_cluster:etcd_network_peer_round_trip_time_seconds_bucket:rate6h) > 0.1 and histogram_quantile(0.99, namespace_cluster:etcd_network_peer_round_trip_time_seconds_bucket:rate3d) > 0.1) * on (namespace, cluster) group_left (resource_id) label_replace(info:kube_namespace:hcp_cluster_resource_id, "resource_id", "$1", "hcp_cluster_resource_id", "(.*)") * on (namespace, cluster) group_left (subscription_id) label_replace(info:kube_namespace:hcp_cluster_subscription_id, "subscription_id", "$1", "hcp_cluster_subscription_id", "(.*)")) unless on (subscription_id) internal_subscription:info'
-        for: 'PT3H'
-        severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
-      }
-      {
-        actions: [
-          for g in actionGroups: {
-            actionGroupId: g
-            actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
-              'IcM.CorrelationId': '#$.annotations.correlationId#'
-            }
-          }
-        ]
-        alert: 'userJourneyEtcdWALFsyncDurationHigh1h5m'
-        enabled: true
-        labels: {
-          component: 'hcp'
-          long_window: '1h'
-          severity: '4'
-          short_window: '5m'
-          slo: 'etcd-wal-fsync-duration'
-        }
-        annotations: {
-          correlationId: 'userJourneyEtcdWALFsyncDurationHigh/{{ $labels.cluster }}/{{ $labels.namespace }}'
-          description: '{{ $labels.namespace }} etcd has 99th percentile WAL fsync duration of {{ $value }}s (threshold: 50ms). Slow disk performance may impact cluster stability. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Fast burn (1h/5m).'
-          info: '{{ $labels.namespace }} etcd has 99th percentile WAL fsync duration of {{ $value }}s (threshold: 50ms). Slow disk performance may impact cluster stability. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Fast burn (1h/5m).'
-          runbook_url: 'https://aka.ms/arohcp-runbook-etcd'
-          summary: 'etcd WAL fsync duration is high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
-          title: 'etcd WAL fsync duration is high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
-        }
-        expression: '((histogram_quantile(0.99, namespace_cluster_pod:etcd_disk_wal_fsync_duration_seconds_bucket:rate5m) > 0.05 and histogram_quantile(0.99, namespace_cluster_pod:etcd_disk_wal_fsync_duration_seconds_bucket:rate1h) > 0.05) * on (namespace, cluster) group_left (resource_id) label_replace(info:kube_namespace:hcp_cluster_resource_id, "resource_id", "$1", "hcp_cluster_resource_id", "(.*)") * on (namespace, cluster) group_left (subscription_id) label_replace(info:kube_namespace:hcp_cluster_subscription_id, "subscription_id", "$1", "hcp_cluster_subscription_id", "(.*)")) unless on (subscription_id) internal_subscription:info'
-        for: 'PT5M'
-        severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
-      }
-      {
-        actions: [
-          for g in actionGroups: {
-            actionGroupId: g
-            actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
-              'IcM.CorrelationId': '#$.annotations.correlationId#'
-            }
-          }
-        ]
-        alert: 'userJourneyEtcdWALFsyncDurationHigh6h30m'
-        enabled: true
-        labels: {
-          component: 'hcp'
-          long_window: '6h'
-          severity: '4'
-          short_window: '30m'
-          slo: 'etcd-wal-fsync-duration'
-        }
-        annotations: {
-          correlationId: 'userJourneyEtcdWALFsyncDurationHigh/{{ $labels.cluster }}/{{ $labels.namespace }}'
-          description: '{{ $labels.namespace }} etcd has 99th percentile WAL fsync duration of {{ $value }}s (threshold: 50ms). Slow disk performance may impact cluster stability. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Medium burn (6h/30m).'
-          info: '{{ $labels.namespace }} etcd has 99th percentile WAL fsync duration of {{ $value }}s (threshold: 50ms). Slow disk performance may impact cluster stability. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Medium burn (6h/30m).'
-          runbook_url: 'https://aka.ms/arohcp-runbook-etcd'
-          summary: 'etcd WAL fsync duration is high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
-          title: 'etcd WAL fsync duration is high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
-        }
-        expression: '((histogram_quantile(0.99, namespace_cluster_pod:etcd_disk_wal_fsync_duration_seconds_bucket:rate30m) > 0.05 and histogram_quantile(0.99, namespace_cluster_pod:etcd_disk_wal_fsync_duration_seconds_bucket:rate6h) > 0.05) * on (namespace, cluster) group_left (resource_id) label_replace(info:kube_namespace:hcp_cluster_resource_id, "resource_id", "$1", "hcp_cluster_resource_id", "(.*)") * on (namespace, cluster) group_left (subscription_id) label_replace(info:kube_namespace:hcp_cluster_subscription_id, "subscription_id", "$1", "hcp_cluster_subscription_id", "(.*)")) unless on (subscription_id) internal_subscription:info'
-        for: 'PT30M'
-        severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
-      }
-      {
-        actions: [
-          for g in actionGroups: {
-            actionGroupId: g
-            actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
-              'IcM.CorrelationId': '#$.annotations.correlationId#'
-            }
-          }
-        ]
-        alert: 'userJourneyEtcdWALFsyncDurationHigh3d6h'
-        enabled: true
-        labels: {
-          component: 'hcp'
-          long_window: '3d'
-          severity: '4'
-          short_window: '6h'
-          slo: 'etcd-wal-fsync-duration'
-        }
-        annotations: {
-          correlationId: 'userJourneyEtcdWALFsyncDurationHigh/{{ $labels.cluster }}/{{ $labels.namespace }}'
-          description: '{{ $labels.namespace }} etcd has 99th percentile WAL fsync duration of {{ $value }}s (threshold: 50ms). Slow disk performance may impact cluster stability. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Slow burn (3d/6h).'
-          info: '{{ $labels.namespace }} etcd has 99th percentile WAL fsync duration of {{ $value }}s (threshold: 50ms). Slow disk performance may impact cluster stability. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}. Slow burn (3d/6h).'
-          runbook_url: 'https://aka.ms/arohcp-runbook-etcd'
-          summary: 'etcd WAL fsync duration is chronically high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
-          title: 'etcd WAL fsync duration is chronically high for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
-        }
-        expression: '((histogram_quantile(0.99, namespace_cluster_pod:etcd_disk_wal_fsync_duration_seconds_bucket:rate6h) > 0.05 and histogram_quantile(0.99, namespace_cluster_pod:etcd_disk_wal_fsync_duration_seconds_bucket:rate3d) > 0.05) * on (namespace, cluster) group_left (resource_id) label_replace(info:kube_namespace:hcp_cluster_resource_id, "resource_id", "$1", "hcp_cluster_resource_id", "(.*)") * on (namespace, cluster) group_left (subscription_id) label_replace(info:kube_namespace:hcp_cluster_subscription_id, "subscription_id", "$1", "hcp_cluster_subscription_id", "(.*)")) unless on (subscription_id) internal_subscription:info'
+        expression: '((histogram_quantile(0.99, namespace_cluster_pod:etcd_request_duration_seconds_bucket:rate6h) > 1 and histogram_quantile(0.99, namespace_cluster_pod:etcd_request_duration_seconds_bucket:rate3d) > 1) * on (namespace, cluster) group_left (resource_id) label_replace(info:kube_namespace:hcp_cluster_resource_id, "resource_id", "$1", "hcp_cluster_resource_id", "(.*)") * on (namespace, cluster) group_left (subscription_id) label_replace(info:kube_namespace:hcp_cluster_subscription_id, "subscription_id", "$1", "hcp_cluster_subscription_id", "(.*)")) unless on (subscription_id) internal_subscription:info'
         for: 'PT3H'
         severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
       }
@@ -430,13 +244,13 @@ resource hcpEtcdAvailabilityAlertRules 'Microsoft.AlertsManagement/prometheusRul
         }
         annotations: {
           correlationId: 'userJourneyEtcdMetricsAbsent/{{ $labels.cluster }}/{{ $labels.namespace }}'
-          description: '{{ $labels.namespace }} has not reported etcd metrics for at least 15 minutes. All etcd availability alerts are blind for this cluster. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}.'
-          info: '{{ $labels.namespace }} has not reported etcd metrics for at least 15 minutes. All etcd availability alerts are blind for this cluster. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}.'
+          description: '{{ $labels.namespace }}/{{ $labels.pod }} has not reported etcd metrics for at least 15 minutes. Etcd availability alerts for this member may be blind. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}.'
+          info: '{{ $labels.namespace }}/{{ $labels.pod }} has not reported etcd metrics for at least 15 minutes. Etcd availability alerts for this member may be blind. Resource ID: {{ $labels.resource_id }}. Subscription ID: {{ $labels.subscription_id }}.'
           runbook_url: 'https://aka.ms/arohcp-runbook-etcd'
-          summary: 'etcd metrics are absent for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
-          title: 'etcd metrics are absent for {{ $labels.namespace }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
+          summary: 'etcd metrics are absent for {{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
+          title: 'etcd metrics are absent for {{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.resource_id }}, {{ $labels.subscription_id }})'
         }
-        expression: '((max by (namespace, cluster, resource_id, region) (label_replace(info:kube_namespace:hcp_cluster_resource_id, "resource_id", "$1", "hcp_cluster_resource_id", "(.*)")) unless on (namespace, cluster) count by (namespace, cluster, region) (etcd_server_has_leader)) * on (namespace, cluster) group_left (subscription_id) label_replace(info:kube_namespace:hcp_cluster_subscription_id, "subscription_id", "$1", "hcp_cluster_subscription_id", "(.*)")) unless on (subscription_id) internal_subscription:info'
+        expression: '((max by (namespace, cluster, pod, resource_id, region) (kube_pod_info{job="kube-state-metrics",pod=~"etcd-.*"} * on (namespace, cluster) group_left (resource_id) label_replace(info:kube_namespace:hcp_cluster_resource_id, "resource_id", "$1", "hcp_cluster_resource_id", "(.*)")) unless on (namespace, cluster, pod) count by (namespace, cluster, pod, region) (etcd_server_has_leader)) * on (namespace, cluster) group_left (subscription_id) label_replace(info:kube_namespace:hcp_cluster_subscription_id, "subscription_id", "$1", "hcp_cluster_subscription_id", "(.*)")) unless on (subscription_id) internal_subscription:info'
         for: 'PT15M'
         severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
       }

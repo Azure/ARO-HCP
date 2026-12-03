@@ -136,3 +136,52 @@ spec:
             rate(etcd_disk_wal_fsync_duration_seconds_bucket{namespace=~"ocm-.*"}[3d])
           )
         )
+  # ----------------------------------------
+  # etcd_request_duration_seconds (per kube-apiserver pod)
+  # ----------------------------------------
+  # This is a kube-apiserver metric (the apiserver's etcd3 storage client),
+  # not an etcd-server metric like the families above — "pod" here is a
+  # kube-apiserver pod in the HCP namespace, not an etcd pod. The raw series
+  # are also labeled by `operation`, `group`, `resource`, which would be very
+  # high cardinality (a sibling apiserver histogram was dropped at
+  # remote-write for exactly this reason — see
+  # HCPkasRecord-prometheusRule-latency.yaml); `sum by` here deliberately
+  # collapses those three labels so only namespace/cluster/pod/le survive.
+  - name: etcd_request_duration_bucket_rates
+    interval: 1m
+    rules:
+    - record: namespace_cluster_pod:etcd_request_duration_seconds_bucket:rate5m
+      expr: |
+        sum by (namespace, cluster, pod, le) (
+          max without (prometheus_replica) (
+            rate(etcd_request_duration_seconds_bucket{namespace=~"ocm-.*"}[5m])
+          )
+        )
+    - record: namespace_cluster_pod:etcd_request_duration_seconds_bucket:rate30m
+      expr: |
+        sum by (namespace, cluster, pod, le) (
+          max without (prometheus_replica) (
+            rate(etcd_request_duration_seconds_bucket{namespace=~"ocm-.*"}[30m])
+          )
+        )
+    - record: namespace_cluster_pod:etcd_request_duration_seconds_bucket:rate1h
+      expr: |
+        sum by (namespace, cluster, pod, le) (
+          max without (prometheus_replica) (
+            rate(etcd_request_duration_seconds_bucket{namespace=~"ocm-.*"}[1h])
+          )
+        )
+    - record: namespace_cluster_pod:etcd_request_duration_seconds_bucket:rate6h
+      expr: |
+        sum by (namespace, cluster, pod, le) (
+          max without (prometheus_replica) (
+            rate(etcd_request_duration_seconds_bucket{namespace=~"ocm-.*"}[6h])
+          )
+        )
+    - record: namespace_cluster_pod:etcd_request_duration_seconds_bucket:rate3d
+      expr: |
+        sum by (namespace, cluster, pod, le) (
+          max without (prometheus_replica) (
+            rate(etcd_request_duration_seconds_bucket{namespace=~"ocm-.*"}[3d])
+          )
+        )

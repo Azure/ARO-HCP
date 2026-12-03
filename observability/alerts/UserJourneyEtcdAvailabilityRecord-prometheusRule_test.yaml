@@ -72,3 +72,18 @@ tests:
   - expr: namespace_cluster_pod:etcd_disk_backend_commit_duration_seconds_bucket:rate5m{namespace="kube-system"}
     eval_time: 5m
     exp_samples: []
+# Scenario 6: Request duration bucket rates are recorded with per-pod dimensions
+# (pod here is a kube-apiserver pod, not an etcd pod; operation/group/resource
+# labels on the raw series are collapsed by the recording rule's `sum by`)
+- interval: 1m
+  input_series:
+  - series: 'etcd_request_duration_seconds_bucket{cluster="test-hcp-cluster",namespace="ocm-test-hcp-namespace",pod="kube-apiserver-0",operation="get",group="",resource="secrets",le="0.005"}'
+    values: "0+10x10"
+  - series: 'etcd_request_duration_seconds_bucket{cluster="test-hcp-cluster",namespace="ocm-test-hcp-namespace",pod="kube-apiserver-0",operation="get",group="",resource="secrets",le="+Inf"}'
+    values: "0+100x10"
+  promql_expr_test:
+  - expr: namespace_cluster_pod:etcd_request_duration_seconds_bucket:rate5m{namespace="ocm-test-hcp-namespace",le="+Inf"}
+    eval_time: 5m
+    exp_samples:
+    - labels: '{__name__="namespace_cluster_pod:etcd_request_duration_seconds_bucket:rate5m", cluster="test-hcp-cluster", namespace="ocm-test-hcp-namespace", pod="kube-apiserver-0", le="+Inf"}'
+      value: 1.6666666666666667
