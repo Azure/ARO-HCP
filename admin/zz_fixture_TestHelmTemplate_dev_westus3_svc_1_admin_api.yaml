@@ -12,6 +12,19 @@ spec:
     matchLabels:
       app: admin-api
 ---
+# Source: ARO HCP Admin API/templates/admin.poddisruptionbudget.yaml
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: admin-api-readonly
+  namespace: aro-hcp-admin-api
+spec:
+  minAvailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      app: admin-api-readonly
+---
 # Source: ARO HCP Admin API/templates/admin.serviceaccount.yaml
 apiVersion: v1
 kind: ServiceAccount
@@ -20,6 +33,16 @@ metadata:
     azure.workload.identity/client-id: '__adminApiMsiClientId__'
     azure.workload.identity/tenant-id: '__tenantId__'
   name: admin-api
+  namespace: 'aro-hcp-admin-api'
+---
+# Source: ARO HCP Admin API/templates/admin.serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  annotations:
+    azure.workload.identity/client-id: '__adminApiReadOnlyMsiClientId__'
+    azure.workload.identity/tenant-id: '__tenantId__'
+  name: admin-api-readonly
   namespace: 'aro-hcp-admin-api'
 ---
 # Source: ARO HCP Admin API/templates/sessiongate.rolebinding.yaml
@@ -47,7 +70,7 @@ metadata:
     app: admin-api-metrics
 spec:
   selector:
-    app: admin-api
+    admin-api-workload: "true"
   ports:
   - port: 8444
     protocol: TCP
@@ -65,6 +88,22 @@ metadata:
 spec:
   selector:
     app: admin-api
+  ports:
+  - port: 8443
+    targetPort: 8443
+    protocol: TCP
+---
+# Source: ARO HCP Admin API/templates/admin.service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: admin-api-readonly
+  namespace: 'aro-hcp-admin-api'
+  labels:
+    app: admin-api-readonly
+spec:
+  selector:
+    app: admin-api-readonly
   ports:
   - port: 8443
     targetPort: 8443
@@ -93,6 +132,7 @@ spec:
     metadata:
       labels:
         app: admin-api
+        admin-api-workload: "true"
         azure.workload.identity/use: "true"
       annotations:
         checksum/fpa-spc: '3a8a42649d4184782a080188d109778f9fc6d3991745b5ce9858c9c0eb78e68a'
@@ -117,33 +157,28 @@ spec:
         image: "arohcpsvcdev.azurecr.io/arohcpadminapi@sha256:1234567890"
         imagePullPolicy: IfNotPresent
         args:
+        - "--mode=readwrite"
         - "--location"
         - "westus3"
         env:
-        - name: CLUSTERS_SERVICE_URL
-          value: "http://clusters-service.clusters-service.svc.cluster.local:8000"
         - name: COSMOS_URL
           value: "__cosmosDBDocumentEndpoint__"
         - name: COSMOS_NAME
           value: "arohcpdev-rp-usw3"
+        - name: CLUSTERS_SERVICE_URL
+          value: "http://clusters-service.clusters-service.svc.cluster.local:8000"
         - name: KUSTO_ENDPOINT
           value: "__kustoEndpoint__"
         - name: FPA_CERT_BUNDLE_PATH
           value: "/secrets/fpa-cert/bundle"
         - name: FPA_CLIENT_ID
           value: "b3cb2fab-15cb-4583-ad06-f91da9bfe2d1"
-        - name: AUDIT_CONNECT_SOCKET
-          value: "false"
-        - name: AUDIT_SERVICE_TREE_ID
-          value: "00000000-0000-0000-0000-000000000000"
         - name: SESSIONGATE_NAMESPACE
           value: "sessiongate"
         - name: MIN_SESSION_TTL
           value: "1m"
         - name: MAX_SESSION_TTL
           value: "24h"
-        - name: AZURE_TOKEN_CREDENTIALS
-          value: "WorkloadIdentityCredential"
         - name: APR_SUBSCRIPTION_ID
           value: "__subscriptionId__"
         - name: APR_RESOURCE_GROUP
@@ -152,6 +187,12 @@ spec:
           value: "services-usw3"
         - name: APR_HCP_AMW_NAME
           value: "hcps-usw3"
+        - name: AUDIT_CONNECT_SOCKET
+          value: "false"
+        - name: AUDIT_SERVICE_TREE_ID
+          value: "00000000-0000-0000-0000-000000000000"
+        - name: AZURE_TOKEN_CREDENTIALS
+          value: "WorkloadIdentityCredential"
         ports:
         - containerPort: 8443
           name: http
@@ -197,6 +238,101 @@ spec:
           readOnly: true
           volumeAttributes:
             secretProviderClass: fpa-cert
+---
+# Source: ARO HCP Admin API/templates/admin.deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: admin-api-readonly
+  namespace: 'aro-hcp-admin-api'
+  labels:
+    app: admin-api-readonly
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: admin-api-readonly
+  strategy:
+    rollingUpdate:
+      maxSurge: 50%
+      maxUnavailable: 50%
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: admin-api-readonly
+        admin-api-workload: "true"
+        azure.workload.identity/use: "true"
+    spec:
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: 'topology.kubernetes.io/zone'
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app: admin-api-readonly
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app: admin-api-readonly
+      serviceAccountName: admin-api-readonly
+      priorityClassName: service-lifecycle-critical
+      containers:
+      - name: service
+        image: "arohcpsvcdev.azurecr.io/arohcpadminapi@sha256:1234567890"
+        imagePullPolicy: IfNotPresent
+        args:
+        - "--mode=readonly"
+        - "--location"
+        - "westus3"
+        env:
+        - name: COSMOS_URL
+          value: "__cosmosDBDocumentEndpoint__"
+        - name: COSMOS_NAME
+          value: "arohcpdev-rp-usw3"
+        - name: AUDIT_CONNECT_SOCKET
+          value: "false"
+        - name: AUDIT_SERVICE_TREE_ID
+          value: "00000000-0000-0000-0000-000000000000"
+        - name: AZURE_TOKEN_CREDENTIALS
+          value: "WorkloadIdentityCredential"
+        ports:
+        - containerPort: 8443
+          name: http
+          protocol: TCP
+        - containerPort: 8444
+          name: metrics
+          protocol: TCP
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          seccompProfile:
+            type: RuntimeDefault
+        livenessProbe:
+          httpGet:
+            path: /healthz/live
+            port: 8444
+          initialDelaySeconds: 15
+          periodSeconds: 20
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /healthz/ready
+            port: 8444
+          initialDelaySeconds: 5
+          periodSeconds: 10
 ---
 # Source: ARO HCP Admin API/templates/admin.secret-refresher.yaml
 ################################
@@ -258,6 +394,24 @@ spec:
       tenantID: '__tenantId__'
   serviceAccountName: 'admin-api'
 ---
+# Source: ARO HCP Admin API/templates/acrpullbinding.yaml
+apiVersion: acrpull.microsoft.com/v1beta2
+kind: AcrPullBinding
+metadata:
+  name: pull-binding-readonly
+  namespace: 'aro-hcp-admin-api'
+spec:
+  acr:
+    environment: PublicCloud
+    server: 'arohcpsvcdev.azurecr.io'
+    scope: 'repository:arohcpadminapi:pull'
+  auth:
+    workloadIdentity:
+      serviceAccountRef: 'admin-api-readonly'
+      clientID: '__imagePullerMsiClientId__'
+      tenantID: '__tenantId__'
+  serviceAccountName: 'admin-api-readonly'
+---
 # Source: ARO HCP Admin API/templates/admin.httproute.yaml
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -272,6 +426,19 @@ spec:
   hostnames:
   - "admin.westus3.hcpsvc.osadev.cloud"
   rules:
+  - matches:
+    - path:
+        type: Exact
+        value: /admin/v1/cosmos/query
+    filters:
+    - type: RequestHeaderModifier
+      requestHeaderModifier:
+        set:
+        - name: mise-inbound-policies-to-filter
+          value: "Geneva Actions"
+    backendRefs:
+    - name: admin-api-readonly
+      port: 8443
   - matches:
     - path:
         type: PathPrefix
@@ -295,7 +462,7 @@ metadata:
 spec:
   selector:
     matchLabels:
-      app: admin-api
+      admin-api-workload: "true"
   portLevelMtls:
     8444:
       mode: PERMISSIVE
@@ -391,6 +558,18 @@ spec:
   gateways:
   - aks-istio-ingress/aro-hcp-gateway-external
   http:
+  - match:
+    - uri:
+        exact: /admin/v1/cosmos/query
+    headers:
+      request:
+        set:
+          mise-inbound-policies-to-filter: "Geneva Actions"
+    route:
+    - destination:
+        host: admin-api-readonly
+        port:
+          number: 8443
   - match:
     - uri:
         regex: '.+'

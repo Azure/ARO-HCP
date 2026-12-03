@@ -7,7 +7,7 @@ metadata:
     app: admin-api-metrics
 spec:
   selector:
-    app: admin-api
+    admin-api-workload: "true"
   ports:
   - port: 8444
     protocol: TCP

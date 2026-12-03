@@ -1722,6 +1722,24 @@
     "adminApi": {
       "type": "object",
       "properties": {
+        "readOnly": {
+          "type": "object",
+          "properties": {
+            "managedIdentityName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "serviceAccountName": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "managedIdentityName",
+            "serviceAccountName"
+          ]
+        },
         "audit": {
           "$ref": "#/definitions/audit"
         },
@@ -1765,6 +1783,7 @@
       },
       "additionalProperties": false,
       "required": [
+        "readOnly",
         "audit",
         "image",
         "k8s",
@@ -4168,6 +4187,14 @@
     "genevaHealthFunction"
   ],
   "x-cel-validations": [
+    {
+      "rule": "self.adminApi.readOnly.managedIdentityName != self.adminApi.managedIdentityName",
+      "message": "Admin API reader and writer managed identities must be distinct"
+    },
+    {
+      "rule": "self.adminApi.readOnly.serviceAccountName != self.adminApi.k8s.serviceAccountName",
+      "message": "Admin API reader and writer service accounts must be distinct"
+    },
     {
       "rule": "!self.infrastructureIdentities.useLeased || (self.infrastructureIdentities.serviceResourceGroup != '' && self.infrastructureIdentities.serviceAksIdentityName != '' && self.infrastructureIdentities.managementResourceGroups != '' && self.infrastructureIdentities.managementAksIdentityNames != '')",
       "message": "infrastructure identity reuse requires service and management resource groups and explicit AKS identity names"

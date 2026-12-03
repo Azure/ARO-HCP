@@ -69,6 +69,8 @@ param serviceKeyVaultResourceGroup = '{{ .serviceKeyVault.rg }}'
 param serviceKeyVaultSubscription = '__serviceKeyVaultSubscription__'
 
 param adminApiMIName = '{{ .adminApi.managedIdentityName }}'
+param adminApiReadOnlyMIName = '{{ .adminApi.readOnly.managedIdentityName }}'
+param adminApiReadOnlyServiceAccountName = '{{ .adminApi.readOnly.serviceAccountName }}'
 param adminApiNamespace = '{{ .adminApi.k8s.namespace }}'
 param adminApiServiceAccountName = '{{ .adminApi.k8s.serviceAccountName }}'
 param adminApiIngressCertName = '{{ .adminApi.cert.name }}'

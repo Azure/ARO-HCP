@@ -264,6 +264,12 @@ param genevaRpLogsName string
 @description('The name of the Admin API managed identity')
 param adminApiMIName string
 
+@description('The name of the read-only Admin API managed identity')
+param adminApiReadOnlyMIName string
+
+@description('The service account name of the read-only Admin API managed identity')
+param adminApiReadOnlyServiceAccountName string
+
 @description('The namespace of the Admin API managed identity')
 param adminApiNamespace string
 
@@ -383,6 +389,11 @@ var workloadIdentities = items({
     namespace: adminApiNamespace
     serviceAccountName: adminApiServiceAccountName
   }
+  admin_api_readonly_wi: {
+    uamiName: adminApiReadOnlyMIName
+    namespace: adminApiNamespace
+    serviceAccountName: adminApiReadOnlyServiceAccountName
+  }
   sessiongate_wi: {
     uamiName: sessiongateMIName
     namespace: sessiongateNamespace
@@ -467,6 +478,10 @@ module underlayClusterMetric '../modules/metrics/underlay-clusters-metric.bicep'
 var frontendMI = mi.getManagedIdentityByName(managedIdentities.outputs.managedIdentities, frontendMIName)
 var backendMI = mi.getManagedIdentityByName(managedIdentities.outputs.managedIdentities, backendMIName)
 var adminApiMI = mi.getManagedIdentityByName(managedIdentities.outputs.managedIdentities, adminApiMIName)
+var adminApiReadOnlyMI = mi.getManagedIdentityByName(
+  managedIdentities.outputs.managedIdentities,
+  adminApiReadOnlyMIName
+)
 var fleetMI = mi.getManagedIdentityByName(managedIdentities.outputs.managedIdentities, fleetMIName)
 
 module rpCosmosDb '../modules/rp-cosmos.bicep' = if (rpCosmosDbAccountId != '') {
@@ -476,6 +491,7 @@ module rpCosmosDb '../modules/rp-cosmos.bicep' = if (rpCosmosDbAccountId != '') 
     cosmosDBAccountName: rpCosmosDbName
     userAssignedMIs: [frontendMI, backendMI, adminApiMI, fleetMI]
     backendManagedIdentityPrincipalId: backendMI.uamiPrincipalID
+    readOnlyUserAssignedMIs: [adminApiReadOnlyMI]
     csManagedIdentityPrincipalId: csManagedIdentityPrincipalId
     resourceContainerMaxScale: resourceContainerMaxScale
     billingContainerMaxScale: billingContainerMaxScale

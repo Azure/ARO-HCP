@@ -1,6 +1,9 @@
 @description('The name of the AdminAPI MSI')
 param adminApiMsiName string
 
+@description('The name of the read-only AdminAPI MSI')
+param adminApiReadOnlyMsiName string
+
 @description('The name of the Image Puller MSI')
 param imagePullerMsiName string
 
@@ -30,6 +33,13 @@ resource adminApiIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023
 
 output tenantId string = tenant().tenantId
 output adminApiMsiClientId string = adminApiIdentity.properties.clientId
+
+resource adminApiReadOnlyIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
+  scope: identityScope
+  name: adminApiReadOnlyMsiName
+}
+
+output adminApiReadOnlyMsiClientId string = adminApiReadOnlyIdentity.properties.clientId
 
 resource imagePullerIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
   scope: identityScope

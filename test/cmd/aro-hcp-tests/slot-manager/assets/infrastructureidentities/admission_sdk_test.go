@@ -228,7 +228,7 @@ func TestAdmissionCleansFICsAndRolesWithoutRescan(t *testing.T) {
 				if transport.roleLists != 1 || transport.identityLists != 3 {
 					t.Fatalf("admission must load inventory once, got %d role lists and %d identity lists", transport.roleLists, transport.identityLists)
 				}
-				if transport.ficLists != 30 {
+				if transport.ficLists != 31 {
 					t.Fatalf("admission must list federated credentials for every expected identity, got %d", transport.ficLists)
 				}
 				wantDeletes := 0

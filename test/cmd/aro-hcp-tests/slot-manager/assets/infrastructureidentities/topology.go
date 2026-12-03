@@ -49,6 +49,7 @@ func DefaultTopology() Topology {
 		ManagementAKSIdentityName: "management-control-plane",
 		ServiceIdentityNames: []string{
 			"admin-api",
+			"admin-api-readonly",
 			"aro-billing",
 			"aro-hcp-exporter",
 			"backend",

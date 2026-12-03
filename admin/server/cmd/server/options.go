@@ -38,6 +38,7 @@ import (
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/cloud"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
+	"github.com/Azure/azure-sdk-for-go/sdk/data/azcosmos"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/alertprocessingrules/armalertprocessingrules"
 
 	sdk "github.com/openshift-online/ocm-sdk-go"
@@ -66,6 +67,7 @@ import (
 func DefaultOptions() *RawOptions {
 	return &RawOptions{
 		Port:                    8443,
+		Mode:                    string(server.ModeReadWrite),
 		MetricsPort:             8444,
 		AuditLogQueueSize:       2048,
 		ClustersServiceURL:      os.Getenv("CLUSTERS_SERVICE_URL"),
@@ -90,6 +92,7 @@ func DefaultOptions() *RawOptions {
 
 // RawOptions holds input values.
 type RawOptions struct {
+	Mode                    string
 	LogVerbosity            int
 	Port                    int
 	MetricsPort             int
@@ -115,6 +118,7 @@ type RawOptions struct {
 }
 
 func (opts *RawOptions) BindOptions(cmd *cobra.Command) error {
+	cmd.Flags().StringVar(&opts.Mode, "mode", opts.Mode, "Admin API mode: readwrite or readonly.")
 	cmd.Flags().IntVar(&opts.Port, "port", opts.Port, "Port to serve content on.")
 	cmd.Flags().IntVar(&opts.MetricsPort, "metrics-port", opts.MetricsPort, "Port to serve metrics on.")
 	cmd.Flags().StringVar(&opts.Location, "location", opts.Location, "Location to serve content on.")
@@ -180,6 +184,8 @@ type ValidatedOptions struct {
 
 // completedOptions is a private wrapper that enforces a call of Complete() before config generation can be invoked.
 type completedOptions struct {
+	Mode                    server.Mode
+	QueryDatabaseClient     *azcosmos.DatabaseClient
 	Port                    int
 	MetricsPort             int
 	Location                string
@@ -209,41 +215,49 @@ type Options struct {
 }
 
 func (o *RawOptions) Validate() (*ValidatedOptions, error) {
+	mode := server.Mode(o.Mode)
+	if err := mode.Validate(); err != nil {
+		return nil, err
+	}
 	if o.Location == "" {
 		return nil, fmt.Errorf("location is required")
 	}
-	if o.ClustersServiceURL == "" {
-		return nil, fmt.Errorf("clusters-service-url is required")
-	}
+
 	if o.CosmosURL == "" {
 		return nil, fmt.Errorf("cosmos-url is required")
 	}
 	if o.CosmosName == "" {
 		return nil, fmt.Errorf("cosmos-name is required")
 	}
-	if o.SessiongateNamespace == "" {
-		return nil, fmt.Errorf("sessiongate-namespace is required")
-	}
-	if o.MinSessionTTL < 1*time.Minute {
-		return nil, fmt.Errorf("min-session-ttl must be at least 1 minute")
-	}
-	if o.MaxSessionTTL < o.MinSessionTTL {
-		return nil, fmt.Errorf("max-session-ttl must be greater than min-session-ttl")
-	}
-	if o.AprSubscriptionID != "" {
-		if o.AprResourceGroup == "" {
-			return nil, fmt.Errorf("apr-resource-group is required when alert processing rules are configured")
+	if mode == server.ModeReadWrite {
+		if o.ClustersServiceURL == "" {
+			return nil, fmt.Errorf("clusters-service-url is required")
 		}
-		if o.AprSvcAmwName == "" {
-			return nil, fmt.Errorf("apr-svc-amw-name is required when alert processing rules are configured")
+		if o.SessiongateNamespace == "" {
+			return nil, fmt.Errorf("sessiongate-namespace is required")
 		}
-		if o.AprHcpAmwName == "" {
-			return nil, fmt.Errorf("apr-hcp-amw-name is required when alert processing rules are configured")
+		if o.MinSessionTTL < 1*time.Minute {
+			return nil, fmt.Errorf("min-session-ttl must be at least 1 minute")
 		}
-		if _, err := alertProcessingRuleAMWResourceIDs(o.AprSubscriptionID, o.AprResourceGroup, o.AprSvcAmwName, o.AprHcpAmwName); err != nil {
-			return nil, err
+		if o.MaxSessionTTL < o.MinSessionTTL {
+			return nil, fmt.Errorf("max-session-ttl must be greater than min-session-ttl")
+		}
+		if o.AprSubscriptionID != "" {
+			if o.AprResourceGroup == "" {
+				return nil, fmt.Errorf("apr-resource-group is required when alert processing rules are configured")
+			}
+			if o.AprSvcAmwName == "" {
+				return nil, fmt.Errorf("apr-svc-amw-name is required when alert processing rules are configured")
+			}
+			if o.AprHcpAmwName == "" {
+				return nil, fmt.Errorf("apr-hcp-amw-name is required when alert processing rules are configured")
+			}
+			if _, err := alertProcessingRuleAMWResourceIDs(o.AprSubscriptionID, o.AprResourceGroup, o.AprSvcAmwName, o.AprHcpAmwName); err != nil {
+				return nil, err
+			}
 		}
 	}
+
 	serviceTreeID, err := uuid.Parse(o.AuditServiceTreeID)
 	if err != nil {
 		return nil, fmt.Errorf("audit-service-tree-id must be a UUID: %w", err)
@@ -269,6 +283,26 @@ func (o *ValidatedOptions) Complete(ctx context.Context) (*Options, error) {
 
 	if err := cosmosratelimit.RegisterMetrics(registry); err != nil {
 		return nil, fmt.Errorf("failed to register Cosmos DB rate limiter metrics: %w", err)
+	}
+
+	if server.Mode(o.Mode) == server.ModeReadOnly {
+		clientOpts := azsdk.NewClientOptions(azsdk.ComponentAdmin)
+		clientOpts.Cloud = cloud.AzurePublic
+		queryClient, err := cosmosclient.NewCosmosDatabaseClient(o.CosmosURL, o.CosmosName,
+			cosmosclient.Options{ClientOptions: clientOpts}, cosmosratelimit.NewUnlimitedTokenBucket("admin-readonly"))
+		if err != nil {
+			return nil, fmt.Errorf("failed to create the query database client: %w", err)
+		}
+		logger := utils.LoggerFromContext(ctx)
+		auditClient, err := auditclient.NewOtelAuditClient(ctx, o.AuditConnectSocket, o.AuditServiceTreeID,
+			registry, otelaudit.WithLogger(slog.New(logr.ToSlogHandler(logger))), otelaudit.WithQueueSize(o.AuditLogQueueSize))
+		if err != nil {
+			return nil, fmt.Errorf("failed to create audit client: %w", err)
+		}
+		return &Options{completedOptions: &completedOptions{
+			Mode: server.ModeReadOnly, Port: o.Port, MetricsPort: o.MetricsPort, Location: o.Location,
+			QueryDatabaseClient: queryClient, AuditClient: auditClient, Registry: registry,
+		}}, nil
 	}
 
 	// Create CS client
@@ -392,6 +426,7 @@ func (o *ValidatedOptions) Complete(ctx context.Context) (*Options, error) {
 
 	return &Options{
 		completedOptions: &completedOptions{
+			Mode:                    server.ModeReadWrite,
 			Port:                    o.Port,
 			MetricsPort:             o.MetricsPort,
 			Location:                o.Location,
@@ -473,6 +508,8 @@ func (opts *Options) Run(ctx context.Context) error {
 		opts.AprClient,
 		opts.AprResourceGroup,
 		opts.AprAmwResourceIDs,
+		opts.Mode,
+		opts.QueryDatabaseClient,
 	)
 
 	runErrCh := make(chan error, 1)

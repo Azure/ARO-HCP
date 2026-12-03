@@ -6,6 +6,47 @@ The ARO HCP Admin API is a REST API deployed on each regional service cluster, o
 
 ## API Endpoints
 
+### Read-only Cosmos queries
+
+The same admin image runs as two Deployments: `admin-api --mode=readwrite`
+(the default mode) and `admin-api-readonly --mode=readonly`. The reader uses
+its own ServiceAccount and managed identity with the built-in Cosmos DB Data
+Reader role. It initializes no writer dependencies and exposes only
+`POST /admin/v1/cosmos/query`, plus health and metrics. The writer does not
+register the query endpoint. The existing shared hostname routes the exact
+query path to the reader for **every** HTTP method; other paths retain their
+existing destination.
+
+Example request (replace the container and query with authorized inputs):
+
+```json
+{"containerName":"Resources","query":"SELECT TOP 5 c.id FROM c","maxItems":5}
+```
+
+Optional `partitionKey` is a string; omitting it allows cross-partition queries.
+`maxItems` defaults to 100 when omitted or zero and must be between 0 and 1000.
+The response is `{"results":[...],"count":N}` with raw JSON results; empty
+queries return `{"results":[],"count":0}`. Requests are limited to 1 MiB
+(HTTP 413); queries have a 20-second execution deadline. Invalid requests/SQL
+return client errors, not successful partial results. The item limit is not a
+strict RU, response-byte or memory budget.
+
+Query completion records contain caller, container, original query, outcome and,
+on success, result count; returned documents and credentials are not logged.
+Avoid putting secrets in SQL literals. Existing ingress authentication remains
+mandatory; direct personal-dev principal headers do not implement authentication.
+
+The personal-dev-only [`admin-api/cosmos-readonly` e2e suite](../test/e2e/README.md#read-only-admin-cosmos-opt-in)
+verifies that an SRE can query a seeded document through the read-only endpoint
+and cannot delete it through that endpoint. It is not enrolled in CI or ordinary suites.
+
+**Release gate:** authorized live validation in a MISE-enabled deployment must
+demonstrate ext-authz rejects missing/invalid bearer tokens despite plausible
+principal headers, and verify enabled audit-sink delivery of caller, query,
+container, count and Read semantics. Personal-dev port-forwards, synthetic headers
+and application logs cannot satisfy that gate. Geneva Action registration and
+the operator runbook are separate work.
+
 All HCP-scoped endpoints include the full Azure resource ID in the path:
 
 ```

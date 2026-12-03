@@ -89,6 +89,10 @@ resourceGroups:
         resourceGroup: service
         step: output
         name: adminApiMsiClientId
+      adminApiReadOnlyMsiClientId:
+        resourceGroup: service
+        step: output
+        name: adminApiReadOnlyMsiClientId
       imagePullerMsiClientId:
         resourceGroup: service
         step: output

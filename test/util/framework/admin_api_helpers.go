@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -309,8 +311,22 @@ func (tc *perItOrDescribeTestContext) NewAdminAPIHTTPClient(ctx context.Context)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to get Azure identity details: %w", err)
 	}
+
 	httpClient := createAdminAPIHTTPClient(identityDetails)
 	return httpClient, tc.perBinaryInvocationTestContext.adminAPIAddress, nil
+}
+
+// NewReadOnlyAdminAPIHTTPClient deliberately has no writer-address fallback.
+func (tc *perItOrDescribeTestContext) NewReadOnlyAdminAPIHTTPClient(ctx context.Context) (*http.Client, string, error) {
+	address := tc.perBinaryInvocationTestContext.adminAPIReadOnlyAddress
+	parsed, err := url.Parse(address)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") ||
+		parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") ||
+		strings.TrimRight(address, "/") == strings.TrimRight(tc.perBinaryInvocationTestContext.adminAPIAddress, "/") {
+		return nil, "", fmt.Errorf("ADMIN_API_READONLY_ADDRESS must explicitly identify the distinct reader Service (for example http://localhost:8445)")
+	}
+	client, _, err := tc.NewAdminAPIHTTPClient(ctx)
+	return client, strings.TrimRight(address, "/"), err
 }
 
 func (tc *perItOrDescribeTestContext) CreateSREBreakglassCredentials(ctx context.Context, resourceID string, ttl time.Duration, accessLevel string, identityDetails *AzureIdentityDetails) (*rest.Config, time.Time, error) {
@@ -554,6 +570,10 @@ func (tc *perItOrDescribeTestContext) GetHCPResourceRequirements(ctx context.Con
 
 // DoAdminAPIRequest sends an HTTP request to the admin API, checks the status code, and
 // JSON-decodes the response body into T.
+// AdminAPITextResponse preserves mux errors verbatim, distinguishing unregistered
+// routes from a JSON resource-not-found response emitted by a registered handler.
+type AdminAPITextResponse string
+
 func DoAdminAPIRequest[T any](ctx context.Context, httpClient *http.Client, method, url string, expectedStatus int, body io.Reader) (T, error) {
 	var zero T
 
@@ -584,6 +604,11 @@ func DoAdminAPIRequest[T any](ctx context.Context, httpClient *http.Client, meth
 	}
 
 	var result T
+	if text, ok := any(&result).(*AdminAPITextResponse); ok {
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024))
+		*text = AdminAPITextResponse(data)
+		return result, err
+	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return zero, fmt.Errorf("failed to decode response: %w", err)
 	}

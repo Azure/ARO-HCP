@@ -273,6 +273,8 @@ func NewIntegrationTestInfoFromEnv(ctx context.Context, t *testing.T, withMock b
 		nil, // alert processing rules client (feature disabled in integration tests)
 		"",  // alert processing rule resource group
 		nil, // alert processing rule scopes
+		adminApiServer.ModeReadWrite,
+		nil, // query client is not available on the read-write instance
 	)
 
 	frontendURL := fmt.Sprintf("http://%s", frontendListener.Addr().String())

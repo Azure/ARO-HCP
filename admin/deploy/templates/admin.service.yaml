@@ -1,14 +1,18 @@
+{{- range $reader := list false true }}
+{{- $app := ternary "admin-api-readonly" "admin-api" $reader }}
+---
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ .Values.service.name }}
-  namespace: '{{ .Release.Namespace }}'
+  name: {{ ternary "admin-api-readonly" $.Values.service.name $reader }}
+  namespace: '{{ $.Release.Namespace }}'
   labels:
-    app: admin-api
+    app: {{ $app }}
 spec:
   selector:
-    app: admin-api
+    app: {{ $app }}
   ports:
-  - port: {{ .Values.service.port }}
-    targetPort: {{ .Values.service.port }}
+  - port: {{ $.Values.service.port }}
+    targetPort: {{ $.Values.service.port }}
     protocol: TCP
+{{- end }}

@@ -43,10 +43,13 @@ func (m *middlewareAudit) HandleRequest(w http.ResponseWriter, r *http.Request, 
 
 	callerIdentities := extractCallerIdentities(r)
 	msg := audit.CreateOtelAuditMsg(ctx, r, operationCategoryDescription, operationAccessLevel, callerIdentities)
+	if r.Method == http.MethodPost && r.URL.Path == "/admin/v1/cosmos/query" {
+		msg.Record.OperationType = msgs.Read
+	}
 
 	auditWriter := audit.NewResponseWriter(w)
 
-	next(auditWriter, r)
+	next(auditWriter, r.WithContext(ContextWithAuditRecord(ctx, &msg.Record)))
 
 	if auditWriter.StatusCode() >= http.StatusBadRequest {
 		msg.Record.OperationResult = msgs.Failure

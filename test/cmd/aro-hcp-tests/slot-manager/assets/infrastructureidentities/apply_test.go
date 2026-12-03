@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -149,8 +150,8 @@ func TestApplyCreatesExpectedBundleResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(transport.puts) != 3+30 {
-		t.Fatalf("expected 3 resource groups and 30 identities, got %d puts: %v", len(transport.puts), transport.puts)
+	if len(transport.puts) != 3+31 {
+		t.Fatalf("expected 3 resource groups and 31 identities, got %d puts: %v", len(transport.puts), transport.puts)
 	}
 }
 
@@ -186,6 +187,13 @@ func TestValidateReportsMissingAndUnexpectedInventory(t *testing.T) {
 		{name: "complete", want: ""},
 		{name: "missing group", missing: map[string]bool{"bundle-00-svc": true}, want: "missing resource group bundle-00-svc"},
 		{name: "missing identity", groups: map[string][]string{"bundle-00-svc": DefaultTopology().ServiceIdentityNames[1:]}, want: "missing identity bundle-00-svc/admin-api"},
+		{
+			name: "missing admin reader identity",
+			groups: map[string][]string{"bundle-00-svc": slices.DeleteFunc(DefaultTopology().ServiceIdentityNames, func(name string) bool {
+				return name == "admin-api-readonly"
+			})},
+			want: "missing identity bundle-00-svc/admin-api-readonly",
+		},
 		{name: "unexpected identity", extras: true, want: "unexpected identity bundle-00-svc/unexpected"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

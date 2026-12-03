@@ -67,6 +67,7 @@ ResourceMemoryLimitsAllowlist:
 - DaemonSet/arobit-forwarder/mdsd-clusterlogs
 - DaemonSet/set-kubelet-parameters-for-scale/kubelet-parameters
 - Deployment/admin-api/service
+- Deployment/admin-api-readonly/service
 - Deployment/admin-api-certificate-refresher/init-container-msg-container-init
 - Deployment/aro-hcp-backend/aro-hcp-backend
 - Deployment/aro-hcp-frontend/aro-hcp-frontend

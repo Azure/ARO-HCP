@@ -67,6 +67,9 @@ adminApi:
         memory: 512Mi
     serviceAccountName: admin-api
   managedIdentityName: admin-api
+  readOnly:
+    managedIdentityName: admin-api-readonly
+    serviceAccountName: admin-api-readonly
 administration:
   readerGroupId: ""
   releaseManagementGroupId: ""
