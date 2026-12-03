@@ -1362,7 +1362,7 @@
                           "ingress": "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').ingressMiName)]",
                           "kms": "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').kmsMiName)]"
                         },
-                        "dataPlaneOperators": "[union(createObject('disk-csi-driver', extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').dpDiskCsiDriverMiName), 'file-csi-driver', extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').dpFileCsiDriverMiName), 'image-registry', extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').dpImageRegistryMiName)), if(parameters('enableAutoNode'), createObject('autonode', extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').dpAutoNodeMiName)), createObject()))]",
+                        "dataPlaneOperators": "[union(createObject('disk-csi-driver', extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').dpDiskCsiDriverMiName), 'file-csi-driver', extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').dpFileCsiDriverMiName), 'image-registry', extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').dpImageRegistryMiName)), if(parameters('enableAutoNode'), createObject('auto-node', extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').dpAutoNodeMiName)), createObject()))]",
                         "serviceManagedIdentity": "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').serviceManagedIdentityName)]"
                       }
                     }
@@ -1499,22 +1499,22 @@
                             {
                               "apiVersion": "2022-04-01",
                               "condition": "[equals(parameters('rbacScope'), 'resourceGroup')]",
-                              "name": "[guid(resourceGroup().id, extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dpAutoNodeMiName')), variables('networkContributorRoleId'))]",
+                              "name": "[guid(resourceGroup().id, extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dpAutoNodeMiName')), variables('firstPartyNetworkRoleId'))]",
                               "properties": {
                                 "principalId": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dpAutoNodeMiName')), '2023-01-31').principalId]",
                                 "principalType": "ServicePrincipal",
-                                "roleDefinitionId": "[variables('networkContributorRoleId')]"
+                                "roleDefinitionId": "[variables('firstPartyNetworkRoleId')]"
                               },
                               "type": "Microsoft.Authorization/roleAssignments"
                             },
                             {
                               "apiVersion": "2022-04-01",
                               "condition": "[equals(parameters('rbacScope'), 'resource')]",
-                              "name": "[guid(resourceGroup().id, extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dpAutoNodeMiName')), variables('networkContributorRoleId'), resourceId('Microsoft.Network/virtualNetworks', parameters('vnetName')))]",
+                              "name": "[guid(resourceGroup().id, extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dpAutoNodeMiName')), variables('firstPartyNetworkRoleId'), resourceId('Microsoft.Network/virtualNetworks', parameters('vnetName')))]",
                               "properties": {
                                 "principalId": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dpAutoNodeMiName')), '2023-01-31').principalId]",
                                 "principalType": "ServicePrincipal",
-                                "roleDefinitionId": "[variables('networkContributorRoleId')]"
+                                "roleDefinitionId": "[variables('firstPartyNetworkRoleId')]"
                               },
                               "scope": "[resourceId('Microsoft.Network/virtualNetworks', parameters('vnetName'))]",
                               "type": "Microsoft.Authorization/roleAssignments"
@@ -1522,18 +1522,18 @@
                             {
                               "apiVersion": "2022-04-01",
                               "condition": "[equals(parameters('rbacScope'), 'resource')]",
-                              "name": "[guid(resourceGroup().id, extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dpAutoNodeMiName')), variables('networkContributorRoleId'), resourceId('Microsoft.Network/networkSecurityGroups', parameters('nsgName')))]",
+                              "name": "[guid(resourceGroup().id, extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dpAutoNodeMiName')), variables('firstPartyNetworkRoleId'), resourceId('Microsoft.Network/networkSecurityGroups', parameters('nsgName')))]",
                               "properties": {
                                 "principalId": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dpAutoNodeMiName')), '2023-01-31').principalId]",
                                 "principalType": "ServicePrincipal",
-                                "roleDefinitionId": "[variables('networkContributorRoleId')]"
+                                "roleDefinitionId": "[variables('firstPartyNetworkRoleId')]"
                               },
                               "scope": "[resourceId('Microsoft.Network/networkSecurityGroups', parameters('nsgName'))]",
                               "type": "Microsoft.Authorization/roleAssignments"
                             }
                           ],
                           "variables": {
-                            "networkContributorRoleId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4d97b98b-1d4f-4787-a291-c67834d212e7')]"
+                            "firstPartyNetworkRoleId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '42f3c60f-e7b1-46d7-ba56-6de681664342')]"
                           }
                         }
                       },
@@ -2575,7 +2575,7 @@
                           "ingress": "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').ingressMiName)]",
                           "kms": "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').kmsMiName)]"
                         },
-                        "dataPlaneOperators": "[union(createObject('disk-csi-driver', extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').dpDiskCsiDriverMiName), 'file-csi-driver', extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').dpFileCsiDriverMiName), 'image-registry', extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').dpImageRegistryMiName)), if(parameters('enableAutoNode'), createObject('autonode', extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').dpAutoNodeMiName)), createObject()))]",
+                        "dataPlaneOperators": "[union(createObject('disk-csi-driver', extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').dpDiskCsiDriverMiName), 'file-csi-driver', extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').dpFileCsiDriverMiName), 'image-registry', extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').dpImageRegistryMiName)), if(parameters('enableAutoNode'), createObject('auto-node', extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').dpAutoNodeMiName)), createObject()))]",
                         "serviceManagedIdentity": "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identities').serviceManagedIdentityName)]"
                       }
                     }
@@ -2712,22 +2712,22 @@
                             {
                               "apiVersion": "2022-04-01",
                               "condition": "[equals(parameters('rbacScope'), 'resourceGroup')]",
-                              "name": "[guid(resourceGroup().id, extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dpAutoNodeMiName')), variables('networkContributorRoleId'))]",
+                              "name": "[guid(resourceGroup().id, extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dpAutoNodeMiName')), variables('firstPartyNetworkRoleId'))]",
                               "properties": {
                                 "principalId": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dpAutoNodeMiName')), '2023-01-31').principalId]",
                                 "principalType": "ServicePrincipal",
-                                "roleDefinitionId": "[variables('networkContributorRoleId')]"
+                                "roleDefinitionId": "[variables('firstPartyNetworkRoleId')]"
                               },
                               "type": "Microsoft.Authorization/roleAssignments"
                             },
                             {
                               "apiVersion": "2022-04-01",
                               "condition": "[equals(parameters('rbacScope'), 'resource')]",
-                              "name": "[guid(resourceGroup().id, extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dpAutoNodeMiName')), variables('networkContributorRoleId'), resourceId('Microsoft.Network/virtualNetworks', parameters('vnetName')))]",
+                              "name": "[guid(resourceGroup().id, extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dpAutoNodeMiName')), variables('firstPartyNetworkRoleId'), resourceId('Microsoft.Network/virtualNetworks', parameters('vnetName')))]",
                               "properties": {
                                 "principalId": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dpAutoNodeMiName')), '2023-01-31').principalId]",
                                 "principalType": "ServicePrincipal",
-                                "roleDefinitionId": "[variables('networkContributorRoleId')]"
+                                "roleDefinitionId": "[variables('firstPartyNetworkRoleId')]"
                               },
                               "scope": "[resourceId('Microsoft.Network/virtualNetworks', parameters('vnetName'))]",
                               "type": "Microsoft.Authorization/roleAssignments"
@@ -2735,18 +2735,18 @@
                             {
                               "apiVersion": "2022-04-01",
                               "condition": "[equals(parameters('rbacScope'), 'resource')]",
-                              "name": "[guid(resourceGroup().id, extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dpAutoNodeMiName')), variables('networkContributorRoleId'), resourceId('Microsoft.Network/networkSecurityGroups', parameters('nsgName')))]",
+                              "name": "[guid(resourceGroup().id, extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dpAutoNodeMiName')), variables('firstPartyNetworkRoleId'), resourceId('Microsoft.Network/networkSecurityGroups', parameters('nsgName')))]",
                               "properties": {
                                 "principalId": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, parameters('resourceGroupName')), 'Microsoft.ManagedIdentity/userAssignedIdentities', parameters('dpAutoNodeMiName')), '2023-01-31').principalId]",
                                 "principalType": "ServicePrincipal",
-                                "roleDefinitionId": "[variables('networkContributorRoleId')]"
+                                "roleDefinitionId": "[variables('firstPartyNetworkRoleId')]"
                               },
                               "scope": "[resourceId('Microsoft.Network/networkSecurityGroups', parameters('nsgName'))]",
                               "type": "Microsoft.Authorization/roleAssignments"
                             }
                           ],
                           "variables": {
-                            "networkContributorRoleId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4d97b98b-1d4f-4787-a291-c67834d212e7')]"
+                            "firstPartyNetworkRoleId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '42f3c60f-e7b1-46d7-ba56-6de681664342')]"
                           }
                         }
                       },
