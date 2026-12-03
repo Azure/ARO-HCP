@@ -20,6 +20,8 @@ import (
 	"github.com/blang/semver/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 )
 
 // minSupportedVersion matches the floor that cluster create validation enforces. The required
@@ -118,6 +120,115 @@ func TestRequiredOperatorIdentitiesContract(t *testing.T) {
 			require.Equal(t, devOperator.MaxVersionInclusive, publicOperator.MaxVersionInclusive,
 				"maximum version for data plane operator %q differs between config sets", operatorName)
 		}
+	})
+}
+
+func TestDataPlaneOnEnablementOperatorsHaveFeatureMapping(t *testing.T) {
+	t.Parallel()
+
+	for _, setName := range []RoleDefinitionConfigSetName{
+		RoleDefinitionConfigSetNameDev,
+		RoleDefinitionConfigSetNamePublic,
+	} {
+		t.Run(string(setName), func(t *testing.T) {
+			t.Parallel()
+
+			cfg := NewClusterScopedIdentitiesConfig(setName)
+			for operatorName, operator := range cfg.DataPlaneOperatorsIdentities {
+				require.NotNil(t, operator.Requirement, "data plane operator %q has no requirement", operatorName)
+				if operator.Requirement.Type != IdentityRequirementTypeOnEnablement {
+					continue
+				}
+				_, mapped := DataPlaneOperatorFeatureEnabled(operatorName, nil)
+				assert.True(t, mapped, "OnEnablement data plane operator %q has no feature mapping in DataPlaneOperatorFeatureEnabled", operatorName)
+			}
+		})
+	}
+}
+
+func TestDataPlaneOperatorFeatureEnabledAutoNode(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		features *coreapi.ExperimentalFeatures
+		want     bool
+	}{
+		{name: "nil features", features: nil, want: false},
+		{name: "zero value features", features: &coreapi.ExperimentalFeatures{}, want: false},
+		{name: "karpenter", features: &coreapi.ExperimentalFeatures{AutoNode: coreapi.AutoNodeKarpenter}, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			enabled, mapped := DataPlaneOperatorFeatureEnabled(ClusterOperatorIdentifierAutoNode, tt.features)
+			assert.True(t, mapped, "auto-node must have a feature mapping")
+			assert.Equal(t, tt.want, enabled)
+
+			cfg := NewClusterScopedIdentitiesConfig(RoleDefinitionConfigSetNameDev)
+			assert.Equal(t, !tt.want, cfg.DataPlaneOperatorFeatureDisabled(ClusterOperatorIdentifierAutoNode, tt.features))
+		})
+	}
+
+	t.Run("unmapped operator", func(t *testing.T) {
+		t.Parallel()
+
+		enabled, mapped := DataPlaneOperatorFeatureEnabled(ClusterOperatorIdentifierDiskCSIDriver, &coreapi.ExperimentalFeatures{AutoNode: coreapi.AutoNodeKarpenter})
+		assert.False(t, mapped)
+		assert.False(t, enabled)
+	})
+}
+
+func TestDataPlaneOperatorFeatureDisabled(t *testing.T) {
+	t.Parallel()
+
+	disabledFeatures := &coreapi.ExperimentalFeatures{}
+
+	t.Run("always operator is never disabled", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := NewClusterScopedIdentitiesConfig(RoleDefinitionConfigSetNameDev)
+		operator, ok := cfg.DataPlaneOperatorsIdentities[ClusterOperatorIdentifierDiskCSIDriver]
+		require.True(t, ok, "disk-csi-driver data plane operator is missing from the config")
+		require.Equal(t, IdentityRequirementTypeAlways, operator.Requirement.Type)
+		assert.False(t, cfg.DataPlaneOperatorFeatureDisabled(ClusterOperatorIdentifierDiskCSIDriver, disabledFeatures))
+		assert.False(t, cfg.DataPlaneOperatorFeatureDisabled(ClusterOperatorIdentifierDiskCSIDriver, nil))
+	})
+
+	t.Run("operator absent from the config is not disabled", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := NewClusterScopedIdentitiesConfig(RoleDefinitionConfigSetNameDev)
+		assert.False(t, cfg.DataPlaneOperatorFeatureDisabled("not-an-operator", disabledFeatures))
+	})
+
+	t.Run("reads the requirement from the config", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := NewClusterScopedIdentitiesConfig(RoleDefinitionConfigSetNameDev)
+		autoNode, ok := cfg.DataPlaneOperatorsIdentities[ClusterOperatorIdentifierAutoNode]
+		require.True(t, ok, "auto-node data plane operator is missing from the config")
+		require.True(t, cfg.DataPlaneOperatorFeatureDisabled(ClusterOperatorIdentifierAutoNode, disabledFeatures))
+
+		alwaysAutoNode := *autoNode
+		alwaysAutoNode.Requirement = &IdentityRequirement{Type: IdentityRequirementTypeAlways}
+		cfg.DataPlaneOperatorsIdentities[ClusterOperatorIdentifierAutoNode] = &alwaysAutoNode
+		assert.False(t, cfg.DataPlaneOperatorFeatureDisabled(ClusterOperatorIdentifierAutoNode, disabledFeatures))
+	})
+
+	t.Run("unmapped OnEnablement operator is disabled", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := NewClusterScopedIdentitiesConfig(RoleDefinitionConfigSetNameDev)
+		const unmapped ClusterOperatorIdentifier = "unmapped-conditional"
+		cfg.DataPlaneOperatorsIdentities[unmapped] = &DataPlaneOperatorIdentity{
+			BaseClusterScopedOperatorIdentity: BaseClusterScopedOperatorIdentity{
+				ClusterOperatorIdentifier: unmapped,
+				Requirement:               &IdentityRequirement{Type: IdentityRequirementTypeOnEnablement},
+			},
+		}
+		assert.True(t, cfg.DataPlaneOperatorFeatureDisabled(unmapped, &coreapi.ExperimentalFeatures{AutoNode: coreapi.AutoNodeKarpenter}))
 	})
 }
 

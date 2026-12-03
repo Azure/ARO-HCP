@@ -460,7 +460,7 @@ func AdmitCluster(ctx context.Context, admissionContext *ClusterAdmissionContext
 	errs = append(errs, admitClusterNotDeleting(op, oldObj)...)
 
 	// CustomerProperties ClusterCustomerProperties `json:"customerProperties,omitempty"`
-	errs = append(errs, admitClusterCustomerProperties(ctx, admissionContext, op, field.NewPath("properties"), &newObj.CustomerProperties, safe.Field(oldObj, validation.ToClusterCustomerProperties))...)
+	errs = append(errs, admitClusterCustomerProperties(ctx, admissionContext, op, field.NewPath("properties"), &newObj.CustomerProperties, safe.Field(oldObj, validation.ToClusterCustomerProperties), &newObj.ServiceProviderProperties.ExperimentalFeatures)...)
 
 	return errs
 }
@@ -474,12 +474,12 @@ func admitClusterNotDeleting(op operation.Operation, oldObj *coreapi.Cluster) fi
 
 // admitClusterCustomerProperties drills down into the customer-facing portion
 // of the cluster.
-func admitClusterCustomerProperties(ctx context.Context, admissionContext *ClusterAdmissionContext, op operation.Operation, fldPath *field.Path, newObj, oldObj *coreapi.ClusterCustomerProperties) field.ErrorList {
+func admitClusterCustomerProperties(ctx context.Context, admissionContext *ClusterAdmissionContext, op operation.Operation, fldPath *field.Path, newObj, oldObj *coreapi.ClusterCustomerProperties, experimentalFeatures *coreapi.ExperimentalFeatures) field.ErrorList {
 	errs := field.ErrorList{}
 
 	errs = append(errs, admitClusterVersionProfile(ctx, admissionContext, op, fldPath.Child("version"), &newObj.Version, safe.Field(oldObj, validation.ToClusterCustomerPropertiesVersion))...)
 	errs = append(errs, admitClusterEtcdKmsKeyVersionChange(ctx, admissionContext, op, fldPath.Child("etcd", "dataEncryption", "customerManaged", "kms", "activeKey", "version"), newObj, oldObj)...)
-	errs = append(errs, admitClusterPlatform(ctx, admissionContext, op, fldPath.Child("platform"), &newObj.Platform, newObj)...)
+	errs = append(errs, admitClusterPlatform(ctx, admissionContext, op, fldPath.Child("platform"), &newObj.Platform, newObj, experimentalFeatures)...)
 
 	return errs
 }
@@ -511,17 +511,38 @@ var conditionallyRequiredControlPlaneOperatorIdentities = []conditionallyRequire
 	},
 }
 
+// conditionallyRequiredDataPlaneOperatorIdentity is the data plane counterpart of
+// conditionallyRequiredControlPlaneOperatorIdentity. The feature it gates lives on
+// ExperimentalFeatures rather than ClusterCustomerProperties, since AutoNode is
+// service-provider internal state, not a customer-facing field. Whether the feature
+// is enabled comes from azure.DataPlaneOperatorFeatureEnabled, so admission and the
+// backend controllers share one operator-to-feature mapping.
+type conditionallyRequiredDataPlaneOperatorIdentity struct {
+	operatorName string
+	// enabledBy names the configuration that made the identity required, using the
+	// customer-facing field path rather than the internal one.
+	enabledBy string
+	// requestPath identifies the field that enables the feature.
+	requestPath *field.Path
+}
+
+// Only checked on CREATE: userAssignedIdentities and AutoNode are both immutable after create
+// (see immutableByReflect in internal/validation and the AutoNode-sticky comment in
+// mutateClusterExperimentalFeatures), so checking on UPDATE as well would only ever re-reject a
+// cluster that was already rejected at create time — or, for a cluster that predates this check,
+// permanently block unrelated UPDATEs with no way to remediate an immutable field.
+var conditionallyRequiredDataPlaneOperatorIdentities = []conditionallyRequiredDataPlaneOperatorIdentity{
+	{
+		operatorName: string(azure.ClusterOperatorIdentifierAutoNode),
+		enabledBy:    "the AutoNode experimental feature is enabled",
+		requestPath:  field.NewPath("properties", "autoNode", "mode"),
+	},
+}
+
 // admitRequiredOperatorIdentities rejects a cluster that does not supply a user-assigned identity
 // for every operator it needs: those the role set config marks as always required for the cluster's
 // OpenShift version, plus those that become required once the feature using them is enabled.
-func admitRequiredOperatorIdentities(admissionContext *ClusterAdmissionContext, fldPath *field.Path, newObj *coreapi.UserAssignedIdentitiesProfile, clusterProperties *coreapi.ClusterCustomerProperties) field.ErrorList {
-	// An unparseable version is already rejected by the version validation, so skip rather than
-	// guess which operators a version we cannot interpret would require.
-	version, err := semver.ParseTolerant(clusterProperties.Version.ID)
-	if err != nil {
-		return nil
-	}
-
+func admitRequiredOperatorIdentities(op operation.Operation, admissionContext *ClusterAdmissionContext, fldPath *field.Path, newObj *coreapi.UserAssignedIdentitiesProfile, clusterProperties *coreapi.ClusterCustomerProperties, experimentalFeatures *coreapi.ExperimentalFeatures) field.ErrorList {
 	config := admissionContext.ClusterScopedIdentitiesConfig
 	controlPlaneSupplied := newObj.ControlPlaneOperators
 	dataPlaneSupplied := newObj.DataPlaneOperators
@@ -530,6 +551,20 @@ func admitRequiredOperatorIdentities(admissionContext *ClusterAdmissionContext, 
 	dataPlanePath := fldPath.Child("dataPlaneOperators")
 
 	errs := field.ErrorList{}
+
+	// These checks do not read the cluster version, so they report even when
+	// the version cannot be parsed.
+	if op.Type == operation.Create {
+		errs = append(errs, forbidSuppliedDisabledFeatureIdentities(config, dataPlaneSupplied, experimentalFeatures, dataPlanePath)...)
+		errs = append(errs, invalidEnabledFeaturesWithoutConfiguredOperators(config, experimentalFeatures)...)
+	}
+
+	// An unparseable version is already rejected by the version validation, so skip rather than
+	// guess which operators a version we cannot interpret would require.
+	version, err := semver.ParseTolerant(clusterProperties.Version.ID)
+	if err != nil {
+		return errs
+	}
 
 	controlPlaneRequired := make([]string, 0, len(config.ControlPlaneOperatorsIdentities))
 	for operatorName := range config.AlwaysRequiredControlPlaneOperators(&version) {
@@ -571,6 +606,90 @@ func admitRequiredOperatorIdentities(admissionContext *ClusterAdmissionContext, 
 		errs = append(errs, field.Required(controlPlanePath.Key(operator.operatorName), fmt.Sprintf("a user-assigned identity for the %q control plane operator is required when %s", operator.operatorName, operator.enabledBy)))
 	}
 
+	// See the comment on conditionallyRequiredDataPlaneOperatorIdentities for why this only runs
+	// on CREATE.
+	if op.Type == operation.Create {
+		for _, operator := range conditionallyRequiredDataPlaneOperatorIdentities {
+			// The identity is only needed once the feature that uses it is turned on.
+			if enabled, _ := azure.DataPlaneOperatorFeatureEnabled(azure.ClusterOperatorIdentifier(operator.operatorName), experimentalFeatures); !enabled {
+				continue
+			}
+			operatorConfig, defined := config.DataPlaneOperatorsIdentities[azure.ClusterOperatorIdentifier(operator.operatorName)]
+			// An undefined operator already produced an Invalid error before
+			// the version parse. Do not report it twice.
+			if !defined {
+				continue
+			}
+			if !operatorConfig.IsSupportedForOpenshiftVersion(&version) {
+				detail := fmt.Sprintf("requires an OpenShift version that supports the %q data plane operator", operator.operatorName)
+				if operatorConfig.MinVersionInclusive != nil {
+					detail = fmt.Sprintf("requires OpenShift version %s or greater", operatorConfig.MinVersionInclusive)
+				}
+				errs = append(errs, field.Invalid(
+					operator.requestPath,
+					operator.operatorName,
+					detail,
+				))
+				continue
+			}
+			// The requirement is already met.
+			if operatorIdentitySupplied(dataPlaneSupplied, operator.operatorName) {
+				continue
+			}
+			errs = append(errs, field.Required(dataPlanePath.Key(operator.operatorName), fmt.Sprintf("a user-assigned identity for the %q data plane operator is required when %s", operator.operatorName, operator.enabledBy)))
+		}
+	}
+
+	return errs
+}
+
+// forbidSuppliedDisabledFeatureIdentities rejects a supplied user-assigned identity for a
+// configured OnEnablement data plane operator whose feature is disabled on this cluster.
+// The config method decides which operators the rule covers, so this loop only
+// reports what the customer supplied. Sorted iteration keeps the error order
+// stable across map iteration.
+// The backend also skips grants for such an identity, as protection for stored
+// documents written by older versions during version skew or rollback.
+func forbidSuppliedDisabledFeatureIdentities(config *azure.ClusterScopedIdentitiesConfig, dataPlaneSupplied map[string]*azcorearm.ResourceID, experimentalFeatures *coreapi.ExperimentalFeatures, dataPlanePath *field.Path) field.ErrorList {
+	errs := field.ErrorList{}
+	supplied := make([]string, 0, len(dataPlaneSupplied))
+	for operatorName, identity := range dataPlaneSupplied {
+		// A nil identity is not a supplied identity. Static validation
+		// rejects null values, so this only guards stored test fixtures.
+		if identity == nil {
+			continue
+		}
+		supplied = append(supplied, operatorName)
+	}
+	slices.Sort(supplied)
+	for _, operatorName := range supplied {
+		if !config.DataPlaneOperatorFeatureDisabled(azure.ClusterOperatorIdentifier(operatorName), experimentalFeatures) {
+			continue
+		}
+		errs = append(errs, field.Forbidden(dataPlanePath.Key(operatorName), fmt.Sprintf("a user-assigned identity for the %q data plane operator must not be supplied when its feature is disabled", operatorName)))
+	}
+	return errs
+}
+
+// invalidEnabledFeaturesWithoutConfiguredOperators rejects an enabled feature whose
+// data plane operator this environment does not define. The feature can never
+// start, so the request must fail instead of accepting a cluster whose feature
+// silently does nothing.
+func invalidEnabledFeaturesWithoutConfiguredOperators(config *azure.ClusterScopedIdentitiesConfig, experimentalFeatures *coreapi.ExperimentalFeatures) field.ErrorList {
+	errs := field.ErrorList{}
+	for _, operator := range conditionallyRequiredDataPlaneOperatorIdentities {
+		if enabled, _ := azure.DataPlaneOperatorFeatureEnabled(azure.ClusterOperatorIdentifier(operator.operatorName), experimentalFeatures); !enabled {
+			continue
+		}
+		if _, defined := config.DataPlaneOperatorsIdentities[azure.ClusterOperatorIdentifier(operator.operatorName)]; defined {
+			continue
+		}
+		errs = append(errs, field.Invalid(
+			operator.requestPath,
+			operator.operatorName,
+			fmt.Sprintf("requires the %q data plane operator, which this environment does not define", operator.operatorName),
+		))
+	}
 	return errs
 }
 
@@ -685,28 +804,29 @@ func operatorIdentitySupplied(operators map[string]*azcorearm.ResourceID, operat
 	return ok && identity != nil
 }
 
-func admitClusterPlatform(ctx context.Context, admissionContext *ClusterAdmissionContext, op operation.Operation, fldPath *field.Path, newObj *coreapi.CustomerPlatformProfile, clusterProperties *coreapi.ClusterCustomerProperties) field.ErrorList {
+func admitClusterPlatform(ctx context.Context, admissionContext *ClusterAdmissionContext, op operation.Operation, fldPath *field.Path, newObj *coreapi.CustomerPlatformProfile, clusterProperties *coreapi.ClusterCustomerProperties, experimentalFeatures *coreapi.ExperimentalFeatures) field.ErrorList {
 	errs := field.ErrorList{}
 
 	errs = append(errs, admitClusterManagedResourceGroupName(ctx, admissionContext, op, fldPath, newObj)...)
 	errs = append(errs, admitClusterSubnetResourceID(ctx, admissionContext, op, fldPath, newObj)...)
 	errs = append(errs, admitClusterNetworkSecurityGroupResourceID(ctx, admissionContext, op, fldPath, newObj)...)
 	errs = append(errs, admitClusterContainerRegistryPullManagedIdentity(ctx, admissionContext, op, fldPath.Child("containerRegistry", "managedIdentity"), &newObj.ContainerRegistry)...)
-	errs = append(errs, admitClusterOperatorsAuthentication(admissionContext, fldPath.Child("operatorsAuthentication"), &newObj.OperatorsAuthentication, clusterProperties)...)
+	errs = append(errs, admitClusterOperatorsAuthentication(op, admissionContext, fldPath.Child("operatorsAuthentication"), &newObj.OperatorsAuthentication, clusterProperties, experimentalFeatures)...)
 	return errs
 }
 
 // admitClusterOperatorsAuthentication drills into the operator identity configuration. It takes
 // clusterProperties because the required identity set depends on the cluster version, and the kms
-// identity on the etcd encryption mode, neither of which live under platform.
-func admitClusterOperatorsAuthentication(admissionContext *ClusterAdmissionContext, fldPath *field.Path, newObj *coreapi.OperatorsAuthenticationProfile, clusterProperties *coreapi.ClusterCustomerProperties) field.ErrorList {
-	return admitClusterUserAssignedIdentities(admissionContext, fldPath.Child("userAssignedIdentities"), &newObj.UserAssignedIdentities, clusterProperties)
+// identity on the etcd encryption mode, neither of which live under platform. experimentalFeatures
+// is needed the same way for the AutoNode data plane identity.
+func admitClusterOperatorsAuthentication(op operation.Operation, admissionContext *ClusterAdmissionContext, fldPath *field.Path, newObj *coreapi.OperatorsAuthenticationProfile, clusterProperties *coreapi.ClusterCustomerProperties, experimentalFeatures *coreapi.ExperimentalFeatures) field.ErrorList {
+	return admitClusterUserAssignedIdentities(op, admissionContext, fldPath.Child("userAssignedIdentities"), &newObj.UserAssignedIdentities, clusterProperties, experimentalFeatures)
 }
 
-func admitClusterUserAssignedIdentities(admissionContext *ClusterAdmissionContext, fldPath *field.Path, newObj *coreapi.UserAssignedIdentitiesProfile, clusterProperties *coreapi.ClusterCustomerProperties) field.ErrorList {
+func admitClusterUserAssignedIdentities(op operation.Operation, admissionContext *ClusterAdmissionContext, fldPath *field.Path, newObj *coreapi.UserAssignedIdentitiesProfile, clusterProperties *coreapi.ClusterCustomerProperties, experimentalFeatures *coreapi.ExperimentalFeatures) field.ErrorList {
 	errs := field.ErrorList{}
 
-	errs = append(errs, admitRequiredOperatorIdentities(admissionContext, fldPath, newObj, clusterProperties)...)
+	errs = append(errs, admitRequiredOperatorIdentities(op, admissionContext, fldPath, newObj, clusterProperties, experimentalFeatures)...)
 	errs = append(errs, admitOperatorIdentityNames(admissionContext, fldPath, newObj, clusterProperties)...)
 
 	return errs

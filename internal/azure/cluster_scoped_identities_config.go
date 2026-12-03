@@ -23,6 +23,7 @@ import (
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 )
 
@@ -49,6 +50,7 @@ const (
 	ClusterOperatorIdentifierImageRegistry          ClusterOperatorIdentifier = "image-registry"
 	ClusterOperatorIdentifierCloudNetworkConfig     ClusterOperatorIdentifier = "cloud-network-config"
 	ClusterOperatorIdentifierKMS                    ClusterOperatorIdentifier = "kms"
+	ClusterOperatorIdentifierAutoNode               ClusterOperatorIdentifier = "auto-node"
 )
 
 // ClusterScopedIdentitiesConfig is the configuration for all cluster scoped identities.
@@ -371,6 +373,36 @@ const (
 	// IdentityRequirementTypeOnEnablement indicates that the identity is required only when a functionality that leverages the identity is enabled.
 	IdentityRequirementTypeOnEnablement IdentityRequirementType = "OnEnablement"
 )
+
+// DataPlaneOperatorFeatureEnabled reports whether the cluster enables the feature
+// that makes the named data plane operator relevant. The second return is false
+// when the operator has no feature mapping, so callers keep their existing
+// handling for unconditional operators.
+func DataPlaneOperatorFeatureEnabled(name ClusterOperatorIdentifier, features *coreapi.ExperimentalFeatures) (enabled, mapped bool) {
+	switch name {
+	case ClusterOperatorIdentifierAutoNode:
+		return features.IsAutoNodeEnabled(), true
+	default:
+		return false, false
+	}
+}
+
+// DataPlaneOperatorFeatureDisabled reports whether the named configured data plane
+// operator's requirement is OnEnablement and its feature is disabled on this cluster.
+// An operator absent from the config reports false, so callers handle unknown names
+// themselves. An OnEnablement operator without a feature mapping reports true, so an
+// unmapped conditional operator never silently acquires grants.
+func (c *ClusterScopedIdentitiesConfig) DataPlaneOperatorFeatureDisabled(name ClusterOperatorIdentifier, features *coreapi.ExperimentalFeatures) bool {
+	operator, ok := c.DataPlaneOperatorsIdentities[name]
+	if !ok || operator == nil || operator.Requirement == nil {
+		return false
+	}
+	if operator.Requirement.Type != IdentityRequirementTypeOnEnablement {
+		return false
+	}
+	enabled, mapped := DataPlaneOperatorFeatureEnabled(name, features)
+	return !mapped || !enabled
+}
 
 // controlPlaneOperatorsIdentitiesRoleDefinitions is a set of control plane operators along with their identity role definitions.
 type controlPlaneOperatorsIdentitiesRoleDefinitions map[ClusterOperatorIdentifier][]*ClusterScopedIdentityRoleDefinition
@@ -789,6 +821,32 @@ func newClusterScopedOperatorsIdentitySpecs() map[ClusterOperatorIdentifier]*clu
 								ResourceID:      metadataapi.Must(azcorearm.ParseResourceID("/providers/Microsoft.Authorization/roleDefinitions/12338af0-0e69-4776-bea7-57ae8d297424")),
 							},
 						},
+					},
+				},
+			},
+		},
+		ClusterOperatorIdentifierAutoNode: {
+			DataPlane: &clusterScopedDataPlaneOperatorIdentityPlaneSpec{
+				clusterScopedOperatorIdentityPlaneSpec: clusterScopedOperatorIdentityPlaneSpec{
+					MinVersionInclusive: to.Ptr(metadataapi.Must(semver.ParseTolerant("4.22"))),
+					Requirement:         &IdentityRequirement{Type: IdentityRequirementTypeOnEnablement},
+					RoleDefinitionsConfigSets: []*clusterScopedIdentityRoleDefinitionConfigSetsSpec{
+						{
+							Dev: &ClusterScopedIdentityRoleDefinition{
+								DescriptiveName: "Virtual Machine Contributor",
+								ResourceID:      metadataapi.Must(azcorearm.ParseResourceID("/providers/Microsoft.Authorization/roleDefinitions/9980e02c-c2be-4d73-94e8-173b1dc7cf3c")),
+							},
+							Public: &ClusterScopedIdentityRoleDefinition{
+								DescriptiveName: "Virtual Machine Contributor",
+								ResourceID:      metadataapi.Must(azcorearm.ParseResourceID("/providers/Microsoft.Authorization/roleDefinitions/9980e02c-c2be-4d73-94e8-173b1dc7cf3c")),
+							},
+						},
+					},
+				},
+				KubernetesServiceAccounts: []*KubernetesServiceAccount{
+					{
+						Name:      "karpenter",
+						Namespace: "kube-system",
 					},
 				},
 			},
