@@ -18,6 +18,8 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +32,29 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 )
+
+func TestParams20270201WithoutDefaultVersionResolution(t *testing.T) {
+	// Use a fresh process so another test cannot hide a default lookup in the version cache.
+	const child = "TEST_EXPLICIT_VERSION_CONSTRUCTORS"
+	if os.Getenv(child) == "" {
+		t.Setenv(child, "1")
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestParams20270201WithoutDefaultVersionResolution$")
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		return
+	}
+
+	// Both default resolvers would fail before making a network request.
+	t.Setenv("ARO_HCP_OPENSHIFT_CONTROLPLANE_VERSION", "invalid")
+	t.Setenv("ARO_HCP_OPENSHIFT_NODEPOOL_VERSION", "")
+
+	for _, version := range []string{"4.22", "4.22.7"} {
+		params := NewClusterParams20270201WithVersion(version)
+		require.Equal(t, version, params.OpenshiftVersionId)
+	}
+	params := NewNodePoolParams20270201WithoutVersion()
+	require.Empty(t, params.OpenshiftVersionId)
+}
 
 func TestBuildControlPlaneVersion(t *testing.T) {
 	t.Parallel()

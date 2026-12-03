@@ -36,43 +36,41 @@ resource dpAutoNodeMi 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-
   scope: resourceGroup(resourceGroupName)
 }
 
-// Network Contributor: grants AutoNode the virtualNetworks/subnets/join/action it needs to attach provisioned
-// nodes to the customer's subnet. Virtual Machine Contributor and Managed Identity Operator are granted
-// separately by the RP against the managed resource group, which doesn't exist yet when this bicep runs.
-// https://www.azadvertizer.net/azrolesadvertizer/4d97b98b-1d4f-4787-a291-c67834d212e7.html
-var networkContributorRoleId = subscriptionResourceId(
+// Azure Red Hat OpenShift First Party Network lets AutoNode attach node network interfaces to the customer's subnet.
+// The RP grants Virtual Machine Contributor separately on the managed resource group.
+var firstPartyNetworkRoleId = subscriptionResourceId(
   'Microsoft.Authorization/roleDefinitions',
-  '4d97b98b-1d4f-4787-a291-c67834d212e7'
+  '42f3c60f-e7b1-46d7-ba56-6de681664342'
 )
 
-resource dpAutoNodeNetworkContributorRoleResourceGroupAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (rbacScope == 'resourceGroup') {
-  name: guid(resourceGroup().id, dpAutoNodeMi.id, networkContributorRoleId)
+resource dpAutoNodeFirstPartyNetworkRoleResourceGroupAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (rbacScope == 'resourceGroup') {
+  name: guid(resourceGroup().id, dpAutoNodeMi.id, firstPartyNetworkRoleId)
   scope: resourceGroup()
   properties: {
     principalId: dpAutoNodeMi.properties.principalId
     principalType: 'ServicePrincipal'
-    roleDefinitionId: networkContributorRoleId
+    roleDefinitionId: firstPartyNetworkRoleId
   }
 }
 
-resource dpAutoNodeNetworkContributorRoleVnetAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (rbacScope == 'resource') {
-  name: guid(resourceGroup().id, dpAutoNodeMi.id, networkContributorRoleId, vnet.id)
+resource dpAutoNodeFirstPartyNetworkRoleVnetAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (rbacScope == 'resource') {
+  name: guid(resourceGroup().id, dpAutoNodeMi.id, firstPartyNetworkRoleId, vnet.id)
   scope: vnet
   properties: {
     principalId: dpAutoNodeMi.properties.principalId
     principalType: 'ServicePrincipal'
-    roleDefinitionId: networkContributorRoleId
+    roleDefinitionId: firstPartyNetworkRoleId
   }
 }
 
 // No subnet-scoped assignment: the VNet-scoped grant above already covers the subnet via RBAC scope inheritance.
 
-resource dpAutoNodeNetworkContributorRoleNsgAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (rbacScope == 'resource') {
-  name: guid(resourceGroup().id, dpAutoNodeMi.id, networkContributorRoleId, nsg.id)
+resource dpAutoNodeFirstPartyNetworkRoleNsgAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (rbacScope == 'resource') {
+  name: guid(resourceGroup().id, dpAutoNodeMi.id, firstPartyNetworkRoleId, nsg.id)
   scope: nsg
   properties: {
     principalId: dpAutoNodeMi.properties.principalId
     principalType: 'ServicePrincipal'
-    roleDefinitionId: networkContributorRoleId
+    roleDefinitionId: firstPartyNetworkRoleId
   }
 }

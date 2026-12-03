@@ -78,6 +78,7 @@ type ClusterParams20270201 struct {
 	CryptoRestrictions               *hcpsdk20270201.CryptoRestrictions
 	ContainerRegistryManagedIdentity *string
 	Tags                             map[string]*string
+	AutoNodeMode                     *hcpsdk20270201.AutoNodeMode
 }
 
 type NodePoolParams20270201 struct {
@@ -105,9 +106,14 @@ type NodePoolParams20270201 struct {
 // --- Functions from deployment_params.go ---
 
 func NewDefaultClusterParams20270201() ClusterParams20270201 {
+	return NewClusterParams20270201WithVersion(DefaultOpenshiftControlPlaneVersionId())
+}
+
+// NewClusterParams20270201WithVersion uses the caller's version without resolving a default.
+func NewClusterParams20270201WithVersion(version string) ClusterParams20270201 {
 	params := ClusterParams20270201{
 		DisableSwift:       true,
-		OpenshiftVersionId: DefaultOpenshiftControlPlaneVersionId(),
+		OpenshiftVersionId: version,
 		Network: NetworkConfig{
 			NetworkType: "OVNKubernetes",
 			PodCIDR:     DefaultPodCIDR,
@@ -135,9 +141,15 @@ func NewDefaultClusterParams20270201() ClusterParams20270201 {
 }
 
 func NewDefaultNodePoolParams20270201() NodePoolParams20270201 {
+	params := NewNodePoolParams20270201WithoutVersion()
+	params.OpenshiftVersionId = DefaultOpenshiftNodePoolVersionId()
+	return params
+}
+
+// NewNodePoolParams20270201WithoutVersion leaves the version empty for callers that read it from the guest.
+func NewNodePoolParams20270201WithoutVersion() NodePoolParams20270201 {
 	return NodePoolParams20270201{
-		OpenshiftVersionId: DefaultOpenshiftNodePoolVersionId(),
-		Replicas:           int32(2),
+		Replicas: int32(2),
 		// VMSize is intentionally left empty: CreateNodePoolFromParam20270201
 		// resolves it via the restriction-aware DefaultWorkerVMSizeSelector at
 		// create time. Set it explicitly to pin a specific size.
@@ -316,10 +328,11 @@ func (tc *perItOrDescribeTestContext) CreateClusterCustomerResources20270201(ctx
 		WithDeploymentName(managedIdentitiesDeploymentName),
 		WithClusterResourceGroup(*resourceGroup.Name),
 		WithParameters(map[string]interface{}{
-			"nsgName":      clusterParams.NsgName,
-			"vnetName":     clusterParams.VnetName,
-			"subnetName":   clusterParams.SubnetName,
-			"keyVaultName": clusterParams.KeyVaultName,
+			"nsgName":        clusterParams.NsgName,
+			"vnetName":       clusterParams.VnetName,
+			"subnetName":     clusterParams.SubnetName,
+			"keyVaultName":   clusterParams.KeyVaultName,
+			"enableAutoNode": clusterParams.autoNodeEnabled(),
 		}),
 	)
 
@@ -509,7 +522,14 @@ func BuildHCPClusterFromParams20270201(
 			ManagedIdentity: parameters.ContainerRegistryManagedIdentity,
 		}
 	}
+	if parameters.AutoNodeMode != nil {
+		cluster.Properties.AutoNode = &hcpsdk20270201.AutoNodeProfile{Mode: parameters.AutoNodeMode}
+	}
 	return cluster, nil
+}
+
+func (p ClusterParams20270201) autoNodeEnabled() bool {
+	return p.AutoNodeMode != nil && *p.AutoNodeMode == hcpsdk20270201.AutoNodeModeEnabled
 }
 
 func buildKmsEncryptionProfile20270201(parameters ClusterParams20270201) *hcpsdk20270201.KmsEncryptionProfile {
