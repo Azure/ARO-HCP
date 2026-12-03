@@ -274,9 +274,17 @@ func testControlPlaneOperatorIdentities() map[string]*arohcpv1alpha1.AzureContro
 	return identities
 }
 
+// testDataPlaneOperatorIdentities mirrors the fixture built by
+// coreapitesting.MinimumValidClusterTestCase, which only supplies an identity for operators
+// supported at the fixture's version: unlike control plane operators, some data plane operators
+// (e.g. autonode) have a MinVersionInclusive above the fixture's default version.
 func testDataPlaneOperatorIdentities() map[string]*arohcpv1alpha1.AzureDataPlaneManagedIdentityBuilder {
+	version := metadataapi.Must(semver.ParseTolerant(coreapitesting.MinimumValidClusterTestCase().CustomerProperties.Version.ID))
 	identities := map[string]*arohcpv1alpha1.AzureDataPlaneManagedIdentityBuilder{}
-	for operatorName := range azure.NewClusterScopedIdentitiesConfig(azure.RoleDefinitionConfigSetNameDev).DataPlaneOperatorsIdentities {
+	for operatorName, identity := range azure.NewClusterScopedIdentitiesConfig(azure.RoleDefinitionConfigSetNameDev).DataPlaneOperatorsIdentities {
+		if !identity.IsSupportedForOpenshiftVersion(&version) {
+			continue
+		}
 		identities[string(operatorName)] = arohcpv1alpha1.NewAzureDataPlaneManagedIdentity().
 			ResourceID(coreapitesting.NewTestOperatorUserAssignedIdentity(string(operatorName) + "-dataplane-identity").String())
 	}

@@ -43,6 +43,7 @@ both** a control plane identity and a separate data plane identity:
 | `image-registry` | Cluster Image Registry Operator | Control plane + Data plane | Always |  |
 | `cloud-network-config` | Cloud Network Config Controller (Network Operator) | Control plane | Always | [cloud-network-config.md](cloud-network-config.md) |
 | `kms` | KMS Plugin (etcd encryption) | Control plane | OnEnablement |  |
+| `autonode` | AutoNode (Karpenter) | Data plane | OnEnablement | [autonode.md](autonode.md) |
 
 `Requirement` reflects whether the identity is always assigned to a cluster
 (`Always`) or only assigned when a particular feature is enabled
@@ -84,3 +85,6 @@ OpenShift `CredentialsRequest`; their role definitions were custom-made for
 ARO HCP, and their DEV copies live in
 [`dev-infrastructure/configurations/dev-operator-roles.tmpl.bicepparam`](../../dev-infrastructure/configurations/dev-operator-roles.tmpl.bicepparam).
 The KMS Plugin uses the Azure built-in `Key Vault Crypto User` role.
+The AutoNode (Karpenter) identity has no OpenShift `CredentialsRequest`. It
+uses Azure built-in roles that cover the Azure Karpenter provider's
+node-management needs.

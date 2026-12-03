@@ -17,6 +17,7 @@ package denyassignments
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/sets"
 	clocktesting "k8s.io/utils/clock/testing"
 	"k8s.io/utils/ptr"
 
@@ -302,6 +304,53 @@ func TestGenerateDenyAssignmentUUIDMatchesClusterService(t *testing.T) {
 		"deny assignment UUID derivation must not change (would desync from Cluster Service)")
 }
 
+func TestConditionalAutoNodeExclusion(t *testing.T) {
+	definitionsWithAutoNode := func(cluster *coreapi.Cluster) sets.Set[string] {
+		types := sets.New[string]()
+		for _, d := range denyAssignmentDefinitions(cluster) {
+			if slices.Contains(d.dataPlaneOperators, operatorAutoNode) {
+				types.Insert(d.denyAssignmentType)
+			}
+		}
+		return types
+	}
+
+	t.Run("AutoNode not enabled excludes no definitions", func(t *testing.T) {
+		cluster := newTestCluster()
+		assert.Empty(t, definitionsWithAutoNode(cluster).UnsortedList(),
+			"no deny assignment should exclude the autonode operator when AutoNode is not enabled")
+	})
+
+	t.Run("AutoNode enabled excludes the expected definitions", func(t *testing.T) {
+		cluster := newTestCluster(func(c *coreapi.Cluster) {
+			c.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
+			c.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.DataPlaneOperators[operatorAutoNode] = testIdentityResourceID("dp-autonode")
+		})
+		assert.Equal(t,
+			sets.New(denyAssignmentSuffixCompute, denyAssignmentSuffixManagedIdentity, denyAssignmentSuffixNetworkVnetJoin, denyAssignmentSuffixNetworkInterfaces),
+			definitionsWithAutoNode(cluster),
+			"AutoNode's granted roles (VM Contributor, Network Contributor, Managed Identity Operator) require exclusion from exactly these deny assignments")
+	})
+
+	t.Run("AutoNode enabled but no autonode identity configured excludes no definitions", func(t *testing.T) {
+		// admission only requires the "autonode" data-plane identity on CREATE,
+		// and only for versions where that operator is supported - so an
+		// AutoNode-enabled cluster can legitimately have no such identity.
+		// Excluding the operator here anyway would make collectExcludedPrincipalIDs
+		// hard-error looking it up, permanently wedging these deny assignments.
+		cluster := newTestCluster(func(c *coreapi.Cluster) {
+			c.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
+		})
+		assert.Empty(t, definitionsWithAutoNode(cluster).UnsortedList(),
+			"no deny assignment should exclude the autonode operator when no autonode identity is configured")
+
+		for _, def := range denyAssignmentDefinitions(cluster) {
+			_, err := collectExcludedPrincipalIDs(cluster, def)
+			assert.NoError(t, err, "collectExcludedPrincipalIDs must not error for %q when AutoNode is enabled without an autonode identity", def.denyAssignmentType)
+		}
+	})
+}
+
 func TestResolvePrincipalID(t *testing.T) {
 	cpOps, dpOps, serviceManagedID := testClusterIdentities()
 	controlPlaneID := cpOps["cluster-api-azure"]
@@ -430,6 +479,15 @@ func TestSyncOnce(t *testing.T) {
 func TestSyncDenyAssignmentNeedsWork(t *testing.T) {
 	fakeClock := clocktesting.NewFakeClock(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC))
 	syncer := &clusterDenyAssignmentSyncer{clock: fakeClock}
+	autoNodeID := testIdentityResourceID("dp-autonode")
+	withAutoNodeIdentity := func(c *coreapi.Cluster) {
+		c.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.DataPlaneOperators[operatorAutoNode] = autoNodeID
+	}
+	withFailedAutoNodeMirror := func(spc *coreapi.ServiceProviderCluster) {
+		spc.Status.DataPlaneOperatorsManagedIdentities.Identities[strings.ToLower(autoNodeID.String())] = &coreapi.ServiceProviderClusterDataPlaneOperatorManagedIdentity{
+			ResourceID: autoNodeID, PrincipalID: ptr.To(testPrincipalID(autoNodeID)), RetrievalError: ptr.To("AADSTS5000229"),
+		}
+	}
 
 	tests := []struct {
 		name     string
@@ -563,6 +621,34 @@ func TestSyncDenyAssignmentNeedsWork(t *testing.T) {
 				identity.PrincipalID = nil
 				identity.RetrievalError = ptr.To("AADSTS5000229")
 			}),
+			expected: false,
+		},
+		{
+			name:     "disabled AutoNode with no identity mirror needs work",
+			cluster:  newTestCluster(withAutoNodeIdentity),
+			spc:      newTestSPC(),
+			expected: true,
+		},
+		{
+			name:     "disabled AutoNode with a failed identity mirror needs work",
+			cluster:  newTestCluster(withAutoNodeIdentity),
+			spc:      newTestSPC(withFailedAutoNodeMirror),
+			expected: true,
+		},
+		{
+			name: "enabled AutoNode waits for a failed identity mirror",
+			cluster: newTestCluster(withAutoNodeIdentity, func(c *coreapi.Cluster) {
+				c.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
+			}),
+			spc:      newTestSPC(withFailedAutoNodeMirror),
+			expected: false,
+		},
+		{
+			name: "disabled AutoNode still waits for an identity shared with an active operator",
+			cluster: newTestCluster(withAutoNodeIdentity, func(c *coreapi.Cluster) {
+				c.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.DataPlaneOperators[operatorImageRegistry] = autoNodeID
+			}),
+			spc:      newTestSPC(withFailedAutoNodeMirror),
 			expected: false,
 		},
 		{

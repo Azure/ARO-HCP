@@ -398,6 +398,86 @@ func TestExpectedRoleAssignmentsDeterministicOrder(t *testing.T) {
 	}
 }
 
+// TestExpectedRoleAssignmentsAutoNodeGatedOnEnablement pins that the autonode
+// operator's role assignments are granted only for clusters with AutoNode
+// enabled. The identity may be supplied on a disabled cluster; such a cluster
+// must not receive the assignments. The gate runs before principal
+// resolution, so a disabled cluster never waits on the autonode principal. A
+// previously-confirmed assignment is retained but never queried or recreated
+// (see TestRoleAssignmentsSyncerSyncOnceExtraConfirmedRetained).
+func TestExpectedRoleAssignmentsAutoNodeGatedOnEnablement(t *testing.T) {
+	t.Parallel()
+
+	config := testConfig()
+	autonodeRoleDefs := config.DataPlaneOperatorsIdentities[azure.ClusterOperatorIdentifierAutoNode].RoleDefinitionsResourceIDs()
+	require.NotEmpty(t, autonodeRoleDefs, "the autonode operator must have role definitions")
+
+	autonodeIdentityID := metadataapi.Must(azcorearm.ParseResourceID(
+		"/subscriptions/" + testSubscriptionID +
+			"/resourceGroups/" + testResourceGroupName +
+			"/providers/Microsoft.ManagedIdentity/userAssignedIdentities/dp-autonode"))
+	const autonodePrincipalID = "autonode-principal-00000000-0000-0000-0000-000000000001"
+
+	autonodeAssignmentIDs := func(t *testing.T) []string {
+		t.Helper()
+		var ids []string
+		for _, roleDef := range autonodeRoleDefs {
+			ids = append(ids, strings.ToLower(roleassignment.ManagedResourceGroupScopedRoleAssignmentResourceID(
+				testManagedResourceGroupScope(t), autonodePrincipalID, roleDef.String())))
+		}
+		return ids
+	}
+
+	t.Run("disabled cluster with a supplied identity receives no autonode assignments", func(t *testing.T) {
+		t.Parallel()
+
+		cluster := newTestCluster(false)
+		cluster.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.DataPlaneOperators[string(azure.ClusterOperatorIdentifierAutoNode)] = autonodeIdentityID
+		// The autonode principal is deliberately unresolved: the gate must run
+		// before principal resolution.
+		serviceProviderCluster := newTestServiceProviderCluster(t, true, true, true, true, coreapi.AzureMultiReference{})
+
+		syncer := &roleAssignmentsSyncer{clusterScopedIdentitiesConfig: config}
+		require.True(t, syncer.NeedsWork(cluster, serviceProviderCluster), "an unresolved AutoNode identity must not block other roles")
+		got, err := syncer.expectedRoleAssignments(cluster, serviceProviderCluster)
+		require.NoError(t, err, "an unresolved autonode principal must not fail a disabled cluster")
+
+		var gotIDs []string
+		for _, d := range got {
+			gotIDs = append(gotIDs, strings.ToLower(d.resourceID.String()))
+		}
+		for _, want := range autonodeAssignmentIDs(t) {
+			require.NotContains(t, gotIDs, want, "a disabled cluster must not receive autonode role assignments")
+		}
+	})
+
+	t.Run("enabled cluster with a supplied identity receives the autonode assignments", func(t *testing.T) {
+		t.Parallel()
+
+		cluster := newTestCluster(false)
+		cluster.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.DataPlaneOperators[string(azure.ClusterOperatorIdentifierAutoNode)] = autonodeIdentityID
+		cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
+		serviceProviderCluster := newTestServiceProviderCluster(t, true, true, true, true, coreapi.AzureMultiReference{})
+		syncer := &roleAssignmentsSyncer{clusterScopedIdentitiesConfig: config}
+		require.False(t, syncer.NeedsWork(cluster, serviceProviderCluster), "an enabled cluster must wait for its AutoNode principal")
+		serviceProviderCluster.Status.DataPlaneOperatorsManagedIdentities.Identities[strings.ToLower(autonodeIdentityID.String())] = &coreapi.ServiceProviderClusterDataPlaneOperatorManagedIdentity{
+			ResourceID:  autonodeIdentityID,
+			PrincipalID: ptr.To(autonodePrincipalID),
+		}
+
+		got, err := syncer.expectedRoleAssignments(cluster, serviceProviderCluster)
+		require.NoError(t, err)
+
+		var gotIDs []string
+		for _, d := range got {
+			gotIDs = append(gotIDs, strings.ToLower(d.resourceID.String()))
+		}
+		for _, want := range autonodeAssignmentIDs(t) {
+			require.Contains(t, gotIDs, want, "an enabled cluster must receive the autonode role assignments")
+		}
+	})
+}
+
 // TestRoleAssignmentsSyncerSyncOnceReconcile exercises the two-pass reconcile end to end
 // through the mock Cosmos DB, listers, and Azure client. Pass 1 queries Azure once per
 // expected role assignment (one control-plane operator, one data-plane operator, and the

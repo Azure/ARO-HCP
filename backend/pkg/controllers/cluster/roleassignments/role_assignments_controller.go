@@ -185,11 +185,8 @@ func (c *roleAssignmentsSyncer) NeedsWork(cluster *coreapi.Cluster, serviceProvi
 	return c.recheckDue(serviceProviderCluster.Spec.EarliestRecheckTimesByController[RoleAssignmentsControllerName])
 }
 
-// principalIDsResolvable reports whether every control-plane operator, data-plane operator,
-// and the service managed identity configured on the cluster has a resolved (present,
-// non-empty) principal ID on the ServiceProviderCluster status. It is the NeedsWork gate
-// that ensures the controller only ever computes and persists the full expected role
-// assignment set, never a partial one.
+// principalIDsResolvable checks that all identities that need role assignments have principal IDs.
+// This gate prevents the controller from saving a partial set of role assignments.
 func (c *roleAssignmentsSyncer) principalIDsResolvable(cluster *coreapi.Cluster, serviceProviderCluster *coreapi.ServiceProviderCluster) bool {
 	userAssignedIdentities := cluster.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities
 	for _, identityResourceID := range userAssignedIdentities.ControlPlaneOperators {
@@ -197,7 +194,10 @@ func (c *roleAssignmentsSyncer) principalIDsResolvable(cluster *coreapi.Cluster,
 			return false
 		}
 	}
-	for _, identityResourceID := range userAssignedIdentities.DataPlaneOperators {
+	for operatorName, identityResourceID := range userAssignedIdentities.DataPlaneOperators {
+		if !dataPlaneOperatorNeedsRoleAssignments(cluster, operatorName) {
+			continue
+		}
 		if _, ok := dataPlaneOperatorPrincipalID(serviceProviderCluster, identityResourceID); !ok {
 			return false
 		}
@@ -208,6 +208,17 @@ func (c *roleAssignmentsSyncer) principalIDsResolvable(cluster *coreapi.Cluster,
 		return false
 	}
 	return true
+}
+
+// dataPlaneOperatorNeedsRoleAssignments reports whether the operator's identity
+// must carry role assignments on this cluster. A cluster without AutoNode
+// accepts the AutoNode identity, but it grants nothing. Expected assignments
+// skip it. syncRoleAssignments never deletes an assignment that leaves the
+// expected set. The assignment is retained in Azure and in Cosmos. The deny
+// assignments keep a retained assignment inert.
+func dataPlaneOperatorNeedsRoleAssignments(cluster *coreapi.Cluster, operatorName string) bool {
+	return azure.ClusterOperatorIdentifier(operatorName) != azure.ClusterOperatorIdentifierAutoNode ||
+		cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode == coreapi.AutoNodeKarpenter
 }
 
 // SyncOnce reads the cluster and ServiceProviderCluster from the informer caches,
@@ -435,7 +446,10 @@ type roleAssignmentDefinition struct {
 //
 // Enumerating from the cluster's actual operators (rather than the whole config)
 // naturally excludes operators that are not provisioned on this cluster (for example
-// on-enablement operators whose feature is disabled).
+// on-enablement operators whose feature is disabled). The autonode data plane
+// operator is additionally gated on persisted AutoNode enablement: its identity
+// may be supplied on a cluster that never enabled the feature, and such a
+// cluster must not hold its role assignments.
 //
 // A missing or unresolved required input (empty managed resource group name,
 // unresolved principal ID, or an identity with no configured role definitions)
@@ -472,6 +486,9 @@ func (c *roleAssignmentsSyncer) expectedRoleAssignments(cluster *coreapi.Cluster
 
 	// Data-plane operators.
 	for operatorName, identityResourceID := range userAssignedIdentities.DataPlaneOperators {
+		if !dataPlaneOperatorNeedsRoleAssignments(cluster, operatorName) {
+			continue
+		}
 		principalID, ok := dataPlaneOperatorPrincipalID(serviceProviderCluster, identityResourceID)
 		if !ok {
 			return nil, fmt.Errorf("principal ID not yet resolved for data plane operator %q (identity %q)", operatorName, identityResourceID.String())
