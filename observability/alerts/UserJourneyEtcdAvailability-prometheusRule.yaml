@@ -14,8 +14,6 @@ spec:
     #   - userJourneyEtcdRequestDurationHigh        (p99 > 1s, per kube-apiserver pod)
     # Burn-rate windows:
     #   Fast   (1h/5m):  fires in 5m  — severity: 4
-    #     (userJourneyEtcdPeerRoundTripTimeHigh1h5m fires in 10m instead —
-    #     almost every firing in the alert-tester run cleared within 10m)
     #   Medium (6h/30m): fires in 30m — severity: 4
     #   Slow   (3d/6h):  fires in 3h  — severity: 4
     # The rate window matches the short window, with a dual-window
