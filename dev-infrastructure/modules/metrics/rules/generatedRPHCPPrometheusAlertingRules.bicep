@@ -86,7 +86,7 @@ Namespace: {{ $labels.namespace }}
           summary: '[HCPKASAvailableBurn] {{ $labels.cluster }} / {{ $labels.namespace }} (6h/30m) resource_id:{{ $labels.resource_id }}'
           title: '[HCPKASAvailableBurn] {{ $labels.cluster }} / {{ $labels.namespace }} (6h/30m) resource_id:{{ $labels.resource_id }}'
         }
-        expression: '(1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_30m / hostedClusterAPI_kubeapiserver_available:sli_count_30m) > (6 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) hostedClusterAPI_kubeapiserver_available:sli_count_30m > 27) and on (name, namespace, _id, resource_id, cluster) (1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_6h / hostedClusterAPI_kubeapiserver_available:sli_count_6h) > (6 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) hostedClusterAPI_kubeapiserver_available:sli_count_6h > 64)'
+        expression: '(1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_30m / hostedClusterAPI_kubeapiserver_available:sli_count_30m) > (6 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) hostedClusterAPI_kubeapiserver_available:sli_count_30m > 27) and on (name, namespace, _id, resource_id, cluster) (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_6h[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m])) > (6 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m]) > 64)'
         for: 'PT30M'
         severity: severityCeiling > 0 ? max(2, severityCeiling) : 2
       }
@@ -123,7 +123,7 @@ Namespace: {{ $labels.namespace }}
           summary: '[HCPKASAvailableBurn] {{ $labels.cluster }} / {{ $labels.namespace }} (3d/6h) resource_id:{{ $labels.resource_id }}'
           title: '[HCPKASAvailableBurn] {{ $labels.cluster }} / {{ $labels.namespace }} (3d/6h) resource_id:{{ $labels.resource_id }}'
         }
-        expression: '(1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_6h / hostedClusterAPI_kubeapiserver_available:sli_count_6h) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) hostedClusterAPI_kubeapiserver_available:sli_count_6h > 64) and on (name, namespace, _id, resource_id, cluster) (1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_3d / hostedClusterAPI_kubeapiserver_available:sli_count_3d) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) hostedClusterAPI_kubeapiserver_available:sli_count_3d > 130)'
+        expression: '(1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_6h[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m])) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m]) > 64) and on (name, namespace, _id, resource_id, cluster) (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_3d[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m])) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m]) > 130) unless on (name, namespace, _id, resource_id, cluster) (hostedClusterAPI_deletion_timestamp_seconds > 0)'
         for: 'PT3H'
         severity: severityCeiling > 0 ? max(3, severityCeiling) : 3
       }
