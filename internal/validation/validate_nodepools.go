@@ -303,6 +303,7 @@ func validateNodePoolVersionProfile(ctx context.Context, op operation.Operation,
 		errs = append(errs, validate.Enum(ctx, op, fldPath.Child("channelGroup"), &newObj.ChannelGroup, safe.Field(oldObj, toNodePoolVersionProfileChannelGroup), metadataapi.AllowedChannelGroupsWithExperimentalFlag, nil)...)
 	}
 	errs = append(errs, rejectUnsupportedChannelGroupUpdate(op, fldPath, newObj.ChannelGroup, safe.Field(oldObj, toNodePoolVersionProfileChannelGroup))...)
+	errs = append(errs, EUSVersionMustBeOCP4EvenMinor(ctx, op, fldPath.Child("id"), &newObj.ID, &newObj.ChannelGroup)...)
 
 	return errs
 }

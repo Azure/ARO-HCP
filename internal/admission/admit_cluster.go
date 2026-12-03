@@ -895,7 +895,13 @@ func admitClusterVersionProfile(ctx context.Context, admissionContext *ClusterAd
 			// When the customer's current release line matches the lowest active CP, static validation
 			// already enforced skew from the old cluster version; do not duplicate against lowest.
 			if oldVersion.Major != lowest.Major || oldVersion.Minor != lowest.Minor {
-				if skewErr := validation.OpenshiftVersionAtMostOneMinorSkew(lowest.String(), newObj.ID); skewErr != nil {
+				var skewErr error
+				if newObj.ChannelGroup == metadataapi.ChannelGroupEus {
+					skewErr = validation.OpenshiftEUSVersionAtMostTwoMinorSkew(lowest.String(), newObj.ID)
+				} else {
+					skewErr = validation.OpenshiftVersionAtMostOneMinorSkew(lowest.String(), newObj.ID)
+				}
+				if skewErr != nil {
 					errs = append(errs, field.Invalid(versionPath, newObj.ID, skewErr.Error()))
 				}
 			}

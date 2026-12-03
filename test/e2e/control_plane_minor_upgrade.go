@@ -43,14 +43,21 @@ import (
 var _ = Describe("Customer", func() {
 	DescribeTable("should be able to successfully upgrade control plane minor version",
 		labels.MIContainers(1),
-		func(ctx context.Context, targetMinor string) {
-			channelGroup := framework.DefaultOpenshiftChannelGroup()
+		func(ctx context.Context, channelGroup string, targetMinor string) {
+			if len(channelGroup) == 0 {
+				channelGroup = framework.DefaultOpenshiftChannelGroup()
+			}
 			upgradeVersion := metadataapi.Must(semver.ParseTolerant(targetMinor))
 
 			var installVersion semver.Version
-			if targetMinor == "5.0" {
+			switch {
+			case channelGroup == metadataapi.ChannelGroupEus:
+				// EUS is published only for even 4.x minors, so an eus-to-eus upgrade advances two
+				// y-stream minors at once (e.g. 4.20 -> 4.22).
+				installVersion = semver.Version{Major: upgradeVersion.Major, Minor: upgradeVersion.Minor - 2}
+			case targetMinor == "5.0":
 				installVersion = semver.Version{Major: 4, Minor: 22}
-			} else {
+			default:
 				installVersion = semver.Version{Major: upgradeVersion.Major, Minor: upgradeVersion.Minor - 1}
 			}
 
@@ -184,21 +191,22 @@ var _ = Describe("Customer", func() {
 				return convergenceErr
 			}, framework.HCPClusterVersionUpgradeTimeout, 2*time.Minute).Should(Succeed())
 		},
-		Entry("from 4.20 minor to 4.21 minor", labels.StartPriority(60), labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "4.21"),
-		Entry("from 4.21 minor to 4.22 minor", labels.StartPriority(60), labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "4.22"),
-		Entry("from 4.22 minor to 4.23 minor", labels.StartPriority(60), labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "4.23"),
-		Entry("from 4.22 minor to 5.0 minor", labels.StartPriority(60), labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "5.0"),
-		Entry("from 5.0 minor to 5.1 minor", labels.StartPriority(60), labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "5.1"),
-		Entry("from 5.1 minor to 5.2 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "5.2"),
-		Entry("from 5.2 minor to 5.3 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "5.3"),
-		Entry("from 5.3 minor to 5.4 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "5.4"),
-		Entry("from 5.4 minor to 5.5 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "5.5"),
-		Entry("from 5.5 minor to 5.6 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "5.6"),
-		Entry("from 5.6 minor to 5.7 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "5.7"),
-		Entry("from 5.7 minor to 5.8 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "5.8"),
-		Entry("from 5.8 minor to 5.9 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "5.9"),
-		Entry("from 5.9 minor to 5.10 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "5.10"),
-		Entry("from 5.10 minor to 5.11 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "5.11"),
-		Entry("from 5.11 minor to 5.12 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "5.12"),
+		Entry("from 4.20 minor to 4.21 minor", labels.StartPriority(60), labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "", "4.21"),
+		Entry("from 4.21 minor to 4.22 minor", labels.StartPriority(60), labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "", "4.22"),
+		Entry("from 4.22 minor to 4.23 minor", labels.StartPriority(60), labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "", "4.23"),
+		Entry("from 4.22 minor to 5.0 minor", labels.StartPriority(60), labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "", "5.0"),
+		Entry("from 5.0 minor to 5.1 minor", labels.StartPriority(60), labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "", "5.1"),
+		Entry("from 5.1 minor to 5.2 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "", "5.2"),
+		Entry("from 5.2 minor to 5.3 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "", "5.3"),
+		Entry("from 5.3 minor to 5.4 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "", "5.4"),
+		Entry("from 5.4 minor to 5.5 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "", "5.5"),
+		Entry("from 5.5 minor to 5.6 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "", "5.6"),
+		Entry("from 5.6 minor to 5.7 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "", "5.7"),
+		Entry("from 5.7 minor to 5.8 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "", "5.8"),
+		Entry("from 5.8 minor to 5.9 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "", "5.9"),
+		Entry("from 5.9 minor to 5.10 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "", "5.10"),
+		Entry("from 5.10 minor to 5.11 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "", "5.11"),
+		Entry("from 5.11 minor to 5.12 minor", labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible, "", "5.12"),
+		Entry("from 4.20 minor to 4.22 minor on eus channel", labels.StartPriority(60), labels.RequireNothing, labels.High, labels.Positive, labels.AroRpApiCompatible, metadataapi.ChannelGroupEus, "4.22"),
 	)
 })
