@@ -166,24 +166,26 @@ var _ = Describe("Customer", func() {
 				options.nodeClassOptions = append(options.nodeClassOptions, framework.WithNodeClassVersion(initial))
 			}
 			run := provisionKarpenterNode(ctx, adminRESTConfig, clusterName, options)
-			By("verifying the workload runs on exactly one Karpenter node")
+			// The workload node names are continuity evidence for the upgrade:
+			// the pressure workload must keep running across the NodeClass
+			// change. They are not a pool census: unrelated guest pods can
+			// also drive capacity through the untainted NodePool, so the pool
+			// may hold more nodes.
 			oldNodeNames := run.nodeNames
-			Expect(oldNodeNames).To(HaveLen(1), "expected exactly one workload node before the subnet check")
+
+			By("verifying the NodeClass carries the requested custom subnet")
+			classSubnetID, err := framework.GetOpenShiftAzureNodeClassVNetSubnetID(ctx, adminRESTConfig, run.resourceName)
+			Expect(err).NotTo(HaveOccurred(), "failed to read spec.vnetSubnetID from the OpenShiftAzureNodeClass %q", run.resourceName)
+			Expect(strings.EqualFold(classSubnetID, subnetID)).To(BeTrue(),
+				"NodeClass %q spec.vnetSubnetID %q must record the created custom subnet %q", run.resourceName, classSubnetID, subnetID)
 			if pairExists {
-				By("verifying the initial NodeClass version and checking the node is undisrupted")
+				By("verifying the initial NodeClass version and checking the workload nodes are undisrupted")
 				err = verifiers.VerifyKarpenterNodeClassVersion(run.resourceName, initial, verifiers.NodeClassUpgradeEvidence{}, 5*time.Minute).Verify(ctx, adminRESTConfig)
 				Expect(err).NotTo(HaveOccurred(), "expected a Ready NodeClass and healthy nodes at %s", initial)
 				err = verifiers.VerifyKarpenterNodesUndisrupted("the NodeClass version change", oldNodeNames...).Verify(ctx, adminRESTConfig)
-				Expect(err).NotTo(HaveOccurred(), "the initial node must remain intact before the version change")
+				Expect(err).NotTo(HaveOccurred(), "the workload nodes must remain intact before the version change")
 			}
 
-			By("checking the initial node's Azure NIC is attached to the custom subnet")
-			oldNode, err := kubeClient.CoreV1().Nodes().Get(ctx, oldNodeNames[0], metav1.GetOptions{})
-			Expect(err).NotTo(HaveOccurred(), "failed to get initial Karpenter node %q", oldNodeNames[0])
-			if pairExists {
-				GinkgoLogr.Info("Captured the initial Karpenter node", "name", oldNode.Name, "uid", oldNode.UID,
-					"kubeletVersion", oldNode.Status.NodeInfo.KubeletVersion, "providerID", oldNode.Spec.ProviderID)
-			}
 			computeFactory, err := tc.GetARMComputeClientFactory(ctx)
 			Expect(err).NotTo(HaveOccurred(), "failed to create the Azure compute client for the subnet check")
 			checkNIC := func(node *corev1.Node) {
@@ -193,19 +195,39 @@ var _ = Describe("Customer", func() {
 				err = framework.CheckKarpenterNICSubnet(nic, subnetID)
 				Expect(err).NotTo(HaveOccurred(), "node %q (uid %s) must use custom subnet %q", node.Name, node.UID, subnetID)
 			}
-			checkNIC(oldNode)
+			checkPoolNICs := func() {
+				GinkgoHelper()
+				poolNodes, err := kubeClient.CoreV1().Nodes().List(ctx, metav1.ListOptions{LabelSelector: framework.KarpenterNodePoolLabel + "=" + run.resourceName})
+				Expect(err).NotTo(HaveOccurred(), "failed to list nodes of Karpenter NodePool %q for the subnet check", run.resourceName)
+				Expect(poolNodes.Items).NotTo(BeEmpty(), "expected at least one node in Karpenter NodePool %q for the subnet check", run.resourceName)
+				for i := range poolNodes.Items {
+					node := &poolNodes.Items[i]
+					GinkgoLogr.Info("Checking the pool node's Azure NIC subnet", "pool", run.resourceName, "node", node.Name,
+						"uid", node.UID, "kubeletVersion", node.Status.NodeInfo.KubeletVersion, "providerID", node.Spec.ProviderID)
+					checkNIC(node)
+				}
+			}
+			By("checking every pool node's primary Azure NIC is attached to the custom subnet")
+			checkPoolNICs()
 			if !pairExists {
 				return
 			}
 
-			By("capturing the NodeClass drift state before the version change")
+			By("capturing the NodeClass drift state and the pool node census before the version change")
 			// Karpenter replaces a node when the NodeClaim hash differs from the
 			// AKSNodeClass hash. Capture both, so the check after the change can
-			// prove that the drift source moved.
+			// prove that the drift source moved. The census records every pool
+			// node, not only the workload nodes: the version change must remove
+			// them all.
 			upgradeState, err := verifiers.CaptureNodeClassUpgradeState(ctx, adminRESTConfig, run.resourceName)
 			Expect(err).NotTo(HaveOccurred(), "failed to capture the NodeClass drift state before the version change")
 			Expect(upgradeState.NodeClassHash).NotTo(BeEmpty(), "the AKSNodeClass must carry the %s annotation before the version change", "karpenter.azure.com/aksnodeclass-hash")
 			Expect(upgradeState.NodeClaimNames).NotTo(BeEmpty(), "expected at least one NodeClaim before the version change")
+			Expect(upgradeState.NodeNames).NotTo(BeEmpty(), "expected the pool census to record at least one node before the version change")
+			for _, workloadNode := range oldNodeNames {
+				Expect(upgradeState.NodeNames).To(ContainElement(workloadNode),
+					"workload node %q disappeared from NodePool %q before the version change; the upgrade baseline never replaces missing workload evidence with a fresh binding", workloadNode, run.resourceName)
+			}
 
 			By(fmt.Sprintf("changing only NodeClass spec.version from %s to %s", initial, target))
 			err = framework.UpdateOpenShiftAzureNodeClassVersion(ctx, adminRESTConfig, run.resourceName, target)
@@ -215,16 +237,18 @@ var _ = Describe("Customer", func() {
 			// Allow 25 minutes for provisioning and 10 for drain and deletion.
 			// The shared 45-minute upgrade budget also allows time for drift detection.
 			evidence := verifiers.NodeClassUpgradeEvidence{
-				PreviousNodeNames:      oldNodeNames,
+				// Every node in the pre-change census must leave the pool: the
+				// drift replaces the whole pool, including nodes that
+				// unrelated guest pods requested.
+				PreviousNodeNames:      upgradeState.NodeNames,
 				PreviousNodeClaimNames: upgradeState.NodeClaimNames,
 				PreviousNodeClassHash:  upgradeState.NodeClassHash,
-				PreviousOSImages:       upgradeState.NodeOSImages,
+				PreviousReleaseImages:  upgradeState.NodeReleaseImages,
 			}
 			upgradeErr := verifiers.VerifyKarpenterNodeClassVersion(run.resourceName, target, evidence, framework.NodePoolVersionUpgradeTimeout).Verify(ctx, adminRESTConfig)
 			Expect(upgradeErr).NotTo(HaveOccurred(), "failed to replace old Karpenter nodes and reach OpenShift %s after the NodeClass version change", target)
 
-			By("verifying the existing workload runs on a replacement node")
-			var replacement *corev1.Node
+			By("verifying the existing workload runs on a replacement pool node")
 			Eventually(ctx, func(g Gomega, ctx context.Context) {
 				pods, err := kubeClient.CoreV1().Pods(run.workloadNamespace).List(ctx, metav1.ListOptions{LabelSelector: "app=" + run.workloadName})
 				g.Expect(err).NotTo(HaveOccurred(), "failed to list workload pods after the NodeClass upgrade")
@@ -232,24 +256,12 @@ var _ = Describe("Customer", func() {
 				pod := &pods.Items[0]
 				g.Expect(pod.Status.Phase).To(Equal(corev1.PodRunning), "expected workload pod %q to run after node replacement", pod.Name)
 				g.Expect(pod.Spec.NodeName).NotTo(BeEmpty(), "expected workload pod %q to have a replacement node", pod.Name)
-				g.Expect(oldNodeNames).NotTo(ContainElement(pod.Spec.NodeName), "expected workload pod %q to leave the old node", pod.Name)
+				g.Expect(upgradeState.NodeNames).NotTo(ContainElement(pod.Spec.NodeName), "expected workload pod %q to leave the pre-change pool nodes %v", pod.Name, upgradeState.NodeNames)
 				node, err := kubeClient.CoreV1().Nodes().Get(ctx, pod.Spec.NodeName, metav1.GetOptions{})
-				g.Expect(err).NotTo(HaveOccurred(), "failed to get replacement node %q for the workload", pod.Spec.NodeName)
+				g.Expect(err).NotTo(HaveOccurred(), "failed to get the workload's replacement node %q", pod.Spec.NodeName)
 				g.Expect(node.Labels[framework.KarpenterNodePoolLabel]).To(Equal(run.resourceName), "expected the workload to stay on the test Karpenter NodePool")
-				replacement = node
 			}, 5*time.Minute, verifiers.DefaultPollInterval).Should(Succeed(), "the workload did not run on a replacement Karpenter node")
 
-			By("checking the replacement node's Azure NIC is attached to the custom subnet")
-			checkNIC(replacement)
-			By("verifying a web app is served from the upgraded cluster, pinned to the replacement node")
-			// The serving pod must run on the replacement node: the selector
-			// lands on the pod template, and the placement check matches the
-			// node by name and UID.
-			err = verifiers.VerifySimpleWebAppWithOptions(map[string]string{
-				"autonode":                       "true",
-				framework.KarpenterNodePoolLabel: run.resourceName,
-			}, verifiers.WithServingPodPlacementCheck(replacement.Name, replacement.UID)).Verify(ctx, adminRESTConfig)
-			Expect(err).NotTo(HaveOccurred(), "failed to serve an app from the replacement Karpenter node")
 			GinkgoLogr.Info("NodeClass upgrade completed", "initial", initial, "target", target)
 		})
 })

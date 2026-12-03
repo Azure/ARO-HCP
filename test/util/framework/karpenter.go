@@ -155,6 +155,26 @@ func ApplyOpenShiftAzureNodeClass(ctx context.Context, adminRESTConfig *rest.Con
 	return nil
 }
 
+// GetOpenShiftAzureNodeClassVNetSubnetID reads spec.vnetSubnetID back from the
+// named OpenShiftAzureNodeClass. It returns the empty string when the field is
+// unset. Callers must treat the value as an observation to compare, not as
+// proof that the class was configured.
+func GetOpenShiftAzureNodeClassVNetSubnetID(ctx context.Context, adminRESTConfig *rest.Config, name string) (string, error) {
+	dynamicClient, err := dynamic.NewForConfig(adminRESTConfig)
+	if err != nil {
+		return "", fmt.Errorf("failed to create dynamic client: %w", err)
+	}
+	nodeClass, err := dynamicClient.Resource(openShiftAzureNodeClassGVR).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return "", fmt.Errorf("failed to get OpenShiftAzureNodeClass %q: %w", name, err)
+	}
+	subnetID, _, err := unstructured.NestedString(nodeClass.Object, "spec", "vnetSubnetID")
+	if err != nil {
+		return "", fmt.Errorf("failed to read spec.vnetSubnetID from OpenShiftAzureNodeClass %q: %w", name, err)
+	}
+	return subnetID, nil
+}
+
 type karpenterNodePoolOptions struct {
 	startupTaints []corev1.Taint
 }
