@@ -30,6 +30,9 @@
 // Without an Azure code, HTTP status refines only request-line-only assertion
 // picks; meaningful assertion context retains precedence.
 // Bare-deadline assertion picks still pass through timeout-detail refinement.
+// Typed Unexpected error blocks can refine an outer fallback assertion message
+// even when the inner error has no signal keywords. Evidence already selected
+// from the error's own output retains precedence.
 // Azure JSON detail messages retain decoded quoting and occurrence association,
 // including repeated codes with absent or empty messages. The root-message
 // fallback uses the last decoded root occurrence, not an earlier sibling.

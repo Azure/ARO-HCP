@@ -252,6 +252,26 @@ func bestGomegaInnerError(text string) string {
 	return ""
 }
 
+// A HaveOccurred failure can follow an outer assertion message. Its typed
+// error value is evidence even without the fallback selector's signal words.
+// Do not replace evidence already selected from that error's own output.
+func refineGomegaUnexpectedError(text, picked string) string {
+	_, body, found := strings.Cut(text, "\nUnexpected error:")
+	if !found || strings.Contains(body, picked) {
+		return picked
+	}
+	annotation, rest, _ := strings.Cut(strings.TrimSpace(body), "\n")
+	if !reGomegaTypeAnnotation.MatchString(annotation) {
+		return picked
+	}
+	detail, _, _ := strings.Cut(strings.TrimSpace(rest), "\n")
+	if isLowInformationCanonical(detail) || isNoiseAssertionContextLine(detail) || isWrapperNoiseLine(detail) ||
+		!reASCIILetter.MatchString(detail) {
+		return picked
+	}
+	return detail
+}
+
 func isExpectedBlockStartLine(line string) bool {
 	return strings.EqualFold(collapseWS(line), "expected")
 }

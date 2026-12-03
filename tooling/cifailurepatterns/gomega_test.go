@@ -252,3 +252,89 @@ Error response from registry: failed to resolve sha256:381926cbc8ac3a769b1717445
 		t.Fatalf("expected canonical phrase to keep the registry resolution failure, got=%q", got)
 	}
 }
+
+func TestGomegaNestedUnexpectedErrorRetainsCause(t *testing.T) {
+	t.Parallel()
+
+	var previousKey string
+	for _, cause := range []string{"connect: connection refused", "i/o timeout"} {
+		var causeKey string
+		for _, variant := range []struct {
+			wrapper string
+			context string
+			address string
+		}{
+			{"Consistently", `failed to compute post-upgrade node pool hash for "nodepool-ab123"`, "192.0.2.1"},
+			{"Eventually", `failed to inspect cluster state for "cluster-cd456"`, "192.0.2.2"},
+		} {
+			detail := `list nodes: Get "https://api.example.test/api/v1/nodes": dial tcp ` + variant.address + ":443: " + cause
+			raw := "diagnostic π\nThe function passed to " + variant.wrapper + " failed at /src/check.go:42 with:\n" +
+				variant.context + "\nUnexpected error:\n    <*fmt.wrapError | 0x1234>:\n    " + detail +
+				"\n    {\n        err: <*url.Error>{},\n    }\noccurred"
+			findings := Extract(Input{Text: raw, Source: "e2e", TestName: "node pool stability"})
+			if len(findings) != 1 {
+				t.Fatalf("nested error changed finding cardinality: %+v", findings)
+			}
+			got := findings[0]
+			if !strings.Contains(got.Canonical, "list nodes:") || !strings.Contains(got.Canonical, cause) {
+				t.Fatalf("outer context displaced the actual error: %+v", got)
+			}
+			if causeKey != "" && got.Key != causeKey {
+				t.Fatalf("wrapper, outer context or address changed cause identity: %+v", got)
+			}
+			causeKey = got.Key
+			if len(got.Locations) != 1 || got.Locations[0].Start != strings.Index(raw, detail) ||
+				got.Locations[0].End != strings.Index(raw, detail)+len(detail) {
+				t.Fatalf("selected error does not retain its raw UTF-8 byte span: %+v", got)
+			}
+		}
+		if causeKey == previousKey {
+			t.Fatal("connection refusal and timeout merged")
+		}
+		previousKey = causeKey
+	}
+}
+
+func TestGomegaNestedUnexpectedErrorPreservesSelectionBoundaries(t *testing.T) {
+	t.Parallel()
+
+	const context = "failed to inspect node pool state"
+	for _, test := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{"untyped diagnostic", "untyped diagnostic\n    <*errors.errorString>:\n    unrelated diagnostic", context},
+		{"empty typed error", "    <*fmt.wrapError>:\n    {\n        err: nil,\n    }", context},
+		{"multiline error", "    <*errors.errorString>:\n    client diagnostics\n    error: credentials are required", "error: credentials are required"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			raw := context + "\nUnexpected error:\n" + test.body + "\noccurred"
+			got := Extract(Input{Text: raw})[0]
+			if got.Key != Extract(Input{Text: test.want})[0].Key {
+				t.Fatalf("nested block displaced meaningful evidence: %+v", got)
+			}
+		})
+	}
+
+	const inner = "list nodes: Unauthorized"
+	meaningful := "Expected success, but got an error:\n    failed to stabilize the workload"
+	baseline := Extract(Input{Text: meaningful})[0]
+	nested := Extract(Input{Text: meaningful + "\nUnexpected error:\n    <*errors.errorString>:\n    " + inner})[0]
+	if baseline.Key != nested.Key {
+		t.Fatalf("nested error displaced existing assertion context: %+v / %+v", baseline, nested)
+	}
+}
+
+func TestGomegaNestedUnexpectedErrorPreservesAzurePrecedence(t *testing.T) {
+	t.Parallel()
+
+	raw := "failed to inspect node pool state\nUnexpected error:\n    <*fmt.wrapError>:\n" +
+		"    list nodes: diagnostic\nERROR CODE: DeploymentFailed\n" +
+		`{"error":{"code":"DeploymentFailed","details":[{"code":"AuthorizationFailed","message":"permission denied"}]}}`
+	got := Extract(Input{Text: raw})[0]
+	if got.OuterCode != "DeploymentFailed" || got.DetailCode != "AuthorizationFailed" ||
+		!strings.Contains(got.Canonical, "permission denied") {
+		t.Fatalf("nested assertion displaced Azure detail: %+v", got)
+	}
+}

@@ -278,6 +278,9 @@ func selectErrorEvidence(raw, lowered string) evidencePick {
 		return matched(strings.TrimSpace(match[1]), "pipeline.prow_entrypoint")
 	}
 	if detail := bestSignalErrorLine(raw); detail != "" {
+		if inner := refineGomegaUnexpectedError(raw, detail); inner != detail {
+			return matched(inner, "assertion.inner_error")
+		}
 		return evidencePick{text: detail, rule: "fallback.error_line", outcome: "fallback"}
 	}
 	if detail := bestHTTPResponseStatusLine(raw); detail != "" {
