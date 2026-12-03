@@ -168,6 +168,16 @@ rules:
   - update
   - patch
   - delete
+- apiGroups:
+  - mgmtagent.aro-hcp.azure.com
+  resources:
+  - stuckindeletionhostedclustercleanups
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - patch
 ---
 # Source: kube-applier/templates/clusterrolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1

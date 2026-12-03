@@ -58,6 +58,7 @@ import (
 	hypershiftinformers "github.com/openshift/hypershift/client/informers/externalversions"
 
 	sharedleaderelection "github.com/Azure/ARO-HCP/internal/leaderelection"
+	"github.com/Azure/ARO-HCP/internal/utils"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/acmuninstall"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/amanetpolicy"
@@ -69,6 +70,7 @@ import (
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/repositorycleanup"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/repositorycleanup/storage"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/snapshotpvcfinalizercleanup"
+	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/stuckclustercleanup"
 	capacityreportclient "github.com/Azure/ARO-HCP/mgmt-agent/pkg/generated/clientset/versioned"
 )
 
@@ -137,6 +139,7 @@ type completedControllerOptions struct {
 	snapshotPVCFinalizerCleanup *snapshotpvcfinalizercleanup.SnapshotPVCFinalizerCleanupController
 	acmUninstall                *acmuninstall.Controller
 	acmOwnershipCleanup         *acmuninstall.OwnershipCleanupController
+	stuckClusterCleanup         *stuckclustercleanup.Controller
 	veleroInformers             dynamicinformer.DynamicSharedInformerFactory
 	resourceWatcher             *controller.ResourceWatcher
 	podWatcher                  *controller.PodWatcher
@@ -351,6 +354,10 @@ func (o *ValidatedControllerOptions) Complete(ctx context.Context) (*ControllerO
 	if err != nil {
 		return nil, fmt.Errorf("failed to create ACM ownership cleanup controller: %w", err)
 	}
+	stuckClusterCleanup, err := stuckclustercleanup.NewController(dynamicClient)
+	if err != nil {
+		return nil, utils.TrackError(fmt.Errorf("failed to create stuck cluster cleanup controller: %w", err))
+	}
 
 	metricsClient, err := metricsclientset.NewForConfig(kubeConfig)
 	if err != nil {
@@ -468,6 +475,7 @@ func (o *ValidatedControllerOptions) Complete(ctx context.Context) (*ControllerO
 			snapshotPVCFinalizerCleanup: snapshotPVCFinalizerCleanup,
 			acmUninstall:                acmUninstall,
 			acmOwnershipCleanup:         acmOwnershipCleanup,
+			stuckClusterCleanup:         stuckClusterCleanup,
 			veleroInformers:             veleroInformers,
 			resourceWatcher:             resourceWatcher,
 			podWatcher:                  podWatcher,
@@ -710,6 +718,13 @@ func (o *ControllerOptions) runControllersUnderLeaderElection(ctx context.Contex
 					defer utilruntime.HandleCrash()
 					if err := o.acmOwnershipCleanup.Run(ctx); err != nil {
 						logger.Error(err, "ACM ownership cleanup controller failed")
+					}
+				}()
+
+				go func() {
+					defer utilruntime.HandleCrash()
+					if err := o.stuckClusterCleanup.Run(ctx); err != nil {
+						logger.Error(err, "Stuck HostedCluster cleanup controller failed")
 					}
 				}()
 

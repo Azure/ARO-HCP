@@ -260,3 +260,30 @@ rules:
   - list
   - watch
   - delete
+- apiGroups:
+  - mgmtagent.aro-hcp.azure.com
+  resources:
+  - stuckindeletionhostedclustercleanups
+  verbs:
+  - get
+  - list
+  - watch
+  - delete
+- apiGroups:
+  - mgmtagent.aro-hcp.azure.com
+  resources:
+  - stuckindeletionhostedclustercleanups/status
+  verbs:
+  - update
+- apiGroups:
+  - hypershift.openshift.io
+  resources:
+  - hostedcontrolplanes
+  verbs:
+  - patch
+- apiGroups:
+  - cluster.x-k8s.io
+  resources:
+  - clusters
+  verbs:
+  - patch

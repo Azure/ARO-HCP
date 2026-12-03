@@ -18,6 +18,10 @@ package stuckhostedclusterdeletion
 // controller's current observations and are deliberately local to it.
 const (
 	reasonAwaitingExecutor              = "AwaitingExecutor"
+	reasonExecutionInProgress           = "ExecutionInProgress"
+	reasonExecutionPaused               = "ExecutionPausedByOwnership"
+	reasonExecutionObservationMismatch  = "ExecutionObservationMismatch"
+	reasonExecutionHandoffFailed        = "ExecutionHandoffFailed"
 	reasonObservationPending            = "ObservationPending"
 	reasonDwellNotElapsed               = "DwellNotElapsed"
 	reasonNoErrors                      = "NoErrors"

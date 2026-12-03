@@ -378,7 +378,7 @@ kubectl get manifestwork -n local-cluster | grep -F "${CLUSTER_ID}"
 
 Only after ensuring the source (CS/Maestro) won't recreate resources, remove finalizers **bottom-up** on the management cluster.
 
-For recordless clusters, the [NamespaceDeletion admin API](stuck-cluster-cleanup-controller-proposal.md) reports cleanup eligibility and current namespace blockers. The `StuckHostedClusterDeletion` backend controller observes the management cluster through ReadDesires. Cleanup execution is a separate mgmt-agent change.
+For eligible recordless clusters without NodePools, the [NamespaceDeletion admin API](stuck-cluster-cleanup-controller-proposal.md) reports eligibility and tracks cleanup by mgmt-agent. Use the manual steps below for blockers outside the controller's scope.
 
 > **Azure resource safety**: Before clearing an `AzureMachine` finalizer, verify that its Azure VM, NIC, disks, and other managed-resource-group dependencies are gone. Clearing the finalizer only removes Kubernetes bookkeeping; it does not delete Azure resources and can leave a costly resource leak. If access is blocked by a deny assignment, coordinate the Azure deletion with the subscription owner first.
 

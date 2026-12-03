@@ -143,3 +143,13 @@ rules:
   - update
   - patch
   - delete
+- apiGroups:
+  - mgmtagent.aro-hcp.azure.com
+  resources:
+  - stuckindeletionhostedclustercleanups
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - patch

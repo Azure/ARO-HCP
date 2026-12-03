@@ -1,6 +1,6 @@
 # Stuck cluster cleanup: NamespaceDeletion
 
-`NamespaceDeletion` records an operator request for a HostedCluster namespace stuck in `Terminating` after its cluster record is gone. The admin API stores the intent in Fleet Cosmos. The `StuckHostedClusterDeletion` backend controller uses read-only observations from existing kube-applier ReadDesires and reports eligibility in Fleet Cosmos.
+`NamespaceDeletion` records an operator request for a HostedCluster namespace stuck in `Terminating` after its cluster record is gone. The admin API stores the intent in Fleet Cosmos. The backend checks eligibility and sends eligible requests to mgmt-agent for cleanup.
 
 The request accepts the exact HostedCluster namespace (`ocm-<environment>-<id>`) and HostedCluster name. The backend derives the control-plane namespace for observation and ownership checks. A control-plane namespace is not a valid request target.
 
@@ -52,14 +52,20 @@ The backend repeats the ownership check and creates three ReadDesires for the Ho
 
 Any target namespace that still exists must already be Terminating. The HostedCluster namespace must also meet the configured minimum dwell. A HostedCluster that still exists must already be deleting. Eligibility is based on the ownership and Kubernetes observations above, independent of the Azure managed resource group's state.
 
-An eligible request reports `Complete=False` with reason `AwaitingExecutor`. Its message names the two namespaces, describes the first check the executor would make, and includes the observed control-plane namespace conditions when available. The controller keeps observing eligible requests. `Complete=True` is reported only when both namespaces are observed absent.
+An eligible request first reports `Complete=False` with reason `AwaitingExecutor`. When the executor reports progress or a blocker, the backend surfaces it as `ExecutionInProgress`. `Complete=True` is reported only when both namespaces are observed absent.
 
 Filter backend logs by `controller_name == "stuckhostedclusterdeletion"` to see the controller's reconcile logs.
 
 ## Lifecycle and limits
 
-Retryable observation and database errors set `Degraded`. A safety stop latches `Stopped` until the operator explicitly retries. The controller persists the outcome before retiring its ReadDesires. Once observation retirement succeeds, stopped and completed requests are retained for 14 days. The admin API audit middleware records the caller, and the request stores the operator's reason.
+Retryable observation and database errors set `Degraded`. A safety stop latches `Stopped` until the operator explicitly retries. The controller persists the outcome before retiring the desires. Once retirement succeeds, stopped and completed requests are retained for 14 days. The admin API audit middleware records the caller, and the request stores the operator's reason.
 
 ## Cleanup execution
 
-A follow-up change will add a management cluster request and an mgmt-agent controller to execute cleanup. The backend will convey eligibility using existing kube-applier ApplyDesire and ReadDesire operations for that request. The mgmt-agent controller will own the ordered teardown and check live prerequisites before changing finalizers. The existing admin API remains the operator entry point.
+The backend creates a `StuckInDeletionHostedClusterCleanup` through an ApplyDesire and observes it through a ReadDesire. It renews the short-lived cleanup authorization while the request is eligible. The target names and UIDs on the cleanup CR are immutable.
+
+If ownership reappears after publication, the backend sends a pause through the ApplyDesire and records `ExecutionPausedByOwnership` with the last observed progress. The pause remains in effect when the owner disappears. The CR and its desires stay available for operator review.
+
+mgmt-agent verifies the live identities and deletion timestamps before each step. NodePools and worker CAPI resources block this cleanup path. The controller clears the expected finalizers on deleting control-plane resources in order, waits for the control-plane namespace to disappear, and then handles the HostedCluster. Kubernetes finishes namespace deletion. mgmt-agent reports `SuccessfullyDeleted=True` after it observes both namespaces absent.
+
+For a direct controller test in a personal environment, create a cleanup CR with the exact target names and UIDs and set `mgmtagent.aro-hcp.azure.com/cleanup-authorized-until` to an RFC3339 timestamp within the next six minutes. The HostedCluster and control-plane namespace UIDs may be omitted when those objects are already absent.

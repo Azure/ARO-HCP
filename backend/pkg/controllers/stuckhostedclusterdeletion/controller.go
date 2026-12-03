@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package stuckhostedclusterdeletion observes cleanup requests for stuck
-// HostedCluster deletions and reports eligibility in Fleet Cosmos.
+// Package stuckhostedclusterdeletion assesses cleanup requests and hands
+// eligible requests to the management cluster executor.
 package stuckhostedclusterdeletion
 
 import (
@@ -142,6 +142,10 @@ func readDesireNames(requestName string) []string {
 	}
 }
 
+func ownedReadDesireNames(requestName string) []string {
+	return append(readDesireNames(requestName), executionDesireName(requestName))
+}
+
 func namespaceTargetFor(hostedClusterNamespaceName string) kubeapplierapi.ResourceReference {
 	return kubeapplierapi.ResourceReference{
 		Group:    "",
@@ -181,6 +185,9 @@ func (s *stuckHostedClusterDeletionSyncer) SyncOnce(ctx context.Context, key bac
 
 	if isSettled(existing) {
 		return s.reconcileTerminal(ctx, requestCRUD, key, existing)
+	}
+	if complete := apimeta.FindStatusCondition(existing.Status.Conditions, fleetapi.ConditionTypeNamespaceDeletionComplete); complete != nil && complete.Reason == reasonExecutionPaused {
+		return nil
 	}
 
 	updated := existing.DeepCopy()
@@ -306,6 +313,16 @@ func (s *stuckHostedClusterDeletionSyncer) reconcile(
 	}
 
 	if stop := s.checkHostedClusterOrphaned(ctx, key, request, relationship); stop != nil {
+		if !stop.degraded {
+			paused, err := s.pauseCleanupForOwner(ctx, key, request, stop.message)
+			if err != nil {
+				setDegraded(request, reasonExecutionHandoffFailed, utils.ErrorMessageWithoutLineTracking(err))
+				return utils.TrackError(err)
+			}
+			if paused {
+				return nil
+			}
+		}
 		return stop.apply(request)
 	}
 
@@ -316,12 +333,13 @@ func (s *stuckHostedClusterDeletionSyncer) reconcile(
 
 	// Reject recently started namespace deletions.
 	if !namespaceObs.absent {
-		elapsed := time.Since(namespaceObs.deletionTimestamp.Time)
-		if elapsed < s.config.MinimumDwell {
+		deletingAt := namespaceObs.deletionTimestamp.UTC()
+		eligibleAt := deletingAt.Add(s.config.MinimumDwell)
+		if time.Now().Before(eligibleAt) {
 			setIncomplete(request, reasonDwellNotElapsed, fmt.Sprintf(
-				"Namespace %q has been terminating for %s, which is less than the required dwell of %s. deletionTimestamp=%s.",
-				request.Spec.HostedClusterNamespaceName, elapsed.Round(time.Second), s.config.MinimumDwell,
-				namespaceObs.deletionTimestamp.UTC().Format(time.RFC3339)))
+				"Namespace %q is waiting for the minimum terminating dwell of %s. deletionTimestamp=%s. eligibleAt=%s.",
+				request.Spec.HostedClusterNamespaceName, s.config.MinimumDwell,
+				deletingAt.Format(time.RFC3339), eligibleAt.Format(time.RFC3339)))
 			return nil
 		}
 	}
@@ -350,7 +368,17 @@ func (s *stuckHostedClusterDeletionSyncer) reconcile(
 	if !controlPlaneObs.absent {
 		message += " " + controlPlaneNamespaceStuckMessage(relationship.ControlPlaneNamespace, controlPlaneObs)
 	}
+	previous := apimeta.FindStatusCondition(request.Status.Conditions, fleetapi.ConditionTypeNamespaceDeletionComplete)
+	wasEligible := previous != nil && previous.Status == metav1.ConditionFalse &&
+		(previous.Reason == reasonAwaitingExecutor || previous.Reason == reasonExecutionInProgress)
 	setIncomplete(request, reasonAwaitingExecutor, message)
+	// A failed Fleet status write must not publish a cleanup request.
+	if !wasEligible {
+		return nil
+	}
+	if err := s.reconcileExecution(ctx, key, request, relationship); err != nil {
+		return utils.TrackError(err)
+	}
 	return nil
 }
 
@@ -418,11 +446,11 @@ func (s *stuckHostedClusterDeletionSyncer) checkHostedClusterOrphaned(
 	case namespacedeletiongate.VerdictOwned:
 		if len(result.ConflictingDesire) > 0 {
 			return &ownershipStop{reason: reasonActiveDesirePresent, message: fmt.Sprintf(
-				"ApplyDesire %q still maintains namespace %q; resolve that owner before retrying. No change was made.",
+				"ApplyDesire %q still maintains namespace %q. Investigate its ownership before cleanup.",
 				result.ConflictingDesire, request.Spec.HostedClusterNamespaceName)}
 		}
 		return &ownershipStop{reason: reasonClusterRecordPresent, message: fmt.Sprintf(
-			"Cluster %q now claims namespace %q (%s); use the normal cluster deletion flow. No change was made.",
+			"Cluster %q now claims namespace %q (%s). Use the normal cluster deletion flow.",
 			result.OwnerResourceID, request.Spec.HostedClusterNamespaceName, result.Detail)}
 	default:
 		// Indeterminate and Unavailable both block and both are retryable. A
@@ -471,7 +499,7 @@ func (s *stuckHostedClusterDeletionSyncer) reconcileTerminal(
 		// The retry uses the same names. Wait for the cache to drop the old
 		// observations before allowing a new attempt to consume them.
 		if s.readDesireLister != nil {
-			for _, name := range readDesireNames(key.Name) {
+			for _, name := range ownedReadDesireNames(key.Name) {
 				_, err := s.readDesireLister.GetForManagementCluster(ctx, key.StampIdentifier, name)
 				if err == nil {
 					return nil
@@ -518,8 +546,8 @@ func (s *stuckHostedClusterDeletionSyncer) reconcileTerminal(
 	return nil
 }
 
-// retireOwnedDesires removes the request's three ReadDesires. Missing desires
-// are already retired.
+// retireOwnedDesires stops renewing the executor and retires its observations.
+// Missing desires are already retired.
 //
 // An unreachable management cluster is reported as an error rather than
 // swallowed. Returning success here would let retention delete the request
@@ -538,6 +566,13 @@ func (s *stuckHostedClusterDeletionSyncer) retireOwnedDesires(ctx context.Contex
 		return utils.TrackError(fmt.Errorf("kube-applier Cosmos client not available for management cluster %q; cannot confirm desires were retired", key.StampIdentifier))
 	}
 
+	applyCRUD, err := kubeApplierClient.ApplyDesiresForManagementCluster(key.StampIdentifier)
+	if err != nil {
+		return utils.TrackError(err)
+	}
+	if err := applyCRUD.Delete(ctx, executionDesireName(key.Name)); err != nil && !cosmosstorageutils.IsNotFoundError(err) {
+		return utils.TrackError(err)
+	}
 	readCRUD, err := kubeApplierClient.ReadDesiresForManagementCluster(key.StampIdentifier)
 	if err != nil {
 		return utils.TrackError(err)
@@ -546,7 +581,7 @@ func (s *stuckHostedClusterDeletionSyncer) retireOwnedDesires(ctx context.Contex
 	// Passing a full resource ID here would make it prepend the scope a second
 	// time, so the delete would miss and its NotFound would be swallowed as
 	// success — leaving the desire behind forever.
-	for _, name := range readDesireNames(key.Name) {
+	for _, name := range ownedReadDesireNames(key.Name) {
 		if err := readCRUD.Delete(ctx, name); err != nil && !cosmosstorageutils.IsNotFoundError(err) {
 			return utils.TrackError(err)
 		}

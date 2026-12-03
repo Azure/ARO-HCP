@@ -48,6 +48,7 @@ import (
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/kubeappliercosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listers/fleetlisters"
 	"github.com/Azure/ARO-HCP/internal/database/listers/kubeapplierlisters"
+	"github.com/Azure/ARO-HCP/internal/stuckclustercleanup"
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
 
@@ -359,7 +360,16 @@ func TestNamespaceDeletionPinsIdentityAndReportsEligibilityAfterRestart(t *testi
 	require.Contains(t, complete.Message, "NamespaceContentRemaining=True: pods are still present")
 	require.Empty(t, persisted.Status.CleanupIntent)
 	require.Nil(t, persisted.Status.CompletedAt)
-	requireNoApplyDesires(t, ctx, client)
+	applyCRUD, err := client.ApplyDesiresForManagementCluster(stamp)
+	require.NoError(t, err)
+	executor, err := applyCRUD.Get(ctx, executionDesireName(namespaceName))
+	require.NoError(t, err)
+	require.Equal(t, kubeapplierapi.ApplyDesireTypeServerSideApply, executor.Spec.Type)
+	require.Equal(t, "stuckindeletionhostedclustercleanups", executor.Spec.TargetItem.Resource)
+	require.Contains(t, string(executor.Spec.ServerSideApply.KubeContent.Raw), persisted.Status.HostedClusterUID)
+	executionRead, err := readCRUD.Get(ctx, executionDesireName(namespaceName))
+	require.NoError(t, err)
+	require.Equal(t, executor.Spec.TargetItem, executionRead.Spec.TargetItem)
 
 	syncer.config.MinimumDwell = 3 * time.Hour
 	require.NoError(t, syncer.SyncOnce(ctx, key))
@@ -367,6 +377,24 @@ func TestNamespaceDeletionPinsIdentityAndReportsEligibilityAfterRestart(t *testi
 	require.NoError(t, err)
 	require.Equal(t, reasonDwellNotElapsed, meta.FindStatusCondition(persisted.Status.Conditions, fleetapi.ConditionTypeNamespaceDeletionComplete).Reason)
 	syncer.config.MinimumDwell = time.Hour
+	require.NoError(t, syncer.SyncOnce(ctx, key))
+
+	var observed stuckclustercleanup.Request
+	require.NoError(t, json.Unmarshal(executor.Spec.ServerSideApply.KubeContent.Raw, &observed))
+	mismatch := observed
+	mismatch.Spec.NamespaceUID = "unexpected-uid"
+	require.NoError(t, readIndexer.Add(observedReadDesire(t, stamp, executionDesireName(namespaceName), executor.Spec.TargetItem, mismatch)))
+	require.ErrorContains(t, syncer.SyncOnce(ctx, key), "does not match")
+	persisted, err = crud.Get(ctx, namespaceName)
+	require.NoError(t, err)
+	require.Equal(t, reasonExecutionObservationMismatch, meta.FindStatusCondition(persisted.Status.Conditions, fleetapi.ConditionTypeNamespaceDeletionDegraded).Reason)
+
+	observed.Status = &stuckclustercleanup.Status{Conditions: []metav1.Condition{{
+		Type: stuckclustercleanup.ConditionSuccessfullyDeleted, Status: metav1.ConditionFalse,
+		Reason: "WaitingForResourceDeletion", Message: "Removed the expected finalizer.",
+	}}}
+	require.NoError(t, readIndexer.Update(observedReadDesire(t, stamp, executionDesireName(namespaceName), executor.Spec.TargetItem, observed)))
+	require.NoError(t, syncer.SyncOnce(ctx, key))
 
 	spcResourceID, err := azcorearm.ParseResourceID(coreapihelpers.ToServiceProviderClusterResourceIDString(subscriptionID, "rg", "cluster"))
 	require.NoError(t, err)
@@ -380,15 +408,22 @@ func TestNamespaceDeletionPinsIdentityAndReportsEligibilityAfterRestart(t *testi
 	require.NoError(t, syncer.SyncOnce(ctx, key))
 	persisted, err = fleetDB.Stamps().ManagementClusters(stamp).NamespaceDeletions().Get(ctx, namespaceName)
 	require.NoError(t, err)
-	require.True(t, meta.IsStatusConditionTrue(persisted.Status.Conditions, fleetapi.ConditionTypeNamespaceDeletionStopped))
-	_, err = readCRUD.Get(ctx, ReadDesireNameFor(namespaceName))
-	require.NoError(t, err, "the stop must be persisted before retirement")
+	require.False(t, meta.IsStatusConditionTrue(persisted.Status.Conditions, fleetapi.ConditionTypeNamespaceDeletionStopped))
+	complete = meta.FindStatusCondition(persisted.Status.Conditions, fleetapi.ConditionTypeNamespaceDeletionComplete)
+	require.Equal(t, reasonExecutionPaused, complete.Reason)
+	require.Contains(t, complete.Message, "Removed the expected finalizer")
+	require.Contains(t, complete.Message, spcResourceID.String())
 	require.NoError(t, syncer.SyncOnce(ctx, key))
-	for _, name := range readDesireNames(namespaceName) {
+	for _, name := range ownedReadDesireNames(namespaceName) {
 		_, err = readCRUD.Get(ctx, name)
-		require.True(t, cosmosstorageutils.IsNotFoundError(err))
+		require.NoError(t, err)
 	}
-	requireNoApplyDesires(t, ctx, client)
+	paused, err := applyCRUD.Get(ctx, executionDesireName(namespaceName))
+	require.NoError(t, err)
+	var pausedRequest stuckclustercleanup.Request
+	require.NoError(t, json.Unmarshal(paused.Spec.ServerSideApply.KubeContent.Raw, &pausedRequest))
+	require.Equal(t, stuckclustercleanup.PausedAuthorization, pausedRequest.Annotations[stuckclustercleanup.AuthorizationAnnotation])
+	require.ErrorIs(t, syncer.ensureCleanupApplyDesire(ctx, key, executionDesireName(namespaceName), executor.Spec.TargetItem, observed.Spec), errExecutionPaused)
 }
 
 func TestNamespaceDeletionCompletesOnlyAfterObservedNamespaceAbsence(t *testing.T) {
