@@ -665,6 +665,13 @@ environments:
             - standardDSv5Family
             - StandardDsv6Family
             - standardDASv5Family
+          # The eastus2euap canary exceeds the 300 vCPU DSv3 limit, and DSv3 is
+          # end-of-life with no quota increases; DSv5 has 460 vCPUs.
+          eastus2euap:
+            worker_families:
+            - standardDSv5Family
+            - standardDSv3Family
+            - StandardDsv6Family
       slot_assets:
         e2e_identities:
           allocation: dedicated
