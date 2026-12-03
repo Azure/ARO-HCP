@@ -115,6 +115,8 @@ var (
 	reCommandErrorLine                = regexp.MustCompile(`(?im)^Command Error:\s*[^\n]+$`)
 	reQuotaRequiredAvailable          = regexp.MustCompile(`(?i)\brequired\s+['"]?\d+['"]?\s*,\s*available\s+['"]?\d+['"]?\b`)
 	reQuotaRequestedRemaining         = regexp.MustCompile(`(?i)\brequested\s+['"]?\d+['"]?\s*,\s*remaining\s+['"]?\d+['"]?\b`)
+	reComputeQuotaPrefix              = regexp.MustCompile(`^Operation could not be completed as it results in exceeding approved [A-Za-z0-9]+ Cores quota\. Additional details - Deployment Model: Resource Manager, Location: [a-z0-9-]+, `)
+	reComputeQuotaCounters            = regexp.MustCompile(`^Current Limit: \d+, Current Usage: \d+, Additional Required: \d+, \(Minimum\) New Limit Required: \d+`)
 	reRetryAfterSeconds               = regexp.MustCompile(`(?i)\bplease try again after\s+['"]?\d+['"]?\s+seconds\b`)
 	reTimeoutMinutesExceeded          = regexp.MustCompile(`(?i)timeout\s+'\d+(?:\.\d+)?'\s+minutes exceeded`)
 	reOperationTimeout                = regexp.MustCompile(`(?i)timeout\s+'(?:\d+(?:\.\d+)?|<minutes>)'\s+minutes exceeded during ([A-Za-z0-9_]+)`)

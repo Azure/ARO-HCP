@@ -40,6 +40,11 @@
 // fallback uses the last decoded root occurrence, not an earlier sibling.
 // Decoded outer Azure codes are independent of JSON property order; non-JSON
 // evidence retains textual code selection.
+// InvalidTemplateDeployment is an aggregate wrapper whose leaf details remain
+// evidence. Compute cores-quota counters normalize only under the full diagnostic
+// prefix; explicitly truncated counter blocks require the known field grammar.
+// Quota family, location, deployment model and subsequent diagnostics remain exact
+// apart from the existing identity normalization.
 // Short messages remain evidence; only explicit boilerplate is filtered.
 // FleetControllerRetryHotLoop, BackendControllerQueueDepthHigh and
 // BackendControllerRetryHotLoop alerts use their exact name label as the controller
