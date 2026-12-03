@@ -16,10 +16,11 @@ package yaml
 
 import (
 	"bufio"
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -38,6 +39,7 @@ type Update struct {
 	Line      int    // Line number in the file
 }
 
+// EditorInterface edits one YAML file while preserving its structure.
 type EditorInterface interface {
 	GetUpdate(path string) (int, string, error)
 	GetLineWithComment(path string) (int, string, string, error)
@@ -181,14 +183,14 @@ func (e *Editor) ApplyUpdates(updates []Update) error {
 	}
 
 	// Sort updates by line number before applying
-	sort.Slice(updates, func(i, j int) bool {
-		return updates[i].Line < updates[j].Line
+	slices.SortFunc(updates, func(left, right Update) int {
+		return cmp.Compare(left.Line, right.Line)
 	})
 
 	// Read the original file content to check if it ends with a newline
 	originalContent, err := os.ReadFile(e.filePath)
 	if err != nil {
-		return fmt.Errorf("failed to read file %s: %v", e.filePath, err)
+		return fmt.Errorf("failed to read file %s: %w", e.filePath, err)
 	}
 	endsWithNewline := len(originalContent) > 0 && originalContent[len(originalContent)-1] == '\n'
 
@@ -197,7 +199,7 @@ func (e *Editor) ApplyUpdates(updates []Update) error {
 	// This preserves the original formatting instead of rewriting with a yaml library
 	file, err := os.Open(e.filePath)
 	if err != nil {
-		return fmt.Errorf("failed to open file %s: %v", e.filePath, err)
+		return fmt.Errorf("failed to open file %s: %w", e.filePath, err)
 	}
 	defer file.Close()
 
@@ -206,7 +208,7 @@ func (e *Editor) ApplyUpdates(updates []Update) error {
 
 	tempFile, err := os.CreateTemp(targetDir, targetName+".*")
 	if err != nil {
-		return fmt.Errorf("failed to create temp file for %s: %v", e.filePath, err)
+		return fmt.Errorf("failed to create temp file for %s: %w", e.filePath, err)
 	}
 
 	// Ensure temp file is cleaned up if we panic or error out early
@@ -276,7 +278,7 @@ func (e *Editor) ApplyUpdates(updates []Update) error {
 	}
 
 	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("error reading file %s: %v", e.filePath, err)
+		return fmt.Errorf("error reading file %s: %w", e.filePath, err)
 	}
 
 	// Write all lines, preserving original newline behavior
@@ -285,19 +287,19 @@ func (e *Editor) ApplyUpdates(updates []Update) error {
 			// Not the last line, always add newline
 			_, err := writer.WriteString(line + "\n")
 			if err != nil {
-				return fmt.Errorf("failed to write to temp file: %v", err)
+				return fmt.Errorf("failed to write to temp file: %w", err)
 			}
 		} else {
 			// Last line: add newline only if original file had one
 			if endsWithNewline {
 				_, err := writer.WriteString(line + "\n")
 				if err != nil {
-					return fmt.Errorf("failed to write to temp file: %v", err)
+					return fmt.Errorf("failed to write to temp file: %w", err)
 				}
 			} else {
 				_, err := writer.WriteString(line)
 				if err != nil {
-					return fmt.Errorf("failed to write to temp file: %v", err)
+					return fmt.Errorf("failed to write to temp file: %w", err)
 				}
 			}
 		}
@@ -305,11 +307,11 @@ func (e *Editor) ApplyUpdates(updates []Update) error {
 
 	// Flush and sync before closing
 	if err := writer.Flush(); err != nil {
-		return fmt.Errorf("failed to flush temp file: %v", err)
+		return fmt.Errorf("failed to flush temp file: %w", err)
 	}
 
 	if err := tempFile.Sync(); err != nil {
-		return fmt.Errorf("failed to sync temp file: %v", err)
+		return fmt.Errorf("failed to sync temp file: %w", err)
 	}
 
 	// Close files before renaming
@@ -317,7 +319,7 @@ func (e *Editor) ApplyUpdates(updates []Update) error {
 	file.Close()
 
 	if err := os.Rename(tempFile.Name(), e.filePath); err != nil {
-		return fmt.Errorf("failed to replace original file %s with updated content: %v", e.filePath, err)
+		return fmt.Errorf("failed to replace original file %s with updated content: %w", e.filePath, err)
 	}
 
 	return nil

@@ -209,18 +209,18 @@ func (o *Options) Run(ctx context.Context) error {
 	}
 	publisher, err := o.publisherFor(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("prepare the publisher: %w", err)
 	}
 	prior, err := o.ownedProposal(ctx, publisher, branchTip)
 	if err != nil {
-		return err
+		return fmt.Errorf("read the owned proposal: %w", err)
 	}
 	retest := false
 	contentUnchanged := false
 	if branchTip != "" && prior != nil {
 		decided, err := o.unchangedAndHealthy(ctx, head, branchTip, files, prior)
 		if err != nil {
-			return err
+			return fmt.Errorf("compare the branch: %w", err)
 		}
 		retest = decided.retest
 		contentUnchanged = decided.sameFiles
@@ -234,7 +234,7 @@ func (o *Options) Run(ctx context.Context) error {
 				HeadSHA:  prior.HeadSHA,
 			}
 			if err := o.writeReceipt(receipt); err != nil {
-				return err
+				return fmt.Errorf("write the receipt: %w", err)
 			}
 			if decided.held {
 				return fmt.Errorf("%w: %w", ErrUnchanged, ErrHeld)
@@ -243,7 +243,7 @@ func (o *Options) Run(ctx context.Context) error {
 		}
 	}
 	if err := o.git.Push(ctx, o.input.Branch, branchTip); err != nil {
-		return err
+		return fmt.Errorf("push %s: %w", o.input.Branch, err)
 	}
 	request := o.publicationRequest(head, baseCommit, files, prior, retest, contentUnchanged)
 	receipt, err := o.publishWithRetry(ctx, publisher, request)

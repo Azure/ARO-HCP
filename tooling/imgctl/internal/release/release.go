@@ -243,15 +243,15 @@ func writeArtifacts(request Request, updates []summary.Update, url string, gener
 
 	var page strings.Builder
 	if err := summary.RenderHTML(&page, report); err != nil {
-		return err
+		return fmt.Errorf("render the %s summary: %w", request.Bundle, err)
 	}
 	if err := summary.WriteArtifact(fmt.Sprintf("%s/imgctl-update-summary-%s.html", request.ArtifactDir, request.Bundle), []byte(page.String())); err != nil {
-		return err
+		return fmt.Errorf("write the %s HTML summary: %w", request.Bundle, err)
 	}
 
 	var encoded strings.Builder
 	if err := summary.EncodeJSON(&encoded, report); err != nil {
-		return err
+		return fmt.Errorf("encode the %s summary: %w", request.Bundle, err)
 	}
 	return summary.WriteArtifact(fmt.Sprintf("%s/imgctl-update-summary-%s.json", request.ArtifactDir, request.Bundle), []byte(encoded.String()))
 }

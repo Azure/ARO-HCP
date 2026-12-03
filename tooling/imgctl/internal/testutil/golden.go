@@ -39,7 +39,7 @@ func CompareFileWithFixture(t *testing.T, outputFile string, opts ...option) {
 // by setting the UPDATE env var.
 // If output is not a []byte or string, it will get serialized as yaml prior to the comparison.
 // The fixtures are stored in $PWD/testdata/prefix${testName}.yaml
-func CompareWithFixture(t *testing.T, output interface{}, opts ...option) {
+func CompareWithFixture(t *testing.T, output any, opts ...option) {
 	t.Helper()
 	options := &options{
 		Extension: ".yaml",
@@ -96,24 +96,28 @@ type options struct {
 
 type option func(*options)
 
+// WithExtension appends an extension to fixture names.
 func WithExtension(extension string) option {
 	return func(opts *options) {
 		opts.Extension = extension
 	}
 }
 
+// WithSuffix appends a suffix to fixture names.
 func WithSuffix(suffix string) option {
 	return func(opts *options) {
 		opts.Suffix = suffix
 	}
 }
 
+// WithSubDir places fixtures in a subdirectory.
 func WithSubDir(subDir string) option {
 	return func(opts *options) {
 		opts.SubDir = subDir
 	}
 }
 
+// WithoutDirMangling keeps the fixture name as written.
 func WithoutDirMangling() option {
 	return func(opts *options) {
 		opts.SkipDirectoryMangling = true

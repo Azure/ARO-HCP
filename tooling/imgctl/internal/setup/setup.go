@@ -18,6 +18,7 @@ package setup
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -29,7 +30,7 @@ import (
 )
 
 // BuildUpdater resolves the registry clients and YAML editors a configuration needs.
-func BuildUpdater(cfg *config.Config, dryRun, forceUpdate bool, outputFile, outputFormat string) (*updater.Updater, error) {
+func BuildUpdater(cfg *config.Config, dryRun, forceUpdate bool, outputFile, outputFormat string, out io.Writer) (*updater.Updater, error) {
 	registryClients := make(map[string]clients.RegistryClient)
 	for _, imageConfig := range cfg.Images {
 		registry, _, err := imageConfig.Source.ParseImageReference()
@@ -61,7 +62,12 @@ func BuildUpdater(cfg *config.Config, dryRun, forceUpdate bool, outputFile, outp
 			}
 		}
 	}
-	return updater.New(cfg, dryRun, forceUpdate, registryClients, yamlEditors, outputFile, outputFormat), nil
+	return updater.New(cfg, registryClients, yamlEditors,
+		updater.WithDryRun(dryRun),
+		updater.WithForceUpdate(forceUpdate),
+		updater.WithOutput(outputFile, outputFormat),
+		updater.WithOut(out),
+	), nil
 }
 
 // BuildTokenSource returns the GitHub credential publication uses.

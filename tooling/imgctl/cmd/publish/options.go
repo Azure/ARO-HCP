@@ -12,11 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package options
+package publish
 
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"regexp"
@@ -36,6 +37,9 @@ var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // RawPublishOptions contains the raw command-line input for publication.
 type RawPublishOptions struct {
+	out io.Writer
+	log io.Writer
+
 	Repo          string
 	Base          string
 	BaseCommit    string
@@ -77,6 +81,8 @@ func DefaultPublishOptions() *RawPublishOptions {
 		CommitMessage: "chore: update component image digests",
 		GitName:       "aro-hcp-robot[bot]",
 		GitEmail:      "aro-hcp-robot[bot]@users.noreply.github.com",
+		out:           os.Stdout,
+		log:           os.Stderr,
 		Actor:         "aro-hcp-robot[bot]",
 	}
 }
@@ -106,7 +112,7 @@ func BindPublishOptions(opts *RawPublishOptions, cmd *cobra.Command) error {
 }
 
 // Validate rejects incomplete input before any file, credential or network access.
-func (o *RawPublishOptions) Validate() (*ValidatedPublishOptions, error) {
+func (o *RawPublishOptions) Validate(_ context.Context) (*ValidatedPublishOptions, error) {
 	for _, required := range []struct {
 		name  string
 		value string
@@ -191,7 +197,7 @@ func (v *ValidatedPublishOptions) Complete(_ context.Context) (*publish.Options,
 		Paths:         paths,
 		Body:          body,
 		DryRun:        v.DryRun,
-	}, publish.WithToken(token), publish.WithWriter(os.Stdout), publish.WithLog(os.Stderr))
+	}, publish.WithToken(token), publish.WithWriter(v.out), publish.WithLog(v.log))
 	if err != nil {
 		return nil, err
 	}

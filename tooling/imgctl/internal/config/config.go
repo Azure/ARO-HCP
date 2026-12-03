@@ -330,7 +330,7 @@ func (c *Config) ValidateBundles() error {
 			return fmt.Errorf("bundle name must not be empty")
 		}
 		if err := validateName("bundle", bundle); err != nil {
-			return err
+			return fmt.Errorf("bundle %s: %w", bundle, err)
 		}
 		groups := c.Bundles[bundle]
 		if len(groups) == 0 {

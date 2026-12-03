@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package options
+package publish
 
 import (
 	"context"
@@ -116,7 +116,7 @@ func TestRawPublishOptionsValidate(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			raw := validPublishOptions()
 			test.mutate(raw)
-			_, err := raw.Validate()
+			_, err := raw.Validate(context.Background())
 			switch {
 			case test.wantErr == "" && err != nil:
 				t.Fatalf("Validate() error = %v, want none", err)
@@ -145,7 +145,7 @@ func TestValidatedPublishOptionsCompleteReadsLocalInput(t *testing.T) {
 	raw.PathsFile = pathsPath
 	raw.Paths = []string{"frontend/zz_fixture.yaml"}
 	raw.DryRun = true
-	validated, err := raw.Validate()
+	validated, err := raw.Validate(context.Background())
 	if err != nil {
 		t.Fatalf("Validate() error = %v", err)
 	}
@@ -182,7 +182,7 @@ func TestCompleteRejectsEscapingPaths(t *testing.T) {
 	raw.BodyPath = bodyPath
 	raw.Paths = []string{"../escape.yaml"}
 	raw.DryRun = true
-	validated, err := raw.Validate()
+	validated, err := raw.Validate(context.Background())
 	if err != nil {
 		t.Fatalf("Validate() error = %v", err)
 	}

@@ -190,14 +190,14 @@ func WriteArtifact(path string, content []byte) error {
 	}
 	defer os.Remove(temporary.Name())
 	if _, err := temporary.Write(content); err != nil {
-		temporary.Close()
-		return err
+		_ = temporary.Close()
+		return fmt.Errorf("write the temporary artifact: %w", err)
 	}
 	if err := temporary.Close(); err != nil {
-		return err
+		return fmt.Errorf("close the temporary artifact: %w", err)
 	}
 	if err := os.Chmod(temporary.Name(), 0o644); err != nil {
-		return err
+		return fmt.Errorf("set artifact permissions: %w", err)
 	}
 	if err := os.Rename(temporary.Name(), path); err != nil {
 		return fmt.Errorf("replace %s: %w", path, err)

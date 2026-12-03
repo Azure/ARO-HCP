@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package options
+package release
 
 import (
 	"bytes"
@@ -41,6 +41,9 @@ const defaultAllowedPaths = `^(tooling/imgctl/config\.yaml|config/.*|.*zz_fixtur
 
 // RawReleaseOptions holds the release command input.
 type RawReleaseOptions struct {
+	out io.Writer
+	err io.Writer
+
 	ConfigPath    string
 	Bundle        string
 	Repo          string
@@ -73,6 +76,8 @@ func DefaultReleaseOptions() *RawReleaseOptions {
 		GitName:  "aro-hcp-robot[bot]",
 		GitEmail: "aro-hcp-robot[bot]@users.noreply.github.com",
 		Actor:    "aro-hcp-robot[bot]",
+		out:      os.Stdout,
+		err:      os.Stderr,
 	}
 }
 
@@ -103,7 +108,7 @@ func BindReleaseOptions(opts *RawReleaseOptions, cmd *cobra.Command) error {
 
 	for _, name := range []string{"config", "bundle", "base-commit"} {
 		if err := cmd.MarkFlagRequired(name); err != nil {
-			return err
+			return fmt.Errorf("mark --%s required: %w", name, err)
 		}
 	}
 	return nil
@@ -243,14 +248,14 @@ func (v *ValidatedReleaseOptions) Complete(_ context.Context) (*CompletedRelease
 				if err := validateTargetsInsideRepo(filtered, v.Repo); err != nil {
 					return nil, err
 				}
-				prepared, err := setup.BuildUpdater(filtered, false, false, updatesPath, "json")
+				prepared, err := setup.BuildUpdater(filtered, false, false, updatesPath, "json", v.out)
 				if err != nil {
 					return nil, err
 				}
 				return releaseUpdater{updater: prepared}, nil
 			},
 			Renderer:  makeRenderer{repo: v.Repo, prebuilt: v.Prebuilt},
-			Publisher: publishCommand{headRepo: v.HeadRepo, token: token, log: os.Stderr},
+			Publisher: publishCommand{headRepo: v.HeadRepo, token: token, log: v.err},
 		},
 	}}, nil
 }

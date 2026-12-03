@@ -12,10 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package options
+package update
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,12 +168,22 @@ func TestRawUpdateOptions_Validate_ComponentFiltering(t *testing.T) {
 			opts := &RawUpdateOptions{
 				ConfigPath:        configPath,
 				DryRun:            true,
+				UpdateTags:        true,
 				Components:        tt.components,
 				Groups:            tt.groups,
 				ExcludeComponents: tt.excludeComponents,
 			}
 
 			validated, err := opts.Validate(ctx)
+			if err == nil {
+				_, err = validated.Complete(ctx)
+			}
+			completed, _ := func() (*CompletedUpdateOptions, error) {
+				if err != nil {
+					return nil, err
+				}
+				return validated.Complete(ctx)
+			}()
 
 			if (err != nil) != tt.wantErr {
 				t.Errorf("Validate() error = %v, wantErr %v", err, tt.wantErr)
@@ -186,18 +198,18 @@ func TestRawUpdateOptions_Validate_ComponentFiltering(t *testing.T) {
 			}
 
 			// Check that we have exactly the expected images
-			if len(validated.Config.Images) != len(tt.wantImages) {
-				t.Errorf("Validate() returned %d images, want %d", len(validated.Config.Images), len(tt.wantImages))
+			if len(completed.Config.Images) != len(tt.wantImages) {
+				t.Errorf("Validate() returned %d images, want %d", len(completed.Config.Images), len(tt.wantImages))
 			}
 
 			for _, imageName := range tt.wantImages {
-				if _, exists := validated.Config.Images[imageName]; !exists {
+				if _, exists := completed.Config.Images[imageName]; !exists {
 					t.Errorf("Validate() missing expected image %s", imageName)
 				}
 			}
 
 			// Check we don't have unexpected images
-			for imageName := range validated.Config.Images {
+			for imageName := range completed.Config.Images {
 				found := false
 				for _, want := range tt.wantImages {
 					if imageName == want {
@@ -394,9 +406,19 @@ func TestRawUpdateOptions_Validate_LoadErrors(t *testing.T) {
 			opts := &RawUpdateOptions{
 				ConfigPath: tt.configPath,
 				DryRun:     true,
+				UpdateTags: true,
 			}
 
 			_, err := opts.Validate(ctx)
+			if err == nil {
+				_, err = func() (*CompletedUpdateOptions, error) {
+					validated, verr := opts.Validate(ctx)
+					if verr != nil {
+						return nil, verr
+					}
+					return validated.Complete(ctx)
+				}()
+			}
 
 			if (err != nil) != tt.wantErr {
 				t.Errorf("Validate() error = %v, wantErr %v", err, tt.wantErr)
@@ -427,9 +449,14 @@ func TestRawUpdateOptions_Validate_InvalidConfig(t *testing.T) {
 		opts := &RawUpdateOptions{
 			ConfigPath: configPath,
 			DryRun:     true,
+			UpdateTags: true,
 		}
 
 		_, err := opts.Validate(ctx)
+		if err == nil {
+			validated, _ := opts.Validate(ctx)
+			_, err = validated.Complete(ctx)
+		}
 
 		if err == nil {
 			t.Error("Validate() expected error for invalid config, got nil")
@@ -444,13 +471,21 @@ func TestRawUpdateOptions_Validate_InvalidConfig(t *testing.T) {
 
 // TestRealConfigValid_Regression ensures the in-repo config.yaml loads and validates successfully.
 func TestRealConfigValid_Regression(t *testing.T) {
-	configPath := filepath.Join("..", "..", "config.yaml")
-	if _, err := os.Stat(configPath); os.IsNotExist(err) {
+	configPath, err := filepath.Abs(filepath.Join("..", "..", "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(configPath); errors.Is(err, fs.ErrNotExist) {
 		t.Skip("in-repo config.yaml not found (run from tooling/imgctl or repo root)")
 	}
-	opts := &RawUpdateOptions{ConfigPath: configPath, DryRun: true}
-	if _, err := opts.Validate(context.Background()); err != nil {
+	t.Chdir(filepath.Join("..", ".."))
+	opts := &RawUpdateOptions{ConfigPath: configPath, DryRun: true, UpdateTags: true}
+	validated, err := opts.Validate(context.Background())
+	if err != nil {
 		t.Fatalf("real config Validate() failed: %v", err)
+	}
+	if _, err := validated.Complete(context.Background()); err != nil {
+		t.Fatalf("real config Complete() failed: %v", err)
 	}
 }
 
@@ -584,6 +619,7 @@ images:
 			opts := &RawUpdateOptions{
 				ConfigPath: configPath,
 				DryRun:     true,
+				UpdateTags: true,
 			}
 
 			validated, err := opts.Validate(ctx)
@@ -591,15 +627,12 @@ images:
 				t.Fatalf("Validate() unexpected error = %v", err)
 			}
 
-			updater, err := validated.Complete(ctx)
+			completed, err := validated.Complete(ctx)
 			if err != nil {
 				t.Fatalf("Complete() unexpected error = %v", err)
 			}
-
-			// We can't directly access the internal auth requirements map,
-			// but we can verify the correct number of registry clients were created
-			if updater == nil {
-				t.Fatal("Complete() returned nil updater")
+			if completed.updater == nil {
+				t.Fatal("Complete() returned no updater")
 			}
 
 			// Note: We can't easily test the internal auth behavior without exposing internals,
@@ -663,6 +696,12 @@ images:
         env: int
 `
 
+	content = strings.ReplaceAll(content, "filePath: ", "filePath: "+tmpDir+"/")
+	for _, name := range []string{"frontend-dev.yaml", "frontend-int.yaml", "backend-dev.yaml", "backend-int.yaml", "db-dev.yaml", "db-int.yaml", "cache-dev.yaml", "cache-int.yaml"} {
+		if err := os.WriteFile(filepath.Join(tmpDir, name), []byte("image:\n  digest: \"\"\n"), 0o600); err != nil {
+			t.Fatalf("failed to create target file %s: %v", name, err)
+		}
+	}
 	if err := os.WriteFile(configPath, []byte(content), 0644); err != nil {
 		t.Fatalf("failed to create test config file: %v", err)
 	}

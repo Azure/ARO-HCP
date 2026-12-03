@@ -12,19 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package cmd
+// Package release implements the imgctl release command.
+package release
 
 import (
 	"fmt"
 
 	"github.com/spf13/cobra"
-
-	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/options"
 )
 
-// NewReleaseCommand returns the command that publishes one bundle.
-func NewReleaseCommand() (*cobra.Command, error) {
-	opts := options.DefaultReleaseOptions()
+// NewCommand returns the command that publishes one bundle.
+func NewCommand() (*cobra.Command, error) {
+	opts := DefaultReleaseOptions()
 
 	cmd := &cobra.Command{
 		Use:   "release",
@@ -39,28 +38,30 @@ change set on the bundle branch and writes the bundle card and JSON report.`,
 		},
 	}
 
-	if err := options.BindReleaseOptions(opts, cmd); err != nil {
+	if err := BindReleaseOptions(opts, cmd); err != nil {
 		return nil, err
 	}
 	return cmd, nil
 }
 
 // runRelease executes the release lifecycle: Validate, Complete, then Run.
-func runRelease(cmd *cobra.Command, opts *options.RawReleaseOptions) error {
+func runRelease(cmd *cobra.Command, opts *RawReleaseOptions) error {
+	opts.out = cmd.OutOrStdout()
+	opts.err = cmd.ErrOrStderr()
 	validated, err := opts.Validate(cmd.Context())
 	if err != nil {
-		return err
+		return fmt.Errorf("validate release options: %w", err)
 	}
 	completed, err := validated.Complete(cmd.Context())
 	if err != nil {
-		return err
+		return fmt.Errorf("prepare release: %w", err)
 	}
 	result, err := completed.Run(cmd.Context())
 	if result.URL != "" {
 		fmt.Fprintf(cmd.OutOrStdout(), "%s\n", result.URL)
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("publish release: %w", err)
 	}
 	if result.NoChanges {
 		fmt.Fprintf(cmd.OutOrStdout(), "bundle %s has no changes\n", completed.Bundle())
