@@ -8,7 +8,7 @@ spec:
   - name: hcp-etcd-availability-alert-rules
     rules:
     # ========================================
-    # Alert inventory (17 rules across 9 families):
+    # Alert inventory (8 rules across 6 families):
     #
     # Tiered (MWMBR per ADR-001) — 3 burn-rate tiers each (3 rules):
     #   - userJourneyEtcdRequestDurationHigh        (p99 > 1s, per kube-apiserver pod)
