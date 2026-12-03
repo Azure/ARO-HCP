@@ -259,6 +259,51 @@ func OpenshiftVersionAtMostOneMinorSkewWithField(_ context.Context, _ operation.
 	return nil
 }
 
+// OpenshiftEUSVersionAtMostTwoMinorSkew returns nil if newVersionID is an allowed skew from previousVersionID
+// on the eus channel group. EUS is published only for even 4.x minors (4.20, 4.22, ...), so a normal
+// eus-to-eus upgrade advances two y-stream minors at once (e.g. 4.20 -> 4.22). This relaxes the generic
+// single-minor skew rule to permit that step while still rejecting larger jumps. Even-minor enforcement and
+// decreases are handled separately by EUSVersionMustBeOCP4EvenMinor and VersionMayNotDecrease; cross-major
+// eus targets are rejected by EUSVersionMustBeOCP4EvenMinor, so only the same-major upper bound is checked here.
+func OpenshiftEUSVersionAtMostTwoMinorSkew(previousVersionID, newVersionID string) error {
+	if len(previousVersionID) == 0 || len(newVersionID) == 0 {
+		return nil
+	}
+
+	parsedDesiredVersion, err := semver.ParseTolerant(newVersionID)
+	if err != nil {
+		return err
+	}
+	parsedPreviousVersion, err := semver.ParseTolerant(previousVersionID)
+	if err != nil {
+		return err
+	}
+
+	if parsedDesiredVersion.Major != parsedPreviousVersion.Major {
+		return nil
+	}
+
+	if parsedDesiredVersion.Minor > parsedPreviousVersion.Minor+2 {
+		return fmt.Errorf("channel group \"eus\" allows advancing at most two minor versions at a time: %s to %s skips too far", previousVersionID, newVersionID)
+	}
+
+	return nil
+}
+
+// OpenshiftEUSVersionAtMostTwoMinorSkewWithField reports OpenshiftEUSVersionAtMostTwoMinorSkew failures as field errors on newVersionID.
+func OpenshiftEUSVersionAtMostTwoMinorSkewWithField(_ context.Context, _ operation.Operation, fldPath *field.Path, newVersionID, previousVersionID *string) field.ErrorList {
+	newVersionIDString := ptr.Deref(newVersionID, "")
+	previousVersionIDString := ptr.Deref(previousVersionID, "")
+	if len(newVersionIDString) == 0 || len(previousVersionIDString) == 0 {
+		return nil
+	}
+
+	if err := OpenshiftEUSVersionAtMostTwoMinorSkew(previousVersionIDString, newVersionIDString); err != nil {
+		return field.ErrorList{field.Invalid(fldPath, newVersionID, err.Error())}
+	}
+	return nil
+}
+
 func OpenShiftWithOptionalPrerelease(_ context.Context, op operation.Operation, fldPath *field.Path, value, _ *string) field.ErrorList {
 	if value == nil {
 		return nil

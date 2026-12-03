@@ -57,6 +57,10 @@ type node struct {
 type graph struct {
 	// Nodes contains all cluster version releases available in this channel.
 	Nodes []node `json:"nodes"`
+	// Edges are the valid upgrade paths between nodes. Each edge is a [from, to]
+	// pair of indices into Nodes; an edge [i, j] means Nodes[i] may upgrade to
+	// Nodes[j].
+	Edges [][]int `json:"edges"`
 }
 
 var defaultUpstreamUpdateService = "https://api.openshift.com/api/upgrades_info/graph"
@@ -89,11 +93,24 @@ func (rt *roundTrip) RoundTrip(request *http.Request) (*http.Response, error) {
 // cincinnati calls an update-service to retrieve a list of releases,
 // and the update recommendation graph connecting them.
 func cincinnati(ctx context.Context, roundTripper RoundTrip, updateService *url.URL, userAgent string, channel string) ([]configv1.Release, *url.URL, error) {
+	parsedGraph, updateService, err := cincinnatiRawGraph(ctx, roundTripper, updateService, userAgent, channel)
+	if err != nil {
+		return nil, updateService, err
+	}
+	releases, err := nodesToReleases(parsedGraph.Nodes)
+	return releases, updateService, err
+}
+
+// cincinnatiRawGraph calls an update-service and returns the parsed update graph
+// (nodes and edges) for a channel, before any node filtering or sorting, so that
+// edge indices still line up with graph.Nodes. Callers that only need the release
+// list should use cincinnati instead.
+func cincinnatiRawGraph(ctx context.Context, roundTripper RoundTrip, updateService *url.URL, userAgent string, channel string) (graph, *url.URL, error) {
 	if updateService == nil {
 		var err error
 		updateService, err = url.Parse(defaultUpstreamUpdateService)
 		if err != nil {
-			return nil, nil, err
+			return graph{}, nil, err
 		}
 	} else { // copy to avoid mutating function arguments
 		u := *updateService
@@ -106,7 +123,7 @@ func cincinnati(ctx context.Context, roundTripper RoundTrip, updateService *url.
 	updateService.RawQuery = queryParams.Encode()
 	req, err := http.NewRequest("GET", updateService.String(), nil)
 	if err != nil {
-		return nil, updateService, err
+		return graph{}, updateService, err
 	}
 	req.Header.Set("Accept", "application/vnd.redhat.cincinnati.v1+json")
 	if len(userAgent) > 0 {
@@ -119,16 +136,13 @@ func cincinnati(ctx context.Context, roundTripper RoundTrip, updateService *url.
 
 	body, err := doWithRetry(ctx, client, req, cincinnatiRetryBackoff)
 	if err != nil {
-		return nil, updateService, err
+		return graph{}, updateService, err
 	}
-	var graph graph
-	err = json.Unmarshal(body, &graph)
-	if err != nil {
-		return nil, updateService, err
+	var parsedGraph graph
+	if err := json.Unmarshal(body, &parsedGraph); err != nil {
+		return graph{}, updateService, err
 	}
-
-	releases, err := nodesToReleases(graph.Nodes)
-	return releases, updateService, err
+	return parsedGraph, updateService, nil
 }
 
 // doWithRetry issues req via client, retrying transient failures (DNS lookup

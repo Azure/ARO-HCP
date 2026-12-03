@@ -1,0 +1,73 @@
+// Copyright 2026 Microsoft Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package rollout
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
+)
+
+// TestFilterServiceProviderClustersForChannel_ExcludesEUSMinorUpgradeInProgress verifies that a
+// cluster whose customer-requested minor is above the channel minor (an EUS bridge in progress) is
+// excluded from the lower channel's z-stream membership, so the progressive z-stream rollout does not
+// compete with the minor-upgrade controller for its desired version. A cluster settled at the channel
+// minor stays a member.
+func TestFilterServiceProviderClustersForChannel_ExcludesEUSMinorUpgradeInProgress(t *testing.T) {
+	ctx := context.Background()
+	clusters := []*coreapi.Cluster{
+		newTestCluster("stepping", metadataapi.ChannelGroupEus, "4.22"),
+		newTestCluster("settled", metadataapi.ChannelGroupEus, "4.20"),
+	}
+	serviceProviderClusters := []*coreapi.ServiceProviderCluster{
+		newTestServiceProviderCluster("stepping", v("4.20.49"), nil, nil),
+		newTestServiceProviderCluster("settled", v("4.20.49"), nil, nil),
+	}
+
+	matched, err := filterServiceProviderClustersForChannel(ctx, clusters, serviceProviderClusters, "eus-4.20")
+	require.NoError(t, err, "filtering eus-4.20 membership should not error")
+
+	names := make([]string, 0, len(matched))
+	for _, m := range matched {
+		names = append(names, serviceProviderClusterName(m))
+	}
+	require.Equal(t, []string{"settled"}, names, "the cluster upgrading from 4.20 toward 4.22 must be excluded from eus-4.20; the settled 4.20 cluster remains a member")
+}
+
+// TestFilterServiceProviderClustersForChannel_IncludesEUSClusterAtRequestedMinor verifies that once a
+// cluster's requested minor equals the channel minor (the final EUS minor reached), it is a normal
+// member of that channel's z-stream rollout.
+func TestFilterServiceProviderClustersForChannel_IncludesEUSClusterAtRequestedMinor(t *testing.T) {
+	ctx := context.Background()
+	clusters := []*coreapi.Cluster{
+		newTestCluster("arrived", metadataapi.ChannelGroupEus, "4.22"),
+	}
+	serviceProviderClusters := []*coreapi.ServiceProviderCluster{
+		newTestServiceProviderCluster("arrived", v("4.22.25"), nil, nil),
+	}
+
+	matched, err := filterServiceProviderClustersForChannel(ctx, clusters, serviceProviderClusters, "eus-4.22")
+	require.NoError(t, err, "filtering eus-4.22 membership should not error")
+
+	names := make([]string, 0, len(matched))
+	for _, m := range matched {
+		names = append(names, serviceProviderClusterName(m))
+	}
+	require.Equal(t, []string{"arrived"}, names, "a cluster at its requested eus minor is a normal z-stream member of that channel")
+}
