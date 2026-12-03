@@ -57,9 +57,13 @@ func (v verifyInsightsOperatorHealthy) checkOnce(ctx context.Context, adminRESTC
 		return fmt.Errorf("failed to get ClusterOperator %q: %w", insightsOperatorName, err)
 	}
 
-	disabled := getClusterOperatorCondition(co.Status.Conditions, "Disabled")
-	if disabled != nil && disabled.Status == configv1.ConditionTrue {
-		return fmt.Errorf("ClusterOperator %q is still Disabled (reason=%s, %s)", insightsOperatorName, disabled.Reason, formatConditions(co.Status.Conditions))
+	if len(co.Status.Conditions) == 0 {
+		return fmt.Errorf("ClusterOperator %q has no conditions yet (operator has not started reporting)", insightsOperatorName)
+	}
+
+	available := getClusterOperatorCondition(co.Status.Conditions, configv1.OperatorAvailable)
+	if available == nil || available.Status != configv1.ConditionTrue {
+		return fmt.Errorf("ClusterOperator %q is not Available (%s)", insightsOperatorName, formatConditions(co.Status.Conditions))
 	}
 
 	degraded := getClusterOperatorCondition(co.Status.Conditions, configv1.OperatorDegraded)
@@ -71,7 +75,9 @@ func (v verifyInsightsOperatorHealthy) checkOnce(ctx context.Context, adminRESTC
 }
 
 // VerifyInsightsOperatorHealthy polls until the "insights" ClusterOperator
-// reports Disabled!=True and Degraded!=True, or the timeout expires.
+// reports Available=True and Degraded!=True, or the timeout expires.
+// Disabled=True (NoToken) is accepted — it means the operator is running
+// but has no cloud.openshift.com token for reporting.
 func VerifyInsightsOperatorHealthy(timeout time.Duration) HostedClusterVerifier {
 	return verifyInsightsOperatorHealthy{timeout: timeout}
 }

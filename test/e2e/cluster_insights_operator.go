@@ -44,13 +44,14 @@ var _ = Describe("Customer", func() {
 		labels.MIContainers(1),
 		func(ctx context.Context) {
 			const (
-				customerClusterName = "insights-hcp-cluster"
-				pullSecretName      = "additional-pull-secret"
-				pullSecretNamespace = "kube-system"
-				cloudOpenShiftHost  = "cloud.openshift.com"
+				customerClusterName  = "insights-hcp-cluster"
+				customerNodePoolName = "insights-np"
+				pullSecretName       = "additional-pull-secret"
+				pullSecretNamespace  = "kube-system"
+				cloudOpenShiftHost   = "cloud.openshift.com"
 
 				pullSecretMergeTimeout   = 10 * time.Minute
-				insightsHealthTimeout    = 5 * time.Minute
+				insightsHealthTimeout    = 10 * time.Minute
 				consoleVisibilityTimeout = 30 * time.Minute
 			)
 			tc := framework.NewTestContext()
@@ -89,6 +90,23 @@ var _ = Describe("Customer", func() {
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to create HCP cluster for Insights Operator test")
 
+			By("creating the node pool (insights-operator runs on the hosted cluster and needs worker nodes)")
+			nodePoolParams := framework.NewDefaultNodePoolParams20260901()
+			nodePoolParams.ClusterName = customerClusterName
+			nodePoolParams.NodePoolName = customerNodePoolName
+			nodePoolParams.Replicas = int32(2)
+
+			err = tc.CreateNodePoolFromParam20260901(ctx,
+				GinkgoLogr,
+				*resourceGroup.Name,
+				clusterParams.ManagedResourceGroupName,
+				customerClusterName,
+				nodePoolParams,
+				framework.NodePoolCreationTimeout,
+			)
+			Expect(err).NotTo(HaveOccurred(), "failed to create node pool %q for Insights Operator cluster %q",
+				customerNodePoolName, customerClusterName)
+
 			By("getting credentials")
 			adminRESTConfig, err := tc.GetAdminRESTConfigForHCPCluster20260901(
 				ctx,
@@ -103,47 +121,44 @@ var _ = Describe("Customer", func() {
 			err = verifiers.VerifyHCPCluster(ctx, adminRESTConfig)
 			Expect(err).NotTo(HaveOccurred(), "failed to verify HCP cluster viability")
 
-			By("verifying the Insights Operator is healthy")
+			By("waiting for the Insights Operator to start reporting conditions")
 			err = verifiers.VerifyInsightsOperatorHealthy(insightsHealthTimeout).
 				Verify(ctx, adminRESTConfig)
-			Expect(err).NotTo(HaveOccurred(), "Insights Operator is not healthy")
+			Expect(err).NotTo(HaveOccurred(), "Insights Operator did not become healthy")
 
-			By("checking for cloud.openshift.com token and OCM credentials for console verification")
+			By("checking for cloud.openshift.com token and OCM credentials")
 			cloudTokenPath := filepath.Join(tc.PullSecretPath(), "cloud-openshift-token")
 			ocmCredentialsPath := filepath.Join(tc.PullSecretPath(), "ocm-credentials")
 
 			cloudTokenData, cloudTokenErr := os.ReadFile(cloudTokenPath)
 			ocmCredentialsData, ocmCredentialsErr := os.ReadFile(ocmCredentialsPath)
 
-			if !errors.Is(cloudTokenErr, os.ErrNotExist) && !errors.Is(ocmCredentialsErr, os.ErrNotExist) {
+			kubeClient, err := kubernetes.NewForConfig(adminRESTConfig)
+			Expect(err).NotTo(HaveOccurred(), "failed to create kubernetes client")
+
+			By("inspecting openshift-config/pull-secret for existing cloud.openshift.com token")
+			pullSecret, err := kubeClient.CoreV1().Secrets("openshift-config").Get(ctx, "pull-secret", metav1.GetOptions{})
+			Expect(err).NotTo(HaveOccurred(), "failed to read openshift-config/pull-secret")
+
+			var existingConfig framework.DockerConfigJSON
+			err = json.Unmarshal(pullSecret.Data[corev1.DockerConfigJsonKey], &existingConfig)
+			Expect(err).NotTo(HaveOccurred(), "failed to unmarshal openshift-config/pull-secret")
+
+			for host := range existingConfig.Auths {
+				fmt.Fprintf(GinkgoWriter, "openshift-config/pull-secret: has auth for %s\n", host)
+			}
+
+			_, tokenAlreadyPresent := existingConfig.Auths[cloudOpenShiftHost]
+			if tokenAlreadyPresent {
+				fmt.Fprintf(GinkgoWriter, "cloud.openshift.com token already present in openshift-config/pull-secret, skipping injection\n")
+			} else if errors.Is(cloudTokenErr, os.ErrNotExist) {
+				Skip("cloud.openshift.com token not present in pull-secret and no cloud-openshift-token file available for injection")
+			} else {
 				Expect(cloudTokenErr).NotTo(HaveOccurred(), "failed to read cloud-openshift-token file from %s", cloudTokenPath)
-				Expect(ocmCredentialsErr).NotTo(HaveOccurred(), "failed to read OCM credentials file from %s", ocmCredentialsPath)
 
 				var cloudOpenShiftAuth framework.RegistryAuth
 				err = json.Unmarshal(cloudTokenData, &cloudOpenShiftAuth)
 				Expect(err).NotTo(HaveOccurred(), "failed to parse cloud-openshift-token file")
-
-				var ocmCredentials struct {
-					ClientID     string `json:"client_id"`
-					ClientSecret string `json:"client_secret"`
-				}
-				err = json.Unmarshal(ocmCredentialsData, &ocmCredentials)
-				Expect(err).NotTo(HaveOccurred(), "failed to parse OCM credentials file")
-
-				kubeClient, err := kubernetes.NewForConfig(adminRESTConfig)
-				Expect(err).NotTo(HaveOccurred(), "failed to create kubernetes client")
-
-				By("inspecting global-pull-secret for existing cloud.openshift.com token")
-				globalSecret, err := kubeClient.CoreV1().Secrets("kube-system").Get(ctx, "global-pull-secret", metav1.GetOptions{})
-				Expect(err).NotTo(HaveOccurred(), "failed to read global-pull-secret")
-
-				var existingConfig framework.DockerConfigJSON
-				err = json.Unmarshal(globalSecret.Data[corev1.DockerConfigJsonKey], &existingConfig)
-				Expect(err).NotTo(HaveOccurred(), "failed to unmarshal global-pull-secret")
-
-				for host := range existingConfig.Auths {
-					fmt.Fprintf(GinkgoWriter, "global-pull-secret: has auth for %s\n", host)
-				}
 
 				By("creating additional-pull-secret with cloud.openshift.com token")
 				dockerConfigBytes, err := json.Marshal(framework.DockerConfigJSON{
@@ -171,11 +186,36 @@ var _ = Describe("Customer", func() {
 				err = verifiers.VerifyPullSecretMergedIntoGlobal(cloudOpenShiftHost, pullSecretMergeTimeout).
 					Verify(ctx, adminRESTConfig)
 				Expect(err).NotTo(HaveOccurred(), "failed to wait for cloud.openshift.com token to be merged into global-pull-secret by HCCO")
-
-				By("verifying the cluster is visible in console.redhat.com")
-				err = verifiers.VerifyClusterVisibleInConsole(ocmCredentials.ClientID, ocmCredentials.ClientSecret, consoleVisibilityTimeout).
-					Verify(ctx, adminRESTConfig)
-				Expect(err).NotTo(HaveOccurred(), "cluster did not become visible in console.redhat.com")
 			}
+
+			By("lowering the Insights Operator gather interval to accelerate registration")
+			insightsConfig := &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "insights-config",
+					Namespace: "openshift-insights",
+				},
+				Data: map[string]string{
+					"config.yaml": "dataReporting:\n  interval: 10m\n",
+				},
+			}
+			_, err = kubeClient.CoreV1().ConfigMaps("openshift-insights").Create(ctx, insightsConfig, metav1.CreateOptions{})
+			Expect(err).NotTo(HaveOccurred(), "failed to create insights-config ConfigMap to lower gather interval")
+
+			if errors.Is(ocmCredentialsErr, os.ErrNotExist) {
+				Skip("OCM credentials not available, cannot verify console.redhat.com visibility")
+			}
+			Expect(ocmCredentialsErr).NotTo(HaveOccurred(), "failed to read OCM credentials file from %s", ocmCredentialsPath)
+
+			var ocmCredentials struct {
+				ClientID     string `json:"client_id"`
+				ClientSecret string `json:"client_secret"`
+			}
+			err = json.Unmarshal(ocmCredentialsData, &ocmCredentials)
+			Expect(err).NotTo(HaveOccurred(), "failed to parse OCM credentials file")
+
+			By("verifying the cluster is visible in console.redhat.com")
+			err = verifiers.VerifyClusterVisibleInConsole(ocmCredentials.ClientID, ocmCredentials.ClientSecret, consoleVisibilityTimeout).
+				Verify(ctx, adminRESTConfig)
+			Expect(err).NotTo(HaveOccurred(), "cluster did not become visible in console.redhat.com")
 		})
 })
