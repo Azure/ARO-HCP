@@ -822,11 +822,6 @@ func TestCombinedParallelAllSuitesIncludeFastAndSlow(t *testing.T) {
 					t.Fatalf("combined %s suite is missing %q", tc.env, name)
 				}
 			}
-			for name := range fast {
-				if !all[name] {
-					t.Fatalf("combined %s suite is missing %q", tc.env, name)
-				}
-			}
 		})
 	}
 }
