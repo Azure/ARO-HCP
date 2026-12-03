@@ -111,10 +111,9 @@ environments:
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
-    # shard5 to shard10 are dormant: no job lands on them, so they carry no
-    # consumer label and no selector picks them up. Label a shard when callers
-    # move onto it.
     - name: shard5
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 05 (MCA Sponsorship)"
       region_mode: weighted
@@ -137,6 +136,8 @@ environments:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard6
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 06 (MCA Sponsorship)"
       region_mode: weighted
@@ -159,6 +160,8 @@ environments:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard7
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 07 (MCA Sponsorship)"
       region_mode: weighted
@@ -181,6 +184,8 @@ environments:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard8
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 08 (MCA Sponsorship)"
       region_mode: weighted
@@ -203,6 +208,8 @@ environments:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard9
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 09 (MCA Sponsorship)"
       region_mode: weighted
@@ -225,6 +232,8 @@ environments:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard10
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 10 (MCA Sponsorship)"
       region_mode: weighted
