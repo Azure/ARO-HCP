@@ -1228,6 +1228,25 @@ func instantiateAutoNodeEnablerController(controllerContext controllerconfig.Con
 	), nil
 }
 
+func registerAutoNodeStatusController() controllerconfig.ControllerRegistration {
+	return controllerconfig.ControllerRegistration{
+		Workers:     20,
+		Instantiate: controllerconfig.WithCacheSyncs(instantiateAutoNodeStatusController, true),
+	}
+}
+
+func instantiateAutoNodeStatusController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
+	_, serviceProviderClusterLister := controllerContext.BackendInformers.ServiceProviderClusters()
+	_, unionReadDesireLister := controllerContext.UnionKubeApplierInformers.ReadDesires()
+	return clusterautonode.NewAutoNodeStatusController(
+		controllerContext.ResourcesDBClient,
+		serviceProviderClusterLister,
+		controllerContext.BackendInformers,
+		controllerContext.UnionKubeApplierInformers,
+		unionReadDesireLister,
+	), nil
+}
+
 func registerKeyRotationBackupController() controllerconfig.ControllerRegistration {
 	return controllerconfig.ControllerRegistration{
 		Workers:     20,
@@ -1512,4 +1531,5 @@ func Register(registry map[string]controllerconfig.ControllerRegistration) {
 	registry[strings.ToLower(clusterbackups.KeyRotationBackupControllerName)] = registerKeyRotationBackupController()
 	registry[strings.ToLower(alertepisodes.HCPAlertEpisodesCachedReaderControllerName)] = registerHCPAlertEpisodesCachedReader()
 	registry[strings.ToLower(clusterautonode.AutoNodeEnablerControllerName)] = registerAutoNodeEnablerController()
+	registry[strings.ToLower(clusterautonode.AutoNodeStatusControllerName)] = registerAutoNodeStatusController()
 }
