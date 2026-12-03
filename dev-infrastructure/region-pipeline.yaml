@@ -108,7 +108,7 @@ resourceGroups:
         resourceGroup: global
         step: output
         name: globalMSIId
-# Detach matching ringless and default-ring stack records before their ARM deployments.
+# Detach legacy ringless records before adopting the default-ring stacks.
 - name: kustoDetach
   resourceGroup: '{{ .kusto.rg }}'
   subscription: '{{ .global.subscription.key }}'
@@ -119,17 +119,6 @@ resourceGroups:
     deploymentLevel: ResourceGroup
     deploymentStackNameForDelete:
       value: ze6xl4jm6nk7ze2hga7cgmggx5ilq2krx7hccylvsmtsy-usw3
-    actionOnUnmanage: detach
-    identityFrom:
-      resourceGroup: global
-      step: output
-      name: globalMSIId
-  - name: detach-default
-    action: ARMStack
-    operation: delete
-    deploymentLevel: ResourceGroup
-    deploymentStackNameForDelete:
-      value: ze6xl4jm6nk7ze2hga7cgmggx5ilq2krx7hccylvsmtsy-default-usw3
     actionOnUnmanage: detach
     identityFrom:
       resourceGroup: global
@@ -196,17 +185,16 @@ resourceGroups:
         step: auditLogsEventHub
         name: alertEventsEventHubId
   - name: maestroMqttDataConnection
-    action: ARM
+    action: ARMStack
     template: templates/maestro-mqtt-data-connection.bicep
     parameters: configurations/maestro-mqtt-data-connection.tmpl.bicepparam
     deploymentLevel: ResourceGroup
+    actionOnUnmanage: detach
     dependsOn:
     - resourceGroup: regional
       step: rpRegistration
     - resourceGroup: kustoDetach
       step: detach-ringless
-    - resourceGroup: kustoDetach
-      step: detach-default
     automatedRetry:
       errorContainsAny:
       - "InternalServerError"
@@ -235,17 +223,6 @@ resourceGroups:
       resourceGroup: global
       step: output
       name: globalMSIId
-  - name: detach-default
-    action: ARMStack
-    operation: delete
-    deploymentLevel: ResourceGroup
-    deploymentStackNameForDelete:
-      value: hgnpzrthrsvz5bvtnesgl2ycjxowzbjidz5f4lvqnqyky-default-usw3
-    actionOnUnmanage: detach
-    identityFrom:
-      resourceGroup: global
-      step: output
-      name: globalMSIId
 - name: auditLogs
   # In most regions this will be the same as the regional RG,
   # but in dev, we want to deploy the event hub to the shared RG
@@ -253,10 +230,11 @@ resourceGroups:
   subscription: '{{ .svc.subscription.key }}'
   steps:
   - name: auditLogsEventHub
-    action: ARM
+    action: ARMStack
     template: templates/audit-logs-eventhub.bicep
     parameters: configurations/audit-logs-eventhub.tmpl.bicepparam
     deploymentLevel: ResourceGroup
+    actionOnUnmanage: detach
     variables:
     - name: kustoPrincipalId
       input:
@@ -266,8 +244,6 @@ resourceGroups:
     dependsOn:
     - resourceGroup: auditDetach
       step: detach-ringless
-    - resourceGroup: auditDetach
-      step: detach-default
 - name: regionDetach
   resourceGroup: '{{ .regionRG }}'
   subscription: '{{ .svc.subscription.key }}'
@@ -278,17 +254,6 @@ resourceGroups:
     deploymentLevel: ResourceGroup
     deploymentStackNameForDelete:
       value: klgxyktz4in4yd6b7rnu7ujwsontoncnle3yrz7rjfh5e-usw3
-    actionOnUnmanage: detach
-    identityFrom:
-      resourceGroup: global
-      step: output
-      name: globalMSIId
-  - name: detach-default
-    action: ARMStack
-    operation: delete
-    deploymentLevel: ResourceGroup
-    deploymentStackNameForDelete:
-      value: klgxyktz4in4yd6b7rnu7ujwsontoncnle3yrz7rjfh5e-default-usw3
     actionOnUnmanage: detach
     identityFrom:
       resourceGroup: global
@@ -311,10 +276,11 @@ resourceGroups:
     - resourceGroup: global
       step: ocp-acr-replication
   - name: infra
-    action: ARM
+    action: ARMStack
     template: templates/region.bicep
     parameters: configurations/region.tmpl.bicepparam
     deploymentLevel: ResourceGroup
+    actionOnUnmanage: detach
     # errorContainsAny is widened beyond "Internal error" because on a
     # first-time region rollout this can also fail with the ARM RP
     # propagation-lag variants seen elsewhere in this repo (e.g. shortly after
@@ -353,13 +319,12 @@ resourceGroups:
       step: rpRegistration
     - resourceGroup: regionDetach
       step: detach-ringless
-    - resourceGroup: regionDetach
-      step: detach-default
   - name: maestroMqttDiagnostics
-    action: ARM
+    action: ARMStack
     template: templates/maestro-mqtt-diagnostics.bicep
     parameters: configurations/maestro-mqtt-diagnostics.tmpl.bicepparam
     deploymentLevel: ResourceGroup
+    actionOnUnmanage: detach
     dependsOn:
     - resourceGroup: regional
       step: infra

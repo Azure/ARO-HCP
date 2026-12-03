@@ -54,7 +54,7 @@ resourceGroups:
     parameters: configurations/subscription-lookup.tmpl.bicepparam
     deploymentLevel: ResourceGroup
     outputOnly: true
-# Detach matching ringless and default-ring stack records before their ARM deployments.
+# Detach legacy ringless records before adopting the default-ring stacks.
 - name: kustoDetach
   resourceGroup: '{{ .kusto.rg }}'
   subscription: '{{ .global.subscription.key }}'
@@ -65,17 +65,6 @@ resourceGroups:
     deploymentLevel: ResourceGroup
     deploymentStackNameForDelete:
       value: 6c7pgp7a2ssv4bp53v2db4tr7w4dxysccpdxtl46ttmmc-usw3
-    actionOnUnmanage: detach
-    identityFrom:
-      resourceGroup: global
-      step: output
-      name: globalMSIId
-  - name: detach-default
-    action: ARMStack
-    operation: delete
-    deploymentLevel: ResourceGroup
-    deploymentStackNameForDelete:
-      value: 6c7pgp7a2ssv4bp53v2db4tr7w4dxysccpdxtl46ttmmc-default-usw3
     actionOnUnmanage: detach
     identityFrom:
       resourceGroup: global
@@ -118,10 +107,11 @@ resourceGroups:
     - westus2
   steps:
   - name: deploy
-    action: ARM
+    action: ARMStack
     template: templates/kusto.bicep
     parameters: configurations/kusto.tmpl.bicepparam
     deploymentLevel: ResourceGroup
+    actionOnUnmanage: detach
     variables:
     - name: grafanaPrincipalId
       input:
@@ -133,8 +123,6 @@ resourceGroups:
       step: output
     - resourceGroup: kustoDetach
       step: detach-ringless
-    - resourceGroup: kustoDetach
-      step: detach-default
     automatedRetry:
       errorContainsAny:
       - "InternalServerError"
