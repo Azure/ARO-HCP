@@ -87,16 +87,6 @@ func countingFetch(results ...identityResult) (func() (*coreapi.IdentityMetadata
 	return fetch, &calls
 }
 
-// clusterResourceID is the HCP cluster the cached reads are authorized for.
-func clusterResourceID() *azcorearm.ResourceID {
-	return metadataapi.Must(azcorearm.ParseResourceID(testCacheClusterResourceID))
-}
-
-// identityResourceID is the managed identity being read.
-func identityResourceID() *azcorearm.ResourceID {
-	return metadataapi.Must(azcorearm.ParseResourceID(testCacheIdentityResourceID))
-}
-
 // Entry expiry, concurrency safety and the rest of the TTL mechanics belong to
 // k8s.io/apimachinery/pkg/util/cache and are tested there. These tests cover
 // only the behaviour this package adds on top of it: which results are
@@ -110,7 +100,11 @@ func TestUserAssignedIdentityCache_cachesSuccessfulResults(t *testing.T) {
 	want := resolvedMetadata("client")
 	fetch, calls := countingFetch(fetched)
 
-	got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
+	got, err := cache.getCachedUserAssignedIdentity(
+		metadataapi.Must(azcorearm.ParseResourceID(testCacheClusterResourceID)),
+		metadataapi.Must(azcorearm.ParseResourceID(testCacheIdentityResourceID)),
+		fetch,
+	)
 	require.NoError(t, err)
 	// A miss hands the fetched value straight back to the caller.
 	require.Same(t, fetched.metadata, got)
@@ -120,14 +114,22 @@ func TestUserAssignedIdentityCache_cachesSuccessfulResults(t *testing.T) {
 	*fetched.metadata.ClientID = "mutated"
 	fetched.metadata.PrincipalID = ptr.To("replaced")
 
-	got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
+	got, err = cache.getCachedUserAssignedIdentity(
+		metadataapi.Must(azcorearm.ParseResourceID(testCacheClusterResourceID)),
+		metadataapi.Must(azcorearm.ParseResourceID(testCacheIdentityResourceID)),
+		fetch,
+	)
 	require.NoError(t, err)
 	assert.Equal(t, want.metadata, got)
 
 	// The same holds for a value handed out on a hit.
 	*got.ClientID = "mutated again"
 
-	got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
+	got, err = cache.getCachedUserAssignedIdentity(
+		metadataapi.Must(azcorearm.ParseResourceID(testCacheClusterResourceID)),
+		metadataapi.Must(azcorearm.ParseResourceID(testCacheIdentityResourceID)),
+		fetch,
+	)
 	require.NoError(t, err)
 	assert.Equal(t, want.metadata, got)
 	assert.Equal(t, 1, *calls)
@@ -171,13 +173,21 @@ func TestUserAssignedIdentityCache_neverCachesFailures(t *testing.T) {
 			succeeded := resolvedMetadata("client-2")
 			fetch, calls := countingFetch(tc.failed, succeeded)
 
-			got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
+			got, err := cache.getCachedUserAssignedIdentity(
+				metadataapi.Must(azcorearm.ParseResourceID(testCacheClusterResourceID)),
+				metadataapi.Must(azcorearm.ParseResourceID(testCacheIdentityResourceID)),
+				fetch,
+			)
 			require.ErrorIs(t, err, tc.failed.err)
 			assert.Equal(t, tc.failed.metadata, got)
 
 			// Nothing was cached, so the next call fetches again instead of
 			// serving the failure for the rest of the TTL.
-			got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
+			got, err = cache.getCachedUserAssignedIdentity(
+				metadataapi.Must(azcorearm.ParseResourceID(testCacheClusterResourceID)),
+				metadataapi.Must(azcorearm.ParseResourceID(testCacheIdentityResourceID)),
+				fetch,
+			)
 			require.NoError(t, err)
 			assert.Equal(t, succeeded.metadata, got)
 			assert.Equal(t, 2, *calls)
@@ -194,30 +204,39 @@ func TestUserAssignedIdentityCache_keysEntriesByClusterAndIdentity(t *testing.T)
 	forOtherResourceGroup := resolvedMetadata("other-rg-client")
 	fetch, calls := countingFetch(forThisCluster, forOtherCluster, forOtherResourceGroup)
 
-	got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
+	got, err := cache.getCachedUserAssignedIdentity(
+		metadataapi.Must(azcorearm.ParseResourceID(testCacheClusterResourceID)),
+		metadataapi.Must(azcorearm.ParseResourceID(testCacheIdentityResourceID)),
+		fetch,
+	)
 	require.NoError(t, err)
 	assert.Equal(t, forThisCluster.metadata, got)
 
 	// A read authorized as another cluster's Service Managed Identity must not
 	// reuse this cluster's entry.
-	otherCluster := metadataapi.Must(azcorearm.ParseResourceID(testCacheOtherClusterResourceID))
-
-	got, err = cache.getCachedUserAssignedIdentity(otherCluster, identityResourceID(), fetch)
+	got, err = cache.getCachedUserAssignedIdentity(
+		metadataapi.Must(azcorearm.ParseResourceID(testCacheOtherClusterResourceID)),
+		metadataapi.Must(azcorearm.ParseResourceID(testCacheIdentityResourceID)),
+		fetch,
+	)
 	require.NoError(t, err)
 	assert.Equal(t, forOtherCluster.metadata, got)
 
 	// Same cluster and identity name, different target resource group.
-	otherIdentity := metadataapi.Must(azcorearm.ParseResourceID(testCacheOtherIdentityResourceID))
-
-	got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), otherIdentity, fetch)
+	got, err = cache.getCachedUserAssignedIdentity(
+		metadataapi.Must(azcorearm.ParseResourceID(testCacheClusterResourceID)),
+		metadataapi.Must(azcorearm.ParseResourceID(testCacheOtherIdentityResourceID)),
+		fetch,
+	)
 	require.NoError(t, err)
 	assert.Equal(t, forOtherResourceGroup.metadata, got)
 
 	// ARM resource IDs are case-insensitive, so casing must not split entries.
-	upperCasedCluster := metadataapi.Must(azcorearm.ParseResourceID(strings.ToUpper(testCacheClusterResourceID)))
-	upperCasedIdentity := metadataapi.Must(azcorearm.ParseResourceID(strings.ToUpper(testCacheIdentityResourceID)))
-
-	got, err = cache.getCachedUserAssignedIdentity(upperCasedCluster, upperCasedIdentity, fetch)
+	got, err = cache.getCachedUserAssignedIdentity(
+		metadataapi.Must(azcorearm.ParseResourceID(strings.ToUpper(testCacheClusterResourceID))),
+		metadataapi.Must(azcorearm.ParseResourceID(strings.ToUpper(testCacheIdentityResourceID))),
+		fetch,
+	)
 	require.NoError(t, err)
 	assert.Equal(t, forThisCluster.metadata, got)
 
@@ -237,14 +256,22 @@ func TestUserAssignedIdentityCache_usesTheConfiguredTTL(t *testing.T) {
 	second := resolvedMetadata("client-2")
 	fetch, calls := countingFetch(first, second)
 
-	got, err := cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
+	got, err := cache.getCachedUserAssignedIdentity(
+		metadataapi.Must(azcorearm.ParseResourceID(testCacheClusterResourceID)),
+		metadataapi.Must(azcorearm.ParseResourceID(testCacheIdentityResourceID)),
+		fetch,
+	)
 	require.NoError(t, err)
 	assert.Equal(t, first.metadata, got)
 
 	// Just inside the configured TTL.
 	fakeClock.Step(testCacheTTL - time.Second)
 
-	got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
+	got, err = cache.getCachedUserAssignedIdentity(
+		metadataapi.Must(azcorearm.ParseResourceID(testCacheClusterResourceID)),
+		metadataapi.Must(azcorearm.ParseResourceID(testCacheIdentityResourceID)),
+		fetch,
+	)
 	require.NoError(t, err)
 	assert.Equal(t, first.metadata, got)
 	assert.Equal(t, 1, *calls)
@@ -253,7 +280,11 @@ func TestUserAssignedIdentityCache_usesTheConfiguredTTL(t *testing.T) {
 	// shows up here.
 	fakeClock.Step(2 * time.Second)
 
-	got, err = cache.getCachedUserAssignedIdentity(clusterResourceID(), identityResourceID(), fetch)
+	got, err = cache.getCachedUserAssignedIdentity(
+		metadataapi.Must(azcorearm.ParseResourceID(testCacheClusterResourceID)),
+		metadataapi.Must(azcorearm.ParseResourceID(testCacheIdentityResourceID)),
+		fetch,
+	)
 	require.NoError(t, err)
 	assert.Equal(t, second.metadata, got)
 	assert.Equal(t, 2, *calls)
