@@ -197,6 +197,7 @@ func TestWatchedExplicitGVRs(t *testing.T) {
 		{Group: "apps", Version: "v1", Resource: "replicasets"},
 		{Group: "batch", Version: "v1", Resource: "cronjobs"},
 		{Group: "batch", Version: "v1", Resource: "jobs"},
+		{Group: "hcprecovery.aro-hcp.azure.com", Version: "v1alpha1", Resource: "hcprecoveries"},
 		{Group: "monitoring.coreos.com", Version: "v1", Resource: "podmonitors"},
 		{Group: "monitoring.coreos.com", Version: "v1", Resource: "servicemonitors"},
 		{Group: "secrets-store.csi.x-k8s.io", Version: "v1", Resource: "secretproviderclasses"},
