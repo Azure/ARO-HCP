@@ -1,0 +1,78 @@
+digraph recovery_request_flow {
+  graph [rankdir=TB, bgcolor="white", pad="0.3", nodesep="0.35", ranksep="0.45", fontname="DejaVu Sans", fontsize=18, labelloc=t, label="Hosted cluster recovery request · admin API to backend to management cluster", dpi=110];
+  node [shape=box, style="rounded,filled", fillcolor="#e6f0fa", color="#35648a", fontname="DejaVu Sans", fontsize=12, margin="0.16,0.10"];
+  edge [color="#536577", fontname="DejaVu Sans", fontsize=10, arrowsize=0.7];
+
+  // Admin API, service cluster
+  post    [label="Admin API POST /restore\nbody backupID", fillcolor="#eee7fb", color="#7b59a4"];
+  admit   [label="Admit: reject a deleting cluster,\nreject a queued or nonterminal recovery", fillcolor="#eee7fb", color="#7b59a4"];
+  mint    [label="Mint integer recovery ID\nHTTP 200 with state Pending", fillcolor="#eee7fb", color="#7b59a4"];
+  get     [label="Admin API GET /restore[?ID=]\nstate, timestamps, observed CR status", fillcolor="#eee7fb", color="#7b59a4"];
+
+  // Cosmos
+  spec    [label="Cosmos ServiceProviderCluster\nspec.recoveryRequests", shape=cylinder, style="filled", fillcolor="#dfe7ee", color="#35648a"];
+  status1 [label="Cosmos status.recoveries\nPending, startedAt", shape=cylinder, style="filled", fillcolor="#dfe7ee", color="#35648a"];
+  rd      [label="Cosmos recovery ReadDesire\nobserved HCPRecovery content", shape=cylinder, style="filled", fillcolor="#dfe7ee", color="#35648a"];
+
+  // Backend Recovery controller, service cluster
+  pause   [label="Recovery controller (backend/)\nset spec.backupScheduleState Disabled", fillcolor="#e6f0fa", color="#35648a"];
+  gate1   [label="GATE  every configured Velero Schedule\nobserved spec.paused = true", shape=hexagon, style="filled", fillcolor="#fbf1dd", color="#857456"];
+  submit  [label="Ensure recovery ReadDesire, then one ApplyDesire\nrecord RecoveryCRCreated", fillcolor="#e6f0fa", color="#35648a"];
+  prog    [label="Observed nonterminal CR: record InProgress", fillcolor="#e6f0fa", color="#35648a"];
+  purge   [label="Purge the acknowledged ApplyDesire.\nOne-shot delivery: a replayed desire must not\nresubmit a finished recovery onto rewritten volumes", fillcolor="#e6f0fa", color="#35648a"];
+  branch  [label="Observed phase?", shape=diamond, style="filled", fillcolor="#f2f4f6", color="#536577", fontsize=11];
+  gate2   [label="GATE  schedules re-Enabled and\nobserved unpaused", shape=hexagon, style="filled", fillcolor="#fbf1dd", color="#857456"];
+  done    [label="Record Completed and completedAt", fillcolor="#e6f0fa", color="#4c8053", penwidth=2];
+  fail    [label="Record Failed and completedAt\nbackup schedules stay Disabled", fillcolor="#fae8e6", color="#a4594f"];
+
+  // Management cluster
+  sched   [label="Velero Schedules for the cluster\nspec.paused", fillcolor="#e4f2e5", color="#4c8053"];
+  ka      [label="kube-applier\nApplyDesireController / ReadDesireKubernetesController", fillcolor="#e4f2e5", color="#4c8053"];
+  cr      [label="HCPRecovery  hostedClusterNamespace-recoveryID\nnamespace hcp-recovery", fillcolor="#e4f2e5", color="#4c8053"];
+  ctrl    [label="HCPRecovery controller (hcp-recovery/)\nPreparing → Restoring → Resuming → Completed\nsee the deep-dive diagram", fillcolor="#e4f2e5", color="#4c8053"];
+
+  post   -> admit;
+  admit  -> spec    [label="append entry with recovery ID"];
+  admit  -> mint    [label="admitted", constraint=false];
+  spec   -> status1 [label="Recovery controller\nobserves the request"];
+  status1 -> pause;
+  pause  -> sched   [label="BackupSchedule controller\npauses the Schedules", style=dashed, constraint=false];
+  pause  -> gate1;
+  sched  -> gate1   [label="observed paused", style=dashed, constraint=false];
+  gate1  -> gate1   [label="not yet: wait", style=dashed, color="#857456", constraint=false];
+  gate1  -> submit  [label="all paused"];
+  submit -> ka      [label="ReadDesire, then ApplyDesire"];
+  ka     -> cr      [label="server-side apply"];
+  cr     -> ctrl    [label="informer event"];
+  ctrl   -> cr      [label="phase, conditions,\nsnapshot details", style=dashed, constraint=false];
+  cr     -> rd      [label="kube-applier observes,\nmirrors kubeContent"];
+  rd     -> prog;
+  prog   -> purge;
+  purge  -> branch;
+  branch -> gate2   [label="Completed"];
+  gate2  -> done    [label="all unpaused"];
+  branch -> fail    [label="Failed"];
+  branch -> fail    [label="ReadDesire Successful with no kubeContent:\nthe CR is gone and the volumes may be\nhalf-rewritten, so do not resubmit"];
+  done   -> get     [label="read state and timestamps"];
+  fail   -> get     [label="read state and timestamps"];
+  rd     -> get     [label="read observed CR status", style=dashed, constraint=false];
+
+  { rank=same; admit; mint; }
+  { rank=same; pause; sched; }
+  { rank=same; submit; ka; }
+  { rank=same; done; fail; }
+
+  // Legend
+  legend [shape=none, margin=0, fillcolor="white", label=<
+    <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="6" CELLPADDING="6">
+      <TR><TD COLSPAN="2" BORDER="0"><FONT POINT-SIZE="13" COLOR="#536577">Where it runs</FONT></TD></TR>
+      <TR><TD BGCOLOR="#eee7fb" COLOR="#7b59a4"><FONT POINT-SIZE="11">Admin API</FONT></TD><TD BORDER="0"><FONT POINT-SIZE="11">service cluster</FONT></TD></TR>
+      <TR><TD BGCOLOR="#e6f0fa" COLOR="#35648a"><FONT POINT-SIZE="11">Recovery controller</FONT></TD><TD BORDER="0"><FONT POINT-SIZE="11">backend, service cluster</FONT></TD></TR>
+      <TR><TD BGCOLOR="#dfe7ee" COLOR="#35648a"><FONT POINT-SIZE="11">Cosmos document</FONT></TD><TD BORDER="0"><FONT POINT-SIZE="11">durable record</FONT></TD></TR>
+      <TR><TD BGCOLOR="#e4f2e5" COLOR="#4c8053"><FONT POINT-SIZE="11">Kubernetes object</FONT></TD><TD BORDER="0"><FONT POINT-SIZE="11">management cluster</FONT></TD></TR>
+      <TR><TD BGCOLOR="#fbf1dd" COLOR="#857456"><FONT POINT-SIZE="11">GATE</FONT></TD><TD BORDER="0"><FONT POINT-SIZE="11">backend waits for this to be observed</FONT></TD></TR>
+      <TR><TD BGCOLOR="#fae8e6" COLOR="#a4594f"><FONT POINT-SIZE="11">Terminal failure</FONT></TD><TD BORDER="0"><FONT POINT-SIZE="11">no retry, schedules stay Disabled</FONT></TD></TR>
+    </TABLE>
+  >];
+  { rank=same; post; legend; }
+}

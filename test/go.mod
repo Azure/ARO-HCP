@@ -6,6 +6,7 @@ require (
 	github.com/Azure/ARO-HCP/admin/server v0.0.0-00010101000000-000000000000
 	github.com/Azure/ARO-HCP/arohcp-cosmos-client v0.0.0-00010101000000-000000000000
 	github.com/Azure/ARO-HCP/backend v0.0.0-20260513195720-7c0637c01c58
+	github.com/Azure/ARO-HCP/hcp-recovery v0.0.0-00010101000000-000000000000
 	github.com/Azure/ARO-HCP/internal v0.0.0-00010101000000-000000000000
 	github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp v0.0.0-20260924132945-9a648fc2428f
 	github.com/Azure/ARO-HCP/test/sdk/v20251223preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp v0.0.0-00010101000000-000000000000
@@ -419,6 +420,8 @@ replace github.com/Azure/ARO-HCP/tooling/cleanup-sweeper => ../tooling/cleanup-s
 replace github.com/Azure/ARO-HCP/admin/server => ../admin/server
 
 replace github.com/Azure/ARO-HCP/backend => ../backend
+
+replace github.com/Azure/ARO-HCP/hcp-recovery => ../hcp-recovery
 
 replace github.com/Azure/ARO-HCP/internal => ../internal
 
