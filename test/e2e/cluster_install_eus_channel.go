@@ -130,6 +130,10 @@ var _ = Describe("ARO-HCP", func() {
 			err = verifiers.VerifyHCPCluster(ctx, adminRESTConfig)
 			Expect(err).NotTo(HaveOccurred(), "failed to verify HCP cluster %q is viable", clusterName)
 
+			By(fmt.Sprintf("confirming the control plane installed the requested eus minor %s", minorLine))
+			err = verifiers.VerifyControlPlaneMinorCompleted(minorLine).Verify(ctx, adminRESTConfig)
+			Expect(err).NotTo(HaveOccurred(), "cluster %q did not complete the requested eus minor %s", clusterName, minorLine)
+
 			configClient, err := configv1client.NewForConfig(adminRESTConfig)
 			Expect(err).NotTo(HaveOccurred(), "failed to create OpenShift config client for cluster %q", clusterName)
 			clusterVersion, err := configClient.ClusterVersions().Get(ctx, "version", metav1.GetOptions{})

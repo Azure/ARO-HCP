@@ -52,6 +52,24 @@ func earliestActiveVersionEntry(activeVersions []coreapi.ServiceProviderClusterA
 	return nil
 }
 
+// highestCompletedActiveVersion returns the greatest completed active version at full
+// major.minor.patch precision, or nil when there are none. Edge-by-edge EUS stepping advances one
+// graph edge per completed release (including same-minor z hops like 4.20.48 -> 4.20.49), so it needs
+// the exact completed version rather than a minor-granular one.
+func highestCompletedActiveVersion(activeVersions []coreapi.ServiceProviderClusterActiveVersion) *semver.Version {
+	var highest *semver.Version
+	for i := range activeVersions {
+		entry := activeVersions[i]
+		if entry.Version == nil || entry.State != configv1.CompletedUpdate {
+			continue
+		}
+		if highest == nil || entry.Version.GT(*highest) {
+			highest = entry.Version
+		}
+	}
+	return highest
+}
+
 // hasPartialActiveVersion reports whether any Partial update is still present.
 func hasPartialActiveVersion(activeVersions []coreapi.ServiceProviderClusterActiveVersion) bool {
 	for i := range activeVersions {

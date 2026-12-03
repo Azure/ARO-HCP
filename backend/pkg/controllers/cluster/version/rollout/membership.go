@@ -19,7 +19,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/blang/semver/v4"
+
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/fleetapihelpers"
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
 	"github.com/Azure/ARO-HCP/internal/utils"
@@ -62,15 +65,21 @@ func filterServiceProviderClustersForChannel(ctx context.Context, clusters []*co
 		return nil, fmt.Errorf("invalid y-stream channel %q: %w", yStreamChannel, err)
 	}
 	channelGroup, minor := profile.ChannelGroup, profile.ID
+	channelMinorVersion, channelMinorErr := semver.ParseTolerant(minor)
 
 	// A cluster with no channel group is not defaulted to any group; it simply
 	// matches no rollout channel.
 	channelGroupByClusterID := make(map[string]string, len(clusters))
+	requestedVersionByClusterID := make(map[string]semver.Version, len(clusters))
 	for _, cluster := range clusters {
 		if cluster.ID == nil || cluster.ServiceProviderProperties.DeletionTimestamp != nil {
 			continue
 		}
-		channelGroupByClusterID[strings.ToLower(cluster.ID.String())] = cluster.CustomerProperties.Version.ChannelGroup
+		idKey := strings.ToLower(cluster.ID.String())
+		channelGroupByClusterID[idKey] = cluster.CustomerProperties.Version.ChannelGroup
+		if requestedVersion, err := semver.ParseTolerant(cluster.CustomerProperties.Version.ID); err == nil {
+			requestedVersionByClusterID[idKey] = requestedVersion
+		}
 	}
 
 	logger.Info("Matching clusters to rollout channel", "clusterCount", len(clusters), "serviceProviderClusterCount", len(serviceProviderClusters))
@@ -85,10 +94,21 @@ func filterServiceProviderClustersForChannel(ctx context.Context, clusters []*co
 			logger.V(1).Info("Excluding cluster from rollout: missing cluster resource ID", "resourceID", serviceProviderCluster.ResourceID)
 			continue
 		}
-		clusterChannelGroup, ok := channelGroupByClusterID[strings.ToLower(serviceProviderCluster.ResourceID.Parent.String())]
+		parentKey := strings.ToLower(serviceProviderCluster.ResourceID.Parent.String())
+		clusterChannelGroup, ok := channelGroupByClusterID[parentKey]
 		if !ok || clusterChannelGroup != channelGroup {
 			logger.V(1).Info("Excluding cluster from rollout: backing cluster missing, deleting, or channel group does not match", "resourceID", serviceProviderCluster.ResourceID, "clusterFound", ok, "clusterChannelGroup", clusterChannelGroup, "channelGroup", channelGroup)
 			continue
+		}
+		// A cluster whose customer-requested minor is above this channel's minor is mid-EUS-bridge: the
+		// minor-upgrade controller owns its desired version as it walks the bridge one minor at a time,
+		// so the lower channel's progressive z-stream rollout must not compete for it and overwrite an
+		// in-flight bridge step with a release that may have no route onward to the requested minor.
+		if channelGroup == metadataapi.ChannelGroupEus && channelMinorErr == nil {
+			if requestedVersion, ok := requestedVersionByClusterID[parentKey]; ok && requestedVersion.Major == channelMinorVersion.Major && requestedVersion.Minor > channelMinorVersion.Minor {
+				logger.V(1).Info("Excluding cluster from rollout: EUS minor upgrade in progress is owned by the minor-upgrade controller", "resourceID", serviceProviderCluster.ResourceID, "requestedVersion", requestedVersion.String(), "channelMinor", minor)
+				continue
+			}
 		}
 		logger.V(1).Info("Including cluster in rollout channel", "resourceID", serviceProviderCluster.ResourceID)
 		matched = append(matched, serviceProviderCluster)

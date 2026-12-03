@@ -31,6 +31,7 @@ import (
 
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 
+	configv1 "github.com/openshift/api/config/v1"
 	hsv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
@@ -2395,4 +2396,102 @@ func TestAdmitCluster_WiresV5DataPlaneMirrorAdmission(t *testing.T) {
 	utils.VerifyErrorsMatch(t, []utils.ExpectedError{
 		{FieldPath: "properties.version.id", Message: "backend has not observed the HostedCluster"},
 	}, errs)
+}
+
+func TestAdmitClusterControlPlaneExactVersionBridge(t *testing.T) {
+	ver := func(s string) *semver.Version {
+		v := semver.MustParse(s)
+		return &v
+	}
+	active := func(version string, state configv1.UpdateState) coreapi.ServiceProviderClusterActiveVersion {
+		return coreapi.ServiceProviderClusterActiveVersion{Version: ver(version), State: state}
+	}
+	for _, tc := range []struct {
+		name         string
+		channelGroup string
+		exact        *semver.Version
+		active       []coreapi.ServiceProviderClusterActiveVersion
+		noSPC        bool
+		wantErr      string
+	}{
+		{
+			// Regression: after a 4.20 -> 4.22 upgrade fails before the bridge, version.id already
+			// reads 4.22, so a tag-only retry pinning 4.22.z bypasses static validation. The observed
+			// completed control plane is still 4.20, so the pin would skip the 4.21 bridge.
+			name: "tag-only retry pinning two minors above observed completed is rejected",
+			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"),
+			active:  []coreapi.ServiceProviderClusterActiveVersion{active("4.20.48", configv1.CompletedUpdate)},
+			wantErr: "cannot skip a minor with an exact-version pin",
+		},
+		{
+			name: "single-minor pin from observed completed is allowed",
+			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.21.5"),
+			active: []coreapi.ServiceProviderClusterActiveVersion{active("4.20.48", configv1.CompletedUpdate)},
+		},
+		{
+			name: "z-stream pin within observed completed minor is allowed",
+			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"),
+			active: []coreapi.ServiceProviderClusterActiveVersion{active("4.22.2", configv1.CompletedUpdate)},
+		},
+		{
+			name: "pin one minor above the completed bridge is allowed",
+			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"),
+			active: []coreapi.ServiceProviderClusterActiveVersion{
+				active("4.21.45", configv1.CompletedUpdate), active("4.20.48", configv1.CompletedUpdate),
+			},
+		},
+		{
+			// A partial 4.21 does not count as completed, so the observed completed control plane is
+			// still 4.20 and a 4.22 pin is rejected.
+			name: "partial bridge does not satisfy the completed check",
+			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"),
+			active: []coreapi.ServiceProviderClusterActiveVersion{
+				active("4.21.45", configv1.PartialUpdate), active("4.20.48", configv1.CompletedUpdate),
+			},
+			wantErr: "cannot skip a minor with an exact-version pin",
+		},
+		{
+			name: "no exact pin is ignored",
+			channelGroup: metadataapi.ChannelGroupEus, exact: nil,
+			active: []coreapi.ServiceProviderClusterActiveVersion{active("4.20.48", configv1.CompletedUpdate)},
+		},
+		{
+			name: "non-eus channel is ignored",
+			channelGroup: metadataapi.ChannelGroupStable, exact: ver("4.22.8"),
+			active: []coreapi.ServiceProviderClusterActiveVersion{active("4.20.48", configv1.CompletedUpdate)},
+		},
+		{
+			name: "no completed observation fails open",
+			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"),
+			active: []coreapi.ServiceProviderClusterActiveVersion{active("4.20.48", configv1.PartialUpdate)},
+		},
+		{
+			name: "missing service provider cluster fails open",
+			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"), noSPC: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cluster := &coreapi.Cluster{}
+			cluster.CustomerProperties.Version.ChannelGroup = tc.channelGroup
+			cluster.ServiceProviderProperties.ExperimentalFeatures.ControlPlaneExactVersion = tc.exact
+
+			admissionContext := &ClusterAdmissionContext{}
+			if !tc.noSPC {
+				spc := &coreapi.ServiceProviderCluster{}
+				spc.Status.ControlPlaneVersion.ActiveVersions = tc.active
+				admissionContext.ServiceProviderCluster = spc
+			}
+
+			errs := admitClusterControlPlaneExactVersionBridge(admissionContext, cluster)
+			if len(tc.wantErr) == 0 {
+				if len(errs) != 0 {
+					t.Fatalf("expected no error, got %v", errs)
+				}
+				return
+			}
+			if len(errs) != 1 || !strings.Contains(errs[0].Detail, tc.wantErr) {
+				t.Fatalf("expected error containing %q, got %v", tc.wantErr, errs)
+			}
+		})
+	}
 }

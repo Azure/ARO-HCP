@@ -321,7 +321,7 @@ func TestControllerResourceInterests(t *testing.T) {
 		{
 			name: "minor upgrade observes node pool provider state",
 			newController: func(db corecosmosstorage.ResourcesDBClient, inf coreinformers.BackendInformers, azureResources azureresourcesinformers.AzureResourcesInformers, _ *unionkubeapplierinformers.UnionKubeApplierInformers) controllerutils.Controller {
-				return rollout.NewMinorUpgradeNormalClusterDesiredVersionController(nil, db, inf, nil)
+				return rollout.NewMinorUpgradeNormalClusterDesiredVersionController(nil, db, inf, nil, nil)
 			},
 			events: []event{{"nodepool", "/nodePools/np", true}, {"spnp", "/nodePools/np/serviceProviderNodePools/default", true}, {"spnp", "/nodePools/np/serviceProviderNodePools/other", false}, {"spnp", "/nodePools/np/nested/n/serviceProviderNodePools/default", false}},
 		},

@@ -41,6 +41,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/kubeapplierapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
+	operationbase "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils"
 	operationtesting "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils/operationtesting"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
@@ -133,6 +134,42 @@ func TestDesiredVersionResolutionUsesRolloutAssignments(t *testing.T) {
 			require.Equal(t, tc.want, state.ProvisioningState)
 		})
 	}
+}
+
+// TestDesiredVersionResolutionEUSBridgeUsesUpgradeTimeout verifies that while an EUS
+// two-minor upgrade resolves to its intermediate bridge minor (4.21 before 4.22), the
+// desired-version check reports in-progress rather than failing on the assignment-resolution
+// timeout. The overall update deadline, not this check, bounds the bridge.
+func TestDesiredVersionResolutionEUSBridgeUsesUpgradeTimeout(t *testing.T) {
+	t.Parallel()
+	fixture := operationtesting.NewClusterTestFixture()
+	cluster := fixture.NewCluster(nil)
+	cluster.CustomerProperties.Version.ID = "4.22"
+	cluster.CustomerProperties.Version.ChannelGroup = metadataapi.ChannelGroupEus
+	spc := &coreapi.ServiceProviderCluster{}
+	spc.Spec.ControlPlaneVersion.DesiredVersion = ptr.To(semver.MustParse("4.21.6"))
+
+	clock := clocktesting.NewFakeClock(time.Now())
+	syncer := &clusterUpdateDesiredVersionCheck{
+		clusterLister:                   &corelistertesting.SliceClusterLister{Clusters: []*coreapi.Cluster{cluster}},
+		serviceProviderClusterLister:    spcListerForCluster(cluster.ID, spc),
+		clock:                           clock,
+		desiredVersionMismatchFirstSeen: lru.New(10),
+	}
+	operation := fixture.NewOperation(cosmosstorageutils.OperationRequestUpdate)
+
+	state, err := syncer.CalculateOperationStatus(context.Background(), operation, clusterUpdateOperationStatusInput{})
+	require.NoError(t, err)
+	require.Equal(t, coreapi.ProvisioningStateUpdating, state.ProvisioningState)
+	// The bridge must not be tracked for the assignment-resolution timeout.
+	_, tracked := syncer.desiredVersionMismatchFirstSeen.Get(operation.ResourceID.String())
+	require.False(t, tracked)
+
+	// Even past the resolution timeout, a healthy bridge stays in-progress rather than failing.
+	clock.Step(operationbase.DesiredVersionResolutionTimeout + time.Minute)
+	state, err = syncer.CalculateOperationStatus(context.Background(), operation, clusterUpdateOperationStatusInput{})
+	require.NoError(t, err)
+	require.Equal(t, coreapi.ProvisioningStateUpdating, state.ProvisioningState)
 }
 
 func TestOperationClusterUpdate_SynchronizeOperation(t *testing.T) {

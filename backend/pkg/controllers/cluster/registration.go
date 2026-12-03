@@ -1289,7 +1289,7 @@ func registerMinorUpgradeNormalClusterDesiredVersionController() controllerconfi
 func instantiateMinorUpgradeNormalClusterDesiredVersionController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
 	_, controlPlaneVersionRolloutLister := controllerContext.FleetInformers.ControlPlaneVersionRollouts()
 	return rollout.NewMinorUpgradeNormalClusterDesiredVersionController(
-		controllerContext.Clock, controllerContext.ResourcesDBClient, controllerContext.BackendInformers, controlPlaneVersionRolloutLister,
+		controllerContext.Clock, controllerContext.ResourcesDBClient, controllerContext.BackendInformers, controlPlaneVersionRolloutLister, rollout.NewCincinnatiBridgeVersionSelector(),
 	), nil
 }
 

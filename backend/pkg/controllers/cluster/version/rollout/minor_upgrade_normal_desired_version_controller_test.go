@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blang/semver/v4"
 	"github.com/stretchr/testify/require"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -55,6 +56,101 @@ func TestMinorUpgradeNormalDesiredVersionNeedsWork(t *testing.T) {
 			}
 			syncer := &minorUpgradeNormalClusterDesiredVersionSyncer{}
 			require.Equal(t, tc.want, syncer.NeedsWork(newTestCluster("c1", "stable", tc.requested), serviceProviderCluster))
+		})
+	}
+}
+
+// fakeBridgeVersionSelector is a test BridgeVersionSelector returning a fixed next-step result and
+// recording whether the caller marked the rollout target as an authoritative pin.
+type fakeBridgeVersionSelector struct {
+	version  *semver.Version
+	err      error
+	calls    int
+	gotIsPin bool
+}
+
+func (f *fakeBridgeVersionSelector) NextStepVersionForChannel(_ context.Context, _ string, _, _ semver.Version, isPin bool) (*semver.Version, error) {
+	f.calls++
+	f.gotIsPin = isPin
+	return f.version, f.err
+}
+
+func TestMinorUpgradeNormalDesiredVersionEUSStepwise(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		channelGroup  string
+		requested     string
+		desired       string
+		active        []coreapi.ServiceProviderClusterActiveVersion
+		nextVersion   *semver.Version
+		nextErr       bool
+		rolloutPin    string
+		want          string
+		errorContains string
+		wantCalls     int
+		wantIsPin     bool
+		wantNoRewrite bool
+	}{
+		{name: "eus first step returns next edge", channelGroup: "eus", requested: "4.22", desired: "4.20.48", active: []coreapi.ServiceProviderClusterActiveVersion{completed("4.20.48")}, nextVersion: v("4.20.49"), want: "4.20.49", wantCalls: 1},
+		{name: "eus advances one edge after step completes", channelGroup: "eus", requested: "4.22", desired: "4.20.49", active: []coreapi.ServiceProviderClusterActiveVersion{completed("4.20.49"), completed("4.20.48")}, nextVersion: v("4.21.45"), want: "4.21.45", wantCalls: 1},
+		{name: "eus final step into requested minor", channelGroup: "eus", requested: "4.22", desired: "4.21.45", active: []coreapi.ServiceProviderClusterActiveVersion{completed("4.21.45"), completed("4.20.49")}, nextVersion: v("4.22.25"), want: "4.22.25", wantCalls: 1},
+		{name: "eus step in progress reuses assignment without reselecting", channelGroup: "eus", requested: "4.22", desired: "4.21.45", active: []coreapi.ServiceProviderClusterActiveVersion{partial("4.21.45"), completed("4.20.49")}, nextVersion: v("4.21.6"), want: "4.21.45", wantCalls: 0, wantNoRewrite: true},
+		{name: "eus authoritative rollout pin is marked to the selector", channelGroup: "eus", requested: "4.22", desired: "4.20.48", active: []coreapi.ServiceProviderClusterActiveVersion{completed("4.20.48")}, rolloutPin: "4.22.24", nextVersion: v("4.20.49"), want: "4.20.49", wantCalls: 1, wantIsPin: true},
+		{name: "eus no active version yet holds desired", channelGroup: "eus", requested: "4.22", desired: "4.20.48", active: nil, nextVersion: v("4.20.49"), want: "4.20.48", wantCalls: 0, wantNoRewrite: true},
+		{name: "eus next-step selection error propagates", channelGroup: "eus", requested: "4.22", desired: "4.20.48", active: []coreapi.ServiceProviderClusterActiveVersion{completed("4.20.48")}, nextErr: true, want: "4.20.48", errorContains: "failed to select next eus step", wantCalls: 1},
+		{name: "eus nil next-step holds desired without skipping", channelGroup: "eus", requested: "4.22", desired: "4.20.48", active: []coreapi.ServiceProviderClusterActiveVersion{completed("4.20.48")}, nextVersion: nil, want: "4.20.48", wantCalls: 1, wantNoRewrite: true},
+		{name: "non-eus two-minor skip ignores stepping", channelGroup: "stable", requested: "4.22", desired: "4.20.48", active: []coreapi.ServiceProviderClusterActiveVersion{completed("4.20.48")}, nextVersion: v("4.21.6"), want: "4.22.8", wantCalls: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			now := time.Date(2026, 9, 11, 12, 0, 0, 0, time.UTC)
+			oldTransition := metav1.Time{Time: now.Add(-time.Hour)}
+			serviceProviderCluster := newTestServiceProviderCluster("c1", v(tc.desired), tc.active, nil)
+			serviceProviderCluster.Spec.ControlPlaneVersion.DesiredVersionLastTransitionTime = &oldTransition
+			cluster := newTestCluster("c1", tc.channelGroup, tc.requested)
+			db, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, []any{cluster, serviceProviderCluster})
+			require.NoError(t, err)
+			yStreamChannel := tc.channelGroup + "-4.22"
+			rollout := newTestRollout(yStreamChannel, v("4.22.8"), fleetapi.ControlPlaneVersionRolloutStatus{})
+			if tc.rolloutPin != "" {
+				rollout.Spec.PinnedVersion.ExactVersion = v(tc.rolloutPin)
+			}
+			_, rolloutLister := newTestRolloutStore(t, rollout)
+			fake := &fakeBridgeVersionSelector{version: tc.nextVersion}
+			if tc.nextErr {
+				fake.err = context.DeadlineExceeded
+			}
+			syncer := &minorUpgradeNormalClusterDesiredVersionSyncer{
+				clock: clocktesting.NewFakeClock(now), resourcesDBClient: db, rolloutLister: rolloutLister,
+				enqueueAfter:                  &initialVersionRetryQueue{},
+				bridgeSelector:                fake,
+				clusterLister:                 &corelistertesting.DBClusterLister{ResourcesDBClient: db},
+				nodePoolLister:                &corelistertesting.DBNodePoolLister{ResourcesDBClient: db},
+				serviceProviderNodePoolLister: &corelistertesting.DBServiceProviderNodePoolLister{ResourcesDBClient: db},
+				serviceProviderClusterLister:  &corelistertesting.DBServiceProviderClusterLister{ResourcesDBClient: db},
+			}
+			key := controllerutils.HCPClusterKey{SubscriptionID: testSubscriptionID, ResourceGroupName: testResourceGroupName, HCPClusterName: "c1"}
+			if tc.errorContains != "" {
+				require.ErrorContains(t, syncer.SyncOnce(ctx, key), tc.errorContains)
+			} else {
+				require.NoError(t, syncer.SyncOnce(ctx, key))
+			}
+			require.Equal(t, tc.wantCalls, fake.calls)
+			if tc.wantCalls > 0 {
+				require.Equal(t, tc.wantIsPin, fake.gotIsPin)
+			}
+			current, err := db.ServiceProviderClusters(testSubscriptionID, testResourceGroupName, "c1").Get(ctx, coreapi.ServiceProviderClusterResourceName)
+			require.NoError(t, err)
+			require.NotNil(t, current.Spec.ControlPlaneVersion.DesiredVersion)
+			require.Equal(t, tc.want, current.Spec.ControlPlaneVersion.DesiredVersion.String())
+			if tc.errorContains == "" {
+				require.NotNil(t, current.Spec.ControlPlaneVersion.DesiredVersionLastTransitionTime)
+				if tc.wantNoRewrite {
+					require.True(t, oldTransition.Time.Equal(current.Spec.ControlPlaneVersion.DesiredVersionLastTransitionTime.Time), "expected desired version to be held without a rewrite")
+				} else {
+					require.True(t, now.Equal(current.Spec.ControlPlaneVersion.DesiredVersionLastTransitionTime.Time), "expected the desired version change to stamp the transition time")
+				}
+			}
 		})
 	}
 }

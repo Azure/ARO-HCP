@@ -17,6 +17,7 @@ package validation
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,6 +105,51 @@ func TestValidateVersionProfileDisabledOption(testContext *testing.T) {
 	}, path, profile, nil)
 	if len(enabled) != 0 {
 		testContext.Errorf("enabled experimental features must allow the nightly channel group: %v", enabled)
+	}
+}
+
+func TestValidateVersionProfileUpdateMinorSkewByChannelGroup(t *testing.T) {
+	const (
+		eusSkewMsg  = "allows advancing at most two minor versions at a time"
+		oneMinorMsg = "only upgrade to the next minor is allowed"
+	)
+	tests := []struct {
+		name          string
+		channelGroup  string
+		oldID         string
+		newID         string
+		wantErrSubstr string
+	}{
+		{name: "eus two-minor step allowed", channelGroup: metadataapi.ChannelGroupEus, oldID: "4.20", newID: "4.22"},
+		{name: "eus three-minor skip rejected", channelGroup: metadataapi.ChannelGroupEus, oldID: "4.20", newID: "4.24", wantErrSubstr: eusSkewMsg},
+		{name: "stable one-minor step allowed", channelGroup: metadataapi.ChannelGroupStable, oldID: "4.20", newID: "4.21"},
+		{name: "stable two-minor step rejected", channelGroup: metadataapi.ChannelGroupStable, oldID: "4.20", newID: "4.22", wantErrSubstr: oneMinorMsg},
+		{name: "fast two-minor step rejected", channelGroup: metadataapi.ChannelGroupFast, oldID: "4.20", newID: "4.22", wantErrSubstr: oneMinorMsg},
+	}
+	path := field.NewPath("version")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			oldObj := &coreapi.VersionProfile{ID: tt.oldID, ChannelGroup: tt.channelGroup}
+			newObj := &coreapi.VersionProfile{ID: tt.newID, ChannelGroup: tt.channelGroup}
+			errs := validateVersionProfile(t.Context(), operation.Operation{Type: operation.Update}, path, newObj, oldObj)
+			if len(tt.wantErrSubstr) == 0 {
+				for _, e := range errs {
+					if strings.Contains(e.Error(), eusSkewMsg) || strings.Contains(e.Error(), oneMinorMsg) {
+						t.Fatalf("expected no minor-skew error for %s %s->%s, got %v", tt.channelGroup, tt.oldID, tt.newID, errs)
+					}
+				}
+				return
+			}
+			found := false
+			for _, e := range errs {
+				if strings.Contains(e.Error(), tt.wantErrSubstr) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("expected minor-skew error %q for %s %s->%s, got %v", tt.wantErrSubstr, tt.channelGroup, tt.oldID, tt.newID, errs)
+			}
+		})
 	}
 }
 

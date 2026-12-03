@@ -33,6 +33,8 @@ import (
 	utilsclock "k8s.io/utils/clock"
 	"k8s.io/utils/ptr"
 
+	configv1 "github.com/openshift/api/config/v1"
+
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
@@ -436,7 +438,48 @@ func AdmitCluster(ctx context.Context, admissionContext *ClusterAdmissionContext
 	// CustomerProperties ClusterCustomerProperties `json:"customerProperties,omitempty"`
 	errs = append(errs, admitClusterCustomerProperties(ctx, admissionContext, op, field.NewPath("properties"), &newObj.CustomerProperties, safe.Field(oldObj, validation.ToClusterCustomerProperties))...)
 
+	errs = append(errs, admitClusterControlPlaneExactVersionBridge(admissionContext, newObj)...)
+
 	return errs
+}
+
+// admitClusterControlPlaneExactVersionBridge rejects an eus control-plane exact-version pin that would
+// skip the bridge minor from the observed completed control plane. Exact-version pins are owned by the
+// forced-version controller, which assigns the pinned build directly without eus bridge sequencing, so
+// a pin two minors above the running control plane (e.g. observed 4.20, pin 4.22.z) would skip the
+// required 4.21 step. The check compares the pin against the observed completed control-plane version
+// mirrored onto ServiceProviderCluster rather than version.id, so it also catches a tag-only retry
+// after a failed upgrade, where version.id already reads the target minor. It fails open until the
+// backend has mirrored observed versions (empty on a fresh install, which legitimately pins its own
+// install line).
+func admitClusterControlPlaneExactVersionBridge(admissionContext *ClusterAdmissionContext, newObj *coreapi.Cluster) field.ErrorList {
+	exact := newObj.ServiceProviderProperties.ExperimentalFeatures.ControlPlaneExactVersion
+	if exact == nil || newObj.CustomerProperties.Version.ChannelGroup != metadataapi.ChannelGroupEus {
+		return nil
+	}
+	if admissionContext.ServiceProviderCluster == nil {
+		return nil
+	}
+	var highestCompleted *semver.Version
+	for i := range admissionContext.ServiceProviderCluster.Status.ControlPlaneVersion.ActiveVersions {
+		active := admissionContext.ServiceProviderCluster.Status.ControlPlaneVersion.ActiveVersions[i]
+		if active.Version == nil || active.State != configv1.CompletedUpdate {
+			continue
+		}
+		if highestCompleted == nil || active.Version.GT(*highestCompleted) {
+			highestCompleted = active.Version
+		}
+	}
+	if highestCompleted == nil {
+		return nil
+	}
+	if exact.Major == highestCompleted.Major && exact.Minor > highestCompleted.Minor+1 {
+		tagPath := field.NewPath("tags").Key(metadataapi.TagClusterControlPlaneExactVersion)
+		return field.ErrorList{field.Invalid(tagPath, exact.String(),
+			fmt.Sprintf("channel group \"eus\" cannot skip a minor with an exact-version pin: the control plane is on %d.%d and exact-version pins do not step through the bridge minor to reach %d.%d",
+				highestCompleted.Major, highestCompleted.Minor, exact.Major, exact.Minor))}
+	}
+	return nil
 }
 
 func admitClusterNotDeleting(op operation.Operation, oldObj *coreapi.Cluster) field.ErrorList {
@@ -895,7 +938,13 @@ func admitClusterVersionProfile(ctx context.Context, admissionContext *ClusterAd
 			// When the customer's current release line matches the lowest active CP, static validation
 			// already enforced skew from the old cluster version; do not duplicate against lowest.
 			if oldVersion.Major != lowest.Major || oldVersion.Minor != lowest.Minor {
-				if skewErr := validation.OpenshiftVersionAtMostOneMinorSkew(lowest.String(), newObj.ID); skewErr != nil {
+				var skewErr error
+				if newObj.ChannelGroup == metadataapi.ChannelGroupEus {
+					skewErr = validation.OpenshiftEUSVersionAtMostTwoMinorSkew(lowest.String(), newObj.ID)
+				} else {
+					skewErr = validation.OpenshiftVersionAtMostOneMinorSkew(lowest.String(), newObj.ID)
+				}
+				if skewErr != nil {
 					errs = append(errs, field.Invalid(versionPath, newObj.ID, skewErr.Error()))
 				}
 			}

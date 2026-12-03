@@ -45,11 +45,11 @@ import (
 
 func TestAcceptControlPlaneMinorVersion(t *testing.T) {
 	for _, tc := range []struct {
-		name, accepted, desired, requested, want, wantError                                    string
-		active                                                                                 []string
-		observed, paused, blocked, recover, experimentalPin, conflict, nightly, missingRollout bool
-		fleetPin, best, clusterPin, clusterPinUntil                                            string
-		missingVersionID                                                                       bool
+		name, accepted, desired, requested, want, wantError                                         string
+		active                                                                                      []string
+		observed, paused, blocked, recover, experimentalPin, conflict, nightly, missingRollout, eus bool
+		fleetPin, best, clusterPin, clusterPinUntil                                                 string
+		missingVersionID                                                                            bool
 	}{
 		{name: "missing requested version ID returns an error and preserves acceptance", accepted: "4.21", desired: "4.22.1", missingVersionID: true, want: "4.21", wantError: "requested control plane version ID is missing"},
 		{name: "seed without HostedCluster or active history", desired: "4.22.1", want: "4.22"},
@@ -71,6 +71,13 @@ func TestAcceptControlPlaneMinorVersion(t *testing.T) {
 		{name: "required fleet rollout missing", accepted: "4.21", desired: "4.22.1", missingRollout: true, want: "4.21", wantError: "failed to get ControlPlaneVersionRollout"},
 		{name: "nightly exact version evaluates conditions without fleet rollout", accepted: "4.21", desired: "4.22.0-0.nightly-2026-10-20", observed: true, nightly: true, experimentalPin: true, want: "4.22"},
 		{name: "desired version changes before acceptance write", accepted: "4.21", desired: "4.22.1", observed: true, conflict: true, want: "4.21"},
+		// EUS walks the bridge one minor at a time; acceptance must track the desired step so the
+		// release-image controller (gated on acceptedMinor == desiredMinor) resolves each bridge image.
+		{name: "eus accepts the intermediate bridge minor when the control plane is ready", eus: true, accepted: "4.20", desired: "4.21.45", requested: "4.22", observed: true, want: "4.21"},
+		{name: "eus holds the intermediate bridge minor until the control plane is ready", eus: true, accepted: "4.20", desired: "4.21.45", requested: "4.22", observed: true, blocked: true, want: "4.20"},
+		{name: "eus intermediate bridge step does not require a bridge rollout channel", eus: true, accepted: "4.20", desired: "4.21.45", requested: "4.22", observed: true, missingRollout: true, want: "4.21"},
+		{name: "eus same-minor z step keeps the current accepted minor", eus: true, accepted: "4.20", desired: "4.20.49", requested: "4.22", observed: true, want: "4.20"},
+		{name: "eus accepts the requested minor at the final bridge step", eus: true, accepted: "4.21", desired: "4.22.25", requested: "4.22", observed: true, want: "4.22"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -84,6 +91,9 @@ func TestAcceptControlPlaneMinorVersion(t *testing.T) {
 			}
 			if tc.nightly {
 				cluster.CustomerProperties.Version.ChannelGroup = metadataapi.ChannelGroupNightly
+			}
+			if tc.eus {
+				cluster.CustomerProperties.Version.ChannelGroup = metadataapi.ChannelGroupEus
 			}
 			desired := semver.MustParse(tc.desired)
 			cluster.CustomerProperties.Version.ID = tc.requested
@@ -115,7 +125,7 @@ func TestAcceptControlPlaneMinorVersion(t *testing.T) {
 			rollouts := &fleetlistertesting.SliceControlPlaneVersionRolloutLister{}
 			if !tc.missingRollout && !tc.nightly {
 				fleetRollout := &fleetapi.ControlPlaneVersionRollout{
-					CosmosMetadata: coreapi.CosmosMetadata{ResourceID: metadataapi.Must(fleetapihelpers.ToControlPlaneVersionRolloutResourceID("stable-4.22"))},
+					CosmosMetadata: coreapi.CosmosMetadata{ResourceID: metadataapi.Must(fleetapihelpers.ToControlPlaneVersionRolloutResourceID(cluster.CustomerProperties.Version.ChannelGroup + "-4.22"))},
 				}
 				if tc.fleetPin != "" {
 					fleetRollout.Spec.PinnedVersion.ExactVersion = ptr.To(semver.MustParse(tc.fleetPin))
