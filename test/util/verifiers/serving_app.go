@@ -32,6 +32,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -53,6 +54,34 @@ const ingressReadinessTimeout = 25 * time.Minute
 type verifySimpleWebApp struct {
 	namespaceName string
 	nodeSelector  map[string]string
+	placement     *servingPodPlacement
+}
+
+type servingPodPlacement struct {
+	nodeName string
+	nodeUID  types.UID
+}
+
+func (p servingPodPlacement) check(ctx context.Context, client kubernetes.Interface, namespace string) error {
+	pods, err := client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: "app=agnhost"})
+	if err != nil {
+		return fmt.Errorf("list serving pods in %s: %w", namespace, err)
+	}
+	if len(pods.Items) != 1 {
+		return fmt.Errorf("expected one serving pod in %s, got %d", namespace, len(pods.Items))
+	}
+	pod := pods.Items[0]
+	if pod.Status.Phase != corev1.PodRunning || pod.Spec.NodeName != p.nodeName {
+		return fmt.Errorf("expected serving pod %s/%s Running on %q, got phase %q on %q", namespace, pod.Name, p.nodeName, pod.Status.Phase, pod.Spec.NodeName)
+	}
+	node, err := client.CoreV1().Nodes().Get(ctx, pod.Spec.NodeName, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("get bound node %q for serving pod %s/%s: %w", pod.Spec.NodeName, namespace, pod.Name, err)
+	}
+	if node.UID == "" || node.UID != p.nodeUID {
+		return fmt.Errorf("expected bound node %q UID %q, got %q", node.Name, p.nodeUID, node.UID)
+	}
+	return nil
 }
 
 func (v verifySimpleWebApp) Name() string {
@@ -101,6 +130,15 @@ func (v verifySimpleWebApp) Verify(ctx context.Context, adminRESTConfig *rest.Co
 	}
 	if err := waitForRouteReachability(ctx, &http.Client{Transport: insecureTransport}, url, 25*time.Minute, "insecure reachability"); err != nil {
 		return err
+	}
+	if v.placement != nil {
+		client, err := kubernetes.NewForConfig(adminRESTConfig)
+		if err != nil {
+			return fmt.Errorf("create client for serving pod placement: %w", err)
+		}
+		if err := v.placement.check(ctx, client, app.Namespace); err != nil {
+			return err
+		}
 	}
 
 	// Then require strict TLS verification on the same route reachability check.
@@ -461,5 +499,21 @@ func VerifySimpleWebApp(nodeSelector ...map[string]string) HostedClusterVerifier
 	if len(nodeSelector) > 0 {
 		ns = nodeSelector[0]
 	}
-	return verifySimpleWebApp{nodeSelector: ns}
+	return VerifySimpleWebAppWithOptions(ns)
+}
+
+type ServingAppOption func(*verifySimpleWebApp)
+
+func WithServingPodPlacementCheck(expectedNodeName string, expectedNodeUID types.UID) ServingAppOption {
+	return func(v *verifySimpleWebApp) {
+		v.placement = &servingPodPlacement{nodeName: expectedNodeName, nodeUID: expectedNodeUID}
+	}
+}
+
+func VerifySimpleWebAppWithOptions(nodeSelector map[string]string, options ...ServingAppOption) HostedClusterVerifier {
+	v := verifySimpleWebApp{nodeSelector: nodeSelector}
+	for _, opt := range options {
+		opt(&v)
+	}
+	return v
 }

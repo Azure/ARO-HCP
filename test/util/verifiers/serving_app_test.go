@@ -32,7 +32,48 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes/fake"
 )
+
+func TestServingPodPlacement(t *testing.T) {
+	for _, tc := range []struct {
+		name, node string
+		uid        types.UID
+		phase      corev1.PodPhase
+		count      int
+		wantError  string
+	}{
+		{"replacement", "new", "new-uid", corev1.PodRunning, 1, ""},
+		{"wrong node", "old", "old-uid", corev1.PodRunning, 1, `Running on "new"`},
+		{"reused name", "new", "different-uid", corev1.PodRunning, 1, `UID "new-uid", got "different-uid"`},
+		{"pending", "new", "new-uid", corev1.PodPending, 1, `phase "Pending"`},
+		{"missing", "new", "new-uid", corev1.PodRunning, 0, "got 0"},
+		{"ambiguous", "new", "new-uid", corev1.PodRunning, 2, "got 2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			objects := []runtime.Object{&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: tc.node, UID: tc.uid}}}
+			for i := range tc.count {
+				objects = append(objects, &corev1.Pod{
+					ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("pod-%d", i), Namespace: "app", Labels: map[string]string{"app": "agnhost"}},
+					Spec:       corev1.PodSpec{NodeName: tc.node}, Status: corev1.PodStatus{Phase: tc.phase},
+				})
+			}
+			v := verifySimpleWebApp{}
+			WithServingPodPlacementCheck("new", "new-uid")(&v)
+			err := v.placement.check(t.Context(), fake.NewClientset(objects...), "app")
+			if tc.wantError == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantError)
+			}
+		})
+	}
+}
 
 func TestVerifyDefaultIngressCertificate(test *testing.T) {
 	for _, testCase := range []struct {

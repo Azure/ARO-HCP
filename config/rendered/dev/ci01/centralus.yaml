@@ -135,6 +135,9 @@ automationDryRun: false
 azureGeoShortId: us
 azureRegionAvailabilityZoneCount: 3
 backend:
+  autoNode:
+    karpenterOperatorImageOverride: arohcpsvcdev.azurecr.io/asampaio/karpenter-operator:aro-hcp-4.22.23-20261126-r1@sha256:90d6c7118c186c268ba30d522b67843d6993f58673784158d9823173a4d3c5ce
+    karpenterProviderAzureImageOverride: arohcpsvcdev.azurecr.io/asampaio/karpenter-provider-azure:aro-hcp-4.22.23-20261124-r3@sha256:9e4d1312e804d59deb7f35ce7cd6d7327a290b72dbf75473b09cf23dd7bb9f1f
   azureRuntimeConfig:
     tlsCertificatesIssuer: Self
   backupCadenceProfile: testing
@@ -207,7 +210,7 @@ clustersService:
   deployDebugJobs: false
   environment: arohcpci01
   image:
-    digest: sha256:c15d66ac379cfc1159ee5a06b6c1485a5bd05522b9cca04b1fd5d49f3a4c3f91
+    digest: sha256:f5c2796a33dd0f72258b4a5545263083d841451d9abca3ff70dccf66e82ec273
     registry: quay.io
     repository: app-sre/aro-hcp-clusters-service
   k8s:
@@ -507,11 +510,12 @@ hcpRecovery:
     replicas: 2
     serviceAccountName: hcp-recovery
 hypershift:
-  additionalInstallArg: --enable-cpo-overrides --disable-capi-migration
+  additionalInstallArg: --enable-cpo-overrides --disable-capi-migration --tech-preview-no-upgrade=true
+    --enable-standalone-karpenter-operator=true
   image:
-    digest: sha256:dc136c9beba7c3151fb0350ea6639e0968a5746eb238670c213d285c4960806c
-    registry: quay.io
-    repository: redhat-services-prod/crt-redhat-acm-tenant/hypershift/hypershift-operator
+    digest: sha256:a452f086113ab28de7520a856c45fd826a38dddef531453ac09832014967412d
+    registry: arohcpsvcdev.azurecr.io
+    repository: asampaio-hypershift:aro-hcp-4.22.23-20261202-r4
   limitClusterSizes: true
   metricsSet:
     performanceMetrics: false
