@@ -15,6 +15,5 @@
   "should confirm the HCP cluster is deleted (not found)",
   "should create an HCP cluster and validate TLS certificates",
   "should deny pods with images from disallowed registries",
-  "should remove the data plane federated identity credentials when deleting an HCP cluster",
   "validates node pool stability after full region upgrade"
 ]

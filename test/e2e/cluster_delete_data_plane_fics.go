@@ -46,6 +46,10 @@ var _ = Describe("Customer", func() {
 		labels.RequireNothing,
 		labels.High,
 		labels.Positive,
+		// e2e-parallel deploys the PR's dev configuration, which is where a pinned
+		// Cluster Service image is exercised, so the spec must be selected by that
+		// suite.
+		labels.AroRpApiCompatible,
 		// This test inspects the credentials on the cluster's own identities, so it
 		// creates dedicated identities (useMsiPool=false). Pooled identity containers
 		// have their credentials swept by the test framework, which would hide a
