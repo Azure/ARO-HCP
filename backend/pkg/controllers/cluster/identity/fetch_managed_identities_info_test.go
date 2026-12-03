@@ -911,28 +911,6 @@ func TestFetchManagedIdentitiesInfoSyncer_resolveManagedIdentitiesMetadataFromAR
 			wantARMUserAssignedIdentitiesClientBuilderCallsNum: 1,
 		},
 		{
-			name:              "ResourceNotFound stores RetrievalError and is not accumulated",
-			cluster:           newTestClusterForManagedIdentities(),
-			desiredIdentities: defaultDesiredIdentitiesToResolve,
-			mockARMUserAssignedIdentitiesClient: &fakeUserAssignedIdentitiesClientByName{
-				getByName: map[string]armmsi.UserAssignedIdentitiesClientGetResponse{
-					strings.ToLower(controlPlaneOperatorName): newTestUserAssignedIdentitiesClientGetResponse("op-arm-client", "op-arm-principal", "op-arm-tenant"),
-				},
-				errByName: map[string]error{
-					strings.ToLower(dataPlaneOperatorName): resourceNotFoundResponseError(),
-				},
-			},
-			want: map[string]*coreapi.IdentityMetadataValue{
-				lowerControlPlaneOperatorIdentityResourceIDStr: {
-					ClientID:    ptr.To("op-arm-client"),
-					PrincipalID: ptr.To("op-arm-principal"),
-					TenantID:    ptr.To("op-arm-tenant"),
-				},
-				lowerDataPlaneOperatorIdentityResourceIDStr: {RetrievalError: ptr.To("ResourceNotFound")},
-			},
-			wantARMUserAssignedIdentitiesClientBuilderCallsNum: 1,
-		},
-		{
 			name:              "other Get failures store RetrievalError and are accumulated",
 			cluster:           newTestClusterForManagedIdentities(),
 			desiredIdentities: defaultDesiredIdentitiesToResolve,
@@ -955,29 +933,6 @@ func TestFetchManagedIdentitiesInfoSyncer_resolveManagedIdentitiesMetadataFromAR
 			wantErrorsSubstrs: []string{"failed to get User Assigned Managed Identity"},
 			wantARMUserAssignedIdentitiesClientBuilderCallsNum: 1,
 		},
-		{
-			name:              "nil Properties stores RetrievalError and is accumulated",
-			cluster:           newTestClusterForManagedIdentities(),
-			desiredIdentities: defaultDesiredIdentitiesToResolve,
-			mockARMUserAssignedIdentitiesClient: &fakeUserAssignedIdentitiesClientByName{
-				getByName: map[string]armmsi.UserAssignedIdentitiesClientGetResponse{
-					strings.ToLower(controlPlaneOperatorName): newTestUserAssignedIdentitiesClientGetResponse("op-arm-client", "op-arm-principal", "op-arm-tenant"),
-					strings.ToLower(dataPlaneOperatorName): {
-						Identity: armmsi.Identity{},
-					},
-				},
-			},
-			want: map[string]*coreapi.IdentityMetadataValue{
-				lowerControlPlaneOperatorIdentityResourceIDStr: {
-					ClientID:    ptr.To("op-arm-client"),
-					PrincipalID: ptr.To("op-arm-principal"),
-					TenantID:    ptr.To("op-arm-tenant"),
-				},
-				lowerDataPlaneOperatorIdentityResourceIDStr: {RetrievalError: ptr.To("Properties is nil")},
-			},
-			wantErrorsSubstrs: []string{"Properties is nil"},
-			wantARMUserAssignedIdentitiesClientBuilderCallsNum: 1,
-		},
 	}
 
 	for _, tc := range testCases {
@@ -992,7 +947,8 @@ func TestFetchManagedIdentitiesInfoSyncer_resolveManagedIdentitiesMetadataFromAR
 					Times(tc.wantARMUserAssignedIdentitiesClientBuilderCallsNum)
 			}
 			syncer := &fetchManagedIdentitiesInfoSyncer{
-				smiClientBuilder: smiClientBuilder,
+				smiClientBuilder:    smiClientBuilder,
+				armIdentityGetCache: newUserAssignedIdentityCache(userAssignedIdentityARMGetCacheTTL),
 			}
 			got, errs := syncer.resolveManagedIdentitiesMetadataFromARMUserAssignedIdentitiesAPI(context.Background(), tc.cluster, tc.desiredIdentities)
 			assertErrorsContainSubstringsInAnyOrder(t, errs, tc.wantErrorsSubstrs)
@@ -1314,6 +1270,7 @@ func TestFetchManagedIdentitiesInfoSyncer_SyncOnce(t *testing.T) {
 				resourcesDBClient:            mockDB,
 				hardcodedIdentity:            tc.hardcodedIdentity,
 				smiClientBuilder:             smiClientBuilder,
+				armIdentityGetCache:          newUserAssignedIdentityCache(userAssignedIdentityARMGetCacheTTL),
 			}
 			if tc.hardcodedIdentity == nil {
 				syncer.fpaMIdataplaneClientBuilder = &fakeFPAMIDataplaneClientBuilder{client: fakeDataplaneClient}
@@ -1382,6 +1339,7 @@ func TestFetchManagedIdentitiesInfoSyncer_SyncOnce(t *testing.T) {
 			resourcesDBClient:            mockDB,
 			fpaMIdataplaneClientBuilder:  &fakeFPAMIDataplaneClientBuilder{client: fakeDataplaneClient},
 			smiClientBuilder:             smiClientBuilder,
+			armIdentityGetCache:          newUserAssignedIdentityCache(userAssignedIdentityARMGetCacheTTL),
 		}
 
 		err = syncer.SyncOnce(ctx, controllerutils.HCPClusterKey{
@@ -1429,6 +1387,7 @@ func TestFetchManagedIdentitiesInfoSyncer_SyncOnce(t *testing.T) {
 			resourcesDBClient:            mockDB,
 			fpaMIdataplaneClientBuilder:  &fakeFPAMIDataplaneClientBuilder{client: fakeDataplaneClient},
 			smiClientBuilder:             smiClientBuilder,
+			armIdentityGetCache:          newUserAssignedIdentityCache(userAssignedIdentityARMGetCacheTTL),
 		}
 
 		err = syncer.SyncOnce(ctx, controllerutils.HCPClusterKey{
@@ -1445,5 +1404,233 @@ func TestFetchManagedIdentitiesInfoSyncer_SyncOnce(t *testing.T) {
 		require.Len(t, updated.Status.ManagedIdentityDetails, 1)
 		require.Contains(t, updated.Status.ManagedIdentityDetails, lowerControlPlaneOperatorIdentityResourceIDStr)
 		assert.Nil(t, updated.Spec.EarliestRecheckTimesByController[FetchManagedIdentitiesInfoControllerName])
+	})
+}
+
+// scriptedGetOutcome is one scripted ARM User Assigned Identities Get result.
+type scriptedGetOutcome struct {
+	response armmsi.UserAssignedIdentitiesClientGetResponse
+	err      error
+}
+
+// scriptedUserAssignedIdentitiesClient returns a scripted sequence of outcomes
+// per lowercased identity name and counts the Get calls it received.
+type scriptedUserAssignedIdentitiesClient struct {
+	outcomesByName map[string][]scriptedGetOutcome
+	callsByName    map[string]int
+}
+
+var _ azureclient.UserAssignedIdentitiesClient = (*scriptedUserAssignedIdentitiesClient)(nil)
+
+func (f *scriptedUserAssignedIdentitiesClient) Get(_ context.Context, _, name string, _ *armmsi.UserAssignedIdentitiesClientGetOptions) (armmsi.UserAssignedIdentitiesClientGetResponse, error) {
+	key := strings.ToLower(name)
+	if f.callsByName == nil {
+		f.callsByName = map[string]int{}
+	}
+	index := f.callsByName[key]
+	f.callsByName[key]++
+	outcomes := f.outcomesByName[key]
+	if index >= len(outcomes) {
+		return armmsi.UserAssignedIdentitiesClientGetResponse{}, fmt.Errorf("unexpected Get number %d for identity %s", index+1, name)
+	}
+	outcome := outcomes[index]
+	return outcome.response, outcome.err
+}
+
+func (f *scriptedUserAssignedIdentitiesClient) CreateOrUpdate(_ context.Context, _ string, _ string, _ armmsi.Identity, _ *armmsi.UserAssignedIdentitiesClientCreateOrUpdateOptions) (armmsi.UserAssignedIdentitiesClientCreateOrUpdateResponse, error) {
+	panic("CreateOrUpdate not implemented in scriptedUserAssignedIdentitiesClient")
+}
+
+func (f *scriptedUserAssignedIdentitiesClient) Delete(_ context.Context, _ string, _ string, _ *armmsi.UserAssignedIdentitiesClientDeleteOptions) (armmsi.UserAssignedIdentitiesClientDeleteResponse, error) {
+	panic("Delete not implemented in scriptedUserAssignedIdentitiesClient")
+}
+
+// newARMCacheTestSyncer returns a syncer with a real, empty ARM identity GET
+// cache whose SMI client builder always returns client. Entry expiry is
+// covered by TestUserAssignedIdentityCache_getCachedUserAssignedIdentity, so
+// these tests run well inside the TTL and need no clock control.
+func newARMCacheTestSyncer(t *testing.T, client azureclient.UserAssignedIdentitiesClient) *fetchManagedIdentitiesInfoSyncer {
+	t.Helper()
+	ctrl := gomock.NewController(t)
+	smiClientBuilder := azureclient.NewMockServiceManagedIdentityClientBuilder(ctrl)
+	smiClientBuilder.EXPECT().
+		UserAssignedIdentitiesClient(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+		Return(client, nil).
+		AnyTimes()
+	return &fetchManagedIdentitiesInfoSyncer{
+		smiClientBuilder:    smiClientBuilder,
+		armIdentityGetCache: newUserAssignedIdentityCache(userAssignedIdentityARMGetCacheTTL),
+	}
+}
+
+// TestFetchManagedIdentitiesInfoSyncer_getUserAssignedIdentity covers the
+// per-identity ARM read in isolation, without the cache. The TTL, key, and
+// copy semantics of the cache itself are covered by
+// TestUserAssignedIdentityCache_getCachedUserAssignedIdentity.
+func TestFetchManagedIdentitiesInfoSyncer_getUserAssignedIdentity(t *testing.T) {
+	t.Parallel()
+
+	dataPlaneOperatorName := strings.ToLower(metadataapi.Must(azcorearm.ParseResourceID(testDataPlaneOperatorResourceID)).Name)
+	identity := newTestIdentityToResolve(testDataPlaneOperatorResourceID, false, true, false)
+
+	testCases := []struct {
+		name string
+		// clientResult is what the ARM client returns for the identity.
+		clientResult scriptedGetOutcome
+		// want is the metadata the resolver must record either way.
+		want *coreapi.IdentityMetadataValue
+		// wantErrorSubstr is empty when the failure must not be accumulated.
+		wantErrorSubstr string
+	}{
+		{
+			name:         "a successful Get returns the metadata and no error",
+			clientResult: scriptedGetOutcome{response: newTestUserAssignedIdentitiesClientGetResponse("dp-arm-client", "dp-arm-principal", "dp-arm-tenant")},
+			want: &coreapi.IdentityMetadataValue{
+				ClientID:    ptr.To("dp-arm-client"),
+				PrincipalID: ptr.To("dp-arm-principal"),
+				TenantID:    ptr.To("dp-arm-tenant"),
+			},
+		},
+		{
+			name: "non-nil Properties with a nil field keeps existing semantics",
+			clientResult: scriptedGetOutcome{response: armmsi.UserAssignedIdentitiesClientGetResponse{
+				Identity: armmsi.Identity{Properties: &armmsi.UserAssignedIdentityProperties{ClientID: ptr.To("dp-arm-client")}},
+			}},
+			want: &coreapi.IdentityMetadataValue{ClientID: ptr.To("dp-arm-client")},
+		},
+		{
+			name:            "ResourceNotFound records a RetrievalError and is not accumulated",
+			clientResult:    scriptedGetOutcome{err: resourceNotFoundResponseError()},
+			want:            &coreapi.IdentityMetadataValue{RetrievalError: ptr.To("ResourceNotFound")},
+			wantErrorSubstr: "", // expect no error
+		},
+		{
+			name:            "a forbidden Get records a RetrievalError and is accumulated",
+			clientResult:    scriptedGetOutcome{err: errors.New("simulated 403 AuthorizationFailed")},
+			want:            &coreapi.IdentityMetadataValue{RetrievalError: ptr.To("simulated 403 AuthorizationFailed")},
+			wantErrorSubstr: "failed to get User Assigned Managed Identity",
+		},
+		{
+			name:            "a cancelled request records a RetrievalError and is accumulated",
+			clientResult:    scriptedGetOutcome{err: context.Canceled},
+			want:            &coreapi.IdentityMetadataValue{RetrievalError: ptr.To(context.Canceled.Error())},
+			wantErrorSubstr: "failed to get User Assigned Managed Identity",
+		},
+		{
+			name:            "nil Properties records a RetrievalError and is accumulated",
+			clientResult:    scriptedGetOutcome{response: armmsi.UserAssignedIdentitiesClientGetResponse{Identity: armmsi.Identity{}}},
+			want:            &coreapi.IdentityMetadataValue{RetrievalError: ptr.To("Properties is nil")},
+			wantErrorSubstr: "Properties is nil",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			client := &scriptedUserAssignedIdentitiesClient{outcomesByName: map[string][]scriptedGetOutcome{
+				dataPlaneOperatorName: {tc.clientResult},
+			}}
+			syncer := &fetchManagedIdentitiesInfoSyncer{}
+
+			got, err := syncer.getUserAssignedIdentity(context.Background(), client, identity)
+			if tc.wantErrorSubstr == "" {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErrorSubstr)
+			}
+			// The returned value is always non-nil, which is what lets the
+			// cache use a nil RetrievalError as its success signal.
+			require.NotNil(t, got)
+			assertIdentityMetadataValue(t, got, tc.want)
+			assert.Equal(t, 1, client.callsByName[dataPlaneOperatorName])
+		})
+	}
+}
+
+// TestFetchManagedIdentitiesInfoSyncer_resolveManagedIdentitiesMetadataFromARMUserAssignedIdentitiesAPI_caching
+// covers how the resolver uses the cache. The cache's own semantics are
+// covered by TestUserAssignedIdentityCache_getCachedUserAssignedIdentity.
+func TestFetchManagedIdentitiesInfoSyncer_resolveManagedIdentitiesMetadataFromARMUserAssignedIdentitiesAPI_caching(t *testing.T) {
+	t.Parallel()
+
+	lowerDataPlaneOperatorIdentityResourceIDStr := strings.ToLower(testDataPlaneOperatorResourceID)
+	lowerControlPlaneOperatorIdentityResourceIDStr := strings.ToLower(testControlPlaneOperatorIdentityResourceID)
+	dataPlaneOperatorName := strings.ToLower(metadataapi.Must(azcorearm.ParseResourceID(testDataPlaneOperatorResourceID)).Name)
+	controlPlaneOperatorName := strings.ToLower(metadataapi.Must(azcorearm.ParseResourceID(testControlPlaneOperatorIdentityResourceID)).Name)
+	dataPlaneOnly := map[string]*identityToResolve{
+		lowerDataPlaneOperatorIdentityResourceIDStr: newTestIdentityToResolve(testDataPlaneOperatorResourceID, false, true, false),
+	}
+	dataPlaneResponse := newTestUserAssignedIdentitiesClientGetResponse("dp-arm-client", "dp-arm-principal", "dp-arm-tenant")
+	dataPlaneWant := map[string]*coreapi.IdentityMetadataValue{
+		lowerDataPlaneOperatorIdentityResourceIDStr: {
+			ClientID:    ptr.To("dp-arm-client"),
+			PrincipalID: ptr.To("dp-arm-principal"),
+			TenantID:    ptr.To("dp-arm-tenant"),
+		},
+	}
+
+	t.Run("a successful Get is reused by a later pass", func(t *testing.T) {
+		t.Parallel()
+		client := &scriptedUserAssignedIdentitiesClient{outcomesByName: map[string][]scriptedGetOutcome{
+			dataPlaneOperatorName: {{response: dataPlaneResponse}},
+		}}
+		syncer := newARMCacheTestSyncer(t, client)
+		cluster := newTestClusterForManagedIdentities()
+
+		for range 2 {
+			got, errs := syncer.resolveManagedIdentitiesMetadataFromARMUserAssignedIdentitiesAPI(context.Background(), cluster, dataPlaneOnly)
+			assert.Empty(t, errs)
+			assertIdentityMetadataValues(t, got, dataPlaneWant)
+		}
+		assert.Equal(t, 1, client.callsByName[dataPlaneOperatorName])
+	})
+
+	t.Run("a failing GET is handled properly; a subsequent successful GET clears the error", func(t *testing.T) {
+		t.Parallel()
+		// One identity succeeds while a peer fails in the same pass, so the
+		// pass has to keep the successful read and still report the failure.
+		client := &scriptedUserAssignedIdentitiesClient{outcomesByName: map[string][]scriptedGetOutcome{
+			dataPlaneOperatorName: {{response: dataPlaneResponse}},
+			controlPlaneOperatorName: {
+				{err: errors.New("simulated azure Get failure")},
+				{response: newTestUserAssignedIdentitiesClientGetResponse("op-arm-client", "op-arm-principal", "op-arm-tenant")},
+			},
+		}}
+		syncer := newARMCacheTestSyncer(t, client)
+		cluster := newTestClusterForManagedIdentities()
+		desiredIdentities := map[string]*identityToResolve{
+			lowerDataPlaneOperatorIdentityResourceIDStr:    newTestIdentityToResolve(testDataPlaneOperatorResourceID, false, true, false),
+			lowerControlPlaneOperatorIdentityResourceIDStr: newTestIdentityToResolve(testControlPlaneOperatorIdentityResourceID, true, false, false),
+		}
+		resolvedControlPlaneOperator := &coreapi.IdentityMetadataValue{
+			ClientID:    ptr.To("op-arm-client"),
+			PrincipalID: ptr.To("op-arm-principal"),
+			TenantID:    ptr.To("op-arm-tenant"),
+		}
+
+		// The failure is recorded as a RetrievalError and accumulated, while
+		// the peer that succeeded is resolved and cached.
+		got, errs := syncer.resolveManagedIdentitiesMetadataFromARMUserAssignedIdentitiesAPI(context.Background(), cluster, desiredIdentities)
+		assertErrorsContainSubstringsInAnyOrder(t, errs, []string{"failed to get User Assigned Managed Identity"})
+		assertIdentityMetadataValues(t, got, map[string]*coreapi.IdentityMetadataValue{
+			lowerDataPlaneOperatorIdentityResourceIDStr:    dataPlaneWant[lowerDataPlaneOperatorIdentityResourceIDStr],
+			lowerControlPlaneOperatorIdentityResourceIDStr: {RetrievalError: ptr.To("simulated azure Get failure")},
+		})
+		assert.Equal(t, 1, client.callsByName[dataPlaneOperatorName])
+		assert.Equal(t, 1, client.callsByName[controlPlaneOperatorName])
+
+		// The retry resolves both identities: the failure is retried without
+		// waiting for a TTL and its metadata replaces the RetrievalError,
+		// while the peer that already succeeded is served from the cache.
+		got, errs = syncer.resolveManagedIdentitiesMetadataFromARMUserAssignedIdentitiesAPI(context.Background(), cluster, desiredIdentities)
+		assert.Empty(t, errs)
+		assertIdentityMetadataValues(t, got, map[string]*coreapi.IdentityMetadataValue{
+			lowerDataPlaneOperatorIdentityResourceIDStr:    dataPlaneWant[lowerDataPlaneOperatorIdentityResourceIDStr],
+			lowerControlPlaneOperatorIdentityResourceIDStr: resolvedControlPlaneOperator,
+		})
+		require.Nil(t, got[lowerControlPlaneOperatorIdentityResourceIDStr].RetrievalError)
+		assert.Equal(t, 1, client.callsByName[dataPlaneOperatorName])
+		assert.Equal(t, 2, client.callsByName[controlPlaneOperatorName])
 	})
 }
