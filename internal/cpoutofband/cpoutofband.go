@@ -73,6 +73,10 @@ var defaultOutOfBandControlPlaneReleaseImages = map[string]string{
 	"4.21.44-assembly.art2026112601": fmt.Sprintf("%s@sha256:602d24fc2a8ef87352fc41451494154f9aa181b63d4021453e120f0c0115c788", ocpReleaseImagesPrivRepository),
 	"4.22.24-assembly.art2026112601": fmt.Sprintf("%s@sha256:4dc7804bbe229fd61ba2ba9a48e5e357388dbd677b85cafd1b8c338ad7105e4c", ocpReleaseImagesPrivRepository),
 	"5.0.3-assembly.art2026112601":   fmt.Sprintf("%s@sha256:dbc142f82958cf166067e380dad93d410313c54bb266cbdeeae03b1e6c4d9122", ocpReleaseImagesPrivRepository),
+	"4.20.48-assembly.art2026120101": fmt.Sprintf("%s@sha256:c68b5bb5be9d0ec3cd5731dd52cba82485b76e4a4addd63ef0c093732cb40c6f", ocpReleaseImagesPrivRepository),
+	"4.21.44-assembly.art2026120101": fmt.Sprintf("%s@sha256:f524fad3fed294a0c3585ceab3dc5a9dd0c665759497ab8376a729e9531717b1", ocpReleaseImagesPrivRepository),
+	"4.22.24-assembly.art2026120101": fmt.Sprintf("%s@sha256:9eb4cb277de7927feeab273a8bcc8fdec4893ca89353357a809f35a28936052e", ocpReleaseImagesPrivRepository),
+	"5.0.3-assembly.art2026120101":   fmt.Sprintf("%s@sha256:c512255489cb3e78d90c6e62fd23680f90551a128920b9ce15ffbf44273c55d3", ocpReleaseImagesPrivRepository),
 }
 
 var (
