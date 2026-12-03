@@ -1,0 +1,898 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "/static/d/schema/52/tile.json",
+    "meta": { "schema_version": "52", "json_filename": "tile.json" },
+    "title": "Tiles schema",
+    "type": "object",
+    "properties": {
+        "tile": {
+            "type": "object",
+            "properties": {
+                "id": { "$ref": "dashboard.json#/$defs/uuid" },
+                "title": { "type": "string" },
+                "hideTitle": {
+                    "type": "boolean",
+                    "description": "If true, tile title will be hidden",
+                    "errorMessage": { "type": "\"tiles.hideTitle\" is expected to be a boolean (true or false)" }
+                },
+                "description": {
+                    "type": "string",
+                    "description": "The tile description",
+                    "errorMessage": { "type": "Expected to be a string" }
+                },
+                "layout": {
+                    "type": "object",
+                    "properties": {
+                        "x": {
+                            "type": "number",
+                            "description": "The x position of the tile",
+                            "minimum": 0,
+                            "examples": [0],
+                            "errorMessage": { "type": "\"tiles.layout.x\" is expected to be a number >= 0" }
+                        },
+                        "y": {
+                            "type": "number",
+                            "description": "The y position of the tile",
+                            "minimum": 0,
+                            "examples": [1],
+                            "errorMessage": { "type": "\"tiles.layout.y\" is expected to be a number >= 0" }
+                        },
+                        "width": {
+                            "type": "number",
+                            "description": "How wide the tile is",
+                            "minimum": 2,
+                            "examples": [4],
+                            "errorMessage": { "type": "\"tiles.layout.width\" is expected to be a number >= 2" }
+                        },
+                        "height": {
+                            "type": "number",
+                            "description": "How tall the tile is",
+                            "minimum": 1,
+                            "examples": [6],
+                            "errorMessage": { "type": "\"tiles.layout.height\" is expected to be a number >= 1" }
+                        }
+                    },
+                    "required": ["x", "y", "width", "height"],
+                    "errorMessage": {
+                        "type": "`tiles.layout` needs to be an object with the following properties: [\"x\", \"y\", \"width\", \"height\"]",
+                        "required": "`tiles.layout` requires all the following properties to be defined: [\"x\", \"y\", \"width\", \"height\"]"
+                    }
+                },
+                "pageId": { "$ref": "dashboard.json#/$defs/uuid" },
+                "visualType": {
+                    "type": "string",
+                    "description": "The type of visual used for the tile (e.g. `line` or `pie`, etc.)",
+                    "errorMessage": { "type": "Expected to be a string" }
+                },
+                "visualOptions": {
+                    "type": "object",
+                    "description": "Visual options for the tile",
+                    "properties": {
+                        "colorRulesDisabled": {
+                            "type": "boolean",
+                            "description": "Is the color rules disabled?",
+                            "errorMessage": {
+                                "type": "\"tiles.visualOptions.colorRulesDisabled\" is expected to be a boolean (true or false)"
+                            }
+                        },
+                        "crossFilter": {
+                            "type": "array",
+                            "description": "Cross-filtering for the tile",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "interaction": {
+                                        "type": "string",
+                                        "description": "The interaction of the dimension",
+                                        "examples": ["column"],
+                                        "errorMessage": { "type": "Expected to be a string" }
+                                    },
+                                    "property": {
+                                        "type": "string",
+                                        "description": "The property of the dimension",
+                                        "examples": ["timestamp"],
+                                        "errorMessage": { "type": "Expected to be a string" }
+                                    },
+                                    "parameterId": { "$ref": "dashboard.json#/$defs/uuid" },
+                                    "disabled": {
+                                        "type": "boolean",
+                                        "errorMessage": {
+                                            "type": "\"tiles.visualOptions.crossFilter.disabled\" is expected to be a boolean (true or false)"
+                                        }
+                                    }
+                                },
+                                "errorMessage": {
+                                    "type": "\"tiles.visualOptions.crossFilter\" is expected to be a object"
+                                }
+                            },
+                            "examples": [
+                                [
+                                    {
+                                        "interaction": "column",
+                                        "property": "timestamp",
+                                        "parameterId": "55743aeb-468f-4db3-aa26-4c4b298f0353"
+                                    }
+                                ]
+                            ]
+                        },
+                        "colorRules": {
+                            "type": "array",
+                            "description": "Rules for coloring parts of the visual. For example, you might color a row red if a value in it is below 50.",
+                            "items": { "$ref": "#/$defs/colorRule" }
+                        },
+                        "crossFilterDisabled": {
+                            "type": "boolean",
+                            "description": "Is cross-filter disabled?",
+                            "errorMessage": {
+                                "type": "\"tiles.visualOptions.crossFilterDisabled\" is expected to be a boolean (true or false)"
+                            }
+                        },
+                        "drillthrough": {
+                            "type": "array",
+                            "description": "Drillthrough for the tile",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "pairs": {
+                                        "type": "array",
+                                        "description": "An array of property and parameterId pairs for this specific drillthrough",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "property": {
+                                                    "type": "string",
+                                                    "description": "The property of the dimension",
+                                                    "examples": ["timestamp"],
+                                                    "errorMessage": { "type": "Expected to be a string" }
+                                                },
+                                                "parameterId": { "$ref": "dashboard.json#/$defs/uuid" }
+                                            }
+                                        },
+                                        "examples": [
+                                            [
+                                                {
+                                                    "property": "startTime",
+                                                    "parameterId": "55743aeb-468f-4db3-aa26-4c4b298f0353"
+                                                },
+                                                {
+                                                    "property": "birthMonth",
+                                                    "parameterId": "11453aeb-468f-4db3-aa26-4c4b298f9857"
+                                                }
+                                            ]
+                                        ]
+                                    },
+                                    "destinationPages": {
+                                        "type": "array",
+                                        "description": "An array of page IDs that are destinations for the drillthrough.",
+                                        "items": { "type": "string", "format": "uuid" },
+                                        "uniqueItems": true,
+                                        "errorMessage": {
+                                            "format": "Needs to follow the UUID format as defined by RFC 4122 (https://datatracker.ietf.org/doc/html/rfc4122). Example: 3e4666bf-d5e5-4aa7-b8ce-cefe41c7568a"
+                                        }
+                                    },
+                                    "notes": {
+                                        "type": "string",
+                                        "description": "Any notes you would like to associate with the drill through config.",
+                                        "errorMessage": { "type": "Expected to be a string" }
+                                    },
+                                    "disabled": {
+                                        "type": "boolean",
+                                        "errorMessage": {
+                                            "type": "\"tiles.visualOptions.drillthrough.disabled\" is expected to be a boolean (true or false)"
+                                        }
+                                    }
+                                },
+                                "errorMessage": {
+                                    "type": "\"tiles.visualOptions.drillthrough\" is expected to be a object"
+                                }
+                            },
+                            "examples": [
+                                [
+                                    {
+                                        "notes": "Date drillthrough",
+                                        "pairs": [
+                                            {
+                                                "property": "startTime",
+                                                "parameterId": "55743aeb-468f-4db3-aa26-4c4b298f0353"
+                                            },
+                                            {
+                                                "property": "birthMonth",
+                                                "parameterId": "11453aeb-468f-4db3-aa26-4c4b298f9857"
+                                            }
+                                        ],
+                                        "destinationPages": {
+                                            "kind": "selection",
+                                            "pageIds": [
+                                                "99993aeb-898b-3zb3-aa26-4c4b298f8867",
+                                                "15789aeb-818b-3zb0-re26-4c4b298z5567"
+                                            ]
+                                        }
+                                    },
+                                    {
+                                        "notes": "Date drillthrough",
+                                        "pairs": [
+                                            {
+                                                "property": "startTime",
+                                                "parameterId": "55743aeb-468f-4db3-aa26-4c4b298f0353"
+                                            },
+                                            {
+                                                "property": "birthMonth",
+                                                "parameterId": "11453aeb-468f-4db3-aa26-4c4b298f9857"
+                                            }
+                                        ],
+                                        "destinationPages": { "kind": "all" }
+                                    }
+                                ]
+                            ]
+                        },
+                        "drillthroughDisabled": {
+                            "type": "boolean",
+                            "description": "Is drillthrough disabled?",
+                            "errorMessage": {
+                                "type": "\"tiles.visualOptions.drillthroughDisabled\" is expected to be a boolean (true or false)"
+                            }
+                        },
+                        "heatMap__dataColumn": {
+                            "type": ["string", "null"],
+                            "nullable": true,
+                            "description": "heat map - data column"
+                        },
+                        "heatMap__colorPaletteKey": {
+                            "description": "Color palette theme key used against the heat map visual",
+                            "enum": ["blue", "green", "purple", "orange", "pink", "yellow"]
+                        },
+                        "hideDataLabels": {
+                            "type": "boolean",
+                            "description": "Are the data labels hidden?",
+                            "errorMessage": {
+                                "type": "\"tiles.visualOptions.hideDataLabels\" is expected to be a boolean (true or false)"
+                            }
+                        },
+                        "hideLegend": {
+                            "type": "boolean",
+                            "description": "Is this legend hidden?",
+                            "errorMessage": {
+                                "type": "\"tiles.visualOptions.hideLegend\" is expected to be a boolean (true or false)"
+                            }
+                        },
+                        "horizontalLine": {
+                            "type": "string",
+                            "description": "horizontal line",
+                            "errorMessage": { "type": "Expected to be a string" }
+                        },
+                        "legendLocation": {
+                            "type": "string",
+                            "description": "The location the legend is positioned",
+                            "enum": ["bottom", "left", "right"],
+                            "errorMessage": {
+                                "type": "\"tiles.visualOptions.legendLocation\" is an Enum and expects one of the following values: [\"bottom\", \"left\", \"right\"]"
+                            }
+                        },
+                        "line__hidePinpointTooltips": {
+                            "type": "boolean",
+                            "description": "Should show/hide line specific indications (pinpoint) on the line",
+                            "errorMessage": {
+                                "type": "\"tiles.visualOptions.line__hidePinpointTooltips\" is expected to be a boolean (true or false)"
+                            }
+                        },
+                        "map__bubbleFormat": {
+                            "type": "string",
+                            "description": "The type of map bubble",
+                            "enum": ["dot", "bubble", "heatmap", "pieChart"],
+                            "errorMessage": {
+                                "type": "\"tiles.visualOptions.map__bubbleFormat\" is an Enum and expects one of the following values: [\"dot\", \"bubble\", \"heatmap\", \"pieChart\"]"
+                            }
+                        },
+                        "map__latitudeColumn": {
+                            "type": ["string", "null"],
+                            "nullable": true,
+                            "description": "The latitude column"
+                        },
+                        "map__longitudeColumn": {
+                            "type": ["string", "null"],
+                            "nullable": true,
+                            "description": "The longitude column"
+                        },
+                        "map__minBubbleSizeColumn": {
+                            "type": ["string", "null"],
+                            "nullable": true,
+                            "description": "The minimum bubble size per column"
+                        },
+                        "multiStat__displayOrientation": {
+                            "type": "string",
+                            "description": "The orientation of the multi stat tile. Vertical = single column. Horizontal = single row.",
+                            "enum": ["vertical", "horizontal"],
+                            "errorMessage": {
+                                "type": "\"tiles.visualOptions.multiStat__displayOrientation\" is an Enum and expects one of the following values: [\"vertical\", \"horizontal\"]"
+                            }
+                        },
+                        "multiStat__labelColumn": {
+                            "type": ["string", "null"],
+                            "nullable": true,
+                            "description": "The label column"
+                        },
+                        "multiStat__slot": {
+                            "type": "object",
+                            "properties": {
+                                "height": {
+                                    "type": "number",
+                                    "description": "The height of the multi stat",
+                                    "errorMessage": {
+                                        "type": "\"tiles.visualOptions.multiStat__slot.height\" is expected to be a number"
+                                    }
+                                },
+                                "width": {
+                                    "type": "number",
+                                    "description": "The width of the multi stat",
+                                    "errorMessage": {
+                                        "type": "\"tiles.visualOptions.multiStat__slot.width\" is expected to be a number"
+                                    }
+                                }
+                            },
+                            "required": ["height", "width"],
+                            "errorMessage": {
+                                "required": "\"tiles.visualOptions.multiStat__slot\" requires the following properties to be defined: [\"height\", \"width\"]"
+                            }
+                        },
+                        "multiStat__textSize": {
+                            "type": "string",
+                            "description": "The text size for multi stat",
+                            "enum": ["auto", "large", "small"],
+                            "errorMessage": {
+                                "type": "\"tiles.visualOptions.multiStat__textSize\" is an Enum and expects one of the following values: [\"auto\", \"large\", \"small\"]"
+                            }
+                        },
+                        "multiStat__valueColumn": {
+                            "type": ["string", "null"],
+                            "nullable": true,
+                            "description": "The value column"
+                        },
+                        "multipleYAxes": {
+                            "type": "object",
+                            "properties": {
+                                "base": {
+                                    "type": "object",
+                                    "description": "The base y-axis config",
+                                    "properties": {
+                                        "id": {
+                                            "anyOf": [
+                                                { "type": "string", "const": "-1" },
+                                                { "type": "string", "format": "uuid" }
+                                            ],
+                                            "description": "The id for the axes",
+                                            "errorMessage": { "type": "Expected to be a string" }
+                                        },
+                                        "columns": {
+                                            "type": "array",
+                                            "description": "`columns` property is only for the multiple y axes. For the base y axis this property is empty array.",
+                                            "items": { "type": "string" },
+                                            "errorMessage": { "type": "Expected to be an array of strings" },
+                                            "default": []
+                                        },
+                                        "label": {
+                                            "type": "string",
+                                            "description": "The label for the axes",
+                                            "errorMessage": { "type": "Expected to be a string" }
+                                        },
+                                        "yAxisMinimumValue": {
+                                            "type": ["number", "null"],
+                                            "nullable": true,
+                                            "description": "The minimum value. Can be \"null\"",
+                                            "errorMessage": {
+                                                "type": "\"tiles.visualOptions.multipleYAxes.base.yAxisMinimumValue\" is expected to be one of: [\"number\", \"null\"]"
+                                            }
+                                        },
+                                        "yAxisMaximumValue": {
+                                            "type": ["number", "null"],
+                                            "nullable": true,
+                                            "description": "The maximum value",
+                                            "errorMessage": {
+                                                "type": "\"tiles.visualOptions.multipleYAxes.base.yAxisMaximumValue\" is expected to be one of: [\"number\", \"null\"]"
+                                            }
+                                        },
+                                        "yAxisScale": {
+                                            "type": "string",
+                                            "description": "The type of axis scale (e.g. `linear` or `log`)",
+                                            "enum": ["linear", "log"],
+                                            "errorMessage": {
+                                                "type": "\"tiles.visualOptions.multipleYAxes.base.yAxisMaximumValue\" is an Enum and expects one of the following values: [\"linear\", \"log\"]"
+                                            }
+                                        },
+                                        "horizontalLines": {
+                                            "type": "array",
+                                            "description": "An array of horizontal lines",
+                                            "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "id": { "$ref": "dashboard.json#/$defs/uuid" },
+                                                    "value": {
+                                                        "type": ["number", "null"],
+                                                        "nullable": true,
+                                                        "description": "The value for the horizontal line",
+                                                        "errorMessage": {
+                                                            "type": "\"tiles.visualOptions.multipleYAxes.base.horizontalLines.value\" is expected to be one of: \"number\" or \"null\""
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            "errorMessage": {
+                                                "type": "\"tiles.visualOptions.multipleYAxes.base.horizontalLines\" is expected to be an array of: { id: string; value: number | null }"
+                                            }
+                                        }
+                                    },
+                                    "required": [
+                                        "id",
+                                        "columns",
+                                        "label",
+                                        "yAxisMinimumValue",
+                                        "yAxisMaximumValue",
+                                        "yAxisScale",
+                                        "horizontalLines"
+                                    ],
+                                    "errorMessage": {
+                                        "required": "\"tiles.visualOptions.multipleYAxes.base\" requires the following properties to be defined: [\"id\", \"columns\", \"label\", \"yAxisMinimumValue\", \"yAxisMaximumValue\", \"yAxisScale\", \"horizontalLine\", \"horizontalLines\"]"
+                                    }
+                                },
+                                "additional": {
+                                    "type": "array",
+                                    "description": "The additional y-axis config",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "id": {
+                                                "anyOf": [
+                                                    { "type": "string", "const": "-1" },
+                                                    { "type": "string", "format": "uuid" }
+                                                ],
+                                                "description": "The id for the axes",
+                                                "errorMessage": { "type": "Expected to be a string" }
+                                            },
+                                            "columns": {
+                                                "type": "array",
+                                                "description": "`columns` property is only for the multiple y axes. For the additional y axis this property is empty array.",
+                                                "items": { "type": "string" },
+                                                "errorMessage": { "type": "Expected to be an array of strings" },
+                                                "default": []
+                                            },
+                                            "label": {
+                                                "type": "string",
+                                                "description": "The label for the axes",
+                                                "errorMessage": { "type": "Expected to be a string" }
+                                            },
+                                            "yAxisMinimumValue": {
+                                                "type": ["number", "null"],
+                                                "nullable": true,
+                                                "description": "The minimum value. Can be \"null\"",
+                                                "errorMessage": {
+                                                    "type": "\"tiles.visualOptions.multipleYAxes.additional.yAxisMinimumValue\" is expected to be one of: [\"number\", \"null\"]"
+                                                }
+                                            },
+                                            "yAxisMaximumValue": {
+                                                "type": ["number", "null"],
+                                                "nullable": true,
+                                                "description": "The maximum value",
+                                                "errorMessage": {
+                                                    "type": "\"tiles.visualOptions.multipleYAxes.additional.yAxisMaximumValue\" is expected to be one of: [\"number\", \"null\"]"
+                                                }
+                                            },
+                                            "yAxisScale": {
+                                                "type": "string",
+                                                "description": "The type of axis scale (e.g. `linear` or `log`)",
+                                                "enum": ["linear", "log"],
+                                                "errorMessage": {
+                                                    "type": "\"tiles.visualOptions.multipleYAxes.additional.yAxisMaximumValue\" is an Enum and expects one of the following values: [\"linear\", \"log\"]"
+                                                }
+                                            },
+                                            "horizontalLines": {
+                                                "type": "array",
+                                                "description": "An array of horizontal lines",
+                                                "items": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "id": { "$ref": "dashboard.json#/$defs/uuid" },
+                                                        "value": {
+                                                            "type": ["number", "null"],
+                                                            "nullable": true,
+                                                            "description": "The value for the horizontal line",
+                                                            "errorMessage": {
+                                                                "type": "\"tiles.visualOptions.multipleYAxes.additional.horizontalLines.value\" is expected to be one of: \"number\" or \"null\""
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                "errorMessage": {
+                                                    "type": "\"tiles.visualOptions.multipleYAxes.additional.horizontalLines\" is expected to be an array of: { id: string; value: number | null }"
+                                                }
+                                            }
+                                        },
+                                        "required": [
+                                            "id",
+                                            "columns",
+                                            "label",
+                                            "yAxisMinimumValue",
+                                            "yAxisMaximumValue",
+                                            "yAxisScale",
+                                            "horizontalLines"
+                                        ],
+                                        "errorMessage": {
+                                            "required": "\"tiles.visualOptions.multipleYAxes.additional\" requires the following properties to be defined: [\"id\", \"columns\", \"label\", \"yAxisMinimumValue\", \"yAxisMaximumValue\", \"yAxisScale\", \"horizontalLines\"]"
+                                        }
+                                    }
+                                },
+                                "showMultiplePanels": {
+                                    "type": "boolean",
+                                    "description": "Show each additional Y-Axis in a separate panel",
+                                    "errorMessage": {
+                                        "type": "\"tiles.visualOptions.multipleYAxes.showMultiplePanels\" is expected to be a boolean (true or false)"
+                                    }
+                                }
+                            },
+                            "required": ["additional", "base", "showMultiplePanels"],
+                            "errorMessage": {
+                                "required": "\"tiles.visualOptions.multipleYAxes.additional\" requires the following properties to be defined: [\"additional\", \"base\"]"
+                            }
+                        },
+                        "seriesColumns": {
+                            "type": ["array", "null"],
+                            "nullable": true,
+                            "items": { "type": "string" },
+                            "description": "The columns used for the series"
+                        },
+                        "table__enableRenderLinks": {
+                            "type": "boolean",
+                            "description": "Should we render clickable links in table columns if the text is a valid URL?",
+                            "errorMessage": {
+                                "type": "\"tiles.visualOptions.table__enableRenderLinks\" is expected to be a boolean (true or false)"
+                            }
+                        },
+                        "table__renderLinks": {
+                            "type": "array",
+                            "description": "An array of column pairs to render links for",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "urlColumn": {
+                                        "type": "string",
+                                        "description": "The column we treat as the URL for the link (e.g. https://microsoft.com)."
+                                    },
+                                    "displayColumn": {
+                                        "type": "string",
+                                        "description": "Optional. When defined as a `string`, we wrap the `displayColumn` with the link from `urlColumn`. When missing, we render the link defined on `urlColumn`."
+                                    },
+                                    "disabled": {
+                                        "type": "boolean",
+                                        "description": "This specific render link pair is disabled and not applied to the table visual."
+                                    }
+                                },
+                                "required": ["urlColumn", "disabled"],
+                                "additionalProperties": false
+                            },
+                            "errorMessage": {
+                                "type": "\"tiles.visualOptions.table__renderLinks\" is expected to be an array of: object"
+                            }
+                        },
+                        "verticalLine": {
+                            "type": "string",
+                            "description": "vertical line",
+                            "errorMessage": { "type": "Expected to be a string" }
+                        },
+                        "xAxisScale": {
+                            "type": "string",
+                            "description": "The type of scale used for the x-axis",
+                            "enum": ["linear", "log"],
+                            "errorMessage": {
+                                "type": "\"tiles.visualOptions.xAxisScale\" is an Enum and expects one of the following values: [\"linear\", \"log\"]"
+                            }
+                        },
+                        "xColumn": { "type": ["string", "null"], "nullable": true, "description": "The x column" },
+                        "xColumnTitle": {
+                            "type": "string",
+                            "description": "The column title for the x-axis",
+                            "errorMessage": { "type": "Expected to be a string" }
+                        },
+                        "yAxisMaximumValue": {
+                            "type": ["number", "null"],
+                            "nullable": true,
+                            "description": "The y-axis maximum value"
+                        },
+                        "yAxisMinimumValue": {
+                            "type": ["number", "null"],
+                            "nullable": true,
+                            "description": "The y-axis minimum value"
+                        },
+                        "yAxisRight": {
+                            "type": "boolean",
+                            "description": "Is the y-axis positioned on the right?",
+                            "errorMessage": {
+                                "type": "\"tiles.visualOptions.yAxisRight\" is expected to be a boolean (true or false)"
+                            }
+                        },
+                        "yAxisScale": {
+                            "type": "string",
+                            "description": "The type of scale used for the y-axis",
+                            "enum": ["linear", "log"],
+                            "errorMessage": {
+                                "type": "\"tiles.visualOptions.yAxisScale\" is an Enum and expects one of the following values: [\"linear\", \"log\"]"
+                            }
+                        },
+                        "yColumn": { "type": ["string", "null"], "nullable": true, "description": "The y column" },
+                        "yColumnTitle": {
+                            "type": "string",
+                            "description": "The column title for the y-axis",
+                            "errorMessage": { "type": "Expected to be a string" }
+                        },
+                        "yColumns": {
+                            "type": ["array", "null"],
+                            "nullable": true,
+                            "items": { "type": "string" },
+                            "description": "The y columns"
+                        },
+                        "labelDisabled": {
+                            "type": "boolean",
+                            "description": "Disable/Enable the label display options"
+                        },
+                        "tooltipDisabled": {
+                            "type": "boolean",
+                            "description": "Disable/Enable the tooltip display options"
+                        },
+                        "pie__label": {
+                            "type": "array",
+                            "description": "Label display options for the pie chart",
+                            "items": { "type": "string", "enum": ["name", "percentage", "value"] }
+                        },
+                        "pie__tooltip": {
+                            "type": "array",
+                            "description": "Tooltip display options for the pie chart",
+                            "items": { "type": "string", "enum": ["name", "percentage", "value"] }
+                        },
+                        "pie__orderBy": {
+                            "type": "string",
+                            "description": "Order by display options for the pie chart",
+                            "enum": ["none", "name", "size"]
+                        },
+                        "pie__kind": {
+                            "type": "string",
+                            "description": "Kind of the pie chart - pie or donut",
+                            "enum": ["pie", "donut"]
+                        },
+                        "plotly__version": {
+                            "type": "string",
+                            "description": "The major version of PlotlyJS the visual is rendered with",
+                            "enum": ["2"]
+                        }
+                    },
+                    "errorMessage": { "type": "`tiles.visualOptions` expects to be an \"object\"" }
+                }
+            },
+            "required": ["id", "title", "layout", "pageId", "visualType", "visualOptions"],
+            "errorMessage": {
+                "required": "`tiles` requires the following properties to be defined on each entry: [\"id\", \"title\", \"layout\", \"pageId\", \"visualType\", \"usedParamVariables\", \"visualOptions\"]"
+            },
+            "if": { "properties": { "visualType": { "const": "markdownCard" } } },
+            "then": {
+                "properties": {
+                    "layout": {
+                        "type": "object",
+                        "properties": {
+                            "width": {
+                                "type": "number",
+                                "description": "How wide the tile is",
+                                "minimum": 2,
+                                "examples": [2],
+                                "errorMessage": { "type": "\"tiles.layout.width\" is expected to be a number >= 2" }
+                            },
+                            "height": {
+                                "type": "number",
+                                "description": "How tall the tile is",
+                                "minimum": 1,
+                                "examples": [1],
+                                "errorMessage": { "type": "\"tiles.layout.height\" is expected to be a number >= 1" }
+                            }
+                        }
+                    },
+                    "markdownText": { "type": "string" }
+                },
+                "required": ["markdownText"]
+            },
+            "else": { "properties": { "queryRef": { "$ref": "query.json#/$defs/queryRef" } }, "required": ["queryRef"] }
+        }
+    },
+    "required": ["tile"],
+    "$defs": {
+        "colorRule": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "The UUID of color rule",
+                    "format": "uuid",
+                    "examples": ["ff1b7293-2ea2-46d2-90cb-6c7061b6a084"],
+                    "errorMessage": {
+                        "type": "Needs to follow the UUID format as defined by RFC 4122 (https://datatracker.ietf.org/doc/html/rfc4122). Example: 3e4666bf-d5e5-4aa7-b8ce-cefe41c7568a"
+                    }
+                },
+                "ruleName": { "type": "string", "description": "The name of the rule" },
+                "applyTo": {
+                    "enum": ["cells", "rows"],
+                    "description": "Wether to apply the rule to cells or to the entire row"
+                },
+                "visualType": { "type": "string" },
+                "ruleType": {
+                    "description": "Defines if the rule is coloring by value or by conditions",
+                    "enum": ["colorByValue", "colorByCondition"]
+                }
+            },
+            "required": ["id", "ruleName", "applyTo", "visualType", "ruleType"],
+            "unevaluatedProperties": false,
+            "errorMessage": {
+                "required": "\"tiles.visualOptions.colorRules\" requires the following properties to be defined: [\"id\", \"ruleType\"]"
+            },
+            "allOf": [
+                {
+                    "if": { "properties": { "ruleType": { "const": "colorByValue" } } },
+                    "then": {
+                        "properties": {
+                            "column": {
+                                "type": ["string", "null"],
+                                "nullable": true,
+                                "description": "The name of the column when using Color By Value"
+                            },
+                            "themeName": {
+                                "type": ["string", "null"],
+                                "enum": [null, "traffic-lights", "cold", "warm", "blue", "red", "yellow"],
+                                "description": "The name of the theme when using 'color by value'",
+                                "nullable": true,
+                                "errorMessage": {
+                                    "type": "\"tiles.visualOptions.colorRules.themeName\" is an Enum and expects one of the following values: [\"traffic-lights\", \"cold\", \"warm\", \"blue\", \"red\", \"yellow\"]"
+                                }
+                            },
+                            "maxValue": {
+                                "type": ["string", "null"],
+                                "nullable": true,
+                                "description": "The maximum value of a column if using 'color by value'"
+                            },
+                            "minValue": {
+                                "type": ["string", "null"],
+                                "nullable": true,
+                                "description": "The minimum value of a column if using 'color by value'"
+                            },
+                            "reverseTheme": {
+                                "type": "boolean",
+                                "description": "An option to reverse the theme colors palette"
+                            }
+                        },
+                        "required": ["column", "themeName", "maxValue", "minValue", "reverseTheme"]
+                    }
+                },
+                {
+                    "if": { "properties": { "ruleType": { "const": "colorByCondition" } } },
+                    "then": {
+                        "properties": {
+                            "chainingOperator": {
+                                "enum": ["and", "or"],
+                                "description": "Either to chain this rule with and 'and' or an 'or' operator"
+                            },
+                            "colorStyle": {
+                                "enum": ["light", "bold"],
+                                "description": "The color style (e.g. `light` or `bold)",
+                                "errorMessage": {
+                                    "type": "\"tiles.visualOptions.colorStyles\" is an Enum and expects one of the following values: [\"light\", \"bold\"]"
+                                }
+                            },
+                            "applyToColumn": {
+                                "type": ["string", "null"],
+                                "nullable": true,
+                                "description": "The column we want to color"
+                            },
+                            "conditions": {
+                                "type": "array",
+                                "description": "The conditions for the color rule (e.g. `>=` or `==`)",
+                                "maxItems": 2,
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "column": {
+                                            "type": ["string", "null"],
+                                            "nullable": true,
+                                            "description": "The column we want to check the condition on"
+                                        },
+                                        "operator": {
+                                            "enum": [">", ">=", "<", "<=", "==", "!=", "between"],
+                                            "description": "The sign of comparison for the operator",
+                                            "errorMessage": {
+                                                "required": "\"tiles.visualOptions.colorRules.conditions\" is an Enum and expects one of the following values: [\">\", \">=\", \"<\", \"<=\", \"==\", \"between\"]"
+                                            }
+                                        },
+                                        "values": {
+                                            "type": "array",
+                                            "description": "The values for the condition",
+                                            "items": {
+                                                "type": "string",
+                                                "errorMessage": { "type": "Expected to be a string" }
+                                            }
+                                        }
+                                    },
+                                    "required": ["column", "operator", "values"],
+                                    "unevaluatedProperties": false,
+                                    "errorMessage": {
+                                        "required": "\"tiles.visualOptions.colorRules.conditions\" requires the following properties to be defined: [\"operator\", \"values\"]"
+                                    }
+                                }
+                            },
+                            "color": {
+                                "type": ["string", "null"],
+                                "enum": [null, "red", "yellow", "green", "blue"],
+                                "nullable": true,
+                                "description": "The name of the color",
+                                "errorMessage": {
+                                    "type": "\"tiles.visualOptions.colorRules.color\" is an Enum and expects one of the following values: [\"red\", \"yellow\", \"green\", \"blue\"]"
+                                }
+                            },
+                            "tag": { "type": "string", "description": "The text for the indicator" },
+                            "icon": {
+                                "type": ["string", "null"],
+                                "enum": [
+                                    null,
+                                    "critical",
+                                    "warning",
+                                    "completed",
+                                    "tentative",
+                                    "happy",
+                                    "sad",
+                                    "emojiNeutral",
+                                    "circle",
+                                    "circleFill",
+                                    "contrast",
+                                    "square",
+                                    "squareSolid",
+                                    "diamond",
+                                    "octagon",
+                                    "cloud",
+                                    "tvMonitor",
+                                    "globe",
+                                    "strength",
+                                    "eatDrink",
+                                    "cocktail",
+                                    "apple",
+                                    "repair",
+                                    "circleDollar",
+                                    "rate",
+                                    "arrowUp",
+                                    "arrowDown",
+                                    "ferry",
+                                    "car",
+                                    "plane",
+                                    "baseball",
+                                    "soccer",
+                                    "basketball",
+                                    "football",
+                                    "tennis",
+                                    "golf",
+                                    "world",
+                                    "heart",
+                                    "insights"
+                                ],
+                                "nullable": true,
+                                "description": "The icon type (e.g. `completed`, `apple`, or, `cloud`, etc.)",
+                                "errorMessage": {
+                                    "type": "\"tiles.visualOptions.colorRules.icon\" is an Enum and expects one of the following values: [\"critical\", \"warning\", \"completed\", \"tentative\", \"happy\", \"sad\", \"emojiNeutral\", \"circle\", \"circleFill\", \"contrast\", \"square\", \"squareSolid\", \"diamond\", \"octagon\", \"cloud\", \"tvMonitor\", \"globe\", \"strength\", \"eatDrink\", \"cocktail\", \"apple\", \"repair\", \"circleDollar\", \"rate\", \"arrowUp\", \"arrowDown\", \"ferry\", \"car\", \"plane\", \"baseball\", \"soccer\", \"basketball\", \"football\", \"tennis\", \"golf\", \"world\", \"heart\", \"insights\"]"
+                                }
+                            },
+                            "hideText": { "type": "boolean" }
+                        },
+                        "required": [
+                            "chainingOperator",
+                            "colorStyle",
+                            "applyToColumn",
+                            "conditions",
+                            "color",
+                            "tag",
+                            "icon",
+                            "hideText"
+                        ]
+                    }
+                }
+            ]
+        }
+    }
+}

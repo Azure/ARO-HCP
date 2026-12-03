@@ -1,0 +1,26 @@
+ciJobOutcomes
+| where startedAt >= max_of({{FROM}}, datetime({{DATA_FLOOR}})) and startedAt < {{TO}}
+| where overallResult != "ABORTED"
+| join kind=leftouter _envMap on jobName
+| extend env = coalesce(env, "other")
+| where iff(isempty(_env), env != "other", env in (_env))
+| extend family = case(jobName startswith "branch-ci", "gating", jobName startswith "periodic-ci", "periodic", jobName startswith "pull-ci", "presubmit", "other")
+| where isempty(_family) or family in (_family)
+| join kind=leftouter (
+    ciTestResults
+    | where failed
+    | summarize
+        provFail = countif(source == "rp-provision"),
+        upgFail = countif(source == "rp-upgrade"),
+        e2eFail = countif(source == "e2e"),
+        obsFail = countif(source == "observability"),
+        failedSources = make_set(source),
+        failedTests = dcount(testId),
+        failureRows = count()
+        by buildId
+  ) on buildId
+| extend lane = case(not(failed), "success", provFail > 0, "provision", upgFail > 0, "upgrade", e2eFail > 0, "e2e", obsFail > 0, "observability", "other")
+| extend isBatch = prowUrl has "/pull/batch/"
+| extend prNumber = toint(extract(@"/pull/[^/]+/(\d+)/", 1, prowUrl))
+| project buildId, jobName, family, env, startedAt, finishedAt, runFailed = failed, overallResult, lane,
+    isBatch, prNumber, prowUrl, runtimeRegion, leasedSlot, adoBuildId, failedSources, failedTests, failureRows

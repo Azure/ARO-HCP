@@ -1,0 +1,16 @@
+// Daily reference counts (not distinct runs) for the selected pattern: the UTC days of the selected window, at most the last 14, so no day outside it is plotted as zero.
+let wStart = max_of(_startTime, datetime({{DATA_FLOOR}}));
+let wEnd = _endTime;
+let lastDay = startofday(wEnd - 1tick);
+let firstDay = max_of(startofday(wStart), lastDay - 13d);
+let effPattern = iff(isnotempty(_failTest) and isnotempty(_pattern) and toscalar(_failuresSel | where key == _pattern | take 1 | count) > 0, _pattern, "");
+let counts = _failuresSel
+    | where (isnotempty(effPattern) and key == effPattern) or (isempty(effPattern) and isnotempty(_failTest))
+    | extend day = startofday(coalesce(testStartedAt, runStartedAt))
+    | where day between (firstDay .. lastDay)
+    | summarize Failures = count() by day;
+range Day from firstDay to lastDay step 1d
+| where isnotempty(effPattern) or isnotempty(_failTest)
+| join kind=leftouter counts on $left.Day == $right.day
+| project Day, Failures = coalesce(Failures, 0)
+| order by Day asc

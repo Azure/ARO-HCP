@@ -229,6 +229,17 @@ ciFailurePatterns
 
 For frozen evidence while developing extraction rules, use hcpctl's raw-bundle export and offline replay instead of these results.
 
+## CI Health Dashboard
+
+The ADX dashboard over the CI tables lives in
+[`dashboards/ci-health`](dashboards/ci-health/README.md). The `dashboards`
+command renders it and updates an existing dashboard:
+
+```sh
+go run . dashboards render --out dashboards/ci-health/out/dashboard.json
+AZURE_TOKEN_CREDENTIALS=dev go run . dashboards deploy --dashboard-id <id> --dry-run
+```
+
 ## One-Shot CLI
 
 Run from `tooling/tenant-quota`. Both commands dispatch before service startup,

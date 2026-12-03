@@ -1,0 +1,42 @@
+// "Where to start" token budget: every failed run has one token, split evenly across its distinct failing items (source, testId).
+// An item's weighted impact = sum of its tokens / failed runs that have at least one failing item, so the column adds up to 100% over all items.
+// A failure that is the only one in its run counts 1, one of four co-failures counts 0.25. Ranked by weighted impact.
+// Failed runs = distinct runs where the item failed; "Runs fixed if only this is fixed" = those where it was the only failing item.
+let nRuns = toscalar(_failItems | summarize count_distinct(buildId));
+let from = max_of(_startTime, datetime({{DATA_FLOOR}}));
+let mid = from + (_endTime - from) / 2;
+let topPattern = _failures
+    | where _includeUnclassified == "true" or outcome !in ("fallback", "pending")
+    | where isnotempty(canonical)
+    | summarize n = count() by testKey, canonical
+    | summarize arg_max(n, canonical) by testKey
+    | project testKey, topCanonical = canonical;
+_failItems
+| summarize
+    Weighted = sum(w),
+    FailedRuns = count(),
+    Exclusive = countif(items == 1),
+    Early = countif(runStartedAt < mid),
+    Recent = countif(runStartedAt >= mid),
+    envs = make_set(env),
+    arg_max(runStartedAt, buildId, prowUrl)
+  by testKey, source, testId, testName
+| order by Weighted desc, FailedRuns desc, testName asc, testKey asc
+| serialize Rank = row_number(), cum = row_cumsum(Weighted)
+| take 50
+| lookup kind=leftouter topPattern on testKey
+| project
+    Select = testKey,
+    Rank,
+    ["Test / step"] = iff(isempty(testName), testId, testName),
+    ["Failed at"] = source,
+    Env = strcat_array(array_sort_asc(envs), ", "),
+    ["Weighted impact (%)"] = round(100.0 * Weighted / nRuns, 1),
+    ["Cumulative (%)"] = round(100.0 * cum / nRuns, 1),
+    ["Failed runs"] = FailedRuns,
+    ["Runs fixed if only this is fixed"] = Exclusive,
+    ["Change (2nd vs 1st half)"] = Recent - Early,
+    ["Most common pattern"] = iff(isempty(topCanonical), "(unclassified)", topCanonical),
+    ["Last failed (UTC)"] = runStartedAt,
+    ["Latest run"] = buildId,
+    prowUrl

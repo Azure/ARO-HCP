@@ -1,0 +1,10 @@
+// Contributing tests/steps of the selected pattern; support = failure rows.
+let sel = _failures
+    | where isnotempty(_pattern) and key == _pattern
+    | where isempty(_failedAt) or source in (_failedAt);
+let r = sel
+    | summarize Support = count() by source, jobName, testName
+    | order by Support desc, source asc, jobName asc, testName asc
+    | take 500
+    | project ["Failed at"] = source, Job = jobName, ["Test / step"] = iff(isempty(testName), "n/a", testName), Support, jobUrl = strcat("https://prow.ci.openshift.org/?job=", url_encode(jobName));
+union r, (print ["Failed at"] = iff(isempty(_pattern), "Select a failure in the table above to list its contributing tests/steps.", "No failures for the selected failure with the current filters/window.") | where toscalar(r | count) == 0)

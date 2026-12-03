@@ -1,0 +1,14 @@
+// Per run, where the time went: before provision, provision, gap before e2e, e2e, upgrade steps, after the last test (minutes).
+// Phase = first start to last finish of the tests of a source. Medians over runs that have the phase.
+_jobDurAll
+| join kind=leftouter _jobSpans on buildId
+| extend lastEnd = max_of(coalesce(pe, startedAt), coalesce(ee, startedAt), coalesce(ue, startedAt))
+| extend hasSpan = isnotnull(pe) or isnotnull(ee) or isnotnull(ue)
+| extend
+    preM = iff(isnotnull(ps), (ps - startedAt) / 1m, real(null)),
+    provM = iff(isnotnull(ps), (pe - ps) / 1m, real(null)),
+    gapM = iff(isnotnull(pe) and isnotnull(es), max_of((es - pe) / 1m, 0.0), real(null)),
+    e2eM = iff(isnotnull(es), (ee - es) / 1m, real(null)),
+    upgM = iff(isnotnull(us), (ue - us) / 1m, real(null)),
+    afterM = iff(hasSpan, max_of((finishedAt - lastEnd) / 1m, 0.0), real(null))
+| project buildId, jobName, env, family, lane, runFailed, bucket, durM, preM, provM, gapM, e2eM, upgM, afterM

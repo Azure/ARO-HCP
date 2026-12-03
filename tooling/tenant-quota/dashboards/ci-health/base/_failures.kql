@@ -1,0 +1,23 @@
+{{RUNS}}
+| project buildId, env, jobName, prowUrl, prNumber, runStartedAt = startedAt, lane, runtimeRegion
+| join kind=inner (
+    ciTestResults
+    | where failed
+    | extend messageHash = hash_sha256(message), messageChars = string_size(message)
+    | project buildId, source, testId, messageHash, messageChars, testStartedAt = startedAt
+  ) on buildId
+// rp-provision/rp-upgrade step names always start with this prefix; dropping it leaves ServiceGroup/ResourceGroup/Step.
+| lookup (ciTestNames | distinct testId, name | project testId, testName = replace_regex(name, @"^Run pipeline step Microsoft\.Azure\.ARO\.HCP\.", "")) on testId
+| lookup (
+    // The active extractor version's results only (empty without control rows), one row per raw failure identity.
+    ciFailurePatternActive()
+    | summarize arg_max(computedAt, *) by buildId, source, testId, messageHash
+    | project buildId, source, testId, messageHash, extractorVersion, findings
+  ) on buildId, source, testId, messageHash
+// testKey: numeric hash of source|testId as a string (< 1e9, exact in JavaScript); the value of the Test / step parameter and of drillthroughs.
+| extend testKey = tostring(hash(strcat(source, "|", testId), 1000000000))
+| extend finding = findings[0]
+| extend key = tostring(finding.key), canonical = tostring(finding.canonical), outcome = tostring(finding.outcome), ruleId = tostring(finding.rule_id), findingCount = array_length(findings)
+| extend outcome = iff(isempty(key), "pending", outcome)
+| project buildId, env, jobName, prowUrl, prNumber, runStartedAt, lane, runtimeRegion, source, testId, testName,
+    messageHash, messageChars, testStartedAt, testKey, key, canonical, outcome, ruleId, findingCount

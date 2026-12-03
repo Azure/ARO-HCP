@@ -1,0 +1,6 @@
+// Selected test: samples per bucket (passed vs failed), so thin buckets are visible. Ignores the outcome rule.
+_durPool
+| where isnotempty(_selTest) and testKey == _selTest
+| summarize Passed = countif(not(failed)), Failed = countif(failed) by bucket
+| project ["Date (UTC)"] = bucket, Passed, Failed
+| order by ["Date (UTC)"] asc

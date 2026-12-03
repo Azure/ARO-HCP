@@ -1,0 +1,172 @@
+{
+  "tiles": [
+    {
+      "id": "summary",
+      "title": "Summary (current filters)",
+      "visualType": "multistat",
+      "layout": {
+        "x": 12,
+        "y": 0,
+        "width": 12,
+        "height": 6
+      },
+      "visualOptions": {
+        "multiStat__valueColumn": "Value",
+        "multiStat__labelColumn": "Metric",
+        "multiStat__displayOrientation": "horizontal",
+        "multiStat__textSize": "auto",
+        "multiStat__slot": {
+          "width": 4,
+          "height": 1
+        }
+      }
+    },
+    {
+      "id": "chart-e2e",
+      "title": "e2e: test duration incl. setup and cleanup, top tests by selected statistic (minutes)",
+      "visualType": "line",
+      "layout": {
+        "x": 0,
+        "y": 6,
+        "width": 24,
+        "height": 10
+      },
+      "visualOptions": {
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Duration (min)"
+        ],
+        "seriesColumns": [
+          "Test"
+        ]
+      }
+    },
+    {
+      "id": "chart-rp-provision",
+      "title": "rp-provision: step duration, top steps by selected statistic (seconds)",
+      "visualType": "line",
+      "layout": {
+        "x": 0,
+        "y": 16,
+        "width": 12,
+        "height": 10
+      },
+      "visualOptions": {
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Duration (s)"
+        ],
+        "seriesColumns": [
+          "Test"
+        ]
+      }
+    },
+    {
+      "id": "chart-rp-upgrade",
+      "title": "rp-upgrade: step duration, top steps by selected statistic (seconds)",
+      "visualType": "line",
+      "layout": {
+        "x": 12,
+        "y": 16,
+        "width": 12,
+        "height": 10
+      },
+      "visualOptions": {
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Duration (s)"
+        ],
+        "seriesColumns": [
+          "Test"
+        ]
+      }
+    },
+    {
+      "id": "low-samples",
+      "title": "Warning: buckets with fewer than 5 samples for the charted tests (their values are unreliable)",
+      "visualType": "table",
+      "layout": {
+        "x": 0,
+        "y": 26,
+        "width": 24,
+        "height": 8
+      },
+      "visualOptions": {}
+    },
+    {
+      "id": "ranking-table",
+      "title": "All tests (right-click the Select cell > Cross-filter to open the detail below)",
+      "visualType": "table",
+      "layout": {
+        "x": 0,
+        "y": 34,
+        "width": 24,
+        "height": 14
+      },
+      "visualOptions": {},
+      "crossFilter": [
+        {
+          "column": "Select",
+          "parameter": "_selTest"
+        }
+      ]
+    },
+    {
+      "id": "detail-stats",
+      "title": "Selected test: AVG / P50 / P90 / P95 (minutes for e2e, seconds otherwise)",
+      "visualType": "line",
+      "layout": {
+        "x": 0,
+        "y": 48,
+        "width": 12,
+        "height": 9
+      },
+      "visualOptions": {
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Duration"
+        ],
+        "seriesColumns": [
+          "Statistic"
+        ]
+      }
+    },
+    {
+      "id": "detail-phases",
+      "title": "Selected e2e test: median setup, test body and cleanup (minutes)",
+      "visualType": "stackedcolumn",
+      "layout": {
+        "x": 12,
+        "y": 48,
+        "width": 12,
+        "height": 9
+      },
+      "visualOptions": {
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Setup (min)",
+          "Test body (min)",
+          "Cleanup (min)"
+        ]
+      }
+    },
+    {
+      "id": "detail-samples",
+      "title": "Selected test: samples per bucket",
+      "visualType": "stackedcolumn",
+      "layout": {
+        "x": 0,
+        "y": 57,
+        "width": 24,
+        "height": 7
+      },
+      "visualOptions": {
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Passed",
+          "Failed"
+        ]
+      }
+    }
+  ]
+}

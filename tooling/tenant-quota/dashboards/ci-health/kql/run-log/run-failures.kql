@@ -1,0 +1,29 @@
+// Selected-run failures (cross-filter on the runs table sets _runId). One row per failed test result.
+// Select = failure id; cross-filtering it picks the failure shown in Full JUnit.
+let sel = _failuresDay
+    | where buildId == _runId
+    | extend order = case(source == "rp-provision", 0, source == "e2e", 1, source == "observability", 2, source == "rp-upgrade", 3, 4)
+    | order by order asc, testStartedAt asc, testId asc
+    | serialize ord = row_number()
+    | extend fid = strcat(buildId, "|", source, "|", testId, "|", substring(messageHash, 0, 12))
+    | project
+        ord,
+        Select = fid,
+        ["Failed at"] = source,
+        ["Failure pattern"] = case(outcome == "pending", "(pattern pending: extractor row not visible yet)", isempty(canonical), "(no pattern)", canonical),
+        ["Test / step"] = coalesce(testName, testId),
+        ["Time (UTC)"] = format_datetime(testStartedAt, "HH:mm:ss"),
+        Outcome = outcome,
+        ["Message chars"] = messageChars,
+        testId,
+        key;
+let n = toscalar(sel | count);
+// The explicit final sort is needed: union does not preserve row order.
+union
+    (sel),
+    (print ord = long(0), hint = iff(isempty(_runId), "Select a run in the Runs table (right-click its Select cell > Cross-filter) to see its failures.",
+                      strcat("No failed tests recorded for run ", _runId, " on the selected day."))
+     | where n == 0
+     | project ord, Select = "", ["Failed at"] = "", ["Failure pattern"] = hint, ["Test / step"] = "", ["Time (UTC)"] = "", Outcome = "", ["Message chars"] = long(null), testId = "", key = "")
+| order by ord asc
+| project-away ord

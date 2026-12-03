@@ -1,0 +1,18 @@
+// Validation (not a dashboard tile): the previous-window helper used by kpi-cards.kql, evaluated for the CURRENT window,
+// must equal _runs (N and S). Result must be one row with matchN == true and matchS == true.
+let _floor = datetime({{DATA_FLOOR}});
+let _from = max_of(_startTime, _floor);
+let helper = ciJobOutcomes
+    | where startedAt >= _from and startedAt < _endTime
+    | where overallResult != "ABORTED"
+    | join kind=leftouter _envMap on jobName
+    | extend env = coalesce(env, "other")
+    | where iff(isempty(_env), env != "other", env in (_env))
+    | extend family = case(jobName startswith "branch-ci", "gating", jobName startswith "periodic-ci", "periodic", jobName startswith "pull-ci", "presubmit", "other")
+    | where isempty(_family) or family in (_family)
+    | where isempty(_job) or jobName in (_job)
+    | summarize hN = count(), hS = countif(not(failed));
+let base = _runs | summarize rN = count(), rS = countif(lane == "success");
+base
+| extend hN = toscalar(helper | project hN), hS = toscalar(helper | project hS)
+| extend matchN = rN == hN, matchS = rS == hS

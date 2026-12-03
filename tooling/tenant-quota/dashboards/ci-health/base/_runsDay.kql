@@ -1,0 +1,2 @@
+_runsDayPool
+| where isempty(_jobDay) or jobName in (_jobDay)

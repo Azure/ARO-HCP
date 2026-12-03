@@ -1,0 +1,13 @@
+// Selected job: median minutes per phase and bucket (see the phases chart above).
+_jobPhases
+| where isnotempty(_selJob) and jobName == _selJob
+| where _runResult == "all" or (_runResult == "success" and not(runFailed)) or (_runResult == "failed" and runFailed)
+| summarize
+    ["Before provision"] = round(percentile(preM, 50), 1),
+    ["Provision"] = round(percentile(provM, 50), 1),
+    ["Gap before e2e"] = round(percentile(gapM, 50), 1),
+    ["E2E tests"] = round(percentile(e2eM, 50), 1),
+    ["Upgrade steps"] = round(percentile(upgM, 50), 1),
+    ["After last test"] = round(percentile(afterM, 50), 1)
+  by ["Date (UTC)"] = bucket
+| order by ["Date (UTC)"] asc

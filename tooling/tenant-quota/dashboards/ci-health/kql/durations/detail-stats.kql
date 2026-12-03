@@ -1,0 +1,15 @@
+// Selected test (cross-filter on Select): AVG, P50, P90, P95 per bucket. Minutes for e2e, seconds for rp-provision / rp-upgrade.
+// Independent of the Source, Test and Top N filters; follows the outcome rule.
+let unit = iff(_selTest startswith "e2e|", 60.0, 1.0);
+_durPool
+| where isnotempty(_selTest) and testKey == _selTest
+| where _outcome == "all" or not(failed)
+| summarize n = count(), a = avg(durS), percentiles(durS, 50, 90, 95) by bucket
+| extend S = pack_array(
+    pack("s", "AVG", "v", a),
+    pack("s", "P50", "v", percentile_durS_50),
+    pack("s", "P90", "v", percentile_durS_90),
+    pack("s", "P95", "v", percentile_durS_95))
+| mv-expand S
+| project ["Date (UTC)"] = bucket, Statistic = tostring(S.s), Duration = round(todouble(S.v) / unit, 2)
+| order by Statistic asc, ["Date (UTC)"] asc

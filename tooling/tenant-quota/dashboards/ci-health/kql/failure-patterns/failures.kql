@@ -1,0 +1,31 @@
+// Every failed test/step of the selected pattern, newest first (one row per failed test result). Select = failure id (cross-filter feeds Full JUnit).
+// "Viewing" marks the failure currently shown in Full JUnit: _failure when it belongs to this list, else the newest.
+let sel = _failures
+    | where isnotempty(_pattern) and key == _pattern
+    | where isempty(_failedAt) or source in (_failedAt)
+    | extend fid = strcat(buildId, "|", source, "|", testId, "|", substring(messageHash, 0, 12));
+let rows = sel
+    | summarize at = max(coalesce(testStartedAt, runStartedAt)), env = take_any(env), jobName = take_any(jobName), prowUrl = take_any(prowUrl),
+        prNumber = take_any(prNumber), source = take_any(source), testName = take_any(testName), region = take_any(runtimeRegion) by fid, buildId
+    | order by at desc, buildId desc, fid asc;
+let chosen = coalesce(toscalar(rows | where fid == _failure | project fid | take 1), toscalar(rows | take 1 | project fid));
+let r = rows
+    | take 500
+    | serialize ord = row_number()
+    | project
+        ord,
+        Select = fid,
+        Viewing = iff(fid == chosen, "shown in Full JUnit", ""),
+        ["Date (UTC)"] = at,
+        Env = env,
+        Job = replace_regex(jobName, @"^(pull|branch|periodic)-ci-Azure-ARO-HCP-", ""),
+        ["Failed at"] = source,
+        ["Test / step"] = iff(isempty(testName), "n/a", testName),
+        Region = iff(isempty(region), "n/a", region),
+        ["Associated PR"] = iff(isnull(prNumber), iff(prowUrl has "/pull/batch/", "batch", "n/a"), strcat("PR #", prNumber)),
+        ["Prow run"] = buildId,
+        prUrl = iff(isnull(prNumber), "", strcat("https://github.com/Azure/ARO-HCP/pull/", prNumber)),
+        prowUrl;
+union r, (print ord = long(0), Select = "", ["Test / step"] = iff(isempty(_pattern), "Select a failure in the table above to list its failures.", "No failures for the selected failure with the current filters/window.") | where toscalar(r | count) == 0)
+| order by ord asc
+| project-away ord

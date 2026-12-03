@@ -1,0 +1,38 @@
+// Main table: one row per (env, source, key); impact = 100 * distinct affected runs / all runs of that env in the window.
+let searchHits = ciTestResults
+    | where failed and isnotempty(_search) and message contains _search
+    | join kind=leftsemi (_runs | project buildId) on buildId
+    | project buildId, source, testId, messageHash = hash_sha256(message)
+    | distinct buildId, source, testId, messageHash
+    | extend sampleHit = true;
+let fl = _failures
+    | where isempty(_failedAt) or source in (_failedAt)
+    | where _includeUnclassified == "true" or outcome !in ("fallback", "pending")
+    | lookup kind=leftouter searchHits on buildId, source, testId, messageHash
+    | where isempty(_search) or canonical contains _search or testName contains _search or jobName contains _search or sampleHit == true
+    | project-away sampleHit;
+let runsPerEnv = _runs | summarize totalRuns = count() by env;
+// "Also in": same normalized canonical text in another environment, within the environments admitted by the _env parameter (limitation: not global).
+let alsoIn = _failures
+    | extend c = replace_regex(tolower(canonical), @"\s+", " ")
+    | summarize envs = make_set(env) by c;
+fl
+| summarize Occurrences = count(), runs = count_distinct(buildId), tests = count_distinct(testId), oneTest = take_any(testName), canonical = take_any(canonical) by env, source, key
+| lookup runsPerEnv on env
+| extend c = replace_regex(tolower(canonical), @"\s+", " ")
+| lookup alsoIn on c
+| extend otherEnvs = array_sort_asc(set_difference(envs, pack_array(env)))
+| extend impact = iff(totalRuns > 0, round(100.0 * runs / totalRuns, 2), 0.0)
+| order by impact desc, runs desc, Occurrences desc, canonical asc
+| take 500
+| project
+    Select = key,
+    Viewing = iff(isnotempty(_pattern) and key == _pattern, "▶ Selected", ""),
+    Env = env,
+    ["Failure pattern"] = iff(isempty(canonical), "(unknown evidence)", canonical),
+    ["Failed at"] = source,
+    ["Test / step"] = case(tests == 1, iff(isempty(oneTest), "n/a", oneTest), strcat(tests, " tests/steps (see below)")),
+    ["Runs affected"] = runs,
+    Impact = impact,
+    Occurrences,
+    ["Also in"] = iff(array_length(otherEnvs) == 0, "none", toupper(strcat_array(otherEnvs, ", ")))
