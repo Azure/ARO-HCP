@@ -100,6 +100,12 @@ correlation-map:
 	go run ./... --correlation-map $(ALERT_CONFIGS) > $(OUTPUT)
 .PHONY: correlation-map
 
+# Fail if an alert added or changed since the base commit uses a recording rule
+# or metric added since then (base: BASE_REF, PULL_BASE_SHA or origin/main).
+verify-alert-metrics:
+	go run ./... --verify-alert-metrics
+.PHONY: verify-alert-metrics
+
 # Always consult Go's build cache, including for dependency-only changes.
 .PHONY: force-go-build
 force-go-build:
