@@ -1005,7 +1005,7 @@ secretSyncController:
         memory: 100Mi
     serviceAccountName: secrets-store-sync-controller-manager
   providerImage:
-    digest: sha256:33b2efc3a2c9d2139e47c7055c208b6720ba595cc9187adb60fb0ed8e34b2ecd
+    digest: sha256:62538de4bb1bd01439f03890d916ed1baed2de9f2ff3bc5453773727b8b62503
     registry: mcr.microsoft.com
     repository: oss/v2/azure/secrets-store/provider-azure
 serviceKeyVault:
