@@ -693,7 +693,7 @@ func WaitForRollout(ctx context.Context, kubeClient *KubeClient, namespace strin
 		if lastPending != "" {
 			pendingDesc = fmt.Sprintf("pending=[%s]", lastPending)
 		}
-		if lastTransientErr != nil && parent.Err() == nil {
+		if lastTransientErr != nil && wait.Interrupted(err) && parent.Err() == nil {
 			return fmt.Errorf("rollout did not converge in %s: %s: %w (last error: %v)", namespace, pendingDesc, err, lastTransientErr)
 		}
 		return fmt.Errorf("rollout did not converge in %s: %s: %w", namespace, pendingDesc, err)

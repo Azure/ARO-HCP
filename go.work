@@ -50,4 +50,4 @@ use (
 	./tooling/yamlwrap
 )
 
-replace github.com/Azure/ARO-Tools/tools/istio-upgrade => github.com/trevorwilliams2025/ARO-Tools/tools/istio-upgrade v0.0.0-20261201050613-8ebed72b4e60
+replace github.com/Azure/ARO-Tools/tools/istio-upgrade => github.com/trevorwilliams2025/ARO-Tools/tools/istio-upgrade v0.0.0-20261203025627-114d3257f7a3
