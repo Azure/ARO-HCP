@@ -200,7 +200,9 @@ func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 	}()
 	tc.RecordKnownDeployment(cfg.resourceGroup, cfg.deploymentName)
 
-	deploymentsClient := tc.GetARMResourcesClientFactoryOrDie(ctx).NewDeploymentsClient()
+	clientFactory := tc.GetARMResourcesClientFactoryOrDie(ctx)
+	deploymentsClient := clientFactory.NewDeploymentsClient()
+	deploymentOperationsClient := clientFactory.NewDeploymentOperationsClient()
 
 	bicepParameters := map[string]interface{}{}
 	for k, v := range cfg.parameters {
@@ -227,7 +229,7 @@ func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 
 	switch cfg.scope {
 	case BicepDeploymentScopeResourceGroup:
-		pollerResp, err := beginDeploymentWithResubmit(ctx, fmt.Sprintf("%q in resourcegroup=%q", cfg.deploymentName, cfg.resourceGroup),
+		resp, err := submitDeploymentWithRetry(ctx, fmt.Sprintf("%q in resourcegroup=%q", cfg.deploymentName, cfg.resourceGroup),
 			func(ctx context.Context) (*runtime.Poller[armresources.DeploymentsClientCreateOrUpdateResponse], error) {
 				return deploymentsClient.BeginCreateOrUpdate(ctx, cfg.resourceGroup, cfg.deploymentName, deploymentProperties, nil)
 			},
@@ -238,21 +240,17 @@ func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 				}
 				return deploymentProvisioningState(&resp.DeploymentExtended), nil
 			},
+			func(ctx context.Context) ([]*armresources.DeploymentOperation, error) {
+				return failedResourceGroupDeploymentOperations(ctx, deploymentOperationsClient, cfg.resourceGroup, cfg.deploymentName)
+			},
 		)
 		if err != nil {
-			return nil, fmt.Errorf("failed creating deployment %q in resourcegroup=%q: %w", cfg.deploymentName, cfg.resourceGroup, err)
+			return nil, err
 		}
-		resp, err := pollerResp.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{
-			Frequency: StandardPollInterval,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("failed waiting for deployment %q in resourcegroup=%q to finish: %w", cfg.deploymentName, cfg.resourceGroup, err)
-		}
-
 		return &resp.DeploymentExtended, nil
 
 	case BicepDeploymentScopeSubscription:
-		pollerResp, err := beginDeploymentWithResubmit(ctx, fmt.Sprintf("%q at subscription scope", cfg.deploymentName),
+		resp, err := submitDeploymentWithRetry(ctx, fmt.Sprintf("%q at subscription scope", cfg.deploymentName),
 			func(ctx context.Context) (*runtime.Poller[armresources.DeploymentsClientCreateOrUpdateAtSubscriptionScopeResponse], error) {
 				return deploymentsClient.BeginCreateOrUpdateAtSubscriptionScope(ctx, cfg.deploymentName, deploymentProperties, nil)
 			},
@@ -263,17 +261,13 @@ func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 				}
 				return deploymentProvisioningState(&resp.DeploymentExtended), nil
 			},
+			func(ctx context.Context) ([]*armresources.DeploymentOperation, error) {
+				return failedSubscriptionDeploymentOperations(ctx, deploymentOperationsClient, cfg.deploymentName)
+			},
 		)
 		if err != nil {
-			return nil, fmt.Errorf("failed creating deployment %q at subscription scope: %w", cfg.deploymentName, err)
+			return nil, err
 		}
-		resp, err := pollerResp.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{
-			Frequency: StandardPollInterval,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("failed waiting for deployment %q at subscription scope to finish: %w", cfg.deploymentName, err)
-		}
-
 		return &resp.DeploymentExtended, nil
 
 	default:
