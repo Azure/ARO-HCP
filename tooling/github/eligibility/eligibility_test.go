@@ -148,3 +148,68 @@ func TestHeldLabel(t *testing.T) {
 		t.Fatal("an ordinary label was treated as a hold")
 	}
 }
+
+// TestActorsConfigureReplayAndProvenance covers a non-default trusted roster.
+func TestActorsConfigureReplayAndProvenance(t *testing.T) {
+	actors := Actors{Writer: "caller[bot]", RetryBots: []string{"merge[bot]"}, Controllers: []string{"prow[bot]"}}
+	retry := github.Comment{ID: 1, Author: "merge[bot]", Body: "/hold\n\nRevision " + testHead + " was retested 3 times: holding\n", CreatedAt: testTime, UpdatedAt: testTime}
+	holds, _, err := ActiveHoldsWithActors([]github.Comment{retry}, map[string]bool{testHead: true}, actors)
+	if err != nil || len(holds) != 1 || holds[0].Kind != "retry-exhaustion" {
+		t.Fatalf("holds=%v err=%v", holds, err)
+	}
+	trusted, err := TrustedHoldLabelWithActors([]github.HoldEvent{{ID: 1, Event: "labeled", Actor: "prow[bot]", CreatedAt: testTime}}, actors)
+	if err != nil || !trusted {
+		t.Fatalf("trusted=%t err=%v", trusted, err)
+	}
+}
+
+// TestStrictCancellationRejectsUntrustedRetryCancel covers the strict mode.
+func TestStrictCancellationRejectsUntrustedRetryCancel(t *testing.T) {
+	retry := github.Comment{ID: 1, Author: MergeBot, Body: "/hold\n\nRevision " + testHead + " was retested 3 times: holding\n", CreatedAt: testTime, UpdatedAt: testTime}
+	cancel := github.Comment{ID: 2, Author: "other[bot]", Body: "/hold cancel", CreatedAt: testLater, UpdatedAt: testLater}
+	comments := []github.Comment{retry, cancel}
+	holds, _, err := ActiveHolds(comments, map[string]bool{testHead: true})
+	if err != nil || len(holds) != 1 {
+		t.Fatalf("non-strict replay holds=%v err=%v", holds, err)
+	}
+	actors := DefaultActors()
+	actors.Strict = true
+	if _, _, err := ActiveHoldsWithActors(comments, map[string]bool{testHead: true}, actors); err == nil {
+		t.Fatal("strict replay accepted an untrusted cross-author cancellation")
+	}
+}
+
+// TestCommandKindRejectsNewlineSeparatedCancel covers line-bounded commands.
+func TestCommandKindRejectsNewlineSeparatedCancel(t *testing.T) {
+	kind, ok := CommandKind("/hold\ncancel")
+	if !ok || kind != "hold" {
+		t.Fatalf("kind=%q ok=%t, want hold", kind, ok)
+	}
+	holds, pending, err := ActiveHolds([]github.Comment{{ID: 1, Author: "reviewer", Body: "/hold\ncancel", CreatedAt: testTime, UpdatedAt: testTime}}, nil)
+	if err != nil || len(holds) != 1 || pending || holds[0].Kind != "human" {
+		t.Fatalf("holds=%v pending=%t err=%v", holds, pending, err)
+	}
+}
+
+// TestCRLFHoldKeepsBothHolds covers a CRLF human hold next to a retry hold.
+func TestCRLFHoldKeepsBothHolds(t *testing.T) {
+	kind, ok := CommandKind("/hold\r\nNeeds review")
+	if !ok || kind != "hold" {
+		t.Fatalf("kind=%q ok=%t", kind, ok)
+	}
+	comments := []github.Comment{
+		{ID: 1, Author: "reviewer", Body: "/hold\r\nNeeds review", CreatedAt: testTime, UpdatedAt: testTime},
+		{ID: 2, Author: MergeBot, Body: "/hold\n\nRevision " + testHead + " was retested 3 times: holding\n", CreatedAt: testLater, UpdatedAt: testLater},
+	}
+	holds, pending, err := ActiveHolds(comments, map[string]bool{testHead: true})
+	if err != nil || len(holds) != 2 || pending {
+		t.Fatalf("holds=%v pending=%t err=%v", holds, pending, err)
+	}
+	kinds := map[string]int{}
+	for _, hold := range holds {
+		kinds[hold.Kind]++
+	}
+	if kinds["human"] != 1 || kinds["retry-exhaustion"] != 1 {
+		t.Fatalf("kinds=%v", kinds)
+	}
+}

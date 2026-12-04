@@ -117,6 +117,11 @@ func WithCIReader(provider func(ctx context.Context) (CIReader, error)) Option {
 	return func(options *Options) { options.ciFor = provider }
 }
 
+// WithHoldReleaser sets where a held proposal requests hold release.
+func WithHoldReleaser(provider func(ctx context.Context) (HoldReleaser, error)) Option {
+	return func(options *Options) { options.holdsFor = provider }
+}
+
 // Options is the completed publication that Run executes.
 type Options struct {
 	input        Input
@@ -126,6 +131,7 @@ type Options struct {
 	git          gitOps
 	publisherFor func(ctx context.Context) (Publisher, error)
 	ciFor        func(ctx context.Context) (CIReader, error)
+	holdsFor     func(ctx context.Context) (HoldReleaser, error)
 }
 
 // NewOptions completes the input with git and publication dependencies.
@@ -152,6 +158,15 @@ func NewOptions(input Input, options ...Option) (*Options, error) {
 				return nil, err
 			}
 			return newCIReader(input.HeadRepo, value)
+		}
+	}
+	if completed.holdsFor == nil {
+		completed.holdsFor = func(ctx context.Context) (HoldReleaser, error) {
+			value, err := completed.token(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return newHoldReleaser(input.HeadRepo, value, input.Actor)
 		}
 	}
 	return completed, nil
@@ -265,24 +280,40 @@ func (o *Options) writeReceipt(receipt githublib.Receipt) error {
 // the whole tree keeps a moved base from forcing a republish; Prow tests the
 // merge with the current base. Unknown evidence republishes.
 func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip string, files []string, prior *githublib.PullRequest) (decision, error) {
-	if eligibility.HeldLabel(prior.Labels) {
-		fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
-		return decision{skip: true, held: true}, nil
-	}
+	held := eligibility.HeldLabel(prior.Labels)
 	if err := o.git.Fetch(ctx, branchTip); err != nil {
+		if held {
+			fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
+			return decision{skip: true, held: true}, nil
+		}
 		fmt.Fprintf(o.log, "publish: cannot fetch the branch tip %s (%v), republishing\n", branchTip, err)
 		return decision{}, nil
 	}
 	priorFiles, known := filesFromMarker(prior.Body)
 	if !known {
+		if held {
+			fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
+			return decision{skip: true, held: true}, nil
+		}
 		fmt.Fprintf(o.log, "publish: %s has no file history, republishing\n", o.input.Branch)
 		return decision{}, nil
 	}
 	paths := unionPaths(files, priorFiles)
 	same, err := o.git.SameFiles(ctx, branchTip, head, paths)
 	if err != nil {
+		if held {
+			fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
+			return decision{skip: true, held: true}, nil
+		}
 		fmt.Fprintf(o.log, "publish: cannot compare the branch files (%v), republishing\n", err)
 		return decision{}, nil
+	}
+	if held {
+		if same {
+			o.releaseHold(ctx, prior)
+		}
+		fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
+		return decision{skip: true, held: true}, nil
 	}
 	if !same {
 		return decision{}, nil

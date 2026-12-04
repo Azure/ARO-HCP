@@ -35,13 +35,28 @@ const (
 	HoldLabel = "do-not-merge/hold"
 )
 
+// Actors is the caller-trusted roster for hold replay.
+type Actors struct {
+	Writer      string
+	RetryBots   []string
+	Controllers []string
+	// Strict rejects an untrusted cross-author cancellation of a retry hold
+	// instead of ignoring it.
+	Strict bool
+}
+
+// DefaultActors returns the ARO-HCP automation roster.
+func DefaultActors() Actors {
+	return Actors{Writer: Robot, RetryBots: []string{MergeBot}, Controllers: []string{ProwBot, MergeBot}}
+}
+
 // ErrEvidenceIncomplete reports evidence that cannot support a decision.
 var ErrEvidenceIncomplete = errors.New("remote evidence is incomplete")
 
 var (
 	retryHoldPattern = regexp.MustCompile(`^/hold\s*\n\s*\nRevision ([0-9a-f]{40}) was retested ([1-9][0-9]*) times: holding\s*$`)
-	holdCommand      = regexp.MustCompile(`(?im)^/hold(?:\s.*)?$`)
-	cancelCommand    = regexp.MustCompile(`(?im)^/(?:remove-hold|hold\s+cancel|unhold)(?:\s.*)?$`)
+	holdCommand      = regexp.MustCompile(`(?im)^/hold(?:[ \t][^\r\n]*)?\r?$`)
+	cancelCommand    = regexp.MustCompile(`(?im)^/(?:remove-hold|hold[ \t]+cancel|unhold)(?:[ \t][^\r\n]*)?\r?$`)
 )
 
 // ActiveHold is one hold command still in force.
@@ -58,6 +73,11 @@ type ActiveHold struct {
 // clear an evidenced merge-bot retry hold. Any other cross-author cancellation
 // is ignored, so a bot cannot release a human hold.
 func ActiveHolds(comments []github.Comment, commits map[string]bool) ([]ActiveHold, bool, error) {
+	return ActiveHoldsWithActors(comments, commits, DefaultActors())
+}
+
+// ActiveHoldsWithActors replays hold commands with an explicit trusted roster.
+func ActiveHoldsWithActors(comments []github.Comment, commits map[string]bool, actors Actors) ([]ActiveHold, bool, error) {
 	seen := map[int]github.Comment{}
 	ordered := make([]github.Comment, 0, len(comments))
 	for _, comment := range comments {
@@ -93,14 +113,8 @@ func ActiveHolds(comments []github.Comment, commits map[string]bool) ([]ActiveHo
 		if _, err := parseTime(comment.CreatedAt); err != nil {
 			return nil, false, err
 		}
-		command := ""
-		switch {
-		case cancelCommand.MatchString(comment.Body):
-			command = "cancel"
-		case holdCommand.MatchString(comment.Body):
-			command = "hold"
-		}
-		if command == "" {
+		command, ok := CommandKind(comment.Body)
+		if !ok {
 			continue
 		}
 		if comment.Author == "" {
@@ -111,16 +125,19 @@ func ActiveHolds(comments []github.Comment, commits map[string]bool) ([]ActiveHo
 			return nil, false, err
 		}
 		retry := retryHoldPattern.FindStringSubmatch(comment.Body)
-		knownRetry := comment.Author == MergeBot && !edited && command == "hold" &&
+		knownRetry := containsActor(actors.RetryBots, comment.Author) && !edited && command == "hold" &&
 			retry != nil && commits[retry[1]]
 		if command == "cancel" && !edited {
 			remaining := make([]ActiveHold, 0, len(active))
 			for _, hold := range active {
 				own := hold.Author == comment.Author
-				botRetry := (comment.Author == Robot || comment.Author == MergeBot) && hold.Kind == "retry-exhaustion"
+				botRetry := (comment.Author == actors.Writer || containsActor(actors.RetryBots, comment.Author)) && hold.Kind == "retry-exhaustion"
 				if own || botRetry {
 					cancellationPending = cancellationPending || botRetry
 					continue
+				}
+				if actors.Strict && hold.Kind == "retry-exhaustion" {
+					return nil, false, errors.New("untrusted cross-author cancellation may already be pending")
 				}
 				remaining = append(remaining, hold)
 			}
@@ -131,7 +148,7 @@ func ActiveHolds(comments []github.Comment, commits map[string]bool) ([]ActiveHo
 		switch {
 		case knownRetry:
 			kind = "retry-exhaustion"
-		case comment.Author == Robot || comment.Author == MergeBot || edited:
+		case comment.Author == actors.Writer || containsActor(actors.RetryBots, comment.Author) || edited:
 			kind = "unexplained"
 		}
 		hold := ActiveHold{CommentID: comment.ID, Author: comment.Author, Kind: kind}
@@ -143,9 +160,26 @@ func ActiveHolds(comments []github.Comment, commits map[string]bool) ([]ActiveHo
 	return active, cancellationPending && len(active) == 0, nil
 }
 
+// CommandKind reports whether a comment is a hold or cancel command.
+func CommandKind(body string) (string, bool) {
+	switch {
+	case cancelCommand.MatchString(body):
+		return "cancel", true
+	case holdCommand.MatchString(body):
+		return "hold", true
+	default:
+		return "", false
+	}
+}
+
 // TrustedHoldLabel reports whether the current hold label was set by a trusted
 // Prow controller, using the latest label event.
 func TrustedHoldLabel(events []github.HoldEvent) (bool, error) {
+	return TrustedHoldLabelWithActors(events, DefaultActors())
+}
+
+// TrustedHoldLabelWithActors reports a trusted controller label with an explicit roster.
+func TrustedHoldLabelWithActors(events []github.HoldEvent, actors Actors) (bool, error) {
 	if len(events) == 0 {
 		return false, nil
 	}
@@ -176,7 +210,7 @@ func TrustedHoldLabel(events []github.HoldEvent) (bool, error) {
 		return entries[left].time.Before(entries[right].time)
 	})
 	last := entries[len(entries)-1].event
-	return last.Event == "labeled" && (last.Actor == ProwBot || last.Actor == MergeBot), nil
+	return last.Event == "labeled" && containsActor(actors.Controllers, last.Actor), nil
 }
 
 // LatestStatuses returns the newest status per context. Contexts are
@@ -253,4 +287,14 @@ func isEdited(comment github.Comment) (bool, error) {
 		return false, err
 	}
 	return !created.Equal(updated), nil
+}
+
+// containsActor reports whether value is in the trusted roster.
+func containsActor(roster []string, value string) bool {
+	for _, actor := range roster {
+		if actor == value {
+			return true
+		}
+	}
+	return false
 }

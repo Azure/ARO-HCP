@@ -39,6 +39,7 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/schema"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/state"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/workspace"
+	"github.com/Azure/ARO-HCP/tooling/github/prow"
 )
 
 // Deps are the injected adapters of one engine.
@@ -46,14 +47,20 @@ import (
 // A nil Writer means the engine cannot publish at all; a nil Resolver means
 // discovery must stay offline. Adapters are never discovered from the
 // environment by the engine itself.
+// HoldReleaser requests release of a proven retry-exhaustion hold.
+type HoldReleaser interface {
+	ReleaseHold(ctx context.Context, request prow.HoldRequest) (prow.Result, error)
+}
+
 type Deps struct {
-	Clock    func() time.Time
-	Registry *consumers.Registry
-	Resolver discovery.Resolver
-	Forge    forge.Reader
-	Writer   forge.Writer
-	Evidence evidence.Fetcher
-	Journal  *state.Journal
+	Clock        func() time.Time
+	Registry     *consumers.Registry
+	Resolver     discovery.Resolver
+	Forge        forge.Reader
+	Writer       forge.Writer
+	HoldReleaser HoldReleaser
+	Evidence     evidence.Fetcher
+	Journal      *state.Journal
 	// Runner executes consumers; when nil a default runner is used.
 	Runner *consumers.Runner
 	// ToolPaths selects the exact executable per validation phase, keyed by

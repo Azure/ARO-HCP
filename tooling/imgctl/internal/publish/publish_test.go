@@ -32,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
+	"github.com/Azure/ARO-HCP/tooling/github/prow"
 )
 
 const (
@@ -927,5 +928,87 @@ func TestNilInjectedCIReaderRepublishes(t *testing.T) {
 	}
 	if len(git.pushes) != 1 || len(publisher.published) != 1 {
 		t.Fatalf("nil reader pushed=%v published=%d", git.pushes, len(publisher.published))
+	}
+}
+
+// fakeHoldReleaser records hold-release requests.
+type fakeHoldReleaser struct {
+	requests []prow.HoldRequest
+	err      error
+	outcome  string
+}
+
+// ReleaseHold records the request and returns the configured outcome.
+func (f *fakeHoldReleaser) ReleaseHold(_ context.Context, request prow.HoldRequest) (prow.Result, error) {
+	f.requests = append(f.requests, request)
+	if f.err != nil {
+		return prow.Result{}, f.err
+	}
+	return prow.Result{Receipt: githublib.Receipt{Outcome: f.outcome}}, nil
+}
+
+// TestHeldProposalRequestsHoldRelease covers the retry-hold release wiring.
+func TestHeldProposalRequestsHoldRelease(t *testing.T) {
+	prior := ownedProposal()
+	prior.Labels = []string{"do-not-merge/hold"}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}}
+	releaser := &fakeHoldReleaser{outcome: "observed"}
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.holdsFor = func(context.Context) (HoldReleaser, error) { return releaser, nil }
+	if err := options.Run(context.Background()); !errors.Is(err, ErrUnchanged) {
+		t.Fatalf("Run error = %v, want ErrUnchanged", err)
+	}
+	if len(releaser.requests) != 1 || releaser.requests[0].Number != prior.Number || releaser.requests[0].ExpectedHead != prior.HeadSHA {
+		t.Fatalf("hold requests = %+v", releaser.requests)
+	}
+}
+
+// TestHoldReleaseFailureStillSkips covers a refused hold release.
+func TestHoldReleaseFailureStillSkips(t *testing.T) {
+	prior := ownedProposal()
+	prior.Labels = []string{"do-not-merge/hold"}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}}
+	releaser := &fakeHoldReleaser{err: errors.New("human hold cannot be released")}
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.holdsFor = func(context.Context) (HoldReleaser, error) { return releaser, nil }
+	if err := options.Run(context.Background()); !errors.Is(err, ErrUnchanged) {
+		t.Fatalf("Run error = %v, want ErrUnchanged", err)
+	}
+	if len(releaser.requests) != 1 {
+		t.Fatalf("hold requests = %+v", releaser.requests)
+	}
+}
+
+// TestNewOptionsInstallsHoldReleaser covers the constructor default.
+func TestNewOptionsInstallsHoldReleaser(t *testing.T) {
+	options, err := NewOptions(Input{
+		Repo:     ".",
+		HeadRepo: "Azure/ARO-HCP",
+		Actor:    testActor,
+	}, WithToken(func(context.Context) (string, error) { return "token", nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if options.holdsFor == nil {
+		t.Fatal("NewOptions did not install a hold releaser")
+	}
+}
+
+// TestHeldChangedProposalDoesNotRequestRelease covers a newer digest on a held PR.
+func TestHeldChangedProposalDoesNotRequestRelease(t *testing.T) {
+	prior := ownedProposal()
+	prior.Labels = []string{"do-not-merge/hold"}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "head-tree", testTipSHA: "tip-tree"}}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}}
+	releaser := &fakeHoldReleaser{outcome: "observed"}
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.holdsFor = func(context.Context) (HoldReleaser, error) { return releaser, nil }
+	if err := options.Run(context.Background()); !errors.Is(err, ErrUnchanged) {
+		t.Fatalf("Run error = %v, want ErrUnchanged", err)
+	}
+	if len(releaser.requests) != 0 {
+		t.Fatalf("changed held proposal requested release: %+v", releaser.requests)
 	}
 }
