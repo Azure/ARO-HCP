@@ -176,6 +176,9 @@ func normalizeExtractedCanonical(value string) string {
 	normalized = stripUnhandledErrorWrapper(normalized)
 	normalized = normalizeCleanupWorkflowDeletion(normalized)
 	normalized = stripDefaultVMSizeWrapper(normalized)
+	if strings.Contains(normalized, "stream error: stream ID ") {
+		normalized = reHTTP2StreamErrorID.ReplaceAllString(normalized, "${1}<id>${2}")
+	}
 	return normalized
 }
 

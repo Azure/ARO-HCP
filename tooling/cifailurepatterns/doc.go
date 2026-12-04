@@ -57,6 +57,9 @@
 // Bare process statuses use available test context and remain weak evidence;
 // missing command identity is not inferred. Decoded shell evidence references
 // its owned raw field or rendered block, not offsets into the decoded copy.
+// Recognized HTTP/2 stream errors normalize only the numeric transport stream
+// identifier, retaining the named error code, peer detail and operation context.
+// Incomplete diagnostics and unrelated stream-ID text are not normalized.
 // Short messages remain evidence; only explicit boilerplate is filtered.
 // FleetControllerRetryHotLoop, BackendControllerQueueDepthHigh and
 // BackendControllerRetryHotLoop alerts use their exact name label as the controller

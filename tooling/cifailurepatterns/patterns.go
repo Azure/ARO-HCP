@@ -88,6 +88,7 @@ var (
 	rePickErrorSignal             = regexp.MustCompile(`(?i)(error|failed|timeout|forbidden|denied|conflict|deadline|not found)`)
 	reHTTPResponseStatusLine      = regexp.MustCompile(`(?i)^response [45][0-9]{2}:\s*.+$`)
 	reHTTPRequestLine             = regexp.MustCompile(`(?i)^(GET|HEAD|POST|PUT|DELETE|CONNECT|OPTIONS|TRACE|PATCH)\s+https?://\S+$`)
+	reHTTP2StreamErrorID          = regexp.MustCompile(`\b(stream error: stream ID )\d+(; [A-Z][A-Z0-9_]*; received from peer\b)`)
 	reRouteHostNeverFound         = regexp.MustCompile(`(?i)route host was never found:[^\n]+`)
 	reClusterOperatorsUnavailable = regexp.MustCompile(`(?i)cluster operators not available:[^\n]+`)
 	reRateLimiterDeadline         = regexp.MustCompile(`(?i)client rate limiter wait returned an error: context deadline exceeded`)
