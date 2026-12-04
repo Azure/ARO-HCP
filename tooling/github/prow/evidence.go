@@ -87,9 +87,7 @@ func (c *Client) releaseEligible(snapshot github.Snapshot) (bool, error) {
 		return false, err
 	}
 	for _, comment := range ordered {
-		cancel := cancelCommand.MatchString(comment.Body)
-		holds := holdCommand.MatchString(comment.Body)
-		if !cancel && !holds {
+		if _, ok := eligibility.CommandKind(comment.Body); !ok {
 			continue
 		}
 		if comment.Author == "" || unedited(comment) != nil || len(commandLine.FindAllString(comment.Body, -1)) != 1 {

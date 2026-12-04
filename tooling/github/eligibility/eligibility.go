@@ -55,8 +55,8 @@ var ErrEvidenceIncomplete = errors.New("remote evidence is incomplete")
 
 var (
 	retryHoldPattern = regexp.MustCompile(`^/hold\s*\n\s*\nRevision ([0-9a-f]{40}) was retested ([1-9][0-9]*) times: holding\s*$`)
-	holdCommand      = regexp.MustCompile(`(?im)^/hold(?:\s.*)?$`)
-	cancelCommand    = regexp.MustCompile(`(?im)^/(?:remove-hold|hold\s+cancel|unhold)(?:\s.*)?$`)
+	holdCommand      = regexp.MustCompile(`(?im)^/hold(?:[ \t].*)?$`)
+	cancelCommand    = regexp.MustCompile(`(?im)^/(?:remove-hold|hold[ \t]+cancel|unhold)(?:[ \t].*)?$`)
 )
 
 // ActiveHold is one hold command still in force.
@@ -113,14 +113,8 @@ func ActiveHoldsWithActors(comments []github.Comment, commits map[string]bool, a
 		if _, err := parseTime(comment.CreatedAt); err != nil {
 			return nil, false, err
 		}
-		command := ""
-		switch {
-		case cancelCommand.MatchString(comment.Body):
-			command = "cancel"
-		case holdCommand.MatchString(comment.Body):
-			command = "hold"
-		}
-		if command == "" {
+		command, ok := CommandKind(comment.Body)
+		if !ok {
 			continue
 		}
 		if comment.Author == "" {
@@ -164,6 +158,18 @@ func ActiveHoldsWithActors(comments []github.Comment, commits map[string]bool, a
 		active = append(active, hold)
 	}
 	return active, cancellationPending && len(active) == 0, nil
+}
+
+// CommandKind reports whether a comment is a hold or cancel command.
+func CommandKind(body string) (string, bool) {
+	switch {
+	case cancelCommand.MatchString(body):
+		return "cancel", true
+	case holdCommand.MatchString(body):
+		return "hold", true
+	default:
+		return "", false
+	}
 }
 
 // TrustedHoldLabel reports whether the current hold label was set by a trusted

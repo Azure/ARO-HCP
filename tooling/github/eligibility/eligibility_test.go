@@ -178,3 +178,15 @@ func TestStrictCancellationRejectsUntrustedRetryCancel(t *testing.T) {
 		t.Fatal("strict replay accepted an untrusted cross-author cancellation")
 	}
 }
+
+// TestCommandKindRejectsNewlineSeparatedCancel covers line-bounded commands.
+func TestCommandKindRejectsNewlineSeparatedCancel(t *testing.T) {
+	kind, ok := CommandKind("/hold\ncancel")
+	if !ok || kind != "hold" {
+		t.Fatalf("kind=%q ok=%t, want hold", kind, ok)
+	}
+	holds, pending, err := ActiveHolds([]github.Comment{{ID: 1, Author: "reviewer", Body: "/hold\ncancel", CreatedAt: testTime, UpdatedAt: testTime}}, nil)
+	if err != nil || len(holds) != 1 || pending || holds[0].Kind != "human" {
+		t.Fatalf("holds=%v pending=%t err=%v", holds, pending, err)
+	}
+}
