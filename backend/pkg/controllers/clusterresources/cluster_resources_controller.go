@@ -368,6 +368,17 @@ func (c *clusterResourcesController) processClusterResources(ctx context.Context
 		default:
 			crud = applyDesireCRUD
 
+			// Fix Cluster Service bug: SecretSync for bound SA signing key incorrectly
+			// uses "old-public-key" instead of "old-key.pub" (hypershift ServiceAccountOldPublicKeySecretKey).
+			// This breaks grace period during key rotation - old tokens get 401s.
+			// TODO: remove once CS is fixed (gitlab.cee.redhat.com/service/aro-hcp-clusters-service pkg/clusterprovisioner/acm/utils/utils.go:222)
+			if classified.desireName == DesireNameBoundServiceAccountSigningKeySecretSync {
+				if err := ensureBoundServiceAccountSigningKeySecretSync(&unstructuredObj); err != nil {
+					errs = append(errs, utils.TrackError(fmt.Errorf("failed to fix SecretSync targetKey for %s: %w", resourceKey, err)))
+					continue
+				}
+			}
+
 			// Ensure backend-managed settings on HostedCluster before creating ApplyDesire
 			if classified.desireName == DesireNameHostedCluster {
 				if err := ensureHostedClusterAnnotations(&unstructuredObj); err != nil {
@@ -551,6 +562,52 @@ func ensureHostedClusterAutoscaling(hostedCluster *unstructured.Unstructured) er
 	}
 	if err := unstructured.SetNestedField(hostedCluster.Object, defaultKubeClientBurst, "spec", "autoscaling", "kubeClientBurst"); err != nil {
 		return fmt.Errorf("setting spec.autoscaling.kubeClientBurst: %w", err)
+	}
+	return nil
+}
+
+// ensureBoundServiceAccountSigningKeySecretSync corrects the SecretSync's
+// secretObject.data targetKey for the old public key. Cluster Service
+// incorrectly uses "old-public-key" while Hypershift expects
+// "old-key.pub" (ServiceAccountOldPublicKeySecretKey). Without this fix,
+// the grace period during SA signing key rotation is broken and old tokens
+// receive 401s with "no keys found".
+func ensureBoundServiceAccountSigningKeySecretSync(secretSync *unstructured.Unstructured) error {
+	secretObject, found, err := unstructured.NestedMap(secretSync.Object, "spec", "secretObject")
+	if err != nil {
+		return err
+	}
+	if !found {
+		return nil
+	}
+
+	data, found, err := unstructured.NestedSlice(secretObject, "data")
+	if err != nil {
+		return err
+	}
+	if !found {
+		return nil
+	}
+
+	changed := false
+	for _, entry := range data {
+		entryMap, ok := entry.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if targetKey, ok := entryMap["targetKey"].(string); ok && targetKey == "old-public-key" {
+			entryMap["targetKey"] = v1beta1.ServiceAccountOldPublicKeySecretKey // "old-key.pub"
+			changed = true
+		}
+	}
+
+	if changed {
+		if err := unstructured.SetNestedSlice(secretObject, data, "data"); err != nil {
+			return err
+		}
+		if err := unstructured.SetNestedMap(secretSync.Object, secretObject, "spec", "secretObject"); err != nil {
+			return err
+		}
 	}
 	return nil
 }
