@@ -21,6 +21,7 @@
             "subnetId": "/subscriptions/FDEA43EA-0230-4A7D-BDEE-F3AFF2183B1D/resourceGroups/resourceGroupName/providers/Microsoft.Network/virtualNetworks/hcp-network-example/subnets/example-subnet",
             "vmSize": "Standard_D2s_v3",
             "availabilityZone": "australiaeast-az1",
+            "ipForwarding": "AllowAllAddresses",
             "enableEncryptionAtHost": true,
             "osDisk": {
               "sizeGiB": 64,
