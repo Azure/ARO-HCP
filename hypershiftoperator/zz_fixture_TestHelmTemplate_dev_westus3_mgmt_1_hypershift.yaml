@@ -732,8 +732,8 @@ metadata:
   creationTimestamp: null
   name: hypershift-installer
   namespace: 'hypershift'
-  # Helm creates these credentials for the hook phase and deletes them once the
-  # installer jobs finish, so cluster-admin exists only while installing.
+  # Helm creates these credentials for the hook phase and removes them after a
+  # successful install or upgrade.
   annotations:
     "helm.sh/hook": post-install,post-upgrade
     "helm.sh/hook-weight": "0"
