@@ -255,6 +255,7 @@ type fakeHoldReleaser struct {
 	requests  []prow.HoldRequest
 	err       error
 	commentID int
+	detail    string
 }
 
 // ReleaseHold records the request and returns the configured receipt.
@@ -263,7 +264,7 @@ func (f *fakeHoldReleaser) ReleaseHold(_ context.Context, request prow.HoldReque
 	if f.err != nil {
 		return prow.Result{}, f.err
 	}
-	return prow.Result{Receipt: githublib.Receipt{CommentID: f.commentID}}, nil
+	return prow.Result{Receipt: githublib.Receipt{CommentID: f.commentID}, Detail: f.detail}, nil
 }
 
 // TestMaintenanceReleaseUsesSharedGuard covers the delegated release action.
@@ -283,11 +284,20 @@ func TestMaintenanceReleaseUsesSharedGuard(t *testing.T) {
 }
 
 // TestMaintenanceReleaseNoActionDoesNotClaimCancellation covers a vanished hold.
-func TestMaintenanceReleaseNoActionDoesNotClaimCancellation(t *testing.T) {
-	remote := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{heldMaintenanceSnapshot()}}
-	releaser := &fakeHoldReleaser{}
-	result, id, err := New(Deps{Forge: remote, HoldReleaser: releaser}).ExecuteMaintenance(context.Background(), MaintenanceAction{Mode: "release-hold", Repository: "Azure/ARO-HCP", Number: 1, Head: maintenanceHead, Kind: "upgrade"}, remote)
-	if err != nil || id != 0 || result.ReleaseStatus == "cancel-requested" {
-		t.Fatalf("result=%+v id=%d err=%v", result, id, err)
+func TestMaintenanceReleaseNoActionReportsGuardDisposition(t *testing.T) {
+	tests := []struct {
+		detail string
+		want   string
+	}{
+		{detail: "hold label is absent", want: policy.ReleaseNotHeld},
+		{detail: "hold cancellation is already pending", want: policy.ReleaseCancelPend},
+	}
+	for _, test := range tests {
+		remote := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{heldMaintenanceSnapshot()}}
+		releaser := &fakeHoldReleaser{detail: test.detail}
+		result, id, err := New(Deps{Forge: remote, HoldReleaser: releaser}).ExecuteMaintenance(context.Background(), MaintenanceAction{Mode: "release-hold", Repository: "Azure/ARO-HCP", Number: 1, Head: maintenanceHead, Kind: "upgrade"}, remote)
+		if err != nil || id != 0 || result.CanReleaseHold || result.ReleaseStatus != test.want {
+			t.Fatalf("detail=%q result=%+v id=%d err=%v", test.detail, result, id, err)
+		}
 	}
 }

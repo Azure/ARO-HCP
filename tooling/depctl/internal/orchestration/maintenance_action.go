@@ -142,6 +142,16 @@ func (e *Engine) ExecuteMaintenance(ctx context.Context, action MaintenanceActio
 			return decision, 0, err
 		}
 		if result.Receipt.CommentID <= 0 {
+			decision.CanReleaseHold = false
+			switch {
+			case strings.Contains(result.Detail, "already pending"):
+				decision.ReleaseStatus = policy.ReleaseCancelPend
+			case strings.Contains(result.Detail, "hold label is absent"):
+				decision.ReleaseStatus = policy.ReleaseNotHeld
+			default:
+				decision.ReleaseStatus = policy.ReleaseBlocked
+				decision.ReleaseBlockers = append(decision.ReleaseBlockers, "hold guard: "+result.Detail)
+			}
 			return decision, 0, nil
 		}
 		decision.ReleaseStatus = "cancel-requested"
