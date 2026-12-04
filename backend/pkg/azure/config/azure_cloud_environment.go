@@ -136,12 +136,12 @@ func (a AzureCloudEnvironment) PolicyClientOptions() *policy.ClientOptions {
 	return a.clientOptions
 }
 
-// ArmClientOptions returns an arm.ClientOptions instance from the current
-// Azure Cloud environment.
+// ARMClientOptions adds throttling diagnostics only to ARM resource requests.
+// Token acquisition and data-plane traffic use separate pipelines.
 func (a AzureCloudEnvironment) ARMClientOptions() *azcorearm.ClientOptions {
-	return &azcorearm.ClientOptions{
+	return azsdk.WithARMThrottlingLogging(&azcorearm.ClientOptions{
 		ClientOptions: *a.clientOptions,
-	}
+	})
 }
 
 func (a AzureCloudEnvironment) CloudConfiguration() *cloud.Configuration {

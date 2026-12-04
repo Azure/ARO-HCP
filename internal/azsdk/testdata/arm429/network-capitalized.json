@@ -1,0 +1,15 @@
+{
+  "Error": {
+    "Details": [
+      {
+        "Code": "RetryableErrorDueToTooManyCalls",
+        "Message": "Subscription <subscription-id> was used to perform too many calls within last 5 minutes. The number of calls exceeds Microsoft.Network throttling limit. The call can be retried in 14 seconds.",
+        "Target": null
+      }
+    ],
+    "InnerError": null,
+    "Code": "RetryableError",
+    "Message": "A retryable error occurred.",
+    "Target": null
+  }
+}
