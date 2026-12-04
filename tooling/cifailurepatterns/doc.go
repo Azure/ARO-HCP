@@ -17,11 +17,12 @@
 // errors yield one primary finding; observability input can yield several alert
 // subjects. Findings describe symptoms, not verified root causes.
 //
-// Selection has explicit precedence: source-specific alerts, assertion context,
-// named error rules with pipeline refinements, Azure details, contextual timeouts,
-// and conservative fallback lines. RuleID records the final evidence-selection
-// path. Matched means a supported rule selected evidence, not high confidence;
-// fallback marks heuristic text selection and missing_evidence marks absent input.
+// Selection has explicit precedence: source-specific alerts, bounded shell error
+// bodies, assertion context, named error rules with pipeline refinements, Azure
+// details, contextual timeouts, and conservative fallback lines. RuleID records
+// the final evidence-selection path. Matched means a supported rule selected
+// evidence, not high confidence; fallback marks heuristic text selection and
+// missing_evidence marks absent input.
 // QualityReasons separately identifies generic wrappers and upstream missing detail.
 // Gomega assertion details retain complete lines, including dotted hostnames and
 // versions; a standalone ellipsis is not assertion evidence. Azure error codes
@@ -45,6 +46,17 @@
 // prefix; explicitly truncated counter blocks require the known field grammar.
 // Quota family, location, deployment model and subsequent diagnostics remain exact
 // apart from the existing identity normalization.
+// Complete final Step errored logfmt fields and agreeing Gomega single-string
+// views share shell-body selection before provider/code discovery. Earlier retry
+// records cannot supply the final shell error's code or provider. Mixed step
+// aggregates retain existing selection; independent script diagnostics remain
+// together as fallback rather than establishing a causal chain.
+// Without a specific diagnostic, shell output retains unknown text and terminal
+// status. Existing progress grammars normalize observation counters and coalesce
+// adjacent equal records, preserving target/state order, budgets and retry delays.
+// Bare process statuses use available test context and remain weak evidence;
+// missing command identity is not inferred. Decoded shell evidence references
+// its owned raw field or rendered block, not offsets into the decoded copy.
 // Short messages remain evidence; only explicit boilerplate is filtered.
 // FleetControllerRetryHotLoop, BackendControllerQueueDepthHigh and
 // BackendControllerRetryHotLoop alerts use their exact name label as the controller

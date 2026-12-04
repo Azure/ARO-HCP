@@ -102,12 +102,15 @@ var (
 	// lines. Both vary only by an elapsed-seconds/attempt counter and carry no
 	// distinguishing failure signal, so they must never be picked as the
 	// canonical evidence phrase.
-	reWaitingToFinishProgressLine = regexp.MustCompile(`(?i)^waiting for [^)]+\(state:\s*[^,]+,\s*elapsed \d+s\)\.\.\.$`)
-	reRetryAttemptProgressLine    = regexp.MustCompile(`(?i)\battempt \d+ failed \(elapsed \d+s/\d+s;[^)]*\);\s*retrying in \d+s\.\.\.$`)
+	reWaitingToFinishProgressLine = regexp.MustCompile(`(?i)^(waiting for [^)]+\(state:\s*[^,]+,\s*elapsed )\d+(s\)\.\.\.)$`)
+	reRetryAttemptProgressLine    = regexp.MustCompile(`(?i)(\battempt )\d+( failed \(elapsed )\d+(s/\d+s;[^)]*\);\s*retrying in \d+s\.\.\.)$`)
 	// Terminal "giving up after N attempt(s) / Xs (limit Ys)" summary line
 	// that follows a retry loop; used as a last-resort stable canonical when
 	// no other distinguishing error line is found.
-	reGivingUpAfterAttempts           = regexp.MustCompile(`(?i)giving up after \d+ attempt\(s\) / \d+s \(limit \d+s\)`)
+	reGivingUpAfterAttempts           = regexp.MustCompile(`(?i)giving up after \d+ attempt\(s\) / \d+s \(limit (\d+s)\)`)
+	reShellStampPrefix                = regexp.MustCompile(`^stamp \d+: `)
+	reShellProcessStatus              = regexp.MustCompile(`(?:exit status \d+|signal: [a-z]+(?: \(core dumped\))?)$`)
+	reShellJSONErrorLevel             = regexp.MustCompile(`(?i)"level"\s*:\s*"error"`)
 	reUnexpectedOnly                  = regexp.MustCompile(`(?i)unexpected error:?`)
 	reDeserializationLiteral          = regexp.MustCompile(`(?i)Deserializa(?:ti|i)on Error:[^\n]+`)
 	reDeserializationNoOutput         = regexp.MustCompile(`(?i)Deserializa(?:ti|i)on Error:\s*no output from command`)

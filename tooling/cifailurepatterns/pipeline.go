@@ -175,7 +175,7 @@ func isProgressPollingNoiseLine(lowered string) bool {
 }
 
 func normalizeGivingUpAfterAttempts(line string) string {
-	return reGivingUpAfterAttempts.ReplaceAllString(line, "giving up after <n> attempt(s) / <duration>s (limit <duration>s)")
+	return reGivingUpAfterAttempts.ReplaceAllString(line, "giving up after <n> attempt(s) / <duration>s (limit ${1})")
 }
 
 func isStructuredStepWrapperPick(value string) bool {

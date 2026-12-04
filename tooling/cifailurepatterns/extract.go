@@ -55,6 +55,13 @@ func matched(text, rule string) evidencePick {
 }
 
 func extractError(input Input) Finding {
+	if finding, ok := extractShellError(input); ok {
+		return finding
+	}
+	return extractOrdinaryError(input)
+}
+
+func extractOrdinaryError(input Input) Finding {
 	raw := input.Text
 	lowered := strings.ToLower(raw)
 	provider := providerAnchor(raw)
