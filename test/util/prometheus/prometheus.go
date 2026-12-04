@@ -28,6 +28,7 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/monitor/armmonitor"
 )
 
@@ -68,6 +69,22 @@ func LookupPrometheusEndpoint(ctx context.Context, cred azcore.TokenCredential, 
 		return "", fmt.Errorf("workspace %s has no Prometheus query endpoint", workspaceName)
 	}
 	return *resp.Properties.Metrics.PrometheusQueryEndpoint, nil
+}
+
+// CreateAzureMonitorWorkspace creates an Azure Monitor workspace in the given
+// resource group. The workspace is used as a customer-tenant Prometheus store.
+func CreateAzureMonitorWorkspace(ctx context.Context, cred azcore.TokenCredential, subscriptionID, resourceGroup, workspaceName, location string) error {
+	client, err := armmonitor.NewAzureMonitorWorkspacesClient(subscriptionID, cred, nil)
+	if err != nil {
+		return fmt.Errorf("failed to create monitor workspaces client: %w", err)
+	}
+	_, err = client.Create(ctx, resourceGroup, workspaceName, armmonitor.AzureMonitorWorkspaceResource{
+		Location: to.Ptr(location),
+	}, nil)
+	if err != nil {
+		return fmt.Errorf("failed to create Azure Monitor workspace %s: %w", workspaceName, err)
+	}
+	return nil
 }
 
 // QueryRange executes a Prometheus query_range request against an Azure Monitor
