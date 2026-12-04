@@ -67,15 +67,15 @@ func (v verifyInsightsOperatorHealthy) checkOnce(ctx context.Context, adminRESTC
 	}
 
 	degraded := getClusterOperatorCondition(co.Status.Conditions, configv1.OperatorDegraded)
-	if degraded != nil && degraded.Status == configv1.ConditionTrue {
-		return fmt.Errorf("ClusterOperator %q is Degraded (%s)", insightsOperatorName, formatConditions(co.Status.Conditions))
+	if degraded == nil || degraded.Status != configv1.ConditionFalse {
+		return fmt.Errorf("ClusterOperator %q does not have Degraded=False (%s)", insightsOperatorName, formatConditions(co.Status.Conditions))
 	}
 
 	return nil
 }
 
 // VerifyInsightsOperatorHealthy polls until the "insights" ClusterOperator
-// reports Available=True and Degraded!=True, or the timeout expires.
+// reports Available=True and Degraded=False, or the timeout expires.
 // Disabled=True (NoToken) is accepted — it means the operator is running
 // but has no cloud.openshift.com token for reporting.
 func VerifyInsightsOperatorHealthy(timeout time.Duration) HostedClusterVerifier {
@@ -107,17 +107,28 @@ func (v verifyInsightsOperatorEnabled) checkOnce(ctx context.Context, adminRESTC
 		return fmt.Errorf("failed to get ClusterOperator %q: %w", insightsOperatorName, err)
 	}
 
+	available := getClusterOperatorCondition(co.Status.Conditions, configv1.OperatorAvailable)
+	if available == nil || available.Status != configv1.ConditionTrue {
+		return fmt.Errorf("ClusterOperator %q is not Available (%s)", insightsOperatorName, formatConditions(co.Status.Conditions))
+	}
+
+	degraded := getClusterOperatorCondition(co.Status.Conditions, configv1.OperatorDegraded)
+	if degraded == nil || degraded.Status != configv1.ConditionFalse {
+		return fmt.Errorf("ClusterOperator %q does not have Degraded=False (%s)", insightsOperatorName, formatConditions(co.Status.Conditions))
+	}
+
 	disabled := getClusterOperatorCondition(co.Status.Conditions, "Disabled")
-	if disabled != nil && disabled.Status == configv1.ConditionTrue {
-		return fmt.Errorf("ClusterOperator %q is still Disabled (reason=%s, %s)", insightsOperatorName, disabled.Reason, formatConditions(co.Status.Conditions))
+	if disabled == nil || disabled.Status != configv1.ConditionFalse {
+		return fmt.Errorf("ClusterOperator %q does not have Disabled=False (%s)", insightsOperatorName, formatConditions(co.Status.Conditions))
 	}
 
 	return nil
 }
 
 // VerifyInsightsOperatorEnabled polls until the "insights" ClusterOperator
-// no longer reports Disabled=True, confirming the operator has picked up
-// the cloud.openshift.com token and is actively reporting.
+// reports Available=True, Degraded=False, and Disabled=False, confirming
+// the operator has picked up the cloud.openshift.com token and is fully
+// healthy and actively reporting.
 func VerifyInsightsOperatorEnabled(timeout time.Duration) HostedClusterVerifier {
 	return verifyInsightsOperatorEnabled{timeout: timeout}
 }
