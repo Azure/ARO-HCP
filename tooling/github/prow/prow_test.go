@@ -1154,3 +1154,16 @@ func TestReleaseHoldMatchesRequiredStatusCaseInsensitively(t *testing.T) {
 		}
 	}
 }
+
+// TestCaseDistinctCheckRequirementsAreNotDoubleSatisfied covers ambiguous configurations.
+func TestCaseDistinctCheckRequirementsAreNotDoubleSatisfied(t *testing.T) {
+	s := fixture()
+	s.snapshot.Statuses = nil
+	s.snapshot.Checks = []github.Check{{ID: 1, Name: "ci/prow/e2e", HeadSHA: head, Status: "completed", Conclusion: "success", DetailsURL: newRunURL}}
+	cfg := config()
+	cfg.RequiredChecks = []string{"CI/PROW/E2E", "ci/prow/e2e"}
+	c := clientWithConfig(t, s, cfg)
+	if _, err := c.ReleaseHold(context.Background(), holdRequest()); err == nil || s.writes != 0 {
+		t.Fatalf("err=%v writes=%d", err, s.writes)
+	}
+}

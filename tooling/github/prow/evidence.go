@@ -127,7 +127,7 @@ func (c *Client) releaseEligible(snapshot github.Snapshot) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	for _, state := range states {
+	for _, state := range states.all {
 		if state.state != "success" {
 			return false, errors.New("hold release requires positive, complete current-head CI")
 		}
@@ -164,31 +164,40 @@ func latestStatuses(snapshot github.Snapshot) (map[string]github.Status, error) 
 	return latest, nil
 }
 
+// ciStates separates exact check-run entries from case-insensitive statuses.
+type ciStates struct {
+	all      map[string]ciState
+	checks   map[string]ciState
+	statuses map[string]ciState
+}
+
 // Classifies only required CI; missing, pending and nonpositive required evidence fail closed.
-func (c *Client) ci(snapshot github.Snapshot) (map[string]ciState, error) {
+func (c *Client) ci(snapshot github.Snapshot) (ciStates, error) {
 	latest, err := latestStatuses(snapshot)
 	if err != nil {
-		return nil, err
+		return ciStates{}, err
 	}
-	states := map[string]ciState{}
+	result := ciStates{all: map[string]ciState{}, checks: map[string]ciState{}, statuses: map[string]ciState{}}
 	for _, status := range latest {
 		if !containsFold(c.config.RequiredChecks, status.Context) {
 			continue
 		}
 		state, err := terminal(status.State)
 		if err != nil {
-			return nil, fmt.Errorf("CI %s: %w", status.Context, err)
+			return ciStates{}, fmt.Errorf("CI %s: %w", status.Context, err)
 		}
-		states[strings.ToLower(status.Context)] = ciState{state: state, url: status.TargetURL}
+		entry := ciState{state: state, url: status.TargetURL}
+		result.statuses[strings.ToLower(status.Context)] = entry
+		result.all[strings.ToLower(status.Context)] = entry
 	}
 	seenChecks := map[int]github.Check{}
 	for _, check := range snapshot.Checks {
 		if check.ID <= 0 || check.Name == "" || check.HeadSHA != snapshot.Pull.HeadSHA {
-			return nil, errors.New("incomplete or old-head check evidence")
+			return ciStates{}, errors.New("incomplete or old-head check evidence")
 		}
 		if prior, ok := seenChecks[check.ID]; ok {
 			if prior != check {
-				return nil, errors.New("conflicting check-run evidence")
+				return ciStates{}, errors.New("conflicting check-run evidence")
 			}
 			continue
 		}
@@ -197,26 +206,28 @@ func (c *Client) ci(snapshot github.Snapshot) (map[string]ciState, error) {
 			continue
 		}
 		if check.Status != "completed" {
-			return nil, errors.New("CI is pending or unknown")
+			return ciStates{}, errors.New("CI is pending or unknown")
 		}
 		state, err := terminal(check.Conclusion)
 		if err != nil {
-			return nil, err
+			return ciStates{}, err
 		}
-		if prior, ok := states[check.Name]; ok && (prior.state != state || prior.url != check.DetailsURL) {
-			return nil, errors.New("ambiguous CI runs for the same check name")
+		if prior, ok := result.checks[check.Name]; ok && (prior.state != state || prior.url != check.DetailsURL) {
+			return ciStates{}, errors.New("ambiguous CI runs for the same check name")
 		}
-		states[check.Name] = ciState{state: state, url: check.DetailsURL}
+		entry := ciState{state: state, url: check.DetailsURL}
+		result.checks[check.Name] = entry
+		result.all[check.Name] = entry
 	}
 	for _, name := range c.config.RequiredChecks {
-		if _, ok := states[name]; ok {
+		if _, ok := result.checks[name]; ok {
 			continue
 		}
-		if _, ok := states[strings.ToLower(name)]; !ok {
-			return nil, errors.New("required CI check is missing")
+		if _, ok := result.statuses[strings.ToLower(name)]; !ok {
+			return ciStates{}, errors.New("required CI check is missing")
 		}
 	}
-	return states, nil
+	return result, nil
 }
 
 // Classifies only known terminal states; skipped and neutral are not success.
@@ -248,10 +259,10 @@ func (c *Client) retestEligible(snapshot github.Snapshot, request RetestRequest)
 	targets := map[string]bool{}
 	matched := false
 	for _, name := range c.config.RequiredChecks {
-		state, ok := states[name]
+		state, ok := states.checks[name]
 		targetName := name
 		if !ok {
-			state = states[strings.ToLower(name)]
+			state = states.statuses[strings.ToLower(name)]
 			targetName = strings.ToLower(name)
 		}
 		if state.state == "failure" && (request.Job == "" || state.url == request.FailureURL) {
