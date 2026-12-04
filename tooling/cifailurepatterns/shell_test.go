@@ -173,3 +173,27 @@ func TestShellUnknownOutputAndAmbiguousAggregatesStayConservative(t *testing.T) 
 		t.Fatalf("ambiguous diagnostics lost evidence or claimed a cause: %+v", got)
 	}
 }
+
+func TestShellAzureJSONRetainsRequestProvider(t *testing.T) {
+	keys := map[string]string{}
+	for _, tc := range []struct{ provider, resource string }{
+		{"Microsoft.Compute", "virtualMachines"},
+		{"Microsoft.Network", "virtualNetworks"},
+	} {
+		body := "GET https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/example/providers/" + tc.provider + "/" + tc.resource + "/example?api-version=2024-01-01\nERROR CODE: DeploymentFailed\n" +
+			`{"error":{"code":"DeploymentFailed","details":[{"code":"Conflict","message":"resource is busy"}]}}` + "\nexit status 1"
+		for _, gomega := range []bool{false, true} {
+			got := Extract(shellTestInput(body, gomega))[0]
+			if got.Provider != tc.provider || got.DetailCode != "Conflict" || !strings.Contains(got.Canonical, "resource is busy") {
+				t.Fatalf("request provider or JSON diagnostic lost: %+v", got)
+			}
+			if previous := keys[tc.provider]; previous != "" && got.Key != previous {
+				t.Fatalf("transport changed Azure diagnostic identity: %+v", got)
+			}
+			keys[tc.provider] = got.Key
+		}
+	}
+	if keys["Microsoft.Compute"] == keys["Microsoft.Network"] {
+		t.Fatal("different Azure providers merged")
+	}
+}

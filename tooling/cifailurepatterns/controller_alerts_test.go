@@ -91,3 +91,24 @@ func TestControllerAlertScopeAndFamilyBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestControllerAlertMixedCaseNames(t *testing.T) {
+	for _, alert := range []string{"FleetControllerRetryHotLoop", "BackendControllerQueueDepthHigh", "BackendControllerRetryHotLoop"} {
+		t.Run(alert, func(t *testing.T) {
+			keys := map[string]string{}
+			for _, name := range []string{"ClustersServiceRegistrationController", "HCPResourceRequirementsController", "clustersserviceregistrationcontroller"} {
+				input := Input{Source: "observability", TestName: "[svc] alert " + alert + " does not fire", Text: alertFixture(`name="` + name + `"`)}
+				got := Extract(input)[0]
+				if got.Outcome != "matched" || got.Subject == nil || got.Subject.Name != name || !slices.Equal(got.Subject.ObservedNames, []string{name}) {
+					t.Fatalf("valid workqueue name lost: %+v", got)
+				}
+				for other, key := range keys {
+					if got.Key == key {
+						t.Fatalf("different workqueue names merged: %q and %q", name, other)
+					}
+				}
+				keys[name] = got.Key
+			}
+		})
+	}
+}

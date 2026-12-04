@@ -51,6 +51,8 @@
 // records cannot supply the final shell error's code or provider. Mixed step
 // aggregates retain existing selection; independent script diagnostics remain
 // together as fallback rather than establishing a causal chain.
+// Azure-coded shell diagnostics retain bounded request-URL context for provider
+// discovery even when the selected JSON response fits on a single line.
 // Without a specific diagnostic, shell output retains unknown text and terminal
 // status. Existing progress grammars normalize observation counters and coalesce
 // adjacent equal records, preserving target/state order, budgets and retry delays.
@@ -63,7 +65,8 @@
 // Short messages remain evidence; only explicit boilerplate is filtered.
 // FleetControllerRetryHotLoop, BackendControllerQueueDepthHigh and
 // BackendControllerRetryHotLoop alerts use their exact name label as the controller
-// subject. Missing, malformed or ambiguous labels retain fallback findings.
+// subject, preserving mixed case without relaxing Kubernetes resource validation.
+// Missing, malformed or ambiguous labels retain fallback findings.
 // Other alert families do not infer subjects from arbitrary name labels.
 //
 // Keys use complete normalized evidence, not truncated display strings or other

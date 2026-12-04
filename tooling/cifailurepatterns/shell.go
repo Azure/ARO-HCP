@@ -37,8 +37,8 @@ func extractShellError(input Input) (Finding, bool) {
 	if !hasMultipleShellDiagnostics(body) {
 		if detail := bestInnerStepErrorLine(body); detail != "" {
 			scoped := detail
-			if rootAzureErrorCode(body) != "" && !(strings.HasPrefix(detail, "{") && strings.HasSuffix(detail, "}")) {
-				// SDK diagnostics can span a code banner and a JSON response.
+			if rootAzureErrorCode(body) != "" {
+				// SDK diagnostics can span a request URL, code banner and JSON response.
 				scoped = body
 			}
 			finding := extractOrdinaryError(Input{Text: scoped, TestName: input.TestName, Source: input.Source})

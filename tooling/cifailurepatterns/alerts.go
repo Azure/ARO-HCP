@@ -22,14 +22,15 @@ import (
 )
 
 var (
-	alertTestIdentity  = regexp.MustCompile(`\[([^\]]+)\]\s+alert (.+?) does not fire`)
-	alertFiringStart   = regexp.MustCompile(`(?m)^[ \t]*Firing[ \t]+[0-9]+:`)
-	alertSummaryCount  = regexp.MustCompile(`alert fired ([0-9]+) time\(s\)(?: \(([0-9]+) unknown, ([0-9]+) known\))?`)
-	alertCosmosAccount = regexp.MustCompile(`\barohcpci[0-9]+-rp-j[0-9]+\b`)
-	alertLabelPair     = regexp.MustCompile(`^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*("(?:[^"\\]|\\.)*")`)
-	alertOrdinalPod    = regexp.MustCompile(`^([a-z0-9](?:[-a-z0-9.]*[a-z0-9])?)-[0-9]+$`)
-	alertReplicaPod    = regexp.MustCompile(`^([a-z0-9](?:[-a-z0-9.]*[a-z0-9])?)-[a-f0-9]{8,10}-[a-z0-9]{5}$`)
-	alertResourceName  = regexp.MustCompile(`^[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?$`)
+	alertTestIdentity   = regexp.MustCompile(`\[([^\]]+)\]\s+alert (.+?) does not fire`)
+	alertFiringStart    = regexp.MustCompile(`(?m)^[ \t]*Firing[ \t]+[0-9]+:`)
+	alertSummaryCount   = regexp.MustCompile(`alert fired ([0-9]+) time\(s\)(?: \(([0-9]+) unknown, ([0-9]+) known\))?`)
+	alertCosmosAccount  = regexp.MustCompile(`\barohcpci[0-9]+-rp-j[0-9]+\b`)
+	alertLabelPair      = regexp.MustCompile(`^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*("(?:[^"\\]|\\.)*")`)
+	alertOrdinalPod     = regexp.MustCompile(`^([a-z0-9](?:[-a-z0-9.]*[a-z0-9])?)-[0-9]+$`)
+	alertReplicaPod     = regexp.MustCompile(`^([a-z0-9](?:[-a-z0-9.]*[a-z0-9])?)-[a-f0-9]{8,10}-[a-z0-9]{5}$`)
+	alertResourceName   = regexp.MustCompile(`^[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?$`)
+	alertControllerName = regexp.MustCompile(`^[A-Za-z0-9](?:[-A-Za-z0-9.]*[A-Za-z0-9])?$`)
 )
 
 // alertObservation retains original values and byte offsets. Parsing never
@@ -216,7 +217,7 @@ func extractControllerAlert(observation alertObservation) Finding {
 		finding.QualityReasons = []string{"ambiguous_subject_evidence"}
 	case name == "":
 		finding.QualityReasons = []string{"missing_subject_evidence"}
-	case !alertResourceName.MatchString(name):
+	case !alertControllerName.MatchString(name):
 		finding.QualityReasons = []string{"malformed_subject_evidence"}
 	default:
 		subject.Name = name
