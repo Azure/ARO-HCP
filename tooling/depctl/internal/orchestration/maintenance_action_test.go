@@ -22,6 +22,8 @@ import (
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
+	"github.com/Azure/ARO-HCP/tooling/github/prow"
 )
 
 const maintenanceHead = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -245,5 +247,37 @@ func TestUnknownMarkerAuthorDoesNotConsumeBudget(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(d.RetryBlockers, " "), "consumed") {
 		t.Fatal("untrusted budget marker accepted")
+	}
+}
+
+// fakeHoldReleaser records guarded release requests.
+type fakeHoldReleaser struct {
+	requests  []prow.HoldRequest
+	err       error
+	commentID int
+}
+
+// ReleaseHold records the request and returns the configured receipt.
+func (f *fakeHoldReleaser) ReleaseHold(_ context.Context, request prow.HoldRequest) (prow.Result, error) {
+	f.requests = append(f.requests, request)
+	if f.err != nil {
+		return prow.Result{}, f.err
+	}
+	return prow.Result{Receipt: githublib.Receipt{CommentID: f.commentID}}, nil
+}
+
+// TestMaintenanceReleaseUsesSharedGuard covers the delegated release action.
+func TestMaintenanceReleaseUsesSharedGuard(t *testing.T) {
+	remote := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{heldMaintenanceSnapshot()}, receipt: 9}
+	releaser := &fakeHoldReleaser{commentID: 11}
+	result, id, err := New(Deps{Forge: remote, HoldReleaser: releaser}).ExecuteMaintenance(context.Background(), MaintenanceAction{Mode: "release-hold", Repository: "Azure/ARO-HCP", Number: 1, Head: maintenanceHead, Kind: "upgrade"}, remote)
+	if err != nil || remote.writes != 0 || len(releaser.requests) != 1 {
+		t.Fatalf("err=%v writes=%d requests=%d", err, remote.writes, len(releaser.requests))
+	}
+	if id != 11 || result.ReleaseStatus != "cancel-requested" || result.CanReleaseHold || remote.reads != 2 {
+		t.Fatalf("unsafe transition: %+v id=%d remote=%+v", result, id, remote)
+	}
+	if releaser.requests[0].Number != 1 || releaser.requests[0].ExpectedHead != maintenanceHead {
+		t.Fatalf("request = %+v", releaser.requests[0])
 	}
 }
