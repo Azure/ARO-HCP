@@ -22,8 +22,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -1408,6 +1410,170 @@ func TestShouldExecuteStep(t *testing.T) {
 			assert.Equal(t, tc.expected, result)
 		})
 	}
+}
+
+func TestNoRetryReason(t *testing.T) {
+	withRules := func() types.Step {
+		return &types.ShellStep{StepMeta: types.StepMeta{
+			AutomatedRetry: &types.AutomatedRetry{
+				ErrorContainsAny:  []string{"transient"},
+				MaximumRetryCount: 3,
+			},
+		}}
+	}
+	testCases := []struct {
+		name         string
+		step         types.Step
+		retryMatched bool
+		expected     string
+	}{
+		{
+			name:     "no retries configured",
+			step:     &types.ShellStep{StepMeta: types.StepMeta{}},
+			expected: noRetryReasonNotConfigured,
+		},
+		{
+			name: "retry configured without rules",
+			step: &types.ShellStep{StepMeta: types.StepMeta{
+				AutomatedRetry: &types.AutomatedRetry{MaximumRetryCount: 3},
+			}},
+			expected: noRetryReasonNoRules,
+		},
+		{
+			name:         "rules configured but none matched",
+			step:         withRules(),
+			retryMatched: false,
+			expected:     noRetryReasonNoRuleMatched,
+		},
+		{
+			name:         "rule matched but budget spent",
+			step:         withRules(),
+			retryMatched: true,
+			expected:     noRetryReasonBudgetSpent,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.expected, noRetryReason(tc.step, tc.retryMatched))
+		})
+	}
+}
+
+// A terminal failure must say why it is terminal: without this line a step whose error matched
+// none of its rules looks exactly like a step that has no rules at all.
+func TestStepNotRetriedIsLogged(t *testing.T) {
+	var logs lockedBuffer
+	ctx := logr.NewContext(t.Context(), testr.NewWithInterface(&bufferT{T: t, out: &logs}, testr.Options{}))
+	step := &types.ShellStep{StepMeta: types.StepMeta{
+		Name: "failing",
+		AutomatedRetry: &types.AutomatedRetry{
+			ErrorContainsAny:       []string{"transient"},
+			MaximumRetryCount:      3,
+			DurationBetweenRetries: "0s",
+		},
+	}}
+	pipeline := &types.Pipeline{ServiceGroup: "test", ResourceGroups: []*types.ResourceGroup{{
+		ResourceGroupMeta: &types.ResourceGroupMeta{Name: "rg", ResourceGroup: "rg", Subscription: "subscription"},
+		Steps:             []types.Step{step},
+	}}}
+	executor := func(_ graph.Identifier, _ types.Step, _ context.Context, _ ExecutionTarget, _ *StepRunOptions, _ *ExecutionState) (Output, DetailsProducer, error) {
+		return nil, nil, errors.New("permanent failure")
+	}
+	_, err := RunPipeline(&topology.Service{ServiceGroup: "test"}, pipeline, ctx, &PipelineRunOptions{
+		Concurrency:           1,
+		SubsciptionLookupFunc: func(context.Context, string) (string, error) { return syntheticSubscription, nil },
+		TopoDirLookupFunc:     func(string) (string, error) { return ".", nil },
+	}, executor)
+	require.Error(t, err)
+
+	out := string(logs.Snapshot())
+	assert.Contains(t, out, "Step failed; not retrying")
+	assert.Contains(t, out, noRetryReasonNoRuleMatched)
+	assert.Contains(t, out, "transient", "the rules that were tested should be reported")
+	assert.NotContains(t, out, "Retrying step", "a rule that did not match must not announce a retry")
+}
+
+// A retry rule is author-supplied text that may quote an error containing a subscription ID, so
+// the rules reported alongside a terminal failure must be redacted like the error itself.
+func TestStepNotRetriedRedactsRetryRules(t *testing.T) {
+	const rulePrefix = "quota exceeded in subscription "
+	var logs lockedBuffer
+	ctx := logr.NewContext(t.Context(), testr.NewWithInterface(&bufferT{T: t, out: &logs}, testr.Options{}))
+	step := &types.ShellStep{StepMeta: types.StepMeta{
+		Name: "failing",
+		AutomatedRetry: &types.AutomatedRetry{
+			ErrorContainsAny:       []string{rulePrefix + syntheticSubscription},
+			MaximumRetryCount:      3,
+			DurationBetweenRetries: "0s",
+		},
+	}}
+	pipeline := &types.Pipeline{ServiceGroup: "test", ResourceGroups: []*types.ResourceGroup{{
+		ResourceGroupMeta: &types.ResourceGroupMeta{Name: "rg", ResourceGroup: "rg", Subscription: "subscription"},
+		Steps:             []types.Step{step},
+	}}}
+	executor := func(_ graph.Identifier, _ types.Step, _ context.Context, _ ExecutionTarget, _ *StepRunOptions, _ *ExecutionState) (Output, DetailsProducer, error) {
+		return nil, nil, errors.New("permanent failure")
+	}
+	_, err := RunPipeline(&topology.Service{ServiceGroup: "test"}, pipeline, ctx, &PipelineRunOptions{
+		Concurrency:           1,
+		SubsciptionLookupFunc: func(context.Context, string) (string, error) { return syntheticSubscription, nil },
+		TopoDirLookupFunc:     func(string) (string, error) { return ".", nil },
+	}, executor)
+	require.Error(t, err)
+
+	out := string(logs.Snapshot())
+	require.Contains(t, out, "Step failed; not retrying", "the terminal failure should be reported")
+	assert.Contains(t, out, rulePrefix+"<redacted>", "the reported rule should be redacted")
+	assert.NotContains(t, out, syntheticSubscription, "the raw subscription ID must not reach the log")
+}
+
+// A step whose every attempt matches a retry rule must stop at maximumRetryCount without
+// announcing a retry it will never run, and without sleeping one last interval before giving up.
+// synctest's fake clock advances only for the real waits, so the elapsed time is an exact
+// count of them rather than a wall-clock bound that a loaded worker could breach.
+func TestRetryBudgetExhaustedStopsWithoutWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const transient = "transient failure"
+		const interval = 2 * time.Minute
+		const maxRetries = 3
+		var logs lockedBuffer
+		ctx := logr.NewContext(t.Context(), testr.NewWithInterface(&bufferT{T: t, out: &logs}, testr.Options{}))
+		step := &types.ShellStep{StepMeta: types.StepMeta{
+			Name: "failing",
+			AutomatedRetry: &types.AutomatedRetry{
+				ErrorContainsAny:       []string{transient},
+				MaximumRetryCount:      maxRetries,
+				DurationBetweenRetries: interval.String(),
+			},
+		}}
+		pipeline := &types.Pipeline{ServiceGroup: "test", ResourceGroups: []*types.ResourceGroup{{
+			ResourceGroupMeta: &types.ResourceGroupMeta{Name: "rg", ResourceGroup: "rg", Subscription: "subscription"},
+			Steps:             []types.Step{step},
+		}}}
+		var attempts []int
+		executor := func(_ graph.Identifier, _ types.Step, _ context.Context, _ ExecutionTarget, options *StepRunOptions, _ *ExecutionState) (Output, DetailsProducer, error) {
+			attempts = append(attempts, options.RetryAttempt)
+			return nil, nil, errors.New(transient)
+		}
+		start := time.Now()
+		_, err := RunPipeline(&topology.Service{ServiceGroup: "test"}, pipeline, ctx, &PipelineRunOptions{
+			Concurrency:           1,
+			SubsciptionLookupFunc: func(context.Context, string) (string, error) { return syntheticSubscription, nil },
+			TopoDirLookupFunc:     func(string) (string, error) { return ".", nil },
+		}, executor)
+		elapsed := time.Since(start)
+		require.Error(t, err)
+		require.Equal(t, []int{0, 1, 2}, attempts, "every attempt in the budget should run")
+
+		out := string(logs.Snapshot())
+		assert.Equal(t, maxRetries-1, strings.Count(out, "Retrying step"),
+			"a retry should only be announced when another attempt follows it")
+		assert.Contains(t, out, noRetryReasonBudgetSpent)
+		// Exactly the gaps between attempts are waited on: maxRetries-1 of them, never one after
+		// the final attempt. Equality is only meaningful because the clock is fake.
+		assert.Equal(t, (maxRetries-1)*interval, elapsed,
+			"the loop should wait between attempts and not after the final one")
+	})
 }
 
 func TestStepContextTimeout(t *testing.T) {
