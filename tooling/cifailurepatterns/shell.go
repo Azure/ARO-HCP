@@ -15,6 +15,7 @@
 package cifailurepatterns
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 )
@@ -47,7 +48,7 @@ func extractShellError(input Input) (Finding, bool) {
 	}
 
 	compacted := compactShellOutput(body)
-	canonical := normalizeExtractedCanonical(cleanCanonical(prepareCanonicalText(compacted)))
+	canonical := cleanCanonical(compacted)
 	bareStatus := isBareShellProcessStatus(compacted)
 	if bareStatus {
 		if name := strings.TrimSpace(input.TestName); name != "" {
@@ -160,20 +161,54 @@ func singleShellBody(value string) (string, bool) {
 
 func hasMultipleShellDiagnostics(body string) bool {
 	count := 0
+	errorBanner := false
 	for body != "" {
 		line, rest, _ := strings.Cut(body, "\n")
 		body = rest
 		line = strings.TrimSpace(line)
 		lowered := strings.ToLower(line)
-		if strings.HasPrefix(lowered, "error:") || strings.HasPrefix(lowered, "error code:") ||
-			(strings.HasPrefix(line, "{") && strings.HasSuffix(line, "}") && reShellJSONErrorLevel.MatchString(line)) {
+		switch {
+		case strings.HasPrefix(lowered, "error:"):
 			count++
-			if count > 1 {
-				return true
+			errorBanner = true
+		case strings.HasPrefix(lowered, "error code:"):
+			if !errorBanner || !azureCodeContinuesBanner(line, body) {
+				count++
 			}
+			errorBanner = false
+		case strings.HasPrefix(line, "{") && strings.HasSuffix(line, "}") && reShellJSONErrorLevel.MatchString(line):
+			count++
+			errorBanner = false
+		default:
+			errorBanner = false
+		}
+		if count > 1 {
+			return true
 		}
 	}
 	return false
+}
+
+// Associate only an adjacent code line with a complete matching JSON response.
+// Do not search past intervening output or malformed JSON for another response.
+func azureCodeContinuesBanner(codeLine, response string) bool {
+	code := strings.TrimSpace(codeLine[len("error code:"):])
+	match := reErrorCode.FindStringSubmatch(codeLine)
+	if len(match) < 2 || match[1] != code {
+		return false
+	}
+	response = strings.TrimSpace(response)
+	if !strings.HasPrefix(response, "{") {
+		return false
+	}
+	var node azureJSONError
+	if err := json.NewDecoder(strings.NewReader(response)).Decode(&node); err != nil {
+		return false
+	}
+	if node.Code != "" {
+		return node.Code == code
+	}
+	return structuredAzureRootCode(string(node.Error)) == code
 }
 
 // compactShellOutput keeps unknown output and ordered state/target transitions.

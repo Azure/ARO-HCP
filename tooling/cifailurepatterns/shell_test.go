@@ -272,3 +272,69 @@ func TestShellNativeStatusDoesNotReplaceDiagnostic(t *testing.T) {
 		t.Fatalf("unknown script output was discarded for a native status: %+v", unknown)
 	}
 }
+
+func TestShellCompoundFallbackPreservesIndependentEvidence(t *testing.T) {
+	const patch = "ERROR: the server was unable to return a response in the time allotted, but may still be processing the request (patch configmaps settings)"
+	var baseKey string
+	for _, gomega := range []bool{false, true} {
+		base := Extract(shellTestInput(patch+"\nERROR: permission denied reading credentials\nsignal: killed", gomega))[0]
+		if !strings.Contains(base.Canonical, "patch configmaps settings") || !strings.Contains(base.Canonical, "permission denied reading credentials") || !strings.Contains(base.Canonical, "signal: killed") || base.Outcome != "fallback" {
+			t.Fatalf("compound fallback summarized away independent evidence: %+v", base)
+		}
+		if baseKey != "" && base.Key != baseKey {
+			t.Fatalf("transport changed compound evidence: %+v", base)
+		}
+		baseKey = base.Key
+		for _, body := range []string{
+			patch + "\nERROR: disk full reading credentials\nsignal: killed",
+			patch + "\nERROR: permission denied reading credentials\nexit status 1",
+		} {
+			if got := Extract(shellTestInput(body, gomega))[0]; got.Key == base.Key {
+				t.Fatalf("independent cause or terminal status merged: %+v", got)
+			}
+		}
+	}
+}
+
+func TestShellCompoundFallbackRetainsTransportIDNormalization(t *testing.T) {
+	const body = "ERROR: remote request: stream error: stream ID 155; CANCEL; received from peer\nERROR: permission denied reading credentials\nsignal: killed"
+	first := Extract(shellTestInput(body, false))[0]
+	same := Extract(shellTestInput(strings.Replace(body, "155", "1301", 1), false))[0]
+	other := Extract(shellTestInput(strings.Replace(body, "CANCEL", "REFUSED_STREAM", 1), false))[0]
+	if first.Key != same.Key || first.Key == other.Key || !strings.Contains(first.Canonical, "permission denied reading credentials") || !strings.Contains(first.Canonical, "signal: killed") {
+		t.Fatalf("lexical transport normalization lost compound distinctions: %+v / %+v / %+v", first, same, other)
+	}
+}
+
+func TestShellAzureBannerCodeContinuation(t *testing.T) {
+	const start = "GET https://management.example.test/providers/Microsoft.Compute/virtualMachines/example\nERROR: deployment validation failed\nERROR CODE: InvalidTemplateDeployment\n"
+	var key string
+	for _, counters := range []string{
+		computeQuotaTestCounters,
+		"Current Limit: 20, Current Usage: 20, Additional Required: 4, (Minimum) New Limit Required: 24",
+	} {
+		response := "{\n  \"code\": \"InvalidTemplateDeployment\",\n  \"details\": [{\"code\":\"OperationNotAllowed\",\"message\":" + strconv.Quote(computeQuotaTestPrefix+counters) + "}]\n}"
+		body := start + response + "\nexit status 1"
+		for _, gomega := range []bool{false, true} {
+			got := Extract(shellTestInput(body, gomega))[0]
+			if got.OuterCode != "InvalidTemplateDeployment" || got.DetailCode != "OperationNotAllowed" || got.Provider != "Microsoft.Compute" || !strings.Contains(got.Canonical, "standardDSv3Family") || !strings.Contains(got.Canonical, "eastasia") {
+				t.Fatalf("one multiline SDK response treated as independent diagnostics: %+v", got)
+			}
+			if key != "" && got.Key != key {
+				t.Fatalf("SDK banner or quota counters fragmented one failure: %+v", got)
+			}
+			key = got.Key
+			for _, ambiguous := range []string{
+				start + strings.Replace(response, `"code": "InvalidTemplateDeployment"`, `"code": "DeploymentFailed"`, 1) + "\nexit status 1",
+				start + "response not available\nexit status 1",
+				"ERROR: permission denied reading credentials\n" + body,
+				strings.Replace(body, "\nERROR CODE:", "\nfetching another response\nERROR CODE:", 1),
+			} {
+				fallback := Extract(shellTestInput(ambiguous, gomega))[0]
+				if fallback.Outcome != "fallback" || fallback.OuterCode != "" || fallback.Provider != "" || !strings.Contains(fallback.Canonical, "ERROR CODE: InvalidTemplateDeployment") || !strings.Contains(fallback.Canonical, "exit status 1") {
+					t.Fatalf("unassociated or incomplete diagnostics promoted to a cause: %+v", fallback)
+				}
+			}
+		}
+	}
+}

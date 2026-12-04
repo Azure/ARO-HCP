@@ -54,8 +54,11 @@
 // Azure-coded shell diagnostics retain bounded request-URL context for provider
 // discovery even when the selected JSON response fits on a single line.
 // Recognized Azure codes bypass heuristic signal-word selection.
+// Adjacent SDK banner/code fields share a record only with a complete matching
+// JSON response; intervening output or mismatches retain ambiguity.
 // Bare native process statuses, including multiword signals, are not specific
 // diagnostics and cannot displace preceding meaningful error text.
+// Full-body fallback applies lexical normalization, not single-evidence summaries.
 // Without a specific diagnostic, shell output retains unknown text and terminal
 // status. Existing progress grammars normalize observation counters and coalesce
 // adjacent equal records, preserving target/state order, budgets and retry delays.
