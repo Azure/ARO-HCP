@@ -204,8 +204,7 @@ func setupCli() (*cobra.Command, error) {
 		// 	specs = specs.AddLabel("SLOW")
 
 		// Specs can be globally filtered...
-		// TEMPORARY for ARO-31123 INT spike. Revert this line before merge.
-		specs = specs.MustFilter([]string{`name.contains("create an Azure Monitor Workspace in the customer subscription")`})
+		// specs = specs.MustFilter([]string{`name.contains("filter")`})
 
 		// Or walked...
 		// specs = specs.Walk(func(spec *extensiontests.ExtensionTestSpec) {
