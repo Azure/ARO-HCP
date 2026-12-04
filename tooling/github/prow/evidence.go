@@ -259,17 +259,30 @@ func (c *Client) retestEligible(snapshot github.Snapshot, request RetestRequest)
 	targets := map[string]bool{}
 	matched := false
 	for _, name := range c.config.RequiredChecks {
-		state, ok := states.checks[name]
-		targetName := name
-		if !ok {
-			state = states.statuses[strings.ToLower(name)]
-			targetName = strings.ToLower(name)
+		candidates := []struct {
+			state      ciState
+			targetName string
+		}{}
+		if state, ok := states.checks[name]; ok {
+			candidates = append(candidates, struct {
+				state      ciState
+				targetName string
+			}{state: state, targetName: name})
 		}
-		if state.state == "failure" && (request.Job == "" || state.url == request.FailureURL) {
-			if run := prowRun.FindStringSubmatch(state.url); run != nil {
-				targets[targetName+"\x00"+run[1]+"/"+run[3]] = true
+		if state, ok := states.statuses[strings.ToLower(name)]; ok {
+			candidates = append(candidates, struct {
+				state      ciState
+				targetName string
+			}{state: state, targetName: strings.ToLower(name)})
+		}
+		for _, candidate := range candidates {
+			if candidate.state.state != "failure" || request.Job != "" && candidate.state.url != request.FailureURL {
+				continue
 			}
-			if state.url == request.FailureURL {
+			if run := prowRun.FindStringSubmatch(candidate.state.url); run != nil {
+				targets[candidate.targetName+"\x00"+run[1]+"/"+run[3]] = true
+			}
+			if candidate.state.url == request.FailureURL {
 				matched = true
 			}
 		}

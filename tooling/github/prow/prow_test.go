@@ -1180,3 +1180,17 @@ func TestCollidingStatusAndCheckDoNotMaskFailure(t *testing.T) {
 		t.Fatalf("err=%v writes=%d", err, s.writes)
 	}
 }
+
+// TestRetestMatchesCollidingFailingStatus covers retest with passing check and failing status.
+func TestRetestMatchesCollidingFailingStatus(t *testing.T) {
+	s := fixture()
+	s.snapshot.Statuses = []github.Status{{ID: 1, Context: "CI/PROW/E2E", State: "failure", CreatedAt: stamp, TargetURL: failureURL}}
+	s.snapshot.Checks = []github.Check{{ID: 2, Name: "ci/prow/e2e", HeadSHA: head, Status: "completed", Conclusion: "success", DetailsURL: newRunURL}}
+	cfg := config()
+	cfg.RequiredChecks = []string{"ci/prow/e2e"}
+	c := clientWithConfig(t, s, cfg)
+	result, err := c.Retest(context.Background(), retestRequest())
+	if err != nil || s.writes != 1 || result.Receipt.Outcome != "requested" {
+		t.Fatalf("result=%+v err=%v writes=%d", result, err, s.writes)
+	}
+}
