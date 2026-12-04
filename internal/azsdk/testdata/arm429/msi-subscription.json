@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "429",
+    "message": "Request is temporarily throttled because subscription <subscription-id> has issued too many requests. Retry after 5 seconds."
+  }
+}

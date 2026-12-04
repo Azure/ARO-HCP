@@ -70,5 +70,6 @@ func NewServiceManagedIdentityClientBuilder(fpaMIdataplaneClientBuilder azurecli
 	return azureclient.NewServiceManagedIdentityClientBuilder(
 		fpaMIdataplaneClientBuilder,
 		azureConfig.CloudEnvironment.ARMClientOptions(),
+		*azureConfig.CloudEnvironment.AZCoreClientOptions(),
 	)
 }
