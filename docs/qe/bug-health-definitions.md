@@ -12,7 +12,13 @@ Scope: bugs in the primary ARO HCP bug tracker, see
 A bug is considered triaged when all of the following are true:
 
 - Priority is set (not `Undefined`).
-- It has a taxonomy L1/L2 label, see [bug-taxonomy.md](bug-taxonomy.md).
+- It has a taxonomy classification, see [bug-taxonomy.md](bug-taxonomy.md):
+  an L1 category, plus an L2 subcategory only when L1 is Product Failures.
+  In Jira the classification is recorded with labels following the pattern
+  `taxonomy:<l1>` and, for Product Failures, `taxonomy:product:<l2>`
+  (for example `taxonomy:deployment`, `taxonomy:product` with
+  `taxonomy:product:backend`, or `taxonomy:product:rh-upstream`). The exact
+  L1/L2 label names are defined by the maintainers of the taxonomy.
 - It has an owner: an assignee or a `team-*-backlog` label.
 
 ## Triage SLO
