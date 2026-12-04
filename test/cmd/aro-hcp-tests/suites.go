@@ -41,16 +41,16 @@ func upgradeInPlaceTestsOnly(query string) string {
 	return fmt.Sprintf("(%s) && labels.exists(l, l==\"%s\")", query, labels.UpgradeInPlace[0])
 }
 
-// isRolloutGating returns true when the current invocation is an EV2 rollout
-// gating run (a Prow postsubmit in a non-development environment). Periodic
-// and development runs return false.
+// isRolloutGating returns true when the current invocation is a rollout
+// gating run (a Prow postsubmit in a non-development environment). Periodic,
+// presubmit, and development runs return false.
 func isRolloutGating() bool {
 	return os.Getenv("JOB_TYPE") == "postsubmit" && !framework.IsDevelopmentEnvironment()
 }
 
 // excludeByRunType appends the rollout/periodic mutual-exclusion filter to a
-// query. In rollout gating runs, PeriodicOnly specs are excluded; in periodic
-// and dev runs, RolloutGatingOnly specs are excluded.
+// query. In rollout gating runs, PeriodicOnly specs are excluded; in all other
+// runs (periodic, presubmit, dev), RolloutGatingOnly specs are excluded.
 func excludeByRunType(query string) string {
 	if isRolloutGating() {
 		return fmt.Sprintf(`(%s) && !labels.exists(l, l=="%s")`, query, labels.PeriodicOnly[0])

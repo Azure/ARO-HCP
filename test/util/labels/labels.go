@@ -59,12 +59,12 @@ var (
 	IntegrationOnly  = ginkgo.Label("Integration-Only")
 	StageAndProdOnly = ginkgo.Label("Stage-And-Prod-Only")
 	// PeriodicOnly excludes the spec from rollout gating runs (Prow
-	// postsubmit in non-dev environments). The spec runs in periodic and
-	// development runs only.
+	// postsubmit in non-dev environments). The spec runs in all other run
+	// types: periodic, presubmit, and development.
 	PeriodicOnly = ginkgo.Label("Periodic-Only")
-	// RolloutGatingOnly excludes the spec from periodic and development runs.
-	// The spec runs only in rollout gating runs (Prow postsubmit
-	// in non-dev environments).
+	// RolloutGatingOnly excludes the spec from periodic, presubmit, and
+	// development runs. The spec runs only in rollout gating runs (Prow
+	// postsubmit in non-dev environments).
 	RolloutGatingOnly = ginkgo.Label("Rollout-Gating-Only")
 	// RequiresConfig marks a test as requiring templated configuration
 	RequiresConfig = ginkgo.Label("RequiresConfig")

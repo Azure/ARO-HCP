@@ -204,7 +204,7 @@ func setupCli() (*cobra.Command, error) {
 		// 	specs = specs.AddLabel("SLOW")
 
 		// Specs can be globally filtered...
-		specs = specs.MustFilter([]string{`name.contains("Insights Operator")`})
+		// specs = specs.MustFilter([]string{`name.contains("filter")`})
 
 		// Or walked...
 		// specs = specs.Walk(func(spec *extensiontests.ExtensionTestSpec) {
