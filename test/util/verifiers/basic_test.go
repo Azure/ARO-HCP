@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -133,58 +134,73 @@ func TestVerifyAllPassesContextToVerifiers(t *testing.T) {
 }
 
 func TestVerifyAllRunsVerifiersConcurrently(t *testing.T) {
-	const verifierCount = 2
-	arrivals := make(chan string, verifierCount)
+	firstStarted := make(chan struct{})
+	secondStarted := make(chan struct{})
 
-	verifier := func(name string) HostedClusterVerifier {
-		return fakeVerifier{
-			name: name,
-			run: func(ctx context.Context) error {
-				arrivals <- name
-				select {
-				case <-arrivals:
-					return nil
-				case <-time.After(5 * time.Second):
-					return fmt.Errorf("%s did not observe another verifier running at the same time", name)
-				}
-			},
-		}
+	first := fakeVerifier{
+		name: "VerifyFirst",
+		run: func(context.Context) error {
+			close(firstStarted)
+			select {
+			case <-secondStarted:
+				return nil
+			case <-time.After(5 * time.Second):
+				return errors.New("VerifySecond did not start while VerifyFirst was running")
+			}
+		},
+	}
+	second := fakeVerifier{
+		name: "VerifySecond",
+		run: func(context.Context) error {
+			close(secondStarted)
+			select {
+			case <-firstStarted:
+				return nil
+			case <-time.After(5 * time.Second):
+				return errors.New("VerifyFirst did not start while VerifySecond was running")
+			}
+		},
 	}
 
-	if err := VerifyAll(context.Background(), nil, verifier("VerifyFirst"), verifier("VerifySecond")); err != nil {
-		t.Fatalf("VerifyAll() error = %v, want the verifiers to run concurrently", err)
+	if err := VerifyAll(context.Background(), nil, first, second); err != nil {
+		t.Fatalf("VerifyAll() error = %v, want both verifiers to run at the same time", err)
 	}
 }
 
 func TestHCPClusterVerifiers(t *testing.T) {
-	standardNames := make([]string, len(standardVerifiers))
-	for i, verifier := range standardVerifiers {
-		standardNames[i] = verifier.Name()
+	wantNames := []string{
+		"VerifyBasicAccess",
+		"VerifyAllAPIServicesAvailable",
+		"VerifyAdditional",
 	}
 
-	additional := fakeVerifier{name: "VerifyAdditional"}
-	got := hcpClusterVerifiers(additional)
-
-	if len(got) != len(standardVerifiers)+1 {
-		t.Fatalf("hcpClusterVerifiers() returned %d verifiers, want %d", len(got), len(standardVerifiers)+1)
-	}
-	for i, wantName := range standardNames {
-		if got[i].Name() != wantName {
-			t.Errorf("hcpClusterVerifiers()[%d] = %q, want standard verifier %q", i, got[i].Name(), wantName)
-		}
-	}
-	if got[len(got)-1].Name() != additional.Name() {
-		t.Errorf("hcpClusterVerifiers() last verifier = %q, want %q", got[len(got)-1].Name(), additional.Name())
+	got := hcpClusterVerifiers(fakeVerifier{name: "VerifyAdditional"})
+	gotNames := make([]string, len(got))
+	for i, verifier := range got {
+		gotNames[i] = verifier.Name()
 	}
 
-	// Repeated calls with more verifiers must not extend the package defaults.
-	_ = hcpClusterVerifiers(additional, additional)
-	if len(standardVerifiers) != len(standardNames) {
-		t.Fatalf("standardVerifiers has %d entries after calling hcpClusterVerifiers, want %d", len(standardVerifiers), len(standardNames))
+	if !slices.Equal(gotNames, wantNames) {
+		t.Fatalf("hcpClusterVerifiers() = %v, want %v", gotNames, wantNames)
 	}
-	for i, wantName := range standardNames {
-		if standardVerifiers[i].Name() != wantName {
-			t.Errorf("standardVerifiers[%d] = %q after calling hcpClusterVerifiers, want %q", i, standardVerifiers[i].Name(), wantName)
-		}
+}
+
+func TestHCPClusterVerifiersDoesNotExtendDefaultsInPlace(t *testing.T) {
+	originalDefaults := standardVerifiers
+	t.Cleanup(func() { standardVerifiers = originalDefaults })
+
+	// Spare capacity makes an in-place append reuse the defaults' backing array.
+	standardVerifiers = make([]HostedClusterVerifier, 2, 4)
+	standardVerifiers[0] = fakeVerifier{name: "VerifyDefaultFirst"}
+	standardVerifiers[1] = fakeVerifier{name: "VerifyDefaultSecond"}
+
+	first := hcpClusterVerifiers(fakeVerifier{name: "VerifyFirst"})
+	_ = hcpClusterVerifiers(fakeVerifier{name: "VerifySecond"}, fakeVerifier{name: "VerifyThird"})
+
+	if first[2].Name() != "VerifyFirst" {
+		t.Fatalf("a later call overwrote the first result with %q", first[2].Name())
+	}
+	if len(standardVerifiers) != 2 {
+		t.Fatalf("standardVerifiers has %d entries after calling hcpClusterVerifiers, want 2", len(standardVerifiers))
 	}
 }
