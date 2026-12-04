@@ -263,6 +263,15 @@ type ProwConfig struct {
 	Retention   string               `yaml:"retention,omitempty"`
 	Repository  ProwRepositoryConfig `yaml:"repository"`
 	ExcludeJobs []string             `yaml:"excludeJobs,omitempty"`
+	// TrackedJobs lists exact periodic or postsubmit job names whose latest
+	// completed run is exported (presubmit artifacts live under a path the
+	// reason client does not read). For periodic jobs that run stays exported
+	// after it leaves the retention window; it drops out only if Prow
+	// garbage-collects it while a newer run is still pending.
+	TrackedJobs []string `yaml:"trackedJobs,omitempty"`
+	// GCSBucket holds Prow run artifacts; when set, the latest failure of
+	// each tracked job is classified from its junit step graph.
+	GCSBucket string `yaml:"gcsBucket,omitempty"`
 
 	intervalDuration  time.Duration
 	retentionDuration time.Duration
@@ -418,6 +427,23 @@ func (c *ProwConfig) validate() error {
 		excludedJobs.Insert(normalized)
 	}
 	c.ExcludeJobs = sets.List(excludedJobs)
+
+	trackedJobs := sets.New[string]()
+	for i, jobName := range c.TrackedJobs {
+		normalized := strings.TrimSpace(jobName)
+		if normalized == "" {
+			return fmt.Errorf("prow.trackedJobs[%d] must not be empty", i)
+		}
+		if excludedJobs.Has(normalized) {
+			return fmt.Errorf("prow.trackedJobs[%d] %q is also excluded", i, normalized)
+		}
+		trackedJobs.Insert(normalized)
+	}
+	c.TrackedJobs = sets.List(trackedJobs)
+
+	if c.GCSBucket != "" && !gcsBucketPattern.MatchString(c.GCSBucket) {
+		return fmt.Errorf("prow.gcsBucket must be a bucket name, not a URL or path, got %q", c.GCSBucket)
+	}
 	return nil
 }
 

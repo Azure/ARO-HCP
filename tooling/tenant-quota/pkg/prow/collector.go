@@ -17,6 +17,7 @@ package prow
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -82,8 +83,42 @@ type runMetrics struct {
 	jobType      string
 	buildID      string
 	result       string
+	url          string
 	duration     float64
 	completionAt time.Time
+}
+
+// key identifies a run across jobs, matching the run cache's keys.
+func (r runMetrics) key() string {
+	return r.jobName + "/" + r.buildID
+}
+
+// maxReasonMisses is how many failed reason fetches a build gets before it is
+// published with an empty reason.
+const maxReasonMisses = 8
+
+// maxReasonFetchTimeout bounds one junit fetch, so a slow fetch cannot spend
+// the whole poll's classification deadline (junits are a few KB).
+const maxReasonFetchTimeout = 10 * time.Second
+
+// trackedRun is the published state of a tracked job. run is its newest
+// completed run, including one older than the retention window. info is the
+// run shown in last_run_info, which lags run while a failure is classified.
+type trackedRun struct {
+	run     runMetrics
+	info    runMetrics
+	hasInfo bool
+	// failureReason is info's classified reason when it failed, empty when
+	// no classification is available.
+	failureReason string
+}
+
+// runNewer orders runs by completion time, then build ID.
+func runNewer(a, b runMetrics) bool {
+	if order := a.completionAt.Compare(b.completionAt); order != 0 {
+		return order > 0
+	}
+	return strings.Compare(a.buildID, b.buildID) > 0
 }
 
 type durationMetricKey struct {
@@ -115,7 +150,24 @@ type Collector struct {
 	invalidJobsDesc       *prometheus.Desc
 	consecutiveFailsDesc  *prometheus.Desc
 
-	mu                   sync.RWMutex
+	trackedLastRunDesc        *prometheus.Desc
+	trackedLastCompletionDesc *prometheus.Desc
+	trackedLastDurationDesc   *prometheus.Desc
+
+	// reasons classifies tracked-job failures; nil when no results bucket is
+	// configured. The caches are only touched by the collection goroutine.
+	reasons      ReasonClient
+	reasonCache  map[string]string
+	reasonMisses map[string]int
+	// pendingReasons are failed tracked runs awaiting classification before
+	// they are published.
+	pendingReasons []runMetrics
+
+	mu      sync.RWMutex
+	tracked map[string]trackedRun
+	// missingTracked are tracked jobs already reported absent from the Prow
+	// response, so the warning fires once per absence rather than every poll.
+	missingTracked       sets.Set[string]
 	runs                 map[string]runMetrics
 	collectionSuccess    float64
 	lastSuccessTimestamp float64
@@ -130,12 +182,39 @@ func NewCollector(cfg *config.Config, logger *slog.Logger, clients ...prowjobs.C
 	} else {
 		client = prowjobs.NewHTTPClient(cfg.Prow.BaseURL, cfg.GetTimeout())
 	}
+	var reasons ReasonClient
+	if cfg.Prow.GCSBucket != "" && len(cfg.Prow.TrackedJobs) > 0 {
+		reasons = NewGCSReasonClient(cfg.Prow.GCSBucket, min(cfg.GetTimeout(), maxReasonFetchTimeout), logger)
+	}
 
 	return &Collector{
-		config: cfg,
-		logger: logger,
-		client: client,
-		now:    time.Now,
+		config:         cfg,
+		logger:         logger,
+		client:         client,
+		now:            time.Now,
+		reasons:        reasons,
+		reasonCache:    make(map[string]string),
+		reasonMisses:   make(map[string]int),
+		missingTracked: sets.New[string](),
+		tracked:        make(map[string]trackedRun),
+		trackedLastRunDesc: prometheus.NewDesc(
+			"prow_ci_tracked_job_last_run_info",
+			"The most recent completed run of a tracked Prow CI job; failure_reason names the failing step and its first error line when the run failed and artifacts are available",
+			[]string{"job_name", "job_type", "build_id", "result", "url", "failure_reason"},
+			nil,
+		),
+		trackedLastCompletionDesc: prometheus.NewDesc(
+			"prow_ci_tracked_job_last_completion_timestamp_seconds",
+			"Unix timestamp of the most recent completed run of a tracked Prow CI job, including runs older than the retention window",
+			[]string{"job_name", "job_type"},
+			nil,
+		),
+		trackedLastDurationDesc: prometheus.NewDesc(
+			"prow_ci_tracked_job_last_duration_seconds",
+			"Duration in seconds of the most recent completed run of a tracked Prow CI job",
+			[]string{"job_name", "job_type"},
+			nil,
+		),
 		infoDesc: prometheus.NewDesc(
 			"prow_ci_job_info",
 			"Information about a completed Prow CI job",
@@ -192,6 +271,9 @@ func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.cachedRunsDesc
 	ch <- c.invalidJobsDesc
 	ch <- c.consecutiveFailsDesc
+	ch <- c.trackedLastRunDesc
+	ch <- c.trackedLastCompletionDesc
+	ch <- c.trackedLastDurationDesc
 }
 
 func (c *Collector) Collect(ch chan<- prometheus.Metric) {
@@ -203,6 +285,10 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 	collectionSuccess := c.collectionSuccess
 	lastSuccessTimestamp := c.lastSuccessTimestamp
 	cachedRuns := len(c.runs)
+	tracked := make([]trackedRun, 0, len(c.tracked))
+	for _, run := range c.tracked {
+		tracked = append(tracked, run)
+	}
 	invalidJobCounts := make(map[string]float64, len(invalidJobReasons))
 	for _, reason := range invalidJobReasons {
 		invalidJobCounts[reason] = c.invalidJobCounts[reason]
@@ -275,6 +361,18 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 			key.jobType,
 		)
 	}
+	for _, tr := range tracked {
+		run := tr.run
+		if tr.hasInfo {
+			info := tr.info
+			ch <- prometheus.MustNewConstMetric(c.trackedLastRunDesc, prometheus.GaugeValue, 1,
+				info.jobName, info.jobType, info.buildID, info.result, info.url, tr.failureReason)
+		}
+		ch <- prometheus.MustNewConstMetric(c.trackedLastCompletionDesc, prometheus.GaugeValue,
+			float64(run.completionAt.Unix()), run.jobName, run.jobType)
+		ch <- prometheus.MustNewConstMetric(c.trackedLastDurationDesc, prometheus.GaugeValue,
+			run.duration, run.jobName, run.jobType)
+	}
 	ch <- prometheus.MustNewConstMetric(c.collectionSuccessDesc, prometheus.GaugeValue, collectionSuccess)
 	ch <- prometheus.MustNewConstMetric(c.lastSuccessDesc, prometheus.GaugeValue, lastSuccessTimestamp)
 	ch <- prometheus.MustNewConstMetric(c.cachedRunsDesc, prometheus.GaugeValue, float64(cachedRuns))
@@ -325,7 +423,122 @@ func (c *Collector) collect(parentCtx context.Context) {
 		c.pruneLocked(c.now().UTC())
 		c.mu.Unlock()
 		c.logger.Error("Failed to collect Prow CI jobs", "error", err)
+		return
 	}
+
+	// Classify outside the lock, with its own deadline.
+	reasonCtx, reasonCancel := context.WithTimeout(parentCtx, c.config.GetTimeout())
+	defer reasonCancel()
+	c.classifyTrackedFailures(reasonCtx)
+}
+
+// classifyTrackedFailures classifies pending failed runs and publishes those
+// whose reason is final.
+func (c *Collector) classifyTrackedFailures(ctx context.Context) {
+	c.mu.RLock()
+	pending := slices.Clone(c.pendingReasons)
+	c.mu.RUnlock()
+
+	for _, run := range pending {
+		c.failureReason(ctx, run)
+		reason, final := c.finalReason(run)
+		if !final {
+			continue
+		}
+		c.mu.Lock()
+		if published, ok := c.tracked[run.jobName]; ok && published.run.buildID == run.buildID {
+			published.info, published.hasInfo, published.failureReason = run, true, reason
+			c.tracked[run.jobName] = published
+		}
+		c.mu.Unlock()
+	}
+}
+
+// finalReason reports a run's failure_reason and whether it is final: a
+// success needs none, and a failure is final once classified or once its
+// retries are exhausted.
+func (c *Collector) finalReason(run runMetrics) (string, bool) {
+	if c.reasons == nil || run.result == "success" {
+		return "", true
+	}
+	if reason, ok := c.reasonCache[run.key()]; ok {
+		return reason, true
+	}
+	return "", c.reasonMisses[run.key()] >= maxReasonMisses
+}
+
+// publishTrackedLocked publishes each tracked job's latest run. A failed run
+// enters last_run_info once its reason is final; until then last_run_info
+// keeps the previous run.
+func (c *Collector) publishTrackedLocked(latest map[string]runMetrics) {
+	next := make(map[string]trackedRun, len(latest))
+	c.pendingReasons = c.pendingReasons[:0]
+	current := sets.New[string]()
+	for jobName, run := range latest {
+		current.Insert(run.key())
+		tr := trackedRun{run: run}
+		if reason, final := c.finalReason(run); final {
+			tr.info, tr.hasInfo, tr.failureReason = run, true, reason
+		} else {
+			if published, ok := c.tracked[jobName]; ok {
+				tr.info, tr.hasInfo, tr.failureReason = published.info, published.hasInfo, published.failureReason
+			}
+			c.pendingReasons = append(c.pendingReasons, run)
+		}
+		next[jobName] = tr
+	}
+	c.tracked = next
+
+	// Reasons are only needed while a build is a job's latest run.
+	for key := range c.reasonCache {
+		if !current.Has(key) {
+			delete(c.reasonCache, key)
+		}
+	}
+	for key := range c.reasonMisses {
+		if !current.Has(key) {
+			delete(c.reasonMisses, key)
+		}
+	}
+	for _, jobName := range c.config.Prow.TrackedJobs {
+		if _, ok := latest[jobName]; ok {
+			c.missingTracked.Delete(jobName)
+		} else if !c.missingTracked.Has(jobName) {
+			c.missingTracked.Insert(jobName)
+			c.logger.Warn("Tracked Prow job has no completed run in the Prow response", "jobName", jobName)
+		}
+	}
+}
+
+// failureReason classifies a run, memoized per build. A final answer is
+// cached (including an empty one when no step failed); only fetch failures
+// are retried, up to maxReasonMisses times.
+func (c *Collector) failureReason(ctx context.Context, run runMetrics) string {
+	if reason, ok := c.reasonCache[run.key()]; ok {
+		return reason
+	}
+	if c.reasonMisses[run.key()] >= maxReasonMisses {
+		return ""
+	}
+	// Deadline already spent: skip without counting a miss.
+	if ctx.Err() != nil {
+		return ""
+	}
+	reason, final := c.reasons.FailureReason(ctx, run.jobName, run.buildID)
+	if !final {
+		// Shutdown does not count as a miss; running out of time does.
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ""
+		}
+		c.reasonMisses[run.key()]++
+		if c.reasonMisses[run.key()] == maxReasonMisses {
+			c.logger.Info("Failure reason unavailable for tracked Prow job run", "jobName", run.jobName, "buildID", run.buildID, "attempts", maxReasonMisses)
+		}
+		return ""
+	}
+	c.reasonCache[run.key()] = reason
+	delete(c.reasonMisses, run.key())
+	return reason
 }
 
 func (c *Collector) collectOnce(ctx context.Context) error {
@@ -336,6 +549,8 @@ func (c *Collector) collectOnce(ctx context.Context) error {
 
 	now := c.now().UTC()
 	excluded := sets.New(c.config.Prow.ExcludeJobs...)
+	trackedJobs := sets.New(c.config.Prow.TrackedJobs...)
+	latestTracked := make(map[string]runMetrics, len(c.config.Prow.TrackedJobs))
 
 	matched := 0
 	completed := 0
@@ -378,17 +593,25 @@ func (c *Collector) collectOnce(ctx context.Context) error {
 		}
 		buildID := strings.TrimSpace(job.Status.BuildID)
 		completion := job.Status.CompletionTime.UTC()
-		c.runs[jobName+"/"+buildID] = runMetrics{
+		run := runMetrics{
 			jobName:      jobName,
 			jobType:      jobType,
 			buildID:      buildID,
 			result:       result,
+			url:          strings.TrimSpace(job.Status.URL),
 			duration:     completion.Sub(job.Status.StartTime.UTC()).Seconds(),
 			completionAt: completion,
+		}
+		c.runs[jobName+"/"+buildID] = run
+		if trackedJobs.Has(jobName) {
+			if current, ok := latestTracked[jobName]; !ok || runNewer(run, current) {
+				latestTracked[jobName] = run
+			}
 		}
 		completed++
 	}
 
+	c.publishTrackedLocked(latestTracked)
 	c.pruneLocked(now)
 	c.collectionSuccess = 1
 	c.lastSuccessTimestamp = float64(now.Unix())

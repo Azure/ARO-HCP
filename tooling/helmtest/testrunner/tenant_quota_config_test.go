@@ -156,9 +156,18 @@ func TestTenantQuotaCIJobOutcomes(t *testing.T) {
 			for key, value := range expected {
 				require.Equal(t, value, outcomes[key], "controller setting %s", key)
 			}
+			prow := runtime["prow"].(map[string]any)
 			if tc.values == "values.yaml.tmpl" {
 				require.Equal(t, expectedTenants(testConfig), runtime["tenants"])
+				require.Equal(t, []any{
+					"periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-add-ons",
+					"periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-control-plane",
+					"periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-observability",
+				}, prow["trackedJobs"])
+				require.Equal(t, "test-platform-results-public", prow["gcsBucket"])
 			} else {
+				require.Equal(t, []any{}, prow["trackedJobs"])
+				require.Equal(t, "", prow["gcsBucket"])
 				expected["enabled"] = false
 				require.Equal(t, expected, outcomes)
 			}
