@@ -28,4 +28,4 @@ package cifailurepatterns
 // Reusing an identifier requires restoring its matching implementation and
 // reviewing it against the prior replay corpus. Storage, input fingerprints,
 // replay, and reporting remain outside this pure extraction library.
-const Version = "fp-1"
+const Version = "fp-2"
