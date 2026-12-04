@@ -207,7 +207,7 @@ clustersService:
   deployDebugJobs: false
   environment: arohcppers
   image:
-    digest: sha256:c15d66ac379cfc1159ee5a06b6c1485a5bd05522b9cca04b1fd5d49f3a4c3f91
+    digest: sha256:18a5eb1a4ae996cc210801a4fefdd3fc3539fb69b5592dead4952b288a2a726e
     registry: quay.io
     repository: app-sre/aro-hcp-clusters-service
   k8s:
@@ -509,7 +509,7 @@ hcpRecovery:
 hypershift:
   additionalInstallArg: --enable-cpo-overrides --disable-capi-migration
   image:
-    digest: sha256:b4682bda7e72e174d57b98ddfac80d2a8a10c1b0b4895f7c66bc7b373c805126
+    digest: sha256:cccfef277b510270698eb4bf4c332603a6303a044677065c8d3ddd950818cdc3
     registry: quay.io
     repository: redhat-services-prod/crt-redhat-acm-tenant/hypershift/hypershift-operator
   limitClusterSizes: true
