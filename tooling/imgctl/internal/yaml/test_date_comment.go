@@ -19,6 +19,7 @@ import (
 	"testing"
 )
 
+// TestCommentWithDate checks date comments on updated digests.
 func TestCommentWithDate(t *testing.T) {
 	content := `defaults:
   example:

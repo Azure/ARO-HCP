@@ -17,6 +17,7 @@ package updater
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -392,7 +393,7 @@ func TestUpdaterUpdateImagesBoundsConcurrentDiscovery(t *testing.T) {
 			Targets: []config.Target{{FilePath: yamlPath, JsonPath: "image.digest"}},
 		}
 	}
-	u := New(cfg, true, false, map[string]clients.RegistryClient{"quay.io:false": client}, map[string]yaml.EditorInterface{yamlPath: editor}, "", "table")
+	u := New(cfg, map[string]clients.RegistryClient{"quay.io:false": client}, map[string]yaml.EditorInterface{yamlPath: editor}, WithDryRun(true), WithOutput("", "table"), WithOut(io.Discard))
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- u.UpdateImages(ctx) }()
@@ -455,7 +456,7 @@ func TestUpdaterUpdateImagesCancelsDiscoveryBeforeUpdates(t *testing.T) {
 		name := fmt.Sprintf("image-%d", i)
 		cfg.Images[name] = config.ImageConfig{Source: config.Source{Image: "quay.io/test/" + name}}
 	}
-	u := New(cfg, true, false, map[string]clients.RegistryClient{"quay.io:false": client}, nil, "", "table")
+	u := New(cfg, map[string]clients.RegistryClient{"quay.io:false": client}, nil, WithDryRun(true), WithOutput("", "table"), WithOut(io.Discard))
 	errCh := make(chan error, 1)
 	go func() { errCh <- u.UpdateImages(ctx) }()
 	for i := 0; i < maxConcurrentRepositories; i++ {

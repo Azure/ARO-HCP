@@ -25,7 +25,11 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
 
-	"github.com/Azure/ARO-HCP/tooling/imgctl/cmd"
+	"github.com/Azure/ARO-HCP/tooling/imgctl/cmd/publish"
+	"github.com/Azure/ARO-HCP/tooling/imgctl/cmd/release"
+	"github.com/Azure/ARO-HCP/tooling/imgctl/cmd/summary"
+	"github.com/Azure/ARO-HCP/tooling/imgctl/cmd/update"
+	"github.com/Azure/ARO-HCP/tooling/imgctl/cmd/validate"
 )
 
 func main() {
@@ -59,13 +63,12 @@ checking for new image versions and updating configuration files accordingly.`,
 
 	rootCmd.PersistentFlags().IntVarP(&logVerbosity, "verbosity", "v", 0, "set the verbosity level (0-1: summary only, 2+: detailed debug info)")
 
-	rootCmd.AddCommand(cmd.NewUpdateCommand())
-	rootCmd.AddCommand(cmd.NewPublishCommand())
-
 	for _, newCommand := range []func() (*cobra.Command, error){
-		cmd.NewValidateCommand,
-		cmd.NewSummaryCommand,
-		cmd.NewReleaseCommand,
+		update.NewCommand,
+		publish.NewCommand,
+		validate.NewCommand,
+		summary.NewCommand,
+		release.NewCommand,
 	} {
 		subcommand, err := newCommand()
 		if err != nil {

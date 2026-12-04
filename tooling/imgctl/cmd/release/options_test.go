@@ -12,10 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package options
+package release
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -266,7 +268,7 @@ func TestGitCommandResetRemovesUntrackedOutputs(t *testing.T) {
 	if err := (gitCommand{repo: directory}).Reset(context.Background(), base); err != nil {
 		t.Fatalf("Reset returned an error: %v", err)
 	}
-	if _, err := os.Stat(leftover); !os.IsNotExist(err) {
+	if _, err := os.Stat(leftover); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("untracked render output survived the reset: %v", err)
 	}
 	content, err := os.ReadFile(tracked)

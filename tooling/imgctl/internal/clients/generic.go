@@ -79,13 +79,13 @@ func fetchTagMetadataConcurrently(ctx context.Context, tags []Tag, fetch func(co
 			return runMetadataWorker(candidate.Name, func() error {
 				release, err := acquireMetadataRequest(groupCtx)
 				if err != nil {
-					return err
+					return fmt.Errorf("acquire metadata request: %w", err)
 				}
 				defer release()
 
 				result, err := fetch(groupCtx, candidate)
 				if err != nil {
-					return err
+					return fmt.Errorf("fetch metadata for %s: %w", candidate.Name, err)
 				}
 				results[i] = result
 				return nil
@@ -285,7 +285,7 @@ func (c *GenericRegistryClient) doRequestWithRetry(ctx context.Context, req *htt
 		resp, err = c.httpClient.Do(req)
 		if err != nil {
 			logger.V(2).Info("request failed, will retry", "url", req.URL.String(), "error", err.Error())
-			return err
+			return fmt.Errorf("request %s: %w", req.URL, err)
 		}
 
 		// Retry on 5xx server errors and 429 (rate limiting)
@@ -455,6 +455,7 @@ func parseNextLink(linkHeader string, registryURL string) string {
 	return ""
 }
 
+// GetArchSpecificDigest resolves the digest for the requested architecture.
 func (c *GenericRegistryClient) GetArchSpecificDigest(ctx context.Context, repository string, tagPattern string, arch string, wantMultiArch bool, versionLabel string) (*Tag, error) {
 	logger, err := logr.FromContext(ctx)
 	if err != nil {

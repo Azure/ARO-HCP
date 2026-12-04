@@ -12,20 +12,21 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package cmd
+// Package publish implements the imgctl publish command.
+package publish
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/spf13/cobra"
 
-	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/options"
 	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/publish"
 )
 
-// NewPublishCommand builds the command that publishes the digest update.
-func NewPublishCommand() *cobra.Command {
-	raw := options.DefaultPublishOptions()
+// NewCommand builds the command that publishes the digest update.
+func NewCommand() (*cobra.Command, error) {
+	raw := DefaultPublishOptions()
 
 	cmd := &cobra.Command{
 		Use:   "publish",
@@ -47,26 +48,31 @@ With --dry-run the commit is prepared and nothing is pushed or published.`,
 		},
 	}
 
-	if err := options.BindPublishOptions(raw, cmd); err != nil {
-		cmd.RunE = func(*cobra.Command, []string) error { return err }
+	if err := BindPublishOptions(raw, cmd); err != nil {
+		return nil, err
 	}
 
-	return cmd
+	return cmd, nil
 }
 
 // runPublish runs the publication phases in order.
-func runPublish(cmd *cobra.Command, raw *options.RawPublishOptions) error {
-	validated, err := raw.Validate()
+func runPublish(cmd *cobra.Command, raw *RawPublishOptions) error {
+	raw.out = cmd.OutOrStdout()
+	raw.log = cmd.ErrOrStderr()
+	validated, err := raw.Validate(cmd.Context())
 	if err != nil {
-		return err
+		return fmt.Errorf("validate publish options: %w", err)
 	}
 
 	completed, err := validated.Complete(cmd.Context())
 	if err != nil {
-		return err
+		return fmt.Errorf("prepare publication: %w", err)
 	}
 
-	return publishResult(completed.Run(cmd.Context()))
+	if err := completed.Run(cmd.Context()); err != nil {
+		return publishResult(fmt.Errorf("publish: %w", err))
+	}
+	return nil
 }
 
 // publishResult maps a publication outcome to the command result. A skipped

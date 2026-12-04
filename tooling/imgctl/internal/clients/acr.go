@@ -175,6 +175,7 @@ func prepareACRTagsForArchValidation(allTags []Tag, repository, tagPattern strin
 	return PrepareTagsForArchValidation(allTags, repository, tagPattern)
 }
 
+// GetArchSpecificDigest resolves the digest for the requested architecture.
 func (c *ACRClient) GetArchSpecificDigest(ctx context.Context, repository string, tagPattern string, arch string, wantMultiArch bool, versionLabel string) (*Tag, error) {
 	logger, err := logr.FromContext(ctx)
 	if err != nil {

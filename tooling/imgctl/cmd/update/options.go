@@ -12,11 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package options
+package update
 
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -24,6 +26,7 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/config"
 	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/setup"
 	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/updater"
+	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/upgrade"
 )
 
 // RawUpdateOptions contains the raw command-line input
@@ -38,6 +41,9 @@ type RawUpdateOptions struct {
 	OutputFormat       string
 	UpdateTags         bool
 	UpdateRepositories bool
+
+	out io.Writer
+	err io.Writer
 }
 
 // ValidatedUpdateOptions contains validated configuration and inputs
@@ -47,13 +53,21 @@ type ValidatedUpdateOptions struct {
 
 type validatedUpdateOptions struct {
 	*RawUpdateOptions
-	Config *config.Config
+}
+
+// CompletedUpdateOptions holds the loaded configuration and prepared updater.
+type CompletedUpdateOptions struct {
+	*validatedUpdateOptions
+	Config  *config.Config
+	updater *updater.Updater
 }
 
 // DefaultUpdateOptions returns a new RawUpdateOptions with defaults
 func DefaultUpdateOptions() *RawUpdateOptions {
 	return &RawUpdateOptions{
 		OutputFormat: "table",
+		out:          os.Stdout,
+		err:          os.Stderr,
 	}
 }
 
@@ -72,110 +86,144 @@ func BindUpdateOptions(opts *RawUpdateOptions, cmd *cobra.Command) error {
 	cmd.MarkFlagsMutuallyExclusive("tags", "repositories")
 
 	if err := cmd.MarkFlagRequired("config"); err != nil {
-		return err
+		return fmt.Errorf("mark --config required: %w", err)
 	}
 
 	return nil
 }
 
-// Validate validates the raw options and returns validated options
-func (o *RawUpdateOptions) Validate(ctx context.Context) (*ValidatedUpdateOptions, error) {
-	cfg, err := config.Load(o.ConfigPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load config: %w", err)
+// Validate checks the raw input before any file or network access.
+func (o *RawUpdateOptions) Validate(_ context.Context) (*ValidatedUpdateOptions, error) {
+	if !o.UpdateTags && !o.UpdateRepositories {
+		return nil, fmt.Errorf("specify --tags or --repositories")
 	}
-
-	// Set default output format if not specified
+	if o.UpdateRepositories && (o.Components != "" || o.Groups != "" || o.ExcludeComponents != "") {
+		return nil, fmt.Errorf("--components, --groups, and --exclude-components cannot be used with --repositories")
+	}
 	if o.OutputFormat == "" {
 		o.OutputFormat = "table"
 	}
-
-	// Validate output format
-	validFormats := []string{"table", "markdown", "json"}
-	isValidFormat := false
-	for _, format := range validFormats {
+	for _, format := range []string{"table", "markdown", "json"} {
 		if o.OutputFormat == format {
-			isValidFormat = true
-			break
+			return &ValidatedUpdateOptions{validatedUpdateOptions: &validatedUpdateOptions{RawUpdateOptions: o}}, nil
 		}
 	}
-	if !isValidFormat {
-		return nil, fmt.Errorf("invalid output format '%s': must be one of: %s", o.OutputFormat, strings.Join(validFormats, ", "))
+	return nil, fmt.Errorf("invalid output format '%s': must be one of: table, markdown, json", o.OutputFormat)
+}
+
+// Complete loads the configuration, applies the filters and prepares the updater.
+func (v *ValidatedUpdateOptions) Complete(_ context.Context) (*CompletedUpdateOptions, error) {
+	cfg, err := config.Load(v.ConfigPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load config: %w", err)
 	}
-
-	// Build inclusion set from --components and --groups (union), then apply --exclude-components
-	if o.Components != "" || o.Groups != "" {
+	if v.Components != "" || v.Groups != "" {
 		included := make(map[string]config.ImageConfig)
-
-		// Add explicitly listed components
-		if o.Components != "" {
-			components := strings.Split(o.Components, ",")
+		if v.Components != "" {
+			components := strings.Split(v.Components, ",")
 			for i := range components {
 				components[i] = strings.TrimSpace(components[i])
 			}
 			componentCfg, err := cfg.FilterByComponents(components)
 			if err != nil {
-				return nil, fmt.Errorf("failed to filter config by components: %w", err)
+				return nil, fmt.Errorf("filter configuration by components: %w", err)
 			}
 			for name, img := range componentCfg.Images {
 				included[name] = img
 			}
 		}
-
-		// Add components from specified groups
-		if o.Groups != "" {
-			groups := strings.Split(o.Groups, ",")
+		if v.Groups != "" {
+			groups := strings.Split(v.Groups, ",")
 			for i := range groups {
 				groups[i] = strings.TrimSpace(groups[i])
 			}
 			groupCfg, err := cfg.FilterByGroups(groups)
 			if err != nil {
-				return nil, fmt.Errorf("failed to filter config by groups: %w", err)
+				return nil, fmt.Errorf("filter configuration by groups: %w", err)
 			}
 			for name, img := range groupCfg.Images {
 				included[name] = img
 			}
 		}
-
 		cfg = &config.Config{Images: included}
-
-		// Apply exclusions on the filtered set
-		if o.ExcludeComponents != "" {
-			excludeComponents := strings.Split(o.ExcludeComponents, ",")
+		if v.ExcludeComponents != "" {
+			excludeComponents := strings.Split(v.ExcludeComponents, ",")
 			for i := range excludeComponents {
 				excludeComponents[i] = strings.TrimSpace(excludeComponents[i])
 			}
 			cfg, err = cfg.FilterExcludingComponents(excludeComponents)
 			if err != nil {
-				return nil, fmt.Errorf("failed to filter config excluding components: %w", err)
+				return nil, fmt.Errorf("exclude components from configuration: %w", err)
 			}
 		}
-	} else if o.ExcludeComponents != "" {
-		excludeComponents := strings.Split(o.ExcludeComponents, ",")
+	} else if v.ExcludeComponents != "" {
+		excludeComponents := strings.Split(v.ExcludeComponents, ",")
 		for i := range excludeComponents {
 			excludeComponents[i] = strings.TrimSpace(excludeComponents[i])
 		}
 		cfg, err = cfg.FilterExcludingComponents(excludeComponents)
 		if err != nil {
-			return nil, fmt.Errorf("failed to filter config excluding components: %w", err)
+			return nil, fmt.Errorf("exclude components from configuration: %w", err)
 		}
 	}
-
 	if err := validateConfig(cfg); err != nil {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
 	}
-
-	return &ValidatedUpdateOptions{
-		validatedUpdateOptions: &validatedUpdateOptions{
-			RawUpdateOptions: o,
-			Config:           cfg,
-		},
-	}, nil
+	completed := &CompletedUpdateOptions{validatedUpdateOptions: v.validatedUpdateOptions, Config: cfg}
+	if v.UpdateRepositories {
+		return completed, nil
+	}
+	prepared, err := setup.BuildUpdater(cfg, v.DryRun, v.ForceUpdate, v.OutputFile, v.OutputFormat, v.out)
+	if err != nil {
+		return nil, fmt.Errorf("prepare the updater: %w", err)
+	}
+	completed.updater = prepared
+	return completed, nil
 }
 
-// Complete creates the registry clients, YAML editors and updater for the configuration.
-func (v *ValidatedUpdateOptions) Complete(_ context.Context) (*updater.Updater, error) {
-	return setup.BuildUpdater(v.Config, v.DryRun, v.ForceUpdate, v.OutputFile, v.OutputFormat)
+// Run updates image digests or repository versions from the completed options.
+func (c *CompletedUpdateOptions) Run(ctx context.Context) error {
+	if c.UpdateRepositories {
+		return c.runRepositories(ctx)
+	}
+	if c.updater == nil {
+		return fmt.Errorf("updater was not prepared")
+	}
+	if err := c.updater.UpdateImages(ctx); err != nil {
+		return fmt.Errorf("update images: %w", err)
+	}
+	return nil
+}
+
+// runRepositories checks and applies repository version upgrades.
+func (c *CompletedUpdateOptions) runRepositories(ctx context.Context) error {
+	checker := upgrade.NewChecker(c.Config)
+	results, err := checker.CheckAll(ctx)
+	if err != nil {
+		return fmt.Errorf("check repository versions: %w", err)
+	}
+	output, err := upgrade.FormatResults(results, c.OutputFormat)
+	if err != nil {
+		return fmt.Errorf("format repository results: %w", err)
+	}
+	if c.OutputFile != "" {
+		if err := os.WriteFile(c.OutputFile, []byte(output), 0o644); err != nil {
+			return fmt.Errorf("write output file %s: %w", c.OutputFile, err)
+		}
+	} else {
+		fmt.Fprint(c.out, output)
+	}
+	if !upgrade.HasUpgrades(results) {
+		return nil
+	}
+	if c.DryRun {
+		return nil
+	}
+	if err := upgrade.ApplyUpgrades(results, c.ConfigPath, c.Config); err != nil {
+		return fmt.Errorf("apply repository upgrades: %w", err)
+	}
+	fmt.Fprintln(c.err, "Config files updated successfully.")
+	return nil
 }
 
 // validateConfig ensures the configuration is complete and valid

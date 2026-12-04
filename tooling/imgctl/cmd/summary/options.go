@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package options
+package summary
 
 import (
 	"bytes"
@@ -70,7 +70,7 @@ func BindSummaryOptions(opts *RawSummaryOptions, cmd *cobra.Command) error {
 	cmd.Flags().BoolVar(&opts.Prebuilt, "prebuilt", false, "Whether the run used the prebuilt templatize")
 
 	if err := cmd.MarkFlagRequired("updates"); err != nil {
-		return err
+		return fmt.Errorf("mark --updates required: %w", err)
 	}
 
 	return nil
@@ -154,7 +154,7 @@ func (c *CompletedSummaryOptions) Run() error {
 	if c.Output != "" {
 		var page bytes.Buffer
 		if err := summary.RenderHTML(&page, c.Report); err != nil {
-			return err
+			return fmt.Errorf("render the HTML summary: %w", err)
 		}
 		if err := summary.WriteArtifact(c.Output, page.Bytes()); err != nil {
 			return fmt.Errorf("write the HTML summary: %w", err)
@@ -164,7 +164,7 @@ func (c *CompletedSummaryOptions) Run() error {
 	if c.BodyOut != "" {
 		var body bytes.Buffer
 		if err := summary.RenderMarkdown(&body, c.Report); err != nil {
-			return err
+			return fmt.Errorf("render the pull request body: %w", err)
 		}
 		if err := summary.WriteArtifact(c.BodyOut, body.Bytes()); err != nil {
 			return fmt.Errorf("write the pull request body: %w", err)
@@ -176,7 +176,7 @@ func (c *CompletedSummaryOptions) Run() error {
 	}
 	var encoded bytes.Buffer
 	if err := summary.EncodeJSON(&encoded, c.Report); err != nil {
-		return err
+		return fmt.Errorf("encode the JSON summary: %w", err)
 	}
 	if err := summary.WriteArtifact(c.JSONOut, encoded.Bytes()); err != nil {
 		return fmt.Errorf("write the JSON summary: %w", err)

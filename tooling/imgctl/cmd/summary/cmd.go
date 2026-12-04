@@ -12,17 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package cmd
+// Package summary implements the imgctl summary command.
+package summary
 
 import (
-	"github.com/spf13/cobra"
+	"fmt"
 
-	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/options"
+	"github.com/spf13/cobra"
 )
 
-// NewSummaryCommand returns the command that writes the run summary artifacts.
-func NewSummaryCommand() (*cobra.Command, error) {
-	opts := options.DefaultSummaryOptions()
+// NewCommand returns the command that writes the run summary artifacts.
+func NewCommand() (*cobra.Command, error) {
+	opts := DefaultSummaryOptions()
 
 	cmd := &cobra.Command{
 		Use:   "summary",
@@ -38,7 +39,7 @@ published pull request.`,
 		},
 	}
 
-	if err := options.BindSummaryOptions(opts, cmd); err != nil {
+	if err := BindSummaryOptions(opts, cmd); err != nil {
 		return nil, err
 	}
 
@@ -46,16 +47,19 @@ published pull request.`,
 }
 
 // runSummary executes the summary lifecycle: Validate, Complete, then Run.
-func runSummary(cmd *cobra.Command, opts *options.RawSummaryOptions) error {
+func runSummary(cmd *cobra.Command, opts *RawSummaryOptions) error {
 	validated, err := opts.Validate(cmd.Context())
 	if err != nil {
-		return err
+		return fmt.Errorf("validate summary options: %w", err)
 	}
 
 	completed, err := validated.Complete(cmd.Context())
 	if err != nil {
-		return err
+		return fmt.Errorf("prepare summary: %w", err)
 	}
 
-	return completed.Run()
+	if err := completed.Run(); err != nil {
+		return fmt.Errorf("write summary: %w", err)
+	}
+	return nil
 }
