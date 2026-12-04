@@ -23,6 +23,13 @@ spec:
   # missing console component in external auth prevents CVO from marking the upgrade
   # complete. The complete alert may therefore fire for 4.19 clusters due to missing
   # data plane configuration rather than control plane failure.
+  #
+  # Failed clusters with an in-progress or failed delete operation are excluded. Excluding
+  # only phase="deleting" let the alert resolve during every delete retry on a cluster stuck
+  # in deletion and re-fire when the retry failed. Succeeded and canceled deletes are not
+  # excluded, and the cluster must also be failed, because the delete operation series stays
+  # for the 7-day TTL and a relist can surface an older delete for a cluster recreated with
+  # the same name.
   - name: rp-user-journey-cluster-upgrade-monitor-rules
     rules:
     - alert: userJourneyClusterUpgradeStuckInDesired
@@ -32,6 +39,12 @@ spec:
         )
         unless on (cluster, resource_id) (
           backend_cluster_provision_state{phase="deleting"} == 1
+          or
+          (
+            backend_cluster_provision_state{phase="failed"} == 1
+            and on (cluster, resource_id)
+            backend_resource_operation_phase_info{operation_type="delete", phase!~"succeeded|canceled"} == 1
+          )
         )
       for: 5m
       labels:
@@ -52,6 +65,12 @@ spec:
         )
         unless on (cluster, resource_id) (
           backend_cluster_provision_state{phase="deleting"} == 1
+          or
+          (
+            backend_cluster_provision_state{phase="failed"} == 1
+            and on (cluster, resource_id)
+            backend_resource_operation_phase_info{operation_type="delete", phase!~"succeeded|canceled"} == 1
+          )
         )
       for: 5m
       labels:
