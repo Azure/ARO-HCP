@@ -22,6 +22,19 @@ tools:
 network:
   allowed: [defaults, go]
 safe-outputs:
+  # The shared agentic workflow alert tracks failures without opening per-run issues.
+  create-issue: false
+  report-failure-as-issue: false
+  report-failed-jobs: false
+  report-missing-data:
+    create-issue: false
+  report-missing-tool:
+    create-issue: false
+  report-incomplete:
+    create-issue: false
+  threat-detection:
+    continue-on-error: false
+    report-as-issue: false
   noop:
     report-as-issue: false
 jobs:
