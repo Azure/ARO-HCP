@@ -54,22 +54,6 @@ resourceGroups:
     parameters: configurations/subscription-lookup.tmpl.bicepparam
     deploymentLevel: ResourceGroup
     outputOnly: true
-# Detach legacy ringless records before adopting the default-ring stacks.
-- name: kustoDetach
-  resourceGroup: '{{ .kusto.rg }}'
-  subscription: '{{ .global.subscription.key }}'
-  steps:
-  - name: detach-ringless
-    action: ARMStack
-    operation: delete
-    deploymentLevel: ResourceGroup
-    deploymentStackNameForDelete:
-      value: 6c7pgp7a2ssv4bp53v2db4tr7w4dxysccpdxtl46ttmmc-usw3
-    actionOnUnmanage: detach
-    identityFrom:
-      resourceGroup: global
-      step: output
-      name: globalMSIId
 - name: kusto-infra
   resourceGroup: '{{ .kusto.rg }}'
   subscription: '{{ .global.subscription.key }}'
@@ -121,8 +105,6 @@ resourceGroups:
     dependsOn:
     - resourceGroup: global
       step: output
-    - resourceGroup: kustoDetach
-      step: detach-ringless
     automatedRetry:
       errorContainsAny:
       - "InternalServerError"
