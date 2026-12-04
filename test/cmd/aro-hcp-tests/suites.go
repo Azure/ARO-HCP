@@ -114,11 +114,11 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 	})
 
 	ext.AddSuite(e.Suite{
-		Name: "dev-cd-check/parallel",
+		Name: "dev/parallel",
 		Qualifiers: []string{
-			// Subset of E2E tests to be executed as a final step during ARO
-			// HCP Continous Deployment GitHub Action Workflow.
-			// TODO: revisit labels to tweak which tests to select here
+			// The DEV environment suite, named like the stage, integration and
+			// production lanes. The continuous-deployment check is one caller of
+			// it, not a scope of its own.
 			fastTestsOnly(fmt.Sprintf(`labels.exists(l, l=="%s" ) && labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.AroRpApiCompatible[0], labels.Positive[0], labels.ExpectFailureLabelPrefix)),
 		},
 		// Only an explicit user override replaces this specialized default.
@@ -126,10 +126,10 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 		ResourcePools: miPools,
 	})
 	ext.AddSuite(e.Suite{
-		Name: "dev-cd-check/parallel/all",
+		Name: "dev/parallel/all",
 		Qualifiers: []string{
-			// Same target as dev-cd-check/parallel without the fast filter, so a
-			// single run measures the whole DEV suite instead of its fast half.
+			// Same target as dev/parallel without the fast filter, so a single run
+			// measures the whole DEV suite instead of its fast half.
 			fmt.Sprintf(`labels.exists(l, l=="%s" ) && labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.AroRpApiCompatible[0], labels.Positive[0], labels.ExpectFailureLabelPrefix),
 		},
 		Parallelism:   workers.resolve(20, false),
