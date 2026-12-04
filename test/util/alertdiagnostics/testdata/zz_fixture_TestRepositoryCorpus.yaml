@@ -5921,12 +5921,12 @@
   group: rp-userjourney-kas-availability-monitor-rules
   alert: userJourneyKubeApiserverAvailability3d6h
   occurrence: 1
-  input: (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_6h[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m])) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m]) > 64) and on (name, namespace, _id, resource_id, cluster) (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_3d[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m])) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m]) > 130) unless on (name, namespace, _id, resource_id, cluster) (hostedClusterAPI_deletion_timestamp_seconds > 0)
+  input: (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_6h[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m])) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m]) > 64) and on (name, namespace, _id, resource_id, cluster) (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_3d[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m])) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m]) > 130) and on (name, namespace, _id, resource_id, cluster) count by (name, namespace, _id, resource_id, cluster, region) (hostedClusterAPI_kubeapiserver_available) unless on (name, namespace, _id, resource_id, cluster) (hostedClusterAPI_deletion_timestamp_seconds > 0)
   plan:
-    expression: (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_6h[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m])) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m]) > 64) and on (name, namespace, _id, resource_id, cluster) (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_3d[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m])) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m]) > 130) unless on (name, namespace, _id, resource_id, cluster) (hostedClusterAPI_deletion_timestamp_seconds > 0)
+    expression: (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_6h[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m])) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m]) > 64) and on (name, namespace, _id, resource_id, cluster) (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_3d[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m])) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m]) > 130) and on (name, namespace, _id, resource_id, cluster) count by (name, namespace, _id, resource_id, cluster, region) (hostedClusterAPI_kubeapiserver_available) unless on (name, namespace, _id, resource_id, cluster) (hostedClusterAPI_deletion_timestamp_seconds > 0)
     conditions:
       - expression: (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_6h[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m])) > (1 * (1 - 0.9995))) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
-        path: root/unless:left/and:left/and:left
+        path: root/unless:left/and:left/and:left/and:left
         queries:
           - expression: (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_6h[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m]))) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
             role: signal
@@ -5935,7 +5935,7 @@
             value: 0.0004999999999999449
         unsupported: ""
       - expression: (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m]) > 64) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
-        path: root/unless:left/and:left/and:right
+        path: root/unless:left/and:left/and:left/and:right
         queries:
           - expression: (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m])) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
             role: signal
@@ -5944,7 +5944,7 @@
             value: 64
         unsupported: ""
       - expression: (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_3d[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m])) > (1 * (1 - 0.9995))) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
-        path: root/unless:left/and:right/and:left
+        path: root/unless:left/and:left/and:right/and:left
         queries:
           - expression: (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_3d[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m]))) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
             role: signal
@@ -5953,13 +5953,20 @@
             value: 0.0004999999999999449
         unsupported: ""
       - expression: (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m]) > 130) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
-        path: root/unless:left/and:right/and:right
+        path: root/unless:left/and:left/and:right/and:right
         queries:
           - expression: (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m])) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
             role: signal
         thresholds:
           - operator: '>'
             value: 130
+        unsupported: ""
+      - expression: (count by (name, namespace, _id, resource_id, cluster, region) (hostedClusterAPI_kubeapiserver_available)) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
+        path: root/unless:left/and:right
+        queries:
+          - expression: (count by (name, namespace, _id, resource_id, cluster, region) (hostedClusterAPI_kubeapiserver_available)) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
+            role: signal
+        thresholds: []
         unsupported: ""
 - source: dev-infrastructure/modules/metrics/rules/generatedRPHCPPrometheusAlertingRules.bicep
   group: rp-userjourney-kas-availability-monitor-rules
@@ -7938,13 +7945,15 @@
       and on (name, namespace, _id, resource_id, cluster)
       last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m]) > 130
     )
+    and on (name, namespace, _id, resource_id, cluster)
+    count by (name, namespace, _id, resource_id, cluster) (hostedClusterAPI_kubeapiserver_available)
     unless on (name, namespace, _id, resource_id, cluster)
     (hostedClusterAPI_deletion_timestamp_seconds > 0)
   plan:
-    expression: (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_6h[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m])) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m]) > 64) and on (name, namespace, _id, resource_id, cluster) (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_3d[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m])) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m]) > 130) unless on (name, namespace, _id, resource_id, cluster) (hostedClusterAPI_deletion_timestamp_seconds > 0)
+    expression: (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_6h[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m])) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m]) > 64) and on (name, namespace, _id, resource_id, cluster) (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_3d[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m])) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m]) > 130) and on (name, namespace, _id, resource_id, cluster) count by (name, namespace, _id, resource_id, cluster) (hostedClusterAPI_kubeapiserver_available) unless on (name, namespace, _id, resource_id, cluster) (hostedClusterAPI_deletion_timestamp_seconds > 0)
     conditions:
       - expression: (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_6h[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m])) > (1 * (1 - 0.9995))) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
-        path: root/unless:left/and:left/and:left
+        path: root/unless:left/and:left/and:left/and:left
         queries:
           - expression: (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_6h[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m]))) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
             role: signal
@@ -7953,7 +7962,7 @@
             value: 0.0004999999999999449
         unsupported: ""
       - expression: (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m]) > 64) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
-        path: root/unless:left/and:left/and:right
+        path: root/unless:left/and:left/and:left/and:right
         queries:
           - expression: (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m])) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
             role: signal
@@ -7962,7 +7971,7 @@
             value: 64
         unsupported: ""
       - expression: (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_3d[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m])) > (1 * (1 - 0.9995))) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
-        path: root/unless:left/and:right/and:left
+        path: root/unless:left/and:left/and:right/and:left
         queries:
           - expression: (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_3d[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m]))) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
             role: signal
@@ -7971,13 +7980,20 @@
             value: 0.0004999999999999449
         unsupported: ""
       - expression: (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m]) > 130) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
-        path: root/unless:left/and:right/and:right
+        path: root/unless:left/and:left/and:right/and:right
         queries:
           - expression: (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m])) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
             role: signal
         thresholds:
           - operator: '>'
             value: 130
+        unsupported: ""
+      - expression: (count by (name, namespace, _id, resource_id, cluster) (hostedClusterAPI_kubeapiserver_available)) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
+        path: root/unless:left/and:right
+        queries:
+          - expression: (count by (name, namespace, _id, resource_id, cluster) (hostedClusterAPI_kubeapiserver_available)) unless on (name, namespace, _id, resource_id, cluster) ((hostedClusterAPI_deletion_timestamp_seconds > 0))
+            role: signal
+        thresholds: []
         unsupported: ""
 - source: observability/alerts/UserJourneyKubeApiserverAvailabilityMonitor-prometheusRule-KSM.yaml
   group: rp-userjourney-kas-availability-monitor-rules
