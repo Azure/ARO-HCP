@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 
 	gh "github.com/google/go-github/v69/github"
 	"github.com/spf13/cobra"
@@ -54,6 +55,10 @@ func newHoldReleaser(ctx context.Context, repository string) (orchestration.Hold
 	if token == "" || ciToken == "" {
 		return nil, fmt.Errorf("GH_TOKEN and CI_TOKEN are required for hold release")
 	}
+	actor, err := maintenanceActor()
+	if err != nil {
+		return nil, err
+	}
 	api := gh.NewClient(nil).WithAuthToken(token)
 	client, err := githublib.NewClient(repository, api)
 	if err != nil {
@@ -62,10 +67,6 @@ func newHoldReleaser(ctx context.Context, repository string) (orchestration.Hold
 	client, err = client.WithCIReader(gh.NewClient(nil).WithAuthToken(ciToken))
 	if err != nil {
 		return nil, fmt.Errorf("bind the CI reader: %w", err)
-	}
-	actor, err := client.Actor(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("discover the maintenance writer: %w", err)
 	}
 	bound, err := client.WithActor(actor)
 	if err != nil {
@@ -85,6 +86,18 @@ func newHoldReleaser(ctx context.Context, repository string) (orchestration.Hold
 		return nil, fmt.Errorf("build the hold guard: %w", err)
 	}
 	return releaser, nil
+}
+
+// maintenanceActor returns the trusted writer identity for the maintenance App.
+func maintenanceActor() (string, error) {
+	actor := os.Getenv("DEPCTL_MAINTENANCE_ACTOR")
+	if actor == "" {
+		actor = "aro-hcp-robot[bot]"
+	}
+	if strings.TrimSpace(actor) != actor || actor == "" || strings.ContainsAny(actor, "/\r\n\t ") {
+		return "", fmt.Errorf("DEPCTL_MAINTENANCE_ACTOR is not a valid actor")
+	}
+	return actor, nil
 }
 
 // newActionCommand binds one fixed-command guarded action.
