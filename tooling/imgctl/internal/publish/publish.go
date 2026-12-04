@@ -117,6 +117,11 @@ func WithCIReader(provider func(ctx context.Context) (CIReader, error)) Option {
 	return func(options *Options) { options.ciFor = provider }
 }
 
+// WithHoldReleaser sets where a held proposal requests hold release.
+func WithHoldReleaser(provider func(ctx context.Context) (HoldReleaser, error)) Option {
+	return func(options *Options) { options.holdsFor = provider }
+}
+
 // Options is the completed publication that Run executes.
 type Options struct {
 	input        Input
@@ -126,6 +131,7 @@ type Options struct {
 	git          gitOps
 	publisherFor func(ctx context.Context) (Publisher, error)
 	ciFor        func(ctx context.Context) (CIReader, error)
+	holdsFor     func(ctx context.Context) (HoldReleaser, error)
 }
 
 // NewOptions completes the input with git and publication dependencies.
@@ -152,6 +158,15 @@ func NewOptions(input Input, options ...Option) (*Options, error) {
 				return nil, err
 			}
 			return newCIReader(input.HeadRepo, value)
+		}
+	}
+	if completed.holdsFor == nil {
+		completed.holdsFor = func(ctx context.Context) (HoldReleaser, error) {
+			value, err := completed.token(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return newHoldReleaser(input.HeadRepo, value, input.Actor)
 		}
 	}
 	return completed, nil
@@ -266,6 +281,7 @@ func (o *Options) writeReceipt(receipt githublib.Receipt) error {
 // merge with the current base. Unknown evidence republishes.
 func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip string, files []string, prior *githublib.PullRequest) (decision, error) {
 	if eligibility.HeldLabel(prior.Labels) {
+		o.releaseHold(ctx, prior)
 		fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
 		return decision{skip: true, held: true}, nil
 	}
