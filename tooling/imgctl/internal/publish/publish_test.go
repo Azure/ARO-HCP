@@ -995,3 +995,20 @@ func TestNewOptionsInstallsHoldReleaser(t *testing.T) {
 		t.Fatal("NewOptions did not install a hold releaser")
 	}
 }
+
+// TestHeldChangedProposalDoesNotRequestRelease covers a newer digest on a held PR.
+func TestHeldChangedProposalDoesNotRequestRelease(t *testing.T) {
+	prior := ownedProposal()
+	prior.Labels = []string{"do-not-merge/hold"}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "head-tree", testTipSHA: "tip-tree"}}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}}
+	releaser := &fakeHoldReleaser{outcome: "observed"}
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.holdsFor = func(context.Context) (HoldReleaser, error) { return releaser, nil }
+	if err := options.Run(context.Background()); !errors.Is(err, ErrUnchanged) {
+		t.Fatalf("Run error = %v, want ErrUnchanged", err)
+	}
+	if len(releaser.requests) != 0 {
+		t.Fatalf("changed held proposal requested release: %+v", releaser.requests)
+	}
+}

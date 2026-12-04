@@ -281,3 +281,13 @@ func TestMaintenanceReleaseUsesSharedGuard(t *testing.T) {
 		t.Fatalf("request = %+v", releaser.requests[0])
 	}
 }
+
+// TestMaintenanceReleaseNoActionDoesNotClaimCancellation covers a vanished hold.
+func TestMaintenanceReleaseNoActionDoesNotClaimCancellation(t *testing.T) {
+	remote := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{heldMaintenanceSnapshot()}}
+	releaser := &fakeHoldReleaser{}
+	result, id, err := New(Deps{Forge: remote, HoldReleaser: releaser}).ExecuteMaintenance(context.Background(), MaintenanceAction{Mode: "release-hold", Repository: "Azure/ARO-HCP", Number: 1, Head: maintenanceHead, Kind: "upgrade"}, remote)
+	if err != nil || id != 0 || result.ReleaseStatus == "cancel-requested" {
+		t.Fatalf("result=%+v id=%d err=%v", result, id, err)
+	}
+}

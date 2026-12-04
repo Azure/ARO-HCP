@@ -1135,3 +1135,22 @@ func TestUntrustedRecoveryPayloadCannotSupplyObservationBaseline(t *testing.T) {
 		t.Fatalf("untrusted original baseline proved execution: receipt=%+v err=%v", receipt, err)
 	}
 }
+
+// TestReleaseHoldMatchesRequiredStatusCaseInsensitively covers mixed-case contexts.
+func TestReleaseHoldMatchesRequiredStatusCaseInsensitively(t *testing.T) {
+	const later = "2026-11-19T13:00:00Z"
+	for _, contexts := range [][2]string{{"CI/PROW/E2E", "ci/prow/e2e"}, {"ci/prow/e2e", "CI/PROW/E2E"}} {
+		s := fixture()
+		s.snapshot.Statuses = []github.Status{
+			{ID: 1, Context: contexts[0], State: "failure", CreatedAt: stamp},
+			{ID: 2, Context: contexts[1], State: "success", CreatedAt: later},
+		}
+		c := client(t, s)
+		if _, err := c.ReleaseHold(context.Background(), holdRequest()); err != nil {
+			t.Fatalf("ReleaseHold() error = %v", err)
+		}
+		if s.writes != 1 {
+			t.Fatalf("writes = %d", s.writes)
+		}
+	}
+}

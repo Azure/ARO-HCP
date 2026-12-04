@@ -77,7 +77,7 @@ func newHoldReleaser(ctx context.Context, repository string) (orchestration.Hold
 		Actors: prow.Actors{
 			Writer:      actor,
 			RetryBots:   []string{"openshift-merge-bot[bot]"},
-			Controllers: []string{"openshift-ci[bot]"},
+			Controllers: []string{"openshift-ci[bot]", "openshift-merge-bot[bot]"},
 		},
 		BudgetNamespace: "dependency-maintenance",
 		RequiredChecks:  []string{"ci/pipeline-gate", "ci/prow/e2e-parallel"},

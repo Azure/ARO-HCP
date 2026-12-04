@@ -157,10 +157,11 @@ func latestStatuses(snapshot github.Snapshot) (map[string]github.Status, error) 
 			return nil, errors.New("conflicting commit-status evidence")
 		}
 		seenStatuses[status.ID] = status
-		prior, ok := latest[status.Context]
+		key := strings.ToLower(status.Context)
+		prior, ok := latest[key]
 		priorTime, _ := time.Parse(time.RFC3339, prior.CreatedAt)
 		if !ok || created.After(priorTime) || (created.Equal(priorTime) && status.ID > prior.ID) {
-			latest[status.Context] = status
+			latest[key] = status
 		}
 	}
 	return latest, nil
@@ -173,15 +174,15 @@ func (c *Client) ci(snapshot github.Snapshot) (map[string]ciState, error) {
 		return nil, err
 	}
 	states := map[string]ciState{}
-	for name, status := range latest {
-		if !contains(c.config.RequiredChecks, name) {
+	for _, status := range latest {
+		if !containsFold(c.config.RequiredChecks, status.Context) {
 			continue
 		}
 		state, err := terminal(status.State)
 		if err != nil {
-			return nil, fmt.Errorf("CI %s: %w", name, err)
+			return nil, fmt.Errorf("CI %s: %w", status.Context, err)
 		}
-		states[name] = ciState{state: state, url: status.TargetURL}
+		states[strings.ToLower(status.Context)] = ciState{state: state, url: status.TargetURL}
 	}
 	seenChecks := map[int]github.Check{}
 	for _, check := range snapshot.Checks {
@@ -211,7 +212,10 @@ func (c *Client) ci(snapshot github.Snapshot) (map[string]ciState, error) {
 		states[check.Name] = ciState{state: state, url: check.DetailsURL}
 	}
 	for _, name := range c.config.RequiredChecks {
-		if _, ok := states[name]; !ok {
+		if _, ok := states[name]; ok {
+			continue
+		}
+		if _, ok := states[strings.ToLower(name)]; !ok {
 			return nil, errors.New("required CI check is missing")
 		}
 	}
@@ -247,7 +251,7 @@ func (c *Client) retestEligible(snapshot github.Snapshot, request RetestRequest)
 	targets := map[string]bool{}
 	matched := false
 	for _, name := range c.config.RequiredChecks {
-		state := states[name]
+		state := states[strings.ToLower(name)]
 		if state.state == "failure" && (request.Job == "" || state.url == request.FailureURL) {
 			if run := prowRun.FindStringSubmatch(state.url); run != nil {
 				targets[name+"\x00"+run[1]+"/"+run[3]] = true
@@ -394,4 +398,14 @@ func (c *Client) prior(snapshot github.Snapshot, action, head string) (Result, b
 		}
 	}
 	return result, true, nil
+}
+
+// containsFold reports whether roster contains value case-insensitively.
+func containsFold(roster []string, value string) bool {
+	for _, entry := range roster {
+		if strings.EqualFold(entry, value) {
+			return true
+		}
+	}
+	return false
 }

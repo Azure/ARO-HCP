@@ -141,6 +141,9 @@ func (e *Engine) ExecuteMaintenance(ctx context.Context, action MaintenanceActio
 		if err != nil {
 			return decision, 0, err
 		}
+		if result.Receipt.CommentID <= 0 {
+			return decision, 0, nil
+		}
 		decision.ReleaseStatus = "cancel-requested"
 		decision.CanReleaseHold = false
 		return decision, result.Receipt.CommentID, nil
