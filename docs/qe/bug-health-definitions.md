@@ -45,13 +45,24 @@ automation update it without any real progress on the bug.
 
 The following bugs are candidates for closure:
 
-- `E2E_Failure` / `ci-flake` bugs with no recurrence in CI for 30 days.
-- Tracker bugs whose blocking upstream bug is resolved (see
-  [bug-reporting.md](bug-reporting.md)).
+- `E2E_Failure` / `ci-flake` bugs with no recurrence in CI for 30 days,
+  only after checking that:
+  - the lack of failures is not caused by a lack of runs (for example, the
+    test was disabled or skipped while it was failing), and
+  - the failure is unlikely to be caused by the product or service under
+    test. A flake that revealed a real product gap (for example missing
+    validation) stays open until that gap is closed, even if it did not
+    recur.
 - Likely duplicates (see [bug-searching.md](bug-searching.md)).
 
 Obsolete candidates are proposed for closure; a person makes the final
 decision.
+
+Tracker bugs whose blocking upstream bug is resolved (see
+[bug-reporting.md](bug-reporting.md)) are not closure candidates. Instead,
+update the ARO bug with the component and version that contain the fix, and
+raise that a dependency update is needed, so that ARO HCP can update the
+dependency and plan how to test it and when to roll it out.
 
 ## Velocity KPIs
 
