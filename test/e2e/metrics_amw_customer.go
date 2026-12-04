@@ -59,6 +59,17 @@ var _ = Describe("Engineering", func() {
 			err = promutil.CreateAzureMonitorWorkspace(ctx, cred, subscriptionID, *resourceGroup.Name, workspaceName, tc.Location())
 			Expect(err).NotTo(HaveOccurred(), "failed to create Azure Monitor Workspace %s", workspaceName)
 
+			By("granting Monitoring Data Reader on the customer AMW")
+			identity, err := tc.GetCurrentAzureIdentityDetails(ctx)
+			Expect(err).NotTo(HaveOccurred(), "failed to resolve querying identity")
+			principalType := "ServicePrincipal"
+			if identity.PrincipalType == framework.PrincipalTypeDSTSUser {
+				principalType = "User"
+			}
+			workspaceID := fmt.Sprintf("/subscriptions/%s/resourceGroups/%s/providers/Microsoft.Monitor/accounts/%s", subscriptionID, *resourceGroup.Name, workspaceName)
+			err = promutil.GrantMonitoringDataReader(ctx, cred, subscriptionID, workspaceID, identity.ObjectID, principalType)
+			Expect(err).NotTo(HaveOccurred(), "failed to grant Monitoring Data Reader on %s", workspaceName)
+
 			var endpoint string
 			By("waiting for the customer AMW Prometheus query endpoint")
 			Eventually(func() error {
@@ -69,12 +80,17 @@ var _ = Describe("Engineering", func() {
 				"customer AMW %s never exposed a Prometheus query endpoint", workspaceName)
 
 			httpClient := &http.Client{Timeout: 30 * time.Second}
-			now := time.Now()
-			start := now.Add(-5 * time.Minute)
 
 			By("querying Prometheus on the customer AMW")
-			resp, err := promutil.QueryRange(ctx, httpClient, cred, endpoint, "apiserver_request_total", start, now, "60s")
-			Expect(err).NotTo(HaveOccurred(), "Prometheus query_range failed against customer AMW")
+			var resp *promutil.Response
+			Eventually(func() error {
+				now := time.Now()
+				var queryErr error
+				resp, queryErr = promutil.QueryRange(ctx, httpClient, cred, endpoint, "apiserver_request_total", now.Add(-5*time.Minute), now, "60s")
+				return queryErr
+			}).WithTimeout(10*time.Minute).WithPolling(15*time.Second).WithContext(ctx).Should(Succeed(),
+				"Prometheus query_range failed against customer AMW")
+			Expect(resp).NotTo(BeNil(), "Prometheus query_range returned no response")
 			Expect(resp.Status).To(Equal("success"), "expected Prometheus status success from customer AMW")
 
 			// Empty results are expected until HCP control-plane remote-write
