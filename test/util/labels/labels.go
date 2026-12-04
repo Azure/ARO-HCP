@@ -58,6 +58,14 @@ var (
 	DevelopmentOnly  = ginkgo.Label("Development-Only")
 	IntegrationOnly  = ginkgo.Label("Integration-Only")
 	StageAndProdOnly = ginkgo.Label("Stage-And-Prod-Only")
+	// PeriodicOnly excludes the spec from rollout gating runs (Prow
+	// postsubmit in non-dev environments). The spec runs in periodic and
+	// development runs only.
+	PeriodicOnly = ginkgo.Label("Periodic-Only")
+	// RolloutGatingOnly excludes the spec from periodic and development runs.
+	// The spec runs only in rollout gating runs (Prow postsubmit
+	// in non-dev environments).
+	RolloutGatingOnly = ginkgo.Label("Rollout-Gating-Only")
 	// RequiresConfig marks a test as requiring templated configuration
 	RequiresConfig = ginkgo.Label("RequiresConfig")
 	// A test case is ARO-HCP-RP-API-Compatible if it doesn't use ARM API (eg.
