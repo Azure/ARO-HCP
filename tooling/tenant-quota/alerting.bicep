@@ -28,10 +28,32 @@ var prowCollectionMaxAgeSeconds = 900 // 15 minutes
 var prowBatchMaxConsecutiveFailures = 4
 var prowInvalidJobsMaxPercentage = '0.10'
 
+// Tracked imgctl bundle Prow jobs (still named image-updater-*). Cron lines in
+// openshift/release (ci-operator/jobs/Azure/ARO-HCP/Azure-ARO-HCP-main-periodics.yaml):
+// add-ons daily 06:00 UTC, control-plane every 4h with an 8h overnight gap,
+// observability every 12h. Each stall threshold is the longest gap plus 2h.
+var trackedJobAddons = 'periodic-ci-azure-aro-hcp-main-image-updater-image-updater-add-ons'
+var trackedJobControlPlane = 'periodic-ci-azure-aro-hcp-main-image-updater-image-updater-control-plane'
+var trackedJobObservability = 'periodic-ci-azure-aro-hcp-main-image-updater-image-updater-observability'
+var prowTrackedJobStallAddonsMaxSeconds = 93600 // 26h
+var prowTrackedJobStallControlPlaneMaxSeconds = 36000 // 10h
+var prowTrackedJobStallObservabilityMaxSeconds = 50400 // 14h
+var prowTrackedJobMaxDurationSeconds = 1800 // 30 minutes
+var prowTrackedJobFailureStreak = 2 // consecutive failed completed runs
+
+// Job names are lowercase: Azure Monitor Prometheus lowercases label values at
+// ingestion. Expressions must be inline literals interpolating only plain vars:
+// the alertdiagnostics corpus parser (test/util/alertdiagnostics) resolves one
+// interpolation level and rejects var-valued expressions.
 var prowHighFrequencyRuns = 'sum by (job_name, job_type) (prow_ci_job_info{job_type=~"presubmit|batch"})'
 var prowHighFrequencyFailures = 'sum by (job_name, job_type) (prow_ci_job_info{job_type=~"presubmit|batch",result=~"failure|error"})'
-var prowScheduledRuns = 'sum by (job_name, job_type) (prow_ci_job_info{job_type=~"periodic|postsubmit"})'
-var prowScheduledFailures = 'sum by (job_name, job_type) (prow_ci_job_info{job_type=~"periodic|postsubmit",result=~"failure|error"})'
+// The tracked jobs are excluded from ScheduledJobPermafailing: their own
+// rules cover repeated failures, so a bad day does not fire two alerts for
+// the same job. The exclusion is written out because the corpus parser
+// resolves one interpolation level only; keep it in step with the
+// trackedJob* names above when the jobs are renamed.
+var prowScheduledRuns = 'sum by (job_name, job_type) (prow_ci_job_info{job_type=~"periodic|postsubmit",job_name!~"periodic-ci-azure-aro-hcp-main-image-updater-image-updater-(add-ons|control-plane|observability)"})'
+var prowScheduledFailures = 'sum by (job_name, job_type) (prow_ci_job_info{job_type=~"periodic|postsubmit",result=~"failure|error",job_name!~"periodic-ci-azure-aro-hcp-main-image-updater-image-updater-(add-ons|control-plane|observability)"})'
 var prowHealthcheckConsecutiveFailures = 'prow_ci_job_consecutive_failures{job_name=~"periodic-ci-Azure-ARO-HCP-main-periodic-healthcheck-provision-.*"}'
 
 // Prometheus Rule Group for tenant-quota alerts
@@ -580,6 +602,102 @@ resource prowCIAlerts 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-0
           summary: 'Prow merge queue job has failed ${prowBatchMaxConsecutiveFailures} consecutive times'
           description: '{{ $labels.job_name }} has {{ $value }} consecutive Tide batch failures. Inspect the merge queue and failing job before retesting.'
           runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ci/operations.md'
+        }
+        actions: [
+          {
+            actionGroupId: sharedActionGroupId
+          }
+        ]
+        resolveConfiguration: {
+          autoResolved: true
+          timeToResolve: 'PT10M'
+        }
+      }
+      {
+        alert: 'ProwCITrackedJobStalled'
+        enabled: true
+        expression: '((max by (job_name, job_type) (time() - prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="${trackedJobAddons}"}) > ${prowTrackedJobStallAddonsMaxSeconds}) or (max by (job_name, job_type) (time() - prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="${trackedJobControlPlane}"}) > ${prowTrackedJobStallControlPlaneMaxSeconds}) or (max by (job_name, job_type) (time() - prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="${trackedJobObservability}"}) > ${prowTrackedJobStallObservabilityMaxSeconds})) and on() (time() - prow_ci_collection_last_success_timestamp_seconds < ${prowCollectionMaxAgeSeconds})'
+        for: 'PT15M'
+        severity: 3
+        labels: {
+          severity: 'warning'
+        }
+        annotations: {
+          summary: 'Tracked imgctl Prow job has not completed in over its stall threshold'
+          description: 'Last completed run of {{ $labels.job_name }} was {{ $value | humanizeDuration }} ago, past its stall threshold (longest scheduled gap plus 2h). While it stalls, the images it publishes drift from main. Query prow_ci_tracked_job_last_run_info for the build ID, result and failure reason of the last run, and check the job history on Prow.'
+          runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ci/operations.md#image-refresh-job-alerts'
+        }
+        actions: [
+          {
+            actionGroupId: sharedActionGroupId
+          }
+        ]
+        resolveConfiguration: {
+          autoResolved: true
+          timeToResolve: 'PT10M'
+        }
+      }
+      {
+        alert: 'ProwCITrackedJobSeriesAbsent'
+        enabled: true
+        expression: '((absent(prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="${trackedJobAddons}"}) unless on(job_name) prow_ci_tracked_job_active_start_timestamp_seconds{job_name="${trackedJobAddons}"}) or (absent(prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="${trackedJobControlPlane}"}) unless on(job_name) prow_ci_tracked_job_active_start_timestamp_seconds{job_name="${trackedJobControlPlane}"}) or (absent(prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="${trackedJobObservability}"}) unless on(job_name) prow_ci_tracked_job_active_start_timestamp_seconds{job_name="${trackedJobObservability}"})) and on() (time() - prow_ci_collection_last_success_timestamp_seconds < ${prowCollectionMaxAgeSeconds})'
+        for: 'PT30M'
+        severity: 3
+        labels: {
+          severity: 'warning'
+        }
+        annotations: {
+          summary: 'Tracked imgctl Prow job has no completed-run series'
+          description: 'No prow_ci_tracked_job_last_completion_timestamp_seconds series for {{ $labels.job_name }} while Prow collection succeeds and no run of the job is executing. The job has no completed run visible to Prow: it was renamed or removed, its history was garbage-collected, or its latest run is waiting for a pod. Check the job still exists in the image-updater Prow config and that its Prow job history is populated. A stall that passes about 24h also surfaces here: Prow drops the job series at about 24h, so Stalled resolves and this fires in its place.'
+          runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ci/operations.md#image-refresh-job-alerts'
+        }
+        actions: [
+          {
+            actionGroupId: sharedActionGroupId
+          }
+        ]
+        resolveConfiguration: {
+          autoResolved: true
+          timeToResolve: 'PT10M'
+        }
+      }
+      {
+        alert: 'ProwCITrackedJobRunStuck'
+        enabled: true
+        expression: 'max by (job_name, job_type) (time() - prow_ci_tracked_job_active_start_timestamp_seconds{job_name=~"${trackedJobAddons}|${trackedJobControlPlane}|${trackedJobObservability}"}) > ${prowTrackedJobMaxDurationSeconds} and on() (time() - prow_ci_collection_last_success_timestamp_seconds < ${prowCollectionMaxAgeSeconds})'
+        for: 'PT15M'
+        severity: 3
+        labels: {
+          severity: 'warning'
+        }
+        annotations: {
+          summary: 'Tracked imgctl Prow job run is stuck in flight'
+          description: 'A run of {{ $labels.job_name }} has been executing for {{ $value | humanizeDuration }}, past the 30-minute bound (recent runs take 6-10; the alert notifies 15 minutes after the bound is crossed). The run may be wedged; check the running build in the job history on Prow. Runs waiting for a pod are not counted.'
+          runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ci/operations.md#image-refresh-job-alerts'
+        }
+        actions: [
+          {
+            actionGroupId: sharedActionGroupId
+          }
+        ]
+        resolveConfiguration: {
+          autoResolved: true
+          timeToResolve: 'PT10M'
+        }
+      }
+      {
+        alert: 'ProwCITrackedJobRepeatedFailures'
+        enabled: true
+        expression: '(max by (job_name, job_type) (max_over_time(prow_ci_tracked_job_consecutive_failures{job_name=~"${trackedJobAddons}|${trackedJobControlPlane}|${trackedJobObservability}"}[30m])) >= ${prowTrackedJobFailureStreak} unless on(job_name) prow_ci_tracked_job_consecutive_failures{job_name=~"${trackedJobAddons}|${trackedJobControlPlane}|${trackedJobObservability}"} < ${prowTrackedJobFailureStreak}) and on() (time() - prow_ci_collection_last_success_timestamp_seconds < ${prowCollectionMaxAgeSeconds})'
+        for: 'PT15M'
+        severity: 3
+        labels: {
+          severity: 'warning'
+        }
+        annotations: {
+          summary: 'Tracked imgctl Prow job failed several runs in a row'
+          description: '{{ $labels.job_name }} failed its last {{ $value }} completed runs; the images it publishes keep drifting from main. Check the run logs in the job history on Prow.'
+          runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ci/operations.md#image-refresh-job-alerts'
         }
         actions: [
           {
