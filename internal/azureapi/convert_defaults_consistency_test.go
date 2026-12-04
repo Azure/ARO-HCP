@@ -545,6 +545,11 @@ func TestPreExistingDataNodePool(t *testing.T) {
 			internalNodePool.Properties.Platform.OSDisk.DiskType,
 			metadataapi.OsDiskTypeManaged)
 	}
+	if internalNodePool.Properties.Platform.IPForwarding != metadataapi.IPForwardingInterfaceAddressesOnly {
+		t.Errorf("got IPForwarding = %q, want %q",
+			internalNodePool.Properties.Platform.IPForwarding,
+			metadataapi.IPForwardingInterfaceAddressesOnly)
+	}
 }
 
 // TestCanonicalDefaultsConsistencyCluster verifies that the internal constructor
