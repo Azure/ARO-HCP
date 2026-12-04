@@ -50,7 +50,7 @@ func newHoldReleaser(repository, token, actor string) (HoldReleaser, error) {
 		Actors: prow.Actors{
 			Writer:      actor,
 			RetryBots:   []string{"openshift-merge-bot[bot]"},
-			Controllers: []string{"openshift-ci[bot]"},
+			Controllers: []string{"openshift-ci[bot]", "openshift-merge-bot[bot]"},
 		},
 		BudgetNamespace: "image-updater",
 		RequiredChecks:  imageUpdaterRequiredChecks,

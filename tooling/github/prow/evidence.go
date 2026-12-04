@@ -27,11 +27,8 @@ import (
 )
 
 var (
-	holdCommand   = regexp.MustCompile(`(?im)^/hold(?:[ \t].*)?$`)
-	cancelCommand = regexp.MustCompile(`(?im)^/(?:remove-hold|hold[ \t]+cancel|unhold)(?:[ \t].*)?$`)
-	retryHold     = regexp.MustCompile(`^/hold\s*\n\s*\nRevision ([0-9a-f]{40}) was retested ([1-9][0-9]*) times: holding\s*$`)
-	commandLine   = regexp.MustCompile(`(?m)^[ \t]*/[^\r\n]*`)
-	prowRun       = regexp.MustCompile(`^https://prow\.ci\.openshift\.org/view/gs/([a-z0-9][a-z0-9._-]{1,61}[a-z0-9])/((?:pr-logs/pull/[A-Za-z0-9][A-Za-z0-9_.-]*/[1-9][0-9]*|logs)/([A-Za-z0-9][A-Za-z0-9_.-]*)/([1-9][0-9]*))/?$`)
+	commandLine = regexp.MustCompile(`(?m)^[ \t]*/[^\r\n]*`)
+	prowRun     = regexp.MustCompile(`^https://prow\.ci\.openshift\.org/view/gs/([a-z0-9][a-z0-9._-]{1,61}[a-z0-9])/((?:pr-logs/pull/[A-Za-z0-9][A-Za-z0-9_.-]*/[1-9][0-9]*|logs)/([A-Za-z0-9][A-Za-z0-9_.-]*)/([1-9][0-9]*))/?$`)
 )
 
 // Parses complete timestamps and rejects edits to command-bearing metadata.
