@@ -23,6 +23,7 @@ import (
 	"time"
 
 	github "github.com/Azure/ARO-HCP/tooling/github"
+	"github.com/Azure/ARO-HCP/tooling/github/eligibility"
 )
 
 var (
@@ -78,18 +79,13 @@ func orderedComments(comments []github.Comment) ([]github.Comment, error) {
 }
 
 // Replays hold ownership and validates the latest controller label transition.
-// This is deliberately limited to provenance, not a repository policy engine.
+// Hold classification lives in tooling/github/eligibility; this guard adds the
+// prow-specific command-line and CI checks.
 func (c *Client) releaseEligible(snapshot github.Snapshot) (bool, error) {
 	ordered, err := orderedComments(snapshot.Comments)
 	if err != nil {
 		return false, err
 	}
-	type hold struct {
-		author string
-		retry  bool
-	}
-	var active []hold
-	pending := false
 	for _, comment := range ordered {
 		cancel := cancelCommand.MatchString(comment.Body)
 		holds := holdCommand.MatchString(comment.Body)
@@ -99,25 +95,20 @@ func (c *Client) releaseEligible(snapshot github.Snapshot) (bool, error) {
 		if comment.Author == "" || unedited(comment) != nil || len(commandLine.FindAllString(comment.Body, -1)) != 1 {
 			return false, errors.New("hold command metadata is edited, missing or ambiguous")
 		}
-		if cancel {
-			remaining := active[:0]
-			for _, existing := range active {
-				botCancel := existing.retry && (comment.Author == c.config.Actors.Writer || contains(c.config.Actors.RetryBots, comment.Author))
-				if existing.author == comment.Author || botCancel {
-					pending = pending || botCancel
-					continue
-				}
-				if existing.retry {
-					return false, errors.New("untrusted cross-author cancellation may already be pending")
-				}
-				remaining = append(remaining, existing)
-			}
-			active = remaining
-			continue
-		}
-		match := retryHold.FindStringSubmatch(comment.Body)
-		known := match != nil && contains(c.config.Actors.RetryBots, comment.Author) && contains(snapshot.Commits, match[1])
-		active = append(active, hold{author: comment.Author, retry: known})
+	}
+	commits := make(map[string]bool, len(snapshot.Commits))
+	for _, sha := range snapshot.Commits {
+		commits[sha] = true
+	}
+	actors := eligibility.Actors{
+		Writer:      c.config.Actors.Writer,
+		RetryBots:   c.config.Actors.RetryBots,
+		Controllers: c.config.Actors.Controllers,
+		Strict:      true,
+	}
+	active, pending, err := eligibility.ActiveHoldsWithActors(ordered, commits, actors)
+	if err != nil {
+		return false, err
 	}
 	if len(active) == 0 && pending {
 		return true, nil
@@ -125,28 +116,16 @@ func (c *Client) releaseEligible(snapshot github.Snapshot) (bool, error) {
 	if len(active) == 0 {
 		return false, errors.New("hold label has no active command provenance")
 	}
-	for _, existing := range active {
-		if !existing.retry {
+	for _, hold := range active {
+		if hold.Kind != "retry-exhaustion" {
 			return false, errors.New("human, unknown or unexplained hold cannot be released")
 		}
 	}
-	var latest github.HoldEvent
-	var latestTime time.Time
-	seen := map[int]github.HoldEvent{}
-	for _, event := range snapshot.HoldEvents {
-		if prior, ok := seen[event.ID]; ok && prior != event {
-			return false, errors.New("conflicting hold-label events")
-		}
-		seen[event.ID] = event
-		created, err := time.Parse(time.RFC3339, event.CreatedAt)
-		if err != nil || event.ID <= 0 || event.Actor == "" || (event.Event != "labeled" && event.Event != "unlabeled") {
-			return false, errors.New("hold-label provenance is incomplete")
-		}
-		if latest.ID == 0 || created.After(latestTime) || (created.Equal(latestTime) && event.ID > latest.ID) {
-			latest, latestTime = event, created
-		}
+	trusted, err := eligibility.TrustedHoldLabelWithActors(snapshot.HoldEvents, actors)
+	if err != nil {
+		return false, err
 	}
-	if latest.Event != "labeled" || !contains(c.config.Actors.Controllers, latest.Actor) {
+	if !trusted {
 		return false, errors.New("hold label was not applied by a trusted controller")
 	}
 	states, err := c.ci(snapshot)
