@@ -61,17 +61,6 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 	})
 
 	ext.AddSuite(e.Suite{
-		Name: "integration/parallel/slow",
-		Qualifiers: []string{
-			slowTestsOnly(integrationQuery),
-		},
-		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
-		// Ordinary suites opt in to the acquired lease count unless the user overrides it.
-		Parallelism:   workers.resolve(24, true),
-		TestTimeout:   &integrationTestTimeout,
-		ResourcePools: miPools,
-	})
-	ext.AddSuite(e.Suite{
 		Name:       "integration/parallel/all",
 		Qualifiers: []string{integrationQuery},
 		// Keep the same resource limits as the existing Integration suites.
@@ -94,17 +83,6 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 		ResourcePools: miPools,
 	})
 	ext.AddSuite(e.Suite{
-		Name: "stage/parallel/slow",
-		Qualifiers: []string{
-			slowTestsOnly(stageQuery),
-		},
-		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
-		// Ordinary suites opt in to the acquired lease count unless the user overrides it.
-		Parallelism:   workers.resolve(34, true),
-		TestTimeout:   &stageTestTimeout,
-		ResourcePools: miPools,
-	})
-	ext.AddSuite(e.Suite{
 		Name:       "stage/parallel/all",
 		Qualifiers: []string{stageQuery},
 		// Keep the same resource limits as the existing Stage suites.
@@ -119,17 +97,6 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 		Name: "prod/parallel",
 		Qualifiers: []string{
 			fastTestsOnly(prodQuery),
-		},
-		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
-		// Ordinary suites opt in to the acquired lease count unless the user overrides it.
-		Parallelism:   workers.resolve(19, true),
-		TestTimeout:   &prodTestTimeout,
-		ResourcePools: miPools,
-	})
-	ext.AddSuite(e.Suite{
-		Name: "prod/parallel/slow",
-		Qualifiers: []string{
-			slowTestsOnly(prodQuery),
 		},
 		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
 		// Ordinary suites opt in to the acquired lease count unless the user overrides it.
