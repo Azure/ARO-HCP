@@ -28,6 +28,7 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 
+	hcpsdk20261001 "github.com/Azure/ARO-HCP/test/sdk/v20261001/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20270201 "github.com/Azure/ARO-HCP/test/sdk/v20270201/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	"github.com/Azure/ARO-HCP/test/util/framework"
 	"github.com/Azure/ARO-HCP/test/util/labels"
@@ -206,6 +207,26 @@ var _ = Describe("Nodepool IP Forwarding", func() {
 			Expect(afterRejectedPatch.Properties.Platform.IPForwarding).ToNot(BeNil(), "nodepool response Properties.Platform.IPForwarding was nil")
 			Expect(*afterRejectedPatch.Properties.Platform.IPForwarding).To(Equal(hcpsdk20270201.IPForwardingAllowAllAddresses),
 				"expected nodepool %q ipForwarding to remain AllowAllAddresses after rejected PATCH", customerNodePoolName)
+
+			By("performing an empty update to the first node pool via v20261001 (older API that predates ipForwarding) - should succeed")
+			oldNodePoolsClient := tc.Get20261001ClientFactoryOrDie(ctx).NewNodePoolsClient()
+			emptyUpdatePoller, err := oldNodePoolsClient.BeginUpdate(ctx, *resourceGroup.Name, customerClusterName, customerNodePoolName, hcpsdk20261001.NodePool{}, nil)
+			Expect(err).NotTo(HaveOccurred(), "failed to begin empty update of node pool %q via v20261001", customerNodePoolName)
+			_, err = emptyUpdatePoller.PollUntilDone(ctx, nil)
+			Expect(err).NotTo(HaveOccurred(), "expected empty update of node pool %q via v20261001 to succeed", customerNodePoolName)
+
+			By("getting the first node pool via v20261001 after the empty update - should succeed")
+			_, err = framework.GetNodePool20261001(ctx, oldNodePoolsClient, *resourceGroup.Name, customerClusterName, customerNodePoolName)
+			Expect(err).NotTo(HaveOccurred(), "failed to get node pool %q via v20261001 after empty update", customerNodePoolName)
+
+			By("verifying the first node pool's ipForwarding survived the older-API update as AllowAllAddresses")
+			afterEmptyUpdate, err := framework.GetNodePool20270201(ctx, nodePoolsClient, *resourceGroup.Name, customerClusterName, customerNodePoolName)
+			Expect(err).NotTo(HaveOccurred(), "failed to get node pool %q via v20270201 after empty update", customerNodePoolName)
+			Expect(afterEmptyUpdate.Properties).ToNot(BeNil(), "nodepool response Properties was nil")
+			Expect(afterEmptyUpdate.Properties.Platform).ToNot(BeNil(), "nodepool response Properties.Platform was nil")
+			Expect(afterEmptyUpdate.Properties.Platform.IPForwarding).ToNot(BeNil(), "nodepool response Properties.Platform.IPForwarding was nil")
+			Expect(*afterEmptyUpdate.Properties.Platform.IPForwarding).To(Equal(hcpsdk20270201.IPForwardingAllowAllAddresses),
+				"expected nodepool %q ipForwarding to remain AllowAllAddresses after older-API empty update", customerNodePoolName)
 
 			// Covers the create-time default path only, not the backfill-on-read migration risk for pools that predate this change.
 			const defaultNodePoolName = "ipfwd-np-def"
