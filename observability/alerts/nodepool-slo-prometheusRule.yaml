@@ -77,7 +77,7 @@ spec:
         severity: "4"
       annotations:
         correlationId: "userJourneyNodePoolCreateStuckOperation/{{ $labels.cluster }}/{{ $labels.resource_id }}"
-        summary: "{{ $labels.cluster }}: Node Pool create for {{ $labels.resource_id }} stuck in {{ $labels.phase }} past the 60-minute deadline"
+        summary: "Node Pool create stuck in {{ $labels.phase }} past the 60-minute deadline"
         description: "Node pool create operation for {{ $labels.resource_id }} has been in {{ $labels.phase }} phase for over 75 minutes (past the 60-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
     - alert: userJourneyNodePoolUpdateStuckOperation
@@ -108,7 +108,7 @@ spec:
         severity: "4"
       annotations:
         correlationId: "userJourneyNodePoolUpdateStuckOperation/{{ $labels.cluster }}/{{ $labels.resource_id }}"
-        summary: "{{ $labels.cluster }}: Node Pool update for {{ $labels.resource_id }} stuck in {{ $labels.phase }} past the 90-minute deadline"
+        summary: "Node Pool update stuck in {{ $labels.phase }} past the 90-minute deadline"
         description: "Node pool update operation for {{ $labels.resource_id }} has been in {{ $labels.phase }} phase for over 105 minutes (past the 90-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
     - alert: userJourneyNodePoolDeleteStuckOperation
@@ -139,7 +139,7 @@ spec:
         severity: "4"
       annotations:
         correlationId: "userJourneyNodePoolDeleteStuckOperation/{{ $labels.cluster }}/{{ $labels.resource_id }}"
-        summary: "{{ $labels.cluster }}: Node Pool delete for {{ $labels.resource_id }} stuck in {{ $labels.phase }} past the 50-minute deadline"
+        summary: "Node Pool delete stuck in {{ $labels.phase }} past the 50-minute deadline"
         description: "Node pool delete operation for {{ $labels.resource_id }} has been in {{ $labels.phase }} phase for over 65 minutes (past the 50-minute operation deadline). Stuck operations are invisible to success/failure SLIs and require investigation."
         runbook_url: "https://aka.ms/arohcp-runbook-nodepool"
   # ========================================
