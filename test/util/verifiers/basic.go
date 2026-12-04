@@ -121,28 +121,44 @@ var standardVerifiers = []HostedClusterVerifier{
 	verifyAllAPIServicesAvailable(),
 }
 
-func VerifyHCPCluster(ctx context.Context, adminRESTConfig *rest.Config, additionalVerifiers ...HostedClusterVerifier) error {
-	allVerifiers := append(standardVerifiers, additionalVerifiers...)
-
-	errCh := make(chan error, len(allVerifiers))
-	wg := sync.WaitGroup{}
-	for _, verifier := range allVerifiers {
+// VerifyAll runs the given verifiers concurrently and joins every failure,
+// naming the verifier that produced it. It adds no verifier of its own, so a
+// step that checks specific cluster properties does not re-run the standard
+// cluster checks.
+func VerifyAll(ctx context.Context, adminRESTConfig *rest.Config, verifiers ...HostedClusterVerifier) error {
+	errCh := make(chan error, len(verifiers))
+	var wg sync.WaitGroup
+	for _, verifier := range verifiers {
 		wg.Add(1)
 		go func(ctx context.Context, verifier HostedClusterVerifier) {
 			defer wg.Done()
-			err := verifier.Verify(ctx, adminRESTConfig)
-			if err != nil {
-				errCh <- fmt.Errorf("%v failed: %w", verifier.Name(), err)
+			if err := verifier.Verify(ctx, adminRESTConfig); err != nil {
+				errCh <- fmt.Errorf("%s failed: %w", verifier.Name(), err)
 			}
 		}(ctx, verifier)
 	}
 	wg.Wait()
 	close(errCh)
 
-	errs := []error{}
+	var errs []error
 	for err := range errCh {
 		errs = append(errs, err)
 	}
 
 	return errors.Join(errs...)
+}
+
+// VerifyHCPCluster runs the standard cluster checks together with the given
+// additional verifiers.
+func VerifyHCPCluster(ctx context.Context, adminRESTConfig *rest.Config, additionalVerifiers ...HostedClusterVerifier) error {
+	return VerifyAll(ctx, adminRESTConfig, hcpClusterVerifiers(additionalVerifiers...)...)
+}
+
+// hcpClusterVerifiers returns the standard cluster checks followed by the
+// given additional verifiers, in a new slice so the package defaults are never
+// extended in place.
+func hcpClusterVerifiers(additionalVerifiers ...HostedClusterVerifier) []HostedClusterVerifier {
+	allVerifiers := make([]HostedClusterVerifier, 0, len(standardVerifiers)+len(additionalVerifiers))
+	allVerifiers = append(allVerifiers, standardVerifiers...)
+	return append(allVerifiers, additionalVerifiers...)
 }
