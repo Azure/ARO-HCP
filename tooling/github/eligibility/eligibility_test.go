@@ -148,3 +148,33 @@ func TestHeldLabel(t *testing.T) {
 		t.Fatal("an ordinary label was treated as a hold")
 	}
 }
+
+// TestActorsConfigureReplayAndProvenance covers a non-default trusted roster.
+func TestActorsConfigureReplayAndProvenance(t *testing.T) {
+	actors := Actors{Writer: "caller[bot]", RetryBots: []string{"merge[bot]"}, Controllers: []string{"prow[bot]"}}
+	retry := github.Comment{ID: 1, Author: "merge[bot]", Body: "/hold\n\nRevision " + testHead + " was retested 3 times: holding\n", CreatedAt: testTime, UpdatedAt: testTime}
+	holds, _, err := ActiveHoldsWithActors([]github.Comment{retry}, map[string]bool{testHead: true}, actors)
+	if err != nil || len(holds) != 1 || holds[0].Kind != "retry-exhaustion" {
+		t.Fatalf("holds=%v err=%v", holds, err)
+	}
+	trusted, err := TrustedHoldLabelWithActors([]github.HoldEvent{{ID: 1, Event: "labeled", Actor: "prow[bot]", CreatedAt: testTime}}, actors)
+	if err != nil || !trusted {
+		t.Fatalf("trusted=%t err=%v", trusted, err)
+	}
+}
+
+// TestStrictCancellationRejectsUntrustedRetryCancel covers the strict mode.
+func TestStrictCancellationRejectsUntrustedRetryCancel(t *testing.T) {
+	retry := github.Comment{ID: 1, Author: MergeBot, Body: "/hold\n\nRevision " + testHead + " was retested 3 times: holding\n", CreatedAt: testTime, UpdatedAt: testTime}
+	cancel := github.Comment{ID: 2, Author: "other[bot]", Body: "/hold cancel", CreatedAt: testLater, UpdatedAt: testLater}
+	comments := []github.Comment{retry, cancel}
+	holds, _, err := ActiveHolds(comments, map[string]bool{testHead: true})
+	if err != nil || len(holds) != 1 {
+		t.Fatalf("non-strict replay holds=%v err=%v", holds, err)
+	}
+	actors := DefaultActors()
+	actors.Strict = true
+	if _, _, err := ActiveHoldsWithActors(comments, map[string]bool{testHead: true}, actors); err == nil {
+		t.Fatal("strict replay accepted an untrusted cross-author cancellation")
+	}
+}
