@@ -190,3 +190,26 @@ func TestCommandKindRejectsNewlineSeparatedCancel(t *testing.T) {
 		t.Fatalf("holds=%v pending=%t err=%v", holds, pending, err)
 	}
 }
+
+// TestCRLFHoldKeepsBothHolds covers a CRLF human hold next to a retry hold.
+func TestCRLFHoldKeepsBothHolds(t *testing.T) {
+	kind, ok := CommandKind("/hold\r\nNeeds review")
+	if !ok || kind != "hold" {
+		t.Fatalf("kind=%q ok=%t", kind, ok)
+	}
+	comments := []github.Comment{
+		{ID: 1, Author: "reviewer", Body: "/hold\r\nNeeds review", CreatedAt: testTime, UpdatedAt: testTime},
+		{ID: 2, Author: MergeBot, Body: "/hold\n\nRevision " + testHead + " was retested 3 times: holding\n", CreatedAt: testLater, UpdatedAt: testLater},
+	}
+	holds, pending, err := ActiveHolds(comments, map[string]bool{testHead: true})
+	if err != nil || len(holds) != 2 || pending {
+		t.Fatalf("holds=%v pending=%t err=%v", holds, pending, err)
+	}
+	kinds := map[string]int{}
+	for _, hold := range holds {
+		kinds[hold.Kind]++
+	}
+	if kinds["human"] != 1 || kinds["retry-exhaustion"] != 1 {
+		t.Fatalf("kinds=%v", kinds)
+	}
+}

@@ -251,10 +251,15 @@ func (c *Client) retestEligible(snapshot github.Snapshot, request RetestRequest)
 	targets := map[string]bool{}
 	matched := false
 	for _, name := range c.config.RequiredChecks {
-		state := states[strings.ToLower(name)]
+		state, ok := states[name]
+		targetName := name
+		if !ok {
+			state = states[strings.ToLower(name)]
+			targetName = strings.ToLower(name)
+		}
 		if state.state == "failure" && (request.Job == "" || state.url == request.FailureURL) {
 			if run := prowRun.FindStringSubmatch(state.url); run != nil {
-				targets[name+"\x00"+run[1]+"/"+run[3]] = true
+				targets[targetName+"\x00"+run[1]+"/"+run[3]] = true
 			}
 			if state.url == request.FailureURL {
 				matched = true
@@ -279,7 +284,7 @@ func runs(snapshot github.Snapshot) []runIdentity {
 	var result []runIdentity
 	for _, status := range snapshot.Statuses {
 		if match := prowRun.FindStringSubmatch(status.TargetURL); match != nil && status.ID > 0 {
-			result = append(result, runIdentity{name: status.Context, identity: match[1] + "/" + match[2], job: match[1] + "/" + match[3]})
+			result = append(result, runIdentity{name: strings.ToLower(status.Context), identity: match[1] + "/" + match[2], job: match[1] + "/" + match[3]})
 		}
 	}
 	for _, check := range snapshot.Checks {
@@ -308,7 +313,7 @@ func (c *Client) priorTargets(snapshot github.Snapshot, body, job string) (map[s
 	}
 	targets := map[string]bool{}
 	for _, run := range runs(snapshot) {
-		if run.identity == failure[1]+"/"+failure[2] && contains(c.config.RequiredChecks, run.name) {
+		if run.identity == failure[1]+"/"+failure[2] && containsFold(c.config.RequiredChecks, run.name) {
 			targets[run.name+"\x00"+run.job] = true
 		}
 	}

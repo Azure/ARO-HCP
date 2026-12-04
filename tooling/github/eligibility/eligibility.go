@@ -55,8 +55,8 @@ var ErrEvidenceIncomplete = errors.New("remote evidence is incomplete")
 
 var (
 	retryHoldPattern = regexp.MustCompile(`^/hold\s*\n\s*\nRevision ([0-9a-f]{40}) was retested ([1-9][0-9]*) times: holding\s*$`)
-	holdCommand      = regexp.MustCompile(`(?im)^/hold(?:[ \t].*)?$`)
-	cancelCommand    = regexp.MustCompile(`(?im)^/(?:remove-hold|hold[ \t]+cancel|unhold)(?:[ \t].*)?$`)
+	holdCommand      = regexp.MustCompile(`(?im)^/hold(?:[ \t][^\r\n]*)?\r?$`)
+	cancelCommand    = regexp.MustCompile(`(?im)^/(?:remove-hold|hold[ \t]+cancel|unhold)(?:[ \t][^\r\n]*)?\r?$`)
 )
 
 // ActiveHold is one hold command still in force.
