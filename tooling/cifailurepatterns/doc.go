@@ -53,6 +53,9 @@
 // together as fallback rather than establishing a causal chain.
 // Azure-coded shell diagnostics retain bounded request-URL context for provider
 // discovery even when the selected JSON response fits on a single line.
+// Recognized Azure codes bypass heuristic signal-word selection.
+// Bare native process statuses, including multiword signals, are not specific
+// diagnostics and cannot displace preceding meaningful error text.
 // Without a specific diagnostic, shell output retains unknown text and terminal
 // status. Existing progress grammars normalize observation counters and coalesce
 // adjacent equal records, preserving target/state order, budgets and retry delays.

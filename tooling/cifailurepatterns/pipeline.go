@@ -114,7 +114,7 @@ func bestInnerStepErrorLine(text string) string {
 	for _, line := range lines {
 		token := collapseWS(line)
 		lowered := strings.ToLower(token)
-		if token == "" || isAssertionTail(token) || isStructFieldNoiseLine(token) || isStatusBannerLine(token) {
+		if token == "" || isAssertionTail(token) || isStructFieldNoiseLine(token) || isStatusBannerLine(token) || isBareShellProcessStatus(token) {
 			continue
 		}
 		if isStructuredStepWrapperPick(token) || isStepSetupNoiseLine(lowered) {

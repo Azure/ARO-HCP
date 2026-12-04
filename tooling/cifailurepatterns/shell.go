@@ -35,12 +35,11 @@ func extractShellError(input Input) (Finding, bool) {
 	// reach preceding attempts. Independent diagnostic records are not a
 	// causal chain: preserve them together instead of promoting one to cause.
 	if !hasMultipleShellDiagnostics(body) {
-		if detail := bestInnerStepErrorLine(body); detail != "" {
-			scoped := detail
-			if rootAzureErrorCode(body) != "" {
-				// SDK diagnostics can span a request URL, code banner and JSON response.
-				scoped = body
-			}
+		scoped := body
+		if rootAzureErrorCode(body) == "" {
+			scoped = bestInnerStepErrorLine(body)
+		}
+		if scoped != "" {
 			finding := extractOrdinaryError(Input{Text: scoped, TestName: input.TestName, Source: input.Source})
 			finding.Locations = []Location{location}
 			return finding, true
@@ -49,8 +48,7 @@ func extractShellError(input Input) (Finding, bool) {
 
 	compacted := compactShellOutput(body)
 	canonical := normalizeExtractedCanonical(cleanCanonical(prepareCanonicalText(compacted)))
-	status := reShellProcessStatus.FindStringIndex(compacted)
-	bareStatus := status != nil && status[0] == 0
+	bareStatus := isBareShellProcessStatus(compacted)
 	if bareStatus {
 		if name := strings.TrimSpace(input.TestName); name != "" {
 			canonical = collapseWS(name + ": " + canonical)
@@ -66,6 +64,14 @@ func extractShellError(input Input) (Finding, bool) {
 	}
 	finding.Locations = []Location{location}
 	return finding, true
+}
+
+func isBareShellProcessStatus(text string) bool {
+	if !strings.HasPrefix(text, "signal: ") && !strings.HasPrefix(text, "exit status ") {
+		return false
+	}
+	match := reShellProcessStatus.FindStringIndex(text)
+	return match != nil && match[0] == 0
 }
 
 // shellErrorValue accepts complete producer frames, not an arbitrary occurrence

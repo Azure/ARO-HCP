@@ -180,7 +180,7 @@ func TestShellAzureJSONRetainsRequestProvider(t *testing.T) {
 		{"Microsoft.Compute", "virtualMachines"},
 		{"Microsoft.Network", "virtualNetworks"},
 	} {
-		body := "GET https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/example/providers/" + tc.provider + "/" + tc.resource + "/example?api-version=2024-01-01\nERROR CODE: DeploymentFailed\n" +
+		body := "GET https://management.example.test/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/example/providers/" + tc.provider + "/" + tc.resource + "/example?api-version=2024-01-01\nERROR CODE: DeploymentFailed\n" +
 			`{"error":{"code":"DeploymentFailed","details":[{"code":"Conflict","message":"resource is busy"}]}}` + "\nexit status 1"
 		for _, gomega := range []bool{false, true} {
 			got := Extract(shellTestInput(body, gomega))[0]
@@ -195,5 +195,80 @@ func TestShellAzureJSONRetainsRequestProvider(t *testing.T) {
 	}
 	if keys["Microsoft.Compute"] == keys["Microsoft.Network"] {
 		t.Fatal("different Azure providers merged")
+	}
+}
+
+func TestShellAzureJSONWithoutSignalWords(t *testing.T) {
+	var key string
+	for _, counters := range []string{
+		computeQuotaTestCounters,
+		"Current Limit: 20, Current Usage: 20, Additional Required: 4, (Minimum) New Limit Required: 24",
+	} {
+		body := "GET https://management.example.test/providers/Microsoft.Compute/virtualMachines/example\n" +
+			`{"code":"InvalidTemplateDeployment","details":[{"code":"OperationNotAllowed","message":` + strconv.Quote(computeQuotaTestPrefix+counters) + `}]}` + "\nexit status 1"
+		for _, gomega := range []bool{false, true} {
+			got := Extract(shellTestInput(body, gomega))[0]
+			if got.OuterCode != "InvalidTemplateDeployment" || got.DetailCode != "OperationNotAllowed" || got.Provider != "Microsoft.Compute" {
+				t.Fatalf("recognized Azure JSON bypassed extraction: %+v", got)
+			}
+			if key != "" && got.Key != key {
+				t.Fatalf("quota counters or transport fragmented Azure failure: %+v", got)
+			}
+			key = got.Key
+			for _, detail := range []string{"standardDSv3Family", "eastasia", "Resource Manager"} {
+				if !strings.Contains(got.Canonical, detail) {
+					t.Fatalf("quota identity lost %q: %+v", detail, got)
+				}
+			}
+		}
+	}
+}
+
+func TestShellNativeSignalStatusesStayWeakAndScoped(t *testing.T) {
+	for _, status := range []string{
+		"signal: segmentation fault (core dumped)",
+		"signal: broken pipe",
+		"signal: bus error",
+		"signal: trace/breakpoint trap",
+		"signal: user defined signal 1",
+	} {
+		t.Run(status, func(t *testing.T) {
+			var key string
+			for _, gomega := range []bool{false, true} {
+				input := shellTestInput(status, gomega)
+				got := Extract(input)[0]
+				otherInput := input
+				otherInput.TestName = "Run pipeline step management/database"
+				other := Extract(otherInput)[0]
+				if got.Key == other.Key || got.Outcome != "fallback" || !strings.Contains(got.Canonical, input.TestName) || !strings.Contains(got.Canonical, status) || !strings.Contains(strings.Join(got.QualityReasons, " "), "generic_evidence") {
+					t.Fatalf("native status lost weakness, evidence or scope: %+v / %+v", got, other)
+				}
+				if key != "" && got.Key != key {
+					t.Fatalf("transport changed opaque process status identity: %+v", got)
+				}
+				key = got.Key
+			}
+		})
+	}
+}
+
+func TestShellNativeStatusDoesNotReplaceDiagnostic(t *testing.T) {
+	var key string
+	for _, status := range []string{"signal: bus error", "signal: broken pipe"} {
+		for _, gomega := range []bool{false, true} {
+			body := "ERROR: permission denied while opening configuration\n" + status
+			got := Extract(shellTestInput(body, gomega))[0]
+			if !strings.Contains(got.Canonical, "permission denied while opening configuration") {
+				t.Fatalf("terminal process status displaced diagnostic: %+v", got)
+			}
+			if key != "" && got.Key != key {
+				t.Fatalf("terminal process status fragmented the primary diagnostic: %+v", got)
+			}
+			key = got.Key
+		}
+	}
+	unknown := Extract(shellTestInput("reading configuration shard 17\nsignal: bus error", false))[0]
+	if !strings.Contains(unknown.Canonical, "reading configuration shard 17") || !strings.Contains(unknown.Canonical, "signal: bus error") {
+		t.Fatalf("unknown script output was discarded for a native status: %+v", unknown)
 	}
 }

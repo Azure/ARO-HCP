@@ -110,7 +110,7 @@ var (
 	// no other distinguishing error line is found.
 	reGivingUpAfterAttempts           = regexp.MustCompile(`(?i)giving up after \d+ attempt\(s\) / \d+s \(limit (\d+s)\)`)
 	reShellStampPrefix                = regexp.MustCompile(`^stamp \d+: `)
-	reShellProcessStatus              = regexp.MustCompile(`(?:exit status \d+|signal: [a-z]+(?: \(core dumped\))?)$`)
+	reShellProcessStatus              = regexp.MustCompile(`(?:exit status \d+|signal: [A-Za-z0-9][A-Za-z0-9 /-]*(?: \(core dumped\))?)$`)
 	reShellJSONErrorLevel             = regexp.MustCompile(`(?i)"level"\s*:\s*"error"`)
 	reUnexpectedOnly                  = regexp.MustCompile(`(?i)unexpected error:?`)
 	reDeserializationLiteral          = regexp.MustCompile(`(?i)Deserializa(?:ti|i)on Error:[^\n]+`)
