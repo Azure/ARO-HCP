@@ -285,6 +285,7 @@ type runIdentity struct {
 	name     string
 	identity string
 	job      string
+	status   bool
 }
 
 // Collects canonical run identities without treating a new status ID as a run.
@@ -292,7 +293,7 @@ func runs(snapshot github.Snapshot) []runIdentity {
 	var result []runIdentity
 	for _, status := range snapshot.Statuses {
 		if match := prowRun.FindStringSubmatch(status.TargetURL); match != nil && status.ID > 0 {
-			result = append(result, runIdentity{name: strings.ToLower(status.Context), identity: match[1] + "/" + match[2], job: match[1] + "/" + match[3]})
+			result = append(result, runIdentity{name: strings.ToLower(status.Context), identity: match[1] + "/" + match[2], job: match[1] + "/" + match[3], status: true})
 		}
 	}
 	for _, check := range snapshot.Checks {
@@ -301,6 +302,24 @@ func runs(snapshot github.Snapshot) []runIdentity {
 		}
 	}
 	return result
+}
+
+// targetMatchesRun matches exact names and preserves case-insensitive status
+// compatibility with older persisted metadata, without folding check names.
+func targetMatchesRun(targets map[string]bool, run runIdentity) bool {
+	if targets[run.name+"\x00"+run.job] {
+		return true
+	}
+	if !run.status {
+		return false
+	}
+	for target := range targets {
+		context, job, _ := strings.Cut(target, "\x00")
+		if job == run.job && strings.EqualFold(context, run.name) {
+			return true
+		}
+	}
+	return false
 }
 
 // Reconstructs only the originally diagnosed context, bucket and job from trusted

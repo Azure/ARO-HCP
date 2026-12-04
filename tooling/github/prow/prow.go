@@ -240,8 +240,7 @@ func (c *Client) Observe(ctx context.Context, result Result, interval time.Durat
 				return receipt, err
 			}
 			for _, run := range runs(snapshot) {
-				target := run.name + "\x00" + run.job
-				if result.targets[target] && !result.baseline[run.identity] {
+				if targetMatchesRun(result.targets, run) && !result.baseline[run.identity] {
 					observed = true
 				}
 			}
