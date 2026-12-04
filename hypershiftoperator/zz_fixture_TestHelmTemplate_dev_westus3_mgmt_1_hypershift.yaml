@@ -748,6 +748,41 @@ spec:
   serviceAccountName: operator
 
 ---
+# Source: aro-hcp-hypershift-operator/templates/installer.cleanup.job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: hypershift-installer-drop-cluster-admin
+  namespace: 'hypershift'
+  annotations:
+    # Runs after the two install jobs and removes the ClusterRoleBinding that
+    # gave them cluster-admin. The binding is re-applied with the release on the
+    # next upgrade and removed again here, so it only exists while installing.
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "4"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  activeDeadlineSeconds: 120
+  backoffLimit: 2
+  template:
+    spec:
+      containers:
+      - name: drop-binding
+        image: "mcr.microsoft.com/aks/command/runtime@sha256:1234567890"
+        command:
+        - /bin/sh
+        - -c
+        - |
+          kubectl delete clusterrolebinding hypershift-installer-cluster-role --ignore-not-found
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 64Mi
+      restartPolicy: Never
+      serviceAccountName: hypershift-installer
+---
 # Source: aro-hcp-hypershift-operator/templates/installer.job.yaml
 apiVersion: batch/v1
 kind: Job
