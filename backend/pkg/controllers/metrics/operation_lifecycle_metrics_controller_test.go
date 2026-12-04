@@ -301,6 +301,48 @@ func TestOperationLifecycleMetricsHandler_TerminalFallsBackWhenSubscriptionMissi
 	require.Equal(t, 1.0, totalValue(handler, "create", "failed", "customer"))
 }
 
+func TestOperationLifecycleMetricsHandler_SubscriptionTypeFixedAtStart(t *testing.T) {
+	tests := []struct {
+		name        string
+		changeQuota func(subscriptions map[string]*coreapi.Subscription)
+	}{
+		{
+			name: "quotaId no longer matches",
+			changeQuota: func(subscriptions map[string]*coreapi.Subscription) {
+				subscriptions["sub-1"] = subscriptionWithQuotaID(ptrTo("OtherOffer_2014-09-01"))
+			},
+		},
+		{
+			name: "subscription dropped from cache",
+			changeQuota: func(subscriptions map[string]*coreapi.Subscription) {
+				delete(subscriptions, "sub-1")
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			subscriptions := map[string]*coreapi.Subscription{
+				"sub-1": subscriptionWithQuotaID(ptrTo("FooOffer_2014-09-01")),
+			}
+			handler, reg := newTestLifecycleHandler(t, subscriptions, []string{"FooOffer_"})
+
+			accepted := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateAccepted, testClusterExternalID, afterLeader, afterLeader)
+			handler.Sync(context.Background(), accepted)
+
+			tt.changeQuota(subscriptions)
+			succeeded := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateSucceeded, testClusterExternalID, afterLeader, afterLeader.Add(time.Minute))
+			handler.Sync(context.Background(), succeeded)
+
+			require.Equal(t, 1.0, startedValue(handler, "create", "internal"))
+			require.Equal(t, 1.0, totalValue(handler, "create", "succeeded", "internal"))
+			require.Equal(t, 0.0, startedValue(handler, "create", "customer"))
+			require.Equal(t, 0.0, totalValue(handler, "create", "succeeded", "customer"))
+			count, _ := durationSampleCount(t, reg, "create", "succeeded", "internal")
+			require.Equal(t, uint64(1), count)
+		})
+	}
+}
+
 func TestOperationLifecycleMetricsHandler_LabelsAreLowercase(t *testing.T) {
 	handler, reg := newTestLifecycleHandler(t, map[string]*coreapi.Subscription{
 		"SUB-1": subscriptionWithQuotaID(ptrTo("FooOffer_2014-09-01")),

@@ -86,9 +86,11 @@ type operationLifecycleMetricsHandler struct {
 	internalPrefixes   []string
 
 	// Keyed by cosmos doc key, the same key Delete receives. Not guarded by
-	// a mutex because the controller runs with a single worker.
+	// a mutex because the controller runs with a single worker. startedKeys
+	// holds the subscription type the start was counted under, so the
+	// terminal count uses the same one even if the quotaId changes in between.
 	countedKeys map[string]struct{}
-	startedKeys map[string]struct{}
+	startedKeys map[string]string
 }
 
 // NewOperationLifecycleMetricsHandler creates a metrics handler for operation
@@ -125,7 +127,7 @@ func NewOperationLifecycleMetricsHandler(
 		leaderStart:        leaderStart,
 		internalPrefixes:   prefixes,
 		countedKeys:        make(map[string]struct{}, 2000),
-		startedKeys:        make(map[string]struct{}, 2000),
+		startedKeys:        make(map[string]string, 2000),
 	}
 
 	for resourceType, requests := range operationLifecycleKnownOperations {
@@ -172,7 +174,7 @@ func (h *operationLifecycleMetricsHandler) Sync(ctx context.Context, op *coreapi
 		return
 	}
 
-	_, startedSeen := h.startedKeys[key]
+	startedSubscriptionType, startedSeen := h.startedKeys[key]
 	_, countedSeen := h.countedKeys[key]
 	countStarted := !startedSeen && !op.StartTime.Before(leaderStart)
 	countTerminal := !countedSeen && op.Status.IsTerminal() && !op.LastTransitionTime.Before(leaderStart)
@@ -182,7 +184,10 @@ func (h *operationLifecycleMetricsHandler) Sync(ctx context.Context, op *coreapi
 
 	resourceType := resourceIDToTypeMetricLabel(op.ExternalID)
 	operationType := operationTypeMetricLabel(op.Request)
-	subscriptionType, subscriptionKnown := h.subscriptionTypeMetricLabel(ctx, op.ExternalID.SubscriptionID)
+	subscriptionType, subscriptionKnown := startedSubscriptionType, true
+	if !startedSeen {
+		subscriptionType, subscriptionKnown = h.subscriptionTypeMetricLabel(ctx, op.ExternalID.SubscriptionID)
+	}
 	if !subscriptionKnown && !op.Status.IsTerminal() {
 		// Informers are not ordered, so the operation can arrive before its
 		// subscription. Leave the keys unmarked so a later update counts it
@@ -192,7 +197,7 @@ func (h *operationLifecycleMetricsHandler) Sync(ctx context.Context, op *coreapi
 
 	if countStarted {
 		h.started.WithLabelValues(resourceType, operationType, subscriptionType).Inc()
-		h.startedKeys[key] = struct{}{}
+		h.startedKeys[key] = subscriptionType
 	}
 
 	if countTerminal {
