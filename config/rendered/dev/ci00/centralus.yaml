@@ -509,7 +509,7 @@ hcpRecovery:
 hypershift:
   additionalInstallArg: --enable-cpo-overrides --disable-capi-migration
   image:
-    digest: sha256:cccfef277b510270698eb4bf4c332603a6303a044677065c8d3ddd950818cdc3
+    digest: sha256:e8deabfdd1af93e8fa4f331963154ea1bf6c8dfb173434e7f2d3dd9584621914
     registry: quay.io
     repository: redhat-services-prod/crt-redhat-acm-tenant/hypershift/hypershift-operator
   limitClusterSizes: true
