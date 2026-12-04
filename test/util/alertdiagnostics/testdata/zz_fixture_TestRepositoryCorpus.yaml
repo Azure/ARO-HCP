@@ -13423,6 +13423,134 @@
             value: 3
         unsupported: ""
 - source: tooling/tenant-quota/alerting.bicep
+  group: prow-ci-alerts
+  alert: ProwCITrackedJobDurationHigh
+  occurrence: 1
+  input: prow_ci_tracked_job_last_duration_seconds{job_name=~"periodic-ci-azure-aro-hcp-main-image-updater-image-updater-add-ons|periodic-ci-azure-aro-hcp-main-image-updater-image-updater-control-plane|periodic-ci-azure-aro-hcp-main-image-updater-image-updater-observability"} > 1800 and on() (time() - prow_ci_collection_last_success_timestamp_seconds < 900)
+  plan:
+    expression: prow_ci_tracked_job_last_duration_seconds{job_name=~"periodic-ci-azure-aro-hcp-main-image-updater-image-updater-add-ons|periodic-ci-azure-aro-hcp-main-image-updater-image-updater-control-plane|periodic-ci-azure-aro-hcp-main-image-updater-image-updater-observability"} > 1800 and on () (time() - prow_ci_collection_last_success_timestamp_seconds < 900)
+    conditions:
+      - expression: prow_ci_tracked_job_last_duration_seconds{job_name=~"periodic-ci-azure-aro-hcp-main-image-updater-image-updater-add-ons|periodic-ci-azure-aro-hcp-main-image-updater-image-updater-control-plane|periodic-ci-azure-aro-hcp-main-image-updater-image-updater-observability"} > 1800
+        path: root/and:left
+        queries:
+          - expression: prow_ci_tracked_job_last_duration_seconds{job_name=~"periodic-ci-azure-aro-hcp-main-image-updater-image-updater-add-ons|periodic-ci-azure-aro-hcp-main-image-updater-image-updater-control-plane|periodic-ci-azure-aro-hcp-main-image-updater-image-updater-observability"}
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 1800
+        unsupported: ""
+      - expression: time() - prow_ci_collection_last_success_timestamp_seconds < 900
+        path: root/and:right
+        queries:
+          - expression: time() - prow_ci_collection_last_success_timestamp_seconds
+            role: signal
+        thresholds:
+          - operator: <
+            value: 900
+        unsupported: ""
+- source: tooling/tenant-quota/alerting.bicep
+  group: prow-ci-alerts
+  alert: ProwCITrackedJobLastRunFailed
+  occurrence: 1
+  input: prow_ci_tracked_job_last_run_info{job_name=~"periodic-ci-azure-aro-hcp-main-image-updater-image-updater-add-ons|periodic-ci-azure-aro-hcp-main-image-updater-image-updater-control-plane|periodic-ci-azure-aro-hcp-main-image-updater-image-updater-observability",result=~"failure|error"} == 1 and on() (time() - prow_ci_collection_last_success_timestamp_seconds < 900)
+  plan:
+    expression: prow_ci_tracked_job_last_run_info{job_name=~"periodic-ci-azure-aro-hcp-main-image-updater-image-updater-add-ons|periodic-ci-azure-aro-hcp-main-image-updater-image-updater-control-plane|periodic-ci-azure-aro-hcp-main-image-updater-image-updater-observability",result=~"failure|error"} == 1 and on () (time() - prow_ci_collection_last_success_timestamp_seconds < 900)
+    conditions:
+      - expression: prow_ci_tracked_job_last_run_info{job_name=~"periodic-ci-azure-aro-hcp-main-image-updater-image-updater-add-ons|periodic-ci-azure-aro-hcp-main-image-updater-image-updater-control-plane|periodic-ci-azure-aro-hcp-main-image-updater-image-updater-observability",result=~"failure|error"} == 1
+        path: root/and:left
+        queries:
+          - expression: prow_ci_tracked_job_last_run_info{job_name=~"periodic-ci-azure-aro-hcp-main-image-updater-image-updater-add-ons|periodic-ci-azure-aro-hcp-main-image-updater-image-updater-control-plane|periodic-ci-azure-aro-hcp-main-image-updater-image-updater-observability",result=~"failure|error"}
+            role: signal
+        thresholds:
+          - operator: ==
+            value: 1
+        unsupported: ""
+      - expression: time() - prow_ci_collection_last_success_timestamp_seconds < 900
+        path: root/and:right
+        queries:
+          - expression: time() - prow_ci_collection_last_success_timestamp_seconds
+            role: signal
+        thresholds:
+          - operator: <
+            value: 900
+        unsupported: ""
+- source: tooling/tenant-quota/alerting.bicep
+  group: prow-ci-alerts
+  alert: ProwCITrackedJobSeriesAbsent
+  occurrence: 1
+  input: (absent(prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-add-ons"}) or absent(prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-control-plane"}) or absent(prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-observability"})) and on() (time() - prow_ci_collection_last_success_timestamp_seconds < 900)
+  plan:
+    expression: (absent(prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-add-ons"}) or absent(prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-control-plane"}) or absent(prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-observability"})) and on () (time() - prow_ci_collection_last_success_timestamp_seconds < 900)
+    conditions:
+      - expression: absent(prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-add-ons"})
+        path: root/and:left/or:left/or:left
+        queries: []
+        thresholds: []
+        unsupported: absence construct has no numeric pre-absence signal without rewriting internal semantics
+      - expression: absent(prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-control-plane"})
+        path: root/and:left/or:left/or:right
+        queries: []
+        thresholds: []
+        unsupported: absence construct has no numeric pre-absence signal without rewriting internal semantics
+      - expression: absent(prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-observability"})
+        path: root/and:left/or:right
+        queries: []
+        thresholds: []
+        unsupported: absence construct has no numeric pre-absence signal without rewriting internal semantics
+      - expression: time() - prow_ci_collection_last_success_timestamp_seconds < 900
+        path: root/and:right
+        queries:
+          - expression: time() - prow_ci_collection_last_success_timestamp_seconds
+            role: signal
+        thresholds:
+          - operator: <
+            value: 900
+        unsupported: ""
+- source: tooling/tenant-quota/alerting.bicep
+  group: prow-ci-alerts
+  alert: ProwCITrackedJobStalled
+  occurrence: 1
+  input: ((time() - prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-add-ons"} > 93600) or (time() - prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-control-plane"} > 36000) or (time() - prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-observability"} > 50400)) and on() (time() - prow_ci_collection_last_success_timestamp_seconds < 900)
+  plan:
+    expression: ((time() - prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-add-ons"} > 93600) or (time() - prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-control-plane"} > 36000) or (time() - prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-observability"} > 50400)) and on () (time() - prow_ci_collection_last_success_timestamp_seconds < 900)
+    conditions:
+      - expression: time() - prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-add-ons"} > 93600
+        path: root/and:left/or:left/or:left
+        queries:
+          - expression: time() - prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-add-ons"}
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 93600
+        unsupported: ""
+      - expression: time() - prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-control-plane"} > 36000
+        path: root/and:left/or:left/or:right
+        queries:
+          - expression: time() - prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-control-plane"}
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 36000
+        unsupported: ""
+      - expression: time() - prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-observability"} > 50400
+        path: root/and:left/or:right
+        queries:
+          - expression: time() - prow_ci_tracked_job_last_completion_timestamp_seconds{job_name="periodic-ci-azure-aro-hcp-main-image-updater-image-updater-observability"}
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 50400
+        unsupported: ""
+      - expression: time() - prow_ci_collection_last_success_timestamp_seconds < 900
+        path: root/and:right
+        queries:
+          - expression: time() - prow_ci_collection_last_success_timestamp_seconds
+            role: signal
+        thresholds:
+          - operator: <
+            value: 900
+        unsupported: ""
+- source: tooling/tenant-quota/alerting.bicep
   group: subscription-quota-alerts
   alert: AzureQuotaCritical
   occurrence: 1
