@@ -125,6 +125,16 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 		Parallelism:   workers.resolve(20, false),
 		ResourcePools: miPools,
 	})
+	ext.AddSuite(e.Suite{
+		Name: "dev-cd-check/parallel/all",
+		Qualifiers: []string{
+			// Same target as dev-cd-check/parallel without the fast filter, so a
+			// single run measures the whole DEV suite instead of its fast half.
+			fmt.Sprintf(`labels.exists(l, l=="%s" ) && labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.AroRpApiCompatible[0], labels.Positive[0], labels.ExpectFailureLabelPrefix),
+		},
+		Parallelism:   workers.resolve(20, false),
+		ResourcePools: miPools,
+	})
 
 	rpApiCompatBaseQualifier := fmt.Sprintf(`labels.exists(l, l=="%s")`, labels.AroRpApiCompatible[0])
 
