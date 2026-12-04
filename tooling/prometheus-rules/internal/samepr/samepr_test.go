@@ -340,7 +340,10 @@ func TestRunWithGit(t *testing.T) {
 		want:  []string{"PASS (0 alerts checked, 1 record/metric names added in PR)"},
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
-			run("checkout", "-q", "-B", "head", base)
+			// Not "head": on case-insensitive filesystems (macOS APFS) a
+			// branch named "head" collides with the HEAD symref and makes
+			// every git command warn "refname 'HEAD' is ambiguous".
+			run("checkout", "-q", "-B", "pr-branch", base)
 			writeRules(tc.rules...)
 			run("commit", "-q", "-am", tc.name)
 
