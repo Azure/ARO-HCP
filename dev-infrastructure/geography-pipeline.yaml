@@ -54,33 +54,6 @@ resourceGroups:
     parameters: configurations/subscription-lookup.tmpl.bicepparam
     deploymentLevel: ResourceGroup
     outputOnly: true
-# Detach matching ringless and default-ring stack records before their ARM deployments.
-- name: kustoDetach
-  resourceGroup: '{{ .kusto.rg }}'
-  subscription: '{{ .global.subscription.key }}'
-  steps:
-  - name: detach-ringless
-    action: ARMStack
-    operation: delete
-    deploymentLevel: ResourceGroup
-    deploymentStackNameForDelete:
-      value: 6c7pgp7a2ssv4bp53v2db4tr7w4dxysccpdxtl46ttmmc-usw3
-    actionOnUnmanage: detach
-    identityFrom:
-      resourceGroup: global
-      step: output
-      name: globalMSIId
-  - name: detach-default
-    action: ARMStack
-    operation: delete
-    deploymentLevel: ResourceGroup
-    deploymentStackNameForDelete:
-      value: 6c7pgp7a2ssv4bp53v2db4tr7w4dxysccpdxtl46ttmmc-default-usw3
-    actionOnUnmanage: detach
-    identityFrom:
-      resourceGroup: global
-      step: output
-      name: globalMSIId
 - name: kusto-infra
   resourceGroup: '{{ .kusto.rg }}'
   subscription: '{{ .global.subscription.key }}'
@@ -131,10 +104,6 @@ resourceGroups:
     dependsOn:
     - resourceGroup: global
       step: output
-    - resourceGroup: kustoDetach
-      step: detach-ringless
-    - resourceGroup: kustoDetach
-      step: detach-default
     automatedRetry:
       errorContainsAny:
       - "InternalServerError"
@@ -191,30 +160,6 @@ resourceGroups:
       resourceGroup: global
       step: output
       name: globalMSIId
-  # Previous ringless stack name for public/int/westus3.
-  - name: remove-ringless-stack
-    action: ARMStack
-    operation: delete
-    deploymentLevel: ResourceGroup
-    deploymentStackNameForDelete:
-      value: clasqeuq3xi5l33pm42ng3socf4nw5pg6vmou6w2vfofi-usw3
-    actionOnUnmanage: detach
-    identityFrom:
-      resourceGroup: global
-      step: output
-      name: globalMSIId
-  # Previous region-only stack name for public/int/westus3.
-  - name: remove-region-only-stack
-    action: ARMStack
-    operation: delete
-    deploymentLevel: ResourceGroup
-    deploymentStackNameForDelete:
-      value: clasqeuq3xi5l33pm42ng3socf4nw5pg6vmou6w2vfofi-westus3
-    actionOnUnmanage: detach
-    identityFrom:
-      resourceGroup: global
-      step: output
-      name: globalMSIId
   - name: kusto-monitoring
     action: ARMStack
     template: templates/kusto-monitoring.bicep
@@ -234,10 +179,6 @@ resourceGroups:
       step: kusto-lookup
     - resourceGroup: kusto-infra
       step: action-groups
-    - resourceGroup: kusto-infra
-      step: remove-region-only-stack
-    - resourceGroup: kusto-infra
-      step: remove-ringless-stack
     variables:
     - name: kustoClusterId
       input:
