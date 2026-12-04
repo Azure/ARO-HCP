@@ -1107,7 +1107,7 @@ svc:
     ingressGatewayIPAddressIPTags: ""
     ingressGatewayIPAddressName: aro-hcp-istio-ingress
     tag: prod-stable
-    versions: asm-1-30
+    versions: asm-1-31
   monitoringApiGroup: monitoring.coreos.com
   nsp:
     accessMode: Learning
