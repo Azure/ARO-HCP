@@ -189,7 +189,7 @@ resourceGroups:
     template: templates/maestro-mqtt-data-connection.bicep
     parameters: configurations/maestro-mqtt-data-connection.tmpl.bicepparam
     deploymentLevel: ResourceGroup
-    actionOnUnmanage: detach
+    actionOnUnmanage: delete
     dependsOn:
     - resourceGroup: regional
       step: rpRegistration
@@ -234,7 +234,7 @@ resourceGroups:
     template: templates/audit-logs-eventhub.bicep
     parameters: configurations/audit-logs-eventhub.tmpl.bicepparam
     deploymentLevel: ResourceGroup
-    actionOnUnmanage: detach
+    actionOnUnmanage: delete
     variables:
     - name: kustoPrincipalId
       input:
@@ -280,7 +280,7 @@ resourceGroups:
     template: templates/region.bicep
     parameters: configurations/region.tmpl.bicepparam
     deploymentLevel: ResourceGroup
-    actionOnUnmanage: detach
+    actionOnUnmanage: delete
     # errorContainsAny is widened beyond "Internal error" because on a
     # first-time region rollout this can also fail with the ARM RP
     # propagation-lag variants seen elsewhere in this repo (e.g. shortly after
@@ -324,7 +324,7 @@ resourceGroups:
     template: templates/maestro-mqtt-diagnostics.bicep
     parameters: configurations/maestro-mqtt-diagnostics.tmpl.bicepparam
     deploymentLevel: ResourceGroup
-    actionOnUnmanage: detach
+    actionOnUnmanage: delete
     dependsOn:
     - resourceGroup: regional
       step: infra

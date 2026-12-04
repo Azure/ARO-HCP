@@ -591,7 +591,7 @@ resourceGroups:
     template: templates/svc-cluster.bicep
     parameters: configurations/svc-cluster.tmpl.bicepparam
     deploymentLevel: ResourceGroup
-    actionOnUnmanage: detach
+    actionOnUnmanage: delete
     variables:
     - name: nodeSubnetId
       input:

@@ -505,7 +505,7 @@ resourceGroups:
     template: templates/mgmt-cluster.bicep
     parameters: configurations/mgmt-cluster.tmpl.bicepparam
     deploymentLevel: ResourceGroup
-    actionOnUnmanage: detach
+    actionOnUnmanage: delete
     variables:
     - name: nodeSubnetId
       input:
