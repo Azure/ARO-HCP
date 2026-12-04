@@ -397,7 +397,9 @@ func (tc *perItOrDescribeTestContext) deleteCreatedResources(ctx context.Context
 	}
 
 	cleanupApplicationsStart := time.Now()
-	err = graphClient.CleanupApplications(ctx, appRegistrations)
+	// The spec context carries no logger; pass Ginkgo's so the Graph cleanup
+	// logs (e.g. a delete Graph did not apply) reach the test output.
+	err = graphClient.CleanupApplications(logr.NewContext(ctx, ginkgo.GinkgoLogr), appRegistrations)
 	tc.RecordTestStepID(StepIDCleanupAppRegistrations, "Clean up app registrations", cleanupApplicationsStart, time.Now())
 	if err != nil {
 		ginkgo.GinkgoLogr.Error(err, "at least one app registration failed to delete and purge")
