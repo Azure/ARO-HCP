@@ -14,7 +14,11 @@
 
 package prow
 
-import "testing"
+import (
+	"testing"
+
+	github "github.com/Azure/ARO-HCP/tooling/github"
+)
 
 // TestTargetMatchesRunPreservesStatusCase covers older persisted status contexts.
 func TestTargetMatchesRunPreservesStatusCase(t *testing.T) {
@@ -24,5 +28,29 @@ func TestTargetMatchesRunPreservesStatusCase(t *testing.T) {
 	}
 	if targetMatchesRun(targets, runIdentity{name: "ci/prow/e2e", job: "bucket/job"}) {
 		t.Fatal("check-run target folded case")
+	}
+}
+
+// TestLegacyPriorTargetsKeepsCheckNamesExact covers legacy recovery reconstruction.
+func TestLegacyPriorTargetsKeepsCheckNamesExact(t *testing.T) {
+	const head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const failure = "https://prow.ci.openshift.org/view/gs/test-platform-results/pr-logs/pull/Azure_ARO-HCP/42/e2e/100"
+	c := &Client{config: Config{RequiredChecks: []string{"ci/prow/e2e"}}}
+	body := "Failure: " + failure
+	checkSnapshot := github.Snapshot{
+		Pull:   github.PullRequest{HeadSHA: head},
+		Checks: []github.Check{{ID: 1, Name: "CI/PROW/E2E", HeadSHA: head, DetailsURL: failure}},
+	}
+	targets, err := c.priorTargets(checkSnapshot, body, "")
+	if err != nil || len(targets) != 0 {
+		t.Fatalf("check targets=%v err=%v", targets, err)
+	}
+	statusSnapshot := github.Snapshot{
+		Pull:     github.PullRequest{HeadSHA: head},
+		Statuses: []github.Status{{ID: 1, Context: "CI/PROW/E2E", TargetURL: failure}},
+	}
+	targets, err = c.priorTargets(statusSnapshot, body, "")
+	if err != nil || len(targets) != 1 {
+		t.Fatalf("status targets=%v err=%v", targets, err)
 	}
 }

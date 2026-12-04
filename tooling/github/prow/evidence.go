@@ -353,7 +353,14 @@ func (c *Client) priorTargets(snapshot github.Snapshot, body, job string) (map[s
 	}
 	targets := map[string]bool{}
 	for _, run := range runs(snapshot) {
-		if run.identity == failure[1]+"/"+failure[2] && containsFold(c.config.RequiredChecks, run.name) {
+		if run.identity != failure[1]+"/"+failure[2] {
+			continue
+		}
+		matched := contains(c.config.RequiredChecks, run.name)
+		if run.status {
+			matched = containsFold(c.config.RequiredChecks, run.name)
+		}
+		if matched {
 			targets[run.name+"\x00"+run.job] = true
 		}
 	}
