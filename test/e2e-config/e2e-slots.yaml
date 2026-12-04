@@ -131,7 +131,7 @@ environments:
           allocation: dedicated
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-dev-shard5
-          resource_group_count: 58
+          resource_group_count: 80
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
@@ -155,7 +155,7 @@ environments:
           allocation: dedicated
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-dev-shard6
-          resource_group_count: 58
+          resource_group_count: 80
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
@@ -179,7 +179,7 @@ environments:
           allocation: dedicated
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-dev-shard7
-          resource_group_count: 58
+          resource_group_count: 80
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
@@ -203,7 +203,7 @@ environments:
           allocation: dedicated
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-dev-shard8
-          resource_group_count: 58
+          resource_group_count: 80
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
@@ -227,7 +227,7 @@ environments:
           allocation: dedicated
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-dev-shard9
-          resource_group_count: 58
+          resource_group_count: 80
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
@@ -251,7 +251,7 @@ environments:
           allocation: dedicated
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-dev-shard10
-          resource_group_count: 58
+          resource_group_count: 80
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
