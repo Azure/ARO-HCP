@@ -1167,3 +1167,16 @@ func TestCaseDistinctCheckRequirementsAreNotDoubleSatisfied(t *testing.T) {
 		t.Fatalf("err=%v writes=%d", err, s.writes)
 	}
 }
+
+// TestCollidingStatusAndCheckDoNotMaskFailure covers case-colliding required evidence.
+func TestCollidingStatusAndCheckDoNotMaskFailure(t *testing.T) {
+	s := fixture()
+	s.snapshot.Statuses = []github.Status{{ID: 1, Context: "CI/PROW/E2E", State: "failure", CreatedAt: stamp}}
+	s.snapshot.Checks = []github.Check{{ID: 2, Name: "ci/prow/e2e", HeadSHA: head, Status: "completed", Conclusion: "success", DetailsURL: newRunURL}}
+	cfg := config()
+	cfg.RequiredChecks = []string{"CI/PROW/E2E", "ci/prow/e2e"}
+	c := clientWithConfig(t, s, cfg)
+	if _, err := c.ReleaseHold(context.Background(), holdRequest()); err == nil || s.writes != 0 {
+		t.Fatalf("err=%v writes=%d", err, s.writes)
+	}
+}

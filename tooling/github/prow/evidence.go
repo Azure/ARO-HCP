@@ -127,7 +127,12 @@ func (c *Client) releaseEligible(snapshot github.Snapshot) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	for _, state := range states.all {
+	for _, state := range states.statuses {
+		if state.state != "success" {
+			return false, errors.New("hold release requires positive, complete current-head CI")
+		}
+	}
+	for _, state := range states.checks {
 		if state.state != "success" {
 			return false, errors.New("hold release requires positive, complete current-head CI")
 		}
@@ -166,7 +171,6 @@ func latestStatuses(snapshot github.Snapshot) (map[string]github.Status, error) 
 
 // ciStates separates exact check-run entries from case-insensitive statuses.
 type ciStates struct {
-	all      map[string]ciState
 	checks   map[string]ciState
 	statuses map[string]ciState
 }
@@ -177,7 +181,7 @@ func (c *Client) ci(snapshot github.Snapshot) (ciStates, error) {
 	if err != nil {
 		return ciStates{}, err
 	}
-	result := ciStates{all: map[string]ciState{}, checks: map[string]ciState{}, statuses: map[string]ciState{}}
+	result := ciStates{checks: map[string]ciState{}, statuses: map[string]ciState{}}
 	for _, status := range latest {
 		if !containsFold(c.config.RequiredChecks, status.Context) {
 			continue
@@ -186,9 +190,7 @@ func (c *Client) ci(snapshot github.Snapshot) (ciStates, error) {
 		if err != nil {
 			return ciStates{}, fmt.Errorf("CI %s: %w", status.Context, err)
 		}
-		entry := ciState{state: state, url: status.TargetURL}
-		result.statuses[strings.ToLower(status.Context)] = entry
-		result.all[strings.ToLower(status.Context)] = entry
+		result.statuses[strings.ToLower(status.Context)] = ciState{state: state, url: status.TargetURL}
 	}
 	seenChecks := map[int]github.Check{}
 	for _, check := range snapshot.Checks {
@@ -215,9 +217,7 @@ func (c *Client) ci(snapshot github.Snapshot) (ciStates, error) {
 		if prior, ok := result.checks[check.Name]; ok && (prior.state != state || prior.url != check.DetailsURL) {
 			return ciStates{}, errors.New("ambiguous CI runs for the same check name")
 		}
-		entry := ciState{state: state, url: check.DetailsURL}
-		result.checks[check.Name] = entry
-		result.all[check.Name] = entry
+		result.checks[check.Name] = ciState{state: state, url: check.DetailsURL}
 	}
 	for _, name := range c.config.RequiredChecks {
 		if _, ok := result.checks[name]; ok {
