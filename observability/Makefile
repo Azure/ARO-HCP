@@ -37,9 +37,13 @@ verify-rule: $(LOCAL_RULE)
 	fi
 .PHONY: verify-rule
 
-alerts: verify-no-prom-alerts-in-bicep
+alerts: verify-no-prom-alerts-in-bicep verify-alert-metrics
 	EXTRA_FLAGS=$(GENERATOR_FLAGS) make -C ../tooling/prometheus-rules alerts
 .PHONY: alerts
+
+verify-alert-metrics:
+	make -C ../tooling/prometheus-rules verify-alert-metrics
+.PHONY: verify-alert-metrics
 
 correlation-map:
 	@make -C ../tooling/prometheus-rules correlation-map OUTPUT=$(OUTPUT)

@@ -94,6 +94,24 @@ the metric in its own PR first, separately from the alert rule.
 
 Keeping the metric and the alert in separate PRs ensures an untested alert is
 never deployed to production alongside the metric it depends on.
+
+CI enforces this: `make -C observability alerts`, which the `observability-prometheus` presubmit
+runs, first runs `verify-alert-metrics`. It fails when an alert that is new, or whose `expr`
+changed, uses a recording rule (`record:` in rule YAML or hand-written Bicep) or a Go metric (a
+quoted metric-like string in a `*.go` file) that the same PR adds:
+
+```text
+ERROR: alert "FrontendFooErrorsHigh" (observability/alerts/frontend-prometheusRule.yaml)
+       uses "frontend:foo_errors:rate5m", which is added in this same PR
+       (observability/recording-rules/frontend-slo-recordingRule.yaml:42).
+
+Please split this PR: add the metric/recording rule first, let it be promoted to PROD, then add the alert in a follow-up PR.
+```
+
+Alert-only and metric-only PRs pass, as do names that already exist on the base branch and metrics
+the check cannot see (for example Go names assembled from `Namespace`/`Subsystem`). Locally it
+compares your commits with `git merge-base HEAD origin/main`; set `BASE_REF` to use another base.
+
 ### 1. Create the rule file
 
 Create `<service>/alerts/<service>-prometheusRule.yaml` following the `PrometheusRule` CRD format:
