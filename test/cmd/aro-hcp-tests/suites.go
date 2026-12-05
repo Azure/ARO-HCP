@@ -16,6 +16,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"time"
 
 	e "github.com/openshift-eng/openshift-tests-extension/pkg/extension"
@@ -40,13 +41,30 @@ func upgradeInPlaceTestsOnly(query string) string {
 	return fmt.Sprintf("(%s) && labels.exists(l, l==\"%s\")", query, labels.UpgradeInPlace[0])
 }
 
+// isRolloutGating returns true when the current invocation is a rollout
+// gating run (a Prow postsubmit in a non-development environment). Periodic,
+// presubmit, and development runs return false.
+func isRolloutGating() bool {
+	return os.Getenv("JOB_TYPE") == "postsubmit" && !framework.IsDevelopmentEnvironment()
+}
+
+// excludeByRunType appends the rollout/periodic mutual-exclusion filter to a
+// query. In rollout gating runs, PeriodicOnly specs are excluded; in all other
+// runs (periodic, presubmit, dev), RolloutGatingOnly specs are excluded.
+func excludeByRunType(query string) string {
+	if isRolloutGating() {
+		return fmt.Sprintf(`(%s) && !labels.exists(l, l=="%s")`, query, labels.PeriodicOnly[0])
+	}
+	return fmt.Sprintf(`(%s) && !labels.exists(l, l=="%s")`, query, labels.RolloutGatingOnly[0])
+}
+
 // Register suite definitions with resolved worker counts and independent MI resource budgets.
 func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCount int, workers suiteConcurrency) {
 	// Remember that the label constants are (currently) slices, not items.
 
 	// The tests that a suite is composed of can be filtered by CEL expressions. By
 	// default, the qualifiers only apply to tests from this extension.
-	integrationQuery := fmt.Sprintf(`labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.RequireNothing[0], labels.DevelopmentOnly[0], labels.StageAndProdOnly[0], labels.HypershiftPresubmit[0], labels.ExpectFailureLabelPrefix)
+	integrationQuery := excludeByRunType(fmt.Sprintf(`labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.RequireNothing[0], labels.DevelopmentOnly[0], labels.StageAndProdOnly[0], labels.HypershiftPresubmit[0], labels.ExpectFailureLabelPrefix))
 	integrationTestTimeout := 150 * time.Minute
 	ext.AddSuite(e.Suite{
 		Name: "integration/parallel",
@@ -69,7 +87,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 		ResourcePools: miPools,
 	})
 
-	stageQuery := fmt.Sprintf(`labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.RequireNothing[0], labels.IntegrationOnly[0], labels.DevelopmentOnly[0], labels.HypershiftPresubmit[0], labels.ExpectFailureLabelPrefix)
+	stageQuery := excludeByRunType(fmt.Sprintf(`labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.RequireNothing[0], labels.IntegrationOnly[0], labels.DevelopmentOnly[0], labels.HypershiftPresubmit[0], labels.ExpectFailureLabelPrefix))
 	stageTestTimeout := 150 * time.Minute
 	ext.AddSuite(e.Suite{
 		Name: "stage/parallel",
@@ -91,7 +109,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 		ResourcePools: miPools,
 	})
 
-	prodQuery := fmt.Sprintf(`labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.RequireNothing[0], labels.IntegrationOnly[0], labels.DevelopmentOnly[0], labels.HypershiftPresubmit[0], labels.ExpectFailureLabelPrefix)
+	prodQuery := excludeByRunType(fmt.Sprintf(`labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.RequireNothing[0], labels.IntegrationOnly[0], labels.DevelopmentOnly[0], labels.HypershiftPresubmit[0], labels.ExpectFailureLabelPrefix))
 	prodTestTimeout := 150 * time.Minute
 	ext.AddSuite(e.Suite{
 		Name: "prod/parallel",
@@ -119,7 +137,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 			// Subset of E2E tests to be executed as a final step during ARO
 			// HCP Continous Deployment GitHub Action Workflow.
 			// TODO: revisit labels to tweak which tests to select here
-			fastTestsOnly(fmt.Sprintf(`labels.exists(l, l=="%s" ) && labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.AroRpApiCompatible[0], labels.Positive[0], labels.ExpectFailureLabelPrefix)),
+			fastTestsOnly(excludeByRunType(fmt.Sprintf(`labels.exists(l, l=="%s" ) && labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.AroRpApiCompatible[0], labels.Positive[0], labels.ExpectFailureLabelPrefix))),
 		},
 		// Only an explicit user override replaces this specialized default.
 		Parallelism:   workers.resolve(20, false),
@@ -138,6 +156,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 	// constructed so the exclusion covers both sides of the DevelopmentOnly OR,
 	// keeping expect-failure tests out of the normal RP API compat suites.
 	rpApiCompatBaseQualifier = fmt.Sprintf(`(%s) && !labels.exists(l, l.startsWith("%s"))`, rpApiCompatBaseQualifier, labels.ExpectFailureLabelPrefix)
+	rpApiCompatBaseQualifier = excludeByRunType(rpApiCompatBaseQualifier)
 
 	rpApiCompatTestTimeout := 150 * time.Minute
 	ext.AddSuite(e.Suite{
