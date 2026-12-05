@@ -103,7 +103,9 @@ Find where previous versions are registered in the frontend:
 make -C api testsdk VERSION="$NEW_PKG"
 ```
 
-Then wire the new SDK module into `test/go.mod` with a `require` + local `replace` directive, following the pattern of the previous version's entry.
+Wire the generated SDK into `test/go.mod` with a `require` and local `replace` following the previous version. In `test/util/framework/hcp_helper.go`, import the new SDK and extend `checkOperationResult` with the existing `cmpopts.IgnoreFields` entries for `SystemData` on its `HcpOpenShiftCluster`, `NodePool` and `ExternalAuth` types.
+
+With that consumer in place, run `make vendor` from the repository root before the Go checks in steps 8a and 10. Its `tidy` prerequisite would drop an unused SDK requirement. The generated SDK stays outside `go.work` and its imported packages enter the root vendor tree through the local replacement.
 
 #### 6. Integration test infrastructure
 
@@ -172,10 +174,9 @@ Run all four tests from the repository root. Check the exact passing names in Go
 
 Find the test that reads the OpenAPI spec to verify defaults (searches for `openapi.json` path). Update the path to point to the new version's spec. For a stable version, this path is under the `stable/` tree rather than `preview/`.
 
-#### 10. Tidy and verify
+#### 10. Format and verify
 
 ```bash
-make tidy                       # go mod tidy + go work sync
 make fmt                        # goimports
 make licenses                   # add Apache 2.0 headers to new files
 make lint                       # check for issues
@@ -195,7 +196,7 @@ Copy the **entire** `test/util/framework/helpers_PREV_PKG.go` verbatim to `helpe
 
 Derive the source and destination tokens independently. The SDK path uses `vYYYYMMDD[preview]`, the SDK alias uses `hcpsdkYYYYMMDD[preview]`, and ARM literals use `YYYY-MM-DD[-preview]`. Function, type and client-factory field names use bare `YYYYMMDD` in both kinds. Replace whole package, alias and ARM tokens before date-only identifiers so stable-to-preview and preview-to-stable copies acquire exactly the intended suffixes. Keep references to other API versions intact.
 
-Edit the shared files in place. Add the matching SDK import and cached client factory field in `per_test_framework.go`. In `hcp_helper.go` extend the `checkOperationResult` list with `cmpopts.IgnoreFields` for `SystemData` on the new SDK's `HcpOpenShiftCluster`, `NodePool` and `ExternalAuth`. Check the SDK alias against `.golangci.yml`.
+Add the matching SDK import and cached client factory field in `per_test_framework.go`. Check the SDK alias against `.golangci.yml`.
 
 #### 12. E2E test file
 
@@ -209,16 +210,17 @@ Author the new spec using the latest versioned cluster create test as the templa
 #### 13. Record E2E test specs
 
 ```bash
+make vendor                     # refresh vendoring after the E2E helper imports
 make record-nonlocal-e2e
 (cd test && UPDATE=true go test -run TestMainListSuitesForEachSuite ./cmd/aro-hcp-tests/)
 ```
 
 The Make target regenerates `nonlocal-e2e-specs.txt` and filters out RP API compatible specs. The Go test regenerates the separate per-suite listings in `test/testdata/zz_fixture_TestMainListSuitesForEachSuite_*.txt`. Verify the new spec name appears in the applicable suite listings and commit the changed generated fixtures.
 
-#### 14. Final tidy and copy verification
+#### 14. Final formatting and copy verification
 
 ```bash
-make tidy && make fmt && make lint
+make fmt && make lint
 ```
 
 Before committing, compare each mechanical copy to the expected file derived from its predecessor. Run the API and fixture checks for commit 1 and the framework check for commit 2. The Bash gate below runs all three together after formatting. It uses the predecessor file list so an omitted destination fails. OpenAPI output, generated models, the SDK and generated suite listings have their own generators. The four shared tests, registration edits and the new timebomb spec have their own checks above.
@@ -288,7 +290,7 @@ Split into exactly two commits:
 - **Forgetting `register.go` String() update**: The copied `register.go` must return the NEW version string, not the previous one. The fuzz test also requires the new API version constant.
 - **Import alias enforcement**: `.golangci.yml` may enforce import aliases for SDK packages. Check the `importas` config and use any required aliases (dropping the `preview` suffix for stable versions).
 - **License headers**: Run `make licenses` before committing — all new `.go` files need Apache 2.0 headers.
-- **go.work sync**: The SDK module lives under `test/` which should already be in `go.work`. Run `make tidy` to ensure `go work sync` picks it up correctly.
+- **Commit regenerated dependencies**: After each `make vendor`, stage both generated trees with `git add -f vendor/ image-sync/oc-mirror/acrauth/vendor/` as specified in `CONTRIBUTING.md`. Include the resulting changes and any updated Go module and workspace files in the corresponding bootstrap commit.
 - **Version compliance fixtures**: Initially identical copies. When features are later added to the new version, these fixtures must be updated or `TestVersionCompliance` will fail with a clear diff showing exactly what to fix.
 - **E2E file naming**: E2E test files must NOT use the `_test.go` suffix (except the entry point). Follow the convention of existing test files.
 - **Copilot instructions**: Per `CONTRIBUTING.md`, also add a condensed version of any new skill to `.github/copilot-instructions.md` for GitHub Copilot compatibility.
