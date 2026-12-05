@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,10 +27,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
+	armauthorization "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/authorization/armauthorization/v3"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/monitor/armmonitor"
 )
+
+// MonitoringDataReaderRoleID is the Azure built-in role that grants
+// Microsoft.Monitor/accounts/data/read. Contributor can create the workspace
+// but cannot query prometheus.monitor.azure.com without this role.
+const MonitoringDataReaderRoleID = "b0d8363b-8ddd-447d-831f-62ca05bff136"
 
 // Response is the top-level Prometheus HTTP API response.
 type Response struct {
@@ -68,6 +78,56 @@ func LookupPrometheusEndpoint(ctx context.Context, cred azcore.TokenCredential, 
 		return "", fmt.Errorf("workspace %s has no Prometheus query endpoint", workspaceName)
 	}
 	return *resp.Properties.Metrics.PrometheusQueryEndpoint, nil
+}
+
+// CreateAzureMonitorWorkspace creates an Azure Monitor workspace in the given
+// resource group. The workspace is used as a customer-tenant Prometheus store.
+func CreateAzureMonitorWorkspace(ctx context.Context, cred azcore.TokenCredential, subscriptionID, resourceGroup, workspaceName, location string) error {
+	client, err := armmonitor.NewAzureMonitorWorkspacesClient(subscriptionID, cred, nil)
+	if err != nil {
+		return fmt.Errorf("failed to create monitor workspaces client: %w", err)
+	}
+	_, err = client.Create(ctx, resourceGroup, workspaceName, armmonitor.AzureMonitorWorkspaceResource{
+		Location: to.Ptr(location),
+	}, nil)
+	if err != nil {
+		return fmt.Errorf("failed to create Azure Monitor workspace %s: %w", workspaceName, err)
+	}
+	return nil
+}
+
+// GrantMonitoringDataReader assigns Monitoring Data Reader on an Azure Monitor
+// workspace so the caller can query Prometheus. principalType is "User" or
+// "ServicePrincipal"; anything else is treated as ServicePrincipal.
+func GrantMonitoringDataReader(ctx context.Context, cred azcore.TokenCredential, subscriptionID, workspaceResourceID, principalID, principalType string) error {
+	client, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, cred, nil)
+	if err != nil {
+		return fmt.Errorf("failed to create role assignments client: %w", err)
+	}
+
+	roleDefinitionID := fmt.Sprintf("/subscriptions/%s/providers/Microsoft.Authorization/roleDefinitions/%s", subscriptionID, MonitoringDataReaderRoleID)
+	assignmentName := uuid.NewSHA1(uuid.NameSpaceDNS, []byte(strings.Join([]string{workspaceResourceID, principalID, MonitoringDataReaderRoleID}, "|"))).String()
+
+	pt := armauthorization.PrincipalTypeServicePrincipal
+	if strings.EqualFold(principalType, "User") {
+		pt = armauthorization.PrincipalTypeUser
+	}
+
+	_, err = client.Create(ctx, workspaceResourceID, assignmentName, armauthorization.RoleAssignmentCreateParameters{
+		Properties: &armauthorization.RoleAssignmentProperties{
+			PrincipalID:      to.Ptr(principalID),
+			RoleDefinitionID: to.Ptr(roleDefinitionID),
+			PrincipalType:    to.Ptr(pt),
+		},
+	}, nil)
+	if err != nil {
+		var respErr *azcore.ResponseError
+		if errors.As(err, &respErr) && respErr.ErrorCode == "RoleAssignmentExists" {
+			return nil
+		}
+		return fmt.Errorf("failed to grant Monitoring Data Reader on %s: %w", workspaceResourceID, err)
+	}
+	return nil
 }
 
 // QueryRange executes a Prometheus query_range request against an Azure Monitor
