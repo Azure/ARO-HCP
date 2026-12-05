@@ -27,7 +27,8 @@ import (
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
 
-// MarkBillingDocumentDeleted patches a Cosmos DB document in the Billing container to add a deletion timestamp.
+// MarkBillingDocumentDeleted records the supplied hosting billing cutoff on active
+// billing documents for the cluster, preserving any existing cutoff.
 func MarkBillingDocumentDeleted(ctx context.Context, billingDBClient billingcosmosstorage.BillingDBClient, resourceID *azcorearm.ResourceID, deletionTime time.Time) error {
 	logger := utils.LoggerFromContext(ctx)
 
