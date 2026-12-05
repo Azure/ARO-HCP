@@ -120,6 +120,8 @@ Customer should be able to successfully upgrade control plane minor version from
 Customer should be able to successfully upgrade control plane minor version from 5.10 minor to 5.11 minor
 Customer should be able to successfully upgrade control plane minor version from 5.11 minor to 5.12 minor
 Engineering should be able to retrieve expected metrics from the /metrics endpoint
+Customer should apply the requested username prefix policy when creating an external auth resource for the first time with NoPrefix
+Customer should apply the requested username prefix policy when creating an external auth resource for the first time with None
 Fleet should have registered stamps with ready management clusters
 Fleet should have HCP resource requirements data
 Fleet should have scheduling data for ready management clusters
