@@ -114,14 +114,24 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 	})
 
 	ext.AddSuite(e.Suite{
-		Name: "dev-cd-check/parallel",
+		Name: "dev/parallel",
 		Qualifiers: []string{
-			// Subset of E2E tests to be executed as a final step during ARO
-			// HCP Continous Deployment GitHub Action Workflow.
-			// TODO: revisit labels to tweak which tests to select here
+			// The DEV environment suite, named like the stage, integration and
+			// production lanes. The continuous-deployment check is one caller of
+			// it, not a scope of its own.
 			fastTestsOnly(fmt.Sprintf(`labels.exists(l, l=="%s" ) && labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.AroRpApiCompatible[0], labels.Positive[0], labels.ExpectFailureLabelPrefix)),
 		},
 		// Only an explicit user override replaces this specialized default.
+		Parallelism:   workers.resolve(20, false),
+		ResourcePools: miPools,
+	})
+	ext.AddSuite(e.Suite{
+		Name: "dev/parallel/all",
+		Qualifiers: []string{
+			// Same target as dev/parallel without the fast filter, so a single run
+			// measures the whole DEV suite instead of its fast half.
+			fmt.Sprintf(`labels.exists(l, l=="%s" ) && labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.AroRpApiCompatible[0], labels.Positive[0], labels.ExpectFailureLabelPrefix),
+		},
 		Parallelism:   workers.resolve(20, false),
 		ResourcePools: miPools,
 	})
@@ -141,8 +151,11 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 
 	rpApiCompatTestTimeout := 150 * time.Minute
 	ext.AddSuite(e.Suite{
+		// TEMPORARY measurement branch: the fast filter is removed so the existing
+		// e2e-parallel presubmit runs every spec this target can select in DEV.
+		// Revert before merge.
 		Name:       "rp-api-compat-all/parallel",
-		Qualifiers: []string{fastTestsOnly(rpApiCompatBaseQualifier)},
+		Qualifiers: []string{rpApiCompatBaseQualifier},
 		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
 		Parallelism:   workers.resolve(24, true),
 		TestTimeout:   &rpApiCompatTestTimeout,
