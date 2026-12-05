@@ -11,6 +11,15 @@ spec:
     rules:
     # Deleting clusters do not page: SLI recording rules exclude them via
     # `unless on (...) hostedClusterAPI_deletion_timestamp_seconds > 0`.
+    #
+    # The 6h and 3d SLI rules are [6h:5m] and [3d:30m] subqueries and sometimes miss
+    # evaluations. The alerts read them with last_over_time(...[30m]) so a gap in those
+    # series does not resolve a firing alert and re-fire it as a new incident. A recovered
+    # cluster still clears right away, because last_over_time returns the latest sample.
+    # A deleting cluster drops out of the SLI series, which last_over_time would hold for
+    # up to 30m, so 6h30m relies on its raw 30m short window and 3d6h excludes deleting
+    # clusters itself. 3d6h also requires the raw KSM metric, so a cluster that stops
+    # reporting clears it right away instead of being held on old SLI samples.
     - alert: userJourneyKubeApiserverAvailability1h5m
       expr: |
         (
@@ -52,10 +61,10 @@ spec:
         )
         and on (name, namespace, _id, resource_id, cluster)
         (
-          1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_6h / hostedClusterAPI_kubeapiserver_available:sli_count_6h)
+          1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_6h[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m]))
           > (6 * (1 - 0.9995))
           and on (name, namespace, _id, resource_id, cluster)
-          hostedClusterAPI_kubeapiserver_available:sli_count_6h > 64
+          last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m]) > 64
         )
       for: 30m
       labels:
@@ -76,18 +85,22 @@ spec:
       # are recording rules defined in HCPkasRecord-prometheusRule-KSM.yaml
       expr: |
         (
-          1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_6h / hostedClusterAPI_kubeapiserver_available:sli_count_6h)
+          1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_6h[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m]))
           > (1 * (1 - 0.9995))
           and on (name, namespace, _id, resource_id, cluster)
-          hostedClusterAPI_kubeapiserver_available:sli_count_6h > 64
+          last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m]) > 64
         )
         and on (name, namespace, _id, resource_id, cluster)
         (
-          1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_3d / hostedClusterAPI_kubeapiserver_available:sli_count_3d)
+          1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_3d[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m]))
           > (1 * (1 - 0.9995))
           and on (name, namespace, _id, resource_id, cluster)
-          hostedClusterAPI_kubeapiserver_available:sli_count_3d > 130
+          last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m]) > 130
         )
+        and on (name, namespace, _id, resource_id, cluster)
+        count by (name, namespace, _id, resource_id, cluster) (hostedClusterAPI_kubeapiserver_available)
+        unless on (name, namespace, _id, resource_id, cluster)
+        (hostedClusterAPI_deletion_timestamp_seconds > 0)
       for: 3h
       labels:
         long_window: 3d

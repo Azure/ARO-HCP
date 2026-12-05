@@ -355,3 +355,446 @@ tests:
   - eval_time: 4110m
     alertname: userJourneyKubeApiserverAvailability3d6h
     exp_alerts: []
+# Test 10: Missed evaluations of the 6h SLI rule keep the 6h30m alert firing
+# KAS stays fully down, but the 6h SLI series has gaps of 17m (t=60..76m) and 10m
+# (t=131..140m), as seen in prod. The SLI series are given directly. The raw KSM metric
+# is absent, so the recording rules emit nothing. last_over_time(...[30m]) holds the 6h
+# series through both gaps, so the alert stays one firing alert instead of resolving and
+# opening a new incident when the series comes back.
+- interval: 1m
+  name: "Test 10: 6h SLI gaps do not resolve userJourneyKubeApiserverAvailability6h30m"
+  input_series:
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_sum_30m{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "0x240"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_count_30m{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "30x240"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_sum_6h{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "0x59 _x17 0x53 _x10 0x99"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_count_6h{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "72x59 _x17 72x53 _x10 72x99"
+  alert_rule_test:
+  - eval_time: 45m
+    alertname: userJourneyKubeApiserverAvailability6h30m
+    exp_alerts:
+    - exp_labels:
+        component: slo
+        severity: "2"
+        slo: kas-availability
+        long_window: 6h
+        short_window: 30m
+        name: gap-cluster
+        namespace: clusters
+        _id: gap-123
+        cluster: mgmt-cluster
+        resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
+      exp_annotations:
+        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (6h/30m) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
+        runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
+        correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
+  - eval_time: 70m
+    alertname: userJourneyKubeApiserverAvailability6h30m
+    exp_alerts:
+    - exp_labels:
+        component: slo
+        severity: "2"
+        slo: kas-availability
+        long_window: 6h
+        short_window: 30m
+        name: gap-cluster
+        namespace: clusters
+        _id: gap-123
+        cluster: mgmt-cluster
+        resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
+      exp_annotations:
+        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (6h/30m) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
+        runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
+        correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
+  - eval_time: 76m
+    alertname: userJourneyKubeApiserverAvailability6h30m
+    exp_alerts:
+    - exp_labels:
+        component: slo
+        severity: "2"
+        slo: kas-availability
+        long_window: 6h
+        short_window: 30m
+        name: gap-cluster
+        namespace: clusters
+        _id: gap-123
+        cluster: mgmt-cluster
+        resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
+      exp_annotations:
+        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (6h/30m) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
+        runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
+        correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
+  - eval_time: 100m
+    alertname: userJourneyKubeApiserverAvailability6h30m
+    exp_alerts:
+    - exp_labels:
+        component: slo
+        severity: "2"
+        slo: kas-availability
+        long_window: 6h
+        short_window: 30m
+        name: gap-cluster
+        namespace: clusters
+        _id: gap-123
+        cluster: mgmt-cluster
+        resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
+      exp_annotations:
+        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (6h/30m) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
+        runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
+        correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
+  - eval_time: 135m
+    alertname: userJourneyKubeApiserverAvailability6h30m
+    exp_alerts:
+    - exp_labels:
+        component: slo
+        severity: "2"
+        slo: kas-availability
+        long_window: 6h
+        short_window: 30m
+        name: gap-cluster
+        namespace: clusters
+        _id: gap-123
+        cluster: mgmt-cluster
+        resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
+      exp_annotations:
+        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (6h/30m) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
+        runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
+        correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
+  - eval_time: 140m
+    alertname: userJourneyKubeApiserverAvailability6h30m
+    exp_alerts:
+    - exp_labels:
+        component: slo
+        severity: "2"
+        slo: kas-availability
+        long_window: 6h
+        short_window: 30m
+        name: gap-cluster
+        namespace: clusters
+        _id: gap-123
+        cluster: mgmt-cluster
+        resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
+      exp_annotations:
+        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (6h/30m) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
+        runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
+        correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
+  - eval_time: 160m
+    alertname: userJourneyKubeApiserverAvailability6h30m
+    exp_alerts:
+    - exp_labels:
+        component: slo
+        severity: "2"
+        slo: kas-availability
+        long_window: 6h
+        short_window: 30m
+        name: gap-cluster
+        namespace: clusters
+        _id: gap-123
+        cluster: mgmt-cluster
+        resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
+      exp_annotations:
+        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (6h/30m) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
+        runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
+        correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
+# Test 11: Missed evaluations of the 6h and 3d SLI rules keep the 3d6h alert firing
+# The alert fires at t=180m (condition true from t=0, for: 3h). The 6h series then has a
+# 17m gap (t=200..216m) and the 3d series a 10m gap (t=230..239m). The alert must keep
+# firing through both. 3d6h requires the raw KSM metric, so tests 11 to 14 give it with a
+# value of -1: the cluster is still reporting, but the recording rules emit nothing over
+# it and the SLI series given here are used as is.
+- interval: 1m
+  name: "Test 11: 6h and 3d SLI gaps do not resolve userJourneyKubeApiserverAvailability3d6h"
+  input_series:
+  - series: 'hostedClusterAPI_kubeapiserver_available{status="Unknown", name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "-1x300"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_sum_6h{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "0x199 _x17 0x83"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_count_6h{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "72x199 _x17 72x83"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_sum_3d{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "0x229 _x10 0x60"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_count_3d{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "144x229 _x10 144x60"
+  alert_rule_test:
+  - eval_time: 179m
+    alertname: userJourneyKubeApiserverAvailability3d6h
+    exp_alerts: [] # for: timer = 179m, not yet 3h
+  - eval_time: 180m
+    alertname: userJourneyKubeApiserverAvailability3d6h
+    exp_alerts:
+    - exp_labels:
+        component: slo
+        severity: "3"
+        slo: kas-availability
+        long_window: 3d
+        short_window: 6h
+        name: gap-cluster
+        namespace: clusters
+        _id: gap-123
+        cluster: mgmt-cluster
+        resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
+      exp_annotations:
+        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (3d/6h) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
+        runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
+        correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
+  - eval_time: 210m
+    alertname: userJourneyKubeApiserverAvailability3d6h
+    exp_alerts:
+    - exp_labels:
+        component: slo
+        severity: "3"
+        slo: kas-availability
+        long_window: 3d
+        short_window: 6h
+        name: gap-cluster
+        namespace: clusters
+        _id: gap-123
+        cluster: mgmt-cluster
+        resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
+      exp_annotations:
+        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (3d/6h) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
+        runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
+        correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
+  - eval_time: 216m
+    alertname: userJourneyKubeApiserverAvailability3d6h
+    exp_alerts:
+    - exp_labels:
+        component: slo
+        severity: "3"
+        slo: kas-availability
+        long_window: 3d
+        short_window: 6h
+        name: gap-cluster
+        namespace: clusters
+        _id: gap-123
+        cluster: mgmt-cluster
+        resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
+      exp_annotations:
+        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (3d/6h) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
+        runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
+        correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
+  - eval_time: 235m
+    alertname: userJourneyKubeApiserverAvailability3d6h
+    exp_alerts:
+    - exp_labels:
+        component: slo
+        severity: "3"
+        slo: kas-availability
+        long_window: 3d
+        short_window: 6h
+        name: gap-cluster
+        namespace: clusters
+        _id: gap-123
+        cluster: mgmt-cluster
+        resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
+      exp_annotations:
+        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (3d/6h) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
+        runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
+        correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
+  - eval_time: 239m
+    alertname: userJourneyKubeApiserverAvailability3d6h
+    exp_alerts:
+    - exp_labels:
+        component: slo
+        severity: "3"
+        slo: kas-availability
+        long_window: 3d
+        short_window: 6h
+        name: gap-cluster
+        namespace: clusters
+        _id: gap-123
+        cluster: mgmt-cluster
+        resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
+      exp_annotations:
+        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (3d/6h) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
+        runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
+        correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
+  - eval_time: 260m
+    alertname: userJourneyKubeApiserverAvailability3d6h
+    exp_alerts:
+    - exp_labels:
+        component: slo
+        severity: "3"
+        slo: kas-availability
+        long_window: 3d
+        short_window: 6h
+        name: gap-cluster
+        namespace: clusters
+        _id: gap-123
+        cluster: mgmt-cluster
+        resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
+      exp_annotations:
+        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (3d/6h) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
+        runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
+        correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
+# Test 12: A cluster that starts deleting stops both alerts right away
+# Both alerts are firing at t=199m. At t=200m the cluster starts deleting, so the SLI
+# recording rules stop emitting (modelled with stale markers) and the deletion timestamp
+# turns positive. 6h30m resolves because its raw 30m short window is gone. 3d6h has no
+# raw short window, and last_over_time would hold the 6h and 3d series for 30m, so it
+# resolves only because of its own deletion timestamp exclusion.
+- interval: 1m
+  name: "Test 12: Deleting cluster stops userJourneyKubeApiserverAvailability6h30m and 3d6h immediately"
+  input_series:
+  - series: 'hostedClusterAPI_kubeapiserver_available{status="Unknown", name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "-1x260"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_sum_30m{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "0x199 stale"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_count_30m{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "30x199 stale"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_sum_6h{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "0x199 stale"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_count_6h{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "72x199 stale"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_sum_3d{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "0x199 stale"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_count_3d{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "144x199 stale"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "0x199 1783672602x60"
+  alert_rule_test:
+  - eval_time: 199m
+    alertname: userJourneyKubeApiserverAvailability6h30m
+    exp_alerts:
+    - exp_labels:
+        component: slo
+        severity: "2"
+        slo: kas-availability
+        long_window: 6h
+        short_window: 30m
+        name: gap-cluster
+        namespace: clusters
+        _id: gap-123
+        cluster: mgmt-cluster
+        resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
+      exp_annotations:
+        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (6h/30m) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
+        runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
+        correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
+  - eval_time: 199m
+    alertname: userJourneyKubeApiserverAvailability3d6h
+    exp_alerts:
+    - exp_labels:
+        component: slo
+        severity: "3"
+        slo: kas-availability
+        long_window: 3d
+        short_window: 6h
+        name: gap-cluster
+        namespace: clusters
+        _id: gap-123
+        cluster: mgmt-cluster
+        resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
+      exp_annotations:
+        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (3d/6h) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
+        runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
+        correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
+  - eval_time: 200m
+    alertname: userJourneyKubeApiserverAvailability6h30m
+    exp_alerts: [] # 30m short window is stale once the cluster is deleting
+  - eval_time: 200m
+    alertname: userJourneyKubeApiserverAvailability3d6h
+    exp_alerts: [] # deletion timestamp exclusion; last_over_time alone would hold it until t=229m
+  - eval_time: 220m
+    alertname: userJourneyKubeApiserverAvailability3d6h
+    exp_alerts: [] # still excluded while deleting
+# Test 13: A cluster that recovers stops the 3d6h alert on the next evaluation
+# last_over_time returns the latest sample, so once the 6h SLI series reports full
+# availability the alert clears right away.
+- interval: 1m
+  name: "Test 13: Recovered cluster clears userJourneyKubeApiserverAvailability3d6h right away"
+  input_series:
+  - series: 'hostedClusterAPI_kubeapiserver_available{status="Unknown", name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "-1x260"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_sum_6h{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "0x199 72x60"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_count_6h{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "72x260"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_sum_3d{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "0x260"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_count_3d{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "144x260"
+  alert_rule_test:
+  - eval_time: 199m
+    alertname: userJourneyKubeApiserverAvailability3d6h
+    exp_alerts:
+    - exp_labels:
+        component: slo
+        severity: "3"
+        slo: kas-availability
+        long_window: 3d
+        short_window: 6h
+        name: gap-cluster
+        namespace: clusters
+        _id: gap-123
+        cluster: mgmt-cluster
+        resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
+      exp_annotations:
+        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (3d/6h) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
+        runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
+        correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
+  - eval_time: 200m
+    alertname: userJourneyKubeApiserverAvailability3d6h
+    exp_alerts: [] # 6h error rate is 0 from t=200m
+# Test 14: A cluster that stops reporting clears the 3d6h alert right away
+# The raw KSM metric and the SLI series all go stale at t=200m with no deletion timestamp,
+# as when the HCP namespace or its metrics disappear. last_over_time alone would hold the
+# 6h and 3d series until t=229m, but the raw metric check clears the alert at t=200m.
+- interval: 1m
+  name: "Test 14: Cluster that stops reporting clears userJourneyKubeApiserverAvailability3d6h right away"
+  input_series:
+  - series: 'hostedClusterAPI_kubeapiserver_available{status="Unknown", name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "-1x199 stale"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_sum_6h{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "0x199 stale"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_count_6h{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "72x199 stale"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_sum_3d{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "0x199 stale"
+  - series: 'hostedClusterAPI_kubeapiserver_available:sli_count_3d{name="gap-cluster", namespace="clusters", _id="gap-123", cluster="mgmt-cluster", resource_id="/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"}'
+    values: "144x199 stale"
+  alert_rule_test:
+  - eval_time: 199m
+    alertname: userJourneyKubeApiserverAvailability3d6h
+    exp_alerts:
+    - exp_labels:
+        component: slo
+        severity: "3"
+        slo: kas-availability
+        long_window: 3d
+        short_window: 6h
+        name: gap-cluster
+        namespace: clusters
+        _id: gap-123
+        cluster: mgmt-cluster
+        resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
+      exp_annotations:
+        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (3d/6h) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
+        runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
+        correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
+  - eval_time: 200m
+    alertname: userJourneyKubeApiserverAvailability3d6h
+    exp_alerts: [] # raw metric is gone; last_over_time alone would hold it until t=229m
+  - eval_time: 220m
+    alertname: userJourneyKubeApiserverAvailability3d6h
+    exp_alerts: []
