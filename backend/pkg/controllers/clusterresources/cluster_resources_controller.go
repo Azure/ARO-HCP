@@ -368,6 +368,19 @@ func (c *clusterResourcesController) processClusterResources(ctx context.Context
 		default:
 			crud = applyDesireCRUD
 
+			if classified.desireName == DesireNameBoundServiceAccountSigningKeySecretSync {
+				// Does not skip the resource on error. A continue here would drop the
+				// desire from desiredResourceIDs, so deleteStaleApplyDesires would reap
+				// the ApplyDesire, kube-applier would delete the SecretSync, and the
+				// signing key Secret would be garbage collected with it via its
+				// ownerReference. A failed rewrite only leaves rotation as broken as it
+				// already is, so fall through with the unmodified manifest.
+				if err := ensureBoundServiceAccountSigningKeySecretSync(&unstructuredObj); err != nil {
+					logger.Error(err, "failed to correct bound SA signing key SecretSync targetKey, applying Cluster Service manifest unmodified",
+						"resource", resourceKey)
+				}
+			}
+
 			// Ensure backend-managed settings on HostedCluster before creating ApplyDesire
 			if classified.desireName == DesireNameHostedCluster {
 				if err := ensureHostedClusterAnnotations(&unstructuredObj); err != nil {
@@ -551,6 +564,53 @@ func ensureHostedClusterAutoscaling(hostedCluster *unstructured.Unstructured) er
 	}
 	if err := unstructured.SetNestedField(hostedCluster.Object, defaultKubeClientBurst, "spec", "autoscaling", "kubeClientBurst"); err != nil {
 		return fmt.Errorf("setting spec.autoscaling.kubeClientBurst: %w", err)
+	}
+	return nil
+}
+
+// legacyBoundSAOldPublicKeyTargetKey is the SecretSync targetKey Cluster Service
+// writes for the previous service account public key.
+const legacyBoundSAOldPublicKeyTargetKey = "old-public-key"
+
+// ensureBoundServiceAccountSigningKeySecretSync rewrites the bound service account
+// signing key SecretSync so the previous public key lands under the data key
+// HyperShift reads. Cluster Service writes "old-public-key"; HyperShift reads
+// v1beta1.ServiceAccountOldPublicKeySecretKey and treats it as optional, so the
+// mismatch fails silently and every token signed with the previous key is rejected
+// once the kube-apiserver rolls. See ARO-31251.
+//
+// Cluster Service persists each cluster's resource set at provisioning time, so a
+// CS-side fix reaches only newly provisioned clusters. This rewrite is a no-op on an
+// already-correct manifest.
+//
+// TODO(ARO-31251): remove once Cluster Service is fixed AND no cluster carrying the
+// legacy targetKey remains.
+func ensureBoundServiceAccountSigningKeySecretSync(secretSync *unstructured.Unstructured) error {
+	data, found, err := unstructured.NestedSlice(secretSync.Object, "spec", "secretObject", "data")
+	if err != nil {
+		return fmt.Errorf("reading spec.secretObject.data: %w", err)
+	}
+	if !found {
+		return nil
+	}
+
+	changed := false
+	for _, entry := range data {
+		entryMap, ok := entry.(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("spec.secretObject.data entry is not an object")
+		}
+		if targetKey, ok := entryMap["targetKey"].(string); ok && targetKey == legacyBoundSAOldPublicKeyTargetKey {
+			entryMap["targetKey"] = v1beta1.ServiceAccountOldPublicKeySecretKey
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+
+	if err := unstructured.SetNestedSlice(secretSync.Object, data, "spec", "secretObject", "data"); err != nil {
+		return fmt.Errorf("setting spec.secretObject.data: %w", err)
 	}
 	return nil
 }
