@@ -1,0 +1,74 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  labels:
+    app.kubernetes.io/name: kube-prometheus
+    app.kubernetes.io/part-of: kube-prometheus
+    prometheus: k8s
+    role: alert-rules
+  name: cluster-autoscaler-slo-rules
+  namespace: monitoring
+spec:
+  groups:
+  # Recording rules consumed by these alerts live in
+  # observability/recording-rules/cluster-autoscaler-slo-recordingRule.yaml
+  # (deployed to the HCP Azure Monitor Workspace via recording-rules-hcps.yaml).
+  #
+  # ========================================
+  # Cluster Autoscaler Alerts — Autoscaler Health
+  # ========================================
+  # Only signals that point at the autoscaler itself (pod down, control loop
+  # wedged) alert per hosted cluster. Safe-to-autoscale, internal errors and
+  # failed scale-ups are intentionally NOT alerted: per cluster they are usually
+  # customer-caused (VM quota, unready nodes, a webhook blocking the API). They
+  # remain available as recording rules and on the Cluster Autoscaler SLO
+  # dashboard.
+  #
+  # TODO: reintroduce per-cluster alerts for safe-to-autoscale, internal errors
+  # and failed scale-ups once the failure classification from ADR 14
+  # (https://github.com/openshift-online/aro-enhancements/pull/14) lands, so that
+  # customer-caused failures can be filtered out and only SRE-actionable ones
+  # alert.
+  - name: arohcp_cluster_autoscaler_health_alerts
+    labels:
+      component: slo
+    rules:
+    # The autoscaler main loop has not run recently: the control loop is wedged
+    # while the pod is still running. A down or crash-looping pod produces no
+    # metric for this rule and is covered by
+    # UserJourneyClusterAutoscalerMetricsAbsent instead.
+    - alert: UserJourneyClusterAutoscalerStalled
+      expr: |
+        health:cluster_autoscaler:seconds_since_last_activity > 600
+      for: 15m
+      labels:
+        severity: "4"
+        slo: cluster-autoscaler-health
+      annotations:
+        summary: "{{ $labels.namespace }}: cluster autoscaler main loop stalled"
+        description: "The cluster autoscaler for hosted cluster {{ $labels.namespace }} has not completed a main loop iteration in over 10 minutes, sustained for 15 minutes. The autoscaler pod is running but its control loop is wedged; no scaling is happening for this hosted cluster. A down or crash-looping autoscaler pod is reported by UserJourneyClusterAutoscalerMetricsAbsent instead. This is an autoscaler malfunction, independent of the customer's autoscaling configuration."
+        correlationId: 'UserJourneyClusterAutoscalerStalled/{{ $labels.cluster }}/{{ $labels.namespace }}'
+        runbook_url: "https://aka.ms/arohcp-runbook-cluster-autoscaler"
+    # This hosted cluster's autoscaler metrics have been missing for the whole
+    # recording-rule window ([1m]), sustained for 15 minutes. The expression is
+    # per-hosted-cluster — its labels carry cluster + namespace — so it isolates
+    # the affected autoscaler instead of reporting a fleet-wide outage. It only
+    # fires when an autoscaler is expected: the recording rule requires the
+    # cluster-autoscaler Deployment to still desire more than zero replicas, so
+    # hosted clusters that never enabled autoscaling (HyperShift scales that
+    # Deployment to zero) never alert. The replica gate travels the same
+    # remote-write path as the autoscaler metrics, so a broken remote-write
+    # silences both and this alert does not fire; it points at the autoscaler
+    # pod being down or crash-looping, or its PodMonitor scrape failing.
+    - alert: UserJourneyClusterAutoscalerMetricsAbsent
+      expr: |
+        health:cluster_autoscaler:metrics_availability == 0
+      for: 15m
+      labels:
+        severity: "3"
+        slo: cluster-autoscaler-health
+      annotations:
+        summary: "{{ $labels.namespace }}: cluster autoscaler metrics absent"
+        description: "No cluster autoscaler metrics have been received from hosted cluster {{ $labels.namespace }} for over 15 minutes while its cluster-autoscaler Deployment still desires a replica. The autoscaler pod is likely down or crash-looping, or the cluster-autoscaler PodMonitor can no longer scrape it. Check the cluster-autoscaler pod status and logs in that namespace, and the cluster-autoscaler PodMonitor target."
+        correlationId: 'UserJourneyClusterAutoscalerMetricsAbsent/{{ $labels.cluster }}/{{ $labels.namespace }}'
+        runbook_url: "https://aka.ms/arohcp-runbook-cluster-autoscaler"

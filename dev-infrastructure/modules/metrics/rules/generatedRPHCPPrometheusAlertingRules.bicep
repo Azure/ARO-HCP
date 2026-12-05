@@ -857,3 +857,74 @@ resource rpHostedClusterDeletionStuck 'Microsoft.AlertsManagement/prometheusRule
     ]
   }
 }
+
+resource arohcpClusterAutoscalerHealthAlerts 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
+  name: 'arohcp_cluster_autoscaler_health_alerts'
+  location: location
+  properties: {
+    interval: 'PT1M'
+    rules: [
+      {
+        actions: [
+          for g in actionGroups: {
+            actionGroupId: g
+            actionProperties: {
+              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.CorrelationId': '#$.annotations.correlationId#'
+            }
+          }
+        ]
+        alert: 'UserJourneyClusterAutoscalerStalled'
+        enabled: true
+        labels: {
+          component: 'slo'
+          severity: '4'
+          slo: 'cluster-autoscaler-health'
+        }
+        annotations: {
+          correlationId: 'UserJourneyClusterAutoscalerStalled/{{ $labels.cluster }}/{{ $labels.namespace }}'
+          description: 'The cluster autoscaler for hosted cluster {{ $labels.namespace }} has not completed a main loop iteration in over 10 minutes, sustained for 15 minutes. The autoscaler pod is running but its control loop is wedged; no scaling is happening for this hosted cluster. A down or crash-looping autoscaler pod is reported by UserJourneyClusterAutoscalerMetricsAbsent instead. This is an autoscaler malfunction, independent of the customer\'s autoscaling configuration.'
+          info: 'The cluster autoscaler for hosted cluster {{ $labels.namespace }} has not completed a main loop iteration in over 10 minutes, sustained for 15 minutes. The autoscaler pod is running but its control loop is wedged; no scaling is happening for this hosted cluster. A down or crash-looping autoscaler pod is reported by UserJourneyClusterAutoscalerMetricsAbsent instead. This is an autoscaler malfunction, independent of the customer\'s autoscaling configuration.'
+          runbook_url: 'https://aka.ms/arohcp-runbook-cluster-autoscaler'
+          summary: '{{ $labels.namespace }}: cluster autoscaler main loop stalled'
+          title: '{{ $labels.namespace }}: cluster autoscaler main loop stalled'
+        }
+        expression: 'health:cluster_autoscaler:seconds_since_last_activity > 600'
+        for: 'PT15M'
+        severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
+      }
+      {
+        actions: [
+          for g in actionGroups: {
+            actionGroupId: g
+            actionProperties: {
+              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.CorrelationId': '#$.annotations.correlationId#'
+            }
+          }
+        ]
+        alert: 'UserJourneyClusterAutoscalerMetricsAbsent'
+        enabled: true
+        labels: {
+          component: 'slo'
+          severity: '3'
+          slo: 'cluster-autoscaler-health'
+        }
+        annotations: {
+          correlationId: 'UserJourneyClusterAutoscalerMetricsAbsent/{{ $labels.cluster }}/{{ $labels.namespace }}'
+          description: 'No cluster autoscaler metrics have been received from hosted cluster {{ $labels.namespace }} for over 15 minutes while its cluster-autoscaler Deployment still desires a replica. The autoscaler pod is likely down or crash-looping, or the cluster-autoscaler PodMonitor can no longer scrape it. Check the cluster-autoscaler pod status and logs in that namespace, and the cluster-autoscaler PodMonitor target.'
+          info: 'No cluster autoscaler metrics have been received from hosted cluster {{ $labels.namespace }} for over 15 minutes while its cluster-autoscaler Deployment still desires a replica. The autoscaler pod is likely down or crash-looping, or the cluster-autoscaler PodMonitor can no longer scrape it. Check the cluster-autoscaler pod status and logs in that namespace, and the cluster-autoscaler PodMonitor target.'
+          runbook_url: 'https://aka.ms/arohcp-runbook-cluster-autoscaler'
+          summary: '{{ $labels.namespace }}: cluster autoscaler metrics absent'
+          title: '{{ $labels.namespace }}: cluster autoscaler metrics absent'
+        }
+        expression: 'health:cluster_autoscaler:metrics_availability == 0'
+        for: 'PT15M'
+        severity: severityCeiling > 0 ? max(3, severityCeiling) : 3
+      }
+    ]
+    scopes: [
+      azureMonitoring
+    ]
+  }
+}
