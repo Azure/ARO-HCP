@@ -12,9 +12,11 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v69/github"
+
+	automation "github.com/Azure/ARO-HCP/tooling/github"
 )
 
-// MaintainUpgrade requests a branch update only for the existing owned, still-needed Go PR.
+// MaintainUpgrade recovers compiler-blocked CI or updates the branch of the still-needed Go PR.
 func MaintainUpgrade(ctx context.Context, plan Plan, readToken, writeToken string) (string, error) {
 	if readToken == "" || writeToken == "" || readToken == writeToken {
 		return "", fmt.Errorf("maintenance requires distinct read and write tokens")
@@ -25,6 +27,28 @@ func MaintainUpgrade(ctx context.Context, plan Plan, readToken, writeToken strin
 	transport := &http.Client{Timeout: time.Minute}
 	reader := gh.NewClient(transport).WithAuthToken(readToken)
 	writer := gh.NewClient(transport).WithAuthToken(writeToken)
+	if plan.Builder == nil {
+		return "", blockedf("no promoted Prow builder evidence")
+	}
+	github, err := automation.NewClient(plan.Repo, reader)
+	if err != nil {
+		return "", fmt.Errorf("configure Go upgrade reader: %w", err)
+	}
+	github, err = github.WithWriter(writer)
+	if err != nil {
+		return "", fmt.Errorf("configure Go upgrade writer: %w", err)
+	}
+	github, err = github.WithActor(goUpgradeActor)
+	if err != nil {
+		return "", fmt.Errorf("bind Go upgrade bot identity: %w", err)
+	}
+	pull, err := github.PullRequest(ctx, plan.OverlappingPRs[0].Number)
+	if err != nil {
+		return "", fmt.Errorf("read Go upgrade PR: %w", err)
+	}
+	if outcome, err := retestBuilderFailures(ctx, github, transport, pull, &plan); err != nil || outcome != "" {
+		return outcome, err
+	}
 	return maintainUpgrade(ctx, plan, reader, writer, readGitHubFile)
 }
 

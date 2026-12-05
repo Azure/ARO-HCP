@@ -31,19 +31,20 @@ import (
 // Repository is the only repository supported by the readiness plan.
 const Repository = "Azure/ARO-HCP"
 
-// ErrBlocked distinguishes a verified blocker from unavailable evidence.
+// ErrBlocked distinguishes a normal readiness blocker from an unexpected verification error.
 var ErrBlocked = errors.New("go toolchain upgrade blocked")
 
 // Plan binds an official stable patch to the exact base and its readiness evidence.
 type Plan struct {
-	Schema         int       `json:"schema"`
-	Status         string    `json:"status"`
-	Repo           string    `json:"repo"`
-	Current        string    `json:"current"`
-	Target         string    `json:"target"`
-	BaseSHA        string    `json:"base_sha"`
-	Reason         string    `json:"reason"`
-	OverlappingPRs []Upgrade `json:"overlapping_prs"`
+	Schema         int              `json:"schema"`
+	Status         string           `json:"status"`
+	Repo           string           `json:"repo"`
+	Current        string           `json:"current"`
+	Target         string           `json:"target"`
+	BaseSHA        string           `json:"base_sha"`
+	Reason         string           `json:"reason"`
+	OverlappingPRs []Upgrade        `json:"overlapping_prs"`
+	Builder        *BuilderEvidence `json:"builder,omitempty"`
 }
 
 // MakePlan discovers toolchain readiness without changing the checkout or remote state.
@@ -113,6 +114,14 @@ func populatePlan(ctx context.Context, root string, client *http.Client, plan *P
 	if err != nil {
 		return fmt.Errorf("inspect existing upgrades: %w", err)
 	}
+	builder, err := readBuilderEvidence(ctx, client)
+	if err != nil {
+		return fmt.Errorf("verify Prow builder readiness: %w", err)
+	}
+	if version.Compare(builder.Version, "go"+plan.Target) < 0 {
+		return blockedf("Prow builder readiness build %s observed %s, older than official Go %s", builder.BuildID, builder.Version, plan.Target)
+	}
+	plan.Builder = &builder
 	if len(plan.OverlappingPRs) != 0 {
 		return blockedf("automated Go upgrade PR #%d is already open", plan.OverlappingPRs[0].Number)
 	}
