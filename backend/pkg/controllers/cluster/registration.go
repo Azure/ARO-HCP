@@ -464,16 +464,18 @@ func instantiateTriggerControlPlaneUpgradeController(controllerContext controlle
 	_, clusterLister := controllerContext.BackendInformers.Clusters()
 	_, serviceProviderClusterLister := controllerContext.BackendInformers.ServiceProviderClusters()
 	_, rolloutLister := controllerContext.FleetInformers.ControlPlaneVersionRollouts()
+	_, unionReadDesireLister := controllerContext.UnionKubeApplierInformers.ReadDesires()
 	return clusterversion.NewTriggerControlPlaneUpgradeController(
 		controllerContext.Clock,
 		controllerContext.ResourcesDBClient,
 		clusterLister,
-		controllerContext.ClustersServiceClient,
+		controllerContext.OCPImagesACRHostname,
 		activeOperationLister,
 		serviceProviderClusterLister,
 		rolloutLister,
 		controllerContext.BackendInformers,
 		controllerContext.UnionKubeApplierInformers,
+		unionReadDesireLister,
 	), nil
 }
 
