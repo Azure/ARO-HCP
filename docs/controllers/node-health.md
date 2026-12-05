@@ -57,6 +57,7 @@ These rules apply to the two Ready-node, node-wide sandbox detectors below:
 | Stuck-pod floor | Count distinct nonterminal Pods with `PodReadyToStartContainers=False`, each individually past the detector's dwell. Event counts are not the floor. |
 | Dwell | Use each Pod condition's `lastTransitionTime`, not Pod age, ingestion time or cumulative Event count. |
 | Fresh success | A non-host-network Pod's sandbox-ready transition inside the detector window demonstrates sandbox creation. |
+| Recovery scope | A label set by one detector is retired only by fresh success inside that detector's own success scope (named by the `.../detector` annotation). Another detector's success, such as overlay sandboxes counted by `cni-plugin-not-initialized`, does not clear a `swift-vf-teardown` label. |
 | Finished Pods | A first container start with zero restarts can demonstrate success even when the completed Pod's sandbox condition is False. |
 | Not fresh success | Host-network Pods, old True conditions and container restarts inside an established sandbox. |
 | Unknown | Missing conditions or timestamps cannot establish a stuck Pod or manufacture positive recovery evidence. |
