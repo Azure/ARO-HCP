@@ -1114,6 +1114,17 @@ func getSubscriptionDifferences(oldSub, newSub *coreapi.Subscription) []string {
 		messages = append(messages, fmt.Sprintf("Subscription tenantId changed from %s to %s", oldTenantId, newTenantId))
 	}
 
+	var oldQuotaId, newQuotaId string
+	if oldSub.Properties.QuotaId != nil {
+		oldQuotaId = *oldSub.Properties.QuotaId
+	}
+	if newSub.Properties.QuotaId != nil {
+		newQuotaId = *newSub.Properties.QuotaId
+	}
+	if oldQuotaId != newQuotaId {
+		messages = append(messages, fmt.Sprintf("Subscription quotaId changed from %s to %s", oldQuotaId, newQuotaId))
+	}
+
 	oldFeatures := featuresMap(oldSub.Properties.RegisteredFeatures)
 	newFeatures := featuresMap(newSub.Properties.RegisteredFeatures)
 

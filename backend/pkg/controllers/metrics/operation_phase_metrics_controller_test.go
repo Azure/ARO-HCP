@@ -146,6 +146,7 @@ func newTestOperation(t *testing.T, opName string, request coreapi.OperationRequ
 			PartitionKey: strings.ToLower(resourceID.SubscriptionID),
 		},
 		OperationID:        operationID,
+		TenantID:           "tenant-1",
 		Request:            request,
 		Status:             status,
 		StartTime:          startTime,

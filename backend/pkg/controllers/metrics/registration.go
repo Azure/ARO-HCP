@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/controllerconfig"
+	"github.com/Azure/ARO-HCP/internal/utils"
 )
 
 func registerOperationPhaseMetricsController() controllerconfig.ControllerRegistration {
@@ -30,6 +31,28 @@ func registerOperationPhaseMetricsController() controllerconfig.ControllerRegist
 func instantiateOperationPhaseMetricsController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
 	return NewController(
 		OperationPhaseMetricsControllerName, controllerContext.BackendInformers.AllOperations(), NewOperationPhaseMetricsHandler(controllerContext.MetricsRegisterer)), nil
+}
+
+func registerOperationLifecycleMetricsController() controllerconfig.ControllerRegistration {
+	return controllerconfig.ControllerRegistration{
+		Workers:     1,
+		Instantiate: controllerconfig.WithCacheSyncs(instantiateOperationLifecycleMetricsController, false),
+	}
+}
+
+func instantiateOperationLifecycleMetricsController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
+	_, subscriptionLister := controllerContext.BackendInformers.Subscriptions()
+	var internalPrefixes []string
+	if controllerContext.OperationMetricsConfig != nil {
+		internalPrefixes = controllerContext.OperationMetricsConfig.InternalSubscriptionQuotaIDPrefixes
+	}
+	utils.DefaultLogger().Info("configured internal subscription quotaId prefixes for operation metrics",
+		"controller_name", OperationLifecycleMetricsControllerName,
+		"internal_subscription_quota_id_prefixes", internalPrefixes)
+	return NewController(
+		OperationLifecycleMetricsControllerName,
+		controllerContext.BackendInformers.AllOperations(),
+		NewOperationLifecycleMetricsHandler(controllerContext.MetricsRegisterer, subscriptionLister, controllerContext.LeaderStart, internalPrefixes)), nil
 }
 
 func registerClusterMetricsController() controllerconfig.ControllerRegistration {
@@ -100,6 +123,7 @@ func instantiateClusterInfoMetricsController(controllerContext controllerconfig.
 
 func Register(registry map[string]controllerconfig.ControllerRegistration) {
 	registry[strings.ToLower(OperationPhaseMetricsControllerName)] = registerOperationPhaseMetricsController()
+	registry[strings.ToLower(OperationLifecycleMetricsControllerName)] = registerOperationLifecycleMetricsController()
 	registry[strings.ToLower(ClusterMetricsControllerName)] = registerClusterMetricsController()
 	registry[strings.ToLower(ClusterVersionMetricsControllerName)] = registerClusterVersionMetricsController()
 	registry[strings.ToLower(NodePoolMetricsControllerName)] = registerNodePoolMetricsController()

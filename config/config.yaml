@@ -941,6 +941,7 @@ defaults:
     logVerbosity: 4
     orphanedMRGCleanupTargetSubscriptionAFECFlags: ""
     orphanedMRGCleanupExcludedSubscriptionAFECFlags: ""
+    internalSubscriptionQuotaIdPrefixes: ""
     clusterScopedIdentitiesConfig:
       roleSetName: "public"
   # Fleet
