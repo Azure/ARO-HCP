@@ -66,6 +66,11 @@ type Operation struct {
 	StartTime time.Time `json:"startTime,omitempty"`
 	// LastTransitionTime marks the most recent state change
 	LastTransitionTime time.Time `json:"lastTransitionTime,omitempty"`
+	// BillingDocumentID retains the cluster's explicit billing link when DELETE
+	// is accepted, so completion can read its cutoff after the cluster is gone.
+	// An absent link remains absent; completion then uses the current time.
+	// Written by: Frontend DELETE Cluster
+	BillingDocumentID string `json:"billingDocumentId,omitempty"`
 	// Status is the current operation status, using the same set of values
 	// as the resource's provisioning state
 	Status ProvisioningState `json:"status,omitempty"`

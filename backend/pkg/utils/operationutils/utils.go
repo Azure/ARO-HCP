@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-logr/logr"
 
@@ -293,6 +294,12 @@ func NeedToPatchOperation(oldOperation *coreapi.Operation, newOperationStatus co
 
 // PatchOperation patches the status and error fields of an OperationDocument.
 func PatchOperation(ctx context.Context, clock utilsclock.PassiveClock, resourcesDBClient corecosmosstorage.ResourcesDBClient, oldOperation *coreapi.Operation, newOperationStatus coreapi.ProvisioningState, newOperationError *coreapi.CloudErrorBody, postAsyncNotificationFn PostAsyncNotificationFunc) error {
+	return PatchOperationAt(ctx, clock.Now(), resourcesDBClient, oldOperation, newOperationStatus, newOperationError, postAsyncNotificationFn)
+}
+
+// PatchOperationAt publishes a state transition at an already persisted time.
+// Callers coordinating multiple documents must reuse that time across retries.
+func PatchOperationAt(ctx context.Context, transitionTime time.Time, resourcesDBClient corecosmosstorage.ResourcesDBClient, oldOperation *coreapi.Operation, newOperationStatus coreapi.ProvisioningState, newOperationError *coreapi.CloudErrorBody, postAsyncNotificationFn PostAsyncNotificationFunc) error {
 	logger := utils.LoggerFromContext(ctx)
 
 	if !NeedToPatchOperation(oldOperation, newOperationStatus, newOperationError) {
@@ -302,7 +309,7 @@ func PatchOperation(ctx context.Context, clock utilsclock.PassiveClock, resource
 	}
 
 	operationToWrite := oldOperation.DeepCopy()
-	operationToWrite.LastTransitionTime = clock.Now()
+	operationToWrite.LastTransitionTime = transitionTime
 	operationToWrite.Status = newOperationStatus
 	if newOperationError != nil {
 		operationToWrite.Error = newOperationError
@@ -699,6 +706,16 @@ func convertInflightCheckDetails(inflightCheck *arohcpv1alpha1.InflightCheck) (s
 
 // SetDeleteOperationAsCompleted updates Cosmos DB to reflect a completed resource deletion.
 func SetDeleteOperationAsCompleted(ctx context.Context, clock utilsclock.PassiveClock, resourcesDBClient corecosmosstorage.ResourcesDBClient, operation *coreapi.Operation, postAsyncNotificationFn PostAsyncNotificationFunc) error {
+	return setDeleteOperationAsCompleted(ctx, clock, resourcesDBClient, operation, postAsyncNotificationFn, nil)
+}
+
+// SetDeleteOperationAsCompletedAt exposes an established billing cutoff as the
+// successful DELETE endTime without changing the billing document.
+func SetDeleteOperationAsCompletedAt(ctx context.Context, resourcesDBClient corecosmosstorage.ResourcesDBClient, operation *coreapi.Operation, postAsyncNotificationFn PostAsyncNotificationFunc, completedAt time.Time) error {
+	return setDeleteOperationAsCompleted(ctx, nil, resourcesDBClient, operation, postAsyncNotificationFn, &completedAt)
+}
+
+func setDeleteOperationAsCompleted(ctx context.Context, clock utilsclock.PassiveClock, resourcesDBClient corecosmosstorage.ResourcesDBClient, operation *coreapi.Operation, postAsyncNotificationFn PostAsyncNotificationFunc, completionTime *time.Time) error {
 	// Delete the resource document first. If it fails the backend will retry
 	// by virtue of the operation document still having a non-terminal status.
 	untypedCRUD, err := resourcesDBClient.UntypedCRUD(*operation.ExternalID)
@@ -744,7 +761,13 @@ func SetDeleteOperationAsCompleted(ctx context.Context, clock utilsclock.Passive
 	}
 
 	// Save a final "succeeded" operation status until TTL expires.
-	err = PatchOperation(ctx, clock, resourcesDBClient, operation, coreapi.ProvisioningStateSucceeded, nil, postAsyncNotificationFn)
+	var completedAt time.Time
+	if completionTime != nil {
+		completedAt = *completionTime
+	} else {
+		completedAt = clock.Now()
+	}
+	err = PatchOperationAt(ctx, completedAt, resourcesDBClient, operation, coreapi.ProvisioningStateSucceeded, nil, postAsyncNotificationFn)
 	if err != nil {
 		return utils.TrackError(err)
 	}
