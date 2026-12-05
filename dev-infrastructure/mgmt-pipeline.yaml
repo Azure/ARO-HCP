@@ -963,6 +963,8 @@ resourceGroups:
       resourceGroup: global
       step: output
       name: globalMSIId
+    # Give the rollout the same budget the mitigations step already uses. ARO-30377.
+    timeout: 15m
     automatedRetry:
       errorContainsAny:
       - "500 Internal Server Error"
@@ -970,6 +972,13 @@ resourceGroups:
       # Transient AKS API server connection loss (no HTTP status, 5xx patterns miss). AROSLSRE-2130.
       - "client connection lost"
       - "unexpected error when reading response body"
+      # A retry upgrades the same release and waits again, so a straggler that
+      # recovers late no longer fails the provision run. ARO-30377.
+      # Scoped to the rollout wait's InProgress result: the release holds a single
+      # DaemonSet, and kstatus only ever reports InProgress or Current for one, so
+      # a converging rollout is retried while a genuine failure is not. This also
+      # excludes the step's own "context deadline exceeded".
+      - "not ready. status: InProgress"
       maximumRetryCount: 3
       durationBetweenRetries: 1m
   - name: service-lifecycle
