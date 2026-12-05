@@ -151,8 +151,11 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 
 	rpApiCompatTestTimeout := 150 * time.Minute
 	ext.AddSuite(e.Suite{
+		// TEMPORARY measurement branch: the fast filter is removed so the existing
+		// e2e-parallel presubmit runs every spec this target can select in DEV.
+		// Revert before merge.
 		Name:       "rp-api-compat-all/parallel",
-		Qualifiers: []string{fastTestsOnly(rpApiCompatBaseQualifier)},
+		Qualifiers: []string{rpApiCompatBaseQualifier},
 		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
 		Parallelism:   workers.resolve(24, true),
 		TestTimeout:   &rpApiCompatTestTimeout,
