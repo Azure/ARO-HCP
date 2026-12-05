@@ -336,6 +336,7 @@ func summarizeAzureDetailMessage(message string) string {
 	}
 
 	normalized := cleanCanonical(trimmed)
+	normalized = normalizeComputeQuotaMessage(normalized)
 	normalized = reQuotaRequiredAvailable.ReplaceAllString(normalized, "required <count>, available <count>")
 	normalizedLower := strings.ToLower(normalized)
 	if strings.Contains(normalizedLower, "requested") && strings.Contains(normalizedLower, "remaining") {
@@ -374,6 +375,78 @@ func summarizeAzureDetailMessage(message string) string {
 	}
 
 	return normalized
+}
+
+// Normalize only the Azure compute cores-quota diagnostic's counter block.
+// Incomplete counter labels are noise only when explicitly marked truncated.
+// Preserve all following diagnostics, including other machines' failure reasons.
+func normalizeComputeQuotaMessage(message string) string {
+	header := reComputeQuotaPrefix.FindStringIndex(message)
+	if header == nil {
+		return message
+	}
+	counters := message[header[1]:]
+	const truncated = "... message truncated"
+	if fragment, suffix, found := strings.Cut(counters, truncated); found {
+		if !isComputeQuotaCounterPrefix(fragment) {
+			return message
+		}
+		return message[:header[1]-2] + "; quota counters <truncated>" + suffix
+	}
+	complete := reComputeQuotaCounters.FindStringIndex(counters)
+	if complete == nil {
+		return message
+	}
+	suffix := counters[complete[1]:]
+	if suffix != "" && suffix != "." && !strings.HasPrefix(suffix, ". ") {
+		return message
+	}
+	const normalized = "Current Limit: <count>, Current Usage: <count>, Additional Required: <count>, (Minimum) New Limit Required: <count>"
+	return message[:header[1]] + normalized + suffix
+}
+
+func isComputeQuotaCounterPrefix(text string) bool {
+	labels := [...]string{"Current Limit", "Current Usage", "Additional Required", "(Minimum) New Limit Required"}
+	remaining := strings.TrimSpace(text)
+	for i, label := range labels {
+		if strings.HasPrefix(label, remaining) {
+			return true
+		}
+		var found bool
+		remaining, found = strings.CutPrefix(remaining, label)
+		if !found {
+			return false
+		}
+		remaining, found = strings.CutPrefix(remaining, ":")
+		if !found {
+			return false
+		}
+		remaining = strings.TrimSpace(remaining)
+		end := 0
+		for end < len(remaining) && remaining[end] >= '0' && remaining[end] <= '9' {
+			end++
+		}
+		if end == 0 {
+			return remaining == ""
+		}
+		remaining = remaining[end:]
+		if remaining == "" {
+			return true
+		}
+		if i < len(labels)-1 {
+			if remaining == "," {
+				return true
+			}
+			remaining, found = strings.CutPrefix(remaining, ", ")
+			if !found {
+				return false
+			}
+			continue
+		}
+		remaining, found = strings.CutPrefix(remaining, ".")
+		return found && strings.HasPrefix("Setup Alerts when Quota reaches threshold.", strings.TrimSpace(remaining))
+	}
+	return false
 }
 
 func summarizeHostedClusterMessage(message string) string {

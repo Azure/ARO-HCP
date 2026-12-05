@@ -252,3 +252,145 @@ Error response from registry: failed to resolve sha256:381926cbc8ac3a769b1717445
 		t.Fatalf("expected canonical phrase to keep the registry resolution failure, got=%q", got)
 	}
 }
+
+func TestGomegaNestedUnexpectedErrorRetainsCause(t *testing.T) {
+	t.Parallel()
+
+	var previousKey string
+	for _, cause := range []string{"connect: connection refused", "i/o timeout"} {
+		var causeKey string
+		for _, variant := range []struct {
+			wrapper string
+			context string
+			address string
+		}{
+			{"Consistently", `failed to compute post-upgrade node pool hash for "nodepool-ab123"`, "192.0.2.1"},
+			{"Eventually", `failed to inspect cluster state for "cluster-cd456"`, "192.0.2.2"},
+		} {
+			detail := `list nodes: Get "https://api.example.test/api/v1/nodes": dial tcp ` + variant.address + ":443: " + cause
+			raw := "diagnostic π\nThe function passed to " + variant.wrapper + " failed at /src/check.go:42 with:\n" +
+				variant.context + "\nUnexpected error:\n    <*fmt.wrapError | 0x1234>:\n    " + detail +
+				"\n    {\n        err: <*url.Error>{},\n    }\noccurred"
+			findings := Extract(Input{Text: raw, Source: "e2e", TestName: "node pool stability"})
+			if len(findings) != 1 {
+				t.Fatalf("nested error changed finding cardinality: %+v", findings)
+			}
+			got := findings[0]
+			if !strings.Contains(got.Canonical, "list nodes:") || !strings.Contains(got.Canonical, cause) {
+				t.Fatalf("outer context displaced the actual error: %+v", got)
+			}
+			if causeKey != "" && got.Key != causeKey {
+				t.Fatalf("wrapper, outer context or address changed cause identity: %+v", got)
+			}
+			causeKey = got.Key
+			if len(got.Locations) != 1 || got.Locations[0].Start != strings.Index(raw, detail) ||
+				got.Locations[0].End != strings.Index(raw, detail)+len(detail) {
+				t.Fatalf("selected error does not retain its raw UTF-8 byte span: %+v", got)
+			}
+		}
+		if causeKey == previousKey {
+			t.Fatal("connection refusal and timeout merged")
+		}
+		previousKey = causeKey
+	}
+}
+
+func TestGomegaNestedUnexpectedErrorPreservesSelectionBoundaries(t *testing.T) {
+	t.Parallel()
+
+	const context = "failed to inspect node pool state"
+	for _, test := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{"untyped diagnostic", "untyped diagnostic\n    <*errors.errorString>:\n    unrelated diagnostic", context},
+		{"empty typed error", "    <*fmt.wrapError>:\n    {\n        err: nil,\n    }", context},
+		{"multiline error", "    <*errors.errorString>:\n    client diagnostics\n    error: credentials are required", "error: credentials are required"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			raw := context + "\nUnexpected error:\n" + test.body + "\noccurred"
+			got := Extract(Input{Text: raw})[0]
+			if got.Key != Extract(Input{Text: test.want})[0].Key {
+				t.Fatalf("nested block displaced meaningful evidence: %+v", got)
+			}
+		})
+	}
+
+	const inner = "list nodes: Unauthorized"
+	meaningful := "Expected success, but got an error:\n    failed to stabilize the workload"
+	baseline := Extract(Input{Text: meaningful})[0]
+	nested := Extract(Input{Text: meaningful + "\nUnexpected error:\n    <*errors.errorString>:\n    " + inner})[0]
+	if baseline.Key != nested.Key {
+		t.Fatalf("nested error displaced existing assertion context: %+v / %+v", baseline, nested)
+	}
+}
+
+func TestGomegaNestedUnexpectedErrorPreservesAzurePrecedence(t *testing.T) {
+	t.Parallel()
+
+	raw := "failed to inspect node pool state\nUnexpected error:\n    <*fmt.wrapError>:\n" +
+		"    list nodes: diagnostic\nERROR CODE: DeploymentFailed\n" +
+		`{"error":{"code":"DeploymentFailed","details":[{"code":"AuthorizationFailed","message":"permission denied"}]}}`
+	got := Extract(Input{Text: raw})[0]
+	if got.OuterCode != "DeploymentFailed" || got.DetailCode != "AuthorizationFailed" ||
+		!strings.Contains(got.Canonical, "permission denied") {
+		t.Fatalf("nested assertion displaced Azure detail: %+v", got)
+	}
+}
+
+func TestGomegaMatcherNarrationRetainsFailureCondition(t *testing.T) {
+	t.Parallel()
+
+	var previousKey string
+	for _, reason := range []string{"BackupKMSKeyFingerprintMismatch", "BackupExpired"} {
+		detail := `recovery 1 ended in state Failed, phase "Failed"; expected Completed. conditions: RecoveryInputsValidated=False(` + reason + ")"
+		var reasonKey string
+		for _, narration := range []string{
+			"",
+			"At one point, however, the function did return successfully.\n",
+			"At one point, however, the function did return successfully.\nYet, Eventually failed because the matcher was not satisfied:\n",
+			"At one point, however, the function did return successfully.\nYet, Consistently failed because the matcher was not satisfied:\n",
+		} {
+			raw := "diagnostic π\ncluster recovery should reach Completed\n" + detail + "\n" + narration +
+				"Expected\n    <RecoveryState>: Pending\nto equal\n    <RecoveryState>: Completed"
+			findings := Extract(Input{Text: raw, Source: "e2e", TestName: "recovery reaches Completed"})
+			if len(findings) != 1 {
+				t.Fatalf("matcher narration changed finding cardinality: %+v", findings)
+			}
+			got := findings[0]
+			if !strings.Contains(got.Canonical, "RecoveryInputsValidated=False("+reason+")") ||
+				!strings.Contains(got.Canonical, `state Failed, phase "Failed"; expected Completed`) {
+				t.Fatalf("matcher narration displaced the recovery condition: %+v", got)
+			}
+			if reasonKey != "" && got.Key != reasonKey {
+				t.Fatalf("matcher narration fragmented the same failure: %+v", got)
+			}
+			reasonKey = got.Key
+			start := strings.Index(raw, detail)
+			if len(got.Locations) != 1 || got.Locations[0] != (Location{Start: start, End: start + len(detail)}) {
+				t.Fatalf("selected recovery condition lost its raw byte span: %+v", got)
+			}
+		}
+		if previousKey == reasonKey {
+			t.Fatal("different recovery conditions merged")
+		}
+		previousKey = reasonKey
+	}
+}
+
+func TestGomegaMatcherNarrationPreservesExtendedDiagnosticLines(t *testing.T) {
+	t.Parallel()
+
+	for _, detail := range []string{
+		"At one point, however, the function did return successfully. RecoveryInputsValidated=False(BackupExpired)",
+		"Yet, Eventually failed because the matcher was not satisfied: RecoveryInputsValidated=False(BackupExpired)",
+		"Yet, Consistently failed because the matcher was not satisfied: RecoveryInputsValidated=False(BackupExpired)",
+	} {
+		raw := "recovery should complete\n" + detail + "\nExpected\n    <RecoveryState>: Pending\nto equal\n    <RecoveryState>: Completed"
+		got := Extract(Input{Text: raw})[0]
+		if !strings.Contains(got.Canonical, "RecoveryInputsValidated=False(BackupExpired)") {
+			t.Fatalf("diagnostic text was discarded with narration: %+v", got)
+		}
+	}
+}

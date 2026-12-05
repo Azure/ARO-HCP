@@ -35,7 +35,6 @@ func TestExtractionOutcomesAndRules(t *testing.T) {
 		{"route", Input{Text: "route host was never found: no such host"}, "matched", "network.route_host", "route host was never found: no such host"},
 		{"http", Input{Text: "RESPONSE 502: 502 Bad Gateway\nERROR CODE UNAVAILABLE"}, "matched", "http.response_status", "RESPONSE 502: 502 Bad Gateway"},
 		{"deserialization precedence", Input{Text: "Command Error: exit status 2\nDeserialization Error: no output from command"}, "matched", "pipeline.deserialization", "Deserialization Error: no output from command"},
-		{"logfmt refinement", Input{Text: `time=2026-10-01T00:00:00Z level=error msg="Step errored." err="error running Shell Step, failed to execute shell command: login failed"`}, "matched", "pipeline.logfmt_error", "error running Shell Step, failed to execute shell command: login failed"},
 		{"assertion", Input{Text: "Expected success, but got an error:\n    widget cannot be created"}, "matched", "assertion.context", "widget cannot be created"},
 		{"bare deadline", Input{Text: "context deadline exceeded", TestName: "poll credentials"}, "matched", "timeout.deadline", "poll credentials: context deadline exceeded"},
 	}

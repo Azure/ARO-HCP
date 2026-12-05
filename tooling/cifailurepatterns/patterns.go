@@ -88,6 +88,7 @@ var (
 	rePickErrorSignal             = regexp.MustCompile(`(?i)(error|failed|timeout|forbidden|denied|conflict|deadline|not found)`)
 	reHTTPResponseStatusLine      = regexp.MustCompile(`(?i)^response [45][0-9]{2}:\s*.+$`)
 	reHTTPRequestLine             = regexp.MustCompile(`(?i)^(GET|HEAD|POST|PUT|DELETE|CONNECT|OPTIONS|TRACE|PATCH)\s+https?://\S+$`)
+	reHTTP2StreamErrorID          = regexp.MustCompile(`\b(stream error: stream ID )\d+(; [A-Z][A-Z0-9_]*; received from peer\b)`)
 	reRouteHostNeverFound         = regexp.MustCompile(`(?i)route host was never found:[^\n]+`)
 	reClusterOperatorsUnavailable = regexp.MustCompile(`(?i)cluster operators not available:[^\n]+`)
 	reRateLimiterDeadline         = regexp.MustCompile(`(?i)client rate limiter wait returned an error: context deadline exceeded`)
@@ -102,12 +103,15 @@ var (
 	// lines. Both vary only by an elapsed-seconds/attempt counter and carry no
 	// distinguishing failure signal, so they must never be picked as the
 	// canonical evidence phrase.
-	reWaitingToFinishProgressLine = regexp.MustCompile(`(?i)^waiting for [^)]+\(state:\s*[^,]+,\s*elapsed \d+s\)\.\.\.$`)
-	reRetryAttemptProgressLine    = regexp.MustCompile(`(?i)\battempt \d+ failed \(elapsed \d+s/\d+s;[^)]*\);\s*retrying in \d+s\.\.\.$`)
+	reWaitingToFinishProgressLine = regexp.MustCompile(`(?i)^(waiting for [^)]+\(state:\s*[^,]+,\s*elapsed )\d+(s\)\.\.\.)$`)
+	reRetryAttemptProgressLine    = regexp.MustCompile(`(?i)(\battempt )\d+( failed \(elapsed )\d+(s/\d+s;[^)]*\);\s*retrying in \d+s\.\.\.)$`)
 	// Terminal "giving up after N attempt(s) / Xs (limit Ys)" summary line
 	// that follows a retry loop; used as a last-resort stable canonical when
 	// no other distinguishing error line is found.
-	reGivingUpAfterAttempts           = regexp.MustCompile(`(?i)giving up after \d+ attempt\(s\) / \d+s \(limit \d+s\)`)
+	reGivingUpAfterAttempts           = regexp.MustCompile(`(?i)giving up after \d+ attempt\(s\) / \d+s \(limit (\d+s)\)`)
+	reShellStampPrefix                = regexp.MustCompile(`^stamp \d+: `)
+	reShellProcessStatus              = regexp.MustCompile(`(?:exit status \d+|signal: [A-Za-z0-9][A-Za-z0-9 /-]*(?: \(core dumped\))?)$`)
+	reShellJSONErrorLevel             = regexp.MustCompile(`(?i)"level"\s*:\s*"error"`)
 	reUnexpectedOnly                  = regexp.MustCompile(`(?i)unexpected error:?`)
 	reDeserializationLiteral          = regexp.MustCompile(`(?i)Deserializa(?:ti|i)on Error:[^\n]+`)
 	reDeserializationNoOutput         = regexp.MustCompile(`(?i)Deserializa(?:ti|i)on Error:\s*no output from command`)
@@ -115,6 +119,8 @@ var (
 	reCommandErrorLine                = regexp.MustCompile(`(?im)^Command Error:\s*[^\n]+$`)
 	reQuotaRequiredAvailable          = regexp.MustCompile(`(?i)\brequired\s+['"]?\d+['"]?\s*,\s*available\s+['"]?\d+['"]?\b`)
 	reQuotaRequestedRemaining         = regexp.MustCompile(`(?i)\brequested\s+['"]?\d+['"]?\s*,\s*remaining\s+['"]?\d+['"]?\b`)
+	reComputeQuotaPrefix              = regexp.MustCompile(`^Operation could not be completed as it results in exceeding approved [A-Za-z0-9]+ Cores quota\. Additional details - Deployment Model: Resource Manager, Location: [a-z0-9-]+, `)
+	reComputeQuotaCounters            = regexp.MustCompile(`^Current Limit: \d+, Current Usage: \d+, Additional Required: \d+, \(Minimum\) New Limit Required: \d+`)
 	reRetryAfterSeconds               = regexp.MustCompile(`(?i)\bplease try again after\s+['"]?\d+['"]?\s+seconds\b`)
 	reTimeoutMinutesExceeded          = regexp.MustCompile(`(?i)timeout\s+'\d+(?:\.\d+)?'\s+minutes exceeded`)
 	reOperationTimeout                = regexp.MustCompile(`(?i)timeout\s+'(?:\d+(?:\.\d+)?|<minutes>)'\s+minutes exceeded during ([A-Za-z0-9_]+)`)
