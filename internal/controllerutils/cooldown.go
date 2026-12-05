@@ -115,6 +115,11 @@ func (c *SettableCooldownChecker) SetCooldown(key any, duration time.Duration) {
 	c.nextExecTime.Add(key, c.clock.Now().Add(duration))
 }
 
+// ClearCooldown allows a finished key to be reused without its previous cooldown.
+func (c *SettableCooldownChecker) ClearCooldown(key any) {
+	c.nextExecTime.Remove(key)
+}
+
 func (c *SettableCooldownChecker) CanSync(_ context.Context, key any) bool {
 	now := c.clock.Now()
 	nextExecTime, ok := c.nextExecTime.Get(key)
