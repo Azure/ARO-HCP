@@ -1,17 +1,21 @@
 # HyperShift v2 checks in the ARO-HCP presubmit
 
 The HyperShift CI job `e2e-aro-hcp-presubmit` runs ARO-HCP's
-`hypershift-presubmit/parallel` test suite. That suite selects the test case
+`hypershift-presubmit/parallel` test suite. That suite selects scenarios labeled
+`Hypershift-Presubmit`, including the dedicated create-cluster scenario
 `ARO-HCP HyperShift Presubmit should create a cluster and nodepool to completion`
-in [cluster_create_hypershift_presubmit.go](../../test/e2e/cluster_create_hypershift_presubmit.go).
+in [cluster_create_hypershift_presubmit.go](../../test/e2e/cluster_create_hypershift_presubmit.go)
+(which also carries `Hypershift-Presubmit-Only` so integration, stage, and prod
+suites exclude it) alongside shared RP API scenarios such as authorized CIDRs,
+admin credential lifecycle, and private ingress.
 
 For each test run, the CI job deploys an ARO-HCP environment with the PR-built
-HyperShift Operator (HO). The test case creates one hosted cluster through the RP
-API with the PR-built Control Plane Operator (CPO) image override, then creates a
-node pool. After Console setup, version-rollout readiness, and the web application
-check, it calls the adapter to run the upstream HyperShift v2 HostedCluster
-conditions check against that cluster. `TestContext` retains ownership of
-diagnostics, service deletion, and identity cleanup.
+HyperShift Operator (HO). The dedicated create-cluster test case creates one
+hosted cluster through the RP API with the PR-built Control Plane Operator (CPO)
+image override, then creates a node pool. After Console setup, version-rollout
+readiness, and the web application check, it calls the adapter to run the
+selected upstream HyperShift v2 checks against that cluster. `TestContext`
+retains ownership of diagnostics, service deletion, and identity cleanup.
 
 The integration is enabled by `HYPERSHIFT_V2_BINARY`. Existing invocations with
 that variable unset retain the ARO-HCP smoke checks. An enabled invocation checks
@@ -20,8 +24,9 @@ its executable and management kubeconfig before creating customer resources.
 ## Test execution
 
 The sequence shows one CI job executing the ARO-HCP test case from the selected
-test suite. The RP API handles cluster lifecycle requests. The v2 executable reads
-the resulting HostedCluster through the management Kubernetes API. Readiness and
+test suite. The RP API handles cluster lifecycle requests. The v2 executable
+inspects the resulting HostedCluster and control plane through the management
+Kubernetes API (and guest API where required by upstream specs). Readiness and
 workload checks use the guest cluster's API within the ARO-HCP test case.
 
 ```mermaid
@@ -42,18 +47,18 @@ sequenceDiagram
     J->>J: Build PR HO, CPO, and v2 images
     J->>J: Deploy the environment with the PR HO image
     Note over J,T: ARO-HCP suite: hypershift-presubmit/parallel
-    J->>T: Execute the selected create-cluster test case
+    J->>T: Execute the selected presubmit scenarios
     T->>R: Create hosted cluster with PR CPO override
     R-->>T: Cluster provisioned
     T->>R: Create node pool
     R-->>T: Node pool provisioned
     T->>T: Verify guest readiness and workload
-    T->>A: Run conditions check for this cluster
+    T->>A: Run v2 checks selected by HYPERSHIFT_V2_LABEL_FILTER
     A->>M: Find HostedCluster by Azure resource ID
     M-->>A: HostedCluster namespace and name
-    A->>V: Start with management kubeconfig and HC identity
-    V->>M: Read HostedCluster conditions
-    M-->>V: Conditions
+    A->>V: Start with management kubeconfig, HC identity, and label filter
+    V->>M: Run matching upstream v2 specs
+    M-->>V: Cluster and control-plane state
     V-->>A: Exit status and native JUnit
     A-->>T: Validated check result
     Note over T,R: TestContext gathers diagnostics and cleans up after success or failure
@@ -73,14 +78,21 @@ post-job environment teardown and lease-release steps.
 - `HYPERSHIFT_V2_BINARY`: path to the upstream `test-e2e-v2` executable.
 - `HYPERSHIFT_V2_MANAGEMENT_KUBECONFIG`: a separate management-cluster kubeconfig;
   the parent's service-cluster `KUBECONFIG` remains unchanged.
+- `HYPERSHIFT_V2_LABEL_FILTER`: optional Ginkgo label filter expression forwarded
+  to `--ginkgo.label-filter`. Defaults to
+  `(hosted-cluster-health || hosted-cluster-security || hosted-cluster-node-communication || hosted-cluster-metrics || control-plane-workloads || azure-workload-identity) && !lifecycle`.
 - `ARTIFACT_DIR`: the parent test runner's artifact destination. Each invocation
-  creates a fresh directory under the test case's `hypershift-v2` directory.
+  creates a fresh `run-*` directory under the test case's `hypershift-v2`
+  directory containing `target.json`, `output.log`, and `junit_hypershift_v2.xml`.
 
-The executable must contain the upstream `hosted-cluster-conditions` label. The
-adapter requires exactly one passing conditions testcase in native v2 JUnit;
-missing reports, empty selections, skipped checks, assertion failures, and process
-errors fail the parent test case. The child is stopped when the test case's context
-is canceled or its execution deadline expires.
+The adapter passes `--ginkgo.fail-on-empty` and validates the native v2 JUnit
+report generically: it requires at least one passing testcase and fails on any
+blocking `<failure>` or `<error>`, while allowing runtime precondition skips and
+informing failures marked with `lifecycle="informing"` (matching upstream
+HyperShift's `InformingAwareFailHandler`). Missing reports, malformed XML, empty
+selections, all-skipped runs, and process errors fail the parent test case. The
+child is stopped when the test case's context is canceled or its execution
+deadline expires.
 
 Cluster discovery matches the full Azure resource ID against the HostedCluster's
 `azure.microsoft.com/hcp-cluster-azure-resource-id` annotation. It uses the actual
@@ -94,20 +106,20 @@ HyperShift PR's test image in the ARO-HCP test runner. It creates the management
 kubeconfig outside the artifact directory. `hypershift-v2-provenance.json` records
 the runner and upstream test image digests, binary checksum, PR refs, and HO/CPO
 image digests. `hypershift-v2-build-info.txt` records the binary's Go build metadata.
-Native JUnit, child output, and non-secret target metadata are retained in the
-test case's invocation directory.
+Native JUnit, child output, and non-secret target metadata (`target.json`,
+including `labelFilter`) are retained in the test case's invocation directory.
 
-The CI step independently requires a fresh report with exactly one passing
-conditions testcase. This also fails the job if an older promoted ARO-HCP image
-ignores the v2 opt-in during rollout. Reports from earlier invocations cannot
-satisfy that check. The combined runner uses amd64, matching the published
-ARO-HCP test image.
+The CI step independently requires at least one fresh `junit_hypershift_v2.xml`
+report whose sibling `target.json` records the expected `labelFilter`, with at
+least one passing testcase and zero blocking failures or errors. This also fails
+the job if an older promoted ARO-HCP image ignores the v2 opt-in or label filter
+during rollout. Reports from earlier invocations cannot satisfy that check. The
+combined runner uses amd64, matching the published ARO-HCP test image.
 
-Merge the HyperShift label change first, then this ARO-HCP adapter and publish its
-updated E2E image. Enable the CI wiring after both images contain the required
-changes. Validate a real presubmit and inspect its individual conditions testcase
-before closing [CNTRLPLANE-4969](https://redhat.atlassian.net/browse/CNTRLPLANE-4969).
+Merge upstream HyperShift label changes first, then any ARO-HCP adapter changes
+and publish the updated E2E image. Update the `openshift/release` job
+configuration after both images contain the required changes.
 
-Additional cluster variants and API-driven lifecycle test cases are follow-up
-work. They can invoke the same adapter while keeping cluster and identity
-ownership in their own ARO-HCP test cases.
+Additional cluster variants and API-driven lifecycle test cases can invoke the
+same adapter while keeping cluster and identity ownership in their own ARO-HCP
+test cases.

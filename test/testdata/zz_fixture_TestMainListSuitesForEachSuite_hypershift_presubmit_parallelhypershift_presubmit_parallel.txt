@@ -1,1 +1,4 @@
+Authorized CIDRs Connectivity should allow API access only from authorized VM IP
 ARO-HCP HyperShift Presubmit should create a cluster and nodepool to completion
+Customer should create a cluster with private ingress using v20260901preview and verify the ingress is internal
+Customer should be able to test admin credentials before cluster ready, then full admin credential lifecycle
