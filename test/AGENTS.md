@@ -9,9 +9,10 @@
   these resources and set the cluster's parameters, use the
   `CreateClusterCustomerResources20240610` method from the framework module.
   Use `RBACScopeResourceGroup` as RBACScope argument of
-  `CreateClusterCustomerResources20240610` function, but make sure that
-  `framework.RBACScopeResource` is used in at least one test case in E2E
-  test suite.
+  `CreateClusterCustomerResources20240610` function. `framework.RBACScopeResource`
+  (per-resource scope) is restricted to the explicit allowlist in
+  `hack/verify-mi-containers` (`allowedResourceScopedTests`); add a test there
+  before using it.
 * **Nodepool creation:** To create a nodepool, utilize the `CreateNodePoolFromParam20240610` method. Beforehand, the default nodepool parameters should be prepared using the `NewDefaultNodePoolParams20240610` method. Both of these methods are located within the `framework` module. Like cluster parameters, custom configurations can be assigned to the nodepool parameter values.
 * **API version suffix convention:** Framework helpers that call the ARM SDK must use explicit API version suffixes in their names. Prefer `...20240610` helpers for the stable test path (for example `GetHCPCluster20240610`, `UpdateHCPCluster20240610`, `CreateNodePoolAndWait20240610`) and `...20251223` or any future versions helpers only when testing preview-specific behavior (for example `BuildHCPClusterFromParams20251223`, `CreateHCPClusterAndWait20251223`).
 * **Timeouts:** Add named constants in [`test/util/framework/constants.go`](util/framework/constants.go) only for durations **shared across multiple test cases** (same ARM operation, framework helper, or verifier pattern). A timeout that is unique to one test and used once can stay as a local literal (e.g. in an `Eventually` block). When several tests need the same budget, use the matching constant instead of repeating a magic number:

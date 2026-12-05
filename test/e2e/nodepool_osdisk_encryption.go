@@ -36,6 +36,7 @@ var _ = Describe("Nodepool OS Disk Encryption", func() {
 		labels.Critical,
 		labels.Positive,
 		labels.AroRpApiCompatible,
+		labels.IntegrationOnly,
 		labels.MIContainers(1),
 		labels.StartPriority(30),
 		func(ctx context.Context) {
@@ -164,9 +165,9 @@ var _ = Describe("Nodepool OS Disk Encryption", func() {
 				"nodepool OSDisk.EncryptionSetID should match the DES resource ID")
 
 			By("getting credentials to verify cluster health")
-			adminRESTConfig, err := tc.GetAdminRESTConfigForHCPCluster20240610(
+			adminRESTConfig, err := tc.GetAdminRESTConfigForHCPCluster20261001(
 				ctx,
-				tc.Get20240610ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(),
+				tc.Get20261001ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(),
 				*resourceGroup.Name,
 				customerClusterName,
 				framework.GetAdminRESTConfigTimeout,
