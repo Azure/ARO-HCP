@@ -16,8 +16,9 @@ import (
 	"testing"
 	"time"
 
-	automation "github.com/Azure/ARO-HCP/tooling/github"
 	gh "github.com/google/go-github/v69/github"
+
+	automation "github.com/Azure/ARO-HCP/tooling/github"
 )
 
 // TestRetestBuilderFailures verifies the actual comment and guards against stale evidence.
