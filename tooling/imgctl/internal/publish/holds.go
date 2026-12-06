@@ -16,6 +16,7 @@ package publish
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -78,8 +79,16 @@ func (o *Options) releaseHold(ctx context.Context, prior *githublib.PullRequest)
 		Reason:       "required image gates are green and the retry hold targets an exhausted attempt",
 	})
 	if err != nil {
-		fmt.Fprintf(o.log, "publish: %s hold was not released: %v\n", o.input.Branch, err)
+		if errors.Is(err, prow.ErrNotEligible) {
+			fmt.Fprintf(o.log, "publish: %s hold is not releasable: %v\n", o.input.Branch, err)
+			return
+		}
+		fmt.Fprintf(o.log, "publish: %s hold release failed: %v\n", o.input.Branch, err)
 		return
 	}
-	fmt.Fprintf(o.log, "publish: requested hold release on %s: %s\n", o.input.Branch, result.Receipt.Outcome)
+	if result.Receipt.Outcome == "observed" {
+		fmt.Fprintf(o.log, "publish: requested hold release on %s\n", o.input.Branch)
+		return
+	}
+	fmt.Fprintf(o.log, "publish: hold release not applicable on %s: %s\n", o.input.Branch, result.Detail)
 }

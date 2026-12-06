@@ -15,7 +15,6 @@
 package maintenance
 
 import (
-	"context"
 	"testing"
 )
 
@@ -41,7 +40,7 @@ func TestNewHoldReleaserBindsTrustedActor(t *testing.T) {
 	t.Setenv("GH_TOKEN", "token")
 	t.Setenv("CI_TOKEN", "ci-token")
 	t.Setenv("DEPCTL_MAINTENANCE_ACTOR", "aro-hcp-robot[bot]")
-	releaser, err := newHoldReleaser(context.Background(), "Azure/ARO-HCP")
+	releaser, err := newHoldReleaser("Azure/ARO-HCP")
 	if err != nil || releaser == nil {
 		t.Fatalf("releaser=%v err=%v", releaser, err)
 	}

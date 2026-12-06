@@ -42,16 +42,16 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/github/prow"
 )
 
-// Deps are the injected adapters of one engine.
-//
-// A nil Writer means the engine cannot publish at all; a nil Resolver means
-// discovery must stay offline. Adapters are never discovered from the
-// environment by the engine itself.
 // HoldReleaser requests release of a proven retry-exhaustion hold.
 type HoldReleaser interface {
 	ReleaseHold(ctx context.Context, request prow.HoldRequest) (prow.Result, error)
 }
 
+// Deps are the injected adapters of one engine.
+//
+// A nil Writer means the engine cannot publish at all; a nil Resolver means
+// discovery must stay offline. Adapters are never discovered from the
+// environment by the engine itself.
 type Deps struct {
 	Clock        func() time.Time
 	Registry     *consumers.Registry

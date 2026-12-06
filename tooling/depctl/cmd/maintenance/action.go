@@ -15,7 +15,6 @@
 package maintenance
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -49,7 +48,7 @@ func newCompilerVersionsCommand() *cobra.Command {
 }
 
 // newHoldReleaser binds the shared prow hold guard to the maintenance tokens.
-func newHoldReleaser(ctx context.Context, repository string) (orchestration.HoldReleaser, error) {
+func newHoldReleaser(repository string) (orchestration.HoldReleaser, error) {
 	token := os.Getenv("GH_TOKEN")
 	ciToken := os.Getenv("CI_TOKEN")
 	if token == "" || ciToken == "" {
@@ -117,7 +116,7 @@ func newActionCommand(mode string) *cobra.Command {
 			}
 			deps := orchestration.Deps{Forge: reader}
 			if mode == "release-hold" {
-				releaser, err := newHoldReleaser(cmd.Context(), action.Repository)
+				releaser, err := newHoldReleaser(action.Repository)
 				if err != nil {
 					return err
 				}
