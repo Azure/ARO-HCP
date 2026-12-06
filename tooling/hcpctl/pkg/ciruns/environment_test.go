@@ -20,10 +20,10 @@ func TestJobEnvironmentFamilies(t *testing.T) {
 	for _, tc := range []struct{ name, want string }{
 		{"pull-ci-Azure-ARO-HCP-main-e2e-parallel", "dev"},
 		{"pull-ci-Azure-ARO-HCP-main-e2e-parallel-inplace-upgrade", "dev"},
-		{"pull-ci-Azure-ARO-HCP-main-integration-e2e-parallel-all", "int"},
-		{"branch-ci-Azure-ARO-HCP-main-e2e-integration-e2e-parallel-all", "int"},
+		{"pull-ci-Azure-ARO-HCP-main-integration-e2e-parallel", "int"},
+		{"branch-ci-Azure-ARO-HCP-main-e2e-integration-e2e-parallel", "int"},
 		{"periodic-ci-Azure-ARO-HCP-main-periodic-stage-e2e-parallel-ocp-nightly", "stg"},
-		{"branch-ci-Azure-ARO-HCP-main-e2e-stage-e2e-parallel-all", "stg"},
+		{"branch-ci-Azure-ARO-HCP-main-e2e-stage-e2e-parallel", "stg"},
 		{"pull-ci-Azure-ARO-HCP-main-stage-canary-arm-endpoint-e2e-parallel", "stg"},
 		{"branch-ci-Azure-ARO-HCP-main-e2e-prod-e2e-parallel", "prod"},
 		{"pull-ci-Azure-ARO-HCP-main-prod-canary-arm-endpoint-e2e-parallel-slow", "prod"},
