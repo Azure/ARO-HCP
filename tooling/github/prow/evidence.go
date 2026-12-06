@@ -325,14 +325,17 @@ func targetKey(kind, name, job string) string {
 	return kind + ":" + name + "\x00" + job
 }
 
-// splitTargetKey accepts new kind-prefixed keys and legacy bare contexts.
+// splitTargetKey accepts only recognized kind prefixes; other labels are legacy.
 func splitTargetKey(key string) (kind, name, job string) {
 	label, job, _ := strings.Cut(key, "\x00")
-	kind, name, found := strings.Cut(label, ":")
-	if !found {
+	switch {
+	case strings.HasPrefix(label, "status:"):
+		return "status", strings.TrimPrefix(label, "status:"), job
+	case strings.HasPrefix(label, "check:"):
+		return "check", strings.TrimPrefix(label, "check:"), job
+	default:
 		return "", label, job
 	}
-	return kind, name, job
 }
 
 // targetMatchesRun preserves exact check names and case-insensitive statuses.
@@ -344,8 +347,11 @@ func targetMatchesRun(targets map[string]bool, run runIdentity) bool {
 	if targets[targetKey(kind, run.name, run.job)] {
 		return true
 	}
-	if targets[run.name+"\x00"+run.job] && !run.status {
-		return true
+	legacy := run.name + "\x00" + run.job
+	if targets[legacy] && !run.status {
+		if kind, _, _ := splitTargetKey(legacy); kind == "" {
+			return true
+		}
 	}
 	if !run.status {
 		return false

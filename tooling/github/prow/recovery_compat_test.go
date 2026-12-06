@@ -65,3 +65,19 @@ func TestStatusTargetDoesNotMatchCheckRun(t *testing.T) {
 		t.Fatal("a status target did not match its status run")
 	}
 }
+
+// TestTypedStatusTargetDoesNotMatchPrefixedCheck covers a check named like the key.
+func TestTypedStatusTargetDoesNotMatchPrefixedCheck(t *testing.T) {
+	targets := map[string]bool{targetKey("status", "ci/prow/e2e", "bucket/job"): true}
+	if targetMatchesRun(targets, runIdentity{name: "status:ci/prow/e2e", job: "bucket/job"}) {
+		t.Fatal("a typed status target matched a prefixed check run")
+	}
+}
+
+// TestLegacyColonContextStillMatches covers legacy contexts containing a colon.
+func TestLegacyColonContextStillMatches(t *testing.T) {
+	targets := map[string]bool{"CI:PROW/E2E\x00bucket/job": true}
+	if !targetMatchesRun(targets, runIdentity{name: "ci:prow/e2e", job: "bucket/job", status: true}) {
+		t.Fatal("a colon-bearing legacy status target did not match")
+	}
+}
