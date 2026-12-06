@@ -1194,3 +1194,16 @@ func TestRetestMatchesCollidingFailingStatus(t *testing.T) {
 		t.Fatalf("result=%+v err=%v writes=%d", result, err, s.writes)
 	}
 }
+
+// TestReleaseAfterRecoveryComment covers a multi-command recovery cancel.
+func TestReleaseAfterRecoveryComment(t *testing.T) {
+	s := fixture()
+	s.snapshot.Comments = []github.Comment{
+		{ID: 1, Author: "automation[bot]", Body: "/hold cancel\n/retest-required\n\nReason: recovered", CreatedAt: "2026-11-19T11:00:00Z", UpdatedAt: "2026-11-19T11:00:00Z"},
+		{ID: 2, Author: "merge[bot]", Body: "/hold\n\nRevision " + head + " was retested 3 times: holding", CreatedAt: stamp, UpdatedAt: stamp},
+	}
+	c := client(t, s)
+	if _, err := c.ReleaseHold(context.Background(), holdRequest()); err != nil || s.writes != 1 {
+		t.Fatalf("err=%v writes=%d", err, s.writes)
+	}
+}

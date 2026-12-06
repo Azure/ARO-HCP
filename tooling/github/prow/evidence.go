@@ -87,7 +87,13 @@ func (c *Client) releaseEligible(snapshot github.Snapshot) (bool, error) {
 		if _, ok := eligibility.CommandKind(comment.Body); !ok {
 			continue
 		}
-		if comment.Author == "" || unedited(comment) != nil || len(commandLine.FindAllString(comment.Body, -1)) != 1 {
+		holdCommands := 0
+		for _, line := range strings.Split(comment.Body, "\n") {
+			if _, ok := eligibility.CommandKind(line); ok {
+				holdCommands++
+			}
+		}
+		if comment.Author == "" || unedited(comment) != nil || holdCommands != 1 {
 			return false, errors.New("hold command metadata is edited, missing or ambiguous")
 		}
 	}
