@@ -333,6 +333,8 @@ func splitTargetKey(key string) (kind, name, job string) {
 		return "status", strings.TrimPrefix(label, "status:"), job
 	case strings.HasPrefix(label, "check:"):
 		return "check", strings.TrimPrefix(label, "check:"), job
+	case strings.HasPrefix(label, "legacy:"):
+		return "", strings.TrimPrefix(label, "legacy:"), job
 	default:
 		return "", label, job
 	}

@@ -994,13 +994,13 @@ func TestMalformedDurableRecoveryMetadataCannotBuyAnotherAttempt(t *testing.T) {
 			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, head, otherHead, 1) })
 		}},
 		{"unknown version", func(t *testing.T, body string) string {
-			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, `"v":1`, `"v":2`, 1) })
+			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, `"v":2`, `"v":3`, 1) })
 		}},
 		{"duplicate JSON field", func(t *testing.T, body string) string {
-			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, `"v":1`, `"v":1,"v":1`, 1) })
+			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, `"v":2`, `"v":2,"v":2`, 1) })
 		}},
 		{"unknown JSON field", func(t *testing.T, body string) string {
-			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, `"v":1`, `"unknown":true,"v":1`, 1) })
+			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, `"v":2`, `"unknown":true,"v":2`, 1) })
 		}},
 		{"missing baseline", func(t *testing.T, body string) string {
 			return rewriteRecoveryMetadata(t, body, func(payload string) string {

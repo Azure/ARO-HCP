@@ -81,3 +81,15 @@ func TestLegacyColonContextStillMatches(t *testing.T) {
 		t.Fatal("a colon-bearing legacy status target did not match")
 	}
 }
+
+// TestV1MetadataKeepsLiteralPrefixedContext covers typed-prefix collisions.
+func TestV1MetadataKeepsLiteralPrefixedContext(t *testing.T) {
+	metadata := recoveryMetadata{Version: 1, Head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Targets: []recoveryTarget{{Context: "status:ci/prow/e2e", Bucket: "bucket", Job: "job"}}}
+	targets, _ := metadata.observation()
+	if !targetMatchesRun(targets, runIdentity{name: "status:ci/prow/e2e", job: "bucket/job", status: true}) {
+		t.Fatal("v1 literal status context did not match")
+	}
+	if targetMatchesRun(targets, runIdentity{name: "status:ci/prow/e2e", job: "bucket/job"}) {
+		t.Fatal("v1 literal context matched a check run")
+	}
+}
