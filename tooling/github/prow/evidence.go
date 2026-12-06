@@ -334,7 +334,7 @@ func splitTargetKey(key string) (kind, name, job string) {
 	case strings.HasPrefix(label, "check:"):
 		return "check", strings.TrimPrefix(label, "check:"), job
 	case strings.HasPrefix(label, "legacy:"):
-		return "", strings.TrimPrefix(label, "legacy:"), job
+		return "legacy", strings.TrimPrefix(label, "legacy:"), job
 	default:
 		return "", label, job
 	}
@@ -349,9 +349,12 @@ func targetMatchesRun(targets map[string]bool, run runIdentity) bool {
 	if targets[targetKey(kind, run.name, run.job)] {
 		return true
 	}
+	if targets["legacy:"+run.name+"\x00"+run.job] {
+		return true
+	}
 	legacy := run.name + "\x00" + run.job
 	if targets[legacy] && !run.status {
-		if kind, _, _ := splitTargetKey(legacy); kind == "" {
+		if targetKind, _, _ := splitTargetKey(legacy); targetKind == "" {
 			return true
 		}
 	}
@@ -360,7 +363,10 @@ func targetMatchesRun(targets map[string]bool, run runIdentity) bool {
 	}
 	for target := range targets {
 		targetKind, context, job := splitTargetKey(target)
-		if job == run.job && (targetKind == "" || targetKind == "status") && strings.EqualFold(context, run.name) {
+		if job != run.job {
+			continue
+		}
+		if (targetKind == "" || targetKind == "status" || targetKind == "legacy") && strings.EqualFold(context, run.name) {
 			return true
 		}
 	}
