@@ -953,14 +953,19 @@ func TestHeldProposalRequestsHoldRelease(t *testing.T) {
 	prior.Labels = []string{"do-not-merge/hold"}
 	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
 	publisher := &fakePublisher{open: []githublib.PullRequest{prior}}
-	releaser := &fakeHoldReleaser{outcome: "observed"}
+	releaser := &fakeHoldReleaser{outcome: "requested"}
+	var log bytes.Buffer
 	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.log = &log
 	options.holdsFor = func(context.Context) (HoldReleaser, error) { return releaser, nil }
 	if err := options.Run(context.Background()); !errors.Is(err, ErrUnchanged) {
 		t.Fatalf("Run error = %v, want ErrUnchanged", err)
 	}
 	if len(releaser.requests) != 1 || releaser.requests[0].Number != prior.Number || releaser.requests[0].ExpectedHead != prior.HeadSHA {
 		t.Fatalf("hold requests = %+v", releaser.requests)
+	}
+	if !strings.Contains(log.String(), "requested hold release") {
+		t.Fatalf("log does not report the request: %s", log.String())
 	}
 }
 

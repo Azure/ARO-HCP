@@ -86,9 +86,10 @@ func (o *Options) releaseHold(ctx context.Context, prior *githublib.PullRequest)
 		fmt.Fprintf(o.log, "publish: %s hold release failed: %v\n", o.input.Branch, err)
 		return
 	}
-	if result.Receipt.Outcome == "observed" {
+	switch result.Receipt.Outcome {
+	case "requested", "duplicate":
 		fmt.Fprintf(o.log, "publish: requested hold release on %s\n", o.input.Branch)
-		return
+	default:
+		fmt.Fprintf(o.log, "publish: hold release not applicable on %s: %s\n", o.input.Branch, result.Detail)
 	}
-	fmt.Fprintf(o.log, "publish: hold release not applicable on %s: %s\n", o.input.Branch, result.Detail)
 }
