@@ -30,6 +30,7 @@ import (
 const (
 	builderResultsRoot = "https://storage.googleapis.com/test-platform-results-public/logs/periodic-ci-Azure-ARO-HCP-main-go-builder-readiness/"
 	builderMarker      = "ARO_HCP_PROW_GO_VERSION="
+	// The Prow job runs daily at 02:50 UTC; allow six hours for scheduling and completion.
 	builderMaxAge      = 30 * time.Hour
 	builderMetadataMax = 16 << 10
 	builderLogMax      = 16 << 20
