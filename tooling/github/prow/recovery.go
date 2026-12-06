@@ -56,7 +56,10 @@ func newRecoveryMetadata(head string, snapshot github.Snapshot, targets map[stri
 	sort.Strings(keys)
 	metadata := recoveryMetadata{Version: 1, Head: head, Targets: make([]recoveryTarget, 0, len(keys))}
 	for _, key := range keys {
-		context, job, _ := strings.Cut(key, "\x00")
+		kind, context, job := splitTargetKey(key)
+		if kind != "" {
+			context = kind + ":" + context
+		}
 		bucket, canonical, _ := strings.Cut(job, "/")
 		metadata.Targets = append(metadata.Targets, recoveryTarget{Context: context, Bucket: bucket, Job: canonical})
 		jobs[job] = true

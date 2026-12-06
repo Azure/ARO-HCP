@@ -54,3 +54,14 @@ func TestLegacyPriorTargetsKeepsCheckNamesExact(t *testing.T) {
 		t.Fatalf("status targets=%v err=%v", targets, err)
 	}
 }
+
+// TestStatusTargetDoesNotMatchCheckRun covers provenance in new target keys.
+func TestStatusTargetDoesNotMatchCheckRun(t *testing.T) {
+	targets := map[string]bool{targetKey("status", "ci/prow/e2e", "bucket/job"): true}
+	if targetMatchesRun(targets, runIdentity{name: "ci/prow/e2e", job: "bucket/job"}) {
+		t.Fatal("a status target matched a check run")
+	}
+	if !targetMatchesRun(targets, runIdentity{name: "ci/prow/e2e", job: "bucket/job", status: true}) {
+		t.Fatal("a status target did not match its status run")
+	}
+}

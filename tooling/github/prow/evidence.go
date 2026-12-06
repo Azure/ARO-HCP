@@ -262,25 +262,28 @@ func (c *Client) retestEligible(snapshot github.Snapshot, request RetestRequest)
 		candidates := []struct {
 			state      ciState
 			targetName string
+			kind       string
 		}{}
 		if state, ok := states.checks[name]; ok {
 			candidates = append(candidates, struct {
 				state      ciState
 				targetName string
-			}{state: state, targetName: name})
+				kind       string
+			}{state: state, targetName: name, kind: "check"})
 		}
 		if state, ok := states.statuses[strings.ToLower(name)]; ok {
 			candidates = append(candidates, struct {
 				state      ciState
 				targetName string
-			}{state: state, targetName: strings.ToLower(name)})
+				kind       string
+			}{state: state, targetName: strings.ToLower(name), kind: "status"})
 		}
 		for _, candidate := range candidates {
 			if candidate.state.state != "failure" || request.Job != "" && candidate.state.url != request.FailureURL {
 				continue
 			}
 			if run := prowRun.FindStringSubmatch(candidate.state.url); run != nil {
-				targets[candidate.targetName+"\x00"+run[1]+"/"+run[3]] = true
+				targets[targetKey(candidate.kind, candidate.targetName, run[1]+"/"+run[3])] = true
 			}
 			if candidate.state.url == request.FailureURL {
 				matched = true
@@ -317,18 +320,39 @@ func runs(snapshot github.Snapshot) []runIdentity {
 	return result
 }
 
-// targetMatchesRun matches exact names and preserves case-insensitive status
-// compatibility with older persisted metadata, without folding check names.
+// targetKey binds a kind, context and job into one observation target.
+func targetKey(kind, name, job string) string {
+	return kind + ":" + name + "\x00" + job
+}
+
+// splitTargetKey accepts new kind-prefixed keys and legacy bare contexts.
+func splitTargetKey(key string) (kind, name, job string) {
+	label, job, _ := strings.Cut(key, "\x00")
+	kind, name, found := strings.Cut(label, ":")
+	if !found {
+		return "", label, job
+	}
+	return kind, name, job
+}
+
+// targetMatchesRun preserves exact check names and case-insensitive statuses.
 func targetMatchesRun(targets map[string]bool, run runIdentity) bool {
-	if targets[run.name+"\x00"+run.job] {
+	kind := "check"
+	if run.status {
+		kind = "status"
+	}
+	if targets[targetKey(kind, run.name, run.job)] {
+		return true
+	}
+	if targets[run.name+"\x00"+run.job] && !run.status {
 		return true
 	}
 	if !run.status {
 		return false
 	}
 	for target := range targets {
-		context, job, _ := strings.Cut(target, "\x00")
-		if job == run.job && strings.EqualFold(context, run.name) {
+		targetKind, context, job := splitTargetKey(target)
+		if job == run.job && (targetKind == "" || targetKind == "status") && strings.EqualFold(context, run.name) {
 			return true
 		}
 	}
@@ -361,7 +385,11 @@ func (c *Client) priorTargets(snapshot github.Snapshot, body, job string) (map[s
 			matched = containsFold(c.config.RequiredChecks, run.name)
 		}
 		if matched {
-			targets[run.name+"\x00"+run.job] = true
+			kind := "check"
+			if run.status {
+				kind = "status"
+			}
+			targets[targetKey(kind, run.name, run.job)] = true
 		}
 	}
 	return targets, nil
