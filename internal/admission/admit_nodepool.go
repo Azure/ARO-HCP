@@ -211,19 +211,6 @@ func mutateNodePoolDeleteOperationCompletionTimeout(_ context.Context, admission
 		*newObj = nil
 		return nil
 	}
-// mutateNodePoolMarketplaceImage sets the marketplace image from the experimental
-// tag on CREATE. The tag value must be a URN in "publisher:offer:sku:version" format.
-// Immutable after creation — ignored on UPDATE.
-func mutateNodePoolMarketplaceImage(_ context.Context, admissionContext *NodePoolAdmissionContext, op operation.Operation, _ *field.Path, newObj **coreapi.MarketplaceImage) field.ErrorList {
-	if op.Type != operation.Create {
-		return nil
-	}
-
-	subscription := admissionContext.Subscription
-	if subscription == nil || !subscription.HasRegisteredFeature(metadataapi.FeatureExperimentalReleaseFeatures) {
-		return nil
-	}
-
 	var tags map[string]string
 	if admissionContext.OriginalNodePool != nil {
 		tags = admissionContext.OriginalNodePool.Tags
@@ -248,6 +235,23 @@ func mutateNodePoolMarketplaceImage(_ context.Context, admissionContext *NodePoo
 // DefaultNodePoolDeleteOperationCompletionDeadlineDuration bounds each accepted node pool deletion attempt.
 const DefaultNodePoolDeleteOperationCompletionDeadlineDuration = 50 * time.Minute
 
+// mutateNodePoolMarketplaceImage sets the marketplace image from the experimental
+// tag on CREATE. The tag value must be a URN in "publisher:offer:sku:version" format.
+// Immutable after creation — ignored on UPDATE.
+func mutateNodePoolMarketplaceImage(_ context.Context, admissionContext *NodePoolAdmissionContext, op operation.Operation, _ *field.Path, newObj **coreapi.MarketplaceImage) field.ErrorList {
+	if op.Type != operation.Create {
+		return nil
+	}
+
+	subscription := admissionContext.Subscription
+	if subscription == nil || !subscription.HasRegisteredFeature(metadataapi.FeatureExperimentalReleaseFeatures) {
+		return nil
+	}
+
+	var tags map[string]string
+	if admissionContext.OriginalNodePool != nil {
+		tags = admissionContext.OriginalNodePool.Tags
+	}
 
 	urn := lookupTag(tags, metadataapi.TagNodePoolMarketplaceImage)
 	if urn == "" {
