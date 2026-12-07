@@ -80,6 +80,16 @@ func TestVerifyAll(t *testing.T) {
 				"VerifyNodesReady failed",
 			},
 		},
+		{
+			name: "a panic fails its verifier and not the process",
+			verifiers: []HostedClusterVerifier{
+				fakeVerifier{name: "VerifyPanic", run: func(context.Context) error { panic("boom") }},
+				fakeVerifier{name: "VerifyHealthy"},
+			},
+			wantSubstrings: []string{
+				"VerifyPanic failed: panic: boom",
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

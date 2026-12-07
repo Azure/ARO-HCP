@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"sync"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -122,9 +123,11 @@ var standardVerifiers = []HostedClusterVerifier{
 }
 
 // VerifyAll runs the given verifiers concurrently and joins every failure,
-// naming the verifier that produced it. It adds no verifier of its own, so a
-// step that checks specific cluster properties does not re-run the standard
-// cluster checks.
+// naming the verifier that produced it. A panic in a verifier is recovered
+// into that failure so the caller sees it with the other results instead of
+// losing the whole test process. It adds no verifier of its own, so a step
+// that checks specific cluster properties does not re-run the standard cluster
+// checks.
 func VerifyAll(ctx context.Context, adminRESTConfig *rest.Config, verifiers ...HostedClusterVerifier) error {
 	errCh := make(chan error, len(verifiers))
 	var wg sync.WaitGroup
@@ -132,6 +135,11 @@ func VerifyAll(ctx context.Context, adminRESTConfig *rest.Config, verifiers ...H
 		wg.Add(1)
 		go func(ctx context.Context, verifier HostedClusterVerifier) {
 			defer wg.Done()
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					errCh <- fmt.Errorf("%s failed: panic: %v\n%s", verifier.Name(), recovered, debug.Stack())
+				}
+			}()
 			if err := verifier.Verify(ctx, adminRESTConfig); err != nil {
 				errCh <- fmt.Errorf("%s failed: %w", verifier.Name(), err)
 			}
