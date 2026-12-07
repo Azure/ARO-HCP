@@ -286,18 +286,22 @@ func TestMaintenanceReleaseUsesSharedGuard(t *testing.T) {
 // TestMaintenanceReleaseNoActionDoesNotClaimCancellation covers a vanished hold.
 func TestMaintenanceReleaseNoActionReportsGuardDisposition(t *testing.T) {
 	tests := []struct {
-		detail string
-		want   string
+		detail   string
+		want     string
+		wantHeld bool
 	}{
-		{detail: "hold label is absent", want: policy.ReleaseNotHeld},
-		{detail: "hold cancellation is already pending", want: policy.ReleaseCancelPend},
+		{detail: "hold label is absent", want: policy.ReleaseNotHeld, wantHeld: false},
+		{detail: "hold cancellation is already pending", want: policy.ReleaseCancelPend, wantHeld: true},
 	}
 	for _, test := range tests {
 		remote := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{heldMaintenanceSnapshot()}}
 		releaser := &fakeHoldReleaser{detail: test.detail}
 		result, id, err := New(Deps{Forge: remote, HoldReleaser: releaser}).ExecuteMaintenance(context.Background(), MaintenanceAction{Mode: "release-hold", Repository: "Azure/ARO-HCP", Number: 1, Head: maintenanceHead, Kind: "upgrade"}, remote)
-		if err != nil || id != 0 || result.CanReleaseHold || result.ReleaseStatus != test.want {
+		if err != nil || id != 0 || result.CanReleaseHold || result.ReleaseStatus != test.want || result.Held != test.wantHeld {
 			t.Fatalf("detail=%q result=%+v id=%d err=%v", test.detail, result, id, err)
+		}
+		if !test.wantHeld && len(result.ActiveHolds) != 0 {
+			t.Fatalf("absent hold left active holds: %+v", result.ActiveHolds)
 		}
 	}
 }

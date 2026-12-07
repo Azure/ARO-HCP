@@ -148,10 +148,15 @@ func (e *Engine) ExecuteMaintenance(ctx context.Context, action MaintenanceActio
 				decision.ReleaseStatus = policy.ReleaseCancelPend
 			case strings.Contains(result.Detail, "hold label is absent"):
 				decision.ReleaseStatus = policy.ReleaseNotHeld
+				decision.Held = false
+				decision.ActiveHolds = nil
+				decision.CanRecoverRetry = false
 			default:
 				decision.ReleaseStatus = policy.ReleaseBlocked
 				decision.ReleaseBlockers = append(decision.ReleaseBlockers, "hold guard: "+result.Detail)
 			}
+			decision.AllowedActions = policy.AllowedActions(decision)
+			decision.Action, decision.ActionReason = policy.DecideAction(decision)
 			return decision, 0, nil
 		}
 		decision.ReleaseStatus = "cancel-requested"
