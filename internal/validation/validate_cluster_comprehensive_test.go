@@ -2915,6 +2915,63 @@ func TestValidateClusterUpdate(t *testing.T) {
 				{Message: "field is immutable", FieldPath: "customerProperties.etcd.dataEncryption.customerManaged.kms.keyVaultType"},
 			},
 		},
+		{
+			// Regression test: ValidateCluster used to panic with a nil pointer
+			// dereference when migrating an existing (legacy PlatformManaged)
+			// cluster's keyManagementMode to CustomerManaged, because
+			// validateCustomerManagedEncryptionProfile's discriminatedUnion
+			// extractor dereferenced a nil oldObj.CustomerManaged unconditionally
+			// on Update. The immutable-field rejection on keyManagementMode
+			// should surface cleanly instead of panicking.
+			name: "migrating keyManagementMode from legacy PlatformManaged to CustomerManaged does not panic",
+			newCluster: func() *coreapi.Cluster {
+				return createValidCluster()
+			}(),
+			oldCluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.Etcd.DataEncryption.KeyManagementMode = metadataapi.EtcdDataEncryptionKeyManagementModeTypePlatformManaged
+				c.CustomerProperties.Etcd.DataEncryption.CustomerManaged = nil
+				return c
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{Message: "field is immutable", FieldPath: "customerProperties.etcd.dataEncryption.keyManagementMode"},
+				{Message: "field is immutable", FieldPath: "customerProperties.etcd.dataEncryption.customerManaged.encryptionType"},
+				{Message: "field is immutable", FieldPath: "customerProperties.etcd.dataEncryption.customerManaged.kms.visibility"},
+				{Message: "field is immutable", FieldPath: "customerProperties.etcd.dataEncryption.customerManaged.kms.activeKey.name"},
+				{Message: "field is immutable", FieldPath: "customerProperties.etcd.dataEncryption.customerManaged.kms.activeKey.vaultName"},
+				{Message: "field is immutable", FieldPath: "customerProperties.etcd.dataEncryption.customerManaged.kms.keyVaultType"},
+			},
+		},
+		{
+			// Regression test: guarding only the discriminator extractor was not
+			// enough. With no old customerManaged profile the extractor now
+			// yields "", so when the new profile also omits encryptionType both
+			// discriminators are empty, DiscriminatedUnion considers the union
+			// unchanged and calls isCustomerManagedSetFn(nil) (union.go:130-131),
+			// which used to dereference the nil pointer and panic.
+			name: "update with no old customerManaged and empty encryptionType does not panic",
+			newCluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.Etcd.DataEncryption.CustomerManaged.EncryptionType = ""
+				return c
+			}(),
+			oldCluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.Etcd.DataEncryption.KeyManagementMode = metadataapi.EtcdDataEncryptionKeyManagementModeTypePlatformManaged
+				c.CustomerProperties.Etcd.DataEncryption.CustomerManaged = nil
+				return c
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{Message: "field is immutable", FieldPath: "customerProperties.etcd.dataEncryption.keyManagementMode"},
+				{Message: "field is immutable", FieldPath: "customerProperties.etcd.dataEncryption.customerManaged.encryptionType"},
+				{Message: "supported values", FieldPath: "customerProperties.etcd.dataEncryption.customerManaged.encryptionType"},
+				{Message: "may only be specified when `encryptionType` is \"KMS\"", FieldPath: "customerProperties.etcd.dataEncryption.customerManaged.kms"},
+				{Message: "field is immutable", FieldPath: "customerProperties.etcd.dataEncryption.customerManaged.kms.visibility"},
+				{Message: "field is immutable", FieldPath: "customerProperties.etcd.dataEncryption.customerManaged.kms.activeKey.name"},
+				{Message: "field is immutable", FieldPath: "customerProperties.etcd.dataEncryption.customerManaged.kms.activeKey.vaultName"},
+				{Message: "field is immutable", FieldPath: "customerProperties.etcd.dataEncryption.customerManaged.kms.keyVaultType"},
+			},
+		},
 	}
 
 	for _, tt := range tests {

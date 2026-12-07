@@ -579,14 +579,16 @@ func TestValidateExternalAuth(t *testing.T) {
 			newObj: func() *coreapi.ExternalAuth {
 				obj := createValidExternalAuth()
 				obj.Properties.ProvisioningState = coreapi.ProvisioningStateSucceeded
-				// Set ValidationRules to empty to avoid nil pointer in discriminated union validation
+				// ValidationRules left empty: this case exercises provisioning-state
+				// immutability, not claim validation rules.
 				obj.Properties.Claim.ValidationRules = []coreapi.TokenClaimValidationRule{}
 				return obj
 			}(),
 			oldObj: func() *coreapi.ExternalAuth {
 				obj := createValidExternalAuth()
 				obj.Properties.ProvisioningState = coreapi.ProvisioningStateProvisioning
-				// Set ValidationRules to empty to avoid nil pointer in discriminated union validation
+				// ValidationRules left empty: this case exercises provisioning-state
+				// immutability, not claim validation rules.
 				obj.Properties.Claim.ValidationRules = []coreapi.TokenClaimValidationRule{}
 				return obj
 			}(),
@@ -670,6 +672,84 @@ func TestValidateExternalAuth(t *testing.T) {
 			op: operation.Operation{Type: operation.Update},
 			expectErrors: []utils.ExpectedError{
 				{FieldPath: "properties.clients[0].type", Message: "confidential client type is not allowed for this component"},
+			},
+		},
+		{
+			name: "update with non-empty validation rules does not panic",
+			newObj: func() *coreapi.ExternalAuth {
+				obj := createValidExternalAuth()
+				obj.Properties.Claim.ValidationRules = []coreapi.TokenClaimValidationRule{
+					{
+						Type: metadataapi.TokenValidationRuleTypeRequiredClaim,
+						RequiredClaim: coreapi.TokenRequiredClaim{
+							Claim:         "iss",
+							RequiredValue: "https://valid.example.com",
+						},
+					},
+				}
+				return obj
+			}(),
+			oldObj:       createValidExternalAuth(),
+			op:           operation.Operation{Type: operation.Update},
+			expectErrors: nil,
+		},
+		{
+			name: "update resubmitting identical validation rules does not panic",
+			newObj: func() *coreapi.ExternalAuth {
+				obj := createValidExternalAuth()
+				obj.Properties.Claim.ValidationRules = []coreapi.TokenClaimValidationRule{
+					{
+						Type: metadataapi.TokenValidationRuleTypeRequiredClaim,
+						RequiredClaim: coreapi.TokenRequiredClaim{
+							Claim:         "iss",
+							RequiredValue: "https://valid.example.com",
+						},
+					},
+				}
+				return obj
+			}(),
+			oldObj: func() *coreapi.ExternalAuth {
+				obj := createValidExternalAuth()
+				obj.Properties.Claim.ValidationRules = []coreapi.TokenClaimValidationRule{
+					{
+						Type: metadataapi.TokenValidationRuleTypeRequiredClaim,
+						RequiredClaim: coreapi.TokenRequiredClaim{
+							Claim:         "iss",
+							RequiredValue: "https://valid.example.com",
+						},
+					},
+				}
+				return obj
+			}(),
+			op:           operation.Operation{Type: operation.Update},
+			expectErrors: nil,
+		},
+		{
+			// Regression test: EachValSliceVal is called without a match
+			// function, so on Update every validation rule is validated with a
+			// nil oldObj. When the new rule also omits `type`, both
+			// discriminator values are empty, so DiscriminatedUnion considers
+			// the union unchanged and calls isRequiredClaimSetFn(nil), which
+			// used to dereference the nil pointer and panic.
+			name: "update with validation rule missing type does not panic",
+			newObj: func() *coreapi.ExternalAuth {
+				obj := createValidExternalAuth()
+				obj.Properties.Claim.ValidationRules = []coreapi.TokenClaimValidationRule{
+					{
+						Type: "",
+						RequiredClaim: coreapi.TokenRequiredClaim{
+							Claim:         "iss",
+							RequiredValue: "https://valid.example.com",
+						},
+					},
+				}
+				return obj
+			}(),
+			oldObj: createValidExternalAuth(),
+			op:     operation.Operation{Type: operation.Update},
+			expectErrors: []utils.ExpectedError{
+				{FieldPath: "properties.claim.validationRules[0].type", Message: "supported values"},
+				{FieldPath: "properties.claim.validationRules[0].requiredClaim", Message: "may only be specified when `type` is \"RequiredClaim\""},
 			},
 		},
 	}
