@@ -8,23 +8,14 @@ Here's an overview of the fields of the log event:
 |---|---|---|---|
 | `attempt` | no | One-based attempt number; each SDK page fetch or long-running operation poll is its own request. | [SDK pipeline](../../internal/azsdk/arm_throttling.go) |
 | `method` | no | HTTP method of the attempt. | Request |
+| `url` | no | Lowercased ARM endpoint and decoded path, without userinfo, query parameters, or fragment. | Request URL |
 | `status_code` | no | HTTP status (always 429 for a logged event). | Response |
-| `targetUrl` | yes | ARM endpoint and escaped path, without credentials, query parameters, or fragment. | Request URL |
-| `target_subscription_id` | yes | Subscription the request targeted; absent on routes without a subscription (the throttled subscription from the error is not substituted here). | Request URL |
-| `target_resource_type` | yes | Resource type of the observed route, when identifiable. | Request URL |
-| `target_resource_id` | yes | Resource ID when the route names one; a poll may give the operation-status resource, not the resource that started it. | Request URL |
-| `error_code` | yes | Azure error code, bounded and sanitized. | Error body |
-| `error_message` | yes | Azure error text, bounded and sanitized, including explanations in nested Network RP details. | Error body |
-| `error_message_throttle_scope` | no | Exhausted quota scope (`subscription`, `tenant`, or `unknown`) only when the message explicitly names one; a Storage observation window or reference-only 429 stays `unknown`. | Error message |
-| `error_message_throttle_scope_id` | yes | ID of the exhausted subscription or tenant; for a subscription-and-actor limit this is the subscription, with the actor left in the message. | Error message |
+| `target_subscription_id` | no | Subscription the request targeted; empty on routes without a subscription (the throttled subscription from the error is not substituted here). | Request URL |
+| `target_resource_type` | no | Resource type inferred from the route; empty when unavailable. | Request URL |
+| `error_message` | no | Azure error text, bounded and sanitized, including explanations in nested Network RP details; empty when unavailable. | Error body |
 | `retry_after_seconds` | yes | Server-advised delay, rounded up to whole seconds, from the first valid header in SDK precedence (`Retry-After-Ms`, `x-ms-retry-after-ms`, then `Retry-After`); never parsed from the message. | Response headers |
-| `client_request_id` | yes | Correlates with the outbound request in Azure telemetry. | Request header |
-| `request_id` | yes | Azure's request ID for the response. | Response header |
-| `correlation_request_id` | yes | Azure's correlation ID for the response. | Response header |
-| `source_file` | yes | Repo-relative file of the calling code in the deployed revision; detached work may only have a current call site. | Call stack |
-| `source_line` | yes | Line of the calling code. | Call stack |
 
-The surrounding logger's contextual `controller_name` (where available), outside the `arm` object, also helps locate the caller.
+The caller is recorded outside the `arm` object. Controller requests carry `controller_name`; Cosmos account, database, and container throughput reads at startup carry `arm_call_origin: cosmos_startup_discovery`.
 
 Only requests through the backend's ARM client factory are counted. The Check Access V2 API, Managed Identity data-plane API, token endpoints, Cosmos data plane, and other processes are outside that coverage. If token acquisition is throttled, the ARM request may never be sent; absence of an ARM event does not rule that out. Managed Identity `OperationEvent` records are service-side evidence, not a count of all backend traffic. Covering token acquisition is proposed as follow-up work.
 
@@ -32,52 +23,69 @@ Only requests through the backend's ARM client factory are counted. The Check Ac
 
 Run these in the region's `ServiceLogs` database and adjust `Start` and `End` for the interval you need.
 
-### Shared preamble
+### Simple query
+
+Most basic query, without any additional processing. This will e.g. not contain a column for the scope of the limit.
+If you're interested in the latter, see "Extended Query" below.
+
+```kusto
+let Start = ago(24h);
+let End = now();
+backendLogs
+| where timestamp >= Start and timestamp < End
+| where msg contains "arm_request_throttled"
+| order by timestamp desc
+```
+
+### Extended Query
+
+The extended query adds `LimitScope` (e.g. `subscription`) and LimitId (e.g. a subscription id) parsed from the error message.
+An additional field `CallOrigin` determines where the call originated (e.g. which controller). Should come in handy to drill down to the cause of the throttling.
+
+#### Shared Preamble
 
 Each query below starts with this block.
 
 ```kusto
 let Start = ago(24h);
 let End = now();
+let Guid = @"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+let QuotedGuid = strcat(@"['\x22]?(", Guid, @")['\x22]?");
+let Issued = strcat(
+    @"\bthrottled because (subscription|tenant) ", QuotedGuid,
+    @" has issued too many requests\b");
+let Actor = strcat(
+    @"\bnumber of ['\x22]?(?:read|write|delete)['\x22]? requests for (subscription) ",
+    QuotedGuid, @" actor ['\x22]?", Guid, @"['\x22]? exceeded\b");
+let Network = strcat(
+    @"\b(subscription) ", QuotedGuid,
+    @" was used to perform too many calls within last \d+ minutes?\. the number of calls exceeds microsoft\.network throttling limit\b");
 let Throttled =
     backendLogs
-    | where timestamp between (Start .. End)
-    | where msg == "arm_request_throttled"
-    | extend arm = log.arm
+    | where timestamp >= Start and timestamp < End
+    | where msg contains "arm_request_throttled"
     | extend
-        Attempt            = toint(arm.attempt),
-        Method             = tostring(arm.method),
-        TargetUrl          = tostring(arm.targetUrl),
-        TargetSubscription = tostring(arm.target_subscription_id),
-        TargetResourceId   = tostring(arm.target_resource_id),
-        ErrorCode          = tostring(arm.error_code),
-        ErrorMessage       = tostring(arm.error_message),
-        ClientRequestId    = tostring(arm.client_request_id),
-        AzureRequestId     = tostring(arm.request_id),
-        CorrelationId      = tostring(arm.correlation_request_id),
-        RetryAfterSeconds  = tolong(arm.retry_after_seconds),
-        SourceFile         = tostring(arm.source_file),
-        SourceLine         = toint(arm.source_line)
-    // An absent dynamic field stringifies to "", not null, so coalesce would keep it.
+        CallOrigin = coalesce(tostring(log.arm_call_origin), controller_name, "unknown"),
+        TargetResourceType = coalesce(tostring(log.arm.target_resource_type), "unknown")
+    | extend MessageLower = tolower(tostring(log.arm.error_message))
+    | extend LimitBuckets = set_union(
+        coalesce(extract_all(Issued, MessageLower), dynamic([])),
+        coalesce(extract_all(Actor, MessageLower), dynamic([])),
+        coalesce(extract_all(Network, MessageLower), dynamic([])))
     | extend
-        ResourceType = iff(isempty(tostring(arm.target_resource_type)), "unknown", tostring(arm.target_resource_type)),
-        LimitScope   = iff(isempty(tostring(arm.error_message_throttle_scope)), "unknown", tostring(arm.error_message_throttle_scope)),
-        LimitId      = iff(isempty(tostring(arm.error_message_throttle_scope_id)), "unknown", tostring(arm.error_message_throttle_scope_id));
+        LimitScope = iff(array_length(LimitBuckets) == 1, tostring(LimitBuckets[0][0]), "unknown"),
+        LimitId    = iff(array_length(LimitBuckets) == 1, tostring(LimitBuckets[0][1]), "unknown")
+    | project-away MessageLower, LimitBuckets;
 ```
 
-### All 429s with full detail
+#### All 429s with full detail
 
 ```kusto
 Throttled
-| project timestamp, environment, region, cluster, controller_name,
-          SourceFile, SourceLine, Method, Attempt, TargetUrl,
-          TargetSubscription, ResourceType, TargetResourceId,
-          LimitScope, LimitId, RetryAfterSeconds, ErrorCode, ErrorMessage,
-          ClientRequestId, AzureRequestId, CorrelationId
 | order by timestamp desc
 ```
 
-### Attempts per limiting scope and ID
+#### Attempts per limiting scope and ID
 
 ```kusto
 Throttled
@@ -86,21 +94,11 @@ Throttled
 | order by Attempts desc
 ```
 
-### Attempts per limiting scope, ID, and calling code
-
-`controller_name` is absent for requests made outside a controller's context, such as startup.
+#### Attempts per limiting scope, ID, call origin and Azure resource type
 
 ```kusto
 Throttled
-| summarize Attempts = count()
-        by LimitScope, LimitId, controller_name, SourceFile, SourceLine
-| order by Attempts desc
-```
-
-### Attempts per limiting scope, ID, and Azure resource type
-
-```kusto
-Throttled
-| summarize Attempts = count() by LimitScope, LimitId, ResourceType
+| summarize Attempts = count(), FirstSeen = min(timestamp), LastSeen = max(timestamp)
+        by LimitScope, LimitId, CallOrigin, TargetResourceType
 | order by Attempts desc
 ```

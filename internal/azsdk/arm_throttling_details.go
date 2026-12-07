@@ -30,53 +30,19 @@ import (
 )
 
 const (
-	headerClientRequestID      = "x-ms-client-request-id"
-	headerRequestID            = "x-ms-request-id"
-	headerCorrelationRequestID = "x-ms-correlation-request-id"
-
 	// maxErrorBodyBytes bounds the diagnostic parsing work for a single
 	// response. The SDK downloads error bodies regardless; this only limits
 	// what this package parses.
 	maxErrorBodyBytes = 64 * 1024
 	// maxErrorMessageBytes bounds the emitted message text.
 	maxErrorMessageBytes = 4 * 1024
-	// maxErrorCodeBytes bounds the emitted error code.
-	maxErrorCodeBytes = 256
 	// maxErrorDetails bounds how many nested entries are inspected.
 	maxErrorDetails = 8
 
 	truncationSuffix = "…[truncated]"
-
-	throttleScopeUnknown = "unknown"
-
-	guidPattern = `[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}`
 )
 
-// armTarget is the Azure resource a request addressed, to the extent the URL
-// identifies it structurally.
-type armTarget struct {
-	SubscriptionID string
-	ResourceID     string
-	ResourceType   string
-}
-
-// armFailure is the bounded, sanitized view of an Azure error response.
-type armFailure struct {
-	Code    string
-	Message string
-	Limit   throttleClassification
-}
-
-// throttleClassification names the limit Azure reports as exhausted, including
-// the id of the respective resource (e.g. subscription).
-// Both values are parsed from the error message and might not be available.
-type throttleClassification struct {
-	Scope string
-	ID    string
-}
-
 type armErrorDetail struct {
-	Code    string           `json:"code"`
 	Message string           `json:"message"`
 	Details []armErrorDetail `json:"details"`
 }
@@ -85,18 +51,19 @@ type armErrorBody struct {
 	Error armErrorDetail `json:"error"`
 }
 
-// parseARMError reads the SDK-cached error payload. A missing, oversized, or
-// malformed body yields an empty result rather than an error: a 429 is still
-// worth reporting without its explanation.
-func parseARMError(resp *http.Response) armFailure {
+// parseARMError reads the SDK-cached error payload and returns the bounded,
+// sanitized error message. A missing, oversized, or malformed body yields an
+// empty string rather than an error: a 429 is still worth reporting without
+// its explanation.
+func parseARMError(resp *http.Response) string {
 	payload, err := azruntime.Payload(resp)
 	if err != nil || len(payload) == 0 || len(payload) > maxErrorBodyBytes {
-		return armFailure{}
+		return ""
 	}
 
 	var body armErrorBody
 	if err := json.Unmarshal(payload, &body); err != nil {
-		return armFailure{}
+		return ""
 	}
 
 	// 1 root message + up to maxErrorDetails detail messages
@@ -107,20 +74,13 @@ func parseARMError(resp *http.Response) armFailure {
 		messages = append(messages, detail.Message)
 	}
 
-	// Extract only recognized scope/ID and numeric delay from the bounded
-	// evidence. Free text must still pass redaction before reaching the log.
-	evidence := strings.Join(strings.Fields(strings.Join(messages, " ")), " ")
 	safe := make([]string, 0, len(messages))
 	for _, text := range messages {
 		if message := sanitizeErrorText(text); message != "" && !slices.Contains(safe, message) {
 			safe = append(safe, message)
 		}
 	}
-	return armFailure{
-		Code:    truncateText(sanitizeErrorText(body.Error.Code), maxErrorCodeBytes),
-		Message: truncateText(strings.Join(safe, " "), maxErrorMessageBytes),
-		Limit:   classifyThrottling(evidence),
-	}
+	return truncateText(strings.Join(safe, " "), maxErrorMessageBytes)
 }
 
 // collectDetails flattens nested details breadth-first up to the inspection
@@ -141,20 +101,13 @@ func collectDetails(details []armErrorDetail) []armErrorDetail {
 // Provider messages can echo URLs that carry SAS tokens or other secrets.
 var urlPattern = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://\S+`)
 
-// Bare key=value secrets occasionally appear in echoed inputs.
-var unsafeMessage = regexp.MustCompile(`(?i)-----BEGIN |\b(bearer\s+|basic\s+[a-z0-9+/=]+|[\w-]*(?:sig|signature|password|secret|token|key|credential|authorization)[\w-]*["']?\s*[=:]|eyJ[A-Za-z0-9_-]+\.)`)
-
-// sanitizeErrorText removes content that must never reach logs and collapses
+// sanitizeErrorText removes urls and collapses
 // whitespace so a multi-line provider message stays one readable field.
 func sanitizeErrorText(text string) string {
-	if text == "" {
-		return ""
-	}
+	// Normalize Unicode whitespace before the regexes, whose \s is ASCII-only.
+	text = strings.Join(strings.Fields(text), " ")
 	text = urlPattern.ReplaceAllString(text, "[redacted-url]")
-	if unsafeMessage.MatchString(text) {
-		return "[redacted]"
-	}
-	return strings.Join(strings.Fields(text), " ")
+	return text
 }
 
 // caps a string to at most `limit“ bytes, appending …[truncated] when it has to cut.
@@ -185,6 +138,8 @@ var retryAfterHeaders = []struct {
 	{"Retry-After", time.Second},
 }
 
+const urlCutoffChars = "?#\r\n"
+
 // retryAfterSeconds returns the server-advised delay rounded up to whole
 // seconds, or zero when no header names one. A bare integer is read in the
 // header's unit; the Retry-After header also accepts an HTTP-date, measured as
@@ -212,87 +167,49 @@ func retryAfterSeconds(resp *http.Response) int64 {
 	return 0
 }
 
-// Match the clause that attributes the quota, not any mention of an ID in
-// an error. The second capture is the limiting ID (never the actor ID).
-var quotaClauses = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)\bthrottled because (subscription|tenant) ['"]?(` + guidPattern + `)['"]? has issued too many requests\b`),
-	regexp.MustCompile(`(?i)\bnumber of ['"]?(?:read|write|delete)['"]? requests for (subscription) ['"]?(` + guidPattern + `)['"]? actor ['"]?` + guidPattern + `['"]? exceeded\b`),
-	regexp.MustCompile(`(?i)\b(subscription) ['"]?(` + guidPattern + `)['"]? was used to perform too many calls within last \d+ minutes?\. the number of calls exceeds Microsoft\.Network throttling limit\b`),
-}
-
-// classifyThrottling reports a limiting scope only when the response names one
-// explicitly. Ambiguous or unrecognized evidence stays unknown so queries never
-// attribute throttling to the wrong bucket.
-func classifyThrottling(message string) throttleClassification {
-	result := throttleClassification{Scope: throttleScopeUnknown}
-	for _, clause := range quotaClauses {
-		for _, match := range clause.FindAllStringSubmatch(message, -1) {
-			bucket := throttleClassification{Scope: strings.ToLower(match[1]), ID: strings.ToLower(match[2])}
-			if result.ID != "" && result != bucket {
-				return throttleClassification{Scope: throttleScopeUnknown}
-			}
-			result = bucket
-		}
-	}
-	return result
-}
-
-// armTargetURL retains the endpoint and escaped path, never userinfo, query
-// parameters (including continuation tokens), or fragments.
-func armTargetURL(u *url.URL) string {
-	if u == nil || u.Host == "" {
+// redactUrl keeps the endpoint and decoded path up to the first delimiter,
+// without userinfo, query, or fragment.
+func redactUrl(inputURL *url.URL) string {
+	if inputURL == nil {
 		return ""
 	}
-	origin := url.URL{Scheme: u.Scheme, Host: u.Host}
-	if strings.ContainsAny(u.Path, "?#\r\n") {
-		// An encoded query or fragment embedded in the path can contain secrets too.
-		return origin.String() + "/[redacted]"
+	path := inputURL.Path
+	if delimiter := strings.IndexAny(path, urlCutoffChars); delimiter >= 0 {
+		path = path[:delimiter] + "/[redacted]"
 	}
-	origin.Path, origin.RawPath = u.Path, u.RawPath
-	return origin.String()
+	origin := url.URL{Scheme: inputURL.Scheme, Host: inputURL.Host}
+	return origin.String() + path
+}
+
+// armTarget is the Azure resource a request addressed, to the extent the URL
+// identifies it structurally.
+type armTarget struct {
+	URL            string
+	SubscriptionID string
+	ResourceType   string
 }
 
 // parseARMTarget extracts the target from the request path only. Unparsed
 // routes yield empty resource fields rather than a guess.
-func parseARMTarget(requestURL *url.URL, method string) armTarget {
+func parseARMTarget(requestURL *url.URL) armTarget {
 	if requestURL == nil {
 		return armTarget{}
 	}
-	target := armTarget{}
-	escapedPath := strings.ToLower(requestURL.EscapedPath())
 
-	// subscription id
-	if rest, ok := strings.CutPrefix(escapedPath, "/subscriptions/"); ok {
-		segment, _, _ := strings.Cut(rest, "/")
-		if id, err := url.PathUnescape(segment); err == nil && !strings.ContainsAny(id, "/?#\r\n") {
-			target.SubscriptionID = strings.ToLower(id)
-		}
+	target := armTarget{URL: strings.ToLower(redactUrl(requestURL))}
+	path := requestURL.EscapedPath()
+	if delimiter := strings.IndexAny(requestURL.Path, urlCutoffChars); delimiter >= 0 {
+		path = requestURL.Path[:delimiter]
 	}
 
-	// if the path has ? or #, stop after subscription
-	if strings.Contains(escapedPath, "%2f") || strings.ContainsAny(requestURL.Path, "?#\r\n") {
-		return target
+	id, err := azcorearm.ParseResourceID(path)
+	if err != nil {
+		// Collection URLs omit the trailing resource name.
+		id, err = azcorearm.ParseResourceID(strings.TrimSuffix(path, "/") + "/_")
 	}
-
-	path := strings.ToLower(strings.TrimSuffix(requestURL.Path, "/"))
-	segments := strings.Split(strings.TrimPrefix(path, "/"), "/")
-	// An ARM ID has type/name pairs, including each providers/namespace
-	// pair. Resource collections and POST actions have one extra segment.
-	isResource := len(segments)%2 == 0
-	if !isResource {
-		if method == http.MethodPost && len(segments) >= 3 && segments[len(segments)-3] != "providers" {
-			path = strings.TrimSuffix(path, "/"+segments[len(segments)-1])
-		} else {
-			// Parse the collection as a member to derive its resource type;
-			// never report the synthetic member as a target ID.
-			path += "/member"
-		}
-	}
-	if id, err := azcorearm.ParseResourceID(path); err == nil {
+	if err == nil {
+		target.SubscriptionID = strings.ToLower(id.SubscriptionID)
 		target.ResourceType = strings.ToLower(id.ResourceType.String())
-		if isResource {
-			target.ResourceID = strings.ToLower(id.String())
-		}
 	}
 	return target
 }

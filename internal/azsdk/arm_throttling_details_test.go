@@ -15,12 +15,10 @@
 package azsdk
 
 import (
-	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -29,89 +27,49 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Pad a captured body with JSON whitespace to test the parser budget without
-// changing the provider's error message.
 func TestARMErrorSizeLimit(t *testing.T) {
-	body, err := os.ReadFile("testdata/arm429/storage.json")
-	require.NoError(t, err)
-	atLimit := string(body) + strings.Repeat(" ", maxErrorBodyBytes-len(body))
+	t.Parallel()
+	const body = `{"error":{"message":"throttled"}}`
+	atLimit := body + strings.Repeat(" ", maxErrorBodyBytes-len(body))
 
 	parsed := parseARMError(&http.Response{Body: io.NopCloser(strings.NewReader(atLimit))})
-	require.Equal(t, "TooManyRequests", parsed.Code)
+	require.Equal(t, "throttled", parsed)
 
-	parsed = parseARMError(&http.Response{Body: io.NopCloser(strings.NewReader(atLimit + ` `))})
+	parsed = parseARMError(&http.Response{Body: io.NopCloser(strings.NewReader(atLimit + " "))})
 	require.Empty(t, parsed)
 }
 
-func TestConflictingQuotaEvidence(t *testing.T) {
-	// Combine two observed explanations to exercise ambiguity; this is not
-	// an additional captured Azure response.
-	var messages []string
-	for _, file := range []string{"msi-subscription.json", "msi-tenant.json"} {
-		data, err := os.ReadFile("testdata/arm429/" + file)
-		require.NoError(t, err)
-		var body armErrorBody
-		require.NoError(t, json.Unmarshal(data, &body))
-		message := strings.NewReplacer("<subscription-id>", "00000000-0000-0000-0000-000000000001", "<tenant-id>", "00000000-0000-0000-0000-000000000002").Replace(body.Error.Message)
-		require.NotEmpty(t, classifyThrottling(message).ID)
-		messages = append(messages, message)
-	}
-
-	result := classifyThrottling(strings.Join(messages, " "))
-
-	require.Equal(t, throttleClassification{Scope: throttleScopeUnknown}, result)
-}
-
-func TestRedactingMessagePreservesQuotaEvidence(t *testing.T) {
-	data, err := os.ReadFile("testdata/arm429/msi-tenant.json")
-	require.NoError(t, err)
-	var body armErrorBody
-	require.NoError(t, json.Unmarshal(data, &body))
-	const tenant = "00000000-0000-0000-0000-000000000002"
-	// Inject a credential marker into the captured message to exercise the
-	// redaction path without weakening the free-text redactor.
-	body.Error.Message = strings.ReplaceAll(body.Error.Message, "<tenant-id>", tenant) + " Bearer test-secret"
-	data, err = json.Marshal(body)
-	require.NoError(t, err)
-
-	result := parseARMError(&http.Response{Body: io.NopCloser(bytes.NewReader(data))})
-
-	require.Equal(t, "[redacted]", result.Message)
-	require.Equal(t, throttleClassification{Scope: "tenant", ID: tenant}, result.Limit)
-}
-
-// Bodies observed in INT West US 3 and production East US 2, Dec 1-2 2026.
-// Each captured fixture must parse to the code, limiting scope, and limiting ID
-// that its message names, or stay unknown when it names none. An unparseable
-// body yields an empty failure;
-func TestParseARMErrorClassifiesObservedBodies(t *testing.T) {
+func TestSanitizeErrorText(t *testing.T) {
 	t.Parallel()
+
 	for _, tc := range []struct {
-		fixture, code, scope, limitID, messageFragment string
+		name  string
+		input string
+		want  string
 	}{
-		{"compute.txt", "", "", "", ""},
-		{"msi-subscription.json", "429", "subscription", observedSubscription, "issued too many requests"},
-		{"msi-tenant.json", "429", "tenant", observedTenant, "issued too many requests"},
-		{"network-capitalized.json", "RetryableError", "subscription", observedSubscription, "The call can be retried in 14 seconds."},
-		{"network-details.json", "RetryableError", "subscription", observedSubscription, "The call can be retried in 5 seconds."},
-		{"storage.json", "TooManyRequests", "unknown", "", "Read_ObservationWindow_00:05:00"},
-		{"subscription-actor.json", "SubscriptionRequestsThrottled", "subscription", observedSubscription, "actor '" + observedActor + "'"},
+		{name: "collapses whitespace", input: "Too\tmany\n\u00a0requests", want: "Too many requests"},
+		{name: "redacts URL", input: "See https://arm.example.test/path?sig=secret for details", want: "See [redacted-url] for details"},
 	} {
-		t.Run(tc.fixture, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-
-			failure := parseARMError(&http.Response{Body: io.NopCloser(strings.NewReader(observedBody(t, tc.fixture)))})
-
-			require.Equal(t, tc.code, failure.Code)
-			require.Equal(t, tc.scope, failure.Limit.Scope)
-			require.Equal(t, tc.limitID, failure.Limit.ID)
-			if tc.messageFragment == "" {
-				require.Empty(t, failure.Message)
-			} else {
-				require.Contains(t, failure.Message, tc.messageFragment)
-			}
+			require.Equal(t, tc.want, sanitizeErrorText(tc.input))
 		})
 	}
+}
+
+func TestParseARMErrorFlattensNestedDetail(t *testing.T) {
+	t.Parallel()
+
+	payload, err := json.Marshal(armErrorBody{
+		Error: armErrorDetail{
+			Message: "Too many requests",
+			Details: []armErrorDetail{{Details: []armErrorDetail{{Message: "See https://arm.example.test/path?sig=secret"}}}},
+		},
+	})
+	require.NoError(t, err)
+
+	parsed := parseARMError(&http.Response{Body: io.NopCloser(strings.NewReader(string(payload)))})
+	require.Equal(t, "Too many requests See [redacted-url]", parsed)
 }
 
 // retry_after_seconds normalizes the server-advised delay from whichever
@@ -155,7 +113,10 @@ func TestRetryAfterSeconds(t *testing.T) {
 			for name, value := range tc.headers {
 				resp.Header.Set(name, value)
 			}
-			require.Equal(t, tc.want, retryAfterSeconds(resp))
+
+			result := retryAfterSeconds(resp)
+
+			require.Equal(t, tc.want, result)
 		})
 	}
 
@@ -167,125 +128,64 @@ func TestRetryAfterSeconds(t *testing.T) {
 	require.LessOrEqual(t, result, int64(time.Hour/time.Second))
 
 	past := &http.Response{Header: http.Header{"Retry-After": {time.Now().Add(-time.Hour).UTC().Format(http.TimeFormat)}}}
-	result = retryAfterSeconds(past)
-	require.Zero(t, result)
-
-	// A body whose message advises "Retry after 5 seconds" still yields nothing
-	// without a header, confirming the message is never parsed for the delay.
-	bodied := &http.Response{
-		Header: http.Header{},
-		Body:   io.NopCloser(strings.NewReader(observedBody(t, "msi-subscription.json"))),
-	}
-	require.Contains(t, parseARMError(bodied).Message, "Retry after 5 seconds")
-	require.Zero(t, retryAfterSeconds(bodied))
+	require.Zero(t, retryAfterSeconds(past))
 }
 
-func TestARMTargetURL(t *testing.T) {
+func TestRedactURL(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ rawURL, want string }{
-		{"https://management.azure.com/subscriptions/sub", "https://management.azure.com/subscriptions/sub"},
-		{"https://management.azure.com/subscriptions/sub?sig=secret", "https://management.azure.com/subscriptions/sub"},
-		{"https://management.azure.com/subscriptions/sub#secret", "https://management.azure.com/subscriptions/sub"},
-	} {
-		parsed, err := url.Parse(tc.rawURL)
-		require.NoError(t, err)
 
-		result := armTargetURL(parsed)
-		require.Equal(t, tc.want, result)
+	const target = armTestEndpoint + "/subscriptions/Sub"
+	for _, tc := range []struct{ name, rawURL, want string }{
+		{"preserves path casing", target, target},
+		{"outputs decoded path", target + "/a%2Fb%20c", target + "/a/b c"},
+		{"strips query", target + "?sig=test-secret", target},
+		{"strips fragment", target + "#test-secret", target},
+		{"strips userinfo, query, and fragment", "https://user:test-password@arm.example.test/subscriptions/Sub?sig=test-secret#test-fragment", target},
+		{"redacts from encoded question mark", target + "%3Fsig=test-secret", target + "/[redacted]"},
+		{"redacts from encoded fragment delimiter", target + "%23test-secret", target + "/[redacted]"},
+		{"redacts from encoded newline", target + "%0D%0Atest-secret", target + "/[redacted]"},
+		{"decodes path before the first delimiter", target + "/a%2fb%3fsecret%23more", target + "/a/b/[redacted]"},
+		{"decodes only once", target + "/literal%253Ftext", target + "/literal%3Ftext"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			parsed, err := url.Parse(tc.rawURL)
+			require.NoError(t, err)
+
+			result := redactUrl(parsed)
+
+			require.Equal(t, tc.want, result)
+		})
 	}
 
-	result := armTargetURL(nil)
-	require.Empty(t, result)
-
-	result = armTargetURL(&url.URL{Scheme: "https", Path: "/no-host"})
-	require.Empty(t, result)
-
-	// A raw query smuggled into the path cannot be split off safely.
-	result = armTargetURL(&url.URL{Scheme: "https", Host: "management.azure.com", Path: "/subscriptions/sub?sig=secret"})
-	require.Equal(t, "https://management.azure.com/[redacted]", result)
+	require.Empty(t, redactUrl(nil))
+	require.Empty(t, redactUrl(&url.URL{}))
 }
 
-// The target subscription comes from the request path alone.
-func TestParseARMTargetSubscription(t *testing.T) {
+func TestParseARMTarget(t *testing.T) {
 	t.Parallel()
 	const sub = "00000000-0000-0000-0000-000000000001"
 	for _, tc := range []struct {
-		name, path, wantSub string
+		name, path, wantSub, wantType string
 	}{
-		{"subscription route", "/subscriptions/" + sub + "/providers/Microsoft.Example/operations", sub},
-		{"escaped child keeps the subscription prefix", "/subscriptions/" + sub + "/providers/Microsoft.Example/operations/a%2Fb", sub},
-		{"no subscription in the route", "/providers/Microsoft.Example/operations", ""},
+		{"resource", "/subscriptions/" + sub + "/resourceGroups/rg/providers/Microsoft.Network/virtualNetworks/vnet", sub, "microsoft.network/virtualnetworks"},
+		{"collection fallback", "/subscriptions/" + sub + "/resourceGroups", sub, "microsoft.resources/resourcegroups"},
+		{"delimiter truncated before parse", "/subscriptions/" + sub + "%3Fsig=secret", sub, "microsoft.resources/subscriptions"},
+		{"unparseable route", "/", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			parsed, err := url.Parse("https://management.azure.com" + tc.path)
+			parsed, err := url.Parse(armTestEndpoint + tc.path)
 			require.NoError(t, err)
 
-			result := parseARMTarget(parsed, http.MethodGet)
+			result := parseARMTarget(parsed)
 
 			require.Equal(t, tc.wantSub, result.SubscriptionID)
+			require.Equal(t, tc.wantType, result.ResourceType)
 		})
 	}
 
-	result := parseARMTarget(nil, http.MethodGet)
-	require.Empty(t, result.SubscriptionID)
-}
-
-// Collection reads, actions, and polling must yield a resource type without
-// inventing a resource the request did not name. Only a route that addresses a
-// single resource reports a target_resource_id
-func TestParseARMTargetRoutes(t *testing.T) {
-	t.Parallel()
-	base := "https://management.azure.com/subscriptions/" + observedSubscription
-	for _, tc := range []struct {
-		name, method, url, wantType, wantResource string
-	}{
-		{
-			name:     "collection read",
-			url:      base + "/resourceGroups/rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities",
-			wantType: "microsoft.managedidentity/userassignedidentities",
-		},
-		{
-			name:     "action on a resource",
-			method:   http.MethodPost,
-			url:      base + "/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm/restart",
-			wantType: "microsoft.compute/virtualmachines",
-		},
-		{
-			name:         "nested resource",
-			url:          base + "/resourceGroups/rg/providers/Microsoft.Network/virtualNetworks/vnet/subnets/subnet",
-			wantType:     "microsoft.network/virtualnetworks/subnets",
-			wantResource: "/subscriptions/" + observedSubscription + "/resourcegroups/rg/providers/microsoft.network/virtualnetworks/vnet/subnets/subnet",
-		},
-		{
-			name:     "paged list",
-			url:      base + "/providers/Microsoft.Compute/virtualMachines?$skiptoken=opaque",
-			wantType: "microsoft.compute/virtualmachines",
-		},
-		{
-			// The polling URL names the operation, not the resource being
-			// provisioned, so no original target is claimed.
-			name:         "operation status polling",
-			url:          base + "/providers/Microsoft.Compute/locations/westus/operations/operation-id",
-			wantType:     "microsoft.compute/locations/operations",
-			wantResource: "/subscriptions/" + observedSubscription + "/providers/microsoft.compute/locations/westus/operations/operation-id",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			method := tc.method
-			if method == "" {
-				method = http.MethodGet
-			}
-			parsed, err := url.Parse(tc.url)
-			require.NoError(t, err)
-
-			target := parseARMTarget(parsed, method)
-			require.Equal(t, observedSubscription, target.SubscriptionID)
-			require.Equal(t, tc.wantType, target.ResourceType)
-			require.Equal(t, tc.wantResource, target.ResourceID)
-		})
-	}
+	require.Empty(t, parseARMTarget(nil))
 }
 
 func TestTruncateText(t *testing.T) {
