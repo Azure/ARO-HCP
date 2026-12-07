@@ -11,11 +11,15 @@ digraph capacity_reporting {
   sizes [label="Optional observed-size buckets\nHCP annotation -> cached HC label\nnonempty / lowercase / valid / not default"];
   buckets [label="Per size: readyResources + readyCount\nresources: ready namespaces\ncount: distinct case-sensitive ready ARM IDs"];
   report [label="CapacityReport cluster · status SSA\natomic hostedControlPlanes\nresources / readyResources / size buckets\nlegacy usage/requested = overall totals\nReportCurrent=True + LastReportedAt", fillcolor="#e4f2e5", color="#4c8053"];
-  failure [label="Collection failure\npreserve prior payload / absent fields / timestamp\nReportCurrent=False", fillcolor="#fbe8e5", color="#a64f43"];
+  failure [label="Collection failure\npreserve prior payload / absent fields / timestamp\nattempt status update: ReportCurrent=False", fillcolor="#fbe8e5", color="#a64f43"];
+  ensure [label="Fleet EnsureCapacityReadDesireController\ncreate or repair the capacity ReadDesire"];
   mirror [label="ReadDesireKubernetesController\nmirror report into Cosmos"];
-  scheduling [label="Fleet CapacityReportingController\nlegacy totals + ready/not-ready ID lists\nmirror even stale; mark freshness separately"];
-  average [label="HCPResourceRequirementsController\ncurrent reports with ready IDs only\nlegacy totals / ready-ID count\nnew ready-only and size totals NOT consumed"];
-  cache -> collect [label="cached inputs"];
+  scheduling [label="Fleet CapacityReportingController\nlive ManagementCluster GET required\ncurrent + overall totals: replace observations\nand drop observed pending reservations"];
+  retained [label="Non-current / missing overall totals\nCapacityDataCurrent=False / Unknown\nretain observations, IDs and reservations", fillcolor="#fbe8e5", color="#a64f43"];
+  scale [label="ManagementClusterScaleCeilingReportingController\nAKS worker pools + per-SKU allocatable or SKU/tag fallback\npublish ScaleCeiling and ScalingDataCurrent"];
+  average [label="HCPResourceRequirementsController\ncurrent reports with ready IDs only\ndefault: readyResources / ready-ID count\nper size: bucket readyResources / readyCount"];
+  requirements [label="default + observed + existing configurations\nSamplesAvailable; no samples clears averages\nETag replace only on change; LastUpdatedAt\nnot a freshness or placement gate", fillcolor="#e4f2e5", color="#4c8053"];
+  cache -> collect [label="after sync: create singleton or AlreadyExists\neach pass: GET report before collection"];
   metrics -> collect [label="container usage"];
   collect -> nodes [label="role=worker + SKU"];
   collect -> totals [label="Pending/Running requests; returned metrics\nSWIFT NIC usage = requested"];
@@ -26,9 +30,14 @@ digraph capacity_reporting {
   totals -> report [label="zero maps for empty populations\nARM IDs not required for resource totals"];
   buckets -> report [label="sorted buckets; not exhaustive\nno ready HCP: zero totals/count"];
   collect -> failure [label="collection error"];
+  ensure -> mirror [label="observation target: CapacityReport cluster"];
   report -> mirror [label="observed content"];
-  failure -> mirror [label="stale retained content", style=dashed, color="#857456"];
-  mirror -> scheduling [label="legacy scheduling inputs"];
-  mirror -> average [label="legacy sample inputs"];
+  failure -> mirror [label="status apply succeeds: retained payload + False", style=dashed, color="#857456"];
+  mirror -> scheduling [label="overall HCP totals + ID lists\nno legacy fallback / no age check"];
+  scheduling -> retained [label="ReportCurrent not True\nor overall totals absent"];
+  ensure -> scale [label="desire must exist; empty content permits fallback"];
+  mirror -> scale [label="read on Stamp / MC reconcile\noptional node samples; no ReportCurrent gate", style=dashed, color="#857456"];
+  mirror -> average [label="ready-only / size populations\nskip unavailable or non-current reports"];
+  average -> requirements [label="positive samples: True/Computed\nzero samples: False/NoSamples"];
   failure -> collect [label="next periodic pass", style=dashed, color="#857456", constraint=false];
 }
