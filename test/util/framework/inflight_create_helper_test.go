@@ -15,9 +15,12 @@
 package framework
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -204,7 +207,7 @@ func TestResumeInFlightCreatePollReportsFailure(t *testing.T) {
 
 func TestWaitForActiveDeployment(t *testing.T) {
 	t.Run("returns once the active deployment is terminal", func(t *testing.T) {
-		err := waitForActiveDeployment(context.Background(), "deployment d1", func(context.Context) (string, error) {
+		err := waitForActiveDeployment(context.Background(), "deployment d1", "test conflict", func(context.Context) (string, error) {
 			return "Failed", nil
 		})
 		if err != nil {
@@ -213,7 +216,7 @@ func TestWaitForActiveDeployment(t *testing.T) {
 	})
 
 	t.Run("returns once the active deployment is gone", func(t *testing.T) {
-		err := waitForActiveDeployment(context.Background(), "deployment d1", func(context.Context) (string, error) {
+		err := waitForActiveDeployment(context.Background(), "deployment d1", "test conflict", func(context.Context) (string, error) {
 			return "", &azcore.ResponseError{StatusCode: http.StatusNotFound}
 		})
 		if err != nil {
@@ -224,7 +227,7 @@ func TestWaitForActiveDeployment(t *testing.T) {
 	t.Run("gives up when the context ends", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
-		err := waitForActiveDeployment(ctx, "deployment d1", func(context.Context) (string, error) {
+		err := waitForActiveDeployment(ctx, "deployment d1", "test conflict", func(context.Context) (string, error) {
 			return "Running", nil
 		})
 		if err == nil {
@@ -248,92 +251,198 @@ func sendAttempts(ctx context.Context, result putResult) {
 }
 
 // putResult is the outcome of one deployment PUT: how many SDK attempts it
-// took, whether any attempt ended with an unknown outcome (a 503, say), and its
-// error (nil for success).
+// took, whether any attempt ended with an unknown outcome (a 503, say), its
+// error from the submit itself (nil when the PUT was accepted) and its error
+// from waiting for the accepted deployment (nil for success).
 type putResult struct {
 	attempts       int32
 	outcomeUnknown bool
 	err            error
+	waitErr        error
 }
 
-func TestBeginDeploymentWithResubmit(t *testing.T) {
+// deploymentFailedError builds the error the Azure SDK returns when an accepted
+// deployment later fails, with ARM's real reply shape: the operation status GET
+// answers 200, the envelope code is DeploymentFailed, details[].code is the
+// generic "Conflict" and the provider's own error document is embedded as a
+// JSON string inside details[].message.
+func deploymentFailedError(t *testing.T, providerCode, providerMessage string) error {
+	t.Helper()
+	embedded, err := json.Marshal(map[string]any{
+		"error": map[string]any{"code": providerCode, "message": providerMessage},
+	})
+	if err != nil {
+		t.Fatalf("failed building the embedded provider error: %v", err)
+	}
+	body, err := json.Marshal(map[string]any{
+		"status": "Failed",
+		"error": map[string]any{
+			"code":    "DeploymentFailed",
+			"message": "At least one resource deployment operation failed. Please list deployment operations for details.",
+			"details": []any{map[string]any{"code": "Conflict", "message": string(embedded)}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("failed building the deployment error body: %v", err)
+	}
+	return &azcore.ResponseError{
+		StatusCode: http.StatusOK,
+		ErrorCode:  "DeploymentFailed",
+		RawResponse: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
+			Body:       io.NopCloser(bytes.NewReader(body)),
+		},
+	}
+}
+
+func TestDeployWithResubmit(t *testing.T) {
 	deploymentActive := conflictError("DeploymentActive")
+	// ARO-30683: the re-sent PUT is accepted, both copies run, and the loser is
+	// told the globally unique vault name its own twin just took.
+	vaultAlreadyExists := deploymentFailedError(t, "VaultAlreadyExists",
+		"The vault name 'cust-kv-wj6q6yhws5nsg' is already in use. Vault names are globally unique so it is possible that the name is already taken.")
+	// A deployment that failed for a reason of its own, not a collision.
+	templateInvalid := deploymentFailedError(t, "InvalidTemplateDeployment", "the template is not valid")
 	succeeded := func(context.Context) (string, error) { return "Succeeded", nil }
 
 	tests := []struct {
 		name string
 		// results[i] is the outcome of the i-th PUT; the last entry repeats.
 		results     []putResult
-		wantBegins  int
+		wantSubmits int
 		wantSuccess bool
 		wantErrText string
+		wantPhase   deploymentPhase
 	}{
 		{
 			name:        "resubmits after an SDK retry was rejected with DeploymentActive",
-			results:     []putResult{{2, true, deploymentActive}, {1, false, nil}},
-			wantBegins:  2,
+			results:     []putResult{{attempts: 2, outcomeUnknown: true, err: deploymentActive}, {attempts: 1}},
+			wantSubmits: 2,
 			wantSuccess: true,
 		},
 		{
 			name:        "resubmits again when the resubmission is also retried into DeploymentActive",
-			results:     []putResult{{2, true, deploymentActive}, {2, true, deploymentActive}, {1, false, nil}},
-			wantBegins:  3,
+			results:     []putResult{{attempts: 2, outcomeUnknown: true, err: deploymentActive}, {attempts: 2, outcomeUnknown: true, err: deploymentActive}, {attempts: 1}},
+			wantSubmits: 3,
 			wantSuccess: true,
 		},
 		{
 			name:        "returns DeploymentActive on the first attempt without resubmitting",
-			results:     []putResult{{1, false, deploymentActive}},
-			wantBegins:  1,
+			results:     []putResult{{attempts: 1, err: deploymentActive}},
+			wantSubmits: 1,
 			wantErrText: "DeploymentActive",
+			wantPhase:   deploymentPhaseSubmit,
 		},
 		{
 			name:        "returns DeploymentActive after a definitively rejected attempt without resubmitting",
-			results:     []putResult{{2, false, deploymentActive}},
-			wantBegins:  1,
+			results:     []putResult{{attempts: 2, err: deploymentActive}},
+			wantSubmits: 1,
 			wantErrText: "DeploymentActive",
+			wantPhase:   deploymentPhaseSubmit,
 		},
 		{
-			name:        "returns other errors without resubmitting",
-			results:     []putResult{{2, true, &azcore.ResponseError{StatusCode: http.StatusBadRequest, ErrorCode: "InvalidTemplate"}}},
-			wantBegins:  1,
+			name:        "returns other submit errors without resubmitting",
+			results:     []putResult{{attempts: 2, outcomeUnknown: true, err: &azcore.ResponseError{StatusCode: http.StatusBadRequest, ErrorCode: "InvalidTemplate"}}},
+			wantSubmits: 1,
 			wantErrText: "InvalidTemplate",
+			wantPhase:   deploymentPhaseSubmit,
 		},
 		{
 			name:        "gives up after the maximum number of resubmissions",
-			results:     []putResult{{2, true, deploymentActive}},
-			wantBegins:  maxDeploymentResubmissions + 1,
+			results:     []putResult{{attempts: 2, outcomeUnknown: true, err: deploymentActive}},
+			wantSubmits: maxDeploymentResubmissions + 1,
 			wantErrText: fmt.Sprintf("after %d resubmissions", maxDeploymentResubmissions),
+			wantPhase:   deploymentPhaseSubmit,
+		},
+		{
+			name:        "resubmits when the accepted deployment lost a vault name race with its own twin",
+			results:     []putResult{{attempts: 2, outcomeUnknown: true, waitErr: vaultAlreadyExists}, {attempts: 1}},
+			wantSubmits: 2,
+			wantSuccess: true,
+		},
+		{
+			// The realistic sequence: only the original PUT is re-sent by the
+			// SDK. Each resubmission is a single clean attempt, so the
+			// duplicate must stay latched or the loop stops after one try.
+			name: "keeps resubmitting while the duplicate still holds the vault name",
+			results: []putResult{
+				{attempts: 2, outcomeUnknown: true, waitErr: vaultAlreadyExists},
+				{attempts: 1, waitErr: vaultAlreadyExists},
+				{attempts: 1, waitErr: vaultAlreadyExists},
+				{attempts: 1},
+			},
+			wantSubmits: 4,
+			wantSuccess: true,
+		},
+		{
+			// Same latching, but for a resubmission the still-running
+			// duplicate rejects outright rather than losing a name race.
+			name: "keeps resubmitting while the duplicate is still running",
+			results: []putResult{
+				{attempts: 2, outcomeUnknown: true, waitErr: vaultAlreadyExists},
+				{attempts: 1, err: deploymentActive},
+				{attempts: 1},
+			},
+			wantSubmits: 3,
+			wantSuccess: true,
+		},
+		{
+			name:        "gives up after the maximum number of resubmissions on a repeated vault name race",
+			results:     []putResult{{attempts: 2, outcomeUnknown: true, waitErr: vaultAlreadyExists}, {attempts: 1, waitErr: vaultAlreadyExists}},
+			wantSubmits: maxDeploymentResubmissions + 1,
+			wantErrText: fmt.Sprintf("after %d resubmissions", maxDeploymentResubmissions),
+			wantPhase:   deploymentPhaseWait,
+		},
+		{
+			name:        "returns a vault name conflict the SDK never retried into, without resubmitting",
+			results:     []putResult{{attempts: 1, waitErr: vaultAlreadyExists}},
+			wantSubmits: 1,
+			wantErrText: "VaultAlreadyExists",
+			wantPhase:   deploymentPhaseWait,
+		},
+		{
+			name:        "returns a deployment failure that is not a collision, without resubmitting",
+			results:     []putResult{{attempts: 2, outcomeUnknown: true, waitErr: templateInvalid}},
+			wantSubmits: 1,
+			wantErrText: "DeploymentFailed",
+			wantPhase:   deploymentPhaseWait,
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			begins := 0
-			begin := func(ctx context.Context) (*runtime.Poller[fakeResource], error) {
+			submits := 0
+			submit := func(ctx context.Context) (func(context.Context) (fakeResource, error), error) {
 				result := tc.results[len(tc.results)-1]
-				if begins < len(tc.results) {
-					result = tc.results[begins]
+				if submits < len(tc.results) {
+					result = tc.results[submits]
 				}
-				begins++
+				submits++
 				sendAttempts(ctx, result)
 				if result.err != nil {
 					return nil, result.err
 				}
-				return &runtime.Poller[fakeResource]{}, nil
+				return func(context.Context) (fakeResource, error) {
+					return fakeResource{}, result.waitErr
+				}, nil
 			}
 
-			poller, err := beginDeploymentWithResubmit(context.Background(), "deployment d1", begin, succeeded)
-			if begins != tc.wantBegins {
-				t.Errorf("begin called %d times, want %d", begins, tc.wantBegins)
+			_, phase, err := deployWithResubmit(context.Background(), "deployment d1", time.Microsecond, submit, succeeded)
+			if submits != tc.wantSubmits {
+				t.Errorf("submit called %d times, want %d", submits, tc.wantSubmits)
 			}
 			if tc.wantSuccess {
-				if err != nil || poller == nil {
-					t.Fatalf("beginDeploymentWithResubmit() = (%v, %v), want a poller and no error", poller, err)
+				if err != nil {
+					t.Fatalf("deployWithResubmit() error = %v, want success", err)
 				}
 				return
 			}
 			if err == nil || !strings.Contains(err.Error(), tc.wantErrText) {
-				t.Fatalf("beginDeploymentWithResubmit() error = %v, want it to contain %q", err, tc.wantErrText)
+				t.Fatalf("deployWithResubmit() error = %v, want it to contain %q", err, tc.wantErrText)
+			}
+			if phase != tc.wantPhase {
+				t.Errorf("deployWithResubmit() phase = %v, want %v", phase, tc.wantPhase)
 			}
 		})
 	}
@@ -341,14 +450,61 @@ func TestBeginDeploymentWithResubmit(t *testing.T) {
 	t.Run("returns the conflict and the wait error when the active deployment never finishes", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
-		begin := func(ctx context.Context) (*runtime.Poller[fakeResource], error) {
+		submit := func(ctx context.Context) (func(context.Context) (fakeResource, error), error) {
 			sendAttempts(ctx, putResult{attempts: 2, outcomeUnknown: true})
 			return nil, deploymentActive
 		}
 		running := func(context.Context) (string, error) { return "Running", nil }
-		_, err := beginDeploymentWithResubmit(ctx, "deployment d1", begin, running)
+		_, _, err := deployWithResubmit(ctx, "deployment d1", time.Microsecond, submit, running)
 		if err == nil || !errors.Is(err, deploymentActive) || !strings.Contains(err.Error(), "failed waiting for active deployment") {
-			t.Fatalf("beginDeploymentWithResubmit() error = %v, want the conflict joined with the wait timeout", err)
+			t.Fatalf("deployWithResubmit() error = %v, want the conflict joined with the wait timeout", err)
 		}
 	})
+}
+
+func TestIsDeploymentSelfCollisionError(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{
+			name: "vault name taken by the deployment's own twin",
+			err:  deploymentFailedError(t, "VaultAlreadyExists", "the vault name 'cust-kv-x' is already in use"),
+			want: true,
+		},
+		{
+			name: "nested deployment still active",
+			err:  deploymentFailedError(t, "DeploymentActive", "another deployment is active"),
+			want: true,
+		},
+		{
+			name: "deployment failed for an unrelated reason",
+			err:  deploymentFailedError(t, "InvalidTemplateDeployment", "the template is not valid"),
+			want: false,
+		},
+		{
+			name: "plain conflict with no response body",
+			err:  conflictError("DeploymentActive"),
+			want: false,
+		},
+		{
+			name: "not an Azure response error",
+			err:  errors.New("connection reset by peer"),
+			want: false,
+		},
+		{
+			name: "nil error",
+			err:  nil,
+			want: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isDeploymentSelfCollisionError(tc.err); got != tc.want {
+				t.Errorf("isDeploymentSelfCollisionError() = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
