@@ -19,13 +19,14 @@ import "testing"
 // TestLatestPatch covers ordering, stability, and release-line isolation.
 func TestLatestPatch(t *testing.T) {
 	releases := []goRelease{{"go1.27.3", true}, {"go1.26.9", true}, {"go1.26.11", false}, {"go1.26.10", true}, {"go1.26.12rc1", false}}
-	for _, test := range []struct{ current, want string }{
-		{"1.26.0", "1.26.10"}, {"go1.27.3", "1.27.3"}, {"1.26.12", ""}, {"1.29.0", ""}, {"1.26", ""},
+	for _, test := range []struct{ current, builder, want string }{
+		{"1.26.0", "", "1.26.10"}, {"go1.27.3", "", "1.27.3"}, {"1.26.12", "", ""}, {"1.29.0", "", ""}, {"1.26", "", ""},
+		{"1.26.9", "go1.26.9", "1.26.9"}, {"1.26.10", "go1.26.9", ""},
 	} {
 		t.Run(test.current, func(t *testing.T) {
-			got, err := latestPatch(test.current, releases)
+			got, err := latestPatch(test.current, releases, test.builder)
 			if got != test.want || (err != nil) != (test.want == "") {
-				t.Fatalf("latestPatch(%q) = %q, %v; want %q", test.current, got, err, test.want)
+				t.Fatalf("latestPatch(%q, builder %q) = %q, %v; want %q", test.current, test.builder, got, err, test.want)
 			}
 		})
 	}

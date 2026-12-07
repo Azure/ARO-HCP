@@ -63,7 +63,7 @@ func MakePlan(ctx context.Context, root, repo string, client *http.Client) (Plan
 	return plan, nil
 }
 
-// PopulatePlan stops at the first unverified prerequisite.
+// Populates readiness using the newest official patch supported by the published Prow builder.
 func populatePlan(ctx context.Context, root string, client *http.Client, plan *Plan,
 	verifyBase func(context.Context, string, string) error, listUpgrades func(context.Context, string) ([]Upgrade, error)) error {
 	repo, err := repository.Open(root)
@@ -99,7 +99,11 @@ func populatePlan(ctx context.Context, root string, client *http.Client, plan *P
 		return err
 	}
 	plan.Current = stableDirectiveVersion(workspace.Go)
-	plan.Target, err = fetchLatestPatch(ctx, client, plan.Current)
+	releases, err := fetchGoReleases(ctx, client)
+	if err != nil {
+		return err
+	}
+	plan.Target, err = latestPatch(plan.Current, releases, "")
 	if err != nil {
 		return fmt.Errorf("select official Go patch: %w", err)
 	}
@@ -110,18 +114,26 @@ func populatePlan(ctx context.Context, root string, client *http.Client, plan *P
 		plan.Status, plan.Reason = "current", fmt.Sprintf("workspace already requests Go %s", plan.Target)
 		return nil
 	}
-	plan.OverlappingPRs, err = listUpgrades(ctx, plan.Repo)
-	if err != nil {
-		return fmt.Errorf("inspect existing upgrades: %w", err)
-	}
 	builder, err := readBuilderEvidence(ctx, client)
 	if err != nil {
 		return fmt.Errorf("verify Prow builder readiness: %w", err)
 	}
-	if version.Compare(builder.Version, "go"+plan.Target) < 0 {
-		return blockedf("Prow builder readiness build %s observed %s, older than official Go %s", builder.BuildID, builder.Version, plan.Target)
-	}
 	plan.Builder = &builder
+	plan.Target, err = latestPatch(plan.Current, releases, builder.Version)
+	if err != nil {
+		return blockedf("Prow builder readiness build %s observed %s: %v", builder.BuildID, builder.Version, err)
+	}
+	if version.Compare(workspace.Toolchain, "go"+plan.Target) > 0 {
+		return blockedf("go.work already requests newer toolchain %s", workspace.Toolchain)
+	}
+	if workspace.Go == plan.Target && (workspace.Toolchain == "" || workspace.Toolchain == "go"+plan.Target) {
+		plan.Status, plan.Reason = "current", fmt.Sprintf("workspace already requests Go %s supported by Prow", plan.Target)
+		return nil
+	}
+	plan.OverlappingPRs, err = listUpgrades(ctx, plan.Repo)
+	if err != nil {
+		return fmt.Errorf("inspect existing upgrades: %w", err)
+	}
 	if len(plan.OverlappingPRs) != 0 {
 		return blockedf("automated Go upgrade PR #%d is already open", plan.OverlappingPRs[0].Number)
 	}
