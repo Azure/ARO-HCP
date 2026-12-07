@@ -55,7 +55,7 @@ var _ = Describe("Customer", func() {
 		// have their credentials swept by the test framework, which would hide a
 		// resource provider that leaves them behind.
 		labels.MIContainers(0),
-		labels.StartPriority(30),
+		labels.StartPriority(20),
 		func(ctx context.Context) {
 			const customerClusterName = "data-plane-fic-hcp-cluster"
 			tc := framework.NewTestContext()

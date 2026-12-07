@@ -304,7 +304,7 @@ var _ = Describe("ARO-HCP", func() {
 		Entry("for 4.21", labels.StartPriority(60), labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible,
 			labels.AllowRetry, // owner: @raelga, tracking: AROSLSRE-1747. Known-issue test, retriable during EV2 gating. Remove this label when the issue is fixed.
 			"4.21"),
-		Entry("for 4.22", labels.StartPriority(60), labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible,
+		Entry("for 4.22", labels.StartPriority(50), labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible,
 			labels.AllowRetry, // owner: @raelga, tracking: AROSLSRE-1747. Known-issue test, retriable during EV2 gating. Remove this label when the issue is fixed.
 			"4.22"),
 		Entry("for 4.23", labels.StartPriority(60), labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible,
