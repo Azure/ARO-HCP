@@ -111,6 +111,11 @@ environments:
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
+    # The six MCA subscriptions carry the supported 5,000 role-assignment
+    # limit. At the 80-container lease a run costs 2,096 assignments and the
+    # idle baseline is 42, so two concurrent runs consume 4,234 of the 5,000
+    # and a third would exceed it. Slot count is capped at 2 for these pools so
+    # Boskos queues further jobs instead of letting them breach the quota.
     - name: shard5
       labels:
         slots.aro-hcp.azure.com/consumer: aro-hcp-dev
@@ -122,7 +127,7 @@ environments:
       - centralus
       - canadacentral
       resource_type: aro-hcp-dev-shard5-slot
-      slot_count: 5
+      slot_count: 2
       identity_container_provisioning_count: 100
       slot_assets:
         mock_identities:
@@ -146,7 +151,7 @@ environments:
       - centralus
       - canadacentral
       resource_type: aro-hcp-dev-shard6-slot
-      slot_count: 5
+      slot_count: 2
       identity_container_provisioning_count: 100
       slot_assets:
         mock_identities:
@@ -170,7 +175,7 @@ environments:
       - centralus
       - canadacentral
       resource_type: aro-hcp-dev-shard7-slot
-      slot_count: 5
+      slot_count: 2
       identity_container_provisioning_count: 100
       slot_assets:
         mock_identities:
@@ -194,7 +199,7 @@ environments:
       - centralus
       - canadacentral
       resource_type: aro-hcp-dev-shard8-slot
-      slot_count: 5
+      slot_count: 2
       identity_container_provisioning_count: 100
       slot_assets:
         mock_identities:
@@ -218,7 +223,7 @@ environments:
       - centralus
       - canadacentral
       resource_type: aro-hcp-dev-shard9-slot
-      slot_count: 5
+      slot_count: 2
       identity_container_provisioning_count: 100
       slot_assets:
         mock_identities:
@@ -242,7 +247,7 @@ environments:
       - centralus
       - canadacentral
       resource_type: aro-hcp-dev-shard10-slot
-      slot_count: 5
+      slot_count: 2
       identity_container_provisioning_count: 100
       slot_assets:
         mock_identities:
