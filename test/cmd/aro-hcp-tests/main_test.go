@@ -809,13 +809,11 @@ func TestCombinedParallelAllSuitesIncludeFastAndSlow(t *testing.T) {
 			if len(fast) == 0 {
 				t.Fatalf("expected a nonempty %s suite", tc.fast)
 			}
-			// The slow-only lanes are gone, so the combined suite is the lane
-			// that still carries the slow specs. Requiring a strict superset is
-			// what keeps that true: if the combined suite ever equalled the fast
-			// one, every slow spec would have silently dropped out of the
-			// environment lanes while these assertions still passed.
-			if len(all) <= len(fast) {
-				t.Fatalf("combined %s suite has %d tests, no more than the %d fast tests", tc.env, len(all), len(fast))
+			// Both lanes exist only until the gate moves, and they must select the
+			// same specs in that window: if the plain lane ever fell back to the
+			// fast half, moving the gate would silently drop every slow spec.
+			if len(fast) != len(all) {
+				t.Fatalf("%s plain suite has %d tests, combined has %d; they must select the same specs while both exist", tc.env, len(fast), len(all))
 			}
 			for name := range fast {
 				if !all[name] {
