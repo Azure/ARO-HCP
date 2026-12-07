@@ -27,9 +27,9 @@
       "keepTime": true,
       "tags": [],
       "targetBlank": true,
-      "title": "KAS Availability SLO",
+      "title": "HCP KSM API SLO",
       "type": "link",
-      "url": "/d/fezhc0hbfefb4f/kas-api-slo"
+      "url": "/d/ksm_fezhc0hbfefb4f/hcp-ksm-api-slo"
     },
     {
       "asDropdown": false,
@@ -75,7 +75,7 @@
           "showLineNumbers": false,
           "showMiniMap": false
         },
-        "content": "### KAS Fleet Health Dashboard\n\nFleet-wide view of kube-apiserver health across all HCP clusters: **error rates** and **traffic**.\n\nUses pre-computed recording rules (`kas:apiserver_request_*`). Error rate = 5xx responses / total requests.\n\n**Related dashboards**: [KAS Availability SLO](/d/fezhc0hbfefb4f/kas-api-slo) · [KAS Golden Signals](/d/hcp-kas-golden-signals/kas-golden-signals) (per-cluster drill-in)\n\nError-rate buckets, the fleet rate stats, and the Fleet Total chart add the selected regional workspaces together. Each datasource is already one region. Latency panels are not on this dashboard until the latency recording rules exist.",
+        "content": "### KAS Fleet Health Dashboard\n\nFleet-wide view of kube-apiserver health across all HCP clusters: **error rates** and **traffic**.\n\nUses pre-computed recording rules (`kas:apiserver_request_*`). Error rate = 5xx responses / total requests.\n\n**Related dashboards**: [HCP KSM API SLO](/d/ksm_fezhc0hbfefb4f/hcp-ksm-api-slo) · [KAS Golden Signals](/d/hcp-kas-golden-signals/kas-golden-signals) (per-cluster drill-in)\n\nError-rate buckets, the fleet rate stats, the Fleet Total chart, in-flight requests, and request terminations add the selected regional workspaces together. Each datasource is already one region. Latency panels are not on this dashboard until the latency recording rules exist.",
         "mode": "markdown"
       },
       "pluginVersion": "11.6.3",
@@ -295,7 +295,8 @@
           "instant": true,
           "legendFormat": "0.01% – 0.1%",
           "range": false,
-          "refId": "B"
+          "refId": "B",
+          "format": "time_series"
         },
         {
           "datasource": {
@@ -309,7 +310,8 @@
           "instant": true,
           "legendFormat": "0.1% – 0.5%",
           "range": false,
-          "refId": "C"
+          "refId": "C",
+          "format": "time_series"
         },
         {
           "datasource": {
@@ -323,7 +325,8 @@
           "instant": true,
           "legendFormat": "0.5% – 1%",
           "range": false,
-          "refId": "D"
+          "refId": "D",
+          "format": "time_series"
         },
         {
           "datasource": {
@@ -337,7 +340,8 @@
           "instant": true,
           "legendFormat": "1% – 5%",
           "range": false,
-          "refId": "E"
+          "refId": "E",
+          "format": "time_series"
         },
         {
           "datasource": {
@@ -351,7 +355,8 @@
           "instant": true,
           "legendFormat": "> 5%",
           "range": false,
-          "refId": "F"
+          "refId": "F",
+          "format": "time_series"
         }
       ],
       "title": "Error Rate Distribution — 30 Days",
@@ -612,7 +617,8 @@
           "instant": true,
           "legendFormat": "0.01% – 0.1%",
           "range": false,
-          "refId": "B"
+          "refId": "B",
+          "format": "time_series"
         },
         {
           "datasource": {
@@ -626,7 +632,8 @@
           "instant": true,
           "legendFormat": "0.1% – 0.5%",
           "range": false,
-          "refId": "C"
+          "refId": "C",
+          "format": "time_series"
         },
         {
           "datasource": {
@@ -640,7 +647,8 @@
           "instant": true,
           "legendFormat": "0.5% – 1%",
           "range": false,
-          "refId": "D"
+          "refId": "D",
+          "format": "time_series"
         },
         {
           "datasource": {
@@ -654,7 +662,8 @@
           "instant": true,
           "legendFormat": "1% – 5%",
           "range": false,
-          "refId": "E"
+          "refId": "E",
+          "format": "time_series"
         },
         {
           "datasource": {
@@ -668,7 +677,8 @@
           "instant": true,
           "legendFormat": "> 5%",
           "range": false,
-          "refId": "F"
+          "refId": "F",
+          "format": "time_series"
         }
       ],
       "title": "Error Rate Distribution — 6 Hours",
@@ -929,7 +939,8 @@
           "instant": true,
           "legendFormat": "0.01% – 0.1%",
           "range": false,
-          "refId": "B"
+          "refId": "B",
+          "format": "time_series"
         },
         {
           "datasource": {
@@ -943,7 +954,8 @@
           "instant": true,
           "legendFormat": "0.1% – 0.5%",
           "range": false,
-          "refId": "C"
+          "refId": "C",
+          "format": "time_series"
         },
         {
           "datasource": {
@@ -957,7 +969,8 @@
           "instant": true,
           "legendFormat": "0.5% – 1%",
           "range": false,
-          "refId": "D"
+          "refId": "D",
+          "format": "time_series"
         },
         {
           "datasource": {
@@ -971,7 +984,8 @@
           "instant": true,
           "legendFormat": "1% – 5%",
           "range": false,
-          "refId": "E"
+          "refId": "E",
+          "format": "time_series"
         },
         {
           "datasource": {
@@ -985,7 +999,8 @@
           "instant": true,
           "legendFormat": "> 5%",
           "range": false,
-          "refId": "F"
+          "refId": "F",
+          "format": "time_series"
         }
       ],
       "title": "Error Rate Distribution — 1 Hour",
@@ -1106,7 +1121,7 @@
         "textMode": "auto",
         "wideLayout": true
       },
-      "pluginVersion": "11.6.0",
+      "pluginVersion": "11.6.3",
       "targets": [
         {
           "datasource": {
@@ -1192,7 +1207,7 @@
         "textMode": "auto",
         "wideLayout": true
       },
-      "pluginVersion": "11.6.0",
+      "pluginVersion": "11.6.3",
       "targets": [
         {
           "datasource": {
@@ -1548,7 +1563,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "topk(10, (kas:apiserver_request_5xx:rate_avg_1h{cluster=~\"$cluster\"} or 0 * kas:apiserver_request_total:rate_avg_1h{cluster=~\"$cluster\"}) / clamp_min(kas:apiserver_request_total:rate_avg_1h{cluster=~\"$cluster\"}, 1e-10) * 100)",
+          "expr": "(kas:apiserver_request_5xx:rate_avg_1h{cluster=~\"$cluster\"} or 0 * kas:apiserver_request_total:rate_avg_1h{cluster=~\"$cluster\"}) / clamp_min(kas:apiserver_request_total:rate_avg_1h{cluster=~\"$cluster\"}, 1e-10) * 100",
           "format": "table",
           "instant": true,
           "legendFormat": "__auto",
@@ -1561,6 +1576,23 @@
         {
           "id": "merge",
           "options": {}
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "desc": true,
+                "field": "Value"
+              }
+            ]
+          }
+        },
+        {
+          "id": "limit",
+          "options": {
+            "limitField": 10
+          }
         },
         {
           "id": "organize",
@@ -1601,7 +1633,7 @@
             "type": "datasource",
             "uid": "-- Mixed --"
           },
-          "description": "Average number of requests currently being processed by the kube-apiserver (5-minute average), broken down by request kind (mutating vs read-only). High values approaching the max-inflight limit indicate the API server is close to capacity.",
+          "description": "In-flight requests summed across the selected regional workspaces. Each line is one request kind for the whole selection.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -1689,14 +1721,61 @@
             }
           ],
           "title": "In-Flight Requests (Fleet Total)",
-          "type": "timeseries"
+          "type": "timeseries",
+          "transformations": [
+            {
+              "id": "seriesToRows",
+              "options": {}
+            },
+            {
+              "id": "groupBy",
+              "options": {
+                "fields": {
+                  "Time": {
+                    "aggregations": [],
+                    "operation": "groupby"
+                  },
+                  "Metric": {
+                    "aggregations": [],
+                    "operation": "groupby"
+                  },
+                  "Value": {
+                    "aggregations": [
+                      "sum"
+                    ],
+                    "operation": "aggregate"
+                  }
+                }
+              }
+            },
+            {
+              "id": "sortBy",
+              "options": {
+                "sort": [
+                  {
+                    "desc": false,
+                    "field": "Time"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "groupingToMatrix",
+              "options": {
+                "columnField": "Metric",
+                "emptyValue": "null",
+                "rowField": "Time",
+                "valueField": "Value (sum)"
+              }
+            }
+          ]
         },
         {
           "datasource": {
             "type": "datasource",
             "uid": "-- Mixed --"
           },
-          "description": "Rate at which the kube-apiserver forcibly terminates requests because max-inflight limits are exceeded. Non-zero values mean the API server is rejecting customer traffic — this is a customer-visible outage signal.",
+          "description": "Rate at which the kube-apiserver forcibly terminates requests because max-inflight limits are exceeded. The line is the sum across the selected regional workspaces. Non-zero values mean the API server is rejecting customer traffic.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -1789,7 +1868,54 @@
             }
           ],
           "title": "Request Terminations (Fleet Total)",
-          "type": "timeseries"
+          "type": "timeseries",
+          "transformations": [
+            {
+              "id": "seriesToRows",
+              "options": {}
+            },
+            {
+              "id": "groupBy",
+              "options": {
+                "fields": {
+                  "Time": {
+                    "aggregations": [],
+                    "operation": "groupby"
+                  },
+                  "Metric": {
+                    "aggregations": [],
+                    "operation": "groupby"
+                  },
+                  "Value": {
+                    "aggregations": [
+                      "sum"
+                    ],
+                    "operation": "aggregate"
+                  }
+                }
+              }
+            },
+            {
+              "id": "sortBy",
+              "options": {
+                "sort": [
+                  {
+                    "desc": false,
+                    "field": "Time"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "groupingToMatrix",
+              "options": {
+                "columnField": "Metric",
+                "emptyValue": "null",
+                "rowField": "Time",
+                "valueField": "Value (sum)"
+              }
+            }
+          ]
         },
         {
           "datasource": {
@@ -1910,7 +2036,7 @@
               },
               "editorMode": "code",
               "exemplar": false,
-              "expr": "topk(10, sum by (namespace, cluster) (kas:apiserver_inflight_requests:avg_5m{cluster=~\"$cluster\"}))",
+              "expr": "sum by (namespace, cluster) (kas:apiserver_inflight_requests:avg_5m{cluster=~\"$cluster\"})",
               "format": "table",
               "instant": true,
               "legendFormat": "__auto",
@@ -1923,6 +2049,23 @@
             {
               "id": "merge",
               "options": {}
+            },
+            {
+              "id": "sortBy",
+              "options": {
+                "sort": [
+                  {
+                    "desc": true,
+                    "field": "Value"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "limit",
+              "options": {
+                "limitField": 10
+              }
             },
             {
               "id": "organize",
