@@ -58,15 +58,6 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 		ResourcePools: miPools,
 	})
 
-	ext.AddSuite(e.Suite{
-		Name:       "integration/parallel/all",
-		Qualifiers: []string{integrationQuery},
-		// Keep the same resource limits as the existing Integration suites.
-		Parallelism:   workers.resolve(24, true),
-		TestTimeout:   &integrationTestTimeout,
-		ResourcePools: miPools,
-	})
-
 	stageQuery := fmt.Sprintf(`labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.RequireNothing[0], labels.IntegrationOnly[0], labels.DevelopmentOnly[0], labels.HypershiftPresubmit[0], labels.ExpectFailureLabelPrefix)
 	stageTestTimeout := 150 * time.Minute
 	ext.AddSuite(e.Suite{
@@ -78,15 +69,6 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 		TestTimeout:   &stageTestTimeout,
 		ResourcePools: miPools,
 	})
-	ext.AddSuite(e.Suite{
-		Name:       "stage/parallel/all",
-		Qualifiers: []string{stageQuery},
-		// Keep the same resource limits as the existing Stage suites.
-		Parallelism:   workers.resolve(34, true),
-		TestTimeout:   &stageTestTimeout,
-		ResourcePools: miPools,
-	})
-
 	prodQuery := fmt.Sprintf(`labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.RequireNothing[0], labels.IntegrationOnly[0], labels.DevelopmentOnly[0], labels.HypershiftPresubmit[0], labels.ExpectFailureLabelPrefix)
 	prodTestTimeout := 150 * time.Minute
 	ext.AddSuite(e.Suite{
@@ -98,15 +80,6 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 		TestTimeout:   &prodTestTimeout,
 		ResourcePools: miPools,
 	})
-	ext.AddSuite(e.Suite{
-		Name:       "prod/parallel/all",
-		Qualifiers: []string{prodQuery},
-		// Keep the same resource limits as the existing Prod suites.
-		Parallelism:   workers.resolve(19, true),
-		TestTimeout:   &prodTestTimeout,
-		ResourcePools: miPools,
-	})
-
 	ext.AddSuite(e.Suite{
 		Name: "dev-cd-check/parallel",
 		Qualifiers: []string{
