@@ -203,6 +203,10 @@ func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 	clientFactory := tc.GetARMResourcesClientFactoryOrDie(ctx)
 	deploymentsClient := clientFactory.NewDeploymentsClient()
 	deploymentOperationsClient := clientFactory.NewDeploymentOperationsClient()
+	subscriptionID, err := tc.SubscriptionID(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve the subscription of deployment %s: %w", cfg.deploymentName, err)
+	}
 
 	bicepParameters := map[string]interface{}{}
 	for k, v := range cfg.parameters {
@@ -241,7 +245,7 @@ func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 				return deploymentProvisioningState(&resp.DeploymentExtended), nil
 			},
 			func(ctx context.Context) ([]*armresources.DeploymentOperation, error) {
-				return failedResourceGroupDeploymentOperations(ctx, deploymentOperationsClient, cfg.resourceGroup, cfg.deploymentName)
+				return failedResourceGroupDeploymentOperations(ctx, deploymentOperationsClient, subscriptionID, cfg.resourceGroup, cfg.deploymentName)
 			},
 		)
 		if err != nil {
@@ -262,7 +266,7 @@ func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 				return deploymentProvisioningState(&resp.DeploymentExtended), nil
 			},
 			func(ctx context.Context) ([]*armresources.DeploymentOperation, error) {
-				return failedSubscriptionDeploymentOperations(ctx, deploymentOperationsClient, cfg.deploymentName)
+				return failedSubscriptionDeploymentOperations(ctx, deploymentOperationsClient, subscriptionID, cfg.deploymentName)
 			},
 		)
 		if err != nil {
