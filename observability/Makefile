@@ -15,7 +15,7 @@ $(LOCAL_RULE): $(UPSTREAM_RULE) $(wildcard $(LOCAL_DIFF))
 
 $(LOCAL_DIFF): $(UPSTREAM_RULE) $(LOCAL_RULE)
 	diff -u --label upstream/kubernetesControlPlane-prometheusRule.yaml --label alerts/kubernetesControlPlane-prometheusRule.yaml \
-	$(UPSTREAM_RULE) $(LOCAL_RULE) > $(LOCAL_DIFF); \
+		$(UPSTREAM_RULE) $(LOCAL_RULE) > $(LOCAL_DIFF); \
 	DIFF_EXIT=$$?; \
 	if [ $${DIFF_EXIT} -eq 0 ]; then \
 		rm -f $(LOCAL_DIFF); \
@@ -40,6 +40,14 @@ verify-rule: $(LOCAL_RULE)
 alerts: verify-no-prom-alerts-in-bicep verify-alert-metrics
 	EXTRA_FLAGS=$(GENERATOR_FLAGS) make -C ../tooling/prometheus-rules alerts
 .PHONY: alerts
+
+# The observability-prometheus presubmit runs `make test-alerts` when that target
+# exists and only falls back to `make alerts` (see the aro-hcp-observability-
+# prometheus step in openshift/release). test-alerts therefore must not bypass the
+# verify prerequisites: keep it depending on alerts, or on a target that includes
+# both verifies, whenever it gains a real recipe.
+test-alerts: alerts
+.PHONY: test-alerts
 
 verify-alert-metrics:
 	make -C ../tooling/prometheus-rules verify-alert-metrics
