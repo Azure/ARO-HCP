@@ -24,6 +24,7 @@ import (
 
 	"k8s.io/utils/ptr"
 
+	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
 )
@@ -80,6 +81,20 @@ func submitDeploymentWithRetry[T any](
 			return zero, waitErr
 		}
 
+		// A failed wait does not by itself mean the deployment failed:
+		// PollUntilDone also returns polling and transport errors while the
+		// deployment is still running, and re-submitting a running deployment
+		// would only collide with it (DeploymentActive), replacing this wait
+		// error with a creation conflict. Only a deployment that actually
+		// reached a terminal Failed state is a resubmission candidate.
+		state, stateErr := getProvisioningState(ctx)
+		if stateErr != nil {
+			return zero, fmt.Errorf("%w; getting the deployment's provisioning state to classify the failure failed: %v", waitErr, stateErr)
+		}
+		if state != string(armresources.ProvisioningStateFailed) {
+			return zero, fmt.Errorf("%w (deployment provisioning state is %q)", waitErr, state)
+		}
+
 		failedOperations, listErr := listFailedOperations(ctx)
 		if listErr != nil {
 			return zero, fmt.Errorf("%w; listing the failed operations of the deployment to classify the failure failed: %v", waitErr, listErr)
@@ -110,18 +125,34 @@ func submitDeploymentWithRetry[T any](
 }
 
 // failedResourceGroupDeploymentOperations lists the operations of a
-// resource-group-scoped deployment and returns those in the Failed state.
-func failedResourceGroupDeploymentOperations(ctx context.Context, client *armresources.DeploymentOperationsClient, resourceGroupName, deploymentName string) ([]*armresources.DeploymentOperation, error) {
+// resource-group-scoped deployment and returns its failed leaf operations:
+// the operations in the Failed state, with failed nested deployments (bicep
+// modules) expanded into the failed operations of the nested deployment,
+// recursively.
+func failedResourceGroupDeploymentOperations(ctx context.Context, client *armresources.DeploymentOperationsClient, subscriptionID, resourceGroupName, deploymentName string) ([]*armresources.DeploymentOperation, error) {
 	operations, err := ListAllOperations(ctx, client, resourceGroupName, deploymentName, listDeploymentOperationsTimeout)
 	if err != nil {
 		return nil, err
 	}
-	return failedOperations(operations), nil
+	return resolveFailedLeafOperations(ctx, client, subscriptionID, failedOperations(operations))
 }
 
 // failedSubscriptionDeploymentOperations lists the operations of a
-// subscription-scoped deployment and returns those in the Failed state.
-func failedSubscriptionDeploymentOperations(ctx context.Context, client *armresources.DeploymentOperationsClient, deploymentName string) ([]*armresources.DeploymentOperation, error) {
+// subscription-scoped deployment and returns its failed leaf operations: the
+// operations in the Failed state, with failed nested deployments (bicep
+// modules) expanded into the failed operations of the nested deployment,
+// recursively.
+func failedSubscriptionDeploymentOperations(ctx context.Context, client *armresources.DeploymentOperationsClient, subscriptionID, deploymentName string) ([]*armresources.DeploymentOperation, error) {
+	operations, err := listDeploymentOperationsAtSubscriptionScope(ctx, client, deploymentName)
+	if err != nil {
+		return nil, err
+	}
+	return resolveFailedLeafOperations(ctx, client, subscriptionID, failedOperations(operations))
+}
+
+// listDeploymentOperationsAtSubscriptionScope lists all operations of a
+// subscription-scoped deployment.
+func listDeploymentOperationsAtSubscriptionScope(ctx context.Context, client *armresources.DeploymentOperationsClient, deploymentName string) ([]*armresources.DeploymentOperation, error) {
 	pager := client.NewListAtSubscriptionScopePager(deploymentName, nil)
 	var operations []*armresources.DeploymentOperation
 	for pager.More() {
@@ -131,7 +162,79 @@ func failedSubscriptionDeploymentOperations(ctx context.Context, client *armreso
 		}
 		operations = append(operations, page.Value...)
 	}
-	return failedOperations(operations), nil
+	return operations, nil
+}
+
+// deploymentScope identifies a deployment whose operations can be listed.
+// resourceGroup is empty for subscription-scoped deployments.
+type deploymentScope struct {
+	resourceGroup  string
+	deploymentName string
+}
+
+// nestedDeploymentOf reports whether operation targets a nested deployment
+// (a bicep module, e.g. demo.bicep's customerInfra and managedIdentities
+// modules, or managed-identities.bicep itself) whose operations client,
+// which is bound to subscriptionID, can list, and if so returns its scope.
+// Nested deployments in another subscription cannot be listed by this
+// client; they stay unexpanded, and classification treats them as
+// non-internal errors.
+func nestedDeploymentOf(subscriptionID string, operation *armresources.DeploymentOperation) (deploymentScope, bool) {
+	if operation == nil || operation.Properties == nil || operation.Properties.TargetResource == nil {
+		return deploymentScope{}, false
+	}
+	target := operation.Properties.TargetResource
+	if !strings.EqualFold(ptr.Deref(target.ResourceType, ""), "Microsoft.Resources/deployments") {
+		return deploymentScope{}, false
+	}
+	resourceID, err := azcorearm.ParseResourceID(ptr.Deref(target.ID, ""))
+	if err != nil || resourceID.SubscriptionID != subscriptionID {
+		return deploymentScope{}, false
+	}
+	return deploymentScope{resourceGroup: resourceID.ResourceGroupName, deploymentName: resourceID.Name}, true
+}
+
+// resolveFailedLeafOperations expands every failed operation that targets a
+// nested deployment into the failed operations of that nested deployment,
+// recursively. A failed nested-deployment operation only carries a generic
+// wrapper error (DeploymentFailed or ResourceDeploymentFailure); the
+// resource that actually failed — and whether its error is Azure-internal,
+// see isAzureInternalErrorOperation — only shows in the nested deployment's
+// own operations, so classification and the failed-operations summary must
+// see the leaves. A failed nested deployment without failed operations of
+// its own (a validation or cancellation failure) is kept as-is, so the
+// failure is not lost. Operations that do not target nested deployments are
+// leaves and pass through unchanged.
+func resolveFailedLeafOperations(ctx context.Context, client *armresources.DeploymentOperationsClient, subscriptionID string, failed []*armresources.DeploymentOperation) ([]*armresources.DeploymentOperation, error) {
+	var leaves []*armresources.DeploymentOperation
+	for _, operation := range failed {
+		nested, ok := nestedDeploymentOf(subscriptionID, operation)
+		if !ok {
+			leaves = append(leaves, operation)
+			continue
+		}
+		var operations []*armresources.DeploymentOperation
+		var err error
+		if nested.resourceGroup != "" {
+			operations, err = ListAllOperations(ctx, client, nested.resourceGroup, nested.deploymentName, listDeploymentOperationsTimeout)
+		} else {
+			operations, err = listDeploymentOperationsAtSubscriptionScope(ctx, client, nested.deploymentName)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed listing the operations of nested deployment %q: %w", nested.deploymentName, err)
+		}
+		nestedFailed := failedOperations(operations)
+		if len(nestedFailed) == 0 {
+			leaves = append(leaves, operation)
+			continue
+		}
+		resolved, err := resolveFailedLeafOperations(ctx, client, subscriptionID, nestedFailed)
+		if err != nil {
+			return nil, err
+		}
+		leaves = append(leaves, resolved...)
+	}
+	return leaves, nil
 }
 
 func failedOperations(operations []*armresources.DeploymentOperation) []*armresources.DeploymentOperation {
