@@ -71,14 +71,14 @@ func (f plannerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
-// TestPlanBuilderReadiness verifies that only sufficient Prow proof enables work.
-func TestPlanBuilderReadiness(t *testing.T) {
-	ctx := t.Context()
+// plannerFixture commits the given go.work and isolates git on PATH, returning the checkout and its base SHA.
+func plannerFixture(ctx context.Context, t *testing.T, goWork string) (string, string) {
+	t.Helper()
 	fixture, err := testkit.CreateFixture(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(fixture.Dir, "go.work"), []byte("go 1.26.0\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(fixture.Dir, "go.work"), []byte(goWork), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := fixture.Commit(ctx, "add Go workspace"); err != nil {
@@ -101,6 +101,13 @@ func TestPlanBuilderReadiness(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
+	return fixture.Dir, base
+}
+
+// TestPlanBuilderReadiness verifies that only sufficient Prow proof enables work.
+func TestPlanBuilderReadiness(t *testing.T) {
+	ctx := t.Context()
+	dir, base := plannerFixture(ctx, t, "go 1.26.0\n")
 	finished := time.Now().Add(-time.Hour).Truncate(time.Second).UTC()
 	for _, tt := range []struct {
 		name, target, builder, status, blocker              string
@@ -142,7 +149,7 @@ func TestPlanBuilderReadiness(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(data))}, nil
 			})}
 			plan := Plan{Repo: Repository, Status: "blocked"}
-			err := populatePlan(ctx, fixture.Dir, client, &plan,
+			err := populatePlan(ctx, dir, client, &plan,
 				func(_ context.Context, repo, sha string) error {
 					if repo != Repository || sha != base {
 						return fmt.Errorf("unexpected default head verification: %s at %s", repo, sha)
@@ -181,5 +188,41 @@ func TestPlanBuilderReadiness(t *testing.T) {
 				t.Fatalf("builder evidence = %+v, want none", plan.Builder)
 			}
 		})
+	}
+}
+
+// TestPlanBlocksToolchainAheadOfBuilder guards against emitting a plan that prepare would reject as a toolchain downgrade.
+func TestPlanBlocksToolchainAheadOfBuilder(t *testing.T) {
+	ctx := t.Context()
+	dir, base := plannerFixture(ctx, t, "go 1.26.0\n\ntoolchain go1.26.11\n")
+	finished := time.Now().Add(-time.Hour).Truncate(time.Second).UTC()
+	client := &http.Client{Transport: plannerTransport(func(req *http.Request) (*http.Response, error) {
+		var data string
+		switch req.URL.String() {
+		case officialGoReleases:
+			data = `[{"version":"go1.26.10","stable":true},{"version":"go1.26.11","stable":true}]`
+		case builderResultsRoot + "latest-build.txt":
+			data = "12345\n"
+		case builderResultsRoot + "12345/finished.json":
+			data = fmt.Sprintf(`{"result":"SUCCESS","passed":true,"timestamp":%d}`, finished.Unix())
+		case builderResultsRoot + "12345/artifacts/test/build-log.txt":
+			data = builderMarker + "go1.26.10\n"
+		default:
+			return nil, fmt.Errorf("unexpected network request: %s", req.URL)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(data))}, nil
+	})}
+	plan := Plan{Repo: Repository, Status: "blocked"}
+	err := populatePlan(ctx, dir, client, &plan,
+		func(context.Context, string, string) error { return nil },
+		func(context.Context, string) ([]Upgrade, error) {
+			return nil, fmt.Errorf("plan requested upgrade backlog unexpectedly")
+		},
+	)
+	if !errors.Is(err, ErrBlocked) || !strings.Contains(err.Error(), "newer than builder-supported Go 1.26.10") {
+		t.Fatalf("error = %v, want blocked on toolchain ahead of builder", err)
+	}
+	if plan.Status != "blocked" || plan.Target != "1.26.10" || plan.BaseSHA != base {
+		t.Fatalf("plan = %+v, want blocked for Go 1.26.10 at %s", plan, base)
 	}
 }

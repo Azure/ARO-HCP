@@ -124,6 +124,9 @@ func populatePlan(ctx context.Context, root string, client *http.Client, plan *P
 	if err != nil {
 		return fmt.Errorf("select builder-supported Go patch: %w", err)
 	}
+	if version.Compare(workspace.Toolchain, "go"+plan.Target) > 0 {
+		return blockedf("go.work requests toolchain %s newer than builder-supported Go %s", workspace.Toolchain, plan.Target)
+	}
 	if plan.Target == plan.Current && (workspace.Toolchain == "" || workspace.Toolchain == "go"+plan.Target) {
 		plan.Status, plan.Reason = "current", fmt.Sprintf("Prow builder supports only Go %s; latest official is %s", plan.Target, latest)
 		return nil
