@@ -698,3 +698,34 @@ func TestExtractPreservesIdentitiesOutsideScopedContracts(t *testing.T) {
 		})
 	}
 }
+
+func TestExtractHTTP2StreamErrorMergeBoundaries(t *testing.T) {
+	t.Parallel()
+
+	const base = "failed to list clusters: stream error: stream ID 155; CANCEL; received from peer"
+	for _, tc := range []struct {
+		name, a, b string
+		merge      bool
+	}{
+		{"transport stream ID", base, strings.Replace(base, "155", "1301", 1), true},
+		{"named code containing digits", "failed to list clusters: stream error: stream ID 155; HTTP_1_1_REQUIRED; received from peer", "failed to list clusters: stream error: stream ID 1301; HTTP_1_1_REQUIRED; received from peer", true},
+		{"different operation", base, strings.Replace(base, "list clusters", "list subscriptions", 1), false},
+		{"different error code", base, strings.Replace(base, "CANCEL", "REFUSED_STREAM", 1), false},
+		{"different peer detail", base, strings.Replace(base, "received from peer", "local cancellation", 1), false},
+		{"unknown numeric context", base + " after 3 attempts", base + " after 7 attempts", false},
+		{"nontransport stream ID", "failed lookup of stream ID 155", "failed lookup of stream ID 1301", false},
+		{"incomplete diagnostic", "failed: stream error: stream ID 155", "failed: stream error: stream ID 1301", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := Extract(Input{Text: tc.a})[0]
+			b := Extract(Input{Text: tc.b})[0]
+			if equal := a.Key == b.Key; equal != tc.merge {
+				t.Fatalf("merge=%v want %v:\n  A=%q\n  B=%q", equal, tc.merge, a.Canonical, b.Canonical)
+			}
+			_, codeAndPeer, _ := strings.Cut(tc.a, "; ")
+			if tc.merge && (!strings.Contains(a.Canonical, "list clusters") || !strings.Contains(a.Canonical, codeAndPeer)) {
+				t.Fatalf("transport failure context lost: %q", a.Canonical)
+			}
+		})
+	}
+}

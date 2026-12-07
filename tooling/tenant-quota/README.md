@@ -218,7 +218,7 @@ To inspect the stored rows of one version and spot physical copies:
 
 ```kusto
 let selectedOrigin = "https://kusto.example.com/ServiceLogs"; // Replace with the cluster URI and database, without a trailing slash.
-let selectedExtractorVersion = "fp-1"; // Replace with the version being inspected.
+let selectedExtractorVersion = "fp-2"; // Replace with the version being inspected.
 let selectedSchemaVersion = 1;
 ciFailurePatterns
 | where origin == selectedOrigin

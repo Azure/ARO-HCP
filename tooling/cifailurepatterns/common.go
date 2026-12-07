@@ -22,11 +22,12 @@ import (
 var reCollapseWhitespace = regexp.MustCompile(`\s+`)
 
 var genericCodes = map[string]struct{}{
-	"deploymentfailed":       {},
-	"internalservererror":    {},
-	"conflict":               {},
-	"badrequest":             {},
-	"multipleerrorsoccurred": {},
+	"deploymentfailed":          {},
+	"invalidtemplatedeployment": {},
+	"internalservererror":       {},
+	"conflict":                  {},
+	"badrequest":                {},
+	"multipleerrorsoccurred":    {},
 	// Codes where the detail message carries meaningful context.
 	"notfound":              {},
 	"resourcenotfound":      {},
