@@ -31,9 +31,12 @@ import (
 
 const (
 	alertsFile  = "observability/alerts/foo-prometheusRule.yaml"
+	sloFile     = "observability/alerts/foo-slo-prometheusRule.yaml"
 	recordsFile = "observability/recording-rules/foo-recordingRule.yaml"
+	unusedFile  = "observability/recording-rules/unused-recordingRule.yaml"
 	goFile      = "frontend/pkg/metrics/metrics.go"
-	split       = "Please split this PR: add the metric/recording rule first, let it be promoted to PROD, then add the alert in a follow-up PR."
+	valuesFile  = "observability/prometheus/values-mgmt.yaml"
+	split       = "Please split this PR: add the metric/recording rule first, let it be promoted to PROD, then make the alert or recording rule use it in a follow-up PR."
 )
 
 func ruleFile(rules ...string) string {
@@ -52,24 +55,59 @@ func recordRule(name, expr string) string {
 	return fmt.Sprintf("    - record: %s\n      expr: '%s'\n", name, expr)
 }
 
+// ksmValues renders Helm values shaped like observability/prometheus/values-mgmt.yaml,
+// template actions included, with a HostedCluster custom resource metric per name.
+// The first metric is on line 15, the second on line 18.
+func ksmValues(metrics ...string) string {
+	values := `kube-prometheus-stack:
+  kube-state-metrics:
+    image:
+      registry: "{{ .mgmt.prometheus.kubeStateMetrics.image.registry }}"
+    customResourceState:
+      config:
+        spec:
+          resources:
+          - groupVersionKind:
+              group: hypershift.openshift.io
+              kind: "HostedCluster"
+              version: "v1beta1"
+            metricNamePrefix: hostedClusterAPI
+            metrics:
+`
+	for _, metric := range metrics {
+		values += fmt.Sprintf("            - name: %q\n              each:\n                type: Gauge\n", metric)
+	}
+	return values + "prometheusSpec:\n  zoneCount: {{ .azureRegionAvailabilityZoneCount }}\n"
+}
+
 var (
 	existingAlert = alertRule("FooErrorsHigh", "foo:errors:rate5m > 1")
 	slowAlert     = alertRule("FooSlow", "histogram_quantile(0.99, sum by (le) (rate(foo_latency_seconds_bucket[5m]))) > 1")
+	baseRecord    = recordRule("foo:errors:rate5m", "sum(rate(foo_errors_total[5m]))")
 	baseTree      = map[string]string{
 		alertsFile:  ruleFile(existingAlert),
-		recordsFile: ruleFile(recordRule("foo:errors:rate5m", "sum(rate(foo_errors_total[5m]))")),
-		goFile:      "package metrics\n\nconst requests = \"frontend_requests_total\"\n",
+		recordsFile: ruleFile(baseRecord),
+		// FooErrorBudgetBurn uses foo:errors:rate5m through another recording rule.
+		sloFile:    ruleFile(recordRule("foo:errors:ratio_rate1h", "avg_over_time(foo:errors:rate5m[1h])"), alertRule("FooErrorBudgetBurn", "foo:errors:ratio_rate1h > 0.1")),
+		unusedFile: ruleFile(recordRule("foo:requests:rate5m", "sum(rate(frontend_requests_total[5m]))")),
+		goFile:     "package metrics\n\nconst requests = \"frontend_requests_total\"\n",
+		valuesFile: ksmValues("kubeapiserver_available"),
 	}
-	// newRecords adds foo:errors:rate1h on line 11; newGoMetric adds foo_latency_seconds on line 4.
-	newRecords  = ruleFile(recordRule("foo:errors:rate5m", "sum(rate(foo_errors_total[5m]))"), recordRule("foo:errors:rate1h", "sum(rate(foo_errors_total[1h]))"))
-	newGoMetric = baseTree[goFile] + "const latency = \"foo_latency_seconds\"\n"
-	violating   = map[string]string{recordsFile: newRecords, alertsFile: ruleFile(existingAlert, alertRule("FooErrorsSpike", "foo:errors:rate1h > 10"))}
+	// newRecords adds foo:errors:rate1h on line 11; newGoMetric adds foo_latency_seconds
+	// on line 4, newErrorsMetric foo_new_errors_total.
+	newRecords      = ruleFile(baseRecord, recordRule("foo:errors:rate1h", "sum(rate(foo_errors_total[1h]))"))
+	newGoMetric     = baseTree[goFile] + "const latency = \"foo_latency_seconds\"\n"
+	newErrorsMetric = baseTree[goFile] + "const newErrors = \"foo_new_errors_total\"\n"
+	violating       = map[string]string{recordsFile: newRecords, alertsFile: ruleFile(existingAlert, alertRule("FooErrorsSpike", "foo:errors:rate1h > 10"))}
+	// invalidAlert does not parse as a PrometheusRule: labels is a map, not a list.
+	invalidAlert = ruleFile(alertRule("FooErrorsHigh", "foo:errors:rate5m > 1", "labels: [severity]"))
 )
 
 func TestRun(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
-		head         map[string]string // files changed on top of baseTree; "" deletes the file
+		base         map[string]string // files changed in baseTree; "" deletes the file
+		head         map[string]string // files changed on top of base; "" deletes the file
 		env          map[string]string // nil means BASE_REF=base
 		noOriginMain bool
 		wantErr      string
@@ -91,6 +129,10 @@ func TestRun(t *testing.T) {
 		head: map[string]string{goFile: newGoMetric},
 		want: []string{"PASS (0 alerts checked, 1 record/metric names added in PR)"},
 	}, {
+		name: "new recording rule on a new Go metric",
+		head: map[string]string{goFile: newErrorsMetric, recordsFile: ruleFile(baseRecord, recordRule("foo:new_errors:rate5m", "sum(rate(foo_new_errors_total[5m]))"))},
+		want: []string{"PASS (0 alerts checked, 2 record/metric names added in PR)"},
+	}, {
 		name:    "new alert and the new recording rule it uses",
 		head:    violating,
 		wantErr: "1 alert(s)",
@@ -110,18 +152,37 @@ func TestRun(t *testing.T) {
 		wantErr: "1 alert(s)",
 		want:    []string{`alert "FooErrorsHigh"`, `uses "foo:errors:rate1h"`, split},
 	}, {
+		name:    "new alert selects a new recording rule by __name__",
+		head:    map[string]string{recordsFile: newRecords, alertsFile: ruleFile(existingAlert, alertRule("FooErrorsSpike", `{__name__="foo:errors:rate1h"} > 10`))},
+		wantErr: "1 alert(s)",
+		want:    []string{`alert "FooErrorsSpike"`, `uses "foo:errors:rate1h"`, split},
+	}, {
 		name:    "new alert uses the histogram buckets of a new Go metric",
 		head:    map[string]string{goFile: newGoMetric, alertsFile: ruleFile(existingAlert, slowAlert)},
 		wantErr: "1 alert(s)",
 		want:    []string{`alert "FooSlow"`, `uses "foo_latency_seconds"`, "(frontend/pkg/metrics/metrics.go:4).", split},
 	}, {
-		name: "recording rule moved to another file already exists on base",
+		name: "new label name and value from Go in an alert are not metrics",
+		head: map[string]string{
+			goFile:     baseTree[goFile] + "const operation, createNodePool = \"nodepool_operation\", \"create_nodepool\"\n",
+			alertsFile: ruleFile(existingAlert, alertRule("FooNodePoolCreateErrors", `sum by (nodepool_operation) (rate(frontend_requests_total{nodepool_operation="create_nodepool"}[5m])) > 1`)),
+		},
+		want: []string{"PASS (1 alerts checked, 2 record/metric names added in PR)"},
+	}, {
+		name: "metric-like string in a Go test file is not a metric",
+		head: map[string]string{
+			"frontend/pkg/metrics/metrics_test.go": "package metrics\n\nconst fake = \"foo_test_only_total\"\n",
+			alertsFile:                             ruleFile(existingAlert, alertRule("FooTestOnly", "rate(foo_test_only_total[5m]) > 1")),
+		},
+		want: []string{"PASS (1 alerts checked, 0 record/metric names added in PR)"},
+	}, {
+		name: "recording rule moved to another file is not added",
 		head: map[string]string{
 			recordsFile: "",
-			"observability/recording-rules/bar-recordingRule.yaml": ruleFile(recordRule("foo:errors:rate5m", "sum(rate(foo_errors_total[5m]))")),
+			"observability/recording-rules/bar-recordingRule.yaml": ruleFile(baseRecord),
 			alertsFile: ruleFile(existingAlert, alertRule("FooErrorsCritical", "foo:errors:rate5m > 10")),
 		},
-		want: []string{"PASS (1 alerts checked, 1 record/metric names added in PR)"},
+		want: []string{"PASS (1 alerts checked, 0 record/metric names added in PR)"},
 	}, {
 		name: "recording rule added only in a promtool test file is ignored",
 		head: map[string]string{
@@ -130,14 +191,85 @@ func TestRun(t *testing.T) {
 		},
 		want: []string{"PASS (1 alerts checked, 0 record/metric names added in PR)"},
 	}, {
+		name: "recording rule in a Markdown example is ignored",
+		head: map[string]string{
+			"docs/foo.md": "```yaml\n- record: foo:docs_only:rate5m\n  expr: sum(rate(foo_errors_total[5m]))\n```\n",
+			alertsFile:    ruleFile(existingAlert, alertRule("FooDocsOnly", "foo:docs_only:rate5m > 1")),
+		},
+		want: []string{"PASS (1 alerts checked, 0 record/metric names added in PR)"},
+	}, {
+		name: "commented-out recording rule is ignored",
+		head: map[string]string{
+			recordsFile: ruleFile(baseRecord) + "    # - record: foo:commented:rate5m\n    #   expr: sum(rate(foo_errors_total[5m]))\n",
+			alertsFile:  ruleFile(existingAlert, alertRule("FooCommented", "foo:commented:rate5m > 1")),
+		},
+		want: []string{"PASS (1 alerts checked, 0 record/metric names added in PR)"},
+	}, {
 		name:    "recording rule added in hand-written Bicep",
 		head:    map[string]string{"dev-infrastructure/modules/metrics/foo-rules.bicep": "rules: [\n  {\n    record: 'foo:bicep:rate5m'\n  }\n]\n", alertsFile: ruleFile(existingAlert, alertRule("FooBicep", "foo:bicep:rate5m > 1"))},
 		wantErr: "1 alert(s)",
 		want:    []string{`uses "foo:bicep:rate5m"`, "(dev-infrastructure/modules/metrics/foo-rules.bicep:3).", split},
 	}, {
+		name: "commented-out recording rule in hand-written Bicep is ignored",
+		head: map[string]string{"dev-infrastructure/modules/metrics/foo-rules.bicep": "rules: [\n  // { record: 'foo:bicep:rate5m' }\n]\n", alertsFile: ruleFile(existingAlert, alertRule("FooBicep", "foo:bicep:rate5m > 1"))},
+		want: []string{"PASS (1 alerts checked, 0 record/metric names added in PR)"},
+	}, {
 		name: "recording rule in generated Bicep is ignored",
 		head: map[string]string{"dev-infrastructure/modules/metrics/rules/generatedRecordingRules.bicep": "record: 'foo:generated:rate5m'\n", alertsFile: ruleFile(existingAlert, alertRule("FooGenerated", "foo:generated:rate5m > 1"))},
 		want: []string{"PASS (1 alerts checked, 0 record/metric names added in PR)"},
+	}, {
+		name: "recording rules and alerts of the upstream rule file are skipped",
+		head: map[string]string{
+			"observability/alerts/kubernetesControlPlane-prometheusRule.yaml": ruleFile(
+				recordRule("apiserver_request:burnrate5m", "sum(rate(apiserver_request_total[5m]))"),
+				alertRule("KubeAPIErrorBudgetBurn", "apiserver_request:burnrate5m > 0.1"),
+			),
+			alertsFile: ruleFile(existingAlert, alertRule("FooAPIErrorBudgetBurn", "apiserver_request:burnrate5m > 0.2")),
+		},
+		want: []string{"PASS (1 alerts checked, 0 record/metric names added in PR)"},
+	}, {
+		name: "new alert on an existing kube-state-metrics metric",
+		head: map[string]string{
+			valuesFile: ksmValues("kubeapiserver_available", "deletion_timestamp_seconds"),
+			alertsFile: ruleFile(existingAlert, alertRule("HostedClusterAPIUnavailable", `hostedClusterAPI_kubeapiserver_available{status="False"} == 1`)),
+		},
+		want: []string{"PASS (1 alerts checked, 1 record/metric names added in PR)"},
+	}, {
+		name: "new kube-state-metrics metric and an alert using it",
+		head: map[string]string{
+			valuesFile: ksmValues("kubeapiserver_available", "deletion_timestamp_seconds"),
+			alertsFile: ruleFile(existingAlert, alertRule("userJourneyClusterDeletionStuck", "time() - max by (name, namespace) (hostedClusterAPI_deletion_timestamp_seconds > 0) > 172800")),
+		},
+		wantErr: "1 alert(s)",
+		want: []string{
+			`ERROR: alert "userJourneyClusterDeletionStuck" (observability/alerts/foo-prometheusRule.yaml)`,
+			`uses "hostedClusterAPI_deletion_timestamp_seconds", which is added in this same PR`,
+			"(observability/prometheus/values-mgmt.yaml:18, a kube-state-metrics custom resource metric).",
+			split,
+		},
+	}, {
+		name:    "existing recording rule changed to use a new metric that unchanged alerts use",
+		head:    map[string]string{goFile: newErrorsMetric, recordsFile: ruleFile(recordRule("foo:errors:rate5m", "sum(rate(foo_new_errors_total[5m]))"))},
+		wantErr: "2 alert(s)",
+		want: []string{
+			`ERROR: alert "FooErrorsHigh" (observability/alerts/foo-prometheusRule.yaml)
+       uses recording rule "foo:errors:rate5m",
+       whose expr this PR changes to use "foo_new_errors_total", which is added in this same PR
+       (frontend/pkg/metrics/metrics.go:4).`,
+			`ERROR: alert "FooErrorBudgetBurn" (observability/alerts/foo-slo-prometheusRule.yaml)
+       uses recording rule "foo:errors:ratio_rate1h", which uses "foo:errors:rate5m",
+       whose expr this PR changes to use "foo_new_errors_total", which is added in this same PR
+       (frontend/pkg/metrics/metrics.go:4).`,
+			split,
+		},
+	}, {
+		name: "existing recording rule that no alert uses changed to use a new metric",
+		head: map[string]string{goFile: newErrorsMetric, unusedFile: ruleFile(recordRule("foo:requests:rate5m", "sum(rate(foo_new_errors_total[5m]))"))},
+		want: []string{"PASS (0 alerts checked, 1 record/metric names added in PR)"},
+	}, {
+		name: "existing recording rule changed to use only existing metrics",
+		head: map[string]string{recordsFile: ruleFile(recordRule("foo:errors:rate5m", "sum(rate(foo_errors_total[10m]))"))},
+		want: []string{"PASS (0 alerts checked, 0 record/metric names added in PR)"},
 	}, {
 		name:    "multiple violations are all reported",
 		head:    map[string]string{recordsFile: newRecords, goFile: newGoMetric, alertsFile: ruleFile(existingAlert, alertRule("FooErrorsSpike", "foo:errors:rate1h > 10"), slowAlert)},
@@ -147,6 +279,26 @@ func TestRun(t *testing.T) {
 		name: "whitespace-only expr change is not selected",
 		head: map[string]string{alertsFile: ruleFile(alertRule("FooErrorsHigh", "  foo:errors:rate5m  >   1 "))},
 		want: []string{"PASS (0 alerts checked"},
+	}, {
+		name:    "PrometheusRule that does not parse at HEAD is an error",
+		head:    map[string]string{alertsFile: invalidAlert},
+		wantErr: "observability/alerts/foo-prometheusRule.yaml at HEAD: PrometheusRule does not parse",
+	}, {
+		name:    "PrometheusRule that does not parse at base is an error",
+		base:    map[string]string{alertsFile: invalidAlert},
+		head:    map[string]string{alertsFile: ruleFile(existingAlert)},
+		wantErr: "observability/alerts/foo-prometheusRule.yaml at base: PrometheusRule does not parse",
+	}, {
+		name:    "alert expr that is not PromQL is an error",
+		head:    map[string]string{alertsFile: ruleFile(existingAlert, alertRule("FooBroken", "sum(rate(foo_errors_total[5m]) > 1"))},
+		wantErr: `alert "FooBroken" (observability/alerts/foo-prometheusRule.yaml): expr is not valid PromQL`,
+	}, {
+		name: "Helm template that is not YAML is skipped",
+		head: map[string]string{
+			"observability/prometheus/deploy/templates/rules.yaml": "{{- if .Values.rules }}\napiVersion: monitoring.coreos.com/v1\nkind: PrometheusRule\n{{- end }}\n",
+			alertsFile: ruleFile(existingAlert, alertRule("FooErrorsCritical", "foo:errors:rate5m > 10")),
+		},
+		want: []string{"PASS (1 alerts checked, 0 record/metric names added in PR)"},
 	}, {
 		name: "rehearsal job is skipped",
 		head: violating,
@@ -167,6 +319,11 @@ func TestRun(t *testing.T) {
 		head:    violating,
 		env:     map[string]string{"JOB_TYPE": "presubmit", "PULL_BASE_SHA": "0123abcd"},
 		wantErr: "is not a commit in this clone",
+	}, {
+		name:    "BASE_REF that is not a commit is an error",
+		head:    violating,
+		env:     map[string]string{"BASE_REF": "nope"},
+		wantErr: `BASE_REF "nope" is not a commit in this clone`,
 	}, {
 		name:         "local run without origin/main warns and skips",
 		head:         violating,
@@ -194,18 +351,11 @@ func TestRun(t *testing.T) {
 			if env == nil {
 				env = map[string]string{"BASE_REF": "base"}
 			}
-			head := maps.Clone(baseTree)
-			for file, content := range tc.head {
-				if content == "" {
-					delete(head, file)
-				} else {
-					head[file] = content
-				}
-			}
-			repo := fakeRepo{base: baseTree, head: head, noOriginMain: tc.noOriginMain}
+			base := apply(baseTree, tc.base)
+			repo := fakeRepo{base: base, head: apply(base, tc.head), noOriginMain: tc.noOriginMain}
 
 			var out bytes.Buffer
-			err := Run(&out, repo.git, func(key string) string { return env[key] }, env["BASE_REF"])
+			err := Run(&out, repo.git, func(key string) string { return env[key] })
 			if tc.wantErr == "" {
 				require.NoError(t, err, out.String())
 			} else {
@@ -218,11 +368,103 @@ func TestRun(t *testing.T) {
 	}
 }
 
+func TestMetricNames(t *testing.T) {
+	for _, tc := range []struct {
+		expr string
+		want []string
+	}{
+		{expr: `sum by (operation) (rate(frontend_requests_total{operation="create_nodepool"}[5m])) > 1`, want: []string{"frontend_requests_total"}},
+		{expr: `histogram_quantile(0.99, sum by (le) (rate(foo_latency_seconds_bucket[5m])))`, want: []string{"foo_latency_seconds_bucket"}},
+		{expr: `{__name__="foo:errors:rate1h"} > 10`, want: []string{"foo:errors:rate1h"}},
+		{expr: `count({__name__=~"foo_total|bar_total", job="x"})`, want: []string{"bar_total", "foo_total"}},
+		{expr: `label_replace(up, "dst", "$1", "src", "(new_value)")`, want: []string{"up"}},
+		{expr: `absent(foo_new_total) or count(foo{a="b"}) unless on (cluster) bar offset 5m`, want: []string{"bar", "foo", "foo_new_total"}},
+		{expr: `max_over_time(foo:errors:rate5m[1h:5m]) > 0.1`, want: []string{"foo:errors:rate5m"}},
+	} {
+		t.Run(tc.expr, func(t *testing.T) {
+			got, err := metricNames(tc.expr)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+	_, err := metricNames("sum(rate(foo[5m])")
+	require.Error(t, err)
+}
+
+func TestKSMMetrics(t *testing.T) {
+	for _, tc := range []struct {
+		name, content string
+		want          []ksmMetric
+		wantErr       bool
+	}{{
+		name:    "Helm values with template actions",
+		content: ksmValues("kubeapiserver_available", "deletion_timestamp_seconds"),
+		want:    []ksmMetric{{"hostedClusterAPI_deletion_timestamp_seconds", 18}, {"hostedClusterAPI_kubeapiserver_available", 15}},
+	}, {
+		name: "ConfigMap holding the configuration as a string",
+		content: `apiVersion: v1
+data:
+  config.yaml: |
+    spec:
+      resources:
+      - groupVersionKind:
+          group: operator.openshift.io
+          kind: IngressController
+          version: v1
+        metricNamePrefix: ingresscontroller
+        metrics:
+        - name: "info"
+          each:
+            type: Info
+kind: ConfigMap
+`,
+		want: []ksmMetric{{"ingresscontroller_info", 12}},
+	}, {
+		name:    "no metricNamePrefix",
+		content: "spec:\n  resources:\n  - groupVersionKind: {group: example.com, kind: Foo, version: v1}\n    metrics:\n    - name: foo_ready\n",
+		want:    []ksmMetric{{"kube_customresource_foo_ready", 5}},
+	}, {
+		name:    "empty metricNamePrefix",
+		content: "spec:\n  resources:\n  - groupVersionKind: {group: example.com, kind: Foo, version: v1}\n    metricNamePrefix: \"\"\n    metrics:\n    - name: foo_ready\n",
+		want:    []ksmMetric{{"foo_ready", 6}},
+	}, {
+		name:    "no custom resource state configuration",
+		content: "foo: bar\n",
+	}, {
+		name:    "configuration that does not parse",
+		content: "resources:\n- groupVersionKind: [\n",
+		wantErr: true,
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ksmMetrics(tc.content)
+			require.Equal(t, tc.wantErr, err != nil, "err: %v", err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// apply returns tree with changes on top; "" deletes a file.
+func apply(tree, changes map[string]string) map[string]string {
+	out := maps.Clone(tree)
+	for file, content := range changes {
+		if content == "" {
+			delete(out, file)
+		} else {
+			out[file] = content
+		}
+	}
+	return out
+}
+
 // fakeRepo answers the git commands that Run uses from two in-memory trees,
 // the commit "base" and HEAD.
 type fakeRepo struct {
 	base, head   map[string]string
 	noOriginMain bool
+}
+
+func (r fakeRepo) tree(rev string) map[string]string {
+	return map[string]map[string]string{"base": r.base, "HEAD": r.head}[rev]
 }
 
 func (r fakeRepo) git(args ...string) (string, error) {
@@ -237,59 +479,93 @@ func (r fakeRepo) git(args ...string) (string, error) {
 		}
 	case "show": // show <rev>:<path>
 		rev, file, _ := strings.Cut(args[1], ":")
-		if content, ok := map[string]map[string]string{"base": r.base, "HEAD": r.head}[rev][file]; ok {
+		if content, ok := r.tree(rev)[file]; ok {
 			return content, nil
 		}
 	case "diff":
-		return r.diff(slices.Contains(args, "--name-only")), nil
-	case "grep": // grep <flags> -E <name>|<name>... base -- :/
+		if slices.Contains(args, "--name-status") {
+			return r.nameStatus(), nil
+		}
+		return r.diff(args[slices.Index(args, "--")+1:]), nil
+	case "grep": // grep <flags> -E <name>|<name>... <rev> -- <pathspec>...
+		i := slices.Index(args, "-E")
+		names, rev, pathspecs := strings.Split(args[i+1], "|"), args[i+2], args[i+4:]
+		tree := r.tree(rev)
 		var found []string
-		for _, name := range strings.Split(args[slices.Index(args, "-E")+1], "|") {
-			if inTree(r.base, name) {
-				found = append(found, name)
+		for _, file := range slices.Sorted(maps.Keys(tree)) {
+			if !matches(file, pathspecs) {
+				continue
+			}
+			for _, name := range names {
+				if containsWord(tree[file], name) {
+					found = append(found, name)
+					if slices.Contains(args, "-l") { // grep -l lists <rev>:<file> once
+						found[len(found)-1] = rev + ":" + file
+						break
+					}
+				}
 			}
 		}
-		return strings.Join(found, "\n"), nil
+		slices.Sort(found)
+		return strings.Join(slices.Compact(found), "\n"), nil
 	}
 	return "", fmt.Errorf("fake git cannot run: git %s", strings.Join(args, " "))
 }
 
-// diff renders `git diff --name-only`, or a `git diff -U0 --no-prefix` that
-// adds every HEAD line missing from base as its own hunk.
-func (r fakeRepo) diff(nameOnly bool) string {
+// nameStatus renders `git diff --name-status`.
+func (r fakeRepo) nameStatus() string {
+	var b strings.Builder
+	all := maps.Clone(r.base)
+	maps.Copy(all, r.head)
+	for _, file := range slices.Sorted(maps.Keys(all)) {
+		old, inBase := r.base[file]
+		content, inHead := r.head[file]
+		switch {
+		case !inBase:
+			fmt.Fprintf(&b, "A\t%s\n", file)
+		case !inHead:
+			fmt.Fprintf(&b, "D\t%s\n", file)
+		case old != content:
+			fmt.Fprintf(&b, "M\t%s\n", file)
+		}
+	}
+	return b.String()
+}
+
+// diff renders a `git diff -U0 --no-prefix -- <pathspec>...` that adds every
+// HEAD line missing from base as its own hunk.
+func (r fakeRepo) diff(pathspecs []string) string {
 	var b strings.Builder
 	for _, file := range slices.Sorted(maps.Keys(r.head)) {
 		old, inBase := r.base[file]
-		switch {
-		case inBase && old == r.head[file]:
-		case nameOnly:
-			fmt.Fprintln(&b, file)
-		default:
-			fmt.Fprintf(&b, "diff --git %s %s\n--- %s\n+++ %s\n", file, file, file, file)
-			remaining := map[string]int{}
-			for _, line := range strings.Split(old, "\n") {
-				remaining[line]++
-			}
-			for i, line := range strings.Split(r.head[file], "\n") {
-				if remaining[line] > 0 {
-					remaining[line]--
-				} else {
-					fmt.Fprintf(&b, "@@ -0,0 +%d @@\n+%s\n", i+1, line)
-				}
+		if (inBase && old == r.head[file]) || !matches(file, pathspecs) {
+			continue
+		}
+		fmt.Fprintf(&b, "diff --git %s %s\n--- %s\n+++ %s\n", file, file, file, file)
+		remaining := map[string]int{}
+		for _, line := range strings.Split(old, "\n") {
+			remaining[line]++
+		}
+		for i, line := range strings.Split(r.head[file], "\n") {
+			if remaining[line] > 0 {
+				remaining[line]--
+			} else {
+				fmt.Fprintf(&b, "@@ -0,0 +%d @@\n+%s\n", i+1, line)
 			}
 		}
 	}
 	return b.String()
 }
 
-func inTree(tree map[string]string, word string) bool {
-	re := regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(word) + `($|[^A-Za-z0-9_])`)
-	for _, content := range tree {
-		if re.MatchString(content) {
-			return true
-		}
-	}
-	return false
+// matches reports whether file matches one of the pathspecs that Run uses: :/ or *.<ext>.
+func matches(file string, pathspecs []string) bool {
+	return slices.ContainsFunc(pathspecs, func(pathspec string) bool {
+		return pathspec == ":/" || strings.HasSuffix(file, strings.TrimPrefix(pathspec, "*"))
+	})
+}
+
+func containsWord(content, word string) bool {
+	return regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(word) + `($|[^A-Za-z0-9_])`).MatchString(content)
 }
 
 func TestRunWithGit(t *testing.T) {
@@ -305,17 +581,16 @@ func TestRunWithGit(t *testing.T) {
 		require.NoError(t, err, string(out))
 		return string(out)
 	}
-	writeRules := func(rules ...string) {
+	writeFile := func(file, content string) {
 		t.Helper()
-		file := filepath.Join(dir, alertsFile)
+		file = filepath.Join(dir, file)
 		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o755))
-		require.NoError(t, os.WriteFile(file, []byte(ruleFile(rules...)), 0o644))
+		require.NoError(t, os.WriteFile(file, []byte(content), 0o644))
 	}
-	record := recordRule("foo:errors:rate5m", "sum(rate(foo_errors_total[5m]))")
 	newRecord := recordRule("foo:errors:rate1h", "sum(rate(foo_errors_total[1h]))")
 
 	run("init", "-q")
-	writeRules(record, existingAlert)
+	writeFile(alertsFile, ruleFile(baseRecord, existingAlert))
 	run("add", "-A")
 	run("commit", "-q", "-m", "base")
 	base := strings.TrimSpace(run("rev-parse", "HEAD"))
@@ -323,34 +598,45 @@ func TestRunWithGit(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		rules   []string
+		files   map[string]string // other files to add at HEAD
 		wantErr bool
 		want    []string
 	}{{
 		name:  "alert-only edit",
-		rules: []string{record, alertRule("FooErrorsHigh", "foo:errors:rate5m > 5")},
+		rules: []string{baseRecord, alertRule("FooErrorsHigh", "foo:errors:rate5m > 5")},
 		want:  []string{"PASS (1 alerts checked, 0 record/metric names added in PR)"},
 	}, {
 		name:    "new recording rule and an alert using it",
-		rules:   []string{record, existingAlert, newRecord, alertRule("FooErrorsSpike", "foo:errors:rate1h > 10")},
+		rules:   []string{baseRecord, existingAlert, newRecord, alertRule("FooErrorsSpike", "foo:errors:rate1h > 10")},
 		wantErr: true,
 		want:    []string{`alert "FooErrorsSpike"`, `uses "foo:errors:rate1h"`, "(observability/alerts/foo-prometheusRule.yaml:13).", split},
 	}, {
 		name:  "new recording rule only",
-		rules: []string{record, existingAlert, newRecord},
+		rules: []string{baseRecord, existingAlert, newRecord},
 		want:  []string{"PASS (0 alerts checked, 1 record/metric names added in PR)"},
+	}, {
+		name:    "existing recording rule changed to use a new Go metric that an existing alert uses",
+		rules:   []string{recordRule("foo:errors:rate5m", "sum(rate(foo_new_errors_total[5m]))"), existingAlert},
+		files:   map[string]string{goFile: newErrorsMetric},
+		wantErr: true,
+		want:    []string{`alert "FooErrorsHigh"`, `uses recording rule "foo:errors:rate5m"`, `to use "foo_new_errors_total"`, "(frontend/pkg/metrics/metrics.go:4).", split},
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Not "head": on case-insensitive filesystems (macOS APFS) a
 			// branch named "head" collides with the HEAD symref and makes
 			// every git command warn "refname 'HEAD' is ambiguous".
 			run("checkout", "-q", "-B", "pr-branch", base)
-			writeRules(tc.rules...)
-			run("commit", "-q", "-am", tc.name)
+			writeFile(alertsFile, ruleFile(tc.rules...))
+			for file, content := range tc.files {
+				writeFile(file, content)
+			}
+			run("add", "-A")
+			run("commit", "-q", "-m", tc.name)
 
 			git, err := ExecGit(dir)
 			require.NoError(t, err)
 			var out bytes.Buffer
-			err = Run(&out, git, func(string) string { return "" }, base)
+			err = Run(&out, git, func(key string) string { return map[string]string{"BASE_REF": base}[key] })
 			require.Equal(t, tc.wantErr, err != nil, "err: %v\noutput:\n%s", err, out.String())
 			for _, want := range tc.want {
 				require.Contains(t, out.String(), want)

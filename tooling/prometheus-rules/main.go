@@ -36,20 +36,18 @@ func main() {
 	var correlationMap bool
 	var preserveAggregationLabels string
 	var verifyAlertMetrics bool
-	var baseRef string
 
 	flag.CommandLine.StringVar(&configFilePath, "config-file", "", "Path to configuration")
 	flag.CommandLine.StringVar(&promtoolPath, "promtool-path", "promtool", "Path to promtool binary ")
 	flag.CommandLine.BoolVar(&correlationMap, "correlation-map", false, "Output a YAML correlation map instead of generating Bicep")
 	flag.CommandLine.StringVar(&preserveAggregationLabels, "preserve-aggregation-labels", "region", "Comma-separated labels that must survive every aggregation in a rule's PromQL")
-	flag.CommandLine.BoolVar(&verifyAlertMetrics, "verify-alert-metrics", false, "Fail if an alert added or changed since the base commit uses a recording rule or metric added since the base commit")
-	flag.CommandLine.StringVar(&baseRef, "base-ref", os.Getenv("BASE_REF"), "Base commit for --verify-alert-metrics (default $BASE_REF, else PULL_BASE_SHA in Prow presubmits, else the merge base with origin/main)")
+	flag.CommandLine.BoolVar(&verifyAlertMetrics, "verify-alert-metrics", false, "Fail if an alert uses a recording rule or metric added since the base commit: $BASE_REF, else PULL_BASE_SHA in Prow presubmits, else the merge base with origin/main (see docs/alerts.md)")
 	flag.Parse()
 
 	if verifyAlertMetrics {
 		git, err := samepr.ExecGit(".")
 		if err == nil {
-			err = samepr.Run(os.Stdout, git, os.Getenv, baseRef)
+			err = samepr.Run(os.Stdout, git, os.Getenv)
 		}
 		if err != nil {
 			logrus.WithError(err).Fatal("alert metric check failed")
