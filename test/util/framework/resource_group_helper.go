@@ -161,6 +161,13 @@ type NodeEffectiveDefaultRoute struct {
 	NextHopType string
 	// NextHopIPAddresses is populated for VirtualAppliance next hops.
 	NextHopIPAddresses []string
+	// State is the armnetwork EffectiveRouteState value: "Active" or "Invalid".
+	State string
+	// AllDefaultRoutes renders every 0.0.0.0/0 route Azure returned, so a failed
+	// assertion reports the whole picture instead of just the one route that was
+	// selected. Azure keeps the overridden built-in route in the response rather
+	// than dropping it, so this is routinely longer than one entry.
+	AllDefaultRoutes []string
 }
 
 // GetNodeEffectiveDefaultRoute reads the effective route table of the first NIC
@@ -222,6 +229,12 @@ func GetNodeEffectiveDefaultRoute(ctx context.Context, tc interface {
 		return NodeEffectiveDefaultRoute{}, fmt.Errorf("failed to read effective route table for NIC %q: %w", nicName, err)
 	}
 
+	// Azure returns every 0.0.0.0/0 route, not just the one that wins. When a route
+	// table overrides the built-in default, the response holds both the user route
+	// (State "Active") and the built-in one (State "Invalid"). Selecting by position
+	// would therefore report "Default" on a correctly-routed NIC, so select on State
+	// and keep the rest for diagnostics.
+	var candidates []NodeEffectiveDefaultRoute
 	for _, route := range result.Value {
 		if route == nil {
 			continue
@@ -243,13 +256,36 @@ func GetNodeEffectiveDefaultRoute(ctx context.Context, tc interface {
 		if route.NextHopType != nil {
 			effective.NextHopType = string(*route.NextHopType)
 		}
+		if route.State != nil {
+			effective.State = string(*route.State)
+		}
 		for _, hop := range route.NextHopIPAddress {
 			if hop != nil {
 				effective.NextHopIPAddresses = append(effective.NextHopIPAddresses, *hop)
 			}
 		}
-		return effective, nil
+		candidates = append(candidates, effective)
+	}
+	if len(candidates) == 0 {
+		return NodeEffectiveDefaultRoute{}, fmt.Errorf("no 0.0.0.0/0 route found in the effective route table of NIC %q in %q", nicName, managedResourceGroup)
 	}
 
-	return NodeEffectiveDefaultRoute{}, fmt.Errorf("no 0.0.0.0/0 route found in the effective route table of NIC %q in %q", nicName, managedResourceGroup)
+	summary := make([]string, 0, len(candidates))
+	for _, c := range candidates {
+		summary = append(summary, fmt.Sprintf("{source=%s state=%s nextHopType=%s nextHopIPs=%v}",
+			c.Source, c.State, c.NextHopType, c.NextHopIPAddresses))
+	}
+
+	// Fall through to the first candidate when nothing is Active so the caller's
+	// assertion fails against real data, with the full set attached, rather than
+	// against a zero value.
+	selected := candidates[0]
+	for _, c := range candidates {
+		if c.State == string(armnetwork.EffectiveRouteStateActive) {
+			selected = c
+			break
+		}
+	}
+	selected.AllDefaultRoutes = summary
+	return selected, nil
 }

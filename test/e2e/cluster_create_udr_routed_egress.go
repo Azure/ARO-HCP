@@ -267,12 +267,18 @@ var _ = Describe("Customer", func() {
 			Expect(err).NotTo(HaveOccurred(), "failed to read the effective default route on a node NIC in managed resource group %q", clusterParams.ManagedResourceGroupName)
 			GinkgoLogr.Info("Observed effective default route on node NIC",
 				"nic", effectiveRoute.NICName, "source", effectiveRoute.Source,
-				"nextHopType", effectiveRoute.NextHopType, "nextHopIPs", effectiveRoute.NextHopIPAddresses)
+				"state", effectiveRoute.State, "nextHopType", effectiveRoute.NextHopType,
+				"nextHopIPs", effectiveRoute.NextHopIPAddresses,
+				"allDefaultRoutes", effectiveRoute.AllDefaultRoutes)
+			Expect(effectiveRoute.State).To(Equal("Active"),
+				"node NIC %q has no Active 0.0.0.0/0 route; all 0.0.0.0/0 routes Azure returned: %v",
+				effectiveRoute.NICName, effectiveRoute.AllDefaultRoutes)
 			Expect(effectiveRoute.Source).To(Equal("User"),
-				"node NIC %q resolved 0.0.0.0/0 from source %q, expected %q — a Default source means the user-defined route is not in effect and the cluster is using Azure's built-in routing",
-				effectiveRoute.NICName, effectiveRoute.Source, "User")
+				"node NIC %q resolved 0.0.0.0/0 from source %q, expected %q — a Default source means the user-defined route is not in effect and the cluster is using Azure's built-in routing; all 0.0.0.0/0 routes Azure returned: %v",
+				effectiveRoute.NICName, effectiveRoute.Source, "User", effectiveRoute.AllDefaultRoutes)
 			Expect(effectiveRoute.NextHopType).To(Equal("VirtualAppliance"),
-				"node NIC %q resolved 0.0.0.0/0 to next hop type %q, expected VirtualAppliance", effectiveRoute.NICName, effectiveRoute.NextHopType)
+				"node NIC %q resolved 0.0.0.0/0 to next hop type %q, expected VirtualAppliance; all 0.0.0.0/0 routes Azure returned: %v",
+				effectiveRoute.NICName, effectiveRoute.NextHopType, effectiveRoute.AllDefaultRoutes)
 			Expect(effectiveRoute.NextHopIPAddresses).To(ContainElement(clusterParams.UdrApplianceNextHopIP),
 				"node NIC %q resolved 0.0.0.0/0 to next hops %v, expected it to include the appliance address %q",
 				effectiveRoute.NICName, effectiveRoute.NextHopIPAddresses, clusterParams.UdrApplianceNextHopIP)

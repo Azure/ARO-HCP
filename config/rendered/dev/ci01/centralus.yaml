@@ -509,7 +509,7 @@ hcpRecovery:
 hypershift:
   additionalInstallArg: --enable-cpo-overrides --disable-capi-migration
   image:
-    digest: sha256:88872582a55fd7ce34b7333840b2f2d308e44213fcf0314b1a34a7c52a9b4c22
+    digest: sha256:454bbe4e1b530adcbfcd46af22251033d964126e6767b94759f11546aef0c065
     registry: arohcpsvcdev.azurecr.io
     repository: test-twolff-hypershift-operator
   limitClusterSizes: true
