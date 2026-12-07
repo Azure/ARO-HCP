@@ -49,10 +49,8 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 	integrationQuery := fmt.Sprintf(`labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.RequireNothing[0], labels.DevelopmentOnly[0], labels.StageAndProdOnly[0], labels.HypershiftPresubmit[0], labels.ExpectFailureLabelPrefix)
 	integrationTestTimeout := 150 * time.Minute
 	ext.AddSuite(e.Suite{
-		Name: "integration/parallel",
-		Qualifiers: []string{
-			fastTestsOnly(integrationQuery),
-		},
+		Name:       "integration/parallel",
+		Qualifiers: []string{integrationQuery},
 		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
 		// Ordinary suites opt in to the acquired lease count unless the user overrides it.
 		Parallelism:   workers.resolve(24, true),
@@ -72,10 +70,8 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 	stageQuery := fmt.Sprintf(`labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.RequireNothing[0], labels.IntegrationOnly[0], labels.DevelopmentOnly[0], labels.HypershiftPresubmit[0], labels.ExpectFailureLabelPrefix)
 	stageTestTimeout := 150 * time.Minute
 	ext.AddSuite(e.Suite{
-		Name: "stage/parallel",
-		Qualifiers: []string{
-			fastTestsOnly(stageQuery),
-		},
+		Name:       "stage/parallel",
+		Qualifiers: []string{stageQuery},
 		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
 		// Ordinary suites opt in to the acquired lease count unless the user overrides it.
 		Parallelism:   workers.resolve(34, true),
@@ -94,10 +90,8 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 	prodQuery := fmt.Sprintf(`labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.RequireNothing[0], labels.IntegrationOnly[0], labels.DevelopmentOnly[0], labels.HypershiftPresubmit[0], labels.ExpectFailureLabelPrefix)
 	prodTestTimeout := 150 * time.Minute
 	ext.AddSuite(e.Suite{
-		Name: "prod/parallel",
-		Qualifiers: []string{
-			fastTestsOnly(prodQuery),
-		},
+		Name:       "prod/parallel",
+		Qualifiers: []string{prodQuery},
 		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
 		// Ordinary suites opt in to the acquired lease count unless the user overrides it.
 		Parallelism:   workers.resolve(19, true),
