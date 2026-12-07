@@ -231,12 +231,20 @@ resourceGroups:
     # first-time region rollout this can also fail with the ARM RP
     # propagation-lag variants seen elsewhere in this repo (e.g. shortly after
     # rpRegistration completes for a brand new subscription). See AROSLSRE-1708.
+    # The RequestTimeout tokens cover the Cosmos DB account-create timeout
+    # (ARO-30635): ARM reports the deployment terminally Failed inside a 200
+    # body, and the Cosmos RP rejects same-name re-creation while the failed
+    # account exists, so the retry only recovers because templatize deletes
+    # the failed account first (deleteFailedArmResourcesOnRetry in
+    # config/config.yaml).
     automatedRetry:
       errorContainsAny:
       - "Internal error"
       - "InternalServerError"
       - "Internal server error"
       - "500 Internal Server Error"
+      - "RequestTimeout"
+      - "exceeded maximum alloted time"
       maximumRetryCount: 4
       durationBetweenRetries: 2m
     variables:

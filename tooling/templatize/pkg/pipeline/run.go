@@ -940,6 +940,10 @@ func executeNode(logger logr.Logger, executor Executor, graphCtx *graph.Graph, n
 			runCount++
 			if shouldRetryError(step, stepRunErr) {
 				logger.Info("Retrying step", "step", step.StepName(), "error", stepErrorForReporting(step, stepRunErr, subscriptionID).Error())
+				// The retry re-submits the deployment, which some resource providers
+				// reject while a failed instance of a resource still exists; configured
+				// failed resources are deleted first (ARO-30635).
+				deleteFailedARMResourcesBeforeRetry(ctx, logger, step, details, node, options)
 				duration, err := time.ParseDuration(step.AutomatedRetries().DurationBetweenRetries)
 				if err != nil {
 					return nil, 0, fmt.Errorf("failed to parse duration between retries: %w", err)

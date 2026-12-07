@@ -4132,6 +4132,15 @@
       "type": "boolean",
       "description": "Whether automation account runs in dry-run mode"
     },
+    "deleteFailedArmResourcesOnRetry": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[^/\\s]+/[^/\\s]+$"
+      },
+      "uniqueItems": true,
+      "description": "Resource types (provider/type, e.g. Microsoft.DocumentDB/databaseAccounts) whose terminally-Failed creations templatize deletes before an ARM step's automatedRetry re-submits its deployment, so the retry can recreate them. Only resources created by the failed attempt's Create operations are eligible; an empty list disables the mechanism. Read by templatize only, never by EV2 rollouts."
+    },
     "entraAppOwnerIds": {
       "$ref": "#/definitions/csv",
       "description": "Owner IDs for Entra application registrations. Replaces nested ownerIds in entraApplication objects."

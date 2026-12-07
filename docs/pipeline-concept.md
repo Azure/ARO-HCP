@@ -286,6 +286,19 @@ Both `cluster-create` steps also retry `waiting for deployment aks-cluster-creat
 
 Both steps also retry `OverconstrainedZonalAllocationRequest` and `ZonalAllocationFailed`, transient Azure capacity failures for their zone-pinned node pools. In the recorded failure, `OverconstrainedZonalAllocationRequest` appears in the failing operation's `statusMessage` and the nested `DeploymentFailed` body; `ZonalAllocationFailed` is the broader Compute allocation code matched for the same failure class. Both are exact ARM error-code identifiers rather than generic phrases, so a match means ARM reported that code for an operation in the deployment. `errorContainsAny` ORs substrings and cannot also require `DeploymentFailed`; the bare code is the form that survives the JSON escaping in both carriers, so a false match only costs the step's retries. Stage fail-fast rendering retains these matches but pins the policy to one retry after one minute instead of the retry budget configured here (see [Retrying via EV2's automatedRetry](ci/ev2-retry-catcher.md#4-retrying-via-ev2s-automatedretry-sdp-pipelines--aro-hcp)); `honorRetryBudgetWhenFailingFast: true` keeps the configured budget in fail-fast stages.
 
+#### Deleting failed ARM resources before a retry
+
+For ARM steps, a retry re-submits the deployment under a fresh deployment name. Some resource providers reject same-name re-creation while a failed instance of the resource still exists - Cosmos DB `databaseAccounts` answers the re-PUT with a `BadRequest` demanding the previous instance be deleted first (ARO-30635) - so for those types the re-submission alone can never recover. When a resource type is listed under `deleteFailedArmResourcesOnRetry` in the [configuration](configuration.md), templatize deletes the failed instance after the retry decision and before the wait between retries, so the re-submitted deployment recreates it.
+
+The mechanism is deliberately narrow:
+
+- Only resources created by the failed attempt's own `Create` operations are eligible, and only when the operation ended in terminal `Failed` state
+- Each resource is re-checked live before deletion and left in place unless it still exists and still reports `Failed`
+- Deletion is best-effort and bounded: a resource that fails to delete is logged and the retry still runs, exactly as it would without the mechanism
+- The list is an operator decision per environment - deleting a failed creation of a type is only safe where that type's failed instances hold nothing worth keeping
+
+EV2 rollouts never execute this: it is a templatize behavior, read only where templatize runs pipelines (DEV CI and personal environments).
+
 ### Step execution context
 
 All steps share a common execution context:
