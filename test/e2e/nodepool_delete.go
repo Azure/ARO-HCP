@@ -136,8 +136,8 @@ var _ = Describe("Customer", func() {
 
 			By("verifying initial nodes count and ready status")
 			totalNodeCount := mainNodeCount + deletableNodeCount
-			Expect(verifiers.VerifyNodeCount(customerClusterName, totalNodeCount).Verify(ctx, adminRESTConfig)).To(Succeed(), "failed to verify initial node count of %d", totalNodeCount)
-			Expect(verifiers.VerifyNodesReady().Verify(ctx, adminRESTConfig)).To(Succeed(), "failed to verify all nodes are ready after initial creation")
+			err = verifiers.VerifyAll(ctx, adminRESTConfig, verifiers.VerifyNodeCount(customerClusterName, totalNodeCount), verifiers.VerifyNodesReady())
+			Expect(err).NotTo(HaveOccurred(), "failed to verify node count of %d and ready status after initial creation", totalNodeCount)
 
 			nodePoolsClient := tc.Get20260901ClientFactoryOrDie(ctx).NewNodePoolsClient()
 
@@ -152,8 +152,8 @@ var _ = Describe("Customer", func() {
 
 			By("verifying nodes count and ready status after nodepool deletion")
 			totalNodeCount = mainNodeCount
-			Expect(verifiers.VerifyNodeCount(customerClusterName, totalNodeCount).Verify(ctx, adminRESTConfig)).To(Succeed(), "failed to verify node count of %d after deleting nodepool", totalNodeCount)
-			Expect(verifiers.VerifyNodesReady().Verify(ctx, adminRESTConfig)).To(Succeed(), "failed to verify all nodes are ready after nodepool deletion")
+			err = verifiers.VerifyAll(ctx, adminRESTConfig, verifiers.VerifyNodeCount(customerClusterName, totalNodeCount), verifiers.VerifyNodesReady())
+			Expect(err).NotTo(HaveOccurred(), "failed to verify node count of %d and ready status after nodepool deletion", totalNodeCount)
 
 			By("verifying all remaining nodes belong to the main nodepool")
 			Expect(verifiers.VerifyAllNodesFromNodePool(customerNodePoolName).Verify(ctx, adminRESTConfig)).To(Succeed(), "failed to verify all nodes belong to nodepool %s", customerNodePoolName)
