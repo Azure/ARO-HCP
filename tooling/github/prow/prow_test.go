@@ -994,13 +994,13 @@ func TestMalformedDurableRecoveryMetadataCannotBuyAnotherAttempt(t *testing.T) {
 			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, head, otherHead, 1) })
 		}},
 		{"unknown version", func(t *testing.T, body string) string {
-			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, `"v":1`, `"v":2`, 1) })
+			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, `"v":2`, `"v":3`, 1) })
 		}},
 		{"duplicate JSON field", func(t *testing.T, body string) string {
-			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, `"v":1`, `"v":1,"v":1`, 1) })
+			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, `"v":2`, `"v":2,"v":2`, 1) })
 		}},
 		{"unknown JSON field", func(t *testing.T, body string) string {
-			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, `"v":1`, `"unknown":true,"v":1`, 1) })
+			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, `"v":2`, `"unknown":true,"v":2`, 1) })
 		}},
 		{"missing baseline", func(t *testing.T, body string) string {
 			return rewriteRecoveryMetadata(t, body, func(payload string) string {
@@ -1133,5 +1133,77 @@ func TestUntrustedRecoveryPayloadCannotSupplyObservationBaseline(t *testing.T) {
 	receipt, err := c.Observe(ctx, result, time.Millisecond)
 	if !errors.Is(err, context.DeadlineExceeded) || receipt.Outcome != "indeterminate" {
 		t.Fatalf("untrusted original baseline proved execution: receipt=%+v err=%v", receipt, err)
+	}
+}
+
+// TestReleaseHoldMatchesRequiredStatusCaseInsensitively covers mixed-case contexts.
+func TestReleaseHoldMatchesRequiredStatusCaseInsensitively(t *testing.T) {
+	const later = "2026-11-19T13:00:00Z"
+	for _, contexts := range [][2]string{{"CI/PROW/E2E", "ci/prow/e2e"}, {"ci/prow/e2e", "CI/PROW/E2E"}} {
+		s := fixture()
+		s.snapshot.Statuses = []github.Status{
+			{ID: 1, Context: contexts[0], State: "failure", CreatedAt: stamp},
+			{ID: 2, Context: contexts[1], State: "success", CreatedAt: later},
+		}
+		c := client(t, s)
+		if _, err := c.ReleaseHold(context.Background(), holdRequest()); err != nil {
+			t.Fatalf("ReleaseHold() error = %v", err)
+		}
+		if s.writes != 1 {
+			t.Fatalf("writes = %d", s.writes)
+		}
+	}
+}
+
+// TestCaseDistinctCheckRequirementsAreNotDoubleSatisfied covers ambiguous configurations.
+func TestCaseDistinctCheckRequirementsAreNotDoubleSatisfied(t *testing.T) {
+	s := fixture()
+	s.snapshot.Statuses = nil
+	s.snapshot.Checks = []github.Check{{ID: 1, Name: "ci/prow/e2e", HeadSHA: head, Status: "completed", Conclusion: "success", DetailsURL: newRunURL}}
+	cfg := config()
+	cfg.RequiredChecks = []string{"CI/PROW/E2E", "ci/prow/e2e"}
+	c := clientWithConfig(t, s, cfg)
+	if _, err := c.ReleaseHold(context.Background(), holdRequest()); err == nil || s.writes != 0 {
+		t.Fatalf("err=%v writes=%d", err, s.writes)
+	}
+}
+
+// TestCollidingStatusAndCheckDoNotMaskFailure covers case-colliding required evidence.
+func TestCollidingStatusAndCheckDoNotMaskFailure(t *testing.T) {
+	s := fixture()
+	s.snapshot.Statuses = []github.Status{{ID: 1, Context: "CI/PROW/E2E", State: "failure", CreatedAt: stamp}}
+	s.snapshot.Checks = []github.Check{{ID: 2, Name: "ci/prow/e2e", HeadSHA: head, Status: "completed", Conclusion: "success", DetailsURL: newRunURL}}
+	cfg := config()
+	cfg.RequiredChecks = []string{"CI/PROW/E2E", "ci/prow/e2e"}
+	c := clientWithConfig(t, s, cfg)
+	if _, err := c.ReleaseHold(context.Background(), holdRequest()); err == nil || s.writes != 0 {
+		t.Fatalf("err=%v writes=%d", err, s.writes)
+	}
+}
+
+// TestRetestMatchesCollidingFailingStatus covers retest with passing check and failing status.
+func TestRetestMatchesCollidingFailingStatus(t *testing.T) {
+	s := fixture()
+	s.snapshot.Statuses = []github.Status{{ID: 1, Context: "CI/PROW/E2E", State: "failure", CreatedAt: stamp, TargetURL: failureURL}}
+	s.snapshot.Checks = []github.Check{{ID: 2, Name: "ci/prow/e2e", HeadSHA: head, Status: "completed", Conclusion: "success", DetailsURL: newRunURL}}
+	cfg := config()
+	cfg.RequiredChecks = []string{"ci/prow/e2e"}
+	c := clientWithConfig(t, s, cfg)
+	result, err := c.Retest(context.Background(), retestRequest())
+	if err != nil || s.writes != 1 || result.Receipt.Outcome != "requested" {
+		t.Fatalf("result=%+v err=%v writes=%d", result, err, s.writes)
+	}
+}
+
+// TestReleaseAfterRecoveryComment covers a multi-command recovery cancel.
+func TestReleaseAfterRecoveryComment(t *testing.T) {
+	s := fixture()
+	s.snapshot.Comments = []github.Comment{
+		{ID: 1, Author: "automation[bot]", Body: "/hold cancel\n/retest-required\n\nReason: recovered", CreatedAt: "2026-11-19T11:00:00Z", UpdatedAt: "2026-11-19T11:00:00Z"},
+		{ID: 2, Author: "merge[bot]", Body: "/hold\n\nRevision " + head + " was retested 3 times: holding", CreatedAt: stamp, UpdatedAt: stamp},
+	}
+	c := client(t, s)
+	if _, err := c.ReleaseHold(context.Background(), holdRequest()); err != nil || s.writes != 1 {
+		t.Fatalf("err=%v writes=%d", err, s.writes)
 	}
 }

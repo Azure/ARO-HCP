@@ -24,6 +24,7 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/model"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
+	"github.com/Azure/ARO-HCP/tooling/github/prow"
 )
 
 // MaintenanceCommenter is the sole write capability used by hold maintenance.
@@ -66,6 +67,7 @@ func (e *Engine) ExecuteMaintenance(ctx context.Context, action MaintenanceActio
 		return decision, 0, ErrNoForge
 	}
 	body := ""
+	releaseWithGuard := false
 	for range reads {
 		snapshot, err := e.deps.Forge.Snapshot(ctx, action.Number, action.Head)
 		if err != nil {
@@ -94,6 +96,10 @@ func (e *Engine) ExecuteMaintenance(ctx context.Context, action MaintenanceActio
 		case "release-hold":
 			if len(decision.ReleaseBlockers) > 0 {
 				return decision, 0, errors.New(strings.Join(decision.ReleaseBlockers, "; "))
+			}
+			if e.deps.HoldReleaser != nil {
+				releaseWithGuard = true
+				continue
 			}
 			body = "/hold cancel"
 		case "recover-retry":
@@ -125,6 +131,37 @@ func (e *Engine) ExecuteMaintenance(ctx context.Context, action MaintenanceActio
 			}
 			body = fmt.Sprintf("Validated compiler regeneration from %s to %s.\n\n/hold cancel", action.PreviousHead, action.Head)
 		}
+	}
+	if releaseWithGuard {
+		result, err := e.deps.HoldReleaser.ReleaseHold(ctx, prow.HoldRequest{
+			Number:       action.Number,
+			ExpectedHead: action.Head,
+			Reason:       "maintenance release-hold: required CI is green and the hold is a proven retry hold",
+		})
+		if err != nil {
+			return decision, 0, err
+		}
+		if result.Receipt.CommentID <= 0 {
+			decision.CanReleaseHold = false
+			switch {
+			case strings.Contains(result.Detail, "already pending"):
+				decision.ReleaseStatus = policy.ReleaseCancelPend
+			case strings.Contains(result.Detail, "hold label is absent"):
+				decision.ReleaseStatus = policy.ReleaseNotHeld
+				decision.Held = false
+				decision.ActiveHolds = nil
+				decision.CanRecoverRetry = false
+			default:
+				decision.ReleaseStatus = policy.ReleaseBlocked
+				decision.ReleaseBlockers = append(decision.ReleaseBlockers, "hold guard: "+result.Detail)
+			}
+			decision.AllowedActions = policy.AllowedActions(decision)
+			decision.Action, decision.ActionReason = policy.DecideAction(decision)
+			return decision, 0, nil
+		}
+		decision.ReleaseStatus = "cancel-requested"
+		decision.CanReleaseHold = false
+		return decision, result.Receipt.CommentID, nil
 	}
 	if writer == nil {
 		return decision, 0, errors.New("maintenance comment writer is unavailable")

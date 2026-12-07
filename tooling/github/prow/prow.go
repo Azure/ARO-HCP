@@ -70,6 +70,9 @@ type Client struct {
 	config Config
 }
 
+// ErrNotEligible reports a hold the guard refuses to release from evidence.
+var ErrNotEligible = errors.New("hold is not eligible for release")
+
 // HoldRequest identifies a held proposal and explains the requested release.
 type HoldRequest struct {
 	Number       int
@@ -166,7 +169,7 @@ func (c *Client) ReleaseHold(ctx context.Context, request HoldRequest) (Result, 
 	}
 	pending, err := c.releaseEligible(snapshot)
 	if err != nil {
-		return Result{}, err
+		return Result{}, fmt.Errorf("%w: %w", ErrNotEligible, err)
 	}
 	if pending {
 		return c.noAction(request.Number, request.ExpectedHead, "hold cancellation is already pending"), nil
@@ -240,8 +243,7 @@ func (c *Client) Observe(ctx context.Context, result Result, interval time.Durat
 				return receipt, err
 			}
 			for _, run := range runs(snapshot) {
-				target := run.name + "\x00" + run.job
-				if result.targets[target] && !result.baseline[run.identity] {
+				if targetMatchesRun(result.targets, run) && !result.baseline[run.identity] {
 					observed = true
 				}
 			}

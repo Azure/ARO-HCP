@@ -23,14 +23,12 @@ import (
 	"time"
 
 	github "github.com/Azure/ARO-HCP/tooling/github"
+	"github.com/Azure/ARO-HCP/tooling/github/eligibility"
 )
 
 var (
-	holdCommand   = regexp.MustCompile(`(?im)^/hold(?:[ \t].*)?$`)
-	cancelCommand = regexp.MustCompile(`(?im)^/(?:remove-hold|hold[ \t]+cancel|unhold)(?:[ \t].*)?$`)
-	retryHold     = regexp.MustCompile(`^/hold\s*\n\s*\nRevision ([0-9a-f]{40}) was retested ([1-9][0-9]*) times: holding\s*$`)
-	commandLine   = regexp.MustCompile(`(?m)^[ \t]*/[^\r\n]*`)
-	prowRun       = regexp.MustCompile(`^https://prow\.ci\.openshift\.org/view/gs/([a-z0-9][a-z0-9._-]{1,61}[a-z0-9])/((?:pr-logs/pull/[A-Za-z0-9][A-Za-z0-9_.-]*/[1-9][0-9]*|logs)/([A-Za-z0-9][A-Za-z0-9_.-]*)/([1-9][0-9]*))/?$`)
+	commandLine = regexp.MustCompile(`(?m)^[ \t]*/[^\r\n]*`)
+	prowRun     = regexp.MustCompile(`^https://prow\.ci\.openshift\.org/view/gs/([a-z0-9][a-z0-9._-]{1,61}[a-z0-9])/((?:pr-logs/pull/[A-Za-z0-9][A-Za-z0-9_.-]*/[1-9][0-9]*|logs)/([A-Za-z0-9][A-Za-z0-9_.-]*)/([1-9][0-9]*))/?$`)
 )
 
 // Parses complete timestamps and rejects edits to command-bearing metadata.
@@ -78,46 +76,40 @@ func orderedComments(comments []github.Comment) ([]github.Comment, error) {
 }
 
 // Replays hold ownership and validates the latest controller label transition.
-// This is deliberately limited to provenance, not a repository policy engine.
+// Hold classification lives in tooling/github/eligibility; this guard adds the
+// prow-specific command-line and CI checks.
 func (c *Client) releaseEligible(snapshot github.Snapshot) (bool, error) {
 	ordered, err := orderedComments(snapshot.Comments)
 	if err != nil {
 		return false, err
 	}
-	type hold struct {
-		author string
-		retry  bool
-	}
-	var active []hold
-	pending := false
 	for _, comment := range ordered {
-		cancel := cancelCommand.MatchString(comment.Body)
-		holds := holdCommand.MatchString(comment.Body)
-		if !cancel && !holds {
+		if _, ok := eligibility.CommandKind(comment.Body); !ok {
 			continue
 		}
-		if comment.Author == "" || unedited(comment) != nil || len(commandLine.FindAllString(comment.Body, -1)) != 1 {
+		holdCommands := 0
+		for _, line := range strings.Split(comment.Body, "\n") {
+			if _, ok := eligibility.CommandKind(line); ok {
+				holdCommands++
+			}
+		}
+		if comment.Author == "" || unedited(comment) != nil || holdCommands != 1 {
 			return false, errors.New("hold command metadata is edited, missing or ambiguous")
 		}
-		if cancel {
-			remaining := active[:0]
-			for _, existing := range active {
-				botCancel := existing.retry && (comment.Author == c.config.Actors.Writer || contains(c.config.Actors.RetryBots, comment.Author))
-				if existing.author == comment.Author || botCancel {
-					pending = pending || botCancel
-					continue
-				}
-				if existing.retry {
-					return false, errors.New("untrusted cross-author cancellation may already be pending")
-				}
-				remaining = append(remaining, existing)
-			}
-			active = remaining
-			continue
-		}
-		match := retryHold.FindStringSubmatch(comment.Body)
-		known := match != nil && contains(c.config.Actors.RetryBots, comment.Author) && contains(snapshot.Commits, match[1])
-		active = append(active, hold{author: comment.Author, retry: known})
+	}
+	commits := make(map[string]bool, len(snapshot.Commits))
+	for _, sha := range snapshot.Commits {
+		commits[sha] = true
+	}
+	actors := eligibility.Actors{
+		Writer:      c.config.Actors.Writer,
+		RetryBots:   c.config.Actors.RetryBots,
+		Controllers: c.config.Actors.Controllers,
+		Strict:      true,
+	}
+	active, pending, err := eligibility.ActiveHoldsWithActors(ordered, commits, actors)
+	if err != nil {
+		return false, err
 	}
 	if len(active) == 0 && pending {
 		return true, nil
@@ -125,35 +117,28 @@ func (c *Client) releaseEligible(snapshot github.Snapshot) (bool, error) {
 	if len(active) == 0 {
 		return false, errors.New("hold label has no active command provenance")
 	}
-	for _, existing := range active {
-		if !existing.retry {
+	for _, hold := range active {
+		if hold.Kind != "retry-exhaustion" {
 			return false, errors.New("human, unknown or unexplained hold cannot be released")
 		}
 	}
-	var latest github.HoldEvent
-	var latestTime time.Time
-	seen := map[int]github.HoldEvent{}
-	for _, event := range snapshot.HoldEvents {
-		if prior, ok := seen[event.ID]; ok && prior != event {
-			return false, errors.New("conflicting hold-label events")
-		}
-		seen[event.ID] = event
-		created, err := time.Parse(time.RFC3339, event.CreatedAt)
-		if err != nil || event.ID <= 0 || event.Actor == "" || (event.Event != "labeled" && event.Event != "unlabeled") {
-			return false, errors.New("hold-label provenance is incomplete")
-		}
-		if latest.ID == 0 || created.After(latestTime) || (created.Equal(latestTime) && event.ID > latest.ID) {
-			latest, latestTime = event, created
-		}
+	trusted, err := eligibility.TrustedHoldLabelWithActors(snapshot.HoldEvents, actors)
+	if err != nil {
+		return false, err
 	}
-	if latest.Event != "labeled" || !contains(c.config.Actors.Controllers, latest.Actor) {
+	if !trusted {
 		return false, errors.New("hold label was not applied by a trusted controller")
 	}
 	states, err := c.ci(snapshot)
 	if err != nil {
 		return false, err
 	}
-	for _, state := range states {
+	for _, state := range states.statuses {
+		if state.state != "success" {
+			return false, errors.New("hold release requires positive, complete current-head CI")
+		}
+	}
+	for _, state := range states.checks {
 		if state.state != "success" {
 			return false, errors.New("hold release requires positive, complete current-head CI")
 		}
@@ -180,40 +165,47 @@ func latestStatuses(snapshot github.Snapshot) (map[string]github.Status, error) 
 			return nil, errors.New("conflicting commit-status evidence")
 		}
 		seenStatuses[status.ID] = status
-		prior, ok := latest[status.Context]
+		key := strings.ToLower(status.Context)
+		prior, ok := latest[key]
 		priorTime, _ := time.Parse(time.RFC3339, prior.CreatedAt)
 		if !ok || created.After(priorTime) || (created.Equal(priorTime) && status.ID > prior.ID) {
-			latest[status.Context] = status
+			latest[key] = status
 		}
 	}
 	return latest, nil
 }
 
+// ciStates separates exact check-run entries from case-insensitive statuses.
+type ciStates struct {
+	checks   map[string]ciState
+	statuses map[string]ciState
+}
+
 // Classifies only required CI; missing, pending and nonpositive required evidence fail closed.
-func (c *Client) ci(snapshot github.Snapshot) (map[string]ciState, error) {
+func (c *Client) ci(snapshot github.Snapshot) (ciStates, error) {
 	latest, err := latestStatuses(snapshot)
 	if err != nil {
-		return nil, err
+		return ciStates{}, err
 	}
-	states := map[string]ciState{}
-	for name, status := range latest {
-		if !contains(c.config.RequiredChecks, name) {
+	result := ciStates{checks: map[string]ciState{}, statuses: map[string]ciState{}}
+	for _, status := range latest {
+		if !containsFold(c.config.RequiredChecks, status.Context) {
 			continue
 		}
 		state, err := terminal(status.State)
 		if err != nil {
-			return nil, fmt.Errorf("CI %s: %w", name, err)
+			return ciStates{}, fmt.Errorf("CI %s: %w", status.Context, err)
 		}
-		states[name] = ciState{state: state, url: status.TargetURL}
+		result.statuses[strings.ToLower(status.Context)] = ciState{state: state, url: status.TargetURL}
 	}
 	seenChecks := map[int]github.Check{}
 	for _, check := range snapshot.Checks {
 		if check.ID <= 0 || check.Name == "" || check.HeadSHA != snapshot.Pull.HeadSHA {
-			return nil, errors.New("incomplete or old-head check evidence")
+			return ciStates{}, errors.New("incomplete or old-head check evidence")
 		}
 		if prior, ok := seenChecks[check.ID]; ok {
 			if prior != check {
-				return nil, errors.New("conflicting check-run evidence")
+				return ciStates{}, errors.New("conflicting check-run evidence")
 			}
 			continue
 		}
@@ -222,23 +214,26 @@ func (c *Client) ci(snapshot github.Snapshot) (map[string]ciState, error) {
 			continue
 		}
 		if check.Status != "completed" {
-			return nil, errors.New("CI is pending or unknown")
+			return ciStates{}, errors.New("CI is pending or unknown")
 		}
 		state, err := terminal(check.Conclusion)
 		if err != nil {
-			return nil, err
+			return ciStates{}, err
 		}
-		if prior, ok := states[check.Name]; ok && (prior.state != state || prior.url != check.DetailsURL) {
-			return nil, errors.New("ambiguous CI runs for the same check name")
+		if prior, ok := result.checks[check.Name]; ok && (prior.state != state || prior.url != check.DetailsURL) {
+			return ciStates{}, errors.New("ambiguous CI runs for the same check name")
 		}
-		states[check.Name] = ciState{state: state, url: check.DetailsURL}
+		result.checks[check.Name] = ciState{state: state, url: check.DetailsURL}
 	}
 	for _, name := range c.config.RequiredChecks {
-		if _, ok := states[name]; !ok {
-			return nil, errors.New("required CI check is missing")
+		if _, ok := result.checks[name]; ok {
+			continue
+		}
+		if _, ok := result.statuses[strings.ToLower(name)]; !ok {
+			return ciStates{}, errors.New("required CI check is missing")
 		}
 	}
-	return states, nil
+	return result, nil
 }
 
 // Classifies only known terminal states; skipped and neutral are not success.
@@ -270,12 +265,33 @@ func (c *Client) retestEligible(snapshot github.Snapshot, request RetestRequest)
 	targets := map[string]bool{}
 	matched := false
 	for _, name := range c.config.RequiredChecks {
-		state := states[name]
-		if state.state == "failure" && (request.Job == "" || state.url == request.FailureURL) {
-			if run := prowRun.FindStringSubmatch(state.url); run != nil {
-				targets[name+"\x00"+run[1]+"/"+run[3]] = true
+		candidates := []struct {
+			state      ciState
+			targetName string
+			kind       string
+		}{}
+		if state, ok := states.checks[name]; ok {
+			candidates = append(candidates, struct {
+				state      ciState
+				targetName string
+				kind       string
+			}{state: state, targetName: name, kind: "check"})
+		}
+		if state, ok := states.statuses[strings.ToLower(name)]; ok {
+			candidates = append(candidates, struct {
+				state      ciState
+				targetName string
+				kind       string
+			}{state: state, targetName: strings.ToLower(name), kind: "status"})
+		}
+		for _, candidate := range candidates {
+			if candidate.state.state != "failure" || request.Job != "" && candidate.state.url != request.FailureURL {
+				continue
 			}
-			if state.url == request.FailureURL {
+			if run := prowRun.FindStringSubmatch(candidate.state.url); run != nil {
+				targets[targetKey(candidate.kind, candidate.targetName, run[1]+"/"+run[3])] = true
+			}
+			if candidate.state.url == request.FailureURL {
 				matched = true
 			}
 		}
@@ -291,6 +307,7 @@ type runIdentity struct {
 	name     string
 	identity string
 	job      string
+	status   bool
 }
 
 // Collects canonical run identities without treating a new status ID as a run.
@@ -298,7 +315,7 @@ func runs(snapshot github.Snapshot) []runIdentity {
 	var result []runIdentity
 	for _, status := range snapshot.Statuses {
 		if match := prowRun.FindStringSubmatch(status.TargetURL); match != nil && status.ID > 0 {
-			result = append(result, runIdentity{name: status.Context, identity: match[1] + "/" + match[2], job: match[1] + "/" + match[3]})
+			result = append(result, runIdentity{name: strings.ToLower(status.Context), identity: match[1] + "/" + match[2], job: match[1] + "/" + match[3], status: true})
 		}
 	}
 	for _, check := range snapshot.Checks {
@@ -307,6 +324,59 @@ func runs(snapshot github.Snapshot) []runIdentity {
 		}
 	}
 	return result
+}
+
+// targetKey binds a kind, context and job into one observation target.
+func targetKey(kind, name, job string) string {
+	return kind + ":" + name + "\x00" + job
+}
+
+// splitTargetKey accepts only recognized kind prefixes; other labels are legacy.
+func splitTargetKey(key string) (kind, name, job string) {
+	label, job, _ := strings.Cut(key, "\x00")
+	switch {
+	case strings.HasPrefix(label, "status:"):
+		return "status", strings.TrimPrefix(label, "status:"), job
+	case strings.HasPrefix(label, "check:"):
+		return "check", strings.TrimPrefix(label, "check:"), job
+	case strings.HasPrefix(label, "legacy:"):
+		return "legacy", strings.TrimPrefix(label, "legacy:"), job
+	default:
+		return "", label, job
+	}
+}
+
+// targetMatchesRun preserves exact check names and case-insensitive statuses.
+func targetMatchesRun(targets map[string]bool, run runIdentity) bool {
+	kind := "check"
+	if run.status {
+		kind = "status"
+	}
+	if targets[targetKey(kind, run.name, run.job)] {
+		return true
+	}
+	if targets["legacy:"+run.name+"\x00"+run.job] {
+		return true
+	}
+	legacy := run.name + "\x00" + run.job
+	if targets[legacy] && !run.status {
+		if targetKind, _, _ := splitTargetKey(legacy); targetKind == "" {
+			return true
+		}
+	}
+	if !run.status {
+		return false
+	}
+	for target := range targets {
+		targetKind, context, job := splitTargetKey(target)
+		if job != run.job {
+			continue
+		}
+		if (targetKind == "" || targetKind == "status" || targetKind == "legacy") && strings.EqualFold(context, run.name) {
+			return true
+		}
+	}
+	return false
 }
 
 // Reconstructs only the originally diagnosed context, bucket and job from trusted
@@ -327,8 +397,19 @@ func (c *Client) priorTargets(snapshot github.Snapshot, body, job string) (map[s
 	}
 	targets := map[string]bool{}
 	for _, run := range runs(snapshot) {
-		if run.identity == failure[1]+"/"+failure[2] && contains(c.config.RequiredChecks, run.name) {
-			targets[run.name+"\x00"+run.job] = true
+		if run.identity != failure[1]+"/"+failure[2] {
+			continue
+		}
+		matched := contains(c.config.RequiredChecks, run.name)
+		if run.status {
+			matched = containsFold(c.config.RequiredChecks, run.name)
+		}
+		if matched {
+			kind := "check"
+			if run.status {
+				kind = "status"
+			}
+			targets[targetKey(kind, run.name, run.job)] = true
 		}
 	}
 	return targets, nil
@@ -417,4 +498,14 @@ func (c *Client) prior(snapshot github.Snapshot, action, head string) (Result, b
 		}
 	}
 	return result, true, nil
+}
+
+// containsFold reports whether roster contains value case-insensitively.
+func containsFold(roster []string, value string) bool {
+	for _, entry := range roster {
+		if strings.EqualFold(entry, value) {
+			return true
+		}
+	}
+	return false
 }
