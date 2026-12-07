@@ -16,6 +16,8 @@ package e2e
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -137,22 +139,36 @@ var _ = Describe("Customer", func() {
 			Expect(verifiers.VerifyNodeCount(customerClusterName, totalNodeCount).Verify(ctx, adminRESTConfig)).To(Succeed(), "failed to verify initial node count of %d", totalNodeCount)
 			Expect(verifiers.VerifyNodesReady().Verify(ctx, adminRESTConfig)).To(Succeed(), "failed to verify all nodes are ready after initial creation")
 
-			By("scaling up the nodepool replicas from 2 to 3 replicas")
+			By("waiting for the OpenShift web console to become available")
+			factory := tc.Get20240610ClientFactoryOrDie(ctx)
+			console := verifiers.VerifyConsoleAvailable(factory.NewHcpOpenShiftClustersClient(), *resourceGroup.Name, customerClusterName, 15*time.Minute)
+			Expect(console.Verify(ctx, adminRESTConfig)).To(Succeed(), "OpenShift web console should become reachable for cluster %s", customerClusterName)
+
+			nodePoolsClient := factory.NewNodePoolsClient()
+			updateNodePoolWatchingConsole := func(ctx context.Context, nodePoolName string, update hcpsdk20240610preview.NodePoolUpdate) *hcpsdk20240610preview.NodePool {
+				GinkgoHelper()
+
+				updateFinished := make(chan struct{})
+				var monitor errgroup.Group
+				monitor.Go(func() error {
+					return verifiers.VerifyConsoleReachableUntil(console.URL, updateFinished, framework.NodePoolScalingTimeout).Verify(ctx, adminRESTConfig)
+				})
+				updateResp, updateErr := framework.UpdateNodePoolAndWait20240610(ctx, nodePoolsClient, *resourceGroup.Name,
+					customerClusterName, nodePoolName, update, framework.NodePoolScalingTimeout)
+				close(updateFinished)
+				Expect(errors.Join(updateErr, monitor.Wait())).NotTo(HaveOccurred(), "expected node pool %s to update while the OpenShift web console remained reachable", nodePoolName)
+				Expect(updateResp).NotTo(BeNil(), "update response for node pool %s was nil", nodePoolName)
+				return updateResp
+			}
+
+			By("scaling up the nodepool replicas from 2 to 3 replicas while watching the console")
 			mainNodeCount = 3
 			update := hcpsdk20240610preview.NodePoolUpdate{
 				Properties: &hcpsdk20240610preview.NodePoolPropertiesUpdate{
 					Replicas: to.Ptr(int32(mainNodeCount)),
 				},
 			}
-			scaleUpResp, err := framework.UpdateNodePoolAndWait20240610(ctx,
-				tc.Get20240610ClientFactoryOrDie(ctx).NewNodePoolsClient(),
-				*resourceGroup.Name,
-				customerClusterName,
-				customerNodePoolName,
-				update,
-				framework.NodePoolScalingTimeout,
-			)
-			Expect(err).NotTo(HaveOccurred(), "failed to scale up node pool %s from 2 to 3 replicas", customerNodePoolName)
+			scaleUpResp := updateNodePoolWatchingConsole(ctx, customerNodePoolName, update)
 			Expect(scaleUpResp.Properties).NotTo(BeNil(), "scale up response Properties was nil")
 			Expect(scaleUpResp.Properties.Replicas).NotTo(BeNil(), "scale up response Properties.Replicas was nil")
 			Expect(*scaleUpResp.Properties.Replicas).To(Equal(int32(mainNodeCount)), "expected scale up response replicas to equal %d", mainNodeCount)
@@ -162,24 +178,14 @@ var _ = Describe("Customer", func() {
 			Expect(verifiers.VerifyNodeCount(customerClusterName, totalNodeCount).Verify(ctx, adminRESTConfig)).To(Succeed(), "failed to verify node count of %d after scale up", totalNodeCount)
 			Expect(verifiers.VerifyNodesReady().Verify(ctx, adminRESTConfig)).To(Succeed(), "failed to verify all nodes are ready after scale up")
 
-			nodePoolsClient := tc.Get20240610ClientFactoryOrDie(ctx).NewNodePoolsClient()
-
-			By("scaling down the nodepool replicas from 3 to 2 replicas")
+			By("scaling down the nodepool replicas from 3 to 2 replicas while watching the console")
 			mainNodeCount = 2
 			update = hcpsdk20240610preview.NodePoolUpdate{
 				Properties: &hcpsdk20240610preview.NodePoolPropertiesUpdate{
 					Replicas: to.Ptr(int32(mainNodeCount)),
 				},
 			}
-			scaleDownResp, err := framework.UpdateNodePoolAndWait20240610(ctx,
-				nodePoolsClient,
-				*resourceGroup.Name,
-				customerClusterName,
-				customerNodePoolName,
-				update,
-				framework.NodePoolScalingTimeout,
-			)
-			Expect(err).NotTo(HaveOccurred(), "failed to scale down node pool %s from 3 to 2 replicas", customerNodePoolName)
+			scaleDownResp := updateNodePoolWatchingConsole(ctx, customerNodePoolName, update)
 			Expect(scaleDownResp.Properties).NotTo(BeNil(), "scale down response Properties was nil")
 			Expect(scaleDownResp.Properties.Replicas).NotTo(BeNil(), "scale down response Properties.Replicas was nil")
 			Expect(*scaleDownResp.Properties.Replicas).To(Equal(int32(mainNodeCount)), "expected scale down response replicas to equal %d", mainNodeCount)
@@ -189,7 +195,7 @@ var _ = Describe("Customer", func() {
 			Expect(verifiers.VerifyNodeCount(customerClusterName, totalNodeCount).Verify(ctx, adminRESTConfig)).To(Succeed(), "failed to verify node count of %d after scale down", totalNodeCount)
 			Expect(verifiers.VerifyNodesReady().Verify(ctx, adminRESTConfig)).To(Succeed(), "failed to verify all nodes are ready after scale down")
 
-			By("updating the one-replica nodepool replicas to 0 and enabling autoscaling with a PATCH")
+			By("updating the one-replica nodepool replicas to 0 and enabling autoscaling with a PATCH while watching the console")
 			update = hcpsdk20240610preview.NodePoolUpdate{
 				Properties: &hcpsdk20240610preview.NodePoolPropertiesUpdate{
 					Replicas: to.Ptr(int32(0)),
@@ -199,15 +205,7 @@ var _ = Describe("Customer", func() {
 					},
 				},
 			}
-			autoscaleResp, err := framework.UpdateNodePoolAndWait20240610(ctx,
-				nodePoolsClient,
-				*resourceGroup.Name,
-				customerClusterName,
-				oneNodePoolName,
-				update,
-				framework.NodePoolScalingTimeout,
-			)
-			Expect(err).NotTo(HaveOccurred(), "failed to enable autoscaling on node pool %s", oneNodePoolName)
+			autoscaleResp := updateNodePoolWatchingConsole(ctx, oneNodePoolName, update)
 			Expect(autoscaleResp.Properties).NotTo(BeNil(), "autoscale response Properties was nil")
 			Expect(autoscaleResp.Properties.AutoScaling).NotTo(BeNil(), "autoscale response Properties.AutoScaling was nil")
 			Expect(autoscaleResp.Properties.AutoScaling.Min).NotTo(BeNil(), "autoscale response Properties.AutoScaling.Min was nil")
@@ -220,5 +218,9 @@ var _ = Describe("Customer", func() {
 			totalNodeCount = mainNodeCount + oneNodeCount
 			Expect(verifiers.VerifyNodeCount(customerClusterName, totalNodeCount).Verify(ctx, adminRESTConfig)).To(Succeed(), "failed to verify node count of %d after enabling autoscaling", totalNodeCount)
 			Expect(verifiers.VerifyNodesReady().Verify(ctx, adminRESTConfig)).To(Succeed(), "failed to verify all nodes are ready after enabling autoscaling")
+
+			By("verifying the OpenShift web console is still available after all node pool updates")
+			Expect(verifiers.VerifyConsoleReachable(console.URL).Verify(ctx, adminRESTConfig)).To(Succeed(),
+				"OpenShift web console should still be reachable after all node pool updates")
 		})
 })
