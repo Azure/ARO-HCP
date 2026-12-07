@@ -103,25 +103,30 @@ func TestPlanBuilderReadiness(t *testing.T) {
 	t.Setenv("PATH", bin)
 	finished := time.Now().Add(-time.Hour).Truncate(time.Second).UTC()
 	for _, tt := range []struct {
-		name, target, builder, status, blocker string
-		openPR, wantEvidence                   bool
+		name, target, builder, status, blocker              string
+		stables                                             []string
+		openPR, lookupBuilder, lookupUpgrades, wantEvidence bool
 	}{
-		{name: "ready for new PR", target: "1.26.11", builder: "go1.26.11", status: "ready", wantEvidence: true},
-		{name: "ready for maintenance", target: "1.26.11", builder: "go1.26.12", status: "blocked", blocker: "PR #42 is already open", openPR: true, wantEvidence: true},
-		{name: "old builder blocks new PR", target: "1.26.11", builder: "go1.26.10", status: "blocked", blocker: "older than official Go 1.26.11"},
-		{name: "old builder blocks maintenance", target: "1.26.11", builder: "go1.26.10", status: "blocked", blocker: "older than official Go 1.26.11", openPR: true},
-		{name: "pending builder blocks maintenance", target: "1.26.11", status: "blocked", blocker: "finished.json is not available yet", openPR: true},
-		{name: "current without readiness lookup", target: "1.26.0", status: "current"},
+		{name: "bump to latest when builder current", stables: []string{"1.26.9", "1.26.10", "1.26.11"}, builder: "go1.26.11", target: "1.26.11", status: "ready", lookupBuilder: true, lookupUpgrades: true, wantEvidence: true},
+		{name: "bump to highest builder-supported patch", stables: []string{"1.26.9", "1.26.10", "1.26.11"}, builder: "go1.26.10", target: "1.26.10", status: "ready", lookupBuilder: true, lookupUpgrades: true, wantEvidence: true},
+		{name: "cap at latest when builder ahead", stables: []string{"1.26.9", "1.26.10", "1.26.11"}, builder: "go1.26.12", target: "1.26.11", status: "blocked", blocker: "PR #42 is already open", openPR: true, lookupBuilder: true, lookupUpgrades: true, wantEvidence: true},
+		{name: "nothing to do when builder at current", stables: []string{"1.26.0", "1.26.9", "1.26.10", "1.26.11"}, builder: "go1.26.0", target: "1.26.0", status: "current", lookupBuilder: true, wantEvidence: true},
+		{name: "pending builder blocks", stables: []string{"1.26.9", "1.26.10", "1.26.11"}, target: "1.26.11", status: "blocked", blocker: "finished.json is not available yet", lookupBuilder: true},
+		{name: "current without readiness lookup", stables: []string{"1.26.0"}, target: "1.26.0", status: "current"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			client := &http.Client{Transport: plannerTransport(func(req *http.Request) (*http.Response, error) {
 				var data string
 				switch req.URL.String() {
 				case officialGoReleases:
-					data = fmt.Sprintf(`[{"version":"go%s","stable":true}]`, tt.target)
+					entries := make([]string, 0, len(tt.stables))
+					for _, v := range tt.stables {
+						entries = append(entries, fmt.Sprintf(`{"version":"go%s","stable":true}`, v))
+					}
+					data = "[" + strings.Join(entries, ",") + "]"
 				case builderResultsRoot + "latest-build.txt":
-					if tt.status == "current" {
-						return nil, fmt.Errorf("current plan requested Prow evidence")
+					if !tt.lookupBuilder {
+						return nil, fmt.Errorf("plan requested Prow evidence unexpectedly")
 					}
 					data = "12345\n"
 				case builderResultsRoot + "12345/finished.json":
@@ -145,8 +150,8 @@ func TestPlanBuilderReadiness(t *testing.T) {
 					return nil
 				},
 				func(context.Context, string) ([]Upgrade, error) {
-					if tt.status == "current" {
-						return nil, fmt.Errorf("current plan requested upgrade backlog")
+					if !tt.lookupUpgrades {
+						return nil, fmt.Errorf("plan requested upgrade backlog unexpectedly")
 					}
 					if tt.openPR {
 						return []Upgrade{{Number: 42}}, nil

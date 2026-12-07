@@ -99,33 +99,43 @@ func populatePlan(ctx context.Context, root string, client *http.Client, plan *P
 		return err
 	}
 	plan.Current = stableDirectiveVersion(workspace.Go)
-	plan.Target, err = fetchLatestPatch(ctx, client, plan.Current)
+	releases, err := fetchReleases(ctx, client)
 	if err != nil {
 		return fmt.Errorf("select official Go patch: %w", err)
 	}
-	if version.Compare(workspace.Toolchain, "go"+plan.Target) > 0 {
+	latest, err := latestPatch(plan.Current, releases)
+	if err != nil {
+		return fmt.Errorf("select official Go patch: %w", err)
+	}
+	if version.Compare(workspace.Toolchain, "go"+latest) > 0 {
 		return blockedf("go.work already requests newer toolchain %s", workspace.Toolchain)
 	}
-	if workspace.Go == plan.Target && (workspace.Toolchain == "" || workspace.Toolchain == "go"+plan.Target) {
-		plan.Status, plan.Reason = "current", fmt.Sprintf("workspace already requests Go %s", plan.Target)
+	plan.Target = latest
+	if workspace.Go == latest && (workspace.Toolchain == "" || workspace.Toolchain == "go"+latest) {
+		plan.Status, plan.Reason = "current", fmt.Sprintf("workspace already requests Go %s", latest)
+		return nil
+	}
+	builder, err := readBuilderEvidence(ctx, client)
+	if err != nil {
+		return fmt.Errorf("verify Prow builder readiness: %w", err)
+	}
+	plan.Builder = &builder
+	plan.Target, err = supportedPatch(plan.Current, builder.Version, releases)
+	if err != nil {
+		return fmt.Errorf("select builder-supported Go patch: %w", err)
+	}
+	if plan.Target == plan.Current && (workspace.Toolchain == "" || workspace.Toolchain == "go"+plan.Target) {
+		plan.Status, plan.Reason = "current", fmt.Sprintf("Prow builder supports only Go %s; latest official is %s", plan.Target, latest)
 		return nil
 	}
 	plan.OverlappingPRs, err = listUpgrades(ctx, plan.Repo)
 	if err != nil {
 		return fmt.Errorf("inspect existing upgrades: %w", err)
 	}
-	builder, err := readBuilderEvidence(ctx, client)
-	if err != nil {
-		return fmt.Errorf("verify Prow builder readiness: %w", err)
-	}
-	if version.Compare(builder.Version, "go"+plan.Target) < 0 {
-		return blockedf("Prow builder readiness build %s observed %s, older than official Go %s", builder.BuildID, builder.Version, plan.Target)
-	}
-	plan.Builder = &builder
 	if len(plan.OverlappingPRs) != 0 {
 		return blockedf("automated Go upgrade PR #%d is already open", plan.OverlappingPRs[0].Number)
 	}
-	plan.Status, plan.Reason = "ready", fmt.Sprintf("official Go %s is ready for candidate preparation", plan.Target)
+	plan.Status, plan.Reason = "ready", fmt.Sprintf("builder-supported Go %s is ready for candidate preparation (latest official %s)", plan.Target, latest)
 	return nil
 }
 

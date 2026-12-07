@@ -30,3 +30,23 @@ func TestLatestPatch(t *testing.T) {
 		})
 	}
 }
+
+// TestSupportedPatch caps the target at the highest stable patch the builder can compile.
+func TestSupportedPatch(t *testing.T) {
+	releases := []goRelease{{"go1.27.3", true}, {"go1.26.0", true}, {"go1.26.9", true}, {"go1.26.10", true}, {"go1.26.11", true}, {"go1.26.12rc1", false}}
+	for _, test := range []struct{ name, current, builder, want string }{
+		{"builder beyond latest caps at latest stable", "1.26.0", "go1.26.12", "1.26.11"},
+		{"builder matches a stable patch", "1.26.0", "go1.26.10", "1.26.10"},
+		{"builder between stable patches rounds down", "1.26.0", "go1.26.10", "1.26.10"},
+		{"builder at current stays put", "1.26.10", "go1.26.10", "1.26.10"},
+		{"builder behind current stays put", "1.26.10", "go1.26.9", "1.26.10"},
+		{"different line isolated", "1.27.0", "go1.27.3", "1.27.3"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := supportedPatch(test.current, test.builder, releases)
+			if err != nil || got != test.want {
+				t.Fatalf("supportedPatch(%q, %q) = %q, %v; want %q", test.current, test.builder, got, err, test.want)
+			}
+		})
+	}
+}
