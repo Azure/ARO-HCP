@@ -1979,6 +1979,38 @@
           ],
           "additionalProperties": false
         },
+        "bcdr": {
+          "type": "object",
+          "description": "Ingestion settings for environments that deploy a separate billing Kusto cluster for Business Continuity and Disaster Recovery (BCDR).",
+          "properties": {
+            "clusterName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "resourceGroup": {
+              "$ref": "#/definitions/resourceGroupName"
+            },
+            "location": {
+              "type": "string",
+              "minLength": 1
+            },
+            "eventHubNamespace": {
+              "type": "string",
+              "minLength": 1
+            },
+            "eventHubResourceGroup": {
+              "$ref": "#/definitions/resourceGroupName"
+            }
+          },
+          "required": [
+            "clusterName",
+            "resourceGroup",
+            "location",
+            "eventHubNamespace",
+            "eventHubResourceGroup"
+          ],
+          "additionalProperties": false
+        },
         "imageArtifact": {
           "$ref": "#/definitions/imageArtifact"
         }
