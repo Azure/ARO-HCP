@@ -15,16 +15,15 @@
 package azsdk
 
 import (
-	"cmp"
-	"log/slog"
 	"net/http"
-	"os"
-	"slices"
+	"strings"
 
 	"github.com/go-logr/logr"
 
-	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
+	azruntime "github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
+
+	"github.com/Azure/ARO-HCP/internal/utils/apihelpers"
 )
 
 // ARMThrottlingEventName is the stable log message identifying a single
@@ -32,7 +31,9 @@ import (
 // parsing formatted controller errors.
 const ARMThrottlingEventName = "arm_request_throttled"
 
-type armThrottlingPolicy struct{}
+// ARMThrottlingPolicy logs each HTTP 429 response through the request's logger
+// when installed in PerRetryPolicies.
+type ARMThrottlingPolicy struct{}
 
 // attemptState counts attempts within a single SDK pipeline request. The
 // SDK carries operation values across retries of the same request, so this
@@ -41,29 +42,7 @@ type attemptState struct {
 	Attempt int
 }
 
-// WithARMThrottlingLogging returns a copy of options that logs one diagnostic
-// event per ARM response with HTTP status 429, including throttled attempts
-// that a later SDK retry turns into a success.
-//
-// The policy is installed in PerRetryPolicies, so it observes the initial
-// attempt and every retry. It never changes retry behavior, request headers,
-// response bodies, or returned errors.
-func WithARMThrottlingLogging(options *azcorearm.ClientOptions) *azcorearm.ClientOptions {
-	var instrumented azcorearm.ClientOptions
-	if options != nil {
-		instrumented = *options
-	}
-	instrumented.PerRetryPolicies = slices.Clone(instrumented.PerRetryPolicies)
-	for _, p := range instrumented.PerRetryPolicies {
-		if _, ok := p.(armThrottlingPolicy); ok {
-			return &instrumented
-		}
-	}
-	instrumented.PerRetryPolicies = append(instrumented.PerRetryPolicies, armThrottlingPolicy{})
-	return &instrumented
-}
-
-func (armThrottlingPolicy) Do(req *policy.Request) (*http.Response, error) {
+func (ARMThrottlingPolicy) Do(req *policy.Request) (*http.Response, error) {
 	var state attemptState
 	req.OperationValue(&state)
 	state.Attempt++
@@ -74,12 +53,9 @@ func (armThrottlingPolicy) Do(req *policy.Request) (*http.Response, error) {
 		return resp, err
 	}
 
-	logger, loggerErr := logr.FromContext(req.Raw().Context())
-	if loggerErr != nil {
-		// CLI and startup requests don't always carry a contextual logger.
-		logger = logr.FromSlogHandler(slog.NewJSONHandler(os.Stderr, nil))
+	if logger, err := logr.FromContext(req.Raw().Context()); err == nil {
+		logThrottledAttempt(logger, req, resp, state.Attempt)
 	}
-	logThrottledAttempt(logger, req, resp, state.Attempt)
 
 	// Diagnostics must never replace the SDK's own response or error, so the
 	// original values are returned unchanged even if extraction finds nothing.
@@ -89,42 +65,29 @@ func (armThrottlingPolicy) Do(req *policy.Request) (*http.Response, error) {
 func logThrottledAttempt(logger logr.Logger, req *policy.Request, resp *http.Response, attempt int) {
 	raw := req.Raw()
 
+	targetSubscriptionID, targetResourceType := subscriptionIDAndResourceTypeFrom(raw)
+
+	payload, _ := azruntime.Payload(resp)
+
 	fields := map[string]any{
-		"attempt":     attempt,
-		"method":      raw.Method,
-		"status_code": resp.StatusCode,
+		"attempt":                attempt,
+		"method":                 raw.Method,
+		"path":                   raw.URL.Path,
+		"status_code":            resp.StatusCode,
+		"target_subscription_id": targetSubscriptionID,
+		"target_resource_type":   targetResourceType,
+		"response_payload":       string(payload),
 	}
-
-	putNonEmpty(fields, "client_request_id", raw.Header.Get(headerClientRequestID))
-	putNonEmpty(fields, "request_id", resp.Header.Get(headerRequestID))
-	putNonEmpty(fields, "correlation_request_id", resp.Header.Get(headerCorrelationRequestID))
-
-	if source, ok := callingSource(); ok {
-		fields["source_file"] = source.File
-		fields["source_line"] = source.Line
-	}
-	target := parseARMTarget(raw.URL, raw.Method)
-	putNonEmpty(fields, "targetUrl", armTargetURL(raw.URL))
-	putNonEmpty(fields, "target_subscription_id", target.SubscriptionID)
-	putNonEmpty(fields, "target_resource_id", target.ResourceID)
-	putNonEmpty(fields, "target_resource_type", target.ResourceType)
-
-	failure := parseARMError(resp)
-	putNonEmpty(fields, "error_code", failure.Code)
-	putNonEmpty(fields, "error_message", failure.Message)
-
-	fields["error_message_throttle_scope"] = cmp.Or(failure.Limit.Scope, throttleScopeUnknown)
-	putNonEmpty(fields, "error_message_throttle_scope_id", failure.Limit.ID)
-
-	if seconds := retryAfterSeconds(resp); seconds > 0 {
-		fields["retry_after_seconds"] = seconds
-	}
-
 	logger.Info(ARMThrottlingEventName, "arm", fields)
 }
 
-func putNonEmpty(fields map[string]any, key, value string) {
-	if value != "" {
-		fields[key] = value
+func subscriptionIDAndResourceTypeFrom(raw *http.Request) (targetSubscriptionID string, targetResourceType string) {
+	if raw == nil || raw.URL == nil {
+		return "", ""
 	}
+	resourceID, err := apihelpers.ParseResourceIDFromPath(raw.URL.Path)
+	if err != nil || resourceID == nil {
+		return "", ""
+	}
+	return strings.ToLower(resourceID.SubscriptionID), strings.ToLower(resourceID.ResourceType.String())
 }
