@@ -427,13 +427,19 @@ spec:
       component: slo
     rules:
     - alert: userJourneyFrontendSaturationMemory
+      # The frontend has no memory limit (ARO-30405), so the SLI compares
+      # working set to the memory request instead. That makes 1.0 the line that
+      # matters, not 0.85: above 1.0 the pods use more than the scheduler
+      # reserved, which makes them the first to be evicted when a node runs low
+      # on memory. A sustained alert means the request is too small. It does not
+      # mean the pod is about to be OOM-killed.
       expr: |
-        sli:frontend:saturation_memory:ratio5m > 0.85
+        sli:frontend:saturation_memory:ratio5m > 1
       for: 15m
       labels:
         severity: "4"
         slo: frontend-saturation
       annotations:
-        summary: "{{ $labels.cluster }}: Frontend pod memory above 85% of limit for 15+ minutes"
-        description: "Frontend container memory (working set/limit) on cluster {{ $labels.cluster }} is above 85% for 15m."
+        summary: "{{ $labels.cluster }}: Frontend pod memory above its request for 15+ minutes"
+        description: "Frontend container memory (working set/request) on cluster {{ $labels.cluster }} is above 100% for 15m. The frontend has no memory limit; exceeding the request means the reservation is too small and the pods are evicted first under node memory pressure."
         runbook_url: "https://aka.ms/arohcp-runbook-frontend"

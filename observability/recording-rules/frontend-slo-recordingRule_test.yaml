@@ -60,7 +60,10 @@ tests:
     values: "1+0x15"
   - series: 'container_memory_working_set_bytes{cluster="svc-1", namespace="aro-hcp", container="aro-hcp-frontend", pod="aro-hcp-frontend-0", prometheus_replica="a"}'
     values: "536870912+0x15"
-  - series: 'kube_pod_container_resource_limits{cluster="svc-1", namespace="aro-hcp", container="aro-hcp-frontend", pod="aro-hcp-frontend-0", resource="memory", unit="byte", job="kube-state-metrics", prometheus_replica="a"}'
+  - series: 'kube_pod_container_resource_requests{cluster="svc-1", namespace="aro-hcp", container="aro-hcp-frontend", pod="aro-hcp-frontend-0", resource="memory", unit="byte", job="kube-state-metrics", prometheus_replica="a"}'
+    # Requests, not limits: the frontend has no memory limit, so production
+    # never emits kube_pod_container_resource_limits for it (ARO-30405).
+    # 512Mi working set / 1Gi requested = 0.5.
     values: "1073741824+0x15"
   promql_expr_test:
   - expr: sli:frontend_http:availability:rate5m{cluster="svc-1"}
@@ -379,3 +382,24 @@ tests:
     exp_samples:
     - labels: '{cluster="svc-regions"}'
       value: 1
+- interval: 1m
+  # ARO-30405 regression test. The deployed frontend asks for 512Mi and has no
+  # memory limit, so kube-state-metrics emits no
+  # kube_pod_container_resource_limits series for it. Feeding only the series
+  # production really has must still give a ratio: 768Mi / 512Mi = 1.5.
+
+  input_series:
+  - series: 'container_memory_working_set_bytes{cluster="prod-1", namespace="aro-hcp", container="aro-hcp-frontend", pod="aro-hcp-frontend-0", prometheus_replica="a"}'
+    values: "805306368+0x15"
+  - series: 'container_memory_working_set_bytes{cluster="prod-1", namespace="aro-hcp", container="aro-hcp-frontend", pod="aro-hcp-frontend-1", prometheus_replica="a"}'
+    values: "805306368+0x15"
+  - series: 'kube_pod_container_resource_requests{cluster="prod-1", namespace="aro-hcp", container="aro-hcp-frontend", pod="aro-hcp-frontend-0", resource="memory", unit="byte", job="kube-state-metrics", prometheus_replica="a"}'
+    values: "536870912+0x15"
+  - series: 'kube_pod_container_resource_requests{cluster="prod-1", namespace="aro-hcp", container="aro-hcp-frontend", pod="aro-hcp-frontend-1", resource="memory", unit="byte", job="kube-state-metrics", prometheus_replica="a"}'
+    values: "536870912+0x15"
+  promql_expr_test:
+  - expr: sli:frontend:saturation_memory:ratio5m{cluster="prod-1"}
+    eval_time: 5m
+    exp_samples:
+    - labels: '{__name__="sli:frontend:saturation_memory:ratio5m", cluster="prod-1"}'
+      value: 1.5
