@@ -143,6 +143,69 @@ func succeededKeyVaultOperation() *armresources.DeploymentOperation {
 	}
 }
 
+// failedNestedDeploymentOperation is the wrapper shape ARM reports in a
+// parent deployment when one of its bicep modules fails: the operation
+// targets the module's nested deployment and carries only a generic
+// ResourceDeploymentFailure; the resource that actually failed only shows in
+// the nested deployment's own operations.
+func failedNestedDeploymentOperation(id, name string) *armresources.DeploymentOperation {
+	return &armresources.DeploymentOperation{
+		Properties: &armresources.DeploymentOperationProperties{
+			ProvisioningOperation: to.Ptr(armresources.ProvisioningOperationCreate),
+			ProvisioningState:     ptr.To("Failed"),
+			StatusCode:            ptr.To("Conflict"),
+			StatusMessage: &armresources.StatusMessage{
+				Error: &armresources.ErrorResponse{
+					Code:    ptr.To("ResourceDeploymentFailure"),
+					Message: ptr.To("The resource write operation failed to complete successfully, because it reached terminal provisioning state 'Failed'."),
+				},
+			},
+			TargetResource: &armresources.TargetResource{
+				ID:           ptr.To(id),
+				ResourceType: ptr.To("Microsoft.Resources/deployments"),
+				ResourceName: ptr.To(name),
+			},
+		},
+	}
+}
+
+// failedResourceGroupNestedDeploymentOperation targets a resource-group
+// scoped nested deployment in the test subscription, like demo.bicep's
+// customerInfra module deployed into the parent's resource group.
+func failedResourceGroupNestedDeploymentOperation() *armresources.DeploymentOperation {
+	return failedNestedDeploymentOperation("/subscriptions/"+fakeSubscriptionID+"/resourceGroups/rg/providers/Microsoft.Resources/deployments/customerInfra", "customerInfra")
+}
+
+// failedSubscriptionNestedDeploymentOperation targets a subscription-scoped
+// nested deployment in the test subscription, like demo.bicep's
+// managedIdentities module (scope: subscription()).
+func failedSubscriptionNestedDeploymentOperation() *armresources.DeploymentOperation {
+	return failedNestedDeploymentOperation("/subscriptions/"+fakeSubscriptionID+"/providers/Microsoft.Resources/deployments/mi-rg", "mi-rg")
+}
+
+// failedForeignSubscriptionNestedDeploymentOperation targets a nested
+// deployment in another subscription, which the test subscription's
+// operations client cannot list: it must stay an unexpanded leaf, and a
+// failure behind it must not be resubmitted.
+func failedForeignSubscriptionNestedDeploymentOperation() *armresources.DeploymentOperation {
+	return failedNestedDeploymentOperation("/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg/providers/Microsoft.Resources/deployments/mod", "mod")
+}
+
+func succeededNestedDeploymentOperation() *armresources.DeploymentOperation {
+	return &armresources.DeploymentOperation{
+		Properties: &armresources.DeploymentOperationProperties{
+			ProvisioningOperation: to.Ptr(armresources.ProvisioningOperationCreate),
+			ProvisioningState:     ptr.To("Succeeded"),
+			StatusCode:            ptr.To("OK"),
+			TargetResource: &armresources.TargetResource{
+				ID:           ptr.To("/subscriptions/" + fakeSubscriptionID + "/resourceGroups/rg/providers/Microsoft.Resources/deployments/cluster"),
+				ResourceType: ptr.To("Microsoft.Resources/deployments"),
+				ResourceName: ptr.To("cluster"),
+			},
+		},
+	}
+}
+
 func TestIsAzureInternalErrorOperation(t *testing.T) {
 	for name, tc := range map[string]struct {
 		operation *armresources.DeploymentOperation
@@ -210,10 +273,15 @@ func shortTerminalFailureResubmitDelay(t *testing.T) {
 
 // newFakeDeploymentClients builds deployments and deployment-operations
 // clients against azfake servers, reusing the E2E client options that matter
-// (the attempt tracker policy and fast SDK retries).
+// (the attempt tracker policy and fast SDK retries). getProvisioningState
+// drives the fake deployments Get. operations is asked for the operations of
+// every listed deployment — including nested deployments resolved while
+// classifying a failure — so tests can serve different operations per
+// deployment by switching on the deployment name.
 func newFakeDeploymentClients(t *testing.T,
 	begin func(ctx context.Context, resourceGroupName string, deploymentName string, parameters armresources.Deployment, options *armresources.DeploymentsClientBeginCreateOrUpdateOptions) (resp azfake.PollerResponder[armresources.DeploymentsClientCreateOrUpdateResponse], errResp azfake.ErrorResponder),
-	operations func() []*armresources.DeploymentOperation,
+	getProvisioningState func() armresources.ProvisioningState,
+	operations func(resourceGroupName, deploymentName string) []*armresources.DeploymentOperation,
 ) (*armresources.DeploymentsClient, *armresources.DeploymentOperationsClient) {
 	t.Helper()
 	deploymentsServer := &armresourcesfake.DeploymentsServer{
@@ -222,7 +290,7 @@ func newFakeDeploymentClients(t *testing.T,
 			resp.SetResponse(http.StatusOK, armresources.DeploymentsClientGetResponse{
 				DeploymentExtended: armresources.DeploymentExtended{
 					Name:       to.Ptr(deploymentName),
-					Properties: &armresources.DeploymentPropertiesExtended{ProvisioningState: to.Ptr(armresources.ProvisioningStateFailed)},
+					Properties: &armresources.DeploymentPropertiesExtended{ProvisioningState: to.Ptr(getProvisioningState())},
 				},
 			}, nil)
 			return
@@ -231,7 +299,13 @@ func newFakeDeploymentClients(t *testing.T,
 	operationsServer := &armresourcesfake.DeploymentOperationsServer{
 		NewListPager: func(resourceGroupName string, deploymentName string, options *armresources.DeploymentOperationsClientListOptions) (resp azfake.PagerResponder[armresources.DeploymentOperationsClientListResponse]) {
 			resp.AddPage(http.StatusOK, armresources.DeploymentOperationsClientListResponse{
-				DeploymentOperationsListResult: armresources.DeploymentOperationsListResult{Value: operations()},
+				DeploymentOperationsListResult: armresources.DeploymentOperationsListResult{Value: operations(resourceGroupName, deploymentName)},
+			}, nil)
+			return
+		},
+		NewListAtSubscriptionScopePager: func(deploymentName string, options *armresources.DeploymentOperationsClientListAtSubscriptionScopeOptions) (resp azfake.PagerResponder[armresources.DeploymentOperationsClientListAtSubscriptionScopeResponse]) {
+			resp.AddPage(http.StatusOK, armresources.DeploymentOperationsClientListAtSubscriptionScopeResponse{
+				DeploymentOperationsListResult: armresources.DeploymentOperationsListResult{Value: operations("", deploymentName)},
 			}, nil)
 			return
 		},
@@ -266,7 +340,7 @@ func submitThroughRetry(ctx context.Context, deploymentsClient *armresources.Dep
 		},
 		func(ctx context.Context) (string, error) { return "Failed", nil },
 		func(ctx context.Context) ([]*armresources.DeploymentOperation, error) {
-			return failedResourceGroupDeploymentOperations(ctx, operationsClient, "rg", "dep")
+			return failedResourceGroupDeploymentOperations(ctx, operationsClient, fakeSubscriptionID, "rg", "dep")
 		},
 	)
 }
@@ -295,7 +369,8 @@ func TestSubmitDeploymentWithRetryResubmitsAfterAzureInternalError(t *testing.T)
 			}
 			return
 		},
-		func() []*armresources.DeploymentOperation {
+		func() armresources.ProvisioningState { return armresources.ProvisioningStateFailed },
+		func(resourceGroupName, deploymentName string) []*armresources.DeploymentOperation {
 			return []*armresources.DeploymentOperation{realFailedVNetOperation()}
 		},
 	)
@@ -325,7 +400,8 @@ func TestSubmitDeploymentWithRetryDoesNotResubmitFixableConflicts(t *testing.T) 
 			resp.SetTerminalError(http.StatusOK, "DeploymentFailed")
 			return
 		},
-		func() []*armresources.DeploymentOperation {
+		func() armresources.ProvisioningState { return armresources.ProvisioningStateFailed },
+		func(resourceGroupName, deploymentName string) []*armresources.DeploymentOperation {
 			return []*armresources.DeploymentOperation{vaultAlreadyExistsOperation()}
 		},
 	)
@@ -359,7 +435,8 @@ func TestSubmitDeploymentWithRetryGivesUpAfterBoundedResubmissions(t *testing.T)
 			resp.SetTerminalError(http.StatusOK, "DeploymentFailed")
 			return
 		},
-		func() []*armresources.DeploymentOperation {
+		func() armresources.ProvisioningState { return armresources.ProvisioningStateFailed },
+		func(resourceGroupName, deploymentName string) []*armresources.DeploymentOperation {
 			return []*armresources.DeploymentOperation{realFailedKeyVaultOperation()}
 		},
 	)
@@ -373,5 +450,276 @@ func TestSubmitDeploymentWithRetryGivesUpAfterBoundedResubmissions(t *testing.T)
 	}
 	if !strings.Contains(err.Error(), "after 2 resubmissions") {
 		t.Errorf("submitDeploymentWithRetry() error = %q, want it to mention giving up after 2 resubmissions", err.Error())
+	}
+}
+
+// TestSubmitDeploymentWithRetryDoesNotResubmitWhileDeploymentStillRunning
+// covers a wait that fails without the deployment reaching a terminal Failed
+// state: PollUntilDone also returns polling and transport errors while the
+// deployment is still running, and re-submitting it would only collide with
+// it (DeploymentActive), replacing the wait error with a creation conflict.
+func TestSubmitDeploymentWithRetryDoesNotResubmitWhileDeploymentStillRunning(t *testing.T) {
+	shortTerminalFailureResubmitDelay(t)
+
+	beginCalls := 0
+	deploymentsClient, operationsClient := newFakeDeploymentClients(t,
+		func(ctx context.Context, resourceGroupName string, deploymentName string, parameters armresources.Deployment, options *armresources.DeploymentsClientBeginCreateOrUpdateOptions) (resp azfake.PollerResponder[armresources.DeploymentsClientCreateOrUpdateResponse], errResp azfake.ErrorResponder) {
+			beginCalls++
+			resp.AddNonTerminalResponse(http.StatusOK, nil)
+			resp.SetTerminalError(http.StatusInternalServerError, "InternalServerError")
+			return
+		},
+		func() armresources.ProvisioningState { return armresources.ProvisioningStateRunning },
+		func(resourceGroupName, deploymentName string) []*armresources.DeploymentOperation {
+			return []*armresources.DeploymentOperation{realFailedVNetOperation()}
+		},
+	)
+
+	attempt := 0
+	_, err := submitDeploymentWithRetry(context.Background(), `"dep" in resourcegroup="rg"`,
+		func(ctx context.Context) (*runtime.Poller[armresources.DeploymentsClientCreateOrUpdateResponse], error) {
+			attempt++
+			return deploymentsClient.BeginCreateOrUpdate(ctx, "rg", fmt.Sprintf("dep-%d", attempt), armresources.Deployment{}, nil)
+		},
+		// Wired the way CreateBicepTemplateAndWait wires it, through the
+		// deployments client's Get, which reports the deployment as still
+		// running.
+		func(ctx context.Context) (string, error) {
+			resp, err := deploymentsClient.Get(ctx, "rg", "dep", nil)
+			if err != nil {
+				return "", err
+			}
+			return deploymentProvisioningState(&resp.DeploymentExtended), nil
+		},
+		func(ctx context.Context) ([]*armresources.DeploymentOperation, error) {
+			return failedResourceGroupDeploymentOperations(ctx, operationsClient, fakeSubscriptionID, "rg", "dep")
+		},
+	)
+	if err == nil {
+		t.Fatal("submitDeploymentWithRetry() = nil error, want the wait failure")
+	}
+	if beginCalls != 1 {
+		t.Errorf("deployment submitted %d times, want 1 (a deployment that did not terminally fail must not be resubmitted)", beginCalls)
+	}
+	if want := `failed waiting for deployment "dep" in resourcegroup="rg" to finish`; !strings.Contains(err.Error(), want) {
+		t.Errorf("submitDeploymentWithRetry() error = %q, want it to keep the wait error %q", err.Error(), want)
+	}
+	if want := `(deployment provisioning state is "Running")`; !strings.Contains(err.Error(), want) {
+		t.Errorf("submitDeploymentWithRetry() error = %q, want it to name the observed provisioning state", err.Error())
+	}
+	if unwanted := "failed creating deployment"; strings.Contains(err.Error(), unwanted) {
+		t.Errorf("submitDeploymentWithRetry() error = %q, want the wait error preserved, not replaced by %q", err.Error(), unwanted)
+	}
+}
+
+// TestSubmitDeploymentWithRetryResubmitsAfterAzureInternalErrorInNestedDeployment
+// covers a bicep module failing with an Azure-internal error: the parent
+// deployment only reports a generic wrapper for the nested deployment, and
+// the resubmission decision must come from the nested deployment's own
+// failed operations.
+func TestSubmitDeploymentWithRetryResubmitsAfterAzureInternalErrorInNestedDeployment(t *testing.T) {
+	shortTerminalFailureResubmitDelay(t)
+
+	beginCalls := 0
+	deploymentsClient, operationsClient := newFakeDeploymentClients(t,
+		func(ctx context.Context, resourceGroupName string, deploymentName string, parameters armresources.Deployment, options *armresources.DeploymentsClientBeginCreateOrUpdateOptions) (resp azfake.PollerResponder[armresources.DeploymentsClientCreateOrUpdateResponse], errResp azfake.ErrorResponder) {
+			beginCalls++
+			if beginCalls == 1 {
+				resp.AddNonTerminalResponse(http.StatusOK, nil)
+				resp.SetTerminalError(http.StatusOK, "DeploymentFailed")
+			} else {
+				resp.AddNonTerminalResponse(http.StatusOK, nil)
+				resp.SetTerminalResponse(http.StatusOK, armresources.DeploymentsClientCreateOrUpdateResponse{
+					DeploymentExtended: armresources.DeploymentExtended{
+						Name:       to.Ptr(deploymentName),
+						Properties: &armresources.DeploymentPropertiesExtended{ProvisioningState: to.Ptr(armresources.ProvisioningStateSucceeded)},
+					},
+				}, nil)
+			}
+			return
+		},
+		func() armresources.ProvisioningState { return armresources.ProvisioningStateFailed },
+		func(resourceGroupName, deploymentName string) []*armresources.DeploymentOperation {
+			switch deploymentName {
+			case "dep":
+				// The module that failed, and one that did not.
+				return []*armresources.DeploymentOperation{succeededNestedDeploymentOperation(), failedResourceGroupNestedDeploymentOperation()}
+			case "customerInfra":
+				return []*armresources.DeploymentOperation{realFailedVNetOperation()}
+			default:
+				return nil
+			}
+		},
+	)
+
+	deployment, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient)
+	if err != nil {
+		t.Fatalf("submitDeploymentWithRetry() unexpected error: %v", err)
+	}
+	if ptr.Deref(deployment.Name, "") != "dep-2" {
+		t.Errorf("submitDeploymentWithRetry() = %+v, want the deployment from the resubmission", deployment)
+	}
+	if beginCalls != 2 {
+		t.Errorf("deployment submitted %d times, want 2 (initial submission + 1 resubmission)", beginCalls)
+	}
+}
+
+// TestSubmitDeploymentWithRetryDoesNotResubmitFixableConflictInNestedDeployment
+// checks that a fixable conflict behind a nested deployment is not
+// resubmitted, and that the failure names the leaf resource, not just the
+// module.
+func TestSubmitDeploymentWithRetryDoesNotResubmitFixableConflictInNestedDeployment(t *testing.T) {
+	shortTerminalFailureResubmitDelay(t)
+
+	beginCalls := 0
+	deploymentsClient, operationsClient := newFakeDeploymentClients(t,
+		func(ctx context.Context, resourceGroupName string, deploymentName string, parameters armresources.Deployment, options *armresources.DeploymentsClientBeginCreateOrUpdateOptions) (resp azfake.PollerResponder[armresources.DeploymentsClientCreateOrUpdateResponse], errResp azfake.ErrorResponder) {
+			beginCalls++
+			resp.AddNonTerminalResponse(http.StatusOK, nil)
+			resp.SetTerminalError(http.StatusOK, "DeploymentFailed")
+			return
+		},
+		func() armresources.ProvisioningState { return armresources.ProvisioningStateFailed },
+		func(resourceGroupName, deploymentName string) []*armresources.DeploymentOperation {
+			switch deploymentName {
+			case "dep":
+				return []*armresources.DeploymentOperation{failedResourceGroupNestedDeploymentOperation()}
+			case "customerInfra":
+				return []*armresources.DeploymentOperation{vaultAlreadyExistsOperation()}
+			default:
+				return nil
+			}
+		},
+	)
+
+	_, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient)
+	if err == nil {
+		t.Fatal("submitDeploymentWithRetry() = nil error, want the deployment failure")
+	}
+	if beginCalls != 1 {
+		t.Errorf("deployment submitted %d times, want 1 (a fixable conflict behind a nested deployment must not be resubmitted)", beginCalls)
+	}
+	for _, want := range []string{
+		`failed waiting for deployment "dep" in resourcegroup="rg" to finish`,
+		"Microsoft.KeyVault/vaults/cust-kv-wj6q6yhws5nsg",
+		"VaultAlreadyExists",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("submitDeploymentWithRetry() error = %q, want it to contain %q", err.Error(), want)
+		}
+	}
+}
+
+// TestSubmitDeploymentWithRetryResubmitsAfterAzureInternalErrorInSubscriptionScopedNestedDeployment
+// covers a subscription-scoped nested deployment (demo.bicep's
+// managedIdentities module) failing with an Azure-internal error.
+func TestSubmitDeploymentWithRetryResubmitsAfterAzureInternalErrorInSubscriptionScopedNestedDeployment(t *testing.T) {
+	shortTerminalFailureResubmitDelay(t)
+
+	beginCalls := 0
+	deploymentsClient, operationsClient := newFakeDeploymentClients(t,
+		func(ctx context.Context, resourceGroupName string, deploymentName string, parameters armresources.Deployment, options *armresources.DeploymentsClientBeginCreateOrUpdateOptions) (resp azfake.PollerResponder[armresources.DeploymentsClientCreateOrUpdateResponse], errResp azfake.ErrorResponder) {
+			beginCalls++
+			if beginCalls == 1 {
+				resp.AddNonTerminalResponse(http.StatusOK, nil)
+				resp.SetTerminalError(http.StatusOK, "DeploymentFailed")
+			} else {
+				resp.AddNonTerminalResponse(http.StatusOK, nil)
+				resp.SetTerminalResponse(http.StatusOK, armresources.DeploymentsClientCreateOrUpdateResponse{
+					DeploymentExtended: armresources.DeploymentExtended{
+						Name:       to.Ptr(deploymentName),
+						Properties: &armresources.DeploymentPropertiesExtended{ProvisioningState: to.Ptr(armresources.ProvisioningStateSucceeded)},
+					},
+				}, nil)
+			}
+			return
+		},
+		func() armresources.ProvisioningState { return armresources.ProvisioningStateFailed },
+		func(resourceGroupName, deploymentName string) []*armresources.DeploymentOperation {
+			switch deploymentName {
+			case "dep":
+				return []*armresources.DeploymentOperation{failedSubscriptionNestedDeploymentOperation()}
+			case "mi-rg":
+				return []*armresources.DeploymentOperation{realFailedKeyVaultOperation()}
+			default:
+				return nil
+			}
+		},
+	)
+
+	_, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient)
+	if err != nil {
+		t.Fatalf("submitDeploymentWithRetry() unexpected error: %v", err)
+	}
+	if beginCalls != 2 {
+		t.Errorf("deployment submitted %d times, want 2 (initial submission + 1 resubmission)", beginCalls)
+	}
+}
+
+// TestSubmitDeploymentWithRetryDoesNotResubmitNestedDeploymentInAnotherSubscription
+// checks that a nested deployment in a subscription the operations client
+// cannot list is not expanded: the wrapper stays a leaf, classifies as
+// non-internal, and is not resubmitted.
+func TestSubmitDeploymentWithRetryDoesNotResubmitNestedDeploymentInAnotherSubscription(t *testing.T) {
+	shortTerminalFailureResubmitDelay(t)
+
+	beginCalls := 0
+	deploymentsClient, operationsClient := newFakeDeploymentClients(t,
+		func(ctx context.Context, resourceGroupName string, deploymentName string, parameters armresources.Deployment, options *armresources.DeploymentsClientBeginCreateOrUpdateOptions) (resp azfake.PollerResponder[armresources.DeploymentsClientCreateOrUpdateResponse], errResp azfake.ErrorResponder) {
+			beginCalls++
+			resp.AddNonTerminalResponse(http.StatusOK, nil)
+			resp.SetTerminalError(http.StatusOK, "DeploymentFailed")
+			return
+		},
+		func() armresources.ProvisioningState { return armresources.ProvisioningStateFailed },
+		func(resourceGroupName, deploymentName string) []*armresources.DeploymentOperation {
+			if deploymentName != "dep" {
+				t.Errorf("operations of deployment %q listed, want only the parent deployment's (the nested deployment is in another subscription)", deploymentName)
+			}
+			return []*armresources.DeploymentOperation{failedForeignSubscriptionNestedDeploymentOperation()}
+		},
+	)
+
+	_, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient)
+	if err == nil {
+		t.Fatal("submitDeploymentWithRetry() = nil error, want the deployment failure")
+	}
+	if beginCalls != 1 {
+		t.Errorf("deployment submitted %d times, want 1 (a failure behind a foreign-subscription nested deployment must not be resubmitted)", beginCalls)
+	}
+	if want := "Microsoft.Resources/deployments/mod"; !strings.Contains(err.Error(), want) {
+		t.Errorf("submitDeploymentWithRetry() error = %q, want it to contain %q", err.Error(), want)
+	}
+}
+
+// TestResolveFailedLeafOperationsKeepsUnexplainedNestedDeploymentFailure
+// checks that a nested deployment that failed without any failed operation
+// of its own (a validation or cancellation failure) is kept as a leaf, so
+// the failure is not lost and is not resubmitted.
+func TestResolveFailedLeafOperationsKeepsUnexplainedNestedDeploymentFailure(t *testing.T) {
+	_, operationsClient := newFakeDeploymentClients(t,
+		nil,
+		func() armresources.ProvisioningState { return armresources.ProvisioningStateFailed },
+		func(resourceGroupName, deploymentName string) []*armresources.DeploymentOperation {
+			switch deploymentName {
+			case "dep":
+				return []*armresources.DeploymentOperation{failedResourceGroupNestedDeploymentOperation()}
+			case "customerInfra":
+				return []*armresources.DeploymentOperation{succeededKeyVaultOperation()}
+			default:
+				return nil
+			}
+		},
+	)
+
+	leaves, err := failedResourceGroupDeploymentOperations(context.Background(), operationsClient, fakeSubscriptionID, "rg", "dep")
+	if err != nil {
+		t.Fatalf("failedResourceGroupDeploymentOperations() unexpected error: %v", err)
+	}
+	if len(leaves) != 1 {
+		t.Fatalf("failedResourceGroupDeploymentOperations() = %d leaves, want 1 (the unexplained nested deployment failure)", len(leaves))
+	}
+	if allAzureInternalErrorOperations(leaves) {
+		t.Error("allAzureInternalErrorOperations() = true, want false (an unexplained nested deployment failure is not an Azure-internal error)")
 	}
 }
