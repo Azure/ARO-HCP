@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
@@ -96,6 +97,10 @@ type completedValidationOptions struct {
 	OnlyChanged                   bool
 	CentralRemoteUrl              []string
 	SkipHelmParamBudgetValidation bool
+	// warnedInertRetries deduplicates the warning for steps whose automatedRetry has no
+	// errorContainsAny, since the same pipeline is validated once per environment and region.
+	// A zero sync.Map is ready to use, so struct literals built outside Complete still work.
+	warnedInertRetries sync.Map
 }
 
 type ValidationOptions struct {
@@ -240,7 +245,7 @@ func (opts *ValidationOptions) ValidatePipelineConfigReferences(ctx context.Cont
 				}
 
 				for _, service := range opts.Topology.Services {
-					if err := handleService(regionLogger, prefix, group, opts.Topology, service, cfg, opts.SkipHelmParamBudgetValidation, shouldHandleService); err != nil {
+					if err := handleService(regionLogger, prefix, group, opts.Topology, service, cfg, opts.SkipHelmParamBudgetValidation, &opts.warnedInertRetries, shouldHandleService); err != nil {
 						return err
 					}
 				}
@@ -250,7 +255,22 @@ func (opts *ValidationOptions) ValidatePipelineConfigReferences(ctx context.Cont
 	return group.Wait()
 }
 
-func handleService(logger logr.Logger, context string, group *errgroup.Group, t *topology.CombinedTopology, service topology.Service, cfg configtypes.Configuration, skipHelmParamBudgetValidation bool, shouldHandleService func(string) bool) error {
+// inertAutomatedRetries returns the steps that configure automatedRetry without any
+// errorContainsAny. EV2 merges the ACI conditions inherited from sdp-pipelines into such blocks
+// (AROSLSRE-2841); templatize has no such default, so the step cannot retry there.
+func inertAutomatedRetries(pipeline *types.Pipeline) []string {
+	var steps []string
+	for _, rg := range pipeline.ResourceGroups {
+		for _, step := range rg.Steps {
+			if retries := step.AutomatedRetries(); retries != nil && len(retries.ErrorContainsAny) == 0 {
+				steps = append(steps, fmt.Sprintf("%s/%s", rg.Name, step.StepName()))
+			}
+		}
+	}
+	return steps
+}
+
+func handleService(logger logr.Logger, context string, group *errgroup.Group, t *topology.CombinedTopology, service topology.Service, cfg configtypes.Configuration, skipHelmParamBudgetValidation bool, warnedInertRetries *sync.Map, shouldHandleService func(string) bool) error {
 	group.Go(func() error {
 		if !shouldHandleService(service.ServiceGroup) {
 			return nil
@@ -262,6 +282,17 @@ func handleService(logger logr.Logger, context string, group *errgroup.Group, t 
 		pipeline, err := types.NewPipelineFromFile(filepath.Join(baseDir, service.PipelinePath), cfg)
 		if err != nil {
 			return fmt.Errorf("%s: %s: failed to parse pipeline %s: %w", context, service.ServiceGroup, service.PipelinePath, err)
+		}
+
+		for _, step := range inertAutomatedRetries(pipeline) {
+			key := service.ServiceGroup + "/" + step
+			if _, loaded := warnedInertRetries.LoadOrStore(key, struct{}{}); loaded {
+				continue
+			}
+			// Short constant message so the warning greps cleanly across a validate run that
+			// emits one per inert step; the reason is on inertAutomatedRetries above.
+			logger.Info("Step configures automatedRetry without errorContainsAny; it cannot retry under templatize",
+				"serviceGroup", service.ServiceGroup, "step", step)
 		}
 
 		type variableRef struct {
@@ -487,7 +518,7 @@ func handleService(logger logr.Logger, context string, group *errgroup.Group, t 
 		return nil
 	})
 	for _, child := range service.Children {
-		if err := handleService(logger, context, group, t, child, cfg, skipHelmParamBudgetValidation, shouldHandleService); err != nil {
+		if err := handleService(logger, context, group, t, child, cfg, skipHelmParamBudgetValidation, warnedInertRetries, shouldHandleService); err != nil {
 			return err
 		}
 	}
