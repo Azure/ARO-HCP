@@ -379,7 +379,7 @@ local-grafana-help:
 # - Placement of a service is controlled via services_svc and services_mgmt
 #   variables
 # - If the name of the service contains a dot, it's interpreted as directory
-#   separator "/" (used for maestro only).
+#   separator "/".
 
 # Services deployed on "svc" aks cluster
 services_svc =
@@ -408,7 +408,7 @@ services_all = $(join services_svc,services_mgmt)
 # Pipelines section
 # This sections is used to reference pipeline runs and should replace
 # the usage of `svc-deploy.sh` script in the future.
-services_svc_pipelines = backend frontend cluster-service maestro.server
+services_svc_pipelines = backend frontend cluster-service
 services_mgmt_pipelines = secret-sync-controller hypershiftoperator mgmt-agent swift-recorder
 %.deploy_pipeline: $(ORAS_LINK) $(YQ)
 	$(eval export dirname=$(subst .,/,$(basename $@)))
