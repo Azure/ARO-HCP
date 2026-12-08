@@ -188,7 +188,7 @@ func nestedDeploymentOf(subscriptionID string, operation *armresources.Deploymen
 		return deploymentScope{}, false
 	}
 	resourceID, err := azcorearm.ParseResourceID(ptr.Deref(target.ID, ""))
-	if err != nil || resourceID.SubscriptionID != subscriptionID {
+	if err != nil || !strings.EqualFold(resourceID.SubscriptionID, subscriptionID) {
 		return deploymentScope{}, false
 	}
 	return deploymentScope{resourceGroup: resourceID.ResourceGroupName, deploymentName: resourceID.Name}, true
