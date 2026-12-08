@@ -400,6 +400,12 @@ type ServiceProviderClusterStatus struct {
 	// group, so Azure deletes it in cascade when that resource group is removed.
 	// Written by: MockFPARoleAssignments, MockFPARoleAssignmentsIntent
 	MockFirstPartyApplicationRoleAssignmentsOverManagedResourceGroup map[RoleAssignmentKey]*MockFPARoleAssignmentStatus `json:"mockFirstPartyApplicationRoleAssignmentsOverManagedResourceGroup,omitempty"`
+	// ReservedNodePoolEgressPublicIPResourceIDs records the intended public IP identities.
+	// Initial and updated reservations precede stack intent publication on a later
+	// reconciliation. Recording the intended IDs does not wait for retired IP deletion;
+	// consumers separately verify the reservation and current stack readiness.
+	// Deployment progress and errors belong to the DeploymentStackDesire, not this field.
+	ReservedNodePoolEgressPublicIPResourceIDs []*azcorearm.ResourceID `json:"reservedNodePoolEgressPublicIPResourceIDs,omitempty"`
 }
 
 // dataplaneOIDCFederationAssignmentKeySeparator is the text encoding separator
