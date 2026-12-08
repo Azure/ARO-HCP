@@ -105,6 +105,25 @@ issuer specifications. Artifact-collection errors do not replace the test failur
 Collection is skipped when the per-test artifact directory is empty, including
 local runs without `ARTIFACT_DIR`.
 
+### Insights Operator and console.redhat.com registration
+
+The Insights Operator runs on the hosted cluster's worker nodes (the customer's
+data plane), not on the service or management clusters. A NodePool with
+schedulable workers must exist before the operator can start reporting.
+
+On ARO HCP, `openshift-config/pull-secret` does not contain the
+cloud.openshift.com token by default. The token reaches the hosted cluster through a
+day-2 flow: `kube-system/additional-pull-secret` is created with the token, the
+HostedClusterConfigOperator (HCCO) merges it into `kube-system/global-pull-secret`, and the Insights Operator reads
+`global-pull-secret` as a fallback to discover the token and begin reporting to
+console.redhat.com.
+
+The test verifies the operator transitions to Available=True, Degraded=False,
+Disabled=False after token injection. A second spec additionally checks that the
+cluster appears in console.redhat.com via the OCM clusters\_mgmt API; this spec
+is excluded from rollout gating to avoid blocking on external console
+availability.
+
 ### Resource Naming
 
 > **Important:** These tests are running in parallel so it is **VITAL** that we avoid naming collisions with other tests that may be running in CI at the same time. This may break CI runs until the duplicate resources are removed!
@@ -807,6 +826,11 @@ API usage and compatibility:
 Positivity labels:
 
 - `Positive`/`Negative`: indicates positive/negative test scenarios
+
+Run-type labels:
+
+- `RolloutExcluded`: excludes the spec from rollout gating runs (Prow postsubmit in non-dev environments). The spec runs in all other run types: periodic, presubmit, and development.
+- `RolloutGatingOnly`: excludes the spec from periodic, presubmit, and development runs. The spec runs only in rollout gating runs.
 
 Retry labels:
 
