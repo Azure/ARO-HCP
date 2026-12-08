@@ -288,16 +288,17 @@ Both steps also retry `OverconstrainedZonalAllocationRequest` and `ZonalAllocati
 
 #### Deleting failed ARM resources before a retry
 
-For ARM steps, a retry re-submits the deployment under a fresh deployment name. Some resource providers reject same-name re-creation while a failed instance of the resource still exists - Cosmos DB `databaseAccounts` answers the re-PUT with a `BadRequest` demanding the previous instance be deleted first (ARO-30635) - so for those types the re-submission alone can never recover. When a resource type is listed under `deleteFailedArmResourcesOnRetry` in the [configuration](configuration.md), templatize deletes the failed instance after the retry decision and before the wait between retries, so the re-submitted deployment recreates it.
+For ARM steps, a retry re-submits the deployment under a fresh deployment name. Some resource providers reject same-name re-creation while a failed instance of the resource still exists - Cosmos DB `databaseAccounts` answers the re-PUT with a `BadRequest` demanding the previous instance be deleted first (ARO-30635) - so for those types the re-submission alone can never recover. When a resource type is listed under `deleteFailedArmResourcesOnRetry` in the [configuration](configuration.md), templatize deletes the failed instance once the retry decision passes and the retry budget still allows another attempt, and before the wait between retries, so the re-submitted deployment recreates it.
 
 The mechanism is deliberately narrow:
 
 - Only resources created by the failed attempt's own `Create` operations are eligible, and only when the operation ended in terminal `Failed` state
 - Each resource is re-checked live before deletion and left in place unless it still exists and still reports `Failed`
 - Deletion is best-effort and bounded: a resource that fails to delete is logged and the retry still runs, exactly as it would without the mechanism
-- The list is an operator decision per environment - deleting a failed creation of a type is only safe where that type's failed instances hold nothing worth keeping
+- Nothing is deleted after the final allowed attempt: with no re-submission to follow, deletion would only destroy state
+- The list is an operator decision per environment - deleting a failed creation of a type is only safe where that type's failed instances hold nothing worth keeping. ARM reports updates of pre-existing resources as `Create` operations too, so a failed update that leaves a listed resource in `Failed` state is deleted and recreated empty; the shared default is therefore an empty list, and only the disposable CI environments (`ci00`/`ci01`/`ci02`) list a type - Cosmos DB `databaseAccounts`
 
-EV2 rollouts never execute this: it is a templatize behavior, read only where templatize runs pipelines (DEV CI and personal environments).
+Production rollouts never execute this: it is a templatize behavior, read only where templatize runs pipelines (DEV CI and personal environments).
 
 ### Step execution context
 

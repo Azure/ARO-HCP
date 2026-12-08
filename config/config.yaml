@@ -1271,10 +1271,13 @@ defaults:
   # futile (ARO-30635). Only resources created by the failed attempt's own Create
   # operations are eligible, each is re-checked to still report Failed before
   # deletion, and a deletion that fails is logged while the retry still runs.
-  # Read by templatize only (DEV CI and personal environments); EV2 rollouts
-  # never execute this. An empty list disables the mechanism.
-  deleteFailedArmResourcesOnRetry:
-  - Microsoft.DocumentDB/databaseAccounts
+  # Read by templatize only; production rollouts never execute this. ARM reports updates
+  # of pre-existing resources as Create operations too, so a failed update that
+  # leaves a listed resource in Failed state is deleted as well - the shared
+  # default is therefore empty, and only the disposable CI environments
+  # (ci00/ci01/ci02 below) list a type, where a failed resource holds nothing
+  # worth keeping. An empty list disables the mechanism.
+  deleteFailedArmResourcesOnRetry: []
   # Entra Application Owner IDs (replaces nested ownerIds in entraApplication objects)
   entraAppOwnerIds: ""
   # Mock Managed Identities - not relevant for most MSFT envs
@@ -1823,6 +1826,12 @@ clouds:
               profile: "ci"
       ci00:
         defaults:
+          # Disposable CI environment, so terminally-failed ARM creations may be
+          # deleted before an automatedRetry re-submits the deployment (see the
+          # shared comment on deleteFailedArmResourcesOnRetry above): a
+          # failed Cosmos DB account cannot otherwise be re-created (ARO-30635).
+          deleteFailedArmResourcesOnRetry:
+          - Microsoft.DocumentDB/databaseAccounts
           swiftRecorder:
             captureMode: all
           # Avoid per-restore instant-access fees while retaining backup coverage.
@@ -1921,6 +1930,12 @@ clouds:
       ci01:
         # prow infra shard1 - deploys into "ARO HCP E2E Infrastructure" subscription
         defaults:
+          # Disposable CI environment, so terminally-failed ARM creations may be
+          # deleted before an automatedRetry re-submits the deployment (see the
+          # shared comment on deleteFailedArmResourcesOnRetry above): a
+          # failed Cosmos DB account cannot otherwise be re-created (ARO-30635).
+          deleteFailedArmResourcesOnRetry:
+          - Microsoft.DocumentDB/databaseAccounts
           swiftRecorder:
             captureMode: all
           # Avoid per-restore instant-access fees while retaining backup coverage.
@@ -2026,6 +2041,12 @@ clouds:
         # prow upgrade infra - deploys into "ARO HCP E2E Infrastructure" subscription
         # Sized for 6 concurrent HCPs
         defaults:
+          # Disposable CI environment, so terminally-failed ARM creations may be
+          # deleted before an automatedRetry re-submits the deployment (see the
+          # shared comment on deleteFailedArmResourcesOnRetry above): a
+          # failed Cosmos DB account cannot otherwise be re-created (ARO-30635).
+          deleteFailedArmResourcesOnRetry:
+          - Microsoft.DocumentDB/databaseAccounts
           swiftRecorder:
             captureMode: all
           # Avoid per-restore instant-access fees while retaining backup coverage.

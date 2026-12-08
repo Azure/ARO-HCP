@@ -25,23 +25,35 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/go-logr/logr"
 	"github.com/go-logr/logr/funcr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	configtypes "github.com/Azure/ARO-Tools/config/types"
 	"github.com/Azure/ARO-Tools/pipelines/graph"
+	"github.com/Azure/ARO-Tools/pipelines/topology"
 	"github.com/Azure/ARO-Tools/pipelines/types"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/cloud"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 )
 
 const deleteSubscription = "00000000-0000-0000-0000-00000000d313"
 
+// fakeARMEndpoint is the resource-manager endpoint the fake clients are built
+// with: a reserved domain, so the tests depend on - and name - no real one. The
+// fake transport serves every request regardless of host.
+const fakeARMEndpoint = "https://example.com"
+
 const (
-	// this provider answers with a default API version, as DocumentDB does
-	cosmosProviderBody = `{"resourceTypes":[{"resourceType":"databaseAccounts","apiVersions":["2021-04-15","2023-11-15","2024-11-15"],"defaultAPIVersion":"2024-11-15"}]}`
+	// this provider answers with a default API version, as DocumentDB does. The
+	// key's casing is the SDK's exact "defaultApiVersion" (its custom unmarshalling
+	// is case-sensitive), and the default is older than the newest listed version,
+	// so the expectations prove default preference rather than the newest-version
+	// fallback the provider without a default exercises below.
+	cosmosProviderBody = `{"resourceTypes":[{"resourceType":"databaseAccounts","apiVersions":["2021-04-15","2023-11-15","2024-11-15","2025-05-15"],"defaultApiVersion":"2024-11-15"}]}`
 	// this provider lists no default, so the newest version must be picked
 	eventGridProviderBody = `{"resourceTypes":[{"resourceType":"namespaces","apiVersions":["2023-06-01-preview","2025-02-15"]}]}`
 )
@@ -256,6 +268,70 @@ func TestDeleteFailedARMResourcesBeforeRetryGates(t *testing.T) {
 	}
 }
 
+// TestExhaustedRetryBudgetSkipsDeletion covers the retry loop's final attempt:
+// when the error still matches a retry token but the retry budget is spent, the
+// loop must exit without running the deletion phase - resources deleted after
+// the final attempt would never be recreated, because no re-submission follows.
+func TestExhaustedRetryBudgetSkipsDeletion(t *testing.T) {
+	pipeline := &types.Pipeline{
+		ServiceGroup: "Microsoft.Azure.ARO.HCP.Test",
+		ResourceGroups: []*types.ResourceGroup{
+			{
+				ResourceGroupMeta: &types.ResourceGroupMeta{
+					Name:          "rg",
+					ResourceGroup: "resourceGroup",
+					Subscription:  TEST_SUBSCRIPTION_ID,
+				},
+				Steps: []types.Step{
+					&types.ARMStep{
+						StepMeta: types.StepMeta{
+							Name: "infra",
+							AutomatedRetry: &types.AutomatedRetry{
+								ErrorContainsAny:       []string{"synthetic failure"},
+								MaximumRetryCount:      2,
+								DurationBetweenRetries: "1ms",
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	executionGraph, err := graph.ForPipeline(&topology.Service{ServiceGroup: "Microsoft.Azure.ARO.HCP.Test"}, pipeline)
+	require.NoError(t, err)
+	require.Len(t, executionGraph.Nodes, 1, "the pipeline must produce exactly one node")
+	node := executionGraph.Nodes[0].Identifier
+
+	attempts := 0
+	fetches := 0
+	var executor Executor = func(_ graph.Identifier, _ types.Step, _ context.Context, _ ExecutionTarget, _ *StepRunOptions, _ *ExecutionState) (Output, DetailsProducer, error) {
+		attempts++
+		return nil, func(_ context.Context) (*ExecutionDetails, error) {
+			fetches++
+			// Nothing deletable, so the gates under test end before any ARM
+			// client would be created and the test never reaches for real
+			// credentials.
+			return &ExecutionDetails{ARM: &ARMExecutionDetails{Operations: []Operation{
+				failedCreateOf("Microsoft.KeyVault/vaults", "vault", "Failed").Operation,
+			}}}, nil
+		}, fmt.Errorf("synthetic failure")
+	}
+
+	options := &PipelineRunOptions{
+		BaseRunOptions: BaseRunOptions{
+			Configuration: configtypes.Configuration{"deleteFailedArmResourcesOnRetry": []any{"Microsoft.DocumentDB/databaseAccounts"}},
+		},
+		SubsciptionLookupFunc: func(_ context.Context, _ string) (string, error) { return "test", nil },
+		TopoDirLookupFunc:     func(_ string) (string, error) { return ".", nil },
+	}
+	_, runCount, err := executeNode(logr.Discard(), executor, executionGraph, node, t.Context(), options, NewExecutionState())
+
+	require.Error(t, err, "the step must still fail after its retry budget is spent")
+	assert.Equal(t, 2, attempts, "every allowed attempt must run")
+	assert.Equal(t, 2, runCount, "the run count must reflect both attempts")
+	assert.Equal(t, 1, fetches, "the failed attempt's operations must be fetched only before a retry that actually re-submits")
+}
+
 // deletionServer fakes the ARM surface the deletion needs: provider lookups that resolve
 // API versions, resource reads that report the live state, and deletes that poll an
 // asynchronous operation. It records every request it sees.
@@ -303,7 +379,7 @@ func (s *deletionServer) transport() *fakeTransport {
 			}
 			return respond(http.StatusOK, body, nil), nil
 		case request.Method == http.MethodDelete:
-			return respond(http.StatusOK, "{}", map[string]string{"Azure-AsyncOperation": "https://management.azure.com/async/" + path.Base(request.URL.Path)}), nil
+			return respond(http.StatusOK, "{}", map[string]string{"Azure-AsyncOperation": fakeARMEndpoint + "/async/" + path.Base(request.URL.Path)}), nil
 		case request.Method == http.MethodGet:
 			live, ok := s.liveResponses[path.Base(request.URL.Path)]
 			if !ok {
@@ -332,7 +408,14 @@ func providerNamespaceOf(p string) string {
 
 func (s *deletionServer) deleters(t *testing.T) *armResourceDeleters {
 	t.Helper()
-	opts := &azcorearm.ClientOptions{ClientOptions: azcore.ClientOptions{Transport: s.transport(), Retry: policy.RetryOptions{MaxRetries: -1}}}
+	opts := &azcorearm.ClientOptions{ClientOptions: azcore.ClientOptions{
+		// the clients point at the reserved fake endpoint, never at Azure's
+		Cloud: cloud.Configuration{Services: map[cloud.ServiceName]cloud.ServiceConfiguration{
+			cloud.ResourceManager: {Endpoint: fakeARMEndpoint, Audience: cloud.AzurePublic.Services[cloud.ResourceManager].Audience},
+		}},
+		Transport: s.transport(),
+		Retry:     policy.RetryOptions{MaxRetries: -1},
+	}}
 	return &armResourceDeleters{cred: &fakeCredential{}, opts: opts, clients: map[string]*armResourceClient{}}
 }
 
@@ -365,7 +448,7 @@ func TestDeleteFailedResources(t *testing.T) {
 			providerResponses: map[string]string{"Microsoft.DocumentDB": cosmosProviderBody},
 			liveResponses:     map[string]deletionServerResponse{"account": failedLive},
 			candidates:        []FailedOperation{failedCreateOf("Microsoft.DocumentDB/databaseAccounts", "account", "Failed")},
-			expectDeletes:     []string{"DELETE https://management.azure.com/subscriptions/" + deleteSubscription + "/resourceGroups/rg/providers/Microsoft.DocumentDB/databaseAccounts/account?api-version=2024-11-15"},
+			expectDeletes:     []string{"DELETE " + fakeARMEndpoint + "/subscriptions/" + deleteSubscription + "/resourceGroups/rg/providers/Microsoft.DocumentDB/databaseAccounts/account?api-version=2024-11-15"},
 			expectLogs:        []string{"Deleted the failed resource the retry would otherwise land on."},
 		},
 		{
@@ -396,7 +479,7 @@ func TestDeleteFailedResources(t *testing.T) {
 				failedCreateOf("Microsoft.DocumentDB/databaseAccounts", "account", "Failed"),
 				failedCreateOf("Microsoft.EventGrid/namespaces", "namespace", "Failed"),
 			},
-			expectDeletes: []string{"DELETE https://management.azure.com/subscriptions/" + deleteSubscription + "/resourceGroups/rg/providers/Microsoft.EventGrid/namespaces/namespace?api-version=2025-02-15"},
+			expectDeletes: []string{"DELETE " + fakeARMEndpoint + "/subscriptions/" + deleteSubscription + "/resourceGroups/rg/providers/Microsoft.EventGrid/namespaces/namespace?api-version=2025-02-15"},
 			expectLogs:    []string{"Could not resolve an API version to delete a failed resource", "Deleted the failed resource the retry would otherwise land on."},
 			expectNoLogs:  []string{deleteSubscription},
 		},
@@ -406,7 +489,7 @@ func TestDeleteFailedResources(t *testing.T) {
 			liveResponses:     map[string]deletionServerResponse{"account": failedLive},
 			failDeletes:       true,
 			candidates:        []FailedOperation{failedCreateOf("Microsoft.DocumentDB/databaseAccounts", "account", "Failed")},
-			expectDeletes:     []string{"DELETE https://management.azure.com/subscriptions/" + deleteSubscription + "/resourceGroups/rg/providers/Microsoft.DocumentDB/databaseAccounts/account?api-version=2024-11-15"},
+			expectDeletes:     []string{"DELETE " + fakeARMEndpoint + "/subscriptions/" + deleteSubscription + "/resourceGroups/rg/providers/Microsoft.DocumentDB/databaseAccounts/account?api-version=2024-11-15"},
 			expectLogs:        []string{"Deleting a failed resource did not complete"},
 		},
 	} {

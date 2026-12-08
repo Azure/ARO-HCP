@@ -938,7 +938,11 @@ func executeNode(logger logr.Logger, executor Executor, graphCtx *graph.Graph, n
 			}, state)
 			attemptCancel()
 			runCount++
-			if shouldRetryError(step, stepRunErr) {
+			// Retry preparation only runs while the budget still allows another
+			// attempt: after the final attempt nothing re-submits the deployment,
+			// so deleting failed resources or waiting would only destroy state
+			// and delay the step's failure.
+			if shouldRetryError(step, stepRunErr) && shouldExecuteStep(step, runCount) {
 				logger.Info("Retrying step", "step", step.StepName(), "error", stepErrorForReporting(step, stepRunErr, subscriptionID).Error())
 				// The retry re-submits the deployment, which some resource providers
 				// reject while a failed instance of a resource still exists; configured

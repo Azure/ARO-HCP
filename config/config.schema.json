@@ -4139,7 +4139,7 @@
         "pattern": "^[^/\\s]+/[^/\\s]+$"
       },
       "uniqueItems": true,
-      "description": "Resource types (provider/type, e.g. Microsoft.DocumentDB/databaseAccounts) whose terminally-Failed creations templatize deletes before an ARM step's automatedRetry re-submits its deployment, so the retry can recreate them. Only resources created by the failed attempt's Create operations are eligible; an empty list disables the mechanism. Read by templatize only, never by EV2 rollouts."
+      "description": "Resource types (provider/type, e.g. Microsoft.DocumentDB/databaseAccounts) whose terminally-Failed creations templatize deletes before an ARM step's automatedRetry re-submits its deployment, so the retry can recreate them. Only resources created by the failed attempt's Create operations are eligible; an empty list disables the mechanism. Read by templatize only, never by production rollouts. ARM reports updates of pre-existing resources as Create operations too, so the shared default is empty and only disposable environments (the CI shards) list types: a failed update of a listed type leaves the resource deleted and recreated empty."
     },
     "entraAppOwnerIds": {
       "$ref": "#/definitions/csv",
