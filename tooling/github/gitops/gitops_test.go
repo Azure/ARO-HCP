@@ -134,3 +134,35 @@ func TestRemoteTipRequiresOneRecord(t *testing.T) {
 		})
 	}
 }
+
+// TestMergesCleanly covers clean and conflicting branches.
+func TestMergesCleanly(t *testing.T) {
+	repository := newRepository(t)
+	mainBranch := runGit(t, repository, "symbolic-ref", "--short", "HEAD")
+	runGit(t, repository, "checkout", "--quiet", "-b", "feature")
+	writeFile(t, repository, "b.txt", "feature\n")
+	runGit(t, repository, "add", "b.txt")
+	runGit(t, repository, "commit", "--quiet", "--message", "feature")
+	feature := runGit(t, repository, "rev-parse", "HEAD")
+	runGit(t, repository, "checkout", "--quiet", mainBranch)
+	writeFile(t, repository, "a.txt", "main\n")
+	runGit(t, repository, "add", "a.txt")
+	runGit(t, repository, "commit", "--quiet", "--message", "main")
+	main := runGit(t, repository, "rev-parse", "HEAD")
+
+	ops := New(repository, "https://example.invalid/ARO-HCP.git", func(context.Context) (string, error) { return "", nil })
+	clean, err := ops.MergesCleanly(context.Background(), main, feature)
+	if err != nil || !clean {
+		t.Fatalf("clean merge = %t, err = %v", clean, err)
+	}
+
+	runGit(t, repository, "checkout", "--quiet", "feature")
+	writeFile(t, repository, "a.txt", "feature\n")
+	runGit(t, repository, "add", "a.txt")
+	runGit(t, repository, "commit", "--quiet", "--message", "conflicting feature")
+	conflicting := runGit(t, repository, "rev-parse", "HEAD")
+	clean, err = ops.MergesCleanly(context.Background(), main, conflicting)
+	if err != nil || clean {
+		t.Fatalf("conflicting merge = %t, err = %v", clean, err)
+	}
+}

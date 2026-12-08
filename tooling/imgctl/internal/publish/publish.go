@@ -107,6 +107,7 @@ type gitOps interface {
 	RevParse(ctx context.Context, rev string) (string, error)
 	ChangedFiles(ctx context.Context, from string) ([]string, error)
 	SameFiles(ctx context.Context, from, to string, paths []string) (bool, error)
+	MergesCleanly(ctx context.Context, base, tip string) (bool, error)
 	Fetch(ctx context.Context, rev string) error
 	RemoteTip(ctx context.Context, ref string) (string, error)
 	Push(ctx context.Context, branch, expectedTip string) error
@@ -233,7 +234,7 @@ func (o *Options) Run(ctx context.Context) error {
 	retest := false
 	contentUnchanged := false
 	if branchTip != "" && prior != nil {
-		decided, err := o.unchangedAndHealthy(ctx, head, branchTip, files, prior)
+		decided, err := o.unchangedAndHealthy(ctx, head, branchTip, baseCommit, files, prior)
 		if err != nil {
 			return fmt.Errorf("compare the branch: %w", err)
 		}
@@ -279,7 +280,7 @@ func (o *Options) writeReceipt(receipt githublib.Receipt) error {
 // files and its checks are not failing. Comparing the bundle files rather than
 // the whole tree keeps a moved base from forcing a republish; Prow tests the
 // merge with the current base. Unknown evidence republishes.
-func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip string, files []string, prior *githublib.PullRequest) (decision, error) {
+func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base string, files []string, prior *githublib.PullRequest) (decision, error) {
 	held := eligibility.HeldLabel(prior.Labels)
 	if err := o.git.Fetch(ctx, branchTip); err != nil {
 		if held {
@@ -307,6 +308,19 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip strin
 		}
 		fmt.Fprintf(o.log, "publish: cannot compare the branch files (%v), republishing\n", err)
 		return decision{}, nil
+	}
+	if same {
+		clean, err := o.git.MergesCleanly(ctx, base, branchTip)
+		if err != nil {
+			fmt.Fprintf(o.log, "publish: cannot check the merge with %s (%v)\n", o.input.Base, err)
+		} else if !clean {
+			if held {
+				fmt.Fprintf(o.log, "publish: %s is held but conflicts with %s, republishing to resolve the conflict\n", o.input.Branch, o.input.Base)
+			} else {
+				fmt.Fprintf(o.log, "publish: %s conflicts with %s, republishing to resolve the conflict\n", o.input.Branch, o.input.Base)
+			}
+			return decision{sameFiles: true}, nil
+		}
 	}
 	if held {
 		if same {

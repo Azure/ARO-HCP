@@ -86,6 +86,7 @@ type gitRecorder struct {
 	trees        map[string]string
 	filesEqual   *bool
 	differing    []string
+	conflict     bool
 	fetched      []string
 	pushes       []string
 	pushExpected []string
@@ -138,6 +139,11 @@ func (g recordingGit) SameFiles(_ context.Context, from, to string, paths []stri
 		return from == to, g.recorder.err
 	}
 	return g.recorder.trees[from] == g.recorder.trees[to], g.recorder.err
+}
+
+// MergesCleanly reports the recorded conflict state.
+func (g recordingGit) MergesCleanly(context.Context, string, string) (bool, error) {
+	return !g.recorder.conflict, g.recorder.err
 }
 
 // Fetch records the fetched revision.
@@ -1015,5 +1021,35 @@ func TestHeldChangedProposalDoesNotRequestRelease(t *testing.T) {
 	}
 	if len(releaser.requests) != 0 {
 		t.Fatalf("changed held proposal requested release: %+v", releaser.requests)
+	}
+}
+
+// TestHeldConflictRepublishes covers a held branch that conflicts with the base.
+func TestHeldConflictRepublishes(t *testing.T) {
+	prior := ownedProposal()
+	prior.Labels = []string{"do-not-merge/hold"}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}, conflict: true}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}, receipt: githublib.Receipt{Outcome: "observed"}}
+	releaser := &fakeHoldReleaser{}
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.holdsFor = func(context.Context) (HoldReleaser, error) { return releaser, nil }
+	if err := options.Run(context.Background()); err != nil {
+		t.Fatalf("Run error = %v", err)
+	}
+	if len(git.pushes) != 1 || len(publisher.published) != 1 || len(releaser.requests) != 0 {
+		t.Fatalf("pushes=%v published=%d releases=%d", git.pushes, len(publisher.published), len(releaser.requests))
+	}
+}
+
+// TestBranchConflictRepublishes covers a healthy branch that conflicts with the base.
+func TestBranchConflictRepublishes(t *testing.T) {
+	prior := ownedProposal()
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}, conflict: true}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}, receipt: githublib.Receipt{Outcome: "observed"}}
+	if err := newTestOptions(git, publisher, &bytes.Buffer{}).Run(context.Background()); err != nil {
+		t.Fatalf("Run error = %v", err)
+	}
+	if len(git.pushes) != 1 || len(publisher.published) != 1 {
+		t.Fatalf("pushes=%v published=%d", git.pushes, len(publisher.published))
 	}
 }
