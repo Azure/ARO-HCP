@@ -68,7 +68,7 @@ Each CI job runs one named suite, which is a label-based selection of the tests 
 | `upgrade/in-place` | The in-place upgrade test, used only by `e2e-parallel-inplace-upgrade`. |
 | `hypershift-presubmit/parallel` | The subset run from HyperShift PRs; see [HyperShift v2 Checks](hypershift-v2-presubmit.md). |
 | `expect-failure` | Tests that reproduce a known, tracked bug. They are kept out of every other suite. |
-| `dev-cd-check/parallel` | The final check in the DEV continuous-deployment workflow. |
+| `dev-cd-check/parallel` | The DEV environment suite, run as the final check in the DEV continuous-deployment workflow. It holds every test DEV can run, slow ones included. |
 
 Labels decide suite membership, for example slow versus fast, positive versus negative, and which environments a test may run in. They are defined in [`test/util/labels/labels.go`](../../test/util/labels/labels.go), and [`test/AGENTS.md`](../../test/AGENTS.md) describes which labels every new test must carry.
 
