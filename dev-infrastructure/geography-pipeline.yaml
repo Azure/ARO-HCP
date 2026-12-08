@@ -90,6 +90,33 @@ resourceGroups:
     - eastasia
     - westus2
   steps:
+  # One-time migration for existing INT/STG databases (AROSLSRE-2990).
+  - name: cleanup-legacy-view-scripts
+    action: KustoScriptCleanup
+    clusterName: '{{ .kusto.kustoName }}'
+    databaseName: '{{ .kusto.allAroHcpLogsDatabase }}'
+    scripts:
+    - hcpContainerLogsView-script
+    - frontendLogsView-script
+    - backendLogsView-script
+    - kubeApplierLogsView-script
+    - clustersServiceLogsView-script
+    - fleetLogsView-script
+    - kubernetesEventsView-script
+    - cosmosResourceSnapshotsView-script
+    - kubernetesResourceSnapshotsView-script
+    - systemdLogsView-script
+    - azureVnetLogsView-script
+    - containerLogsView-script
+    enabled: '{{ and .kusto.manageInstance (or (eq .environmentName "int") (eq .environmentName "stg")) }}'
+    timeout: "10m"
+    identityFrom:
+      resourceGroup: global
+      step: output
+      name: globalMSIId
+    dependsOn:
+    - resourceGroup: global
+      step: output
   - name: deploy
     action: ARM
     template: templates/kusto.bicep
@@ -104,6 +131,8 @@ resourceGroups:
     dependsOn:
     - resourceGroup: global
       step: output
+    - resourceGroup: kusto-infra
+      step: cleanup-legacy-view-scripts
     automatedRetry:
       errorContainsAny:
       - "InternalServerError"

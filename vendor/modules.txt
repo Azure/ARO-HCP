@@ -120,7 +120,7 @@ github.com/Azure/ARO-HCP/test/sdk/v20261001/resourcemanager/redhatopenshifthcp/a
 github.com/Azure/ARO-Tools/config
 github.com/Azure/ARO-Tools/config/ev2config
 github.com/Azure/ARO-Tools/config/types
-# github.com/Azure/ARO-Tools/pipelines v0.0.0-20261119152653-bc31149d518c
+# github.com/Azure/ARO-Tools/pipelines v0.0.0-20261208122720-0ede7e9dcbe5
 ## explicit; go 1.25.0
 github.com/Azure/ARO-Tools/pipelines/graph
 github.com/Azure/ARO-Tools/pipelines/topology
@@ -149,9 +149,10 @@ github.com/Azure/ARO-Tools/tools/helm
 # github.com/Azure/ARO-Tools/tools/istio-upgrade v0.0.0-20261119152653-bc31149d518c
 ## explicit; go 1.25.0
 github.com/Azure/ARO-Tools/tools/istio-upgrade/pkg/istio
-# github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261119152653-bc31149d518c
+# github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261208122720-0ede7e9dcbe5
 ## explicit; go 1.25.0
 github.com/Azure/ARO-Tools/tools/kustoctl/cmd/entitygroups
+github.com/Azure/ARO-Tools/tools/kustoctl/cmd/scripts
 github.com/Azure/ARO-Tools/tools/kustoctl/internal/azure
 # github.com/Azure/ARO-Tools/tools/prow-job-executor v0.0.0-20261119152653-bc31149d518c
 ## explicit; go 1.25.7

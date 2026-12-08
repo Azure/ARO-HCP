@@ -3,7 +3,7 @@ module github.com/Azure/ARO-HCP/tooling/kustoctl
 go 1.26.10
 
 require (
-	github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261119152653-bc31149d518c
+	github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261208122720-0ede7e9dcbe5
 	github.com/Azure/azure-kusto-go/azkustodata v1.2.3
 	github.com/dusted-go/logging v1.3.0
 	github.com/go-logr/logr v1.4.4

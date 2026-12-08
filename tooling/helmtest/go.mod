@@ -4,7 +4,7 @@ go 1.26.10
 
 require (
 	github.com/Azure/ARO-Tools/config v0.0.0-20261119152653-bc31149d518c
-	github.com/Azure/ARO-Tools/pipelines v0.0.0-20261119152653-bc31149d518c
+	github.com/Azure/ARO-Tools/pipelines v0.0.0-20261208122720-0ede7e9dcbe5
 	github.com/Azure/ARO-Tools/testutil v0.0.0-20261119152653-bc31149d518c
 	github.com/google/cel-go v0.29.2
 	github.com/google/go-cmp v0.7.0

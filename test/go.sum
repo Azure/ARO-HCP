@@ -67,8 +67,8 @@ github.com/AdaLogics/go-fuzz-headers v0.0.0-20230811130428-ced1acdcaa24 h1:bvDV9
 github.com/AdaLogics/go-fuzz-headers v0.0.0-20230811130428-ced1acdcaa24/go.mod h1:8o94RPi1/7XTJvwPpRSzSUedZrtlirdB3r9Z20bi2f8=
 github.com/Azure/ARO-Tools/config v0.0.0-20261119152653-bc31149d518c h1:AX1sCG1A9Gf7Roz6/3UT29ypeLAa7wCGxzt2vmMDd6g=
 github.com/Azure/ARO-Tools/config v0.0.0-20261119152653-bc31149d518c/go.mod h1:Jed+PnqCHaIg03yt7PMGMmNLXwORKJZB7F2sXy28btk=
-github.com/Azure/ARO-Tools/pipelines v0.0.0-20261119152653-bc31149d518c h1:LpyERqMaD5/t6JemsOj8o1INt4T1W/cnnCx5An6ZlxA=
-github.com/Azure/ARO-Tools/pipelines v0.0.0-20261119152653-bc31149d518c/go.mod h1:Egeesi/FHDl64oRgt9hdNvogE94FEg7xVD8srQuvHVI=
+github.com/Azure/ARO-Tools/pipelines v0.0.0-20261208122720-0ede7e9dcbe5 h1:PggUFw2SxVAhXdBHe0I/3ZeC0IH0GDN34rHF4boz0zc=
+github.com/Azure/ARO-Tools/pipelines v0.0.0-20261208122720-0ede7e9dcbe5/go.mod h1:Egeesi/FHDl64oRgt9hdNvogE94FEg7xVD8srQuvHVI=
 github.com/Azure/ARO-Tools/testutil v0.0.0-20261119152653-bc31149d518c h1:j5PEu8rK8ZTjewi8BdOfL8ZkhJsVFfC7AXhSTQxQ9vA=
 github.com/Azure/ARO-Tools/testutil v0.0.0-20261119152653-bc31149d518c/go.mod h1:3V54ocLMfucVYAQaEsmnctLTIZZrlcJYqJ1kIpWGvgI=
 github.com/Azure/ARO-Tools/tools/cmdutils v0.0.0-20261119152653-bc31149d518c h1:gzCt2e73oBHQNUyqBYg/2OR8oSpw3sDFtmFxv0fkoOg=
@@ -79,8 +79,8 @@ github.com/Azure/ARO-Tools/tools/helm v0.0.0-20261119152653-bc31149d518c h1:DfBV
 github.com/Azure/ARO-Tools/tools/helm v0.0.0-20261119152653-bc31149d518c/go.mod h1:f8Y6Wc4LEuLQUzQcpPUNpCosuErnoDjAdWNZt+sqFcE=
 github.com/Azure/ARO-Tools/tools/istio-upgrade v0.0.0-20261119152653-bc31149d518c h1:gyUb430T+Gd1ncEXLjbIuB5Maq5+ws5Una2GzGwbEAw=
 github.com/Azure/ARO-Tools/tools/istio-upgrade v0.0.0-20261119152653-bc31149d518c/go.mod h1:/JnKmEAasDQDPLrxQHmK/MszEm+N7/GCK3iy2TT66Qg=
-github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261119152653-bc31149d518c h1:OkMTkjNflcVNqbZ3m2tcs6hYSVJI2M8U/hPbNPpiuSw=
-github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261119152653-bc31149d518c/go.mod h1:IMujSw3fzwUPqJ2fF3b8FISvoeBNydGISZiYyxtCl/4=
+github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261208122720-0ede7e9dcbe5 h1:89pk2Q5SLEQt/AWzt6pJ163+yohnKItpthB6keYWKtQ=
+github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261208122720-0ede7e9dcbe5/go.mod h1:mYlaYj3SGz89CqaeAk3LWCyFb8MO1y/BhGWx3uD/TN4=
 github.com/Azure/ARO-Tools/tools/prow-job-executor v0.0.0-20261119152653-bc31149d518c h1:o2MIDdzwb+u/8WPH5LdDfpeA/gGY+zrdtocfWVGB1Mw=
 github.com/Azure/ARO-Tools/tools/prow-job-executor v0.0.0-20261119152653-bc31149d518c/go.mod h1:h9ytqZhf2UzrcXiQJNawhj4l0A2mIr/52dCURMU4nIQ=
 github.com/Azure/ARO-Tools/tools/registration v0.0.0-20261119152653-bc31149d518c h1:1hKVU6OmSdhZhNJbzo+N8H7HlB9gFaWxKZODPtCbQZ8=
