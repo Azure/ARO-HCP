@@ -40,13 +40,15 @@ var operationMetricLabelNames = []string{"resource_id", "subscription_id", "reso
 // resources. This matches the format already used by the sibling
 // backend_resource_provision_state metric family.
 //
-// Multiple operations of the SAME type on the same ARM resource id
-// collapse to the newest retained operation by StartTime, with the Cosmos
-// document key breaking ties so unordered informer resyncs cannot roll
-// the gauges back to an older attempt. Operations of DIFFERENT types (e.g. a
-// completed "create" and an in-flight "delete") coexist independently
-// and do not clobber each other. Delete selects the newest surviving
-// sibling, or clears the gauges when no operations remain.
+// The gauges are keyed by (resource_id, operation_type), not by operation,
+// so multiple retained operations of the SAME type on the same ARM resource
+// id collapse to one selected operation (see preferredOperation). The
+// selection depends only on the retained operations, never on informer event
+// order, so unordered resyncs cannot roll the gauges back to an older
+// attempt. Operations of DIFFERENT types (e.g. a completed "create" and an
+// in-flight "delete") coexist independently and do not clobber each other.
+// Delete re-selects among the surviving siblings, or clears the gauges when
+// no operations remain.
 type operationPhaseMetricsHandler struct {
 	phaseInfo          *prometheus.GaugeVec
 	startTime          *prometheus.GaugeVec
@@ -54,17 +56,21 @@ type operationPhaseMetricsHandler struct {
 	// Not guarded by a mutex: threadiness=1 serializes all access.
 	// A mutex would not help at higher threadiness because Sync's
 	// gauge delete-then-set is not atomic across Prometheus calls.
-	operationsBookkeeper map[string]operationIdentity // cosmosDocKey: identity (reverse lookup for Delete)
-	operationsByIdentity map[operationIdentity]map[string]operationMetricState
+	operations map[string]operationMetricState // keyed by cosmos doc key
 }
 
+// operationIdentity is the (resource_id, operation_type) pair the gauges are
+// keyed by. It is not unique per operation: e.g. several credential requests
+// can be in flight for one cluster at the same time.
 type operationIdentity struct {
 	resourceID    string
 	operationType string
 }
 
 type operationMetricState struct {
+	identity           operationIdentity
 	labels             prometheus.Labels
+	terminal           bool
 	startTime          time.Time
 	lastTransitionTime time.Time
 }
@@ -86,8 +92,7 @@ func NewOperationPhaseMetricsHandler(r prometheus.Registerer) Handler[*coreapi.O
 		}, operationMetricLabelNames),
 		// Pre-sized to steady-state: bounded by operations within
 		// the 7-day CosmosDB TTL per shard (~1k-2k entries, ~100 clusters).
-		operationsBookkeeper: make(map[string]operationIdentity, 2000),
-		operationsByIdentity: make(map[operationIdentity]map[string]operationMetricState, 2000),
+		operations: make(map[string]operationMetricState, 2000),
 	}
 	r.MustRegister(h.phaseInfo, h.startTime, h.lastTransitionTime)
 	return h
@@ -114,7 +119,7 @@ func (h *operationPhaseMetricsHandler) Sync(ctx context.Context, op *coreapi.Ope
 	if op.OperationID == nil {
 		// Implicit operation (e.g. child-resource cleanup along with
 		// parent). Don't emit a metric series for it, and don't
-		// track it in operationsBookkeeper: a sibling operation with
+		// track it in operations: a sibling operation with
 		// the same ExternalID may already own the emitted series for
 		// this resource_id and we must not blank it.
 		return
@@ -126,14 +131,11 @@ func (h *operationPhaseMetricsHandler) Sync(ctx context.Context, op *coreapi.Ope
 		resourceID:    resourceID,
 		operationType: opType,
 	}
-	if previous, tracked := h.operationsBookkeeper[cosmosKey]; tracked && previous != identity {
+	if previous, tracked := h.operations[cosmosKey]; tracked && previous.identity != identity {
 		h.Delete(cosmosKey)
 	}
-	h.operationsBookkeeper[cosmosKey] = identity
-	if h.operationsByIdentity[identity] == nil {
-		h.operationsByIdentity[identity] = make(map[string]operationMetricState)
-	}
-	h.operationsByIdentity[identity][cosmosKey] = operationMetricState{
+	h.operations[cosmosKey] = operationMetricState{
+		identity: identity,
 		labels: prometheus.Labels{
 			"resource_id":     resourceID,
 			"subscription_id": subscriptionID,
@@ -141,6 +143,7 @@ func (h *operationPhaseMetricsHandler) Sync(ctx context.Context, op *coreapi.Ope
 			"operation_type":  opType,
 			"phase":           phaseMetricLabel(op.Status),
 		},
+		terminal:           op.Status.IsTerminal(),
 		startTime:          op.StartTime,
 		lastTransitionTime: op.LastTransitionTime,
 	}
@@ -148,39 +151,65 @@ func (h *operationPhaseMetricsHandler) Sync(ctx context.Context, op *coreapi.Ope
 }
 
 func (h *operationPhaseMetricsHandler) Delete(key string) {
-	identity, ok := h.operationsBookkeeper[key]
+	state, ok := h.operations[key]
 	if !ok {
 		return
 	}
-	delete(h.operationsBookkeeper, key)
-	delete(h.operationsByIdentity[identity], key)
-	if len(h.operationsByIdentity[identity]) == 0 {
-		delete(h.operationsByIdentity, identity)
-	}
-	h.updateMetrics(identity)
+	delete(h.operations, key)
+	h.updateMetrics(state.identity)
 }
 
 func (h *operationPhaseMetricsHandler) updateMetrics(identity operationIdentity) {
-	var newest operationMetricState
-	var newestKey string
-	for key, candidate := range h.operationsByIdentity[identity] {
-		if newestKey == "" || candidate.startTime.After(newest.startTime) ||
-			(candidate.startTime.Equal(newest.startTime) && key > newestKey) {
-			newest, newestKey = candidate, key
+	var selected operationMetricState
+	var selectedKey string
+	for key, candidate := range h.operations {
+		if candidate.identity != identity {
+			continue
+		}
+		if selectedKey == "" || preferredOperation(candidate, key, selected, selectedKey) {
+			selected, selectedKey = candidate, key
 		}
 	}
 
 	h.deleteByResourceIDAndOperationType(identity.resourceID, identity.operationType)
-	if newestKey == "" {
+	if selectedKey == "" {
 		return
 	}
-	h.phaseInfo.With(newest.labels).Set(1)
-	if !newest.startTime.IsZero() {
-		h.startTime.With(newest.labels).Set(float64(newest.startTime.Unix()))
+	h.phaseInfo.With(selected.labels).Set(1)
+	if !selected.startTime.IsZero() {
+		h.startTime.With(selected.labels).Set(float64(selected.startTime.Unix()))
 	}
-	if !newest.lastTransitionTime.IsZero() {
-		h.lastTransitionTime.With(newest.labels).Set(float64(newest.lastTransitionTime.Unix()))
+	if !selected.lastTransitionTime.IsZero() {
+		h.lastTransitionTime.With(selected.labels).Set(float64(selected.lastTransitionTime.Unix()))
 	}
+}
+
+// preferredOperation reports whether candidate should be exported instead of
+// current for the same (resource_id, operation_type):
+//   - A non-terminal operation wins over a terminal one, so an in-flight
+//     operation stays visible to the stuck-operation alerts even when a newer
+//     operation of the same type (e.g. a concurrent credential request) has
+//     already finished.
+//   - Among non-terminal operations the oldest known StartTime wins, so newer
+//     concurrent operations (e.g. retries of a hung credential request) cannot
+//     reset the stuck-operation clock.
+//   - Among terminal operations the newest StartTime wins.
+//   - An unknown (zero) StartTime loses to a known one, and remaining ties are
+//     broken by the larger Cosmos document key.
+func preferredOperation(candidate operationMetricState, candidateKey string, current operationMetricState, currentKey string) bool {
+	if candidate.terminal != current.terminal {
+		return !candidate.terminal
+	}
+	if candidate.startTime.IsZero() != current.startTime.IsZero() {
+		return !candidate.startTime.IsZero()
+	}
+	if !candidate.startTime.Equal(current.startTime) {
+		if candidate.terminal {
+			return candidate.startTime.After(current.startTime)
+		}
+		return candidate.startTime.Before(current.startTime)
+	}
+	return candidateKey > currentKey
 }
 
 // deleteByResourceIDAndOperationType clears all gauge series matching the
