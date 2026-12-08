@@ -19,10 +19,12 @@ package gitops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -36,18 +38,19 @@ var shaPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // Ops exposes the git operations one publication needs.
 type Ops struct {
-	run          Runner
-	remoteURL    string
-	token        TokenSource
-	stagedPaths  func(ctx context.Context) ([]string, error)
-	commit       func(ctx context.Context, message, name, email string, paths []string) ([]string, error)
-	head         func(ctx context.Context) (string, error)
-	revParse     func(ctx context.Context, rev string) (string, error)
-	changedFiles func(ctx context.Context, from string) ([]string, error)
-	sameFiles    func(ctx context.Context, from, to string, paths []string) (bool, error)
-	fetch        func(ctx context.Context, rev string) error
-	remoteTip    func(ctx context.Context, ref string) (string, error)
-	push         func(ctx context.Context, branch, expectedTip string) error
+	run           Runner
+	remoteURL     string
+	token         TokenSource
+	stagedPaths   func(ctx context.Context) ([]string, error)
+	commit        func(ctx context.Context, message, name, email string, paths []string) ([]string, error)
+	head          func(ctx context.Context) (string, error)
+	revParse      func(ctx context.Context, rev string) (string, error)
+	changedFiles  func(ctx context.Context, from string) ([]string, error)
+	sameFiles     func(ctx context.Context, from, to string, paths []string) (bool, error)
+	mergesCleanly func(ctx context.Context, base, tip string) (bool, error)
+	fetch         func(ctx context.Context, rev string) error
+	remoteTip     func(ctx context.Context, ref string) (string, error)
+	push          func(ctx context.Context, branch, expectedTip string) error
 }
 
 // New runs git in repository and pushes to remoteURL with token authentication.
@@ -115,6 +118,36 @@ func New(repository, remoteURL string, token TokenSource) Ops {
 		}
 		return SplitLines(out), nil
 	}
+	ops.mergesCleanly = func(ctx context.Context, base, tip string) (bool, error) {
+		mergeBase, err := run(ctx, nil, "merge-base", base, tip)
+		if err != nil {
+			resolved := false
+			for depth := 4; depth <= 1024; depth *= 2 {
+				value := strconv.Itoa(depth)
+				_, _ = run(ctx, nil, "fetch", "--quiet", "--depth="+value, remoteURL, base)
+				_, _ = run(ctx, nil, "fetch", "--quiet", "--depth="+value, remoteURL, tip)
+				if mergeBase, err = run(ctx, nil, "merge-base", base, tip); err == nil {
+					resolved = true
+					break
+				}
+			}
+			if !resolved {
+				return false, fmt.Errorf("resolve merge base for %s and %s: %w", base, tip, err)
+			}
+		}
+		command := exec.CommandContext(ctx, "git", "-C", repository, "merge-tree", "--write-tree", "--no-messages", "--merge-base="+mergeBase, base, tip)
+		var stderr strings.Builder
+		command.Stderr = &stderr
+		err = command.Run()
+		if err == nil {
+			return true, nil
+		}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			return false, nil
+		}
+		return false, fmt.Errorf("git merge-tree %s %s: %w: %s", base, tip, err, strings.TrimSpace(stderr.String()))
+	}
 	ops.sameFiles = func(ctx context.Context, from, to string, paths []string) (bool, error) {
 		out, err := run(ctx, nil, append([]string{"diff", "--name-only", from, to, "--"}, paths...)...)
 		if err != nil {
@@ -123,7 +156,7 @@ func New(repository, remoteURL string, token TokenSource) Ops {
 		return out == "", nil
 	}
 	ops.fetch = func(ctx context.Context, rev string) error {
-		_, err := run(ctx, nil, "fetch", "--quiet", "--depth=1", remoteURL, rev)
+		_, err := run(ctx, nil, "fetch", "--quiet", "--depth=2", remoteURL, rev)
 		return err
 	}
 	ops.remoteTip = func(ctx context.Context, ref string) (string, error) {
@@ -168,6 +201,11 @@ func (o Ops) RevParse(ctx context.Context, rev string) (string, error) { return 
 // ChangedFiles lists the files that differ between from and HEAD.
 func (o Ops) ChangedFiles(ctx context.Context, from string) ([]string, error) {
 	return o.changedFiles(ctx, from)
+}
+
+// MergesCleanly reports whether tip merges into base without conflicts.
+func (o Ops) MergesCleanly(ctx context.Context, base, tip string) (bool, error) {
+	return o.mergesCleanly(ctx, base, tip)
 }
 
 // SameFiles reports whether paths have identical content in from and to.

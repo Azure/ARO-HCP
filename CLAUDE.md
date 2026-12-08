@@ -251,6 +251,10 @@ Custom tools in `tooling/`:
 - `secret-sync` - Secret management utilities
 - `prometheus-rules` - Monitoring rule generation
 
+## Operator Identity Permission Docs
+
+`docs/operator-identities/<operator>.md` documents the Azure RBAC permissions of each operator managed identity. When an operator's permissions change — its role definition in `internal/azure/cluster_scoped_identities_config.go`, its DEV custom role in `dev-infrastructure/configurations/dev-operator-roles.tmpl.bicepparam`, or the upstream OpenShift `CredentialsRequest` it is based on — update the matching operator doc in the same PR, and vice versa.
+
 ## Cosmos Data Flow Documentation
 
 `docs/generated/service-provider-control-flow.md` documents every controller, endpoint writes, external resource effects, and cluster/node-pool/external-auth lifecycles. The ARO Ops bot keeps the reference and its Graphviz sources/PNGs in sync with the code.

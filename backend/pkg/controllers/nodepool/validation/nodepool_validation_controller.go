@@ -45,6 +45,7 @@ const (
 	NodePoolValidationAzureNodePoolEncryptionAtHostValidationControllerName             = "NodePoolValidationAzureNodePoolEncryptionAtHostValidation"
 	NodePoolValidationAzureNodePoolDiskEncryptionSetPermissionsValidationControllerName = "NodePoolValidationAzureNodePoolDiskEncryptionSetPermissionsValidation"
 	NodePoolValidationAzureNodePoolAvailabilityZoneValidationControllerName             = "NodePoolValidationAzureNodePoolAvailabilityZoneValidation"
+	NodePoolValidationAzureNodePoolPremiumOSDiskValidationControllerName                = "NodePoolValidationAzureNodePoolPremiumOSDiskValidation"
 	// consecutiveUnknownCountsCacheCapacity bounds the size of the consecutiveUnknownCounts LRU cache.
 	consecutiveUnknownCountsCacheCapacity = 50000
 

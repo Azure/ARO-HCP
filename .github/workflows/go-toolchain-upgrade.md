@@ -60,7 +60,7 @@ jobs:
         fetch-depth: 0
         persist-credentials: false
     - name: Set up current Go
-      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
       with:
         go-version-file: go.work
         cache: false
@@ -78,7 +78,7 @@ jobs:
         jq -r '.builder | select(. != null) | "Published Prow compiler: \(.version) (build \(.build_id))"' "$RUNNER_TEMP/go-toolchain-plan.json" >> "$GITHUB_STEP_SUMMARY"
     - name: Set up the exact target Go compiler
       if: steps.plan.outputs.status == 'ready'
-      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
       with:
         go-version: ${{ steps.plan.outputs.target }}
         cache: false
@@ -100,7 +100,7 @@ jobs:
     - name: Mint the scoped publication token
       id: writer
       if: steps.recheck.outputs.ready == 'true' || steps.plan.outputs.maintain == 'true'
-      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
       with:
         client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
         private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}

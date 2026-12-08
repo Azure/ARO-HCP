@@ -330,9 +330,9 @@ func TestSuiteConcurrencyMetadata(t *testing.T) {
 	t.Setenv(framework.UsePooledIdentitiesEnvvar, "false")
 	baseline := listSuites(t)
 	fallbacks := map[string]int{
-		"integration/parallel": 24, "integration/parallel/all": 24,
-		"stage/parallel": 34, "stage/parallel/all": 34,
-		"prod/parallel": 19, "prod/parallel/all": 19,
+		"integration/parallel":  24,
+		"stage/parallel":        34,
+		"prod/parallel":         19,
 		"dev-cd-check/parallel": 20, "rp-api-compat-all/parallel": 24,
 		"rp-api-compat-all/parallel/slow": 24, "hypershift-presubmit/parallel": 24,
 		"expect-failure":   24,
@@ -496,11 +496,11 @@ func TestSuiteConcurrencyUsesActualRunner(t *testing.T) {
 		want        int
 	}{
 		{name: "original integration default without pooling", suite: "integration/parallel", parallelism: 24, want: 24},
-		{name: "original stage default with pooling", suite: "stage/parallel/all", parallelism: 34, pooled: true, want: 34},
-		{name: "environment without pooling", suite: "integration/parallel/all", parallelism: 24, env: "60", want: 60},
-		{name: "environment with pooling", suite: "stage/parallel/all", parallelism: 34, env: "75", pooled: true, want: 75},
-		{name: "explicit exceeds environment", suite: "integration/parallel/all", parallelism: 24, env: "60", explicit: "100", want: 60},
-		{name: "explicit exceeds suite default", suite: "prod/parallel/all", parallelism: 19, explicit: "100", want: 19},
+		{name: "original stage default with pooling", suite: "stage/parallel", parallelism: 34, pooled: true, want: 34},
+		{name: "environment without pooling", suite: "integration/parallel", parallelism: 24, env: "60", want: 60},
+		{name: "environment with pooling", suite: "stage/parallel", parallelism: 34, env: "75", pooled: true, want: 75},
+		{name: "explicit exceeds environment", suite: "integration/parallel", parallelism: 24, env: "60", explicit: "100", want: 60},
+		{name: "explicit exceeds suite default", suite: "prod/parallel", parallelism: 19, explicit: "100", want: 19},
 		{name: "explicit below environment", suite: "integration/parallel", parallelism: 24, env: "75", explicit: "25", want: 25},
 		{name: "leased pool still limits demand", suite: "stage/parallel", parallelism: 34, env: "100", explicit: "100", pooled: true, demand: 1, want: 75},
 		{name: "upgrade explicit respects suite cap", suite: "upgrade/in-place", parallelism: 20, explicit: "100", want: 20},
@@ -741,89 +741,6 @@ func TestAcquiredLeaseUpgradeCohortUsesActualRunner(t *testing.T) {
 	}
 }
 
-func TestCombinedParallelAllSuitesIncludeFastAndSlow(t *testing.T) {
-	listNames := func(suite string) map[string]bool {
-		t.Helper()
-		output, err := os.CreateTemp(t.TempDir(), "suite-names-*.txt")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer output.Close()
-
-		t.Setenv("ARO_HCP_SUITE_PARALLELISM", "")
-		root, err := setupCli()
-		if err != nil {
-			t.Fatal(err)
-		}
-		root.SetArgs([]string{"list", "tests", "--suite", suite, "--output", "names"})
-		originalStdout := os.Stdout
-		func() {
-			os.Stdout = output
-			defer func() { os.Stdout = originalStdout }()
-			err = root.Execute()
-		}()
-		if err != nil {
-			t.Fatalf("listing %s tests: %v", suite, err)
-		}
-		if _, err := output.Seek(0, io.SeekStart); err != nil {
-			t.Fatal(err)
-		}
-		data, err := io.ReadAll(output)
-		if err != nil {
-			t.Fatal(err)
-		}
-		names := make(map[string]bool)
-		for _, name := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-			if name != "" {
-				names[name] = true
-			}
-		}
-		return names
-	}
-
-	cases := []struct {
-		env  string
-		fast string
-		all  string
-	}{
-		{
-			env:  "Integration",
-			fast: "integration/parallel",
-			all:  "integration/parallel/all",
-		},
-		{
-			env:  "Stage",
-			fast: "stage/parallel",
-			all:  "stage/parallel/all",
-		},
-		{
-			env:  "Prod",
-			fast: "prod/parallel",
-			all:  "prod/parallel/all",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.env, func(t *testing.T) {
-			fast := listNames(tc.fast)
-			all := listNames(tc.all)
-			if len(fast) == 0 {
-				t.Fatalf("expected a nonempty %s suite", tc.fast)
-			}
-			// Both lanes exist only until the gate moves, and they must select the
-			// same specs in that window: if the plain lane ever fell back to the
-			// fast half, moving the gate would silently drop every slow spec.
-			if len(fast) != len(all) {
-				t.Fatalf("%s plain suite has %d tests, combined has %d; they must select the same specs while both exist", tc.env, len(fast), len(all))
-			}
-			for name := range fast {
-				if !all[name] {
-					t.Fatalf("combined %s suite is missing %q", tc.env, name)
-				}
-			}
-		})
-	}
-}
-
 func TestWriteEV2RetryMetadata(t *testing.T) {
 	sampleSummary := ev2SuiteSummary{Total: 3, Passed: 1, Failed: 2, Skipped: 0, DurationSeconds: 12.5}
 
@@ -971,11 +888,8 @@ func TestExpectFailureSuiteSelection(t *testing.T) {
 		base []string
 	}{
 		{"integration/parallel", []string{labels.RequireNothing[0]}},
-		{"integration/parallel/all", []string{labels.RequireNothing[0]}},
 		{"stage/parallel", []string{labels.RequireNothing[0]}},
-		{"stage/parallel/all", []string{labels.RequireNothing[0]}},
 		{"prod/parallel", []string{labels.RequireNothing[0]}},
-		{"prod/parallel/all", []string{labels.RequireNothing[0]}},
 		{"dev-cd-check/parallel", []string{labels.AroRpApiCompatible[0], labels.Positive[0]}},
 		{"rp-api-compat-all/parallel", []string{labels.AroRpApiCompatible[0]}},
 		{"rp-api-compat-all/parallel/slow", []string{labels.AroRpApiCompatible[0], labels.Slow[0]}},
@@ -1029,14 +943,14 @@ func TestExpectFailureSuiteSelection(t *testing.T) {
 
 		t.Run("prefix match holds for any JIRA ID", func(t *testing.T) {
 			expectedFailure := suites["expect-failure"]
-			integrationAll := suites["integration/parallel/all"]
+			integration := suites["integration/parallel"]
 			for _, id := range []string{"ARO-1", "ARO-99999", "OCPBUGS-42"} {
 				spec := specWithLabels("xfail-"+id, labels.RequireNothing[0], labels.ExpectFailure(id)[0])
 				if !selectedBy(t, expectedFailure, spec) {
 					t.Fatalf(`ExpectFailure(%q) spec should be a member of "expect-failure"`, id)
 				}
-				if selectedBy(t, integrationAll, spec) {
-					t.Fatalf(`ExpectFailure(%q) spec must be excluded from "integration/parallel/all"`, id)
+				if selectedBy(t, integration, spec) {
+					t.Fatalf(`ExpectFailure(%q) spec must be excluded from "integration/parallel"`, id)
 				}
 			}
 		})
@@ -1126,7 +1040,6 @@ func TestStartPriorityDoesNotChangeSuiteMembership(t *testing.T) {
 	}{
 		{"integration/parallel", []string{labels.RequireNothing[0]}},
 		{"stage/parallel", []string{labels.RequireNothing[0]}},
-		{"stage/parallel/all", []string{labels.RequireNothing[0]}},
 		{"prod/parallel", []string{labels.RequireNothing[0]}},
 		{"rp-api-compat-all/parallel", []string{labels.AroRpApiCompatible[0]}},
 		{"upgrade/in-place", []string{labels.UpgradeInPlace[0]}},
