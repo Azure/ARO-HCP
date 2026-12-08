@@ -95,42 +95,42 @@ tests:
     alertname: UserJourneyClusterAutoscalerStalled
 # ========================================
 # Test 4: Autoscaler telemetry absent — UserJourneyClusterAutoscalerMetricsAbsent
-# fires. The autoscaler stops emitting while its Deployment still desires one
-# replica (kube_deployment_spec_replicas stays at 1), so
+# fires. The autoscaler stops emitting while it is still expected: its
+# Deployment has desired one replica for over 10m, its scrape target remains
+# (up == 0, pod crash-looping) and its HostedCluster is live. So
 # health:cluster_autoscaler:metrics_availability reads 0 for this hosted cluster
 # and the 15m `for` window elapses.
-# Timeline: autoscaler reports 0-9m, silent from 10m; the rule reads 0 from
-# ~10m, so the alert is still pending at 24m and firing by 27m.
+# Timeline: autoscaler reports 0-40m, silent from 41m; the 5m presence window
+# empties at 45m, so the alert is still pending at 55m and firing by 64m.
 # ========================================
 - interval: 1m
   input_series:
-  # Autoscaler reports 0-9m, then goes silent (pod down / scrape or
-  # remote-write path broken for this cluster only).
   - series: 'cluster_autoscaler_last_activity{activity="main", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
-    values: "0+60x9"
-  # The Deployment still desires one replica for the whole test: an autoscaler is
-  # expected here, so silence reads as 0 (pod down) rather than "autoscaling
-  # disabled".
+    values: "0+60x40"
   - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
-    values: "1x50"
+    values: "1x80"
+  - series: 'up{job="ocm-dev-abc-cluster21-01/cluster-autoscaler", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
+    values: "1x40 0x40"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-dev-abc", name="cluster21-01"}'
+    values: "0x80"
   promql_expr_test:
   # Guard the underlying signal: 1 while reporting, 0 once silent.
   - expr: health:cluster_autoscaler:metrics_availability
-    eval_time: 5m
+    eval_time: 35m
     exp_samples:
     - labels: 'health:cluster_autoscaler:metrics_availability{cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
       value: 1
   - expr: health:cluster_autoscaler:metrics_availability
-    eval_time: 20m
+    eval_time: 50m
     exp_samples:
     - labels: 'health:cluster_autoscaler:metrics_availability{cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
       value: 0
   alert_rule_test:
   # Still inside the 15m `for` window -> pending, not firing.
-  - eval_time: 24m
+  - eval_time: 55m
     alertname: UserJourneyClusterAutoscalerMetricsAbsent
   # Window elapsed -> fires, attributed to the affected hosted cluster.
-  - eval_time: 27m
+  - eval_time: 64m
     alertname: UserJourneyClusterAutoscalerMetricsAbsent
     exp_alerts:
     - exp_labels:
@@ -141,46 +141,78 @@ tests:
         slo: cluster-autoscaler-health
       exp_annotations:
         summary: "ocm-dev-abc-cluster21-01: cluster autoscaler metrics absent"
-        description: "No cluster autoscaler metrics have been received from hosted cluster ocm-dev-abc-cluster21-01 for over 15 minutes while its cluster-autoscaler Deployment still desires a replica. The autoscaler pod is likely down or crash-looping, or the cluster-autoscaler PodMonitor can no longer scrape it. Check the cluster-autoscaler pod status and logs in that namespace, and the cluster-autoscaler PodMonitor target."
+        description: "No cluster autoscaler metrics have been received from hosted cluster ocm-dev-abc-cluster21-01 for over 20 minutes while its cluster-autoscaler Deployment desires a replica and Prometheus has a scrape target for it. The autoscaler pod is likely down or crash-looping, or the cluster-autoscaler PodMonitor can no longer scrape it. Check the cluster-autoscaler pod status and logs in that namespace, and the cluster-autoscaler PodMonitor target."
         correlationId: 'UserJourneyClusterAutoscalerMetricsAbsent/mgmt-1/ocm-dev-abc-cluster21-01'
         runbook_url: "https://aka.ms/arohcp-runbook-cluster-autoscaler"
 # ========================================
-# Test 5: Deleted / fully gone hosted cluster must NOT page. Both the autoscaler
-# metrics AND the cluster-autoscaler Deployment disappear, so the recording rule
-# emits no series at all (neither 1 nor 0) and the alert stays silent. This is
-# the cluster-teardown case: absence of telemetry is expected, not an incident.
+# Test 5: Deleted / fully gone hosted cluster must NOT page. Deletion starts at
+# 31m; at 41m the autoscaler metrics, the cluster-autoscaler Deployment, its
+# scrape target and the HostedCluster all disappear, so the recording rule emits
+# no series at all (neither 1 nor 0) and the alert stays silent.
 # ========================================
 - interval: 1m
   input_series:
   - series: 'cluster_autoscaler_last_activity{activity="main", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
-    values: "0+60x9"
-  # The Deployment goes away at 10m too (whole hosted cluster removed), so no
-  # autoscaler is expected any more and the rule must stay silent.
+    values: "0+60x40"
   - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
-    values: "1x9"
+    values: "1x40"
+  - series: 'up{job="ocm-dev-abc-cluster21-01/cluster-autoscaler", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
+    values: "1x40"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-dev-abc", name="cluster21-01"}'
+    values: "0x30 1800x10"
   alert_rule_test:
-  - eval_time: 25m
+  - eval_time: 70m
     alertname: UserJourneyClusterAutoscalerMetricsAbsent
 # ========================================
-# Test 6: Per-cluster attribution — only the silent hosted cluster alerts; the
+# Test 6: Hosted cluster being deleted must NOT page, even though its
+# cluster-autoscaler Deployment lingers and keeps desiring a replica. Deletion
+# is requested at 36m (deletion timestamp > 0); the autoscaler stops at 41m.
+# The deletion gate drops the cluster, so the rule emits nothing.
+# ========================================
+- interval: 1m
+  input_series:
+  - series: 'cluster_autoscaler_last_activity{activity="main", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
+    values: "0+60x40"
+  - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
+    values: "1x80"
+  - series: 'up{job="ocm-dev-abc-cluster21-01/cluster-autoscaler", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
+    values: "1x40 0x40"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-dev-abc", name="cluster21-01"}'
+    values: "0x35 2100x45"
+  promql_expr_test:
+  - expr: health:cluster_autoscaler:metrics_availability
+    eval_time: 60m
+  alert_rule_test:
+  - eval_time: 70m
+    alertname: UserJourneyClusterAutoscalerMetricsAbsent
+# ========================================
+# Test 7: Per-cluster attribution — only the silent hosted cluster alerts; the
 # healthy cluster on the same management cluster stays quiet. Guards against a
 # regression to a fleet-wide (label-less) expression that would page for every
 # cluster when one is silent.
 # ========================================
 - interval: 1m
   input_series:
-  # mgmt-1: healthy for the whole test (autoscaler reporting, one replica desired).
+  # mgmt-1: healthy for the whole test.
   - series: 'cluster_autoscaler_last_activity{activity="main", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
-    values: "0+60x50"
+    values: "0+60x80"
   - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
-    values: "1x50"
-  # mgmt-2: autoscaler silent from 10m while its Deployment still desires a replica.
+    values: "1x80"
+  - series: 'up{job="ocm-dev-abc-cluster21-01/cluster-autoscaler", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
+    values: "1x80"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-dev-abc", name="cluster21-01"}'
+    values: "0x80"
+  # mgmt-2: autoscaler silent from 41m while still expected.
   - series: 'cluster_autoscaler_last_activity{activity="main", cluster="mgmt-2", namespace="ocm-dev-abc-cluster22-01"}'
-    values: "0+60x9"
+    values: "0+60x40"
   - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-2", namespace="ocm-dev-abc-cluster22-01"}'
-    values: "1x50"
+    values: "1x80"
+  - series: 'up{job="ocm-dev-abc-cluster22-01/cluster-autoscaler", cluster="mgmt-2", namespace="ocm-dev-abc-cluster22-01"}'
+    values: "1x40 0x40"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-2", namespace="ocm-dev-abc", name="cluster22-01"}'
+    values: "0x80"
   alert_rule_test:
-  - eval_time: 30m
+  - eval_time: 70m
     alertname: UserJourneyClusterAutoscalerMetricsAbsent
     exp_alerts:
     - exp_labels:
@@ -191,23 +223,27 @@ tests:
         slo: cluster-autoscaler-health
       exp_annotations:
         summary: "ocm-dev-abc-cluster22-01: cluster autoscaler metrics absent"
-        description: "No cluster autoscaler metrics have been received from hosted cluster ocm-dev-abc-cluster22-01 for over 15 minutes while its cluster-autoscaler Deployment still desires a replica. The autoscaler pod is likely down or crash-looping, or the cluster-autoscaler PodMonitor can no longer scrape it. Check the cluster-autoscaler pod status and logs in that namespace, and the cluster-autoscaler PodMonitor target."
+        description: "No cluster autoscaler metrics have been received from hosted cluster ocm-dev-abc-cluster22-01 for over 20 minutes while its cluster-autoscaler Deployment desires a replica and Prometheus has a scrape target for it. The autoscaler pod is likely down or crash-looping, or the cluster-autoscaler PodMonitor can no longer scrape it. Check the cluster-autoscaler pod status and logs in that namespace, and the cluster-autoscaler PodMonitor target."
         correlationId: 'UserJourneyClusterAutoscalerMetricsAbsent/mgmt-2/ocm-dev-abc-cluster22-01'
         runbook_url: "https://aka.ms/arohcp-runbook-cluster-autoscaler"
 # ========================================
-# Test 7: Recovery — the alert must resolve once telemetry returns. Autoscaler
-# reports 0-9m, silent 10-34m, reporting again from 35m. The rule reads 0 long
-# enough to fire (~25m) and must stop firing once fresh samples refill the 1m
-# window (evaluated at 40m).
+# Test 8: Recovery — the alert must resolve once telemetry returns. Autoscaler
+# reports 0-40m, silent 41-65m, reporting again from 66m. The rule reads 0 from
+# 45m, long enough to fire by 64m, and must stop firing once fresh samples
+# refill the 5m window (evaluated at 72m).
 # ========================================
 - interval: 1m
   input_series:
   - series: 'cluster_autoscaler_last_activity{activity="main", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
-    values: "0+60x9 _x25 0+60x35"
+    values: "0+60x40 _x25 3960+60x30"
   - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
-    values: "1x70"
+    values: "1x100"
+  - series: 'up{job="ocm-dev-abc-cluster21-01/cluster-autoscaler", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
+    values: "1x40 0x25 1x30"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-dev-abc", name="cluster21-01"}'
+    values: "0x100"
   alert_rule_test:
-  - eval_time: 30m
+  - eval_time: 64m
     alertname: UserJourneyClusterAutoscalerMetricsAbsent
     exp_alerts:
     - exp_labels:
@@ -218,14 +254,14 @@ tests:
         slo: cluster-autoscaler-health
       exp_annotations:
         summary: "ocm-dev-abc-cluster21-01: cluster autoscaler metrics absent"
-        description: "No cluster autoscaler metrics have been received from hosted cluster ocm-dev-abc-cluster21-01 for over 15 minutes while its cluster-autoscaler Deployment still desires a replica. The autoscaler pod is likely down or crash-looping, or the cluster-autoscaler PodMonitor can no longer scrape it. Check the cluster-autoscaler pod status and logs in that namespace, and the cluster-autoscaler PodMonitor target."
+        description: "No cluster autoscaler metrics have been received from hosted cluster ocm-dev-abc-cluster21-01 for over 20 minutes while its cluster-autoscaler Deployment desires a replica and Prometheus has a scrape target for it. The autoscaler pod is likely down or crash-looping, or the cluster-autoscaler PodMonitor can no longer scrape it. Check the cluster-autoscaler pod status and logs in that namespace, and the cluster-autoscaler PodMonitor target."
         correlationId: 'UserJourneyClusterAutoscalerMetricsAbsent/mgmt-1/ocm-dev-abc-cluster21-01'
         runbook_url: "https://aka.ms/arohcp-runbook-cluster-autoscaler"
   # Telemetry resumed -> resolved.
-  - eval_time: 40m
+  - eval_time: 72m
     alertname: UserJourneyClusterAutoscalerMetricsAbsent
 # ========================================
-# Test 8: Autoscaling not enabled must NOT page. When no NodePool sets
+# Test 9: Autoscaling not enabled must NOT page. When no NodePool sets
 # spec.autoScaling, HyperShift sets the cluster-autoscaler Deployment's replicas
 # to 0, so no autoscaler is expected and no cluster_autoscaler_* series ever
 # exist. health:cluster_autoscaler:metrics_availability must emit nothing at all
@@ -236,12 +272,74 @@ tests:
   input_series:
   # Autoscaling disabled: the Deployment exists but desires zero replicas.
   - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
-    values: "0x50"
+    values: "0x90"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-dev-abc", name="cluster21-01"}'
+    values: "0x90"
   promql_expr_test:
   # No series at all — not a 0, so MetricsAbsent has nothing to match.
   - expr: health:cluster_autoscaler:metrics_availability
-    eval_time: 20m
+    eval_time: 60m
   alert_rule_test:
   # Well past the 15m `for` window: silence here means the alert never matched.
-  - eval_time: 40m
+  - eval_time: 80m
     alertname: UserJourneyClusterAutoscalerMetricsAbsent
+# ========================================
+# Test 10: Autoscaler never scraped must NOT page. The Deployment desires a
+# replica and the HostedCluster is live, but no PodMonitor ever creates a scrape
+# target (hosted clusters whose control-plane-operator predates the autoscaler
+# PodMonitor), so no up series and no autoscaler metrics exist. The missing
+# metrics are not an autoscaler fault, so the rule emits nothing.
+# ========================================
+- interval: 1m
+  input_series:
+  - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
+    values: "1x90"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-dev-abc", name="cluster21-01"}'
+    values: "0x90"
+  promql_expr_test:
+  - expr: health:cluster_autoscaler:metrics_availability
+    eval_time: 60m
+  alert_rule_test:
+  - eval_time: 80m
+    alertname: UserJourneyClusterAutoscalerMetricsAbsent
+# ========================================
+# Test 11: A just-enabled autoscaler is held off for 10m, then still caught.
+# Autoscaling is enabled at 41m (Deployment scaled 0 -> 1); the pod gets a scrape
+# target but never emits metrics (e.g. crash-looping from the start). The rule
+# stays silent until the Deployment has desired a replica for 10m (from 51m),
+# then reads 0, so the alert is quiet at 60m and firing by 70m.
+# ========================================
+- interval: 1m
+  input_series:
+  - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
+    values: "0x40 1x60"
+  - series: 'up{job="ocm-dev-abc-cluster21-01/cluster-autoscaler", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
+    values: "_x41 0x59"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-dev-abc", name="cluster21-01"}'
+    values: "0x100"
+  promql_expr_test:
+  # 7m after enabling: still inside the 10m hold -> no series.
+  - expr: health:cluster_autoscaler:metrics_availability
+    eval_time: 48m
+  - expr: health:cluster_autoscaler:metrics_availability
+    eval_time: 55m
+    exp_samples:
+    - labels: 'health:cluster_autoscaler:metrics_availability{cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
+      value: 0
+  alert_rule_test:
+  - eval_time: 60m
+    alertname: UserJourneyClusterAutoscalerMetricsAbsent
+  - eval_time: 70m
+    alertname: UserJourneyClusterAutoscalerMetricsAbsent
+    exp_alerts:
+    - exp_labels:
+        cluster: "mgmt-1"
+        namespace: "ocm-dev-abc-cluster21-01"
+        component: slo
+        severity: "3"
+        slo: cluster-autoscaler-health
+      exp_annotations:
+        summary: "ocm-dev-abc-cluster21-01: cluster autoscaler metrics absent"
+        description: "No cluster autoscaler metrics have been received from hosted cluster ocm-dev-abc-cluster21-01 for over 20 minutes while its cluster-autoscaler Deployment desires a replica and Prometheus has a scrape target for it. The autoscaler pod is likely down or crash-looping, or the cluster-autoscaler PodMonitor can no longer scrape it. Check the cluster-autoscaler pod status and logs in that namespace, and the cluster-autoscaler PodMonitor target."
+        correlationId: 'UserJourneyClusterAutoscalerMetricsAbsent/mgmt-1/ocm-dev-abc-cluster21-01'
+        runbook_url: "https://aka.ms/arohcp-runbook-cluster-autoscaler"

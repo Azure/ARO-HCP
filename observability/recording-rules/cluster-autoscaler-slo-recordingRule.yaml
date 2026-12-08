@@ -131,12 +131,37 @@ spec:
           )
         )
     # Per-cluster autoscaler telemetry availability, keyed on (cluster, namespace):
-    #   1   = the autoscaler emitted metrics for this hosted cluster within 1m.
-    #   0   = an autoscaler is expected here (its Deployment still desires more
-    #         than zero replicas) but no metrics arrived for the whole 1m window.
-    #   gap = no autoscaler is expected: HyperShift sets the Deployment's
-    #         replicas to 0 when no NodePool enables autoscaling, so the absence
-    #         of series is normal and must not page.
+    #   1   = the autoscaler emitted metrics for this hosted cluster within 5m.
+    #   0   = an autoscaler is expected here (see below) but no metrics arrived
+    #         for the whole 5m window.
+    #   gap = no autoscaler is expected, so the absence of series is normal and
+    #         must not page.
+    #
+    # An autoscaler is expected only when all of these hold:
+    #   - Its Deployment desires more than zero replicas now, did so 10m ago
+    #     (offset) and never dropped to zero in between (min_over_time).
+    #     HyperShift sets replicas to 0 when no NodePool enables autoscaling.
+    #     The 10m hold gives a just-enabled autoscaler time to start: in prod a
+    #     scraped autoscaler emits within a minute of being enabled, and with
+    #     the alert's 15m `for` a new autoscaler gets ~25m before it can page.
+    #     The instant check stops a just-deleted Deployment from counting while
+    #     its old samples are still in the 10m range.
+    #   - Prometheus has had a scrape target for it (an `up` series from the
+    #     cluster-autoscaler PodMonitor) within the last day. Hosted clusters
+    #     whose control-plane-operator predates the autoscaler PodMonitor are
+    #     never scraped, so their missing metrics are not an autoscaler fault.
+    #     A crash-looping pod keeps its target (up == 0), and the 1d lookback
+    #     keeps a pod that vanished entirely (e.g. stuck Pending) alerting.
+    #   - Its HostedCluster still exists and is not being deleted
+    #     (hostedClusterAPI_deletion_timestamp_seconds == 0). That metric lives
+    #     in the HostedCluster namespace (ocm-<env>-<id>) and carries the
+    #     cluster name, so label_join rebuilds the control-plane namespace
+    #     (ocm-<env>-<id>-<name>) for the join. If the metric is missing the
+    #     gate fails closed and this rule reports nothing for the cluster.
+    #
+    # The 5m presence window (rather than 1m, about two scrapes at the
+    # PodMonitor's 30s interval) keeps a brief scrape or remote-write hiccup
+    # from reading as absent.
     #
     # Why not absent_over_time(): its output is label-less — a missing series has
     # no cluster/namespace to attribute the absence to — so it can never be
@@ -154,7 +179,7 @@ spec:
     - record: health:cluster_autoscaler:metrics_availability
       expr: |
         max by (cluster, namespace) (
-          present_over_time(cluster_autoscaler_last_activity{activity="main", namespace=~"ocm-.*"}[1m])
+          present_over_time(cluster_autoscaler_last_activity{activity="main", namespace=~"ocm-.*"}[5m])
         )
         or on (cluster, namespace)
         (
@@ -162,5 +187,24 @@ spec:
             max by (cluster, namespace) (
               kube_deployment_spec_replicas{namespace=~"ocm-.*", deployment="cluster-autoscaler"}
             ) > 0
+            and on (cluster, namespace)
+            max by (cluster, namespace) (
+              min_over_time(kube_deployment_spec_replicas{namespace=~"ocm-.*", deployment="cluster-autoscaler"}[10m])
+            ) > 0
+            and on (cluster, namespace)
+            max by (cluster, namespace) (
+              kube_deployment_spec_replicas{namespace=~"ocm-.*", deployment="cluster-autoscaler"} offset 10m
+            ) > 0
+            and on (cluster, namespace)
+            max by (cluster, namespace) (
+              present_over_time(up{namespace=~"ocm-.*", job=~"ocm-.*/cluster-autoscaler"}[1d])
+            )
+            and on (cluster, namespace)
+            max by (cluster, namespace) (
+              label_join(
+                hostedClusterAPI_deletion_timestamp_seconds{namespace=~"ocm-.*"} == 0,
+                "namespace", "-", "namespace", "name"
+              )
+            )
           ) * 0
         )

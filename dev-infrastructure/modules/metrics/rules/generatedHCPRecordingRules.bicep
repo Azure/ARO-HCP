@@ -576,7 +576,7 @@ resource arohcpClusterAutoscalerRecordingRules 'Microsoft.AlertsManagement/prome
       }
       {
         record: 'health:cluster_autoscaler:metrics_availability'
-        expression: 'max by (cluster, namespace, region) (present_over_time(cluster_autoscaler_last_activity{activity="main",namespace=~"ocm-.*"}[1m])) or on (cluster, namespace) ((max by (cluster, namespace, region) (kube_deployment_spec_replicas{deployment="cluster-autoscaler",namespace=~"ocm-.*"}) > 0) * 0)'
+        expression: 'max by (cluster, namespace, region) (present_over_time(cluster_autoscaler_last_activity{activity="main",namespace=~"ocm-.*"}[5m])) or on (cluster, namespace) ((max by (cluster, namespace, region) (kube_deployment_spec_replicas{deployment="cluster-autoscaler",namespace=~"ocm-.*"}) > 0 and on (cluster, namespace) max by (cluster, namespace, region) (min_over_time(kube_deployment_spec_replicas{deployment="cluster-autoscaler",namespace=~"ocm-.*"}[10m])) > 0 and on (cluster, namespace) max by (cluster, namespace, region) (kube_deployment_spec_replicas{deployment="cluster-autoscaler",namespace=~"ocm-.*"} offset 10m) > 0 and on (cluster, namespace) max by (cluster, namespace, region) (present_over_time(up{job=~"ocm-.*/cluster-autoscaler",namespace=~"ocm-.*"}[1d])) and on (cluster, namespace) max by (cluster, namespace, region) (label_join(hostedClusterAPI_deletion_timestamp_seconds{namespace=~"ocm-.*"} == 0, "namespace", "-", "namespace", "name"))) * 0)'
       }
     ]
   }

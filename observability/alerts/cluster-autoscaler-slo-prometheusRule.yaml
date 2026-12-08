@@ -50,16 +50,22 @@ spec:
         correlationId: 'UserJourneyClusterAutoscalerStalled/{{ $labels.cluster }}/{{ $labels.namespace }}'
         runbook_url: "https://aka.ms/arohcp-runbook-cluster-autoscaler"
     # This hosted cluster's autoscaler metrics have been missing for the whole
-    # recording-rule window ([1m]), sustained for 15 minutes. The expression is
+    # recording-rule window ([5m]), sustained for 15 minutes. The expression is
     # per-hosted-cluster — its labels carry cluster + namespace — so it isolates
     # the affected autoscaler instead of reporting a fleet-wide outage. It only
-    # fires when an autoscaler is expected: the recording rule requires the
-    # cluster-autoscaler Deployment to still desire more than zero replicas, so
-    # hosted clusters that never enabled autoscaling (HyperShift scales that
-    # Deployment to zero) never alert. The replica gate travels the same
-    # remote-write path as the autoscaler metrics, so a broken remote-write
-    # silences both and this alert does not fire; it points at the autoscaler
-    # pod being down or crash-looping, or its PodMonitor scrape failing.
+    # fires when an autoscaler is expected; the recording rule requires all of:
+    #   - the cluster-autoscaler Deployment has desired more than zero replicas
+    #     for 10m, so hosted clusters without autoscaling (HyperShift scales the
+    #     Deployment to zero) stay quiet and a just-enabled autoscaler gets time
+    #     to start;
+    #   - Prometheus has had a scrape target for the autoscaler within the last
+    #     day, so hosted clusters whose control-plane-operator ships no
+    #     autoscaler PodMonitor stay quiet;
+    #   - the HostedCluster exists and is not being deleted.
+    # These gates travel the same remote-write path as the autoscaler metrics,
+    # so a broken remote-write silences both and this alert does not fire; it
+    # points at the autoscaler pod being down or crash-looping, or its scrape
+    # failing.
     - alert: UserJourneyClusterAutoscalerMetricsAbsent
       expr: |
         health:cluster_autoscaler:metrics_availability == 0
@@ -69,6 +75,6 @@ spec:
         slo: cluster-autoscaler-health
       annotations:
         summary: "{{ $labels.namespace }}: cluster autoscaler metrics absent"
-        description: "No cluster autoscaler metrics have been received from hosted cluster {{ $labels.namespace }} for over 15 minutes while its cluster-autoscaler Deployment still desires a replica. The autoscaler pod is likely down or crash-looping, or the cluster-autoscaler PodMonitor can no longer scrape it. Check the cluster-autoscaler pod status and logs in that namespace, and the cluster-autoscaler PodMonitor target."
+        description: "No cluster autoscaler metrics have been received from hosted cluster {{ $labels.namespace }} for over 20 minutes while its cluster-autoscaler Deployment desires a replica and Prometheus has a scrape target for it. The autoscaler pod is likely down or crash-looping, or the cluster-autoscaler PodMonitor can no longer scrape it. Check the cluster-autoscaler pod status and logs in that namespace, and the cluster-autoscaler PodMonitor target."
         correlationId: 'UserJourneyClusterAutoscalerMetricsAbsent/{{ $labels.cluster }}/{{ $labels.namespace }}'
         runbook_url: "https://aka.ms/arohcp-runbook-cluster-autoscaler"

@@ -68,45 +68,114 @@ tests:
       value: 0
 # ========================================
 # metrics_availability: 1 while telemetry flows, 0 once it stops while an
-# autoscaler is still expected, and no series at all when no autoscaler is
-# expected. "Expected" is signalled by the cluster-autoscaler Deployment's
-# desired replicas (kube_deployment_spec_replicas), not by a control-plane
-# liveness proxy.
-#   mgmt-1: autoscaler keeps emitting                       -> 1
-#   mgmt-2: autoscaler stops after minute 9 but the
-#           Deployment still desires 1 replica (pod down)    -> 1 then 0
-#   mgmt-3: autoscaler and Deployment both disappear after
-#           minute 9 (hosted cluster deleted)                -> 1 then absent
+# autoscaler is expected, and no series at all when no autoscaler is expected.
+# "Expected" means the cluster-autoscaler Deployment has desired a replica for
+# 10m, Prometheus has had a scrape target (up) for it within 1d, and its
+# HostedCluster exists and is not being deleted. The HostedCluster metric lives
+# in namespace ocm-dev-abc with name clusterNN-01, which the rule joins onto the
+# control-plane namespace ocm-dev-abc-clusterNN-01.
+#   mgmt-1: autoscaler keeps emitting                        -> 1
+#   mgmt-2: autoscaler stops after minute 40 (pod crash-
+#           looping, target up == 0)                          -> 1 then 0
+#   mgmt-3: autoscaler, Deployment and HostedCluster all
+#           disappear after minute 40 (hosted cluster gone)   -> 1 then absent
 #   mgmt-4: no NodePool enables autoscaling, so the
-#           Deployment desires 0 replicas and no autoscaler
-#           metrics have ever existed                        -> always absent
+#           Deployment desires 0 replicas                     -> always absent
+#   mgmt-5: Deployment desires a replica but no PodMonitor
+#           ever creates a scrape target (older control-plane-
+#           operator), so no metrics can exist                -> always absent
+#   mgmt-6: HostedCluster deletion starts at minute 35; the
+#           autoscaler stops at 40 while its Deployment
+#           lingers                                           -> 1 then absent
+#   mgmt-7: autoscaling enabled at minute 51 (Deployment
+#           scaled 0 -> 1), target present, metrics never
+#           arrive                                            -> absent until the
+#                                                                10m hold, then 0
+#   mgmt-8: a 3-minute scrape gap at minutes 41-43 stays
+#           inside the 5m window                              -> stays 1
+#   mgmt-9: pod disappears entirely after minute 40 (target
+#           gone, e.g. stuck Pending); a target existed
+#           within 1d                                         -> 1 then 0
+#   mgmt-10: the Deployment is removed after minute 40 while
+#           the HostedCluster stays live; its old samples are
+#           still inside the 10m range                        -> 1 then absent
 # ========================================
 - interval: 1m
   input_series:
   - series: 'cluster_autoscaler_last_activity{activity="main", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
-    values: "0+60x30"
-  - series: 'cluster_autoscaler_last_activity{activity="main", cluster="mgmt-2", namespace="ocm-dev-abc-cluster22-01"}'
-    values: "0+60x9"
-  # An autoscaler is expected: the Deployment still desires one replica.
+    values: "0+60x90"
   - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
-    values: "1x30"
+    values: "1x90"
+  - series: 'up{job="ocm-dev-abc-cluster21-01/cluster-autoscaler", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
+    values: "1x90"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-dev-abc", name="cluster21-01"}'
+    values: "0x90"
+  - series: 'cluster_autoscaler_last_activity{activity="main", cluster="mgmt-2", namespace="ocm-dev-abc-cluster22-01"}'
+    values: "0+60x40"
   - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-2", namespace="ocm-dev-abc-cluster22-01"}'
-    values: "1x30"
-  # mgmt-3: the whole hosted cluster is deleted after minute 9, so the Deployment
-  # disappears too. With no autoscaler expected any more the rule must emit
-  # nothing (neither 1 nor 0) rather than flag a gone cluster as a failure.
+    values: "1x90"
+  - series: 'up{job="ocm-dev-abc-cluster22-01/cluster-autoscaler", cluster="mgmt-2", namespace="ocm-dev-abc-cluster22-01"}'
+    values: "1x40 0x50"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-2", namespace="ocm-dev-abc", name="cluster22-01"}'
+    values: "0x90"
   - series: 'cluster_autoscaler_last_activity{activity="main", cluster="mgmt-3", namespace="ocm-dev-abc-cluster23-01"}'
-    values: "0+60x9"
+    values: "0+60x40"
   - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-3", namespace="ocm-dev-abc-cluster23-01"}'
-    values: "1x9"
-  # mgmt-4: autoscaling is not enabled (no NodePool has spec.autoScaling), so
-  # HyperShift scales the Deployment to zero and no autoscaler metrics ever
-  # exist. The rule must stay silent instead of reporting 0.
+    values: "1x40"
+  - series: 'up{job="ocm-dev-abc-cluster23-01/cluster-autoscaler", cluster="mgmt-3", namespace="ocm-dev-abc-cluster23-01"}'
+    values: "1x40"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-3", namespace="ocm-dev-abc", name="cluster23-01"}'
+    values: "0x30 1800x10"
   - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-4", namespace="ocm-dev-abc-cluster24-01"}'
-    values: "0x30"
+    values: "0x90"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-4", namespace="ocm-dev-abc", name="cluster24-01"}'
+    values: "0x90"
+  - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-5", namespace="ocm-dev-abc-cluster25-01"}'
+    values: "1x90"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-5", namespace="ocm-dev-abc", name="cluster25-01"}'
+    values: "0x90"
+  - series: 'cluster_autoscaler_last_activity{activity="main", cluster="mgmt-6", namespace="ocm-dev-abc-cluster26-01"}'
+    values: "0+60x40"
+  - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-6", namespace="ocm-dev-abc-cluster26-01"}'
+    values: "1x90"
+  - series: 'up{job="ocm-dev-abc-cluster26-01/cluster-autoscaler", cluster="mgmt-6", namespace="ocm-dev-abc-cluster26-01"}'
+    values: "1x40 0x50"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-6", namespace="ocm-dev-abc", name="cluster26-01"}'
+    values: "0x35 2100x55"
+  - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-7", namespace="ocm-dev-abc-cluster27-01"}'
+    values: "0x50 1x40"
+  - series: 'up{job="ocm-dev-abc-cluster27-01/cluster-autoscaler", cluster="mgmt-7", namespace="ocm-dev-abc-cluster27-01"}'
+    values: "_x50 0x40"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-7", namespace="ocm-dev-abc", name="cluster27-01"}'
+    values: "0x90"
+  - series: 'cluster_autoscaler_last_activity{activity="main", cluster="mgmt-8", namespace="ocm-dev-abc-cluster28-01"}'
+    values: "0+60x40 _x3 2640+60x46"
+  - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-8", namespace="ocm-dev-abc-cluster28-01"}'
+    values: "1x90"
+  - series: 'up{job="ocm-dev-abc-cluster28-01/cluster-autoscaler", cluster="mgmt-8", namespace="ocm-dev-abc-cluster28-01"}'
+    values: "1x90"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-8", namespace="ocm-dev-abc", name="cluster28-01"}'
+    values: "0x90"
+  - series: 'cluster_autoscaler_last_activity{activity="main", cluster="mgmt-9", namespace="ocm-dev-abc-cluster29-01"}'
+    values: "0+60x40"
+  - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-9", namespace="ocm-dev-abc-cluster29-01"}'
+    values: "1x90"
+  - series: 'up{job="ocm-dev-abc-cluster29-01/cluster-autoscaler", cluster="mgmt-9", namespace="ocm-dev-abc-cluster29-01"}'
+    values: "1x40"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-9", namespace="ocm-dev-abc", name="cluster29-01"}'
+    values: "0x90"
+  - series: 'cluster_autoscaler_last_activity{activity="main", cluster="mgmt-10", namespace="ocm-dev-abc-cluster30-01"}'
+    values: "0+60x40"
+  - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-10", namespace="ocm-dev-abc-cluster30-01"}'
+    values: "1x40"
+  - series: 'up{job="ocm-dev-abc-cluster30-01/cluster-autoscaler", cluster="mgmt-10", namespace="ocm-dev-abc-cluster30-01"}'
+    values: "1x40"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-10", namespace="ocm-dev-abc", name="cluster30-01"}'
+    values: "0x90"
   promql_expr_test:
+  # Minute 35: every autoscaler that emits is 1; nothing expected-but-silent yet.
   - expr: health:cluster_autoscaler:metrics_availability
-    eval_time: 5m
+    eval_time: 35m
     exp_samples:
     - labels: 'health:cluster_autoscaler:metrics_availability{cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
       value: 1
@@ -114,12 +183,45 @@ tests:
       value: 1
     - labels: 'health:cluster_autoscaler:metrics_availability{cluster="mgmt-3", namespace="ocm-dev-abc-cluster23-01"}'
       value: 1
+    - labels: 'health:cluster_autoscaler:metrics_availability{cluster="mgmt-6", namespace="ocm-dev-abc-cluster26-01"}'
+      value: 1
+    - labels: 'health:cluster_autoscaler:metrics_availability{cluster="mgmt-8", namespace="ocm-dev-abc-cluster28-01"}'
+      value: 1
+    - labels: 'health:cluster_autoscaler:metrics_availability{cluster="mgmt-9", namespace="ocm-dev-abc-cluster29-01"}'
+      value: 1
+    - labels: 'health:cluster_autoscaler:metrics_availability{cluster="mgmt-10", namespace="ocm-dev-abc-cluster30-01"}'
+      value: 1
+  # Minute 43: mgmt-8's 3-minute gap is still inside the 5m window.
+  - expr: health:cluster_autoscaler:metrics_availability{cluster="mgmt-8"}
+    eval_time: 43m
+    exp_samples:
+    - labels: 'health:cluster_autoscaler:metrics_availability{cluster="mgmt-8", namespace="ocm-dev-abc-cluster28-01"}'
+      value: 1
+  # Minute 46: mgmt-10's Deployment is gone (last sample at 40m, outside the 5m
+  # lookback), so nothing is expected even though its old replica samples are
+  # still within the 10m range and the 10m offset.
+  - expr: health:cluster_autoscaler:metrics_availability{cluster="mgmt-10"}
+    eval_time: 46m
+  # Minute 60: mgmt-2 and mgmt-9 read 0; mgmt-3 (gone), mgmt-5 (never scraped),
+  # mgmt-6 (deleting), mgmt-7 (enabled 9m ago) and mgmt-10 (Deployment
+  # removed) report nothing.
   - expr: health:cluster_autoscaler:metrics_availability
-    eval_time: 20m
+    eval_time: 60m
     exp_samples:
     - labels: 'health:cluster_autoscaler:metrics_availability{cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
       value: 1
     - labels: 'health:cluster_autoscaler:metrics_availability{cluster="mgmt-2", namespace="ocm-dev-abc-cluster22-01"}'
+      value: 0
+    - labels: 'health:cluster_autoscaler:metrics_availability{cluster="mgmt-8", namespace="ocm-dev-abc-cluster28-01"}'
+      value: 1
+    - labels: 'health:cluster_autoscaler:metrics_availability{cluster="mgmt-9", namespace="ocm-dev-abc-cluster29-01"}'
+      value: 0
+  # Minute 65: mgmt-7 has desired a replica for over 10m with a target but no
+  # metrics, so it now reads 0.
+  - expr: health:cluster_autoscaler:metrics_availability{cluster="mgmt-7"}
+    eval_time: 65m
+    exp_samples:
+    - labels: 'health:cluster_autoscaler:metrics_availability{cluster="mgmt-7", namespace="ocm-dev-abc-cluster27-01"}'
       value: 0
 # ========================================
 # seconds_since_last_activity grows when the main loop stops updating
@@ -175,34 +277,39 @@ tests:
 # ========================================
 # metrics_availability recovery: a cluster goes silent then resumes. It must
 # transition 1 -> 0 -> 1 and NOT stay stuck at 0 after the autoscaler returns.
-# The autoscaler emits 0-9m, is silent 10-19m, and emits again from 20m while
-# the Deployment keeps desiring one replica, so the gap reads 0 (firing) rather
-# than absent.
+# The autoscaler emits 0-40m, is silent 41-55m, and emits again from 56m while
+# the Deployment keeps desiring one replica, its scrape target stays (up == 0
+# during the gap) and its HostedCluster is live, so the gap reads 0 (firing)
+# rather than absent.
 # ========================================
 - interval: 1m
   input_series:
   - series: 'cluster_autoscaler_last_activity{activity="main", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
     # value is irrelevant here (metrics_availability only checks presence):
-    # up 0-9m, silent 10-19m, up again from 20m.
-    values: "1x9 _x10 1x11"
+    # up 0-40m, silent 41-55m, up again from 56m.
+    values: "1x40 _x15 1x35"
   - series: 'kube_deployment_spec_replicas{deployment="cluster-autoscaler", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
-    values: "1x31"
+    values: "1x90"
+  - series: 'up{job="ocm-dev-abc-cluster21-01/cluster-autoscaler", cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
+    values: "1x40 0x15 1x35"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-dev-abc", name="cluster21-01"}'
+    values: "0x90"
   promql_expr_test:
   # healthy -> 1
   - expr: health:cluster_autoscaler:metrics_availability
-    eval_time: 5m
+    eval_time: 35m
     exp_samples:
     - labels: 'health:cluster_autoscaler:metrics_availability{cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
       value: 1
-  # firing (autoscaler silent while still expected) -> 0
+  # firing (autoscaler silent past the 5m window while still expected) -> 0
   - expr: health:cluster_autoscaler:metrics_availability
-    eval_time: 15m
+    eval_time: 52m
     exp_samples:
     - labels: 'health:cluster_autoscaler:metrics_availability{cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
       value: 0
   # resolved (autoscaler resumed) -> back to 1
   - expr: health:cluster_autoscaler:metrics_availability
-    eval_time: 25m
+    eval_time: 60m
     exp_samples:
     - labels: 'health:cluster_autoscaler:metrics_availability{cluster="mgmt-1", namespace="ocm-dev-abc-cluster21-01"}'
       value: 1
