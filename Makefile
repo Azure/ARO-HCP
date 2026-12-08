@@ -149,7 +149,7 @@ verify-gomega-assertions:
 .PHONY: verify-gomega-assertions
 
 verify-gomega-cmpdiff:
-	go run ./hack/verify-gomega-cmpdiff ./test/e2e ./test/util/...
+	go run ./hack/verify-gomega-cmpdiff ./test/e2e/... ./test/util/...
 .PHONY: verify-gomega-cmpdiff
 
 verify-mi-containers:

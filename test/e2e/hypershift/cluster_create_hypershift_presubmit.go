@@ -12,12 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package e2e
+package hypershift
 
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -26,6 +25,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/util/rand"
 
+	"github.com/Azure/ARO-HCP/test/e2e"
 	"github.com/Azure/ARO-HCP/test/util/framework"
 	"github.com/Azure/ARO-HCP/test/util/labels"
 	"github.com/Azure/ARO-HCP/test/util/verifiers"
@@ -34,6 +34,7 @@ import (
 var _ = Describe("ARO-HCP HyperShift Presubmit", func() {
 	It("should create a cluster and nodepool to completion",
 		labels.HypershiftPresubmit,
+		labels.HypershiftPresubmitOnly,
 		labels.RequireNothing,
 		labels.Critical,
 		labels.Positive,
@@ -49,12 +50,11 @@ var _ = Describe("ARO-HCP HyperShift Presubmit", func() {
 			clusterParams.ClusterName = clusterName
 
 			tc := framework.NewTestContext()
-			v2 := framework.HyperShiftV2Config{
-				Binary:               os.Getenv("HYPERSHIFT_V2_BINARY"),
-				ManagementKubeconfig: os.Getenv("HYPERSHIFT_V2_MANAGEMENT_KUBECONFIG"),
-				ArtifactDir:          filepath.Join(tc.LogDirPath, "hypershift-v2"),
-			}
-			if v2.Binary != "" {
+			v2 := NewHyperShiftV2ConfigFromEnv(
+				filepath.Join(tc.LogDirPath, "hypershift-v2"),
+				DefaultHyperShiftV2LabelFilter,
+			)
+			if v2.Enabled() {
 				Expect(v2.Validate()).To(Succeed(), "HyperShift v2 prerequisites should be available before cluster creation")
 			}
 			if tc.UsePooledIdentities() {
@@ -78,7 +78,7 @@ var _ = Describe("ARO-HCP HyperShift Presubmit", func() {
 					"customerVnetName":       "customer-vnet-hs-pre-" + suffix,
 					"customerVnetSubnetName": "customer-vnet-subnet-hs-pre-" + suffix,
 				},
-				TestArtifactsFS,
+				e2e.TestArtifactsFS,
 				framework.RBACScopeResourceGroup,
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to create customer resources for cluster %q", clusterName)
@@ -148,13 +148,13 @@ var _ = Describe("ARO-HCP HyperShift Presubmit", func() {
 			err = verifiers.VerifySimpleWebApp().Verify(ctx, adminRESTConfig)
 			Expect(err).NotTo(HaveOccurred(), "failed to verify simple web app runs on cluster %q", clusterName)
 
-			if v2.Binary != "" {
-				By("running the upstream HyperShift v2 HostedCluster conditions check")
+			if v2.Enabled() {
+				By("running the upstream HyperShift v2 checks")
 				subscriptionID, err := tc.SubscriptionID(ctx)
 				Expect(err).NotTo(HaveOccurred(), "failed to resolve the customer subscription for v2 cluster discovery")
 				resourceID := clusterResourceID(subscriptionID, *resourceGroup.Name, clusterName)
-				err = framework.RunHyperShiftV2Conditions(ctx, v2, resourceID, GinkgoWriter)
-				Expect(err).NotTo(HaveOccurred(), "upstream HyperShift v2 conditions check should pass for cluster %q", clusterName)
+				err = RunHyperShiftV2(ctx, v2, resourceID, GinkgoWriter)
+				Expect(err).NotTo(HaveOccurred(), "upstream HyperShift v2 checks should pass for cluster %q", clusterName)
 			}
 		},
 	)

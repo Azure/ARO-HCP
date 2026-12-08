@@ -1,0 +1,4 @@
+filters:
+  '.*hypershift_presubmit.*':
+    approvers:
+    - hypershift-approvers

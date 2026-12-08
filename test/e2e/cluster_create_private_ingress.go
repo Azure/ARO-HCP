@@ -41,6 +41,7 @@ var _ = Describe("Customer", func() {
 		labels.Critical,
 		labels.Positive,
 		labels.AroRpApiCompatible,
+		labels.HypershiftPresubmit,
 		labels.CreateCluster,
 		labels.MIContainers(1),
 		labels.StartPriority(50),

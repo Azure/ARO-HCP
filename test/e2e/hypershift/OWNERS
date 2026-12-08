@@ -1,0 +1,4 @@
+approvers:
+- hypershift-approvers
+labels:
+- area/hypershift-operator
