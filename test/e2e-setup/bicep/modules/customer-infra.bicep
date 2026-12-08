@@ -315,7 +315,17 @@ resource udrApplianceConfigure 'Microsoft.Compute/virtualMachines/extensions@202
     autoUpgradeMinorVersion: true
     settings: {}
     protectedSettings: {
-      commandToExecute: 'sysctl -w net.ipv4.ip_forward=1 && echo net.ipv4.ip_forward=1 > /etc/sysctl.d/99-udr-appliance.conf && iptables -t nat -A POSTROUTING -s ${subnetPrefix} -o eth0 -j MASQUERADE && iptables -A FORWARD -s ${subnetPrefix} -j ACCEPT && iptables -A FORWARD -d ${subnetPrefix} -j ACCEPT'
+      // NAT first and joined with &&, so a failure here fails the extension and
+      // the test reports a broken appliance rather than a broken feature. The
+      // egress-logging setup that follows is deliberately separated by ';' and
+      // suffixed '|| true': it is diagnostic only, and must never be able to
+      // break the egress path it exists to observe.
+      //
+      // journald rate limiting is disabled before the LOG rule is installed.
+      // Left at its default it silently discards kernel messages under load,
+      // which would quietly under-report the destination set — the one thing
+      // this capture must not do.
+      commandToExecute: 'sysctl -w net.ipv4.ip_forward=1 && echo net.ipv4.ip_forward=1 > /etc/sysctl.d/99-udr-appliance.conf && iptables -t nat -A POSTROUTING -s ${subnetPrefix} -o eth0 -j MASQUERADE && iptables -A FORWARD -s ${subnetPrefix} -j ACCEPT && iptables -A FORWARD -d ${subnetPrefix} -j ACCEPT; mkdir -p /etc/systemd/journald.conf.d && printf \'[Journal]\\nRateLimitIntervalSec=0\\nRateLimitBurst=0\\n\' > /etc/systemd/journald.conf.d/99-udr-egress.conf && systemctl restart systemd-journald || true; iptables -I FORWARD 1 -s ${subnetPrefix} -m conntrack --ctstate NEW -j LOG --log-prefix "UDR-EGRESS " --log-level 6 || true'
     }
   }
 }
@@ -465,3 +475,6 @@ output udrAppliancePublicIP string = attachUdrAppliance ? udrAppliancePublicIP!.
 
 @description('UDR virtual appliance private IP address, i.e. the next hop of the user-defined route')
 output udrApplianceNextHopIP string = attachUdrAppliance ? udrApplianceNextHopIPAddress : ''
+
+@description('UDR virtual appliance VM name, used to harvest the egress destination log from the appliance')
+output udrApplianceVmName string = attachUdrAppliance ? '${customerVnetName}-udr-appliance' : ''

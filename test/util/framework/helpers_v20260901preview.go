@@ -91,6 +91,10 @@ type ClusterParams20260901 struct {
 	// nextHopIpAddress of the 0.0.0.0/0 route installed on the primary subnet.
 	// Empty when no appliance was attached.
 	UdrApplianceNextHopIP string
+	// UdrApplianceVmName is the UDR virtual appliance VM, needed to harvest the
+	// egress destination log off it via the Azure Run Command API. Empty when no
+	// appliance was attached.
+	UdrApplianceVmName string
 }
 
 type NodePoolParams20260901 struct {
@@ -253,6 +257,10 @@ func PopulateClusterParamsFromCustomerInfraDeployment20260901(
 	if err != nil {
 		return params, fmt.Errorf("failed to get udrApplianceNextHopIP from customer infra deployment: %w", err)
 	}
+	udrApplianceVmName, err := GetOutputValueString(customerInfraDeploymentResult, "udrApplianceVmName")
+	if err != nil {
+		return params, fmt.Errorf("failed to get udrApplianceVmName from customer infra deployment: %w", err)
+	}
 	params.KeyVaultName = keyVaultName
 	params.EtcdEncryptionKeyVersion = etcdEncryptionKeyVersion
 	params.EtcdEncryptionKeyName = etcdEncryptionKeyName
@@ -265,6 +273,7 @@ func PopulateClusterParamsFromCustomerInfraDeployment20260901(
 	params.NatGatewayPublicIP = natGatewayPublicIP
 	params.UdrAppliancePublicIP = udrAppliancePublicIP
 	params.UdrApplianceNextHopIP = udrApplianceNextHopIP
+	params.UdrApplianceVmName = udrApplianceVmName
 	return params, nil
 }
 

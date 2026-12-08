@@ -18,6 +18,8 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -27,6 +29,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	sigyaml "sigs.k8s.io/yaml"
+
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 
 	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	"github.com/Azure/ARO-HCP/test/util/framework"
@@ -407,6 +411,58 @@ var _ = Describe("Customer", func() {
 				"pod egress source IP %q does not match the UDR virtual appliance public IP %q for cluster %q — traffic did not traverse the user-defined route",
 				observedIP, clusterParams.UdrAppliancePublicIP, customerClusterName)
 			GinkgoLogr.Info("Confirmed pod egress traffic leaves via the user-defined route to the virtual appliance", "ip", observedIP)
+
+			By("harvesting the set of egress destinations the cluster reached through the appliance")
+			harvestApplianceEgressDestinations(ctx, tc, *resourceGroup.Name, clusterParams.UdrApplianceVmName, tc.LogDirPath)
 		},
 	)
 })
+
+// harvestApplianceEgressDestinations collects the deduplicated set of
+// destinations the cluster contacted through the virtual appliance and writes
+// it to the spec's artifact directory as udr-egress/destinations.txt.
+//
+// This is the Phase A discovery capture: ARO-HCP documents no required-egress
+// list for customer worker nodes (docs/ingress-egress.md covers only the
+// service and management clusters), so a customer placing a default-deny
+// firewall at the next hop has nothing to configure it from. This output is
+// that list.
+//
+// Destinations are IP/port and cannot be FQDNs: nodes resolve through
+// 168.63.129.16, which is exempt from user-defined routes, so DNS never
+// traverses the appliance.
+//
+// Every failure is logged, never asserted. The subject of this spec is
+// routing; a harvest problem must not be reported as a routing problem.
+func harvestApplianceEgressDestinations(ctx context.Context, tc interface {
+	SubscriptionID(ctx context.Context) (string, error)
+	AzureCredential() (azcore.TokenCredential, error)
+}, resourceGroup, applianceVM, logDir string) {
+	if applianceVM == "" || logDir == "" {
+		GinkgoLogr.Info("Skipping appliance egress harvest", "applianceVM", applianceVM, "logDir", logDir)
+		return
+	}
+
+	// Emits "<count> <PROTO> <DST> <DPT>" per unique destination, most frequent
+	// first. ICMP has no DPT and is intentionally dropped by the match.
+	const harvestCmd = `journalctl -k --no-pager -o cat 2>/dev/null | grep -F 'UDR-EGRESS' | sed -nE 's/.*DST=([0-9.]+).*PROTO=([A-Z]+).*DPT=([0-9]+).*/\2 \1 \3/p' | sort | uniq -c | sort -rn`
+
+	output, err := framework.RunVMCommand(ctx, tc, resourceGroup, applianceVM, harvestCmd, 3*time.Minute)
+	if err != nil {
+		GinkgoLogr.Error(err, "Failed to harvest egress destinations from the appliance", "applianceVM", applianceVM)
+		return
+	}
+
+	directory := filepath.Join(logDir, "udr-egress")
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		GinkgoLogr.Error(err, "Failed to create egress harvest directory", "directory", directory)
+		return
+	}
+	path := filepath.Join(directory, "destinations.txt")
+	if err := os.WriteFile(path, []byte(output), 0600); err != nil {
+		GinkgoLogr.Error(err, "Failed to write egress destinations", "path", path)
+		return
+	}
+	GinkgoLogr.Info("Wrote appliance egress destinations",
+		"path", path, "uniqueDestinations", len(strings.Split(strings.TrimSpace(output), "\n")))
+}
