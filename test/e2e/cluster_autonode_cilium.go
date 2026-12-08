@@ -84,6 +84,9 @@ var _ = Describe("Customer", func() {
 			clusterParams := framework.NewClusterParams20270201WithVersion(autoNodeTestOpenshiftVersion)
 			clusterParams.ClusterName = clusterName
 			clusterParams.OpenshiftVersionId = autoNodeTestOpenshiftVersion
+			// The served 4.22 payload predates OCPBUGS-131839; see
+			// cluster_autonode.go for the override rationale.
+			applyAutoNodeCPOImage(clusterParams)
 			clusterParams.AutoNodeMode = to.Ptr(hcpsdk20270201.AutoNodeModeEnabled)
 			managedResourceGroupName := framework.SuffixName(*resourceGroup.Name, "-managed", 64)
 			clusterParams.ManagedResourceGroupName = managedResourceGroupName

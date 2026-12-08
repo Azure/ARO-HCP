@@ -74,6 +74,9 @@ var _ = Describe("Customer", func() {
 				nodePoolParams.ChannelGroup = channelGroup
 			}
 			clusterParams.ClusterName = clusterName
+			// The served 4.22 payload predates OCPBUGS-131839; see
+			// cluster_autonode.go for the override rationale.
+			applyAutoNodeCPOImage(clusterParams)
 			clusterParams.AutoNodeMode = to.Ptr(hcpsdk20270201.AutoNodeModeEnabled)
 
 			if tc.UsePooledIdentities() {

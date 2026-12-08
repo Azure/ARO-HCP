@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"sort"
 	"time"
@@ -55,6 +56,29 @@ const autoNodeTestOpenshiftVersion = "4.22"
 // two-replica cluster-infra workloads. Thus Karpenter provisions nodes only for
 // the test workload.
 const autoNodeRegularWorkerReplicas = int32(2)
+
+// defaultAutoNodeCPOImage is the control plane operator build validated for
+// AutoNode e2e. It carries the OCPBUGS-131839 fix. The fix makes the Azure
+// cloud node manager tolerate the karpenter.sh/unregistered taint, so
+// Karpenter nodes can register. The image lives in the OCP ACR because the
+// HostedCluster pull secret covers only that registry.
+//
+// Remove this default before merge. Remove it earlier when a served 4.22
+// payload carries the fix; see
+// https://github.com/openshift/hypershift/pull/10383.
+const defaultAutoNodeCPOImage = "arohcpocpdev.azurecr.io/asampaio/hypershift-cpo:aro-hcp-4.22.23-20261124-r3@sha256:309483b32a2cad839a80379f7affadc34a6313dedc4d7c9a2ab99e4953ee1b86"
+
+// applyAutoNodeCPOImage sets the CPO image override tag on the cluster
+// parameters. An explicit CPO_IMAGE_OVERRIDE wins; otherwise the validated
+// AutoNode build above. The tag flows through the same CPO image override
+// path the CI hypershift-images-push step drives with CPO_IMAGE_OVERRIDE.
+func applyAutoNodeCPOImage(clusterParams framework.ClusterParams20270201) {
+	image := defaultAutoNodeCPOImage
+	if override := os.Getenv("CPO_IMAGE_OVERRIDE"); override != "" {
+		image = override
+	}
+	clusterParams.Tags[metadataapi.TagClusterCPOImageOverride] = to.Ptr(image)
+}
 
 // skipUnlessAPI20270201Deployed probes the v20270201 API before a spec
 // creates Azure resources. Before the deployment deadline a missing API
