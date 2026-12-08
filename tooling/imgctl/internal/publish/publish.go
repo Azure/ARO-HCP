@@ -223,6 +223,13 @@ func (o *Options) Run(ctx context.Context) error {
 			baseCommit = remoteBase
 		}
 	}
+	clean, err := o.git.MergesCleanly(ctx, baseCommit, head)
+	if err != nil {
+		return fmt.Errorf("check the prepared change against %s: %w", o.input.Base, err)
+	}
+	if !clean {
+		return fmt.Errorf("%w: the prepared change conflicts with %s; prepare it again on the current base", githublib.ErrConflict, o.input.Base)
+	}
 	branchTip, err := o.git.RemoteTip(ctx, o.input.Branch)
 	if err != nil {
 		return fmt.Errorf("read the %s tip: %w", o.input.Branch, err)

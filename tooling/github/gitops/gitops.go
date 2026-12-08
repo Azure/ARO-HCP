@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -118,18 +119,26 @@ func New(repository, remoteURL string, token TokenSource) Ops {
 		return SplitLines(out), nil
 	}
 	ops.mergesCleanly = func(ctx context.Context, base, tip string) (bool, error) {
-		mergeBase := base
-		if resolved, err := run(ctx, nil, "merge-base", base, tip); err == nil {
-			mergeBase = resolved
-		} else if parent, parentErr := run(ctx, nil, "rev-parse", tip+"^"); parentErr == nil {
-			mergeBase = parent
-		} else {
-			return false, fmt.Errorf("resolve merge base for %s and %s: %w", base, tip, err)
+		mergeBase, err := run(ctx, nil, "merge-base", base, tip)
+		if err != nil {
+			resolved := false
+			for depth := 4; depth <= 1024; depth *= 2 {
+				value := strconv.Itoa(depth)
+				_, _ = run(ctx, nil, "fetch", "--quiet", "--depth="+value, remoteURL, base)
+				_, _ = run(ctx, nil, "fetch", "--quiet", "--depth="+value, remoteURL, tip)
+				if mergeBase, err = run(ctx, nil, "merge-base", base, tip); err == nil {
+					resolved = true
+					break
+				}
+			}
+			if !resolved {
+				return false, fmt.Errorf("resolve merge base for %s and %s: %w", base, tip, err)
+			}
 		}
 		command := exec.CommandContext(ctx, "git", "-C", repository, "merge-tree", "--write-tree", "--no-messages", "--merge-base="+mergeBase, base, tip)
 		var stderr strings.Builder
 		command.Stderr = &stderr
-		err := command.Run()
+		err = command.Run()
 		if err == nil {
 			return true, nil
 		}

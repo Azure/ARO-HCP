@@ -77,22 +77,23 @@ func (f *fakePublisher) Publish(_ context.Context, request githublib.Publication
 
 // gitRecorder records git interactions and serves fixed repository state.
 type gitRecorder struct {
-	committed    []string
-	commitPaths  []string
-	head         string
-	baseCommit   string
-	files        []string
-	remoteBase   string
-	branchTip    string
-	trees        map[string]string
-	filesEqual   *bool
-	differing    []string
-	conflict     bool
-	mergeErr     error
-	fetched      []string
-	pushes       []string
-	pushExpected []string
-	err          error
+	committed        []string
+	commitPaths      []string
+	head             string
+	baseCommit       string
+	files            []string
+	remoteBase       string
+	branchTip        string
+	trees            map[string]string
+	filesEqual       *bool
+	differing        []string
+	conflict         bool
+	preparedConflict bool
+	mergeErr         error
+	fetched          []string
+	pushes           []string
+	pushExpected     []string
+	err              error
 }
 
 // recordingGit adapts the recorded state to the git interface.
@@ -144,7 +145,10 @@ func (g recordingGit) SameFiles(_ context.Context, from, to string, paths []stri
 }
 
 // MergesCleanly reports the recorded conflict state.
-func (g recordingGit) MergesCleanly(context.Context, string, string) (bool, error) {
+func (g recordingGit) MergesCleanly(_ context.Context, _ string, tip string) (bool, error) {
+	if tip == g.recorder.head {
+		return !g.recorder.preparedConflict, g.recorder.err
+	}
 	if g.recorder.mergeErr != nil {
 		return false, g.recorder.mergeErr
 	}
@@ -1076,5 +1080,17 @@ func TestHeldUnknownMergeStaysHeld(t *testing.T) {
 	}
 	if len(git.pushes) != 0 || len(publisher.published) != 0 || len(releaser.requests) != 0 {
 		t.Fatalf("pushes=%v published=%d releases=%d", git.pushes, len(publisher.published), len(releaser.requests))
+	}
+}
+
+// TestPreparedHeadConflictsWithAdvancedBase covers a preparation that no longer applies.
+func TestPreparedHeadConflictsWithAdvancedBase(t *testing.T) {
+	git := &gitRecorder{head: testHeadSHA, baseCommit: testBaseSHA, remoteBase: testTipSHA, files: []string{testFile}, committed: []string{testFile}, preparedConflict: true}
+	publisher := &fakePublisher{receipt: githublib.Receipt{Outcome: "observed"}}
+	if err := newTestOptions(git, publisher, &bytes.Buffer{}).Run(context.Background()); !errors.Is(err, githublib.ErrConflict) {
+		t.Fatalf("Run error = %v, want conflict", err)
+	}
+	if len(git.pushes) != 0 || len(publisher.published) != 0 {
+		t.Fatalf("conflicting preparation pushed %v and published %d", git.pushes, len(publisher.published))
 	}
 }
