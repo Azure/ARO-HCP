@@ -195,7 +195,7 @@ var deploymentSelfCollisionCodes = map[string]struct{}{
 
 // maxDeploymentErrorDepth bounds how deep collectErrorCodes walks, so a
 // malformed or self-referential error document cannot spin.
-const maxDeploymentErrorDepth = 8
+const maxDeploymentErrorDepth = 64
 
 // collectErrorCodes walks a decoded ARM error document and records every "code"
 // it finds, lowercased. It follows nested "details" arrays and also the error
