@@ -54,6 +54,56 @@ resourceGroups:
     parameters: configurations/subscription-lookup.tmpl.bicepparam
     deploymentLevel: ResourceGroup
     outputOnly: true
+# One-time migration, remove after it ran in INT and STG: deletes the per-view
+# compatibility view script resources that routingViews-script replaced, freeing
+# their slots before kusto-infra/deploy (a Kusto cluster allows at most 50 script
+# resources). Shared DEV runs it through templatize, which ignores execution
+# constraints. STG uksouth and PROD never had these scripts and their AllAroHcpLogs
+# databases do not exist yet, so the cleanup must not run there. The constraints
+# omit clouds so that region synchronization leaves this resource group alone.
+- name: kusto-legacy
+  resourceGroup: '{{ .kusto.rg }}'
+  subscription: '{{ .global.subscription.key }}'
+  executionConstraints:
+  - environments:
+    - int
+    - stg
+    regions:
+    - westus3
+  steps:
+  - name: cleanup
+    action: KustoScriptCleanup
+    clusterName: '{{ .kusto.kustoName }}'
+    databaseName: '{{ .kusto.allAroHcpLogsDatabase }}'
+    scripts:
+    - hcpContainerLogsView-script
+    - frontendLogsView-script
+    - backendLogsView-script
+    - kubeApplierLogsView-script
+    - clustersServiceLogsView-script
+    - fleetLogsView-script
+    - kubernetesEventsView-script
+    - cosmosResourceSnapshotsView-script
+    - kubernetesResourceSnapshotsView-script
+    - systemdLogsView-script
+    - azureVnetLogsView-script
+    - containerLogsView-script
+    # In DEV only the environment deploying the shared cluster cleans it up.
+    enabled: '{{ .kusto.manageInstance }}'
+    timeout: "20m"
+    identityFrom:
+      resourceGroup: global
+      step: output
+      name: globalMSIId
+    # Kusto rejects script changes while another one is in progress on the cluster.
+    automatedRetry:
+      errorContainsAny:
+      - "ServiceIsInMaintenance"
+      maximumRetryCount: 3
+      durationBetweenRetries: 2m
+    dependsOn:
+    - resourceGroup: global
+      step: output
 - name: kusto-infra
   resourceGroup: '{{ .kusto.rg }}'
   subscription: '{{ .global.subscription.key }}'
@@ -104,6 +154,8 @@ resourceGroups:
     dependsOn:
     - resourceGroup: global
       step: output
+    - resourceGroup: kusto-legacy
+      step: cleanup
     automatedRetry:
       errorContainsAny:
       - "InternalServerError"

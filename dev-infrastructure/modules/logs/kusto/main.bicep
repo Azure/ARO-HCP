@@ -137,6 +137,8 @@ var routingTablesKQL = {
 // function inherits a legacy table name and unions the new tab_* table with the
 // legacy ServiceLogs/HostedControlPlaneLogs table, so existing readers keep working
 // unchanged and see both new and pre-cutover data. Created after the tab_* tables.
+// All views are deployed as a single script because a Kusto cluster allows at most
+// 50 script resources.
 var routingViewsKQL = {
   hcpContainerLogs: loadTextContent('tablesv2/views/hcpContainerLogs.kql')
   frontendLogs: loadTextContent('tablesv2/views/frontendLogs.kql')
@@ -307,20 +309,20 @@ module routingTables 'script.bicep' = [
 
 // 3d. AllAroHcpLogs legacy-named compatibility views (union new tab_* + legacy DBs).
 // Runs after the tab_* tables so the view bodies reference existing local tables.
-module routingViews 'script.bicep' = [
-  for viewName in objectKeys(routingViewsKQL): {
-    name: 'routingViewsScript-${viewName}'
-    params: {
-      kustoName: kustoName
-      databaseName: db.allAroHcpLogs
-      scriptName: '${viewName}View'
-      scriptContent: routingViewsKQL[viewName]
-      principalPermissionsAction: 'RetainPermissionOnScriptCompletion'
-      continueOnErrors: false
-    }
-    dependsOn: [routingTables]
+// The per-view '<view>View-script' resources this replaces are deleted by the
+// kusto-legacy/cleanup step of the Geography pipeline before this deployment.
+module routingViews 'script.bicep' = {
+  name: 'routingViewsScript'
+  params: {
+    kustoName: kustoName
+    databaseName: db.allAroHcpLogs
+    scriptName: 'routingViews'
+    scriptContent: join(map(objectKeys(routingViewsKQL), viewName => routingViewsKQL[viewName]), '\n\n')
+    principalPermissionsAction: 'RetainPermissionOnScriptCompletion'
+    continueOnErrors: false
   }
-]
+  dependsOn: [routingTables]
+}
 
 // 4. User-add scripts per database (one script resource per dSTS group)
 module databaseUserScripts 'database-users.bicep' = [
