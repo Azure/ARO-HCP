@@ -29,33 +29,21 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
 )
 
-// maxTerminalFailureResubmissions bounds how many times
-// submitDeploymentWithRetry re-submits a deployment that reached a terminal
-// Failed state in which every failed operation reports an Azure-internal
-// error (see isAzureInternalErrorOperation).
+// maxTerminalFailureResubmissions is the retry bound for terminal
+// Azure-internal failures (see isAzureInternalErrorOperation).
 const maxTerminalFailureResubmissions = 2
 
-// terminalFailureResubmitDelay is how long submitDeploymentWithRetry waits
-// before re-submitting a terminally failed deployment. The Azure-internal
-// error episodes observed in CI last seconds, so a short delay outlives
-// them; tests shrink it.
+// terminalFailureResubmitDelay is the pause before a retry. The episodes
+// last seconds, so 30s outlives them; tests override it.
 var terminalFailureResubmitDelay = 30 * time.Second
 
-// listDeploymentOperationsTimeout bounds each deployment-operations listing
-// done to classify a terminal deployment failure.
+// listDeploymentOperationsTimeout caps each operations listing.
 const listDeploymentOperationsTimeout = 5 * time.Minute
 
-// submitDeploymentWithRetry submits an ARM deployment through begin and
-// waits for it to finish. When the deployment reaches a terminal Failed
-// state in which every failed operation reports an Azure-internal error —
-// the transient regional Azure service failures behind ARO-31078, where a
-// VNet, Key Vault or NSG create hangs for a minute and then fails with an
-// InternalServerError — it re-submits the deployment, at most
-// maxTerminalFailureResubmissions times, on the theory that the episode is
-// over by then. Every other failure is returned as-is, but with the failed
-// operations folded into the error text: ARM's own failure message says
-// "Please list deployment operations for details", and the operations are
-// what names the resource that failed.
+// submitDeploymentWithRetry re-submits a terminally Failed deployment when
+// every failed operation is an Azure-internal error (ARO-31078). It retries
+// at most maxTerminalFailureResubmissions times; other errors are returned
+// enriched with the failed operations that name the broken resource.
 func submitDeploymentWithRetry[T any](
 	ctx context.Context,
 	deploymentDescription string,
@@ -76,17 +64,13 @@ func submitDeploymentWithRetry[T any](
 
 		waitErr := fmt.Errorf("failed waiting for deployment %s to finish: %w", deploymentDescription, err)
 
-		// The wait budget expired or the caller gave up; retrying cannot help.
 		if ctx.Err() != nil {
 			return zero, waitErr
 		}
 
-		// A failed wait does not by itself mean the deployment failed:
-		// PollUntilDone also returns polling and transport errors while the
-		// deployment is still running, and re-submitting a running deployment
-		// would only collide with it (DeploymentActive), replacing this wait
-		// error with a creation conflict. Only a deployment that actually
-		// reached a terminal Failed state is a resubmission candidate.
+		// PollUntilDone can return transport errors while still running. Only
+		// a terminal Failed provisioning state is retryable; otherwise preserve
+		// the wait error and avoid a DeploymentActive collision.
 		state, stateErr := getProvisioningState(ctx)
 		if stateErr != nil {
 			return zero, fmt.Errorf("%w; getting the deployment's provisioning state to classify the failure failed: %v", waitErr, stateErr)
@@ -100,11 +84,10 @@ func submitDeploymentWithRetry[T any](
 			return zero, fmt.Errorf("%w; listing the failed operations of the deployment to classify the failure failed: %v", waitErr, listErr)
 		}
 		if len(failedOperations) == 0 {
-			// Not a terminal deployment failure that can be classified
-			// from its operations.
 			return zero, waitErr
 		}
-		waitErr = fmt.Errorf("%w; failed operations: %s", waitErr, failedOperationsSummary(failedOperations))
+		summary := failedOperationsSummary(failedOperations)
+		waitErr = fmt.Errorf("%w; failed operations: %s", waitErr, summary)
 
 		if !allAzureInternalErrorOperations(failedOperations) {
 			return zero, waitErr
@@ -115,7 +98,7 @@ func submitDeploymentWithRetry[T any](
 		ginkgo.GinkgoLogr.Info("deployment failed terminally with only Azure-internal errors; resubmitting",
 			"deployment", deploymentDescription,
 			"resubmission", resubmission+1, "max", maxTerminalFailureResubmissions,
-			"failedOperations", failedOperationsSummary(failedOperations))
+			"failedOperations", summary)
 		select {
 		case <-ctx.Done():
 			return zero, waitErr
@@ -124,11 +107,8 @@ func submitDeploymentWithRetry[T any](
 	}
 }
 
-// failedResourceGroupDeploymentOperations lists the operations of a
-// resource-group-scoped deployment and returns its failed leaf operations:
-// the operations in the Failed state, with failed nested deployments (bicep
-// modules) expanded into the failed operations of the nested deployment,
-// recursively.
+// failedResourceGroupDeploymentOperations returns the failed leaf operations
+// for a resource-group-scoped deployment.
 func failedResourceGroupDeploymentOperations(ctx context.Context, client *armresources.DeploymentOperationsClient, subscriptionID, resourceGroupName, deploymentName string) ([]*armresources.DeploymentOperation, error) {
 	operations, err := ListAllOperations(ctx, client, resourceGroupName, deploymentName, listDeploymentOperationsTimeout)
 	if err != nil {
@@ -137,11 +117,8 @@ func failedResourceGroupDeploymentOperations(ctx context.Context, client *armres
 	return resolveFailedLeafOperations(ctx, client, subscriptionID, failedOperations(operations))
 }
 
-// failedSubscriptionDeploymentOperations lists the operations of a
-// subscription-scoped deployment and returns its failed leaf operations: the
-// operations in the Failed state, with failed nested deployments (bicep
-// modules) expanded into the failed operations of the nested deployment,
-// recursively.
+// failedSubscriptionDeploymentOperations is the subscription-scoped counterpart
+// of failedResourceGroupDeploymentOperations.
 func failedSubscriptionDeploymentOperations(ctx context.Context, client *armresources.DeploymentOperationsClient, subscriptionID, deploymentName string) ([]*armresources.DeploymentOperation, error) {
 	operations, err := listDeploymentOperationsAtSubscriptionScope(ctx, client, deploymentName)
 	if err != nil {
@@ -172,13 +149,9 @@ type deploymentScope struct {
 	deploymentName string
 }
 
-// nestedDeploymentOf reports whether operation targets a nested deployment
-// (a bicep module, e.g. demo.bicep's customerInfra and managedIdentities
-// modules, or managed-identities.bicep itself) whose operations client,
-// which is bound to subscriptionID, can list, and if so returns its scope.
-// Nested deployments in another subscription cannot be listed by this
-// client; they stay unexpanded, and classification treats them as
-// non-internal errors.
+// nestedDeploymentOf reports whether operation is a nested deployment in
+// subscriptionID whose operations can be listed. Foreign-subscription
+// deployments are not listable and are treated as non-retryable.
 func nestedDeploymentOf(subscriptionID string, operation *armresources.DeploymentOperation) (deploymentScope, bool) {
 	if operation == nil || operation.Properties == nil || operation.Properties.TargetResource == nil {
 		return deploymentScope{}, false
@@ -194,19 +167,13 @@ func nestedDeploymentOf(subscriptionID string, operation *armresources.Deploymen
 	return deploymentScope{resourceGroup: resourceID.ResourceGroupName, deploymentName: resourceID.Name}, true
 }
 
-// resolveFailedLeafOperations expands every failed operation that targets a
-// nested deployment into the failed operations of that nested deployment,
-// recursively. A failed nested-deployment operation only carries a generic
-// wrapper error (DeploymentFailed or ResourceDeploymentFailure); the
-// resource that actually failed — and whether its error is Azure-internal,
-// see isAzureInternalErrorOperation — only shows in the nested deployment's
-// own operations, so classification and the failed-operations summary must
-// see the leaves. A failed nested deployment without failed operations of
-// its own (a validation or cancellation failure) is kept as-is, so the
-// failure is not lost. Operations that do not target nested deployments are
-// leaves and pass through unchanged.
+// resolveFailedLeafOperations expands failed nested deployments into their
+// leaf operations. A failed module only carries a generic wrapper error; the
+// actual resource and whether it is Azure-internal is in its own operations.
+// Empty nested deployments are kept as-is; foreign-subscription ones stay
+// unexpanded and are non-retryable.
 func resolveFailedLeafOperations(ctx context.Context, client *armresources.DeploymentOperationsClient, subscriptionID string, failed []*armresources.DeploymentOperation) ([]*armresources.DeploymentOperation, error) {
-	var leaves []*armresources.DeploymentOperation
+	leaves := make([]*armresources.DeploymentOperation, 0, len(failed))
 	for _, operation := range failed {
 		nested, ok := nestedDeploymentOf(subscriptionID, operation)
 		if !ok {
@@ -238,7 +205,7 @@ func resolveFailedLeafOperations(ctx context.Context, client *armresources.Deplo
 }
 
 func failedOperations(operations []*armresources.DeploymentOperation) []*armresources.DeploymentOperation {
-	var failed []*armresources.DeploymentOperation
+	failed := make([]*armresources.DeploymentOperation, 0, len(operations))
 	for _, operation := range operations {
 		if operation != nil && operation.Properties != nil && ptr.Deref(operation.Properties.ProvisioningState, "") == "Failed" {
 			failed = append(failed, operation)
@@ -247,14 +214,10 @@ func failedOperations(operations []*armresources.DeploymentOperation) []*armreso
 	return failed
 }
 
-// isAzureInternalErrorOperation reports whether operation is a failed
-// deployment operation whose error is an Azure service-internal error worth
-// a bounded resubmission: an InternalServerError HTTP status (ARM surfaces
-// Key Vault and NSG failures this way) or an InternalServerError error code
-// in the status message (ARM surfaces VNet failures this way, wrapped in a
-// Conflict status). Deliberately excludes conflict-shaped errors a
-// resubmission cannot fix, like VaultAlreadyExists (ARO-30683) or the Key
-// Vault ConflictError from AROSLSRE-2829.
+// isAzureInternalErrorOperation reports whether a Failed operation is a
+// transient Azure-internal error worth retrying (InternalServerError status
+// or error code). Excludes VaultAlreadyExists and ConflictError which never
+// heal on retry.
 func isAzureInternalErrorOperation(operation *armresources.DeploymentOperation) bool {
 	if operation == nil || operation.Properties == nil {
 		return false
@@ -271,9 +234,9 @@ func isAzureInternalErrorOperation(operation *armresources.DeploymentOperation) 
 		ptr.Deref(properties.StatusMessage.Error.Code, "") == "InternalServerError"
 }
 
-// allAzureInternalErrorOperations reports whether operations is non-empty
-// and every operation failed with an Azure-internal error. A single
-// non-internal failed operation makes the whole deployment non-retryable.
+// allAzureInternalErrorOperations reports whether every operation is an
+// Azure-internal error. A single non-internal failure makes the deployment
+// non-retryable.
 func allAzureInternalErrorOperations(operations []*armresources.DeploymentOperation) bool {
 	if len(operations) == 0 {
 		return false
@@ -286,9 +249,7 @@ func allAzureInternalErrorOperations(operations []*armresources.DeploymentOperat
 	return true
 }
 
-// failedOperationsSummary renders the failed operations of a deployment for
-// error text and logs: the provisioning operation, the resource, and the
-// error it returned.
+// failedOperationsSummary renders failed operations for error text and logs.
 func failedOperationsSummary(operations []*armresources.DeploymentOperation) string {
 	parts := make([]string, 0, len(operations))
 	for _, operation := range operations {
@@ -329,7 +290,7 @@ func describeFailedOperation(operation *armresources.DeploymentOperation) string
 	return summary
 }
 
-// truncateForError keeps error text single-line and bounded.
+// truncateForError keeps error text single-line and bounded at 200 chars.
 func truncateForError(s string) string {
 	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
 	const maxLength = 200
