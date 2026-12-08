@@ -29,7 +29,7 @@ import (
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/cloud"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
-	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/kusto/armkusto/v2"
 )
 
 type testCredential struct{}
@@ -44,9 +44,9 @@ func (f transportFunc) Do(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
-func newTestClient(t *testing.T, transport transportFunc) *armresources.Client {
+func newTestClient(t *testing.T, transport transportFunc) *armkusto.ScriptsClient {
 	t.Helper()
-	client, err := armresources.NewClient("test-subscription", testCredential{}, &azcorearm.ClientOptions{
+	client, err := armkusto.NewScriptsClient("test-subscription", testCredential{}, &azcorearm.ClientOptions{
 		ClientOptions: azcore.ClientOptions{
 			Transport: transport,
 			Retry:     policy.RetryOptions{MaxRetries: -1},
@@ -97,9 +97,6 @@ func TestCleanupWaitsForDeletionBeforeDeletingNextScript(t *testing.T) {
 			}
 			if path.Base(req.URL.Path) == "hcpContainerLogsView-script" {
 				return nil, errors.New("attempted to delete the retained consolidated script")
-			}
-			if req.URL.Query().Get("api-version") != "2024-04-13" {
-				return nil, fmt.Errorf("unexpected script API version: %s", req.URL.RawQuery)
 			}
 			pending = true
 			deleted++

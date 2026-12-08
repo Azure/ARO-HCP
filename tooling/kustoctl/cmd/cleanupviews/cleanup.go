@@ -28,7 +28,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
-	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/kusto/armkusto/v2"
 )
 
 // These registrations are superseded by the consolidated hcpContainerLogsView-script.
@@ -104,21 +104,21 @@ func (o *options) run(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 
-	var client *armresources.Client
+	var client *armkusto.ScriptsClient
 	if !o.dryRun {
 		credential, err := azidentity.NewDefaultAzureCredential(nil)
 		if err != nil {
 			return fmt.Errorf("create Azure credential: %w", err)
 		}
-		client, err = armresources.NewClient(o.subscriptionID, credential, nil)
+		client, err = armkusto.NewScriptsClient(o.subscriptionID, credential, nil)
 		if err != nil {
-			return fmt.Errorf("create ARM resources client: %w", err)
+			return fmt.Errorf("create Kusto scripts client: %w", err)
 		}
 	}
 	return cleanup(ctx, o, client)
 }
 
-func cleanup(ctx context.Context, opts *options, client *armresources.Client) error {
+func cleanup(ctx context.Context, opts *options, client *armkusto.ScriptsClient) error {
 	logger := logr.FromContextOrDiscard(ctx)
 	scope := fmt.Sprintf("/subscriptions/%s/resourceGroups/%s/providers/Microsoft.Kusto/clusters/%s/databases/%s/scripts",
 		opts.subscriptionID, opts.resourceGroup, opts.cluster, opts.database)
@@ -135,7 +135,7 @@ func cleanup(ctx context.Context, opts *options, client *armresources.Client) er
 		}
 
 		logger.Info("Deleting superseded view-script registration", "resourceID", resourceID)
-		poller, err := client.BeginDeleteByID(ctx, resourceID, "2024-04-13", nil)
+		poller, err := client.BeginDelete(ctx, opts.resourceGroup, opts.cluster, opts.database, name, nil)
 		if err != nil {
 			var responseError *azcore.ResponseError
 			if errors.As(err, &responseError) && responseError.StatusCode == http.StatusNotFound {
