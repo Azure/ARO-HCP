@@ -75,7 +75,26 @@ type ClusterParams20260901 struct {
 	AuthorizedCIDRs               []*string
 	Autoscaling                   *hcpsdk20260901preview.ClusterAutoscalingProfile
 	CryptoRestrictions            *hcpsdk20260901preview.CryptoRestrictions
+	OutboundType                  string
 	Tags                          map[string]*string
+	// NatGatewayPublicIP is the customer NAT Gateway's public IP, populated from
+	// the customer-infra bicep deployment's natGatewayPublicIP output when
+	// attachNatGateway is set. Empty when no NAT Gateway was attached.
+	NatGatewayPublicIP string
+	// UdrAppliancePublicIP is the UDR virtual appliance's public IP, populated
+	// from the customer-infra bicep deployment's udrAppliancePublicIP output when
+	// attachUdrAppliance is set. This is the address traffic routed through the
+	// user-defined route is expected to egress from. Empty when no appliance was
+	// attached.
+	UdrAppliancePublicIP string
+	// UdrApplianceNextHopIP is the UDR virtual appliance's private IP, i.e. the
+	// nextHopIpAddress of the 0.0.0.0/0 route installed on the primary subnet.
+	// Empty when no appliance was attached.
+	UdrApplianceNextHopIP string
+	// UdrApplianceVmName is the UDR virtual appliance VM, needed to harvest the
+	// egress destination log off it via the Azure Run Command API. Empty when no
+	// appliance was attached.
+	UdrApplianceVmName string
 }
 
 type NodePoolParams20260901 struct {
@@ -226,6 +245,22 @@ func PopulateClusterParamsFromCustomerInfraDeployment20260901(
 	if err != nil {
 		return params, fmt.Errorf("failed to get vnetSubnetName from customer infra deployment: %w", err)
 	}
+	natGatewayPublicIP, err := GetOutputValueString(customerInfraDeploymentResult, "natGatewayPublicIP")
+	if err != nil {
+		return params, fmt.Errorf("failed to get natGatewayPublicIP from customer infra deployment: %w", err)
+	}
+	udrAppliancePublicIP, err := GetOutputValueString(customerInfraDeploymentResult, "udrAppliancePublicIP")
+	if err != nil {
+		return params, fmt.Errorf("failed to get udrAppliancePublicIP from customer infra deployment: %w", err)
+	}
+	udrApplianceNextHopIP, err := GetOutputValueString(customerInfraDeploymentResult, "udrApplianceNextHopIP")
+	if err != nil {
+		return params, fmt.Errorf("failed to get udrApplianceNextHopIP from customer infra deployment: %w", err)
+	}
+	udrApplianceVmName, err := GetOutputValueString(customerInfraDeploymentResult, "udrApplianceVmName")
+	if err != nil {
+		return params, fmt.Errorf("failed to get udrApplianceVmName from customer infra deployment: %w", err)
+	}
 	params.KeyVaultName = keyVaultName
 	params.EtcdEncryptionKeyVersion = etcdEncryptionKeyVersion
 	params.EtcdEncryptionKeyName = etcdEncryptionKeyName
@@ -235,6 +270,10 @@ func PopulateClusterParamsFromCustomerInfraDeployment20260901(
 	params.VnetName = vnetName
 	params.NsgName = nsgName
 	params.SubnetName = subnetName
+	params.NatGatewayPublicIP = natGatewayPublicIP
+	params.UdrAppliancePublicIP = udrAppliancePublicIP
+	params.UdrApplianceNextHopIP = udrApplianceNextHopIP
+	params.UdrApplianceVmName = udrApplianceVmName
 	return params, nil
 }
 
@@ -446,6 +485,13 @@ func ClearUserAssignedIdentityValues20260901(identity *hcpsdk20260901preview.Man
 	}
 }
 
+func conditionalOutboundType(outboundType string) *hcpsdk20260901preview.OutboundType {
+	if outboundType == "" {
+		return nil
+	}
+	return to.Ptr(hcpsdk20260901preview.OutboundType(outboundType))
+}
+
 func BuildHCPClusterFromParams20260901(
 	parameters ClusterParams20260901,
 	location string,
@@ -486,6 +532,7 @@ func BuildHCPClusterFromParams20260901(
 				NetworkSecurityGroupID:  to.Ptr(parameters.NsgResourceID),
 				SubnetID:                to.Ptr(parameters.SubnetResourceID),
 				VnetIntegrationSubnetID: vnetIntegrationSubnetID,
+				OutboundType:            conditionalOutboundType(parameters.OutboundType),
 				OperatorsAuthentication: &hcpsdk20260901preview.OperatorsAuthenticationProfile{
 					UserAssignedIdentities: uamis,
 				},

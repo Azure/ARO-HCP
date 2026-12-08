@@ -207,9 +207,9 @@ clustersService:
   deployDebugJobs: false
   environment: arohcpci01
   image:
-    digest: sha256:18a5eb1a4ae996cc210801a4fefdd3fc3539fb69b5592dead4952b288a2a726e
-    registry: quay.io
-    repository: app-sre/aro-hcp-clusters-service
+    digest: sha256:40037dfbb6ce35dd7c49fa31796126b49ec2a6bb26206c4a9d4b48d39fb4e794
+    registry: arohcpsvcdev.azurecr.io
+    repository: test-twolff-aro-hcp-clusters-service
   k8s:
     deploymentStrategy:
       rollingUpdate:
@@ -509,9 +509,9 @@ hcpRecovery:
 hypershift:
   additionalInstallArg: --enable-cpo-overrides --disable-capi-migration
   image:
-    digest: sha256:c91c8564dc8b3baf80844a4f470e777a187029fea479747f816b485fb8153bde
-    registry: quay.io
-    repository: redhat-services-prod/crt-redhat-acm-tenant/hypershift/hypershift-operator
+    digest: sha256:454bbe4e1b530adcbfcd46af22251033d964126e6767b94759f11546aef0c065
+    registry: arohcpsvcdev.azurecr.io
+    repository: test-twolff-hypershift-operator
   limitClusterSizes: true
   metricsSet:
     performanceMetrics: false
