@@ -118,7 +118,15 @@ func New(repository, remoteURL string, token TokenSource) Ops {
 		return SplitLines(out), nil
 	}
 	ops.mergesCleanly = func(ctx context.Context, base, tip string) (bool, error) {
-		command := exec.CommandContext(ctx, "git", "-C", repository, "merge-tree", "--write-tree", "--no-messages", base, tip)
+		mergeBase := base
+		if resolved, err := run(ctx, nil, "merge-base", base, tip); err == nil {
+			mergeBase = resolved
+		} else if parent, parentErr := run(ctx, nil, "rev-parse", tip+"^"); parentErr == nil {
+			mergeBase = parent
+		} else {
+			return false, fmt.Errorf("resolve merge base for %s and %s: %w", base, tip, err)
+		}
+		command := exec.CommandContext(ctx, "git", "-C", repository, "merge-tree", "--write-tree", "--no-messages", "--merge-base="+mergeBase, base, tip)
 		var stderr strings.Builder
 		command.Stderr = &stderr
 		err := command.Run()
@@ -139,7 +147,7 @@ func New(repository, remoteURL string, token TokenSource) Ops {
 		return out == "", nil
 	}
 	ops.fetch = func(ctx context.Context, rev string) error {
-		_, err := run(ctx, nil, "fetch", "--quiet", "--depth=1", remoteURL, rev)
+		_, err := run(ctx, nil, "fetch", "--quiet", "--depth=2", remoteURL, rev)
 		return err
 	}
 	ops.remoteTip = func(ctx context.Context, ref string) (string, error) {

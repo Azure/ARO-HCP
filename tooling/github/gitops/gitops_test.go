@@ -166,3 +166,45 @@ func TestMergesCleanly(t *testing.T) {
 		t.Fatalf("conflicting merge = %t, err = %v", clean, err)
 	}
 }
+
+// TestFetchedTipMergesCleanly covers the shallow fetch followed by a merge check.
+func TestFetchedTipMergesCleanly(t *testing.T) {
+	remote := newRepository(t)
+	mainBranch := runGit(t, remote, "symbolic-ref", "--short", "HEAD")
+	runGit(t, remote, "checkout", "--quiet", "-b", "feature")
+	writeFile(t, remote, "b.txt", "feature\n")
+	runGit(t, remote, "add", "b.txt")
+	runGit(t, remote, "commit", "--quiet", "--message", "feature")
+	runGit(t, remote, "checkout", "--quiet", mainBranch)
+	writeFile(t, remote, "a.txt", "main\n")
+	runGit(t, remote, "add", "a.txt")
+	runGit(t, remote, "commit", "--quiet", "--message", "main")
+
+	local := t.TempDir()
+	command := exec.Command("git", "clone", "--quiet", "--single-branch", "--branch", mainBranch, remote, local)
+	if out, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("clone: %v: %s", err, out)
+	}
+	ops := New(local, remote, func(context.Context) (string, error) { return "", nil })
+	if err := ops.Fetch(context.Background(), "feature"); err != nil {
+		t.Fatalf("Fetch error = %v", err)
+	}
+	base := runGit(t, local, "rev-parse", "HEAD")
+	clean, err := ops.MergesCleanly(context.Background(), base, "FETCH_HEAD")
+	if err != nil || !clean {
+		t.Fatalf("fetched clean merge = %t, err = %v", clean, err)
+	}
+
+	runGit(t, remote, "checkout", "--quiet", mainBranch+"~1")
+	runGit(t, remote, "checkout", "--quiet", "-b", "conflict")
+	writeFile(t, remote, "a.txt", "conflict\n")
+	runGit(t, remote, "add", "a.txt")
+	runGit(t, remote, "commit", "--quiet", "--message", "conflict")
+	if err := ops.Fetch(context.Background(), "conflict"); err != nil {
+		t.Fatalf("Fetch conflict error = %v", err)
+	}
+	clean, err = ops.MergesCleanly(context.Background(), base, "FETCH_HEAD")
+	if err != nil || clean {
+		t.Fatalf("fetched conflicting merge = %t, err = %v", clean, err)
+	}
+}
