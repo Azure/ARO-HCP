@@ -377,6 +377,9 @@ func deployWithResubmit[T any](
 
 		phase := deploymentPhaseSubmit
 		if err == nil {
+			if pollDone == nil {
+				return zero, phase, fmt.Errorf("deployment %s was submitted without returning a way to wait for it", deploymentDescription)
+			}
 			phase = deploymentPhaseWait
 			var result T
 			result, err = pollDone(ctx)
@@ -390,6 +393,14 @@ func deployWithResubmit[T any](
 			collided = isDeploymentSelfCollisionError(err)
 		}
 		if !collided || !duplicateMayExist {
+			if collided {
+				// Say so explicitly. Without this line a recurrence of the
+				// race is indistinguishable in CI logs from a name that is
+				// genuinely taken, and the next occurrence cannot tell us
+				// whether this guard simply did not apply.
+				ginkgo.GinkgoLogr.Info("deployment failed with an error that can mean a collision with a duplicate of itself, but no Azure SDK retry of this request was recorded, so it is not being resubmitted",
+					"deployment", deploymentDescription, "error", err.Error())
+			}
 			return zero, phase, errors.Join(append(conflicts, err)...)
 		}
 

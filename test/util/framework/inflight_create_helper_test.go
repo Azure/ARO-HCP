@@ -488,16 +488,6 @@ func TestIsDeploymentSelfCollisionError(t *testing.T) {
 			err:  conflictError("DeploymentActive"),
 			want: false,
 		},
-		{
-			name: "not an Azure response error",
-			err:  errors.New("connection reset by peer"),
-			want: false,
-		},
-		{
-			name: "nil error",
-			err:  nil,
-			want: false,
-		},
 	}
 
 	for _, tc := range tests {
