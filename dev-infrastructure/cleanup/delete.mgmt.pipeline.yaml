@@ -36,6 +36,8 @@ resourceGroups:
   - name: delete-mgmt
     action: Shell
     command: ./delete.sh
+    # Package only this directory; without workingDir the step ships the whole repository.
+    workingDir: .
     variables:
     - name: RESOURCE_GROUP
       configRef: mgmt.rg
