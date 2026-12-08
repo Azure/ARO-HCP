@@ -5,6 +5,7 @@
 !vendor/**
 !config/config.yaml
 !admin/**
+!arohcp-cosmos-client/**
 !backend/**
 !toolbox/**
 !dev-infrastructure/scripts/**
