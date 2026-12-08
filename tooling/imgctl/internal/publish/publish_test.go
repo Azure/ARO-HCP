@@ -88,6 +88,7 @@ type gitRecorder struct {
 	filesEqual   *bool
 	differing    []string
 	conflict     bool
+	mergeErr     error
 	fetched      []string
 	pushes       []string
 	pushExpected []string
@@ -144,6 +145,9 @@ func (g recordingGit) SameFiles(_ context.Context, from, to string, paths []stri
 
 // MergesCleanly reports the recorded conflict state.
 func (g recordingGit) MergesCleanly(context.Context, string, string) (bool, error) {
+	if g.recorder.mergeErr != nil {
+		return false, g.recorder.mergeErr
+	}
 	return !g.recorder.conflict, g.recorder.err
 }
 
@@ -1055,5 +1059,22 @@ func TestBranchConflictRepublishes(t *testing.T) {
 	}
 	if len(git.pushes) != 1 || len(publisher.published) != 1 {
 		t.Fatalf("pushes=%v published=%d", git.pushes, len(publisher.published))
+	}
+}
+
+// TestHeldUnknownMergeStaysHeld covers a held branch whose merge cannot be checked.
+func TestHeldUnknownMergeStaysHeld(t *testing.T) {
+	prior := ownedProposal()
+	prior.Labels = []string{"do-not-merge/hold"}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}, mergeErr: errors.New("merge base unavailable")}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}, receipt: githublib.Receipt{Outcome: "observed"}}
+	releaser := &fakeHoldReleaser{}
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.holdsFor = func(context.Context) (HoldReleaser, error) { return releaser, nil }
+	if err := options.Run(context.Background()); !errors.Is(err, ErrHeld) {
+		t.Fatalf("Run error = %v, want ErrHeld", err)
+	}
+	if len(git.pushes) != 0 || len(publisher.published) != 0 || len(releaser.requests) != 0 {
+		t.Fatalf("pushes=%v published=%d releases=%d", git.pushes, len(publisher.published), len(releaser.requests))
 	}
 }

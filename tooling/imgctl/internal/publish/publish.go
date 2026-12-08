@@ -317,6 +317,10 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base
 		clean, err := o.git.MergesCleanly(ctx, base, branchTip)
 		if err != nil {
 			fmt.Fprintf(o.log, "publish: cannot check the merge with %s (%v)\n", o.input.Base, err)
+			if held {
+				fmt.Fprintf(o.log, "publish: %s is held and its merge with %s is unknown, leaving it held\n", o.input.Branch, o.input.Base)
+				return decision{skip: true, held: true}, nil
+			}
 		} else if !clean {
 			if held {
 				fmt.Fprintf(o.log, "publish: %s is held but conflicts with %s, republishing to resolve the conflict\n", o.input.Branch, o.input.Base)
