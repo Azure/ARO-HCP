@@ -309,13 +309,13 @@ module routingTables 'script.bicep' = [
 
 // 3d. AllAroHcpLogs legacy-named compatibility views (union new tab_* + legacy DBs).
 // Runs after the tab_* tables so the view bodies reference existing local tables.
+// Delete the legacy per-view ARM script registrations before deploying this bundle.
 module routingViews 'script.bicep' = {
-  name: 'routingViewsScript-hcpContainerLogs'
+  name: 'routingViewsScript'
   params: {
     kustoName: kustoName
     databaseName: db.allAroHcpLogs
-    // Reuse an existing resource name so consolidation needs no additional script slot.
-    scriptName: 'hcpContainerLogsView'
+    scriptName: 'routingViews'
     scriptContent: join(routingViewScripts, '\n\n')
     principalPermissionsAction: 'RetainPermissionOnScriptCompletion'
     continueOnErrors: false

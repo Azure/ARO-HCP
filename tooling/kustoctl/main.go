@@ -27,7 +27,6 @@ import (
 
 	"github.com/Azure/ARO-Tools/tools/kustoctl/cmd/entitygroups"
 
-	"github.com/Azure/ARO-HCP/tooling/kustoctl/cmd/cleanupviews"
 	"github.com/Azure/ARO-HCP/tooling/kustoctl/cmd/validate"
 )
 
@@ -66,7 +65,6 @@ Kusto-related operational tasks.`,
 		os.Exit(1)
 	}
 	cmd.AddCommand(validateCmd)
-	cmd.AddCommand(cleanupviews.NewCommand())
 
 	entityGroupsCmd, err := entitygroups.NewEntityGroupsCommand()
 	if err != nil {
