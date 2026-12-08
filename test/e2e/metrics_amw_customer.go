@@ -87,16 +87,27 @@ var _ = Describe("Engineering", func() {
 			ingest, err := promutil.CreatePrometheusIngest(ctx, cred, subscriptionID, *resourceGroup.Name, tc.Location(), workspaceID, dceName, dcrName)
 			Expect(err).NotTo(HaveOccurred(), "failed to create customer AMW DCE/DCR")
 
+			ingestPrincipalID, err := promutil.IngestPrincipalID(ctx, cred)
+			Expect(err).NotTo(HaveOccurred(), "failed to read principal from ingest token")
+
 			By("granting Monitoring Metrics Publisher on the customer DCR")
-			err = promutil.GrantMonitoringMetricsPublisher(ctx, cred, subscriptionID, ingest.DCRResourceID, identity.ObjectID, principalType)
+			err = promutil.GrantMonitoringMetricsPublisher(ctx, cred, subscriptionID, ingest.DCRResourceID, ingestPrincipalID, principalType)
 			Expect(err).NotTo(HaveOccurred(), "failed to grant Monitoring Metrics Publisher on %s", dcrName)
+
+			resourceGroupID := fmt.Sprintf("/subscriptions/%s/resourceGroups/%s", subscriptionID, *resourceGroup.Name)
+			By("granting Monitoring Metrics Publisher on the customer resource group")
+			err = promutil.GrantMonitoringMetricsPublisher(ctx, cred, subscriptionID, resourceGroupID, ingestPrincipalID, principalType)
+			Expect(err).NotTo(HaveOccurred(), "failed to grant Monitoring Metrics Publisher on resource group %s", *resourceGroup.Name)
 
 			runID := rand.String(8)
 			httpClient := &http.Client{Timeout: 30 * time.Second}
+			// Azure Monitor ingest can return 403 for up to 30 minutes after the
+			// Monitoring Metrics Publisher assignment. See
+			// https://learn.microsoft.com/azure/azure-monitor/metrics/prometheus-remote-write
 			By("remote-writing one test metric into the customer AMW")
 			Eventually(func() error {
 				return promutil.RemoteWriteSample(ctx, httpClient, cred, ingest.RemoteWriteURL, customerAMWSpikeMetric, map[string]string{"run_id": runID}, time.Now(), 1)
-			}).WithTimeout(10*time.Minute).WithPolling(15*time.Second).WithContext(ctx).Should(Succeed(),
+			}).WithTimeout(30*time.Minute).WithPolling(15*time.Second).WithContext(ctx).Should(Succeed(),
 				"Prometheus remote-write into customer AMW failed")
 
 			query := fmt.Sprintf(`%s{run_id=%q}`, customerAMWSpikeMetric, runID)

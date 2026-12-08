@@ -17,12 +17,15 @@ package prometheus
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/golang/snappy"
@@ -35,6 +38,43 @@ import (
 // resource identifier has a trailing slash, so the audience is
 // https://monitor.azure.com//.default (not a single slash before .default).
 const ingestTokenScope = "https://monitor.azure.com//.default"
+
+// IngestPrincipalID returns the oid from an ingest-audience token. Role
+// assignments for remote-write must match this principal, not the ARM token.
+func IngestPrincipalID(ctx context.Context, cred azcore.TokenCredential) (string, error) {
+	token, err := cred.GetToken(ctx, policy.TokenRequestOptions{
+		Scopes: []string{ingestTokenScope},
+	})
+	if err != nil {
+		return "", fmt.Errorf("failed to get Prometheus ingest token: %w", err)
+	}
+	oid, err := oidFromJWT(token.Token)
+	if err != nil {
+		return "", fmt.Errorf("failed to read oid from ingest token: %w", err)
+	}
+	return oid, nil
+}
+
+func oidFromJWT(raw string) (string, error) {
+	parts := strings.Split(raw, ".")
+	if len(parts) < 2 {
+		return "", fmt.Errorf("token is not a JWT")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", fmt.Errorf("failed to decode JWT payload: %w", err)
+	}
+	var claims struct {
+		OID string `json:"oid"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return "", fmt.Errorf("failed to parse JWT payload: %w", err)
+	}
+	if claims.OID == "" {
+		return "", fmt.Errorf("oid claim missing from ingest token")
+	}
+	return claims.OID, nil
+}
 
 // RemoteWriteSample sends one Prometheus sample through Azure Monitor remote-write.
 // extraLabels must not include __name__; that is set from metricName.

@@ -17,6 +17,7 @@ package prometheus
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -46,6 +47,42 @@ type scopeCredential struct {
 func (c *scopeCredential) GetToken(_ context.Context, options policy.TokenRequestOptions) (azcore.AccessToken, error) {
 	c.scopes = append([]string(nil), options.Scopes...)
 	return azcore.AccessToken{Token: "fake-token", ExpiresOn: time.Now().Add(time.Hour)}, nil
+}
+
+func testJWTWithOID(oid string) string {
+	payload := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(`{"oid":%q}`, oid)))
+	return "eyJhbGciOiJub25lIn0." + payload + ".sig"
+}
+
+func TestOidFromJWT(t *testing.T) {
+	const oid = "11111111-2222-3333-4444-555555555555"
+	got, err := oidFromJWT(testJWTWithOID(oid))
+	if err != nil {
+		t.Fatalf("oidFromJWT returned unexpected error: %v", err)
+	}
+	if got != oid {
+		t.Errorf("oidFromJWT = %q, want %q", got, oid)
+	}
+}
+
+func TestIngestPrincipalID(t *testing.T) {
+	const oid = "11111111-2222-3333-4444-555555555555"
+	cred := jwtCredential{token: testJWTWithOID(oid)}
+	got, err := IngestPrincipalID(context.Background(), cred)
+	if err != nil {
+		t.Fatalf("IngestPrincipalID returned unexpected error: %v", err)
+	}
+	if got != oid {
+		t.Errorf("IngestPrincipalID = %q, want %q", got, oid)
+	}
+}
+
+type jwtCredential struct {
+	token string
+}
+
+func (c jwtCredential) GetToken(_ context.Context, _ policy.TokenRequestOptions) (azcore.AccessToken, error) {
+	return azcore.AccessToken{Token: c.token, ExpiresOn: time.Now().Add(time.Hour)}, nil
 }
 
 func TestMarshalWriteRequest(t *testing.T) {
