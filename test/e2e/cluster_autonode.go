@@ -73,6 +73,10 @@ var _ = Describe("Customer", func() {
 			By("creating cluster parameters with version 4.22 and the typed AutoNode field set to Enabled")
 			clusterParams := framework.NewClusterParams20270201WithVersion(version)
 			clusterParams.ClusterName = clusterName
+			// The served 4.22 payload predates OCPBUGS-131839. Without the
+			// override, the payload control plane operator does not tolerate the
+			// karpenter.sh/unregistered taint, and Karpenter nodes never register.
+			applyAutoNodeCPOImage(clusterParams)
 			// The typed AutoNode field needs the ExperimentalReleaseFeatures AFEC
 			// registered on the E2E subscription (see the NOTE in
 			// NewDefaultClusterParams20270201). Without it, the create call fails
