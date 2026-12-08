@@ -34,7 +34,7 @@ steps:
     with:
       persist-credentials: false
   - name: Set up Go from go.work
-    uses: actions/setup-go@v7.0.0
+    uses: actions/setup-go@v7.1.0
     with:
       go-version-file: go.work
       check-latest: true
@@ -91,7 +91,7 @@ safe-outputs:
   steps:
     - name: Set up Go for the publication guard
       if: contains(needs.agent.outputs.output_types, 'create_pull_request')
-      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
       with:
         go-version-file: go.work
         check-latest: true

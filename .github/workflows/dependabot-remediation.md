@@ -73,19 +73,19 @@ steps:
     with:
       persist-credentials: false
   - name: Set up Go from go.work
-    uses: actions/setup-go@v7.0.0
+    uses: actions/setup-go@v7.1.0
     with:
       go-version-file: go.work
       check-latest: true          # install the newest patch of the go.work-declared Go version instead of a possibly-older cached toolchain, so the agent's `make all-tidy` output is reproducible and the PR passes the go-modules check
   - name: Set up Node
-    uses: actions/setup-node@v7.1.0
+    uses: actions/setup-node@v7.2.0
     with:
       node-version: lts/*
   - name: Build depctl
     run: make -C tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
   - name: Mint App token to read alerts and PRs
     id: read-token
-    uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510  # v3.3.0
+    uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
     with:
       client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
       private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
@@ -237,7 +237,7 @@ safe-outputs:
       steps:
         - name: Mint App token to repair owned PRs
           id: write-token
-          uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510  # v3.3.0
+          uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
           with:
             client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
             private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
@@ -250,7 +250,7 @@ safe-outputs:
           with:
             persist-credentials: false
         - name: Set up trusted repository Go version
-          uses: actions/setup-go@v7.0.0
+          uses: actions/setup-go@v7.1.0
           with:
             go-version-file: go.work
         - name: Verify and apply repair
@@ -399,7 +399,7 @@ safe-outputs:
       steps:
         - name: Mint App token to reconcile owned PRs
           id: write-token
-          uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510  # v3.3.0
+          uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
           with:
             client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
             private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
