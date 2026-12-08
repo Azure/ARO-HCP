@@ -468,7 +468,7 @@
         "includeAll": true,
         "multi": true,
         "name": "cluster",
-        "query": { "qryType": 1, "query": "label_values(health:cluster_autoscaler:safe_to_autoscale, cluster)", "refId": "PrometheusVariableQueryEditor-VariableQuery" },
+        "query": { "qryType": 1, "query": "label_values(health:cluster_autoscaler:metrics_availability, cluster)", "refId": "PrometheusVariableQueryEditor-VariableQuery" },
         "refresh": 2,
         "sort": 1,
         "type": "query"
@@ -480,7 +480,7 @@
         "includeAll": true,
         "multi": true,
         "name": "namespace",
-        "query": { "qryType": 1, "query": "label_values(health:cluster_autoscaler:safe_to_autoscale{cluster=~\"$cluster\"}, namespace)", "refId": "PrometheusVariableQueryEditor-VariableQuery" },
+        "query": { "qryType": 1, "query": "label_values(health:cluster_autoscaler:metrics_availability{cluster=~\"$cluster\"}, namespace)", "refId": "PrometheusVariableQueryEditor-VariableQuery" },
         "refresh": 2,
         "sort": 1,
         "type": "query"
