@@ -83,10 +83,9 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 	ext.AddSuite(e.Suite{
 		Name: "dev-cd-check/parallel",
 		Qualifiers: []string{
-			// Subset of E2E tests to be executed as a final step during ARO
-			// HCP Continous Deployment GitHub Action Workflow.
-			// TODO: revisit labels to tweak which tests to select here
-			fastTestsOnly(fmt.Sprintf(`labels.exists(l, l=="%s" ) && labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.AroRpApiCompatible[0], labels.Positive[0], labels.ExpectFailureLabelPrefix)),
+			// Every DEV test the continuous-deployment check can run, slow ones
+			// included, matching what the persistent environments select.
+			fmt.Sprintf(`labels.exists(l, l=="%s" ) && labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.AroRpApiCompatible[0], labels.Positive[0], labels.ExpectFailureLabelPrefix),
 		},
 		// Only an explicit user override replaces this specialized default.
 		Parallelism:   workers.resolve(20, false),
