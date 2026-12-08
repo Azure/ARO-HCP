@@ -16,6 +16,7 @@ package e2e
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -103,23 +104,79 @@ var _ = Describe("Engineering", func() {
 			endpoint, err := promutil.LookupPrometheusEndpoint(ctx, cred, subscriptionID, regionRGStr, hcpWorkspaceNameStr)
 			Expect(err).NotTo(HaveOccurred(), "failed to look up HCP Prometheus endpoint")
 
-			type metricCheck struct {
-				query       string
-				description string
+			httpClient := &http.Client{Timeout: 30 * time.Second}
+			queryRange := func(ctx context.Context, query string, start, end time.Time) ([]promutil.Result, error) {
+				resp, err := promutil.QueryRange(ctx, httpClient, cred, endpoint, query, start, end, "60s")
+				if err != nil {
+					return nil, err
+				}
+				return resp.Data.Result, nil
 			}
 
-			// Note, using ingresscontroller_info for now, other metrics can be added later.
+			type metricCheck struct {
+				description string
+				// evaluate queries the workspace between start and end. It
+				// reports whether the check is satisfied and what was observed.
+				evaluate func(ctx context.Context, start, end time.Time) (satisfied bool, observed string, err error)
+			}
+
+			// The checks accept the series of any HCP in the workspace, not only
+			// those of the cluster created by this test. While the parallel
+			// suite runs, the HCP workspace of a CI environment can reach its
+			// active time series limit, and Azure Monitor then throttles new
+			// series and drops their samples, so the series of a cluster that is
+			// created late in the suite might never be ingested.
 			checks := []metricCheck{
 				{
-					query:       `ingresscontroller_info{hostedcontrolplane=~".+", container="kube-state-metrics"}`,
 					description: "ingresscontroller_info from kube-state-metrics",
+					evaluate: func(ctx context.Context, start, end time.Time) (bool, string, error) {
+						series, err := queryRange(ctx, `ingresscontroller_info{hostedcontrolplane=~".+", container="kube-state-metrics"}`, start, end)
+						if err != nil {
+							return false, "", err
+						}
+						return len(series) > 0, fmt.Sprintf("%d series returned", len(series)), nil
+					},
+				},
+				{
+					// The IngressController condition series carry the _id and
+					// resource_id of the HostedCluster that owns their HCP, the
+					// same values as the hostedClusterAPI_* series of the
+					// management cluster kube-state-metrics. Each series is
+					// compared with the identity of the HostedCluster that owns
+					// the control plane namespace in its hostedcontrolplane
+					// label, so a series is only verified by the identity of its
+					// own cluster, and a series with the identity of another
+					// cluster fails the test.
+					description: "ingresscontroller_available from kube-state-metrics with the _id and resource_id of its HostedCluster",
+					evaluate: func(ctx context.Context, start, end time.Time) (bool, string, error) {
+						conditionSeries, err := queryRange(ctx, `ingresscontroller_available{hostedcontrolplane=~".+", container="kube-state-metrics", name="default"}`, start, end)
+						if err != nil {
+							return false, "", err
+						}
+						hostedClusterSeries, err := queryRange(ctx, `hostedClusterAPI_deletion_timestamp_seconds{_id!="", resource_id!=""}`, start, end)
+						if err != nil {
+							return false, "", err
+						}
+						check := promutil.CheckHCPIdentities(conditionSeries, promutil.HostedClusterIdentities(hostedClusterSeries))
+						if len(check.Mismatches) > 0 {
+							// More polling cannot fix a series that carries the
+							// identity of another cluster.
+							const maxReported = 5
+							reported := check.Mismatches[:min(len(check.Mismatches), maxReported)]
+							StopTrying(fmt.Sprintf("ingresscontroller_available series carry an identity that differs from the identity of their HostedCluster (%d distinct mismatches): %s",
+								len(check.Mismatches), strings.Join(reported, "; "))).Now()
+						}
+						return len(check.Verified) > 0, fmt.Sprintf(
+							"%d series returned: %d HCPs verified, %d series without the complete identity labels, %d series whose HostedCluster has no identity series",
+							len(conditionSeries), len(check.Verified), check.Incomplete, check.Unknown), nil
+					},
 				},
 			}
 
-			httpClient := &http.Client{Timeout: 30 * time.Second}
-
 			// Track which metrics have been found so we don't re-query them.
 			found := make(map[string]bool, len(checks))
+			// Log the poll status only when it changes.
+			var lastStatus string
 
 			By("Polling Azure Monitor for KSM HCP metrics")
 			// Azure Monitor Prometheus ingestion latency for new metric series can exceed 10 minutes.
@@ -132,33 +189,33 @@ var _ = Describe("Engineering", func() {
 
 				var missing []string
 				for _, c := range checks {
-					if found[c.query] {
+					if found[c.description] {
 						continue
 					}
 
-					resp, err := promutil.QueryRange(ctx, httpClient, cred, endpoint, c.query, start, now, "60s")
+					satisfied, observed, err := c.evaluate(ctx, start, now)
 					g.Expect(err).NotTo(HaveOccurred(), "Prometheus query_range failed for %s", c.description)
 					if err != nil {
 						return
 					}
-
-					if len(resp.Data.Result) > 0 {
-						found[c.query] = true
-						GinkgoLogr.Info("metric found", "metric", c.description)
-					} else {
-						missing = append(missing, c.description)
+					if satisfied {
+						found[c.description] = true
+						GinkgoLogr.Info("metric found", "metric", c.description, "observed", observed)
+						continue
 					}
+					missing = append(missing, fmt.Sprintf("%s (%s)", c.description, observed))
 				}
 
-				if len(missing) > 0 {
+				status := strings.Join(missing, "; ")
+				if len(missing) > 0 && status != lastStatus {
 					GinkgoLogr.Info("poll status",
 						"found", len(found),
 						"total", len(checks),
-						"missingMetrics", strings.Join(missing, ", "))
+						"missingMetrics", status)
 				}
+				lastStatus = status
 
-				g.Expect(missing).To(BeEmpty(),
-					"expected %s but got no results", strings.Join(missing, "; "))
+				g.Expect(missing).To(BeEmpty(), "expected %s", status)
 			}).WithTimeout(25*time.Minute).WithPolling(30*time.Second).WithContext(ctx).Should(Succeed(),
 				"not all KSM metrics appeared in Azure Monitor")
 
