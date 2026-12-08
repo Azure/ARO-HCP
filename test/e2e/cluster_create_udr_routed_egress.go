@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -172,9 +173,16 @@ var _ = Describe("Customer", func() {
 			// route as the worker nodes will be. Its own CustomScript extension
 			// fetches kubectl over the internet, so a broken appliance surfaces
 			// here as a deployment failure before any cluster exists.
-			vmName, _, err := tc.DeployTestVM(ctx, TestArtifactsFS, *resourceGroup.Name, customerClusterName, clusterParams.VnetName, clusterParams.SubnetName)
+			vmName, vmDeployment, err := tc.DeployTestVM(ctx, TestArtifactsFS, *resourceGroup.Name, customerClusterName, clusterParams.VnetName, clusterParams.SubnetName)
 			Expect(err).NotTo(HaveOccurred(),
 				"failed to deploy test VM for routed-egress UDR verification — the jumpbox is in the subnet carrying the user-defined route and installs kubectl over the internet, so this most likely means the virtual appliance is not forwarding, not that the cluster path is broken")
+
+			// Needed only by the egress harvest at the end of this spec: the
+			// jumpbox shares the subnet with the worker nodes, so its own egress
+			// is indistinguishable from theirs in the appliance's log unless the
+			// harvest knows which source address to attribute to it.
+			jumpboxPrivateIP, err := framework.GetOutputValueString(vmDeployment, "privateIP")
+			Expect(err).NotTo(HaveOccurred(), "failed to get privateIP from the test VM deployment")
 
 			By("verifying the virtual appliance itself forwards and NATs, before any cluster exists")
 			// Separates the two failure modes that would otherwise be
@@ -413,7 +421,7 @@ var _ = Describe("Customer", func() {
 			GinkgoLogr.Info("Confirmed pod egress traffic leaves via the user-defined route to the virtual appliance", "ip", observedIP)
 
 			By("harvesting the set of egress destinations the cluster reached through the appliance")
-			harvestApplianceEgressDestinations(ctx, tc, *resourceGroup.Name, clusterParams.UdrApplianceVmName, tc.LogDirPath)
+			harvestApplianceEgressDestinations(ctx, tc, *resourceGroup.Name, clusterParams.UdrApplianceVmName, jumpboxPrivateIP, tc.LogDirPath)
 		},
 	)
 })
@@ -432,20 +440,63 @@ var _ = Describe("Customer", func() {
 // 168.63.129.16, which is exempt from user-defined routes, so DNS never
 // traverses the appliance.
 //
+// Three columns exist because the first capture (job 2130381530898370560)
+// could not be read as a required-egress list without them:
+//
+//   - origin/src — the jumpbox shares the subnet with the worker nodes, so the
+//     appliance logs its egress too. That run's output contained
+//     api.snapcraft.io and entropy.ubuntu.com, which are the Ubuntu jumpbox and
+//     have nothing to do with ARO-HCP, and nothing in the file could tell them
+//     apart from node traffic.
+//   - first/last — that run also logged 38 flows to the cluster service CIDR
+//     (172.30.0.0/16), which the appliance cannot deliver. Whether that is
+//     transient pre-programming leakage at node boot or a standing misroute is
+//     decided by whether those flows cluster at node registration or recur
+//     across the window.
+//
 // Every failure is logged, never asserted. The subject of this spec is
 // routing; a harvest problem must not be reported as a routing problem.
 func harvestApplianceEgressDestinations(ctx context.Context, tc interface {
 	SubscriptionID(ctx context.Context) (string, error)
 	AzureCredential() (azcore.TokenCredential, error)
-}, resourceGroup, applianceVM, logDir string) {
+}, resourceGroup, applianceVM, jumpboxIP, logDir string) {
 	if applianceVM == "" || logDir == "" {
 		GinkgoLogr.Info("Skipping appliance egress harvest", "applianceVM", applianceVM, "logDir", logDir)
 		return
 	}
+	// The address is interpolated into a shell command. It comes from an ARM
+	// deployment output, but validating it keeps that from being load-bearing.
+	if net.ParseIP(jumpboxIP) == nil {
+		GinkgoLogr.Info("Skipping appliance egress harvest: jumpbox private IP is not an IP address", "jumpboxIP", jumpboxIP)
+		return
+	}
 
-	// Emits "<count> <PROTO> <DST> <DPT>" per unique destination, most frequent
-	// first. ICMP has no DPT and is intentionally dropped by the match.
-	const harvestCmd = `journalctl -k --no-pager -o cat 2>/dev/null | grep -F 'UDR-EGRESS' | sed -nE 's/.*DST=([0-9.]+).*PROTO=([A-Z]+).*DPT=([0-9]+).*/\2 \1 \3/p' | sort | uniq -c | sort -rn`
+	// Emits "<count> <origin> <src> <proto> <dst> <dport> <first> <last>" per
+	// unique flow, most frequent first. ICMP has no DPT and is intentionally
+	// dropped.
+	const harvestAwk = `
+{
+  ts = $1; src = ""; dst = ""; proto = ""; dpt = "";
+  for (i = 2; i <= NF; i++) {
+    if      (substr($i, 1, 4) == "SRC=")   src   = substr($i, 5);
+    else if (substr($i, 1, 4) == "DST=")   dst   = substr($i, 5);
+    else if (substr($i, 1, 6) == "PROTO=") proto = substr($i, 7);
+    else if (substr($i, 1, 4) == "DPT=")   dpt   = substr($i, 5);
+  }
+  if (dpt == "") next;
+  k = src " " proto " " dst " " dpt;
+  n[k]++;
+  if (!(k in first)) first[k] = ts;
+  last[k] = ts;
+}
+END {
+  for (k in n) {
+    split(k, f, " ");
+    printf "%d %s %s %s %s\n", n[k], (f[1] == jb ? "jumpbox" : "node"), k, first[k], last[k];
+  }
+}`
+	harvestCmd := `journalctl -k --no-pager -o short-iso 2>/dev/null | grep -F 'UDR-EGRESS' | awk -v jb='` +
+		jumpboxIP + `' '` + harvestAwk + `' | sort -rn`
 
 	output, err := framework.RunVMCommand(ctx, tc, resourceGroup, applianceVM, harvestCmd, 3*time.Minute)
 	if err != nil {
@@ -458,11 +509,25 @@ func harvestApplianceEgressDestinations(ctx context.Context, tc interface {
 		GinkgoLogr.Error(err, "Failed to create egress harvest directory", "directory", directory)
 		return
 	}
+	// The header is written here rather than echoed on the appliance so the
+	// row count logged below stays exact. It exists because this file will be
+	// read by people who did not run the test, and every caveat it states has
+	// already been violated once in interpretation.
+	header := fmt.Sprintf(
+		"# Egress observed by the UDR virtual appliance: new flows only, from subnet-local sources.\n"+
+			"# NOT a required-egress list. It covers one cluster's lifetime up to this point in the\n"+
+			"# spec, so anything periodic with an interval longer than that window is absent. It covers\n"+
+			"# worker-node egress only — the hosted control plane runs on the management cluster and\n"+
+			"# never traverses this appliance. Addresses are environment-specific (CI ACR, CI region).\n"+
+			"# origin=jumpbox is the e2e test VM at %s sharing the subnet; that traffic is not the cluster's.\n"+
+			"# IP/port only, never FQDN: nodes resolve via 168.63.129.16, which is exempt from user-defined routes.\n"+
+			"# count origin src proto dst dport first_seen last_seen\n",
+		jumpboxIP)
 	path := filepath.Join(directory, "destinations.txt")
-	if err := os.WriteFile(path, []byte(output), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(header+output), 0600); err != nil {
 		GinkgoLogr.Error(err, "Failed to write egress destinations", "path", path)
 		return
 	}
 	GinkgoLogr.Info("Wrote appliance egress destinations",
-		"path", path, "uniqueDestinations", len(strings.Split(strings.TrimSpace(output), "\n")))
+		"path", path, "uniqueFlows", len(strings.Split(strings.TrimSpace(output), "\n")))
 }
