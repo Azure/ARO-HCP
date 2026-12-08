@@ -25,25 +25,19 @@ import (
 	. "github.com/onsi/gomega"
 
 	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
-	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
 
 	configv1 "github.com/openshift/api/config/v1"
 	operatorclient "github.com/openshift/client-go/operator/clientset/versioned"
 
 	"github.com/Azure/ARO-HCP/test/pkg/publicip"
-	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20251223preview "github.com/Azure/ARO-HCP/test/sdk/v20251223preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	"github.com/Azure/ARO-HCP/test/util/framework"
 	"github.com/Azure/ARO-HCP/test/util/labels"
@@ -72,13 +66,13 @@ var _ = Describe("Customer", func() {
 		labels.StartPriority(70),
 		func(ctx context.Context) {
 			const (
-				customerClusterName       = "agg-cluster"
-				customerNodePoolNameA     = "agg-np-a"
-				customerNodePoolNameB     = "agg-np-b"
-				customerExternalAuthName  = "agg-extauth"
-				externalAuthSubjectPrefix = "prefix-"
-				ciliumNamespace           = "kube-system"
-				ciliumVersion             = "1.19.2"
+				customerClusterName      = "agg-cluster"
+				customerNodePoolNameA    = "agg-np-a"
+				customerNodePoolNameB    = "agg-np-b"
+				customerExternalAuthName = "agg-extauth"
+
+				ciliumNamespace = "kube-system"
+				ciliumVersion   = "1.19.2"
 
 				idmsSource = "fake-source.example.com/fake"
 				idmsMirror = "fake-mirror.example.com/fake"
@@ -521,112 +515,11 @@ var _ = Describe("Customer", func() {
 			}, 15*time.Minute, 15*time.Second).Should(Succeed(),
 				"node labels/taints should appear on the intended node pools of cluster %q", customerClusterName)
 
-			By("creating an external OIDC auth provider and verifying its state")
-			app, sp, err := tc.NewAppRegistrationWithServicePrincipal(ctx)
-			Expect(err).NotTo(HaveOccurred(), "failed to create app registration for external OIDC configuration")
-			graphClient, err := tc.GetGraphClient(ctx)
-			Expect(err).NotTo(HaveOccurred(), "failed to get Microsoft Graph client for external OIDC configuration")
-			pass, err := graphClient.AddPassword(ctx, app.ID, "agg-ext-auth-pass", time.Now(), time.Now().Add(24*time.Hour))
-			Expect(err).NotTo(HaveOccurred(), "failed to add client secret to app registration for external OIDC configuration")
-			extAuth := hcpsdk20240610preview.ExternalAuth{
-				Properties: &hcpsdk20240610preview.ExternalAuthProperties{
-					Issuer: &hcpsdk20240610preview.TokenIssuerProfile{
-						URL:       to.Ptr(fmt.Sprintf("https://login.microsoftonline.com/%s/v2.0", tc.TenantID())),
-						Audiences: []*string{to.Ptr(app.AppID)},
-					},
-					Claim: &hcpsdk20240610preview.ExternalAuthClaimProfile{
-						Mappings: &hcpsdk20240610preview.TokenClaimMappingsProfile{
-							Username: &hcpsdk20240610preview.UsernameClaimProfile{
-								Claim:        to.Ptr("sub"),
-								PrefixPolicy: to.Ptr(hcpsdk20240610preview.UsernameClaimPrefixPolicyPrefix),
-								Prefix:       to.Ptr(externalAuthSubjectPrefix),
-							},
-							Groups: &hcpsdk20240610preview.GroupClaimProfile{
-								Claim: to.Ptr("groups"),
-							},
-						},
-					},
-					Clients: []*hcpsdk20240610preview.ExternalAuthClientProfile{
-						{
-							ClientID: to.Ptr(app.AppID),
-							Component: &hcpsdk20240610preview.ExternalAuthClientComponentProfile{
-								Name:                to.Ptr("console"),
-								AuthClientNamespace: to.Ptr("openshift-console"),
-							},
-							Type: to.Ptr(hcpsdk20240610preview.ExternalAuthClientTypeConfidential),
-						},
-						{
-							ClientID: to.Ptr(app.AppID),
-							Component: &hcpsdk20240610preview.ExternalAuthClientComponentProfile{
-								Name:                to.Ptr("cli"),
-								AuthClientNamespace: to.Ptr("openshift-console"),
-							},
-							Type: to.Ptr(hcpsdk20240610preview.ExternalAuthClientTypePublic),
-						},
-					},
-				},
-			}
-			_, err = framework.CreateOrUpdateExternalAuthAndWait20240610(
-				ctx,
-				tc.Get20240610ClientFactoryOrDie(ctx).NewExternalAuthsClient(),
-				*resourceGroup.Name,
-				customerClusterName,
-				customerExternalAuthName,
-				extAuth,
-				framework.ExternalAuthCreationTimeout,
-			)
-			Expect(err).NotTo(HaveOccurred(), "failed to create external auth config %q for cluster %q", customerExternalAuthName, customerClusterName)
-			extAuthResult, err := framework.GetExternalAuth20240610(
-				ctx,
-				tc.Get20240610ClientFactoryOrDie(ctx).NewExternalAuthsClient(),
-				*resourceGroup.Name,
-				customerClusterName,
-				customerExternalAuthName,
-			)
-			Expect(err).NotTo(HaveOccurred(), "failed to get external auth config %q for cluster %q", customerExternalAuthName, customerClusterName)
-			Expect(extAuthResult.Properties).ToNot(BeNil(), "external auth %q Properties was nil", customerExternalAuthName)
-			Expect(extAuthResult.Properties.ProvisioningState).ToNot(BeNil(), "external auth %q ProvisioningState was nil", customerExternalAuthName)
-			Expect(*extAuthResult.Properties.ProvisioningState).To(Equal(hcpsdk20240610preview.ExternalAuthProvisioningStateSucceeded), "external auth %q provisioning state should be Succeeded", customerExternalAuthName)
-
-			By("creating a cluster role binding for the external OIDC subject")
-			clusterRoleBindingName := "agg-external-auth-cluster-admin"
-			clusterRoleBindingSubject := externalAuthSubjectPrefix + sp.ID
-			_, err = kubeClient.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{
-				ObjectMeta: metav1.ObjectMeta{Name: clusterRoleBindingName},
-				RoleRef: rbacv1.RoleRef{
-					APIGroup: "rbac.authorization.k8s.io",
-					Kind:     "ClusterRole",
-					Name:     "cluster-admin",
-				},
-				Subjects: []rbacv1.Subject{{
-					APIGroup: "rbac.authorization.k8s.io",
-					Kind:     "User",
-					Name:     clusterRoleBindingSubject,
-				}},
-			}, metav1.CreateOptions{})
-			Expect(err).NotTo(HaveOccurred(), "failed to create cluster role binding for external OIDC subject %q", clusterRoleBindingSubject)
-
-			By("requesting an OIDC access token for the external auth client")
-			Expect(tc.TenantID()).NotTo(BeEmpty(), "tenant ID must not be empty for OIDC authentication")
-			cred, err := azidentity.NewClientSecretCredential(tc.TenantID(), app.AppID, pass.SecretText, nil)
-			Expect(err).NotTo(HaveOccurred(), "failed to create client secret credential for OIDC authentication")
-
-			var accessToken azcore.AccessToken
-			Eventually(func() error {
-				var tokenErr error
-				accessToken, tokenErr = cred.GetToken(ctx, policy.TokenRequestOptions{
-					Scopes: []string{fmt.Sprintf("%s/.default", app.AppID)},
-				})
-				if tokenErr != nil {
-					GinkgoWriter.Printf("GetToken failed for external OIDC flow: %v\n", tokenErr)
-				}
-				return tokenErr
-			}, 2*time.Minute, 10*time.Second).Should(Succeed(), "failed to acquire OIDC access token for external auth flow")
+			By("setting up external OIDC access")
+			_, oidcRESTConfig, err := tc.SetupExternalAuthAccess20240610(ctx, *resourceGroup.Name, customerClusterName, customerExternalAuthName, adminRESTConfig)
+			Expect(err).NotTo(HaveOccurred(), "failed to set up external auth %q for cluster %q", customerExternalAuthName, customerClusterName)
 
 			By("verifying Kubernetes API access using the external OIDC token")
-			oidcRESTConfig := rest.CopyConfig(adminRESTConfig)
-			oidcRESTConfig.BearerToken = accessToken.Token
-			oidcRESTConfig.BearerTokenFile = ""
 			oidcClient, err := kubernetes.NewForConfig(oidcRESTConfig)
 			Expect(err).NotTo(HaveOccurred(), "failed to create kubernetes client with OIDC bearer token")
 			Eventually(func(g Gomega) {

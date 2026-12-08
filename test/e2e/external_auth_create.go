@@ -28,13 +28,9 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
-	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 
 	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
@@ -57,10 +53,9 @@ var _ = Describe("Customer", func() {
 		labels.StartPriority(50),
 		func(ctx context.Context) {
 			const (
-				customerClusterName       = "ea-cluster"
-				customerNodePoolName      = "ea-np-1"
-				customerExternalAuthName  = "external-auth"
-				externalAuthSubjectPrefix = "prefix-" // TODO: ARO-21008 preventing us setting NoPrefix
+				customerClusterName      = "ea-cluster"
+				customerNodePoolName     = "ea-np-1"
+				customerExternalAuthName = "external-auth"
 			)
 			tc := framework.NewTestContext()
 
@@ -127,102 +122,24 @@ var _ = Describe("Customer", func() {
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to create node pool %s", customerNodePoolName)
 
-			By("creating an app registration with a client secret")
-			app, sp, err := tc.NewAppRegistrationWithServicePrincipal(ctx)
-			Expect(err).NotTo(HaveOccurred(), "failed to create app registration with service principal")
-
-			graphClient, err := tc.GetGraphClient(ctx)
-			Expect(err).NotTo(HaveOccurred(), "failed to get Microsoft Graph client")
-
-			baseTime := time.Now()
-			// Start time shifted 5 minutes into the past to handle clock skew between test runner and Graph API
-			pass, err := graphClient.AddPassword(ctx, app.ID, "external-auth-pass", baseTime.Add(-5*time.Minute), baseTime.Add(24*time.Hour))
-			Expect(err).NotTo(HaveOccurred(), "failed to add password to app registration")
-
-			By("creating an external auth config with a prefix")
-			extAuth := hcpsdk20240610preview.ExternalAuth{
-				Properties: &hcpsdk20240610preview.ExternalAuthProperties{
-					Issuer: &hcpsdk20240610preview.TokenIssuerProfile{
-						URL:       to.Ptr(fmt.Sprintf("https://login.microsoftonline.com/%s/v2.0", tc.TenantID())),
-						Audiences: []*string{to.Ptr(app.AppID)},
-					},
-					Claim: &hcpsdk20240610preview.ExternalAuthClaimProfile{
-						Mappings: &hcpsdk20240610preview.TokenClaimMappingsProfile{
-							Username: &hcpsdk20240610preview.UsernameClaimProfile{
-								Claim:        to.Ptr("sub"),                                                 // objectID of SP
-								PrefixPolicy: to.Ptr(hcpsdk20240610preview.UsernameClaimPrefixPolicyPrefix), // TODO: ARO-21008 preventing us setting NoPrefix
-								Prefix:       to.Ptr(externalAuthSubjectPrefix),
-							},
-							Groups: &hcpsdk20240610preview.GroupClaimProfile{
-								Claim: to.Ptr("groups"),
-							},
-						},
-					},
-					Clients: []*hcpsdk20240610preview.ExternalAuthClientProfile{
-						{
-							ClientID: to.Ptr(app.AppID),
-							Component: &hcpsdk20240610preview.ExternalAuthClientComponentProfile{
-								Name:                to.Ptr("console"),
-								AuthClientNamespace: to.Ptr("openshift-console"),
-							},
-							Type: to.Ptr(hcpsdk20240610preview.ExternalAuthClientTypeConfidential),
-						},
-						{
-							ClientID: to.Ptr(app.AppID),
-							Component: &hcpsdk20240610preview.ExternalAuthClientComponentProfile{
-								Name:                to.Ptr("cli"),
-								AuthClientNamespace: to.Ptr("openshift-console"),
-							},
-							Type: to.Ptr(hcpsdk20240610preview.ExternalAuthClientTypePublic),
-						},
-					},
-				},
-			}
-			_, err = framework.CreateOrUpdateExternalAuthAndWait20240610(ctx, tc.Get20240610ClientFactoryOrDie(ctx).NewExternalAuthsClient(), *resourceGroup.Name, customerClusterName, customerExternalAuthName, extAuth, framework.ExternalAuthCreationTimeout)
-			Expect(err).NotTo(HaveOccurred(), "failed to create external auth config %s", customerExternalAuthName)
+			By("setting up Entra external authentication with a username prefix")
+			eac, err := tc.SetupEntraExternalAuth20240610(ctx, *resourceGroup.Name, customerClusterName, customerExternalAuthName, framework.NewDefaultExternalAuthParams20240610())
+			Expect(err).NotTo(HaveOccurred(), "failed to set up external auth %q for cluster %q", customerExternalAuthName, customerClusterName)
 
 			By("verifying ExternalAuth is in a Succeeded state")
 			eaResult, err := framework.GetExternalAuth20240610(ctx, tc.Get20240610ClientFactoryOrDie(ctx).NewExternalAuthsClient(), *resourceGroup.Name, customerClusterName, customerExternalAuthName)
 			Expect(err).NotTo(HaveOccurred(), "failed to get external auth config %s", customerExternalAuthName)
+			Expect(eaResult.Properties).NotTo(BeNil(), "external auth properties were nil")
+			Expect(eaResult.Properties.ProvisioningState).NotTo(BeNil(), "external auth provisioning state was nil")
 			Expect(*eaResult.Properties.ProvisioningState).To(Equal(hcpsdk20240610preview.ExternalAuthProvisioningStateSucceeded), "external auth %s provisioning state should be Succeeded", customerExternalAuthName)
 
 			By("creating a cluster role binding for the entra application")
-			err = framework.CreateClusterRoleBinding(ctx, externalAuthSubjectPrefix+sp.ID, adminRESTConfig)
+			err = eac.GrantClusterAdmin(ctx, "entra-admins", adminRESTConfig)
 			Expect(err).NotTo(HaveOccurred(), "failed to create cluster role binding for entra application")
 
 			By("creating a rest config using OIDC authentication")
-			Expect(tc.TenantID()).NotTo(BeEmpty(), "tenant ID must not be empty for OIDC authentication")
-			cred, err := azidentity.NewClientSecretCredential(tc.TenantID(), app.AppID, pass.SecretText, nil)
-			Expect(err).NotTo(HaveOccurred(), "failed to create client secret credential for OIDC authentication")
-
-			// MSGraph is eventually consistent, wait up to 2 minutes for the token to be valid
-			var accessToken azcore.AccessToken
-			var lastTokenErr string
-			Eventually(func() error {
-				var err error
-				accessToken, err = cred.GetToken(ctx, policy.TokenRequestOptions{
-					Scopes: []string{fmt.Sprintf("%s/.default", app.AppID)},
-				})
-
-				if err != nil {
-					if msg := err.Error(); msg != lastTokenErr {
-						GinkgoWriter.Printf("GetToken failed: %v\n", err)
-						lastTokenErr = msg
-					}
-				}
-				return err
-			}, 2*time.Minute, 10*time.Second).Should(Succeed())
-
-			config := &rest.Config{
-				Host:        adminRESTConfig.Host,
-				BearerToken: accessToken.Token,
-				// Copy TLS settings from admin config (handles self-signed certs in dev)
-				TLSClientConfig: rest.TLSClientConfig{
-					Insecure: adminRESTConfig.Insecure,
-					CAData:   adminRESTConfig.CAData,
-					CAFile:   adminRESTConfig.CAFile,
-				},
-			}
+			config, err := eac.GetRESTConfig(ctx, adminRESTConfig)
+			Expect(err).NotTo(HaveOccurred(), "failed to get OIDC REST config for external auth %q", customerExternalAuthName)
 			client, err := kubernetes.NewForConfig(config)
 			Expect(err).NotTo(HaveOccurred(), "failed to create Kubernetes client with OIDC token")
 
@@ -245,7 +162,7 @@ var _ = Describe("Customer", func() {
 					Namespace: "openshift-config",
 				},
 				StringData: map[string]string{
-					"clientSecret": pass.SecretText,
+					"clientSecret": eac.ClientSecret,
 				},
 			}
 			_, err = adminClient.CoreV1().Secrets("openshift-config").Create(ctx, consoleOAuthSecret, metav1.CreateOptions{})
@@ -256,6 +173,17 @@ var _ = Describe("Customer", func() {
 			Expect(err).NotTo(HaveOccurred(), "failed to verify cluster operators are available after external auth config creation")
 
 			By("updating external auth to let the platform choose the username prefix")
+			props := eaResult.Properties
+			Expect(props.Claim).NotTo(BeNil(), "external auth claim was nil")
+			Expect(props.Claim.Mappings).NotTo(BeNil(), "external auth claim mappings were nil")
+			Expect(props.Claim.Mappings.Username).NotTo(BeNil(), "external auth username mapping was nil")
+			extAuth := hcpsdk20240610preview.ExternalAuth{
+				Properties: &hcpsdk20240610preview.ExternalAuthProperties{
+					Issuer:  props.Issuer,
+					Clients: props.Clients,
+					Claim:   props.Claim,
+				},
+			}
 			extAuth.Properties.Claim.Mappings.Username.PrefixPolicy = to.Ptr(hcpsdk20240610preview.UsernameClaimPrefixPolicyNone)
 			extAuth.Properties.Claim.Mappings.Username.Prefix = nil
 			_, err = framework.CreateOrUpdateExternalAuthAndWait20240610(ctx,
@@ -279,7 +207,6 @@ var _ = Describe("Customer", func() {
 			}
 
 			By("verifying the OIDC username changed from the explicit prefix")
-			previousUsername := externalAuthSubjectPrefix + sp.ID
 			var platformUsername string
 			Eventually(func() (string, error) {
 				review, err := client.AuthenticationV1().SelfSubjectReviews().Create(ctx,
@@ -289,7 +216,7 @@ var _ = Describe("Customer", func() {
 				}
 				platformUsername = review.Status.UserInfo.Username
 				return platformUsername, nil
-			}, 5*time.Minute, 10*time.Second).Should(And(Not(BeEmpty()), Not(Equal(previousUsername))),
+			}, 5*time.Minute, 10*time.Second).Should(And(Not(BeEmpty()), Not(Equal(eac.Subject))),
 				"OIDC username should use the platform-selected prefix after the policy update")
 
 			By("verifying the OIDC identity can still access the cluster")
