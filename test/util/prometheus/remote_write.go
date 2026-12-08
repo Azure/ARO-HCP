@@ -31,7 +31,10 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 )
 
-const ingestTokenScope = "https://monitor.azure.com/.default"
+// ingestTokenScope matches Prometheus Azure AD remote-write. The Monitor
+// resource identifier has a trailing slash, so the audience is
+// https://monitor.azure.com//.default (not a single slash before .default).
+const ingestTokenScope = "https://monitor.azure.com//.default"
 
 // RemoteWriteSample sends one Prometheus sample through Azure Monitor remote-write.
 // extraLabels must not include __name__; that is set from metricName.

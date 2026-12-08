@@ -97,8 +97,12 @@ func TestRemoteWriteSample(t *testing.T) {
 		if err != nil {
 			t.Fatalf("RemoteWriteSample returned unexpected error: %v", err)
 		}
-		if len(cred.scopes) != 1 || cred.scopes[0] != ingestTokenScope {
-			t.Errorf("expected ingest scope %q, got %v", ingestTokenScope, cred.scopes)
+		const wantIngestScope = "https://monitor.azure.com//.default"
+		if ingestTokenScope != wantIngestScope {
+			t.Errorf("ingestTokenScope is %q, want %q", ingestTokenScope, wantIngestScope)
+		}
+		if len(cred.scopes) != 1 || cred.scopes[0] != wantIngestScope {
+			t.Errorf("expected ingest scope %q, got %v", wantIngestScope, cred.scopes)
 		}
 		if gotAuth != "Bearer fake-token" {
 			t.Errorf("expected bearer token header, got %q", gotAuth)
