@@ -152,6 +152,8 @@ var routingViewsKQL = {
   containerLogs: loadTextContent('tablesv2/views/containerLogs.kql')
 }
 
+var routingViewScripts = [for viewName in objectKeys(routingViewsKQL): routingViewsKQL[viewName]]
+
 // 1. Cluster
 module cluster 'cluster.bicep' = {
   name: 'cluster'
@@ -307,20 +309,19 @@ module routingTables 'script.bicep' = [
 
 // 3d. AllAroHcpLogs legacy-named compatibility views (union new tab_* + legacy DBs).
 // Runs after the tab_* tables so the view bodies reference existing local tables.
-module routingViews 'script.bicep' = [
-  for viewName in objectKeys(routingViewsKQL): {
-    name: 'routingViewsScript-${viewName}'
-    params: {
-      kustoName: kustoName
-      databaseName: db.allAroHcpLogs
-      scriptName: '${viewName}View'
-      scriptContent: routingViewsKQL[viewName]
-      principalPermissionsAction: 'RetainPermissionOnScriptCompletion'
-      continueOnErrors: false
-    }
-    dependsOn: [routingTables]
+module routingViews 'script.bicep' = {
+  name: 'routingViewsScript-hcpContainerLogs'
+  params: {
+    kustoName: kustoName
+    databaseName: db.allAroHcpLogs
+    // Reuse an existing resource name so consolidation needs no additional script slot.
+    scriptName: 'hcpContainerLogsView'
+    scriptContent: join(routingViewScripts, '\n\n')
+    principalPermissionsAction: 'RetainPermissionOnScriptCompletion'
+    continueOnErrors: false
   }
-]
+  dependsOn: [routingTables]
+}
 
 // 4. User-add scripts per database (one script resource per dSTS group)
 module databaseUserScripts 'database-users.bicep' = [

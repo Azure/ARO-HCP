@@ -1,6 +1,18 @@
 $schema: pipeline.schema.v1
 rolloutName: Geography Rollout
 serviceGroup: Microsoft.Azure.ARO.HCP.Geography
+buildStep:
+  command: bash
+  args:
+  - -c
+  - |
+    set -euo pipefail
+    tmp="$(mktemp ./scripts/kusto-view-cleanup/.kustoctl.XXXXXX)"
+    trap 'rm -f "${tmp}"' EXIT
+    CGO_ENABLED=0 go build -o "${tmp}" ../tooling/kustoctl
+    chmod 0755 "${tmp}"
+    mv "${tmp}" ./scripts/kusto-view-cleanup/kustoctl
+    trap - EXIT
 resourceGroups:
 - name: global
   resourceGroup: '{{ .global.rg }}'
@@ -90,6 +102,37 @@ resourceGroups:
     - eastasia
     - westus2
   steps:
+  - name: cleanup-legacy-view-scripts
+    action: Shell
+    command: >-
+      ./kustoctl cleanup-view-scripts --subscription-id="${SUBSCRIPTION_ID}" --resource-group="${RESOURCE_GROUP}" --cluster="${KUSTO_NAME}" --database="${DATABASE_NAME}" --enabled="${MANAGE_INSTANCE}" --dry-run="${DRY_RUN:-false}"
+    workingDir: ./scripts/kusto-view-cleanup
+    dryRun:
+      variables:
+      - name: DRY_RUN
+        value: "true"
+    variables:
+    - name: SUBSCRIPTION_ID
+      input:
+        resourceGroup: global
+        step: output
+        name: subscriptionId
+    - name: RESOURCE_GROUP
+      configRef: kusto.rg
+    - name: KUSTO_NAME
+      configRef: kusto.kustoName
+    - name: DATABASE_NAME
+      configRef: kusto.allAroHcpLogsDatabase
+    - name: MANAGE_INSTANCE
+      configRef: kusto.manageInstance
+    shellIdentity:
+      input:
+        resourceGroup: global
+        step: output
+        name: globalMSIId
+    dependsOn:
+    - resourceGroup: global
+      step: output
   - name: deploy
     action: ARM
     template: templates/kusto.bicep
@@ -104,6 +147,8 @@ resourceGroups:
     dependsOn:
     - resourceGroup: global
       step: output
+    - resourceGroup: kusto-infra
+      step: cleanup-legacy-view-scripts
     automatedRetry:
       errorContainsAny:
       - "InternalServerError"
