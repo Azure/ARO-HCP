@@ -3,14 +3,14 @@ module github.com/Azure/ARO-HCP/tooling/yamlwrap
 go 1.26.10
 
 require (
-	github.com/Azure/ARO-Tools/tools/yamlwrap v0.0.0-20261119152653-bc31149d518c
+	github.com/Azure/ARO-Tools/tools/yamlwrap v0.0.0-20261208122720-0ede7e9dcbe5
 	github.com/dusted-go/logging v1.3.0
 	github.com/go-logr/logr v1.4.4
 	github.com/spf13/cobra v1.10.2
 )
 
 require (
-	github.com/Azure/ARO-Tools/testutil v0.0.0-20261119152653-bc31149d518c // indirect
+	github.com/Azure/ARO-Tools/testutil v0.0.0-20261208122720-0ede7e9dcbe5 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/spf13/pflag v1.0.10 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
