@@ -216,8 +216,12 @@ func (o *Options) Run(ctx context.Context) error {
 	// The base moves while the update is prepared. Publish against the current
 	// tip: the pull request diff is computed from the merge base, so the prepared
 	// files stay the complete change set, and CI validates the merged result.
-	if remoteBase != "" {
-		baseCommit = remoteBase
+	if remoteBase != "" && remoteBase != baseCommit {
+		if err := o.git.Fetch(ctx, remoteBase); err != nil {
+			fmt.Fprintf(o.log, "publish: cannot fetch the %s tip %s, using %s (%v)\n", o.input.Base, remoteBase, baseCommit, err)
+		} else {
+			baseCommit = remoteBase
+		}
 	}
 	branchTip, err := o.git.RemoteTip(ctx, o.input.Branch)
 	if err != nil {

@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -321,6 +322,9 @@ func TestRunPublishesRollingProposal(t *testing.T) {
 					t.Fatalf("failure still published %d requests and pushed %v", len(publisher.published), git.pushes)
 				}
 				return
+			}
+			if test.wantBase != "" && !slices.Contains(git.fetched, test.wantBase) {
+				t.Fatalf("the advanced base was not fetched: %v", git.fetched)
 			}
 			if len(git.commitPaths) != 1 || git.commitPaths[0] != testFile {
 				t.Errorf("commit paths = %v, want [%s]", git.commitPaths, testFile)

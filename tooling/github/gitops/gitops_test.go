@@ -190,12 +190,26 @@ func TestFetchedTipMergesCleanly(t *testing.T) {
 		t.Fatalf("Fetch error = %v", err)
 	}
 	base := runGit(t, local, "rev-parse", "HEAD")
-	clean, err := ops.MergesCleanly(context.Background(), base, "FETCH_HEAD")
+	featureTip := runGit(t, local, "rev-parse", "FETCH_HEAD")
+	clean, err := ops.MergesCleanly(context.Background(), base, featureTip)
 	if err != nil || !clean {
 		t.Fatalf("fetched clean merge = %t, err = %v", clean, err)
 	}
 
-	runGit(t, remote, "checkout", "--quiet", mainBranch+"~1")
+	writeFile(t, remote, "c.txt", "advanced\n")
+	runGit(t, remote, "add", "c.txt")
+	runGit(t, remote, "commit", "--quiet", "--message", "advance main")
+	advanced := runGit(t, remote, "rev-parse", "HEAD")
+	if err := ops.Fetch(context.Background(), advanced); err != nil {
+		t.Fatalf("Fetch advanced base error = %v", err)
+	}
+	clean, err = ops.MergesCleanly(context.Background(), advanced, featureTip)
+	if err != nil || !clean {
+		t.Fatalf("advanced base merge = %t, err = %v", clean, err)
+	}
+
+	root := runGit(t, remote, "rev-list", "--max-parents=0", mainBranch)
+	runGit(t, remote, "checkout", "--quiet", root)
 	runGit(t, remote, "checkout", "--quiet", "-b", "conflict")
 	writeFile(t, remote, "a.txt", "conflict\n")
 	runGit(t, remote, "add", "a.txt")
