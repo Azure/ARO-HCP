@@ -108,8 +108,8 @@ func TestPlanBuilderReadiness(t *testing.T) {
 	}{
 		{name: "ready for new PR", target: "1.26.11", builder: "go1.26.11", status: "ready", wantEvidence: true},
 		{name: "ready for maintenance", target: "1.26.11", builder: "go1.26.12", status: "blocked", blocker: "PR #42 is already open", openPR: true, wantEvidence: true},
-		{name: "old builder blocks new PR", target: "1.26.11", builder: "go1.26.10", status: "blocked", blocker: "older than official Go 1.26.11"},
-		{name: "old builder blocks maintenance", target: "1.26.11", builder: "go1.26.10", status: "blocked", blocker: "older than official Go 1.26.11", openPR: true},
+		{name: "selects intermediate CI supported patch", target: "1.26.10", builder: "go1.26.10", status: "ready", wantEvidence: true},
+		{name: "preserves existing upgrade", target: "1.26.10", builder: "go1.26.10", status: "blocked", blocker: "PR #42 is already open", openPR: true, wantEvidence: true},
 		{name: "pending builder blocks maintenance", target: "1.26.11", status: "blocked", blocker: "finished.json is not available yet", openPR: true},
 		{name: "current without readiness lookup", target: "1.26.0", status: "current"},
 	} {
@@ -118,7 +118,10 @@ func TestPlanBuilderReadiness(t *testing.T) {
 				var data string
 				switch req.URL.String() {
 				case officialGoReleases:
-					data = fmt.Sprintf(`[{"version":"go%s","stable":true}]`, tt.target)
+					data = `[{"version":"go1.26.0","stable":true}]`
+					if tt.target != "1.26.0" {
+						data = `[{"version":"go1.26.11","stable":true},{"version":"go1.26.10","stable":true},{"version":"go1.26.0","stable":true}]`
+					}
 				case builderResultsRoot + "latest-build.txt":
 					if tt.status == "current" {
 						return nil, fmt.Errorf("current plan requested Prow evidence")
