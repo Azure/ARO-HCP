@@ -205,7 +205,6 @@ func setupCli() (*cobra.Command, error) {
 
 		// Specs can be globally filtered...
 		// specs = specs.MustFilter([]string{`name.contains("filter")`})
-		specs = specs.MustFilter([]string{`name.contains("should be able to update nodepool replicas and autoscaling")`})
 
 		// Or walked...
 		// specs = specs.Walk(func(spec *extensiontests.ExtensionTestSpec) {
