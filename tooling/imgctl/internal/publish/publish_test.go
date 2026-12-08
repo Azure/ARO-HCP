@@ -1094,3 +1094,16 @@ func TestPreparedHeadConflictsWithAdvancedBase(t *testing.T) {
 		t.Fatalf("conflicting preparation pushed %v and published %d", git.pushes, len(publisher.published))
 	}
 }
+
+// TestUnknownMergeRepublishes covers an unheld branch whose merge cannot be checked.
+func TestUnknownMergeRepublishes(t *testing.T) {
+	prior := ownedProposal()
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}, mergeErr: errors.New("merge base unavailable")}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}, receipt: githublib.Receipt{Outcome: "observed"}}
+	if err := newTestOptions(git, publisher, &bytes.Buffer{}).Run(context.Background()); err != nil {
+		t.Fatalf("Run error = %v", err)
+	}
+	if len(git.pushes) != 1 || len(publisher.published) != 1 {
+		t.Fatalf("pushes=%v published=%d", git.pushes, len(publisher.published))
+	}
+}

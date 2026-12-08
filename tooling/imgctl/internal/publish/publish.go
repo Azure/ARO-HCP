@@ -328,6 +328,8 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base
 				fmt.Fprintf(o.log, "publish: %s is held and its merge with %s is unknown, leaving it held\n", o.input.Branch, o.input.Base)
 				return decision{skip: true, held: true}, nil
 			}
+			fmt.Fprintf(o.log, "publish: %s merge is unknown, republishing to be safe\n", o.input.Branch)
+			return decision{sameFiles: true}, nil
 		} else if !clean {
 			if held {
 				fmt.Fprintf(o.log, "publish: %s is held but conflicts with %s, republishing to resolve the conflict\n", o.input.Branch, o.input.Base)
