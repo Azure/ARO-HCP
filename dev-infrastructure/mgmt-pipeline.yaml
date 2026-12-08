@@ -963,10 +963,11 @@ resourceGroups:
       - "unexpected error when reading response body"
       # A retry upgrades the same release and waits again, so a straggler that
       # recovers late no longer fails the provision run. ARO-30377.
-      # Scoped to the rollout wait's InProgress result: the release holds a single
-      # DaemonSet, and kstatus only ever reports InProgress or Current for one, so
-      # a converging rollout is retried while a genuine failure is not. This also
-      # excludes the step's own "context deadline exceeded".
+      # Scoped to the rollout wait's InProgress result (kstatus only reports
+      # InProgress or Current for DaemonSets). A persistently failing pod also
+      # stays InProgress and is retried, but retries are bounded to three attempts
+      # so wasted time is capped. This also excludes the step's own
+      # "context deadline exceeded".
       - "not ready. status: InProgress"
       maximumRetryCount: 3
       durationBetweenRetries: 1m
