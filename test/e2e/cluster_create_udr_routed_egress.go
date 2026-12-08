@@ -15,9 +15,12 @@
 package e2e
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -495,12 +498,24 @@ END {
     printf "%d %s %s %s %s\n", n[k], (f[1] == jb ? "jumpbox" : "node"), k, first[k], last[k];
   }
 }`
+	// gzip+base64 rather than plain text because Azure's Run Command caps
+	// instanceView.Output at 4096 bytes and keeps the *tail*. Job
+	// 2130418682310955008 returned exactly 4095 bytes beginning mid-row: the
+	// rows sorted first — the highest-volume destinations, the ones that matter
+	// most — were the ones silently discarded. Compression buys roughly 6x on
+	// output this repetitive, and converts any remaining overflow into a gzip
+	// decode error below instead of a plausible-looking short file.
 	harvestCmd := `journalctl -k --no-pager -o short-iso 2>/dev/null | grep -F 'UDR-EGRESS' | awk -v jb='` +
-		jumpboxIP + `' '` + harvestAwk + `' | sort -rn`
+		jumpboxIP + `' '` + harvestAwk + `' | sort -rn | gzip -9 | base64 -w0`
 
-	output, err := framework.RunVMCommand(ctx, tc, resourceGroup, applianceVM, harvestCmd, 3*time.Minute)
+	encoded, err := framework.RunVMCommand(ctx, tc, resourceGroup, applianceVM, harvestCmd, 3*time.Minute)
 	if err != nil {
 		GinkgoLogr.Error(err, "Failed to harvest egress destinations from the appliance", "applianceVM", applianceVM)
+		return
+	}
+	output, err := decodeHarvest(encoded)
+	if err != nil {
+		GinkgoLogr.Error(err, "Failed to decode the harvested egress destinations", "encodedBytes", len(strings.TrimSpace(encoded)))
 		return
 	}
 
@@ -530,4 +545,25 @@ END {
 	}
 	GinkgoLogr.Info("Wrote appliance egress destinations",
 		"path", path, "uniqueFlows", len(strings.Split(strings.TrimSpace(output), "\n")))
+}
+
+// decodeHarvest reverses the appliance-side `gzip -9 | base64 -w0`. A gzip
+// error here means the Run Command output hit Azure's 4096-byte cap again and
+// the payload arrived with its front missing, so say that rather than leaving
+// the caller to guess.
+func decodeHarvest(encoded string) (string, error) {
+	compressed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
+	if err != nil {
+		return "", fmt.Errorf("harvest output is not valid base64, most likely truncated by Azure's 4096-byte Run Command output cap: %w", err)
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(compressed))
+	if err != nil {
+		return "", fmt.Errorf("harvest output is not a valid gzip stream, most likely truncated by Azure's 4096-byte Run Command output cap: %w", err)
+	}
+	defer reader.Close()
+	plain, err := io.ReadAll(reader)
+	if err != nil {
+		return "", fmt.Errorf("harvest gzip stream ended early, most likely truncated by Azure's 4096-byte Run Command output cap: %w", err)
+	}
+	return string(plain), nil
 }
