@@ -629,3 +629,75 @@ func TestPublicationForkIdentity(t *testing.T) {
 		t.Fatalf("%+v %v source=%d base=%d", receipt, err, sourceReads, baseReads)
 	}
 }
+
+// TestClosePullRequest covers the destructive close operation and its guards.
+func TestClosePullRequest(t *testing.T) {
+	cases := []struct {
+		name       string
+		author     string
+		state      string
+		bind       bool
+		patch      int
+		wantErr    bool
+		wantReads  int
+		wantWrites int
+	}{
+		{name: "closes owned open proposal", author: "robot", state: "open", bind: true, patch: http.StatusOK, wantReads: 1, wantWrites: 1},
+		{name: "rejects a different author", author: "other", state: "open", bind: true, patch: http.StatusOK, wantErr: true, wantReads: 1},
+		{name: "requires a bound actor", author: "robot", state: "open", patch: http.StatusOK, wantErr: true},
+		{name: "is idempotent when already closed", author: "robot", state: "closed", bind: true, patch: http.StatusOK, wantReads: 1},
+		{name: "propagates a failed close", author: "robot", state: "open", bind: true, patch: http.StatusInternalServerError, wantErr: true, wantReads: 1, wantWrites: 1},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			reads, writes := 0, 0
+			pull := testPull()
+			pull.User.Login = gh.Ptr(test.author)
+			pull.State = gh.Ptr(test.state)
+			client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/repos/owner/repo/pulls/7" {
+					t.Errorf("unexpected %s %s", r.Method, r.URL)
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				switch r.Method {
+				case http.MethodGet:
+					reads++
+					respond(t, w, pull)
+				case http.MethodPatch:
+					writes++
+					var fields map[string]json.RawMessage
+					if err := json.NewDecoder(r.Body).Decode(&fields); err != nil {
+						t.Error(err)
+					}
+					if string(fields["state"]) != `"closed"` || len(fields) != 1 {
+						t.Errorf("unexpected close fields %v", fields)
+					}
+					if test.patch != http.StatusOK {
+						w.WriteHeader(test.patch)
+						return
+					}
+					pull.State = gh.Ptr("closed")
+					respond(t, w, pull)
+				default:
+					t.Errorf("unexpected method %s", r.Method)
+					w.WriteHeader(http.StatusMethodNotAllowed)
+				}
+			})
+			if test.bind {
+				bound, err := client.WithActor("robot")
+				if err != nil {
+					t.Fatal(err)
+				}
+				client = bound
+			}
+			err := client.ClosePullRequest(context.Background(), 7)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("error = %v, wantErr %t", err, test.wantErr)
+			}
+			if reads != test.wantReads || writes != test.wantWrites {
+				t.Fatalf("reads=%d writes=%d, want %d/%d", reads, writes, test.wantReads, test.wantWrites)
+			}
+		})
+	}
+}

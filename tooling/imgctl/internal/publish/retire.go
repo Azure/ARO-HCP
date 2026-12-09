@@ -46,7 +46,7 @@ func retire(ctx context.Context, publisher Publisher, input Input) (bool, error)
 		if proposal.Author != input.Actor || proposal.HeadRepo != input.HeadRepo || proposal.HeadRef != input.Branch {
 			continue
 		}
-		if proposal.BaseRepo != input.Repo || proposal.BaseRef != input.Base || !hasMarker(proposal.Body, input.Marker) {
+		if proposal.BaseRepo != input.HeadRepo || proposal.BaseRef != input.Base || !hasMarker(proposal.Body, input.Marker) {
 			continue
 		}
 		if err := publisher.ClosePullRequest(ctx, proposal.Number); err != nil {

@@ -1117,9 +1117,9 @@ func TestUnknownMergeRepublishes(t *testing.T) {
 
 // TestRetireClosesOwnedProposal covers retiring only the branch's own proposal.
 func TestRetireClosesOwnedProposal(t *testing.T) {
-	input := Input{Repo: "Azure/ARO-HCP", Base: "main", HeadRepo: "Azure/ARO-HCP", Actor: "bot", Branch: "bot/image-updater-add-ons", Marker: "<!-- marker -->"}
+	input := Input{Repo: ".", Base: "main", HeadRepo: "Azure/ARO-HCP", Actor: "bot", Branch: "bot/image-updater-add-ons", Marker: "<!-- marker -->"}
 	owned := func(number int) githublib.PullRequest {
-		return githublib.PullRequest{Number: number, Author: input.Actor, HeadRepo: input.HeadRepo, HeadRef: input.Branch, BaseRepo: input.Repo, BaseRef: input.Base, Body: input.Marker}
+		return githublib.PullRequest{Number: number, Author: input.Actor, HeadRepo: input.HeadRepo, HeadRef: input.Branch, BaseRepo: input.HeadRepo, BaseRef: input.Base, Body: input.Marker}
 	}
 	publisher := &fakePublisher{open: []githublib.PullRequest{
 		owned(1),
