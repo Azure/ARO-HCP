@@ -209,6 +209,11 @@ var _ = Describe("Customer", func() {
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to get admin REST config for cluster %q", customerClusterName)
 
+			// Clusters Service derives the pool's osImageStream from the
+			// marketplace image version major (10 -> rhel-10, 9 -> rhel-9) and
+			// Hypershift honors an explicit stream, so the running OS stream
+			// follows the image selected for the pool rather than the release
+			// default.
 			var osVerifiers []verifiers.HostedClusterVerifier
 			for _, spec := range nodePoolSpecs {
 				osVerifiers = append(osVerifiers, verifiers.VerifyNodePoolOSImage(spec.name, spec.expectedRHELMajor))
