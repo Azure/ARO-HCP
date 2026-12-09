@@ -17,6 +17,7 @@ package app
 import (
 	"context"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -42,6 +43,13 @@ const desireCollectInterval = 30 * time.Second
 // ever produce log lines.
 const stuckDesireLogThreshold = 5 * time.Minute
 
+// stuckDesireMessageLimit bounds the failure message carried by the "apply
+// desire stuck" log line. The kube-apiserver can echo rejected values in
+// Invalid messages, and the desire population includes secrets-carrying
+// objects, so the log carries only a single-line excerpt; the full message
+// stays in the desire's status.conditions in Cosmos.
+const stuckDesireMessageLimit = 200
+
 // stuckApplyDesire is the collector's bookkeeping for one ApplyDesire whose
 // SuccessfullyApplied condition is False: enough to log the identity of the
 // stuck target and why it last failed.
@@ -64,6 +72,7 @@ type desireCollector struct {
 	total            *prometheus.GaugeVec
 	stuckCount       *prometheus.GaugeVec
 	stuckMaxAge      *prometheus.GaugeVec
+	lastStuckReasons map[string]struct{}
 	operationMetrics *desireOperationMetrics
 }
 
@@ -72,8 +81,9 @@ func newDesireCollector(
 	registerer prometheus.Registerer,
 ) *desireCollector {
 	return &desireCollector{
-		applyStore: applyStore,
-		readStore:  readStore,
+		applyStore:       applyStore,
+		readStore:        readStore,
+		lastStuckReasons: map[string]struct{}{},
 		total: promauto.With(registerer).NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "kube_applier_desires",
@@ -101,11 +111,17 @@ func newDesireCollector(
 
 func (c *desireCollector) Run(ctx context.Context) {
 	defer utilruntime.HandleCrash()
-	wait.UntilWithContext(ctx, func(ctx context.Context) {
-		for _, sd := range filterStuckApplyDesires(c.collect(), stuckDesireLogThreshold) {
-			logStuckApplyDesire(utils.LoggerFromContext(ctx), sd)
-		}
-	}, desireCollectInterval)
+	wait.UntilWithContext(ctx, c.logStuckDesires, desireCollectInterval)
+}
+
+// logStuckDesires is the collector's per-pass side effect on top of the gauge
+// recompute in collect: it logs every currently stuck ApplyDesire old enough
+// to warrant it, oldest first.
+func (c *desireCollector) logStuckDesires(ctx context.Context) {
+	logger := utils.LoggerFromContext(ctx)
+	for _, sd := range filterStuckApplyDesires(c.collect(), stuckDesireLogThreshold) {
+		logStuckApplyDesire(logger, sd)
+	}
 }
 
 // collect recomputes the desire gauges from the informer stores and returns
@@ -124,13 +140,11 @@ func (c *desireCollector) collect() []stuckApplyDesire {
 			countTrueConditions(counts["apply"], d.Status.Conditions)
 			// Record operation-level metrics for ApplyDesires
 			c.operationMetrics.recordApplyDesireOperation(d)
-			if sd := stuckApplyDesireFrom(d, now); sd != nil {
-				stuckList = append(stuckList, *sd)
+			if sd, ok := stuckApplyDesireFrom(d, now); ok {
+				stuckList = append(stuckList, sd)
 				stats := stuck[sd.Reason]
 				stats.count++
-				if ageSecs := sd.Age.Seconds(); ageSecs > stats.maxAgeSecs {
-					stats.maxAgeSecs = ageSecs
-				}
+				stats.maxAgeSecs = max(stats.maxAgeSecs, sd.Age.Seconds())
 				stuck[sd.Reason] = stats
 			}
 		}
@@ -152,16 +166,27 @@ func (c *desireCollector) collect() []stuckApplyDesire {
 		}
 	}
 
-	// Reset before re-exporting so reasons that disappeared since the last
-	// pass (desire recovered or torn down with its cluster) drop to zero
-	// immediately instead of going stale at their last value. initStuckReasonStats
-	// pre-seeds the canonical failure reasons, so the series an alert evaluates
-	// are always present.
-	c.stuckCount.Reset()
-	c.stuckMaxAge.Reset()
+	// Export per-reason gauges. Everything observed this pass is Set to its
+	// current value; a reason that carried a value last pass but is gone now
+	// (desire recovered or torn down with its cluster) is Set to zero
+	// explicitly. Reset() is deliberately not used: it drops every series and
+	// recreates them microseconds later, so a Prometheus scrape — or a ctx
+	// cancellation — interleaving in that window would see no stuck series at
+	// all, and with a deliberately for-less alert one such gap can resolve and
+	// re-fire an incident. initStuckReasonStats pre-seeds the canonical
+	// failure reasons, so the series an alert evaluates are always present,
+	// mirroring how the total gauge handles its fixed label domain.
 	for reason, stats := range stuck {
 		c.stuckCount.WithLabelValues(reason).Set(stats.count)
 		c.stuckMaxAge.WithLabelValues(reason).Set(stats.maxAgeSecs)
+		c.lastStuckReasons[reason] = struct{}{}
+	}
+	for reason := range c.lastStuckReasons {
+		if _, ok := stuck[reason]; !ok {
+			c.stuckCount.WithLabelValues(reason).Set(0)
+			c.stuckMaxAge.WithLabelValues(reason).Set(0)
+			delete(c.lastStuckReasons, reason)
+		}
 	}
 
 	sort.Slice(stuckList, func(i, j int) bool {
@@ -170,15 +195,15 @@ func (c *desireCollector) collect() []stuckApplyDesire {
 	return stuckList
 }
 
-// stuckApplyDesireFrom extracts the stuck view of an ApplyDesire, or returns
-// nil when the desire is not stuck. A desire is stuck when its
-// SuccessfullyApplied condition is False. Delete desires report
+// stuckApplyDesireFrom extracts the stuck view of an ApplyDesire. The second
+// return value reports whether the desire is stuck at all. A desire is stuck
+// when its SuccessfullyApplied condition is False. Delete desires report
 // SuccessfullyDeleted instead — and waiting-for-deletion is an expected
 // in-flight state, not a stuck apply — so they never register here.
-func stuckApplyDesireFrom(d *kubeapplierapi.ApplyDesire, now time.Time) *stuckApplyDesire {
+func stuckApplyDesireFrom(d *kubeapplierapi.ApplyDesire, now time.Time) (stuckApplyDesire, bool) {
 	cond := meta.FindStatusCondition(d.Status.Conditions, kubeapplierapi.ConditionTypeSuccessfullyApplied)
 	if cond == nil || cond.Status != metav1.ConditionFalse {
-		return nil
+		return stuckApplyDesire{}, false
 	}
 
 	// LastTransitionTime, by meta.SetStatusCondition's contract, only moves
@@ -192,13 +217,13 @@ func stuckApplyDesireFrom(d *kubeapplierapi.ApplyDesire, now time.Time) *stuckAp
 		age = now.Sub(cond.LastTransitionTime.Time)
 	}
 
-	return &stuckApplyDesire{
+	return stuckApplyDesire{
 		Name:      d.Spec.TargetItem.Name,
 		Namespace: d.Spec.TargetItem.Namespace,
 		Reason:    cond.Reason,
 		Age:       age,
 		Message:   cond.Message,
-	}
+	}, true
 }
 
 // filterStuckApplyDesires keeps only the observations old enough to log.
@@ -215,15 +240,35 @@ func filterStuckApplyDesires(stuck []stuckApplyDesire, threshold time.Duration) 
 // logStuckApplyDesire records one stuck desire where an operator will find it.
 // The ARO-30527 reproducer failed silently — the desire's condition carried the
 // apiserver's rejection but no sync-error line was ever logged — so this log is
-// the place the rejection finally becomes visible outside Cosmos.
+// the place the rejection finally becomes visible outside Cosmos. The message
+// is bounded by boundStuckMessage; the full text remains in the desire's
+// status.conditions.
 func logStuckApplyDesire(logger logr.Logger, sd stuckApplyDesire) {
 	logger.Info("apply desire stuck",
 		"name", sd.Name,
 		"namespace", sd.Namespace,
 		"reason", sd.Reason,
 		"age_seconds", int(sd.Age.Truncate(time.Second).Seconds()),
-		"message", sd.Message,
+		"message", boundStuckMessage(sd.Message),
 	)
+}
+
+// boundStuckMessage collapses msg to a single line and truncates it to
+// stuckDesireMessageLimit runes, marking the cut with " [truncated]".
+func boundStuckMessage(msg string) string {
+	single := strings.Map(func(r rune) rune {
+		switch r {
+		case '\n':
+			return ' '
+		case '\r':
+			return -1
+		}
+		return r
+	}, msg)
+	if r := []rune(single); len(r) > stuckDesireMessageLimit {
+		return string(r[:stuckDesireMessageLimit]) + " [truncated]"
+	}
+	return single
 }
 
 // initCounts pre-seeds all label combinations to 0 so gauges go to zero when

@@ -15,9 +15,11 @@
 package app
 
 import (
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
@@ -25,6 +27,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/kubeapplierapi"
+	"github.com/Azure/ARO-HCP/internal/utils"
 )
 
 // applyDesireFixture builds an ApplyDesire targeting a NodePool-like object;
@@ -250,18 +253,144 @@ func TestCollectStuckWithoutTransitionTime(t *testing.T) {
 	}
 }
 
-func TestFilterStuckApplyDesires(t *testing.T) {
-	stuck := []stuckApplyDesire{
-		{Name: "burst", Age: 30 * time.Second},
-		{Name: "borderline", Age: stuckDesireLogThreshold},
-		{Name: "truly-stuck", Age: 12 * time.Minute},
+// capturingSink is a minimal logr.LogSink that records Info and Error calls so
+// tests can assert on what — and whether — the collector logged.
+type capturingSink struct {
+	entries []capturedLog
+}
+
+type capturedLog struct {
+	msg string
+	kv  []any
+}
+
+func (s *capturingSink) Init(logr.RuntimeInfo) {}
+func (s *capturingSink) Enabled(int) bool      { return true }
+func (s *capturingSink) Info(_ int, msg string, kv ...any) {
+	s.entries = append(s.entries, capturedLog{msg: msg, kv: kv})
+}
+func (s *capturingSink) Error(_ error, msg string, kv ...any) {
+	s.entries = append(s.entries, capturedLog{msg: msg, kv: kv})
+}
+
+// WithName and WithValues are not exercised by the collector under test;
+// returning the same sink keeps the recorded entries in one place.
+func (s *capturingSink) WithName(string) logr.LogSink   { return s }
+func (s *capturingSink) WithValues(...any) logr.LogSink { return s }
+
+// find returns the recorded entry whose message and "name" field match.
+func (s *capturingSink) find(msg, name string) *capturedLog {
+	for i := range s.entries {
+		e := &s.entries[i]
+		if e.msg != msg {
+			continue
+		}
+		for j := 0; j+1 < len(e.kv); j += 2 {
+			if e.kv[j] == "name" && e.kv[j+1] == name {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
+// TestLogStuckDesires pins the collector's filter->log wiring end to end: the
+// runbook's first investigation step greps kube-applier logs for the "apply
+// desire stuck" line, so a silently broken wiring would strand the alert.
+// It also covers the inclusive threshold boundary (Age == threshold logs).
+func TestLogStuckDesires(t *testing.T) {
+	now := time.Now()
+	collector, applyStore, _ := newCollectorForTest()
+
+	fixtures := []*kubeapplierapi.ApplyDesire{
+		applyDesireFixture("truly-stuck", "ns-a",
+			kubeapplierapi.ApplyDesireTypeServerSideApply,
+			metav1.Condition{
+				Type:               kubeapplierapi.ConditionTypeSuccessfullyApplied,
+				Status:             metav1.ConditionFalse,
+				Reason:             kubeapplierapi.ConditionReasonKubeAPIError,
+				Message:            "namespaces \"ns-a\" not found",
+				LastTransitionTime: metav1.NewTime(now.Add(-12 * time.Minute)),
+			}),
+		applyDesireFixture("at-threshold", "ns-b",
+			kubeapplierapi.ApplyDesireTypeServerSideApply,
+			metav1.Condition{
+				Type:               kubeapplierapi.ConditionTypeSuccessfullyApplied,
+				Status:             metav1.ConditionFalse,
+				Reason:             kubeapplierapi.ConditionReasonKubeAPIError,
+				Message:            "namespaces \"ns-b\" not found",
+				LastTransitionTime: metav1.NewTime(now.Add(-stuckDesireLogThreshold)),
+			}),
+		applyDesireFixture("young-stuck", "ns-c",
+			kubeapplierapi.ApplyDesireTypeServerSideApply,
+			metav1.Condition{
+				Type:               kubeapplierapi.ConditionTypeSuccessfullyApplied,
+				Status:             metav1.ConditionFalse,
+				Reason:             kubeapplierapi.ConditionReasonKubeAPIError,
+				Message:            "namespaces \"ns-c\" not found",
+				LastTransitionTime: metav1.NewTime(now.Add(-90 * time.Second)),
+			}),
+	}
+	for _, d := range fixtures {
+		if err := applyStore.Add(d); err != nil {
+			t.Fatalf("failed to add ApplyDesire to store: %v", err)
+		}
 	}
 
-	filtered := filterStuckApplyDesires(stuck, stuckDesireLogThreshold)
-	if len(filtered) != 2 {
-		t.Fatalf("expected 2 observations at or past the threshold, got %d: %+v", len(filtered), filtered)
+	sink := &capturingSink{}
+	ctx := utils.ContextWithLogger(t.Context(), logr.New(sink))
+	collector.logStuckDesires(ctx)
+
+	logged := sink.find("apply desire stuck", "truly-stuck")
+	if logged == nil {
+		t.Fatalf("expected a log line for the 12-minute-stuck desire, got %v", sink.entries)
 	}
-	if filtered[0].Name != "borderline" || filtered[1].Name != "truly-stuck" {
-		t.Errorf("unexpected filter result: %+v", filtered)
+	if got := field(logged, "namespace"); got != "ns-a" {
+		t.Errorf("expected namespace ns-a in stuck-desire log, got %v", got)
+	}
+	if got := field(logged, "reason"); got != kubeapplierapi.ConditionReasonKubeAPIError {
+		t.Errorf("expected reason KubeAPIError in stuck-desire log, got %v", got)
+	}
+	if got := field(logged, "message"); got != "namespaces \"ns-a\" not found" {
+		t.Errorf("unexpected message in stuck-desire log: %v", got)
+	}
+	if age, ok := field(logged, "age_seconds").(int); !ok || age < int((12*time.Minute).Seconds()) {
+		t.Errorf("expected age_seconds >= 720 in stuck-desire log, got %v", field(logged, "age_seconds"))
+	}
+
+	// The threshold is inclusive: a desire exactly at it is logged.
+	if sink.find("apply desire stuck", "at-threshold") == nil {
+		t.Errorf("expected a log line for the desire exactly at the threshold")
+	}
+	// Below the threshold: visible in the gauge, never logged.
+	if sink.find("apply desire stuck", "young-stuck") != nil {
+		t.Errorf("did not expect a log line for the 90-second-stuck desire")
+	}
+	if got := testutil.ToFloat64(collector.stuckCount.WithLabelValues(kubeapplierapi.ConditionReasonKubeAPIError)); got != 3 {
+		t.Errorf("expected stuckCount{KubeAPIError}=3 including the young desire, got %v", got)
+	}
+}
+
+// field returns the value recorded under key in a captured entry.
+func field(e *capturedLog, key string) any {
+	for j := 0; j+1 < len(e.kv); j += 2 {
+		if e.kv[j] == key {
+			return e.kv[j+1]
+		}
+	}
+	return nil
+}
+
+func TestBoundStuckMessage(t *testing.T) {
+	if got := boundStuckMessage(" namespaces \"ns-a\" not found "); got != " namespaces \"ns-a\" not found " {
+		t.Errorf("expected short message unchanged, got %q", got)
+	}
+	if got := boundStuckMessage("line1\nline2\r\nline3"); got != "line1 line2 line3" {
+		t.Errorf("expected newlines collapsed to spaces, got %q", got)
+	}
+	long := strings.Repeat("a", stuckDesireMessageLimit+52)
+	got := boundStuckMessage(long)
+	if want := strings.Repeat("a", stuckDesireMessageLimit) + " [truncated]"; got != want {
+		t.Errorf("expected message truncated to %d runes with marker, got len %d", stuckDesireMessageLimit, len(got))
 	}
 }
