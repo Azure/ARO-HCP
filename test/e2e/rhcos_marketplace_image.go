@@ -215,5 +215,45 @@ var _ = Describe("Customer", func() {
 			}
 			err = verifiers.VerifyHCPCluster(ctx, adminRESTConfig, osVerifiers...)
 			Expect(err).NotTo(HaveOccurred(), "node OS image verification failed")
+
+			By("verifying each marketplace node pool VM was created from the requested image")
+			computeFactory := tc.GetARMComputeClientFactoryOrDie(ctx)
+			vms, err := framework.GetVirtualMachinesInResourceGroup(ctx, computeFactory, managedResourceGroupName, len(nodePoolSpecs)+1)
+			Expect(err).NotTo(HaveOccurred(), "failed to list VMs in managed resource group %q", managedResourceGroupName)
+
+			for _, spec := range nodePoolSpecs {
+				urnParts := strings.SplitN(spec.urn, ":", 4)
+				Expect(urnParts).To(HaveLen(4), "test data for node pool %q has an invalid image URN %q", spec.name, spec.urn)
+
+				poolVMs := filterNodePoolVMs(vms, spec.name)
+				Expect(poolVMs).NotTo(BeEmpty(), "no VMs found for node pool %q", spec.name)
+
+				for _, vm := range poolVMs {
+					vmName := "<unknown>"
+					if vm.Name != nil {
+						vmName = *vm.Name
+					}
+					Expect(vm.Properties).NotTo(BeNil(), "VM %s has no properties", vmName)
+					Expect(vm.Properties.StorageProfile).NotTo(BeNil(), "VM %s has no storage profile", vmName)
+
+					imageReference := vm.Properties.StorageProfile.ImageReference
+					Expect(imageReference).NotTo(BeNil(), "VM %s has no image reference", vmName)
+					Expect(imageReference.Publisher).NotTo(BeNil(), "VM %s image reference has no publisher", vmName)
+					Expect(*imageReference.Publisher).To(Equal(urnParts[0]), "VM %s image publisher mismatch", vmName)
+					Expect(imageReference.Offer).NotTo(BeNil(), "VM %s image reference has no offer", vmName)
+					Expect(*imageReference.Offer).To(Equal(urnParts[1]), "VM %s image offer mismatch", vmName)
+					Expect(imageReference.SKU).NotTo(BeNil(), "VM %s image reference has no SKU", vmName)
+					Expect(*imageReference.SKU).To(Equal(urnParts[2]), "VM %s image SKU mismatch", vmName)
+
+					// Azure reports the pinned version in ExactVersion; Version carries
+					// what the request specified.
+					resolvedVersion := imageReference.Version
+					if imageReference.ExactVersion != nil {
+						resolvedVersion = imageReference.ExactVersion
+					}
+					Expect(resolvedVersion).NotTo(BeNil(), "VM %s image reference has no version", vmName)
+					Expect(*resolvedVersion).To(Equal(urnParts[3]), "VM %s image version mismatch", vmName)
+				}
+			}
 		})
 })
