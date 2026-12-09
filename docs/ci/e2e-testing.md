@@ -17,7 +17,7 @@ Jobs are triggered with PR comments on [Azure/ARO-HCP](https://github.com/Azure/
 
 | Job | Environment | Trigger | Purpose |
 |-----|-------------|---------|---------|
-| `e2e-parallel` | DEV, provisioned per run | Automatic, required | Runs the default E2E suite against a fresh DEV service footprint built from the PR, so it can validate unmerged RP and deployment-artifact changes. |
+| `e2e-parallel` | DEV, provisioned per run | Automatic, required | Runs `dev/parallel`, the complete DEV suite, against a fresh DEV service footprint built from the PR, so it can validate unmerged RP and deployment-artifact changes. |
 | `e2e-parallel-inplace-upgrade` | DEV, provisioned per run | Automatic, required | Provisions a footprint from `main`, rolls it forward to the PR, and checks that existing customer clusters survive. See [In-Place Upgrade Presubmit](inplace-upgrade-presubmit.md). |
 | `e2e-parallel-slow`, `e2e-parallel-ocp-nightly` | DEV | Manual, optional | The slow test suite, and the default suite against the latest nightly OCP build. |
 | `integration-e2e-parallel`, `stage-e2e-parallel`, `prod-e2e-parallel` | INT, STG, PROD | Manual, optional | The environment's fast suite against the existing shared environment. |
@@ -64,7 +64,8 @@ Each CI job runs one named suite, which is a label-based selection of the tests 
 | Suite | Used for |
 |-------|----------|
 | `integration/parallel`, `stage/parallel`, `prod/parallel` | Every test for that persistent environment, slow ones included. The `/all` variants select the same specs and are kept only while the promotion gates still name their jobs. |
-| `rp-api-compat-all/parallel` (and `/slow`) | The default DEV suite: tests that work against both the ARO HCP RP and the ARM endpoint. |
+| `dev/parallel` | The DEV environment suite: every test that works against the ARO HCP RP, slow and negative ones included. The per-PR gate runs it. |
+| `rp-api-compat-all/parallel` (and `/slow`) | Tests that work against both the ARO HCP RP and the ARM endpoint. |
 | `upgrade/in-place` | The in-place upgrade test, used only by `e2e-parallel-inplace-upgrade`. |
 | `hypershift-presubmit/parallel` | The subset run from HyperShift PRs; see [HyperShift v2 Checks](hypershift-v2-presubmit.md). |
 | `expect-failure` | Tests that reproduce a known, tracked bug. They are kept out of every other suite. |

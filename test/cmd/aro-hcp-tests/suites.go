@@ -107,6 +107,15 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 
 	rpApiCompatTestTimeout := 150 * time.Minute
 	ext.AddSuite(e.Suite{
+		Name:       "dev/parallel",
+		Qualifiers: []string{rpApiCompatBaseQualifier},
+		// The DEV environment suite: every spec that works against the ARO HCP RP,
+		// slow and negative ones included, named like the other environments.
+		Parallelism:   workers.resolve(24, true),
+		TestTimeout:   &rpApiCompatTestTimeout,
+		ResourcePools: miPools,
+	})
+	ext.AddSuite(e.Suite{
 		Name:       "rp-api-compat-all/parallel",
 		Qualifiers: []string{fastTestsOnly(rpApiCompatBaseQualifier)},
 		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
