@@ -15,7 +15,7 @@
 package backups
 
 import (
-	"fmt"
+	"strings"
 
 	velerov1api "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
 	"github.com/vmware-tanzu/velero/pkg/builder"
@@ -27,8 +27,10 @@ import (
 )
 
 func NewScheduledBackup(resourceID, kmsKeyFingerprint, hostedClusterNamespace, controlPlaneNamespace string, backupScheduleConfig BackupScheduleConfig, paused bool) *velerov1api.Schedule {
-	namePrefix := hostedClusterNamespace
-	scheduleName := fmt.Sprintf("%s-%s", namePrefix, backupScheduleConfig.Name)
+	// Only the cluster ID from ocm-<environment>-<cluster ID> is needed for
+	// uniqueness. Leave room for Velero's -YYYYMMDDHHMMSS in backup labels.
+	clusterID := hostedClusterNamespace[strings.LastIndexByte(hostedClusterNamespace, '-')+1:]
+	scheduleName := clusterID + "-" + backupScheduleConfig.Name
 	clusterBackup := backup.NewBackup(scheduleName, resourceID, kmsKeyFingerprint, hostedClusterNamespace, controlPlaneNamespace, backupScheduleConfig.TTL)
 	annotations := map[string]string{
 		controllerutils.HcpClusterAzureResourceIdAnnotation: resourceID,

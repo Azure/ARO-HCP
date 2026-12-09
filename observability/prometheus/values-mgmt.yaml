@@ -87,24 +87,24 @@ kube-prometheus-stack:
         # consistency with the server-side velero_hcp_* metrics and so they can be
         # correlated on cluster+schedule.
         metricRelabelings:
+        # ARO puts the HostedCluster namespace first in the backup template,
+        # including for key rotations whose short name does not encode a cluster ID.
         - action: replace
-          sourceLabels: [customresource_group, customresource_kind, name]
+          sourceLabels: [customresource_group, customresource_kind, backup_target_namespace]
           separator: ;
-          regex: 'velero\.io;Schedule;(ocm-[a-z][a-z0-9]{0,9}-[a-z0-9]{32}).*'
+          regex: 'velero\.io;(Schedule|Backup);(ocm-{{ .clustersService.environment }}-[a-z0-9]{32})'
           targetLabel: namespace
-          replacement: '${1}'
-        - action: replace
-          sourceLabels: [customresource_group, customresource_kind, name]
-          separator: ;
-          regex: 'velero\.io;Backup;(ocm-[a-z][a-z0-9]{0,9}-[a-z0-9]{32}).*'
-          targetLabel: namespace
-          replacement: '${1}'
+          replacement: '${2}'
+        - action: labeldrop
+          regex: 'backup_target_namespace'
+        # DeleteBackupRequest has no backup template. A scheduled Backup name
+        # carries the cluster ID; key-rotation requests are handled at remote write.
         - action: replace
           sourceLabels: [customresource_group, customresource_kind, backupName]
           separator: ;
-          regex: 'velero\.io;DeleteBackupRequest;(ocm-[a-z][a-z0-9]{0,9}-[a-z0-9]{32}).*'
+          regex: 'velero\.io;DeleteBackupRequest;([a-z0-9]{32})-(6-hourly|daily|weekly|10min)-[0-9]{14}'
           targetLabel: namespace
-          replacement: '${1}'
+          replacement: 'ocm-{{ .clustersService.environment }}-${1}'
     image:
       registry: "{{ .mgmt.prometheus.kubeStateMetrics.image.registry }}"
       repository: "{{ .mgmt.prometheus.kubeStateMetrics.image.repository }}"
@@ -192,6 +192,7 @@ kube-prometheus-stack:
               version: "v1"
             metricNamePrefix: veleroBackup
             labelsFromPath:
+              backup_target_namespace: [spec, includedNamespaces, "0"]
               name: [metadata, name]
               namespace: [metadata, namespace]
               schedule: [metadata, labels, "velero.io/schedule-name"]
@@ -252,6 +253,7 @@ kube-prometheus-stack:
               version: "v1"
             metricNamePrefix: veleroSchedule
             labelsFromPath:
+              backup_target_namespace: [spec, template, includedNamespaces, "0"]
               name: [metadata, name]
               namespace: [metadata, namespace]
               schedule: [metadata, name]
