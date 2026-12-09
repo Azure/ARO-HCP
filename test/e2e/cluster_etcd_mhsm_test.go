@@ -17,13 +17,149 @@ package e2e
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	azruntime "github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
 )
+
+const failedMHSMDeploymentBody = `{
+	"status": "Failed",
+	"error": {
+		"code": "DeploymentFailed",
+		"details": [{
+			"code": "Conflict",
+			"message": "{\"status\":\"Failed\",\"error\":{\"code\":\"ResourceDeploymentFailure\",\"message\":\"The resource write operation failed to complete successfully, because it reached terminal provisioning state 'Failed'.\"}}"
+		}]
+	}
+}`
+
+func mhsmDeploymentErrorForTest(body string) error {
+	return fmt.Errorf("failed waiting for deployment: %w", azruntime.NewResponseError(&http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}))
+}
+
+func TestIsRetryableMHSMDeploymentError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "success"},
+		{name: "wrapped terminal provisioning failure from HTTP 200", err: mhsmDeploymentErrorForTest(failedMHSMDeploymentBody), want: true},
+		{name: "untyped error", err: errors.New(failedMHSMDeploymentBody)},
+		{name: "invalid template", err: mhsmDeploymentErrorForTest(strings.ReplaceAll(failedMHSMDeploymentBody, "DeploymentFailed", "InvalidTemplate"))},
+		{name: "authorization failure", err: mhsmDeploymentErrorForTest(strings.ReplaceAll(failedMHSMDeploymentBody, "Conflict", "AuthorizationFailed"))},
+		{name: "specific provider error", err: mhsmDeploymentErrorForTest(strings.ReplaceAll(failedMHSMDeploymentBody, "ResourceDeploymentFailure", "QuotaExceeded"))},
+		{name: "different terminal state", err: mhsmDeploymentErrorForTest(strings.ReplaceAll(failedMHSMDeploymentBody, "Failed", "Canceled"))},
+		{name: "missing details", err: mhsmDeploymentErrorForTest(`{"error":{"code":"DeploymentFailed"}}`)},
+		{name: "null detail", err: mhsmDeploymentErrorForTest(`{"error":{"code":"DeploymentFailed","details":[null]}}`)},
+		{name: "malformed nested error", err: mhsmDeploymentErrorForTest(`{"error":{"code":"DeploymentFailed","details":[{"code":"Conflict","message":"not JSON"}]}}`)},
+		{name: "canceled with retryable error", err: errors.Join(context.Canceled, mhsmDeploymentErrorForTest(failedMHSMDeploymentBody))},
+		{name: "deadline with retryable error", err: errors.Join(context.DeadlineExceeded, mhsmDeploymentErrorForTest(failedMHSMDeploymentBody))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isRetryableMHSMDeploymentError(tc.err); got != tc.want {
+				t.Fatalf("isRetryableMHSMDeploymentError() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDeployMHSMWithRetry(t *testing.T) {
+	retryableErr := mhsmDeploymentErrorForTest(failedMHSMDeploymentBody)
+	permanentErr := mhsmDeploymentErrorForTest(`{"error":{"code":"AuthorizationFailed"}}`)
+	result := &armresources.DeploymentExtended{}
+	for _, tc := range []struct {
+		name     string
+		errors   []error
+		wantErr  error
+		wantRuns int
+	}{
+		{name: "first attempt succeeds", errors: []error{nil}, wantRuns: 1},
+		{name: "terminal failure then success", errors: []error{retryableErr, nil}, wantRuns: 2},
+		{name: "retry exhausted", errors: []error{retryableErr, retryableErr, retryableErr}, wantErr: retryableErr, wantRuns: 3},
+		{name: "permanent failure", errors: []error{permanentErr}, wantErr: permanentErr, wantRuns: 1},
+		{name: "permanent failure after retry", errors: []error{retryableErr, permanentErr}, wantErr: permanentErr, wantRuns: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var names []string
+			got, err := deployMHSMWithRetry(context.Background(), "mhsm-deploy-etcd-mhsm", 0,
+				func(ctx context.Context, name string) (*armresources.DeploymentExtended, error) {
+					if _, ok := ctx.Deadline(); !ok {
+						t.Error("deployment context has no overall deadline")
+					}
+					names = append(names, name)
+					if len(names) > len(tc.errors) {
+						t.Fatal("unexpected deployment retry")
+					}
+					return result, tc.errors[len(names)-1]
+				})
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("deployment error = %v, want %v", err, tc.wantErr)
+			}
+			if tc.wantErr == nil && got != result {
+				t.Error("deployment did not return the successful attempt's result")
+			}
+			if tc.wantErr != nil && got != nil {
+				t.Error("failed deployment returned a result")
+			}
+			if len(names) != tc.wantRuns {
+				t.Fatalf("deployment attempts = %d, want %d", len(names), tc.wantRuns)
+			}
+			for i, name := range names {
+				want := "mhsm-deploy-etcd-mhsm"
+				if i > 0 {
+					want = fmt.Sprintf("%s-retry-%d", want, i+1)
+				}
+				if name != want {
+					t.Errorf("deployment name = %q, want %q to preserve previous attempt diagnostics", name, want)
+				}
+			}
+		})
+	}
+}
+
+func TestDeployMHSMWithRetryCancellation(t *testing.T) {
+	for _, cancelDuringDeploy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("during-deploy=%t", cancelDuringDeploy), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if !cancelDuringDeploy {
+				cancel()
+			}
+			retryableErr := mhsmDeploymentErrorForTest(failedMHSMDeploymentBody)
+			calls := 0
+			_, err := deployMHSMWithRetry(ctx, "mhsm-deploy-etcd-mhsm", time.Hour,
+				func(context.Context, string) (*armresources.DeploymentExtended, error) {
+					calls++
+					cancel()
+					return nil, retryableErr
+				})
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("deployment error = %v, want cancellation", err)
+			}
+			if cancelDuringDeploy {
+				if calls != 1 || !errors.Is(err, retryableErr) {
+					t.Fatalf("canceled retry lost deployment failure or retried: calls=%d, error=%v", calls, err)
+				}
+			} else if calls != 0 {
+				t.Fatalf("canceled deployment was submitted %d times", calls)
+			}
+		})
+	}
+}
 
 func TestMHSMCLIUsesCustomerSubscription(t *testing.T) {
 	dir := t.TempDir()
