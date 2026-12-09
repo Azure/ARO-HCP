@@ -26,6 +26,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"k8s.io/utils/ptr"
+
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/keyvault/armkeyvault/v2"
@@ -35,6 +37,39 @@ import (
 	graphutil "github.com/Azure/ARO-HCP/internal/graph/util"
 	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 )
+
+func TestDeletedMHSMBelongsToResourceGroup(t *testing.T) {
+	const resourceID = "/subscriptions/sub/resourceGroups/test-rg/providers/Microsoft.KeyVault/managedHSMs/test-hsm"
+	for _, tc := range []struct {
+		name string
+		id   string
+		want bool
+	}{
+		{name: "owned resource", id: resourceID, want: true},
+		{name: "case insensitive ARM ID", id: "/SUBSCRIPTIONS/SUB/RESOURCEGROUPS/TEST-RG/PROVIDERS/MICROSOFT.KEYVAULT/MANAGEDHSMS/TEST-HSM", want: true},
+		{name: "foreign subscription", id: "/subscriptions/other/resourceGroups/test-rg/providers/Microsoft.KeyVault/managedHSMs/test-hsm"},
+		{name: "foreign resource group", id: "/subscriptions/sub/resourceGroups/other/providers/Microsoft.KeyVault/managedHSMs/test-hsm"},
+		{name: "wrong resource type", id: "/subscriptions/sub/resourceGroups/test-rg/providers/Microsoft.KeyVault/vaults/test-hsm"},
+		{name: "name mismatch", id: resourceID + "-other"},
+		{name: "missing ID"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deleted := &armkeyvault.DeletedManagedHsm{
+				Name: ptr.To("test-hsm"),
+				Properties: &armkeyvault.DeletedManagedHsmProperties{
+					MhsmID: ptr.To(tc.id),
+				},
+			}
+			if got := deletedMHSMBelongsToResourceGroup(deleted, "sub", "test-rg"); got != tc.want {
+				t.Fatalf("purge ownership = %t, want %t", got, tc.want)
+			}
+		})
+	}
+	if deletedMHSMBelongsToResourceGroup(nil, "sub", "test-rg") ||
+		deletedMHSMBelongsToResourceGroup(&armkeyvault.DeletedManagedHsm{}, "sub", "test-rg") {
+		t.Fatal("incomplete deleted HSM must not qualify for purge")
+	}
+}
 
 func TestIsResourceGroupNotFoundError(t *testing.T) {
 	t.Parallel()

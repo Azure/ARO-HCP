@@ -27,6 +27,8 @@ import (
 	"testing"
 	"time"
 
+	"k8s.io/utils/ptr"
+
 	azruntime "github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
 )
@@ -50,7 +52,7 @@ func mhsmDeploymentErrorForTest(body string) error {
 	}))
 }
 
-func TestIsRetryableMHSMDeploymentError(t *testing.T) {
+func TestIsMHSMProvisioningFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -70,53 +72,202 @@ func TestIsRetryableMHSMDeploymentError(t *testing.T) {
 		{name: "deadline with retryable error", err: errors.Join(context.DeadlineExceeded, mhsmDeploymentErrorForTest(failedMHSMDeploymentBody))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := isRetryableMHSMDeploymentError(tc.err); got != tc.want {
-				t.Fatalf("isRetryableMHSMDeploymentError() = %v, want %v", got, tc.want)
+			if got := isMHSMProvisioningFailure(tc.err); got != tc.want {
+				t.Fatalf("isMHSMProvisioningFailure() = %v, want %v", got, tc.want)
 			}
 		})
 	}
 }
 
-func TestDeployMHSMWithRetry(t *testing.T) {
-	retryableErr := mhsmDeploymentErrorForTest(failedMHSMDeploymentBody)
-	permanentErr := mhsmDeploymentErrorForTest(`{"error":{"code":"AuthorizationFailed"}}`)
-	result := &armresources.DeploymentExtended{}
+func readyMHSMDeployment(uri string) *armresources.DeploymentExtended {
+	return &armresources.DeploymentExtended{Properties: &armresources.DeploymentPropertiesExtended{
+		ProvisioningState: ptr.To(armresources.ProvisioningStateSucceeded),
+		Outputs:           map[string]interface{}{"managedHsmUri": map[string]interface{}{"value": uri}},
+	}}
+}
+
+func failedMHSMOperation(id string) *armresources.DeploymentOperation {
+	return &armresources.DeploymentOperation{
+		OperationID: ptr.To("child-operation"),
+		Properties: &armresources.DeploymentOperationProperties{
+			ProvisioningOperation: ptr.To(armresources.ProvisioningOperationCreate),
+			ProvisioningState:     ptr.To("Failed"),
+			StatusCode:            ptr.To("Conflict"),
+			TargetResource: &armresources.TargetResource{
+				ID: ptr.To(id), ResourceType: ptr.To("Microsoft.KeyVault/managedHSMs"),
+			},
+			StatusMessage: &armresources.StatusMessage{
+				Status: ptr.To("Failed"),
+				Error: &armresources.ErrorResponse{
+					Code:    ptr.To("ResourceDeploymentFailure"),
+					Message: ptr.To("The resource write operation failed to complete successfully, because it reached terminal provisioning state 'Failed'."),
+				},
+			},
+		},
+	}
+}
+
+func TestMHSMDeploymentReadiness(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		errors   []error
-		wantErr  error
-		wantRuns int
+		name   string
+		result *armresources.DeploymentExtended
 	}{
-		{name: "first attempt succeeds", errors: []error{nil}, wantRuns: 1},
-		{name: "terminal failure then success", errors: []error{retryableErr, nil}, wantRuns: 2},
-		{name: "retry exhausted", errors: []error{retryableErr, retryableErr, retryableErr}, wantErr: retryableErr, wantRuns: 3},
-		{name: "permanent failure", errors: []error{permanentErr}, wantErr: permanentErr, wantRuns: 1},
-		{name: "permanent failure after retry", errors: []error{retryableErr, permanentErr}, wantErr: permanentErr, wantRuns: 2},
+		{name: "nil result"},
+		{name: "missing properties", result: &armresources.DeploymentExtended{}},
+		{name: "missing state", result: &armresources.DeploymentExtended{Properties: &armresources.DeploymentPropertiesExtended{}}},
+		{name: "not succeeded", result: &armresources.DeploymentExtended{Properties: &armresources.DeploymentPropertiesExtended{
+			ProvisioningState: ptr.To(armresources.ProvisioningStateAccepted),
+		}}},
+		{name: "missing output", result: &armresources.DeploymentExtended{Properties: &armresources.DeploymentPropertiesExtended{
+			ProvisioningState: ptr.To(armresources.ProvisioningStateSucceeded),
+		}}},
+		{name: "blank URI", result: readyMHSMDeployment(" \t\n")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var names []string
-			got, err := deployMHSMWithRetry(context.Background(), "mhsm-deploy-etcd-mhsm", 0,
-				func(ctx context.Context, name string) (*armresources.DeploymentExtended, error) {
+			if _, err := mhsmDeploymentURI(tc.result); err == nil {
+				t.Fatal("incomplete deployment was considered ready")
+			}
+			calls := 0
+			name, uri, err := deployMHSMWithRetry(context.Background(), "/subscriptions/sub/resourceGroups/test-rg", "deployment", 0,
+				func(_ context.Context, _, hsm string) (*armresources.DeploymentExtended, error) {
+					calls++
+					if calls == 1 {
+						return tc.result, nil
+					}
+					return readyMHSMDeployment("https://" + hsm + ".managedhsm.azure.net/"), nil
+				},
+				func(context.Context, string) ([]*armresources.DeploymentOperation, error) {
+					t.Fatal("readiness must use the returned deployment without additional ARM calls")
+					return nil, nil
+				})
+			if err != nil || calls != 2 || uri != "https://"+name+".managedhsm.azure.net/" {
+				t.Fatalf("readiness recovery: name=%q URI=%q calls=%d err=%v", name, uri, calls, err)
+			}
+		})
+	}
+}
+
+func TestMHSMReadinessRecoveryExhausted(t *testing.T) {
+	calls := 0
+	_, _, err := deployMHSMWithRetry(context.Background(), "/subscriptions/sub/resourceGroups/test-rg", "deployment", 0,
+		func(context.Context, string, string) (*armresources.DeploymentExtended, error) {
+			calls++
+			return readyMHSMDeployment(""), nil
+		},
+		func(context.Context, string) ([]*armresources.DeploymentOperation, error) {
+			t.Fatal("readiness must use the returned deployment")
+			return nil, nil
+		})
+	if calls != 2 || err == nil || !strings.Contains(err.Error(), "attempt 1") || !strings.Contains(err.Error(), "attempt 2") {
+		t.Fatalf("readiness failure did not stop after two labeled attempts: calls=%d err=%v", calls, err)
+	}
+}
+
+func TestFailedMHSMOperationIdentity(t *testing.T) {
+	const id = "/subscriptions/sub/resourceGroups/test-rg/providers/Microsoft.KeyVault/managedHSMs/test-hsm"
+	for _, tc := range []struct {
+		name   string
+		mutate func(*armresources.DeploymentOperation)
+		want   bool
+	}{
+		{name: "matching HSM create", mutate: func(*armresources.DeploymentOperation) {}, want: true},
+		{name: "different HSM", mutate: func(op *armresources.DeploymentOperation) { op.Properties.TargetResource.ID = ptr.To(id + "-other") }},
+		{name: "different subscription", mutate: func(op *armresources.DeploymentOperation) {
+			op.Properties.TargetResource.ID = ptr.To(strings.Replace(id, "/sub/", "/other/", 1))
+		}},
+		{name: "different resource group", mutate: func(op *armresources.DeploymentOperation) {
+			op.Properties.TargetResource.ID = ptr.To(strings.Replace(id, "/test-rg/", "/other/", 1))
+		}},
+		{name: "different resource type", mutate: func(op *armresources.DeploymentOperation) {
+			op.Properties.TargetResource.ResourceType = ptr.To("Microsoft.KeyVault/vaults")
+		}},
+		{name: "missing target", mutate: func(op *armresources.DeploymentOperation) { op.Properties.TargetResource = nil }},
+		{name: "not failed", mutate: func(op *armresources.DeploymentOperation) { op.Properties.ProvisioningState = ptr.To("Succeeded") }},
+		{name: "not create", mutate: func(op *armresources.DeploymentOperation) {
+			op.Properties.ProvisioningOperation = ptr.To(armresources.ProvisioningOperationDelete)
+		}},
+		{name: "different child error", mutate: func(op *armresources.DeploymentOperation) {
+			op.Properties.StatusMessage.Error.Code = ptr.To("QuotaExceeded")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			op := failedMHSMOperation(id)
+			tc.mutate(op)
+			if got := isFailedMHSMOperation([]*armresources.DeploymentOperation{op}, id); got != tc.want {
+				t.Fatalf("isFailedMHSMOperation() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+	if isFailedMHSMOperation(nil, id) || isFailedMHSMOperation([]*armresources.DeploymentOperation{failedMHSMOperation(id), failedMHSMOperation(id + "-other")}, id) {
+		t.Fatal("missing or ambiguous failed operations must not qualify for recovery")
+	}
+}
+
+func TestDeployMHSMWithRetry(t *testing.T) {
+	firstErr := fmt.Errorf("first failure: %w", mhsmDeploymentErrorForTest(failedMHSMDeploymentBody))
+	secondErr := fmt.Errorf("second failure: %w", mhsmDeploymentErrorForTest(failedMHSMDeploymentBody))
+	permanentErr := mhsmDeploymentErrorForTest(`{"error":{"code":"AuthorizationFailed"}}`)
+	for _, tc := range []struct {
+		name          string
+		errors        []error
+		wrongTarget   bool
+		operationsErr error
+		wantErr       error
+		wantRuns      int
+	}{
+		{name: "first attempt succeeds", errors: []error{nil}, wantRuns: 1},
+		{name: "terminal failure then success", errors: []error{firstErr, nil}, wantRuns: 2},
+		{name: "retry exhausted", errors: []error{firstErr, secondErr}, wantErr: secondErr, wantRuns: 2},
+		{name: "permanent failure", errors: []error{permanentErr}, wantErr: permanentErr, wantRuns: 1},
+		{name: "permanent failure after retry", errors: []error{firstErr, permanentErr}, wantErr: permanentErr, wantRuns: 2},
+		{name: "matching error for different resource", errors: []error{firstErr}, wrongTarget: true, wantErr: firstErr, wantRuns: 1},
+		{name: "cannot verify target", errors: []error{firstErr}, operationsErr: errors.New("operations unavailable"), wantErr: firstErr, wantRuns: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var names, hsms []string
+			const rgID = "/subscriptions/sub/resourceGroups/test-rg"
+			got, uri, err := deployMHSMWithRetry(context.Background(), rgID, "mhsm-deploy-etcd-mhsm", 0,
+				func(ctx context.Context, name, hsm string) (*armresources.DeploymentExtended, error) {
 					if _, ok := ctx.Deadline(); !ok {
 						t.Error("deployment context has no overall deadline")
 					}
 					names = append(names, name)
+					hsms = append(hsms, hsm)
 					if len(names) > len(tc.errors) {
 						t.Fatal("unexpected deployment retry")
 					}
-					return result, tc.errors[len(names)-1]
+					return readyMHSMDeployment("https://" + hsm + ".managedhsm.azure.net/"), tc.errors[len(names)-1]
+				},
+				func(_ context.Context, deployment string) ([]*armresources.DeploymentOperation, error) {
+					if deployment != names[len(names)-1] {
+						t.Fatalf("operations requested for wrong deployment: %q", deployment)
+					}
+					id := rgID + "/providers/Microsoft.KeyVault/managedHSMs/" + hsms[len(hsms)-1]
+					if tc.wrongTarget {
+						id += "-other"
+					}
+					return []*armresources.DeploymentOperation{failedMHSMOperation(id)}, tc.operationsErr
 				})
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("deployment error = %v, want %v", err, tc.wantErr)
 			}
-			if tc.wantErr == nil && got != result {
-				t.Error("deployment did not return the successful attempt's result")
+			if tc.wantErr == nil && (got != hsms[len(hsms)-1] || uri != "https://"+got+".managedhsm.azure.net/") {
+				t.Error("deployment did not return the successful attempt's HSM and URI")
 			}
-			if tc.wantErr != nil && got != nil {
+			if tc.wantErr != nil && (got != "" || uri != "") {
 				t.Error("failed deployment returned a result")
+			}
+			if tc.wantErr != nil && tc.wantRuns == 2 {
+				if !errors.Is(err, firstErr) || !strings.Contains(err.Error(), "attempt 1") || !strings.Contains(err.Error(), "attempt 2") ||
+					!strings.Contains(err.Error(), hsms[0]) || !strings.Contains(err.Error(), hsms[1]) {
+					t.Fatalf("exhausted retry did not retain both labeled errors: %v", err)
+				}
 			}
 			if len(names) != tc.wantRuns {
 				t.Fatalf("deployment attempts = %d, want %d", len(names), tc.wantRuns)
+			}
+			if len(hsms) == 2 && hsms[0] == hsms[1] {
+				t.Fatal("retry reused the failed HSM")
 			}
 			for i, name := range names {
 				want := "mhsm-deploy-etcd-mhsm"
@@ -141,11 +292,15 @@ func TestDeployMHSMWithRetryCancellation(t *testing.T) {
 			}
 			retryableErr := mhsmDeploymentErrorForTest(failedMHSMDeploymentBody)
 			calls := 0
-			_, err := deployMHSMWithRetry(ctx, "mhsm-deploy-etcd-mhsm", time.Hour,
-				func(context.Context, string) (*armresources.DeploymentExtended, error) {
+			_, _, err := deployMHSMWithRetry(ctx, "/subscriptions/sub/resourceGroups/test-rg", "mhsm-deploy-etcd-mhsm", time.Hour,
+				func(context.Context, string, string) (*armresources.DeploymentExtended, error) {
 					calls++
 					cancel()
 					return nil, retryableErr
+				},
+				func(context.Context, string) ([]*armresources.DeploymentOperation, error) {
+					t.Fatal("canceled deployment must not fetch operations")
+					return nil, nil
 				})
 			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("deployment error = %v, want cancellation", err)
