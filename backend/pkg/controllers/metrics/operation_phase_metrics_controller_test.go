@@ -17,6 +17,7 @@ package metrics
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -575,7 +576,7 @@ func TestOperationPhaseMetricsHandler_DeleteClearsSoleOperation(t *testing.T) {
 // documents the design decision that multiple operations of DIFFERENT types
 // sharing one ARM resource id coexist as independent Prometheus series. The
 // handler emits one series per (resource_id, operation_type) combination;
-// only operations of the SAME type collapse (last-emitted-labels-win).
+// only operations of the SAME type collapse to the newest retained attempt.
 //
 // This ensures that e.g. a completed "create" operation does not clobber
 // an in-flight "delete" operation's metrics on informer relists, which
@@ -612,7 +613,7 @@ backend_resource_operation_phase_info{operation_type="update",phase="provisionin
 
 // TestOperationPhaseMetricsHandler_SameOperationTypeCollapsesToOneSeries
 // verifies that multiple operations of the SAME type on one ARM resource
-// still collapse: the last-processed operation's labels win.
+// still collapse to the newest retained attempt.
 func TestOperationPhaseMetricsHandler_SameOperationTypeCollapsesToOneSeries(t *testing.T) {
 	now := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	armID := "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-1"
@@ -625,13 +626,274 @@ func TestOperationPhaseMetricsHandler_SameOperationTypeCollapsesToOneSeries(t *t
 	handler.Sync(context.Background(), op1)
 	handler.Sync(context.Background(), op2)
 
-	// Only op2's labels remain (same operation_type, last writer wins).
+	// Only op2's labels remain (same operation_type, newest attempt wins).
 	expected := `# HELP backend_resource_operation_phase_info Current phase of each operation (value is always 1).
 # TYPE backend_resource_operation_phase_info gauge
 backend_resource_operation_phase_info{operation_type="update",phase="provisioning",resource_id="/subscriptions/sub-1/resourcegroups/rg/providers/microsoft.redhatopenshift/hcpopenshiftclusters/cluster-1",resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",subscription_id="sub-1"} 1
 `
 	require.NoError(t, testutil.GatherAndCompare(reg, strings.NewReader(expected), "backend_resource_operation_phase_info"))
 	require.Equal(t, 1, testutil.CollectAndCount(handler.phaseInfo))
+}
+
+const (
+	testClusterARMID = "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-1"
+	// testClusterLabels are the resource labels expected for operations
+	// targeting testClusterARMID. They are written by hand rather than built
+	// with the label helpers used by the code under test.
+	testClusterLabels = `resource_id="/subscriptions/sub-1/resourcegroups/rg/providers/microsoft.redhatopenshift/hcpopenshiftclusters/cluster-1",resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",subscription_id="sub-1"`
+)
+
+// requireOperationMetrics asserts that each of the three gauges holds exactly
+// one series with the given labels and timestamps. A zero startTime asserts
+// that no start time series is exported.
+func requireOperationMetrics(t *testing.T, reg *prometheus.Registry, labels string, startTime, lastTransitionTime time.Time) {
+	t.Helper()
+
+	expected := fmt.Sprintf(`# HELP backend_resource_operation_phase_info Current phase of each operation (value is always 1).
+# TYPE backend_resource_operation_phase_info gauge
+backend_resource_operation_phase_info{%s} 1
+# HELP backend_resource_operation_last_transition_time_seconds Unix timestamp when the operation last changed phase.
+# TYPE backend_resource_operation_last_transition_time_seconds gauge
+backend_resource_operation_last_transition_time_seconds{%s} %d
+`, labels, labels, lastTransitionTime.Unix())
+	if !startTime.IsZero() {
+		expected += fmt.Sprintf(`# HELP backend_resource_operation_start_time_seconds Unix timestamp when the operation started.
+# TYPE backend_resource_operation_start_time_seconds gauge
+backend_resource_operation_start_time_seconds{%s} %d
+`, labels, startTime.Unix())
+	}
+	require.NoError(t, testutil.GatherAndCompare(reg, strings.NewReader(expected),
+		"backend_resource_operation_phase_info", "backend_resource_operation_start_time_seconds",
+		"backend_resource_operation_last_transition_time_seconds"))
+}
+
+// permutations returns every ordering of the indexes 0..n-1.
+func permutations(n int) [][]int {
+	if n == 0 {
+		return [][]int{{}}
+	}
+	var result [][]int
+	for _, shorter := range permutations(n - 1) {
+		for i := 0; i <= len(shorter); i++ {
+			perm := make([]int, 0, n)
+			perm = append(perm, shorter[:i]...)
+			perm = append(perm, n-1)
+			perm = append(perm, shorter[i:]...)
+			result = append(result, perm)
+		}
+	}
+	return result
+}
+
+// TestOperationPhaseMetricsHandler_SelectionIsIndependentOfSyncOrder verifies
+// which retained operation of one (resource_id, operation_type) the gauges
+// export. Every case is checked for every sync order, and each order is synced
+// twice to simulate unordered informer resyncs.
+func TestOperationPhaseMetricsHandler_SelectionIsIndependentOfSyncOrder(t *testing.T) {
+	now := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	type testOperation struct {
+		name               string
+		request            coreapi.OperationRequest
+		status             coreapi.ProvisioningState
+		startTime          time.Time
+		lastTransitionTime time.Time
+	}
+	tests := []struct {
+		name                   string
+		operations             []testOperation
+		wantLabels             string
+		wantStartTime          time.Time
+		wantLastTransitionTime time.Time
+	}{
+		{
+			name: "newer finished create wins over older create that transitioned later",
+			operations: []testOperation{
+				{"op-z", coreapi.OperationRequestCreate, coreapi.ProvisioningStateSucceeded, now, now.Add(2 * time.Hour)},
+				{"op-a", coreapi.OperationRequestCreate, coreapi.ProvisioningStateFailed, now.Add(time.Hour), now.Add(65 * time.Minute)},
+			},
+			wantLabels:             `operation_type="create",phase="failed",` + testClusterLabels,
+			wantStartTime:          now.Add(time.Hour),
+			wantLastTransitionTime: now.Add(65 * time.Minute),
+		},
+		{
+			name: "newer finished update wins over older update that transitioned later",
+			operations: []testOperation{
+				{"op-z", coreapi.OperationRequestUpdate, coreapi.ProvisioningStateSucceeded, now, now.Add(2 * time.Hour)},
+				{"op-a", coreapi.OperationRequestUpdate, coreapi.ProvisioningStateFailed, now.Add(time.Hour), now.Add(65 * time.Minute)},
+			},
+			wantLabels:             `operation_type="update",phase="failed",` + testClusterLabels,
+			wantStartTime:          now.Add(time.Hour),
+			wantLastTransitionTime: now.Add(65 * time.Minute),
+		},
+		{
+			name: "newer finished delete wins over older delete that transitioned later",
+			operations: []testOperation{
+				{"op-z", coreapi.OperationRequestDelete, coreapi.ProvisioningStateSucceeded, now, now.Add(2 * time.Hour)},
+				{"op-a", coreapi.OperationRequestDelete, coreapi.ProvisioningStateFailed, now.Add(time.Hour), now.Add(65 * time.Minute)},
+			},
+			wantLabels:             `operation_type="delete",phase="failed",` + testClusterLabels,
+			wantStartTime:          now.Add(time.Hour),
+			wantLastTransitionTime: now.Add(65 * time.Minute),
+		},
+		{
+			name: "equal start times are resolved by the larger document key",
+			operations: []testOperation{
+				{"op-a", coreapi.OperationRequestUpdate, coreapi.ProvisioningStateSucceeded, now, now.Add(time.Hour)},
+				{"op-b", coreapi.OperationRequestUpdate, coreapi.ProvisioningStateFailed, now, now},
+			},
+			wantLabels:             `operation_type="update",phase="failed",` + testClusterLabels,
+			wantStartTime:          now,
+			wantLastTransitionTime: now,
+		},
+		{
+			name: "equal missing start times are resolved by the larger document key",
+			operations: []testOperation{
+				{"op-a", coreapi.OperationRequestUpdate, coreapi.ProvisioningStateSucceeded, time.Time{}, now.Add(time.Hour)},
+				{"op-b", coreapi.OperationRequestUpdate, coreapi.ProvisioningStateFailed, time.Time{}, now},
+			},
+			wantLabels:             `operation_type="update",phase="failed",` + testClusterLabels,
+			wantLastTransitionTime: now,
+		},
+		{
+			name: "known start time wins over missing start time",
+			operations: []testOperation{
+				{"op-z", coreapi.OperationRequestUpdate, coreapi.ProvisioningStateSucceeded, time.Time{}, now.Add(time.Hour)},
+				{"op-a", coreapi.OperationRequestUpdate, coreapi.ProvisioningStateFailed, now, now},
+			},
+			wantLabels:             `operation_type="update",phase="failed",` + testClusterLabels,
+			wantStartTime:          now,
+			wantLastTransitionTime: now,
+		},
+		{
+			name: "in-flight retry wins over older failure",
+			operations: []testOperation{
+				{"op-1", coreapi.OperationRequestUpdate, coreapi.ProvisioningStateFailed, now, now.Add(time.Minute)},
+				{"op-2", coreapi.OperationRequestUpdate, coreapi.ProvisioningStateProvisioning, now.Add(time.Hour), now.Add(time.Hour)},
+			},
+			wantLabels:             `operation_type="update",phase="provisioning",` + testClusterLabels,
+			wantStartTime:          now.Add(time.Hour),
+			wantLastTransitionTime: now.Add(time.Hour),
+		},
+		{
+			name: "oldest in-flight credential request wins over newer in-flight requests",
+			operations: []testOperation{
+				{"op-1", coreapi.OperationRequestSystemAdminCredentialRequest, coreapi.ProvisioningStateProvisioning, now, now.Add(time.Minute)},
+				{"op-2", coreapi.OperationRequestSystemAdminCredentialRequest, coreapi.ProvisioningStateAccepted, now.Add(30 * time.Minute), now.Add(30 * time.Minute)},
+				{"op-3", coreapi.OperationRequestSystemAdminCredentialRequest, coreapi.ProvisioningStateProvisioning, now.Add(time.Hour), now.Add(time.Hour)},
+			},
+			wantLabels:             `operation_type="requestcredential",phase="provisioning",` + testClusterLabels,
+			wantStartTime:          now,
+			wantLastTransitionTime: now.Add(time.Minute),
+		},
+		{
+			name: "in-flight credential request wins over newer finished request",
+			operations: []testOperation{
+				{"op-1", coreapi.OperationRequestSystemAdminCredentialRequest, coreapi.ProvisioningStateProvisioning, now, now.Add(time.Minute)},
+				{"op-2", coreapi.OperationRequestSystemAdminCredentialRequest, coreapi.ProvisioningStateSucceeded, now.Add(10 * time.Minute), now.Add(11 * time.Minute)},
+			},
+			wantLabels:             `operation_type="requestcredential",phase="provisioning",` + testClusterLabels,
+			wantStartTime:          now,
+			wantLastTransitionTime: now.Add(time.Minute),
+		},
+		{
+			name: "known start time wins among in-flight operations",
+			operations: []testOperation{
+				{"op-z", coreapi.OperationRequestSystemAdminCredentialRequest, coreapi.ProvisioningStateAccepted, time.Time{}, now},
+				{"op-a", coreapi.OperationRequestSystemAdminCredentialRequest, coreapi.ProvisioningStateProvisioning, now.Add(time.Hour), now.Add(time.Hour)},
+			},
+			wantLabels:             `operation_type="requestcredential",phase="provisioning",` + testClusterLabels,
+			wantStartTime:          now.Add(time.Hour),
+			wantLastTransitionTime: now.Add(time.Hour),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ops := make([]*coreapi.Operation, len(tc.operations))
+			for i, op := range tc.operations {
+				ops[i] = newTestOperation(t, op.name, op.request, op.status, testClusterARMID, op.startTime, op.lastTransitionTime)
+			}
+			for _, order := range permutations(len(ops)) {
+				names := make([]string, len(order))
+				for i, index := range order {
+					names[i] = tc.operations[index].name
+				}
+				t.Run(strings.Join(names, ","), func(t *testing.T) {
+					handler, reg := newTestOperationHandler(t)
+					for _, index := range slices.Concat(order, order) {
+						handler.Sync(context.Background(), ops[index])
+					}
+					requireOperationMetrics(t, reg, tc.wantLabels, tc.wantStartTime, tc.wantLastTransitionTime)
+				})
+			}
+		})
+	}
+}
+
+func TestOperationPhaseMetricsHandler_NewerRetryAndPhaseTransitions(t *testing.T) {
+	now := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	failed := newTestOperation(t, "op-1", coreapi.OperationRequestUpdate, coreapi.ProvisioningStateFailed, testClusterARMID, now, now.Add(time.Minute))
+	retry := newTestOperation(t, "op-2", coreapi.OperationRequestUpdate, coreapi.ProvisioningStateProvisioning, testClusterARMID, now.Add(time.Hour), now.Add(time.Hour))
+	handler, reg := newTestOperationHandler(t)
+	handler.Sync(context.Background(), failed)
+	handler.Sync(context.Background(), retry)
+	handler.Sync(context.Background(), failed)
+	requireOperationMetrics(t, reg, `operation_type="update",phase="provisioning",`+testClusterLabels, now.Add(time.Hour), now.Add(time.Hour))
+
+	retry.Status = coreapi.ProvisioningStateSucceeded
+	retry.LastTransitionTime = now.Add(65 * time.Minute)
+	handler.Sync(context.Background(), retry)
+	handler.Sync(context.Background(), failed)
+	requireOperationMetrics(t, reg, `operation_type="update",phase="succeeded",`+testClusterLabels, now.Add(time.Hour), now.Add(65*time.Minute))
+}
+
+// TestOperationPhaseMetricsHandler_InFlightOperationSelectedUntilTerminal
+// verifies that an older in-flight credential request keeps the gauges while
+// a newer concurrent request finishes, and that the newest finished request is
+// exported once the older one reaches a terminal phase.
+func TestOperationPhaseMetricsHandler_InFlightOperationSelectedUntilTerminal(t *testing.T) {
+	now := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	older := newTestOperation(t, "op-1", coreapi.OperationRequestSystemAdminCredentialRequest, coreapi.ProvisioningStateProvisioning, testClusterARMID, now, now.Add(time.Minute))
+	newer := newTestOperation(t, "op-2", coreapi.OperationRequestSystemAdminCredentialRequest, coreapi.ProvisioningStateAccepted, testClusterARMID, now.Add(10*time.Minute), now.Add(10*time.Minute))
+	handler, reg := newTestOperationHandler(t)
+	handler.Sync(context.Background(), older)
+	handler.Sync(context.Background(), newer)
+	requireOperationMetrics(t, reg, `operation_type="requestcredential",phase="provisioning",`+testClusterLabels, now, now.Add(time.Minute))
+
+	newer.Status = coreapi.ProvisioningStateSucceeded
+	newer.LastTransitionTime = now.Add(11 * time.Minute)
+	handler.Sync(context.Background(), newer)
+	requireOperationMetrics(t, reg, `operation_type="requestcredential",phase="provisioning",`+testClusterLabels, now, now.Add(time.Minute))
+
+	older.Status = coreapi.ProvisioningStateFailed
+	older.LastTransitionTime = now.Add(20 * time.Minute)
+	handler.Sync(context.Background(), older)
+	requireOperationMetrics(t, reg, `operation_type="requestcredential",phase="succeeded",`+testClusterLabels, now.Add(10*time.Minute), now.Add(11*time.Minute))
+}
+
+func TestOperationPhaseMetricsHandler_DeleteNewestSelectsNewestSurvivor(t *testing.T) {
+	now := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	older := newTestOperation(t, "op-1", coreapi.OperationRequestUpdate, coreapi.ProvisioningStateSucceeded, testClusterARMID, now, now)
+	middle := newTestOperation(t, "op-2", coreapi.OperationRequestUpdate, coreapi.ProvisioningStateFailed, testClusterARMID, now.Add(time.Hour), now.Add(time.Hour))
+	newer := newTestOperation(t, "op-3", coreapi.OperationRequestUpdate, coreapi.ProvisioningStateProvisioning, testClusterARMID, now.Add(2*time.Hour), now.Add(2*time.Hour))
+	handler, reg := newTestOperationHandler(t)
+	for _, op := range []*coreapi.Operation{middle, newer, older} {
+		handler.Sync(context.Background(), op)
+	}
+	requireOperationMetrics(t, reg, `operation_type="update",phase="provisioning",`+testClusterLabels, now.Add(2*time.Hour), now.Add(2*time.Hour))
+
+	middleLabels := `operation_type="update",phase="failed",` + testClusterLabels
+	handler.Delete(resourceIDMetricLabel(newer.GetResourceID()))
+	requireOperationMetrics(t, reg, middleLabels, now.Add(time.Hour), now.Add(time.Hour))
+	handler.Sync(context.Background(), older)
+	requireOperationMetrics(t, reg, middleLabels, now.Add(time.Hour), now.Add(time.Hour))
+	handler.Delete(resourceIDMetricLabel(older.GetResourceID()))
+	requireOperationMetrics(t, reg, middleLabels, now.Add(time.Hour), now.Add(time.Hour))
+	handler.Delete(resourceIDMetricLabel(middle.GetResourceID()))
+	require.Equal(t, 0, testutil.CollectAndCount(handler.phaseInfo))
+	require.Equal(t, 0, testutil.CollectAndCount(handler.startTime))
+	require.Equal(t, 0, testutil.CollectAndCount(handler.lastTransitionTime))
 }
 
 // TestOperationPhaseMetricsHandler_DeleteDifferentTypeClearsOnlyExpired
@@ -673,7 +935,7 @@ backend_resource_operation_phase_info{operation_type="update",phase="provisionin
 
 // TestOperationPhaseMetricsHandler_DeleteSameTypeSiblingPreservesGauge
 // verifies that when two Cosmos docs share the same (resourceID, operationType),
-// deleting one does NOT clear the gauge — the refcount goes from 2 to 1.
+// deleting an older sibling does not clear the newest operation's gauges.
 func TestOperationPhaseMetricsHandler_DeleteSameTypeSiblingPreservesGauge(t *testing.T) {
 	now := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	armID := "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-1"
@@ -685,7 +947,7 @@ func TestOperationPhaseMetricsHandler_DeleteSameTypeSiblingPreservesGauge(t *tes
 	handler.Sync(context.Background(), op1)
 	handler.Sync(context.Background(), op2)
 
-	// Same type collapses to 1 series (last writer wins), but refcount is 2.
+	// Same type collapses to the newest of the two retained operations.
 	require.Equal(t, 1, testutil.CollectAndCount(handler.phaseInfo),
 		"same-type ops collapse to 1 series")
 
@@ -693,11 +955,11 @@ func TestOperationPhaseMetricsHandler_DeleteSameTypeSiblingPreservesGauge(t *tes
 	require.NoError(t, err)
 	handler.Delete(op1Key)
 
-	// Refcount goes from 2 to 1 — gauge preserved.
+	// The older sibling is removed; the newest operation still owns the gauges.
 	require.Equal(t, 1, testutil.CollectAndCount(handler.phaseInfo),
 		"gauge should survive when a same-type sibling still exists")
 
-	// Now delete the second — refcount reaches 0, gauge cleared.
+	// Now delete the second; no operations remain.
 	op2Key, err := resourceIDStoreKeyForObject(op2)
 	require.NoError(t, err)
 	handler.Delete(op2Key)
@@ -708,9 +970,8 @@ func TestOperationPhaseMetricsHandler_DeleteSameTypeSiblingPreservesGauge(t *tes
 
 // TestOperationPhaseMetricsHandler_RelistReEmitsSurvivorAfterSiblingExpiry
 // simulates an informer relist cycle with two same-type operations where
-// the gauge owner (last writer) TTL-expires first. After Delete clears
-// the gauge, the surviving sibling is re-synced on the next relist,
-// re-emitting the gauge with the survivor's labels.
+// the newest operation expires first. Delete immediately selects the surviving
+// sibling, and a later resync preserves that selection.
 func TestOperationPhaseMetricsHandler_RelistReEmitsSurvivorAfterSiblingExpiry(t *testing.T) {
 	now := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	armID := "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-1"
@@ -720,14 +981,13 @@ func TestOperationPhaseMetricsHandler_RelistReEmitsSurvivorAfterSiblingExpiry(t 
 
 	handler, reg := newTestOperationHandler(t)
 
-	// Initial sync: both operations tracked, op2 wins the gauge (last writer).
+	// Initial sync: both operations tracked, op2 is the newest.
 	handler.Sync(context.Background(), op1)
 	handler.Sync(context.Background(), op2)
 	require.Equal(t, 1, testutil.CollectAndCount(handler.phaseInfo),
 		"same-type ops collapse to 1 series")
 
-	// op2 (the gauge owner) TTL-expires. Delete decrements refcount to 1,
-	// gauge preserved because op1 is still tracked.
+	// The newest operation expires; op1 is now the newest retained operation.
 	op2Key, err := resourceIDStoreKeyForObject(op2)
 	require.NoError(t, err)
 	handler.Delete(op2Key)
@@ -740,11 +1000,10 @@ func TestOperationPhaseMetricsHandler_RelistReEmitsSurvivorAfterSiblingExpiry(t 
 	require.Equal(t, 1, testutil.CollectAndCount(handler.phaseInfo),
 		"gauge should be re-emitted with survivor's labels after relist")
 
-	resourceID := resourceIDMetricLabel(op1.ExternalID)
-	expected := fmt.Sprintf(`# HELP backend_resource_operation_phase_info Current phase of each operation (value is always 1).
+	expected := `# HELP backend_resource_operation_phase_info Current phase of each operation (value is always 1).
 # TYPE backend_resource_operation_phase_info gauge
-backend_resource_operation_phase_info{operation_type="create",phase="succeeded",resource_id="%s",resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",subscription_id="sub-1"} 1
-`, resourceID)
+backend_resource_operation_phase_info{operation_type="create",phase="succeeded",` + testClusterLabels + `} 1
+`
 	require.NoError(t, testutil.GatherAndCompare(reg, strings.NewReader(expected), "backend_resource_operation_phase_info"),
 		"survivor's labels (succeeded) should replace the expired op's labels (failed)")
 
@@ -800,8 +1059,8 @@ func TestOperationPhaseMetricsHandler_DeleteUnknownKeyIsNoOp(t *testing.T) {
 }
 
 // TestOperationPhaseMetricsHandler_ResyncIdempotency verifies that
-// Sync called multiple times for the same operation does not inflate
-// the refcount. The counter should stay at 1, so a single Delete clears.
+// Sync called multiple times for the same operation retains only one
+// snapshot, so a single Delete clears the gauges.
 func TestOperationPhaseMetricsHandler_ResyncIdempotency(t *testing.T) {
 	now := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	op := newTestOperation(
@@ -828,18 +1087,17 @@ func TestOperationPhaseMetricsHandler_ResyncIdempotency(t *testing.T) {
 	require.NoError(t, err)
 	handler.Delete(cosmosKey)
 
-	// A single Delete should clear the gauge (refcount was 1, not 3).
+	// A single Delete should clear the gauges despite repeated Syncs.
 	require.Equal(t, 0, testutil.CollectAndCount(handler.phaseInfo),
 		"gauge should be cleared after a single Delete despite multiple Syncs")
 }
 
-// TestOperationPhaseMetricsHandler_SyncIdentityChangeAdjustsRefcount
+// TestOperationPhaseMetricsHandler_SyncIdentityChangeUpdatesTracking
 // exercises the defensive branch where the same cosmosKey is synced
-// with a different (resourceID, operationType) identity. The old
-// identity's refcount is decremented and the new identity's is
-// incremented. If the old identity has no other contributors, its
-// gauge is cleared.
-func TestOperationPhaseMetricsHandler_SyncIdentityChangeAdjustsRefcount(t *testing.T) {
+// with a different (resourceID, operationType) identity. The snapshot
+// moves to the new identity, clearing the old identity's gauges when
+// it has no remaining operations.
+func TestOperationPhaseMetricsHandler_SyncIdentityChangeUpdatesTracking(t *testing.T) {
 	now := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	armID := "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-1"
 
@@ -866,13 +1124,11 @@ func TestOperationPhaseMetricsHandler_SyncIdentityChangeAdjustsRefcount(t *testi
 	require.NoError(t, err)
 	handler.Delete(cosmosKey)
 
-	// The "update" gauge should be cleared (refcount was 1 for the new identity).
+	// The "update" gauges should be cleared (sole operation for the new identity).
 	require.Equal(t, 0, testutil.CollectAndCount(handler.phaseInfo),
 		"phaseInfo should be cleared after Delete")
-	require.Equal(t, 0, len(handler.operationsBookkeeper),
-		"operationsBookkeeper should be empty after final Delete")
-	require.Equal(t, 0, len(handler.operationsCounter),
-		"operationsCounter should be empty after final Delete")
+	require.Empty(t, handler.operations,
+		"operations should be empty after final Delete")
 }
 
 // TestOperationPhaseMetricsHandler_SyncReestablishesAfterDelete
