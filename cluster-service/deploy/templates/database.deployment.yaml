@@ -62,6 +62,7 @@ spec:
         - mountPath: /var/lib/pgsql/data
           name: '{{ .Values.databaseServiceName }}-data'
       dnsPolicy: ClusterFirst
+      priorityClassName: service-lifecycle-critical
       restartPolicy: Always
       volumes:
       - name: '{{ .Values.databaseServiceName }}-data'
