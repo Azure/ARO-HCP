@@ -431,13 +431,11 @@ safe-outputs:
           with:
             persist-credentials: false
         - name: Set up Go for retest guard
-          if: inputs.action == 'retest'
           uses: actions/setup-go@v7.1.0
           with:
             go-version-file: go.work
             cache: false
         - name: Build retest guard
-          if: inputs.action == 'retest'
           run: make -C tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
         - name: Verify ownership and reconcile
           env:
