@@ -439,8 +439,8 @@ unknown outcomes are labeled rather than reconstructed. Regenerate a report with
 The suite scheduler is FIFO: it hands out the first spec whose conflict group,
 taints and MI pool capacity allow it to run. Specs declaring `labels.StartPriority(N)`
 enter the queue ahead of lower priority specs, and `0` is the default. The
-`Speed:Slow` label only selects the `/parallel` and `/parallel/slow` suites and
-has no effect on queue order.
+`Speed:Slow` label no longer separates suites: every environment suite runs slow
+specs, and the label has no effect on queue order.
 
 Priority values come from measured durations, not from guesses. Rank a spec set
 from the `timing-metadata-*.yaml` files of recent runs and assign the band that

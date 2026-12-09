@@ -19,11 +19,10 @@ Jobs are triggered with PR comments on [Azure/ARO-HCP](https://github.com/Azure/
 |-----|-------------|---------|---------|
 | `e2e-parallel` | DEV, provisioned per run | Automatic, required | Runs the default E2E suite against a fresh DEV service footprint built from the PR, so it can validate unmerged RP and deployment-artifact changes. |
 | `e2e-parallel-inplace-upgrade` | DEV, provisioned per run | Automatic, required | Provisions a footprint from `main`, rolls it forward to the PR, and checks that existing customer clusters survive. See [In-Place Upgrade Presubmit](inplace-upgrade-presubmit.md). |
-| `e2e-parallel-slow`, `e2e-parallel-ocp-nightly` | DEV | Manual, optional | The slow test suite, and the default suite against the latest nightly OCP build. |
-| `integration-e2e-parallel`, `stage-e2e-parallel`, `prod-e2e-parallel` | INT, STG, PROD | Manual, optional | The environment's fast suite against the existing shared environment. |
-| `<env>-e2e-parallel-slow`, and `-all` for INT and STG | INT, STG, PROD | Manual, optional | The slow tests, or fast and slow together. |
+| `e2e-parallel-ocp-nightly` | DEV | Manual, optional | The default suite against the latest nightly OCP build. |
+| `integration-e2e-parallel`, `stage-e2e-parallel`, `prod-e2e-parallel` | INT, STG, PROD | Manual, optional | The environment's full suite against the existing shared environment. |
 | `<env>-e2e-parallel-ocp-{fast,stable,nightly}` | INT, STG, PROD | Manual, optional | The fast suite against a different OCP update channel, to catch compatibility problems with newer OCP builds early. See [update channels](https://docs.redhat.com/en/documentation/openshift_container_platform/4.21/html/updating_clusters/understanding-openshift-updates-1#update-availability_understanding-openshift-updates). |
-| `<env>-canary-arm-endpoint-e2e-parallel`, and `-slow` for STG and PROD | INT, STG, PROD | Manual, optional | The same suites sent through the ARM canary endpoint (`eastus2euap`). |
+| `<env>-canary-arm-endpoint-e2e-parallel` | INT, STG, PROD | Manual, optional | The same suite sent through the ARM canary endpoint (`eastus2euap`). |
 
 The two automatic DEV jobs are scheduled by Prow's pipeline controller once the cheap first-wave checks pass, and are skipped for PRs that only touch documentation and similar files. They are required for merge.
 
@@ -64,7 +63,7 @@ Each CI job runs one named suite, which is a label-based selection of the tests 
 | Suite | Used for |
 |-------|----------|
 | `integration/parallel`, `stage/parallel`, `prod/parallel` | Every test for that persistent environment, slow ones included. The `/all` variants select the same specs and are kept only while the promotion gates still name their jobs. |
-| `rp-api-compat-all/parallel` (and `/slow`) | The default DEV suite: tests that work against both the ARO HCP RP and the ARM endpoint. |
+| `rp-api-compat-all/parallel` | The default DEV suite: every test that works against both the ARO HCP RP and the ARM endpoint, slow ones included. |
 | `upgrade/in-place` | The in-place upgrade test, used only by `e2e-parallel-inplace-upgrade`. |
 | `hypershift-presubmit/parallel` | The subset run from HyperShift PRs; see [HyperShift v2 Checks](hypershift-v2-presubmit.md). |
 | `expect-failure` | Tests that reproduce a known, tracked bug. They are kept out of every other suite. |

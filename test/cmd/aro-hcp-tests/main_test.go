@@ -333,8 +333,7 @@ func TestSuiteConcurrencyMetadata(t *testing.T) {
 		"integration/parallel":  24,
 		"stage/parallel":        34,
 		"prod/parallel":         19,
-		"dev-cd-check/parallel": 20, "rp-api-compat-all/parallel": 24,
-		"rp-api-compat-all/parallel/slow": 24, "hypershift-presubmit/parallel": 24,
+		"dev-cd-check/parallel": 20, "rp-api-compat-all/parallel": 24, "hypershift-presubmit/parallel": 24,
 		"expect-failure":   24,
 		"upgrade/in-place": baseline["upgrade/in-place"].Parallelism,
 	}
@@ -505,7 +504,6 @@ func TestSuiteConcurrencyUsesActualRunner(t *testing.T) {
 		{name: "leased pool still limits demand", suite: "stage/parallel", parallelism: 34, env: "100", explicit: "100", pooled: true, demand: 1, want: 75},
 		{name: "upgrade explicit respects suite cap", suite: "upgrade/in-place", parallelism: 20, explicit: "100", want: 20},
 		{name: "dev CD environment override", suite: "dev-cd-check/parallel", parallelism: 20, env: "60", want: 60},
-		{name: "RP API explicit cap", suite: "rp-api-compat-all/parallel/slow", parallelism: 24, env: "60", explicit: "100", want: 60},
 		{name: "hypershift original default", suite: "hypershift-presubmit/parallel", parallelism: 24, want: 24},
 		{name: "unlisted future suite", suite: "future/specialized", parallelism: 3, explicit: "20", want: 3},
 		{name: "positive environment boundary", suite: "prod/parallel", parallelism: 19, env: "1", want: 1},
@@ -516,7 +514,6 @@ func TestSuiteConcurrencyUsesActualRunner(t *testing.T) {
 		{name: "user override beats acquired default", suite: "integration/parallel", acquired: true, env: "4", want: 4},
 		{name: "low lease dev CD default", suite: "dev-cd-check/parallel", acquired: true, env: "unset", want: 20},
 		{name: "low lease RP API default", suite: "rp-api-compat-all/parallel", acquired: true, env: "unset", want: 2},
-		{name: "low lease RP API slow default", suite: "rp-api-compat-all/parallel/slow", acquired: true, env: "unset", want: 2},
 		{name: "low lease hypershift default", suite: "hypershift-presubmit/parallel", acquired: true, env: "unset", want: 2},
 		{name: "large lease RP API default", suite: "rp-api-compat-all/parallel", env: "unset", explicit: "100", want: 75},
 	} {
@@ -892,7 +889,6 @@ func TestExpectFailureSuiteSelection(t *testing.T) {
 		{"prod/parallel", []string{labels.RequireNothing[0]}},
 		{"dev-cd-check/parallel", []string{labels.AroRpApiCompatible[0], labels.Positive[0]}},
 		{"rp-api-compat-all/parallel", []string{labels.AroRpApiCompatible[0]}},
-		{"rp-api-compat-all/parallel/slow", []string{labels.AroRpApiCompatible[0], labels.Slow[0]}},
 		{"hypershift-presubmit/parallel", []string{labels.HypershiftPresubmit[0]}},
 		{"upgrade/in-place", []string{labels.UpgradeInPlace[0]}},
 	}

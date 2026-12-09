@@ -24,14 +24,6 @@ import (
 	"github.com/Azure/ARO-HCP/test/util/labels"
 )
 
-func fastTestsOnly(query string) string {
-	return fmt.Sprintf("(%s) && !labels.exists(l, l==\"%s\")", query, labels.Slow[0])
-}
-
-func slowTestsOnly(query string) string {
-	return fmt.Sprintf("(%s) && labels.exists(l, l==\"%s\")", query, labels.Slow[0])
-}
-
 func hypershiftPresubmitTestsOnly(query string) string {
 	return fmt.Sprintf("(%s) && labels.exists(l, l==\"%s\")", query, labels.HypershiftPresubmit[0])
 }
@@ -108,15 +100,7 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 	rpApiCompatTestTimeout := 150 * time.Minute
 	ext.AddSuite(e.Suite{
 		Name:       "rp-api-compat-all/parallel",
-		Qualifiers: []string{fastTestsOnly(rpApiCompatBaseQualifier)},
-		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
-		Parallelism:   workers.resolve(24, true),
-		TestTimeout:   &rpApiCompatTestTimeout,
-		ResourcePools: miPools,
-	})
-	ext.AddSuite(e.Suite{
-		Name:       "rp-api-compat-all/parallel/slow",
-		Qualifiers: []string{slowTestsOnly(rpApiCompatBaseQualifier)},
+		Qualifiers: []string{rpApiCompatBaseQualifier},
 		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
 		Parallelism:   workers.resolve(24, true),
 		TestTimeout:   &rpApiCompatTestTimeout,
