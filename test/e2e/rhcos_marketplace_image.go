@@ -84,6 +84,9 @@ var _ = Describe("Customer", func() {
 			clusterParams := framework.NewDefaultClusterParams20260901()
 			clusterParams.ClusterName = customerClusterName
 			nodePoolVersion, err := resolveNodePoolTestVersion(ctx, clusterParams.ChannelGroup, "5.0", 0)
+			if framework.IsVersionNotFoundError(err) || framework.IsIncompatibleNightlyVersionError(err) {
+				Skip(fmt.Sprintf("no usable 5.0 install version in the %s channel group: %v", clusterParams.ChannelGroup, err))
+			}
 			Expect(err).NotTo(HaveOccurred(), "failed to get latest 5.0 install version")
 			if nodePoolVersion == "" {
 				Skip(fmt.Sprintf("no 5.0 install version available in the %s channel group", clusterParams.ChannelGroup))
