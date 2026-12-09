@@ -1117,12 +1117,18 @@ func TestUnknownMergeRepublishes(t *testing.T) {
 
 // TestRetireClosesOwnedProposal covers retiring only the branch's own proposal.
 func TestRetireClosesOwnedProposal(t *testing.T) {
-	input := Input{Actor: "bot", Branch: "bot/image-updater-add-ons", Marker: "<!-- marker -->"}
+	input := Input{Repo: "Azure/ARO-HCP", Base: "main", HeadRepo: "Azure/ARO-HCP", Actor: "bot", Branch: "bot/image-updater-add-ons", Marker: "<!-- marker -->"}
+	owned := func(number int) githublib.PullRequest {
+		return githublib.PullRequest{Number: number, Author: input.Actor, HeadRepo: input.HeadRepo, HeadRef: input.Branch, BaseRepo: input.Repo, BaseRef: input.Base, Body: input.Marker}
+	}
 	publisher := &fakePublisher{open: []githublib.PullRequest{
-		{Number: 1, Author: "bot", HeadRef: input.Branch, Body: input.Marker},
-		{Number: 2, Author: "other", HeadRef: input.Branch, Body: input.Marker},
-		{Number: 3, Author: "bot", HeadRef: "bot/other", Body: input.Marker},
-		{Number: 4, Author: "bot", HeadRef: input.Branch, Body: "no marker"},
+		owned(1),
+		func() githublib.PullRequest { p := owned(2); p.Author = "other"; return p }(),
+		func() githublib.PullRequest { p := owned(3); p.HeadRef = "bot/other"; return p }(),
+		func() githublib.PullRequest { p := owned(4); p.HeadRepo = "someone/ARO-HCP"; return p }(),
+		func() githublib.PullRequest { p := owned(5); p.BaseRepo = "someone/ARO-HCP"; return p }(),
+		func() githublib.PullRequest { p := owned(6); p.BaseRef = "release"; return p }(),
+		func() githublib.PullRequest { p := owned(7); p.Body = "prefix " + input.Marker; return p }(),
 	}}
 	closed, err := retire(context.Background(), publisher, input)
 	if err != nil || !closed {

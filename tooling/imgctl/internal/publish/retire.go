@@ -15,7 +15,6 @@
 package publish
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 )
@@ -44,7 +43,10 @@ func retire(ctx context.Context, publisher Publisher, input Input) (bool, error)
 	}
 	closed := false
 	for _, proposal := range open {
-		if proposal.Author != input.Actor || proposal.HeadRef != input.Branch || !bytes.Contains([]byte(proposal.Body), []byte(input.Marker)) {
+		if proposal.Author != input.Actor || proposal.HeadRepo != input.HeadRepo || proposal.HeadRef != input.Branch {
+			continue
+		}
+		if proposal.BaseRepo != input.Repo || proposal.BaseRef != input.Base || !hasMarker(proposal.Body, input.Marker) {
 			continue
 		}
 		if err := publisher.ClosePullRequest(ctx, proposal.Number); err != nil {
