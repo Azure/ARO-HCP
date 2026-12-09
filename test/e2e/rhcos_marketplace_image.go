@@ -54,9 +54,11 @@ func isUnrecognizedExperimentalTagError(err error) bool {
 
 var _ = Describe("Customer", func() {
 	// The marketplace-image experimental tag is rejected by any RP that predates
-	// it. Skip until the frontend change has had time to reach every environment
-	// including prod, then start failing so the skip cannot go stale unnoticed.
-	timeBombDeadline := framework.Must(time.Parse(time.RFC3339, "2026-09-24T00:00:00Z"))
+	// it, and the v20260901preview API must be deployed. Both roll out after this
+	// change merges, so skip until then and fail after the grace period so a stale
+	// skip cannot hide a broken rollout.
+	const rolloutDeadline = "2027-01-31T00:00:00Z"
+	timeBombDeadline := framework.Must(time.Parse(time.RFC3339, rolloutDeadline))
 
 	It("should be able to create a 5.0 cluster with RHCOS marketplace image nodepools",
 		labels.RequireNothing,
@@ -65,13 +67,7 @@ var _ = Describe("Customer", func() {
 		labels.AroRpApiCompatible,
 		labels.MIContainers(1),
 		func(ctx context.Context) {
-			const (
-				customerClusterName = "rhcos-mp-cluster"
-				rhel9X64URN         = "azureopenshift:aro4:aro_5-0_x64_gen2:9.8.20260428"
-				rhel10X64URN        = "azureopenshift:aro4:aro_5-0_x64_gen2:10.2.20260423"
-				rhel9ARM64URN       = "azureopenshift:aro4:aro_5-0_arm_gen2:9.8.20260428"
-				rhel10ARM64URN      = "azureopenshift:aro4:aro_5-0_arm_gen2:10.2.20260423"
-			)
+			const customerClusterName = "rhcos-mp-cluster"
 
 			tc := framework.NewTestContext()
 
@@ -118,7 +114,10 @@ var _ = Describe("Customer", func() {
 				framework.ClusterCreationTimeout,
 			)
 			if framework.IsAPINotDeployedError(err) {
-				Skip("v20260901preview API not deployed yet, skipping")
+				if time.Now().Before(timeBombDeadline) {
+					Skip(fmt.Sprintf("v20260901preview API not deployed yet; skipping until %s", timeBombDeadline.Format(time.RFC3339)))
+				}
+				Fail(fmt.Sprintf("v20260901preview API still not deployed as of %s deadline", timeBombDeadline.Format(time.RFC3339)))
 			}
 			Expect(err).NotTo(HaveOccurred(), "failed to create HCP cluster %q", customerClusterName)
 
@@ -129,6 +128,23 @@ var _ = Describe("Customer", func() {
 			arm64VMSize, err := tc.SelectVMSize(ctx, framework.ARM64NodePoolVMSizeSelector())
 			Expect(err).NotTo(HaveOccurred(), "failed to find ARM64 VM size")
 
+			By("creating the default node pool without an image override")
+			defaultParams := framework.NewDefaultNodePoolParams20260901()
+			defaultParams.ClusterName = customerClusterName
+			defaultParams.NodePoolName = "default-np"
+			defaultParams.Replicas = int32(1)
+			defaultParams.OpenshiftVersionId = nodePoolVersion
+			defaultParams.ChannelGroup = clusterParams.ChannelGroup
+			err = tc.CreateNodePoolFromParam20260901(ctx,
+				GinkgoLogr,
+				*resourceGroup.Name,
+				managedResourceGroupName,
+				customerClusterName,
+				defaultParams,
+				framework.NodePoolCreationTimeout,
+			)
+			Expect(err).NotTo(HaveOccurred(), "failed to create the default node pool")
+
 			type npSpec struct {
 				name              string
 				vmSize            string
@@ -136,17 +152,15 @@ var _ = Describe("Customer", func() {
 				expectedRHELMajor string
 			}
 			nodePoolSpecs := []npSpec{
-				{name: "rhel9-x64", vmSize: x64VMSize, urn: rhel9X64URN, expectedRHELMajor: "9"},
-				{name: "rhel10-x64", vmSize: x64VMSize, urn: rhel10X64URN, expectedRHELMajor: "10"},
-				{name: "rhel9-arm64", vmSize: arm64VMSize, urn: rhel9ARM64URN, expectedRHELMajor: "9"},
-				{name: "rhel10-arm64", vmSize: arm64VMSize, urn: rhel10ARM64URN, expectedRHELMajor: "10"},
+				{name: "rhel9-x64", vmSize: x64VMSize, urn: "azureopenshift:aro4:aro_5-0_x64_gen2:9.8.20260428", expectedRHELMajor: "9"},
+				{name: "rhel10-x64", vmSize: x64VMSize, urn: "azureopenshift:aro4:aro_5-0_x64_gen2:10.2.20260423", expectedRHELMajor: "10"},
+				{name: "rhel9-arm64", vmSize: arm64VMSize, urn: "azureopenshift:aro4:aro_5-0_arm_gen2:9.8.20260428", expectedRHELMajor: "9"},
+				{name: "rhel10-arm64", vmSize: arm64VMSize, urn: "azureopenshift:aro4:aro_5-0_arm_gen2:10.2.20260423", expectedRHELMajor: "10"},
 			}
 
-			allSpecs := append([]npSpec{{name: "default-np", vmSize: "", urn: "", expectedRHELMajor: ""}}, nodePoolSpecs...)
-
-			By(fmt.Sprintf("creating all %d nodepools in parallel with version %s", len(allSpecs), nodePoolVersion))
+			By(fmt.Sprintf("creating %d marketplace image nodepools in parallel with version %s", len(nodePoolSpecs), nodePoolVersion))
 			var wg errgroup.Group
-			for _, spec := range allSpecs {
+			for _, spec := range nodePoolSpecs {
 				spec := spec
 				wg.Go(func() error {
 					params := framework.NewDefaultNodePoolParams20260901()
@@ -154,12 +168,9 @@ var _ = Describe("Customer", func() {
 					params.NodePoolName = spec.name
 					params.Replicas = int32(1)
 					params.OpenshiftVersionId = nodePoolVersion
-					if spec.vmSize != "" {
-						params.VMSize = spec.vmSize
-					}
-					if spec.urn != "" {
-						params.Tags[metadataapi.TagNodePoolMarketplaceImage] = to.Ptr(spec.urn)
-					}
+					params.ChannelGroup = clusterParams.ChannelGroup
+					params.VMSize = spec.vmSize
+					params.Tags[metadataapi.TagNodePoolMarketplaceImage] = to.Ptr(spec.urn)
 
 					if err := tc.CreateNodePoolFromParam20260901(ctx,
 						GinkgoLogr,

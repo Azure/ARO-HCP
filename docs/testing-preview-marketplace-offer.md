@@ -60,22 +60,14 @@ The frontend parses the URN and forwards it to Clusters Service as the `image` f
 
 ### Validation
 
-The following validations are performed:
-
-1. **Synchronous (at request time):** All four fields must be provided together, and
-   each must not exceed its maximum length:
-   - `publisher` — at most 128 characters
-   - `offer` — at most 64 characters
-   - `sku` — at most 64 characters
-   - `version` — at most 32 characters
-
-   The publisher/offer/sku limits are the [published Azure Compute Gallery image
-   definition identifier limits](https://learn.microsoft.com/en-us/azure/virtual-machines/troubleshooting-shared-images#creating-or-modifying-image-definitions)
-   (128/64/64), which Azure recommends matching to the originating Marketplace image.
-   Azure does not publish a character limit for `version`; the
-   [documented format](https://learn.microsoft.com/en-us/azure/virtual-machines/image-version#prerequisites)
-   is `Major.Minor.Patch` with each segment a 32-bit integer, from which the 32-character
-   bound is derived (three 10-digit segments plus two separators).
+1. **Synchronous (at request time):** admission accepts the tag only on node pool
+   creation, requires the `ExperimentalReleaseFeatures` AFEC, and requires the value to
+   have exactly four non-empty colon-separated segments. It does not enforce per-field
+   character limits; those are the Azure Compute Gallery
+   [image definition identifier limits](https://learn.microsoft.com/en-us/azure/virtual-machines/troubleshooting-shared-images#creating-or-modifying-image-definitions)
+   (publisher 128, offer 64, sku 64) and the
+   [image version format](https://learn.microsoft.com/en-us/azure/virtual-machines/image-version#prerequisites),
+   which surface as a Clusters Service error rather than an admission rejection.
 2. **Inflight (async via worker):**
    - The image must exist and be accessible in the cluster's Azure region.
    - The image architecture must match the VM size architecture (ARM64 vs x64).
@@ -128,7 +120,7 @@ storageProfile: {
 
 ### 2. Deploy
 
-A sample Bicep template that creates a self-contained VM with networking and boot diagnostics is available at `dev-infrastructure/templates/test-marketplace-vm.bicep` (or can be created from this example).
+This repository does not ship a VM deployment template. Provide your own Bicep/ARM template that creates the VM with networking and boot diagnostics, using the `imageReference` above.
 
 ```bash
 # Create a resource group
