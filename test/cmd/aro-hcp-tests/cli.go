@@ -19,10 +19,8 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/signal"
 	"strconv"
 	"strings"
-	"syscall"
 
 	_ "github.com/Azure/ARO-HCP/test/e2e"
 
@@ -31,7 +29,6 @@ import (
 
 	"github.com/openshift-eng/openshift-tests-extension/pkg/cmd"
 	e "github.com/openshift-eng/openshift-tests-extension/pkg/extension"
-	et "github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 	g "github.com/openshift-eng/openshift-tests-extension/pkg/ginkgo"
 
 	// If using ginkgo, import your tests here
@@ -94,18 +91,8 @@ func hasExpectFailureLabel(specLabels []string) bool {
 	return false
 }
 
-// miPoolInitializer wires the parent-side MI container pool into the specs
-// run-suite is about to run. registerMIPool is the production implementation.
-type miPoolInitializer func(ctx context.Context, specs et.ExtensionTestSpecs) error
-
 // Build the CLI with registration-time concurrency defaults and lazy extension specs.
 func setupCli() (*cobra.Command, error) {
-	return setupCliWithMIPool(registerMIPool)
-}
-
-// setupCliWithMIPool is setupCli with the MI pool initializer injected, so
-// tests can observe when run-suite reaches pool setup without Azure access.
-func setupCliWithMIPool(initMIPool miPoolInitializer) (*cobra.Command, error) {
 	containerCount, containerCountSource := parseMIContainerCount()
 	acquired := 0
 	if containerCountSource == leaseenv.MSIContainers {
@@ -119,15 +106,10 @@ func setupCliWithMIPool(initMIPool miPoolInitializer) (*cobra.Command, error) {
 	// Extension registry
 	registry := e.NewRegistry()
 
-	// Set by initializeSuites, read by the run-suite MI pool hook that runs
-	// after it.
-	var pooledIdentitiesEnabled bool
-
 	initializeSuites := func(*cobra.Command, []string) error {
 		configureGomegaFormatting()
 		pooledIdentitiesRaw := strings.TrimSpace(os.Getenv(framework.UsePooledIdentitiesEnvvar))
-		var err error
-		pooledIdentitiesEnabled, err = strconv.ParseBool(pooledIdentitiesRaw)
+		pooledIdentitiesEnabled, err := strconv.ParseBool(pooledIdentitiesRaw)
 		if err != nil && pooledIdentitiesRaw != "" {
 			fmt.Fprintf(os.Stderr, "WARNING: %s=%q is not a valid boolean, treating as false\n", framework.UsePooledIdentitiesEnvvar, pooledIdentitiesRaw)
 		}
@@ -295,13 +277,7 @@ func setupCliWithMIPool(initMIPool miPoolInitializer) (*cobra.Command, error) {
 		case "run-suite":
 			hooks.BeforePersistent = []commandHook{bindJobFlags(c), initializeSuites}
 			hooks.BeforePersistentLocal = []commandHook{configureScheduler}
-			// Pool setup sweeps Azure, so it runs only after
-			// configureSuiteConcurrency has validated the component and suite:
-			// a typo must fail fast and must not be masked by an Azure error.
-			hooks.AfterPreRun = []commandHook{
-				configureSuiteConcurrency(registry),
-				setupMIPool(registry, func() bool { return pooledIdentitiesEnabled }, initMIPool),
-			}
+			hooks.AfterPreRun = []commandHook{configureSuiteConcurrency(registry)}
 		case "run-test":
 			hooks.BeforePersistent = []commandHook{bindJobFlags(c), initializeSuites}
 			hooks.BeforePersistentLocal = []commandHook{configureScheduler}
@@ -326,31 +302,4 @@ func setupCliWithMIPool(initMIPool miPoolInitializer) (*cobra.Command, error) {
 	root.AddCommand(metadataapi.Must(slotmanager.NewCommand()))
 	root.AddCommand(infra.NewCommand())
 	return root, nil
-}
-
-// setupMIPool returns the run-suite hook that wires the parent-side MI pool
-// into the selected component's specs when pooled identities are enabled.
-func setupMIPool(registry *e.Registry, enabled func() bool, initMIPool miPoolInitializer) commandHook {
-	return func(c *cobra.Command, _ []string) error {
-		if !enabled() {
-			return nil
-		}
-		component, err := c.Flags().GetString("component")
-		if err != nil {
-			return fmt.Errorf("reading run-suite --component: %w", err)
-		}
-		ext := registry.Get(component)
-		if ext == nil {
-			return fmt.Errorf("component not found: %s", component)
-		}
-		// Let an interrupt abort the startup sweep. registerMIPool detaches
-		// the per-test cleanup it installs from this cancellation, so the
-		// parent can still release containers during run-suite's
-		// post-interrupt grace period.
-		ctx, stop := signal.NotifyContext(c.Context(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		// run-suite filters ext.GetSpecs() into the suite's specs without
-		// copying the spec structs, so hooks wired here reach the specs it runs.
-		return initMIPool(ctx, ext.GetSpecs())
-	}
 }
