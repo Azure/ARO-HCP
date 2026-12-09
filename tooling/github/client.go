@@ -234,6 +234,39 @@ func (c *Client) comments(ctx context.Context, number int) ([]*gh.IssueComment, 
 	return items, nil
 }
 
+// ClosePullRequest closes the selected proposal after revalidating its identity.
+func (c *Client) ClosePullRequest(ctx context.Context, expected PullRequest, marker string) error {
+	if expected.Number <= 0 {
+		return fmt.Errorf("invalid pull request number")
+	}
+	if c.actor == "" {
+		return fmt.Errorf("closing a proposal requires a bound actor")
+	}
+	if marker == "" {
+		return fmt.Errorf("closing a proposal requires an ownership marker")
+	}
+	if expected.Author != c.actor {
+		return fmt.Errorf("proposal author differs: %w", ErrConflict)
+	}
+	p, err := c.PullRequest(ctx, expected.Number)
+	if err != nil {
+		return err
+	}
+	if p.Author != c.actor || p.Author != expected.Author ||
+		p.HeadRepo != expected.HeadRepo || p.HeadRef != expected.HeadRef || p.HeadSHA != expected.HeadSHA ||
+		p.BaseRepo != expected.BaseRepo || p.BaseRef != expected.BaseRef || !hasMarker(p.Body, marker) {
+		return fmt.Errorf("proposal identity changed: %w", ErrConflict)
+	}
+	if p.State == "closed" {
+		return nil
+	}
+	state := "closed"
+	if _, _, err := c.writer.PullRequests.Edit(ctx, c.owner, c.repo, expected.Number, &gh.PullRequest{State: &state}); err != nil {
+		return fmt.Errorf("close pull request %d: %w", expected.Number, err)
+	}
+	return nil
+}
+
 // Snapshot collects every evidence page, retains commit attribution and rechecks identity after collection.
 func (c *Client) Snapshot(ctx context.Context, number int, expectedHead string) (Snapshot, error) {
 	p, err := c.boundPull(ctx, number, expectedHead)
