@@ -73,6 +73,7 @@ type fakePublisher struct {
 	err          error
 	called       bool
 	retired      bool
+	retireErr    error
 	retireCalled bool
 	retireInput  publish.Input
 }
@@ -81,7 +82,7 @@ type fakePublisher struct {
 func (p *fakePublisher) Retire(_ context.Context, input publish.Input) (bool, error) {
 	p.retireCalled = true
 	p.retireInput = input
-	return p.retired, nil
+	return p.retired, p.retireErr
 }
 
 func (p *fakePublisher) Publish(_ context.Context, input publish.Input) (string, Outcome, error) {
@@ -375,5 +376,30 @@ func TestRunReportsUnchangedBranch(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(request.ArtifactDir, name)); err != nil {
 			t.Fatalf("unchanged bundle did not write %s: %v", name, err)
 		}
+	}
+}
+
+// TestRunDoesNotRetireOnDryRun covers a dry no-change run.
+func TestRunDoesNotRetireOnDryRun(t *testing.T) {
+	request := testRequest(t)
+	request.DryRun = true
+	git, updater, renderer, publisher := testDeps()
+	git.changes = nil
+	if _, err := Run(context.Background(), request, depsFor(git, updater, renderer, publisher)); err != nil {
+		t.Fatalf("Run returned an error: %v", err)
+	}
+	if publisher.retireCalled {
+		t.Fatalf("dry run retired a proposal")
+	}
+}
+
+// TestRunPropagatesRetirementError covers a failed retirement.
+func TestRunPropagatesRetirementError(t *testing.T) {
+	request := testRequest(t)
+	git, updater, renderer, publisher := testDeps()
+	git.changes = nil
+	publisher.retireErr = errors.New("retire failed")
+	if _, err := Run(context.Background(), request, depsFor(git, updater, renderer, publisher)); err == nil {
+		t.Fatalf("retirement error was discarded")
 	}
 }
