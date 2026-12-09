@@ -336,6 +336,33 @@ resource kubeApplier 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01
         for: 'PT15M'
         severity: severityCeiling > 0 ? max(3, severityCeiling) : 3
       }
+      {
+        actions: [
+          for g in actionGroups: {
+            actionGroupId: g
+            actionProperties: {
+              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.CorrelationId': '#$.annotations.correlationId#'
+            }
+          }
+        ]
+        alert: 'KubeApplierApplyDesireStuck'
+        enabled: true
+        labels: {
+          component: 'kube-applier'
+          severity: 'warning'
+        }
+        annotations: {
+          correlationId: 'KubeApplierApplyDesireStuck/{{ $labels.cluster }}/{{ $labels.reason }}'
+          description: 'kube-applier on cluster {{ $labels.cluster }} has an ApplyDesire that has not been successfully applied for more than 10 minutes (reason: {{ $labels.reason }}). The target is not converging and any operation waiting on it will miss its deadline. Locate the desire via kube-applier "apply desire stuck" log lines (target name and namespace), then inspect its status.conditions for what the kube-apiserver is rejecting.'
+          info: 'kube-applier on cluster {{ $labels.cluster }} has an ApplyDesire that has not been successfully applied for more than 10 minutes (reason: {{ $labels.reason }}). The target is not converging and any operation waiting on it will miss its deadline. Locate the desire via kube-applier "apply desire stuck" log lines (target name and namespace), then inspect its status.conditions for what the kube-apiserver is rejecting.'
+          runbook_url: 'TBD'
+          summary: 'kube-applier on cluster {{ $labels.cluster }} has an ApplyDesire stuck for more than 10 minutes ({{ $labels.reason }})'
+          title: 'kube-applier on cluster {{ $labels.cluster }} has an ApplyDesire stuck for more than 10 minutes ({{ $labels.reason }})'
+        }
+        expression: 'max by (cluster, namespace, reason, region) (kube_applier_apply_desire_stuck_max_age_seconds) > 600'
+        severity: severityCeiling > 0 ? max(3, severityCeiling) : 3
+      }
     ]
     scopes: [
       azureMonitoring
