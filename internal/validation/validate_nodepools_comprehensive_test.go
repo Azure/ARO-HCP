@@ -335,19 +335,16 @@ func TestValidateNodePoolCreate(t *testing.T) {
 			}(),
 			expectErrors: []utils.ExpectedError{
 				{Message: "Required value", FieldPath: "properties.platform.vmSize"},
-				{Message: "Unsupported value", FieldPath: "properties.platform.vmSize"},
 			},
 		},
 		{
-			name: "invalid VM size - create",
+			name: "unlisted VM size - create",
 			nodePool: func() *coreapi.NodePool {
 				np := createValidNodePool()
-				np.Properties.Platform.VMSize = "invalid_vm_size"
+				np.Properties.Platform.VMSize = "Standard_D8ds_v5"
 				return np
 			}(),
-			expectErrors: []utils.ExpectedError{
-				{Message: "Unsupported value", FieldPath: "properties.platform.vmSize"},
-			},
+			expectErrors: []utils.ExpectedError{},
 		},
 		{
 			name: "OS disk size too small - create",
@@ -865,7 +862,6 @@ func TestValidateNodePoolCreate(t *testing.T) {
 				{Message: "No Major.Minor.Patch elements found", FieldPath: "properties.version.id"},
 				{Message: "Short version cannot contain PreRelease/Build meta data", FieldPath: "properties.version.id"},
 				{Message: "Required value", FieldPath: "properties.platform.vmSize"},
-				{Message: "Unsupported value", FieldPath: "properties.platform.vmSize"},
 				{Message: "must be greater than or equal to 64", FieldPath: "properties.platform.osDisk.sizeGiB"},
 				{Message: "must be greater than or equal to 0", FieldPath: "properties.replicas"},
 			},

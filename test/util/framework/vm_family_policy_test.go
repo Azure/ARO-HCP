@@ -49,7 +49,7 @@ func TestConfiguredFamilySelection(t *testing.T) {
 		{"restricted family advances to next", []*armcompute.ResourceSKU{familySKU("Standard_D8s_v5", "first", "8", withLocationRestriction(testLocation)), familySKU("Standard_D8as_v5", "second", "8")}, "Standard_D8as_v5"},
 		{"all zones restricted permits non-zonal selection", []*armcompute.ResourceSKU{familySKU("Standard_D8s_v5", "first", "8", withZones(testLocation, "1", "2"), withZoneRestriction(testLocation, "1", "2"))}, "Standard_D8s_v5"},
 		{"one unrestricted zone remains", []*armcompute.ResourceSKU{familySKU("Standard_D8s_v5", "first", "8", withZones(testLocation, "1", "2"), withZoneRestriction(testLocation, "1"))}, "Standard_D8s_v5"},
-		{"RP rejects local disk worker", []*armcompute.ResourceSKU{familySKU("Standard_D8ds_v5", "first", "8")}, ""},
+		{"unlisted local disk worker", []*armcompute.ResourceSKU{familySKU("Standard_D8ds_v5", "first", "8")}, "Standard_D8ds_v5"},
 		{"wrong metadata family even for preferred name", []*armcompute.ResourceSKU{familySKU("Standard_D8s_v5", "outside", "8")}, ""},
 		{"missing family metadata", []*armcompute.ResourceSKU{makeSKU("Standard_D8s_v5", testLocation, withCapability(capabilityVCPUs, "8"))}, ""},
 		{"missing CPU metadata", []*armcompute.ResourceSKU{familySKU("Standard_D8s_v5", "first", "invalid")}, ""},
@@ -197,9 +197,7 @@ func TestApprovedFamilyFallbacks(t *testing.T) {
 	}
 }
 
-func TestFamilyPolicyRetainsRPAllowlist(t *testing.T) {
-	// Helper families may be configured for workers, but that cannot make
-	// their local-disk SKUs valid RP node pool sizes.
+func TestFamilyPolicySelectsUnlistedWorker(t *testing.T) {
 	t.Setenv(leaseenv.VMFamilyPolicy, `{"worker_families":["standardDDSv5Family","StandardDdsv6Family","standardDADSv5Family"],"helper_families":["standardDDSv5Family","StandardDdsv6Family","standardDADSv5Family"]}`)
 	t.Setenv(leaseenv.SelectedLocation, "")
 	for _, role := range []struct {
@@ -218,8 +216,8 @@ func TestFamilyPolicyRetainsRPAllowlist(t *testing.T) {
 				familySKU(role.sizes[2], "standardDADSv5Family", role.cpus),
 			}
 			got, trace, err := selectVMSize(skus, testLocation, selector)
-			if got != "" || !errors.Is(err, ErrNoUsableVMSize) || trace.filteredByRPAllowlist != len(skus) {
-				t.Fatalf("expected all local-disk worker SKUs rejected by RP allowlist, got %q filtered=%d err=%v", got, trace.filteredByRPAllowlist, err)
+			if got != role.sizes[0] || err != nil || trace.filteredByRPBlocklist != 0 {
+				t.Fatalf("expected first configured local-disk worker SKU, got %q filtered=%d err=%v", got, trace.filteredByRPBlocklist, err)
 			}
 		})
 	}

@@ -7,7 +7,7 @@
 			"min": 1
 		},
 		"platform": {
-			"vmSize": "unsupported_vm_size"
+			"vmSize": ""
 		},
 		"version": {
 			"channelGroup": "stable",

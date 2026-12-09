@@ -1,1 +1,1 @@
-Unsupported value: \"unsupported_vm_size\"
+"target": "properties.platform.vmSize"

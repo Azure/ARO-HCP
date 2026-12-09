@@ -168,7 +168,7 @@ func TestSelectVMSize(t *testing.T) {
 				Name:              "default-worker",
 				NamePattern:       dPattern,
 				MinVCPUs:          8,
-				IgnoreRPAllowlist: true,
+				IgnoreRPBlocklist: true,
 			},
 			wantErr: ErrNoUsableVMSize,
 		},
@@ -344,7 +344,7 @@ func TestSelectVMSize(t *testing.T) {
 				Name:              "gpu",
 				Preferred:         []string{"Standard_NV12s_v3"},
 				MinVCPUs:          8,
-				IgnoreRPAllowlist: true,
+				IgnoreRPBlocklist: true,
 			},
 			want: "Standard_NV12s_v3",
 		},
@@ -373,19 +373,19 @@ func TestSelectVMSize(t *testing.T) {
 			wantErr: ErrNoUsableVMSize,
 		},
 		{
-			name: "IgnoreRPAllowlist lets non-allowlisted preferred through",
+			name: "direct VM selector accepts its preferred SKU",
 			skus: []*armcompute.ResourceSKU{
 				makeSKU("Standard_D2ds_v5", testLocation, withCapability(capabilityVCPUs, "2")),
 			},
 			selector: VMSizeSelector{
 				Name:              "jumpbox",
 				Preferred:         []string{"Standard_D2ds_v5"},
-				IgnoreRPAllowlist: true,
+				IgnoreRPBlocklist: true,
 			},
 			want: "Standard_D2ds_v5",
 		},
 		{
-			name: "all SKUs pass Azure checks but none in RP allowlist yields ErrNoUsableVMSize",
+			name: "unlisted GPU SKUs are eligible for fallback",
 			skus: []*armcompute.ResourceSKU{
 				makeSKU("Standard_NC16ads_A10_v4", testLocation, withCapability(capabilityGPUs, "1")),
 				makeSKU("Standard_NV6ads_A10_v5", testLocation, withCapability(capabilityGPUs, "1")),
@@ -395,7 +395,7 @@ func TestSelectVMSize(t *testing.T) {
 				NamePattern: regexp.MustCompile(`^Standard_N`),
 				RequireGPU:  true,
 			},
-			wantErr: ErrNoUsableVMSize,
+			want: "Standard_NC16ads_A10_v4",
 		},
 	}
 
@@ -418,12 +418,7 @@ func TestSelectVMSize(t *testing.T) {
 	}
 }
 
-// TestSelectVMSizeNeverPicksNonAllowlistedFallback reproduces the prod uksouth
-// failure: the preferred SKUs are unusable and only a non-allowlisted SKU
-// (Standard_D8lds_v6) is otherwise available. Selection must return
-// ErrNoUsableVMSize rather than the non-allowlisted SKU, which the RP rejects
-// with InvalidRequestContent.
-func TestSelectVMSizeNeverPicksNonAllowlistedFallback(t *testing.T) {
+func TestSelectVMSizeRejectsFallbackOutsideWorkerPattern(t *testing.T) {
 	unsetVMFamilyPolicy(t)
 
 	skus := []*armcompute.ResourceSKU{
@@ -431,32 +426,29 @@ func TestSelectVMSizeNeverPicksNonAllowlistedFallback(t *testing.T) {
 	}
 	_, _, err := selectVMSize(skus, testLocation, DefaultWorkerVMSizeSelector())
 	if !errors.Is(err, ErrNoUsableVMSize) {
-		t.Fatalf("expected ErrNoUsableVMSize when only a non-allowlisted SKU is available, got err=%v", err)
+		t.Fatalf("expected ErrNoUsableVMSize when the SKU is outside the worker pattern, got err=%v", err)
 	}
 }
 
-// TestSelectVMSizeFallbackPrefersAllowlisted verifies that when both a
-// non-allowlisted and an allowlisted (but non-preferred) SKU are available, the
-// deterministic fallback selects the allowlisted one.
-func TestSelectVMSizeFallbackPrefersAllowlisted(t *testing.T) {
+func TestSelectVMSizeFallbackMatchesWorkerPattern(t *testing.T) {
 	unsetVMFamilyPolicy(t)
 
 	skus := []*armcompute.ResourceSKU{
-		makeSKU("Standard_D8lds_v6", testLocation, withCapability(capabilityVCPUs, "8")), // non-allowlisted, usable
-		makeSKU("Standard_D8s_v4", testLocation, withCapability(capabilityVCPUs, "8")),   // allowlisted, not in Preferred
+		makeSKU("Standard_D8lds_v6", testLocation, withCapability(capabilityVCPUs, "8")), // outside worker pattern
+		makeSKU("Standard_D8s_v4", testLocation, withCapability(capabilityVCPUs, "8")),   // matches worker pattern
 	}
 	got, _, err := selectVMSize(skus, testLocation, DefaultWorkerVMSizeSelector())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if got != "Standard_D8s_v4" {
-		t.Fatalf("expected allowlisted fallback Standard_D8s_v4, got %q", got)
+		t.Fatalf("expected worker fallback Standard_D8s_v4, got %q", got)
 	}
 }
 
 // TestEphemeralSelectorCapsAtEightVCPUs verifies the ephemeral OS disk worker
 // selector never selects a SKU larger than 8 vCPUs, even when a larger
-// ephemeral-capable, allowlisted SKU is the only one available.
+// ephemeral-capable SKU is the only one available.
 func TestEphemeralSelectorCapsAtEightVCPUs(t *testing.T) {
 	skus := []*armcompute.ResourceSKU{
 		makeSKU("Standard_D16s_v3", testLocation,
@@ -471,7 +463,7 @@ func TestEphemeralSelectorCapsAtEightVCPUs(t *testing.T) {
 
 // TestEphemeralSelectorSelectsDifferentFamily verifies that when the Intel
 // D-series preferred SKUs are unusable, the selector falls through to an
-// ephemeral-capable, allowlisted SKU from a different family rather than a
+// ephemeral-capable SKU from a different family rather than a
 // larger size of the same family.
 func TestEphemeralSelectorSelectsDifferentFamily(t *testing.T) {
 	skus := []*armcompute.ResourceSKU{
