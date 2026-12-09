@@ -462,7 +462,7 @@
         "type": "prometheus",
         "uid": "${datasource_hcp}"
       },
-      "description": "Combined backup success & failure rate as a fraction of attempts, broken into Success, Failure, Partial Failure and Validation Failure. Bar segments stack to the total failure rate.",
+      "description": "Combined backup success & failure rate as a fraction of completed backups, broken into Success, Failure, Partial Failure and Validation Failure.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -579,7 +579,7 @@
             "uid": "${datasource_hcp}"
           },
           "editorMode": "code",
-          "expr": "sum(max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) / (sum(max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) > 0)",
+          "expr": "(\n  sum(max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range])))\n  or vector(0)\n)\n/\n(\n  (\n    (sum(max without(prometheus_replica) (increase(velero_hcp_backup_success_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n  ) > 0\n)",
           "format": "time_series",
           "instant": true,
           "legendFormat": "Failure",
@@ -592,7 +592,7 @@
             "uid": "${datasource_hcp}"
           },
           "editorMode": "code",
-          "expr": "sum(max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) / (sum(max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) > 0)",
+          "expr": "(\n  sum(max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range])))\n  or vector(0)\n)\n/\n(\n  (\n    (sum(max without(prometheus_replica) (increase(velero_hcp_backup_success_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n  ) > 0\n)",
           "format": "time_series",
           "instant": true,
           "legendFormat": "Partial Failure",
@@ -605,7 +605,7 @@
             "uid": "${datasource_hcp}"
           },
           "editorMode": "code",
-          "expr": "sum(max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) / (sum(max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) > 0)",
+          "expr": "(\n  sum(max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range])))\n  or vector(0)\n)\n/\n(\n  (\n    (sum(max without(prometheus_replica) (increase(velero_hcp_backup_success_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n  ) > 0\n)",
           "format": "time_series",
           "instant": true,
           "legendFormat": "Validation Failure",
@@ -619,7 +619,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "sum(max without(prometheus_replica) (increase(velero_hcp_backup_success_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) / (sum(max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) > 0)",
+          "expr": "(\n  sum(max without(prometheus_replica) (increase(velero_hcp_backup_success_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range])))\n  or vector(0)\n)\n/\n(\n  (\n    (sum(max without(prometheus_replica) (increase(velero_hcp_backup_success_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n  ) > 0\n)",
           "instant": true,
           "legendFormat": "Success",
           "range": false,
@@ -634,7 +634,7 @@
         "type": "prometheus",
         "uid": "${datasource_hcp}"
       },
-      "description": "Ratio of successful backups to total backup attempts",
+      "description": "Ratio of successful backups to total completed backups (success, failure, partial failure, validation failure)",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -702,9 +702,10 @@
             "uid": "${datasource_hcp}"
           },
           "editorMode": "code",
-          "expr": "sum(max without(prometheus_replica) (increase(velero_hcp_backup_success_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) / (sum(max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) > 0)",
+          "expr": "(\n  sum(max without(prometheus_replica) (increase(velero_hcp_backup_success_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range])))\n  or vector(0)\n)\n/\n(\n  (\n    (sum(max without(prometheus_replica) (increase(velero_hcp_backup_success_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n  ) > 0\n)",
           "format": "time_series",
-          "range": true,
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
@@ -1060,7 +1061,7 @@
         "type": "prometheus",
         "uid": "${datasource_hcp}"
       },
-      "description": "Combined backupfailure rate as a fraction of attempts, broken into Failure, Partial Failure and Validation Failure.",
+      "description": "Combined backup failure rate as a fraction of completed backups, broken into Failure, Partial Failure and Validation Failure.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1162,7 +1163,7 @@
             "uid": "${datasource_hcp}"
           },
           "editorMode": "code",
-          "expr": "sum(max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) / (sum(max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) > 0)",
+          "expr": "(\n  sum(max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range])))\n  or vector(0)\n)\n/\n(\n  (\n    (sum(max without(prometheus_replica) (increase(velero_hcp_backup_success_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n  ) > 0\n)",
           "format": "time_series",
           "instant": true,
           "legendFormat": "Failure",
@@ -1175,7 +1176,7 @@
             "uid": "${datasource_hcp}"
           },
           "editorMode": "code",
-          "expr": "sum(max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) / (sum(max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) > 0)",
+          "expr": "(\n  sum(max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range])))\n  or vector(0)\n)\n/\n(\n  (\n    (sum(max without(prometheus_replica) (increase(velero_hcp_backup_success_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n  ) > 0\n)",
           "format": "time_series",
           "instant": true,
           "legendFormat": "Partial Failure",
@@ -1188,7 +1189,7 @@
             "uid": "${datasource_hcp}"
           },
           "editorMode": "code",
-          "expr": "sum(max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) / (sum(max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) > 0)",
+          "expr": "(\n  sum(max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range])))\n  or vector(0)\n)\n/\n(\n  (\n    (sum(max without(prometheus_replica) (increase(velero_hcp_backup_success_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n    + (sum(max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\"}[$__range]))) or vector(0))\n  ) > 0\n)",
           "format": "time_series",
           "instant": true,
           "legendFormat": "Validation Failure",
@@ -2137,7 +2138,7 @@
               },
               "editorMode": "code",
               "exemplar": false,
-              "expr": "(sum by (cluster) (max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{schedule!=\"\"}[$__range]))) + sum by (cluster) (max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{schedule!=\"\"}[$__range]))) + sum by (cluster) (max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{schedule!=\"\"}[$__range])))) / (sum by (cluster) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{schedule!=\"\"}[$__range]))) > 0)",
+              "expr": "(\n  (sum by (cluster) (max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{schedule!=\"\"}[$__range]))) or 0 * sum by (cluster) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{schedule!=\"\"}[$__range]))))\n  + (sum by (cluster) (max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{schedule!=\"\"}[$__range]))) or 0 * sum by (cluster) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{schedule!=\"\"}[$__range]))))\n  + (sum by (cluster) (max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{schedule!=\"\"}[$__range]))) or 0 * sum by (cluster) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{schedule!=\"\"}[$__range]))))\n)\n/\n(\n  (\n    (sum by (cluster) (max without(prometheus_replica) (increase(velero_hcp_backup_success_total{schedule!=\"\"}[$__range]))) or 0 * sum by (cluster) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{schedule!=\"\"}[$__range]))))\n    + (sum by (cluster) (max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{schedule!=\"\"}[$__range]))) or 0 * sum by (cluster) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{schedule!=\"\"}[$__range]))))\n    + (sum by (cluster) (max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{schedule!=\"\"}[$__range]))) or 0 * sum by (cluster) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{schedule!=\"\"}[$__range]))))\n    + (sum by (cluster) (max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{schedule!=\"\"}[$__range]))) or 0 * sum by (cluster) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{schedule!=\"\"}[$__range]))))\n  ) > 0\n)",
               "format": "time_series",
               "instant": true,
               "legendFormat": "{{cluster}}",
@@ -2273,7 +2274,7 @@
               },
               "editorMode": "code",
               "exemplar": false,
-              "expr": "(sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))) + sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))) + sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))) ) / (sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))) > 0)",
+              "expr": "(\n  (sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))) or 0 * sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))))\n  + (sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))) or 0 * sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))))\n  + (sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))) or 0 * sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))))\n)\n/\n(\n  (\n    (sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_success_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))) or 0 * sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))))\n    + (sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))) or 0 * sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))))\n    + (sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))) or 0 * sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))))\n    + (sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))) or 0 * sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))))\n  ) > 0\n)",
               "format": "time_series",
               "instant": true,
               "legendFormat": "{{schedule}}",
@@ -2445,7 +2446,7 @@
               },
               "editorMode": "code",
               "exemplar": false,
-              "expr": "sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_success_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))) / (sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))) > 0)",
+              "expr": "(\n  sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_success_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range])))\n  or 0 * sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range])))\n)\n/\n(\n  (\n    (sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_success_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))) or 0 * sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))))\n    + (sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))) or 0 * sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))))\n    + (sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_partial_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))) or 0 * sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))))\n    + (sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_validation_failure_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))) or 0 * sum by (schedule) (max without(prometheus_replica) (increase(velero_hcp_backup_attempt_total{cluster=~\"$cluster\", schedule=~\"$schedule\", schedule!=\"\"}[$__range]))))\n  ) > 0\n)",
               "instant": true,
               "legendFormat": "{{schedule}}",
               "refId": "A"
