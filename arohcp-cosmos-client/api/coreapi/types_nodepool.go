@@ -162,10 +162,14 @@ type NodePoolServiceProviderProperties struct {
 
 // MarketplaceImage identifies an Azure Marketplace VM image by its URN components.
 type MarketplaceImage struct {
+	// Written by: Frontend PUT NodePool (Create) via admission
 	Publisher string `json:"publisher"`
-	Offer     string `json:"offer"`
-	SKU       string `json:"sku"`
-	Version   string `json:"version"`
+	// Written by: Frontend PUT NodePool (Create) via admission
+	Offer string `json:"offer"`
+	// Written by: Frontend PUT NodePool (Create) via admission
+	SKU string `json:"sku"`
+	// Written by: Frontend PUT NodePool (Create) via admission
+	Version string `json:"version"`
 }
 
 // NodePoolVersionProfile represents the worker node pool version.

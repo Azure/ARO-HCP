@@ -437,6 +437,9 @@
       ],
       "UpdateOperationCompletionDeadline": [
         "Frontend PUT/PATCH NodePool (via admission)"
+      ],
+      "MarketplaceImage": [
+        "Frontend PUT NodePool (Create) via admission"
       ]
     },
     "NodePoolStatus": {
@@ -448,6 +451,20 @@
       ],
       "UserFacingConditions": [
         "NodePoolRequirementsValidAggregator"
+      ]
+    },
+    "MarketplaceImage": {
+      "Publisher": [
+        "Frontend PUT NodePool (Create) via admission"
+      ],
+      "Offer": [
+        "Frontend PUT NodePool (Create) via admission"
+      ],
+      "SKU": [
+        "Frontend PUT NodePool (Create) via admission"
+      ],
+      "Version": [
+        "Frontend PUT NodePool (Create) via admission"
       ]
     }
   },
