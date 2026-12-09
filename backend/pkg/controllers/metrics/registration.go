@@ -18,7 +18,6 @@ import (
 	"strings"
 
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/controllerconfig"
-	"github.com/Azure/ARO-HCP/internal/utils"
 )
 
 func registerOperationPhaseMetricsController() controllerconfig.ControllerRegistration {
@@ -46,9 +45,6 @@ func instantiateOperationLifecycleMetricsController(controllerContext controller
 	if controllerContext.OperationMetricsConfig != nil {
 		internalPrefixes = controllerContext.OperationMetricsConfig.InternalSubscriptionQuotaIDPrefixes
 	}
-	utils.DefaultLogger().Info("configured internal subscription quotaId prefixes for operation metrics",
-		"controller_name", OperationLifecycleMetricsControllerName,
-		"internal_subscription_quota_id_prefixes", internalPrefixes)
 	return NewController(
 		OperationLifecycleMetricsControllerName,
 		controllerContext.BackendInformers.AllOperations(),

@@ -86,7 +86,9 @@ type operationLifecycleMetricsHandler struct {
 	internalPrefixes   []string
 
 	// Keyed by cosmos doc key, the same key Delete receives. Not guarded by
-	// a mutex because the controller runs with a single worker. startedKeys
+	// a mutex because Sync and Delete both run on the controller's single
+	// worker (Workers: 1 in registerOperationLifecycleMetricsController in
+	// registration.go). Raising the worker count needs a mutex here. startedKeys
 	// holds the subscription type the start was counted under, so the
 	// terminal count uses the same one even if the quotaId changes in between.
 	countedKeys map[string]struct{}
@@ -108,20 +110,24 @@ func NewOperationLifecycleMetricsHandler(
 			prefixes = append(prefixes, prefix)
 		}
 	}
+	utils.DefaultLogger().Info("configured internal subscription quotaId prefixes for operation metrics",
+		"controller_name", OperationLifecycleMetricsControllerName,
+		"internal_subscription_quota_id_prefixes", prefixes,
+		"dropped_empty_prefixes", len(internalSubscriptionQuotaIDPrefixes)-len(prefixes))
 
 	h := &operationLifecycleMetricsHandler{
 		total: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "backend_resource_operation_total",
-			Help: "Number of operations that reached a terminal phase.",
+			Help: "Number of operations that reached a terminal phase, counted by the current leader for operations that finished after it took over. Operations in flight across a leadership change appear here without a matching started count.",
 		}, operationLifecycleTerminalLabelNames),
 		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "backend_resource_operation_duration_seconds",
-			Help:    "Time from operation start to its terminal phase.",
+			Help:    "Time from operation start to its terminal phase, observed by the current leader for operations that finished after it took over.",
 			Buckets: operationLifecycleDurationBuckets,
 		}, operationLifecycleTerminalLabelNames),
 		started: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "backend_resource_operation_started_total",
-			Help: "Number of operations started.",
+			Help: "Number of operations started, counted by the current leader for operations that started after it took over. Operations in flight across a leadership change appear in the terminal counters without a matching start.",
 		}, operationLifecycleStartedLabelNames),
 		subscriptionLister: subscriptionLister,
 		leaderStart:        leaderStart,
@@ -160,6 +166,10 @@ func (h *operationLifecycleMetricsHandler) Sync(ctx context.Context, op *coreapi
 		// child deletions during a cluster delete, and every deletion during
 		// subscription cleanup, without the triggering request, so they have
 		// no tenant ID. Requests through ARM always carry one.
+		logger.V(1).Info("implicit operation; skipping metric emission",
+			"cosmos_doc_id", resourceIDMetricLabel(op.GetResourceID()),
+			"has_operation_id", op.OperationID != nil,
+			"has_tenant_id", len(op.TenantID) > 0)
 		return
 	}
 
@@ -216,6 +226,9 @@ func (h *operationLifecycleMetricsHandler) Sync(ctx context.Context, op *coreapi
 	}
 }
 
+// Delete drops the dedup keys once the operation leaves the informer cache.
+// This assumes a deleted operation is not delivered again, which holds for
+// Cosmos TTL deletes. A redelivery after Delete would count it a second time.
 func (h *operationLifecycleMetricsHandler) Delete(key string) {
 	delete(h.countedKeys, key)
 	delete(h.startedKeys, key)
