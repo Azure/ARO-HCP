@@ -95,12 +95,16 @@ resourceGroups:
       resourceGroup: global
       step: output
       name: globalMSIId
-    # Kusto rejects script changes while another one is in progress on the cluster.
+    # Kusto rejects script changes while another one is in progress on the cluster,
+    # and throttles script deletions after a few in a row (TooManyRequests). Every
+    # attempt deletes what it can before it is throttled, so retry until all are gone.
     automatedRetry:
       errorContainsAny:
       - "ServiceIsInMaintenance"
-      maximumRetryCount: 3
-      durationBetweenRetries: 2m
+      - "TooManyRequests"
+      maximumRetryCount: 5
+      durationBetweenRetries: 3m
+      honorRetryBudgetWhenFailingFast: true
     dependsOn:
     - resourceGroup: global
       step: output
