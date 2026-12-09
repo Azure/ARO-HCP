@@ -115,10 +115,11 @@ in an earlier PR - not that it is deployed to PROD yet. Waiting for the PROD rol
 data before opening the alert PR remains the author's responsibility.
 
 Alert-only and metric-only PRs pass, as do names that already exist on the base branch and metrics
-the check cannot see (for example Go names assembled from `Namespace`/`Subsystem`). Recording
-rules regenerated wholesale from upstream (`kubernetesControlPlane-prometheusRule*`) do not take
-part in the check. Locally it compares your commits with `git merge-base HEAD origin/main`; set
-`BASE_REF` to use another base.
+the check cannot see (for example Go names assembled from `Namespace`/`Subsystem`). Promtool test
+files, testdata fixtures and recording rules regenerated wholesale from upstream
+(`kubernetesControlPlane-prometheusRule*`) do not take part in the check. Locally it compares your
+commits with `git merge-base HEAD origin/main`; set `BASE_REF` to use another base, which is also
+resolved to its merge base with HEAD.
 
 ### 1. Create the rule file
 

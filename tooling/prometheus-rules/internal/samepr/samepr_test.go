@@ -191,6 +191,22 @@ func TestRun(t *testing.T) {
 		},
 		want: []string{"PASS (1 alerts checked, 0 record/metric names added in PR)"},
 	}, {
+		name: "a name split out of a __name__ regex alternation is not a metric",
+		head: map[string]string{
+			goFile:     baseTree[goFile] + "const other = \"new_metric\"\n",
+			alertsFile: ruleFile(existingAlert, alertRule("FooOtherPrefix", `count({__name__=~"other_(foo|new_metric|bar)"}) > 1`)),
+		},
+		want: []string{"PASS (1 alerts checked, 1 record/metric names added in PR)"},
+	}, {
+		name: "recording rule and alert in a testdata fixture are ignored",
+		head: map[string]string{
+			"tooling/prometheus-rules/testdata/alerts/testing-prometheusRule.yaml": ruleFile(
+				recordRule("foo:testdata:rate5m", "sum(rate(foo_errors_total[5m]))"),
+				alertRule("FooTestData", "foo:testdata:rate5m > 1"),
+			),
+		},
+		want: []string{"PASS (0 alerts checked, 0 record/metric names added in PR)"},
+	}, {
 		name: "recording rule in a Markdown example is ignored",
 		head: map[string]string{
 			"docs/foo.md": "```yaml\n- record: foo:docs_only:rate5m\n  expr: sum(rate(foo_errors_total[5m]))\n```\n",
@@ -377,6 +393,7 @@ func TestMetricNames(t *testing.T) {
 		{expr: `histogram_quantile(0.99, sum by (le) (rate(foo_latency_seconds_bucket[5m])))`, want: []string{"foo_latency_seconds_bucket"}},
 		{expr: `{__name__="foo:errors:rate1h"} > 10`, want: []string{"foo:errors:rate1h"}},
 		{expr: `count({__name__=~"foo_total|bar_total", job="x"})`, want: []string{"bar_total", "foo_total"}},
+		{expr: `count({__name__=~"other_(foo|new_metric|bar)"})`, want: nil},
 		{expr: `label_replace(up, "dst", "$1", "src", "(new_value)")`, want: []string{"up"}},
 		{expr: `absent(foo_new_total) or count(foo{a="b"}) unless on (cluster) bar offset 5m`, want: []string{"bar", "foo", "foo_new_total"}},
 		{expr: `max_over_time(foo:errors:rate5m[1h:5m]) > 0.1`, want: []string{"foo:errors:rate5m"}},
@@ -428,6 +445,9 @@ kind: ConfigMap
 		content: "spec:\n  resources:\n  - groupVersionKind: {group: example.com, kind: Foo, version: v1}\n    metricNamePrefix: \"\"\n    metrics:\n    - name: foo_ready\n",
 		want:    []ksmMetric{{"foo_ready", 6}},
 	}, {
+		name:    "scalar value that mentions groupVersionKind is not a configuration",
+		content: "help: Resource groupVersionKind\n",
+	}, {
 		name:    "no custom resource state configuration",
 		content: "foo: bar\n",
 	}, {
@@ -473,8 +493,8 @@ func (r fakeRepo) git(args ...string) (string, error) {
 		if args[2] == "base^{commit}" {
 			return "", nil
 		}
-	case "merge-base": // merge-base HEAD origin/main
-		if args[2] == "origin/main" && !r.noOriginMain {
+	case "merge-base": // merge-base base HEAD, or merge-base HEAD origin/main
+		if args[1] == "base" || (args[2] == "origin/main" && !r.noOriginMain) {
 			return "base\n", nil
 		}
 	case "show": // show <rev>:<path>
@@ -568,32 +588,45 @@ func containsWord(content, word string) bool {
 	return regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(word) + `($|[^A-Za-z0-9_])`).MatchString(content)
 }
 
-func TestRunWithGit(t *testing.T) {
+// gitTest runs git commands and writes files in a throwaway repository.
+type gitTest struct {
+	t   *testing.T
+	dir string
+}
+
+func newGitTest(t *testing.T) *gitTest {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
-	dir := t.TempDir()
-	run := func(args ...string) string {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"}, args...)...)
-		cmd.Dir = dir
-		out, err := cmd.CombinedOutput()
-		require.NoError(t, err, string(out))
-		return string(out)
-	}
-	writeFile := func(file, content string) {
-		t.Helper()
-		file = filepath.Join(dir, file)
-		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o755))
-		require.NoError(t, os.WriteFile(file, []byte(content), 0o644))
-	}
+	return &gitTest{t: t, dir: t.TempDir()}
+}
+
+func (g *gitTest) run(args ...string) string {
+	g.t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd.Dir = g.dir
+	out, err := cmd.CombinedOutput()
+	require.NoError(g.t, err, string(out))
+	return string(out)
+}
+
+func (g *gitTest) writeFile(file, content string) {
+	g.t.Helper()
+	file = filepath.Join(g.dir, file)
+	require.NoError(g.t, os.MkdirAll(filepath.Dir(file), 0o755))
+	require.NoError(g.t, os.WriteFile(file, []byte(content), 0o644))
+}
+
+func TestRunWithGit(t *testing.T) {
+	g := newGitTest(t)
 	newRecord := recordRule("foo:errors:rate1h", "sum(rate(foo_errors_total[1h]))")
 
-	run("init", "-q")
-	writeFile(alertsFile, ruleFile(baseRecord, existingAlert))
-	run("add", "-A")
-	run("commit", "-q", "-m", "base")
-	base := strings.TrimSpace(run("rev-parse", "HEAD"))
+	g.run("init", "-q")
+	g.writeFile(alertsFile, ruleFile(baseRecord, existingAlert))
+	g.run("add", "-A")
+	g.run("commit", "-q", "-m", "base")
+	base := strings.TrimSpace(g.run("rev-parse", "HEAD"))
 
 	for _, tc := range []struct {
 		name    string
@@ -625,15 +658,15 @@ func TestRunWithGit(t *testing.T) {
 			// Not "head": on case-insensitive filesystems (macOS APFS) a
 			// branch named "head" collides with the HEAD symref and makes
 			// every git command warn "refname 'HEAD' is ambiguous".
-			run("checkout", "-q", "-B", "pr-branch", base)
-			writeFile(alertsFile, ruleFile(tc.rules...))
+			g.run("checkout", "-q", "-B", "pr-branch", base)
+			g.writeFile(alertsFile, ruleFile(tc.rules...))
 			for file, content := range tc.files {
-				writeFile(file, content)
+				g.writeFile(file, content)
 			}
-			run("add", "-A")
-			run("commit", "-q", "-m", tc.name)
+			g.run("add", "-A")
+			g.run("commit", "-q", "-m", tc.name)
 
-			git, err := ExecGit(dir)
+			git, err := ExecGit(g.dir)
 			require.NoError(t, err)
 			var out bytes.Buffer
 			err = Run(&out, git, func(key string) string { return map[string]string{"BASE_REF": base}[key] })
@@ -641,7 +674,43 @@ func TestRunWithGit(t *testing.T) {
 			for _, want := range tc.want {
 				require.Contains(t, out.String(), want)
 			}
-			require.Empty(t, run("status", "--short"), "the check must not change the working tree")
+			require.Empty(t, g.run("status", "--short"), "the check must not change the working tree")
 		})
 	}
+}
+
+// TestRunWithDivergedBase runs the check with a BASE_REF that has advanced past
+// the branch point and deleted a file the PR still changes: every stage must use
+// the same baseline, the merge base, instead of failing to read the file at a
+// commit where it no longer exists.
+func TestRunWithDivergedBase(t *testing.T) {
+	g := newGitTest(t)
+
+	g.run("init", "-q")
+	g.writeFile(alertsFile, ruleFile(baseRecord, existingAlert))
+	g.writeFile(recordsFile, ruleFile(baseRecord))
+	g.run("add", "-A")
+	g.run("commit", "-q", "-m", "base")
+	base := strings.TrimSpace(g.run("rev-parse", "HEAD"))
+
+	// The base branch moves on and deletes the recording rule file.
+	g.run("checkout", "-q", "-b", "advanced")
+	g.run("rm", "-q", recordsFile)
+	g.run("commit", "-q", "-m", "drop recording rules")
+	advanced := strings.TrimSpace(g.run("rev-parse", "HEAD"))
+
+	// The PR changes both files on top of the original base.
+	g.run("checkout", "-q", "-B", "pr-branch", base)
+	g.writeFile(alertsFile, ruleFile(baseRecord, alertRule("FooErrorsHigh", "foo:errors:rate5m > 5")))
+	g.writeFile(recordsFile, ruleFile(recordRule("foo:errors:rate5m", "sum(rate(foo_errors_total[10m]))")))
+	g.run("add", "-A")
+	g.run("commit", "-q", "-m", "pr")
+
+	git, err := ExecGit(g.dir)
+	require.NoError(t, err)
+	var out bytes.Buffer
+	err = Run(&out, git, func(key string) string { return map[string]string{"BASE_REF": advanced}[key] })
+	require.NoError(t, err, out.String())
+	require.Contains(t, out.String(), "comparing HEAD with base "+base)
+	require.Contains(t, out.String(), "PASS")
 }

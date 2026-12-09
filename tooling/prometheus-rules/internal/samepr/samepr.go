@@ -218,7 +218,14 @@ func resolveBase(git Git, getenv func(string) string) (base, skip string, err er
 		if err := isCommit(git, baseRef); err != nil {
 			return "", "", fmt.Errorf("BASE_REF %q is not a commit in this clone: %w", baseRef, err)
 		}
-		return baseRef, "", nil
+		// A BASE_REF such as upstream/main can have advanced past the branch
+		// point. Compare with the merge base, which the diffs use too, so
+		// that every stage reads files from the same commit.
+		mb, err := git("merge-base", baseRef, "HEAD")
+		if err != nil {
+			return "", "", fmt.Errorf("BASE_REF %q shares no history with HEAD: %w", baseRef, err)
+		}
+		return strings.TrimSpace(mb), "", nil
 	case strings.HasPrefix(getenv("JOB_NAME"), "rehearse-"):
 		return "", "alert metric check: SKIP (openshift/release rehearsal " + getenv("JOB_NAME") + ")", nil
 	case jobType != "" && jobType != "presubmit":
@@ -379,10 +386,16 @@ func compare(git Git, base string) (pr, error) {
 }
 
 // skipped reports whether a file takes no part in the check: promtool test files
-// are not rules, and upstream rule files are regenerated wholesale.
+// and testdata fixtures are not deployed rules, and upstream rule files are
+// regenerated wholesale.
 func skipped(file string) bool {
 	if strings.HasSuffix(file, "_test.yaml") {
 		return true
+	}
+	for _, dir := range strings.Split(file, "/") {
+		if dir == "testdata" {
+			return true
+		}
 	}
 	for _, pattern := range upstreamFiles {
 		if upstream, _ := path.Match(pattern, path.Base(file)); upstream {
@@ -457,9 +470,17 @@ func metricNames(expr string) ([]string, error) {
 			case labels.MatchEqual:
 				names = append(names, m.Value)
 			case labels.MatchRegexp:
-				// {__name__=~"foo|bar"} selects foo and bar.
+				// {__name__=~"foo|bar"} selects foo and bar. A name split out
+				// of the alternation must match the whole matcher: nothing
+				// split out of {__name__=~"other_(foo|new_metric|bar)"} is a
+				// metric name, because the matcher selects other_foo,
+				// other_new_metric and other_bar.
+				re, err := regexp.Compile("^(?:" + m.Value + ")$")
+				if err != nil {
+					return err
+				}
 				for _, alternative := range strings.Split(m.Value, "|") {
-					if nameRE.MatchString(alternative) {
+					if nameRE.MatchString(alternative) && re.MatchString(alternative) {
 						names = append(names, alternative)
 					}
 				}
@@ -699,11 +720,16 @@ func walkKSM(v any, fn func(prefix *string, name string)) {
 			walkKSM(child, fn)
 		}
 	case string:
-		// A ConfigMap holds the configuration as a string.
+		// A ConfigMap holds the configuration as a string. A scalar that
+		// mentions groupVersionKind decodes to itself and would recurse
+		// forever, so only mappings and sequences are walked.
 		if strings.Contains(v, "groupVersionKind") {
 			var doc any
 			if yaml.Unmarshal([]byte(v), &doc) == nil {
-				walkKSM(doc, fn)
+				switch doc.(type) {
+				case map[string]any, []any:
+					walkKSM(doc, fn)
+				}
 			}
 		}
 	}
