@@ -48,11 +48,8 @@ var _ = Describe("Deny Assignment Permissions", func() {
 		labels.MIContainers(1),
 		func(ctx context.Context) {
 			const (
-				customerNsgName        = "customer-nsg"
-				customerVnetName       = "customer-vnet"
-				customerVnetSubnetName = "customer-vnet-subnet1"
-				customerClusterName    = "deny-perm"
-				customerNodePoolName   = "deny-np"
+				customerClusterName  = "deny-perm"
+				customerNodePoolName = "deny-np"
 			)
 
 			tc := framework.NewTestContext()
@@ -77,9 +74,9 @@ var _ = Describe("Deny Assignment Permissions", func() {
 				resourceGroup,
 				clusterParams,
 				map[string]interface{}{
-					"customerNsgName":        customerNsgName,
-					"customerVnetName":       customerVnetName,
-					"customerVnetSubnetName": customerVnetSubnetName,
+					"customerNsgName":        "customer-nsg",
+					"customerVnetName":       "customer-vnet",
+					"customerVnetSubnetName": "customer-vnet-subnet1",
 				},
 				TestArtifactsFS,
 				framework.RBACScopeResourceGroup,
