@@ -23,9 +23,26 @@ import (
 	"strings"
 	"sync"
 
+	"golang.org/x/sync/errgroup"
+
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	armauthorization "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/authorization/armauthorization/v3"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/msi/armmsi"
+)
+
+// Concurrency caps for the cleanup fan-out. The worst case for ARM calls in
+// flight is their product. They are a conservative starting point, not a
+// measured ARM limit.
+const (
+	// sweepContainerWorkers caps how many containers CleanupAllContainers
+	// sweeps at once.
+	sweepContainerWorkers = 4
+	// ficIdentityWorkers caps how many identities of one container
+	// cleanupFICs lists and cleans at once. CleanupContainer is shared with the
+	// per-test release path, so this also bounds each post-failure cleanup.
+	ficIdentityWorkers = 4
 )
 
 // CleanupContainer removes residual FICs and role assignments from a single
@@ -81,31 +98,26 @@ func CleanupAllContainers(
 		return fmt.Errorf("failed to create role assignments client: %w", err)
 	}
 
-	logger.Info("Starting startup reconciliation sweep", "containers", len(containers))
+	logger.Info("Starting startup reconciliation sweep",
+		"containers", len(containers),
+		"containerWorkers", sweepContainerWorkers,
+		"identityWorkersPerContainer", ficIdentityWorkers,
+	)
 
-	var mu sync.Mutex
-	var errs []error
-	var wg sync.WaitGroup
-
+	tasks := make([]func(context.Context) error, 0, len(containers))
 	for _, rg := range containers {
-		wg.Add(1)
-		go func(resourceGroup string) {
-			defer wg.Done()
-			containerLogger := logger.With("resourceGroup", resourceGroup)
+		tasks = append(tasks, func(ctx context.Context) error {
+			containerLogger := logger.With("resourceGroup", rg)
 			containerLogger.Info("Sweeping container for residual state")
-
-			if err := CleanupContainer(ctx, containerLogger, ficsClient, roleAssignmentsClient, subscriptionID, resourceGroup, identityNames); err != nil {
-				mu.Lock()
-				errs = append(errs, fmt.Errorf("container %s: %w", resourceGroup, err))
-				mu.Unlock()
+			if err := CleanupContainer(ctx, containerLogger, ficsClient, roleAssignmentsClient, subscriptionID, rg, identityNames); err != nil {
+				return fmt.Errorf("container %s: %w", rg, err)
 			}
-		}(rg)
+			return nil
+		})
 	}
 
-	wg.Wait()
-
-	if len(errs) > 0 {
-		return fmt.Errorf("startup reconciliation sweep: %w", errors.Join(errs...))
+	if err := runLimited(ctx, sweepContainerWorkers, tasks); err != nil {
+		return fmt.Errorf("startup reconciliation sweep: %w", err)
 	}
 
 	logger.Info("Startup reconciliation sweep complete", "containers", len(containers))
@@ -119,15 +131,9 @@ func cleanupFICs(
 	resourceGroup string,
 	identityNames []string,
 ) error {
-	var mu sync.Mutex
-	var errs []error
-	var wg sync.WaitGroup
-
-	for _, identityName := range identityNames {
-		wg.Add(1)
-		go func(identity string) {
-			defer wg.Done()
-
+	tasks := make([]func(context.Context) error, 0, len(identityNames))
+	for _, identity := range identityNames {
+		tasks = append(tasks, func(ctx context.Context) error {
 			var identityErrs []error
 			pager := ficsClient.NewListPager(resourceGroup, identity, nil)
 			for pager.More() {
@@ -152,17 +158,55 @@ func cleanupFICs(
 					}
 				}
 			}
-
-			if len(identityErrs) > 0 {
-				mu.Lock()
-				errs = append(errs, identityErrs...)
-				mu.Unlock()
-			}
-		}(identityName)
+			return errors.Join(identityErrs...)
+		})
 	}
 
-	wg.Wait()
+	return runLimited(ctx, ficIdentityWorkers, tasks)
+}
+
+// runLimited runs every task with at most workers running at once and joins
+// their errors. A failing task does not stop the others, so every failure is
+// reported. Once ctx is done no further task starts, and the context error is
+// part of the result. Joined error order is unspecified when workers > 1.
+func runLimited(ctx context.Context, workers int, tasks []func(context.Context) error) error {
+	var (
+		group errgroup.Group
+		mu    sync.Mutex
+		errs  []error
+	)
+	group.SetLimit(max(workers, 1))
+	for _, task := range tasks {
+		if ctx.Err() != nil {
+			break
+		}
+		group.Go(func() error {
+			// Go blocks while all workers are busy, so ctx may be done by the time we run.
+			if ctx.Err() != nil {
+				return nil
+			}
+			if err := runTask(ctx, task); err != nil {
+				mu.Lock()
+				errs = append(errs, err)
+				mu.Unlock()
+			}
+			// Never return err: errgroup would otherwise record only the
+			// first one, and the remaining tasks must still run.
+			return nil
+		})
+	}
+	_ = group.Wait()
+	errs = append(errs, ctx.Err())
 	return errors.Join(errs...)
+}
+
+func runTask(ctx context.Context, task func(context.Context) error) (err error) {
+	// Turn a panic into a task error when ReallyCrash is false, without
+	// bypassing the process crash policy when it is true.
+	defer utilruntime.HandleCrash(func(value interface{}) {
+		err = fmt.Errorf("cleanup task panicked: %v", value)
+	})
+	return task(ctx)
 }
 
 // ScopeWithinResourceGroup reports whether assignmentScope is the resource
