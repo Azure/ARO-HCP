@@ -32,6 +32,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/kubeappliercosmosstorage"
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/clusterresources"
+	"github.com/Azure/ARO-HCP/backend/pkg/controllers/namespace"
 	"github.com/Azure/ARO-HCP/backend/pkg/kubeapplierhelpers"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
 	operationbase "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils"
@@ -265,10 +266,15 @@ func (c *clusterDeleteResourceTeardownCheck) CalculateOperationStatus(ctx contex
 		return nil, fmt.Errorf("failed to list ApplyDesires: %w", err)
 	}
 
-	// Filter to desires owned by ClusterResourcesController
+	// ClusterResources still owns most of the removal chain. Namespace desires
+	// are tagged by the namespace controllers after adoption.
 	var ownedDesires []*kubeapplierapi.ApplyDesire
 	for _, desire := range applyDesires {
-		if desire.Tags != nil && desire.Tags[kubeapplierapi.TagControllerName] == clusterresources.ClusterResourcesControllerName {
+		if desire.Tags == nil {
+			continue
+		}
+		owner := desire.Tags[kubeapplierapi.TagControllerName]
+		if owner == clusterresources.ClusterResourcesControllerName || namespace.OwnsDesire(desire.Tags) {
 			ownedDesires = append(ownedDesires, desire)
 		}
 	}

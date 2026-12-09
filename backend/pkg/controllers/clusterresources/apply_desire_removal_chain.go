@@ -67,7 +67,7 @@ type applyDesireRemovalStep interface {
 // configuration the HostedCluster teardown still reads stays right where it is;
 // all that stops is the reconcile loop. Putting it anywhere else would park it
 // behind a finalizer for no reason, and it must in any case precede
-// namespacesRemovalStep — a desire left live while its namespace is Terminating
+// namespace deletion — a desire left live while its namespace is Terminating
 // makes the kube-applier retry an apply that can never succeed.
 //
 // NodePool documents are also dropped in that first step. HyperShift deletes the
@@ -90,9 +90,9 @@ type applyDesireRemovalStep interface {
 // Both hold Azure networking state behind finalizers, and PodNetwork is
 // cluster-scoped besides, so neither can be left to the cascade.
 //
-// The namespaces go last, once every object that needed deleting on its own
-// terms is gone. Their deletion reclaims the remaining objects that
-// cascadeCoveredRemovalStep stopped reconciling.
+// HostedClusterNamespace and ControlPlaneNamespace ApplyDesires are removed by
+// dedicated namespace deletion controllers once HostedCluster ApplyDesire
+// teardown is complete (the same check as hostedClusterRemovalStep).
 //
 // Steps claim desires by name, and the names come from classifyClusterResource,
 // which errors on anything it does not recognize. Between the two, the claim
@@ -105,7 +105,6 @@ var applyDesireRemovalChain = []applyDesireRemovalStep{
 	hostedClusterRemovalStep{},
 	swiftPodNetworkInstanceRemovalStep{},
 	swiftPodNetworkRemovalStep{},
-	namespacesRemovalStep{},
 }
 
 // deleteAllOwnedApplyDesires tears down every ApplyDesire owned by this
@@ -143,6 +142,9 @@ func (c *clusterResourcesController) deleteAllOwnedApplyDesires(ctx context.Cont
 	owned := make([]*kubeapplierapi.ApplyDesire, 0, len(existing))
 	for _, desire := range existing {
 		if managedByKubeAPIServerServingCertificate(desire.ResourceID.Name) {
+			continue
+		}
+		if IsNamespaceApplyDesireName(desire.ResourceID.Name) {
 			continue
 		}
 		if desire.Tags == nil ||
@@ -380,6 +382,9 @@ func (c *clusterResourcesController) sweepOrphanedReadDesires(
 
 	for _, readDesire := range readDesires {
 		if managedByKubeAPIServerServingCertificate(readDesire.ResourceID.Name) {
+			continue
+		}
+		if IsNamespaceApplyDesireName(readDesire.ResourceID.Name) {
 			continue
 		}
 		if readDesire.Tags == nil || readDesire.Tags[kubeapplierapi.TagControllerName] != ClusterResourcesControllerName {
