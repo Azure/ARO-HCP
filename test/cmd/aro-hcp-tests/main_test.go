@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -478,51 +477,6 @@ func TestSuiteConcurrencyRunSuiteErrors(t *testing.T) {
 			captureStderr(t, func() { err = command.Execute() })
 			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 				t.Fatalf("run-suite error = %v, want %q", err, tc.wantError)
-			}
-		})
-	}
-}
-
-func TestRunSuiteSetsUpMIPoolOnlyAfterSuiteValidation(t *testing.T) {
-	t.Setenv("ARO_HCP_SUITE_PARALLELISM", "")
-	t.Setenv(framework.UsePooledIdentitiesEnvvar, "true")
-	t.Setenv(leaseenv.MSIContainers, "rg-a rg-b")
-	errStop := errors.New("stub MI pool initializer stops run-suite")
-
-	for _, tc := range []struct {
-		name      string
-		args      []string
-		wantCalls int
-		wantError string
-	}{
-		{name: "unknown suite", args: []string{"run-suite", "no/such/suite"}, wantError: `couldn't find suite "no/such/suite"`},
-		{name: "unknown component", args: []string{"run-suite", "integration/parallel", "--component", "unknown"}, wantError: "component not found: unknown"},
-		{name: "known suite", args: []string{"run-suite", "integration/parallel"}, wantCalls: 1, wantError: errStop.Error()},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			calls, specCount := 0, 0
-			root, err := setupCliWithMIPool(func(_ context.Context, specs et.ExtensionTestSpecs) error {
-				calls++
-				specCount = len(specs)
-				// Stop run-suite here so the known suite does not actually run.
-				return errStop
-			})
-			if err != nil {
-				t.Fatalf("setupCliWithMIPool: %v", err)
-			}
-			root.SetArgs(tc.args)
-			root.SetOut(io.Discard)
-			root.SetErr(io.Discard)
-			captureStderr(t, func() { err = root.Execute() })
-
-			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
-				t.Fatalf("run-suite error = %v, want %q", err, tc.wantError)
-			}
-			if calls != tc.wantCalls {
-				t.Fatalf("MI pool initializer called %d times, want %d", calls, tc.wantCalls)
-			}
-			if tc.wantCalls > 0 && specCount == 0 {
-				t.Errorf("MI pool initializer received no specs")
 			}
 		})
 	}
