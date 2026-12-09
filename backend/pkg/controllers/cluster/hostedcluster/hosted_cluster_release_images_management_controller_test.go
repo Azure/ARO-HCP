@@ -186,6 +186,74 @@ func TestHostedClusterReleaseImagesManagementSyncer_SetsReleaseImageInBand(t *te
 		"in-band must force-upgrade to releaseImage")
 }
 
+func TestHostedClusterReleaseImagesManagementSyncer_WaitsForReconciliationBeforeChangingRelease(t *testing.T) {
+	t.Cleanup(func() { cpoutofband.ConfigureControlPlaneVersions(nil) })
+	cpoutofband.ConfigureControlPlaneVersions(nil)
+
+	ctrl := gomock.NewController(t)
+	mockClient := cincinnati.NewMockClient(ctrl)
+	hostedClusterReleaseImagesManagementCincinnatiExpectation(mockClient, "quay.io/openshift-release-dev/ocp-release@sha256:inband1234567890abcdef1234567890abcdef1234567890abcdef1234567890ab")
+
+	mockCache := cincinnati.NewMockClientCache(ctrl)
+	mockCache.EXPECT().GetOrCreateClient(gomock.Any()).Return(mockClient).AnyTimes()
+
+	ctx := utils.ContextWithLogger(context.Background(), logr.Discard())
+	mockDB := corecosmosstoragetesting.NewMockResourcesDBClient()
+	desiredVersion := semver.MustParse("4.19.15")
+	cluster := newHostedClusterReleaseImagesManagementTestCluster("stable", "4.19")
+	spc := newHostedClusterReleaseImagesManagementTestSPC(&desiredVersion)
+
+	// Both payloads are in the accepted minor. Pause must still hold the patch update.
+	const currentImage = "quay.io/openshift-release-dev/ocp-release:4.19.14"
+	spc.Spec.DesiredHostedCluster = &hsv1beta1.HostedCluster{}
+	spc.Spec.DesiredHostedCluster.Spec.Release.Image = currentImage
+	spc.Spec.DesiredHostedCluster.Spec.Channel = "stable-4.19"
+	spc.Spec.DesiredHostedCluster.SetAnnotations(map[string]string{hsv1beta1.ForceUpgradeToAnnotation: currentImage})
+
+	readDesire := hostedClusterReleaseImagesManagementTestHostedClusterReadDesire("11111111-1111-1111-1111-111111111111")
+	observed := &hsv1beta1.HostedCluster{}
+	require.NoError(t, json.Unmarshal(readDesire.Status.KubeContent.Raw, observed))
+	observed.Spec.Release.Image = currentImage
+	observed.Status.Conditions = []metav1.Condition{{Type: string(hsv1beta1.ReconciliationActive), Status: metav1.ConditionFalse}}
+	raw, err := json.Marshal(observed)
+	require.NoError(t, err)
+	readDesire.Status.KubeContent.Raw = raw
+	_, err = mockDB.HCPClusters(testSubscriptionID, testResourceGroupName).Create(ctx, cluster, nil)
+	require.NoError(t, err)
+	_, err = mockDB.ServiceProviderClusters(testSubscriptionID, testResourceGroupName, testClusterName).Create(ctx, spc, nil)
+	require.NoError(t, err)
+
+	syncer := &hostedClusterReleaseImagesManagementSyncer{
+		resourcesDBClient:            mockDB,
+		clusterLister:                &corelistertesting.DBClusterLister{ResourcesDBClient: mockDB},
+		serviceProviderClusterLister: &corelistertesting.DBServiceProviderClusterLister{ResourcesDBClient: mockDB},
+		rolloutLister:                &fleetlistertesting.SliceControlPlaneVersionRolloutLister{},
+		readDesireLister: &kubeapplierlistertesting.SliceReadDesireLister{
+			Desires: []*kubeapplierapi.ReadDesire{readDesire},
+		},
+		cincinnatiClientCache:  mockCache,
+		cincinnatiUpdatesCache: lru.New(10),
+		ocpImagesACRHostname:   "exampleacrhostname.com",
+	}
+
+	require.NoError(t, syncer.SyncOnce(ctx, hostedClusterReleaseImagesManagementTestKey))
+
+	stored, err := mockDB.ServiceProviderClusters(testSubscriptionID, testResourceGroupName, testClusterName).Get(ctx, "default")
+	require.NoError(t, err)
+	require.Equal(t, spc.Spec.DesiredHostedCluster, stored.Spec.DesiredHostedCluster)
+
+	observed.Status.Conditions[0].Status = metav1.ConditionTrue
+	readDesire.Status.KubeContent.Raw, err = json.Marshal(observed)
+	require.NoError(t, err)
+	require.NoError(t, syncer.SyncOnce(ctx, hostedClusterReleaseImagesManagementTestKey))
+
+	stored, err = mockDB.ServiceProviderClusters(testSubscriptionID, testResourceGroupName, testClusterName).Get(ctx, "default")
+	require.NoError(t, err)
+	require.NotNil(t, stored.Spec.DesiredHostedCluster)
+	assert.Equal(t, "quay.io/openshift-release-dev/ocp-release@sha256:inband1234567890abcdef1234567890abcdef1234567890abcdef1234567890ab",
+		stored.Spec.DesiredHostedCluster.Spec.Release.Image)
+}
+
 func TestHostedClusterReleaseImagesManagementSyncer_SetsControlPlaneReleaseOutOfBand(t *testing.T) {
 	const outOfBandVersion = "4.19.99"
 	const outOfBandImage = "quay.io/openshift-release-dev/ocp-release-priv@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

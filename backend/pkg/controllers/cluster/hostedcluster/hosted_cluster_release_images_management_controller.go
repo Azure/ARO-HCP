@@ -20,6 +20,8 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/utils/lru"
 
 	configv1 "github.com/openshift/api/config/v1"
@@ -260,6 +262,21 @@ func (s *hostedClusterReleaseImagesManagementSyncer) SyncOnce(ctx context.Contex
 	}
 
 	if !internalctrlutils.NeedsUpdate(spc, replacement) {
+		return nil
+	}
+
+	// An accepted minor can still have a pending payload change, including a
+	// patch update or an out-of-band pin. Hold that change while the HostedCluster
+	// is paused, but allow initial installs and reconciliation of the same payload.
+	observedHostedCluster, _, err := kubeapplierhelpers.GetCachedHostedClusterForCluster(ctx, s.readDesireLister, key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName)
+	if err != nil {
+		return utils.TrackError(err)
+	}
+	if observedHostedCluster != nil &&
+		meta.IsStatusConditionFalse(observedHostedCluster.Status.Conditions, string(v1beta1.ReconciliationActive)) &&
+		(observedHostedCluster.Spec.Release.Image != desiredHostedCluster.Spec.Release.Image ||
+			!equality.Semantic.DeepEqual(observedHostedCluster.Spec.ControlPlaneRelease, desiredHostedCluster.Spec.ControlPlaneRelease)) {
+		utils.LoggerFromContext(ctx).Info("Waiting to change the release while HostedCluster reconciliation is paused", "desiredVersion", desiredVersion.String())
 		return nil
 	}
 
