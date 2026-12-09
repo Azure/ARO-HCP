@@ -234,6 +234,31 @@ func (c *Client) comments(ctx context.Context, number int) ([]*gh.IssueComment, 
 	return items, nil
 }
 
+// ClosePullRequest closes an open proposal authored by the bound actor.
+func (c *Client) ClosePullRequest(ctx context.Context, number int) error {
+	if number <= 0 {
+		return fmt.Errorf("invalid pull request number")
+	}
+	if c.actor == "" {
+		return fmt.Errorf("closing a proposal requires a bound actor")
+	}
+	p, err := c.PullRequest(ctx, number)
+	if err != nil {
+		return err
+	}
+	if p.Author != c.actor {
+		return fmt.Errorf("proposal author differs: %w", ErrConflict)
+	}
+	if p.State == "closed" {
+		return nil
+	}
+	state := "closed"
+	if _, _, err := c.writer.PullRequests.Edit(ctx, c.owner, c.repo, number, &gh.PullRequest{State: &state}); err != nil {
+		return fmt.Errorf("close pull request %d: %w", number, err)
+	}
+	return nil
+}
+
 // Snapshot collects every evidence page, retains commit attribution and rechecks identity after collection.
 func (c *Client) Snapshot(ctx context.Context, number int, expectedHead string) (Snapshot, error) {
 	p, err := c.boundPull(ctx, number, expectedHead)

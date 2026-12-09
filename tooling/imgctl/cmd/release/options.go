@@ -355,6 +355,11 @@ type publishCommand struct {
 	log      io.Writer
 }
 
+// Retire closes an obsolete proposal for the bundle branch.
+func (p publishCommand) Retire(ctx context.Context, input publish.Input) (bool, error) {
+	return publish.Retire(ctx, input, p.token)
+}
+
 // Publish commits the bundle and reports its pull request URL and outcome.
 func (p publishCommand) Publish(ctx context.Context, input publish.Input) (string, release.Outcome, error) {
 	var receipt bytes.Buffer

@@ -52,6 +52,7 @@ type fakePublisher struct {
 	openErr      error
 	published    []githublib.PublicationRequest
 	receipt      githublib.Receipt
+	closed       []int
 	errs         []error
 	afterPublish func()
 }
@@ -59,6 +60,12 @@ type fakePublisher struct {
 // OpenPullRequests returns the configured open proposal inventory.
 func (f *fakePublisher) OpenPullRequests(context.Context) ([]githublib.PullRequest, error) {
 	return f.open, f.openErr
+}
+
+// ClosePullRequest records the closed proposal number.
+func (f *fakePublisher) ClosePullRequest(_ context.Context, number int) error {
+	f.closed = append(f.closed, number)
+	return nil
 }
 
 // Publish records the request and returns the configured receipt.
@@ -1105,5 +1112,23 @@ func TestUnknownMergeRepublishes(t *testing.T) {
 	}
 	if len(git.pushes) != 1 || len(publisher.published) != 1 {
 		t.Fatalf("pushes=%v published=%d", git.pushes, len(publisher.published))
+	}
+}
+
+// TestRetireClosesOwnedProposal covers retiring only the branch's own proposal.
+func TestRetireClosesOwnedProposal(t *testing.T) {
+	input := Input{Actor: "bot", Branch: "bot/image-updater-add-ons", Marker: "<!-- marker -->"}
+	publisher := &fakePublisher{open: []githublib.PullRequest{
+		{Number: 1, Author: "bot", HeadRef: input.Branch, Body: input.Marker},
+		{Number: 2, Author: "other", HeadRef: input.Branch, Body: input.Marker},
+		{Number: 3, Author: "bot", HeadRef: "bot/other", Body: input.Marker},
+		{Number: 4, Author: "bot", HeadRef: input.Branch, Body: "no marker"},
+	}}
+	closed, err := retire(context.Background(), publisher, input)
+	if err != nil || !closed {
+		t.Fatalf("retire = %t, err = %v", closed, err)
+	}
+	if len(publisher.closed) != 1 || publisher.closed[0] != 1 {
+		t.Fatalf("closed = %v, want [1]", publisher.closed)
 	}
 }
