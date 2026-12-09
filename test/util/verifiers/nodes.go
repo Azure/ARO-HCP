@@ -427,23 +427,30 @@ func (v verifyNodePoolOSImage) Verify(ctx context.Context, adminRESTConfig *rest
 		return fmt.Errorf("no nodes found in node pool %q", v.nodePoolName)
 	}
 
+	return checkNodePoolOSImages(v.nodePoolName, v.expectedMajorVersion, matchingNodes)
+}
+
+// checkNodePoolOSImages returns an error listing every node whose OS image
+// does not report the expected RHEL major version, including nodes whose
+// OS image cannot be parsed.
+func checkNodePoolOSImages(nodePoolName, expectedMajorVersion string, nodes []corev1.Node) error {
 	var mismatches []string
-	for i := range matchingNodes {
-		osImage := matchingNodes[i].Status.NodeInfo.OSImage
+	for i := range nodes {
+		osImage := nodes[i].Status.NodeInfo.OSImage
 		m := rhcosMajorVersionRegex.FindStringSubmatch(osImage)
 		if len(m) < 2 {
 			mismatches = append(mismatches, fmt.Sprintf("%s (could not parse RHEL version from osImage=%q)",
-				matchingNodes[i].Name, osImage))
+				nodes[i].Name, osImage))
 			continue
 		}
-		if m[1] != v.expectedMajorVersion {
+		if m[1] != expectedMajorVersion {
 			mismatches = append(mismatches, fmt.Sprintf("%s (osImage=%q, RHEL major=%s, expected=%s)",
-				matchingNodes[i].Name, osImage, m[1], v.expectedMajorVersion))
+				nodes[i].Name, osImage, m[1], expectedMajorVersion))
 		}
 	}
 
 	if len(mismatches) > 0 {
-		return fmt.Errorf("node pool %q OS image mismatch: %s", v.nodePoolName, strings.Join(mismatches, "; "))
+		return fmt.Errorf("node pool %q OS image mismatch: %s", nodePoolName, strings.Join(mismatches, "; "))
 	}
 	return nil
 }
