@@ -23,6 +23,12 @@ import (
 // in OnStartedLeading, so the value is set before any controller syncs.
 // Controllers that emit counters use it to skip work completed under a
 // previous leader, which an informer relist would otherwise replay.
+//
+// The comparison mixes clocks from different pods (this replica's lease time,
+// the frontend's StartTime, and the writer's LastTransitionTime), so it
+// assumes they are kept in sync by NTP. An operation that starts or finishes
+// within the clock skew of a leader handoff can be skipped or counted by both
+// leaders.
 type LeaderStart struct {
 	at atomic.Pointer[time.Time]
 }
