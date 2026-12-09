@@ -216,8 +216,9 @@ var _ = Describe("Authorized CIDRs", func() {
 				)
 				Expect(err).NotTo(HaveOccurred(), "failed to create nodepool %q for authorized CIDRs cluster", nodePoolParams.NodePoolName)
 
-				By("setting up Entra external authentication with a username prefix")
-				eac, err := tc.SetupEntraExternalAuth20240610(ctx, *resourceGroup.Name, clusterName, customerExternalAuthName, framework.NewDefaultExternalAuthParams20240610())
+				externalAuthParams := framework.NewDefaultExternalAuthParams20240610()
+				By("provisioning the Entra external auth provider with an explicit username prefix")
+				eac, err := tc.SetupEntraExternalAuth20240610(ctx, *resourceGroup.Name, clusterName, customerExternalAuthName, externalAuthParams)
 				Expect(err).NotTo(HaveOccurred(), "failed to set up external auth %q for cluster %q", customerExternalAuthName, clusterName)
 
 				By("verifying ExternalAuth is in a Succeeded state")
