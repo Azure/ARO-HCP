@@ -17,7 +17,6 @@ package app
 import (
 	"context"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -42,13 +41,6 @@ const desireCollectInterval = 30 * time.Second
 // the ~19-20 minute ARM operation deadline, so only genuinely stuck desires
 // ever produce log lines.
 const stuckDesireLogThreshold = 5 * time.Minute
-
-// stuckDesireMessageLimit bounds the failure message carried by the "apply
-// desire stuck" log line. The kube-apiserver can echo rejected values in
-// Invalid messages, and the desire population includes secrets-carrying
-// objects, so the log carries only a single-line excerpt; the full message
-// stays in the desire's status.conditions in Cosmos.
-const stuckDesireMessageLimit = 200
 
 // stuckApplyDesire is the collector's bookkeeping for one ApplyDesire whose
 // SuccessfullyApplied condition is False: enough to log the identity of the
@@ -240,35 +232,18 @@ func filterStuckApplyDesires(stuck []stuckApplyDesire, threshold time.Duration) 
 // logStuckApplyDesire records one stuck desire where an operator will find it.
 // The ARO-30527 reproducer failed silently — the desire's condition carried the
 // apiserver's rejection but no sync-error line was ever logged — so this log is
-// the place the rejection finally becomes visible outside Cosmos. The message
-// is bounded by boundStuckMessage; the full text remains in the desire's
-// status.conditions.
+// the place the rejection finally becomes discoverable outside Cosmos. The free-
+// form apiserver message is intentionally omitted (it can echo user-supplied
+// values and is already persisted in the desire's status.conditions in Cosmos);
+// the log carries only the target identity, reason, and age — enough to locate
+// the desire, not to leak its payload.
 func logStuckApplyDesire(logger logr.Logger, sd stuckApplyDesire) {
 	logger.Info("apply desire stuck",
 		"name", sd.Name,
 		"namespace", sd.Namespace,
 		"reason", sd.Reason,
 		"age_seconds", int(sd.Age.Truncate(time.Second).Seconds()),
-		"message", boundStuckMessage(sd.Message),
 	)
-}
-
-// boundStuckMessage collapses msg to a single line and truncates it to
-// stuckDesireMessageLimit runes, marking the cut with " [truncated]".
-func boundStuckMessage(msg string) string {
-	single := strings.Map(func(r rune) rune {
-		switch r {
-		case '\n':
-			return ' '
-		case '\r':
-			return -1
-		}
-		return r
-	}, msg)
-	if r := []rune(single); len(r) > stuckDesireMessageLimit {
-		return string(r[:stuckDesireMessageLimit]) + " [truncated]"
-	}
-	return single
 }
 
 // initCounts pre-seeds all label combinations to 0 so gauges go to zero when

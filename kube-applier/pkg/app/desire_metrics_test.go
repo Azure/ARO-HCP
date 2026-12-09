@@ -15,7 +15,6 @@
 package app
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -351,8 +350,8 @@ func TestLogStuckDesires(t *testing.T) {
 	if got := field(logged, "reason"); got != kubeapplierapi.ConditionReasonKubeAPIError {
 		t.Errorf("expected reason KubeAPIError in stuck-desire log, got %v", got)
 	}
-	if got := field(logged, "message"); got != "namespaces \"ns-a\" not found" {
-		t.Errorf("unexpected message in stuck-desire log: %v", got)
+	if field(logged, "message") != nil {
+		t.Errorf("stuck-desire log must not carry free-form message (redaction), got %v", field(logged, "message"))
 	}
 	if age, ok := field(logged, "age_seconds").(int); !ok || age < int((12*time.Minute).Seconds()) {
 		t.Errorf("expected age_seconds >= 720 in stuck-desire log, got %v", field(logged, "age_seconds"))
@@ -379,18 +378,4 @@ func field(e *capturedLog, key string) any {
 		}
 	}
 	return nil
-}
-
-func TestBoundStuckMessage(t *testing.T) {
-	if got := boundStuckMessage(" namespaces \"ns-a\" not found "); got != " namespaces \"ns-a\" not found " {
-		t.Errorf("expected short message unchanged, got %q", got)
-	}
-	if got := boundStuckMessage("line1\nline2\r\nline3"); got != "line1 line2 line3" {
-		t.Errorf("expected newlines collapsed to spaces, got %q", got)
-	}
-	long := strings.Repeat("a", stuckDesireMessageLimit+52)
-	got := boundStuckMessage(long)
-	if want := strings.Repeat("a", stuckDesireMessageLimit) + " [truncated]"; got != want {
-		t.Errorf("expected message truncated to %d runes with marker, got len %d", stuckDesireMessageLimit, len(got))
-	}
 }

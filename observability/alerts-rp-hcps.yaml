@@ -6,7 +6,6 @@ prometheusRules:
   - alerts/swift-networking-prometheusRule.yaml
   - alerts/ingress-availability-slo-prometheusRule.yaml
   - alerts/hosted-cluster-deletion-stuck-prometheusRule.yaml
-  - ../kube-applier/alerts/kube-applier-prometheusRule.yaml
   untestedRules: []
   testDependencies:
   - recording-rules-hcps.yaml

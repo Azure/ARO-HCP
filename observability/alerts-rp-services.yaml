@@ -11,6 +11,7 @@ prometheusRules:
   - alerts/backup-slo-prometheusRule.yaml
   - alerts/certificate-rotation-prometheusRule.yaml
   - alerts/workload-identity-slo-prometheusRule.yaml
+  - ../kube-applier/alerts/kube-applier-prometheusRule.yaml
   untestedRules: []
   testDependencies:
   - recording-rules-services.yaml
