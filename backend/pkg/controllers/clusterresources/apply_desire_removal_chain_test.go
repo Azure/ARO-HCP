@@ -90,7 +90,6 @@ func TestApplyDesireDestructChainCoversEveryDesireName(t *testing.T) {
 		"swift-podnetworkinstance": swiftPodNetworkInstanceDesireNames,
 		"swift-podnetwork":         swiftPodNetworkDesireNames,
 		"cascade-covered":          cascadeCoveredDesireNames,
-		"namespaces":               namespaceDesireNames,
 	}
 	stepNames := make(map[string]bool)
 	for _, step := range applyDesireRemovalChain {
@@ -110,6 +109,9 @@ func TestApplyDesireDestructChainCoversEveryDesireName(t *testing.T) {
 		result, err := classifyClusterResource(&obj)
 		require.NoError(t, err, "fixture should classify: %s", resource)
 		if managedByKubeAPIServerServingCertificate(result.desireName) {
+			continue
+		}
+		if IsNamespaceApplyDesireName(result.desireName) {
 			continue
 		}
 		classified[strings.ToLower(result.desireName)] = result.desireName
@@ -169,34 +171,25 @@ func TestApplyDesireDestructChainOrdering(t *testing.T) {
 	podNetworkInstance := indexOf(swiftPodNetworkInstanceRemovalStep{})
 	podNetwork := indexOf(swiftPodNetworkRemovalStep{})
 	cascadeCovered := indexOf(cascadeCoveredRemovalStep{})
-	namespaces := indexOf(namespacesRemovalStep{})
-
 	require.NotEqual(t, -1, managedCluster, "managed-cluster step must be in the chain")
 	require.NotEqual(t, -1, ingress, "ingress-manifests step must be in the chain")
 	require.NotEqual(t, -1, hostedCluster, "hosted-cluster step must be in the chain")
 	require.NotEqual(t, -1, podNetworkInstance, "swift-podnetworkinstance step must be in the chain")
 	require.NotEqual(t, -1, podNetwork, "swift-podnetwork step must be in the chain")
 	require.NotEqual(t, -1, cascadeCovered, "cascade-covered step must be in the chain")
-	require.NotEqual(t, -1, namespaces, "namespaces step must be in the chain")
-
 	assert.Equal(t, 0, cascadeCovered, "document-only cleanup must run before any waited-on step")
 	assert.Less(t, managedCluster, ingress, "ManagedCluster cleanup must finish before ingress configuration is removed")
 	assert.Less(t, ingress, hostedCluster, "shared-namespace ingress manifests must be removed before HostedCluster teardown")
-	assert.Less(t, hostedCluster, namespaces,
-		"HostedCluster must be deleted before its namespaces: its finalizer deprovisions Azure "+
-			"infrastructure and needs the control plane namespace intact while it runs")
 	assert.Less(t, hostedCluster, podNetworkInstance,
 		"the PodNetworkInstance provides pod networking for the control plane, so it must outlive "+
 			"the HostedCluster teardown")
 	assert.Less(t, podNetworkInstance, podNetwork,
 		"SWIFT resources are destroyed in reverse order of creation: PodNetwork reports InUse "+
 			"while an instance still references it")
-	assert.Less(t, podNetworkInstance, namespaces,
-		"the PodNetworkInstance is namespaced and its finalizer releases Azure networking state, "+
-			"so leaving it to the namespace cascade would wedge the namespace in Terminating")
-	assert.Less(t, cascadeCovered, namespaces,
-		"cascade-covered desires must stop being reconciled before their namespace is deleted, "+
-			"otherwise kube-applier retries an apply into a Terminating namespace that can never succeed")
+	assert.Equal(t, len(applyDesireRemovalChain)-1, podNetwork,
+		"PodNetwork must be the last step in the cluster resources removal chain")
+	assert.Less(t, cascadeCovered, podNetwork,
+		"cascade-covered desires must stop being reconciled before SWIFT and namespace teardown")
 }
 
 // TestPodNetworkIsNeverLeftToTheCascade guards the specific mistake that the
@@ -403,7 +396,6 @@ func TestDeleteAllOwnedApplyDesires(t *testing.T) {
 
 	downstreamOfHostedCluster := []string{
 		DesireNamePodNetworkInstance, DesireNamePodNetwork,
-		DesireNameHostedClusterNamespace, DesireNameControlPlaneNamespace,
 	}
 
 	ingressNames := []string{
@@ -538,7 +530,7 @@ func TestDeleteAllOwnedApplyDesires(t *testing.T) {
 		}
 	})
 
-	t.Run("waits for namespace cleanup of an orphan NodePool when HostedCluster is absent", func(t *testing.T) {
+	t.Run("drops an orphan NodePool without touching namespace ApplyDesires when HostedCluster is absent", func(t *testing.T) {
 		t.Parallel()
 		ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
 		fixture := newDestructFixtureWithReadDesires(t, ctx, testNodePoolName, []*kubeapplierapi.ApplyDesire{
@@ -547,23 +539,18 @@ func TestDeleteAllOwnedApplyDesires(t *testing.T) {
 			newOwnedClusterDesire(DesireNameControlPlaneNamespace),
 		}, DesireNameNodePool)
 
-		// The controller can request namespace cleanup, but cannot declare it
-		// complete until kube-applier observes the namespaces gone. This does
-		// not simulate Kubernetes GC or HyperShift's NodePool finalizer.
-		for range 2 {
-			err := fixture.controller.deleteAllOwnedApplyDesires(ctx, testKey(), testManagementClusterResourceID)
-			require.NoError(t, err, "reconcile orphan NodePool cleanup without HostedCluster")
-			_, err = fixture.nodePoolCRUD.Get(ctx, DesireNameNodePool)
-			assert.True(t, cosmosstorageutils.IsNotFoundError(err), "orphan NodePool must stop being applied, got %v", err)
-			for _, name := range []string{DesireNameHostedClusterNamespace, DesireNameControlPlaneNamespace} {
-				desire, err := fixture.clusterCRUD.Get(ctx, name)
-				require.NoError(t, err, "%s must remain pending until namespace cleanup completes", name)
-				assert.Equal(t, kubeapplierapi.ApplyDesireTypeDelete, desire.Spec.Type, "%s must request deletion", name)
-			}
-			readCRUD, err := fixture.mockKubeApplierClient.ReadDesiresForNodePool(testSubscriptionID, testResourceGroupName, testClusterName, testNodePoolName)
-			require.NoError(t, err, "get orphan NodePool ReadDesire CRUD")
-			_, err = readCRUD.Get(ctx, DesireNameNodePool)
-			require.NoError(t, err, "orphan NodePool observation must remain until namespace cleanup completes")
+		err := fixture.controller.deleteAllOwnedApplyDesires(ctx, testKey(), testManagementClusterResourceID)
+		require.NoError(t, err, "reconcile orphan NodePool cleanup without HostedCluster")
+		_, err = fixture.nodePoolCRUD.Get(ctx, DesireNameNodePool)
+		assert.True(t, cosmosstorageutils.IsNotFoundError(err), "orphan NodePool must stop being applied, got %v", err)
+		nodePoolReadDesireCRUD, err := fixture.mockKubeApplierClient.ReadDesiresForNodePool(testSubscriptionID, testResourceGroupName, testClusterName, testNodePoolName)
+		require.NoError(t, err, "get NodePool ReadDesire CRUD")
+		_, err = nodePoolReadDesireCRUD.Get(ctx, DesireNameNodePool)
+		assert.True(t, cosmosstorageutils.IsNotFoundError(err), "orphaned NodePool ReadDesire should be swept once the chain drains, got %v", err)
+		for _, name := range []string{DesireNameHostedClusterNamespace, DesireNameControlPlaneNamespace} {
+			desire, err := fixture.clusterCRUD.Get(ctx, name)
+			require.NoError(t, err, "%s must be left to the namespace deletion controllers", name)
+			assert.Equal(t, kubeapplierapi.ApplyDesireTypeServerSideApply, desire.Spec.Type, "%s must not be deleted by cluster resources", name)
 		}
 	})
 
@@ -623,7 +610,7 @@ func TestDeleteAllOwnedApplyDesires(t *testing.T) {
 		assert.Nil(t, podNetwork.Spec.ServerSideApply, "PodNetwork ServerSideApply should be cleared")
 	})
 
-	t.Run("deletes the namespaces once every waited-on step has drained", func(t *testing.T) {
+	t.Run("leaves namespace ApplyDesires to dedicated controllers once the removal chain drains", func(t *testing.T) {
 		t.Parallel()
 		ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
 
@@ -643,20 +630,14 @@ func TestDeleteAllOwnedApplyDesires(t *testing.T) {
 		_, err = fixture.nodePoolCRUD.Get(ctx, DesireNameNodePool)
 		assert.Error(t, err, "nodepool-scoped NodePool ApplyDesire should be dropped without waiting for deletion status")
 
-		// Cascade-covered desires are dropped outright, never flipped to Delete,
-		// so the kube-applier issues no delete of its own and the namespace
-		// cascade reclaims the objects.
 		_, err = fixture.clusterCRUD.Get(ctx, DesireNameOCPPullSecret)
 		assert.Error(t, err, "OCPPullSecret document should be dropped, leaving its object to the namespace cascade")
 
-		// Namespaces are deleted deliberately and waited on, so they are still
-		// present, now marked for deletion.
 		for _, name := range []string{DesireNameHostedClusterNamespace, DesireNameControlPlaneNamespace} {
 			desire, err := fixture.clusterCRUD.Get(ctx, name)
-			require.NoError(t, err, "%s should still exist while its delete is pending", name)
-			assert.Equal(t, kubeapplierapi.ApplyDesireTypeDelete, desire.Spec.Type,
-				"%s should be flipped to Delete", name)
-			assert.Nil(t, desire.Spec.ServerSideApply, "%s ServerSideApply should be cleared", name)
+			require.NoError(t, err, "%s should remain for the namespace deletion controllers", name)
+			assert.Equal(t, kubeapplierapi.ApplyDesireTypeServerSideApply, desire.Spec.Type,
+				"%s must not be deleted by cluster resources", name)
 		}
 	})
 
@@ -678,7 +659,7 @@ func TestDeleteAllOwnedApplyDesires(t *testing.T) {
 			"untagged desire should be untouched")
 	})
 
-	t.Run("deletes paired ReadDesires and retains NodePool observations until namespaces are gone", func(t *testing.T) {
+	t.Run("deletes paired ReadDesires and sweeps orphaned NodePool observations once the chain drains", func(t *testing.T) {
 		t.Parallel()
 		ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
 
@@ -706,31 +687,15 @@ func TestDeleteAllOwnedApplyDesires(t *testing.T) {
 		require.NoError(t, err, "get NodePool ReadDesire CRUD")
 
 		_, err = nodePoolReadDesireCRUD.Get(ctx, DesireNameNodePool)
-		require.NoError(t, err, "NodePool ReadDesire must remain while namespace deletion is pending")
-
-		// Simulate kube-applier completing namespace deletion, then reconcile
-		// the same fixture again to exercise the orphan sweep.
-		clusterCRUD, err := fixture.mockKubeApplierClient.ApplyDesiresForCluster(testSubscriptionID, testResourceGroupName, testClusterName)
-		require.NoError(t, err, "get writable cluster ApplyDesire CRUD")
-		for _, name := range []string{DesireNameHostedClusterNamespace, DesireNameControlPlaneNamespace} {
-			desire, err := clusterCRUD.Get(ctx, name)
-			require.NoError(t, err, "namespace desire %s must exist until deletion succeeds", name)
-			markDeleted([]*kubeapplierapi.ApplyDesire{desire}, name)
-			_, err = clusterCRUD.Replace(ctx, desire, nil)
-			require.NoError(t, err, "report namespace %s deleted", name)
-		}
-		err = fixture.controller.deleteAllOwnedApplyDesires(ctx, testKey(), testManagementClusterResourceID)
-		require.NoError(t, err, "cleanup should finish after namespace deletion")
-		_, err = nodePoolReadDesireCRUD.Get(ctx, DesireNameNodePool)
-		assert.True(t, cosmosstorageutils.IsNotFoundError(err), "orphaned NodePool ReadDesire should be swept, got %v", err)
+		assert.True(t, cosmosstorageutils.IsNotFoundError(err), "orphaned NodePool ReadDesire should be swept once the chain drains, got %v", err)
 	})
 
 	t.Run("sweeps orphaned ReadDesires after ApplyDesires are gone", func(t *testing.T) {
 		t.Parallel()
 		ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
 
-		// Seed only namespaces as ApplyDesires (fully drained chain),
-		// but add orphaned ReadDesires for resources whose ApplyDesires are already gone
+		// Seed namespace ApplyDesires (excluded from the chain) and orphaned
+		// cluster-scoped ReadDesires whose ApplyDesires are already gone
 		desires := []*kubeapplierapi.ApplyDesire{
 			newOwnedClusterDesire(DesireNameHostedClusterNamespace),
 			newOwnedClusterDesire(DesireNameControlPlaneNamespace),

@@ -63,3 +63,9 @@ func managedByKubeAPIServerServingCertificate(name string) bool {
 	return strings.EqualFold(name, DesireNameKubeAPIServerServingCertSecretSync) ||
 		strings.EqualFold(name, DesireNameKubeAPIServerServingCertSecretProviderClass)
 }
+
+// Used by deleteAllOwnedApplyDesires to omit these from the removal chain; namespace deletion controllers own teardown.
+func IsNamespaceApplyDesireName(name string) bool {
+	return strings.EqualFold(name, DesireNameHostedClusterNamespace) ||
+		strings.EqualFold(name, DesireNameControlPlaneNamespace)
+}
