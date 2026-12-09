@@ -203,8 +203,8 @@ func setupCli() (*cobra.Command, error) {
 		// Modify specs, such as adding a label to all specs
 		// 	specs = specs.AddLabel("SLOW")
 
-		// Specs can be globally filtered...
-		// specs = specs.MustFilter([]string{`name.contains("filter")`})
+		// Reproduce the Managed HSM provisioning failure in isolation. Do not merge this filter.
+		specs = specs.MustFilter([]string{`name == "Cluster Etcd Managed HSM Encryption should create a cluster with Managed HSM keyVaultType"`})
 
 		// Or walked...
 		// specs = specs.Walk(func(spec *extensiontests.ExtensionTestSpec) {
