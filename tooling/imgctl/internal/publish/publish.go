@@ -62,7 +62,7 @@ var publishBackoff = wait.Backoff{Duration: time.Second, Factor: 2, Jitter: 0.2,
 type Publisher interface {
 	OpenPullRequests(ctx context.Context) ([]githublib.PullRequest, error)
 	Publish(ctx context.Context, request githublib.PublicationRequest) (githublib.Receipt, error)
-	ClosePullRequest(ctx context.Context, number int) error
+	ClosePullRequest(ctx context.Context, expected githublib.PullRequest, marker string) error
 }
 
 // Input holds the validated input of one publication.

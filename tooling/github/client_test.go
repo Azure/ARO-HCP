@@ -633,20 +633,25 @@ func TestPublicationForkIdentity(t *testing.T) {
 // TestClosePullRequest covers the destructive close operation and its guards.
 func TestClosePullRequest(t *testing.T) {
 	cases := []struct {
-		name       string
-		author     string
-		state      string
-		bind       bool
-		patch      int
-		wantErr    bool
-		wantReads  int
-		wantWrites int
+		name         string
+		bind         bool
+		state        string
+		author       string
+		mutate       func(*gh.PullRequest)
+		patch        int
+		wantErr      bool
+		wantConflict bool
+		wantReads    int
+		wantWrites   int
 	}{
-		{name: "closes owned open proposal", author: "robot", state: "open", bind: true, patch: http.StatusOK, wantReads: 1, wantWrites: 1},
-		{name: "rejects a different author", author: "other", state: "open", bind: true, patch: http.StatusOK, wantErr: true, wantReads: 1},
-		{name: "requires a bound actor", author: "robot", state: "open", patch: http.StatusOK, wantErr: true},
-		{name: "is idempotent when already closed", author: "robot", state: "closed", bind: true, patch: http.StatusOK, wantReads: 1},
-		{name: "propagates a failed close", author: "robot", state: "open", bind: true, patch: http.StatusInternalServerError, wantErr: true, wantReads: 1, wantWrites: 1},
+		{name: "closes owned open proposal", bind: true, state: "open", author: "robot", patch: http.StatusOK, wantReads: 1, wantWrites: 1},
+		{name: "rejects a different author", bind: true, state: "open", author: "other", patch: http.StatusOK, wantErr: true, wantConflict: true, wantReads: 1},
+		{name: "requires a bound actor", state: "open", author: "robot", patch: http.StatusOK, wantErr: true},
+		{name: "is idempotent when already closed", bind: true, state: "closed", author: "robot", patch: http.StatusOK, wantReads: 1},
+		{name: "propagates a failed close", bind: true, state: "open", author: "robot", patch: http.StatusInternalServerError, wantErr: true, wantReads: 1, wantWrites: 1},
+		{name: "rejects a retargeted base", bind: true, state: "open", author: "robot", mutate: func(p *gh.PullRequest) { p.Base.Ref = gh.Ptr("release") }, patch: http.StatusOK, wantErr: true, wantConflict: true, wantReads: 1},
+		{name: "rejects a stripped marker", bind: true, state: "open", author: "robot", mutate: func(p *gh.PullRequest) { p.Body = gh.Ptr("body") }, patch: http.StatusOK, wantErr: true, wantConflict: true, wantReads: 1},
+		{name: "rejects a changed head", bind: true, state: "open", author: "robot", mutate: func(p *gh.PullRequest) { p.Head.SHA = gh.Ptr(testBase) }, patch: http.StatusOK, wantErr: true, wantConflict: true, wantReads: 1},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -654,6 +659,9 @@ func TestClosePullRequest(t *testing.T) {
 			pull := testPull()
 			pull.User.Login = gh.Ptr(test.author)
 			pull.State = gh.Ptr(test.state)
+			if test.mutate != nil {
+				test.mutate(pull)
+			}
 			client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/repos/owner/repo/pulls/7" {
 					t.Errorf("unexpected %s %s", r.Method, r.URL)
@@ -691,9 +699,13 @@ func TestClosePullRequest(t *testing.T) {
 				}
 				client = bound
 			}
-			err := client.ClosePullRequest(context.Background(), 7)
+			expected := PullRequest{Number: 7, Author: "robot", HeadRepo: "owner/repo", HeadRef: "update", HeadSHA: testHead, BaseRepo: "owner/repo", BaseRef: "main", Body: "body\n<!-- owned -->"}
+			err := client.ClosePullRequest(context.Background(), expected, "<!-- owned -->")
 			if (err != nil) != test.wantErr {
 				t.Fatalf("error = %v, wantErr %t", err, test.wantErr)
+			}
+			if test.wantConflict && !errors.Is(err, ErrConflict) {
+				t.Fatalf("error = %v, want ErrConflict", err)
 			}
 			if reads != test.wantReads || writes != test.wantWrites {
 				t.Fatalf("reads=%d writes=%d, want %d/%d", reads, writes, test.wantReads, test.wantWrites)

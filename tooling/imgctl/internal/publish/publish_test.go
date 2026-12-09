@@ -63,8 +63,8 @@ func (f *fakePublisher) OpenPullRequests(context.Context) ([]githublib.PullReque
 }
 
 // ClosePullRequest records the closed proposal number.
-func (f *fakePublisher) ClosePullRequest(_ context.Context, number int) error {
-	f.closed = append(f.closed, number)
+func (f *fakePublisher) ClosePullRequest(_ context.Context, expected githublib.PullRequest, _ string) error {
+	f.closed = append(f.closed, expected.Number)
 	return nil
 }
 
