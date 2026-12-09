@@ -247,6 +247,7 @@ func TestMainListSuitesForEachSuite(t *testing.T) {
 		{suite: "prod/parallel", suffix: "prod-parallel"},
 		{suite: "dev-cd-check/parallel", suffix: "dev-cd-check-parallel"},
 		{suite: "dev/parallel", suffix: "dev-parallel"},
+		{suite: "dev/parallel", suffix: "dev-parallel-development", setDevelopmentEnv: true},
 		{suite: "rp-api-compat-all/parallel", suffix: "rp-api-compat-all-parallel"},
 		{suite: "rp-api-compat-all/parallel", suffix: "rp-api-compat-all-parallel-development", setDevelopmentEnv: true},
 		{suite: "hypershift-presubmit/parallel", suffix: "hypershift-presubmit-parallel"},
@@ -255,8 +256,12 @@ func TestMainListSuitesForEachSuite(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.suite, func(t *testing.T) {
+			// Every case sets its own environment, and t.Setenv restores it, so a
+			// development-mode case cannot change what a later case lists.
 			if test.setDevelopmentEnv {
-				os.Setenv("AROHCP_ENV", "development")
+				t.Setenv("AROHCP_ENV", "development")
+			} else {
+				t.Setenv("AROHCP_ENV", "")
 			}
 			t.Setenv("ARO_HCP_SUITE_PARALLELISM", "")
 			root, err := setupCli()
