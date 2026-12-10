@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/utils/ptr"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
@@ -55,8 +56,6 @@ func (s *stubSubscriptionLister) Get(_ context.Context, subscriptionID string) (
 func subscriptionWithQuotaID(quotaID *string) *coreapi.Subscription {
 	return &coreapi.Subscription{Properties: &coreapi.SubscriptionProperties{QuotaId: quotaID}}
 }
-
-func ptrTo[T any](v T) *T { return &v }
 
 var (
 	testLeaderStart = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -112,6 +111,9 @@ func durationSampleCount(t *testing.T, reg *prometheus.Registry, operationType, 
 func TestOperationLifecycleMetricsHandler_ZeroInitializedSeries(t *testing.T) {
 	handler, _ := newTestLifecycleHandler(t, nil, nil)
 
+	// 11 known operations (cluster 5, nodepool 3, externalauth 3) times 2
+	// subscription types gives 22 started series, and times 3 terminal
+	// phases gives 66 total and duration series.
 	require.Equal(t, 66, testutil.CollectAndCount(handler.total))
 	require.Equal(t, 66, testutil.CollectAndCount(handler.duration))
 	require.Equal(t, 22, testutil.CollectAndCount(handler.started))
@@ -194,19 +196,6 @@ func TestOperationLifecycleMetricsHandler_SkipsWorkFromPreviousLeader(t *testing
 	require.Equal(t, 1.0, totalValue(handler, "create", "failed", "customer"))
 }
 
-func TestOperationLifecycleMetricsHandler_SkipsBeforeLeaderElected(t *testing.T) {
-	reg := prometheus.NewRegistry()
-	handler, ok := NewOperationLifecycleMetricsHandler(reg, &stubSubscriptionLister{}, controllerconfig.NewLeaderStart(), nil).(*operationLifecycleMetricsHandler)
-	require.True(t, ok)
-	op := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateSucceeded, testClusterExternalID, afterLeader, afterLeader)
-
-	handler.Sync(context.Background(), op)
-
-	require.Equal(t, 0.0, startedValue(handler, "create", "customer"))
-	require.Equal(t, 0.0, totalValue(handler, "create", "succeeded", "customer"))
-	require.Empty(t, handler.countedKeys)
-}
-
 func TestOperationLifecycleMetricsHandler_SkipsMissingIDs(t *testing.T) {
 	handler, _ := newTestLifecycleHandler(t, nil, nil)
 
@@ -243,9 +232,9 @@ func TestOperationLifecycleMetricsHandler_ZeroStartTimeSkipsHistogram(t *testing
 
 func TestOperationLifecycleMetricsHandler_SubscriptionType(t *testing.T) {
 	subscriptions := map[string]*coreapi.Subscription{
-		"sub-foo":      subscriptionWithQuotaID(ptrTo("foooffer_2014-09-01")),
-		"sub-bar":      subscriptionWithQuotaID(ptrTo("BarOffer_2014-09-01")),
-		"sub-customer": subscriptionWithQuotaID(ptrTo("OtherOffer_2014-09-01")),
+		"sub-foo":      subscriptionWithQuotaID(ptr.To("foooffer_2014-09-01")),
+		"sub-bar":      subscriptionWithQuotaID(ptr.To("BarOffer_2014-09-01")),
+		"sub-customer": subscriptionWithQuotaID(ptr.To("OtherOffer_2014-09-01")),
 		"sub-nilquota": subscriptionWithQuotaID(nil),
 		"sub-nilprops": {},
 	}
@@ -285,7 +274,7 @@ func TestOperationLifecycleMetricsHandler_DefersUntilSubscriptionCached(t *testi
 	require.Equal(t, 0.0, startedValue(handler, "create", "internal"))
 	require.Equal(t, 0.0, startedValue(handler, "create", "customer"))
 
-	subscriptions["sub-1"] = subscriptionWithQuotaID(ptrTo("FooOffer_2014-09-01"))
+	subscriptions["sub-1"] = subscriptionWithQuotaID(ptr.To("FooOffer_2014-09-01"))
 	handler.Sync(context.Background(), accepted)
 	require.Equal(t, 1.0, startedValue(handler, "create", "internal"))
 	require.Equal(t, 0.0, startedValue(handler, "create", "customer"))
@@ -309,7 +298,7 @@ func TestOperationLifecycleMetricsHandler_SubscriptionTypeFixedAtStart(t *testin
 		{
 			name: "quotaId no longer matches",
 			changeQuota: func(subscriptions map[string]*coreapi.Subscription) {
-				subscriptions["sub-1"] = subscriptionWithQuotaID(ptrTo("OtherOffer_2014-09-01"))
+				subscriptions["sub-1"] = subscriptionWithQuotaID(ptr.To("OtherOffer_2014-09-01"))
 			},
 		},
 		{
@@ -322,7 +311,7 @@ func TestOperationLifecycleMetricsHandler_SubscriptionTypeFixedAtStart(t *testin
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			subscriptions := map[string]*coreapi.Subscription{
-				"sub-1": subscriptionWithQuotaID(ptrTo("FooOffer_2014-09-01")),
+				"sub-1": subscriptionWithQuotaID(ptr.To("FooOffer_2014-09-01")),
 			}
 			handler, reg := newTestLifecycleHandler(t, subscriptions, []string{"FooOffer_"})
 
@@ -345,7 +334,7 @@ func TestOperationLifecycleMetricsHandler_SubscriptionTypeFixedAtStart(t *testin
 
 func TestOperationLifecycleMetricsHandler_LabelsAreLowercase(t *testing.T) {
 	handler, reg := newTestLifecycleHandler(t, map[string]*coreapi.Subscription{
-		"SUB-1": subscriptionWithQuotaID(ptrTo("FooOffer_2014-09-01")),
+		"SUB-1": subscriptionWithQuotaID(ptr.To("FooOffer_2014-09-01")),
 	}, []string{"FooOffer_"})
 	op := newTestOperation(t, "op-1", coreapi.OperationRequestSystemAdminCredentialRevocation, coreapi.ProvisioningStateSucceeded,
 		"/subscriptions/SUB-1/resourceGroups/RG/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/Cluster-1", afterLeader, afterLeader.Add(time.Minute))

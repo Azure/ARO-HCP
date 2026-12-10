@@ -76,14 +76,28 @@ var (
 // start or terminal transition happened before this replica became leader are
 // skipped, because the previous leader already counted them and the informer
 // relist on startup replays every operation still inside the Cosmos TTL.
+//
+// Known limitations, worth checking first when these metrics look wrong:
+//   - Leader handoff: operations in flight across a leadership change are
+//     counted in the terminal series without a matching start.
+//   - Failure coupling: the metrics are derived from Cosmos through the change
+//     feed and informers rather than emitted where the status is written, so
+//     Cosmos throttling or informer backlog shows up here as a drought
+//     followed by a catch-up burst. This was chosen so every writer of
+//     operation status is covered from one place without instrumenting each
+//     one.
+//   - First scrape: the zero-initialized series only help increase() if they
+//     were scraped at zero before the first increment. That holds for a
+//     standby that takes over, but a brand-new pod that becomes leader within
+//     its first scrape interval can lose its first increments.
 type operationLifecycleMetricsHandler struct {
 	total    *prometheus.CounterVec
 	duration *prometheus.HistogramVec
 	started  *prometheus.CounterVec
 
-	subscriptionLister corelisters.SubscriptionLister
-	leaderStart        *controllerconfig.LeaderStart
-	internalPrefixes   []string
+	subscriptionLister                  corelisters.SubscriptionLister
+	leaderStart                         *controllerconfig.LeaderStart
+	internalSubscriptionQuotaIDPrefixes []string
 
 	// Keyed by cosmos doc key, the same key Delete receives. Not guarded by
 	// a mutex because Sync and Delete both run on the controller's single
@@ -129,11 +143,11 @@ func NewOperationLifecycleMetricsHandler(
 			Name: "backend_resource_operation_started_total",
 			Help: "Number of operations started, counted by the current leader for operations that started after it took over. Operations in flight across a leadership change appear in the terminal counters without a matching start.",
 		}, operationLifecycleStartedLabelNames),
-		subscriptionLister: subscriptionLister,
-		leaderStart:        leaderStart,
-		internalPrefixes:   prefixes,
-		countedKeys:        make(map[string]struct{}, 2000),
-		startedKeys:        make(map[string]string, 2000),
+		subscriptionLister:                  subscriptionLister,
+		leaderStart:                         leaderStart,
+		internalSubscriptionQuotaIDPrefixes: prefixes,
+		countedKeys:                         make(map[string]struct{}, 2000),
+		startedKeys:                         make(map[string]string, 2000),
 	}
 
 	for resourceType, requests := range operationLifecycleKnownOperations {
@@ -173,6 +187,8 @@ func (h *operationLifecycleMetricsHandler) Sync(ctx context.Context, op *coreapi
 		return
 	}
 
+	// LeaderStart is set in OnStartedLeading before any controller starts, so
+	// this only guards against a handler constructed without it.
 	leaderStart := h.leaderStart.Get()
 	if leaderStart.IsZero() {
 		return
@@ -184,18 +200,18 @@ func (h *operationLifecycleMetricsHandler) Sync(ctx context.Context, op *coreapi
 		return
 	}
 
-	startedSubscriptionType, startedSeen := h.startedKeys[key]
-	_, countedSeen := h.countedKeys[key]
-	countStarted := !startedSeen && !op.StartTime.Before(leaderStart)
-	countTerminal := !countedSeen && op.Status.IsTerminal() && !op.LastTransitionTime.Before(leaderStart)
-	if !countStarted && !countTerminal {
+	startedSubscriptionType, alreadyCountedStart := h.startedKeys[key]
+	_, alreadyCountedTerminal := h.countedKeys[key]
+	shouldEmitStarted := !alreadyCountedStart && !op.StartTime.Before(leaderStart)
+	shouldEmitTerminal := !alreadyCountedTerminal && op.Status.IsTerminal() && !op.LastTransitionTime.Before(leaderStart)
+	if !shouldEmitStarted && !shouldEmitTerminal {
 		return
 	}
 
 	resourceType := resourceIDToTypeMetricLabel(op.ExternalID)
 	operationType := operationTypeMetricLabel(op.Request)
 	subscriptionType, subscriptionKnown := startedSubscriptionType, true
-	if !startedSeen {
+	if !alreadyCountedStart {
 		subscriptionType, subscriptionKnown = h.subscriptionTypeMetricLabel(ctx, op.ExternalID.SubscriptionID)
 	}
 	if !subscriptionKnown && !op.Status.IsTerminal() {
@@ -205,12 +221,12 @@ func (h *operationLifecycleMetricsHandler) Sync(ctx context.Context, op *coreapi
 		return
 	}
 
-	if countStarted {
+	if shouldEmitStarted {
 		h.started.WithLabelValues(resourceType, operationType, subscriptionType).Inc()
 		h.startedKeys[key] = subscriptionType
 	}
 
-	if countTerminal {
+	if shouldEmitTerminal {
 		phase := phaseMetricLabel(op.Status)
 		h.total.WithLabelValues(resourceType, operationType, phase, subscriptionType).Inc()
 		if !op.StartTime.IsZero() && !op.LastTransitionTime.IsZero() && !op.LastTransitionTime.Before(op.StartTime) {
@@ -239,7 +255,7 @@ func (h *operationLifecycleMetricsHandler) Delete(key string) {
 // second return value is false when the subscription is not in the cache, in
 // which case the label falls back to customer.
 func (h *operationLifecycleMetricsHandler) subscriptionTypeMetricLabel(ctx context.Context, subscriptionID string) (string, bool) {
-	if len(h.internalPrefixes) == 0 || h.subscriptionLister == nil {
+	if len(h.internalSubscriptionQuotaIDPrefixes) == 0 || h.subscriptionLister == nil {
 		return subscriptionTypeCustomer, true
 	}
 	subscription, err := h.subscriptionLister.Get(ctx, subscriptionID)
@@ -250,7 +266,7 @@ func (h *operationLifecycleMetricsHandler) subscriptionTypeMetricLabel(ctx conte
 		return subscriptionTypeCustomer, true
 	}
 	quotaID := strings.ToLower(*subscription.Properties.QuotaId)
-	for _, prefix := range h.internalPrefixes {
+	for _, prefix := range h.internalSubscriptionQuotaIDPrefixes {
 		if strings.HasPrefix(quotaID, prefix) {
 			return subscriptionTypeInternal, true
 		}
