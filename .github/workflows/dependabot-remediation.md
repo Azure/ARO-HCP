@@ -140,11 +140,15 @@ steps:
         if [[ "$ci" == failing || "$ms" == dirty ]] && printf '%s' "$pr" | jq -e --arg repo "$EXPR_GITHUB_REPOSITORY" '
           .head_repo == $repo and .base == "main" and .author == "aro-hcp-robot[bot]" and
           (.draft | not) and (.title | startswith("fix(deps): ")) and
-          (.labels | index("agentic-dependabot") != null and index("do-not-merge/hold") == null)
+          (.labels | index("agentic-dependabot") != null)
         ' >/dev/null && [[ "$n" =~ ^[1-9][0-9]*$ && "$sha" =~ ^[a-f0-9]{40}$ ]]; then
-          ref="refs/heads/security-repair/$n"
-          if git fetch --no-tags --depth=1 origin "refs/pull/$n/head" &&
+          if printf '%s' "$pr" | jq -e '.labels | index("do-not-merge/hold") != null' >/dev/null &&
+            ! "$RUNNER_TEMP/gh-aw/bin/depctl" maintenance assess --repository "$EXPR_GITHUB_REPOSITORY" --number "$n" --head "$sha" --kind dependency |
+              jq -e '.can_repair_held_dependency == true' >/dev/null; then
+            echo "::notice::PR $n has a hold that does not authorize an exact-head repair" >&2
+          elif git fetch --no-tags --depth=1 origin "refs/pull/$n/head" &&
             [[ "$(git rev-parse FETCH_HEAD)" == "$sha" ]]; then
+            ref="refs/heads/security-repair/$n"
             git update-ref "$ref" "$sha"
             repair_ref="$ref"
           else
@@ -302,9 +306,12 @@ safe-outputs:
           uses: actions/setup-go@v7.1.0
           with:
             go-version-file: go.work
+        - name: Build trusted repair hold guard
+          run: make -C tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
         - name: Verify and apply repair
           env:
             GH_TOKEN: ${{ steps.write-token.outputs.token }}
+            CI_TOKEN: ${{ github.token }}
             REPO: ${{ github.repository }}
             GOTOOLCHAIN: local
           run: |
@@ -410,13 +417,21 @@ safe-outputs:
               echo "Staged repair for verified PR $n"
               exit 0
             fi
-            gh api "repos/$REPO/pulls/$n" | jq -e --arg sha "$sha" --arg repo "$REPO" '
+            fresh=$(gh api "repos/$REPO/pulls/$n")
+            jq -e --arg sha "$sha" --arg repo "$REPO" '
               .state == "open" and .user.login == "aro-hcp-robot[bot]" and
               .head.repo.full_name == $repo and .base.ref == "main" and
               (.title | startswith("fix(deps): ")) and
               any(.labels[]; .name == "agentic-dependabot") and
               .head.sha == $sha
-            ' >/dev/null || { echo "PR $n changed before repair could be pushed" >&2; exit 1; }
+            ' <<< "$fresh" >/dev/null || { echo "PR $n changed before repair could be pushed" >&2; exit 1; }
+            if jq -e 'any(.labels[]; .name == "do-not-merge/hold")' <<< "$fresh" >/dev/null; then
+              "$RUNNER_TEMP/depctl" maintenance assess --repository "$REPO" --number "$n" --head "$sha" --kind dependency |
+                jq -e '.can_repair_held_dependency == true' >/dev/null || {
+                echo "PR $n hold does not authorize an exact-head repair" >&2
+                exit 1
+              }
+            fi
             git config user.name "aro-hcp-robot[bot]"
             git config user.email "aro-hcp-robot[bot]@users.noreply.github.com"
             git commit -m "fix(deps): repair agentic dependency PR"
@@ -631,6 +646,8 @@ A `needs-rebase` label on an obsolete PR is not a reason to update-branch.
 Do not use `push_to_pull_request_branch` here: this is a scheduled or manual run with no triggering PR, so that output cannot reliably push to an arbitrary existing head. Use the guarded `repair_owned_pr` job instead. If no safe automated change is justified, report the blocker with its PR and evidence rather than opening another PR.
 
 For a reproducible failure caused by the dependency change, use the inventory's `repair_ref` and verify that it resolves to the recorded `sha` before creating a detached worktree for the repair. The runner stages that ref before the sandbox starts; do not fetch it from inside the sandbox. If the ref is missing or differs, leave the PR unchanged. Validate the fix in that worktree and submit a patch against that exact head through `repair_owned_pr`. A separate pending check does not make a confirmed deterministic failure transient.
+
+A staged repair ref on a held PR is available only for a verified Prow retry-exhaustion hold on the current head. Repair a diagnosed dependency failure normally; do not cancel the hold or request a blind retest. Dependency maintenance can release the obsolete bot hold after the repaired head passes its required CI. If an eligible repair cannot be validated or submitted, report the specific blocker instead of a successful no-op.
 
 Write the unified diff to `/tmp/gh-aw/aw-owned-pr-repair.patch` (maximum 2 MiB). Pass its lowercase `sha256sum` digest as `patch_sha256` to `repair_owned_pr`, not the diff text. Use this same artifact path for head-based repairs and rebuilds on an exact base. The workflow scans this file before the guarded repair job can apply it.
 

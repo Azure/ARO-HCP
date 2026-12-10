@@ -310,29 +310,30 @@ type PublicationReceipt struct {
 // MaintenanceDecision is the read-only result of assessing an owned pull request.
 type MaintenanceDecision struct {
 	schema.Envelope
-	Repository        string         `json:"repository"`
-	PullRequest       int            `json:"pullRequest"`
-	ExpectedHead      string         `json:"expectedHead"`
-	Head              string         `json:"head"`
-	Kind              string         `json:"kind"`
-	State             string         `json:"state"`
-	Draft             bool           `json:"draft"`
-	Merged            bool           `json:"merged"`
-	Held              bool           `json:"held"`
-	ActiveHolds       []ActiveHold   `json:"activeHolds"`
-	CI                CIEvidence     `json:"ci"`
-	ReleaseStatus     string         `json:"releaseStatus"`
-	CanReleaseHold    bool           `json:"canReleaseHold"`
-	CanRecoverRetry   bool           `json:"canRecoverRetry"`
-	CanRefreshUpgrade bool           `json:"canRefreshUpgrade"`
-	ReleaseBlockers   []string       `json:"releaseBlockers"`
-	RetryBlockers     []string       `json:"retryBlockers"`
-	RefreshBlockers   []string       `json:"refreshBlockers"`
-	RecoveryMarker    string         `json:"recoveryMarker"`
-	Investigation     *Investigation `json:"investigation,omitempty"`
-	AllowedActions    []string       `json:"allowedActions"`
-	Action            string         `json:"action"`
-	ActionReason      string         `json:"actionReason"`
+	Repository              string         `json:"repository"`
+	PullRequest             int            `json:"pullRequest"`
+	ExpectedHead            string         `json:"expectedHead"`
+	Head                    string         `json:"head"`
+	Kind                    string         `json:"kind"`
+	State                   string         `json:"state"`
+	Draft                   bool           `json:"draft"`
+	Merged                  bool           `json:"merged"`
+	Held                    bool           `json:"held"`
+	ActiveHolds             []ActiveHold   `json:"activeHolds"`
+	CI                      CIEvidence     `json:"ci"`
+	ReleaseStatus           string         `json:"releaseStatus"`
+	CanReleaseHold          bool           `json:"canReleaseHold"`
+	CanRecoverRetry         bool           `json:"canRecoverRetry"`
+	CanRepairHeldDependency bool           `json:"canRepairHeldDependency"`
+	CanRefreshUpgrade       bool           `json:"canRefreshUpgrade"`
+	ReleaseBlockers         []string       `json:"releaseBlockers"`
+	RetryBlockers           []string       `json:"retryBlockers"`
+	RefreshBlockers         []string       `json:"refreshBlockers"`
+	RecoveryMarker          string         `json:"recoveryMarker"`
+	Investigation           *Investigation `json:"investigation,omitempty"`
+	AllowedActions          []string       `json:"allowedActions"`
+	Action                  string         `json:"action"`
+	ActionReason            string         `json:"actionReason"`
 }
 
 // ActiveHold is one hold command still in force.
