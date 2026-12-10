@@ -26,10 +26,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
 
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 
@@ -51,6 +48,7 @@ var _ = Describe("Customer", func() {
 	// because that would miss initial-create API serialization regressions.
 	DescribeTable("should apply the requested username prefix policy when creating an external auth resource for the first time",
 		labels.MIContainers(1),
+		labels.StartPriority(50),
 		func(ctx context.Context, testCase initialExternalAuthPrefixCase) {
 			const externalAuthName = "external-auth"
 			clusterName := "ea-initial-" + rand.String(6)
@@ -130,24 +128,6 @@ var _ = Describe("Customer", func() {
 							Groups:   &hcpsdk20240610preview.GroupClaimProfile{Claim: to.Ptr("groups")},
 						},
 					},
-					Clients: []*hcpsdk20240610preview.ExternalAuthClientProfile{
-						{
-							ClientID: to.Ptr(app.AppID),
-							Component: &hcpsdk20240610preview.ExternalAuthClientComponentProfile{
-								Name:                to.Ptr("console"),
-								AuthClientNamespace: to.Ptr("openshift-console"),
-							},
-							Type: to.Ptr(hcpsdk20240610preview.ExternalAuthClientTypeConfidential),
-						},
-						{
-							ClientID: to.Ptr(app.AppID),
-							Component: &hcpsdk20240610preview.ExternalAuthClientComponentProfile{
-								Name:                to.Ptr("cli"),
-								AuthClientNamespace: to.Ptr("openshift-console"),
-							},
-							Type: to.Ptr(hcpsdk20240610preview.ExternalAuthClientTypePublic),
-						},
-					},
 				},
 			}
 
@@ -189,29 +169,12 @@ var _ = Describe("Customer", func() {
 			Expect(tc.TenantID()).NotTo(BeEmpty(), "tenant ID must not be empty for OIDC authentication")
 			credential, err := azidentity.NewClientSecretCredential(tc.TenantID(), app.AppID, password.SecretText, nil)
 			Expect(err).NotTo(HaveOccurred(), "failed to create client secret credential for OIDC authentication")
-			var accessToken azcore.AccessToken
-			var lastTokenErr string
-			Eventually(func() error {
-				var tokenErr error
-				accessToken, tokenErr = credential.GetToken(ctx, policy.TokenRequestOptions{
-					Scopes: []string{fmt.Sprintf("%s/.default", app.AppID)},
-				})
-				if tokenErr != nil && tokenErr.Error() != lastTokenErr {
-					GinkgoWriter.Printf("GetToken failed: %v\n", tokenErr)
-					lastTokenErr = tokenErr.Error()
-				}
-				return tokenErr
-			}, 2*time.Minute, 10*time.Second).Should(Succeed(), "Entra application should obtain an OIDC token")
-
-			oidcConfig := &rest.Config{
-				Host:        adminRESTConfig.Host,
-				BearerToken: accessToken.Token,
-				TLSClientConfig: rest.TLSClientConfig{
-					Insecure: adminRESTConfig.Insecure,
-					CAData:   adminRESTConfig.CAData,
-					CAFile:   adminRESTConfig.CAFile,
-				},
+			auth := framework.EntraExternalAuthContext{
+				Credential: credential,
+				Scope:      app.AppID + "/.default",
 			}
+			oidcConfig, err := auth.GetRESTConfig(ctx, adminRESTConfig)
+			Expect(err).NotTo(HaveOccurred(), "failed to obtain an Entra OIDC token for username prefix policy %s", testCase.policy)
 			oidcClient, err := kubernetes.NewForConfig(oidcConfig)
 			Expect(err).NotTo(HaveOccurred(), "failed to create Kubernetes client with Entra OIDC token")
 
