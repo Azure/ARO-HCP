@@ -41,14 +41,14 @@ func registerOperationLifecycleMetricsController() controllerconfig.ControllerRe
 
 func instantiateOperationLifecycleMetricsController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
 	_, subscriptionLister := controllerContext.BackendInformers.Subscriptions()
-	var internalPrefixes []string
+	var internalSubscriptionQuotaIDPrefixes []string
 	if controllerContext.OperationMetricsConfig != nil {
-		internalPrefixes = controllerContext.OperationMetricsConfig.InternalSubscriptionQuotaIDPrefixes
+		internalSubscriptionQuotaIDPrefixes = controllerContext.OperationMetricsConfig.InternalSubscriptionQuotaIDPrefixes
 	}
 	return NewController(
 		OperationLifecycleMetricsControllerName,
 		controllerContext.BackendInformers.AllOperations(),
-		NewOperationLifecycleMetricsHandler(controllerContext.MetricsRegisterer, subscriptionLister, controllerContext.LeaderStart, internalPrefixes)), nil
+		NewOperationLifecycleMetricsHandler(controllerContext.MetricsRegisterer, subscriptionLister, controllerContext.LeaderStart, internalSubscriptionQuotaIDPrefixes)), nil
 }
 
 func registerClusterMetricsController() controllerconfig.ControllerRegistration {
