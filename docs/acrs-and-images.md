@@ -28,7 +28,7 @@ Image mirroring ensures ARO HCP environments maintain current OpenShift releases
 
 ### ACR Cache Rules
 
-ACR Cache copies images from a connected registry over upon requesting the image the first time. It is configured for OCP Images in the corresponding bicep: [global-acr.bicep](../dev-infrastructure/templates/global-acr.bicep)
+ACR Cache copies an image from a connected registry the first time it is requested. The rules are listed in [global-cache-rules.bicep](../dev-infrastructure/modules/acr/global-cache-rules.bicep) and deployed by [global-acr-config.bicep](../dev-infrastructure/templates/global-acr-config.bicep).
 We rely on `quay.io/openshift-release-dev/*` images in all environments. 
 
 ### On-demand Sync

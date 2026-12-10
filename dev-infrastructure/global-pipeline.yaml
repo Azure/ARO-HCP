@@ -325,6 +325,7 @@ resourceGroups:
     - resourceGroup: singleton
       step: infra
   # create global ARO HCP ACRs for OCP and SVC images
+  # Plain ARM on purpose: a stack must never prune a registry (it holds all images).
   - name: acrs
     action: ARM
     template: templates/global-acr.bicep
@@ -384,12 +385,91 @@ resourceGroups:
       - "i/o timeout"
       maximumRetryCount: 5
       durationBetweenRetries: 1m
-  # deploys the image mirror for the ACRs
-  - name: imagemirror
+# Steps that deploy deployment stacks over the shared global ACR config and image
+# mirror. They run in exactly ONE region per environment, so each environment has a
+# single stack owning these resources. Never list a second region here: two stacks
+# over the same resources on different commits would delete and recreate each
+# other's resources (a recreated credential set then breaks its role assignment).
+# The local runner ignores executionConstraints: in dev only the global postsubmit
+# (ci00) runs these steps. A local Global run under another DEPLOY_ENV creates a
+# second stack over the shared dev resources; detach it afterwards
+# (az stack group delete --action-on-unmanage detachAll).
+- name: acrOwner
+  resourceGroup: '{{ .global.rg }}'
+  subscription: '{{ .global.subscription.key }}'
+  executionConstraints:
+  - clouds:
+    - public
+    environments:
+    - int
+    regions:
+    - westus3
+  - clouds:
+    - public
+    environments:
+    - stg
+    regions:
+    - westus3
+  - clouds:
+    - public
+    environments:
+    - prod
+    regions:
+    - uksouth
+  steps:
+  # cache rules, artifact sync, diagnostics and dashboards of the ACRs
+  - name: acr-config
+    action: ARMStack
+    template: templates/global-acr-config.bicep
+    parameters: configurations/global-acr-config.tmpl.bicepparam
+    deploymentLevel: ResourceGroup
+    actionOnUnmanage: delete
+    bypassStackOutOfSyncError: false
+    automatedRetry:
+      errorContainsAny:
+      - "DeploymentStackInNonTerminalState"
+      maximumRetryCount: 3
+      durationBetweenRetries: 2m
+    dependsOn:
+    - resourceGroup: singleton
+      step: acrs
+  # role assignments of acr-config, outside the stack because the INT/STG/PROD deploy role cannot delete them
+  - name: acr-config-permissions
     action: ARM
-    template: templates/global-image-sync.bicep
-    parameters: configurations/global-image-sync.tmpl.bicepparam
+    template: templates/global-acr-config-permissions.bicep
+    parameters: configurations/global-acr-config-permissions.tmpl.bicepparam
+    deploymentLevel: ResourceGroup
+    dependsOn:
+    - resourceGroup: acrOwner
+      step: acr-config
+  # identity of the oc-mirror jobs and its role assignments, outside the imagemirror stack
+  # because the INT/STG/PROD deploy role cannot delete role assignments
+  - name: imagemirror-identity
+    action: ARM
+    template: templates/global-image-sync-identity.bicep
+    parameters: configurations/global-image-sync-identity.tmpl.bicepparam
     deploymentLevel: ResourceGroup
     dependsOn:
     - resourceGroup: singleton
+      step: acrs
+    # the pull-secret role assignment is scoped to the secret, which this step ingests
+    - resourceGroup: singleton
+      step: decrypt-and-ingest-secrets
+  # deploys the image mirror for the ACRs
+  - name: imagemirror
+    action: ARMStack
+    template: templates/global-image-sync.bicep
+    parameters: configurations/global-image-sync.tmpl.bicepparam
+    deploymentLevel: ResourceGroup
+    actionOnUnmanage: delete
+    bypassStackOutOfSyncError: false
+    automatedRetry:
+      errorContainsAny:
+      - "DeploymentStackInNonTerminalState"
+      maximumRetryCount: 3
+      durationBetweenRetries: 2m
+    dependsOn:
+    - resourceGroup: singleton
       step: mirror-oc-mirror-image
+    - resourceGroup: acrOwner
+      step: imagemirror-identity
