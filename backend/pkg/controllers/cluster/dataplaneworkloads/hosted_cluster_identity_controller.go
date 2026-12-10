@@ -149,5 +149,7 @@ func ensuredOperatorClientID(cluster *coreapi.Cluster, spc *coreapi.ServiceProvi
 	if assignment == nil || assignment.TargetIdentity != target || !coreapihelpers.IsDataplaneOIDCFederationAssignmentTargetIdentityEnsured(assignment) {
 		return ""
 	}
+	// TODO: Before publishing this client ID, confirm the current principal has the required
+	// role assignments and is excluded from the applicable deny assignments.
 	return *arm.ClientID
 }
