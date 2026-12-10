@@ -199,6 +199,7 @@ func TestUpsertMarkedComment(t *testing.T) {
 	}
 	tests := []struct {
 		name          string
+		actor         string
 		seed          []*gh.IssueComment
 		pull          func(read int) *gh.PullRequest
 		version       *int64
@@ -311,6 +312,38 @@ func TestUpsertMarkedComment(t *testing.T) {
 			wantEdited:  []int64{20},
 			wantDeleted: []int64{5},
 			wantBody:    map[int64]string{20: full},
+		},
+		{
+			name:        "reuses its comment when the actor differs only in case",
+			actor:       "Robot",
+			seed:        []*gh.IssueComment{markedComment(5, "robot", stale)},
+			wantOutcome: "updated",
+			wantEdited:  []int64{5},
+			wantBody:    map[int64]string{5: full},
+		},
+		{
+			name: "a duplicate removed in the final round is verified instead of reported unsettled",
+			seed: []*gh.IssueComment{markedComment(5, "robot", full), markedComment(6, "robot", full)},
+			afterList: func(f *markedFixture, read int) {
+				if read >= 2 && read <= 4 {
+					f.comments = append(f.comments, markedComment(int64(5+read), "robot", full))
+				}
+			},
+			wantOutcome: "unchanged",
+			wantDeleted: []int64{5, 6, 7, 8},
+			wantBody:    map[int64]string{9: full},
+		},
+		{
+			name: "reports unchanged when another writer supplies the intended body before the next read",
+			seed: []*gh.IssueComment{markedComment(5, "robot", stale)},
+			afterList: func(f *markedFixture, read int) {
+				if read == 1 {
+					body := full
+					f.comments[0].Body = &body
+				}
+			},
+			wantOutcome: "unchanged",
+			wantBody:    map[int64]string{5: full},
 		},
 		{
 			name:        "concurrent creators converge on the newest comment",
@@ -431,7 +464,11 @@ func TestUpsertMarkedComment(t *testing.T) {
 			if test.pull != nil {
 				fixture.pull = test.pull
 			}
-			client, err := testClient(t, fixture.handler(t)).WithActor("robot")
+			actor := test.actor
+			if actor == "" {
+				actor = "robot"
+			}
+			client, err := testClient(t, fixture.handler(t)).WithActor(actor)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -501,5 +538,28 @@ func TestUpsertMarkedCommentRejectsInvalidInput(t *testing.T) {
 				t.Fatalf("receipt = %+v, error = %v", receipt, err)
 			}
 		})
+	}
+}
+
+// TestUpsertMarkedCommentLeavesAmbiguousCommentsAlone covers a stored comment that carries two markers.
+func TestUpsertMarkedCommentLeavesAmbiguousCommentsAlone(t *testing.T) {
+	const otherMarker = "<!-- preview-b -->"
+	ambiguous := "shared\n\n" + testMarker + "\n" + otherMarker
+	fixture := &markedFixture{comments: []*gh.IssueComment{markedComment(5, "robot", ambiguous)}, pull: stablePull}
+	client, err := testClient(t, fixture.handler(t)).WithActor("robot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{testMarker, otherMarker} {
+		receipt, err := client.UpsertMarkedComment(context.Background(), 7, marker, testBody)
+		if err != nil || receipt.Outcome != "created" {
+			t.Fatalf("marker %s: receipt = %+v, error = %v", marker, receipt, err)
+		}
+	}
+	if len(fixture.edited) != 0 || len(fixture.deleted) != 0 {
+		t.Fatalf("an ambiguous comment was changed: edited=%v deleted=%v", fixture.edited, fixture.deleted)
+	}
+	if got := fixture.bodyOf(5); got != ambiguous {
+		t.Fatalf("ambiguous comment body = %q, want it untouched", got)
 	}
 }

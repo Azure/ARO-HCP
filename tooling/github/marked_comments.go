@@ -104,7 +104,7 @@ func (c *Client) UpsertMarkedComment(ctx context.Context, number int, marker, bo
 		}
 		receipt.Outcome = "created"
 	} else {
-		receipt.Outcome = plannedMarkedOutcome(canonicalMarkedComment(owned, marker), full, marker, settings)
+		receipt.Outcome = "unchanged"
 	}
 	if err := c.convergeMarkedComment(ctx, &receipt, actor, marker, full, settings); err != nil {
 		receipt.Outcome = "indeterminate"
@@ -178,16 +178,29 @@ func storedCommentVersion(body, marker string) (int64, bool) {
 	return 0, false
 }
 
-// ownedMarkedComments returns the comments the actor wrote that carry marker, oldest first.
+// ownedMarkedComments returns the comments the actor wrote that carry marker, oldest first. GitHub logins are
+// case-insensitive. A comment that also carries another marker line belongs to both keys, so it is never
+// returned and therefore never edited or deleted.
 func ownedMarkedComments(comments []*gh.IssueComment, actor, marker string) []*gh.IssueComment {
 	owned := make([]*gh.IssueComment, 0, 1)
 	for _, comment := range comments {
-		if comment.GetUser().GetLogin() == actor && hasMarker(comment.GetBody(), marker) {
+		if strings.EqualFold(comment.GetUser().GetLogin(), actor) && hasMarker(comment.GetBody(), marker) && !carriesOtherMarker(comment.GetBody(), marker) {
 			owned = append(owned, comment)
 		}
 	}
 	slices.SortFunc(owned, func(a, b *gh.IssueComment) int { return cmp.Compare(a.GetID(), b.GetID()) })
 	return owned
+}
+
+// carriesOtherMarker reports whether body has a marker line other than marker.
+func carriesOtherMarker(body, marker string) bool {
+	for _, line := range strings.Split(body, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != marker && markerPattern.MatchString(trimmed) {
+			return true
+		}
+	}
+	return false
 }
 
 // canonicalMarkedComment picks the comment to keep: the highest stored version, then the newest ID. A comment
@@ -220,23 +233,12 @@ func needsMarkedEdit(canonical *gh.IssueComment, full, marker string, settings u
 	return !ok || stored <= *settings.version
 }
 
-// plannedMarkedOutcome names what the call will do to the canonical comment.
-func plannedMarkedOutcome(canonical *gh.IssueComment, full, marker string, settings upsertSettings) string {
-	switch {
-	case needsMarkedEdit(canonical, full, marker, settings):
-		return "updated"
-	case canonical.GetBody() == full:
-		return "unchanged"
-	default:
-		return "superseded"
-	}
-}
-
 // convergeMarkedComment drives the comments to one canonical comment with the intended body. Each round
-// re-reads the comments, edits the newest matching one if needed, and only then deletes the older ones, so
-// a failed edit deletes nothing and the call never leaves zero comments.
+// re-reads the comments, edits the canonical one if needed, and only then deletes the others, so a failed
+// edit deletes nothing and the call never leaves zero comments. The last round only reads, so a mutation in
+// the final round is verified instead of reported as unsettled.
 func (c *Client) convergeMarkedComment(ctx context.Context, receipt *Receipt, actor, marker, full string, settings upsertSettings) error {
-	for range convergeRounds {
+	for round := 0; round <= convergeRounds; round++ {
 		comments, err := c.comments(ctx, receipt.Number)
 		if err != nil {
 			return indeterminate("read back comments", err)
@@ -247,20 +249,19 @@ func (c *Client) convergeMarkedComment(ctx context.Context, receipt *Receipt, ac
 		}
 		canonical := canonicalMarkedComment(owned, marker)
 		receipt.CommentID = int(canonical.GetID())
-		if needsMarkedEdit(canonical, full, marker, settings) {
-			// Re-read right before the write to shrink the window in which a newer writer can be overwritten.
-			fresh, _, err := c.api.Issues.GetComment(ctx, c.owner, c.repo, canonical.GetID())
-			if err != nil {
-				return indeterminate("read comment before update", err)
+		editNeeded := needsMarkedEdit(canonical, full, marker, settings)
+		if !editNeeded && len(owned) == 1 {
+			if canonical.GetBody() != full {
+				receipt.Outcome = "superseded"
 			}
-			if !needsMarkedEdit(fresh, full, marker, settings) {
-				continue
-			}
-			if _, _, err := c.writer.Issues.EditComment(ctx, c.owner, c.repo, canonical.GetID(), &gh.IssueComment{Body: &full}); err != nil {
-				return indeterminate("update comment", err)
-			}
-			if receipt.Outcome != "created" {
-				receipt.Outcome = "updated"
+			return nil
+		}
+		if round == convergeRounds {
+			break
+		}
+		if editNeeded {
+			if err := c.editMarkedComment(ctx, receipt, canonical, full, marker, settings); err != nil {
+				return err
 			}
 			continue
 		}
@@ -268,15 +269,27 @@ func (c *Client) convergeMarkedComment(ctx context.Context, receipt *Receipt, ac
 		if err := c.deleteMarkedDuplicates(ctx, duplicates); err != nil {
 			return err
 		}
-		if len(duplicates) > 0 {
-			continue
-		}
-		if canonical.GetBody() != full {
-			receipt.Outcome = "superseded"
-		}
-		return nil
 	}
 	return indeterminate("converge marked comments", fmt.Errorf("comments still changing after %d rounds", convergeRounds))
+}
+
+// editMarkedComment rewrites the canonical comment unless a fresh read shows it no longer needs the edit.
+// The re-read right before the write shrinks the window in which a newer writer can be overwritten.
+func (c *Client) editMarkedComment(ctx context.Context, receipt *Receipt, canonical *gh.IssueComment, full, marker string, settings upsertSettings) error {
+	fresh, _, err := c.api.Issues.GetComment(ctx, c.owner, c.repo, canonical.GetID())
+	if err != nil {
+		return indeterminate("read comment before update", err)
+	}
+	if !needsMarkedEdit(fresh, full, marker, settings) {
+		return nil
+	}
+	if _, _, err := c.writer.Issues.EditComment(ctx, c.owner, c.repo, canonical.GetID(), &gh.IssueComment{Body: &full}); err != nil {
+		return indeterminate("update comment", err)
+	}
+	if receipt.Outcome != "created" {
+		receipt.Outcome = "updated"
+	}
+	return nil
 }
 
 // deleteMarkedDuplicates deletes the given comments. A comment that is already gone counts as deleted,
