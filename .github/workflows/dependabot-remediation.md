@@ -164,8 +164,13 @@ post-steps:
       # The compiler includes aw-*.patch in the agent artifact and detection inputs.
       patch=/tmp/gh-aw/aw-owned-pr-repair.patch
       if [[ ! -e "$patch" && ! -L "$patch" ]]; then exit 0; fi
-      [[ -f "$patch" && ! -L "$patch" && -s "$patch" ]]
-      (( $(wc -c < "$patch") <= 2097152 ))
+      if [[ ! -f "$patch" || -L "$patch" || ! -s "$patch" ]] || (( $(wc -c < "$patch") > 2097152 )); then
+        # The unconditional agent artifact upload must not pick up a rejected path.
+        quarantine=$(mktemp -d "$RUNNER_TEMP/rejected-repair.XXXXXX")
+        mv -T -- "$patch" "$quarantine/patch"
+        echo "::error::Repair patch must be a nonempty regular file no larger than 2 MiB"
+        exit 1
+      fi
 
 # PR creation is scoped here, not by the frontmatter permissions above. These writes are
 # NOT performed with the org-billed GITHUB_TOKEN; they use a GitHub App installation token
