@@ -763,7 +763,7 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: kubernetes/kube-state-metrics
-          digest: sha256:c6c9b0d5faf4dfd0fc60527eaaf887ab3f7531f7e9114eb0cf74b6169aab8ca2 # v2.20.0 (2026-12-09 09:47)
+          digest: sha256:077280d04bdd3b31cbdde08f17734c4dd0a23e006a6bea9787466267ad3858c3 # v2.21.0 (2026-12-10 10:45)
       admissionWebhook:
         patch:
           image:
@@ -901,7 +901,7 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: kubernetes/kube-state-metrics
-          digest: sha256:c6c9b0d5faf4dfd0fc60527eaaf887ab3f7531f7e9114eb0cf74b6169aab8ca2 # v2.20.0 (2026-12-09 09:47)
+          digest: sha256:077280d04bdd3b31cbdde08f17734c4dd0a23e006a6bea9787466267ad3858c3 # v2.21.0 (2026-12-10 10:45)
       admissionWebhook:
         patch:
           image:
