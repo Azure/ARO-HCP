@@ -5,7 +5,7 @@ digraph cluster_convergence {
   cs [label="Cluster Service\nconfirmed cluster ID", fillcolor="#fff0da", color="#b27624"];
   place [label="ManagementClusterPlacementSync", fillcolor="#e6f0fa", color="#35648a"];
   resources [label="ClusterResources\nalways stamp ingress defaultCertificate\nlegacy suppression: unconditional names\nowned legacy desires deleted; see ingress panel", fillcolor="#e6f0fa", color="#35648a"];
-  ingress [label="IngressServingCertificateK8sResources\nALL: CS ID + observed cert + placement + namespace\nservice tenant + fleet vault/identity", fillcolor="#e6f0fa", color="#35648a"];
+  ingress [label="IngressServingCertificateK8sResources\nALL: CS ID + observed cert + placement + namespace\ndesire storage + service tenant + fleet vault/identity", fillcolor="#e6f0fa", color="#35648a"];
   certificates [label="KubeAPIServerTLSCertificate +\nIngressTLSCertificate\nbackend identity: read-only Key Vault GETs\none client per certificate observation\nPendingReference -> AzureReference\ncertificate exists; operation completed or 404", fillcolor="#e6f0fa", color="#35648a"];
   read [label="CreateClusterScopedReadDesires", fillcolor="#e6f0fa", color="#35648a"];
   apply [label="ApplyDesireController", fillcolor="#e6f0fa", color="#35648a"];
@@ -25,7 +25,7 @@ digraph cluster_convergence {
   billing [label="CreateBillingDoc", fillcolor="#e6f0fa", color="#35648a"];
   cs -> place [label="provision shard"];
   place -> resources [label="actual management cluster"];
-  cs -> resources [label="GET manifests on miss / age >= 10s\n20s fetch budget; successful responses cached"];
+  cs -> resources [label="manifest response on miss / age >= 10s\n20s fetch budget; reuse younger cached result"];
   place -> read [label="observed placement; live cluster also needs\nCS ID + nonempty base-domain prefix"];
   images [label="HostedClusterReleaseImagesManagement\nresolve base + optional control-plane image"];
   images -> resources [label="base image + optional override for HostedCluster\nAND resolved desired version from assignment"];
@@ -68,5 +68,5 @@ digraph cluster_convergence {
   pending [label="Pending observations\nnext operation reconcile", fillcolor="#e4f2e5", color="#4c8053"];
   op -> pending [label="nonterminal result", style=dashed, color="#857456"];
   pending:n -> op:sw [label="active-operation update / 10s resync", style=dashed, color="#857456", constraint=false];
-  resources -> resources [label="30s resync / subscribed events\nprocess manifests each pass\ncache is not a cooldown; no desire watch", style=dashed, color="#857456", constraint=false];
+  resources -> resources [label="30s resync / subscribed events; no desire watch\nreconcile decoded body with selected storage client", style=dashed, color="#857456", constraint=false];
 }
