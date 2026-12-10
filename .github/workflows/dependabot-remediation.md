@@ -157,6 +157,24 @@ steps:
       rm -f open-pull-requests.base.json
       echo "Fetched $(jq length dependabot-alerts.json) open alerts and $(jq length open-pull-requests.json) owned security PRs"
 
+post-steps:
+  - name: Check repair artifact
+    id: repair-artifact
+    run: |
+      set -euo pipefail
+      patch=/tmp/gh-aw/owned-pr-repair.patch
+      if [[ ! -e "$patch" && ! -L "$patch" ]]; then exit 0; fi
+      [[ -f "$patch" && ! -L "$patch" && -s "$patch" ]]
+      (( $(wc -c < "$patch") <= 2097152 ))
+      echo 'present=true' >> "$GITHUB_OUTPUT"
+  - name: Upload repair artifact
+    if: steps.repair-artifact.outputs.present == 'true'
+    uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+    with:
+      name: owned-pr-repair
+      path: /tmp/gh-aw/owned-pr-repair.patch
+      if-no-files-found: error
+
 # PR creation is scoped here, not by the frontmatter permissions above. These writes are
 # NOT performed with the org-billed GITHUB_TOKEN; they use a GitHub App installation token
 # minted for the safe-outputs job (see below).
@@ -259,8 +277,8 @@ safe-outputs:
           description: Current 40-character head SHA from the PR inventory
           required: true
           type: string
-        patch:
-          description: Unified diff against expected_head_sha, or against expected_base_sha to rebuild a conflicted PR on main
+        patch_sha256:
+          description: SHA-256 of the fixed-name repair artifact, a unified diff against the expected head or rebuild base
           required: true
           type: string
         expected_base_sha:
@@ -268,6 +286,11 @@ safe-outputs:
           required: false
           type: string
       steps:
+        - name: Download repair artifact
+          uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+          with:
+            name: owned-pr-repair
+            path: ${{ runner.temp }}/owned-pr-repair
         - name: Mint App token to repair owned PRs
           id: write-token
           uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
@@ -304,7 +327,7 @@ safe-outputs:
                 (.pull_request_number | type == "string" and test("^[1-9][0-9]*$")) and
                 (.expected_head_sha | type == "string" and test("^[0-9a-fA-F]{40}$")) and
                 ((.expected_base_sha == null) or (.expected_base_sha | type == "string" and test("^[0-9a-fA-F]{40}$"))) and
-                (.patch | type == "string" and length > 0 and (contains("\u0000") | not))
+                (.patch_sha256 | type == "string" and test("^[a-f0-9]{64}$"))
               ) and
               all($repairs[];
                 .pull_request_number as $n |
@@ -319,12 +342,13 @@ safe-outputs:
             fi
             n=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .pull_request_number' "$GH_AW_AGENT_OUTPUT")
             sha=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .expected_head_sha' "$GH_AW_AGENT_OUTPUT")
-            patch="$RUNNER_TEMP/owned-pr-repair.patch"
-            jq -r '.items[] | select(.type == "repair_owned_pr") | .patch' "$GH_AW_AGENT_OUTPUT" > "$patch"
-            if (( $(wc -c < "$patch") > 2097152 )); then
-              echo "Repair patch exceeds 2 MiB" >&2
+            patch="$RUNNER_TEMP/owned-pr-repair/owned-pr-repair.patch"
+            digest=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .patch_sha256' "$GH_AW_AGENT_OUTPUT")
+            if [[ ! -f "$patch" || -L "$patch" || ! -s "$patch" ]] || (( $(wc -c < "$patch") > 2097152 )); then
+              echo "Repair patch must be a nonempty regular file no larger than 2 MiB" >&2
               exit 1
             fi
+            printf '%s  %s\n' "$digest" "$patch" | sha256sum --check --status
             if grep -q '^GIT binary patch' "$patch"; then
               echo "Repair patch cannot contain Git binary data" >&2
               exit 1
@@ -610,6 +634,8 @@ A `needs-rebase` label on an obsolete PR is not a reason to update-branch.
 Do not use `push_to_pull_request_branch` here: this is a scheduled or manual run with no triggering PR, so that output cannot reliably push to an arbitrary existing head. Use the guarded `repair_owned_pr` job instead. If no safe automated change is justified, report the blocker with its PR and evidence rather than opening another PR.
 
 For a reproducible failure caused by the dependency change, use the inventory's `repair_ref` and verify that it resolves to the recorded `sha` before creating a detached worktree for the repair. The runner stages that ref before the sandbox starts; do not fetch it from inside the sandbox. If the ref is missing or differs, leave the PR unchanged. Validate the fix in that worktree and submit a patch against that exact head through `repair_owned_pr`. A separate pending check does not make a confirmed deterministic failure transient.
+
+Write the unified diff to `/tmp/gh-aw/owned-pr-repair.patch` (maximum 2 MiB). Pass its lowercase `sha256sum` digest as `patch_sha256` to `repair_owned_pr`, not the diff text. Use this same artifact path for head-based repairs and rebuilds on an exact base.
 
 ## 2. Group the alerts
 
