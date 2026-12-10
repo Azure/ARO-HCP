@@ -90,8 +90,8 @@ var _ = Describe("Customer", func() {
 				// to register and report the node Ready after the ARM node pool
 				// operation succeeds. The ARM wait covers only the control-plane
 				// side; kubelet registration takes additional time.
-				nodeReadinessPollTimeout    = 10 * time.Minute
-				nodeReadinessPollInterval   = 30 * time.Second
+				nodeReadinessPollTimeout  = 10 * time.Minute
+				nodeReadinessPollInterval = 30 * time.Second
 			)
 
 			tc := framework.NewTestContext()
@@ -160,9 +160,11 @@ var _ = Describe("Customer", func() {
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to get admin REST config for cluster %q", customerClusterName)
 
+			nodeReadinessCtx, cancelNodeReadiness := context.WithTimeout(ctx, nodeReadinessPollTimeout)
+			defer cancelNodeReadiness()
 			Eventually(func() error {
-				return verifiers.VerifyNodePoolReadyAndSchedulableNodeCount(customerNodePoolName, nodePoolReplicas).Verify(ctx, adminRESTConfig)
-			}).WithContext(ctx).WithTimeout(nodeReadinessPollTimeout).WithPolling(nodeReadinessPollInterval).Should(Succeed(),
+				return verifiers.VerifyNodePoolReadyAndSchedulableNodeCount(customerNodePoolName, nodePoolReplicas).Verify(nodeReadinessCtx, adminRESTConfig)
+			}).WithContext(nodeReadinessCtx).WithTimeout(nodeReadinessPollTimeout).WithPolling(nodeReadinessPollInterval).Should(Succeed(),
 				"node pool %q never reached %d ready and schedulable node(s)", customerNodePoolName, nodePoolReplicas)
 			nodeReadyAt := time.Now()
 
