@@ -536,8 +536,8 @@ func TestManagedResourceGroupSyncerSyncOnce(t *testing.T) {
 }
 
 // TestManagedResourceGroupSyncerNeedsWork verifies the NeedsWork short-circuit:
-// a not-deleting cluster has work only until the managed resource group is reflected
-// as AzureResource; a deleting cluster has work only while a reference is still set.
+// a live cluster needs reference reconciliation or configured ownership backfill;
+// a deleting cluster has work only while a reference is still set.
 func TestManagedResourceGroupSyncerNeedsWork(t *testing.T) {
 	t.Parallel()
 
@@ -545,10 +545,23 @@ func TestManagedResourceGroupSyncerNeedsWork(t *testing.T) {
 
 	testCases := []struct {
 		name      string
+		marker    string
 		deleting  bool
 		reference coreapi.AzureReference
 		expect    bool
 	}{
+		{
+			name:      "confirmed live group needs ownership reconciliation when configured",
+			marker:    "rp-test",
+			reference: coreapi.AzureReference{AzureResource: mrgID},
+			expect:    true,
+		},
+		{
+			name:     "deleting without reference has no work even with ownership configured",
+			marker:   "rp-test",
+			deleting: true,
+			expect:   false,
+		},
 		{
 			name:      "not deleting and already reflected has no work",
 			deleting:  false,
@@ -587,12 +600,12 @@ func TestManagedResourceGroupSyncerNeedsWork(t *testing.T) {
 		},
 	}
 
-	syncer := &managedResourceGroupSyncer{}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			cluster := newTestCluster(tc.deleting)
 			serviceProviderCluster := newTestServiceProviderCluster(tc.reference)
+			syncer := &managedResourceGroupSyncer{ownershipMarker: tc.marker}
 			assert.Equal(t, tc.expect, syncer.NeedsWork(cluster, serviceProviderCluster))
 		})
 	}
@@ -1237,6 +1250,180 @@ func TestCreateManagedResourceGroupOwnershipMarker(t *testing.T) {
 			syncer := &managedResourceGroupSyncer{ownershipMarker: marker}
 			_, err := syncer.createManagedResourceGroup(ctx, cluster, testManagedRGName, client)
 			require.NoError(t, err)
+		})
+	}
+}
+
+func TestManagedResourceGroupOwnershipBackfill(t *testing.T) {
+	const marker = "pers-usw3alice"
+	azureErr := &azcore.ResponseError{StatusCode: http.StatusForbidden}
+	tests := []struct {
+		name           string
+		owner          string
+		tagKey         string
+		foreignCluster bool
+		foreignRegion  bool
+		deleting       bool
+		disabled       bool
+		missingCluster bool
+		getErr         error
+		updateErr      error
+		expectUpdate   bool
+		expectErr      bool
+	}{
+		{name: "backfills a confirmed MRG without losing other tags", expectUpdate: true},
+		{name: "matching marker is already reconciled", owner: marker},
+		{name: "Azure tag names are case insensitive", owner: marker, tagKey: "AROHCPRPINSTANCE"},
+		{name: "does not overwrite another RP marker", owner: "another-rp", expectErr: true},
+		{name: "does not claim another cluster's MRG", foreignCluster: true, expectErr: true},
+		{name: "does not claim another region's MRG", foreignRegion: true, expectErr: true},
+		{name: "does not tag deleting groups", deleting: true},
+		{name: "missing MRG is not recreated", getErr: resourceGroupNotFoundError()},
+		{name: "Get failure is returned for retry", getErr: azureErr, expectErr: true},
+		{name: "Update failure is returned for retry", updateErr: azureErr, expectUpdate: true, expectErr: true},
+		{name: "no configured marker preserves the existing short circuit", disabled: true},
+		{name: "no local cluster means no claim", missingCluster: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := utils.ContextWithLogger(t.Context(), testr.New(t))
+			cluster := newTestCluster(false)
+			spc := newTestServiceProviderCluster(coreapi.AzureReference{AzureResource: testManagedResourceGroupID(t)})
+			resources := []any{spc}
+			if !tt.missingCluster {
+				resources = append(resources, cluster)
+			}
+			db, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, resources)
+			require.NoError(t, err)
+			ctrl := gomock.NewController(t)
+			builder := azureclient.NewMockFirstPartyApplicationClientBuilder(ctrl)
+			client := azureclient.NewMockResourceGroupsClient(ctrl)
+			rg := armresources.ResourceGroup{
+				ManagedBy: ptr.To(cluster.ID.String()), Location: ptr.To(cluster.Location),
+				Tags: map[string]*string{"existing": ptr.To("preserve")},
+			}
+			tagKey := tt.tagKey
+			if tagKey == "" {
+				tagKey = controllerconfig.ManagedResourceGroupOwnershipTag
+			}
+			if tt.owner != "" {
+				rg.Tags[tagKey] = ptr.To(tt.owner)
+			}
+			if tt.foreignCluster {
+				rg.ManagedBy = ptr.To(cluster.ID.String() + "-other")
+			}
+			if tt.foreignRegion {
+				rg.Location = ptr.To("another-region")
+			}
+			if tt.deleting {
+				rg.Properties = &armresources.ResourceGroupProperties{ProvisioningState: ptr.To("Deleting")}
+			}
+			if !tt.disabled && !tt.missingCluster {
+				builder.EXPECT().ResourceGroupsClient(testTenantID, testSubscriptionID).Return(client, nil)
+				client.EXPECT().Get(gomock.Any(), testManagedRGName, nil).
+					Return(armresources.ResourceGroupsClientGetResponse{ResourceGroup: rg}, tt.getErr)
+			}
+			if tt.expectUpdate {
+				client.EXPECT().Update(gomock.Any(), testManagedRGName, gomock.Any(), nil).
+					DoAndReturn(func(_ context.Context, _ string, patch armresources.ResourceGroupPatchable, _ *armresources.ResourceGroupsClientUpdateOptions) (armresources.ResourceGroupsClientUpdateResponse, error) {
+						require.Equal(t, marker, ptr.Deref(patch.Tags[tagKey], ""))
+						require.Equal(t, "preserve", ptr.Deref(patch.Tags["existing"], ""))
+						require.NotContains(t, rg.Tags, tagKey, "backfill must not mutate the observed tag map")
+						return armresources.ResourceGroupsClientUpdateResponse{}, tt.updateErr
+					})
+			}
+			syncer := &managedResourceGroupSyncer{
+				ownershipMarker:              marker,
+				resourcesDBClient:            db,
+				clusterLister:                &corelistertesting.DBClusterLister{ResourcesDBClient: db},
+				serviceProviderClusterLister: &corelistertesting.DBServiceProviderClusterLister{ResourcesDBClient: db},
+				subscriptionLister:           &corelistertesting.SliceSubscriptionLister{Subscriptions: []*coreapi.Subscription{newTestSubscription(ptr.To(testTenantID))}},
+				azureFPAClientBuilder:        builder,
+			}
+			if tt.disabled {
+				syncer.ownershipMarker = ""
+			}
+			err = syncer.SyncOnce(ctx, controllerutils.HCPClusterKey{
+				SubscriptionID: testSubscriptionID, ResourceGroupName: testResourceGroupName, HCPClusterName: testClusterName,
+			})
+			if tt.expectErr {
+				require.Error(t, err)
+				if tt.getErr != nil || tt.updateErr != nil {
+					require.ErrorIs(t, err, azureErr)
+				}
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestExistingManagedResourceGroupOwnershipBeforeConfirmation(t *testing.T) {
+	const marker = "rp-test"
+	for _, tc := range []struct {
+		name          string
+		observedOwner string
+	}{
+		{name: "untagged group stays confirmed across a failed tag write and retry"},
+		{name: "foreign group stays pending", observedOwner: "another-rp"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := utils.ContextWithLogger(t.Context(), testr.New(t))
+			cluster := newTestCluster(false)
+			cluster.Location = "eastus"
+			spc := newTestServiceProviderCluster(coreapi.AzureReference{})
+			db, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, []any{cluster, spc})
+			require.NoError(t, err)
+			ctrl := gomock.NewController(t)
+			builder := azureclient.NewMockFirstPartyApplicationClientBuilder(ctrl)
+			client := azureclient.NewMockResourceGroupsClient(ctrl)
+			syncer := &managedResourceGroupSyncer{
+				ownershipMarker:              marker,
+				resourcesDBClient:            db,
+				clusterLister:                &corelistertesting.DBClusterLister{ResourcesDBClient: db},
+				serviceProviderClusterLister: &corelistertesting.DBServiceProviderClusterLister{ResourcesDBClient: db},
+				subscriptionLister:           &corelistertesting.SliceSubscriptionLister{Subscriptions: []*coreapi.Subscription{newTestSubscription(ptr.To(testTenantID))}},
+				azureFPAClientBuilder:        builder,
+			}
+			key := controllerutils.HCPClusterKey{SubscriptionID: testSubscriptionID, ResourceGroupName: testResourceGroupName, HCPClusterName: testClusterName}
+			rg := resourceGroupPresentResponse(cluster.ID.String())
+			rg.Location = ptr.To(cluster.Location)
+			if tc.observedOwner != "" {
+				rg.Tags = map[string]*string{controllerconfig.ManagedResourceGroupOwnershipTag: &tc.observedOwner}
+			}
+			expectRead := func() {
+				builder.EXPECT().ResourceGroupsClient(testTenantID, testSubscriptionID).Return(client, nil)
+				client.EXPECT().Get(gomock.Any(), testManagedRGName, nil).Return(rg, nil)
+			}
+			reference := func() coreapi.AzureReference {
+				t.Helper()
+				updated, err := db.ServiceProviderClusters(testSubscriptionID, testResourceGroupName, testClusterName).Get(ctx, coreapi.ServiceProviderClusterResourceName)
+				require.NoError(t, err)
+				return updated.Status.AzureResources.ManagedResourceGroup
+			}
+			id := testManagedResourceGroupID(t)
+			expectRead()
+			err = syncer.SyncOnce(ctx, key)
+			if tc.observedOwner != "" {
+				require.ErrorContains(t, err, tc.observedOwner)
+				require.Equal(t, coreapi.AzureReference{PendingAzureResource: id}, reference())
+				return
+			}
+			require.NoError(t, err)
+			confirmed := coreapi.AzureReference{AzureResource: id}
+			require.Equal(t, confirmed, reference())
+
+			denied := &azcore.ResponseError{StatusCode: http.StatusForbidden}
+			patch := armresources.ResourceGroupPatchable{Tags: map[string]*string{controllerconfig.ManagedResourceGroupOwnershipTag: ptr.To(marker)}}
+			expectRead()
+			client.EXPECT().Update(gomock.Any(), testManagedRGName, patch, nil).Return(armresources.ResourceGroupsClientUpdateResponse{}, denied)
+			require.ErrorIs(t, syncer.SyncOnce(ctx, key), denied)
+			require.Equal(t, confirmed, reference())
+
+			expectRead()
+			client.EXPECT().Update(gomock.Any(), testManagedRGName, patch, nil).Return(armresources.ResourceGroupsClientUpdateResponse{}, nil)
+			require.NoError(t, syncer.SyncOnce(ctx, key))
+			require.Equal(t, confirmed, reference())
 		})
 	}
 }
