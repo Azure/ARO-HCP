@@ -160,6 +160,7 @@ backend:
   maestro:
     sourceEnvironmentIdentifier: arohcpci00
   managedIdentityName: backend
+  managedResourceGroupOwnershipMarker: ci00-j7654321
   orphanedMRGCleanupExcludedSubscriptionAFECFlags: ""
   orphanedMRGCleanupTargetSubscriptionAFECFlags: ""
 billing:

@@ -196,3 +196,42 @@ func (c *MockResourceGroupsClientNewListPagerCall) DoAndReturn(f func(*armresour
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
+
+// Update mocks base method.
+func (m *MockResourceGroupsClient) Update(ctx context.Context, resourceGroupName string, parameters armresources.ResourceGroupPatchable, options *armresources.ResourceGroupsClientUpdateOptions) (armresources.ResourceGroupsClientUpdateResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Update", ctx, resourceGroupName, parameters, options)
+	ret0, _ := ret[0].(armresources.ResourceGroupsClientUpdateResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Update indicates an expected call of Update.
+func (mr *MockResourceGroupsClientMockRecorder) Update(ctx, resourceGroupName, parameters, options any) *MockResourceGroupsClientUpdateCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Update", reflect.TypeOf((*MockResourceGroupsClient)(nil).Update), ctx, resourceGroupName, parameters, options)
+	return &MockResourceGroupsClientUpdateCall{Call: call}
+}
+
+// MockResourceGroupsClientUpdateCall wrap *gomock.Call
+type MockResourceGroupsClientUpdateCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockResourceGroupsClientUpdateCall) Return(arg0 armresources.ResourceGroupsClientUpdateResponse, arg1 error) *MockResourceGroupsClientUpdateCall {
+	c.Call = c.Call.Return(arg0, arg1)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockResourceGroupsClientUpdateCall) Do(f func(context.Context, string, armresources.ResourceGroupPatchable, *armresources.ResourceGroupsClientUpdateOptions) (armresources.ResourceGroupsClientUpdateResponse, error)) *MockResourceGroupsClientUpdateCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockResourceGroupsClientUpdateCall) DoAndReturn(f func(context.Context, string, armresources.ResourceGroupPatchable, *armresources.ResourceGroupsClientUpdateOptions) (armresources.ResourceGroupsClientUpdateResponse, error)) *MockResourceGroupsClientUpdateCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}

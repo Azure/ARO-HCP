@@ -79,6 +79,7 @@ type managedResourceGroupWatchingController struct {
 	internalcontrollerutils.CacheSyncWaiter
 	name                  string
 	location              string
+	ownershipMarker       string
 	syncer                ManagedResourceGroupSyncer
 	azureFPAClientBuilder azureclient.FirstPartyApplicationClientBuilder
 	subscriptionLister    corelisters.SubscriptionLister
@@ -92,6 +93,7 @@ type managedResourceGroupWatchingController struct {
 // in Azure by watching subscription changes and listing resource groups for each subscription.
 func NewManagedResourceGroupWatchingController(
 	location string,
+	ownershipMarker string,
 	syncer ManagedResourceGroupSyncer,
 	azureFPAClientBuilder azureclient.FirstPartyApplicationClientBuilder,
 	backendInformers coreinformers.BackendInformers,
@@ -100,6 +102,7 @@ func NewManagedResourceGroupWatchingController(
 	c := &managedResourceGroupWatchingController{
 		name:                  ManagedResourceGroupWatchingControllerName,
 		location:              location,
+		ownershipMarker:       ownershipMarker,
 		syncer:                syncer,
 		azureFPAClientBuilder: azureFPAClientBuilder,
 		discoveryTimeout:      managedResourceGroupDiscoveryTimeout,
@@ -149,6 +152,9 @@ func (c *managedResourceGroupWatchingController) enqueueSubscriptionUpdate(oldOb
 }
 
 func (c *managedResourceGroupWatchingController) discoverAndEnqueueManagedResourceGroups(ctx context.Context, key SubscriptionKey) error {
+	if c.ownershipMarker == "" {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, c.discoveryTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -193,6 +199,9 @@ func (c *managedResourceGroupWatchingController) discoverAndEnqueueManagedResour
 		}
 
 		for _, rg := range resourceGroupPage.Value {
+			if rg == nil || !ManagedResourceGroupOwnershipMatches(rg.Tags, c.ownershipMarker) {
+				continue
+			}
 			if rg.ManagedBy == nil || rg.Location == nil || rg.Name == nil {
 				continue
 			}
