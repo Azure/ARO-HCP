@@ -82,7 +82,9 @@ steps:
     with:
       node-version: lts/*
   - name: Build depctl
-    run: make -C tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
+    run: |
+      mkdir -p "$RUNNER_TEMP/gh-aw/bin"
+      make -C tooling/depctl build BINARY="$RUNNER_TEMP/gh-aw/bin/depctl"
   - name: Mint App token to read alerts and PRs
     id: read-token
     uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
@@ -110,7 +112,7 @@ steps:
         --jq '.[] | {number, ecosystem: .dependency.package.ecosystem, package: .dependency.package.name, manifest: .dependency.manifest_path, ghsa: .security_advisory.ghsa_id, cve: .security_advisory.cve_id, severity: .security_advisory.severity, vulnerable_range: .security_vulnerability.vulnerable_version_range, first_patched: .security_vulnerability.first_patched_version.identifier}' \
         | jq -s '.' > dependabot-alerts.json
       # Inventory only verified owned security PRs, including those whose alerts disappeared.
-      "$RUNNER_TEMP/depctl" dependabot inventory --repository "$EXPR_GITHUB_REPOSITORY" --output open-pull-requests.base.json
+      "$RUNNER_TEMP/gh-aw/bin/depctl" dependabot inventory --repository "$EXPR_GITHUB_REPOSITORY" --output open-pull-requests.base.json
       jq -c '.[]' open-pull-requests.base.json | while read -r pr; do
         n=$(printf '%s' "$pr" | jq -r .number)
         sha=$(printf '%s' "$pr" | jq -r .sha)
@@ -178,6 +180,22 @@ safe-outputs:
       items:
         type: string
   steps:
+    - name: Checkout trusted publication guard
+      if: contains(needs.agent.outputs.output_types, 'create_pull_request')
+      uses: actions/checkout@v7.0.1
+      with:
+        ref: ${{ github.event.repository.default_branch }}
+        path: publication-guard
+        persist-credentials: false
+    - name: Set up Go for publication guard
+      if: contains(needs.agent.outputs.output_types, 'create_pull_request')
+      uses: actions/setup-go@v7.1.0
+      with:
+        go-version-file: publication-guard/go.work
+        cache: false
+    - name: Build publication guard
+      if: contains(needs.agent.outputs.output_types, 'create_pull_request')
+      run: make -C publication-guard/tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
     - name: Defer overlapping dependency proposals before creation
       if: contains(needs.agent.outputs.output_types, 'create_pull_request')
       env:
@@ -412,6 +430,13 @@ safe-outputs:
           uses: actions/checkout@v7.0.1
           with:
             persist-credentials: false
+        - name: Set up Go for retest guard
+          uses: actions/setup-go@v7.1.0
+          with:
+            go-version-file: go.work
+            cache: false
+        - name: Build retest guard
+          run: make -C tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
         - name: Verify ownership and reconcile
           env:
             GH_TOKEN: ${{ steps.write-token.outputs.token }}
@@ -629,7 +654,7 @@ An existing owned PR may also need a small Go source correction when the depende
 
 For each group with no open overlapping owned security PR, submit one pull request **proposal** via the create-pull-request safe output. The tool's structured `data` argument is mandatory: `{ecosystem: "go"|"npm", package_family, target_version, manifests}`. The safe-output guard derives the publication title from validated `package_family` and `target_version`; `manifests` must be the affected `go.mod` or `package.json` paths. Do not omit `data`; a create without it is dropped and the PR is not opened. Do not underreport affected manifests. A successful safe-output call records a proposal, not proof that a PR was published: the later guard may defer it, and the publisher may fail. Do not resubmit merely because publication has not yet been confirmed.
 
-Before calling create-pull-request, write that candidate's JSON object (`title`, `data`, and its `patch` or `files` when available) to `/tmp/gh-aw/agent/dependency-proposal.json` and run `"$RUNNER_TEMP/depctl" dependabot validate /tmp/gh-aw/agent/dependency-proposal.json`. This is a local, read-only metadata preflight using the production validator, not the networked `create` command. Submit only a candidate that exits successfully, using the canonical title and unchanged validated metadata returned on stdout. On failure, correct or split the group and regenerate its dependency-only patch before retrying validation; never emit invalid metadata or remove it to bypass validation. The publication guard remains authoritative and rechecks fresh overlaps.
+Before calling create-pull-request, write the candidate's JSON object (`title`, `data`, and its `patch` or `files` when available) to `/tmp/gh-aw/agent/dependency-proposal.json` and run `"$RUNNER_TEMP/gh-aw/bin/depctl" dependabot validate /tmp/gh-aw/agent/dependency-proposal.json`. This is a local, read-only metadata preflight, not the networked `create` command. Submit only a candidate that exits successfully, using the canonical title and unchanged validated metadata returned on stdout. On failure, correct or split the group and regenerate its dependency-only patch before retrying validation; never emit invalid metadata or remove it to bypass validation. The publication guard rechecks fresh overlaps.
 
 In the final run summary, distinguish submitted proposals from published PRs. Report each proposed family, target, manifests and alert numbers as pending publication until the publisher confirms a PR number and URL; report guard deferrals or publication failures separately when available. A green agent job or accepted safe output alone is not a published PR, and no alert is fixed until the remediation merges and coverage is verified.
 
