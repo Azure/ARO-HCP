@@ -15,8 +15,10 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -264,7 +266,7 @@ func (f ownedPRRepairFixture) runRepair(t *testing.T, base, patch, wantFailure s
 		"pull_request_number": "42",
 		"expected_head_sha":   f.oldHead,
 		"expected_base_sha":   base,
-		"patch":               patch,
+		"patch_sha256":        fmt.Sprintf("%x", sha256.Sum256([]byte(patch))),
 	}}}
 	payload, err := json.Marshal(envelope)
 	if err != nil {
@@ -272,6 +274,7 @@ func (f ownedPRRepairFixture) runRepair(t *testing.T, base, patch, wantFailure s
 	}
 	outputPath := filepath.Join(runDir, "agent-output.json")
 	nativeCLIWrite(t, outputPath, string(payload), 0600)
+	nativeCLIWrite(t, filepath.Join(runDir, "aw-owned-pr-repair.patch"), patch, 0600)
 	unexpectedGH := filepath.Join(runDir, "unexpected-gh")
 	cmd := exec.CommandContext(t.Context(), "bash", "-c", f.step)
 	cmd.Dir = runner

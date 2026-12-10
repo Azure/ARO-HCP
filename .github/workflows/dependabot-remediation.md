@@ -283,11 +283,6 @@ safe-outputs:
           required: false
           type: string
       steps:
-        - name: Download repair artifact
-          uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-          with:
-            name: agent
-            path: ${{ runner.temp }}/owned-pr-repair
         - name: Mint App token to repair owned PRs
           id: write-token
           uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
@@ -339,7 +334,7 @@ safe-outputs:
             fi
             n=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .pull_request_number' "$GH_AW_AGENT_OUTPUT")
             sha=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .expected_head_sha' "$GH_AW_AGENT_OUTPUT")
-            patch="$RUNNER_TEMP/owned-pr-repair/aw-owned-pr-repair.patch"
+            patch="$(dirname "$GH_AW_AGENT_OUTPUT")/aw-owned-pr-repair.patch"
             digest=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .patch_sha256' "$GH_AW_AGENT_OUTPUT")
             if [[ ! -f "$patch" || -L "$patch" || ! -s "$patch" ]] || (( $(wc -c < "$patch") > 2097152 )); then
               echo "Repair patch must be a nonempty regular file no larger than 2 MiB" >&2
