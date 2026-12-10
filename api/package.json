@@ -21,7 +21,7 @@
     "@microsoft.azure/openapi-validator": "2.2.4",
     "@microsoft.azure/openapi-validator-rulesets": "2.2.6",
     "@stoplight/spectral-cli": "^6.17.1",
-    "@typespec/compiler": "^1.16.0",
+    "@typespec/compiler": "^1.19.0",
     "autorest": "^3.8.0",
     "prettier": "^3.10.1"
   },
