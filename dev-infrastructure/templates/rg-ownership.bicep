@@ -11,10 +11,7 @@ param globalMSIPrincipalId string
 // different assignment name for the same (scope, principal, role), and ARM fails
 // with RoleAssignmentExists.
 var contributorRoleGuid = 'b24988ac-6180-42a0-ab88-20f7382dd24c'
-var contributorRoleId = subscriptionResourceId(
-  'Microsoft.Authorization/roleDefinitions',
-  contributorRoleGuid
-)
+var contributorRoleId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', contributorRoleGuid)
 
 var keyVaultPurgeOperator = subscriptionResourceId(
   'Microsoft.Authorization/roleDefinitions',
