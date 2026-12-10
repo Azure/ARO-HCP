@@ -139,3 +139,4 @@ Customer should upgrade control plane minor version when pods cannot be created 
 Customer should upgrade control plane minor version when pods cannot be created from 5.11 minor to 5.12 minor
 Customer should be able to list available HCP Operator Identity Role Sets and validate response content
 Customer should be able to get a specific HCP Operator Identity Role Set by version
+Customer should be able to create a 5.0 cluster with RHCOS marketplace image nodepools
