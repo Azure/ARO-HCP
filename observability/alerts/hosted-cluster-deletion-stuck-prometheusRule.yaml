@@ -18,7 +18,7 @@ spec:
       labels:
         severity: "4"
       annotations:
-        summary: "HostedCluster {{ $labels.namespace }}/{{ $labels.name }} deletion is older than 48h ({{ $labels._id }}, {{ $labels.subscription_id }}, {{ $labels.resource_id }})"
+        summary: "HostedCluster deletion is older than 48h ({{ $labels._id }})"
         description: "Resource {{ $labels.resource_id }} (cluster ID {{ $labels._id }}, subscription {{ $labels.subscription_id }}) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded."
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: "userJourneyClusterDeletionStuck/{{ $labels.cluster }}/{{ $labels.subscription_id }}"

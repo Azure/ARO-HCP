@@ -21,7 +21,7 @@ resource rpUserjourneyKasAvailabilityMonitorRules 'Microsoft.AlertsManagement/pr
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneyKubeApiserverAvailability1h5m] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -46,8 +46,8 @@ Management Cluster: {{ $labels.cluster }}
 Namespace: {{ $labels.namespace }}
 '''
           runbook_url: 'https://aka.ms/arohcp-runbook-ujkasavailable'
-          summary: '[HCPKASAvailableBurn] {{ $labels.cluster }} / {{ $labels.namespace }} (1h/5m) resource_id:{{ $labels.resource_id }}'
-          title: '[HCPKASAvailableBurn] {{ $labels.cluster }} / {{ $labels.namespace }} (1h/5m) resource_id:{{ $labels.resource_id }}'
+          summary: 'KAS availability burn (1h/5m)'
+          title: 'KAS availability burn (1h/5m)'
         }
         expression: '(1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_5m / hostedClusterAPI_kubeapiserver_available:sli_count_5m) > (14.4 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) hostedClusterAPI_kubeapiserver_available:sli_count_5m > 3) and on (name, namespace, _id, resource_id, cluster) (1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_1h / hostedClusterAPI_kubeapiserver_available:sli_count_1h) > (14.4 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) hostedClusterAPI_kubeapiserver_available:sli_count_1h > 54)'
         for: 'PT10M'
@@ -58,7 +58,7 @@ Namespace: {{ $labels.namespace }}
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneyKubeApiserverAvailability6h30m] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -83,8 +83,8 @@ Management Cluster: {{ $labels.cluster }}
 Namespace: {{ $labels.namespace }}
 '''
           runbook_url: 'https://aka.ms/arohcp-runbook-ujkasavailable'
-          summary: '[HCPKASAvailableBurn] {{ $labels.cluster }} / {{ $labels.namespace }} (6h/30m) resource_id:{{ $labels.resource_id }}'
-          title: '[HCPKASAvailableBurn] {{ $labels.cluster }} / {{ $labels.namespace }} (6h/30m) resource_id:{{ $labels.resource_id }}'
+          summary: 'KAS availability burn (6h/30m)'
+          title: 'KAS availability burn (6h/30m)'
         }
         expression: '(1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_30m / hostedClusterAPI_kubeapiserver_available:sli_count_30m) > (6 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) hostedClusterAPI_kubeapiserver_available:sli_count_30m > 27) and on (name, namespace, _id, resource_id, cluster) (1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_6h / hostedClusterAPI_kubeapiserver_available:sli_count_6h) > (6 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) hostedClusterAPI_kubeapiserver_available:sli_count_6h > 64)'
         for: 'PT30M'
@@ -95,7 +95,7 @@ Namespace: {{ $labels.namespace }}
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneyKubeApiserverAvailability3d6h] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -120,8 +120,8 @@ Management Cluster: {{ $labels.cluster }}
 Namespace: {{ $labels.namespace }}
 '''
           runbook_url: 'https://aka.ms/arohcp-runbook-ujkasavailable'
-          summary: '[HCPKASAvailableBurn] {{ $labels.cluster }} / {{ $labels.namespace }} (3d/6h) resource_id:{{ $labels.resource_id }}'
-          title: '[HCPKASAvailableBurn] {{ $labels.cluster }} / {{ $labels.namespace }} (3d/6h) resource_id:{{ $labels.resource_id }}'
+          summary: 'KAS availability burn (3d/6h)'
+          title: 'KAS availability burn (3d/6h)'
         }
         expression: '(1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_6h / hostedClusterAPI_kubeapiserver_available:sli_count_6h) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) hostedClusterAPI_kubeapiserver_available:sli_count_6h > 64) and on (name, namespace, _id, resource_id, cluster) (1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_3d / hostedClusterAPI_kubeapiserver_available:sli_count_3d) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) hostedClusterAPI_kubeapiserver_available:sli_count_3d > 130)'
         for: 'PT3H'
@@ -145,7 +145,7 @@ resource hypershiftCpoMonitorRules 'Microsoft.AlertsManagement/prometheusRuleGro
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[hypershiftCPODown] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -169,8 +169,8 @@ Management Cluster: {{ $labels.cluster }}
 Namespace: {{ $labels.namespace }}
 '''
           runbook_url: 'https://aka.ms/hypershift-cpo-down-tsg'
-          summary: '{{ $labels.cluster }}/{{ $labels.namespace }}: control-plane-operator has no available pods'
-          title: '{{ $labels.cluster }}/{{ $labels.namespace }}: control-plane-operator has no available pods'
+          summary: 'control-plane-operator has no available pods'
+          title: 'control-plane-operator has no available pods'
         }
         expression: 'max by (cluster, namespace, region) (kube_deployment_spec_replicas{deployment="control-plane-operator",namespace=~"ocm-.*"}) > 0 and on (cluster, namespace) max by (cluster, namespace, region) (kube_deployment_status_replicas_available{deployment="control-plane-operator",namespace=~"ocm-.*"}) == 0'
         for: 'PT10M'
@@ -194,7 +194,7 @@ resource arohcpBackupSloAvailabilityAlerts 'Microsoft.AlertsManagement/prometheu
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneyBackupAvailability6Hourly] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -224,7 +224,7 @@ resource arohcpBackupSloAvailabilityAlerts 'Microsoft.AlertsManagement/prometheu
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneyBackupAvailabilityDaily] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -254,7 +254,7 @@ resource arohcpBackupSloAvailabilityAlerts 'Microsoft.AlertsManagement/prometheu
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneyBackupAvailabilityWeekly] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -284,7 +284,7 @@ resource arohcpBackupSloAvailabilityAlerts 'Microsoft.AlertsManagement/prometheu
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneyBackupNeverSucceeded6Hourly] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -314,7 +314,7 @@ resource arohcpBackupSloAvailabilityAlerts 'Microsoft.AlertsManagement/prometheu
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneyBackupNeverSucceededDaily] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -344,7 +344,7 @@ resource arohcpBackupSloAvailabilityAlerts 'Microsoft.AlertsManagement/prometheu
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneyBackupNeverSucceededWeekly] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -387,7 +387,7 @@ resource arohcpBackupSloErrorAlerts 'Microsoft.AlertsManagement/prometheusRuleGr
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneyBackupErrors] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -429,7 +429,7 @@ resource arohcpBackupSloLatencyAlerts 'Microsoft.AlertsManagement/prometheusRule
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneyBackupLatency] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -471,7 +471,7 @@ resource arohcpBackupSloTrafficAlerts 'Microsoft.AlertsManagement/prometheusRule
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneyBackupTraffic] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -513,7 +513,7 @@ resource arohcpBackupSloGateHealthAlerts 'Microsoft.AlertsManagement/prometheusR
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneyBackupDeletionGaugeAbsent] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -555,7 +555,7 @@ resource arohcpSwiftNetworkingAlerts 'Microsoft.AlertsManagement/prometheusRuleG
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneySwiftRouterAvailability1h5m] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -587,7 +587,7 @@ resource arohcpSwiftNetworkingAlerts 'Microsoft.AlertsManagement/prometheusRuleG
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneySwiftRouterAvailability6h30m] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -619,7 +619,7 @@ resource arohcpSwiftNetworkingAlerts 'Microsoft.AlertsManagement/prometheusRuleG
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneySwiftRouterAvailability3d6h] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -664,7 +664,7 @@ resource arohcpIngressAvailabilitySloAlerts 'Microsoft.AlertsManagement/promethe
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneyIngressAvailabilityErrors1h5m] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -687,8 +687,8 @@ Resource ID: {{ $labels.resource_id }}
 Resource ID: {{ $labels.resource_id }}
 '''
           runbook_url: 'https://aka.ms/arohcp-runbook-ingress'
-          summary: 'Ingress canary availability critically degraded for {{ $labels._id }} (resource_id: {{ $labels.resource_id }})'
-          title: 'Ingress canary availability critically degraded for {{ $labels._id }} (resource_id: {{ $labels.resource_id }})'
+          summary: 'Ingress canary availability critically degraded for {{ $labels._id }}'
+          title: 'Ingress canary availability critically degraded for {{ $labels._id }}'
         }
         expression: '((errors:ingress_canary:total_5m >= 3 and errors:ingress_canary:error_rate_5m > 0.072) and (errors:ingress_canary:total_1h >= 10 and errors:ingress_canary:error_rate_1h > 0.072)) * on (_id) group_left (resource_id) group by (_id, resource_id, region) (hostedClusterAPI_kubeapiserver_available:live * 0 + 1)'
         for: 'PT10M'
@@ -699,7 +699,7 @@ Resource ID: {{ $labels.resource_id }}
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneyIngressAvailabilityErrors6h30m] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -722,8 +722,8 @@ Resource ID: {{ $labels.resource_id }}
 Resource ID: {{ $labels.resource_id }}
 '''
           runbook_url: 'https://aka.ms/arohcp-runbook-ingress'
-          summary: 'Ingress canary availability degraded for {{ $labels._id }} (resource_id: {{ $labels.resource_id }})'
-          title: 'Ingress canary availability degraded for {{ $labels._id }} (resource_id: {{ $labels.resource_id }})'
+          summary: 'Ingress canary availability degraded for {{ $labels._id }}'
+          title: 'Ingress canary availability degraded for {{ $labels._id }}'
         }
         expression: '((errors:ingress_canary:total_30m >= 15 and errors:ingress_canary:error_rate_30m > 0.03) and (errors:ingress_canary:total_6h >= 30 and errors:ingress_canary:error_rate_6h > 0.03)) * on (_id) group_left (resource_id) group by (_id, resource_id, region) (hostedClusterAPI_kubeapiserver_available:live * 0 + 1)'
         for: 'PT30M'
@@ -734,7 +734,7 @@ Resource ID: {{ $labels.resource_id }}
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneyIngressAvailabilityErrors3d6h] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -757,8 +757,8 @@ Resource ID: {{ $labels.resource_id }}
 Resource ID: {{ $labels.resource_id }}
 '''
           runbook_url: 'https://aka.ms/arohcp-runbook-ingress'
-          summary: 'Ingress canary availability trending below SLO for {{ $labels._id }} (resource_id: {{ $labels.resource_id }})'
-          title: 'Ingress canary availability trending below SLO for {{ $labels._id }} (resource_id: {{ $labels.resource_id }})'
+          summary: 'Ingress canary availability trending below SLO for {{ $labels._id }}'
+          title: 'Ingress canary availability trending below SLO for {{ $labels._id }}'
         }
         expression: '((errors:ingress_canary:total_6h >= 30 and errors:ingress_canary:error_rate_6h > 0.005) and (errors:ingress_canary:total_3d >= 60 and errors:ingress_canary:error_rate_3d > 0.005)) * on (_id) group_left (resource_id) group by (_id, resource_id, region) (hostedClusterAPI_kubeapiserver_available:live * 0 + 1)'
         for: 'PT3H'
@@ -782,7 +782,7 @@ resource arohcpIngressCanaryLivenessAlerts 'Microsoft.AlertsManagement/prometheu
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneyIngressCanaryAbsent] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -803,8 +803,8 @@ Resource ID: {{ $labels.resource_id }}
 Resource ID: {{ $labels.resource_id }}
 '''
           runbook_url: 'https://aka.ms/arohcp-runbook-ingress'
-          summary: 'Ingress canary has stopped reporting for {{ $labels._id }} (resource_id: {{ $labels.resource_id }})'
-          title: 'Ingress canary has stopped reporting for {{ $labels._id }} (resource_id: {{ $labels.resource_id }})'
+          summary: 'Ingress canary has stopped reporting for {{ $labels._id }}'
+          title: 'Ingress canary has stopped reporting for {{ $labels._id }}'
         }
         expression: '(count by (_id, cluster, region) (max_over_time(ingress_canary_route_reachable[1w])) * on (_id) group_left (resource_id) group by (_id, resource_id, region) (hostedClusterAPI_kubeapiserver_available:live * 0 + 1)) unless on (_id, cluster, region) count by (_id, cluster, region) (max_over_time(ingress_canary_route_reachable[10m]))'
         for: 'PT10M'
@@ -828,7 +828,7 @@ resource rpHostedClusterDeletionStuck 'Microsoft.AlertsManagement/prometheusRule
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[userJourneyClusterDeletionStuck] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -844,8 +844,8 @@ resource rpHostedClusterDeletionStuck 'Microsoft.AlertsManagement/prometheusRule
           description: 'Resource {{ $labels.resource_id }} (cluster ID {{ $labels._id }}, subscription {{ $labels.subscription_id }}) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.'
           info: 'Resource {{ $labels.resource_id }} (cluster ID {{ $labels._id }}, subscription {{ $labels.subscription_id }}) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.'
           runbook_url: 'https://aka.ms/cluster-deletion-tsg'
-          summary: 'HostedCluster {{ $labels.namespace }}/{{ $labels.name }} deletion is older than 48h ({{ $labels._id }}, {{ $labels.subscription_id }}, {{ $labels.resource_id }})'
-          title: 'HostedCluster {{ $labels.namespace }}/{{ $labels.name }} deletion is older than 48h ({{ $labels._id }}, {{ $labels.subscription_id }}, {{ $labels.resource_id }})'
+          summary: 'HostedCluster deletion is older than 48h ({{ $labels._id }})'
+          title: 'HostedCluster deletion is older than 48h ({{ $labels._id }})'
         }
         expression: 'time() - max by (name, namespace, _id, subscription_id, resource_id, cluster, region, environment) (hostedClusterAPI_deletion_timestamp_seconds > 0) > 172800'
         for: 'PT15M'

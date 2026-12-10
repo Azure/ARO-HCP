@@ -45,7 +45,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -63,7 +63,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -95,7 +95,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -121,7 +121,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -139,7 +139,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -157,7 +157,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -172,7 +172,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-b deletion is older than 48h (id-b, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-b)
+        summary: HostedCluster deletion is older than 48h (id-b)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-b (cluster ID id-b, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -203,7 +203,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -227,7 +227,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -254,7 +254,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -281,7 +281,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -305,7 +305,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -335,7 +335,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -369,7 +369,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -388,7 +388,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -407,7 +407,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -423,7 +423,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -455,7 +455,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -481,7 +481,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -499,7 +499,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -517,7 +517,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a
@@ -533,7 +533,7 @@ tests:
         component: cluster-deletion
         severity: '4'
       exp_annotations:
-        summary: HostedCluster ocm-a/hc-a deletion is older than 48h (id-a, sub-a, /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a)
+        summary: HostedCluster deletion is older than 48h (id-a)
         description: Resource /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/hc-a (cluster ID id-a, subscription sub-a) has a deletion timestamp older than 48h, observed for 15m. Check deletion progress and telemetry before concluding deletion succeeded.
         runbook_url: https://aka.ms/cluster-deletion-tsg
         correlationId: userJourneyClusterDeletionStuck/mgmt-a/sub-a

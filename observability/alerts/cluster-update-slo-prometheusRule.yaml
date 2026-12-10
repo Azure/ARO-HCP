@@ -193,7 +193,7 @@ spec:
         slo: cluster-update-stuck
         exclude_internal_subscriptions: "true"
       annotations:
-        summary: "Cluster update operation {{ $labels.resource_id }} stuck in {{ $labels.phase }} for over 90 minutes"
+        summary: "Cluster update operation stuck in {{ $labels.phase }} for over 90 minutes"
         description: "Cluster update operation for {{ $labels.resource_id }} has been in {{ $labels.phase }} phase for over 90 minutes, past the default cluster update completion deadline, so unless this update has an extended experimental deadline, the Backend has not failed it as expected. Stuck operations are invisible to the success/failure SLI and require investigation. Check what the update changed (for example imageDigestMirrors, authorizedCIDRs or the control plane version) before triaging."
         runbook_url: "https://aka.ms/arohcp-runbook-cluster-update"
         correlationId: "userJourneyClusterUpdateStuckOperation/{{ $labels.cluster }}/{{ $labels.subscription_id }}"
