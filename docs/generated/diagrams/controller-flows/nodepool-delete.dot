@@ -6,7 +6,7 @@ digraph nodepool_delete {
   dispatch [label="NodePoolClusterServiceDelete\nDispatch", fillcolor="#e6f0fa", color="#35648a"];
   cs [label="Cluster Service / external \ncleanup", fillcolor="#fff0da", color="#b27624"];
   clear [label="NodePoolDeletionClusterServiceID\nClearer", fillcolor="#e6f0fa", color="#35648a"];
-  resources [label="ClusterResources\ncached parent Cluster + provider + placement + CS ID\nsuccessful nonnil resource response\nsingle-pool deletion: omit pool manifests\nselect stale owner-tagged ApplyDesires\nlive apply absent: remove same-name read if present", fillcolor="#e6f0fa", color="#35648a"];
+  resources [label="ClusterResources\nnondeleting parent + provider + placement + CS ID\nresponse object + management-cluster storage\nsingle-pool deletion: omit pool manifests\nselect stale owner-tagged ApplyDesires\nlive apply absent: remove same-name read if present", fillcolor="#e6f0fa", color="#35648a"];
   apply [label="ApplyDesireController\nexecute explicit Delete intent\npoll while target still exists", fillcolor="#e6f0fa", color="#35648a"];
   kube [label="Management-cluster Kubernetes\nobject deletion / finalizers", fillcolor="#fff0da", color="#b27624"];
   cleanup [label="NodePoolChildResourcesCleanupController\nboth timestamps + nil CS ID\nremove readonlyhypershiftnodepool with placement + client\nretain owned applies / ClusterResources-owned reads\nprovider gate: no scoped desires*\n*missing placement or nil client skips desire gate\nclient lookup errors block cleanup", fillcolor="#e6f0fa", color="#35648a"];
@@ -15,9 +15,9 @@ digraph nodepool_delete {
   done [label="ARM Delete Operation Succeeded", fillcolor="#e4f2e5", color="#4c8053"];
   failed [label="ARM Delete Operation Failed\ndeadline: DeadlineExceeded\nCS failure: InternalServerError + message", fillcolor="#fbe4e4", color="#9b4d4d"];
   api -> op [label="active Delete operation + deadline\nindependent monitoring"];
-  api -> dispatch [label="deletion requested"];
+  api -> dispatch [label="cached and live: deletion timestamp set\nAND CS dispatch stamp absent"];
   api -> resources [label="skip deleting node pool; reap\nintents"];
-  resources -> apply [label="Type=Delete; clear apply payload\nand prior status conditions"];
+  resources -> apply [label="convert to Delete if needed\nclear payload / conditions only on conversion"];
   apply -> kube [label="GET target; DELETE if needed"];
   kube -> apply [label="target absent: SuccessfullyDeleted=True", style=dashed, color="#857456"];
   apply -> resources [label="observe SuccessfullyDeleted=True;\npurge apply; remove same-name read if present", style=dashed, color="#857456", constraint=false];

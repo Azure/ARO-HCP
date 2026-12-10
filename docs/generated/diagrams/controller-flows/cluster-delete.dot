@@ -30,10 +30,10 @@ digraph cluster_delete {
   failed [label="ARM Delete Operation Failed\ndeadline: DeadlineExceeded + diagnostics\nCS status read if ID nonnil\nCS Error: converted code / message", fillcolor="#fbe4e4", color="#9b4d4d"];
   claims [label="DNSClaimCleanup\nclaim events + hourly resync\nlive-confirm owner incarnation gone\nrecord claim DeletionTimestamp; hold 7 days\nlive-recheck before ETag-guarded delete", fillcolor="#e6f0fa", color="#35648a"];
   final -> claims [label="owner removed\nclaims cleaned asynchronously", style=dashed];
-  delete -> resources [label="deleting + observed placement"];
-  delete -> dispatch [label="deletion timestamp set; CS dispatch not stamped\nindependent of ApplyDesire teardown"];
+  delete -> resources [label="deleting + observed placement + desire storage"];
+  delete -> dispatch [label="cached and live: deletion timestamp set\nAND CS dispatch stamp absent"];
   delete -> op [label="Delete Operation + deadline\nindependent polling", style=dashed, color="#857456", constraint=false];
-  delete -> ingress [label="deletion intent"];
+  delete -> ingress [label="deleting + observed placement + desire storage"];
   delete -> certificates [label="deletion intent"];
   certificates -> cleanup [label="both certificate fields nil"];
   certificates -> final [label="live check: both certificate fields nil"];
@@ -47,6 +47,7 @@ digraph cluster_delete {
   pvc_released -> ordered [label="namespace deletion observed\nby kube-applier; resume", style=dashed, color="#857456", constraint=false];
   ordered -> drained [label="all stages complete"];
   drained -> cleanup [label="known intents drained; provider also checks\nremaining scoped desires when client available"];
+  dispatch -> dispatch [label="missing or empty CS ID + nonempty pending ID:\nReplace to promote pending ID; return before DELETE", style=dashed, constraint=false];
   dispatch -> cs [label="DELETE; accept 404 only after 120s\nfrom first observed deletion"];
   dispatch -> cleanup [label="no confirmed/pending target:\nnil ID + 120s grace permits stamping"];
   dispatch -> clear [label="both timestamps set\nand nonempty confirmed ID"];

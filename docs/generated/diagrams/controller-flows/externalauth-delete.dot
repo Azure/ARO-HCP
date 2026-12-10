@@ -13,7 +13,7 @@ digraph externalauth_delete {
   done [label="ARM Delete Operation Succeeded", fillcolor="#e4f2e5", color="#4c8053"];
   failed [label="ARM Delete Operation Failed", fillcolor="#fbe8e5", color="#a64f43"];
   api -> op [label="active Delete operation + deadline\nindependent monitoring"];
-  api -> dispatch [label="deletion requested"];
+  api -> dispatch [label="cached and live: deletion timestamp set\nAND CS dispatch stamp absent"];
   dispatch -> cs [label="DELETE only with nonempty ID"];
   dispatch -> clear [label="dispatch timestamp set after accepted DELETE,\ndefinitive 404, or parent-uninstalling response"];
   dispatch -> cleanup [label="nil ID after 120s first-seen grace:\nstamp dispatch, skip external delete"];

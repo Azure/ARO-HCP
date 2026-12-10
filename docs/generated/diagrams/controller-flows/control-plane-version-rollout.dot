@@ -14,7 +14,7 @@ digraph control_plane_version_rollout {
   rollout [label="Fleet rollout: channel name + Spec.Version\nabsent legacy profile filled on Cosmos reads\nassignment consumers parse channel names", fillcolor="#e4f2e5", color="#4c8053"];
   migration [label="CosmosRolloutVersionMigration\nfive workers; 5m resync/cooldown\nonce per key/process after success\nno subscription dependency"];
   best [label="ControlPlaneVersionBestVersionSelection\ncompare graph result with optional backend channel minimum"];
-  updategraph [label="OpenShift update graph\nstable offset 1; other channels offset 0\nrecency only; risk filtering is a follow-up", fillcolor="#fff0da", color="#b27624"];
+  updategraph [label="OpenShift update graph\nstable: offset 1; fast and candidate: offset 0\nnightly: skip graph lookup\nrecency only; risk filtering is a follow-up", fillcolor="#fff0da", color="#b27624"];
   target [label="Fleet rollout Spec.BestExactVersion", fillcolor="#e4f2e5", color="#4c8053"];
   initial [label="InitialNormalClusterDesiredVersion\nMinorUpgradeNormalClusterDesiredVersion\nrequested channel; no progressive gates\nminor upgrades recheck node-pool skew"];
   normal [label="ZStreamProgressiveDesiredVersionRollout\ninitialized, non-deleting clusters\nexclude exact override and Immediate policy\ncanary → rolling; failure budget\nETag batch reservation + 60s cooldown"];
