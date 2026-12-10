@@ -1,5 +1,5 @@
 monitoringApiGroup: "{{ .mgmt.monitoringApiGroup }}"
-azureCloud: AzurePublicCloud
+azureCloud: "{{ .cloudEnvironmentName }}"
 tenantId: "__tenantId__"
 subscriptionId: "__subscriptionId__"
 clientId: "__veleroMsiClientId__"
