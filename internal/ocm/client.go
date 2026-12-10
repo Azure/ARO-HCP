@@ -178,30 +178,6 @@ func NewClusterServiceClient(conn *sdk.Connection) ClusterServiceClientSpec {
 	}
 }
 
-// resolveClusterLinks replaces link objects with full objects that are
-// necessary to fully construct a Cluster model.
-func resolveClusterLinks(ctx context.Context, conn *sdk.Connection, cluster *arohcpv1alpha1.Cluster) (*arohcpv1alpha1.Cluster, error) {
-	builder := arohcpv1alpha1.NewCluster().Copy(cluster)
-
-	autoscaler, ok := cluster.GetAutoscaler()
-	if ok && autoscaler.Link() {
-		autoscalerClient := arohcpv1alpha1.NewAutoscalerClient(conn, autoscaler.HREF())
-
-		autoscalerGetResponse, err := autoscalerClient.Get().SendContext(ctx)
-		if err != nil {
-			return nil, utils.TrackError(err)
-		}
-		autoscaler, ok = autoscalerGetResponse.GetBody()
-		if !ok {
-			return nil, fmt.Errorf("empty autoscaler response body")
-		}
-
-		builder.Autoscaler(arohcpv1alpha1.NewClusterAutoscaler().Copy(autoscaler))
-	}
-
-	return builder.Build()
-}
-
 // resolveNodePoolLinks replaces link objects with full objects that are
 // necessary to fully construct a NodePool model.
 func resolveNodePoolLinks(ctx context.Context, conn *sdk.Connection, nodePool *arohcpv1alpha1.NodePool) (*arohcpv1alpha1.NodePool, error) {
@@ -239,7 +215,7 @@ func (csc *clusterServiceClient) GetCluster(ctx context.Context, internalID Inte
 	if !ok {
 		return nil, fmt.Errorf("empty response body")
 	}
-	return resolveClusterLinks(ctx, csc.conn, cluster)
+	return cluster, nil
 }
 
 func (csc *clusterServiceClient) GetClusterStatus(ctx context.Context, internalID InternalID) (*arohcpv1alpha1.ClusterStatus, error) {
@@ -402,7 +378,7 @@ func (csc *clusterServiceClient) PostCluster(ctx context.Context, clusterBuilder
 	if !ok {
 		return nil, fmt.Errorf("empty response body")
 	}
-	return resolveClusterLinks(ctx, csc.conn, cluster)
+	return cluster, nil
 }
 
 func (csc *clusterServiceClient) UpdateCluster(ctx context.Context, internalID InternalID, builder *arohcpv1alpha1.ClusterBuilder) (*arohcpv1alpha1.Cluster, error) {
@@ -422,7 +398,7 @@ func (csc *clusterServiceClient) UpdateCluster(ctx context.Context, internalID I
 	if !ok {
 		return nil, fmt.Errorf("empty response body")
 	}
-	return resolveClusterLinks(ctx, csc.conn, cluster)
+	return cluster, nil
 }
 
 func (csc *clusterServiceClient) DeleteCluster(ctx context.Context, internalID InternalID) error {
@@ -439,7 +415,7 @@ func (csc *clusterServiceClient) ListClusters(searchExpression string) ClusterLi
 	if searchExpression != "" {
 		clustersListRequest.Search(searchExpression)
 	}
-	return &clusterListIterator{conn: csc.conn, request: clustersListRequest}
+	return &clusterListIterator{request: clustersListRequest}
 }
 
 func (csc *clusterServiceClient) GetNodePool(ctx context.Context, internalID InternalID) (*arohcpv1alpha1.NodePool, error) {
