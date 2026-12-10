@@ -14,8 +14,10 @@ spec:
     #
     # The 6h and 3d SLI rules are [6h:5m] and [3d:30m] subqueries and sometimes miss
     # evaluations. The alerts read them with last_over_time(...[30m]) so a gap in those
-    # series does not resolve a firing alert and re-fire it as a new incident. A recovered
-    # cluster still clears right away, because last_over_time returns the latest sample.
+    # series does not resolve a firing alert and re-fire it as a new incident. Recovery is
+    # not delayed while fresh SLI samples arrive, because last_over_time returns the latest
+    # sample. During a gap the alert stays on the last sample for up to 30m, so a cluster
+    # that recovers mid-gap keeps firing until a fresh sample arrives or the old one ages out.
     # A deleting cluster drops out of the SLI series, which last_over_time would hold for
     # up to 30m, so 6h30m relies on its raw 30m short window and 3d6h excludes deleting
     # clusters itself. 3d6h also requires the raw KSM metric, so a cluster that stops
