@@ -342,6 +342,10 @@ safe-outputs:
               exit 1
             fi
             printf '%s  %s\n' "$digest" "$patch" | sha256sum --check --status
+            if ! LC_ALL=C tr -d '\000' < "$patch" | cmp -s "$patch" -; then
+              echo "Repair patch cannot contain NUL bytes" >&2
+              exit 1
+            fi
             if grep -q '^GIT binary patch' "$patch"; then
               echo "Repair patch cannot contain Git binary data" >&2
               exit 1

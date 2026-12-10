@@ -331,6 +331,12 @@ func TestOwnedPRRepairRejectsUnsafeArtifact(t *testing.T) {
 			stage:    func(t *testing.T, path, patch string) { nativeCLIWrite(t, path, patch, 0600) },
 		},
 		{
+			name:     "raw NUL with a matching digest",
+			declared: func(patch string) string { return patch + "\x00" },
+			stage:    func(t *testing.T, path, patch string) { nativeCLIWrite(t, path, patch+"\x00", 0600) },
+			want:     "Repair patch cannot contain NUL bytes",
+		},
+		{
 			name:  "missing artifact",
 			stage: func(*testing.T, string, string) {},
 			want:  wantUnsafe,
