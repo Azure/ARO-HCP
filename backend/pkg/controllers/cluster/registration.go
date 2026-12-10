@@ -795,6 +795,7 @@ func instantiateOrphanedManagedResourceGroupWatchingController(controllerContext
 	)
 	return controllerutils.NewManagedResourceGroupWatchingController(
 		controllerContext.AzureLocation,
+		controllerContext.OrphanedMRGCleanupConfig.OwnershipMarker,
 		orphanedMRGController,
 		controllerContext.FPAClientBuilder,
 		controllerContext.BackendInformers,

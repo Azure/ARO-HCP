@@ -17,6 +17,7 @@ package deletion
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -101,14 +102,14 @@ func TestDeleteOrphanedManagedResourceGroup_ReadOnlyMode(t *testing.T) {
 	resourceGroupName := "managed-rg-1"
 	managedBy := "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster1"
 
-	controller := &orphanedManagedResourceGroupController{
+	controller := &orphanedManagedResourceGroupController{ownershipMarker: "rp-test",
 		location: location,
 	}
 
 	mockRGClient := azureclient.NewMockResourceGroupsClient(ctrl)
 
 	// In read-only mode, the function should call Get to check state
-	rg := armresources.ResourceGroup{
+	rg := armresources.ResourceGroup{Tags: map[string]*string{controllerutils.ManagedResourceGroupOwnershipTag: ptr.To("rp-test")},
 		Name:      ptr.To(resourceGroupName),
 		Location:  ptr.To(location),
 		ManagedBy: ptr.To(managedBy),
@@ -146,7 +147,7 @@ func TestDeleteOrphanedManagedResourceGroup_AlreadyDeleted(t *testing.T) {
 	resourceGroupName := "managed-rg-1"
 	managedBy := "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster1"
 
-	controller := &orphanedManagedResourceGroupController{
+	controller := &orphanedManagedResourceGroupController{ownershipMarker: "rp-test",
 		location: location,
 	}
 
@@ -208,14 +209,14 @@ func TestSyncOnce_ClearsPresenceAfterDeletionWithoutRestart(t *testing.T) {
 	builder.EXPECT().ResourceGroupsClient("tenant-1", key.SubscriptionID).Return(rgClient, nil).Times(2)
 	gomock.InOrder(
 		rgClient.EXPECT().Get(gomock.Any(), key.ResourceGroupName, nil).Return(
-			armresources.ResourceGroupsClientGetResponse{ResourceGroup: armresources.ResourceGroup{
+			armresources.ResourceGroupsClientGetResponse{ResourceGroup: armresources.ResourceGroup{Tags: map[string]*string{controllerutils.ManagedResourceGroupOwnershipTag: ptr.To("rp-test")},
 				ManagedBy: ptr.To(key.ManagedBy), Location: ptr.To(key.Location),
 			}}, nil),
 		rgClient.EXPECT().BeginDelete(gomock.Any(), key.ResourceGroupName, nil).Return(nil, nil),
 		rgClient.EXPECT().Get(gomock.Any(), key.ResourceGroupName, nil).Return(
 			armresources.ResourceGroupsClientGetResponse{}, &azcore.ResponseError{StatusCode: http.StatusNotFound}),
 	)
-	controller := &orphanedManagedResourceGroupController{
+	controller := &orphanedManagedResourceGroupController{ownershipMarker: "rp-test",
 		location:              key.Location,
 		resourcesDBClient:     db,
 		subscriptionLister:    &stubSubscriptionLister{subscriptions: map[string]*coreapi.Subscription{key.SubscriptionID: subscription}},
@@ -248,14 +249,14 @@ func TestDeleteOrphanedManagedResourceGroup_AlreadyDeleting(t *testing.T) {
 	resourceGroupName := "managed-rg-1"
 	managedBy := "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster1"
 
-	controller := &orphanedManagedResourceGroupController{
+	controller := &orphanedManagedResourceGroupController{ownershipMarker: "rp-test",
 		location: location,
 	}
 
 	mockRGClient := azureclient.NewMockResourceGroupsClient(ctrl)
 
 	// Resource group is already being deleted
-	rg := armresources.ResourceGroup{
+	rg := armresources.ResourceGroup{Tags: map[string]*string{controllerutils.ManagedResourceGroupOwnershipTag: ptr.To("rp-test")},
 		Name:      ptr.To(resourceGroupName),
 		Location:  ptr.To(location),
 		ManagedBy: ptr.To(managedBy),
@@ -296,18 +297,18 @@ func TestDeleteOrphanedManagedResourceGroup_SkipsChangedResourceGroup(t *testing
 	}{
 		{
 			name: "claimed by another cluster",
-			rg: armresources.ResourceGroup{
+			rg: armresources.ResourceGroup{Tags: map[string]*string{controllerutils.ManagedResourceGroupOwnershipTag: ptr.To("rp-test")},
 				ManagedBy: ptr.To("/subscriptions/sub1/resourceGroups/customer-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-2"),
 				Location:  ptr.To(key.Location),
 			},
 		},
 		{
 			name: "owner cleared",
-			rg:   armresources.ResourceGroup{Location: ptr.To(key.Location)},
+			rg:   armresources.ResourceGroup{Tags: map[string]*string{controllerutils.ManagedResourceGroupOwnershipTag: ptr.To("rp-test")}, Location: ptr.To(key.Location)},
 		},
 		{
 			name: "location changed",
-			rg: armresources.ResourceGroup{
+			rg: armresources.ResourceGroup{Tags: map[string]*string{controllerutils.ManagedResourceGroupOwnershipTag: ptr.To("rp-test")},
 				ManagedBy: ptr.To(key.ManagedBy),
 				Location:  ptr.To("westus"),
 			},
@@ -319,7 +320,7 @@ func TestDeleteOrphanedManagedResourceGroup_SkipsChangedResourceGroup(t *testing
 			rgClient := azureclient.NewMockResourceGroupsClient(gomock.NewController(t))
 			rgClient.EXPECT().Get(gomock.Any(), key.ResourceGroupName, nil).Return(
 				armresources.ResourceGroupsClientGetResponse{ResourceGroup: tt.rg}, nil)
-			controller := &orphanedManagedResourceGroupController{location: key.Location}
+			controller := &orphanedManagedResourceGroupController{ownershipMarker: "rp-test", location: key.Location}
 
 			requeueAfter, err := controller.deleteOrphanedManagedResourceGroup(
 				utils.ContextWithLogger(t.Context(), testr.New(t)), rgClient, key, "tenant-1", false)
@@ -339,7 +340,7 @@ func TestDeleteOrphanedManagedResourceGroup_GetError(t *testing.T) {
 	resourceGroupName := "managed-rg-1"
 	managedBy := "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster1"
 
-	controller := &orphanedManagedResourceGroupController{
+	controller := &orphanedManagedResourceGroupController{ownershipMarker: "rp-test",
 		location: location,
 	}
 
@@ -375,13 +376,13 @@ func TestDeleteOrphanedManagedResourceGroup_BeginDeleteError(t *testing.T) {
 	resourceGroupName := "managed-rg-1"
 	managedBy := "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster1"
 
-	controller := &orphanedManagedResourceGroupController{
+	controller := &orphanedManagedResourceGroupController{ownershipMarker: "rp-test",
 		location: location,
 	}
 
 	mockRGClient := azureclient.NewMockResourceGroupsClient(ctrl)
 
-	rg := armresources.ResourceGroup{
+	rg := armresources.ResourceGroup{Tags: map[string]*string{controllerutils.ManagedResourceGroupOwnershipTag: ptr.To("rp-test")},
 		Name:      ptr.To(resourceGroupName),
 		Location:  ptr.To(location),
 		ManagedBy: ptr.To(managedBy),
@@ -423,13 +424,13 @@ func TestDeleteOrphanedManagedResourceGroup_BeginDelete404(t *testing.T) {
 	resourceGroupName := "managed-rg-1"
 	managedBy := "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster1"
 
-	controller := &orphanedManagedResourceGroupController{
+	controller := &orphanedManagedResourceGroupController{ownershipMarker: "rp-test",
 		location: location,
 	}
 
 	mockRGClient := azureclient.NewMockResourceGroupsClient(ctrl)
 
-	rg := armresources.ResourceGroup{
+	rg := armresources.ResourceGroup{Tags: map[string]*string{controllerutils.ManagedResourceGroupOwnershipTag: ptr.To("rp-test")},
 		Name:      ptr.To(resourceGroupName),
 		Location:  ptr.To(location),
 		ManagedBy: ptr.To(managedBy),
@@ -481,7 +482,7 @@ func TestDeleteOrphanedManagedResourceGroup_BeginDeleteSchedulesRecheck(t *testi
 			}
 			rgClient := azureclient.NewMockResourceGroupsClient(ctrl)
 			rgClient.EXPECT().Get(gomock.Any(), resourceGroupName, nil).Return(armresources.ResourceGroupsClientGetResponse{
-				ResourceGroup: armresources.ResourceGroup{
+				ResourceGroup: armresources.ResourceGroup{Tags: map[string]*string{controllerutils.ManagedResourceGroupOwnershipTag: ptr.To("rp-test")},
 					ManagedBy: ptr.To(key.ManagedBy), Location: ptr.To(key.Location),
 					Properties: &armresources.ResourceGroupProperties{ProvisioningState: ptr.To(state)},
 				},
@@ -489,7 +490,7 @@ func TestDeleteOrphanedManagedResourceGroup_BeginDeleteSchedulesRecheck(t *testi
 			// A successful initial DELETE is sufficient; the poller is deliberately unused.
 			rgClient.EXPECT().BeginDelete(gomock.Any(), resourceGroupName, nil).Return(nil, nil)
 
-			controller := &orphanedManagedResourceGroupController{location: key.Location}
+			controller := &orphanedManagedResourceGroupController{ownershipMarker: "rp-test", location: key.Location}
 			if state == "Failed" {
 				builder := azureclient.NewMockFirstPartyApplicationClientBuilder(ctrl)
 				builder.EXPECT().ActivityLogsClient("tenant-1", key.SubscriptionID).Return(
@@ -514,7 +515,7 @@ func TestFailedMRGDeletionContinuesWhenActivityLogIsUnavailable(t *testing.T) {
 	}
 	rgClient := azureclient.NewMockResourceGroupsClient(ctrl)
 	rgClient.EXPECT().Get(gomock.Any(), key.ResourceGroupName, nil).Return(armresources.ResourceGroupsClientGetResponse{
-		ResourceGroup: armresources.ResourceGroup{
+		ResourceGroup: armresources.ResourceGroup{Tags: map[string]*string{controllerutils.ManagedResourceGroupOwnershipTag: ptr.To("rp-test")},
 			ManagedBy: ptr.To(key.ManagedBy), Location: ptr.To(key.Location),
 			Properties: &armresources.ResourceGroupProperties{ProvisioningState: ptr.To("Failed")},
 		},
@@ -522,7 +523,7 @@ func TestFailedMRGDeletionContinuesWhenActivityLogIsUnavailable(t *testing.T) {
 	rgClient.EXPECT().BeginDelete(gomock.Any(), key.ResourceGroupName, nil).Return(nil, nil)
 	builder := azureclient.NewMockFirstPartyApplicationClientBuilder(ctrl)
 	builder.EXPECT().ActivityLogsClient("tenant-1", key.SubscriptionID).Return(nil, errors.New("access denied"))
-	controller := &orphanedManagedResourceGroupController{location: key.Location, azureFPAClientBuilder: builder}
+	controller := &orphanedManagedResourceGroupController{ownershipMarker: "rp-test", location: key.Location, azureFPAClientBuilder: builder}
 
 	requeueAfter, err := controller.deleteOrphanedManagedResourceGroup(ctx, rgClient, key, "tenant-1", false)
 	require.NoError(t, err)
@@ -538,7 +539,7 @@ func TestFailedMRGActivityLogIsCheckedInDryRun(t *testing.T) {
 	}
 	rgClient := azureclient.NewMockResourceGroupsClient(ctrl)
 	rgClient.EXPECT().Get(gomock.Any(), key.ResourceGroupName, nil).Return(armresources.ResourceGroupsClientGetResponse{
-		ResourceGroup: armresources.ResourceGroup{
+		ResourceGroup: armresources.ResourceGroup{Tags: map[string]*string{controllerutils.ManagedResourceGroupOwnershipTag: ptr.To("rp-test")},
 			ManagedBy: ptr.To(key.ManagedBy), Location: ptr.To(key.Location),
 			Properties: &armresources.ResourceGroupProperties{ProvisioningState: ptr.To("Failed")},
 		},
@@ -546,7 +547,7 @@ func TestFailedMRGActivityLogIsCheckedInDryRun(t *testing.T) {
 	builder := azureclient.NewMockFirstPartyApplicationClientBuilder(ctrl)
 	builder.EXPECT().ActivityLogsClient("tenant-1", key.SubscriptionID).Return(
 		&activityLogsClientStub{pages: []armmonitor.ActivityLogsClientListResponse{{}}}, nil)
-	controller := &orphanedManagedResourceGroupController{location: key.Location, azureFPAClientBuilder: builder}
+	controller := &orphanedManagedResourceGroupController{ownershipMarker: "rp-test", location: key.Location, azureFPAClientBuilder: builder}
 
 	requeueAfter, err := controller.deleteOrphanedManagedResourceGroup(ctx, rgClient, key, "tenant-1", true)
 	require.NoError(t, err)
@@ -555,7 +556,7 @@ func TestFailedMRGActivityLogIsCheckedInDryRun(t *testing.T) {
 
 func TestOrphanedMRGPresenceClearedWhenControllerStops(t *testing.T) {
 	orphanedMRGsPresent.WithLabelValues("eastus", "sub1", "managed-rg-1").Set(1)
-	controller := &orphanedManagedResourceGroupController{}
+	controller := &orphanedManagedResourceGroupController{ownershipMarker: "rp-test"}
 	controller.OnStopped()
 	require.Zero(t, testutil.CollectAndCount(orphanedMRGsPresent))
 }
@@ -664,7 +665,7 @@ func TestIsSubscriptionOwnedByThisEnvironment(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			controller := &orphanedManagedResourceGroupController{
+			controller := &orphanedManagedResourceGroupController{ownershipMarker: "rp-test",
 				afecOwnership: tt.afecConfig,
 			}
 
@@ -851,7 +852,7 @@ func TestOrphanedManagedResourceGroup_ClusterExistence(t *testing.T) {
 				gomock.InOrder(
 					builder.EXPECT().ResourceGroupsClient("tenant-1", key.SubscriptionID).Return(rgClient, nil),
 					rgClient.EXPECT().Get(gomock.Any(), key.ResourceGroupName, nil).
-						Return(armresources.ResourceGroupsClientGetResponse{ResourceGroup: armresources.ResourceGroup{
+						Return(armresources.ResourceGroupsClientGetResponse{ResourceGroup: armresources.ResourceGroup{Tags: map[string]*string{controllerutils.ManagedResourceGroupOwnershipTag: ptr.To("rp-test")},
 							ManagedBy: ptr.To(key.ManagedBy), Location: ptr.To(key.Location),
 						}}, nil),
 					// A 404 at deletion time completes processing without a poller.
@@ -859,7 +860,7 @@ func TestOrphanedManagedResourceGroup_ClusterExistence(t *testing.T) {
 						Return(nil, &azcore.ResponseError{StatusCode: http.StatusNotFound}),
 				)
 			}
-			controller := &orphanedManagedResourceGroupController{
+			controller := &orphanedManagedResourceGroupController{ownershipMarker: "rp-test",
 				location:              key.Location,
 				resourcesDBClient:     db,
 				subscriptionLister:    &stubSubscriptionLister{subscriptions: map[string]*coreapi.Subscription{key.SubscriptionID: subscription}},
@@ -915,7 +916,7 @@ func TestOrphanedManagedResourceGroup_SkipsCrossSubscriptionManagedBy(t *testing
 			RegisteredFeatures: &[]coreapi.Feature{{Name: ptr.To(targetAFEC), State: ptr.To("Registered")}},
 		},
 	}
-	controller := &orphanedManagedResourceGroupController{
+	controller := &orphanedManagedResourceGroupController{ownershipMarker: "rp-test",
 		subscriptionLister: &stubSubscriptionLister{subscriptions: map[string]*coreapi.Subscription{key.SubscriptionID: subscription}},
 		afecOwnership:      parseAFECOwnership(targetAFEC, nil),
 	}
@@ -1022,7 +1023,7 @@ func TestSyncOnce_SkipsWhenOwnershipCheckFails(t *testing.T) {
 			mockFPABuilder := azureclient.NewMockFirstPartyApplicationClientBuilder(ctrl)
 			// No expectations set - any call will fail the test.
 
-			controller := &orphanedManagedResourceGroupController{
+			controller := &orphanedManagedResourceGroupController{ownershipMarker: "rp-test",
 				location:              "eastus",
 				readOnly:              false,
 				subscriptionLister:    &stubSubscriptionLister{subscriptions: tt.subscriptions},
@@ -1038,4 +1039,40 @@ func TestSyncOnce_SkipsWhenOwnershipCheckFails(t *testing.T) {
 			// SyncOnce correctly short-circuited before Azure calls.
 		})
 	}
+}
+
+func TestOrphanedMRGRequiresLiveOwnershipMarker(t *testing.T) {
+	for _, readOnly := range []bool{true, false} {
+		for _, marker := range []string{"", "rp-other", "RP-TEST"} {
+			t.Run(fmt.Sprintf("dry-run=%t/owner=%s", readOnly, marker), func(t *testing.T) {
+				ctx := utils.ContextWithLogger(t.Context(), testr.New(t))
+				key := controllerutils.ManagedResourceGroupKey{
+					SubscriptionID: "owner-sub", ResourceGroupName: "owner-rg", Location: "eastus",
+					ManagedBy: "/subscriptions/owner-sub/resourceGroups/customer/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-1",
+				}
+				client := azureclient.NewMockResourceGroupsClient(gomock.NewController(t))
+				rg := armresources.ResourceGroup{ManagedBy: ptr.To(key.ManagedBy), Location: ptr.To(key.Location)}
+				if marker != "" {
+					rg.Tags = map[string]*string{controllerutils.ManagedResourceGroupOwnershipTag: ptr.To(marker)}
+				}
+				client.EXPECT().Get(gomock.Any(), key.ResourceGroupName, nil).
+					Return(armresources.ResourceGroupsClientGetResponse{ResourceGroup: rg}, nil)
+				// A queued resource may have changed ownership since discovery.
+				orphanedMRGsPresent.WithLabelValues(key.Location, key.SubscriptionID, key.ResourceGroupName).Set(1)
+				controller := &orphanedManagedResourceGroupController{ownershipMarker: "rp-test", location: key.Location}
+				delay, err := controller.deleteOrphanedManagedResourceGroup(ctx, client, key, "tenant", readOnly)
+				require.NoError(t, err)
+				require.Zero(t, delay)
+				require.Zero(t, testutil.ToFloat64(orphanedMRGsPresent.WithLabelValues(key.Location, key.SubscriptionID, key.ResourceGroupName)))
+			})
+		}
+	}
+}
+
+func TestOrphanedMRGWithoutConfiguredOwnershipMarker(t *testing.T) {
+	controller := &orphanedManagedResourceGroupController{}
+	// Missing configuration must stop before listers, Cosmos or Azure are touched.
+	delay, err := controller.SyncOnce(t.Context(), controllerutils.ManagedResourceGroupKey{})
+	require.NoError(t, err)
+	require.Zero(t, delay)
 }

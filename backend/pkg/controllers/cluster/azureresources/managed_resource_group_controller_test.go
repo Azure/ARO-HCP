@@ -40,7 +40,6 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/coreapihelpers"
 	azureclient "github.com/Azure/ARO-HCP/backend/pkg/azure/client"
-	"github.com/Azure/ARO-HCP/backend/pkg/controllers/controllerconfig"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listertesting/corelistertesting"
@@ -1243,7 +1242,7 @@ func TestCreateManagedResourceGroupOwnershipMarker(t *testing.T) {
 					if marker == "" {
 						require.Empty(t, rg.Tags)
 					} else {
-						require.Equal(t, marker, ptr.Deref(rg.Tags[controllerconfig.ManagedResourceGroupOwnershipTag], ""), "ownership must be sent in the creation request")
+						require.Equal(t, marker, ptr.Deref(rg.Tags[controllerutils.ManagedResourceGroupOwnershipTag], ""), "ownership must be sent in the creation request")
 					}
 					return armresources.ResourceGroupsClientCreateOrUpdateResponse{ResourceGroup: rg}, nil
 				})
@@ -1304,7 +1303,7 @@ func TestManagedResourceGroupOwnershipBackfill(t *testing.T) {
 			}
 			tagKey := tt.tagKey
 			if tagKey == "" {
-				tagKey = controllerconfig.ManagedResourceGroupOwnershipTag
+				tagKey = controllerutils.ManagedResourceGroupOwnershipTag
 			}
 			if tt.owner != "" {
 				rg.Tags[tagKey] = ptr.To(tt.owner)
@@ -1389,7 +1388,7 @@ func TestExistingManagedResourceGroupOwnershipBeforeConfirmation(t *testing.T) {
 			rg := resourceGroupPresentResponse(cluster.ID.String())
 			rg.Location = ptr.To(cluster.Location)
 			if tc.observedOwner != "" {
-				rg.Tags = map[string]*string{controllerconfig.ManagedResourceGroupOwnershipTag: &tc.observedOwner}
+				rg.Tags = map[string]*string{controllerutils.ManagedResourceGroupOwnershipTag: &tc.observedOwner}
 			}
 			expectRead := func() {
 				builder.EXPECT().ResourceGroupsClient(testTenantID, testSubscriptionID).Return(client, nil)
@@ -1414,7 +1413,7 @@ func TestExistingManagedResourceGroupOwnershipBeforeConfirmation(t *testing.T) {
 			require.Equal(t, confirmed, reference())
 
 			denied := &azcore.ResponseError{StatusCode: http.StatusForbidden}
-			patch := armresources.ResourceGroupPatchable{Tags: map[string]*string{controllerconfig.ManagedResourceGroupOwnershipTag: ptr.To(marker)}}
+			patch := armresources.ResourceGroupPatchable{Tags: map[string]*string{controllerutils.ManagedResourceGroupOwnershipTag: ptr.To(marker)}}
 			expectRead()
 			client.EXPECT().Update(gomock.Any(), testManagedRGName, patch, nil).Return(armresources.ResourceGroupsClientUpdateResponse{}, denied)
 			require.ErrorIs(t, syncer.SyncOnce(ctx, key), denied)

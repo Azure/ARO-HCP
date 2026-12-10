@@ -128,7 +128,7 @@ func newDiscoveryTestController(t *testing.T) (*managedResourceGroupWatchingCont
 	}
 	lister := &discoveryTestSubscriptionLister{subscription: subscription}
 	informer := &capturingSubscriptionInformer{}
-	controller := NewManagedResourceGroupWatchingController("eastus", &requeueMRGSyncer{}, builder, &discoveryTestInformers{
+	controller := NewManagedResourceGroupWatchingController("eastus", "rp-test", &requeueMRGSyncer{}, builder, &discoveryTestInformers{
 		informer: informer,
 		lister:   lister,
 	}, 24*time.Hour).(*managedResourceGroupWatchingController)
@@ -177,15 +177,18 @@ func TestManagedResourceGroupDiscoveryPagesAndFilters(t *testing.T) {
 			if pages == 1 {
 				page.NextLink = ptr.To("next")
 				page.Value = []*armresources.ResourceGroup{
-					{Name: ptr.To("valid-1"), Location: ptr.To("EASTUS"), ManagedBy: &managedBy},
-					{Name: ptr.To("other-region"), Location: ptr.To("westus"), ManagedBy: &managedBy},
-					{Name: ptr.To("unmanaged"), Location: ptr.To("eastus")},
-					{Name: ptr.To("invalid-id"), Location: ptr.To("eastus"), ManagedBy: ptr.To("invalid")},
-					{Name: ptr.To("other-type"), Location: ptr.To("eastus"), ManagedBy: ptr.To("/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Compute/virtualMachines/vm1")},
-					{Name: ptr.To("other-subscription"), Location: ptr.To("eastus"), ManagedBy: ptr.To("/subscriptions/sub2/resourceGroups/rg1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster1")},
+					{Name: ptr.To("untagged"), Location: ptr.To("eastus"), ManagedBy: &managedBy},
+					{Name: ptr.To("another-rp"), Location: ptr.To("eastus"), ManagedBy: &managedBy, Tags: map[string]*string{ManagedResourceGroupOwnershipTag: ptr.To("rp-other")}},
+					nil,
+					{Tags: map[string]*string{ManagedResourceGroupOwnershipTag: ptr.To("rp-test")}, Name: ptr.To("valid-1"), Location: ptr.To("EASTUS"), ManagedBy: &managedBy},
+					{Tags: map[string]*string{ManagedResourceGroupOwnershipTag: ptr.To("rp-test")}, Name: ptr.To("other-region"), Location: ptr.To("westus"), ManagedBy: &managedBy},
+					{Tags: map[string]*string{ManagedResourceGroupOwnershipTag: ptr.To("rp-test")}, Name: ptr.To("unmanaged"), Location: ptr.To("eastus")},
+					{Tags: map[string]*string{ManagedResourceGroupOwnershipTag: ptr.To("rp-test")}, Name: ptr.To("invalid-id"), Location: ptr.To("eastus"), ManagedBy: ptr.To("invalid")},
+					{Tags: map[string]*string{ManagedResourceGroupOwnershipTag: ptr.To("rp-test")}, Name: ptr.To("other-type"), Location: ptr.To("eastus"), ManagedBy: ptr.To("/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Compute/virtualMachines/vm1")},
+					{Tags: map[string]*string{ManagedResourceGroupOwnershipTag: ptr.To("rp-test")}, Name: ptr.To("other-subscription"), Location: ptr.To("eastus"), ManagedBy: ptr.To("/subscriptions/sub2/resourceGroups/rg1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster1")},
 				}
 			} else {
-				page.Value = []*armresources.ResourceGroup{{Name: ptr.To("valid-2"), Location: ptr.To("eastus"), ManagedBy: &managedBy}}
+				page.Value = []*armresources.ResourceGroup{{Tags: map[string]*string{ManagedResourceGroupOwnershipTag: ptr.To("rp-test")}, Name: ptr.To("valid-2"), Location: ptr.To("eastus"), ManagedBy: &managedBy}}
 			}
 			return page, nil
 		})
@@ -336,6 +339,7 @@ func TestManagedResourceGroupProcessingContinuesDuringDiscovery(t *testing.T) {
 			page := armresources.ResourceGroupsClientListResponse{}
 			page.NextLink = ptr.To("next")
 			page.Value = []*armresources.ResourceGroup{{
+				Tags:      map[string]*string{ManagedResourceGroupOwnershipTag: ptr.To("rp-test")},
 				Name:      ptr.To("managed-rg"),
 				Location:  ptr.To("eastus"),
 				ManagedBy: ptr.To("/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster1"),
@@ -405,4 +409,12 @@ func TestManagedResourceGroupDiscoveryWaitsForCacheSync(t *testing.T) {
 	}
 	require.True(t, c.subscriptionQueue.ShuttingDown())
 	require.True(t, c.queue.ShuttingDown())
+}
+
+func TestManagedResourceGroupDiscoveryWithoutOwnershipMarker(t *testing.T) {
+	c, _, _, _ := newDiscoveryTestController(t)
+	c.ownershipMarker = ""
+	// No Azure calls may occur without a configured RP identity.
+	require.NoError(t, c.discoverAndEnqueueManagedResourceGroups(t.Context(), SubscriptionKey{SubscriptionID: "sub1"}))
+	require.Zero(t, c.queue.Len())
 }

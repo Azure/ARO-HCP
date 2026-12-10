@@ -31,7 +31,6 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/corecosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	azureclient "github.com/Azure/ARO-HCP/backend/pkg/azure/client"
-	"github.com/Azure/ARO-HCP/backend/pkg/controllers/controllerconfig"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
 	controllerutil "github.com/Azure/ARO-HCP/internal/controllerutils"
 	"github.com/Azure/ARO-HCP/internal/database/informers/coreinformers"
@@ -293,7 +292,7 @@ func (c *managedResourceGroupSyncer) createManagedResourceGroup(ctx context.Cont
 
 	desired := buildDesiredManagedResourceGroup(cluster, managedResourceGroupName)
 	if c.ownershipMarker != "" {
-		desired.Tags = map[string]*string{controllerconfig.ManagedResourceGroupOwnershipTag: ptr.To(c.ownershipMarker)}
+		desired.Tags = map[string]*string{controllerutils.ManagedResourceGroupOwnershipTag: ptr.To(c.ownershipMarker)}
 	}
 	response, err := rgClient.CreateOrUpdate(ctx, managedResourceGroupName, desired, nil)
 	if err != nil {
@@ -624,7 +623,7 @@ func (c *managedResourceGroupSyncer) backfillManagedResourceGroup(ctx context.Co
 		tags = map[string]*string{}
 	}
 	tags[tagName] = ptr.To(c.ownershipMarker)
-	// Update only tags, preserving the group's location, ManagedBy and existing tags.
+	// shortcut: merge observed tags in this PoC; use atomic tag merge before supporting concurrent tag writers.
 	_, err = client.Update(ctx, name, armresources.ResourceGroupPatchable{Tags: tags}, nil)
 	if err != nil {
 		return utils.TrackError(fmt.Errorf("failed to backfill ownership marker on managed resource group %q: %w", name, err))
@@ -645,7 +644,7 @@ func (c *managedResourceGroupSyncer) ownershipTagToBackfill(cluster *coreapi.Clu
 	if rg.Properties != nil && ptr.Deref(rg.Properties.ProvisioningState, "") == "Deleting" {
 		return "", nil
 	}
-	tagName := controllerconfig.ManagedResourceGroupOwnershipTag
+	tagName := controllerutils.ManagedResourceGroupOwnershipTag
 	for key, value := range rg.Tags {
 		if !strings.EqualFold(key, tagName) {
 			continue
