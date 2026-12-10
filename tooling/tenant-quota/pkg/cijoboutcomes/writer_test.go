@@ -53,7 +53,10 @@ func newTestWriter(t *testing.T) *Writer {
 		TestNames:    config.KustoTableConfig{Table: "ciTestNames", IngestionMapping: "ciTestNamesMapping"},
 		Discovered:   config.KustoTableConfig{Table: "ciDiscoveredJobs", IngestionMapping: "ciDiscoveredJobsMapping"},
 		Processed:    config.KustoTableConfig{Table: "ciProcessedJobs", IngestionMapping: "ciProcessedJobsMapping"},
-	}, Tenants: []config.TenantConfig{{TenantID: "t", ClientIDKeyVaultSecretName: "c", ClientSecretKeyVaultSecretName: "s"}}}
+	},
+		CIRunRefs:      config.CIRunRefsConfig{Refs: config.KustoTableConfig{Table: "ciRunRefs", IngestionMapping: "ciRunRefsMapping"}},
+		CIPullRequests: config.CIPullRequestsConfig{PullRequests: config.KustoTableConfig{Table: "ciPullRequests", IngestionMapping: "ciPullRequestsMapping"}, Repository: config.ProwRepositoryConfig{Org: "Azure", Name: "ARO-HCP"}},
+		Tenants:        []config.TenantConfig{{TenantID: "t", ClientIDKeyVaultSecretName: "c", ClientSecretKeyVaultSecretName: "s"}}}
 	require.NoError(t, cfg.Validate())
 	w := NewWriter(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	w.tagExists = func(context.Context, batchKind, BuildID) (bool, error) { return false, nil }

@@ -229,6 +229,29 @@ clouds:
             workers: 4
             cacheSize: 20000
             cacheTTL: "15m"
+          ciRunRefs:
+            refs:
+              table: "ciRunRefs"
+              ingestionMapping: "ciRunRefsMapping"
+            # Newest-run poll interval; the paced history sweep is separate.
+            interval: "5m"
+            workers: 4
+            cacheSize: 20000
+            cacheTTL: "15m"
+          ciPullRequests:
+            pullRequests:
+              table: "ciPullRequests"
+              ingestionMapping: "ciPullRequestsMapping"
+            repository:
+              org: "Azure"
+              name: "ARO-HCP"
+            # The newest page of the repository's pull requests is read every
+            # interval; every page within the lookback every sweepInterval.
+            interval: "5m"
+            sweepInterval: "1h"
+            lookback: "2160h"
+            cacheSize: 20000
+            cacheTTL: "15m"
           prow:
             enabled: true
             baseURL: "https://prow.ci.openshift.org"

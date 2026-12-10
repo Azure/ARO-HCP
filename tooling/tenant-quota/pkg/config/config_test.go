@@ -48,10 +48,12 @@ func minimalValidConfig() Config {
 			Results: KustoTableConfig{Table: "ciFailurePatterns", IngestionMapping: "ciFailurePatternsMapping"},
 			Control: KustoTableConfig{Table: "ciFailurePatternControl", IngestionMapping: "ciFailurePatternControlMapping"},
 		},
+		CIRunRefs:      CIRunRefsConfig{Refs: KustoTableConfig{Table: "ciRunRefs", IngestionMapping: "ciRunRefsMapping"}},
+		CIPullRequests: CIPullRequestsConfig{PullRequests: KustoTableConfig{Table: "ciPullRequests", IngestionMapping: "ciPullRequestsMapping"}, Repository: ProwRepositoryConfig{Org: "Azure", Name: "ARO-HCP"}},
 	}
 }
 
-// failurePatternsYAML is the runtime YAML the always-on failure-pattern controller needs.
+// failurePatternsYAML is the runtime YAML the always-on CI controllers need.
 const failurePatternsYAML = `
 ciJobOutcomes:
   clusterURI: "http://localhost:8080"
@@ -68,6 +70,17 @@ ciFailurePatterns:
   control:
     table: ciFailurePatternControl
     ingestionMapping: ciFailurePatternControlMapping
+ciRunRefs:
+  refs:
+    table: ciRunRefs
+    ingestionMapping: ciRunRefsMapping
+ciPullRequests:
+  pullRequests:
+    table: ciPullRequests
+    ingestionMapping: ciPullRequestsMapping
+  repository:
+    org: Azure
+    name: ARO-HCP
 `
 
 // writeYAML writes content to a temp file and returns the path.
@@ -929,6 +942,42 @@ func TestFailurePatternsIndependentOfDiscovery(t *testing.T) {
 		{"negative cache", func(c *Config) { n := -1; c.CIFailurePatterns.CacheSize = &n }, "ciFailurePatterns.cacheSize"},
 		{"zero interval", func(c *Config) { c.CIFailurePatterns.Interval = "0s" }, "ciFailurePatterns.interval"},
 		{"bad cache TTL", func(c *Config) { c.CIFailurePatterns.CacheTTL = "-1s" }, "ciFailurePatterns.cacheTTL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := cfg
+			tc.mutate(&candidate)
+			err := candidate.Validate()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v; want error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunRefsAndPullRequestsRequireTheirOwnSettings(t *testing.T) {
+	cfg := minimalValidConfig()
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.CIPullRequests.GetSweepInterval(); got != DefaultCIPullRequestsSweepInterval {
+		t.Fatalf("sweep default = %v", got)
+	}
+	if got := cfg.CIPullRequests.GetLookback(); got != DefaultCIPullRequestsLookback {
+		t.Fatalf("lookback default = %v", got)
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*Config)
+		want   string
+	}{
+		{"refs mapping", func(c *Config) { c.CIRunRefs.Refs.IngestionMapping = "" }, "ciRunRefs.refs.ingestionMapping"},
+		{"refs table", func(c *Config) { c.CIRunRefs.Refs.Table = "" }, "ciRunRefs.refs.table"},
+		{"pull request table", func(c *Config) { c.CIPullRequests.PullRequests.Table = "" }, "ciPullRequests.pullRequests.table"},
+		{"repository org", func(c *Config) { c.CIPullRequests.Repository.Org = "" }, "ciPullRequests.repository.org"},
+		{"repository name", func(c *Config) { c.CIPullRequests.Repository.Name = " " }, "ciPullRequests.repository.name"},
+		{"bad lookback", func(c *Config) { c.CIPullRequests.Lookback = "0s" }, "ciPullRequests.lookback"},
+		{"bad sweep interval", func(c *Config) { c.CIPullRequests.SweepInterval = "-1m" }, "ciPullRequests.sweepInterval"},
+		{"zero workers", func(c *Config) { n := 0; c.CIRunRefs.Workers = &n }, "ciRunRefs.workers"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			candidate := cfg
