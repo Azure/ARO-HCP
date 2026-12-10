@@ -29,7 +29,7 @@ import (
 
 // MaintenanceCommenter is the sole write capability used by hold maintenance.
 type MaintenanceCommenter interface {
-	PostMaintenanceComment(context.Context, int, string) (int, error)
+	PostMaintenanceComment(context.Context, int, string) (int64, error)
 }
 
 // MaintenanceAction binds authorization to an explicit current head and scope.
@@ -46,7 +46,7 @@ type MaintenanceAction struct {
 
 // ExecuteMaintenance refreshes complete trusted evidence twice before a write.
 // All command text is fixed here; caller evidence can never inject commands.
-func (e *Engine) ExecuteMaintenance(ctx context.Context, action MaintenanceAction, writer MaintenanceCommenter) (model.MaintenanceDecision, int, error) {
+func (e *Engine) ExecuteMaintenance(ctx context.Context, action MaintenanceAction, writer MaintenanceCommenter) (model.MaintenanceDecision, int64, error) {
 	var decision model.MaintenanceDecision
 	if err := policy.ValidateMaintenanceTarget(action.Repository, action.Number, action.Head); err != nil {
 		return decision, 0, err

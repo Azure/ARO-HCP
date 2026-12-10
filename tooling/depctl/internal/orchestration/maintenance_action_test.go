@@ -38,7 +38,7 @@ type actionForge struct {
 	writes    int
 	body      string
 	writeErr  error
-	receipt   int
+	receipt   int64
 }
 
 func (f *actionForge) Snapshot(_ context.Context, _ int, _ string) (forge.Snapshot, error) {
@@ -48,7 +48,7 @@ func (f *actionForge) Snapshot(_ context.Context, _ int, _ string) (forge.Snapsh
 	}
 	return f.snapshots[min(f.reads-1, len(f.snapshots)-1)], nil
 }
-func (f *actionForge) PostMaintenanceComment(_ context.Context, _ int, body string) (int, error) {
+func (f *actionForge) PostMaintenanceComment(_ context.Context, _ int, body string) (int64, error) {
 	f.writes++
 	f.body = body
 	return f.receipt, f.writeErr
@@ -254,7 +254,7 @@ func TestUnknownMarkerAuthorDoesNotConsumeBudget(t *testing.T) {
 type fakeHoldReleaser struct {
 	requests  []prow.HoldRequest
 	err       error
-	commentID int
+	commentID int64
 	detail    string
 }
 

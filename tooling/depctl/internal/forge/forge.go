@@ -51,7 +51,7 @@ func (p PullRequest) URL(repository string) string {
 
 // Comment is one issue comment.
 type Comment struct {
-	ID        int    `json:"id"`
+	ID        int64  `json:"id"`
 	Author    string `json:"author"`
 	Body      string `json:"body"`
 	CreatedAt string `json:"createdAt"`
@@ -60,7 +60,7 @@ type Comment struct {
 
 // HoldEvent is one hold label transition.
 type HoldEvent struct {
-	ID        int    `json:"id"`
+	ID        int64  `json:"id"`
 	Event     string `json:"event"`
 	Actor     string `json:"actor"`
 	CreatedAt string `json:"createdAt"`
@@ -68,7 +68,7 @@ type HoldEvent struct {
 
 // Status is one commit status.
 type Status struct {
-	ID        int    `json:"id"`
+	ID        int64  `json:"id"`
 	Context   string `json:"context"`
 	State     string `json:"state"`
 	CreatedAt string `json:"createdAt"`
@@ -77,7 +77,7 @@ type Status struct {
 
 // Check is one check run.
 type Check struct {
-	ID         int    `json:"id"`
+	ID         int64  `json:"id"`
 	Name       string `json:"name"`
 	HeadSHA    string `json:"headSHA"`
 	Status     string `json:"status"`
@@ -392,7 +392,7 @@ func (f *Fake) Comment(_ context.Context, number int, body string) error {
 		return fmt.Errorf("%w: comment response lost", ErrConflict)
 	}
 	f.comments[number] = append(f.comments[number], Comment{
-		ID: len(f.comments[number]) + 1, Author: "aro-hcp-robot[bot]", Body: body,
+		ID: int64(len(f.comments[number]) + 1), Author: "aro-hcp-robot[bot]", Body: body,
 		CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z",
 	})
 	f.mutations = append(f.mutations, Mutation{Operation: "comment", Number: number, Successful: true, Note: strings.SplitN(body, "\n", 2)[0]})

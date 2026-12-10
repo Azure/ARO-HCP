@@ -210,6 +210,7 @@ func TestUpsertMarkedComment(t *testing.T) {
 		competitor    *gh.IssueComment
 		afterList     func(f *markedFixture, read int)
 		wantOutcome   string
+		wantCommentID int64
 		wantErr       error
 		wantCreated   int
 		wantEdited    []int64
@@ -221,6 +222,13 @@ func TestUpsertMarkedComment(t *testing.T) {
 			wantOutcome: "created",
 			wantCreated: 1,
 			wantBody:    map[int64]string{1: full},
+		},
+		{
+			name:          "keeps a comment ID above the 32-bit range in the receipt",
+			seed:          []*gh.IssueComment{markedComment(largeGitHubID, "robot", full)},
+			wantOutcome:   "unchanged",
+			wantCommentID: largeGitHubID,
+			wantBody:      map[int64]string{largeGitHubID: full},
 		},
 		{
 			name:        "leaves a matching comment alone without any write",
@@ -647,6 +655,9 @@ func TestUpsertMarkedComment(t *testing.T) {
 				if got := fixture.bodyOf(id); got != want {
 					t.Errorf("comment %d body = %q, want %q", id, got, want)
 				}
+			}
+			if test.wantCommentID != 0 && receipt.CommentID != test.wantCommentID {
+				t.Errorf("receipt comment ID = %d, want %d", receipt.CommentID, test.wantCommentID)
 			}
 			if test.wantErr == nil && receipt.CommentID == 0 {
 				t.Errorf("receipt carries no comment ID: %+v", receipt)

@@ -61,7 +61,7 @@ var (
 
 // ActiveHold is one hold command still in force.
 type ActiveHold struct {
-	CommentID int
+	CommentID int64
 	Author    string
 	Kind      string
 	SHA       string
@@ -78,7 +78,7 @@ func ActiveHolds(comments []github.Comment, commits map[string]bool) ([]ActiveHo
 
 // ActiveHoldsWithActors replays hold commands with an explicit trusted roster.
 func ActiveHoldsWithActors(comments []github.Comment, commits map[string]bool, actors Actors) ([]ActiveHold, bool, error) {
-	seen := map[int]github.Comment{}
+	seen := map[int64]github.Comment{}
 	ordered := make([]github.Comment, 0, len(comments))
 	for _, comment := range comments {
 		if comment.ID <= 0 {
@@ -188,7 +188,7 @@ func TrustedHoldLabelWithActors(events []github.HoldEvent, actors Actors) (bool,
 		time  time.Time
 	}
 	var entries []recorded
-	seen := map[int]github.HoldEvent{}
+	seen := map[int64]github.HoldEvent{}
 	for _, event := range events {
 		if previous, ok := seen[event.ID]; ok && previous != event {
 			return false, errors.New("conflicting hold label history")

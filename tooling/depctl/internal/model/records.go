@@ -338,7 +338,7 @@ type MaintenanceDecision struct {
 
 // ActiveHold is one hold command still in force.
 type ActiveHold struct {
-	CommentID int    `json:"commentID"`
+	CommentID int64  `json:"commentID"`
 	Author    string `json:"author"`
 	Kind      string `json:"kind"`
 	SHA       string `json:"sha,omitempty"`

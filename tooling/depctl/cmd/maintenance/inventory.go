@@ -139,12 +139,12 @@ type inventoryRecord struct {
 	CanRefreshUpgrade       bool            `json:"can_refresh_upgrade"`
 	ReleaseBlockers         []string        `json:"release_blockers"`
 	RefreshBlockers         []string        `json:"refresh_blockers"`
-	CancellationCommentID   int             `json:"cancellation_comment_id,omitempty"`
+	CancellationCommentID   int64           `json:"cancellation_comment_id,omitempty"`
 }
 
 // inventoryHold is one hold command still in force.
 type inventoryHold struct {
-	CommentID int     `json:"comment_id"`
+	CommentID int64   `json:"comment_id"`
 	Author    string  `json:"author"`
 	Kind      string  `json:"kind"`
 	SHA       *string `json:"sha"`

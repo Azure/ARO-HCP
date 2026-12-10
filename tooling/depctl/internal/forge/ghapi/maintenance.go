@@ -40,7 +40,7 @@ func NewMaintenance(repository string) (*Reader, error) {
 
 // PostMaintenanceComment writes one already-authorized fixed-command comment
 // and validates the receipt. An uncertain response must never be retried blindly.
-func (r *Reader) PostMaintenanceComment(ctx context.Context, number int, body string) (int, error) {
+func (r *Reader) PostMaintenanceComment(ctx context.Context, number int, body string) (int64, error) {
 	if number <= 0 {
 		return 0, errors.New("invalid pull request number")
 	}
@@ -51,5 +51,5 @@ func (r *Reader) PostMaintenanceComment(ctx context.Context, number int, body st
 	if comment == nil || comment.GetID() <= 0 || comment.GetBody() != body {
 		return 0, errors.New("hold cancellation response is incomplete; inspect the PR before retrying")
 	}
-	return int(comment.GetID()), nil
+	return comment.GetID(), nil
 }

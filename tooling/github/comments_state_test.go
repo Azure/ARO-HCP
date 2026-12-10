@@ -82,7 +82,7 @@ func TestPostCommentRevalidatesStateAndIdentity(t *testing.T) {
 				})
 
 				receipt, err := client.PostComment(context.Background(), 7, testHead, "retest", "/retest")
-				wantWrites, wantCommentID := 1, 12
+				wantWrites, wantCommentID := 1, int64(12)
 				wantOutcome := "observed"
 				var wantErr error
 				if phase.duplicate {
