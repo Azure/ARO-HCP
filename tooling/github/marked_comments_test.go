@@ -34,15 +34,22 @@ const (
 
 // markedFixture is a stateful fake of the pull request and issue comment endpoints.
 type markedFixture struct {
-	comments    []*gh.IssueComment
-	nextID      int64
-	pull        func(read int) *gh.PullRequest
-	pullReads   int
-	failEdit    bool
-	dropCreates bool
-	created     []int64
-	edited      []int64
-	deleted     []int64
+	comments      []*gh.IssueComment
+	nextID        int64
+	pull          func(read int) *gh.PullRequest
+	pullReads     int
+	listReads     int
+	failEdit      bool
+	dropCreates   bool
+	deleteGone    bool
+	rewriteOnEdit string
+	// competitor is a second writer's comment that appears right after this call creates its own.
+	competitor *gh.IssueComment
+	// afterList runs after each comment list is served, with the 1-based list count.
+	afterList func(f *markedFixture, read int)
+	created   []int64
+	edited    []int64
+	deleted   []int64
 }
 
 // markedComment builds a comment record that passes the shared evidence checks.
@@ -73,41 +80,70 @@ func (f *markedFixture) handler(t *testing.T) http.HandlerFunc {
 			respond(t, w, f.pull(f.pullReads))
 		case r.Method == http.MethodGet && path == "issues/7/comments":
 			respond(t, w, append([]*gh.IssueComment{}, f.comments...))
+			f.listReads++
+			if f.afterList != nil {
+				f.afterList(f, f.listReads)
+			}
 		case r.Method == http.MethodPost && path == "issues/7/comments":
 			f.nextID++
 			created := markedComment(f.nextID, "robot", decodeCommentBody(t, r))
 			f.created = append(f.created, f.nextID)
 			if !f.dropCreates {
 				f.comments = append(f.comments, created)
+				f.addCompetitor()
 			}
 			w.WriteHeader(http.StatusCreated)
 			respond(t, w, created)
 		case r.Method == http.MethodPatch && strings.HasPrefix(path, "issues/comments/"):
-			id := commentIDFrom(t, path)
-			f.edited = append(f.edited, id)
-			if f.failEdit {
-				w.WriteHeader(http.StatusInternalServerError)
-				return
-			}
-			body := decodeCommentBody(t, r)
-			for _, comment := range f.comments {
-				if comment.GetID() == id {
-					comment.Body = &body
-					respond(t, w, comment)
-					return
-				}
-			}
-			w.WriteHeader(http.StatusNotFound)
+			f.edit(t, w, r, commentIDFrom(t, path))
 		case r.Method == http.MethodDelete && strings.HasPrefix(path, "issues/comments/"):
 			id := commentIDFrom(t, path)
 			f.deleted = append(f.deleted, id)
 			f.comments = slices.DeleteFunc(f.comments, func(comment *gh.IssueComment) bool { return comment.GetID() == id })
+			if f.deleteGone {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL)
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}
+}
+
+// addCompetitor stores the second writer's comment with the next ID.
+func (f *markedFixture) addCompetitor() {
+	if f.competitor == nil {
+		return
+	}
+	f.nextID++
+	competitor := *f.competitor
+	competitor.ID = gh.Ptr(f.nextID)
+	f.comments = append(f.comments, &competitor)
+}
+
+// edit applies one comment edit, then lets a competing writer overwrite it when configured.
+func (f *markedFixture) edit(t *testing.T, w http.ResponseWriter, r *http.Request, id int64) {
+	f.edited = append(f.edited, id)
+	if f.failEdit {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	body := decodeCommentBody(t, r)
+	for _, comment := range f.comments {
+		if comment.GetID() != id {
+			continue
+		}
+		comment.Body = &body
+		respond(t, w, comment)
+		if f.rewriteOnEdit != "" {
+			rewritten := f.rewriteOnEdit
+			comment.Body = &rewritten
+		}
+		return
+	}
+	w.WriteHeader(http.StatusNotFound)
 }
 
 // decodeCommentBody reads the body field of a comment write.
@@ -135,22 +171,40 @@ func commentIDFrom(t *testing.T, path string) int64 {
 // stablePull serves the same open pull request on every read.
 func stablePull(int) *gh.PullRequest { return testPull() }
 
+// versioned renders text the way the library stores it for the given version.
+func versioned(text string, version int64) string {
+	return text + "\n\n" + testMarker + "\n" + versionLinePrefix(testMarker) + strconv.FormatInt(version, 10) + " -->"
+}
+
 // TestUpsertMarkedComment covers create, edit, delete, ownership, pull request state and write failures.
 func TestUpsertMarkedComment(t *testing.T) {
 	full := testBody + "\n\n" + testMarker
 	stale := "old dashboards\n\n" + testMarker
+	other := "other writer\n\n" + testMarker
+	deletedFork := func(int) *gh.PullRequest {
+		p := testPull()
+		p.State = gh.Ptr("closed")
+		p.Merged = gh.Ptr(true)
+		p.Head.Repo = nil
+		return p
+	}
 	tests := []struct {
-		name        string
-		seed        []*gh.IssueComment
-		pull        func(read int) *gh.PullRequest
-		failEdit    bool
-		dropCreates bool
-		wantOutcome string
-		wantErr     error
-		wantCreated int
-		wantEdited  []int64
-		wantDeleted []int64
-		wantBody    map[int64]string
+		name          string
+		seed          []*gh.IssueComment
+		pull          func(read int) *gh.PullRequest
+		version       *int64
+		failEdit      bool
+		dropCreates   bool
+		deleteGone    bool
+		rewriteOnEdit string
+		competitor    *gh.IssueComment
+		afterList     func(f *markedFixture, read int)
+		wantOutcome   string
+		wantErr       error
+		wantCreated   int
+		wantEdited    []int64
+		wantDeleted   []int64
+		wantBody      map[int64]string
 	}{
 		{
 			name:        "creates the comment when none exists",
@@ -194,14 +248,9 @@ func TestUpsertMarkedComment(t *testing.T) {
 			wantBody:    map[int64]string{4: stale, 1: full},
 		},
 		{
-			name: "updates the comment on a merged pull request",
-			seed: []*gh.IssueComment{markedComment(5, "robot", stale)},
-			pull: func(int) *gh.PullRequest {
-				p := testPull()
-				p.State = gh.Ptr("closed")
-				p.Merged = gh.Ptr(true)
-				return p
-			},
+			name:        "updates the comment on a merged pull request whose fork was deleted",
+			seed:        []*gh.IssueComment{markedComment(5, "robot", stale)},
+			pull:        deletedFork,
 			wantOutcome: "updated",
 			wantEdited:  []int64{5},
 			wantBody:    map[int64]string{5: full},
@@ -234,10 +283,106 @@ func TestUpsertMarkedComment(t *testing.T) {
 			wantErr:     ErrIndeterminate,
 			wantCreated: 1,
 		},
+		{
+			name:        "a matching comment that vanishes before the final read is indeterminate",
+			seed:        []*gh.IssueComment{markedComment(5, "robot", full)},
+			afterList:   func(f *markedFixture, read int) { f.comments = nil },
+			wantOutcome: "indeterminate",
+			wantErr:     ErrIndeterminate,
+		},
+		{
+			name: "a newer duplicate that appears after the first read is converged",
+			seed: []*gh.IssueComment{markedComment(5, "robot", full)},
+			afterList: func(f *markedFixture, read int) {
+				if read == 1 {
+					f.comments = append(f.comments, markedComment(20, "robot", other))
+				}
+			},
+			wantOutcome: "updated",
+			wantEdited:  []int64{20},
+			wantDeleted: []int64{5},
+			wantBody:    map[int64]string{20: full},
+		},
+		{
+			name:        "concurrent creators converge on the newest comment",
+			competitor:  markedComment(0, "robot", full),
+			wantOutcome: "created",
+			wantCreated: 1,
+			wantDeleted: []int64{1},
+			wantBody:    map[int64]string{2: full},
+		},
+		{
+			name:        "treats a duplicate another writer already deleted as deleted",
+			seed:        []*gh.IssueComment{markedComment(3, "robot", stale), markedComment(9, "robot", full)},
+			deleteGone:  true,
+			wantOutcome: "unchanged",
+			wantDeleted: []int64{3},
+			wantBody:    map[int64]string{9: full},
+		},
+		{
+			name:          "does not settle while another writer keeps overwriting",
+			seed:          []*gh.IssueComment{markedComment(5, "robot", stale)},
+			rewriteOnEdit: other,
+			wantOutcome:   "indeterminate",
+			wantErr:       ErrIndeterminate,
+			wantEdited:    []int64{5, 5, 5, 5},
+		},
+		{
+			name:        "keeps a comment that carries a newer version",
+			seed:        []*gh.IssueComment{markedComment(5, "robot", versioned("newer dashboards", 5))},
+			version:     gh.Ptr(int64(3)),
+			wantOutcome: "superseded",
+			wantBody:    map[int64]string{5: versioned("newer dashboards", 5)},
+		},
+		{
+			name:        "overwrites a comment that carries an older version",
+			seed:        []*gh.IssueComment{markedComment(5, "robot", versioned("older dashboards", 2))},
+			version:     gh.Ptr(int64(3)),
+			wantOutcome: "updated",
+			wantEdited:  []int64{5},
+			wantBody:    map[int64]string{5: versioned(testBody, 3)},
+		},
+		{
+			name:        "overwrites an unversioned comment with a versioned one",
+			seed:        []*gh.IssueComment{markedComment(5, "robot", stale)},
+			version:     gh.Ptr(int64(3)),
+			wantOutcome: "updated",
+			wantEdited:  []int64{5},
+			wantBody:    map[int64]string{5: versioned(testBody, 3)},
+		},
+		{
+			name:        "leaves a comment with the same version and body alone",
+			seed:        []*gh.IssueComment{markedComment(5, "robot", versioned(testBody, 3))},
+			version:     gh.Ptr(int64(3)),
+			wantOutcome: "unchanged",
+			wantBody:    map[int64]string{5: versioned(testBody, 3)},
+		},
+		{
+			name:        "a concurrent creator with a newer version wins",
+			version:     gh.Ptr(int64(3)),
+			competitor:  markedComment(0, "robot", versioned("newer dashboards", 9)),
+			wantOutcome: "superseded",
+			wantCreated: 1,
+			wantDeleted: []int64{1},
+			wantBody:    map[int64]string{2: versioned("newer dashboards", 9)},
+		},
+		{
+			name:        "a concurrent creator with an older version is overwritten",
+			version:     gh.Ptr(int64(3)),
+			competitor:  markedComment(0, "robot", versioned("older dashboards", 1)),
+			wantOutcome: "created",
+			wantCreated: 1,
+			wantEdited:  []int64{2},
+			wantDeleted: []int64{1},
+			wantBody:    map[int64]string{2: versioned(testBody, 3)},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			fixture := &markedFixture{comments: test.seed, nextID: 0, pull: stablePull, failEdit: test.failEdit, dropCreates: test.dropCreates}
+			fixture := &markedFixture{
+				comments: test.seed, pull: stablePull, failEdit: test.failEdit, dropCreates: test.dropCreates,
+				deleteGone: test.deleteGone, rewriteOnEdit: test.rewriteOnEdit, competitor: test.competitor, afterList: test.afterList,
+			}
 			if test.pull != nil {
 				fixture.pull = test.pull
 			}
@@ -245,7 +390,11 @@ func TestUpsertMarkedComment(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			receipt, err := client.UpsertMarkedComment(context.Background(), 7, testMarker, testBody)
+			var options []UpsertOption
+			if test.version != nil {
+				options = append(options, WithCommentVersion(*test.version))
+			}
+			receipt, err := client.UpsertMarkedComment(context.Background(), 7, testMarker, testBody, options...)
 			if !errors.Is(err, test.wantErr) {
 				t.Fatalf("error = %v, want %v", err, test.wantErr)
 			}
@@ -271,10 +420,11 @@ func TestUpsertMarkedComment(t *testing.T) {
 // TestUpsertMarkedCommentRejectsInvalidInput covers inputs refused before any request.
 func TestUpsertMarkedCommentRejectsInvalidInput(t *testing.T) {
 	tests := []struct {
-		name   string
-		number int
-		marker string
-		body   string
+		name    string
+		number  int
+		marker  string
+		body    string
+		version int64
 	}{
 		{name: "number", number: 0, marker: testMarker, body: testBody},
 		{name: "marker without comment syntax", number: 7, marker: "grafana-preview", body: testBody},
@@ -282,7 +432,11 @@ func TestUpsertMarkedCommentRejectsInvalidInput(t *testing.T) {
 		{name: "marker reserved for PostComment", number: 7, marker: "<!-- aro-hcp-github:retest:" + testHead + " -->", body: testBody},
 		{name: "empty body", number: 7, marker: testMarker, body: "  \n"},
 		{name: "body carries the marker", number: 7, marker: testMarker, body: testBody + "\n" + testMarker},
+		{name: "body carries a different marker", number: 7, marker: testMarker, body: testBody + "\n<!-- preview-b -->"},
+		{name: "body carries a padded different marker", number: 7, marker: testMarker, body: testBody + "\n  <!-- preview-b -->  "},
+		{name: "body carries the version line", number: 7, marker: testMarker, body: testBody + "\n" + versionLinePrefix(testMarker) + "9 -->"},
 		{name: "body carries a PostComment marker", number: 7, marker: testMarker, body: testBody + "\n" + CommentMarker("retest", testHead)},
+		{name: "negative version", number: 7, marker: testMarker, body: testBody, version: -1},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -293,7 +447,11 @@ func TestUpsertMarkedCommentRejectsInvalidInput(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			receipt, err := client.UpsertMarkedComment(context.Background(), test.number, test.marker, test.body)
+			var options []UpsertOption
+			if test.version != 0 {
+				options = append(options, WithCommentVersion(test.version))
+			}
+			receipt, err := client.UpsertMarkedComment(context.Background(), test.number, test.marker, test.body, options...)
 			if err == nil || receipt.Outcome != "not-applicable" {
 				t.Fatalf("receipt = %+v, error = %v", receipt, err)
 			}

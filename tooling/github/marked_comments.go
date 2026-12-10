@@ -17,9 +17,12 @@ package github
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	gh "github.com/google/go-github/v69/github"
@@ -28,8 +31,26 @@ import (
 // postCommentMarkerPrefix opens the head-bound markers PostComment writes. Upserted comments never use it.
 const postCommentMarkerPrefix = "<!-- aro-hcp-github:"
 
+// convergeRounds bounds how often one call re-reads the comments while other writers keep changing them.
+const convergeRounds = 4
+
 // markerPattern accepts one HTML comment line that the caller owns and that names no commit.
 var markerPattern = regexp.MustCompile(`^<!-- [A-Za-z0-9._:/-]+ -->$`)
+
+// UpsertOption configures UpsertMarkedComment.
+type UpsertOption func(*upsertSettings)
+
+// upsertSettings holds the optional behavior of one upsert.
+type upsertSettings struct {
+	version *int64
+}
+
+// WithCommentVersion orders concurrent writers of the same marker. The version is stored in the comment, and a
+// call never overwrites a comment that carries a newer version; it reports "superseded" instead. Use a value
+// that only grows, such as the commit time of the pull request head. Calls without a version overwrite freely.
+func WithCommentVersion(version int64) UpsertOption {
+	return func(settings *upsertSettings) { settings.version = &version }
+}
 
 // UpsertMarkedComment keeps exactly one comment, written by the acting account, that carries marker.
 // It creates the comment, edits it when the body changed, and deletes older duplicates the account wrote.
@@ -38,11 +59,20 @@ var markerPattern = regexp.MustCompile(`^<!-- [A-Za-z0-9._:/-]+ -->$`)
 // open, closed or merged, and the head is neither bound nor compared, so a push during the run is tolerated.
 // Only comments written by the acting account are ever edited or deleted.
 //
-// A failed write or a final read that does not show exactly one matching comment is indeterminate.
-// Duplicates left by concurrent runs converge on the next call.
-func (c *Client) UpsertMarkedComment(ctx context.Context, number int, marker, body string) (Receipt, error) {
+// GitHub offers no conditional comment write, so the call converges instead of being atomic. It edits the
+// newest matching comment first and deletes duplicates only once that comment is right, then re-reads the
+// comments and repeats a bounded number of times while other writers change them. A comment that does not
+// settle, or a final read without exactly one matching comment, is indeterminate. Writers with different
+// bodies and no version compete and the last write wins; give them WithCommentVersion to order them.
+//
+// The receipt outcome is "created", "updated", "unchanged", "superseded" or "indeterminate".
+func (c *Client) UpsertMarkedComment(ctx context.Context, number int, marker, body string, options ...UpsertOption) (Receipt, error) {
+	var settings upsertSettings
+	for _, option := range options {
+		option(&settings)
+	}
 	receipt := Receipt{Number: number, Outcome: "not-applicable"}
-	if err := validateMarkedComment(number, marker, body); err != nil {
+	if err := validateMarkedComment(number, marker, body, settings); err != nil {
 		return receipt, err
 	}
 	actor, err := c.Actor(ctx)
@@ -50,35 +80,28 @@ func (c *Client) UpsertMarkedComment(ctx context.Context, number int, marker, bo
 		return receipt, err
 	}
 	receipt.Author = actor
-	pull, err := c.PullRequest(ctx, number)
+	receipt.URL, err = c.markedCommentPullURL(ctx, number)
 	if err != nil {
 		return receipt, err
 	}
-	receipt.URL = pull.URL(c.owner + "/" + c.repo)
 	comments, err := c.comments(ctx, number)
 	if err != nil {
 		return receipt, err
 	}
 	owned := ownedMarkedComments(comments, actor, marker)
-	full := body + "\n\n" + marker
+	full := renderMarkedComment(body, marker, settings)
 
-	kept, outcome, err := c.writeMarkedComment(ctx, number, owned, full)
-	receipt.Outcome = outcome
-	if err != nil {
-		return receipt, err
-	}
-	receipt.CommentID = int(kept.GetID())
-	older := owned[:max(len(owned)-1, 0)]
-	for _, duplicate := range older {
-		if _, err := c.writer.Issues.DeleteComment(ctx, c.owner, c.repo, duplicate.GetID()); err != nil {
+	if len(owned) == 0 {
+		created, _, err := c.writer.Issues.CreateComment(ctx, c.owner, c.repo, number, &gh.IssueComment{Body: &full})
+		if err != nil || created == nil || created.GetID() <= 0 {
 			receipt.Outcome = "indeterminate"
-			return receipt, indeterminate("delete duplicate comment", err)
+			return receipt, indeterminate("create comment", err)
 		}
+		receipt.Outcome = "created"
+	} else {
+		receipt.Outcome = plannedMarkedOutcome(owned[len(owned)-1], full, marker, settings)
 	}
-	if outcome == "unchanged" && len(older) == 0 {
-		return receipt, nil
-	}
-	if err := c.verifyMarkedComment(ctx, number, actor, marker, kept.GetID(), full); err != nil {
+	if err := c.convergeMarkedComment(ctx, &receipt, actor, marker, full, settings); err != nil {
 		receipt.Outcome = "indeterminate"
 		return receipt, err
 	}
@@ -86,20 +109,68 @@ func (c *Client) UpsertMarkedComment(ctx context.Context, number int, marker, bo
 }
 
 // validateMarkedComment rejects inputs that could confuse marker ownership.
-func validateMarkedComment(number int, marker, body string) error {
+func validateMarkedComment(number int, marker, body string, settings upsertSettings) error {
 	if number <= 0 {
 		return fmt.Errorf("invalid pull request number")
 	}
 	if !markerPattern.MatchString(marker) || strings.HasPrefix(marker, postCommentMarkerPrefix) {
 		return fmt.Errorf("invalid comment marker")
 	}
+	if settings.version != nil && *settings.version < 0 {
+		return fmt.Errorf("comment version must not be negative")
+	}
 	if strings.TrimSpace(body) == "" {
 		return fmt.Errorf("comment body is required")
 	}
-	if hasMarker(body, marker) || strings.Contains(body, postCommentMarkerPrefix) {
+	if strings.Contains(body, postCommentMarkerPrefix) || strings.Contains(body, versionLinePrefix(marker)) {
 		return fmt.Errorf("comment body must not contain a marker")
 	}
+	for _, line := range strings.Split(body, "\n") {
+		if markerPattern.MatchString(strings.TrimSpace(line)) {
+			return fmt.Errorf("comment body must not contain a marker")
+		}
+	}
 	return nil
+}
+
+// markedCommentPullURL confirms number is a pull request of this repository and returns its web URL.
+// It reads only the target identity, so a pull request whose source fork is gone still qualifies.
+func (c *Client) markedCommentPullURL(ctx context.Context, number int) (string, error) {
+	pull, _, err := c.api.PullRequests.Get(ctx, c.owner, c.repo, number)
+	if err != nil {
+		return "", fmt.Errorf("read pull request %d: %w", number, err)
+	}
+	if pull == nil || pull.GetNumber() != number || pull.GetBase().GetRepo().GetFullName() != c.owner+"/"+c.repo {
+		return "", fmt.Errorf("pull request %d target repository differs: %w", number, ErrEvidenceIncomplete)
+	}
+	return fmt.Sprintf("https://github.com/%s/%s/pull/%d", c.owner, c.repo, number), nil
+}
+
+// versionLinePrefix opens the hidden line that carries a comment version for marker.
+func versionLinePrefix(marker string) string {
+	return strings.TrimSuffix(marker, " -->") + " version="
+}
+
+// renderMarkedComment appends the marker, and the version line when one is set, to body.
+func renderMarkedComment(body, marker string, settings upsertSettings) string {
+	full := body + "\n\n" + marker
+	if settings.version != nil {
+		full += "\n" + versionLinePrefix(marker) + strconv.FormatInt(*settings.version, 10) + " -->"
+	}
+	return full
+}
+
+// storedCommentVersion reads the version a comment carries, if it carries a valid one.
+func storedCommentVersion(body, marker string) (int64, bool) {
+	prefix := versionLinePrefix(marker)
+	for _, line := range strings.Split(body, "\n") {
+		if !strings.HasPrefix(line, prefix) || !strings.HasSuffix(line, " -->") {
+			continue
+		}
+		version, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(line, prefix), " -->"), 10, 64)
+		return version, err == nil && version >= 0
+	}
+	return 0, false
 }
 
 // ownedMarkedComments returns the comments the actor wrote that carry marker, oldest first.
@@ -114,38 +185,77 @@ func ownedMarkedComments(comments []*gh.IssueComment, actor, marker string) []*g
 	return owned
 }
 
-// writeMarkedComment creates the comment, edits the newest owned one, or leaves it when it already matches.
-func (c *Client) writeMarkedComment(ctx context.Context, number int, owned []*gh.IssueComment, full string) (*gh.IssueComment, string, error) {
-	if len(owned) == 0 {
-		created, _, err := c.writer.Issues.CreateComment(ctx, c.owner, c.repo, number, &gh.IssueComment{Body: &full})
-		if err != nil || created == nil || created.GetID() <= 0 {
-			return nil, "indeterminate", indeterminate("create comment", err)
-		}
-		return created, "created", nil
+// needsMarkedEdit reports whether the canonical comment must be rewritten: its body differs and it does
+// not carry a newer version than the caller's.
+func needsMarkedEdit(canonical *gh.IssueComment, full, marker string, settings upsertSettings) bool {
+	if canonical.GetBody() == full {
+		return false
 	}
-	newest := owned[len(owned)-1]
-	if newest.GetBody() == full {
-		return newest, "unchanged", nil
+	if settings.version == nil {
+		return true
 	}
-	updated, _, err := c.writer.Issues.EditComment(ctx, c.owner, c.repo, newest.GetID(), &gh.IssueComment{Body: &full})
-	if err != nil || updated == nil || updated.GetID() != newest.GetID() {
-		return nil, "indeterminate", indeterminate("update comment", err)
-	}
-	return updated, "updated", nil
+	stored, ok := storedCommentVersion(canonical.GetBody(), marker)
+	return !ok || stored <= *settings.version
 }
 
-// verifyMarkedComment re-reads the comments and requires exactly the kept comment with the intended body.
-func (c *Client) verifyMarkedComment(ctx context.Context, number int, actor, marker string, id int64, full string) error {
-	comments, err := c.comments(ctx, number)
-	if err != nil {
-		return indeterminate("read back comments", err)
+// plannedMarkedOutcome names what the call will do to the canonical comment.
+func plannedMarkedOutcome(canonical *gh.IssueComment, full, marker string, settings upsertSettings) string {
+	switch {
+	case needsMarkedEdit(canonical, full, marker, settings):
+		return "updated"
+	case canonical.GetBody() == full:
+		return "unchanged"
+	default:
+		return "superseded"
 	}
-	owned := ownedMarkedComments(comments, actor, marker)
-	if len(owned) != 1 {
-		return indeterminate("verify marked comment", fmt.Errorf("%d matching comments remain, want 1", len(owned)))
+}
+
+// convergeMarkedComment drives the comments to one canonical comment with the intended body. Each round
+// re-reads the comments, edits the newest matching one if needed, and only then deletes the older ones, so
+// a failed edit deletes nothing and the call never leaves zero comments.
+func (c *Client) convergeMarkedComment(ctx context.Context, receipt *Receipt, actor, marker, full string, settings upsertSettings) error {
+	for range convergeRounds {
+		comments, err := c.comments(ctx, receipt.Number)
+		if err != nil {
+			return indeterminate("read back comments", err)
+		}
+		owned := ownedMarkedComments(comments, actor, marker)
+		if len(owned) == 0 {
+			return indeterminate("verify marked comment", errors.New("no matching comment remains"))
+		}
+		canonical := owned[len(owned)-1]
+		receipt.CommentID = int(canonical.GetID())
+		if needsMarkedEdit(canonical, full, marker, settings) {
+			if _, _, err := c.writer.Issues.EditComment(ctx, c.owner, c.repo, canonical.GetID(), &gh.IssueComment{Body: &full}); err != nil {
+				return indeterminate("update comment", err)
+			}
+			if receipt.Outcome != "created" {
+				receipt.Outcome = "updated"
+			}
+			continue
+		}
+		if err := c.deleteMarkedDuplicates(ctx, owned[:len(owned)-1]); err != nil {
+			return err
+		}
+		if len(owned) > 1 {
+			continue
+		}
+		if canonical.GetBody() != full {
+			receipt.Outcome = "superseded"
+		}
+		return nil
 	}
-	if owned[0].GetID() != id || owned[0].GetBody() != full {
-		return indeterminate("verify marked comment", fmt.Errorf("comment %d differs from the written body", owned[0].GetID()))
+	return indeterminate("converge marked comments", fmt.Errorf("comments still changing after %d rounds", convergeRounds))
+}
+
+// deleteMarkedDuplicates deletes the given comments. A comment that is already gone counts as deleted,
+// because another writer converging on the same comment may have removed it.
+func (c *Client) deleteMarkedDuplicates(ctx context.Context, duplicates []*gh.IssueComment) error {
+	for _, duplicate := range duplicates {
+		response, err := c.writer.Issues.DeleteComment(ctx, c.owner, c.repo, duplicate.GetID())
+		if err != nil && (response == nil || response.StatusCode != http.StatusNotFound) {
+			return indeterminate("delete duplicate comment", err)
+		}
 	}
 	return nil
 }
