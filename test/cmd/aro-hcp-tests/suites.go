@@ -58,15 +58,6 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 		ResourcePools: miPools,
 	})
 
-	ext.AddSuite(e.Suite{
-		Name:       "integration/parallel/all",
-		Qualifiers: []string{integrationQuery},
-		// Keep the same resource limits as the existing Integration suites.
-		Parallelism:   workers.resolve(24, true),
-		TestTimeout:   &integrationTestTimeout,
-		ResourcePools: miPools,
-	})
-
 	stageQuery := fmt.Sprintf(`labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.RequireNothing[0], labels.IntegrationOnly[0], labels.DevelopmentOnly[0], labels.HypershiftPresubmit[0], labels.ExpectFailureLabelPrefix)
 	stageTestTimeout := 150 * time.Minute
 	ext.AddSuite(e.Suite{

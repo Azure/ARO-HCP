@@ -1,3 +1,4 @@
+Customer should see Available resource health for an HCP cluster with a node pool
 Customer should upgrade control plane minor version when pods cannot be created from 5.0 minor to 5.1 minor
 Customer should be able to rotate KMS key for a cluster with version >= 4.22
 Customer should create a cluster with private KAS and successfully scale nodepool replicas
