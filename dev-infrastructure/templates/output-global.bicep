@@ -98,6 +98,7 @@ resource globalMSI 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31'
   name: globalMSIName
 }
 output globalMSIId string = globalMSI.id
+output globalMSIPrincipalId string = globalMSI.properties.principalId
 
 var swiftVnetIdentityRef = res.msiRefFromId(swiftVnetIdentityResourceId)
 

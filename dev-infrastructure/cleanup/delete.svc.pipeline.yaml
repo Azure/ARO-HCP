@@ -32,6 +32,11 @@ resourceGroups:
         resourceGroup: global
         step: output
         name: globalMSIId
+    - name: globalMSIPrincipalId
+      input:
+        resourceGroup: global
+        step: output
+        name: globalMSIPrincipalId
   - name: delete-svc
     action: Shell
     command: ./delete.sh
