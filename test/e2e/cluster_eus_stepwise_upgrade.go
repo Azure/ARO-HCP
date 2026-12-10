@@ -40,7 +40,7 @@ import (
 )
 
 var _ = Describe("Customer", func() {
-	It("should step an eus cluster through the bridge minor and follow with the node pool",
+	It("should install an eus cluster, add a node pool, then upgrade both through the bridge minor",
 		labels.RequireNothing,
 		labels.High,
 		labels.Positive,
@@ -157,6 +157,14 @@ var _ = Describe("Customer", func() {
 			err = verifiers.VerifyHCPCluster(ctx, adminRESTConfig)
 			Expect(err).NotTo(HaveOccurred(), "failed to verify cluster %q is viable before upgrade", clusterName)
 
+			By("confirming the RP recorded the freshly installed cluster on the eus channel group")
+			installResp, err := hcpClient.Get(ctx, *resourceGroup.Name, clusterName, nil)
+			Expect(err).NotTo(HaveOccurred(), "failed to get HCP cluster %q after install", clusterName)
+			Expect(installResp.Properties).NotTo(BeNil(), "cluster %q Properties was nil after install", clusterName)
+			Expect(installResp.Properties.Version).NotTo(BeNil(), "cluster %q Properties.Version was nil after install", clusterName)
+			Expect(installResp.Properties.Version.ChannelGroup).NotTo(BeNil(), "cluster %q Version.ChannelGroup was nil after install", clusterName)
+			Expect(*installResp.Properties.Version.ChannelGroup).To(Equal(channelGroup), "cluster %q should be recorded on the eus channel group at install", clusterName)
+
 			By(fmt.Sprintf("creating node pool at eus install version %s (at the control plane minor)", nodePoolInstallVersion))
 			nodePoolName := "np-" + suffix
 			nodePoolParams := framework.NewDefaultNodePoolParams20240610()
@@ -175,6 +183,22 @@ var _ = Describe("Customer", func() {
 				framework.NodePoolCreationTimeout,
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to create node pool %q for cluster %q", nodePoolName, clusterName)
+
+			// The cluster starts with authentication type None, so the console operator has no OAuth
+			// client and never becomes available, which keeps the version rollout from completing.
+			// Configure Console login through the RP, then wait for the install rollout to complete
+			// before upgrading, following cluster_create_hypershift_presubmit.go.
+			By("configuring an ephemeral Dex provider for Console login")
+			consoleFixture, err := tc.SetupConsoleFixture20240610(ctx, *resourceGroup.Name, clusterName, adminRESTConfig, 15*time.Minute)
+			Expect(err).NotTo(HaveOccurred(), "failed to set up Console login fixture for cluster %q", clusterName)
+
+			By("verifying Console login")
+			err = verifiers.VerifyConsoleLogin(consoleFixture, 15*time.Minute).Verify(ctx, adminRESTConfig)
+			Expect(err).NotTo(HaveOccurred(), "failed to verify Console login for cluster %q", clusterName)
+
+			By("waiting for the install version rollout to complete before upgrading")
+			err = verifiers.VerifyClusterVersionRolloutCompleted(45 * time.Minute).Verify(ctx, adminRESTConfig)
+			Expect(err).NotTo(HaveOccurred(), "cluster %q should complete its install version rollout", clusterName)
 
 			kubeClient, err := kubernetes.NewForConfig(adminRESTConfig)
 			Expect(err).NotTo(HaveOccurred(), "failed to create Kubernetes client for cluster %q", clusterName)
