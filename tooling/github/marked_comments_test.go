@@ -94,6 +94,15 @@ func (f *markedFixture) handler(t *testing.T) http.HandlerFunc {
 			}
 			w.WriteHeader(http.StatusCreated)
 			respond(t, w, created)
+		case r.Method == http.MethodGet && strings.HasPrefix(path, "issues/comments/"):
+			id := commentIDFrom(t, path)
+			for _, comment := range f.comments {
+				if comment.GetID() == id {
+					respond(t, w, comment)
+					return
+				}
+			}
+			w.WriteHeader(http.StatusNotFound)
 		case r.Method == http.MethodPatch && strings.HasPrefix(path, "issues/comments/"):
 			f.edit(t, w, r, commentIDFrom(t, path))
 		case r.Method == http.MethodDelete && strings.HasPrefix(path, "issues/comments/"):
@@ -358,6 +367,43 @@ func TestUpsertMarkedComment(t *testing.T) {
 			wantBody:    map[int64]string{5: versioned(testBody, 3)},
 		},
 		{
+			name: "keeps the highest version when an older job created the newest comment",
+			seed: []*gh.IssueComment{
+				markedComment(1, "robot", versioned("newer dashboards", 9)),
+				markedComment(2, "robot", versioned("older dashboards", 3)),
+			},
+			version:     gh.Ptr(int64(3)),
+			wantOutcome: "superseded",
+			wantDeleted: []int64{2},
+			wantBody:    map[int64]string{1: versioned("newer dashboards", 9)},
+		},
+		{
+			name: "prefers a versioned comment over a newer unversioned one",
+			seed: []*gh.IssueComment{
+				markedComment(1, "robot", versioned("kept dashboards", 5)),
+				markedComment(2, "robot", stale),
+			},
+			version:     gh.Ptr(int64(7)),
+			wantOutcome: "updated",
+			wantEdited:  []int64{1},
+			wantDeleted: []int64{2},
+			wantBody:    map[int64]string{1: versioned(testBody, 7)},
+		},
+		{
+			name: "does not overwrite a newer version written between the list and the edit",
+			seed: []*gh.IssueComment{markedComment(5, "robot", versioned("older dashboards", 1))},
+			afterList: func(f *markedFixture, read int) {
+				if read != 2 {
+					return
+				}
+				newer := versioned("newer dashboards", 9)
+				f.comments[0].Body = &newer
+			},
+			version:     gh.Ptr(int64(3)),
+			wantOutcome: "superseded",
+			wantBody:    map[int64]string{5: versioned("newer dashboards", 9)},
+		},
+		{
 			name:        "a concurrent creator with a newer version wins",
 			version:     gh.Ptr(int64(3)),
 			competitor:  markedComment(0, "robot", versioned("newer dashboards", 9)),
@@ -367,14 +413,13 @@ func TestUpsertMarkedComment(t *testing.T) {
 			wantBody:    map[int64]string{2: versioned("newer dashboards", 9)},
 		},
 		{
-			name:        "a concurrent creator with an older version is overwritten",
+			name:        "a concurrent creator with an older version is deleted",
 			version:     gh.Ptr(int64(3)),
 			competitor:  markedComment(0, "robot", versioned("older dashboards", 1)),
 			wantOutcome: "created",
 			wantCreated: 1,
-			wantEdited:  []int64{2},
-			wantDeleted: []int64{1},
-			wantBody:    map[int64]string{2: versioned(testBody, 3)},
+			wantDeleted: []int64{2},
+			wantBody:    map[int64]string{1: versioned(testBody, 3)},
 		},
 	}
 	for _, test := range tests {

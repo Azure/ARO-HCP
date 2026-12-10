@@ -142,9 +142,11 @@ repeating a bounded number of times while other writers change them. A comment
 that does not settle, or a final read without exactly one matching comment, is
 `indeterminate`. Writers with different bodies and no version compete and the last
 write wins. Pass `WithCommentVersion` with a value that only grows, such as the
-commit time of the head, and a call never overwrites a comment that carries a
-newer version; it reports `superseded` instead. Use `PostComment` when a comment
-must be tied to one head.
+commit time of the head, and a call keeps the comment with the highest version and
+does not overwrite one it observes with a newer version; it reports `superseded`
+instead. A newer write that lands in the one request between the final check and
+the edit can still be overwritten; the newer writer's verification, or its next
+call, restores it. Use `PostComment` when a comment must be tied to one head.
 
 Each action collects one complete eligibility snapshot. Observation reads only PR
 state for hold release, or head-bound statuses/checks with PR identity bookends

@@ -46,8 +46,13 @@ type upsertSettings struct {
 }
 
 // WithCommentVersion orders concurrent writers of the same marker. The version is stored in the comment, and a
-// call never overwrites a comment that carries a newer version; it reports "superseded" instead. Use a value
-// that only grows, such as the commit time of the pull request head. Calls without a version overwrite freely.
+// call does not overwrite a comment it observes with a newer version; it reports "superseded" instead. The
+// comment with the highest version is the one that is kept. Use a value that only grows, such as the commit
+// time of the pull request head. Calls without a version overwrite freely.
+//
+// GitHub has no conditional write, so a newer write that lands in the one request between the final check and
+// the edit can still be overwritten. The newer writer's own verification restores it while it is running;
+// otherwise its next call does.
 func WithCommentVersion(version int64) UpsertOption {
 	return func(settings *upsertSettings) { settings.version = &version }
 }
@@ -99,7 +104,7 @@ func (c *Client) UpsertMarkedComment(ctx context.Context, number int, marker, bo
 		}
 		receipt.Outcome = "created"
 	} else {
-		receipt.Outcome = plannedMarkedOutcome(owned[len(owned)-1], full, marker, settings)
+		receipt.Outcome = plannedMarkedOutcome(canonicalMarkedComment(owned, marker), full, marker, settings)
 	}
 	if err := c.convergeMarkedComment(ctx, &receipt, actor, marker, full, settings); err != nil {
 		receipt.Outcome = "indeterminate"
@@ -185,6 +190,23 @@ func ownedMarkedComments(comments []*gh.IssueComment, actor, marker string) []*g
 	return owned
 }
 
+// canonicalMarkedComment picks the comment to keep: the highest stored version, then the newest ID. A comment
+// without a version ranks below every versioned one, so an older job that creates its comment last never
+// displaces newer content. The comments must be sorted by ID.
+func canonicalMarkedComment(owned []*gh.IssueComment, marker string) *gh.IssueComment {
+	canonical, best := owned[0], int64(-1)
+	for _, comment := range owned {
+		version, ok := storedCommentVersion(comment.GetBody(), marker)
+		if !ok {
+			version = -1
+		}
+		if version >= best {
+			canonical, best = comment, version
+		}
+	}
+	return canonical
+}
+
 // needsMarkedEdit reports whether the canonical comment must be rewritten: its body differs and it does
 // not carry a newer version than the caller's.
 func needsMarkedEdit(canonical *gh.IssueComment, full, marker string, settings upsertSettings) bool {
@@ -223,9 +245,17 @@ func (c *Client) convergeMarkedComment(ctx context.Context, receipt *Receipt, ac
 		if len(owned) == 0 {
 			return indeterminate("verify marked comment", errors.New("no matching comment remains"))
 		}
-		canonical := owned[len(owned)-1]
+		canonical := canonicalMarkedComment(owned, marker)
 		receipt.CommentID = int(canonical.GetID())
 		if needsMarkedEdit(canonical, full, marker, settings) {
+			// Re-read right before the write to shrink the window in which a newer writer can be overwritten.
+			fresh, _, err := c.api.Issues.GetComment(ctx, c.owner, c.repo, canonical.GetID())
+			if err != nil {
+				return indeterminate("read comment before update", err)
+			}
+			if !needsMarkedEdit(fresh, full, marker, settings) {
+				continue
+			}
 			if _, _, err := c.writer.Issues.EditComment(ctx, c.owner, c.repo, canonical.GetID(), &gh.IssueComment{Body: &full}); err != nil {
 				return indeterminate("update comment", err)
 			}
@@ -234,10 +264,11 @@ func (c *Client) convergeMarkedComment(ctx context.Context, receipt *Receipt, ac
 			}
 			continue
 		}
-		if err := c.deleteMarkedDuplicates(ctx, owned[:len(owned)-1]); err != nil {
+		duplicates := slices.DeleteFunc(slices.Clone(owned), func(comment *gh.IssueComment) bool { return comment.GetID() == canonical.GetID() })
+		if err := c.deleteMarkedDuplicates(ctx, duplicates); err != nil {
 			return err
 		}
-		if len(owned) > 1 {
+		if len(duplicates) > 0 {
 			continue
 		}
 		if canonical.GetBody() != full {
