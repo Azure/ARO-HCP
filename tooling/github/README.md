@@ -141,7 +141,8 @@ GitHub has no conditional comment write, so the call converges instead of being
 atomic. The oldest matching comment is the survivor: every writer picks the same
 one, so no cleanup ever deletes it and concurrent cleanups cannot remove every
 comment. The call edits the survivor to hold the winning content first, deletes
-the other comments only once it is right, and re-reads the comments, repeating a
+the other comments only once it is right (re-reading each one first and leaving
+any that changed), and re-reads the comments, repeating a
 bounded number of times while other writers change them. A last read-only round
 verifies the result. A comment that does not settle, or a final read without
 exactly one matching comment, is `indeterminate`. Writers with different bodies

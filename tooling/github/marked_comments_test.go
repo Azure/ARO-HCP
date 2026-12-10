@@ -448,15 +448,13 @@ func TestUpsertMarkedComment(t *testing.T) {
 				markedComment(1, "robot", versioned(testBody, 3)),
 				markedComment(2, "robot", versioned(testBody, 3)),
 			},
-			version:    gh.Ptr(int64(3)),
-			deleteGone: true,
+			version: gh.Ptr(int64(3)),
 			afterList: func(f *markedFixture, read int) {
 				if read == 2 {
 					f.comments = []*gh.IssueComment{markedComment(1, "robot", versioned("newer dashboards", 9))}
 				}
 			},
 			wantOutcome: "superseded",
-			wantDeleted: []int64{2},
 			wantBody:    map[int64]string{1: versioned("newer dashboards", 9)},
 		},
 		{
@@ -480,6 +478,67 @@ func TestUpsertMarkedComment(t *testing.T) {
 			wantOutcome: "updated",
 			wantEdited:  []int64{5},
 			wantBody:    map[int64]string{5: versioned(testBody, 3)},
+		},
+		{
+			name: "leaves a duplicate that lost its marker between the list and the delete",
+			seed: []*gh.IssueComment{markedComment(3, "robot", full), markedComment(9, "robot", stale)},
+			afterList: func(f *markedFixture, read int) {
+				if read == 2 {
+					unrelated := "unrelated text"
+					f.comments[1].Body = &unrelated
+				}
+			},
+			wantOutcome: "unchanged",
+			wantBody:    map[int64]string{3: full, 9: "unrelated text"},
+		},
+		{
+			name: "leaves a duplicate that gained another marker between the list and the delete",
+			seed: []*gh.IssueComment{markedComment(3, "robot", full), markedComment(9, "robot", stale)},
+			afterList: func(f *markedFixture, read int) {
+				if read == 2 {
+					ambiguous := stale + "\n<!-- preview-b -->"
+					f.comments[1].Body = &ambiguous
+				}
+			},
+			wantOutcome: "unchanged",
+			wantBody:    map[int64]string{3: full, 9: stale + "\n<!-- preview-b -->"},
+		},
+		{
+			name: "leaves a duplicate another account took between the list and the delete",
+			seed: []*gh.IssueComment{markedComment(3, "robot", full), markedComment(9, "robot", stale)},
+			afterList: func(f *markedFixture, read int) {
+				if read == 2 {
+					f.comments[1].User.Login = gh.Ptr("intruder")
+				}
+			},
+			wantOutcome: "unchanged",
+			wantBody:    map[int64]string{3: full, 9: stale},
+		},
+		{
+			name: "does not delete a duplicate whose body gained a newer version before the delete",
+			seed: []*gh.IssueComment{markedComment(3, "robot", versioned(testBody, 3)), markedComment(9, "robot", versioned("older dashboards", 1))},
+			afterList: func(f *markedFixture, read int) {
+				if read == 2 {
+					newer := versioned("newer dashboards", 9)
+					f.comments[1].Body = &newer
+				}
+			},
+			version:     gh.Ptr(int64(3)),
+			wantOutcome: "superseded",
+			wantEdited:  []int64{3},
+			wantDeleted: []int64{9},
+			wantBody:    map[int64]string{3: versioned("newer dashboards", 9)},
+		},
+		{
+			name: "does not delete a duplicate that is already gone",
+			seed: []*gh.IssueComment{markedComment(3, "robot", full), markedComment(9, "robot", stale)},
+			afterList: func(f *markedFixture, read int) {
+				if read == 2 {
+					f.comments = f.comments[:1]
+				}
+			},
+			wantOutcome: "unchanged",
+			wantBody:    map[int64]string{3: full},
 		},
 		{
 			name: "does not edit a comment that lost its marker between the list and the edit",

@@ -296,7 +296,7 @@ func (c *Client) convergeMarkedComment(ctx context.Context, receipt *Receipt, ac
 			}
 			continue
 		}
-		if err := c.deleteMarkedDuplicates(ctx, owned[1:]); err != nil {
+		if err := c.deleteMarkedDuplicates(ctx, owned[1:], actor, marker); err != nil {
 			return err
 		}
 	}
@@ -323,11 +323,23 @@ func (c *Client) editMarkedComment(ctx context.Context, receipt *Receipt, surviv
 	return nil
 }
 
-// deleteMarkedDuplicates deletes the given comments. A comment that is already gone counts as deleted,
-// because another writer converging on the same survivor may have removed it.
-func (c *Client) deleteMarkedDuplicates(ctx context.Context, duplicates []*gh.IssueComment) error {
+// deleteMarkedDuplicates deletes the given comments after re-reading each one. A comment that is already gone
+// counts as deleted, because another writer converging on the same survivor may have removed it. A comment that
+// is no longer owned, or whose body changed since it was listed, is left for the next round to re-evaluate.
+// The re-read narrows but cannot close the window before the delete, because GitHub has no conditional delete.
+func (c *Client) deleteMarkedDuplicates(ctx context.Context, duplicates []*gh.IssueComment, actor, marker string) error {
 	for _, duplicate := range duplicates {
-		response, err := c.writer.Issues.DeleteComment(ctx, c.owner, c.repo, duplicate.GetID())
+		fresh, response, err := c.api.Issues.GetComment(ctx, c.owner, c.repo, duplicate.GetID())
+		if response != nil && response.StatusCode == http.StatusNotFound {
+			continue
+		}
+		if err != nil {
+			return indeterminate("read duplicate comment before delete", err)
+		}
+		if !ownsMarkedComment(fresh, actor, marker) || !sameMarkedBody(fresh.GetBody(), duplicate.GetBody()) {
+			continue
+		}
+		response, err = c.writer.Issues.DeleteComment(ctx, c.owner, c.repo, duplicate.GetID())
 		if err != nil && (response == nil || response.StatusCode != http.StatusNotFound) {
 			return indeterminate("delete duplicate comment", err)
 		}
