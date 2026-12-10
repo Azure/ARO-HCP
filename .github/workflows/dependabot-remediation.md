@@ -417,10 +417,6 @@ safe-outputs:
             if git diff --cached --name-only | grep -Eq '(^|/)(go\.mod|go\.sum|go\.work|go\.work\.sum)$|^(vendor/|image-sync/oc-mirror/acrauth/vendor/)'; then
               make verify-vendor
             fi
-            if [[ "${GH_AW_SAFE_OUTPUTS_STAGED:-false}" == true ]]; then
-              echo "Staged repair for verified PR $n"
-              exit 0
-            fi
             fresh=$(gh api "repos/$REPO/pulls/$n")
             jq -e --arg sha "$sha" --arg repo "$REPO" '
               .state == "open" and .user.login == "aro-hcp-robot[bot]" and
@@ -439,6 +435,10 @@ safe-outputs:
                 echo "PR $n hold does not authorize an exact-head repair" >&2
                 exit 1
               }
+            fi
+            if [[ "${GH_AW_SAFE_OUTPUTS_STAGED:-false}" == true ]]; then
+              echo "Staged repair for verified PR $n"
+              exit 0
             fi
             git config user.name "aro-hcp-robot[bot]"
             git config user.email "aro-hcp-robot[bot]@users.noreply.github.com"

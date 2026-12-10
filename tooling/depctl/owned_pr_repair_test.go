@@ -125,6 +125,45 @@ func TestOwnedPRRepairRejectsHeldRebuild(t *testing.T) {
 	}
 }
 
+// TestOwnedPRRepairRechecksHeldHead verifies that dry and live repairs use the fresh hold decision.
+func TestOwnedPRRepairRechecksHeldHead(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		allow, dry bool
+	}{
+		{name: "eligible hold preserves parent", allow: true},
+		{name: "ineligible hold blocks push"},
+		{name: "ineligible hold blocks staged success", dry: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOwnedPRRepairFixture(t)
+			f.env = append(f.env, "TEST_HELD_PR=true", fmt.Sprintf("GH_AW_SAFE_OUTPUTS_STAGED=%t", tc.dry))
+			f.mustRun(t, f.seed, "git", "switch", "--detach", f.oldHead)
+			nativeCLIWrite(t, filepath.Join(f.seed, repairManifest), repairMergedManifest, 0600)
+			patch := f.mustRun(t, f.seed, "git", "diff", "--", repairManifest)
+			output, err := f.attemptRepair(t, "", patch, func(t *testing.T, path string) {
+				nativeCLIWrite(t, path, patch, 0600)
+				guard := fmt.Sprintf("#!/bin/sh\n[ \"$*\" = 'maintenance assess --repository Azure/ARO-HCP --number 42 --head %s --kind dependency' ] || exit 1\nprintf '%%s\\n' '{\"can_repair_held_dependency\":%t}'\n", f.oldHead, tc.allow)
+				nativeCLIWrite(t, filepath.Join(filepath.Dir(path), "depctl"), guard, 0700)
+			})
+			head := strings.TrimSpace(f.remoteGit(t, "rev-parse", repairBranch))
+			if !tc.allow {
+				if err == nil || !strings.Contains(output, "hold does not authorize an exact-head repair") ||
+					strings.Contains(output, "Staged repair for verified PR") || head != f.oldHead {
+					t.Fatalf("rejected repair: head = %s, error = %v\n%s", head, err, output)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("eligible repair: %v\n%s", err, output)
+			}
+			if parent := strings.TrimSpace(f.remoteGit(t, "rev-parse", head+"^")); parent != f.oldHead {
+				t.Fatalf("repair parent = %s, want held SHA %s", parent, f.oldHead)
+			}
+		})
+	}
+}
+
 // TestOwnedPRRepairVendor requires the actual verifier to reject stale vendor and accept regenerated vendor.
 func TestOwnedPRRepairVendor(t *testing.T) {
 	f := newOwnedPRRepairFixture(t)
@@ -291,9 +330,11 @@ func (f ownedPRRepairFixture) attemptRepair(t *testing.T, base, digestOf string,
 		"type":                "repair_owned_pr",
 		"pull_request_number": "42",
 		"expected_head_sha":   f.oldHead,
-		"expected_base_sha":   base,
 		"patch_sha256":        fmt.Sprintf("%x", sha256.Sum256([]byte(digestOf))),
 	}}}
+	if base != "" {
+		envelope["items"][0]["expected_base_sha"] = base
+	}
 	payload, err := json.Marshal(envelope)
 	if err != nil {
 		t.Fatalf("marshal repair safe output: %v", err)
