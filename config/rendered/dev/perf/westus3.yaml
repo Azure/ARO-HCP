@@ -160,6 +160,7 @@ backend:
   maestro:
     sourceEnvironmentIdentifier: arohcpperf
   managedIdentityName: backend
+  managedResourceGroupOwnershipMarker: perf-usw3ptest
   orphanedMRGCleanupExcludedSubscriptionAFECFlags: ""
   orphanedMRGCleanupTargetSubscriptionAFECFlags: ""
 billing:

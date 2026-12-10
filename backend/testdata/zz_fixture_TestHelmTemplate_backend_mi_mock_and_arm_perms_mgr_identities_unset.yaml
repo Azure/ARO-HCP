@@ -184,6 +184,7 @@ spec:
         - "arohcpdev"
         - "--exit-on-panic=true"
         - "--log-verbosity=4"
+        - "--managed-resource-group-ownership-marker=dev-usw3"
         - "--orphaned-mrg-cleanup-running-mode=dry-run"
         - "--azure-cluster-scoped-identities-role-set-name"
         - "dev"

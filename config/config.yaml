@@ -939,6 +939,7 @@ defaults:
     backupScheduleState: Enabled
     exitOnPanic: true
     logVerbosity: 4
+    managedResourceGroupOwnershipMarker: ""
     orphanedMRGCleanupTargetSubscriptionAFECFlags: ""
     orphanedMRGCleanupExcludedSubscriptionAFECFlags: ""
     clusterScopedIdentitiesConfig:
@@ -1470,6 +1471,7 @@ clouds:
           roleSetName: dev
       # Backend
       backend:
+        managedResourceGroupOwnershipMarker: "{{ .ctx.environment }}-{{ .ctx.regionShort }}"
         k8s:
           resources:
             requests:

@@ -1465,6 +1465,11 @@
           "minimum": 0,
           "description": "Log verbosity level for the backend, specified as a go-logr/logr log level. 0 is the default (INFO). Must be >= 0, where higher values produce more verbose output."
         },
+        "managedResourceGroupOwnershipMarker": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "Stable and unique RP data-instance identifier. Public environments must configure it explicitly per region; empty disables ownership tagging."
+        },
         "orphanedMRGCleanupTargetSubscriptionAFECFlags": {
           "type": "string",
           "description": "AFEC flag identifying subscriptions owned by this environment for orphaned MRG cleanup"

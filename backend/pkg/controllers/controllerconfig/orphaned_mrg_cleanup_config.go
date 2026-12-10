@@ -14,9 +14,12 @@
 
 package controllerconfig
 
+const ManagedResourceGroupOwnershipTag = "aroHcpRPInstance"
+
 // OrphanedMRGCleanupConfig contains the subscription ownership and running mode
 // settings for orphaned managed resource group cleanup.
 type OrphanedMRGCleanupConfig struct {
+	OwnershipMarker               string
 	TargetSubscriptionAFECFlags   string
 	ExcludedSubscriptionAFECFlags []string
 	RunningMode                   string

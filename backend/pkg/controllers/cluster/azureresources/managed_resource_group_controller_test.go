@@ -40,6 +40,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/coreapihelpers"
 	azureclient "github.com/Azure/ARO-HCP/backend/pkg/azure/client"
+	"github.com/Azure/ARO-HCP/backend/pkg/controllers/controllerconfig"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listertesting/corelistertesting"
@@ -1215,4 +1216,27 @@ func TestManagedResourceGroupSyncerDeletionDoesNotPromoteUnclaimedPendingMRG(t *
 	gotReference := updated.Status.AzureResources.ManagedResourceGroup
 	assertResourceIDEqual(t, nil, gotReference.AzureResource, "an unclaimed group must not be promoted to confirmed")
 	assertResourceIDEqual(t, nil, gotReference.PendingAzureResource, "the pending reference to an unclaimed group should be cleared")
+}
+
+func TestCreateManagedResourceGroupOwnershipMarker(t *testing.T) {
+	for _, marker := range []string{"", "pers-usw3alice"} {
+		t.Run(marker, func(t *testing.T) {
+			ctx := utils.ContextWithLogger(t.Context(), testr.New(t))
+			cluster := newTestCluster(false)
+			client := azureclient.NewMockResourceGroupsClient(gomock.NewController(t))
+			client.EXPECT().CreateOrUpdate(gomock.Any(), testManagedRGName, gomock.Any(), nil).
+				DoAndReturn(func(_ context.Context, _ string, rg armresources.ResourceGroup, _ *armresources.ResourceGroupsClientCreateOrUpdateOptions) (armresources.ResourceGroupsClientCreateOrUpdateResponse, error) {
+					require.Equal(t, cluster.ID.String(), ptr.Deref(rg.ManagedBy, ""))
+					if marker == "" {
+						require.Empty(t, rg.Tags)
+					} else {
+						require.Equal(t, marker, ptr.Deref(rg.Tags[controllerconfig.ManagedResourceGroupOwnershipTag], ""), "ownership must be sent in the creation request")
+					}
+					return armresources.ResourceGroupsClientCreateOrUpdateResponse{ResourceGroup: rg}, nil
+				})
+			syncer := &managedResourceGroupSyncer{ownershipMarker: marker}
+			_, err := syncer.createManagedResourceGroup(ctx, cluster, testManagedRGName, client)
+			require.NoError(t, err)
+		})
+	}
 }

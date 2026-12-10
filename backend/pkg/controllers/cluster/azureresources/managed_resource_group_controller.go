@@ -29,6 +29,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/corecosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	azureclient "github.com/Azure/ARO-HCP/backend/pkg/azure/client"
+	"github.com/Azure/ARO-HCP/backend/pkg/controllers/controllerconfig"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
 	controllerutil "github.com/Azure/ARO-HCP/internal/controllerutils"
 	"github.com/Azure/ARO-HCP/internal/database/informers/coreinformers"
@@ -62,6 +63,7 @@ const managedResourceGroupProvisioningRequeueInterval = 10 * time.Second
 // the managed resource group has been orphaned, and merely mirrors the observed state so the
 // cluster deletion gate can decide when it is safe to proceed.
 type managedResourceGroupSyncer struct {
+	ownershipMarker              string
 	resourcesDBClient            corecosmosstorage.ResourcesDBClient
 	clusterLister                corelisters.ClusterLister
 	serviceProviderClusterLister corelisters.ServiceProviderClusterLister
@@ -83,6 +85,7 @@ var _ controllerutils.ClusterSyncer = (*managedResourceGroupSyncer)(nil)
 // ServiceProviderCluster.Status.AzureResources.ManagedResourceGroup in sync with
 // its observed state.
 func NewManagedResourceGroupController(
+	ownershipMarker string,
 	resourcesDBClient corecosmosstorage.ResourcesDBClient,
 	serviceProviderClusterLister corelisters.ServiceProviderClusterLister,
 	subscriptionLister corelisters.SubscriptionLister,
@@ -93,6 +96,7 @@ func NewManagedResourceGroupController(
 	_, clusterLister := informers.Clusters()
 
 	syncer := &managedResourceGroupSyncer{
+		ownershipMarker:              ownershipMarker,
 		resourcesDBClient:            resourcesDBClient,
 		clusterLister:                clusterLister,
 		serviceProviderClusterLister: serviceProviderClusterLister,
@@ -277,7 +281,11 @@ func (c *managedResourceGroupSyncer) createManagedResourceGroup(ctx context.Cont
 	logger := utils.LoggerFromContext(ctx)
 	logger.Info("creating managed resource group", "managedResourceGroup", managedResourceGroupName)
 
-	response, err := rgClient.CreateOrUpdate(ctx, managedResourceGroupName, buildDesiredManagedResourceGroup(cluster, managedResourceGroupName), nil)
+	desired := buildDesiredManagedResourceGroup(cluster, managedResourceGroupName)
+	if c.ownershipMarker != "" {
+		desired.Tags = map[string]*string{controllerconfig.ManagedResourceGroupOwnershipTag: ptr.To(c.ownershipMarker)}
+	}
+	response, err := rgClient.CreateOrUpdate(ctx, managedResourceGroupName, desired, nil)
 	if err != nil {
 		return armresources.ResourceGroup{}, err
 	}

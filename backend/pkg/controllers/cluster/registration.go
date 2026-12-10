@@ -810,9 +810,14 @@ func registerEnsureManagedResourceGroupController() controllerconfig.ControllerR
 }
 
 func instantiateEnsureManagedResourceGroupController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
+	ownershipMarker := ""
+	if controllerContext.OrphanedMRGCleanupConfig != nil {
+		ownershipMarker = controllerContext.OrphanedMRGCleanupConfig.OwnershipMarker
+	}
 	_, subscriptionLister := controllerContext.BackendInformers.Subscriptions()
 	_, serviceProviderClusterLister := controllerContext.BackendInformers.ServiceProviderClusters()
 	return clusterazureresources.NewManagedResourceGroupController(
+		ownershipMarker,
 		controllerContext.ResourcesDBClient,
 		serviceProviderClusterLister,
 		subscriptionLister,

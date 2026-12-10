@@ -10,6 +10,7 @@ configMap:
   cosmosAccountResourceId: "__rpCosmosDbAccountResourceId__"
 backupCadenceProfile: "{{ .backend.backupCadenceProfile }}"
 backupScheduleState: "{{ .backend.backupScheduleState }}"
+managedResourceGroupOwnershipMarker: "{{ .backend.managedResourceGroupOwnershipMarker }}"
 orphanedMRGCleanupTargetSubscriptionAFECFlags: "{{ .backend.orphanedMRGCleanupTargetSubscriptionAFECFlags }}"
 orphanedMRGCleanupExcludedSubscriptionAFECFlags: "{{ .backend.orphanedMRGCleanupExcludedSubscriptionAFECFlags }}"
 # Shared rollout mode for all environments; change here when promoting to delete mode.

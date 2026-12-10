@@ -274,3 +274,23 @@ func TestValidateOrphanedMRGCleanupRunningMode(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+func TestManagedResourceGroupOwnershipMarkerFlag(t *testing.T) {
+	for _, marker := range []string{"", "pers-usw3alice", " marker ", strings.Repeat("x", 257)} {
+		t.Run(marker, func(t *testing.T) {
+			flags := validBaseFlags()
+			cmd := &cobra.Command{}
+			flags.AddFlags(cmd)
+			if err := cmd.ParseFlags([]string{"--managed-resource-group-ownership-marker=" + marker}); err != nil {
+				t.Fatal(err)
+			}
+			if flags.ManagedResourceGroupOwnershipMarker != marker {
+				t.Fatal("ownership marker was not parsed")
+			}
+			invalid := strings.TrimSpace(marker) != marker || len(marker) > 256
+			if err := flags.validate(); (err != nil) != invalid {
+				t.Fatalf("unexpected validation result for marker %q: %v", marker, err)
+			}
+		})
+	}
+}
