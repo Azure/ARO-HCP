@@ -159,21 +159,13 @@ steps:
 
 post-steps:
   - name: Check repair artifact
-    id: repair-artifact
     run: |
       set -euo pipefail
-      patch=/tmp/gh-aw/owned-pr-repair.patch
+      # The compiler includes aw-*.patch in the agent artifact and detection inputs.
+      patch=/tmp/gh-aw/aw-owned-pr-repair.patch
       if [[ ! -e "$patch" && ! -L "$patch" ]]; then exit 0; fi
       [[ -f "$patch" && ! -L "$patch" && -s "$patch" ]]
       (( $(wc -c < "$patch") <= 2097152 ))
-      echo 'present=true' >> "$GITHUB_OUTPUT"
-  - name: Upload repair artifact
-    if: steps.repair-artifact.outputs.present == 'true'
-    uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-    with:
-      name: owned-pr-repair
-      path: /tmp/gh-aw/owned-pr-repair.patch
-      if-no-files-found: error
 
 # PR creation is scoped here, not by the frontmatter permissions above. These writes are
 # NOT performed with the org-billed GITHUB_TOKEN; they use a GitHub App installation token
@@ -267,7 +259,7 @@ safe-outputs:
       description: Apply a verified dependency repair to one owned agentic Dependabot PR (max 1 per run)
       max: 1                                # one full rebuild per run; extra repairs are dropped
       runs-on: ubuntu-latest
-      if: needs.detection.result == 'success'
+      if: needs.detection.result == 'success' && needs.detection.outputs.run_detection == 'true' && needs.detection.outputs.detection_success == 'true'
       inputs:
         pull_request_number:
           description: Number of the owned PR to repair
@@ -289,7 +281,7 @@ safe-outputs:
         - name: Download repair artifact
           uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
           with:
-            name: owned-pr-repair
+            name: agent
             path: ${{ runner.temp }}/owned-pr-repair
         - name: Mint App token to repair owned PRs
           id: write-token
@@ -342,7 +334,7 @@ safe-outputs:
             fi
             n=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .pull_request_number' "$GH_AW_AGENT_OUTPUT")
             sha=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .expected_head_sha' "$GH_AW_AGENT_OUTPUT")
-            patch="$RUNNER_TEMP/owned-pr-repair/owned-pr-repair.patch"
+            patch="$RUNNER_TEMP/owned-pr-repair/aw-owned-pr-repair.patch"
             digest=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .patch_sha256' "$GH_AW_AGENT_OUTPUT")
             if [[ ! -f "$patch" || -L "$patch" || ! -s "$patch" ]] || (( $(wc -c < "$patch") > 2097152 )); then
               echo "Repair patch must be a nonempty regular file no larger than 2 MiB" >&2
@@ -635,7 +627,7 @@ Do not use `push_to_pull_request_branch` here: this is a scheduled or manual run
 
 For a reproducible failure caused by the dependency change, use the inventory's `repair_ref` and verify that it resolves to the recorded `sha` before creating a detached worktree for the repair. The runner stages that ref before the sandbox starts; do not fetch it from inside the sandbox. If the ref is missing or differs, leave the PR unchanged. Validate the fix in that worktree and submit a patch against that exact head through `repair_owned_pr`. A separate pending check does not make a confirmed deterministic failure transient.
 
-Write the unified diff to `/tmp/gh-aw/owned-pr-repair.patch` (maximum 2 MiB). Pass its lowercase `sha256sum` digest as `patch_sha256` to `repair_owned_pr`, not the diff text. Use this same artifact path for head-based repairs and rebuilds on an exact base.
+Write the unified diff to `/tmp/gh-aw/aw-owned-pr-repair.patch` (maximum 2 MiB). Pass its lowercase `sha256sum` digest as `patch_sha256` to `repair_owned_pr`, not the diff text. Use this same artifact path for head-based repairs and rebuilds on an exact base. The workflow scans this file before the guarded repair job can apply it.
 
 ## 2. Group the alerts
 
