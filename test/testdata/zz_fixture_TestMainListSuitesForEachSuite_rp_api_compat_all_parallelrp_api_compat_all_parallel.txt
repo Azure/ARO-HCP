@@ -3,13 +3,12 @@ Authorized CIDRs Connectivity should allow API access only from authorized VM IP
 Customer should be able to create a cluster and node pools with aggregated advanced features
 Customer should create a fully private cluster with private KAS and private ingress and verify both are only reachable from VNet
 Customer should create a fully private cluster with private KAS, private ingress, and private KeyVault and verify all are operational
-ARO-HCP should perform a control plane and node pool install on the OCP eus channel
 Customer should upgrade and update a nodepool from 4.20.z to 4.21.zLatest
 Customer should upgrade and update a nodepool from 4.21.z to 4.21.zLatest
 Customer should upgrade and update a nodepool from 4.20.z to 4.20.zLatest
 Customer should upgrade and update a nodepool from 4.22.z to 5.0.zLatest
 Customer should downgrade a nodepool to a lower minor version from 4.22.zLatest to 4.20.zLatest
-Customer should step an eus cluster through the bridge minor and follow with the node pool
+Customer should install an eus cluster, add a node pool, then upgrade both through the bridge minor
 ARO-HCP should be able to perform a control plane and node pool install with OCP candidate channel for 4.20
 ARO-HCP should be able to perform a control plane and node pool install with OCP candidate channel for 4.21
 ARO-HCP should be able to perform a control plane and node pool install with OCP candidate channel for 4.23
