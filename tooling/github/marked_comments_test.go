@@ -422,6 +422,23 @@ func TestUpsertMarkedComment(t *testing.T) {
 			wantBody:    map[int64]string{1: versioned("newer dashboards", 9)},
 		},
 		{
+			name: "a stale cleanup never deletes the survivor another writer upgraded",
+			seed: []*gh.IssueComment{
+				markedComment(1, "robot", versioned(testBody, 3)),
+				markedComment(2, "robot", versioned(testBody, 3)),
+			},
+			version:    gh.Ptr(int64(3)),
+			deleteGone: true,
+			afterList: func(f *markedFixture, read int) {
+				if read == 2 {
+					f.comments = []*gh.IssueComment{markedComment(1, "robot", versioned("newer dashboards", 9))}
+				}
+			},
+			wantOutcome: "superseded",
+			wantDeleted: []int64{2},
+			wantBody:    map[int64]string{1: versioned("newer dashboards", 9)},
+		},
+		{
 			name: "does not edit a comment that lost its marker between the list and the edit",
 			seed: []*gh.IssueComment{markedComment(5, "robot", stale)},
 			afterList: func(f *markedFixture, read int) {
