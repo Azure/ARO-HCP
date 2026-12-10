@@ -242,6 +242,11 @@ func TestAssessHeldDependencyRepair(t *testing.T) {
 		{name: "earlier commit", change: func(s *forge.Snapshot) {
 			s.Comments[0].Body = "/hold\n\nRevision " + oldHead + " was retested 3 times: holding\n"
 		}},
+		{name: "rebuilt history no longer contains held commit", change: func(s *forge.Snapshot) {
+			s.Comments[0].Body = "/hold\n\nRevision " + oldHead + " was retested 3 times: holding\n"
+			s.Commits = []string{headSHA}
+			s.Statuses[1].State = "success"
+		}},
 		{name: "repaired head with green CI can release old hold", wantRelease: true, change: func(s *forge.Snapshot) {
 			s.Comments[0].Body = "/hold\n\nRevision " + oldHead + " was retested 3 times: holding\n"
 			s.Statuses[1].State = "success"

@@ -52,7 +52,11 @@ fi
 if [ "$#" -ge 2 ] && [ "$1" = api ] && [ "$2" = repos/Azure/ARO-HCP/pulls/42 ]; then
     sha=$(git --git-dir="$TEST_REMOTE" rev-parse refs/heads/bot/typespec)
     if [ "$#" -eq 2 ]; then
-        printf '{"state":"open","user":{"login":"aro-hcp-robot[bot]"},"head":{"repo":{"full_name":"Azure/ARO-HCP"},"ref":"bot/typespec","sha":"%s"},"base":{"ref":"main"},"title":"fix(deps): typespec to 1.16.0","labels":[{"name":"agentic-dependabot"}]}\n' "$sha"
+        labels='{"name":"agentic-dependabot"}'
+        if [ "${TEST_HELD_PR:-}" = true ]; then
+            labels="$labels"',{"name":"do-not-merge/hold"}'
+        fi
+        printf '{"state":"open","user":{"login":"aro-hcp-robot[bot]"},"head":{"repo":{"full_name":"Azure/ARO-HCP"},"ref":"bot/typespec","sha":"%s"},"base":{"ref":"main"},"title":"fix(deps): typespec to 1.16.0","labels":[%s]}\n' "$sha" "$labels"
         exit 0
     fi
     if [ "$#" -eq 4 ] && [ "$3" = --jq ] && [ "$4" = '.head.sha' ]; then
@@ -108,6 +112,16 @@ func TestOwnedPRRepairRebuild(t *testing.T) {
 				t.Errorf("repair created an unexpected branch: %s", got)
 			}
 		})
+	}
+}
+
+// TestOwnedPRRepairRejectsHeldRebuild verifies that a repair cannot erase the held commit's history.
+func TestOwnedPRRepairRejectsHeldRebuild(t *testing.T) {
+	f := newOwnedPRRepairFixture(t)
+	f.env = append(f.env, "TEST_HELD_PR=true")
+	f.runRepair(t, f.base, f.rebuildPatch(t), "a base rebuild would discard hold provenance")
+	if got := strings.TrimSpace(f.remoteGit(t, "rev-parse", repairBranch)); got != f.oldHead {
+		t.Fatalf("rejected rebuild moved branch to %s, want %s", got, f.oldHead)
 	}
 }
 

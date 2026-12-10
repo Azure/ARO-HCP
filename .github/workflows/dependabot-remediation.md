@@ -270,6 +270,10 @@ safe-outputs:
       max: 1                                # one full rebuild per run; extra repairs are dropped
       runs-on: ubuntu-latest
       if: needs.detection.result == 'success' && needs.detection.outputs.run_detection == 'true' && needs.detection.outputs.detection_success == 'true'
+      permissions:
+        contents: read
+        checks: read
+        statuses: read
       inputs:
         pull_request_number:
           description: Number of the owned PR to repair
@@ -426,6 +430,10 @@ safe-outputs:
               .head.sha == $sha
             ' <<< "$fresh" >/dev/null || { echo "PR $n changed before repair could be pushed" >&2; exit 1; }
             if jq -e 'any(.labels[]; .name == "do-not-merge/hold")' <<< "$fresh" >/dev/null; then
+              if [[ -n "$base" ]]; then
+                echo "PR $n is held; a base rebuild would discard hold provenance" >&2
+                exit 1
+              fi
               "$RUNNER_TEMP/depctl" maintenance assess --repository "$REPO" --number "$n" --head "$sha" --kind dependency |
                 jq -e '.can_repair_held_dependency == true' >/dev/null || {
                 echo "PR $n hold does not authorize an exact-head repair" >&2
@@ -647,7 +655,7 @@ Do not use `push_to_pull_request_branch` here: this is a scheduled or manual run
 
 For a reproducible failure caused by the dependency change, use the inventory's `repair_ref` and verify that it resolves to the recorded `sha` before creating a detached worktree for the repair. The runner stages that ref before the sandbox starts; do not fetch it from inside the sandbox. If the ref is missing or differs, leave the PR unchanged. Validate the fix in that worktree and submit a patch against that exact head through `repair_owned_pr`. A separate pending check does not make a confirmed deterministic failure transient.
 
-A staged repair ref on a held PR is available only for a verified Prow retry-exhaustion hold on the current head. Repair a diagnosed dependency failure normally; do not cancel the hold or request a blind retest. Dependency maintenance can release the obsolete bot hold after the repaired head passes its required CI. If an eligible repair cannot be validated or submitted, report the specific blocker instead of a successful no-op.
+A staged repair ref on a held PR is available only for a verified Prow retry-exhaustion hold on the current head. Repair a diagnosed dependency failure by adding a commit to that head so the held revision remains in the PR history. Do not request a base rebuild, cancel the hold, or request a blind retest. Dependency maintenance can release the obsolete bot hold after the repaired head passes its required CI. If an eligible repair cannot be validated or submitted, report the specific blocker instead of a successful no-op.
 
 Write the unified diff to `/tmp/gh-aw/aw-owned-pr-repair.patch` (maximum 2 MiB). Pass its lowercase `sha256sum` digest as `patch_sha256` to `repair_owned_pr`, not the diff text. Use this same artifact path for head-based repairs and rebuilds on an exact base. The workflow scans this file before the guarded repair job can apply it.
 
