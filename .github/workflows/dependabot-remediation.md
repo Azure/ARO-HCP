@@ -159,6 +159,7 @@ steps:
 
 post-steps:
   - name: Check repair artifact
+    if: always()
     run: |
       set -euo pipefail
       # The compiler includes aw-*.patch in the agent artifact and detection inputs.
