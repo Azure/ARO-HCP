@@ -48,6 +48,8 @@ const CreateBillingDocControllerName = "CreateBillingDoc"
 
 // NewCreateBillingDocController creates a controller that ensures a billing document
 // exists for clusters that have a ClusterUID and are in the Succeeded provisioning state.
+// Hosting billing starts at the cluster's systemData.createdAt, including the provisioning
+// interval, with the controller's current time as a fallback when that timestamp is absent.
 func NewCreateBillingDocController(clock utilsclock.PassiveClock, azureLocation string, resourcesDBClient corecosmosstorage.ResourcesDBClient, billingDBClient billingcosmosstorage.BillingDBClient, clusterLister corelisters.ClusterLister, billingLister corelisters.BillingLister) controllerutils.ClusterSyncer {
 	return &createBillingDoc{
 		clock:             clock,
