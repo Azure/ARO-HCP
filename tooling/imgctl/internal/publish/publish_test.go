@@ -1138,3 +1138,34 @@ func TestRetireClosesOwnedProposal(t *testing.T) {
 		t.Fatalf("closed = %v, want [1]", publisher.closed)
 	}
 }
+
+// TestHeldStaleConflictRepublishes covers a held branch whose content is stale and conflicts with the base.
+func TestHeldStaleConflictRepublishes(t *testing.T) {
+	prior := ownedProposal()
+	prior.Labels = []string{"do-not-merge/hold"}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, differing: []string{testFile}, conflict: true}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}, receipt: githublib.Receipt{Outcome: "observed"}}
+	releaser := &fakeHoldReleaser{}
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.holdsFor = func(context.Context) (HoldReleaser, error) { return releaser, nil }
+	if err := options.Run(context.Background()); err != nil {
+		t.Fatalf("Run error = %v", err)
+	}
+	if len(git.pushes) != 1 || len(publisher.published) != 1 || len(releaser.requests) != 0 {
+		t.Fatalf("pushes=%v published=%d releases=%d", git.pushes, len(publisher.published), len(releaser.requests))
+	}
+}
+
+// TestHeldStaleCleanStaysHeld covers a held stale branch that still merges cleanly.
+func TestHeldStaleCleanStaysHeld(t *testing.T) {
+	prior := ownedProposal()
+	prior.Labels = []string{"do-not-merge/hold"}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, differing: []string{testFile}}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}, receipt: githublib.Receipt{Outcome: "observed"}}
+	if err := newTestOptions(git, publisher, &bytes.Buffer{}).Run(context.Background()); !errors.Is(err, ErrHeld) {
+		t.Fatalf("Run error = %v, want ErrHeld", err)
+	}
+	if len(git.pushes) != 0 || len(publisher.published) != 0 {
+		t.Fatalf("pushes=%v published=%d", git.pushes, len(publisher.published))
+	}
+}

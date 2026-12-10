@@ -321,7 +321,7 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base
 		fmt.Fprintf(o.log, "publish: cannot compare the branch files (%v), republishing\n", err)
 		return decision{}, nil
 	}
-	if same {
+	if same || held {
 		clean, err := o.git.MergesCleanly(ctx, base, branchTip)
 		if err != nil {
 			fmt.Fprintf(o.log, "publish: cannot check the merge with %s (%v)\n", o.input.Base, err)
@@ -337,7 +337,7 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base
 			} else {
 				fmt.Fprintf(o.log, "publish: %s conflicts with %s, republishing to resolve the conflict\n", o.input.Branch, o.input.Base)
 			}
-			return decision{sameFiles: true}, nil
+			return decision{sameFiles: same}, nil
 		}
 	}
 	if held {
