@@ -46,7 +46,6 @@ func newTestNameSet(t *testing.T, load func(context.Context) ([]string, error)) 
 	set := newNameSet(100, 15*time.Minute)
 	set.load = load
 	set.now = func() time.Time { return now }
-	set.claimed.now = set.now
 	return set, &now
 }
 

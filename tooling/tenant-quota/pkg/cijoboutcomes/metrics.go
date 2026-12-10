@@ -39,7 +39,7 @@ func (w *Writer) RegisterMetrics(registerer prometheus.Registerer) {
 		name string
 		size func() int
 	}{
-		{"batches", w.batches.size},
+		{"batches", w.batches.Size},
 	} {
 		registerer.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Name: "ci_job_outcomes_cache_size", Help: "Unexpired cache entries.", ConstLabels: prometheus.Labels{"cache": cache.name},

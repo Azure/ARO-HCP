@@ -31,6 +31,7 @@ import (
 	"github.com/Azure/ARO-HCP/internal/utils"
 	buildversion "github.com/Azure/ARO-HCP/internal/version"
 	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/config"
+	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/submissioncache"
 )
 
 const (
@@ -54,7 +55,7 @@ type Controller struct {
 	client          *http.Client
 	queue           workqueue.TypedRateLimitingInterface[string]
 	metrics         controllerMetrics
-	batches         *submissionCache
+	batches         *submissioncache.Cache[string, struct{}]
 	now             func() time.Time
 	retryDelay      time.Duration
 	maxRetryDelay   time.Duration
@@ -90,11 +91,13 @@ func NewController(cfg *config.Config, logger *slog.Logger) *Controller {
 		queue: workqueue.NewTypedRateLimitingQueueWithConfig(
 			workqueue.NewTypedItemExponentialFailureRateLimiter[string](time.Second, 5*time.Minute),
 			workqueue.TypedRateLimitingQueueConfig[string]{Name: ControllerName}),
-		metrics: newControllerMetrics(), batches: newSubmissionCache(cfg.CIFailurePatterns.GetCacheSize(), cfg.CIFailurePatterns.GetCacheTTL()),
-		now: time.Now, retryDelay: 5 * time.Second, maxRetryDelay: 2 * time.Minute,
+		metrics: newControllerMetrics(),
+		now:     time.Now, retryDelay: 5 * time.Second, maxRetryDelay: 2 * time.Minute,
 		initializeDelay: 5 * time.Second, sweepPoll: 5 * time.Second,
 		pendingAttempts: map[string]int{}, sweepDone: make(chan struct{}, 1), coverageFallback: coverageFallbackInterval,
 	}
+	// Read the clock when used, so that replacing c.now (as tests do) is followed.
+	c.batches = submissioncache.New[string, struct{}](cfg.CIFailurePatterns.GetCacheSize(), cfg.CIFailurePatterns.GetCacheTTL(), func() time.Time { return c.now() })
 	c.initialize = c.initializeKusto
 	return c
 }

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package cijoboutcomes
+package submissioncache
 
 import (
 	"testing"
@@ -23,25 +23,48 @@ import (
 
 func TestCacheCapacityTTLAndNonSliding(t *testing.T) {
 	now := time.Now()
-	c := newTTLCache[string, string](2, 15*time.Minute)
-	c.now = func() time.Time { return now }
-	c.put("a", "original")
+	c := New[string, string](2, 15*time.Minute, func() time.Time { return now })
+	c.Put("a", "original")
 	now = now.Add(time.Minute)
-	c.put("b", "second")
+	c.Put("b", "second")
 	now = now.Add(13 * time.Minute)
-	value, ok := c.get("a")
+	value, ok := c.Get("a")
 	require.True(t, ok)
 	require.Equal(t, "original", value)
-	c.put("a", "replacement")
+	c.Put("a", "replacement")
 	now = now.Add(time.Minute)
-	_, ok = c.get("a")
+	_, ok = c.Get("a")
 	require.False(t, ok, "neither reads nor duplicate puts extend TTL")
-	require.Equal(t, 1, c.size())
-	c.put("c", "third")
-	c.put("d", "fourth")
-	_, ok = c.get("b")
+	require.Equal(t, 1, c.Size())
+	c.Put("c", "third")
+	c.Put("d", "fourth")
+	_, ok = c.Get("b")
 	require.False(t, ok, "oldest entry is evictable even before expiry")
-	require.Equal(t, 2, c.size())
+	require.Equal(t, 2, c.Size())
 	now = now.Add(15 * time.Minute)
-	require.Zero(t, c.size())
+	require.Zero(t, c.Size())
+}
+
+func TestRemoveReleasesEntryEarly(t *testing.T) {
+	now := time.Now()
+	c := New[string, struct{}](2, time.Hour, func() time.Time { return now })
+	c.Put("a", struct{}{})
+	c.Remove("a")
+	c.Remove("missing")
+	_, ok := c.Get("a")
+	require.False(t, ok)
+	c.Put("a", struct{}{})
+	_, ok = c.Get("a")
+	require.True(t, ok, "a released key can be claimed again")
+	require.Equal(t, 1, c.Size())
+}
+
+func TestNonPositiveCapacityDisablesCaching(t *testing.T) {
+	for _, capacity := range []int{0, -1} {
+		c := New[string, struct{}](capacity, time.Hour, time.Now)
+		c.Put("a", struct{}{})
+		_, ok := c.Get("a")
+		require.False(t, ok)
+		require.Zero(t, c.Size())
+	}
 }
