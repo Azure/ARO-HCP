@@ -157,6 +157,22 @@ steps:
       rm -f open-pull-requests.base.json
       echo "Fetched $(jq length dependabot-alerts.json) open alerts and $(jq length open-pull-requests.json) owned security PRs"
 
+post-steps:
+  - name: Check repair artifact
+    if: always()
+    run: |
+      set -euo pipefail
+      # The compiler includes aw-*.patch in the agent artifact and detection inputs.
+      patch=/tmp/gh-aw/aw-owned-pr-repair.patch
+      if [[ ! -e "$patch" && ! -L "$patch" ]]; then exit 0; fi
+      if [[ ! -f "$patch" || -L "$patch" || ! -s "$patch" ]] || (( $(wc -c < "$patch") > 2097152 )); then
+        # The unconditional agent artifact upload must not pick up a rejected path.
+        quarantine=$(mktemp -d "$RUNNER_TEMP/rejected-repair.XXXXXX")
+        mv -T -- "$patch" "$quarantine/patch"
+        echo "::error::Repair patch must be a nonempty regular file no larger than 2 MiB"
+        exit 1
+      fi
+
 # PR creation is scoped here, not by the frontmatter permissions above. These writes are
 # NOT performed with the org-billed GITHUB_TOKEN; they use a GitHub App installation token
 # minted for the safe-outputs job (see below).
@@ -249,7 +265,7 @@ safe-outputs:
       description: Apply a verified dependency repair to one owned agentic Dependabot PR (max 1 per run)
       max: 1                                # one full rebuild per run; extra repairs are dropped
       runs-on: ubuntu-latest
-      if: needs.detection.result == 'success'
+      if: needs.detection.result == 'success' && needs.detection.outputs.run_detection == 'true' && needs.detection.outputs.detection_success == 'true'
       inputs:
         pull_request_number:
           description: Number of the owned PR to repair
@@ -259,8 +275,8 @@ safe-outputs:
           description: Current 40-character head SHA from the PR inventory
           required: true
           type: string
-        patch:
-          description: Unified diff against expected_head_sha, or against expected_base_sha to rebuild a conflicted PR on main
+        patch_sha256:
+          description: SHA-256 of the fixed-name repair artifact, a unified diff against the expected head or rebuild base
           required: true
           type: string
         expected_base_sha:
@@ -304,7 +320,7 @@ safe-outputs:
                 (.pull_request_number | type == "string" and test("^[1-9][0-9]*$")) and
                 (.expected_head_sha | type == "string" and test("^[0-9a-fA-F]{40}$")) and
                 ((.expected_base_sha == null) or (.expected_base_sha | type == "string" and test("^[0-9a-fA-F]{40}$"))) and
-                (.patch | type == "string" and length > 0 and (contains("\u0000") | not))
+                (.patch_sha256 | type == "string" and test("^[a-f0-9]{64}$"))
               ) and
               all($repairs[];
                 .pull_request_number as $n |
@@ -319,10 +335,15 @@ safe-outputs:
             fi
             n=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .pull_request_number' "$GH_AW_AGENT_OUTPUT")
             sha=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .expected_head_sha' "$GH_AW_AGENT_OUTPUT")
-            patch="$RUNNER_TEMP/owned-pr-repair.patch"
-            jq -r '.items[] | select(.type == "repair_owned_pr") | .patch' "$GH_AW_AGENT_OUTPUT" > "$patch"
-            if (( $(wc -c < "$patch") > 2097152 )); then
-              echo "Repair patch exceeds 2 MiB" >&2
+            patch="$(dirname "$GH_AW_AGENT_OUTPUT")/aw-owned-pr-repair.patch"
+            digest=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .patch_sha256' "$GH_AW_AGENT_OUTPUT")
+            if [[ ! -f "$patch" || -L "$patch" || ! -s "$patch" ]] || (( $(wc -c < "$patch") > 2097152 )); then
+              echo "Repair patch must be a nonempty regular file no larger than 2 MiB" >&2
+              exit 1
+            fi
+            printf '%s  %s\n' "$digest" "$patch" | sha256sum --check --status
+            if ! LC_ALL=C tr -d '\000' < "$patch" | cmp -s "$patch" -; then
+              echo "Repair patch cannot contain NUL bytes" >&2
               exit 1
             fi
             if grep -q '^GIT binary patch' "$patch"; then
@@ -603,13 +624,15 @@ A `needs-rebase` label on an obsolete PR is not a reason to update-branch.
 
 - **Passing or pending checks**: keep the existing PR; wait for outstanding checks and human approvals. If a check is pending or its evidence is missing, never call the PR healthy or replace it on speculation. If an actionable review thread identifies an incomplete dependency fix, address it as described below.
 - **Behind base**: for an owned, still-needed PR with no conflicting dependency change, request `reconcile_owned_pr` with `pull_request_number`, `expected_head_sha`, and `action: update-branch`. The guarded output merges current `main` into that PR branch after rechecking ownership and SHA; check the new SHA and CI on a later run. It cannot resolve conflicts or change dependency files. Do not request repeated updates for a PR already waiting on CI at its current SHA. Do not update-branch a superseded PR.
-- **Failing CI or merge conflict**: follow the failed check's URL and the PR diff to identify the cause. Compare the same job on `main` and other PRs before calling a failure transient. A failed E2E test is not evidence of a transient failure: diagnose its logs and compare with a passing run of the same job before requesting a retest. If a failure is proven transient, request `reconcile_owned_pr` with `pull_request_number`, `expected_head_sha`, `action: retest`, and a short evidence sentence in `body` with both the current failed-check URL and a comparison-run URL (no slash commands); the guarded job enforces a 24-hour cooldown and appends `/retest-required`. Verify a new check starts on a later run. If the failure is fleet-wide or reproducible, report it instead of blindly retesting. If the fix is incomplete, repair the existing owned PR with `repair_owned_pr`: check out its exact head, run the workspace ritual and tests, and pass a unified `git diff` against that head as `patch` with its PR number and `expected_head_sha`. If the PR has a genuine merge conflict (`DIRTY`), reconstruct the **full dependency change** on freshly fetched `main`, rerun dependency generation and tests, and pass a unified diff against that exact `main` SHA with `expected_base_sha` as well as `expected_head_sha`. This rebuilds the same owned PR branch; it does not create a replacement. The guarded job checks ownership, both heads, patch paths, and an atomic force-with-lease before pushing. It permits TypeSpec tooling (`api/Makefile`) and generated SDK metadata only with an `api/package.json` update; regenerate generated Go files with `make -C api models testsdk`, never edit them manually. Keep the patch under 2 MiB and limited to existing files. Do not request both repair and reconciliation for the same PR. On the next run verify the new head and CI. If regeneration, the size limit, or a changed head prevents safe repair, report a blocker instead of opening a replacement.
+- **Failing CI or merge conflict**: follow the failed check's URL and the PR diff to identify the cause. Compare the same job on `main` and other PRs before calling a failure transient. A failed E2E test is not evidence of a transient failure: diagnose its logs and compare with a passing run of the same job before requesting a retest. If proven transient, request `reconcile_owned_pr` with `pull_request_number`, `expected_head_sha`, `action: retest`, and a short evidence sentence in `body` with the failed-check and comparison-run URLs (no slash commands). The guarded job enforces a 24-hour cooldown and appends `/retest-required`. Verify a new check starts on a later run. For an incomplete fix, validate a repair against the exact PR head and submit it using the artifact instructions below, with the PR number and `expected_head_sha`. For a genuine merge conflict (`DIRTY`), reconstruct the full dependency change on current `main`, rerun generation and tests, and submit the artifact diff against that exact `main` SHA as `expected_base_sha`, also providing `expected_head_sha`. The guarded job checks ownership, both heads, patch paths, and an atomic force-with-lease before pushing to the existing branch. It permits TypeSpec tooling (`api/Makefile`) and generated SDK metadata only with an `api/package.json` update; regenerate generated Go files with `make -C api models testsdk`, never edit them manually. Limit the patch to existing files. Do not request both repair and reconciliation for the same PR. On the next run verify the new head and CI. If regeneration, the size limit, or a changed head prevents safe repair, report a blocker instead of opening a replacement.
 - **Review feedback**: act only on an unresolved thread about a missing or incorrect dependency fix (section 5b). Do not dismiss or resolve threads on behalf of a reviewer. If review approval is missing, leave it for a human.
 - **No open alert**: do not infer the PR is obsolete just from the alert disappearing. Inspect its actual changes and whether they still provide a needed dependency fix. Never open a replacement solely for an orphaned PR. If the change is proven unnecessary on `main`, request `reconcile_owned_pr` with `pull_request_number`, `expected_head_sha`, `action: close`, and the evidence in `body` (no slash commands); the guarded job appends `/close`. For a superseded PR, request closure only after verifying the replacement is merged and covers the same fixes. Do not rebase or repair that superseded PR. On the next run verify Prow actually closed the PR; never use the GitHub PR-state API or a closing keyword.
 
 Do not use `push_to_pull_request_branch` here: this is a scheduled or manual run with no triggering PR, so that output cannot reliably push to an arbitrary existing head. Use the guarded `repair_owned_pr` job instead. If no safe automated change is justified, report the blocker with its PR and evidence rather than opening another PR.
 
 For a reproducible failure caused by the dependency change, use the inventory's `repair_ref` and verify that it resolves to the recorded `sha` before creating a detached worktree for the repair. The runner stages that ref before the sandbox starts; do not fetch it from inside the sandbox. If the ref is missing or differs, leave the PR unchanged. Validate the fix in that worktree and submit a patch against that exact head through `repair_owned_pr`. A separate pending check does not make a confirmed deterministic failure transient.
+
+Write the unified diff to `/tmp/gh-aw/aw-owned-pr-repair.patch` (maximum 2 MiB). Pass its lowercase `sha256sum` digest as `patch_sha256` to `repair_owned_pr`, not the diff text. Use this same artifact path for head-based repairs and rebuilds on an exact base. The workflow scans this file before the guarded repair job can apply it.
 
 ## 2. Group the alerts
 
