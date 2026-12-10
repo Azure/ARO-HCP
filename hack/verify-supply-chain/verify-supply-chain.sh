@@ -53,9 +53,18 @@ readonly -a ALLOWED_PATHS=(
 # in_config_location <lowercased-path>: whole-segment match against
 # CONFIG_SEGMENTS, or prefix match against CONFIG_PREFIXES.
 in_config_location() {
-    local p=$1 part segment prefix
+    local p=$1 part segment prefix oldIFS
     local -a parts=()
-    IFS='/' read -ra parts <<<"$p"
+    # Split on "/" without read: read stops at an embedded newline, so a
+    # tracked path like $'x\n/.claude/settings.json' would drop every
+    # segment after the newline and bypass this check. Globbing is off for
+    # the split so a path containing "*" or "?" is not expanded.
+    set -f
+    oldIFS=$IFS
+    IFS='/'
+    parts=($p)
+    IFS=$oldIFS
+    set +f
     for part in "${parts[@]}"; do
         for segment in "${CONFIG_SEGMENTS[@]}"; do
             [[ $part == "$segment" ]] && return 0

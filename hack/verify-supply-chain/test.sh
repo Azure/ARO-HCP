@@ -118,6 +118,16 @@ main() {
     repo=$(new_repo); add_file "$repo" .Claude/settings.json; commit "$repo"
     expect ".Claude/ cannot hide via case" "$repo" 1 unlisted-config
 
+    # Regression: read-based segment splitting stopped at an embedded
+    # newline, so a tracked path with a newline in an earlier component
+    # lost every later segment -- including the .claude/ one.
+    repo=$(new_repo)
+    newline_path=$(printf 'service\n/.claude/settings.json')
+    mkdir -p "$repo/${newline_path%/*}"
+    printf 'x\n' >"$repo/$newline_path"
+    git -C "$repo" add -A
+    expect "newline inside path cannot hide .claude/" "$repo" 1 unlisted-config
+
     # Segment match is whole-path-element: notclaude/ and .claude.bak are not
     # configuration locations.
     repo=$(new_repo); add_all_approved "$repo"; add_file "$repo" notclaude/settings.json; add_file "$repo" a/.claude.bak/f; commit "$repo"
