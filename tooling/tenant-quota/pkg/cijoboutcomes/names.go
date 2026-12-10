@@ -18,6 +18,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/submissioncache"
 )
 
 // nameSet decides which test names a run still has to write.
@@ -47,7 +49,7 @@ type nameSet struct {
 	load    func(context.Context) ([]string, error)
 	ttl     time.Duration
 	now     func() time.Time
-	claimed *ttlCache[string, struct{}]
+	claimed *submissioncache.Cache[string, struct{}]
 
 	mu          sync.Mutex
 	known       map[string]struct{}
@@ -55,12 +57,14 @@ type nameSet struct {
 }
 
 func newNameSet(capacity int, ttl time.Duration) *nameSet {
-	return &nameSet{
-		ttl:     ttl,
-		now:     time.Now,
-		claimed: newTTLCache[string, struct{}](capacity, ttl),
-		known:   map[string]struct{}{},
+	s := &nameSet{
+		ttl:   ttl,
+		now:   time.Now,
+		known: map[string]struct{}{},
 	}
+	// Read the clock when used, so that replacing s.now (as tests do) is followed.
+	s.claimed = submissioncache.New[string, struct{}](capacity, ttl, func() time.Time { return s.now() })
+	return s
 }
 
 // unwritten returns the names whose rows are not already in the table, in the
@@ -86,10 +90,10 @@ func (s *nameSet) unwritten(ctx context.Context, names []ciTestName) ([]ciTestNa
 		if _, written := s.known[name.TestID]; written {
 			continue
 		}
-		if _, claimed := s.claimed.get(name.TestID); claimed {
+		if _, claimed := s.claimed.Get(name.TestID); claimed {
 			continue
 		}
-		s.claimed.put(name.TestID, struct{}{})
+		s.claimed.Put(name.TestID, struct{}{})
 		out = append(out, name)
 	}
 	return out, nil
@@ -136,6 +140,6 @@ func (s *nameSet) refresh(ctx context.Context) error {
 // the next pass retries those names instead of waiting out the TTL.
 func (s *nameSet) release(names []ciTestName) {
 	for _, name := range names {
-		s.claimed.remove(name.TestID)
+		s.claimed.Remove(name.TestID)
 	}
 }

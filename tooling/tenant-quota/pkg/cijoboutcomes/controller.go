@@ -32,6 +32,7 @@ import (
 	"github.com/Azure/ARO-HCP/internal/utils"
 	"github.com/Azure/ARO-HCP/tooling/hcpctl/pkg/snapshot"
 	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/config"
+	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/submissioncache"
 )
 
 const CIJobOutcomesControllerName = "ci-job-outcomes"
@@ -49,7 +50,7 @@ type Writer struct {
 	client                  *http.Client
 	gcs                     *GCSClient
 	queue, discoveryQueue   workqueue.TypedRateLimitingInterface[JobURI]
-	batches                 *ttlCache[string, struct{}]
+	batches                 *submissioncache.Cache[string, struct{}]
 	names                   *nameSet
 	metrics                 writerMetrics
 	lastRepair              map[string]time.Time // discovery goroutine only, keyed by listing prefix
@@ -89,16 +90,23 @@ func NewWriter(cfg *config.Config, logger *slog.Logger) *Writer {
 		discoveryLogger: base.WithValues(utils.LogValues{}.AddControllerName(CIJobDiscoveryControllerName)...),
 		client:          &http.Client{Timeout: 2 * time.Minute},
 		queue:           newQueue(CIJobOutcomesControllerName), discoveryQueue: newQueue(CIJobDiscoveryControllerName),
-		batches: newTTLCache[string, struct{}](cfg.CIJobOutcomes.GetCacheSize(), cfg.CIJobOutcomes.GetCacheTTL()),
 		names:   newNameSet(cfg.CIJobOutcomes.GetCacheSize(), cfg.CIJobOutcomes.GetCacheTTL()),
 		metrics: newWriterMetrics(), lastRepair: map[string]time.Time{}, now: time.Now,
 		completion: fetchProwCompletion, jobDetail: fetchJobOutcomeDetail,
 		e2eRows: fetchE2ERows, observabilityRows: fetchObservabilityRows, rpProvisionRows: fetchRPProvisionRows, rpUpgradeRows: fetchRPUpgradeRows,
 	}
+	w.batches = w.newBatchCache()
 	w.gcs = &GCSClient{Client: w.client, Bucket: cfg.CIJobOutcomes.GCSBucket, JobFilter: cfg.CIJobOutcomes.JobFilter}
 	w.initialize = w.initializeKusto
 	w.initializeReadOnly = func(ctx context.Context) error { return w.initializeKustoClients(ctx, false) }
 	return w
+}
+
+// newBatchCache builds the accepted-submission cache on the writer's clock, read
+// when used so that replacing w.now (as tests do) is followed.
+func (w *Writer) newBatchCache() *submissioncache.Cache[string, struct{}] {
+	settings := w.config.CIJobOutcomes
+	return submissioncache.New[string, struct{}](settings.GetCacheSize(), settings.GetCacheTTL(), func() time.Time { return w.now() })
 }
 
 // Start joins both controllers before closing their shared clients.
@@ -172,7 +180,7 @@ func (w *Writer) processNextDiscovery(ctx context.Context) bool {
 		}
 		// Acceptance is not visibility. After cache expiry, reconcile checks the
 		// live row and either finishes or resubmits failed asynchronous ingestion.
-		if _, accepted := w.batches.get(discoveryTag(uri)); accepted {
+		if _, accepted := w.batches.Get(discoveryTag(uri)); accepted {
 			return w.config.CIJobOutcomes.GetInterval(), nil
 		}
 		return 0, nil
@@ -297,7 +305,7 @@ func (w *Writer) reconcileDiscovery(ctx context.Context, uri JobURI) error {
 		return fmt.Errorf("noncanonical job URI %q", uri)
 	}
 	tag := discoveryTag(uri)
-	if _, accepted := w.batches.get(tag); accepted {
+	if _, accepted := w.batches.Get(tag); accepted {
 		w.metrics.cacheHits.WithLabelValues("batches").Inc()
 		return nil
 	}
@@ -310,7 +318,7 @@ func (w *Writer) reconcileDiscovery(ctx context.Context, uri JobURI) error {
 		return err
 	}
 	w.metrics.submissions.WithLabelValues(string(discoveredBatch), "accepted").Inc()
-	w.batches.put(tag, struct{}{})
+	w.batches.Put(tag, struct{}{})
 	return nil
 }
 
@@ -387,7 +395,7 @@ func (w *Writer) reconcile(ctx context.Context, uri JobURI) (time.Duration, erro
 		if exists {
 			handled[kind] = true
 			w.reportBatch(kind, id, "existing", 0, nil, nil)
-		} else if _, accepted := w.batches.get(kind.tag(id)); accepted {
+		} else if _, accepted := w.batches.Get(kind.tag(id)); accepted {
 			w.metrics.cacheHits.WithLabelValues("batches").Inc()
 			w.reportBatch(kind, id, "pending", 0, nil, nil)
 		} else {
@@ -502,6 +510,6 @@ func submitBatch[T any](ctx context.Context, w *Writer, kind batchKind, id Build
 		return fmt.Errorf("submit %s: %w", kind, err)
 	}
 	w.reportBatch(kind, id, "submitted", len(rows), nil, nil)
-	w.batches.put(kind.tag(id), struct{}{})
+	w.batches.Put(kind.tag(id), struct{}{})
 	return nil
 }
