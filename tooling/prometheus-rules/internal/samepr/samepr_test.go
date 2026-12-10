@@ -198,6 +198,15 @@ func TestRun(t *testing.T) {
 		},
 		want: []string{"PASS (1 alerts checked, 1 record/metric names added in PR)"},
 	}, {
+		name: "a new metric that a base recording rule name contains is new",
+		base: map[string]string{unusedFile: ruleFile(recordRule("frontend_errors:rate5m", "sum(rate(frontend_errors_total[5m]))"))},
+		head: map[string]string{
+			goFile:     baseTree[goFile] + "const frontendErrors = \"frontend_errors\"\n",
+			alertsFile: ruleFile(existingAlert, alertRule("FrontendErrors", "rate(frontend_errors[5m]) > 1")),
+		},
+		wantErr: "1 alert(s)",
+		want:    []string{`alert "FrontendErrors"`, `uses "frontend_errors"`, split},
+	}, {
 		name: "recording rule and alert in a testdata fixture are ignored",
 		head: map[string]string{
 			"tooling/prometheus-rules/testdata/alerts/testing-prometheusRule.yaml": ruleFile(
@@ -585,7 +594,9 @@ func matches(file string, pathspecs []string) bool {
 }
 
 func containsWord(content, word string) bool {
-	return regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(word) + `($|[^A-Za-z0-9_])`).MatchString(content)
+	// ':' counts as part of a name, as in existingAtBase: foo inside foo:bar
+	// is not a whole-word occurrence of foo.
+	return regexp.MustCompile(`(^|[^A-Za-z0-9_:])` + regexp.QuoteMeta(word) + `($|[^A-Za-z0-9_:])`).MatchString(content)
 }
 
 // gitTest runs git commands and writes files in a throwaway repository.

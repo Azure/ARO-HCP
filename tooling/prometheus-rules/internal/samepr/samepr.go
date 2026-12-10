@@ -586,12 +586,20 @@ func existingAtBase(git Git, base string, names []string) (map[string]bool, erro
 	// pattern on every line). Names only contain [A-Za-z0-9_:]: nothing to escape.
 	slices.Sort(names)
 	pattern := strings.Join(slices.Compact(names), "|")
-	out, err := grep(git, "-I", "-h", "-o", "-w", "-E", pattern, base, "--", ":/")
+	// git grep -w does not treat ':' as part of a word, so a plain -w search
+	// would find the new metric frontend_errors inside a base recording rule
+	// such as frontend_errors:rate5m. Grep for any occurrence and check the
+	// word boundary here, where ':' counts as part of a name.
+	out, err := grep(git, "-I", "-h", "-E", pattern, base, "--", ":/")
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range strings.Fields(out) {
-		found[name] = true
+	boundary := `(?:^|[^A-Za-z0-9_:])(` + pattern + `)(?:[^A-Za-z0-9_:]|$)`
+	re := regexp.MustCompile(boundary)
+	for _, line := range strings.Split(out, "\n") {
+		for _, m := range re.FindAllStringSubmatch(line, -1) {
+			found[m[1]] = true
+		}
 	}
 	return found, nil
 }
