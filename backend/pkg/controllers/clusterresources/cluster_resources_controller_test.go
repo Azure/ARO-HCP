@@ -1783,6 +1783,32 @@ func TestOverlayDesiredHostedClusterVersion(t *testing.T) {
 	c := &clusterResourcesController{}
 	ctx := utils.ContextWithLogger(context.Background(), logr.Discard())
 
+	t.Run("projects the previous accepted release and channel while the next minor is pending", func(t *testing.T) {
+		hc := newHostedCluster()
+		require.NoError(t, unstructured.SetNestedField(hc.Object, "stable-4.20", "spec", "channel"))
+		desired := &hsv1beta1.HostedCluster{Spec: hsv1beta1.HostedClusterSpec{
+			Release: hsv1beta1.Release{Image: releaseImage},
+			Channel: "stable-4.19",
+		}}
+		serviceProviderCluster := newSPC(desired)
+		acceptedMinor := "4.19"
+		requestedRelease := semver.MustParse("4.20.1")
+		serviceProviderCluster.Spec.ControlPlaneVersion.AcceptedMinorVersion = &acceptedMinor
+		serviceProviderCluster.Spec.ControlPlaneVersion.DesiredVersion = &requestedRelease
+		ready, err := c.overlayDesiredHostedClusterVersion(ctx, hc, serviceProviderCluster)
+		require.NoError(t, err)
+		require.True(t, ready)
+		channel, found, err := unstructured.NestedString(hc.Object, "spec", "channel")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, "stable-4.19", channel)
+		image, found, err := unstructured.NestedString(hc.Object, "spec", "release", "image")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, releaseImage, image)
+		assert.Equal(t, releaseImage, hc.GetAnnotations()[hsv1beta1.ForceUpgradeToAnnotation])
+	})
+
 	t.Run("not ready when DesiredHostedCluster is nil", func(t *testing.T) {
 		hc := newHostedCluster()
 		origImg, _, _ := unstructured.NestedString(hc.Object, "spec", "release", "image")

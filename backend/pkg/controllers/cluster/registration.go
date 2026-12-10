@@ -452,6 +452,11 @@ func instantiateControlPlaneActiveVersionsController(controllerContext controlle
 	), nil
 }
 
+func instantiateAcceptControlPlaneMinorVersionController(ctx controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
+	_, rolloutLister := ctx.FleetInformers.ControlPlaneVersionRollouts()
+	return clusterversion.NewAcceptControlPlaneMinorVersionController(ctx.ResourcesDBClient, ctx.BackendInformers, ctx.UnionKubeApplierInformers, rolloutLister), nil
+}
+
 func registerTriggerControlPlaneUpgradeController() controllerconfig.ControllerRegistration {
 	return controllerconfig.ControllerRegistration{
 		Workers:     20,
@@ -1434,6 +1439,10 @@ func Register(registry map[string]controllerconfig.ControllerRegistration) {
 	registry[strings.ToLower(clusterversion.ControlPlaneActiveVersionsControllerName)] = registerControlPlaneActiveVersionsController()
 
 	registry[strings.ToLower(clusterversion.TriggerControlPlaneUpgradeControllerName)] = registerTriggerControlPlaneUpgradeController()
+	registry[strings.ToLower(clusterversion.AcceptControlPlaneMinorVersionControllerName)] = controllerconfig.ControllerRegistration{
+		Workers:     20,
+		Instantiate: controllerconfig.WithCacheSyncs(instantiateAcceptControlPlaneMinorVersionController, true),
+	}
 	registry[strings.ToLower(clusterproperties.ClusterBaseDomainPrefixSyncControllerName)] = registerClusterBaseDomainPrefixSyncController()
 	registry[strings.ToLower(clusterproperties.ClusterPropertiesSyncControllerName)] = registerClusterPropertiesSyncController()
 	registry[strings.ToLower(clusterhostedcluster.ActualHostedClusterControllerName)] = registerActualHostedClusterController()

@@ -143,6 +143,11 @@ func (s *hostedClusterReleaseImagesManagementSyncer) SyncOnce(ctx context.Contex
 	if desiredVersion == nil {
 		return nil
 	}
+	acceptedMinor := spc.Spec.ControlPlaneVersion.AcceptedMinorVersion
+	desiredMinor := fmt.Sprintf("%d.%d", desiredVersion.Major, desiredVersion.Minor)
+	if acceptedMinor == nil || *acceptedMinor != desiredMinor {
+		return nil // Preserve the previous release, channel, and force annotation.
+	}
 
 	channelGroup := cluster.CustomerProperties.Version.ChannelGroup
 	if len(channelGroup) == 0 {
@@ -224,6 +229,11 @@ func (s *hostedClusterReleaseImagesManagementSyncer) SyncOnce(ctx context.Contex
 		}
 	}
 	desiredHostedCluster.Spec.Release.Image = releaseImage
+	if channelGroup == metadataapi.ChannelGroupNightly {
+		desiredHostedCluster.Spec.Channel = ""
+	} else {
+		desiredHostedCluster.Spec.Channel = cincinnatiChannel
+	}
 
 	annotations := desiredHostedCluster.GetAnnotations()
 	if annotations == nil {
