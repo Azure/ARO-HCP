@@ -85,6 +85,13 @@ var _ = Describe("Customer", func() {
 				// several specs.
 				resourceHealthAvailableTimeout = 45 * time.Minute
 				resourceHealthPollInterval     = time.Minute
+
+				// nodeReadinessPollTimeout caps how long we wait for the kubelet
+				// to register and report the node Ready after the ARM node pool
+				// operation succeeds. The ARM wait covers only the control-plane
+				// side; kubelet registration takes additional time.
+				nodeReadinessPollTimeout    = 10 * time.Minute
+				nodeReadinessPollInterval   = 30 * time.Second
 			)
 
 			tc := framework.NewTestContext()
@@ -153,10 +160,11 @@ var _ = Describe("Customer", func() {
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to get admin REST config for cluster %q", customerClusterName)
 
-			err = verifiers.VerifyHCPCluster(ctx, adminRESTConfig,
-				verifiers.VerifyNodePoolReadyAndSchedulableNodeCount(customerNodePoolName, nodePoolReplicas),
-			)
-			Expect(err).NotTo(HaveOccurred(), "failed to verify the node pool has %d ready node", nodePoolReplicas)
+			Eventually(func() error {
+				return verifiers.VerifyNodePoolReadyAndSchedulableNodeCount(customerNodePoolName, nodePoolReplicas).Verify(ctx, adminRESTConfig)
+			}).WithContext(ctx).WithTimeout(nodeReadinessPollTimeout).WithPolling(nodeReadinessPollInterval).Should(Succeed(),
+				"node pool %q never reached %d ready and schedulable node(s)", customerNodePoolName, nodePoolReplicas)
+			nodeReadyAt := time.Now()
 
 			By("resolving the cluster ARM resource ID")
 			clusterResp, err := framework.GetHCPCluster20261001(ctx, hcpClient, *resourceGroup.Name, customerClusterName)
@@ -186,6 +194,14 @@ var _ = Describe("Customer", func() {
 					if framework.IsPermanentConfigError(err) {
 						return StopTrying(fmt.Sprintf("Azure Resource Health is not usable for %s", resourceID)).Wrap(err)
 					}
+					// Delta-only logging: emit a line on first error and on each
+					// change, so the waiting phase is visible in the job log even
+					// before Resource Health starts answering.
+					observed := fmt.Sprintf("no availability status yet: %v", err)
+					if observed != lastObserved {
+						GinkgoLogr.Info("resource health observed", "resourceID", resourceID, "status", observed)
+						lastObserved = observed
+					}
 					g.Expect(err).NotTo(HaveOccurred(), "failed to read Azure Resource Health for %s", resourceID)
 				}
 
@@ -202,11 +218,20 @@ var _ = Describe("Customer", func() {
 				g.Expect(status.Properties.AvailabilityState).NotTo(BeNil(), "resource health response for %s had nil AvailabilityState", resourceID)
 				g.Expect(*status.Properties.AvailabilityState).To(Equal(armresourcehealth.AvailabilityStateValuesAvailable),
 					"expected Resource Health Available for %s, observed %s", resourceID, observed)
+				// Require a fresh signal: ReportedTime must be non-nil and later
+				// than when the node went Ready, so a stale Available does not mask
+				// a reporting path that stopped updating.
+				g.Expect(status.Properties.ReportedTime).NotTo(BeNil(),
+					"resource health response for %s had nil ReportedTime", resourceID)
+				g.Expect(status.Properties.ReportedTime.After(nodeReadyAt)).To(BeTrue(),
+					"resource health ReportedTime %v is not after node readiness time %v for %s",
+					status.Properties.ReportedTime, nodeReadyAt, resourceID)
 				return nil
-			}).WithTimeout(resourceHealthAvailableTimeout).
-				WithPolling(resourceHealthPollInterval).
+			}).WithPolling(resourceHealthPollInterval).
 				WithContext(healthCtx).
-				Should(Succeed(), "Azure Resource Health never reported Available for %s; last observed %s", resourceID, lastObserved)
+				Should(Succeed(), func() string {
+					return fmt.Sprintf("Azure Resource Health never reported Available for %s; last observed %s", resourceID, lastObserved)
+				})
 
 			GinkgoWriter.Printf("  [OK] resource health Available for %s\n", resourceID)
 		})
