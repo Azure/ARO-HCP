@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/fleetapi"
+	"github.com/Azure/ARO-HCP/internal/utils/apihelpers"
 )
 
 func TestEffectiveExactVersion(t *testing.T) {
@@ -80,15 +81,15 @@ func TestEffectiveExactVersion_PinReactivatesWhenBestRegresses(t *testing.T) {
 	}
 
 	spec.BestExactVersion = version("4.21.7")
-	require.False(t, hasActiveRolloutPin(&spec), "best above until releases the pin")
+	require.False(t, apihelpers.HasActiveControlPlaneRolloutPin(&spec), "best above until releases the pin")
 	require.Equal(t, version("4.21.7"), effectiveExactVersion(&spec))
 	require.Equal(t, version("4.21.3"), spec.PinnedVersion.ExactVersion, "pin remains stored while inactive")
 
 	spec.BestExactVersion = version("4.21.6")
-	require.True(t, hasActiveRolloutPin(&spec), "best equal to until reactivates the stored pin")
+	require.True(t, apihelpers.HasActiveControlPlaneRolloutPin(&spec), "best equal to until reactivates the stored pin")
 	require.Equal(t, version("4.21.3"), effectiveExactVersion(&spec))
 
 	spec.BestExactVersion = version("4.21.5")
-	require.True(t, hasActiveRolloutPin(&spec), "best below until keeps the pin active")
+	require.True(t, apihelpers.HasActiveControlPlaneRolloutPin(&spec), "best below until keeps the pin active")
 	require.Equal(t, version("4.21.3"), effectiveExactVersion(&spec))
 }

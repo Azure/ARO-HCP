@@ -517,6 +517,13 @@ func (c *clusterResourcesController) overlayDesiredHostedClusterVersion(ctx cont
 	if err := unstructured.SetNestedField(hostedCluster.Object, desiredHostedCluster.Spec.Release.Image, "spec", "release", "image"); err != nil {
 		return false, utils.TrackError(fmt.Errorf("setting spec.release.image: %w", err))
 	}
+	// Older desired releases have no stored channel. Keep the base manifest's
+	// channel until the release writer supplies one. Nightly has no channel.
+	if len(desiredHostedCluster.Spec.Channel) > 0 {
+		if err := unstructured.SetNestedField(hostedCluster.Object, desiredHostedCluster.Spec.Channel, "spec", "channel"); err != nil {
+			return false, utils.TrackError(fmt.Errorf("setting spec.channel: %w", err))
+		}
+	}
 
 	annotations := hostedCluster.GetAnnotations()
 	if annotations == nil {
