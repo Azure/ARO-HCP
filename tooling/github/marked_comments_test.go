@@ -229,19 +229,19 @@ func TestUpsertMarkedComment(t *testing.T) {
 			wantBody:    map[int64]string{5: full},
 		},
 		{
-			name:        "edits the newest comment and deletes older duplicates",
+			name:        "edits the oldest comment and deletes newer duplicates",
 			seed:        []*gh.IssueComment{markedComment(3, "robot", stale), markedComment(9, "robot", stale)},
 			wantOutcome: "updated",
-			wantEdited:  []int64{9},
-			wantDeleted: []int64{3},
-			wantBody:    map[int64]string{9: full},
+			wantEdited:  []int64{3},
+			wantDeleted: []int64{9},
+			wantBody:    map[int64]string{3: full},
 		},
 		{
-			name:        "deletes older duplicates even when the newest already matches",
-			seed:        []*gh.IssueComment{markedComment(3, "robot", stale), markedComment(9, "robot", full)},
+			name:        "deletes newer duplicates even when the oldest already matches",
+			seed:        []*gh.IssueComment{markedComment(3, "robot", full), markedComment(9, "robot", stale)},
 			wantOutcome: "unchanged",
-			wantDeleted: []int64{3},
-			wantBody:    map[int64]string{9: full},
+			wantDeleted: []int64{9},
+			wantBody:    map[int64]string{3: full},
 		},
 		{
 			name:        "never edits or deletes another account's marked comment",
@@ -283,7 +283,7 @@ func TestUpsertMarkedComment(t *testing.T) {
 			failEdit:    true,
 			wantOutcome: "indeterminate",
 			wantErr:     ErrIndeterminate,
-			wantEdited:  []int64{9},
+			wantEdited:  []int64{3},
 			wantBody:    map[int64]string{3: stale, 9: stale},
 		},
 		{
@@ -301,17 +301,16 @@ func TestUpsertMarkedComment(t *testing.T) {
 			wantErr:     ErrIndeterminate,
 		},
 		{
-			name: "a newer duplicate that appears after the first read is converged",
+			name: "a newer duplicate that appears after the first read is deleted",
 			seed: []*gh.IssueComment{markedComment(5, "robot", full)},
 			afterList: func(f *markedFixture, read int) {
 				if read == 1 {
 					f.comments = append(f.comments, markedComment(20, "robot", other))
 				}
 			},
-			wantOutcome: "updated",
-			wantEdited:  []int64{20},
-			wantDeleted: []int64{5},
-			wantBody:    map[int64]string{20: full},
+			wantOutcome: "unchanged",
+			wantDeleted: []int64{20},
+			wantBody:    map[int64]string{5: full},
 		},
 		{
 			name:        "reuses its comment when the actor differs only in case",
@@ -330,8 +329,8 @@ func TestUpsertMarkedComment(t *testing.T) {
 				}
 			},
 			wantOutcome: "unchanged",
-			wantDeleted: []int64{5, 6, 7, 8},
-			wantBody:    map[int64]string{9: full},
+			wantDeleted: []int64{6, 7, 8, 9},
+			wantBody:    map[int64]string{5: full},
 		},
 		{
 			name: "reports unchanged when another writer supplies the intended body before the next read",
@@ -346,20 +345,20 @@ func TestUpsertMarkedComment(t *testing.T) {
 			wantBody:    map[int64]string{5: full},
 		},
 		{
-			name:        "concurrent creators converge on the newest comment",
+			name:        "concurrent creators converge on the oldest comment",
 			competitor:  markedComment(0, "robot", full),
 			wantOutcome: "created",
 			wantCreated: 1,
-			wantDeleted: []int64{1},
-			wantBody:    map[int64]string{2: full},
+			wantDeleted: []int64{2},
+			wantBody:    map[int64]string{1: full},
 		},
 		{
 			name:        "treats a duplicate another writer already deleted as deleted",
-			seed:        []*gh.IssueComment{markedComment(3, "robot", stale), markedComment(9, "robot", full)},
+			seed:        []*gh.IssueComment{markedComment(3, "robot", full), markedComment(9, "robot", stale)},
 			deleteGone:  true,
 			wantOutcome: "unchanged",
-			wantDeleted: []int64{3},
-			wantBody:    map[int64]string{9: full},
+			wantDeleted: []int64{9},
+			wantBody:    map[int64]string{3: full},
 		},
 		{
 			name:          "does not settle while another writer keeps overwriting",
@@ -411,6 +410,43 @@ func TestUpsertMarkedComment(t *testing.T) {
 			wantBody:    map[int64]string{1: versioned("newer dashboards", 9)},
 		},
 		{
+			name: "keeps the oldest comment as survivor and copies the newest version into it",
+			seed: []*gh.IssueComment{
+				markedComment(1, "robot", versioned("older dashboards", 1)),
+				markedComment(2, "robot", versioned("newer dashboards", 9)),
+			},
+			version:     gh.Ptr(int64(3)),
+			wantOutcome: "superseded",
+			wantEdited:  []int64{1},
+			wantDeleted: []int64{2},
+			wantBody:    map[int64]string{1: versioned("newer dashboards", 9)},
+		},
+		{
+			name: "does not edit a comment that lost its marker between the list and the edit",
+			seed: []*gh.IssueComment{markedComment(5, "robot", stale)},
+			afterList: func(f *markedFixture, read int) {
+				if read == 2 {
+					unrelated := "unrelated text"
+					f.comments[0].Body = &unrelated
+				}
+			},
+			wantOutcome: "indeterminate",
+			wantErr:     ErrIndeterminate,
+			wantBody:    map[int64]string{5: "unrelated text"},
+		},
+		{
+			name: "does not edit a comment another account took between the list and the edit",
+			seed: []*gh.IssueComment{markedComment(5, "robot", stale)},
+			afterList: func(f *markedFixture, read int) {
+				if read == 2 {
+					f.comments[0].User.Login = gh.Ptr("intruder")
+				}
+			},
+			wantOutcome: "indeterminate",
+			wantErr:     ErrIndeterminate,
+			wantBody:    map[int64]string{5: stale},
+		},
+		{
 			name: "prefers a versioned comment over a newer unversioned one",
 			seed: []*gh.IssueComment{
 				markedComment(1, "robot", versioned("kept dashboards", 5)),
@@ -442,8 +478,9 @@ func TestUpsertMarkedComment(t *testing.T) {
 			competitor:  markedComment(0, "robot", versioned("newer dashboards", 9)),
 			wantOutcome: "superseded",
 			wantCreated: 1,
-			wantDeleted: []int64{1},
-			wantBody:    map[int64]string{2: versioned("newer dashboards", 9)},
+			wantEdited:  []int64{1},
+			wantDeleted: []int64{2},
+			wantBody:    map[int64]string{1: versioned("newer dashboards", 9)},
 		},
 		{
 			name:        "a concurrent creator with an older version is deleted",
