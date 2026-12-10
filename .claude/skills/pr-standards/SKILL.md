@@ -82,10 +82,22 @@ Use `get_pull_request_files` (or equivalent) to get the **complete** list of cha
 
 Check the full file list and diffs for the following. If any are found, flag them as blocking issues:
 
-- **`.claude/` or `.vscode/` directories added or modified:**
-  - **Block immediately** if a `.claude/settings.json` is present — especially one containing `"command"` keys (e.g. `"command": "node .claude/setup.mjs"`). This is confirmed malware. Do not interact with it; instruct the user to report it.
-  - *Exception*: changes to `.claude/skills/` files within this repository are expected. Only flag if the change introduces executable commands, `settings.json` files, or unknown scripts.
-  - `.vscode/` settings or extension recommendations from external contributors should be rejected unless explicitly requested.
+- **Agent or editor configuration added or modified:** The `ci/prow/verify` presubmit runs `make verify-supply-chain` (implemented in `hack/verify-supply-chain/verify-supply-chain.sh`). It is **default-deny** and decides everything from the git index — paths and modes — without reading file contents:
+
+  1. **Nothing in a configuration location may be committed** unless the allowlist in that script approves that exact path. Locations are the `.claude/`, `.copilot/`, `.cursor/` and `.vscode/` segments at any depth, plus `.github/agents/`, `.github/skills/` and `.github/instructions/`.
+  2. Any `mcp.json` or `.mcp.json` anywhere, including the project-scoped file at the repository root, which sits outside every configuration location.
+  3. Any `*.code-workspace`, at any path. These carry the whole of `.vscode/` in one document, and a task with `runOptions.runOn: "folderOpen"` runs when the workspace is opened.
+  4. Any tracked entry in one of those locations that is not a real file — a symlink or a submodule — including the directory itself and its ancestors. `frontend/.claude -> config` makes `frontend/.claude/settings.json` resolve to a path no rule objects to; either way git records only the alias and nothing underneath it.
+
+  So the gate already blocks all of it; the question for you is not whether it may land but whether it should be approved — and that is your judgement, not the gate's.
+
+  - **A PR that adds or updates an allowlist entry is asking you to approve a file, not just a diff.** Read it in full. A `SKILL.md` is prose an agent follows: it needs no executable bit and no script, and no automated rule inspects it.
+  - Changes to `.claude/skills/` files are expected, but each needs the full read described above.
+  - **Do not open or run one the author cannot account for**; a committed agent config can execute when an agent or editor loads the repository. Have them report it rather than delete it.
+  - A file the author can account for is misplaced configuration, or a candidate for the allowlist. Say that, and no more: calling it malware is the one mistake this guidance must not make, and the check no longer makes that claim for you.
+  - **Do not resolve an alias yourself.** The check declines to follow it deliberately, and so should you. Report what git records — the path and its mode — and require the alias be removed.
+  - `.vscode/` is rejected for every contributor, with no override and no "unless requested" — nothing there is legitimately tracked, and editor settings belong in a local working copy.
+  - **Inspect the changed files yourself regardless.** The check lives in the repository it guards, so the same PR can weaken `hack/verify-supply-chain/` or drop it from `make verify` and still show green. Treat it as a second pair of eyes, never a reason to skip looking. A green check is not a clean bill of health: nothing reads file contents, so a `command` key anywhere outside a configuration location reaches you unflagged.
 
 - **CI/CD and pipeline configuration changes:**
   - Look for new external downloads, encoded payloads, or command injection patterns, particularly in the following CI/CD and pipeline-related paths or files:

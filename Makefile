@@ -133,8 +133,12 @@ verify-agentic-maintenance:
 update: deepcopy json-format
 .PHONY: update
 
-verify: verify-deepcopy verify-json-format verify-generate verify-yamlfmt verify-materialize verify-gomega-assertions verify-gomega-cmpdiff verify-mi-containers verify-schema verify-bicep-fixtures verify-tool-versions verify-tool-automation verify-agentic-maintenance verify-image-updater-bundles
+verify: verify-supply-chain verify-deepcopy verify-json-format verify-generate verify-yamlfmt verify-materialize verify-gomega-assertions verify-gomega-cmpdiff verify-mi-containers verify-schema verify-bicep-fixtures verify-tool-versions verify-tool-automation verify-agentic-maintenance verify-image-updater-bundles
 .PHONY: verify
+
+verify-supply-chain:
+	./hack/verify-supply-chain/verify-supply-chain.sh
+.PHONY: verify-supply-chain
 
 verify-image-updater-bundles:
 	go -C tooling/imgctl run . validate --config config.yaml
