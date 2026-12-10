@@ -126,6 +126,18 @@ already-seen baseline, not additional observation targets. Observation does not
 prove that this comment caused the run or that the run passed.
 `indeterminate` requires reconciliation, not blind retries.
 
+`UpsertMarkedComment` keeps one editable comment per marker, for dashboards and
+status comments that must follow a pull request. Its contract is deliberately
+weaker than `PostComment`: the marker is a caller-owned `<!-- name -->` line that
+names no commit, the pull request may be open, closed or merged, and the head is
+neither bound nor compared, so a push during the call is tolerated. It creates the
+comment, edits it when the body changed and deletes older duplicates, and it only
+ever touches comments written by the acting account, so bind the actor with
+`WithActor` for GitHub App tokens. It re-reads the comments afterwards and reports
+`indeterminate` unless exactly one matching comment remains; duplicates left by
+concurrent runs converge on the next call. Use `PostComment` when a comment must
+be tied to one head.
+
 Each action collects one complete eligibility snapshot. Observation reads only PR
 state for hold release, or head-bound statuses/checks with PR identity bookends
 for retests; it does not repeatedly fetch comments, commits and label history.
