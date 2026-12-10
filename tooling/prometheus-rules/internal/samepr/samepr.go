@@ -44,6 +44,8 @@ import (
 const splitMessage = `Please split this PR: add the metric/recording rule first, let it be promoted to PROD, then make the alert or recording rule use it in a follow-up PR.
 See docs/alerts.md "New metrics: use a separate PR".`
 
+const excludeTestdata = ":(exclude,glob)**/testdata/**"
+
 var (
 	// recordRE finds recording rules in hand-written Bicep, which is not parsed.
 	// In rule YAML it only points at the line of a rule read from the parsed file.
@@ -576,7 +578,7 @@ func readRules(git Git, rev, file string) ([]rule, error) {
 	return out, nil
 }
 
-// existingAtBase reports which names occur as a whole word anywhere in the base tree.
+// existingAtBase reports which names occur as complete metric names in the base tree outside testdata.
 func existingAtBase(git Git, base string, names []string) (map[string]bool, error) {
 	found := map[string]bool{}
 	if len(names) == 0 {
@@ -586,19 +588,21 @@ func existingAtBase(git Git, base string, names []string) (map[string]bool, erro
 	// pattern on every line). Names only contain [A-Za-z0-9_:]: nothing to escape.
 	slices.Sort(names)
 	pattern := strings.Join(slices.Compact(names), "|")
-	// git grep -w does not treat ':' as part of a word, so a plain -w search
-	// would find the new metric frontend_errors inside a base recording rule
-	// such as frontend_errors:rate5m. Grep for any occurrence and check the
-	// word boundary here, where ':' counts as part of a name.
-	out, err := grep(git, "-I", "-h", "-E", pattern, base, "--", ":/")
+	out, err := grep(git, "-I", "-h", "-E", pattern, base, "--", ":/", excludeTestdata)
 	if err != nil {
 		return nil, err
 	}
-	boundary := `(?:^|[^A-Za-z0-9_:])(` + pattern + `)(?:[^A-Za-z0-9_:]|$)`
-	re := regexp.MustCompile(boundary)
-	for _, line := range strings.Split(out, "\n") {
-		for _, m := range re.FindAllStringSubmatch(line, -1) {
-			found[m[1]] = true
+	wanted := make(map[string]bool, len(names))
+	for _, name := range names {
+		wanted[name] = true
+	}
+	// Keep ':' inside a metric name and split at each delimiter so both names
+	// in an expression such as foo_total/bar_total can be found.
+	for token := range strings.FieldsFuncSeq(out, func(r rune) bool {
+		return !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == ':')
+	}) {
+		if wanted[token] {
+			found[token] = true
 		}
 	}
 	return found, nil

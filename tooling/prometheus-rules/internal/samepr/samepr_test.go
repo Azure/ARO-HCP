@@ -520,18 +520,22 @@ func (r fakeRepo) git(args ...string) (string, error) {
 		i := slices.Index(args, "-E")
 		names, rev, pathspecs := strings.Split(args[i+1], "|"), args[i+2], args[i+4:]
 		tree := r.tree(rev)
+		listFiles := slices.Contains(args, "-l")
 		var found []string
 		for _, file := range slices.Sorted(maps.Keys(tree)) {
 			if !matches(file, pathspecs) {
 				continue
 			}
-			for _, name := range names {
-				if containsWord(tree[file], name) {
-					found = append(found, name)
-					if slices.Contains(args, "-l") { // grep -l lists <rev>:<file> once
-						found[len(found)-1] = rev + ":" + file
-						break
-					}
+			content := tree[file]
+			if listFiles {
+				if slices.ContainsFunc(names, func(name string) bool { return containsWord(content, name) }) {
+					found = append(found, rev+":"+file)
+				}
+				continue
+			}
+			for _, line := range strings.Split(content, "\n") {
+				if slices.ContainsFunc(names, func(name string) bool { return strings.Contains(line, name) }) {
+					found = append(found, line)
 				}
 			}
 		}
@@ -586,8 +590,11 @@ func (r fakeRepo) diff(pathspecs []string) string {
 	return b.String()
 }
 
-// matches reports whether file matches one of the pathspecs that Run uses: :/ or *.<ext>.
+// matches reports whether file matches the pathspecs that Run uses.
 func matches(file string, pathspecs []string) bool {
+	if slices.Contains(pathspecs, excludeTestdata) && strings.Contains("/"+file, "/testdata/") {
+		return false
+	}
 	return slices.ContainsFunc(pathspecs, func(pathspec string) bool {
 		return pathspec == ":/" || strings.HasSuffix(file, strings.TrimPrefix(pathspec, "*"))
 	})
@@ -632,9 +639,14 @@ func (g *gitTest) writeFile(file, content string) {
 func TestRunWithGit(t *testing.T) {
 	g := newGitTest(t)
 	newRecord := recordRule("foo:errors:rate1h", "sum(rate(foo_errors_total[1h]))")
+	rootFixtureRecord := recordRule("foo:root_fixture:rate5m", "vector(0)")
+	nestedFixtureRecord := recordRule("foo:nested_fixture:rate5m", "vector(0)")
 
 	g.run("init", "-q")
 	g.writeFile(alertsFile, ruleFile(baseRecord, existingAlert))
+	g.writeFile(recordsFile, ruleFile(recordRule("foo:base:ratio", "foo_total/bar_total")))
+	g.writeFile("testdata/foo-prometheusRule.yaml", ruleFile(rootFixtureRecord))
+	g.writeFile("observability/testdata/foo-prometheusRule.yaml", ruleFile(nestedFixtureRecord))
 	g.run("add", "-A")
 	g.run("commit", "-q", "-m", "base")
 	base := strings.TrimSpace(g.run("rev-parse", "HEAD"))
@@ -649,6 +661,21 @@ func TestRunWithGit(t *testing.T) {
 		name:  "alert-only edit",
 		rules: []string{baseRecord, alertRule("FooErrorsHigh", "foo:errors:rate5m > 5")},
 		want:  []string{"PASS (1 alerts checked, 0 record/metric names added in PR)"},
+	}, {
+		name:  "both base metric names are found on either side of one separator",
+		rules: []string{baseRecord, existingAlert, alertRule("FooRatioHigh", "foo_total / bar_total > 1")},
+		files: map[string]string{goFile: "package metrics\n\nconst foo = \"foo_total\"\nconst bar = \"bar_total\"\n"},
+		want:  []string{"PASS (1 alerts checked, 2 record/metric names added in PR)"},
+	}, {
+		name: "recording rules found only in base test fixtures are new",
+		rules: []string{baseRecord, existingAlert, rootFixtureRecord, nestedFixtureRecord,
+			alertRule("FooFixtureMetricHigh", "foo:root_fixture:rate5m + foo:nested_fixture:rate5m > 1")},
+		wantErr: true,
+		want: []string{
+			`alert "FooFixtureMetricHigh"`,
+			`uses "foo:root_fixture:rate5m", which is added in this same PR`,
+			`uses "foo:nested_fixture:rate5m", which is added in this same PR`,
+		},
 	}, {
 		name:    "new recording rule and an alert using it",
 		rules:   []string{baseRecord, existingAlert, newRecord, alertRule("FooErrorsSpike", "foo:errors:rate1h > 10")},
