@@ -149,10 +149,26 @@ func (c *Client) markedCommentPullURL(ctx context.Context, number int) (string, 
 	if err != nil {
 		return "", fmt.Errorf("read pull request %d: %w", number, err)
 	}
-	if pull == nil || pull.GetNumber() != number || pull.GetBase().GetRepo().GetFullName() != c.owner+"/"+c.repo {
+	if pull == nil || pull.GetNumber() != number || !strings.EqualFold(pull.GetBase().GetRepo().GetFullName(), c.owner+"/"+c.repo) {
 		return "", fmt.Errorf("pull request %d target repository differs: %w", number, ErrEvidenceIncomplete)
 	}
 	return fmt.Sprintf("https://github.com/%s/%s/pull/%d", c.owner, c.repo, number), nil
+}
+
+// normalizeNewlines turns CRLF into LF. GitHub can store a comment with CRLF line endings after a web edit,
+// so marker, version and body comparisons ignore the difference without rewriting the stored body.
+func normalizeNewlines(text string) string {
+	return strings.ReplaceAll(text, "\r\n", "\n")
+}
+
+// sameMarkedBody reports whether two comment bodies are equal apart from CRLF line endings.
+func sameMarkedBody(a, b string) bool {
+	return normalizeNewlines(a) == normalizeNewlines(b)
+}
+
+// carriesMarker reports whether body has marker as one whole line, ignoring CRLF line endings.
+func carriesMarker(body, marker string) bool {
+	return slices.Contains(strings.Split(normalizeNewlines(body), "\n"), marker)
 }
 
 // versionLinePrefix opens the hidden line that carries a comment version for marker.
@@ -172,7 +188,7 @@ func renderMarkedComment(body, marker string, settings upsertSettings) string {
 // storedCommentVersion reads the version a comment carries, if it carries a valid one.
 func storedCommentVersion(body, marker string) (int64, bool) {
 	prefix := versionLinePrefix(marker)
-	for _, line := range strings.Split(body, "\n") {
+	for _, line := range strings.Split(normalizeNewlines(body), "\n") {
 		if !strings.HasPrefix(line, prefix) || !strings.HasSuffix(line, " -->") {
 			continue
 		}
@@ -184,7 +200,7 @@ func storedCommentVersion(body, marker string) (int64, bool) {
 
 // carriesOtherMarker reports whether body has a marker line other than marker.
 func carriesOtherMarker(body, marker string) bool {
-	for _, line := range strings.Split(body, "\n") {
+	for _, line := range strings.Split(normalizeNewlines(body), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed != marker && markerPattern.MatchString(trimmed) {
 			return true
@@ -197,7 +213,7 @@ func carriesOtherMarker(body, marker string) bool {
 // GitHub logins are case-insensitive.
 func ownsMarkedComment(comment *gh.IssueComment, actor, marker string) bool {
 	return strings.EqualFold(comment.GetUser().GetLogin(), actor) &&
-		hasMarker(comment.GetBody(), marker) &&
+		carriesMarker(comment.GetBody(), marker) &&
 		!carriesOtherMarker(comment.GetBody(), marker)
 }
 
@@ -264,9 +280,9 @@ func (c *Client) convergeMarkedComment(ctx context.Context, receipt *Receipt, ac
 		survivor := owned[0]
 		target := winningMarkedTarget(owned, full, marker, settings)
 		receipt.CommentID = int(survivor.GetID())
-		editNeeded := survivor.GetBody() != target.body
+		editNeeded := !sameMarkedBody(survivor.GetBody(), target.body)
 		if !editNeeded && len(owned) == 1 {
-			if target.body != full {
+			if !sameMarkedBody(target.body, full) {
 				receipt.Outcome = "superseded"
 			}
 			return nil
@@ -295,7 +311,7 @@ func (c *Client) editMarkedComment(ctx context.Context, receipt *Receipt, surviv
 	if err != nil {
 		return indeterminate("read comment before update", err)
 	}
-	if !ownsMarkedComment(fresh, actor, marker) || target.newerThan(fresh, marker) || fresh.GetBody() == target.body {
+	if !ownsMarkedComment(fresh, actor, marker) || target.newerThan(fresh, marker) || sameMarkedBody(fresh.GetBody(), target.body) {
 		return nil
 	}
 	if _, _, err := c.writer.Issues.EditComment(ctx, c.owner, c.repo, survivor.GetID(), &gh.IssueComment{Body: &target.body}); err != nil {

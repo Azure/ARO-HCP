@@ -251,6 +251,27 @@ func TestUpsertMarkedComment(t *testing.T) {
 			wantBody:    map[int64]string{4: stale, 6: full},
 		},
 		{
+			name: "accepts a repository name that differs only in case",
+			pull: func(int) *gh.PullRequest {
+				p := testPull()
+				p.Base.Repo.FullName = gh.Ptr("OWNER/Repo")
+				return p
+			},
+			wantOutcome: "created",
+			wantCreated: 1,
+			wantBody:    map[int64]string{1: full},
+		},
+		{
+			name: "refuses a pull request of a different repository",
+			pull: func(int) *gh.PullRequest {
+				p := testPull()
+				p.Base.Repo.FullName = gh.Ptr("other/repo")
+				return p
+			},
+			wantOutcome: "not-applicable",
+			wantErr:     ErrEvidenceIncomplete,
+		},
+		{
 			name:        "creates its own comment next to another account's marker",
 			seed:        []*gh.IssueComment{markedComment(4, "intruder", stale)},
 			wantOutcome: "created",
@@ -437,6 +458,28 @@ func TestUpsertMarkedComment(t *testing.T) {
 			wantOutcome: "superseded",
 			wantDeleted: []int64{2},
 			wantBody:    map[int64]string{1: versioned("newer dashboards", 9)},
+		},
+		{
+			name:        "reuses an unchanged comment that GitHub stored with CRLF line endings",
+			seed:        []*gh.IssueComment{markedComment(5, "robot", strings.ReplaceAll(versioned(testBody, 3), "\n", "\r\n"))},
+			version:     gh.Ptr(int64(3)),
+			wantOutcome: "unchanged",
+			wantBody:    map[int64]string{5: strings.ReplaceAll(versioned(testBody, 3), "\n", "\r\n")},
+		},
+		{
+			name:        "keeps a CRLF comment that carries a newer version before more text",
+			seed:        []*gh.IssueComment{markedComment(5, "robot", strings.ReplaceAll(versioned("newer dashboards", 9)+"\nedited by hand", "\n", "\r\n"))},
+			version:     gh.Ptr(int64(3)),
+			wantOutcome: "superseded",
+			wantBody:    map[int64]string{5: strings.ReplaceAll(versioned("newer dashboards", 9)+"\nedited by hand", "\n", "\r\n")},
+		},
+		{
+			name:        "updates a stale comment stored with CRLF line endings instead of creating another",
+			seed:        []*gh.IssueComment{markedComment(5, "robot", strings.ReplaceAll(versioned("old dashboards", 1), "\n", "\r\n"))},
+			version:     gh.Ptr(int64(3)),
+			wantOutcome: "updated",
+			wantEdited:  []int64{5},
+			wantBody:    map[int64]string{5: versioned(testBody, 3)},
 		},
 		{
 			name: "does not edit a comment that lost its marker between the list and the edit",

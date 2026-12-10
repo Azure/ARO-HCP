@@ -132,7 +132,8 @@ weaker than `PostComment`: the marker is a caller-owned `<!-- name -->` line tha
 names no commit, the pull request may be open, closed or merged (including one
 whose source fork is gone), and the head is neither bound nor compared, so a push
 during the call is tolerated. It only ever touches comments written by the acting
-account (logins compare case-insensitively), so bind the actor with `WithActor` for
+account (logins and repository names compare case-insensitively, and CRLF line
+endings are ignored when reading markers, versions and bodies), so bind the actor with `WithActor` for
 GitHub App tokens. A body may not contain any marker line, and a stored comment that
 carries two markers belongs to neither key and is left untouched.
 
