@@ -136,8 +136,23 @@ steps:
           elif any($checks[]; .status != "completed" or (.conclusion | good | not)) or any($statuses[]; .state | good | not) then "pending"
           elif (($checks | length) + ($statuses | length)) > 0 then "passing"
           else "pending" end')
-        printf '%s' "$pr" | jq --arg ms "$ms" --arg ci "$ci" --argjson files "$files" --argjson checks "$checks" --argjson statuses "$st" --argjson reviews "$reviews" \
-          '. + {mergeable_state: $ms, ci: $ci, files: $files, checks: $checks, statuses: $statuses, reviews: $reviews}'
+        repair_ref=""
+        if [[ "$ci" == failing || "$ms" == dirty ]] && printf '%s' "$pr" | jq -e --arg repo "$EXPR_GITHUB_REPOSITORY" '
+          .head_repo == $repo and .base == "main" and .author == "aro-hcp-robot[bot]" and
+          (.draft | not) and (.title | startswith("fix(deps): ")) and
+          (.labels | index("agentic-dependabot") != null and index("do-not-merge/hold") == null)
+        ' >/dev/null && [[ "$n" =~ ^[1-9][0-9]*$ && "$sha" =~ ^[a-f0-9]{40}$ ]]; then
+          ref="refs/heads/security-repair/$n"
+          if git fetch --no-tags --depth=1 origin "refs/pull/$n/head" &&
+            [[ "$(git rev-parse FETCH_HEAD)" == "$sha" ]]; then
+            git update-ref "$ref" "$sha"
+            repair_ref="$ref"
+          else
+            echo "::warning::Could not stage verified head for security PR $n" >&2
+          fi
+        fi
+        printf '%s' "$pr" | jq --arg ms "$ms" --arg ci "$ci" --arg repair_ref "$repair_ref" --argjson files "$files" --argjson checks "$checks" --argjson statuses "$st" --argjson reviews "$reviews" \
+          '. + {mergeable_state: $ms, ci: $ci, repair_ref: $repair_ref, files: $files, checks: $checks, statuses: $statuses, reviews: $reviews}'
       done | jq -s '.' > open-pull-requests.json
       rm -f open-pull-requests.base.json
       echo "Fetched $(jq length dependabot-alerts.json) open alerts and $(jq length open-pull-requests.json) owned security PRs"
@@ -594,6 +609,8 @@ A `needs-rebase` label on an obsolete PR is not a reason to update-branch.
 
 Do not use `push_to_pull_request_branch` here: this is a scheduled or manual run with no triggering PR, so that output cannot reliably push to an arbitrary existing head. Use the guarded `repair_owned_pr` job instead. If no safe automated change is justified, report the blocker with its PR and evidence rather than opening another PR.
 
+For a reproducible failure caused by the dependency change, use the inventory's `repair_ref` and verify that it resolves to the recorded `sha` before creating a detached worktree for the repair. The runner stages that ref before the sandbox starts; do not fetch it from inside the sandbox. If the ref is missing or differs, leave the PR unchanged. Validate the fix in that worktree and submit a patch against that exact head through `repair_owned_pr`. A separate pending check does not make a confirmed deterministic failure transient.
+
 ## 2. Group the alerts
 
 Produce **one pull request per vulnerability group**. First choose one canonical **owned security PR** for the ecosystem, package family, target version, and affected manifests; reconcile it before considering a new PR. Never create a second PR for a family with a still-open overlapping owned security PR, including one targeting a different version. The safe-output guard refreshes the same owned inventory and classifies actual Go/npm dependency edits, not PR titles or shared filenames alone. Human, native Dependabot and unrelated bot PRs do not participate in this veto. Go-toolchain-only edits and unrelated dependency changes in a shared manifest do not overlap. An actual family overlap or an unreliable relevant diff **within the owned inventory** defers only that group's create and logs its PR, dependency and reason; unrelated creates and non-create outputs continue. Malformed metadata and API/authentication errors still fail. Group by remediation family, not by individual alert:
@@ -643,6 +660,7 @@ Some alerts name an indirect package that no release ever patches, while a direc
 ### npm groups
 1. Apply the fix in the relevant `package.json` (use an `overrides` entry when the vulnerable package is transitive) and refresh the lockfile.
 2. Keep the change npm-only. Do **not** let a Go bump leak into an npm PR, and never mix the two ecosystems in one PR.
+3. If an API npm change breaks a dependency consumer, find a compatible patched version or update the smallest necessary direct parent. For any proposal or repair touching `api/package.json` or `api/package-lock.json`, run `npm ci` in `api` and `make -C api generate validate-examples lint-openapi` from the repository root before emitting the safe output. Do not submit a patch that fails validation.
 
 ## 4. Keep each PR dependency-only
 
