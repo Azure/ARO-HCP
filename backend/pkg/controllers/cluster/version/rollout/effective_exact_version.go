@@ -18,20 +18,14 @@ import (
 	"github.com/blang/semver/v4"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/fleetapi"
+	"github.com/Azure/ARO-HCP/internal/utils/apihelpers"
 )
 
 // effectiveExactVersion returns the rollout target without changing the graph's
 // best version or the configured pin.
 func effectiveExactVersion(s *fleetapi.ControlPlaneVersionRolloutSpec) *semver.Version {
-	if hasActiveRolloutPin(s) {
+	if apihelpers.HasActiveControlPlaneRolloutPin(s) {
 		return s.PinnedVersion.ExactVersion
 	}
 	return s.BestExactVersion
-}
-
-// hasActiveRolloutPin distinguishes an authoritative pin from normal selection,
-// including when the selected version would move a cluster backwards.
-func hasActiveRolloutPin(s *fleetapi.ControlPlaneVersionRolloutSpec) bool {
-	pin := s.PinnedVersion
-	return pin.ExactVersion != nil && (pin.UntilExactVersion == nil || s.BestExactVersion == nil || !s.BestExactVersion.GT(*pin.UntilExactVersion))
 }

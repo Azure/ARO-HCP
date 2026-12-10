@@ -20,6 +20,8 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/utils/lru"
 
 	configv1 "github.com/openshift/api/config/v1"
@@ -143,6 +145,11 @@ func (s *hostedClusterReleaseImagesManagementSyncer) SyncOnce(ctx context.Contex
 	if desiredVersion == nil {
 		return nil
 	}
+	acceptedMinor := spc.Spec.ControlPlaneVersion.AcceptedMinorVersion
+	desiredMinor := fmt.Sprintf("%d.%d", desiredVersion.Major, desiredVersion.Minor)
+	if acceptedMinor == nil || *acceptedMinor != desiredMinor {
+		return nil // Preserve the previous release, channel, and force annotation.
+	}
 
 	channelGroup := cluster.CustomerProperties.Version.ChannelGroup
 	if len(channelGroup) == 0 {
@@ -224,6 +231,11 @@ func (s *hostedClusterReleaseImagesManagementSyncer) SyncOnce(ctx context.Contex
 		}
 	}
 	desiredHostedCluster.Spec.Release.Image = releaseImage
+	if channelGroup == metadataapi.ChannelGroupNightly {
+		desiredHostedCluster.Spec.Channel = ""
+	} else {
+		desiredHostedCluster.Spec.Channel = cincinnatiChannel
+	}
 
 	annotations := desiredHostedCluster.GetAnnotations()
 	if annotations == nil {
@@ -250,6 +262,21 @@ func (s *hostedClusterReleaseImagesManagementSyncer) SyncOnce(ctx context.Contex
 	}
 
 	if !internalctrlutils.NeedsUpdate(spc, replacement) {
+		return nil
+	}
+
+	// An accepted minor can still have a pending payload change, including a
+	// patch update or an out-of-band pin. Hold that change while the HostedCluster
+	// is paused, but allow initial installs and reconciliation of the same payload.
+	observedHostedCluster, _, err := kubeapplierhelpers.GetCachedHostedClusterForCluster(ctx, s.readDesireLister, key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName)
+	if err != nil {
+		return utils.TrackError(err)
+	}
+	if observedHostedCluster != nil &&
+		meta.IsStatusConditionFalse(observedHostedCluster.Status.Conditions, string(v1beta1.ReconciliationActive)) &&
+		(observedHostedCluster.Spec.Release.Image != desiredHostedCluster.Spec.Release.Image ||
+			!equality.Semantic.DeepEqual(observedHostedCluster.Spec.ControlPlaneRelease, desiredHostedCluster.Spec.ControlPlaneRelease)) {
+		utils.LoggerFromContext(ctx).Info("Waiting to change the release while HostedCluster reconciliation is paused", "desiredVersion", desiredVersion.String())
 		return nil
 	}
 
