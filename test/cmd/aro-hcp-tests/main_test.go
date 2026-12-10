@@ -246,6 +246,8 @@ func TestMainListSuitesForEachSuite(t *testing.T) {
 		{suite: "stage/parallel", suffix: "stage-parallel"},
 		{suite: "prod/parallel", suffix: "prod-parallel"},
 		{suite: "dev-cd-check/parallel", suffix: "dev-cd-check-parallel"},
+		{suite: "dev/parallel", suffix: "dev-parallel"},
+		{suite: "dev/parallel", suffix: "dev-parallel-development", setDevelopmentEnv: true},
 		{suite: "rp-api-compat-all/parallel", suffix: "rp-api-compat-all-parallel"},
 		{suite: "rp-api-compat-all/parallel", suffix: "rp-api-compat-all-parallel-development", setDevelopmentEnv: true},
 		{suite: "hypershift-presubmit/parallel", suffix: "hypershift-presubmit-parallel"},
@@ -254,8 +256,12 @@ func TestMainListSuitesForEachSuite(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.suite, func(t *testing.T) {
+			// Every case sets its own environment, and t.Setenv restores it, so a
+			// development-mode case cannot change what a later case lists.
 			if test.setDevelopmentEnv {
-				os.Setenv("AROHCP_ENV", "development")
+				t.Setenv("AROHCP_ENV", "development")
+			} else {
+				t.Setenv("AROHCP_ENV", "")
 			}
 			t.Setenv("ARO_HCP_SUITE_PARALLELISM", "")
 			root, err := setupCli()
@@ -333,7 +339,7 @@ func TestSuiteConcurrencyMetadata(t *testing.T) {
 		"integration/parallel":  24,
 		"stage/parallel":        34,
 		"prod/parallel":         19,
-		"dev-cd-check/parallel": 20, "rp-api-compat-all/parallel": 24,
+		"dev-cd-check/parallel": 20, "dev/parallel": 24, "rp-api-compat-all/parallel": 24,
 		"rp-api-compat-all/parallel/slow": 24, "hypershift-presubmit/parallel": 24,
 		"expect-failure":   24,
 		"upgrade/in-place": baseline["upgrade/in-place"].Parallelism,
@@ -369,7 +375,7 @@ func TestSuiteConcurrencyMetadata(t *testing.T) {
 							want = 60
 						}
 						usesAcquired := strings.HasPrefix(name, "integration/") || strings.HasPrefix(name, "stage/") || strings.HasPrefix(name, "prod/") ||
-							strings.HasPrefix(name, "rp-api-compat-all/") || name == "hypershift-presubmit/parallel" || name == "expect-failure"
+							strings.HasPrefix(name, "rp-api-compat-all/") || name == "dev/parallel" || name == "hypershift-presubmit/parallel" || name == "expect-failure"
 						if override == "unset" && lease == acquired && usesAcquired {
 							want = 2
 						}
@@ -891,6 +897,7 @@ func TestExpectFailureSuiteSelection(t *testing.T) {
 		{"stage/parallel", []string{labels.RequireNothing[0]}},
 		{"prod/parallel", []string{labels.RequireNothing[0]}},
 		{"dev-cd-check/parallel", []string{labels.AroRpApiCompatible[0], labels.Positive[0]}},
+		{"dev/parallel", []string{labels.AroRpApiCompatible[0]}},
 		{"rp-api-compat-all/parallel", []string{labels.AroRpApiCompatible[0]}},
 		{"rp-api-compat-all/parallel/slow", []string{labels.AroRpApiCompatible[0], labels.Slow[0]}},
 		{"hypershift-presubmit/parallel", []string{labels.HypershiftPresubmit[0]}},
