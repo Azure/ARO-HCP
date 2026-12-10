@@ -122,23 +122,24 @@ func (c *CompletedInventory) Run(ctx context.Context) error {
 
 // inventoryRecord is the snake_case shape the maintenance agent reads.
 type inventoryRecord struct {
-	Repository            string          `json:"repository"`
-	PullRequest           int             `json:"pull_request"`
-	ExpectedHead          string          `json:"expected_head"`
-	Head                  string          `json:"head"`
-	Kind                  string          `json:"kind"`
-	Held                  bool            `json:"held"`
-	ActiveHolds           []inventoryHold `json:"active_holds"`
-	CI                    inventoryCI     `json:"ci"`
-	ReleaseStatus         string          `json:"release_status"`
-	CanReleaseHold        bool            `json:"can_release_hold"`
-	CanRecoverRetry       bool            `json:"can_recover_retry"`
-	RetryBlockers         []string        `json:"retry_blockers"`
-	RecoveryMarker        string          `json:"recovery_marker"`
-	CanRefreshUpgrade     bool            `json:"can_refresh_upgrade"`
-	ReleaseBlockers       []string        `json:"release_blockers"`
-	RefreshBlockers       []string        `json:"refresh_blockers"`
-	CancellationCommentID int             `json:"cancellation_comment_id,omitempty"`
+	Repository              string          `json:"repository"`
+	PullRequest             int             `json:"pull_request"`
+	ExpectedHead            string          `json:"expected_head"`
+	Head                    string          `json:"head"`
+	Kind                    string          `json:"kind"`
+	Held                    bool            `json:"held"`
+	ActiveHolds             []inventoryHold `json:"active_holds"`
+	CI                      inventoryCI     `json:"ci"`
+	ReleaseStatus           string          `json:"release_status"`
+	CanReleaseHold          bool            `json:"can_release_hold"`
+	CanRecoverRetry         bool            `json:"can_recover_retry"`
+	CanRepairHeldDependency bool            `json:"can_repair_held_dependency"`
+	RetryBlockers           []string        `json:"retry_blockers"`
+	RecoveryMarker          string          `json:"recovery_marker"`
+	CanRefreshUpgrade       bool            `json:"can_refresh_upgrade"`
+	ReleaseBlockers         []string        `json:"release_blockers"`
+	RefreshBlockers         []string        `json:"refresh_blockers"`
+	CancellationCommentID   int             `json:"cancellation_comment_id,omitempty"`
 }
 
 // inventoryHold is one hold command still in force.
@@ -191,7 +192,8 @@ func inventoryPayload(decisions []model.MaintenanceDecision) []inventoryRecord {
 			CI:            inventoryCI{Positive: nonNilStrings(decision.CI.Positive), Blocked: blocked},
 			ReleaseStatus: decision.ReleaseStatus, CanReleaseHold: decision.CanReleaseHold,
 			CanRecoverRetry: decision.CanRecoverRetry, RetryBlockers: nonNilStrings(decision.RetryBlockers),
-			RecoveryMarker: decision.RecoveryMarker, CanRefreshUpgrade: decision.CanRefreshUpgrade,
+			CanRepairHeldDependency: decision.CanRepairHeldDependency,
+			RecoveryMarker:          decision.RecoveryMarker, CanRefreshUpgrade: decision.CanRefreshUpgrade,
 			ReleaseBlockers: nonNilStrings(decision.ReleaseBlockers),
 			RefreshBlockers: nonNilStrings(decision.RefreshBlockers),
 		})

@@ -286,6 +286,15 @@ func Assess(repository string, number int, expectedHead string, snapshot forge.S
 	if held && len(holds) == 0 && !cancellationPending {
 		blockers = append(blockers, "hold label has no active evidenced retry-exhaustion command")
 	}
+	if kind == KindDependency && held && len(holds) > 0 && len(blockers) == 0 {
+		decision.CanRepairHeldDependency = true
+		for _, hold := range holds {
+			if hold.SHA != expectedHead {
+				decision.CanRepairHeldDependency = false
+				break
+			}
+		}
+	}
 	decision.ReleaseBlockers = append([]string{}, blockers...)
 	decision.RetryBlockers = append([]string{}, blockers...)
 	decision.RefreshBlockers = append([]string{}, blockers...)

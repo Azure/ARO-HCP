@@ -52,7 +52,11 @@ fi
 if [ "$#" -ge 2 ] && [ "$1" = api ] && [ "$2" = repos/Azure/ARO-HCP/pulls/42 ]; then
     sha=$(git --git-dir="$TEST_REMOTE" rev-parse refs/heads/bot/typespec)
     if [ "$#" -eq 2 ]; then
-        printf '{"state":"open","user":{"login":"aro-hcp-robot[bot]"},"head":{"repo":{"full_name":"Azure/ARO-HCP"},"ref":"bot/typespec","sha":"%s"},"base":{"ref":"main"},"title":"fix(deps): typespec to 1.16.0","labels":[{"name":"agentic-dependabot"}]}\n' "$sha"
+        labels='{"name":"agentic-dependabot"}'
+        if [ "${TEST_HELD_PR:-}" = true ]; then
+            labels="$labels"',{"name":"do-not-merge/hold"}'
+        fi
+        printf '{"state":"open","user":{"login":"aro-hcp-robot[bot]"},"head":{"repo":{"full_name":"Azure/ARO-HCP"},"ref":"bot/typespec","sha":"%s"},"base":{"ref":"main"},"title":"fix(deps): typespec to 1.16.0","labels":[%s]}\n' "$sha" "$labels"
         exit 0
     fi
     if [ "$#" -eq 4 ] && [ "$3" = --jq ] && [ "$4" = '.head.sha' ]; then
@@ -106,6 +110,55 @@ func TestOwnedPRRepairRebuild(t *testing.T) {
 			}
 			if got := f.remoteGit(t, "for-each-ref", "--format=%(refname)", "refs/heads"); got != repairBranch+"\nrefs/heads/main\n" {
 				t.Errorf("repair created an unexpected branch: %s", got)
+			}
+		})
+	}
+}
+
+// TestOwnedPRRepairRejectsHeldRebuild verifies that a repair cannot erase the held commit's history.
+func TestOwnedPRRepairRejectsHeldRebuild(t *testing.T) {
+	f := newOwnedPRRepairFixture(t)
+	f.env = append(f.env, "TEST_HELD_PR=true")
+	f.runRepair(t, f.base, f.rebuildPatch(t), "a base rebuild would discard hold provenance")
+	if got := strings.TrimSpace(f.remoteGit(t, "rev-parse", repairBranch)); got != f.oldHead {
+		t.Fatalf("rejected rebuild moved branch to %s, want %s", got, f.oldHead)
+	}
+}
+
+// TestOwnedPRRepairRechecksHeldHead verifies that dry and live repairs use the fresh hold decision.
+func TestOwnedPRRepairRechecksHeldHead(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		allow, dry bool
+	}{
+		{name: "eligible hold preserves parent", allow: true},
+		{name: "ineligible hold blocks push"},
+		{name: "ineligible hold blocks staged success", dry: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOwnedPRRepairFixture(t)
+			f.env = append(f.env, "TEST_HELD_PR=true", fmt.Sprintf("GH_AW_SAFE_OUTPUTS_STAGED=%t", tc.dry))
+			f.mustRun(t, f.seed, "git", "switch", "--detach", f.oldHead)
+			nativeCLIWrite(t, filepath.Join(f.seed, repairManifest), repairMergedManifest, 0600)
+			patch := f.mustRun(t, f.seed, "git", "diff", "--", repairManifest)
+			output, err := f.attemptRepair(t, "", patch, func(t *testing.T, path string) {
+				nativeCLIWrite(t, path, patch, 0600)
+				guard := fmt.Sprintf("#!/bin/sh\n[ \"$*\" = 'maintenance assess --repository Azure/ARO-HCP --number 42 --head %s --kind dependency' ] || exit 1\nprintf '%%s\\n' '{\"can_repair_held_dependency\":%t}'\n", f.oldHead, tc.allow)
+				nativeCLIWrite(t, filepath.Join(filepath.Dir(path), "depctl"), guard, 0700)
+			})
+			head := strings.TrimSpace(f.remoteGit(t, "rev-parse", repairBranch))
+			if !tc.allow {
+				if err == nil || !strings.Contains(output, "hold does not authorize an exact-head repair") ||
+					strings.Contains(output, "Staged repair for verified PR") || head != f.oldHead {
+					t.Fatalf("rejected repair: head = %s, error = %v\n%s", head, err, output)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("eligible repair: %v\n%s", err, output)
+			}
+			if parent := strings.TrimSpace(f.remoteGit(t, "rev-parse", head+"^")); parent != f.oldHead {
+				t.Fatalf("repair parent = %s, want held SHA %s", parent, f.oldHead)
 			}
 		})
 	}
@@ -277,9 +330,11 @@ func (f ownedPRRepairFixture) attemptRepair(t *testing.T, base, digestOf string,
 		"type":                "repair_owned_pr",
 		"pull_request_number": "42",
 		"expected_head_sha":   f.oldHead,
-		"expected_base_sha":   base,
 		"patch_sha256":        fmt.Sprintf("%x", sha256.Sum256([]byte(digestOf))),
 	}}}
+	if base != "" {
+		envelope["items"][0]["expected_base_sha"] = base
+	}
 	payload, err := json.Marshal(envelope)
 	if err != nil {
 		t.Fatalf("marshal repair safe output: %v", err)
