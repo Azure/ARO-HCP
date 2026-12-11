@@ -54,7 +54,13 @@ digraph control_plane_version_rollout {
   forced -> desired [label="forced assignment"];
   desired -> dispatch [label="plus creation / dispatch prerequisites"];
   images [label="HostedClusterReleaseImagesManagement\nrelease-image selection panel"];
-  desired -> images [label="resolve base and control-plane payloads"];
+  accept [label="AcceptControlPlaneMinorVersion\ninitialize from request; for a change require\nvalid direction and any one qualifying input"];
+  request -> accept [label="requested major.minor"];
+  storedpin -> accept [label="exact pin on requested line", style=dashed, constraint=false];
+  policy -> accept [label="requested channel: active pin on reconcile\nwhen no customer exact override", style=dashed, constraint=false];
+  external -> accept [label="successful HostedCluster mirror\nwith eligible conditions", style=dashed, constraint=false];
+  accept -> images [label="accepted major.minor"];
+  desired -> images [label="AND exact target on that line"];
   images -> external [label="provider intent → HostedCluster ApplyDesire\nrequires CS manifest and placement"];
   dispatch -> external [label="new cluster POST or eligible upgrade policy\nuse recognized CS version for out-of-band target"];
   external -> observe [label="active-version input: status.controlPlaneVersion.history\nthrough first parseable Completed entry"];
