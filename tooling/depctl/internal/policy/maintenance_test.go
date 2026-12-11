@@ -220,7 +220,7 @@ func TestAssessEligibleReleaseRequiresGreenRequiredChecks(t *testing.T) {
 	}
 }
 
-// TestAssessHeldDependencyRepair verifies that only an evidenced retry hold on the current head permits repair.
+// TestAssessHeldDependencyRepair verifies that evidenced retry holds permit repairs without authorizing early release.
 func TestAssessHeldDependencyRepair(t *testing.T) {
 	const oldHead = "29af3a51dca8b0507907cd9f00c2d33ad659e227"
 	for _, tc := range []struct {
@@ -239,15 +239,18 @@ func TestAssessHeldDependencyRepair(t *testing.T) {
 		{name: "no active hold command", change: func(s *forge.Snapshot) {
 			s.Comments = nil
 		}},
-		{name: "earlier commit", change: func(s *forge.Snapshot) {
+		{name: "earlier commit still in PR history permits another repair", wantRepair: true, change: func(s *forge.Snapshot) {
 			s.Comments[0].Body = "/hold\n\nRevision " + oldHead + " was retested 3 times: holding\n"
+		}},
+		{name: "current head differs from the requested repair revision", change: func(s *forge.Snapshot) {
+			s.Pull.HeadSHA = oldHead
 		}},
 		{name: "rebuilt history no longer contains held commit", change: func(s *forge.Snapshot) {
 			s.Comments[0].Body = "/hold\n\nRevision " + oldHead + " was retested 3 times: holding\n"
 			s.Commits = []string{headSHA}
 			s.Statuses[1].State = "success"
 		}},
-		{name: "repaired head with green CI can release old hold", wantRelease: true, change: func(s *forge.Snapshot) {
+		{name: "repaired head with green CI can release old hold", wantRepair: true, wantRelease: true, change: func(s *forge.Snapshot) {
 			s.Comments[0].Body = "/hold\n\nRevision " + oldHead + " was retested 3 times: holding\n"
 			s.Statuses[1].State = "success"
 		}},
