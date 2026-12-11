@@ -293,9 +293,9 @@ func (o *Options) writeReceipt(receipt githublib.Receipt) error {
 // change set and its checks are not failing. Both sides are merged onto the
 // current base from their own bases and the resulting trees are compared, so
 // edits other bundles made to the same files after the branch was cut neither
-// force a republish nor block a hold release, while a rename or any other
-// difference does; Prow tests the merge with the current base. Unknown
-// evidence republishes.
+// force a republish nor block a hold release, while any difference in the
+// merged result does, including one at a path the base renamed; Prow tests
+// the merge with the current base. Unknown evidence republishes.
 func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base, preparedBase string, prior *githublib.PullRequest) (decision, error) {
 	held := eligibility.HeldLabel(prior.Labels)
 	if err := o.git.Fetch(ctx, branchTip); err != nil {

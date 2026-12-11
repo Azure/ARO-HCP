@@ -234,8 +234,10 @@ func (o Ops) MergesCleanly(ctx context.Context, base, tip string) (bool, error) 
 
 // SameChanges reports whether merging tip onto base, from its merge base, and merging head onto
 // base, from headBase, leave identical trees. Edits other pull requests made to the same files
-// after tip was cut do not count as a difference. The same change at another position in a file,
-// a rename on base, or a merge that is not clean does, so the answer fails closed.
+// after tip was cut do not count as a difference, and neither does a file renamed on base when
+// both sides carry the same edit at the new name. A difference at any path, including a renamed
+// one, the same change at another position in a file, or a merge that is not clean makes the
+// answer false, so it fails closed.
 func (o Ops) SameChanges(ctx context.Context, base, tip, headBase, head string) (bool, error) {
 	return o.sameChanges(ctx, base, tip, headBase, head)
 }
