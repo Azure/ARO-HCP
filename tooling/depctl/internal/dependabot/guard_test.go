@@ -16,6 +16,7 @@ package dependabot
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -174,6 +175,43 @@ func TestGuardCreateDefersOverlapAndDropsMissingData(t *testing.T) {
 	}
 	if len(warnings) != 2 {
 		t.Fatalf("warnings = %v", warnings)
+	}
+}
+
+func TestInventoryNPMOverlapWithSharedManifest(t *testing.T) {
+	raw := func(_ context.Context, endpoint string) ([]byte, error) {
+		switch {
+		case strings.Contains(endpoint, "/files?"):
+			return []byte(`[{"filename":"api/package.json","status":"modified"},{"filename":"api/package-lock.json","status":"modified"}]`), nil
+		case strings.HasSuffix(endpoint, "/pulls/7"):
+			return []byte(`{"base":{"sha":"base"},"head":{"sha":"head"}}`), nil
+		case strings.Contains(endpoint, "/compare/"):
+			return []byte(`{"merge_base_commit":{"sha":"ancestor"}}`), nil
+		case strings.Contains(endpoint, "/contents/"):
+			version, node := "1.0.0", "22"
+			if strings.HasSuffix(endpoint, "?ref=head") {
+				version, node = "1.0.1", "24"
+			}
+			document := fmt.Sprintf(`{"engines":{"node":%q},"dependencies":{"glob":"1.0.0"}}`, node)
+			if strings.Contains(endpoint, "package-lock.json") {
+				document = fmt.Sprintf(`{"lockfileVersion":3,"packages":{"node_modules/tar":{"version":%q},"node_modules/glob":{"version":"1.0.0"}}}`, version)
+			}
+			return json.Marshal(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(document))})
+		default:
+			return nil, fmt.Errorf("unexpected endpoint %s", endpoint)
+		}
+	}
+	records := []Record{{Number: 7}}
+	alerts := []SecurityAlert{
+		{Number: 1, Ecosystem: "npm", Package: "tar", Manifest: "api/package-lock.json"},
+		{Number: 2, Ecosystem: "npm", Package: "glob", Manifest: "api/package.json"},
+	}
+	if err := AssessNPMOverlap(context.Background(), "owner/repo", records, alerts, raw); err != nil {
+		t.Fatal(err)
+	}
+	overlaps := records[0].NPMOverlap
+	if !strings.Contains(overlaps[1], "changes dependency tar") || overlaps[2] != "" {
+		t.Fatalf("want only tar to overlap, got %v", overlaps)
 	}
 }
 

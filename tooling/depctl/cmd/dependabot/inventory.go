@@ -42,6 +42,7 @@ var readerFactory = func(repository string) (forge.Reader, error) {
 type InventoryOptions struct {
 	Repository string
 	Output     string
+	Alerts     string
 
 	out io.Writer
 	err io.Writer
@@ -57,6 +58,7 @@ func BindInventoryOptions(options *InventoryOptions, command *cobra.Command) err
 	command.Flags().StringVar(&options.Repository, "repository", options.Repository, "OWNER/REPO")
 	command.Flags().StringVar(&options.Output, "output", options.Output,
 		"write the inventory array here instead of stdout")
+	command.Flags().StringVar(&options.Alerts, "alerts", options.Alerts, "read open alerts from FILE to assess npm overlap")
 	return nil
 }
 
@@ -77,10 +79,22 @@ func (o *InventoryOptions) Validate(_ context.Context) (*ValidatedInventory, err
 type CompletedInventory struct {
 	*ValidatedInventory
 	reader forge.Reader
+	raw    rawReader
+	alerts []dependabotpolicy.SecurityAlert
 }
 
 // Complete builds the read-only proposal reader.
 func (v *ValidatedInventory) Complete(_ context.Context) (*CompletedInventory, error) {
+	var alerts []dependabotpolicy.SecurityAlert
+	if v.Alerts != "" {
+		data, err := os.ReadFile(v.Alerts)
+		if err != nil {
+			return nil, cli.Invalid(fmt.Errorf("read security alerts: %w", err))
+		}
+		if err := json.Unmarshal(data, &alerts); err != nil {
+			return nil, cli.Invalid(fmt.Errorf("decode security alerts: %w", err))
+		}
+	}
 	reader, err := readerFactory(v.Repository)
 	if err != nil {
 		if errors.Is(err, forge.ErrAuthentication) {
@@ -88,7 +102,15 @@ func (v *ValidatedInventory) Complete(_ context.Context) (*CompletedInventory, e
 		}
 		return nil, cli.Invalid(err)
 	}
-	return &CompletedInventory{ValidatedInventory: v, reader: reader}, nil
+	completed := &CompletedInventory{ValidatedInventory: v, reader: reader, alerts: alerts}
+	if len(alerts) != 0 {
+		raw, ok := reader.(rawReader)
+		if !ok {
+			return nil, cli.Internal(errors.New("inventory reader does not expose the raw API"))
+		}
+		completed.raw = raw
+	}
+	return completed, nil
 }
 
 // Run lists the owned security proposals and emits the inventory array.
@@ -100,6 +122,11 @@ func (c *CompletedInventory) Run(ctx context.Context) error {
 	records, err := dependabotpolicy.OwnedSecurityProposals(pulls, c.Repository)
 	if err != nil {
 		return cli.Incomplete("%v", err)
+	}
+	if len(c.alerts) != 0 {
+		if err := dependabotpolicy.AssessNPMOverlap(ctx, c.Repository, records, c.alerts, c.raw.REST); err != nil {
+			return cli.Incomplete("assess npm alert overlap: %v", err)
+		}
 	}
 	encoded, err := json.MarshalIndent(records, "", "  ")
 	if err != nil {

@@ -15,6 +15,7 @@
 package dependabot
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -101,7 +102,7 @@ func GuardCreate(ctx context.Context, repo string, output map[string]any, ownedP
 			}
 		}
 		if hasNPM {
-			if err := loadLockfiles(ctx, repo, number, files, raw); err != nil {
+			if err := loadNPMFiles(ctx, repo, number, files, raw); err != nil {
 				return err
 			}
 		}
@@ -195,17 +196,24 @@ var (
 	changedToken  = regexp.MustCompile(`[@a-zA-Z0-9._/+*-]+`)
 )
 
-// loadLockfiles reads base/head resolutions without including unrelated base moves.
-func loadLockfiles(ctx context.Context, repo string, number int, files []map[string]any, raw RawAPI) error {
-	locks := []map[string]any{}
+// loadNPMFiles reads base/head manifests and resolutions without including unrelated base moves.
+func loadNPMFiles(ctx context.Context, repo string, number int, files []map[string]any, raw RawAPI) error {
+	var npmFiles []map[string]any
 	for _, file := range files {
 		filename := stringField(file, "filename")
 		previous := stringField(file, "previous_filename")
 		if lockfileNames[baseName(filename)] || lockfileNames[baseName(previous)] {
-			locks = append(locks, file)
+			npmFiles = append(npmFiles, file)
+			continue
+		}
+		if baseName(filename) != "package.json" && baseName(previous) != "package.json" {
+			continue
+		}
+		if _, err := changedDependencies(Candidate{Ecosystem: "npm"}, file, false); err != nil {
+			npmFiles = append(npmFiles, file)
 		}
 	}
-	if len(locks) == 0 {
+	if len(npmFiles) == 0 {
 		return nil
 	}
 	detail, err := jsonObject(ctx, raw, fmt.Sprintf("repos/%s/pulls/%d", repo, number))
@@ -219,13 +227,18 @@ func loadLockfiles(ctx context.Context, repo string, number int, files []map[str
 		return err
 	}
 	mergeBase := nestedString(comparison, "merge_base_commit", "sha")
-	for _, file := range locks {
+	for _, file := range npmFiles {
+		lockfile := lockfileNames[baseName(stringField(file, "filename"))] ||
+			lockfileNames[baseName(stringField(file, "previous_filename"))]
 		var documents []map[string]LockEntry
+		hunk := Hunk{OldStart: 1, NewStart: 1}
 		failed := false
 		for _, side := range []string{"base", "head"} {
 			status := stringField(file, "status")
 			if (side == "base" && status == "added") || (side == "head" && status == "removed") {
-				documents = append(documents, map[string]LockEntry{})
+				if lockfile {
+					documents = append(documents, nil)
+				}
 				continue
 			}
 			filePath := stringField(file, "filename")
@@ -235,8 +248,10 @@ func loadLockfiles(ctx context.Context, repo string, number int, files []map[str
 					filePath = stringField(file, "filename")
 				}
 			}
-			if !lockfileNames[baseName(filePath)] {
-				documents = append(documents, map[string]LockEntry{})
+			if (lockfile && !lockfileNames[baseName(filePath)]) || (!lockfile && baseName(filePath) != "package.json") {
+				if lockfile {
+					documents = append(documents, nil)
+				}
 				continue
 			}
 			ref := mergeBase
@@ -257,6 +272,21 @@ func loadLockfiles(ctx context.Context, repo string, number int, files []map[str
 				failed = true
 				break
 			}
+			if !lockfile {
+				var formatted bytes.Buffer
+				if err := json.Indent(&formatted, decoded, "", "  "); err != nil {
+					failed = true
+					break
+				}
+				marker := "-"
+				if side == "head" {
+					marker = "+"
+				}
+				for _, line := range strings.Split(formatted.String(), "\n") {
+					hunk.Lines = append(hunk.Lines, [2]string{marker, line})
+				}
+				continue
+			}
 			var document map[string]any
 			if err := json.Unmarshal(decoded, &document); err != nil {
 				failed = true
@@ -268,6 +298,12 @@ func loadLockfiles(ctx context.Context, repo string, number int, files []map[str
 				break
 			}
 			documents = append(documents, versions)
+		}
+		if !lockfile {
+			if !failed {
+				file["npm_manifest_hunk"] = hunk
+			}
+			continue
 		}
 		if failed || len(documents) != 2 {
 			file["lock_versions"] = nil
@@ -361,9 +397,9 @@ func changedDependencies(candidate Candidate, file map[string]any, lockfile bool
 			return nil, errors.New("complete npm lockfile comparison unavailable")
 		}
 		packages := map[string]bool{}
-		for packagePath := range before {
-			if _, found := after[packagePath]; !found {
-				packages[before[packagePath].Package] = true
+		for packagePath, entry := range before {
+			if after[packagePath] != entry {
+				packages[entry.Package] = true
 			}
 		}
 		for packagePath := range after {
@@ -372,6 +408,11 @@ func changedDependencies(candidate Candidate, file map[string]any, lockfile bool
 			}
 		}
 		return packages, nil
+	}
+	if candidate.Ecosystem == "npm" {
+		if hunk, ok := file["npm_manifest_hunk"].(Hunk); ok {
+			return NpmDependencies([]Hunk{hunk})
+		}
 	}
 	hunks, err := PatchHunks(file)
 	if err != nil {
