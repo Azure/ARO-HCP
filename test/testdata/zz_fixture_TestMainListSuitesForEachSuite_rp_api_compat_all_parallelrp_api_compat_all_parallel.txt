@@ -112,6 +112,7 @@ Customer should be able to successfully upgrade control plane minor version from
 Customer should be able to successfully upgrade control plane minor version from 5.9 minor to 5.10 minor
 Customer should be able to successfully upgrade control plane minor version from 5.10 minor to 5.11 minor
 Customer should be able to successfully upgrade control plane minor version from 5.11 minor to 5.12 minor
+Customer should be able to delete an external auth config and have the ARM operation complete
 Customer should be able to list available HCP Operator Identity Role Sets and validate response content
 Customer should be able to get a specific HCP Operator Identity Role Set by version
 Customer should be able to create a 5.0 cluster with RHCOS marketplace image nodepools
