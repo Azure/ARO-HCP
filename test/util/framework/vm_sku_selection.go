@@ -60,10 +60,11 @@ const (
 const DefaultDiskStorageAccountType = "StandardSSD_LRS"
 
 const (
-	capabilityVCPUs                    = "vCPUs"
-	capabilityGPUs                     = "GPUs"
-	capabilityCPUArchitecture          = "CPUArchitectureType"
-	capabilityEphemeralOSDiskSupported = "EphemeralOSDiskSupported"
+	capabilityVCPUs                     = "vCPUs"
+	capabilityGPUs                      = "GPUs"
+	capabilityCPUArchitecture           = "CPUArchitectureType"
+	capabilityEphemeralOSDiskSupported  = "EphemeralOSDiskSupported"
+	capabilityEncryptionAtHostSupported = "EncryptionAtHostSupported"
 )
 
 var (
@@ -106,6 +107,10 @@ type VMSizeSelector struct {
 	// EphemeralOSDiskSupported capability ("True"). SKUs without a cache, temp or
 	// NVMe disk (e.g. Dsv5) do not support ephemeral OS disks and are excluded.
 	RequireEphemeralOSDisk bool
+	// RequireEncryptionAtHost, when true, requires the SKU to advertise the
+	// EncryptionAtHostSupported capability ("True"). The RP rejects node pools
+	// requesting enableEncryptionAtHost on SKUs that do not advertise it.
+	RequireEncryptionAtHost bool
 	// IgnoreRPAllowlist, when true, skips filtering candidates against the
 	// ARO-HCP RP's node pool VM size allowlist. Use for selectors that create
 	// VMs directly via Azure Compute (e.g. jumpbox) rather than through the
@@ -400,6 +405,12 @@ func skuUsable(sku *armcompute.ResourceSKU, location string, selector VMSizeSele
 	}
 	if selector.RequireEphemeralOSDisk {
 		val, ok := skuCapabilityString(sku, capabilityEphemeralOSDiskSupported)
+		if !ok || !strings.EqualFold(val, "True") {
+			return false
+		}
+	}
+	if selector.RequireEncryptionAtHost {
+		val, ok := skuCapabilityString(sku, capabilityEncryptionAtHostSupported)
 		if !ok || !strings.EqualFold(val, "True") {
 			return false
 		}
