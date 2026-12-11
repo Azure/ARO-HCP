@@ -61,6 +61,9 @@ param autoScaleMax int
 @description('Toggle if autoscale should be enabled')
 param enableAutoScale bool
 
+@description('Fresh ADX update tag for the final permission cleanup on each deployment.')
+param cleanupForceUpdateTag string = newGuid()
+
 var db = {
   serviceLogs: serviceLogsDatabase
   hostedControlPlaneLogs: hostedControlPlaneLogsDatabase
@@ -360,12 +363,16 @@ module grafanaServiceLogsAccess 'grant-access.bicep' = if (hasGrafana) {
 // they finish. This dummy script runs LAST with RemovePermissionOnScriptCompletion
 // to strip that retained, per-database Admin so no standing admin accumulates on
 // the Kusto databases.
+// ADX can skip unchanged scripts. Force only cleanup to run even when its KQL
+// is unchanged, so it can remove permission retained earlier in this deployment.
 // The strip is database-scoped and only affects that deployment principal; it
 // does not touch the cluster-scoped AllDatabasesAdmin principalAssignment that
 // cluster.bicep grants the global rollout MSI, which is what lets the
 // KustoEntityGroups pipeline step (kustoctl) sync entity groups on all
 // databases (ServiceLogs, HostedControlPlaneLogs, MonitoringEvents, AllAroHcpLogs)
 // after deployment.
+// ADX doesn't support concurrent script updates on the same cluster.
+@batchSize(1)
 module removePermission 'script.bicep' = [
   for (database, i) in databases: {
     name: '${database}-removePermission-${i}'
@@ -375,6 +382,7 @@ module removePermission 'script.bicep' = [
       scriptName: 'removePermissionScript'
       scriptContent: dummyScript
       principalPermissionsAction: 'RemovePermissionOnScriptCompletion'
+      forceUpdateTag: cleanupForceUpdateTag
       continueOnErrors: false
     }
     dependsOn: [

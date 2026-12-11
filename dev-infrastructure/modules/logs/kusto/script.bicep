@@ -17,13 +17,23 @@ param principalPermissionsAction string = 'RetainPermissionOnScriptCompletion'
 @description('Whether to continue on errors within the script.')
 param continueOnErrors bool = false
 
+@description('Changing this tag forces ADX to run the script again. Empty omits the tag.')
+param forceUpdateTag string = ''
+
 resource script 'Microsoft.Kusto/clusters/databases/scripts@2024-04-13' = {
   name: '${kustoName}/${databaseName}/${scriptName}-script'
-  properties: {
-    principalPermissionsAction: principalPermissionsAction
-    scriptContent: scriptContent
-    continueOnErrors: continueOnErrors
-  }
+  properties: union(
+    {
+      principalPermissionsAction: principalPermissionsAction
+      scriptContent: scriptContent
+      continueOnErrors: continueOnErrors
+    },
+    empty(forceUpdateTag)
+      ? {}
+      : {
+          forceUpdateTag: forceUpdateTag
+        }
+  )
 }
 
 @description('Created script resource name.')
