@@ -31,8 +31,12 @@ import (
 	. "github.com/onsi/gomega"
 
 	utilrand "k8s.io/apimachinery/pkg/util/rand"
+	"k8s.io/utils/ptr"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
 	"github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azkeys"
 
 	hcpsdk20261001 "github.com/Azure/ARO-HCP/test/sdk/v20261001/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
@@ -120,28 +124,34 @@ var _ = Describe("Cluster Etcd Managed HSM Encryption", func() {
 			}()
 
 			By("deploying an un-activated Managed HSM with the test principal as initial administrator")
-			hsmName := fmt.Sprintf("mhsm-%s", utilrand.String(12))
 			keyName := "etcd-cmk"
 			mhsmDeploymentName := fmt.Sprintf("mhsm-deploy-%s", customerClusterName)
+			Expect(resourceGroup.ID).NotTo(BeNil(), "test resource group ID was nil")
 
-			mhsmDeploymentResult, err := tc.CreateBicepTemplateAndWait(ctx,
-				framework.WithTemplateFromFS(TestArtifactsFS, "test-artifacts/generated-test-artifacts/managed-hsm-bootstrap.json"),
-				framework.WithDeploymentName(mhsmDeploymentName),
-				framework.WithScope(framework.BicepDeploymentScopeResourceGroup),
-				framework.WithClusterResourceGroup(*resourceGroup.Name),
-				framework.WithParameters(map[string]interface{}{
-					"hsmName":                   hsmName,
-					"location":                  tc.Location(),
-					"adminObjectIds":            []interface{}{deployerIdentity.ObjectID},
-					"enablePurgeProtection":     false,
-					"softDeleteRetentionInDays": 7,
-				}),
-				framework.WithTimeout(45*time.Minute),
+			hsmName, mhsmURL, err := deployMHSMWithRetry(ctx, *resourceGroup.ID, mhsmDeploymentName, 30*time.Second,
+				func(ctx context.Context, deploymentName, hsmName string) (*armresources.DeploymentExtended, error) {
+					return tc.CreateBicepTemplateAndWait(ctx,
+						framework.WithTemplateFromFS(TestArtifactsFS, "test-artifacts/generated-test-artifacts/managed-hsm-bootstrap.json"),
+						framework.WithDeploymentName(deploymentName),
+						framework.WithScope(framework.BicepDeploymentScopeResourceGroup),
+						framework.WithClusterResourceGroup(*resourceGroup.Name),
+						framework.WithParameters(map[string]interface{}{
+							"hsmName":                   hsmName,
+							"location":                  tc.Location(),
+							"adminObjectIds":            []interface{}{deployerIdentity.ObjectID},
+							"enablePurgeProtection":     false,
+							"softDeleteRetentionInDays": 7,
+						}),
+						framework.WithTimeout(mhsmDeploymentTimeout),
+					)
+				},
+				func(ctx context.Context, deploymentName string) ([]*armresources.DeploymentOperation, error) {
+					return framework.ListAllOperations(ctx,
+						tc.GetARMResourcesClientFactoryOrDie(ctx).NewDeploymentOperationsClient(),
+						*resourceGroup.Name, deploymentName, time.Minute)
+				},
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to deploy Managed HSM")
-			mhsmURL, err := framework.GetOutputValueString(mhsmDeploymentResult, "managedHsmUri")
-			Expect(err).NotTo(HaveOccurred(), "failed to read managedHsmUri from mHSM deployment outputs")
-			Expect(mhsmURL).NotTo(BeEmpty(), "managedHsmUri was empty")
 
 			// Activation runs from the test process rather than an ARM deploymentScript, whose
 			// Azure Container Instance intermittently never starts (AROSLSRE-2510). The download
@@ -320,6 +330,168 @@ var _ = Describe("Cluster Etcd Managed HSM Encryption", func() {
 		},
 	)
 })
+
+const mhsmDeploymentTimeout = 45 * time.Minute
+
+// AROSLSRE-2988: allow one fresh HSM after incomplete readiness or the known provisioning failure.
+// Retain both HSMs and deployment records in the test-owned RG for framework diagnostics and teardown.
+// Recovery does not delete or purge resources, including resources named by a mismatched ARM error.
+func deployMHSMWithRetry(ctx context.Context, resourceGroupID, deploymentName string, retryDelay time.Duration,
+	deploy func(context.Context, string, string) (*armresources.DeploymentExtended, error),
+	listOperations func(context.Context, string) ([]*armresources.DeploymentOperation, error),
+) (string, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, mhsmDeploymentTimeout)
+	defer cancel()
+
+	hsmPrefix := "mhsm-" + utilrand.String(12)
+	var attemptErrors []error
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return "", "", errors.Join(append(attemptErrors, err)...)
+		}
+		attemptName := deploymentName
+		if attempt > 1 {
+			attemptName = fmt.Sprintf("%s-retry-%d", deploymentName, attempt)
+		}
+		hsmName := fmt.Sprintf("%s-%d", hsmPrefix, attempt)
+		hsmID := resourceGroupID + "/providers/Microsoft.KeyVault/managedHSMs/" + hsmName
+		start := time.Now()
+		result, err := deploy(ctx, attemptName, hsmName)
+		logger := GinkgoLogr.WithValues("attempt", attempt, "deployment", attemptName,
+			"hsmName", hsmName, "resourceID", hsmID, "duration", time.Since(start))
+		if result != nil && result.Properties != nil {
+			logger = logger.WithValues("correlationID", ptr.Deref(result.Properties.CorrelationID, ""))
+		}
+		var responseErr *azcore.ResponseError
+		if errors.As(err, &responseErr) && responseErr.RawResponse != nil {
+			logger = logger.WithValues(
+				"responseCorrelationID", responseErr.RawResponse.Header.Get("x-ms-correlation-request-id"),
+				"requestID", responseErr.RawResponse.Header.Get("x-ms-request-id"))
+		}
+		retry := false
+		if err == nil {
+			var uri string
+			uri, err = mhsmDeploymentURI(result)
+			if err == nil {
+				logger.Info("Managed HSM deployment ready")
+				return hsmName, uri, nil
+			}
+			retry = true
+		} else if isMHSMProvisioningFailure(err) && ctx.Err() == nil {
+			operations, operationsErr := listOperations(ctx, attemptName)
+			for _, operation := range operations {
+				if operation == nil || operation.Properties == nil {
+					continue
+				}
+				p := operation.Properties
+				targetID := ""
+				if p.TargetResource != nil {
+					targetID = ptr.Deref(p.TargetResource.ID, "")
+				}
+				logger.Info("Managed HSM deployment child operation",
+					"operationID", ptr.Deref(operation.OperationID, ""),
+					"serviceRequestID", ptr.Deref(p.ServiceRequestID, ""),
+					"targetResourceID", targetID, "state", ptr.Deref(p.ProvisioningState, ""),
+					"operationDuration", ptr.Deref(p.Duration, ""))
+			}
+			retry = operationsErr == nil && isFailedMHSMOperation(operations, hsmID)
+			if operationsErr != nil {
+				err = errors.Join(err, fmt.Errorf("cannot verify failed HSM child operation: %w", operationsErr))
+			} else if !retry {
+				err = errors.Join(err, fmt.Errorf("failed child operation does not match expected HSM %q", hsmID))
+			}
+		}
+		logger.Error(err, "Managed HSM deployment attempt failed", "retryEligible", retry)
+		attemptErrors = append(attemptErrors, fmt.Errorf("attempt %d (deployment %q, HSM %q): %w", attempt, attemptName, hsmName, err))
+		if ctx.Err() != nil {
+			return "", "", errors.Join(append(attemptErrors, ctx.Err())...)
+		}
+		if attempt == 2 || !retry {
+			return "", "", errors.Join(attemptErrors...)
+		}
+		logger.Info("Retrying Managed HSM setup with a fresh HSM", "retryDelay", retryDelay)
+		timer := time.NewTimer(retryDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return "", "", errors.Join(append(attemptErrors, ctx.Err())...)
+		case <-timer.C:
+		}
+	}
+}
+
+func mhsmDeploymentURI(result *armresources.DeploymentExtended) (string, error) {
+	if result == nil || result.Properties == nil {
+		return "", fmt.Errorf("managed HSM deployment returned no properties; expected Succeeded and managedHsmUri")
+	}
+	if state := ptr.Deref(result.Properties.ProvisioningState, ""); state != "Succeeded" {
+		return "", fmt.Errorf("managed HSM deployment state is %q, expected Succeeded", state)
+	}
+	uri, err := framework.GetOutputValueString(result, "managedHsmUri")
+	if err != nil {
+		return "", fmt.Errorf("managed HSM deployment is missing its URI: %w", err)
+	}
+	if strings.TrimSpace(uri) == "" {
+		return "", fmt.Errorf("managed HSM deployment returned a blank managedHsmUri")
+	}
+	return strings.TrimSpace(uri), nil
+}
+
+func isFailedMHSMOperation(operations []*armresources.DeploymentOperation, hsmID string) bool {
+	found := false
+	for _, operation := range operations {
+		if operation == nil || operation.Properties == nil {
+			return false
+		}
+		p := operation.Properties
+		if ptr.Deref(p.ProvisioningState, "") != "Failed" {
+			continue
+		}
+		target := p.TargetResource
+		if found || target == nil || !strings.EqualFold(ptr.Deref(target.ID, ""), hsmID) ||
+			!strings.EqualFold(ptr.Deref(target.ResourceType, ""), "Microsoft.KeyVault/managedHSMs") ||
+			ptr.Deref(p.ProvisioningOperation, "") != armresources.ProvisioningOperationCreate ||
+			ptr.Deref(p.StatusCode, "") != "Conflict" || p.StatusMessage == nil ||
+			!isGenericMHSMFailure(p.StatusMessage) {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+func isMHSMProvisioningFailure(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var responseErr *azcore.ResponseError
+	if !errors.As(err, &responseErr) || responseErr.ErrorCode != "DeploymentFailed" || responseErr.RawResponse == nil {
+		return false
+	}
+	var failure struct {
+		Error *armresources.ErrorResponse `json:"error"`
+	}
+	if runtime.UnmarshalAsJSON(responseErr.RawResponse, &failure) != nil ||
+		failure.Error == nil || ptr.Deref(failure.Error.Code, "") != "DeploymentFailed" || len(failure.Error.Details) != 1 {
+		return false
+	}
+	detail := failure.Error.Details[0]
+	if detail == nil || ptr.Deref(detail.Code, "") != "Conflict" {
+		return false
+	}
+	var inner armresources.StatusMessage
+	if json.Unmarshal([]byte(ptr.Deref(detail.Message, "")), &inner) != nil {
+		return false
+	}
+	return isGenericMHSMFailure(&inner)
+}
+
+func isGenericMHSMFailure(status *armresources.StatusMessage) bool {
+	return ptr.Deref(status.Status, "") == "Failed" && status.Error != nil &&
+		ptr.Deref(status.Error.Code, "") == "ResourceDeploymentFailure" &&
+		len(status.Error.Details) == 0 &&
+		ptr.Deref(status.Error.Message, "") == "The resource write operation failed to complete successfully, because it reached terminal provisioning state 'Failed'."
+}
 
 func parseMHSMKeyIDComponents(keyID string) (version, vaultName string, err error) {
 	// mHSM key ID format: https://<vault-name>.managedhsm.azure.net/keys/<key-name>/<version>

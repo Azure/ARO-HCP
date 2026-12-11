@@ -1056,6 +1056,16 @@ func keyVaultPurgeProtected(props *armkeyvault.DeletedVaultProperties) bool {
 	return props != nil && props.PurgeProtectionEnabled != nil && *props.PurgeProtectionEnabled
 }
 
+func deletedMHSMBelongsToResourceGroup(deleted *armkeyvault.DeletedManagedHsm, subscriptionID, resourceGroupName string) bool {
+	if deleted == nil || deleted.Name == nil || *deleted.Name == "" || deleted.Properties == nil ||
+		deleted.Properties.MhsmID == nil || subscriptionID == "" || resourceGroupName == "" {
+		return false
+	}
+	expectedID := fmt.Sprintf("/subscriptions/%s/resourceGroups/%s/providers/Microsoft.KeyVault/managedHSMs/%s",
+		subscriptionID, resourceGroupName, *deleted.Name)
+	return strings.EqualFold(*deleted.Properties.MhsmID, expectedID)
+}
+
 // purgeDeletedManagedHSMsInResourceGroup purges any soft-deleted Managed HSMs that belonged to the given resource group, mirroring purgeDeletedKeyVaultsInResourceGroup for the separate Managed HSM resource type whose globally-unique name is likewise reserved until purged. Best-effort: failures are logged but never fail cleanup.
 func (tc *perItOrDescribeTestContext) purgeDeletedManagedHSMsInResourceGroup(ctx context.Context, resourceGroupName string) {
 	ctx, cancel := context.WithTimeout(ctx, keyVaultPurgeTimeout)
@@ -1077,8 +1087,6 @@ func (tc *perItOrDescribeTestContext) purgeDeletedManagedHSMsInResourceGroup(ctx
 		return
 	}
 
-	rgMarker := strings.ToLower("/resourcegroups/" + resourceGroupName + "/")
-
 	pager := hsmsClient.NewListDeletedPager(nil)
 	for pager.More() {
 		page, err := pager.NextPage(ctx)
@@ -1091,7 +1099,7 @@ func (tc *perItOrDescribeTestContext) purgeDeletedManagedHSMsInResourceGroup(ctx
 				deleted.Properties.MhsmID == nil || deleted.Properties.Location == nil {
 				continue
 			}
-			if !strings.Contains(strings.ToLower(*deleted.Properties.MhsmID), rgMarker) {
+			if !deletedMHSMBelongsToResourceGroup(deleted, subscriptionID, resourceGroupName) {
 				continue
 			}
 			if deleted.Properties.PurgeProtectionEnabled != nil && *deleted.Properties.PurgeProtectionEnabled {
