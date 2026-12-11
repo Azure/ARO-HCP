@@ -149,6 +149,11 @@ clouds:
           # Cluster Service
           clustersService:
             deployDebugJobs: true
+            k8s:
+              resources:
+                requests:
+                  # PROD peaks at ~2.2Gi per pod because CS caches every subscription (ARO-31304).
+                  memory: 2750Mi
           # RP Frontend
           frontend:
             audit:
