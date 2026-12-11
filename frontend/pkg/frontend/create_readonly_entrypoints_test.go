@@ -26,7 +26,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
+	"k8s.io/utils/ptr"
+
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/internal/apitesting/coreapitesting"
 	"github.com/Azure/ARO-HCP/internal/azure"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
@@ -114,7 +117,18 @@ func TestPreflightReadOnlyParityHTTP(t *testing.T) {
 	f := NewFrontend(testr.New(t), nil, nil, reg, reg, noInventoryListsDB{db}, newTestFrontendInformers(t, noInventoryListsDB{db}), nil, newNoopAuditClient(t), coreapitesting.TestLocation, azure.NewClusterScopedIdentitiesConfig(azure.RoleDefinitionConfigSetNameDev))
 	ctx := utils.ContextWithLogger(t.Context(), testr.New(t))
 	ts := newHTTPServer(ctx, f, db, map[string]*coreapi.Subscription{
-		coreapitesting.TestSubscriptionID: newTestSubscription(coreapitesting.TestSubscriptionID, coreapi.SubscriptionStateRegistered, nil),
+		coreapitesting.TestSubscriptionID: newTestSubscription(coreapitesting.TestSubscriptionID, coreapi.SubscriptionStateRegistered, &coreapi.SubscriptionProperties{
+			// The 2027-02-01 maximum example enables the typed AutoNode
+			// field. The field requires the ExperimentalReleaseFeatures
+			// AFEC; without it, mutation rejects the request before
+			// validation runs.
+			RegisteredFeatures: &[]coreapi.Feature{
+				{
+					Name:  ptr.To(metadataapi.FeatureExperimentalReleaseFeatures),
+					State: ptr.To("Registered"),
+				},
+			},
+		}),
 	})
 	t.Cleanup(ts.Close)
 
