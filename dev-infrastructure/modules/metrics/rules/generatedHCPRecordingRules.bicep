@@ -188,6 +188,84 @@ resource hcpKasLatencyRecordingRules 'Microsoft.AlertsManagement/prometheusRuleG
   }
 }
 
+resource hcpKasKmsEnvelopeRecordingRules 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
+  name: 'hcp-kas-kms-envelope-recording-rules'
+  location: location
+  properties: {
+    scopes: [
+      azureMonitoring
+    ]
+    enabled: true
+    interval: 'PT1M'
+    rules: [
+      {
+        record: 'kas:kms_operations_total:rate5m'
+        expression: 'sum by (namespace, cluster, method_name, region) (max without (prometheus_replica) (rate(apiserver_envelope_encryption_kms_operations_latency_seconds_count{namespace=~"ocm-.*"}[5m])))'
+      }
+      {
+        record: 'kas:kms_operations_errors:rate5m'
+        expression: 'sum by (namespace, cluster, method_name, region) (max without (prometheus_replica) (rate(apiserver_envelope_encryption_kms_operations_latency_seconds_count{grpc_status_code!="OK",namespace=~"ocm-.*"}[5m]))) or 0 * sum by (namespace, cluster, method_name, region) (max without (prometheus_replica) (rate(apiserver_envelope_encryption_kms_operations_latency_seconds_count{namespace=~"ocm-.*"}[5m])))'
+      }
+      {
+        record: 'kas:kms_operations_total:rate_avg_5m'
+        expression: 'avg_over_time(kas:kms_operations_total:rate5m[5m])'
+      }
+      {
+        record: 'kas:kms_operations_total:rate_avg_30m'
+        expression: 'avg_over_time(kas:kms_operations_total:rate5m[30m])'
+      }
+      {
+        record: 'kas:kms_operations_total:rate_avg_1h'
+        expression: 'avg_over_time(kas:kms_operations_total:rate5m[1h])'
+      }
+      {
+        record: 'kas:kms_operations_total:rate_avg_6h'
+        expression: 'avg_over_time(kas:kms_operations_total:rate5m[6h])'
+      }
+      {
+        record: 'kas:kms_operations_total:rate_avg_3d'
+        expression: 'avg_over_time(kas:kms_operations_total:rate5m[3d])'
+      }
+      {
+        record: 'kas:kms_operations_errors:rate_avg_5m'
+        expression: 'avg_over_time(kas:kms_operations_errors:rate5m[5m])'
+      }
+      {
+        record: 'kas:kms_operations_errors:rate_avg_30m'
+        expression: 'avg_over_time(kas:kms_operations_errors:rate5m[30m])'
+      }
+      {
+        record: 'kas:kms_operations_errors:rate_avg_1h'
+        expression: 'avg_over_time(kas:kms_operations_errors:rate5m[1h])'
+      }
+      {
+        record: 'kas:kms_operations_errors:rate_avg_6h'
+        expression: 'avg_over_time(kas:kms_operations_errors:rate5m[6h])'
+      }
+      {
+        record: 'kas:kms_operations_errors:rate_avg_3d'
+        expression: 'avg_over_time(kas:kms_operations_errors:rate5m[3d])'
+      }
+      {
+        record: 'kas:kms_encrypt_latency:p99_5m'
+        expression: 'histogram_quantile(0.99, sum by (namespace, cluster, le, region) (max without (prometheus_replica) (rate(apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{method_name="/v2.KeyManagementService/Encrypt",namespace=~"ocm-.*"}[5m]))))'
+      }
+      {
+        record: 'kas:kms_decrypt_latency:p99_5m'
+        expression: 'histogram_quantile(0.99, sum by (namespace, cluster, le, region) (max without (prometheus_replica) (rate(apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{method_name="/v2.KeyManagementService/Decrypt",namespace=~"ocm-.*"}[5m]))))'
+      }
+      {
+        record: 'kas:kms_dek_cache_size:min'
+        expression: 'min by (namespace, cluster, region) (max without (prometheus_replica) (apiserver_envelope_encryption_dek_source_cache_size{namespace=~"ocm-.*"}))'
+      }
+      {
+        record: 'kas:kms_status_check_age:max'
+        expression: 'max by (namespace, cluster, region) (time() - max without (prometheus_replica, key_id_hash) (apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{namespace=~"ocm-.*"}))'
+      }
+    ]
+  }
+}
+
 resource userjourneyKubeapiserverAvailabilityRecordingRules 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
   name: 'userjourney-kubeapiserver-availability-recording-rules'
   location: location
