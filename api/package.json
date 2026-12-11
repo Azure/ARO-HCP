@@ -15,7 +15,7 @@
     "oav": "^4.0.4"
   },
   "engines": {
-    "node": ">=22.0.0"
+    "node": "^22.18.0 || >=24.11.0"
   },
   "devDependencies": {
     "@microsoft.azure/openapi-validator": "2.2.4",
