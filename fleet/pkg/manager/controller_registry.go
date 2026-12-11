@@ -10,6 +10,7 @@ import (
 
 	"k8s.io/client-go/tools/cache"
 
+	"github.com/Azure/ARO-HCP/fleet/pkg/controllers/alertsuppression"
 	"github.com/Azure/ARO-HCP/fleet/pkg/controllers/amwscaling"
 	"github.com/Azure/ARO-HCP/fleet/pkg/controllers/capacityreporting"
 	"github.com/Azure/ARO-HCP/fleet/pkg/controllers/clustersserviceregistration"
@@ -30,6 +31,7 @@ type instantiatedController struct {
 
 func newControllerRegistry() map[string]controllerconfig.ControllerRegistration {
 	registry := map[string]controllerconfig.ControllerRegistration{}
+	alertsuppression.Register(registry)
 	amwscaling.Register(registry)
 	capacityreporting.Register(registry)
 	clustersserviceregistration.Register(registry)
@@ -66,6 +68,11 @@ func (m *Manager) newControllerContext(ctx context.Context) controllerconfig.Con
 		NodePoolZones:                       m.NodePoolZones,
 		AMWWorkspaceResourceIDs:             m.AMWWorkspaceResourceIDs,
 		AMWScalingPollInterval:              m.AMWScalingPollInterval,
+		AlertSupPollInterval:                m.AlertSupPollInterval,
+		AlertSupRetireAfter:                 m.AlertSupRetireAfter,
+		AlertSupScopes:                      m.AlertSupScopes,
+		AlertSupPromRuleGroupRG:             m.AlertSupPromRuleGroupRG,
+		AlertSupAprRG:                       m.AlertSupAprRG,
 		FleetInformers:                      fleetInformers,
 		UnionKubeApplierInformers:           unionController.Union(),
 		UnionKubeApplierInformersController: unionController,

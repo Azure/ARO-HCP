@@ -33,6 +33,13 @@ amwScaling:
   pollInterval: "{{ .monitoring.amwScaling.pollInterval }}"
   svcAzureMonitorWorkspaceId: "__svcAzureMonitorWorkspaceId__"
   hcpAzureMonitorWorkspaceId: "__hcpAzureMonitorWorkspaceId__"
+alertSuppression:
+  pollInterval: "{{ .fleet.alertSuppression.pollInterval }}"
+  retireAfter: "{{ .fleet.alertSuppression.retireAfter }}"
+  svcAzureMonitorWorkspaceId: "__svcAzureMonitorWorkspaceId__"
+  hcpAzureMonitorWorkspaceId: "__hcpAzureMonitorWorkspaceId__"
+  ruleGroupsResourceGroup: "{{ .regionRG }}"
+  aprResourceGroup: "{{ .aprRG }}"
 azureRegionAvailabilityZoneCount: {{ .azureRegionAvailabilityZoneCount }}
 nodePoolPlanning:
   profile: '{{ .fleet.nodePoolPlanning.profile }}'
