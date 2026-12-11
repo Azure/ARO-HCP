@@ -36,6 +36,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/kubeappliercosmosstorage"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
 	operationbase "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils"
+	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
 	"github.com/Azure/ARO-HCP/internal/database/listers/kubeapplierlisters"
 	"github.com/Azure/ARO-HCP/internal/ocm"
 	"github.com/Azure/ARO-HCP/internal/utils"
@@ -46,6 +47,7 @@ type operationClusterDelete struct {
 	clock                utilsclock.PassiveClock
 	resourcesDBClient    corecosmosstorage.ResourcesDBClient
 	billingDBClient      billingcosmosstorage.BillingDBClient
+	billingLister        corelisters.BillingLister
 	kubeApplierDBClients kubeappliercosmosstorage.KubeApplierDBClients
 	readDesireLister     kubeapplierlisters.ReadDesireLister
 	applyDesireLister    kubeapplierlisters.ApplyDesireLister
@@ -63,10 +65,8 @@ const OperationClusterDeleteControllerName = "OperationClusterDelete"
 //   - While the Cluster Cosmos document is present, it reconciles the
 //     operation and the cluster status.
 //   - When the Cluster Cosmos document is deleted (by the clusterDeletionController),
-//     it marks the operation as Succeeded. It also cleans up child
-//     resources. Note: This last part is handled by other controllers too but
-//     because the operationbase.SetDeleteOperationAsCompleted is still reused by other operations
-//     that have not been migrated to asynchronous flow yet this remains.
+//     it marks the operation Succeeded using the linked billing cutoff as
+//     endTime. Operations without an explicit billing link use the current time.
 //
 // Operation documents relevant to this controller will have the following values:
 //
@@ -88,11 +88,13 @@ func NewOperationClusterDeleteController(
 	clusterServiceClient ocm.ClusterServiceClientSpec,
 	notificationClient *http.Client,
 	activeOperationInformer cache.SharedIndexInformer,
+	billingLister corelisters.BillingLister,
 ) controllerutils.Controller {
 	syncer := &operationClusterDelete{
 		clock:                clock,
 		resourcesDBClient:    resourcesDBClient,
 		billingDBClient:      billingDBClient,
+		billingLister:        billingLister,
 		kubeApplierDBClients: kubeApplierDBClients,
 		readDesireLister:     readDesireLister,
 		applyDesireLister:    applyDesireLister,
@@ -147,7 +149,7 @@ func (c *operationClusterDelete) SynchronizeOperation(ctx context.Context, key c
 	cluster, err := clusterCRUD.Get(ctx, operation.ExternalID.Name)
 	if cosmosstorageutils.IsNotFoundError(err) {
 		logger.Info("cluster document deleted - completing operation")
-		err = operationbase.SetDeleteOperationAsCompleted(ctx, c.clock, c.resourcesDBClient, operation, operationbase.PostAsyncNotificationFn(c.notificationClient))
+		err = c.completeDeletion(ctx, operation)
 		if err != nil {
 			return utils.TrackError(err)
 		}
@@ -192,6 +194,32 @@ func (c *operationClusterDelete) SynchronizeOperation(ctx context.Context, key c
 	}
 
 	return nil
+}
+
+func (c *operationClusterDelete) completeDeletion(ctx context.Context, operation *coreapi.Operation) error {
+	if operation.BillingDocumentID == "" {
+		return operationbase.SetDeleteOperationAsCompleted(ctx, c.clock, c.resourcesDBClient, operation, operationbase.PostAsyncNotificationFn(c.notificationClient))
+	}
+	doc, err := c.billingLister.GetByID(ctx, operation.BillingDocumentID)
+	if err != nil {
+		return fmt.Errorf("read linked billing document %q: %w", operation.BillingDocumentID, err)
+	}
+	if doc.ResourceID == nil || !strings.EqualFold(doc.ResourceID.String(), operation.ExternalID.String()) ||
+		!strings.EqualFold(doc.SubscriptionID, operation.ExternalID.SubscriptionID) {
+		// Unlike a missing document or cutoff, a different identity is not cache
+		// lag. Fail the operation rather than retrying an invalid link forever.
+		utils.LoggerFromContext(ctx).Error(fmt.Errorf("linked billing document %q has a different resource identity", operation.BillingDocumentID), "Cannot complete cluster deletion")
+		return operationbase.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, coreapi.ProvisioningStateFailed, &coreapi.CloudErrorBody{
+			Code:    coreapi.CloudErrorCodeInternalServerError,
+			Message: "An internal error occurred while completing cluster deletion.",
+		}, operationbase.PostAsyncNotificationFn(c.notificationClient))
+	}
+	if doc.DeletionTime == nil || doc.DeletionTime.IsZero() {
+		// Cluster removal follows the billing write, but the informer can lag.
+		// Retry instead of publishing a different customer-visible endpoint.
+		return fmt.Errorf("linked billing document %q has no deletion timestamp yet", operation.BillingDocumentID)
+	}
+	return operationbase.SetDeleteOperationAsCompletedAt(ctx, c.resourcesDBClient, operation, operationbase.PostAsyncNotificationFn(c.notificationClient), *doc.DeletionTime)
 }
 
 func (c *operationClusterDelete) shouldReconcileOperationAndResourceStatus(cluster *coreapi.Cluster) bool {

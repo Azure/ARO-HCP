@@ -806,6 +806,8 @@ func (f *Frontend) addDeleteClusterToTransaction(ctx context.Context, writer htt
 		"",
 		correlationData)
 
+	operationDoc.BillingDocumentID = cluster.ServiceProviderProperties.BillingDocumentCosmosID
+
 	if request != nil {
 		// these are optional because when this is triggered via the subscription deletion flow, there is no
 		// deletion request containing these headers so these operations cannot be directly tracked.

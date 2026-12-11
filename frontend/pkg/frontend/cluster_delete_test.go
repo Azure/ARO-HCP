@@ -177,6 +177,33 @@ func TestClusterDeleteRetryPreservesTeardown(t *testing.T) {
 	}
 }
 
+func TestDeleteOperationCapturesExplicitBillingLink(t *testing.T) {
+	for _, link := range []string{"billing-document", ""} {
+		t.Run("link="+link, func(t *testing.T) {
+			ctx := utils.ContextWithLogger(t.Context(), testr.New(t))
+			ctx = ContextWithCorrelationData(ctx, &coreapi.CorrelationData{})
+			db := corecosmosstoragetesting.NewMockResourcesDBClient()
+			f := &Frontend{resourcesDBClient: db, azureLocation: coreapitesting.TestLocation, clock: clocktesting.NewFakeClock(time.Now())}
+			cluster := coreapitesting.MinimumValidClusterTestCase()
+			cluster.CosmosMetadata = coreapi.CosmosMetadata{ResourceID: cluster.ID, PartitionKey: cluster.ID.SubscriptionID}
+			cluster.ServiceProviderProperties.ClusterUID = "must-not-be-used-as-fallback"
+			cluster.ServiceProviderProperties.BillingDocumentCosmosID = link
+			clusters := db.HCPClusters(cluster.ID.SubscriptionID, cluster.ID.ResourceGroupName)
+			cluster, err := clusters.Create(ctx, cluster, nil)
+			require.NoError(t, err)
+			transaction := db.NewTransaction(cluster.ID.SubscriptionID)
+			require.NoError(t, f.addDeleteClusterToTransaction(ctx, nil, nil, transaction, cluster))
+			_, err = transaction.Execute(ctx, nil)
+			require.NoError(t, err)
+			stored, err := clusters.Get(ctx, cluster.ID.Name)
+			require.NoError(t, err)
+			op, err := db.Operations(cluster.ID.SubscriptionID).Get(ctx, stored.ServiceProviderProperties.ActiveOperationID)
+			require.NoError(t, err)
+			require.Equal(t, link, op.BillingDocumentID)
+		})
+	}
+}
+
 type failingChildListDB struct {
 	corecosmosstorage.ResourcesDBClient
 	kind     string
