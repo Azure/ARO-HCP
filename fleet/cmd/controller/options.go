@@ -36,6 +36,7 @@ import (
 
 	ocmsdk "github.com/openshift-online/ocm-sdk-go"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/fleetapihelpers"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosclient"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosratelimit"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/fleetcosmosstorage"
@@ -71,6 +72,12 @@ type RawControllerOptions struct {
 	AMWWorkspaceResourceIDs []string
 	AMWScalingPollInterval  time.Duration
 
+	AlertSupPollInterval    time.Duration
+	AlertSupRetireAfter     time.Duration
+	AlertSupScopeAMWs       []string
+	AlertSupPromRuleGroupRG string
+	AlertSupAprRG           string
+
 	NodePoolProfile string
 
 	AzureRegionAvailabilityZoneCount int
@@ -82,6 +89,8 @@ func DefaultControllerOptions() *RawControllerOptions {
 		MetricsListenAddress:   defaultMetricsListenAddress,
 		LeaderElectionID:       defaultLeaderElectionID,
 		AMWScalingPollInterval: 30 * time.Minute,
+		AlertSupPollInterval:   30 * time.Second,
+		AlertSupRetireAfter:    2 * time.Hour,
 	}
 }
 
@@ -98,6 +107,11 @@ func BindControllerOptions(opts *RawControllerOptions, cmd *cobra.Command) error
 	cmd.Flags().StringVar(&opts.MetricsListenAddress, "metrics-listen-address", opts.MetricsListenAddress, "listen address for metrics server")
 	cmd.Flags().StringArrayVar(&opts.AMWWorkspaceResourceIDs, "amw-workspace-resource-id", opts.AMWWorkspaceResourceIDs, "Azure Monitor Workspace resource ID to manage ingestion limits for. Can be specified multiple times.")
 	cmd.Flags().DurationVar(&opts.AMWScalingPollInterval, "amw-scaling-poll-interval", opts.AMWScalingPollInterval, "Interval at which the AMW ingestion limits scaling controller checks utilization and scales limits.")
+	cmd.Flags().DurationVar(&opts.AlertSupPollInterval, "alert-suppression-poll-interval", opts.AlertSupPollInterval, "Interval at which the alert suppression controller reconciles desired state into alert suppression rules.")
+	cmd.Flags().DurationVar(&opts.AlertSupRetireAfter, "alert-suppression-retire-after", opts.AlertSupRetireAfter, "How long an alert rule must be missing upstream before the alert suppression controller retires its catalog entry and the suppression declared on it.")
+	cmd.Flags().StringArrayVar(&opts.AlertSupScopeAMWs, "alert-suppression-scope", opts.AlertSupScopeAMWs, "Alert suppression scope mapping '<scope>=<azure monitor workspace resource ID>' (e.g. hcps=/subscriptions/.../microsoft.monitor/accounts/hcps-eastus). Can be specified multiple times; at least one is required to enable the controller.")
+	cmd.Flags().StringVar(&opts.AlertSupPromRuleGroupRG, "alert-suppression-rule-groups-resource-group", opts.AlertSupPromRuleGroupRG, "Regional resource group hosting the Prometheus rule groups (the alert rule catalog source); the controller only reads from it.")
+	cmd.Flags().StringVar(&opts.AlertSupAprRG, "alert-suppression-apr-resource-group", opts.AlertSupAprRG, "Dedicated resource group where the controller renders alert processing rules (suppression actual state).")
 	cmd.Flags().StringVar(&opts.NodePoolProfile, "nodepool-profile", opts.NodePoolProfile, "Shadow-only node pool tier profile (ci, development, integration, production); empty disables reporting. Never mutates pools.")
 	cmd.Flags().IntVar(&opts.AzureRegionAvailabilityZoneCount, "azure-region-availability-zone-count", opts.AzureRegionAvailabilityZoneCount, fmt.Sprintf("Number of availability zones the region offers. Node pool planning fails if this is below %d.", compute.RequiredAvailabilityZones))
 	for _, flag := range []string{
@@ -121,6 +135,7 @@ type validatedControllerOptions struct {
 	cloudConfiguration cloud.Configuration
 	nodePoolProfile    *compute.Profile
 	nodePoolZones      []string
+	alertSupScopes     map[string]string
 }
 
 type ValidatedControllerOptions struct {
@@ -160,6 +175,28 @@ func (o *RawControllerOptions) Validate(ctx context.Context) (*ValidatedControll
 		return nil, utils.TrackError(fmt.Errorf("--amw-scaling-poll-interval must be positive when AMW workspaces are configured"))
 	}
 
+	alertSupScopes, err := parseAlertSupScopes(o.AlertSupScopeAMWs)
+	if err != nil {
+		return nil, err
+	}
+	if len(alertSupScopes) > 0 || o.AlertSupPromRuleGroupRG != "" || o.AlertSupAprRG != "" {
+		if len(alertSupScopes) == 0 {
+			return nil, utils.TrackError(fmt.Errorf("--alert-suppression-scope is required when alert suppression is configured"))
+		}
+		if o.AlertSupPromRuleGroupRG == "" {
+			return nil, utils.TrackError(fmt.Errorf("--alert-suppression-rule-groups-resource-group is required when alert suppression is configured"))
+		}
+		if o.AlertSupAprRG == "" {
+			return nil, utils.TrackError(fmt.Errorf("--alert-suppression-apr-resource-group is required when alert suppression is configured"))
+		}
+		if o.AlertSupPollInterval <= 0 {
+			return nil, utils.TrackError(fmt.Errorf("--alert-suppression-poll-interval must be positive when alert suppression is configured"))
+		}
+		if o.AlertSupRetireAfter <= 0 {
+			return nil, utils.TrackError(fmt.Errorf("--alert-suppression-retire-after must be positive when alert suppression is configured"))
+		}
+	}
+
 	var nodePoolProfile *compute.Profile
 	var nodePoolZones []string
 	if len(o.NodePoolProfile) > 0 {
@@ -175,8 +212,34 @@ func (o *RawControllerOptions) Validate(ctx context.Context) (*ValidatedControll
 			cloudConfiguration:   cloudConfig,
 			nodePoolProfile:      nodePoolProfile,
 			nodePoolZones:        nodePoolZones,
+			alertSupScopes:       alertSupScopes,
 		},
 	}, nil
+}
+
+func parseAlertSupScopes(values []string) (map[string]string, error) {
+	scopes := make(map[string]string, len(values))
+	for _, value := range values {
+		scope, amwResourceID, found := strings.Cut(value, "=")
+		if !found {
+			return nil, utils.TrackError(fmt.Errorf("--alert-suppression-scope %q must be of the form <scope>=<azure monitor workspace resource ID>", value))
+		}
+		if _, err := fleetapihelpers.ToAlertScopeResourceIDString(scope); err != nil {
+			return nil, utils.TrackError(fmt.Errorf("--alert-suppression-scope %q: %w", value, err))
+		}
+		parsed, err := azcorearm.ParseResourceID(amwResourceID)
+		if err != nil {
+			return nil, utils.TrackError(fmt.Errorf("--alert-suppression-scope %q: %q is not a valid ARM resource ID: %w", value, amwResourceID, err))
+		}
+		if !strings.EqualFold(parsed.ResourceType.String(), "microsoft.monitor/accounts") {
+			return nil, utils.TrackError(fmt.Errorf("--alert-suppression-scope %q: %q is not an Azure Monitor Workspace resource ID", value, amwResourceID))
+		}
+		if _, duplicate := scopes[scope]; duplicate {
+			return nil, utils.TrackError(fmt.Errorf("--alert-suppression-scope: duplicate scope %q", scope))
+		}
+		scopes[scope] = parsed.String()
+	}
+	return scopes, nil
 }
 
 type controllerOptions struct {
@@ -193,6 +256,11 @@ type controllerOptions struct {
 	azureClientOptions      *policy.ClientOptions
 	nodePoolProfile         *compute.Profile
 	nodePoolZones           []string
+	alertSupPollInterval    time.Duration
+	alertSupRetireAfter     time.Duration
+	alertSupScopes          map[string]string
+	alertSupPromRuleGroupRG string
+	alertSupAprRG           string
 }
 
 type ControllerOptions struct {
@@ -261,6 +329,11 @@ func (o *ValidatedControllerOptions) Complete(ctx context.Context) (*ControllerO
 			azureClientOptions:      azureClientOptions,
 			nodePoolProfile:         o.nodePoolProfile,
 			nodePoolZones:           o.nodePoolZones,
+			alertSupPollInterval:    o.AlertSupPollInterval,
+			alertSupRetireAfter:     o.AlertSupRetireAfter,
+			alertSupScopes:          o.alertSupScopes,
+			alertSupPromRuleGroupRG: o.AlertSupPromRuleGroupRG,
+			alertSupAprRG:           o.AlertSupAprRG,
 		},
 	}, nil
 }
@@ -296,6 +369,11 @@ func (o *ControllerOptions) Run(ctx context.Context) error {
 		AzureClientOptions:      o.azureClientOptions,
 		NodePoolProfile:         o.nodePoolProfile,
 		NodePoolZones:           o.nodePoolZones,
+		AlertSupPollInterval:    o.alertSupPollInterval,
+		AlertSupRetireAfter:     o.alertSupRetireAfter,
+		AlertSupScopes:          o.alertSupScopes,
+		AlertSupPromRuleGroupRG: o.alertSupPromRuleGroupRG,
+		AlertSupAprRG:           o.alertSupAprRG,
 	}
 	return mgr.Run(ctx)
 }

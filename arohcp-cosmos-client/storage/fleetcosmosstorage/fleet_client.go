@@ -45,6 +45,7 @@ type FleetDBClient interface {
 	Stamps() StampsCRUD
 	HCPResourceRequirements() cosmosstorageutils.ResourceCRUD[fleetapi.HCPResourceRequirements, *fleetapi.HCPResourceRequirements]
 	ControlPlaneVersionRollouts() cosmosstorageutils.ValidatingResourceCRUD[fleetapi.ControlPlaneVersionRollout, *fleetapi.ControlPlaneVersionRollout]
+	AlertRuleCatalogEntries(scope string) cosmosstorageutils.ResourceCRUD[fleetapi.AlertRuleCatalogEntry, *fleetapi.AlertRuleCatalogEntry]
 	GlobalListers() FleetGlobalListers
 }
 
@@ -71,6 +72,7 @@ type FleetGlobalListers interface {
 	ManagementClusterSchedulings() cosmosstorageutils.GlobalLister[fleetapi.ManagementClusterScheduling]
 	ControlPlaneVersionRollouts() cosmosstorageutils.GlobalLister[fleetapi.ControlPlaneVersionRollout]
 	HCPResourceRequirements() cosmosstorageutils.GlobalLister[fleetapi.HCPResourceRequirements]
+	AlertRuleCatalogEntries() cosmosstorageutils.GlobalLister[fleetapi.AlertRuleCatalogEntry]
 }
 
 type cosmosFleetDBClient struct {
@@ -137,6 +139,16 @@ func (c *cosmosFleetDBClient) ControlPlaneVersionRollouts() cosmosstorageutils.V
 		validation.ValidateControlPlaneVersionRolloutCreate,
 		validation.ValidateControlPlaneVersionRolloutUpdate,
 	)
+}
+
+func (c *cosmosFleetDBClient) AlertRuleCatalogEntries(scope string) cosmosstorageutils.ResourceCRUD[fleetapi.AlertRuleCatalogEntry, *fleetapi.AlertRuleCatalogEntry] {
+	scopeResourceID, err := fleetapihelpers.ToAlertScopeResourceID(scope)
+	if err != nil {
+		panic(fmt.Sprintf("invalid alert scope %q: %v", scope, err))
+	}
+	return cosmosstorageutils.NewCosmosResourceCRUDWithStrategies[fleetapi.AlertRuleCatalogEntry, *fleetapi.AlertRuleCatalogEntry, cosmosstorageutils.GenericDocument[fleetapi.AlertRuleCatalogEntry]](
+		c.container, scopeResourceID, fleetapi.AlertRuleCatalogEntryResourceType,
+		cosmosstorageutils.FleetPartitionKeyDeriver{}, cosmosstorageutils.FleetResourceIDBuilder{})
 }
 
 func (c *cosmosFleetDBClient) GlobalListers() FleetGlobalListers {
@@ -238,5 +250,12 @@ func (g *cosmosFleetGlobalListers) HCPResourceRequirements() cosmosstorageutils.
 	return &cosmosstorageutils.CosmosGlobalLister[fleetapi.HCPResourceRequirements, cosmosstorageutils.GenericDocument[fleetapi.HCPResourceRequirements]]{
 		ContainerClient: g.container,
 		ResourceTypes:   []azcorearm.ResourceType{fleetapi.HCPResourceRequirementsResourceType},
+	}
+}
+
+func (g *cosmosFleetGlobalListers) AlertRuleCatalogEntries() cosmosstorageutils.GlobalLister[fleetapi.AlertRuleCatalogEntry] {
+	return &cosmosstorageutils.CosmosGlobalLister[fleetapi.AlertRuleCatalogEntry, cosmosstorageutils.GenericDocument[fleetapi.AlertRuleCatalogEntry]]{
+		ContainerClient: g.container,
+		ResourceTypes:   []azcorearm.ResourceType{fleetapi.AlertRuleCatalogEntryResourceType},
 	}
 }

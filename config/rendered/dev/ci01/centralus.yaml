@@ -80,6 +80,7 @@ alertEventsEventHub:
   kustoConsumerGroupName: AlertEventsToKusto
   kustoDataConnectionName: ci01-centralus-alert-events
   name: metric-alerts
+aprRG: hcp-underlay-ci01-j7654321-apr
 armHelperCertName: armHelperCert2
 armHelperClientId: 3331e670-0804-48e8-a086-6241671ddc93
 armHelperFPAPrincipalId: 47f69502-0065-4d9a-b19b-d403e183d2f4
@@ -300,6 +301,9 @@ firstPartyAppCertificate:
   san: firstPartyCert2.hcpsvc.osadev.cloud
 firstPartyAppClientId: b3cb2fab-15cb-4583-ad06-f91da9bfe2d1
 fleet:
+  alertSuppression:
+    pollInterval: 30s
+    retireAfter: 2m
   image:
     digest: ""
     registry: arohcpsvcdev.azurecr.io

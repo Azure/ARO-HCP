@@ -85,20 +85,26 @@ resourceGroups:
     dependsOn:
     - resourceGroup: service
       step: cluster
-  - name: adminapi-apr-assignment
+  - name: fleet-alertsuppression-permissions
     action: ARM
-    template: templates/adminapi-alert-processing-rule-assignment.bicep
-    parameters: configurations/adminapi-alert-processing-rule-assignment.tmpl.bicepparam
+    template: templates/fleet-alertsuppression-permissions.bicep
+    parameters: configurations/fleet-alertsuppression-permissions.tmpl.bicepparam
     deploymentLevel: ResourceGroup
-    variables:
-    - name: adminApiPrincipalId
-      input:
-        resourceGroup: service
-        step: cluster-output
-        name: adminApiPrincipalId
     dependsOn:
     - resourceGroup: service
-      step: cluster-output
+      step: cluster
+- name: apr
+  resourceGroup: '{{ .aprRG }}'
+  subscription: '{{ .svc.subscription.key }}'
+  steps:
+  - name: fleet-apr-permissions
+    action: ARM
+    template: templates/fleet-apr-permissions.bicep
+    parameters: configurations/fleet-apr-permissions.tmpl.bicepparam
+    deploymentLevel: ResourceGroup
+    dependsOn:
+    - resourceGroup: service
+      step: cluster
 - name: auditLogs
   resourceGroup: '{{ .auditLogsEventHub.rg }}'
   subscription: '{{ .svc.subscription.key }}'
