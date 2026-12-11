@@ -28,6 +28,7 @@ import (
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/fleetapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listertesting/corelistertesting"
@@ -225,6 +226,75 @@ func TestForcedClusterDesiredVersionSyncer_Decisions(t *testing.T) {
 			} else {
 				assert.Equal(t, before.Spec.PinnedVersion, updated.Spec.PinnedVersion)
 			}
+		})
+	}
+}
+
+// TestForcedClusterDesiredVersionSyncer_ImmediateRespectsEusBridge is a regression for an EUS
+// cluster that has not reached its requested minor: the minor-upgrade controller owns its desired
+// version while it walks 4.20 -> 4.21 -> 4.22 one hop at a time. Immediate z-stream assignment must not
+// overwrite an in-flight step with a newer same-minor best that may skip a required graph edge. This
+// covers both the mid-bridge state (desired below the requested minor) and the entry-hop-in-flight state
+// (desired at the requested minor but the control plane has completed only a lower minor). Once the
+// control plane completes the requested minor, Immediate z-stream advancement resumes normally.
+func TestForcedClusterDesiredVersionSyncer_ImmediateRespectsEusBridge(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		requestedID string
+		desired     *semver.Version
+		active      []coreapi.ServiceProviderClusterActiveVersion
+		best        *semver.Version
+		wantChanged bool
+		wantDesired *semver.Version
+	}{
+		{
+			name:        "mid-bridge: Immediate must not overwrite the in-flight bridge step",
+			requestedID: "4.22", desired: v("4.20.49"), active: []coreapi.ServiceProviderClusterActiveVersion{completed("4.20.48")}, best: v("4.20.50"),
+			wantChanged: false,
+		},
+		{
+			// P1 regression: desired has reached the requested minor (4.22.1) but the control plane has
+			// only completed 4.21.45, so the entry hop into 4.22 is still in flight. Immediate must not
+			// replace 4.22.1 with best 4.22.3 and skip the required 4.21.45 -> 4.22.1 -> 4.22.3 edge.
+			name:        "entry hop in flight: Immediate must not skip the entry edge",
+			requestedID: "4.22", desired: v("4.22.1"), active: []coreapi.ServiceProviderClusterActiveVersion{completed("4.21.45")}, best: v("4.22.3"),
+			wantChanged: false,
+		},
+		{
+			name:        "completed requested minor: Immediate resumes z-stream advancement",
+			requestedID: "4.22", desired: v("4.22.1"), active: []coreapi.ServiceProviderClusterActiveVersion{completed("4.22.1")}, best: v("4.22.3"),
+			wantChanged: true, wantDesired: v("4.22.3"),
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			const clusterName = "c1"
+			serviceProviderCluster := newTestServiceProviderCluster(clusterName, tc.desired, tc.active, nil)
+			cluster := newTestCluster(clusterName, metadataapi.ChannelGroupEus, tc.requestedID)
+			cluster.ServiceProviderProperties.ExperimentalFeatures.ZStreamUpdatePolicy = coreapi.ImmediateZStreamUpdatePolicy
+			resourcesDB, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, []any{cluster, serviceProviderCluster})
+			require.NoError(t, err)
+			_, rolloutLister := newTestRolloutStore(t, newTestRollout(yStreamChannel(metadataapi.ChannelGroupEus, minorString(*tc.desired)), tc.best, fleetapi.ControlPlaneVersionRolloutStatus{}))
+			serviceProviderClusterLister := &corelistertesting.DBServiceProviderClusterLister{ResourcesDBClient: resourcesDB}
+			before, err := serviceProviderClusterLister.Get(ctx, testSubscriptionID, testResourceGroupName, clusterName)
+			require.NoError(t, err)
+			syncer := &forcedClusterDesiredVersionSyncer{
+				clock: clocktesting.NewFakeClock(statusTestNow), resourcesDBClient: resourcesDB, rolloutLister: rolloutLister,
+				clusterLister: &corelistertesting.DBClusterLister{ResourcesDBClient: resourcesDB}, serviceProviderClusterLister: serviceProviderClusterLister,
+			}
+			require.NoError(t, syncer.SyncOnce(ctx, controllerutils.HCPClusterKey{
+				SubscriptionID: testSubscriptionID, ResourceGroupName: testResourceGroupName, HCPClusterName: clusterName,
+			}))
+			updated, err := serviceProviderClusterLister.Get(ctx, testSubscriptionID, testResourceGroupName, clusterName)
+			require.NoError(t, err)
+			if !tc.wantChanged {
+				assert.Equal(t, before, updated, "Immediate must not overwrite an in-flight EUS bridge step")
+				return
+			}
+			assert.Equal(t, tc.wantDesired, updated.Spec.ControlPlaneVersion.DesiredVersion)
 		})
 	}
 }

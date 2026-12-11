@@ -215,6 +215,26 @@ func (c *minorUpgradeNormalClusterDesiredVersionSyncer) stepTarget(ctx context.C
 	if currentDesired != nil && currentDesired.GT(*highest) && currentDesired.Minor <= requested.Minor {
 		return *currentDesired, nil
 	}
+	// An out-of-band current build carries a prerelease suffix (e.g. a pinned 4.20.48-assembly.art...
+	// release) and is absent from Cincinnati, so the graph walk below would find no start node and fail
+	// every reconcile. This happens after an exact-version pin is removed and a minor upgrade requested.
+	// Move the control plane onto a recognized release in its own minor first; once that completes, the
+	// graph walk proceeds from a known node.
+	if len(highest.Pre) > 0 {
+		sameMinorBest, err := c.recognizedSameMinorBest(ctx, cluster.CustomerProperties.Version.ChannelGroup, *highest)
+		if err != nil {
+			return semver.Version{}, err
+		}
+		if sameMinorBest != nil && sameMinorBest.GT(*highest) {
+			return *sameMinorBest, nil
+		}
+		// No recognized same-minor release ahead yet; hold rather than querying the graph with an
+		// unrecognized start node.
+		if currentDesired != nil {
+			return *currentDesired, nil
+		}
+		return *highest, nil
+	}
 	next, err := c.bridgeSelector.NextStepVersionForChannel(ctx, yStreamChannel, *highest, best, bestIsPin)
 	if err != nil {
 		return semver.Version{}, fmt.Errorf("failed to select next eus step for channel %q stepping from %s to %s: %w", yStreamChannel, highest, requested, err)
@@ -228,6 +248,22 @@ func (c *minorUpgradeNormalClusterDesiredVersionSyncer) stepTarget(ctx context.C
 		return *highest, nil
 	}
 	return *next, nil
+}
+
+// recognizedSameMinorBest returns the rollout's effective exact version for the channel of current's own
+// minor (e.g. eus-4.20 for a 4.20.z build): a recognized Cincinnati release used as a transition target
+// when the control plane sits on an out-of-band build. Returns nil when that channel's rollout or best
+// version is not available yet.
+func (c *minorUpgradeNormalClusterDesiredVersionSyncer) recognizedSameMinorBest(ctx context.Context, channelGroup string, current semver.Version) (*semver.Version, error) {
+	channel := yStreamChannel(channelGroup, minorString(current))
+	rollout, err := c.rolloutLister.Get(ctx, channel)
+	if cosmosstorageutils.IsNotFoundError(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to get rollout %q for same-minor transition: %w", channel, err)
+	}
+	return effectiveExactVersion(&rollout.Spec), nil
 }
 
 // validateNodePoolSkew rechecks both requested and observed node-pool versions

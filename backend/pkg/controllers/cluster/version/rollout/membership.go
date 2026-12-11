@@ -100,13 +100,25 @@ func filterServiceProviderClustersForChannel(ctx context.Context, clusters []*co
 			logger.V(1).Info("Excluding cluster from rollout: backing cluster missing, deleting, or channel group does not match", "resourceID", serviceProviderCluster.ResourceID, "clusterFound", ok, "clusterChannelGroup", clusterChannelGroup, "channelGroup", channelGroup)
 			continue
 		}
-		// A cluster whose customer-requested minor is above this channel's minor is mid-EUS-bridge: the
-		// minor-upgrade controller owns its desired version as it walks the bridge one minor at a time,
-		// so the lower channel's progressive z-stream rollout must not compete for it and overwrite an
+		// An EUS cluster mid-bridge is owned by the minor-upgrade controller, which walks the bridge one
+		// minor at a time, so progressive z-stream rollout must not compete for it and overwrite an
 		// in-flight bridge step with a release that may have no route onward to the requested minor.
+		// Two cases are excluded:
+		//   1. The customer-requested minor is above this channel's minor: the cluster is bridging up
+		//      through a lower channel and has not reached its destination minor yet.
+		//   2. The control plane has completed only a lower minor of the same major than this channel's:
+		//      the cluster matched this (destination) channel by its desired version, but the entry hop
+		//      into this minor is still in flight. Handing it to progressive rollout now would let that
+		//      rollout jump desired to the channel best and skip the bridge edge the minor-upgrade
+		//      controller selected. Ownership releases once the control plane completes this minor.
 		if channelGroup == metadataapi.ChannelGroupEus && channelMinorErr == nil {
 			if requestedVersion, ok := requestedVersionByClusterID[parentKey]; ok && requestedVersion.Major == channelMinorVersion.Major && requestedVersion.Minor > channelMinorVersion.Minor {
 				logger.V(1).Info("Excluding cluster from rollout: EUS minor upgrade in progress is owned by the minor-upgrade controller", "resourceID", serviceProviderCluster.ResourceID, "requestedVersion", requestedVersion.String(), "channelMinor", minor)
+				continue
+			}
+			highestCompleted := highestCompletedActiveVersion(serviceProviderCluster.Status.ControlPlaneVersion.ActiveVersions)
+			if highestCompleted != nil && highestCompleted.Major == channelMinorVersion.Major && highestCompleted.Minor < channelMinorVersion.Minor {
+				logger.V(1).Info("Excluding cluster from rollout: EUS bridge entry hop into this minor is still in flight", "resourceID", serviceProviderCluster.ResourceID, "highestCompletedVersion", highestCompleted.String(), "channelMinor", minor)
 				continue
 			}
 		}
