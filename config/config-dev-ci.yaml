@@ -142,7 +142,7 @@ clouds:
           image:
             registry: "quay.io"
             repository: "roivaz/cihealth"
-            digest: sha256:c8050457fa16e456c8724cf6a8519691dbfdf5ce4fb75a756b2565205a000916 # 4056d21 (2026-10-31 22:09)
+            digest: sha256:a932a058a141bb5086637830569577be91d73467608760fed79a053c71090a29 # 76e4dea (2026-12-07 11:18)
           disableRuntimeWorkloads: false
           app:
             replicas: 2
@@ -174,7 +174,7 @@ clouds:
           image:
             registry: "arohcpsvcdev.azurecr.io"
             repository: "tenant-quota-collector"
-            digest: sha256:64e36e248728aef537dd9515f661cb0faaa3d87634d047ee9e570cc3a4a1ef2f # 62caa4d (2026-12-07 10:31)
+            digest: sha256:6a836d43dfb0c5f2928864a57fee2805f603eb106f510c40a8d3248ccf165fcd # 9e32dba0b7d6f5154db4071099466a3d70eaa5a8 (2026-12-09 23:09)
           ciJobOutcomes:
             # Records the outcome of each CI job run so the alerts and logs in
             # the dev Kusto can be attributed to the run that produced them.
