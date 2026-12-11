@@ -181,7 +181,9 @@ func TestGuardCreateDefersOverlapAndDropsMissingData(t *testing.T) {
 func TestInventoryNPMOverlapWithSharedManifest(t *testing.T) {
 	raw := func(_ context.Context, endpoint string) ([]byte, error) {
 		switch {
-		case strings.Contains(endpoint, "/files?"):
+		case strings.HasSuffix(endpoint, "/files?per_page=100&page=1"):
+			return []byte("[" + strings.Repeat("{},", 99) + "{}]"), nil
+		case strings.HasSuffix(endpoint, "/files?per_page=100&page=2"):
 			return []byte(`[{"filename":"api/package.json","status":"modified"},{"filename":"api/package-lock.json","status":"modified"}]`), nil
 		case strings.HasSuffix(endpoint, "/pulls/7"):
 			return []byte(`{"base":{"sha":"base"},"head":{"sha":"head"}}`), nil
@@ -212,6 +214,17 @@ func TestInventoryNPMOverlapWithSharedManifest(t *testing.T) {
 	overlaps := records[0].NPMOverlap
 	if !strings.Contains(overlaps[1], "changes dependency tar") || overlaps[2] != "" {
 		t.Fatalf("want only tar to overlap, got %v", overlaps)
+	}
+
+	apiErr := errors.New("GitHub rate limit")
+	rateLimited := func(ctx context.Context, endpoint string) ([]byte, error) {
+		if strings.Contains(endpoint, "/contents/") {
+			return nil, apiErr
+		}
+		return raw(ctx, endpoint)
+	}
+	if err := AssessNPMOverlap(context.Background(), "owner/repo", []Record{{Number: 7}}, alerts, rateLimited); !errors.Is(err, apiErr) {
+		t.Fatalf("want snapshot API failure, got %v", err)
 	}
 }
 

@@ -125,9 +125,6 @@ func AssessNPMOverlap(ctx context.Context, repo string, records []Record, alerts
 		}
 		for number, candidate := range candidates {
 			reason := overlaps(candidate, files)
-			if len(files) >= 100 && reason == "" {
-				reason = "owned PR file list may be incomplete"
-			}
 			if reason == "" {
 				continue
 			}

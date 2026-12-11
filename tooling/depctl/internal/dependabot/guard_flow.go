@@ -21,11 +21,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
+
+	gh "github.com/google/go-github/v69/github"
 )
 
 // RawAPI fetches one repository GET endpoint and returns its raw JSON body.
@@ -177,17 +180,25 @@ func ensureNoop(output map[string]any) {
 	}
 }
 
-// pullRequestFiles reads one page of a pull request's files.
+// pullRequestFiles reads every page or reports GitHub's 3,000-file limit.
 func pullRequestFiles(ctx context.Context, repo string, number int, raw RawAPI) ([]map[string]any, error) {
-	body, err := raw(ctx, fmt.Sprintf("repos/%s/pulls/%d/files?per_page=100", repo, number))
-	if err != nil {
-		return nil, err
-	}
+	const pageSize = 100
 	var files []map[string]any
-	if err := json.Unmarshal(body, &files); err != nil {
-		return nil, err
+	for page := 1; page <= 30; page++ {
+		body, err := raw(ctx, fmt.Sprintf("repos/%s/pulls/%d/files?per_page=%d&page=%d", repo, number, pageSize, page))
+		if err != nil {
+			return nil, fmt.Errorf("read PR %d files page %d: %w", number, page, err)
+		}
+		var batch []map[string]any
+		if err := json.Unmarshal(body, &batch); err != nil {
+			return nil, fmt.Errorf("decode PR %d files page %d: %w", number, page, err)
+		}
+		files = append(files, batch...)
+		if len(batch) < pageSize {
+			return files, nil
+		}
 	}
-	return files, nil
+	return nil, fmt.Errorf("%w: PR %d reaches GitHub's 3,000-file limit", ErrGuard, number)
 }
 
 var (
@@ -260,6 +271,10 @@ func loadNPMFiles(ctx context.Context, repo string, number int, files []map[stri
 			}
 			content, err := jsonObject(ctx, raw, fmt.Sprintf("repos/%s/contents/%s?ref=%s", repo, url.PathEscape(filePath), ref))
 			if err != nil {
+				var response *gh.ErrorResponse
+				if !errors.As(err, &response) || response.Response == nil || response.Response.StatusCode != http.StatusNotFound {
+					return fmt.Errorf("read PR %d %s at %s: %w", number, filePath, ref, err)
+				}
 				failed = true
 				break
 			}
