@@ -66,3 +66,15 @@ spec:
         description: 'Fleet controller {{ $labels.controller }} has panicked {{ printf "%.0f" $value }} time(s) in the last 5 minutes.'
         runbook_url: 'TBD'
         summary: 'Fleet controller {{ $labels.controller }} is panicking'
+    - alert: AlertSuppressionRuleCountNearCap
+      # Azure caps alert processing rules at 1000 per subscription; alert
+      # at 80% so new suppressions fail loudly before the cap is hit.
+      expr: |
+        max by (subscription, cluster) (alertsuppression_actual_rules{mechanism="apr"}) > 800
+      for: 10m
+      labels:
+        severity: warning
+      annotations:
+        description: 'Rendered alert processing rules in subscription {{ $labels.subscription }} are near the 1000-per-subscription cap; new suppressions will begin to fail.'
+        runbook_url: 'TBD'
+        summary: 'Alert suppression rule count near the cap in subscription {{ $labels.subscription }}'

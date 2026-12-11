@@ -34,7 +34,7 @@ import (
 // per-stamp configurations. This ensures stamped RG names (which vary per stamp)
 // are included.
 func RegionalResourceGroupNames(stampConfigs map[graph.Stamp]configtypes.Configuration) []string {
-	rgPaths := []string{"regionRG", "svc.rg", "mgmt.rg"}
+	rgPaths := []string{"regionRG", "svc.rg", "mgmt.rg", "aprRG"}
 	names := sets.New[string]()
 	for _, cfg := range stampConfigs {
 		for _, path := range rgPaths {

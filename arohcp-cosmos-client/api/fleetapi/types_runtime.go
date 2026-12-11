@@ -190,3 +190,17 @@ func (o *DNSClaim) GetObjectMeta() metav1.Object {
 	}
 	return om
 }
+
+var (
+	_ runtime.Object            = &AlertRuleCatalogEntry{}
+	_ metav1.ObjectMetaAccessor = &AlertRuleCatalogEntry{}
+)
+
+func (o *AlertRuleCatalogEntry) GetObjectKind() schema.ObjectKind { return schema.EmptyObjectKind }
+func (o *AlertRuleCatalogEntry) GetObjectMeta() metav1.Object {
+	om := &metav1.ObjectMeta{ResourceVersion: strconv.FormatInt(o.InstanceVersion, 10)}
+	if o.ResourceID != nil {
+		om.Name = strings.ToLower(o.ResourceID.String())
+	}
+	return om
+}
