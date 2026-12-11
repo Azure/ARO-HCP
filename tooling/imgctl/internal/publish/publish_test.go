@@ -133,8 +133,8 @@ func (g recordingGit) RemoteTip(_ context.Context, ref string) (string, error) {
 	return g.recorder.branchTip, g.recorder.err
 }
 
-// SameFiles applies the recorded content differences.
-func (g recordingGit) SameFiles(_ context.Context, from, to string, paths []string) (bool, error) {
+// SameChanges applies the recorded content differences.
+func (g recordingGit) SameChanges(_ context.Context, _, from, _, to string, paths []string) (bool, error) {
 	for _, path := range paths {
 		for _, differences := range g.recorder.differing {
 			if path == differences {
@@ -1033,13 +1033,18 @@ func TestHeldChangedProposalDoesNotRequestRelease(t *testing.T) {
 	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "head-tree", testTipSHA: "tip-tree"}}
 	publisher := &fakePublisher{open: []githublib.PullRequest{prior}}
 	releaser := &fakeHoldReleaser{outcome: "observed"}
+	var logs bytes.Buffer
 	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.log = &logs
 	options.holdsFor = func(context.Context) (HoldReleaser, error) { return releaser, nil }
 	if err := options.Run(context.Background()); !errors.Is(err, ErrUnchanged) {
 		t.Fatalf("Run error = %v, want ErrUnchanged", err)
 	}
 	if len(releaser.requests) != 0 {
 		t.Fatalf("changed held proposal requested release: %+v", releaser.requests)
+	}
+	if !strings.Contains(logs.String(), "its changes differ from the new render") {
+		t.Fatalf("log does not give the reason the hold was kept: %q", logs.String())
 	}
 }
 

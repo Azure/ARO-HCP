@@ -46,7 +46,7 @@ type Ops struct {
 	head          func(ctx context.Context) (string, error)
 	revParse      func(ctx context.Context, rev string) (string, error)
 	changedFiles  func(ctx context.Context, from string) ([]string, error)
-	sameFiles     func(ctx context.Context, from, to string, paths []string) (bool, error)
+	sameChanges   func(ctx context.Context, base, tip, headBase, head string, paths []string) (bool, error)
 	mergesCleanly func(ctx context.Context, base, tip string) (bool, error)
 	fetch         func(ctx context.Context, rev string) error
 	remoteTip     func(ctx context.Context, ref string) (string, error)
@@ -118,38 +118,62 @@ func New(repository, remoteURL string, token TokenSource) Ops {
 		}
 		return SplitLines(out), nil
 	}
-	ops.mergesCleanly = func(ctx context.Context, base, tip string) (bool, error) {
-		mergeBase, err := run(ctx, nil, "merge-base", base, tip)
-		if err != nil {
-			resolved := false
-			for depth := 4; depth <= 1024; depth *= 2 {
-				value := strconv.Itoa(depth)
-				_, _ = run(ctx, nil, "fetch", "--quiet", "--depth="+value, remoteURL, base)
-				_, _ = run(ctx, nil, "fetch", "--quiet", "--depth="+value, remoteURL, tip)
-				if mergeBase, err = run(ctx, nil, "merge-base", base, tip); err == nil {
-					resolved = true
-					break
-				}
-			}
-			if !resolved {
-				return false, fmt.Errorf("resolve merge base for %s and %s: %w", base, tip, err)
+	// resolveMergeBase finds the merge base of base and tip, deepening the shallow fetch until the histories meet.
+	resolveMergeBase := func(ctx context.Context, base, tip string) (string, error) {
+		value, err := run(ctx, nil, "merge-base", base, tip)
+		if err == nil {
+			return value, nil
+		}
+		for depth := 4; depth <= 1024; depth *= 2 {
+			size := strconv.Itoa(depth)
+			_, _ = run(ctx, nil, "fetch", "--quiet", "--depth="+size, remoteURL, base)
+			_, _ = run(ctx, nil, "fetch", "--quiet", "--depth="+size, remoteURL, tip)
+			if value, err = run(ctx, nil, "merge-base", base, tip); err == nil {
+				return value, nil
 			}
 		}
-		command := exec.CommandContext(ctx, "git", "-C", repository, "merge-tree", "--write-tree", "--no-messages", "--merge-base="+mergeBase, base, tip)
-		var stderr strings.Builder
+		return "", fmt.Errorf("resolve merge base for %s and %s: %w", base, tip, err)
+	}
+	// mergedTree merges other onto base from mergeBase without touching the work tree. It returns
+	// the merged tree and whether the merge was clean.
+	mergedTree := func(ctx context.Context, base, mergeBase, other string) (string, bool, error) {
+		command := exec.CommandContext(ctx, "git", "-C", repository, "merge-tree", "--write-tree", "--no-messages", "--merge-base="+mergeBase, base, other)
+		var stdout, stderr strings.Builder
+		command.Stdout = &stdout
 		command.Stderr = &stderr
-		err = command.Run()
+		err := command.Run()
 		if err == nil {
-			return true, nil
+			tree, _, _ := strings.Cut(stdout.String(), "\n")
+			return strings.TrimSpace(tree), true, nil
 		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 1 {
-			return false, nil
+			return "", false, nil
 		}
-		return false, fmt.Errorf("git merge-tree %s %s: %w: %s", base, tip, err, strings.TrimSpace(stderr.String()))
+		return "", false, fmt.Errorf("git merge-tree %s %s: %w: %s", base, other, err, strings.TrimSpace(stderr.String()))
 	}
-	ops.sameFiles = func(ctx context.Context, from, to string, paths []string) (bool, error) {
-		out, err := run(ctx, nil, append([]string{"diff", "--name-only", from, to, "--"}, paths...)...)
+	ops.mergesCleanly = func(ctx context.Context, base, tip string) (bool, error) {
+		mergeBase, err := resolveMergeBase(ctx, base, tip)
+		if err != nil {
+			return false, err
+		}
+		_, clean, err := mergedTree(ctx, base, mergeBase, tip)
+		return clean, err
+	}
+	ops.sameChanges = func(ctx context.Context, base, tip, headBase, head string, paths []string) (bool, error) {
+		tipBase, err := resolveMergeBase(ctx, base, tip)
+		if err != nil {
+			return false, err
+		}
+		tipTree, clean, err := mergedTree(ctx, base, tipBase, tip)
+		if err != nil || !clean {
+			return false, err
+		}
+		headTree, clean, err := mergedTree(ctx, base, headBase, head)
+		if err != nil || !clean {
+			return false, err
+		}
+		out, err := run(ctx, nil, append([]string{"diff", "--name-only", tipTree, headTree, "--"}, paths...)...)
 		if err != nil {
 			return false, err
 		}
@@ -208,9 +232,12 @@ func (o Ops) MergesCleanly(ctx context.Context, base, tip string) (bool, error) 
 	return o.mergesCleanly(ctx, base, tip)
 }
 
-// SameFiles reports whether paths have identical content in from and to.
-func (o Ops) SameFiles(ctx context.Context, from, to string, paths []string) (bool, error) {
-	return o.sameFiles(ctx, from, to, paths)
+// SameChanges reports whether merging tip onto base, from its merge base, and merging head onto
+// base, from headBase, leave paths with identical content. Edits other pull requests made to the
+// same files after tip was cut do not count as a difference, and the same change at another
+// position in a file does.
+func (o Ops) SameChanges(ctx context.Context, base, tip, headBase, head string, paths []string) (bool, error) {
+	return o.sameChanges(ctx, base, tip, headBase, head, paths)
 }
 
 // Fetch downloads one revision so its files can be compared locally.

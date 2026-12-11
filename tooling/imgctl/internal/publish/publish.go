@@ -107,7 +107,7 @@ type gitOps interface {
 	Head(ctx context.Context) (string, error)
 	RevParse(ctx context.Context, rev string) (string, error)
 	ChangedFiles(ctx context.Context, from string) ([]string, error)
-	SameFiles(ctx context.Context, from, to string, paths []string) (bool, error)
+	SameChanges(ctx context.Context, base, tip, headBase, head string, paths []string) (bool, error)
 	MergesCleanly(ctx context.Context, base, tip string) (bool, error)
 	Fetch(ctx context.Context, rev string) error
 	RemoteTip(ctx context.Context, ref string) (string, error)
@@ -214,6 +214,7 @@ func (o *Options) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read the %s tip: %w", o.input.Base, err)
 	}
+	preparedBase := baseCommit
 	// The base moves while the update is prepared. Publish against the current
 	// tip: the pull request diff is computed from the merge base, so the prepared
 	// files stay the complete change set, and CI validates the merged result.
@@ -246,7 +247,7 @@ func (o *Options) Run(ctx context.Context) error {
 	retest := false
 	contentUnchanged := false
 	if branchTip != "" && prior != nil {
-		decided, err := o.unchangedAndHealthy(ctx, head, branchTip, baseCommit, files, prior)
+		decided, err := o.unchangedAndHealthy(ctx, head, branchTip, baseCommit, preparedBase, files, prior)
 		if err != nil {
 			return fmt.Errorf("compare the branch: %w", err)
 		}
@@ -288,15 +289,16 @@ func (o *Options) writeReceipt(receipt githublib.Receipt) error {
 	return encoder.Encode(receipt)
 }
 
-// unchangedAndHealthy reports whether the branch already holds the published
-// files and its checks are not failing. Comparing the bundle files rather than
-// the whole tree keeps a moved base from forcing a republish; Prow tests the
-// merge with the current base. Unknown evidence republishes.
-func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base string, files []string, prior *githublib.PullRequest) (decision, error) {
+// unchangedAndHealthy reports whether the branch already carries the published
+// change set and its checks are not failing. The change set is compared from
+// each side's own base, so edits other bundles made to the same files after the
+// branch was cut neither force a republish nor block a hold release; Prow tests
+// the merge with the current base. Unknown evidence republishes.
+func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base, preparedBase string, files []string, prior *githublib.PullRequest) (decision, error) {
 	held := eligibility.HeldLabel(prior.Labels)
 	if err := o.git.Fetch(ctx, branchTip); err != nil {
 		if held {
-			fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
+			fmt.Fprintf(o.log, "publish: cannot fetch the branch tip %s (%v), %s is held, leaving it for a human\n", branchTip, err, o.input.Branch)
 			return decision{skip: true, held: true}, nil
 		}
 		fmt.Fprintf(o.log, "publish: cannot fetch the branch tip %s (%v), republishing\n", branchTip, err)
@@ -305,20 +307,20 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base
 	priorFiles, known := filesFromMarker(prior.Body)
 	if !known {
 		if held {
-			fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
+			fmt.Fprintf(o.log, "publish: %s is held and has no file history, leaving it for a human\n", o.input.Branch)
 			return decision{skip: true, held: true}, nil
 		}
 		fmt.Fprintf(o.log, "publish: %s has no file history, republishing\n", o.input.Branch)
 		return decision{}, nil
 	}
 	paths := unionPaths(files, priorFiles)
-	same, err := o.git.SameFiles(ctx, branchTip, head, paths)
+	same, err := o.git.SameChanges(ctx, base, branchTip, preparedBase, head, paths)
 	if err != nil {
 		if held {
-			fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
+			fmt.Fprintf(o.log, "publish: cannot compare the branch changes (%v), %s is held, leaving it for a human\n", err, o.input.Branch)
 			return decision{skip: true, held: true}, nil
 		}
-		fmt.Fprintf(o.log, "publish: cannot compare the branch files (%v), republishing\n", err)
+		fmt.Fprintf(o.log, "publish: cannot compare the branch changes (%v), republishing\n", err)
 		return decision{}, nil
 	}
 	if same || held {
@@ -341,9 +343,11 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base
 		}
 	}
 	if held {
-		if same {
-			o.releaseHold(ctx, prior)
+		if !same {
+			fmt.Fprintf(o.log, "publish: %s is held and its changes differ from the new render, leaving it for a human\n", o.input.Branch)
+			return decision{skip: true, held: true}, nil
 		}
+		o.releaseHold(ctx, prior)
 		fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
 		return decision{skip: true, held: true}, nil
 	}
@@ -481,7 +485,7 @@ type decision struct {
 	// of unchanged, failing checks.
 	retest bool
 	held   bool
-	// sameFiles reports that the proposal files already match the render.
+	// sameFiles reports that the proposal already carries the rendered change set.
 	sameFiles bool
 }
 
