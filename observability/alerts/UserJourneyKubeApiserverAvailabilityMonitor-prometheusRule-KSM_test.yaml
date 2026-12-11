@@ -388,7 +388,7 @@ tests:
         cluster: mgmt-cluster
         resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
       exp_annotations:
-        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (6h/30m) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        summary: "KAS availability burn (6h/30m)"
         description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
         runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
         correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
@@ -407,7 +407,7 @@ tests:
         cluster: mgmt-cluster
         resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
       exp_annotations:
-        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (6h/30m) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        summary: "KAS availability burn (6h/30m)"
         description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
         runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
         correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
@@ -426,7 +426,7 @@ tests:
         cluster: mgmt-cluster
         resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
       exp_annotations:
-        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (6h/30m) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        summary: "KAS availability burn (6h/30m)"
         description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
         runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
         correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
@@ -445,7 +445,7 @@ tests:
         cluster: mgmt-cluster
         resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
       exp_annotations:
-        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (6h/30m) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        summary: "KAS availability burn (6h/30m)"
         description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
         runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
         correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
@@ -464,7 +464,7 @@ tests:
         cluster: mgmt-cluster
         resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
       exp_annotations:
-        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (6h/30m) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        summary: "KAS availability burn (6h/30m)"
         description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
         runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
         correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
@@ -483,7 +483,7 @@ tests:
         cluster: mgmt-cluster
         resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
       exp_annotations:
-        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (6h/30m) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        summary: "KAS availability burn (6h/30m)"
         description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
         runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
         correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
@@ -502,7 +502,7 @@ tests:
         cluster: mgmt-cluster
         resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
       exp_annotations:
-        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (6h/30m) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        summary: "KAS availability burn (6h/30m)"
         description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
         runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
         correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
@@ -544,7 +544,7 @@ tests:
         cluster: mgmt-cluster
         resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
       exp_annotations:
-        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (3d/6h) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        summary: "KAS availability burn (3d/6h)"
         description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
         runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
         correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
@@ -563,7 +563,7 @@ tests:
         cluster: mgmt-cluster
         resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
       exp_annotations:
-        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (3d/6h) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        summary: "KAS availability burn (3d/6h)"
         description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
         runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
         correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
@@ -582,7 +582,7 @@ tests:
         cluster: mgmt-cluster
         resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
       exp_annotations:
-        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (3d/6h) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        summary: "KAS availability burn (3d/6h)"
         description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
         runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
         correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
@@ -601,7 +601,7 @@ tests:
         cluster: mgmt-cluster
         resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
       exp_annotations:
-        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (3d/6h) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        summary: "KAS availability burn (3d/6h)"
         description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
         runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
         correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
@@ -620,7 +620,7 @@ tests:
         cluster: mgmt-cluster
         resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
       exp_annotations:
-        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (3d/6h) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        summary: "KAS availability burn (3d/6h)"
         description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
         runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
         correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
@@ -639,7 +639,7 @@ tests:
         cluster: mgmt-cluster
         resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
       exp_annotations:
-        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (3d/6h) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        summary: "KAS availability burn (3d/6h)"
         description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
         runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
         correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
@@ -684,7 +684,7 @@ tests:
         cluster: mgmt-cluster
         resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
       exp_annotations:
-        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (6h/30m) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        summary: "KAS availability burn (6h/30m)"
         description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
         runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
         correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
@@ -703,7 +703,7 @@ tests:
         cluster: mgmt-cluster
         resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
       exp_annotations:
-        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (3d/6h) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        summary: "KAS availability burn (3d/6h)"
         description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
         runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
         correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
@@ -748,7 +748,7 @@ tests:
         cluster: mgmt-cluster
         resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
       exp_annotations:
-        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (3d/6h) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        summary: "KAS availability burn (3d/6h)"
         description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
         runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
         correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
@@ -788,7 +788,7 @@ tests:
         cluster: mgmt-cluster
         resource_id: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster
       exp_annotations:
-        summary: "[HCPKASAvailableBurn] mgmt-cluster / clusters (3d/6h) resource_id:/subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster"
+        summary: "KAS availability burn (3d/6h)"
         description: "Resource ID: /subscriptions/test-sub/resourceGroups/test-rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/gap-cluster\nManagement Cluster: mgmt-cluster\nNamespace: clusters\n"
         runbook_url: https://aka.ms/arohcp-runbook-ujkasavailable
         correlationId: "userJourneyKubeApiserverAvailability/mgmt-cluster/clusters"
