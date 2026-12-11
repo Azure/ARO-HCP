@@ -60,7 +60,7 @@ func azureAdmitClients(subscriptionID string, credential azcore.TokenCredential)
 	if err != nil {
 		return nil, fmt.Errorf("failed creating resource groups client: %w", err)
 	}
-	hcp, err := hcpsdk.NewClientFactory(subscriptionID, credential, nil)
+	hcp, err := hcpsdk.NewClientFactory(subscriptionID, credential, azureclient.ARMClientOptions())
 	if err != nil {
 		return nil, fmt.Errorf("failed creating HCP client factory: %w", err)
 	}
