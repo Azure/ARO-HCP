@@ -41,7 +41,18 @@ func CopyReadOnlyClusterValues(dest, src *coreapi.Cluster) {
 		copyReadOnlyManagedServiceIdentityValues(dest.Identity, src.Identity)
 	}
 
+	// The AutoNode request intent must survive this copy when the request
+	// carries one. The version converter records a typed
+	// properties.autoNode.mode=Enabled request on
+	// ExperimentalFeatures.AutoNode. A zero intent carries no signal: an
+	// omitted field, an older API version, or an explicit Disabled the
+	// converter already validated. In those cases the stored mode is
+	// inherited.
+	autoNodeIntent := dest.ServiceProviderProperties.ExperimentalFeatures.AutoNode
 	dest.ServiceProviderProperties = *src.ServiceProviderProperties.DeepCopy()
+	if autoNodeIntent != coreapi.DefaultAutoNodeMode {
+		dest.ServiceProviderProperties.ExperimentalFeatures.AutoNode = autoNodeIntent
+	}
 	dest.Status = *src.Status.DeepCopy()
 }
 

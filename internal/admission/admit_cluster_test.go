@@ -67,6 +67,8 @@ func TestMutateCluster(t *testing.T) {
 		expectedControlPlaneOperatorImage string
 		expectedControlPlaneExactVersion  string
 		expectedBackupScheduleOverride    coreapi.BackupScheduleState
+		requestedAutoNode                 coreapi.AutoNodeMode
+		expectedAutoNode                  coreapi.AutoNodeMode
 	}{
 		{
 			name:               "AFEC registered recognizes disable-swift without projecting a feature",
@@ -265,6 +267,23 @@ func TestMutateCluster(t *testing.T) {
 			expectedControlPlaneOperatorImage: "quay.io/openshift/cpo:v1.0",
 		},
 		{
+			name:              "registered subscription can enable AutoNode",
+			subscription:      afecRegistered,
+			requestedAutoNode: coreapi.AutoNodeKarpenter,
+			expectedAutoNode:  coreapi.AutoNodeKarpenter,
+		},
+		{
+			name:              "unregistered subscription cannot enable AutoNode",
+			subscription:      noAFEC,
+			requestedAutoNode: coreapi.AutoNodeKarpenter,
+			expectErrors:      []utils.ExpectedError{{FieldPath: "properties.autoNode.mode", Message: "Forbidden: AutoNode requires the ExperimentalReleaseFeatures feature"}},
+		},
+		{
+			name:              "missing subscription cannot enable AutoNode",
+			requestedAutoNode: coreapi.AutoNodeKarpenter,
+			expectErrors:      []utils.ExpectedError{{FieldPath: "properties.autoNode.mode", Message: "Forbidden: AutoNode requires the ExperimentalReleaseFeatures feature"}},
+		},
+		{
 			name:               "AFEC registered with max-creation-duration tag is recognized",
 			subscription:       afecRegistered,
 			tags:               map[string]string{metadataapi.TagClusterMaxCreationDuration: "19m"},
@@ -370,6 +389,7 @@ func TestMutateCluster(t *testing.T) {
 					Tags: tt.tags,
 				},
 			}
+			cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = tt.requestedAutoNode
 			admissionContext := &ClusterAdmissionContext{
 				Clock:           utilsclock.RealClock{},
 				Subscription:    tt.subscription,
@@ -407,6 +427,10 @@ func TestMutateCluster(t *testing.T) {
 			if cluster.ServiceProviderProperties.ExperimentalFeatures.BackupScheduleOverride != tt.expectedBackupScheduleOverride {
 				t.Errorf("expected BackupScheduleOverride %q, got %q",
 					tt.expectedBackupScheduleOverride, cluster.ServiceProviderProperties.ExperimentalFeatures.BackupScheduleOverride)
+			}
+			if cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode != tt.expectedAutoNode {
+				t.Errorf("expected AutoNode %q, got %q",
+					tt.expectedAutoNode, cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode)
 			}
 		})
 	}
@@ -613,6 +637,144 @@ func TestMutateClusterZStreamUpdatePolicy(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestMutateClusterExperimentalFeaturesAutoNodeUpdate(t *testing.T) {
+	afecRegistered := &coreapi.Subscription{
+		Properties: &coreapi.SubscriptionProperties{
+			RegisteredFeatures: &[]coreapi.Feature{
+				{
+					Name:  ptr.To(metadataapi.FeatureExperimentalReleaseFeatures),
+					State: ptr.To("Registered"),
+				},
+			},
+		},
+	}
+	noAFEC := &coreapi.Subscription{
+		Properties: &coreapi.SubscriptionProperties{},
+	}
+
+	tests := []struct {
+		name             string
+		subscription     *coreapi.Subscription
+		oldAutoNode      coreapi.AutoNodeMode
+		newAutoNode      *coreapi.AutoNodeMode
+		tags             map[string]string
+		expectErrors     []utils.ExpectedError
+		expectedAutoNode coreapi.AutoNodeMode
+	}{
+		{
+			name:             "ordinary tag replacement retains the stored mode",
+			subscription:     afecRegistered,
+			oldAutoNode:      coreapi.AutoNodeKarpenter,
+			tags:             map[string]string{"env": "dev"},
+			expectErrors:     []utils.ExpectedError{},
+			expectedAutoNode: coreapi.AutoNodeKarpenter,
+		},
+		{
+			name:             "AutoNode carried forward even when the AFEC is deregistered",
+			subscription:     noAFEC,
+			oldAutoNode:      coreapi.AutoNodeKarpenter,
+			tags:             map[string]string{},
+			expectErrors:     []utils.ExpectedError{},
+			expectedAutoNode: coreapi.AutoNodeKarpenter,
+		},
+		{
+			name:         "typed intent to newly enable AutoNode on update is rejected at the typed field",
+			subscription: afecRegistered,
+			oldAutoNode:  coreapi.DefaultAutoNodeMode,
+			newAutoNode:  ptr.To(coreapi.AutoNodeKarpenter),
+			tags:         map[string]string{},
+			expectErrors: []utils.ExpectedError{
+				{FieldPath: "properties.autoNode.mode", Message: "cannot be changed after cluster creation"},
+			},
+		},
+		{
+			name:         "typed enable without the AFEC is rejected instead of silently ignored",
+			subscription: noAFEC,
+			oldAutoNode:  coreapi.DefaultAutoNodeMode,
+			newAutoNode:  ptr.To(coreapi.AutoNodeKarpenter),
+			tags:         map[string]string{},
+			expectErrors: []utils.ExpectedError{
+				{FieldPath: "properties.autoNode.mode", Message: "requires the ExperimentalReleaseFeatures feature"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			oldCluster := &coreapi.Cluster{}
+			oldCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = tt.oldAutoNode
+
+			newCluster := &coreapi.Cluster{
+				TrackedResource: coreapi.TrackedResource{
+					Tags: tt.tags,
+				},
+			}
+			newCluster.ServiceProviderProperties.ExperimentalFeatures = oldCluster.ServiceProviderProperties.ExperimentalFeatures
+			if tt.newAutoNode != nil {
+				newCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = *tt.newAutoNode
+			}
+
+			admissionContext := &ClusterAdmissionContext{
+				Clock:           utilsclock.RealClock{},
+				Subscription:    tt.subscription,
+				OriginalCluster: newCluster.DeepCopy(),
+			}
+			errs := MutateCluster(context.Background(), admissionContext, operation.Operation{Type: operation.Update}, newCluster, oldCluster)
+
+			utils.VerifyErrorsMatch(t, tt.expectErrors, errs)
+
+			if len(tt.expectErrors) == 0 {
+				if newCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode != tt.expectedAutoNode {
+					t.Errorf("expected AutoNode %q, got %q",
+						tt.expectedAutoNode, newCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode)
+				}
+			}
+		})
+	}
+}
+
+// TestMutateClusterExperimentalFeaturesSiblingFieldsStayTagReactive pins that
+// carrying AutoNode forward on UPDATE does not clobber sibling
+// ExperimentalFeatures fields, which must remain fully tag-reactive.
+func TestMutateClusterExperimentalFeaturesSiblingFieldsStayTagReactive(t *testing.T) {
+	afecRegistered := &coreapi.Subscription{
+		Properties: &coreapi.SubscriptionProperties{
+			RegisteredFeatures: &[]coreapi.Feature{
+				{
+					Name:  ptr.To(metadataapi.FeatureExperimentalReleaseFeatures),
+					State: ptr.To("Registered"),
+				},
+			},
+		},
+	}
+
+	oldCluster := &coreapi.Cluster{}
+	oldCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
+	oldCluster.ServiceProviderProperties.ExperimentalFeatures.ControlPlaneAvailability = coreapi.SingleReplicaControlPlane
+
+	// Removing the single-replica tag resets its field and preserves AutoNode.
+	newCluster := &coreapi.Cluster{}
+	newCluster.ServiceProviderProperties.ExperimentalFeatures = oldCluster.ServiceProviderProperties.ExperimentalFeatures
+
+	admissionContext := &ClusterAdmissionContext{
+		Clock:           utilsclock.RealClock{},
+		Subscription:    afecRegistered,
+		OriginalCluster: newCluster.DeepCopy(),
+	}
+	errs := MutateCluster(context.Background(), admissionContext, operation.Operation{Type: operation.Update}, newCluster, oldCluster)
+
+	utils.VerifyErrorsMatch(t, []utils.ExpectedError{}, errs)
+
+	if newCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode != coreapi.AutoNodeKarpenter {
+		t.Errorf("expected AutoNode to remain %q, got %q",
+			coreapi.AutoNodeKarpenter, newCluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode)
+	}
+	if newCluster.ServiceProviderProperties.ExperimentalFeatures.ControlPlaneAvailability != coreapi.DefaultControlPlaneAvailability {
+		t.Errorf("expected ControlPlaneAvailability to revert to default, got %q",
+			newCluster.ServiceProviderProperties.ExperimentalFeatures.ControlPlaneAvailability)
 	}
 }
 
