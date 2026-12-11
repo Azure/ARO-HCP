@@ -26,7 +26,7 @@ func TestJobEnvironmentFamilies(t *testing.T) {
 		{"branch-ci-Azure-ARO-HCP-main-e2e-stage-e2e-parallel", "stg"},
 		{"pull-ci-Azure-ARO-HCP-main-stage-canary-arm-endpoint-e2e-parallel", "stg"},
 		{"branch-ci-Azure-ARO-HCP-main-e2e-prod-e2e-parallel", "prod"},
-		{"pull-ci-Azure-ARO-HCP-main-prod-canary-arm-endpoint-e2e-parallel-slow", "prod"},
+		{"pull-ci-Azure-ARO-HCP-main-prod-canary-arm-endpoint-e2e-parallel-ocp-nightly", "prod"},
 		{"unrelated-prod-e2e-parallel", "unknown"},
 		{"pull-ci-Other-Repo-main-e2e-parallel", "unknown"},
 		{"pull-ci-Azure-ARO-HCP-main-test-unit", "unknown"},
