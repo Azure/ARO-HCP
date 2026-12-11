@@ -178,7 +178,8 @@ func ActiveHoldsAfterPushes(comments []github.Comment, commits map[string]bool, 
 }
 
 // supersededByWriter reports whether the trusted writer replaced the head by force-push after the hold comment.
-// A force-push by anyone else after the hold voids it, and the latest force-push must have produced head.
+// A force-push by anyone else at or after the hold voids it, and the latest force-push must have produced head.
+// GitHub timestamps have one-second precision, so a push in the same second as the hold counts as after it.
 func supersededByWriter(hold github.Comment, head string, pushes []github.HeadPush, writer string) (bool, error) {
 	if head == "" || writer == "" || len(pushes) == 0 {
 		return false, nil
@@ -195,7 +196,7 @@ func supersededByWriter(hold github.Comment, head string, pushes []github.HeadPu
 		if err != nil {
 			return false, err
 		}
-		if !created.After(held) {
+		if created.Before(held) {
 			continue
 		}
 		if !containsActor([]string{writer}, push.Actor) {
