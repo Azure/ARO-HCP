@@ -77,6 +77,14 @@ type HoldEvent struct {
 	CreatedAt string `json:"createdAt"`
 }
 
+// HeadPush is one force-push that replaced the pull request head.
+type HeadPush struct {
+	ID        int64  `json:"id"`
+	Actor     string `json:"actor"`
+	SHA       string `json:"sha"`
+	CreatedAt string `json:"createdAt"`
+}
+
 // Status is one commit status.
 type Status struct {
 	ID        int64  `json:"id"`
@@ -108,8 +116,10 @@ type Snapshot struct {
 	Commits    []string    `json:"commits"`
 	Comments   []Comment   `json:"comments"`
 	HoldEvents []HoldEvent `json:"holdEvents"`
-	Statuses   []Status    `json:"statuses"`
-	Checks     []Check     `json:"checks"`
+	// HeadPushes are the force-pushes that replaced the head, oldest first as GitHub lists them.
+	HeadPushes []HeadPush `json:"headPushes"`
+	Statuses   []Status   `json:"statuses"`
+	Checks     []Check    `json:"checks"`
 	// CommitDetails is the complete ordered SDK evidence underlying Commits.
 	CommitDetails []*gh.RepositoryCommit `json:"-"`
 }

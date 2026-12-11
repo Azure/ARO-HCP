@@ -1207,3 +1207,61 @@ func TestReleaseAfterRecoveryComment(t *testing.T) {
 		t.Fatalf("err=%v writes=%d", err, s.writes)
 	}
 }
+
+// supersededHold is a held pull request whose retry hold names a revision the writer later replaced by force-push.
+func supersededHold() *source {
+	s := fixture()
+	s.snapshot.Comments[0].Body = strings.ReplaceAll(s.snapshot.Comments[0].Body, head, otherHead)
+	s.snapshot.HeadPushes = []github.HeadPush{{ID: 7, Actor: "automation[bot]", SHA: head, CreatedAt: "2026-11-19T13:00:00Z"}}
+	return s
+}
+
+// TestReleaseHoldAfterWriterForcePush releases a retry hold whose revision the writer replaced, once.
+func TestReleaseHoldAfterWriterForcePush(t *testing.T) {
+	s := supersededHold()
+	c := client(t, s)
+	result, err := c.ReleaseHold(context.Background(), holdRequest())
+	if err != nil || result.Receipt.Outcome != "requested" || s.writes != 1 || !strings.HasPrefix(s.bodies[0], "/hold cancel\n\n") {
+		t.Fatalf("release result=%+v err=%v writes=%d", result, err, s.writes)
+	}
+	second, err := c.ReleaseHold(context.Background(), holdRequest())
+	if err != nil || second.Receipt.Outcome != "duplicate" || s.writes != 1 {
+		t.Fatalf("repeated release result=%+v err=%v writes=%d", second, err, s.writes)
+	}
+}
+
+// TestReleaseHoldRefusesUnprovenSupersession keeps every other republished hold in place.
+func TestReleaseHoldRefusesUnprovenSupersession(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(*source)
+	}{
+		{"force-push by another actor", func(s *source) { s.snapshot.HeadPushes[0].Actor = "alice" }},
+		{"force-push before the hold", func(s *source) { s.snapshot.HeadPushes[0].CreatedAt = "2026-11-19T11:00:00Z" }},
+		{"only the writer's force-push is in the same second as the hold", func(s *source) { s.snapshot.HeadPushes[0].CreatedAt = stamp }},
+		{"another actor force-pushed in the same second as the hold", func(s *source) {
+			s.snapshot.HeadPushes = append([]github.HeadPush{{ID: 6, Actor: "alice", SHA: otherHead, CreatedAt: stamp}}, s.snapshot.HeadPushes...)
+		}},
+		{"another actor force-pushed afterwards", func(s *source) {
+			s.snapshot.HeadPushes = append(s.snapshot.HeadPushes, github.HeadPush{ID: 8, Actor: "alice", SHA: head, CreatedAt: "2026-11-19T14:00:00Z"})
+		}},
+		{"latest force-push is not the head", func(s *source) { s.snapshot.HeadPushes[0].SHA = otherHead }},
+		{"no force-push recorded", func(s *source) { s.snapshot.HeadPushes = nil }},
+		{"invalid force-push time", func(s *source) { s.snapshot.HeadPushes[0].CreatedAt = "yesterday" }},
+		{"edited hold comment", func(s *source) { s.snapshot.Comments[0].UpdatedAt = "2026-11-19T12:01:00Z" }},
+		{"human hold", func(s *source) { s.snapshot.Comments[0].Author = "alice" }},
+		{"hold label from an untrusted actor", func(s *source) { s.snapshot.HoldEvents[0].Actor = "alice" }},
+		{"failing required check", func(s *source) { s.snapshot.Statuses[0].State = "failure" }},
+		{"pending required check", func(s *source) { s.snapshot.Statuses[0].State = "pending" }},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			s := supersededHold()
+			test.change(s)
+			_, err := client(t, s).ReleaseHold(context.Background(), holdRequest())
+			if err == nil || s.writes != 0 {
+				t.Fatalf("unsafe release of a republished hold: err=%v writes=%d", err, s.writes)
+			}
+		})
+	}
+}

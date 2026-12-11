@@ -65,6 +65,8 @@ type ActiveHold struct {
 	Author    string
 	Kind      string
 	SHA       string
+	// Superseded marks a retry hold whose revision the trusted writer has since replaced by force-push.
+	Superseded bool
 }
 
 // ActiveHolds replays hold and cancel commands in chronological order.
@@ -78,6 +80,14 @@ func ActiveHolds(comments []github.Comment, commits map[string]bool) ([]ActiveHo
 
 // ActiveHoldsWithActors replays hold commands with an explicit trusted roster.
 func ActiveHoldsWithActors(comments []github.Comment, commits map[string]bool, actors Actors) ([]ActiveHold, bool, error) {
+	return ActiveHoldsAfterPushes(comments, commits, actors, "", nil)
+}
+
+// ActiveHoldsAfterPushes replays hold commands like ActiveHoldsWithActors and also classifies as a retry hold one
+// whose revision is no longer a commit in the pull request, when the trusted writer replaced the head by
+// force-push after the hold. Every force-push after the hold must be the writer's, and the latest must have
+// produced head. Without a head or any pushes it behaves exactly like ActiveHoldsWithActors.
+func ActiveHoldsAfterPushes(comments []github.Comment, commits map[string]bool, actors Actors, head string, pushes []github.HeadPush) ([]ActiveHold, bool, error) {
 	seen := map[int64]github.Comment{}
 	ordered := make([]github.Comment, 0, len(comments))
 	for _, comment := range comments {
@@ -125,8 +135,15 @@ func ActiveHoldsWithActors(comments []github.Comment, commits map[string]bool, a
 			return nil, false, err
 		}
 		retry := retryHoldPattern.FindStringSubmatch(comment.Body)
-		knownRetry := containsActor(actors.RetryBots, comment.Author) && !edited && command == "hold" &&
-			retry != nil && commits[retry[1]]
+		trustedRetry := containsActor(actors.RetryBots, comment.Author) && !edited && command == "hold" && retry != nil
+		knownRetry := trustedRetry && commits[retry[1]]
+		superseded := false
+		if trustedRetry && !knownRetry {
+			var err error
+			if superseded, err = supersededByWriter(comment, head, pushes, actors.Writer); err != nil {
+				return nil, false, err
+			}
+		}
 		if command == "cancel" && !edited {
 			remaining := make([]ActiveHold, 0, len(active))
 			for _, hold := range active {
@@ -146,18 +163,54 @@ func ActiveHoldsWithActors(comments []github.Comment, commits map[string]bool, a
 		}
 		kind := "human"
 		switch {
-		case knownRetry:
+		case knownRetry || superseded:
 			kind = "retry-exhaustion"
 		case comment.Author == actors.Writer || containsActor(actors.RetryBots, comment.Author) || edited:
 			kind = "unexplained"
 		}
-		hold := ActiveHold{CommentID: comment.ID, Author: comment.Author, Kind: kind}
-		if knownRetry {
+		hold := ActiveHold{CommentID: comment.ID, Author: comment.Author, Kind: kind, Superseded: superseded}
+		if knownRetry || superseded {
 			hold.SHA = retry[1]
 		}
 		active = append(active, hold)
 	}
 	return active, cancellationPending && len(active) == 0, nil
+}
+
+// supersededByWriter reports whether the trusted writer replaced the head by force-push after the hold comment.
+// A force-push by anyone else at or after the hold voids it, and the latest force-push must have produced head.
+// GitHub timestamps have one-second precision, so a push in the same second as the hold cannot be shown to come
+// after it: by anyone else it voids the hold, and by the writer it is not evidence of supersession.
+func supersededByWriter(hold github.Comment, head string, pushes []github.HeadPush, writer string) (bool, error) {
+	if head == "" || writer == "" || len(pushes) == 0 {
+		return false, nil
+	}
+	held, err := parseTime(hold.CreatedAt)
+	if err != nil {
+		return false, err
+	}
+	var latest github.HeadPush
+	var latestTime time.Time
+	found := false
+	for _, push := range pushes {
+		created, err := parseTime(push.CreatedAt)
+		if err != nil {
+			return false, err
+		}
+		if created.Before(held) {
+			continue
+		}
+		if !containsActor([]string{writer}, push.Actor) {
+			return false, nil
+		}
+		if !created.After(held) {
+			continue
+		}
+		if !found || created.After(latestTime) || (created.Equal(latestTime) && push.ID > latest.ID) {
+			latest, latestTime, found = push, created, true
+		}
+	}
+	return found && latest.SHA == head, nil
 }
 
 // CommandKind reports whether a comment is a hold or cancel command.

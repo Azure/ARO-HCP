@@ -107,7 +107,7 @@ func (c *Client) releaseEligible(snapshot github.Snapshot) (bool, error) {
 		Controllers: c.config.Actors.Controllers,
 		Strict:      true,
 	}
-	active, pending, err := eligibility.ActiveHoldsWithActors(ordered, commits, actors)
+	active, pending, err := eligibility.ActiveHoldsAfterPushes(ordered, commits, actors, snapshot.Pull.HeadSHA, snapshot.HeadPushes)
 	if err != nil {
 		return false, err
 	}
