@@ -131,7 +131,8 @@
               "Microsoft.Network/virtualNetworks/subnets/join/action",
               "Microsoft.Network/virtualNetworks/subnets/read",
               "Microsoft.Network/virtualNetworks/subnets/write",
-              "Microsoft.Compute/diskEncryptionSets/read"
+              "Microsoft.Compute/diskEncryptionSets/read",
+              "Microsoft.Compute/virtualMachines/reapply/action"
             ],
             "notActions": []
           }
