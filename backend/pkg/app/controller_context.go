@@ -63,6 +63,7 @@ func (b *Backend) newControllerContext(ctx context.Context) ControllerContext {
 		AlertEpisodesCachedReader:         alertEpisodesCachedReader,
 		AzureLocation:                     b.options.AzureLocation,
 		ServiceTenantID:                   b.options.ServiceTenantID,
+		AutoNodeImageOverrides:            b.options.AutoNodeImageOverrides,
 		BackendIdentityAzureCachedReaders: b.options.BackendIdentityAzureCachedReaders,
 		BackendIdentityAzureClients:       b.options.BackendIdentityAzureClients,
 		BackupConfig:                      b.options.BackupConfig,

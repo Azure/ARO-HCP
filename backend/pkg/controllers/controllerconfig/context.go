@@ -30,6 +30,7 @@ import (
 	azureclient "github.com/Azure/ARO-HCP/backend/pkg/azure/client"
 	azureconfig "github.com/Azure/ARO-HCP/backend/pkg/azure/config"
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/alertepisodes"
+	clusterautonode "github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/autonode"
 	clusterbackups "github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/backups"
 	internalazure "github.com/Azure/ARO-HCP/internal/azure"
 	"github.com/Azure/ARO-HCP/internal/cincinnati"
@@ -74,7 +75,11 @@ type ControllerContext struct {
 	// MockFirstPartyApplicationPrincipalID is the principal ID of the mock FPA
 	// service principal. It is empty when the backend runs with a real FPA
 	// (HasRealFPA is true).
-	MockFirstPartyApplicationPrincipalID                string
+	MockFirstPartyApplicationPrincipalID string
+	// AutoNodeImageOverrides is a personal-dev-only stopgap; remove it with
+	// its config keys and backend root flags once the final Karpenter images
+	// are available on the official channel.
+	AutoNodeImageOverrides                              clusterautonode.ImageOverrides
 	KubeApplierDBClients                                kubeappliercosmosstorage.KubeApplierDBClients
 	MIDataplaneBasedIdentityAccessTokenRetrieverBuilder azureclient.MIDataplaneBasedIdentityAccessTokenRetrieverBuilder
 	MaestroSourceEnvironmentIdentifier                  string
