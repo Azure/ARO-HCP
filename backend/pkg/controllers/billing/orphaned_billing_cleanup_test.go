@@ -30,6 +30,7 @@ import (
 
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/billingcosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
@@ -67,12 +68,12 @@ func TestBillingOrphanCandidate(t *testing.T) {
 				}
 			}, funcr.Options{})
 			ctx := utils.ContextWithLogger(t.Context(), logger)
-			doc := billingcosmosstorage.NewBillingDocument("doc", newTestClusterResourceID(t))
+			doc := newTestBillingRecord(t, "doc", newTestClusterResourceID(t))
 			doc.CreationTime = now.Add(-time.Hour)
 			db := billingcosmosstoragetesting.NewMockBillingDBClient()
-			crud := db.BillingDocs(testSubscriptionID)
+			crud := db.BillingRecords(testSubscriptionID)
 			require.NoError(t, crud.Create(ctx, doc))
-			cached, err := crud.GetByID(ctx, doc.ID)
+			cached, err := crud.Get(ctx, doc.ResourceID.Name)
 			require.NoError(t, err)
 			clusters := &corelistertesting.SliceClusterLister{}
 			if !tc.missingCluster {
@@ -81,9 +82,9 @@ func TestBillingOrphanCandidate(t *testing.T) {
 				clusters.Clusters = []*coreapi.Cluster{cluster}
 			}
 			controller := NewOrphanedBillingCleanupController(clocktesting.NewFakePassiveClock(now), db, clusters,
-				&corelistertesting.SliceBillingLister{BillingDocuments: []*billingcosmosstorage.BillingDocument{cached}})
+				&corelistertesting.SliceBillingLister{BillingRecords: []*billingapi.BillingRecord{cached}})
 			require.NoError(t, controller.SyncOnce(ctx, "default"))
-			persisted, err := crud.GetByID(ctx, doc.ID)
+			persisted, err := crud.Get(ctx, doc.ResourceID.Name)
 			require.NoError(t, err)
 			if diff := cmp.Diff(tc.wantCandidate, persisted.OrphanedSince != nil); diff != "" {
 				t.Fatalf("candidate (-want +got):\n%s", diff)
@@ -146,28 +147,28 @@ func TestOrphanBillingGracePeriod(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := utils.ContextWithLogger(t.Context(), testr.New(t))
 			db := billingcosmosstoragetesting.NewMockBillingDBClient()
-			crud := db.BillingDocs(testSubscriptionID)
-			doc := billingcosmosstorage.NewBillingDocument("doc", newTestClusterResourceID(t))
+			crud := db.BillingRecords(testSubscriptionID)
+			doc := newTestBillingRecord(t, "doc", newTestClusterResourceID(t))
 			doc.CreationTime = now.Add(-365 * 24 * time.Hour)
 			doc.OrphanedSince, doc.DeletionTime = tc.since, tc.deleted
 			doc.LastBillingTimeOfMngtEvent = &old
 			require.NoError(t, crud.Create(ctx, doc))
-			before, err := crud.GetByID(ctx, doc.ID)
+			before, err := crud.Get(ctx, doc.ResourceID.Name)
 			require.NoError(t, err)
 			cached := before.DeepCopy()
 			if tc.concurrentCutoff != nil {
-				var concurrent billingcosmosstorage.BillingDocumentPatchOperations
+				var concurrent billingcosmosstorage.BillingRecordPatch
 				concurrent.SetDeletionTime(*tc.concurrentCutoff)
-				require.NoError(t, crud.PatchByID(ctx, doc.ID, concurrent))
+				require.NoError(t, crud.Patch(ctx, doc.ResourceID.Name, concurrent))
 			}
 			if tc.missingResourceID {
-				cached.ResourceID = nil
+				cached.ClusterResourceID = nil
 			}
 			if tc.missingDocumentID {
-				cached.ID = ""
+				cached.ResourceID = nil
 			}
 			if tc.mismatchedSubscription {
-				cached.ResourceID.SubscriptionID = "different-subscription"
+				cached.ClusterResourceID.SubscriptionID = "different-subscription"
 			}
 			clusters := &corelistertesting.SliceClusterLister{}
 			if tc.uid != "" || tc.reference != "" {
@@ -180,7 +181,7 @@ func TestOrphanBillingGracePeriod(t *testing.T) {
 				lister = failingOrphanClusterLister{ClusterLister: clusters, err: tc.lookupErr}
 			}
 			controller := NewOrphanedBillingCleanupController(clocktesting.NewFakePassiveClock(now), db, lister,
-				&corelistertesting.SliceBillingLister{BillingDocuments: []*billingcosmosstorage.BillingDocument{cached}})
+				&corelistertesting.SliceBillingLister{BillingRecords: []*billingapi.BillingRecord{cached}})
 			err = controller.SyncOnce(ctx, "default")
 			switch {
 			case tc.lookupErr != nil:
@@ -190,7 +191,7 @@ func TestOrphanBillingGracePeriod(t *testing.T) {
 			default:
 				require.NoError(t, err)
 			}
-			persisted, err := crud.GetByID(ctx, doc.ID)
+			persisted, err := crud.Get(ctx, doc.ResourceID.Name)
 			require.NoError(t, err)
 			if tc.wantUnchanged {
 				if diff := cmp.Diff(before, persisted, cmp.Comparer(func(a, b *azcorearm.ResourceID) bool {
@@ -226,20 +227,20 @@ func TestBillingDeletionPatchPreservesCutoff(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := billingcosmosstoragetesting.NewMockBillingDBClient()
-			crud := db.BillingDocs(testSubscriptionID)
-			doc := billingcosmosstorage.NewBillingDocument("doc", newTestClusterResourceID(t))
+			crud := db.BillingRecords(testSubscriptionID)
+			doc := newTestBillingRecord(t, "doc", newTestClusterResourceID(t))
 			doc.CreationTime = earlier.Add(-time.Hour)
 			doc.DeletionTime = tc.existingCutoff
 			require.NoError(t, crud.Create(t.Context(), doc))
-			var proposed billingcosmosstorage.BillingDocumentPatchOperations
+			var proposed billingcosmosstorage.BillingRecordPatch
 			proposed.SetDeletionTime(later)
-			err := crud.PatchByID(t.Context(), doc.ID, proposed)
+			err := crud.Patch(t.Context(), doc.ResourceID.Name, proposed)
 			if tc.wantConflict {
 				require.True(t, cosmosstorageutils.IsPreconditionFailedError(err), "%v", err)
 			} else {
 				require.NoError(t, err)
 			}
-			persisted, err := crud.GetByID(t.Context(), doc.ID)
+			persisted, err := crud.Get(t.Context(), doc.ResourceID.Name)
 			require.NoError(t, err)
 			if diff := cmp.Diff(&tc.wantCutoff, persisted.DeletionTime); diff != "" {
 				t.Fatalf("cutoff (-want +got):\n%s", diff)
@@ -261,18 +262,18 @@ func TestOrphanBillingSweepContinuesAfterMissingDocument(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := utils.ContextWithLogger(t.Context(), testr.New(t))
 			db := billingcosmosstoragetesting.NewMockBillingDBClient()
-			missing := billingcosmosstorage.NewBillingDocument("removed", newTestClusterResourceID(t))
+			missing := newTestBillingRecord(t, "removed", newTestClusterResourceID(t))
 			missing.OrphanedSince = tc.since
-			active := billingcosmosstorage.NewBillingDocument("active", newTestClusterResourceID(t))
+			active := newTestBillingRecord(t, "active", newTestClusterResourceID(t))
 			active.CreationTime = expired.Add(-time.Hour)
 			active.OrphanedSince = tc.since
-			crud := db.BillingDocs(testSubscriptionID)
+			crud := db.BillingRecords(testSubscriptionID)
 			require.NoError(t, crud.Create(ctx, active))
 			controller := NewOrphanedBillingCleanupController(clocktesting.NewFakePassiveClock(now), db,
 				&corelistertesting.SliceClusterLister{},
-				&corelistertesting.SliceBillingLister{BillingDocuments: []*billingcosmosstorage.BillingDocument{missing, active}})
+				&corelistertesting.SliceBillingLister{BillingRecords: []*billingapi.BillingRecord{missing, active}})
 			require.NoError(t, controller.SyncOnce(ctx, "default"))
-			persisted, err := crud.GetByID(ctx, active.ID)
+			persisted, err := crud.Get(ctx, active.ResourceID.Name)
 			require.NoError(t, err)
 			if diff := cmp.Diff([]*time.Time{tc.wantSince, tc.wantDeleted}, []*time.Time{persisted.OrphanedSince, persisted.DeletionTime}); diff != "" {
 				t.Fatalf("remaining document (-want +got):\n%s", diff)
@@ -294,30 +295,30 @@ func TestOrphanBillingSweepAggregatesErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := utils.ContextWithLogger(t.Context(), testr.New(t))
 			db := billingcosmosstoragetesting.NewMockBillingDBClient()
-			crud := db.BillingDocs(testSubscriptionID)
-			failed := billingcosmosstorage.NewBillingDocument("failed", newTestClusterResourceID(t))
+			crud := db.BillingRecords(testSubscriptionID)
+			failed := newTestBillingRecord(t, "failed", newTestClusterResourceID(t))
 			failed.CreationTime = now.Add(-time.Hour)
-			failedAgain := billingcosmosstorage.NewBillingDocument("failed-again", newTestClusterResourceID(t))
+			failedAgain := newTestBillingRecord(t, "failed-again", newTestClusterResourceID(t))
 			failedAgain.CreationTime = now.Add(-time.Hour)
 			activeID, err := azcorearm.ParseResourceID(newTestClusterResourceID(t).String() + "-active")
 			require.NoError(t, err)
-			active := billingcosmosstorage.NewBillingDocument("active", activeID)
+			active := newTestBillingRecord(t, "active", activeID)
 			active.CreationTime = now.Add(-time.Hour)
-			for _, doc := range []*billingcosmosstorage.BillingDocument{failed, failedAgain, active} {
+			for _, doc := range []*billingapi.BillingRecord{failed, failedAgain, active} {
 				require.NoError(t, crud.Create(ctx, doc))
 			}
 			var lister corelisters.ClusterLister = &corelistertesting.SliceClusterLister{}
 			if tc.lookupFailure {
 				lister = failingOrphanClusterLister{ClusterLister: lister, err: tc.wantError, name: testClusterName}
 			} else {
-				for _, doc := range []*billingcosmosstorage.BillingDocument{failed, failedAgain} {
-					var patch billingcosmosstorage.BillingDocumentPatchOperations
+				for _, doc := range []*billingapi.BillingRecord{failed, failedAgain} {
+					var patch billingcosmosstorage.BillingRecordPatch
 					patch.SetDeletionTime(now)
-					require.NoError(t, crud.PatchByID(ctx, doc.ID, patch))
+					require.NoError(t, crud.Patch(ctx, doc.ResourceID.Name, patch))
 				}
 			}
 			controller := NewOrphanedBillingCleanupController(clocktesting.NewFakePassiveClock(now), db, lister,
-				&corelistertesting.SliceBillingLister{BillingDocuments: []*billingcosmosstorage.BillingDocument{failed, failedAgain, active}})
+				&corelistertesting.SliceBillingLister{BillingRecords: []*billingapi.BillingRecord{failed, failedAgain, active}})
 			syncErr := controller.SyncOnce(ctx, "default")
 			if tc.lookupFailure {
 				require.ErrorIs(t, syncErr, tc.wantError)
@@ -326,7 +327,7 @@ func TestOrphanBillingSweepAggregatesErrors(t *testing.T) {
 			}
 			require.ErrorContains(t, syncErr, `"failed"`)
 			require.ErrorContains(t, syncErr, `"failed-again"`)
-			persisted, err := crud.GetByID(ctx, active.ID)
+			persisted, err := crud.Get(ctx, active.ResourceID.Name)
 			require.NoError(t, err)
 			if diff := cmp.Diff(&now, persisted.OrphanedSince); len(diff) != 0 {
 				t.Fatalf("remaining document candidacy (-want +got):\n%s", diff)
@@ -340,8 +341,8 @@ func TestOrphanBillingRestartAndReferenceRecovery(t *testing.T) {
 	ctx := utils.ContextWithLogger(t.Context(), testr.New(t))
 	start := mustParseTime("2026-10-21T12:00:00Z")
 	db := billingcosmosstoragetesting.NewMockBillingDBClient()
-	crud := db.BillingDocs(testSubscriptionID)
-	doc := billingcosmosstorage.NewBillingDocument("doc", newTestClusterResourceID(t))
+	crud := db.BillingRecords(testSubscriptionID)
+	doc := newTestBillingRecord(t, "doc", newTestClusterResourceID(t))
 	doc.CreationTime = start.Add(-time.Hour)
 	require.NoError(t, crud.Create(ctx, doc))
 	for _, step := range []struct {
@@ -357,7 +358,7 @@ func TestOrphanBillingRestartAndReferenceRecovery(t *testing.T) {
 		{name: "new deadline", elapsed: 37 * time.Hour, wantSince: ptr.To(start.Add(13 * time.Hour)), wantDeleted: ptr.To(start.Add(37 * time.Hour))},
 	} {
 		t.Run(step.name, func(t *testing.T) {
-			cached, err := crud.GetByID(ctx, doc.ID)
+			cached, err := crud.Get(ctx, doc.ResourceID.Name)
 			require.NoError(t, err)
 			clusters := &corelistertesting.SliceClusterLister{}
 			if step.referenced {
@@ -367,9 +368,9 @@ func TestOrphanBillingRestartAndReferenceRecovery(t *testing.T) {
 			}
 			// A fresh controller has no remembered observations from earlier passes.
 			controller := NewOrphanedBillingCleanupController(clocktesting.NewFakePassiveClock(start.Add(step.elapsed)), db, clusters,
-				&corelistertesting.SliceBillingLister{BillingDocuments: []*billingcosmosstorage.BillingDocument{cached}})
+				&corelistertesting.SliceBillingLister{BillingRecords: []*billingapi.BillingRecord{cached}})
 			require.NoError(t, controller.SyncOnce(ctx, "default"))
-			persisted, err := crud.GetByID(ctx, doc.ID)
+			persisted, err := crud.Get(ctx, doc.ResourceID.Name)
 			require.NoError(t, err)
 			if diff := cmp.Diff([]*time.Time{step.wantSince, step.wantDeleted}, []*time.Time{persisted.OrphanedSince, persisted.DeletionTime}); diff != "" {
 				t.Fatalf("timestamps (-want +got):\n%s", diff)

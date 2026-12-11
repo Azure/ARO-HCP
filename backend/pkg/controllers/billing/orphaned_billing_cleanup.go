@@ -26,6 +26,7 @@ import (
 	"k8s.io/client-go/util/workqueue"
 	utilsclock "k8s.io/utils/clock"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/billingcosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
@@ -72,30 +73,36 @@ func NewOrphanedBillingCleanupController(clock utilsclock.PassiveClock, billingD
 }
 
 func (c *orphanedBillingCleanup) synchronizeAllBillingDocs(ctx context.Context) error {
-	// Get all billing documents from the cached lister
-	allBillingDocs, err := c.billingLister.List(ctx)
+	// Get all billing records from the cached lister
+	allBillingRecords, err := c.billingLister.List(ctx)
 	if err != nil {
 		return utils.TrackError(err)
 	}
 
 	var errs []error
-	for _, doc := range allBillingDocs {
-		if err := c.reconcileBillingDocument(ctx, doc); err != nil {
+	for _, record := range allBillingRecords {
+		if err := c.reconcileBillingDocument(ctx, record); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (c *orphanedBillingCleanup) reconcileBillingDocument(ctx context.Context, doc *billingcosmosstorage.BillingDocument) error {
-	if doc.DeletionTime != nil {
+func (c *orphanedBillingCleanup) reconcileBillingDocument(ctx context.Context, record *billingapi.BillingRecord) error {
+	if record.DeletionTime != nil {
 		return nil
 	}
-	logger := utils.LoggerFromContext(ctx).WithValues("billingDocID", doc.ID).
-		WithValues(utils.LogValues{}.AddLogValuesForResourceID(doc.ResourceID)...)
-	resourceID := doc.ResourceID
+	// The record's name is its Cosmos document ID, and its subscription is the
+	// partition the billing document is stored in.
+	var billingDocID, billingSubscriptionID string
+	if record.ResourceID != nil {
+		billingDocID, billingSubscriptionID = record.ResourceID.Name, record.ResourceID.SubscriptionID
+	}
+	logger := utils.LoggerFromContext(ctx).WithValues("billingDocID", billingDocID).
+		WithValues(utils.LogValues{}.AddLogValuesForResourceID(record.ClusterResourceID)...)
+	resourceID := record.ClusterResourceID
 	// Cluster lookup and billing writes must refer to the same subscription.
-	if len(doc.ID) == 0 || resourceID == nil || !strings.EqualFold(doc.SubscriptionID, resourceID.SubscriptionID) {
+	if len(billingDocID) == 0 || resourceID == nil || !strings.EqualFold(billingSubscriptionID, resourceID.SubscriptionID) {
 		// Invalid document identity leaves even an existing candidate timestamp untouched.
 		logger.Info("billing identity is unresolved; retaining record", "event", "billing_orphan_identity_unresolved", "reason", "InvalidBillingIdentity")
 		return nil
@@ -108,11 +115,11 @@ func (c *orphanedBillingCleanup) reconcileBillingDocument(ctx context.Context, d
 	case cosmosstorageutils.IsNotFoundError(err):
 		orphan = true
 	case err != nil:
-		return utils.TrackError(fmt.Errorf("look up cluster for billing document %q: %w", doc.ID, err))
+		return utils.TrackError(fmt.Errorf("look up cluster for billing document %q: %w", billingDocID, err))
 	default:
 		clusterUID := cluster.ServiceProviderProperties.ClusterUID
 		billingDocumentID := cluster.ServiceProviderProperties.BillingDocumentCosmosID
-		clusterReferencesThisDocument := billingDocumentID == doc.ID
+		clusterReferencesThisDocument := billingDocumentID == billingDocID
 		if !clusterReferencesThisDocument {
 			billingLinkMatchesClusterUID := len(clusterUID) != 0 && billingDocumentID == clusterUID
 			// A consistent link to another document leaves this record unreferenced.
@@ -126,17 +133,17 @@ func (c *orphanedBillingCleanup) reconcileBillingDocument(ctx context.Context, d
 		}
 	}
 	now := c.clock.Now()
-	var patch billingcosmosstorage.BillingDocumentPatchOperations
+	var patch billingcosmosstorage.BillingRecordPatch
 	var event string
 	if !orphan {
-		if doc.OrphanedSince == nil {
+		if record.OrphanedSince == nil {
 			return nil
 		}
 		// Clear the timer when the cluster references this record or its linkage
 		// is ambiguous, so a later orphan observation starts a fresh grace period.
 		patch.SetOrphanedSince(nil)
 		event = "billing_orphan_candidate_cleared"
-	} else if doc.OrphanedSince == nil || doc.OrphanedSince.IsZero() {
+	} else if record.OrphanedSince == nil || record.OrphanedSince.IsZero() {
 		// A missing or zero timestamp cannot establish elapsed time. Start the
 		// grace period now and persist it so restarts do not lose the observation.
 		patch.SetOrphanedSince(&now)
@@ -144,7 +151,7 @@ func (c *orphanedBillingCleanup) reconcileBillingDocument(ctx context.Context, d
 	} else {
 		// Keep the original observation while it still appears orphaned;
 		// resetting it on every sweep would prevent the grace period expiring.
-		if now.Before(doc.OrphanedSince.Add(orphanBillingGracePeriod)) {
+		if now.Before(record.OrphanedSince.Add(orphanBillingGracePeriod)) {
 			return nil
 		}
 		// The grace period ages observations, not proven deletion. Keep the
@@ -152,14 +159,14 @@ func (c *orphanedBillingCleanup) reconcileBillingDocument(ctx context.Context, d
 		patch.SetDeletionTime(now)
 		event = "billing_orphan_cutoff_recorded"
 	}
-	patchErr := c.billingDBClient.BillingDocs(doc.SubscriptionID).PatchByID(ctx, doc.ID, patch)
+	patchErr := c.billingDBClient.BillingRecords(billingSubscriptionID).Patch(ctx, billingDocID, patch)
 	if cosmosstorageutils.IsNotFoundError(patchErr) {
 		return nil
 	}
 	if patchErr != nil {
-		return utils.TrackError(fmt.Errorf("update orphan state for billing document %q: %w", doc.ID, patchErr))
+		return utils.TrackError(fmt.Errorf("update orphan state for billing document %q: %w", billingDocID, patchErr))
 	}
-	logger.Info("updated billing orphan state", "event", event, "observedAt", now, "previousOrphanedSince", doc.OrphanedSince, "gracePeriod", orphanBillingGracePeriod)
+	logger.Info("updated billing orphan state", "event", event, "observedAt", now, "previousOrphanedSince", record.OrphanedSince, "gracePeriod", orphanBillingGracePeriod)
 	return nil
 }
 

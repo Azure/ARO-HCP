@@ -34,9 +34,9 @@ import (
 	arohcpv1alpha1 "github.com/openshift-online/ocm-sdk-go/arohcp/v1alpha1"
 	ocmerrors "github.com/openshift-online/ocm-sdk-go/errors"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
-	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/billingcosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/corecosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/kubeappliercosmosstorage"
@@ -197,11 +197,14 @@ func TestOperationClusterDelete_SynchronizeOperation(t *testing.T) {
 
 			mockBillingDBClient := billingcosmosstoragetesting.NewMockBillingDBClient()
 			if tc.existingCluster != nil {
-				billingDoc := billingcosmosstorage.NewBillingDocument(tc.existingCluster.ServiceProviderProperties.ClusterUID, fixture.ClusterResourceID)
-				billingDoc.CreationTime = createdAt
-				billingDoc.Location = operationtesting.TestAzureLocation
-				billingDoc.TenantID = operationtesting.TestTenantID
-				err := mockBillingDBClient.BillingDocs(fixture.ClusterResourceID.SubscriptionID).Create(ctx, billingDoc)
+				billingCluster := tc.existingCluster.DeepCopy()
+				billingCluster.ID = fixture.ClusterResourceID
+				billingRecord, err := billingapi.NewBillingRecord(billingCluster)
+				require.NoError(t, err)
+				billingRecord.CreationTime = createdAt
+				billingRecord.Location = operationtesting.TestAzureLocation
+				billingRecord.TenantID = operationtesting.TestTenantID
+				err = mockBillingDBClient.BillingRecords(fixture.ClusterResourceID.SubscriptionID).Create(ctx, billingRecord)
 				require.NoError(t, err)
 			}
 

@@ -21,63 +21,41 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	"github.com/go-logr/logr/testr"
 	"github.com/stretchr/testify/require"
 
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/metadataapihelpers"
-	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/billingcosmosstorage"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/billingcosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
 
-func TestBillingDocumentWatermarks(t *testing.T) {
-	t.Run("preserved in snapshots and independent in deep copies", func(t *testing.T) {
-		const persisted = `{"lastBillingTimeOfVMEvent":"2026-10-09T10:00:00Z","lastBillingTimeOfMngtEvent":"2026-10-09T11:00:00Z"}`
-		var doc billingcosmosstorage.BillingDocument
-		require.NoError(t, json.Unmarshal([]byte(persisted), &doc))
-		require.NotNil(t, doc.LastBillingTimeOfVMEvent)
-		require.NotNil(t, doc.LastBillingTimeOfMngtEvent)
-		require.Equal(t, time.Date(2026, 10, 9, 10, 0, 0, 0, time.UTC), *doc.LastBillingTimeOfVMEvent)
-		require.Equal(t, time.Date(2026, 10, 9, 11, 0, 0, 0, time.UTC), *doc.LastBillingTimeOfMngtEvent)
-
-		// Diagnostic snapshots serialize the typed billing document back to JSON.
-		snapshot, err := json.Marshal(&doc)
-		require.NoError(t, err)
-		var fields map[string]json.RawMessage
-		require.NoError(t, json.Unmarshal(snapshot, &fields))
-		require.JSONEq(t, `"2026-10-09T10:00:00Z"`, string(fields["lastBillingTimeOfVMEvent"]))
-		require.JSONEq(t, `"2026-10-09T11:00:00Z"`, string(fields["lastBillingTimeOfMngtEvent"]))
-
-		copied := doc.DeepCopy()
-		*copied.LastBillingTimeOfVMEvent = copied.LastBillingTimeOfVMEvent.Add(time.Hour)
-		*copied.LastBillingTimeOfMngtEvent = copied.LastBillingTimeOfMngtEvent.Add(time.Hour)
-		require.Equal(t, time.Date(2026, 10, 9, 10, 0, 0, 0, time.UTC), *doc.LastBillingTimeOfVMEvent)
-		require.Equal(t, time.Date(2026, 10, 9, 11, 0, 0, 0, time.UTC), *doc.LastBillingTimeOfMngtEvent)
-	})
-
-	for _, persisted := range []string{`{}`, `{"lastBillingTimeOfVMEvent":null,"lastBillingTimeOfMngtEvent":null}`} {
-		t.Run(persisted, func(t *testing.T) {
-			var doc billingcosmosstorage.BillingDocument
-			require.NoError(t, json.Unmarshal([]byte(persisted), &doc))
-			copied := doc.DeepCopy()
-			require.Nil(t, copied.LastBillingTimeOfVMEvent)
-			require.Nil(t, copied.LastBillingTimeOfMngtEvent)
-			snapshot, err := json.Marshal(copied)
-			require.NoError(t, err)
-			require.NotContains(t, string(snapshot), "lastBillingTimeOfVMEvent")
-			require.NotContains(t, string(snapshot), "lastBillingTimeOfMngtEvent")
-		})
-	}
+// newBillingTestCluster returns a cluster with only the UID and resource ID
+// that a billing record is built from.
+func newBillingTestCluster(clusterUID string, clusterResourceID *azcorearm.ResourceID) *coreapi.Cluster {
+	cluster := &coreapi.Cluster{}
+	cluster.ID = clusterResourceID
+	cluster.ServiceProviderProperties.ClusterUID = clusterUID
+	return cluster
 }
 
 func TestDumpBillingToLogger(t *testing.T) {
-	ctx := context.Background()
-	ctx = utils.ContextWithLogger(ctx, testr.New(t))
+	var snapshots []map[string]any
+	logger := funcr.NewJSON(func(line string) {
+		t.Log(line)
+		var entry map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &entry))
+		if entry["snapshotType"] == "cosmos" {
+			snapshots = append(snapshots, entry)
+		}
+	}, funcr.Options{})
+	ctx := utils.ContextWithLogger(context.Background(), logger)
 
 	cluster1ResourceID, err := azcorearm.ParseResourceID("/subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-1")
 	require.NoError(t, err)
@@ -128,22 +106,34 @@ func TestDumpBillingToLogger(t *testing.T) {
 	mockBillingDBClient := billingcosmosstoragetesting.NewMockBillingDBClient()
 
 	// Create billing doc for cluster-1 (active)
-	billingDoc1 := billingcosmosstorage.NewBillingDocument("billing-doc-1", cluster1ResourceID)
+	billingDoc1, err := billingapi.NewBillingRecord(newBillingTestCluster("billing-doc-1", cluster1ResourceID))
+	require.NoError(t, err)
 	billingDoc1.CreationTime = time.Now().UTC()
-	err = mockBillingDBClient.BillingDocs(cluster1ResourceID.SubscriptionID).Create(ctx, billingDoc1)
+	err = mockBillingDBClient.BillingRecords(cluster1ResourceID.SubscriptionID).Create(ctx, billingDoc1)
 	require.NoError(t, err)
 
 	// Create billing doc for cluster-2 (deleted)
-	billingDoc2 := billingcosmosstorage.NewBillingDocument("billing-doc-2", cluster2ResourceID)
+	billingDoc2, err := billingapi.NewBillingRecord(newBillingTestCluster("billing-doc-2", cluster2ResourceID))
+	require.NoError(t, err)
 	billingDoc2.CreationTime = time.Now().UTC().Add(-1 * time.Hour)
 	deletionTime := time.Now().UTC()
 	billingDoc2.DeletionTime = &deletionTime
-	err = mockBillingDBClient.BillingDocs(cluster2ResourceID.SubscriptionID).Create(ctx, billingDoc2)
+	err = mockBillingDBClient.BillingRecords(cluster2ResourceID.SubscriptionID).Create(ctx, billingDoc2)
 	require.NoError(t, err)
 
 	// Test: Dump billing for cluster-1 should find the billing document
 	err = DumpBillingToLogger(ctx, mockResourcesDBClient, mockBillingDBClient, cluster1ResourceID)
 	require.NoError(t, err)
+	// The dump shows the document as stored: queries over the Cosmos snapshot
+	// table read its stored field names.
+	require.Len(t, snapshots, 1)
+	require.Equal(t, cluster1ResourceID.String(), snapshots[0]["currentResourceID"])
+	content := snapshots[0]["content"].(map[string]any)
+	require.Equal(t, "billing-doc-1", content["id"])
+	require.Equal(t, cluster1ResourceID.String(), content["resourceId"])
+	require.Equal(t, cluster1ResourceID.SubscriptionID, content["subscriptionId"])
+	require.Positive(t, content["_ts"], "must-gather drops snapshot rows without _ts")
+	require.NotContains(t, content, "clusterResourceID")
 
 	// Test: Dump billing for cluster-2 should skip deleted billing document
 	err = DumpBillingToLogger(ctx, mockResourcesDBClient, mockBillingDBClient, cluster2ResourceID)
@@ -231,9 +221,10 @@ func TestDumpBillingToLogger_PartitionScoping(t *testing.T) {
 
 	// Create billing docs for all three clusters
 	for i, resourceID := range []*azcorearm.ResourceID{cluster1ResourceID, cluster2ResourceID, cluster3ResourceID} {
-		doc := billingcosmosstorage.NewBillingDocument(resourceID.Name+"-billing-"+string(rune('1'+i)), resourceID)
+		doc, err := billingapi.NewBillingRecord(newBillingTestCluster(resourceID.Name+"-billing-"+string(rune('1'+i)), resourceID))
+		require.NoError(t, err)
 		doc.CreationTime = time.Now().UTC()
-		err = mockBillingDBClient.BillingDocs(resourceID.SubscriptionID).Create(ctx, doc)
+		err = mockBillingDBClient.BillingRecords(resourceID.SubscriptionID).Create(ctx, doc)
 		require.NoError(t, err)
 	}
 

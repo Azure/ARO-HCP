@@ -28,6 +28,7 @@ import (
 
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/coreapihelpers"
@@ -85,15 +86,15 @@ func NewSubscriptionInformerWithRelistDuration(lister cosmosstorageutils.GlobalL
 	)
 }
 
-// NewBillingInformer creates an unstarted SharedIndexInformer for billing documents
+// NewBillingInformer creates an unstarted SharedIndexInformer for billing records
 // with a subscription index using the default relist duration.
-func NewBillingInformer(lister cosmosstorageutils.GlobalLister[billingcosmosstorage.BillingDocument]) cache.SharedIndexInformer {
+func NewBillingInformer(lister cosmosstorageutils.GlobalLister[billingapi.BillingRecord]) cache.SharedIndexInformer {
 	return NewBillingInformerWithRelistDuration(lister, BillingRelistDuration)
 }
 
-// NewBillingInformerWithRelistDuration creates an unstarted SharedIndexInformer for billing documents
+// NewBillingInformerWithRelistDuration creates an unstarted SharedIndexInformer for billing records
 // with a subscription index and a configurable relist duration.
-func NewBillingInformerWithRelistDuration(lister cosmosstorageutils.GlobalLister[billingcosmosstorage.BillingDocument], relistDuration time.Duration) cache.SharedIndexInformer {
+func NewBillingInformerWithRelistDuration(lister cosmosstorageutils.GlobalLister[billingapi.BillingRecord], relistDuration time.Duration) cache.SharedIndexInformer {
 	lw := &cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
 			logger := utils.LoggerFromContext(ctx)
@@ -105,14 +106,21 @@ func NewBillingInformerWithRelistDuration(lister cosmosstorageutils.GlobalLister
 				return nil, err
 			}
 
-			list := &billingcosmosstorage.BillingDocumentList{}
+			list := &billingapi.BillingRecordList{}
 			list.ResourceVersion = "0"
-			for _, doc := range iter.Items(ctx) {
-				informerutils.CosmosSnapshotLogger(ctx, "billing", doc, doc.ResourceID).Info(
-					fmt.Sprintf("dumping billing document for resourceID %v", doc.ResourceID),
-					"snapshotType", "cosmos", "content", doc,
-				)
-				list.Items = append(list.Items, *doc)
+			for _, record := range iter.Items(ctx) {
+				// Billing snapshots show the document in its stored layout and are
+				// tagged with the billed cluster's resource ID, as before the switch
+				// to records.
+				logger := informerutils.CosmosSnapshotLogger(ctx, "billing", record, record.ClusterResourceID)
+				if snapshot, err := billingcosmosstorage.BillingRecordSnapshot(record); err != nil {
+					logger.Error(err, "failed to serialize billing record for snapshot")
+				} else {
+					logger.Info(fmt.Sprintf("dumping billing document for resourceID %v", record.ClusterResourceID),
+						"snapshotType", "cosmos", "content", snapshot,
+					)
+				}
+				list.Items = append(list.Items, *record)
 			}
 			if err := iter.GetError(); err != nil {
 				return nil, err
@@ -126,14 +134,15 @@ func NewBillingInformerWithRelistDuration(lister cosmosstorageutils.GlobalLister
 	}
 
 	return cache.NewSharedIndexInformerWithOptions(
+		// The informer name labels Cosmos request metrics, so it keeps its original value.
 		&informerutils.ListWatchWithoutWatchListSemantics{ListWatch: lw, InformerName: "BillingDocs"},
-		&billingcosmosstorage.BillingDocument{},
+		&billingapi.BillingRecord{},
 		cache.SharedIndexInformerOptions{
 			ResyncPeriod: 1 * time.Hour, // this is only a default.  Shorter resyncs can be added when registering handlers.
 			Indexers: cache.Indexers{
-				corelisters.BySubscription: billingDocSubscriptionIndexFunc,
+				corelisters.BySubscription: billingRecordSubscriptionIndexFunc,
 			},
-			ObjectDescription: "BillingDocument",
+			ObjectDescription: "BillingRecord",
 		},
 	)
 }
@@ -702,14 +711,14 @@ func nodePoolResourceIDFromResourceID(resourceID *azcorearm.ResourceID) ([]strin
 	return selfOrDirectParentResourceID(coreapi.NodePoolResourceType, resourceID)
 }
 
-// billingDocSubscriptionIndexFunc indexes billing documents by their subscription ID.
-func billingDocSubscriptionIndexFunc(obj interface{}) ([]string, error) {
-	doc, ok := obj.(*billingcosmosstorage.BillingDocument)
+// billingRecordSubscriptionIndexFunc indexes billing records by their subscription ID.
+func billingRecordSubscriptionIndexFunc(obj interface{}) ([]string, error) {
+	record, ok := obj.(*billingapi.BillingRecord)
 	if !ok {
-		return nil, utils.TrackError(fmt.Errorf("unexpected type %T, expected *billingcosmosstorage.BillingDocument", obj))
+		return nil, utils.TrackError(fmt.Errorf("unexpected type %T, expected *billingapi.BillingRecord", obj))
 	}
-	if doc.SubscriptionID == "" {
+	if record.ResourceID == nil || record.ResourceID.SubscriptionID == "" {
 		return nil, nil
 	}
-	return []string{strings.ToLower(doc.SubscriptionID)}, nil
+	return []string{strings.ToLower(record.ResourceID.SubscriptionID)}, nil
 }

@@ -37,6 +37,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/coreapihelpers"
@@ -55,37 +56,54 @@ import (
 // Record patch requests while the shared billing fake enforces patch conditions.
 type managedRGPatchClient struct {
 	billingcosmosstorage.BillingDBClient
-	patches     []json.RawMessage
+	patches     []billingcosmosstorage.BillingRecordPatch
 	patchErr    error
 	beforePatch func()
 }
 
-func (c *managedRGPatchClient) BillingDocs(subscriptionID string) billingcosmosstorage.BillingDocCRUD {
-	return &managedRGPatchCRUD{BillingDocCRUD: c.BillingDBClient.BillingDocs(subscriptionID), client: c}
+func (c *managedRGPatchClient) BillingRecords(subscriptionID string) billingcosmosstorage.BillingRecordCRUD {
+	return &managedRGPatchCRUD{BillingRecordCRUD: c.BillingDBClient.BillingRecords(subscriptionID), client: c}
 }
 
 type managedRGPatchCRUD struct {
-	billingcosmosstorage.BillingDocCRUD
+	billingcosmosstorage.BillingRecordCRUD
 	client *managedRGPatchClient
 }
 
-func (c *managedRGPatchCRUD) GetByID(ctx context.Context, id string) (*billingcosmosstorage.BillingDocument, error) {
+func (c *managedRGPatchCRUD) Get(ctx context.Context, name string) (*billingapi.BillingRecord, error) {
 	return nil, errors.New("unexpected live billing read")
 }
 
-func (c *managedRGPatchCRUD) PatchByID(ctx context.Context, id string, ops billingcosmosstorage.BillingDocumentPatchOperations) error {
-	data, err := json.Marshal(ops)
-	if err != nil {
-		return err
-	}
-	c.client.patches = append(c.client.patches, data)
+func (c *managedRGPatchCRUD) Patch(ctx context.Context, name string, patch billingcosmosstorage.BillingRecordPatch) error {
+	c.client.patches = append(c.client.patches, patch)
 	if c.client.patchErr != nil {
 		return c.client.patchErr
 	}
 	if c.client.beforePatch != nil {
 		c.client.beforePatch()
 	}
-	return c.BillingDocCRUD.PatchByID(ctx, id, ops)
+	return c.BillingRecordCRUD.Patch(ctx, name, patch)
+}
+
+// requireManagedRGOnlyPatch checks that patch sets only the managed RG, to
+// want, so Billing-owned watermarks and other fields are preserved, and that
+// it is rejected for a record that already has a deletion time.
+func requireManagedRGOnlyPatch(t *testing.T, patch billingcosmosstorage.BillingRecordPatch, want string) {
+	t.Helper()
+	before := newTestBillingRecord(t, testClusterUID, newTestClusterResourceID(t))
+	before.CreationTime = mustParseTime("2025-01-15T10:30:00Z")
+	before.ManagedResourceGroup = "previous-rg"
+	before.LastBillingTimeOfMngtEvent = ptr.To(mustParseTime("2026-10-01T00:00:00Z"))
+
+	patched := before.DeepCopy()
+	require.NoError(t, patch.ApplyTo(patched))
+	expected := before.DeepCopy()
+	expected.ManagedResourceGroup = want
+	require.Equal(t, expected, patched)
+
+	closed := before.DeepCopy()
+	closed.DeletionTime = ptr.To(mustParseTime("2026-10-02T00:00:00Z"))
+	require.True(t, cosmosstorageutils.IsPreconditionFailedError(patch.ApplyTo(closed)), "the patch must require an active record")
 }
 
 type unexpectedBillingLookup struct {
@@ -93,7 +111,7 @@ type unexpectedBillingLookup struct {
 	t *testing.T
 }
 
-func (l unexpectedBillingLookup) GetByID(context.Context, string) (*billingcosmosstorage.BillingDocument, error) {
+func (l unexpectedBillingLookup) GetByID(context.Context, string) (*billingapi.BillingRecord, error) {
 	l.t.Fatal("invalid cluster billing link must be rejected before looking up the document")
 	return nil, nil
 }
@@ -104,7 +122,7 @@ func TestReconcileBillingManagedResourceGroup(t *testing.T) {
 	for _, tt := range []struct {
 		name                         string
 		changeCluster                func(*coreapi.Cluster)
-		changeDoc                    func(*billingcosmosstorage.BillingDocument)
+		changeDoc                    func(*billingapi.BillingRecord)
 		missingCluster, missingCache bool
 		patchErr                     error
 		wantErr                      string
@@ -115,22 +133,24 @@ func TestReconcileBillingManagedResourceGroup(t *testing.T) {
 		forbidBillingLookup          bool
 	}{
 		{name: "repairs customer RG", wantPatches: 1, wantRG: desired},
-		{name: "repairs missing RG", changeDoc: func(d *billingcosmosstorage.BillingDocument) { d.ManagedResourceGroup = "" }, wantPatches: 1, wantRG: desired},
-		{name: "converged", changeDoc: func(d *billingcosmosstorage.BillingDocument) { d.ManagedResourceGroup = desired }},
-		{name: "noncanonical RG is corrected", changeDoc: func(d *billingcosmosstorage.BillingDocument) { d.ManagedResourceGroup = strings.ToUpper(desired) + "/" }, wantPatches: 1, wantRG: desired},
+		{name: "repairs missing RG", changeDoc: func(d *billingapi.BillingRecord) { d.ManagedResourceGroup = "" }, wantPatches: 1, wantRG: desired},
+		{name: "converged", changeDoc: func(d *billingapi.BillingRecord) { d.ManagedResourceGroup = desired }},
+		{name: "noncanonical RG is corrected", changeDoc: func(d *billingapi.BillingRecord) { d.ManagedResourceGroup = strings.ToUpper(desired) + "/" }, wantPatches: 1, wantRG: desired},
 		{name: "unset configured RG clears stale billing RG", changeCluster: func(c *coreapi.Cluster) { c.CustomerProperties.Platform.ManagedResourceGroup = "" }, wantPatches: 1, wantRG: "", wantReason: "MissingManagedResourceGroup", wantErr: "cluster has no configured managed resource group"},
-		{name: "unset RG already matches", changeCluster: func(c *coreapi.Cluster) { c.CustomerProperties.Platform.ManagedResourceGroup = "" }, changeDoc: func(d *billingcosmosstorage.BillingDocument) { d.ManagedResourceGroup = "" }, wantReason: "MissingManagedResourceGroup", wantErr: "cluster has no configured managed resource group"},
+		{name: "unset RG already matches", changeCluster: func(c *coreapi.Cluster) { c.CustomerProperties.Platform.ManagedResourceGroup = "" }, changeDoc: func(d *billingapi.BillingRecord) { d.ManagedResourceGroup = "" }, wantReason: "MissingManagedResourceGroup", wantErr: "cluster has no configured managed resource group"},
 		{name: "unset RG and patch failure preserve both errors", changeCluster: func(c *coreapi.Cluster) { c.CustomerProperties.Platform.ManagedResourceGroup = "" }, patchErr: errors.New("patch failed"), wantPatchError: true, wantPatches: 1, wantReason: "MissingManagedResourceGroup", wantErr: "cluster has no configured managed resource group"},
 		{name: "unset RG and removed document retain configuration error", changeCluster: func(c *coreapi.Cluster) { c.CustomerProperties.Platform.ManagedResourceGroup = "" }, patchErr: &azcore.ResponseError{StatusCode: http.StatusNotFound}, wantPatches: 1, wantReason: "MissingManagedResourceGroup", wantErr: "cluster has no configured managed resource group"},
 		{name: "unlinked cluster", changeCluster: func(c *coreapi.Cluster) { c.ServiceProviderProperties.BillingDocumentCosmosID = "" }},
 		{name: "missing UID", changeCluster: func(c *coreapi.Cluster) { c.ServiceProviderProperties.ClusterUID = "" }, wantReason: "ClusterIdentityMismatch", forbidBillingLookup: true},
 		{name: "UID disagrees with billing link", changeCluster: func(c *coreapi.Cluster) { c.ServiceProviderProperties.ClusterUID = "new-incarnation" }, wantReason: "ClusterIdentityMismatch", forbidBillingLookup: true},
-		{name: "wrong resource", changeDoc: func(d *billingcosmosstorage.BillingDocument) {
-			d.ResourceID = metadataapi.Must(azcorearm.ParseResourceID(newTestClusterResourceID(t).String() + "-other"))
+		{name: "wrong resource", changeDoc: func(d *billingapi.BillingRecord) {
+			d.ClusterResourceID = metadataapi.Must(azcorearm.ParseResourceID(newTestClusterResourceID(t).String() + "-other"))
 		}, wantReason: "ClusterIdentityMismatch"},
-		{name: "missing resource ID", changeDoc: func(d *billingcosmosstorage.BillingDocument) { d.ResourceID = nil }, wantReason: "ClusterIdentityMismatch"},
-		{name: "repair uses cluster subscription", changeDoc: func(d *billingcosmosstorage.BillingDocument) { d.SubscriptionID = "another-subscription" }, wantPatches: 1, wantRG: desired},
-		{name: "deleted billing", changeDoc: func(d *billingcosmosstorage.BillingDocument) { d.DeletionTime = &created }},
+		{name: "missing resource ID", changeDoc: func(d *billingapi.BillingRecord) { d.ClusterResourceID = nil }, wantReason: "ClusterIdentityMismatch"},
+		{name: "repair uses cluster subscription", changeDoc: func(d *billingapi.BillingRecord) {
+			d.ResourceID = metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/another-subscription/providers/Microsoft.RedHatOpenShift/billingRecords/" + testClusterUID))
+		}, wantPatches: 1, wantRG: desired},
+		{name: "deleted billing", changeDoc: func(d *billingapi.BillingRecord) { d.DeletionTime = &created }},
 		{name: "deleting cluster", changeCluster: func(c *coreapi.Cluster) { c.ServiceProviderProperties.DeletionTimestamp = &metav1.Time{Time: created} }},
 		{name: "legacy deleting cluster", changeCluster: func(c *coreapi.Cluster) {
 			c.ServiceProviderProperties.ProvisioningState = coreapi.ProvisioningStateDeleting
@@ -158,15 +178,15 @@ func TestReconcileBillingManagedResourceGroup(t *testing.T) {
 				tt.changeCluster(cluster)
 			}
 			billingClient := billingcosmosstoragetesting.NewMockBillingDBClient()
-			doc := billingcosmosstorage.NewBillingDocument(testClusterUID, newTestClusterResourceID(t))
+			doc := newTestBillingRecord(t, testClusterUID, newTestClusterResourceID(t))
 			doc.CreationTime = created
 			doc.ManagedResourceGroup = coreapihelpers.ToResourceGroupResourceIDString(testSubscriptionID, testResourceGroupName)
-			require.NoError(t, billingClient.BillingDocs(testSubscriptionID).Create(ctx, doc))
+			require.NoError(t, billingClient.BillingRecords(testSubscriptionID).Create(ctx, doc))
 			cachedDoc := doc.DeepCopy()
 			if tt.changeDoc != nil {
 				tt.changeDoc(cachedDoc)
 			}
-			var cachedDocs []*billingcosmosstorage.BillingDocument
+			var cachedDocs []*billingapi.BillingRecord
 			if !tt.missingCache {
 				cachedDocs = append(cachedDocs, cachedDoc)
 			}
@@ -175,7 +195,7 @@ func TestReconcileBillingManagedResourceGroup(t *testing.T) {
 			if !tt.missingCluster {
 				cachedClusters = append(cachedClusters, cluster)
 			}
-			billingLister := &corelistertesting.SliceBillingLister{BillingDocuments: cachedDocs}
+			billingLister := &corelistertesting.SliceBillingLister{BillingRecords: cachedDocs}
 			var lookup corelisters.BillingLister = billingLister
 			if tt.forbidBillingLookup {
 				lookup = unexpectedBillingLookup{t: t}
@@ -200,15 +220,14 @@ func TestReconcileBillingManagedResourceGroup(t *testing.T) {
 			}
 			require.Len(t, client.patches, tt.wantPatches)
 			for _, patch := range client.patches {
-				// A single-field PATCH preserves Billing-owned watermarks and unknown fields.
-				require.JSONEq(t, `{"condition":"FROM c WHERE NOT IS_DEFINED(c.deletionTime) OR IS_NULL(c.deletionTime)","operations":[{"op":"set","path":"/managedResourceGroup","value":"`+tt.wantRG+`"}]}`, string(patch))
+				requireManagedRGOnlyPatch(t, patch, tt.wantRG)
 			}
 			if tt.wantPatches > 0 && tt.patchErr == nil {
-				persisted := billingClient.GetBillingDocuments()[doc.ID]
+				persisted := billingClient.GetBillingRecords()[doc.ResourceID.Name]
 				if diff := cmp.Diff(tt.wantRG, persisted.ManagedResourceGroup); diff != "" {
 					t.Fatalf("managed RG (-want +got):\n%s", diff)
 				}
-				billingLister.BillingDocuments = []*billingcosmosstorage.BillingDocument{persisted.DeepCopy()}
+				billingLister.BillingRecords = []*billingapi.BillingRecord{persisted.DeepCopy()}
 				retryErr := syncer.SyncOnce(ctx, newTestClusterKey())
 				if len(tt.wantErr) != 0 {
 					require.ErrorContains(t, retryErr, tt.wantErr)
@@ -218,10 +237,10 @@ func TestReconcileBillingManagedResourceGroup(t *testing.T) {
 				require.Len(t, client.patches, 1)
 			}
 			if tt.missingCache {
-				billingLister.BillingDocuments = []*billingcosmosstorage.BillingDocument{doc.DeepCopy()}
+				billingLister.BillingRecords = []*billingapi.BillingRecord{doc.DeepCopy()}
 				require.NoError(t, syncer.SyncOnce(ctx, newTestClusterKey()))
 				require.Len(t, client.patches, 1, "repair resumes when the informer discovers the document")
-				require.Equal(t, desired, billingClient.GetBillingDocuments()[doc.ID].ManagedResourceGroup)
+				require.Equal(t, desired, billingClient.GetBillingRecords()[doc.ResourceID.Name].ManagedResourceGroup)
 			}
 		})
 	}
@@ -230,14 +249,14 @@ func TestReconcileBillingManagedResourceGroup(t *testing.T) {
 func TestManagedRGPatchPreservesOtherFieldsAndSkipsClosedRecords(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
-		change     func(*billingcosmosstorage.BillingDocument)
+		change     func(*billingapi.BillingRecord)
 		wantRepair bool
 	}{
-		{name: "unrelated update preserved", change: func(d *billingcosmosstorage.BillingDocument) { d.Location = "westus3" }, wantRepair: true},
-		{name: "billing watermark preserved", change: func(d *billingcosmosstorage.BillingDocument) {
+		{name: "unrelated update preserved", change: func(d *billingapi.BillingRecord) { d.Location = "westus3" }, wantRepair: true},
+		{name: "billing watermark preserved", change: func(d *billingapi.BillingRecord) {
 			d.LastBillingTimeOfMngtEvent = ptr.To(mustParseTime("2026-10-01T00:00:00Z"))
 		}, wantRepair: true},
-		{name: "concurrent deletion stops repair", change: func(d *billingcosmosstorage.BillingDocument) {
+		{name: "concurrent deletion stops repair", change: func(d *billingapi.BillingRecord) {
 			d.DeletionTime = ptr.To(mustParseTime("2026-10-01T00:00:00Z"))
 		}},
 	} {
@@ -247,12 +266,12 @@ func TestManagedRGPatchPreservesOtherFieldsAndSkipsClosedRecords(t *testing.T) {
 			cluster := newTestCluster(t, testClusterUID, coreapi.ProvisioningStateSucceeded, &created)
 			cluster.ServiceProviderProperties.BillingDocumentCosmosID = testClusterUID
 			cluster.CustomerProperties.Platform.ManagedResourceGroup = "managed-rg"
-			doc := billingcosmosstorage.NewBillingDocument(testClusterUID, cluster.ID)
+			doc := newTestBillingRecord(t, testClusterUID, cluster.ID)
 			doc.CreationTime = created
 			doc.ManagedResourceGroup = "customer-rg"
 			billingDB := billingcosmosstoragetesting.NewMockBillingDBClient()
-			require.NoError(t, billingDB.BillingDocs(testSubscriptionID).Create(ctx, doc))
-			stored := billingDB.GetBillingDocuments()[doc.ID]
+			require.NoError(t, billingDB.BillingRecords(testSubscriptionID).Create(ctx, doc))
+			stored := billingDB.GetBillingRecords()[doc.ResourceID.Name]
 			concurrent := stored.DeepCopy()
 			tc.change(concurrent)
 			want := concurrent.DeepCopy()
@@ -262,7 +281,7 @@ func TestManagedRGPatchPreservesOtherFieldsAndSkipsClosedRecords(t *testing.T) {
 			client := &managedRGPatchClient{BillingDBClient: billingDB, beforePatch: func() {
 				tc.change(stored)
 			}}
-			billingLister := &corelistertesting.SliceBillingLister{BillingDocuments: []*billingcosmosstorage.BillingDocument{doc.DeepCopy()}}
+			billingLister := &corelistertesting.SliceBillingLister{BillingRecords: []*billingapi.BillingRecord{doc.DeepCopy()}}
 			syncer := newReconcileBillingManagedResourceGroupSyncer(client,
 				&corelistertesting.SliceClusterLister{Clusters: []*coreapi.Cluster{cluster.DeepCopy()}}, billingLister)
 			err := syncer.SyncOnce(ctx, newTestClusterKey())
@@ -272,8 +291,9 @@ func TestManagedRGPatchPreservesOtherFieldsAndSkipsClosedRecords(t *testing.T) {
 				require.True(t, cosmosstorageutils.IsPreconditionFailedError(err), "%v", err)
 			}
 			require.Len(t, client.patches, 1)
-			persisted := billingDB.GetBillingDocuments()[doc.ID]
+			persisted := billingDB.GetBillingRecords()[doc.ResourceID.Name]
 			want.CosmosETag = persisted.CosmosETag
+			want.CosmosTimestamp = persisted.CosmosTimestamp
 			if diff := cmp.Diff(want, persisted, cmp.Comparer(func(a, b *azcorearm.ResourceID) bool {
 				if a == nil || b == nil {
 					return a == b
@@ -283,7 +303,7 @@ func TestManagedRGPatchPreservesOtherFieldsAndSkipsClosedRecords(t *testing.T) {
 				t.Fatalf("persisted document (-want +got):\n%s", diff)
 			}
 			client.beforePatch = nil
-			billingLister.BillingDocuments = []*billingcosmosstorage.BillingDocument{persisted.DeepCopy()}
+			billingLister.BillingRecords = []*billingapi.BillingRecord{persisted.DeepCopy()}
 			require.NoError(t, syncer.SyncOnce(ctx, newTestClusterKey()))
 			require.Len(t, client.patches, 1)
 		})
@@ -326,7 +346,7 @@ func (i *managedRGInformers) Clusters() (cache.SharedIndexInformer, corelisters.
 	return i.clusterInformer, i.clusterLister
 }
 
-func (i *managedRGInformers) BillingDocs() (cache.SharedIndexInformer, corelisters.BillingLister) {
+func (i *managedRGInformers) BillingRecords() (cache.SharedIndexInformer, corelisters.BillingLister) {
 	return i.billingInformer, i.billingLister
 }
 
@@ -341,30 +361,30 @@ func (i *managedRGInformers) ManagementClusterContents() (cache.SharedIndexInfor
 func TestManagedRGWatchRouting(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
-		notify    func(*managedRGNotifier, *managedRGNotifier, *coreapi.Cluster, *billingcosmosstorage.BillingDocument)
+		notify    func(*managedRGNotifier, *managedRGNotifier, *coreapi.Cluster, *billingapi.BillingRecord)
 		wantNames []string
 	}{
-		{name: "cluster add", notify: func(c, b *managedRGNotifier, cluster *coreapi.Cluster, doc *billingcosmosstorage.BillingDocument) {
+		{name: "cluster add", notify: func(c, b *managedRGNotifier, cluster *coreapi.Cluster, doc *billingapi.BillingRecord) {
 			c.handler.OnAdd(cluster, true)
 		}, wantNames: []string{testClusterName}},
-		{name: "cluster resync", notify: func(c, b *managedRGNotifier, cluster *coreapi.Cluster, doc *billingcosmosstorage.BillingDocument) {
+		{name: "cluster resync", notify: func(c, b *managedRGNotifier, cluster *coreapi.Cluster, doc *billingapi.BillingRecord) {
 			c.handler.OnUpdate(cluster, cluster)
 		}, wantNames: []string{testClusterName}},
-		{name: "billing add maps ARM ID rather than document UUID", notify: func(c, b *managedRGNotifier, cluster *coreapi.Cluster, doc *billingcosmosstorage.BillingDocument) {
+		{name: "billing add maps ARM ID rather than document UUID", notify: func(c, b *managedRGNotifier, cluster *coreapi.Cluster, doc *billingapi.BillingRecord) {
 			b.handler.OnAdd(doc, true)
 		}, wantNames: []string{testClusterName}},
-		{name: "billing resync queues current cluster", notify: func(c, b *managedRGNotifier, cluster *coreapi.Cluster, doc *billingcosmosstorage.BillingDocument) {
+		{name: "billing resync queues current cluster", notify: func(c, b *managedRGNotifier, cluster *coreapi.Cluster, doc *billingapi.BillingRecord) {
 			b.handler.OnUpdate(doc, doc)
 		}, wantNames: []string{testClusterName}},
-		{name: "billing resource ID change queues current cluster only", notify: func(c, b *managedRGNotifier, cluster *coreapi.Cluster, doc *billingcosmosstorage.BillingDocument) {
-			other := billingcosmosstorage.NewBillingDocument(doc.ID, metadataapi.Must(azcorearm.ParseResourceID(cluster.ID.String()+"-other")))
+		{name: "billing resource ID change queues current cluster only", notify: func(c, b *managedRGNotifier, cluster *coreapi.Cluster, doc *billingapi.BillingRecord) {
+			other := metadataapi.Must(billingapi.NewBillingRecord(newBillingTestCluster(doc.ResourceID.Name, metadataapi.Must(azcorearm.ParseResourceID(cluster.ID.String()+"-other")))))
 			b.handler.OnUpdate(doc, other)
 		}, wantNames: []string{testClusterName + "-other"}},
-		{name: "missing billing resource ID", notify: func(c, b *managedRGNotifier, cluster *coreapi.Cluster, doc *billingcosmosstorage.BillingDocument) {
-			b.handler.OnAdd(&billingcosmosstorage.BillingDocument{}, true)
+		{name: "missing billing resource ID", notify: func(c, b *managedRGNotifier, cluster *coreapi.Cluster, doc *billingapi.BillingRecord) {
+			b.handler.OnAdd(&billingapi.BillingRecord{}, true)
 		}},
-		{name: "wrong resource type", notify: func(c, b *managedRGNotifier, cluster *coreapi.Cluster, doc *billingcosmosstorage.BillingDocument) {
-			b.handler.OnAdd(billingcosmosstorage.NewBillingDocument(doc.ID, metadataapi.Must(azcorearm.ParseResourceID(cluster.ID.String()+"/nodePools/np"))), true)
+		{name: "wrong resource type", notify: func(c, b *managedRGNotifier, cluster *coreapi.Cluster, doc *billingapi.BillingRecord) {
+			b.handler.OnAdd(metadataapi.Must(billingapi.NewBillingRecord(newBillingTestCluster(doc.ResourceID.Name, metadataapi.Must(azcorearm.ParseResourceID(cluster.ID.String()+"/nodePools/np"))))), true)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -392,7 +412,7 @@ func TestManagedRGWatchRouting(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, time.Hour, *clusterNotifier.options.ResyncPeriod)
 				require.Equal(t, time.Hour, *billingNotifier.options.ResyncPeriod)
-				doc := billingcosmosstorage.NewBillingDocument(testClusterUID, cluster.ID)
+				doc := newTestBillingRecord(t, testClusterUID, cluster.ID)
 				tc.notify(clusterNotifier, billingNotifier, cluster, doc)
 				go controller.Run(ctx, 1)
 				synctest.Wait()
@@ -451,13 +471,13 @@ func TestManagedRGControllerStatus(t *testing.T) {
 			cluster.ServiceProviderProperties.BillingDocumentCosmosID = testClusterUID
 			resources, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, []any{cluster})
 			require.NoError(t, err)
-			doc := billingcosmosstorage.NewBillingDocument(testClusterUID, cluster.ID)
+			doc := newTestBillingRecord(t, testClusterUID, cluster.ID)
 			doc.CreationTime = created
 			doc.ManagedResourceGroup = "stale-rg"
 			billingDB := billingcosmosstoragetesting.NewMockBillingDBClient()
-			require.NoError(t, billingDB.BillingDocs(testSubscriptionID).Create(ctx, doc))
+			require.NoError(t, billingDB.BillingRecords(testSubscriptionID).Create(ctx, doc))
 			clusterLister := &corelistertesting.SliceClusterLister{Clusters: []*coreapi.Cluster{cluster}}
-			billingLister := &corelistertesting.SliceBillingLister{BillingDocuments: []*billingcosmosstorage.BillingDocument{doc}}
+			billingLister := &corelistertesting.SliceBillingLister{BillingRecords: []*billingapi.BillingRecord{doc}}
 			controller, err := instantiateReconcileBillingManagedResourceGroupController(controllerconfig.ControllerContext{
 				ResourcesDBClient: resources,
 				BillingDBClient:   billingDB,
@@ -488,9 +508,9 @@ func TestManagedRGControllerStatus(t *testing.T) {
 			repairedCluster := cluster.DeepCopy()
 			repairedCluster.CustomerProperties.Platform.ManagedResourceGroup = "managed-rg"
 			clusterLister.Clusters = []*coreapi.Cluster{repairedCluster}
-			persisted, err := billingDB.BillingDocs(testSubscriptionID).GetByID(ctx, doc.ID)
+			persisted, err := billingDB.BillingRecords(testSubscriptionID).Get(ctx, doc.ResourceID.Name)
 			require.NoError(t, err)
-			billingLister.BillingDocuments = []*billingcosmosstorage.BillingDocument{persisted}
+			billingLister.BillingRecords = []*billingapi.BillingRecord{persisted}
 			require.NoError(t, controller.(controllerutils.Controller).SyncOnce(ctx, newTestClusterKey()))
 			recoveredStatus, err := resources.HCPClusters(testSubscriptionID, testResourceGroupName).Controllers(testClusterName).Get(ctx, ReconcileBillingManagedResourceGroupControllerName)
 			require.NoError(t, err)

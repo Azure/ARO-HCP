@@ -19,40 +19,41 @@ import (
 
 	"k8s.io/client-go/tools/cache"
 
-	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/billingcosmosstorage"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi"
 	"github.com/Azure/ARO-HCP/internal/database/listers/listerutils"
 )
 
-// BillingLister lists and gets billing documents from an informer's indexer.
+// BillingLister lists and gets billing records from an informer's indexer.
 type BillingLister interface {
-	List(ctx context.Context) ([]*billingcosmosstorage.BillingDocument, error)
-	GetByID(ctx context.Context, billingDocID string) (*billingcosmosstorage.BillingDocument, error)
-	ListForSubscription(ctx context.Context, subscriptionID string) ([]*billingcosmosstorage.BillingDocument, error)
+	List(ctx context.Context) ([]*billingapi.BillingRecord, error)
+	// GetByID gets the record whose name, its Cosmos document ID, is billingDocID.
+	GetByID(ctx context.Context, billingDocID string) (*billingapi.BillingRecord, error)
+	ListForSubscription(ctx context.Context, subscriptionID string) ([]*billingapi.BillingRecord, error)
 }
 
-// billingDocumentLister implements BillingLister backed by a SharedIndexInformer.
-type billingDocumentLister struct {
+// billingRecordLister implements BillingLister backed by a SharedIndexInformer.
+type billingRecordLister struct {
 	indexer cache.Indexer
 }
 
 // NewBillingLister creates a BillingLister from a SharedIndexInformer's indexer.
 func NewBillingLister(indexer cache.Indexer) BillingLister {
-	return &billingDocumentLister{
+	return &billingRecordLister{
 		indexer: indexer,
 	}
 }
 
-func (l *billingDocumentLister) List(ctx context.Context) ([]*billingcosmosstorage.BillingDocument, error) {
-	return listerutils.ListAll[billingcosmosstorage.BillingDocument](l.indexer)
+func (l *billingRecordLister) List(ctx context.Context) ([]*billingapi.BillingRecord, error) {
+	return listerutils.ListAll[billingapi.BillingRecord](l.indexer)
 }
 
-// GetByID retrieves a single billing document by its ID.
-// The store key is the billingDocID.
-func (l *billingDocumentLister) GetByID(ctx context.Context, billingDocID string) (*billingcosmosstorage.BillingDocument, error) {
-	return listerutils.GetByKey[billingcosmosstorage.BillingDocument](l.indexer, billingDocID)
+// GetByID retrieves a single billing record by its name.
+// The store key is the lowercased name, the Cosmos document ID.
+func (l *billingRecordLister) GetByID(ctx context.Context, billingDocID string) (*billingapi.BillingRecord, error) {
+	return listerutils.GetByKey[billingapi.BillingRecord](l.indexer, billingDocID)
 }
 
-// ListForSubscription retrieves all billing documents for a given subscription.
-func (l *billingDocumentLister) ListForSubscription(ctx context.Context, subscriptionID string) ([]*billingcosmosstorage.BillingDocument, error) {
-	return listerutils.ListFromIndex[billingcosmosstorage.BillingDocument](l.indexer, BySubscription, subscriptionID)
+// ListForSubscription retrieves all billing records for a given subscription.
+func (l *billingRecordLister) ListForSubscription(ctx context.Context, subscriptionID string) ([]*billingapi.BillingRecord, error) {
+	return listerutils.ListFromIndex[billingapi.BillingRecord](l.indexer, BySubscription, subscriptionID)
 }

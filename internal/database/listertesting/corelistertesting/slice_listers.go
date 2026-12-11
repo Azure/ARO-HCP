@@ -18,9 +18,9 @@ import (
 	"context"
 	"strings"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/coreapihelpers"
-	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/billingcosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
 )
@@ -435,29 +435,29 @@ func (l *SliceSubscriptionLister) Get(ctx context.Context, subscriptionID string
 
 // SliceBillingLister implements corelisters.BillingLister backed by a slice.
 type SliceBillingLister struct {
-	BillingDocuments []*billingcosmosstorage.BillingDocument
+	BillingRecords []*billingapi.BillingRecord
 }
 
 var _ corelisters.BillingLister = &SliceBillingLister{}
 
-func (l *SliceBillingLister) List(ctx context.Context) ([]*billingcosmosstorage.BillingDocument, error) {
-	return l.BillingDocuments, nil
+func (l *SliceBillingLister) List(ctx context.Context) ([]*billingapi.BillingRecord, error) {
+	return l.BillingRecords, nil
 }
 
-func (l *SliceBillingLister) GetByID(ctx context.Context, billingDocID string) (*billingcosmosstorage.BillingDocument, error) {
-	for _, bd := range l.BillingDocuments {
-		if strings.EqualFold(bd.ID, billingDocID) {
-			return bd, nil
+func (l *SliceBillingLister) GetByID(ctx context.Context, billingDocID string) (*billingapi.BillingRecord, error) {
+	for _, record := range l.BillingRecords {
+		if record.ResourceID != nil && strings.EqualFold(record.ResourceID.Name, billingDocID) {
+			return record, nil
 		}
 	}
 	return nil, cosmosstorageutils.NewNotFoundError()
 }
 
-func (l *SliceBillingLister) ListForSubscription(ctx context.Context, subscriptionID string) ([]*billingcosmosstorage.BillingDocument, error) {
-	var result []*billingcosmosstorage.BillingDocument
-	for _, bd := range l.BillingDocuments {
-		if strings.EqualFold(bd.SubscriptionID, subscriptionID) {
-			result = append(result, bd)
+func (l *SliceBillingLister) ListForSubscription(ctx context.Context, subscriptionID string) ([]*billingapi.BillingRecord, error) {
+	var result []*billingapi.BillingRecord
+	for _, record := range l.BillingRecords {
+		if record.ResourceID != nil && strings.EqualFold(record.ResourceID.SubscriptionID, subscriptionID) {
+			result = append(result, record)
 		}
 	}
 	return result, nil

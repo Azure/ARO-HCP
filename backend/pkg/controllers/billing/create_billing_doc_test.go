@@ -30,10 +30,10 @@ import (
 
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/metadataapihelpers"
-	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/billingcosmosstorage"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/billingcosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
@@ -67,6 +67,23 @@ func newTestClusterResourceID(t *testing.T) *azcorearm.ResourceID {
 			"/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/" + testClusterName)
 	require.NoError(t, err)
 	return resourceID
+}
+
+// newBillingTestCluster returns a cluster with only the UID and resource ID
+// that a billing record is built from.
+func newBillingTestCluster(clusterUID string, clusterResourceID *azcorearm.ResourceID) *coreapi.Cluster {
+	cluster := &coreapi.Cluster{}
+	cluster.ID = clusterResourceID
+	cluster.ServiceProviderProperties.ClusterUID = clusterUID
+	return cluster
+}
+
+// newTestBillingRecord returns a new billing record named name for the cluster clusterResourceID.
+func newTestBillingRecord(t *testing.T, name string, clusterResourceID *azcorearm.ResourceID) *billingapi.BillingRecord {
+	t.Helper()
+	record, err := billingapi.NewBillingRecord(newBillingTestCluster(name, clusterResourceID))
+	require.NoError(t, err)
+	return record
 }
 
 func newTestSubscription() *coreapi.Subscription {
@@ -142,14 +159,14 @@ func TestCreateBillingDocManagedResourceGroup(t *testing.T) {
 			syncErr := controller.SyncOnce(ctx, newTestClusterKey())
 			if len(tc.wantError) != 0 {
 				require.ErrorContains(t, syncErr, tc.wantError)
-				require.Empty(t, db.GetBillingDocuments())
+				require.Empty(t, db.GetBillingRecords())
 				persistedCluster, err := resources.HCPClusters(testSubscriptionID, testResourceGroupName).Get(ctx, testClusterName)
 				require.NoError(t, err)
 				require.Empty(t, persistedCluster.ServiceProviderProperties.BillingDocumentCosmosID)
 				return
 			}
 			require.NoError(t, syncErr)
-			persisted, err := db.BillingDocs(testSubscriptionID).GetByID(ctx, testClusterUID)
+			persisted, err := db.BillingRecords(testSubscriptionID).Get(ctx, testClusterUID)
 			require.NoError(t, err)
 			if diff := cmp.Diff(tc.want, persisted.ManagedResourceGroup); diff != "" {
 				t.Fatalf("managed RG (-want +got):\n%s", diff)
@@ -173,14 +190,15 @@ func TestCreateBillingDoc_SyncOnce(t *testing.T) {
 			cluster:     newTestCluster(t, testClusterUID, coreapi.ProvisioningStateSucceeded, &createdAt),
 			expectError: false,
 			verify: func(t *testing.T, billing *billingcosmosstoragetesting.MockBillingDBClient) {
-				billingDocs := billing.GetBillingDocuments()
-				require.Len(t, billingDocs, 1)
-				doc := billingDocs[testClusterUID]
-				require.NotNil(t, doc)
-				assert.Equal(t, testClusterUID, doc.ID)
-				assert.Equal(t, testTenantID, doc.TenantID)
-				assert.Equal(t, testAzureLocation, doc.Location)
-				assert.Equal(t, createdAt, doc.CreationTime)
+				billingRecords := billing.GetBillingRecords()
+				require.Len(t, billingRecords, 1)
+				record := billingRecords[testClusterUID]
+				require.NotNil(t, record)
+				assert.Equal(t, testClusterUID, record.ResourceID.Name)
+				assert.Equal(t, newTestClusterResourceID(t).String(), record.ClusterResourceID.String())
+				assert.Equal(t, testTenantID, record.TenantID)
+				assert.Equal(t, testAzureLocation, record.Location)
+				assert.Equal(t, createdAt, record.CreationTime)
 			},
 		},
 		{
@@ -188,11 +206,11 @@ func TestCreateBillingDoc_SyncOnce(t *testing.T) {
 			cluster:     newTestCluster(t, testClusterUID, coreapi.ProvisioningStateSucceeded, nil),
 			expectError: false,
 			verify: func(t *testing.T, billing *billingcosmosstoragetesting.MockBillingDBClient) {
-				billingDocs := billing.GetBillingDocuments()
-				require.Len(t, billingDocs, 1)
-				doc := billingDocs[testClusterUID]
-				require.NotNil(t, doc)
-				assert.Equal(t, fixedTime, doc.CreationTime, "should use fallback time when CreatedAt is nil")
+				billingRecords := billing.GetBillingRecords()
+				require.Len(t, billingRecords, 1)
+				record := billingRecords[testClusterUID]
+				require.NotNil(t, record)
+				assert.Equal(t, fixedTime, record.CreationTime, "should use fallback time when CreatedAt is nil")
 			},
 		},
 		{
@@ -200,8 +218,8 @@ func TestCreateBillingDoc_SyncOnce(t *testing.T) {
 			cluster:     newTestCluster(t, "", coreapi.ProvisioningStateSucceeded, &createdAt),
 			expectError: false,
 			verify: func(t *testing.T, billing *billingcosmosstoragetesting.MockBillingDBClient) {
-				billingDocs := billing.GetBillingDocuments()
-				assert.Empty(t, billingDocs, "no billing document should be created when ClusterUID is empty")
+				billingRecords := billing.GetBillingRecords()
+				assert.Empty(t, billingRecords, "no billing document should be created when ClusterUID is empty")
 			},
 		},
 		{
@@ -209,8 +227,8 @@ func TestCreateBillingDoc_SyncOnce(t *testing.T) {
 			cluster:     newTestCluster(t, testClusterUID, coreapi.ProvisioningStateProvisioning, &createdAt),
 			expectError: false,
 			verify: func(t *testing.T, billing *billingcosmosstoragetesting.MockBillingDBClient) {
-				billingDocs := billing.GetBillingDocuments()
-				assert.Empty(t, billingDocs, "no billing document should be created for non-succeeded cluster")
+				billingRecords := billing.GetBillingRecords()
+				assert.Empty(t, billingRecords, "no billing document should be created for non-succeeded cluster")
 			},
 		},
 		{
@@ -218,8 +236,8 @@ func TestCreateBillingDoc_SyncOnce(t *testing.T) {
 			cluster:     newTestCluster(t, testClusterUID, coreapi.ProvisioningStateFailed, &createdAt),
 			expectError: false,
 			verify: func(t *testing.T, billing *billingcosmosstoragetesting.MockBillingDBClient) {
-				billingDocs := billing.GetBillingDocuments()
-				assert.Empty(t, billingDocs, "no billing document should be created for failed cluster")
+				billingRecords := billing.GetBillingRecords()
+				assert.Empty(t, billingRecords, "no billing document should be created for failed cluster")
 			},
 		},
 		{
@@ -251,7 +269,7 @@ func TestCreateBillingDoc_SyncOnce(t *testing.T) {
 					Clusters: []*coreapi.Cluster{tt.cluster},
 				},
 				billingLister: &corelistertesting.SliceBillingLister{
-					BillingDocuments: []*billingcosmosstorage.BillingDocument{},
+					BillingRecords: []*billingapi.BillingRecord{},
 				},
 			}
 
@@ -296,7 +314,7 @@ func TestCreateBillingDoc_Idempotent(t *testing.T) {
 		billingDBClient:   mockBillingDBClient,
 		clusterLister:     clusterLister,
 		billingLister: &corelistertesting.SliceBillingLister{
-			BillingDocuments: []*billingcosmosstorage.BillingDocument{},
+			BillingRecords: []*billingapi.BillingRecord{},
 		},
 	}
 
@@ -306,15 +324,15 @@ func TestCreateBillingDoc_Idempotent(t *testing.T) {
 	err = controller.SyncOnce(ctx, key)
 	require.NoError(t, err)
 
-	billingDocs := mockBillingDBClient.GetBillingDocuments()
-	require.Len(t, billingDocs, 1)
+	billingRecords := mockBillingDBClient.GetBillingRecords()
+	require.Len(t, billingRecords, 1)
 
 	// Second sync should succeed without error (idempotent - conflict handled)
 	err = controller.SyncOnce(ctx, key)
 	require.NoError(t, err)
 
-	billingDocs = mockBillingDBClient.GetBillingDocuments()
-	assert.Len(t, billingDocs, 1, "should still have exactly one billing document")
+	billingRecords = mockBillingDBClient.GetBillingRecords()
+	assert.Len(t, billingRecords, 1, "should still have exactly one billing document")
 }
 
 func TestCreateBillingDoc_ExistingBillingDocButMissingClusterRef(t *testing.T) {
@@ -323,24 +341,25 @@ func TestCreateBillingDoc_ExistingBillingDocButMissingClusterRef(t *testing.T) {
 
 	// Pre-seed billing doc to simulate a prior cycle that created it but
 	// failed to update the cluster's BillingDocumentCosmosID.
-	preSeedDoc := billingcosmosstorage.NewBillingDocument(testClusterUID, newTestClusterResourceID(t))
+	preSeedDoc, err := billingapi.NewBillingRecord(newBillingTestCluster(testClusterUID, newTestClusterResourceID(t)))
+	require.NoError(t, err)
 	preSeedDoc.CreationTime = createdAt
 	preSeedDoc.Location = testAzureLocation
 	preSeedDoc.TenantID = testTenantID
 
 	tests := []struct {
 		name             string
-		cachedBillingDoc []*billingcosmosstorage.BillingDocument
+		cachedBillingDoc []*billingapi.BillingRecord
 		seedInDB         bool
 	}{
 		{
 			name:             "billing doc found in database",
-			cachedBillingDoc: []*billingcosmosstorage.BillingDocument{},
+			cachedBillingDoc: []*billingapi.BillingRecord{},
 			seedInDB:         true,
 		},
 		{
 			name:             "billing doc found in cache",
-			cachedBillingDoc: []*billingcosmosstorage.BillingDocument{preSeedDoc},
+			cachedBillingDoc: []*billingapi.BillingRecord{preSeedDoc},
 			seedInDB:         false,
 		},
 	}
@@ -361,7 +380,7 @@ func TestCreateBillingDoc_ExistingBillingDocButMissingClusterRef(t *testing.T) {
 			mockBillingDBClient := billingcosmosstoragetesting.NewMockBillingDBClient()
 
 			if tt.seedInDB {
-				err = mockBillingDBClient.BillingDocs(testSubscriptionID).Create(ctx, preSeedDoc)
+				err = mockBillingDBClient.BillingRecords(testSubscriptionID).Create(ctx, preSeedDoc)
 				require.NoError(t, err)
 			}
 
@@ -374,7 +393,7 @@ func TestCreateBillingDoc_ExistingBillingDocButMissingClusterRef(t *testing.T) {
 					Clusters: []*coreapi.Cluster{cluster},
 				},
 				billingLister: &corelistertesting.SliceBillingLister{
-					BillingDocuments: tt.cachedBillingDoc,
+					BillingRecords: tt.cachedBillingDoc,
 				},
 			}
 
@@ -382,9 +401,9 @@ func TestCreateBillingDoc_ExistingBillingDocButMissingClusterRef(t *testing.T) {
 			require.NoError(t, err)
 
 			// Verify no new billing document was created.
-			billingDocs := mockBillingDBClient.GetBillingDocuments()
+			billingRecords := mockBillingDBClient.GetBillingRecords()
 			if tt.seedInDB {
-				assert.Len(t, billingDocs, 1, "should not create a second billing document")
+				assert.Len(t, billingRecords, 1, "should not create a second billing document")
 			}
 
 			// Verify the cluster's BillingDocumentCosmosID was updated.

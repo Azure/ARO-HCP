@@ -47,7 +47,7 @@ type BackendInformers interface {
 	ManagementClusterContents() (cache.SharedIndexInformer, corelisters.ManagementClusterContentLister)
 	SystemAdminCredentialRequests() (cache.SharedIndexInformer, corelisters.SystemAdminCredentialRequestLister)
 	SystemAdminCredentialRevocations() (cache.SharedIndexInformer, corelisters.SystemAdminCredentialRevocationLister)
-	BillingDocs() (cache.SharedIndexInformer, corelisters.BillingLister)
+	BillingRecords() (cache.SharedIndexInformer, corelisters.BillingLister)
 
 	HasSynced() bool
 	RunWithContext(ctx context.Context)
@@ -147,7 +147,7 @@ func (b *backendInformers) SystemAdminCredentialRevocations() (cache.SharedIndex
 	return b.systemAdminCredentialRevocationInformer, b.systemAdminCredentialRevocationLister
 }
 
-func (b *backendInformers) BillingDocs() (cache.SharedIndexInformer, corelisters.BillingLister) {
+func (b *backendInformers) BillingRecords() (cache.SharedIndexInformer, corelisters.BillingLister) {
 	return b.billingInformer, b.billingLister
 }
 
@@ -218,7 +218,7 @@ func NewBackendInformersWithRelistDuration(ctx context.Context, resourcesGlobalL
 	ret.managementClusterContentInformer = NewManagementClusterContentInformerWithRelistDuration(resourcesGlobalListers.ManagementClusterContents(), managementClusterContentRelistDuration)
 	ret.systemAdminCredentialRequestInformer = NewSystemAdminCredentialRequestInformerWithRelistDuration(resourcesGlobalListers.SystemAdminCredentialRequests(), resourcesDBClient, systemAdminCredentialRequestRelistDuration)
 	ret.systemAdminCredentialRevocationInformer = NewSystemAdminCredentialRevocationInformerWithRelistDuration(resourcesGlobalListers.SystemAdminCredentialRevocations(), resourcesDBClient, systemAdminCredentialRevocationRelistDuration)
-	ret.billingInformer = NewBillingInformerWithRelistDuration(billingGlobalListers.BillingDocs(), billingRelistDuration)
+	ret.billingInformer = NewBillingInformerWithRelistDuration(billingGlobalListers.BillingRecords(), billingRelistDuration)
 
 	ret.subscriptionLister = corelisters.NewSubscriptionLister(ret.subscriptionInformer.GetIndexer())
 	ret.activeOperationLister = corelisters.NewActiveOperationLister(ret.activeOperationInformer.GetIndexer())
