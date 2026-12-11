@@ -18,6 +18,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -370,13 +371,35 @@ var _ = Describe("Authorized CIDRs", func() {
 					kubeconfigB64,
 				)
 
+				// Observed-unavailable state from the last poll, for delta-only
+				// logging and for the targeted failure diagnostic below.
+				var lastUnavailableOperators string
+				var lastUnavailableOperatorNames []string
+
 				Eventually(func(g Gomega) {
 					output, err := framework.RunVMCommand(ctx, tc, *resourceGroup.Name, vmName, clusterOperatorsCmd, 2*time.Minute)
 					g.Expect(err).NotTo(HaveOccurred(), "kubectl get clusteroperators should succeed from authorized VM")
 
 					unavailableOperators := parseUnavailableResources(output)
+					if len(unavailableOperators) > 0 {
+						// Delta-only logging: emit a line only when the unavailable set
+						// changes between polls (test/AGENTS.md polling rules).
+						if operatorSetRepr := strings.Join(unavailableOperators, ", "); operatorSetRepr != lastUnavailableOperators {
+							GinkgoLogr.Info("ClusterOperators not yet available from authorized VM", "unavailable", unavailableOperators)
+							lastUnavailableOperators = operatorSetRepr
+						}
+						lastUnavailableOperatorNames = unavailableOperatorNames(output)
+					}
 					g.Expect(unavailableOperators).To(BeEmpty(), "All ClusterOperators should report Available=True, but these are not available: %v", unavailableOperators)
-				}, 10*time.Minute, 20*time.Second).Should(Succeed())
+				}, 10*time.Minute, 20*time.Second).Should(Succeed(), func() string {
+					// The runner is CIDR-blocked from the cluster API at this point,
+					// so post-mortem collection must go through the authorized VM.
+					// Fetch the full status conditions (reason and message) of only
+					// the unavailable operators to identify the proximate cause
+					// inline (e.g. image-registry NoReplicasAvailable), keeping the
+					// output well under the 4KB run-command limit.
+					return collectUnavailableOperatorConditions(ctx, tc, *resourceGroup.Name, vmName, kubeconfigB64, lastUnavailableOperatorNames)
+				})
 
 				By("updating cluster to remove VM from authorized CIDRs")
 				// Get the current cluster state
@@ -457,4 +480,91 @@ func parseUnavailableResources(output string, skip ...string) []string {
 	}
 
 	return unavailable
+}
+
+// unavailableOperatorNames extracts operator names from the gate command's
+// output, which contains one "name:status" line per operator whose Available
+// condition is not True (healthy operators are filtered out on the VM). The
+// status is empty when an operator has no Available condition at all — the
+// gate still counts it as unavailable, so the name must be kept for the
+// diagnostics to cover the same set of failures as the gate.
+//
+// Only lines that match the expected "name:status" shape and carry a valid
+// Kubernetes resource name are accepted: the names are interpolated into a
+// shell command by collectUnavailableOperatorConditions, so anything malformed
+// is dropped here rather than passed through.
+var operatorNamePattern = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?$`)
+
+func unavailableOperatorNames(output string) []string {
+	var names []string
+	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+		line = strings.TrimSpace(line)
+		parts := strings.SplitN(line, ":", 2)
+		if len(parts) != 2 || parts[0] == "" {
+			continue
+		}
+		if operatorNamePattern.MatchString(parts[0]) {
+			names = append(names, parts[0])
+		}
+	}
+	return names
+}
+
+// collectUnavailableOperatorConditions fetches the full status conditions
+// (status, reason, and message per condition type) of the named ClusterOperators
+// via kubectl on the authorized VM.
+//
+// It exists because the test runner is blocked from the cluster API by the
+// authorized-CIDR restriction under test, so the usual post-mortem collection
+// from the runner cannot work while the restriction is in force. Collecting
+// from the VM keeps the failure self-diagnosing: an operator's own reason and
+// message (e.g. image-registry "NoReplicasAvailable: The deployment does not
+// have available replicas") identify the proximate cause without artifact
+// spelunking.
+//
+// Each operator is queried on its own: kubectl returns a single object rather
+// than a List when exactly one resource name is given, so a shared
+// .items[*]-style jsonpath would silently render nothing for the (most
+// common) single-offender case. A per-query failure is recorded inline and the
+// loop continues, so the report always prints, with partial results, even when
+// some or all queries fail. The combined output is bounded below the 4KB
+// run-command output limit because condition messages are emitted verbatim and
+// can be long; the original byte count is reported when truncation occurs.
+//
+// operatorNames are interpolated into the shell script unquoted; this is safe
+// because unavailableOperatorNames only returns strings matching the
+// Kubernetes resource name charset. Temporary files are created with mktemp so
+// concurrent run-command invocations on the same VM cannot collide.
+func collectUnavailableOperatorConditions(
+	ctx context.Context,
+	tc interface {
+		SubscriptionID(ctx context.Context) (string, error)
+		AzureCredential() (azcore.TokenCredential, error)
+	},
+	resourceGroup, vmName, kubeconfigB64 string,
+	operatorNames []string,
+) string {
+	if len(operatorNames) == 0 {
+		return "no unavailable operator names were captured by the last poll"
+	}
+
+	// The managed Run Command instanceView output is documented to keep only
+	// the last 4KB (learn.microsoft.com/.../run-command-managed); truncation
+	// applies only to output exceeding that. Bounding emitted bytes at 4000
+	// stays below the cap under either reading of "4KB", so nothing is ever
+	// cut by the platform, while using most of the available budget.
+	const maxConditionBytes = 4000
+	script := fmt.Sprintf(
+		`kf=$(mktemp) && co=$(mktemp) && trap 'rm -f "$kf" "$co"' EXIT && echo '%s' | base64 -d > "$kf"; : > "$co"; for op in %s; do echo "=== $op ===" >> "$co"; out=$(kubectl --kubeconfig="$kf" get clusteroperators "$op" -o jsonpath='{range .status.conditions[*]}  {.type}={.status} reason={.reason} message={.message}{"\n"}{end}' 2>&1); if [ $? -ne 0 ]; then echo "  (kubectl get clusteroperators $op failed: $out)" >> "$co"; else printf '%%s\n' "$out" >> "$co"; fi; done; bytes=$(wc -c < "$co"); if [ "$bytes" -gt %[3]d ]; then echo "(truncated from $bytes bytes)"; head -c %[3]d "$co"; else cat "$co"; fi`,
+		kubeconfigB64,
+		strings.Join(operatorNames, " "),
+		maxConditionBytes,
+	)
+	output, err := framework.RunVMCommand(ctx, tc, resourceGroup, vmName, script, 2*time.Minute)
+	if err != nil {
+		GinkgoLogr.Error(err, "failed to collect status conditions of unavailable ClusterOperators from authorized VM",
+			"operators", operatorNames)
+		return fmt.Sprintf("failed to collect status conditions of unavailable ClusterOperators %v from authorized VM: %v", operatorNames, err)
+	}
+	return fmt.Sprintf("status conditions of unavailable ClusterOperators %v from authorized VM:\n%s", operatorNames, output)
 }
