@@ -599,7 +599,7 @@ func existingAtBase(git Git, base string, names []string) (map[string]bool, erro
 	// Keep ':' inside a metric name and split at each delimiter so both names
 	// in an expression such as foo_total/bar_total can be found.
 	for token := range strings.FieldsFuncSeq(out, func(r rune) bool {
-		return !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == ':')
+		return (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' && r != ':'
 	}) {
 		if wanted[token] {
 			found[token] = true
