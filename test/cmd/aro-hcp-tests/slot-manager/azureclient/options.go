@@ -40,17 +40,23 @@ func ClientOptions() azcore.ClientOptions {
 	return options
 }
 
-// ARMClientOptions is ClientOptions for ARM clients. It honors the same endpoint configuration as the E2E framework's ARM clients: RESOURCE_MANAGER_ENDPOINT retargets ARM (for canary regions), and in development AROHCP_ENV routes to FRONTEND_ADDRESS (default http://localhost:8443) over plain HTTP. Without this, slot-manager would query public ARM while teardown talks to the configured backend.
+// ARMClientOptions is ClientOptions for ARM clients. It honors the same endpoint configuration as the E2E framework's ARM clients: RESOURCE_MANAGER_ENDPOINT retargets ARM (for canary regions). Development routing lives in HCPClientOptions because the RP frontend does not implement ARM-only APIs such as subscriptions or Microsoft Graph.
 func ARMClientOptions() *azcorearm.ClientOptions {
 	options := ClientOptions()
 	if endpoint := strings.TrimSpace(os.Getenv("RESOURCE_MANAGER_ENDPOINT")); endpoint != "" {
 		options.Cloud = armCloudConfiguration(endpoint)
 	}
+	return &azcorearm.ClientOptions{ClientOptions: options}
+}
+
+// HCPClientOptions is ARMClientOptions plus the development override the E2E framework applies to HCP SDK clients: with AROHCP_ENV=development the clients talk to FRONTEND_ADDRESS (default http://localhost:8443) over HTTP instead of ARM. Use it only for HCP resource-provider APIs.
+func HCPClientOptions() *azcorearm.ClientOptions {
+	options := ARMClientOptions()
 	if IsDevelopmentEnvironment() {
 		options.Cloud = armCloudConfiguration(frontendAddress())
 		options.InsecureAllowCredentialWithHTTP = true
 	}
-	return &azcorearm.ClientOptions{ClientOptions: options}
+	return options
 }
 
 // armCloudConfiguration routes the Resource Manager service to the given endpoint while keeping the public cloud's authority host and audience.
