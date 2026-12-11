@@ -2418,23 +2418,23 @@ func TestAdmitClusterControlPlaneExactVersionBridge(t *testing.T) {
 			// Regression: after a 4.20 -> 4.22 upgrade fails before the bridge, version.id already
 			// reads 4.22, so a tag-only retry pinning 4.22.z bypasses static validation. The observed
 			// completed control plane is still 4.20, so the pin would skip the 4.21 bridge.
-			name: "tag-only retry pinning two minors above observed completed is rejected",
+			name:         "tag-only retry pinning two minors above observed completed is rejected",
 			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"),
 			active:  []coreapi.ServiceProviderClusterActiveVersion{active("4.20.48", configv1.CompletedUpdate)},
 			wantErr: "cannot skip a minor with an exact-version pin",
 		},
 		{
-			name: "single-minor pin from observed completed is allowed",
+			name:         "single-minor pin from observed completed is allowed",
 			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.21.5"),
 			active: []coreapi.ServiceProviderClusterActiveVersion{active("4.20.48", configv1.CompletedUpdate)},
 		},
 		{
-			name: "z-stream pin within observed completed minor is allowed",
+			name:         "z-stream pin within observed completed minor is allowed",
 			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"),
 			active: []coreapi.ServiceProviderClusterActiveVersion{active("4.22.2", configv1.CompletedUpdate)},
 		},
 		{
-			name: "pin one minor above the completed bridge is allowed",
+			name:         "pin one minor above the completed bridge is allowed",
 			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"),
 			active: []coreapi.ServiceProviderClusterActiveVersion{
 				active("4.21.45", configv1.CompletedUpdate), active("4.20.48", configv1.CompletedUpdate),
@@ -2443,7 +2443,7 @@ func TestAdmitClusterControlPlaneExactVersionBridge(t *testing.T) {
 		{
 			// A partial 4.21 does not count as completed, so the observed completed control plane is
 			// still 4.20 and a 4.22 pin is rejected.
-			name: "partial bridge does not satisfy the completed check",
+			name:         "partial bridge does not satisfy the completed check",
 			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"),
 			active: []coreapi.ServiceProviderClusterActiveVersion{
 				active("4.21.45", configv1.PartialUpdate), active("4.20.48", configv1.CompletedUpdate),
@@ -2451,22 +2451,22 @@ func TestAdmitClusterControlPlaneExactVersionBridge(t *testing.T) {
 			wantErr: "cannot skip a minor with an exact-version pin",
 		},
 		{
-			name: "no exact pin is ignored",
+			name:         "no exact pin is ignored",
 			channelGroup: metadataapi.ChannelGroupEus, exact: nil,
 			active: []coreapi.ServiceProviderClusterActiveVersion{active("4.20.48", configv1.CompletedUpdate)},
 		},
 		{
-			name: "non-eus channel is ignored",
+			name:         "non-eus channel is ignored",
 			channelGroup: metadataapi.ChannelGroupStable, exact: ver("4.22.8"),
 			active: []coreapi.ServiceProviderClusterActiveVersion{active("4.20.48", configv1.CompletedUpdate)},
 		},
 		{
-			name: "no completed observation fails open",
+			name:         "no completed observation fails open",
 			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"),
 			active: []coreapi.ServiceProviderClusterActiveVersion{active("4.20.48", configv1.PartialUpdate)},
 		},
 		{
-			name: "missing service provider cluster fails open",
+			name:         "missing service provider cluster fails open",
 			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"), noSPC: true,
 		},
 	} {

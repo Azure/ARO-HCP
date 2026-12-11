@@ -197,7 +197,7 @@ var _ = Describe("Customer", func() {
 			Expect(err).NotTo(HaveOccurred(), "failed to verify Console login for cluster %q", clusterName)
 
 			By("waiting for the install version rollout to complete before upgrading")
-			err = verifiers.VerifyClusterVersionRolloutCompleted(45 * time.Minute).Verify(ctx, adminRESTConfig)
+			err = verifiers.VerifyClusterVersionRolloutCompleted(45*time.Minute).Verify(ctx, adminRESTConfig)
 			Expect(err).NotTo(HaveOccurred(), "cluster %q should complete its install version rollout", clusterName)
 
 			kubeClient, err := kubernetes.NewForConfig(adminRESTConfig)
