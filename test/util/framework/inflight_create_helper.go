@@ -16,10 +16,12 @@ package framework
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 
@@ -170,19 +172,106 @@ func isDeploymentActiveError(err error) bool {
 	return errors.As(err, &respErr) && respErr.StatusCode == http.StatusConflict && respErr.ErrorCode == "DeploymentActive"
 }
 
-// waitForActiveDeployment waits for the deployment that blocked an Azure SDK
-// retry of a deployment PUT with DeploymentActive to reach a terminal state, so
-// the PUT can be sent again. The active deployment is the earlier attempt of the
-// same PUT. It is waited for and the PUT re-sent, rather than adopted, so the
-// caller always gets the result of a deployment it submitted and observed.
+// deploymentSelfCollisionCodes are the error codes a deployment reports when it
+// lost a race against another copy of itself, created when the Azure SDK re-sent
+// a PUT that had already been applied. Both copies run the same template, so
+// they contend for the same deterministically named resources.
+//
+// Add to this list only codes that mean "this name is already taken by work
+// that is in flight", never codes that can also mean a genuine, permanent
+// failure, because a match here causes the deployment to be sent again.
+var deploymentSelfCollisionCodes = map[string]struct{}{
+	// ARM rejects a nested deployment whose name is still running. This is how
+	// the race surfaced in AROSLSRE-1569, "e2e managed-identities deploy fails
+	// with DeploymentActive: ARM 503 client-retry re-submits an already-applied
+	// PUT".
+	"deploymentactive": {},
+	// Key Vault reserves vault names globally, so the copy that loses the race
+	// is told the name is in use even though its own twin holds it. This is
+	// ARO-30683, "[CIHealth][PROD/DEV] E2E customer-infra deployment fails: Key
+	// Vault name already in use (VaultAlreadyExists)".
+	"vaultalreadyexists": {},
+}
+
+// maxDeploymentErrorDepth bounds how deep collectErrorCodes walks, so a
+// malformed or self-referential error document cannot spin.
+const maxDeploymentErrorDepth = 64
+
+// collectErrorCodes walks a decoded ARM error document and records every "code"
+// it finds, lowercased. It follows nested "details" arrays and also the error
+// documents that resource providers embed as a JSON *string* in a "message",
+// which is where the real code lives for a failed deployment: ARM reports
+// details[].code as "Conflict" and puts the provider's own
+// {"error":{"code":"VaultAlreadyExists"}} inside details[].message.
+func collectErrorCodes(node any, depth int, out map[string]struct{}) {
+	if depth > maxDeploymentErrorDepth || node == nil {
+		return
+	}
+	switch value := node.(type) {
+	case map[string]any:
+		if code, ok := value["code"].(string); ok && code != "" {
+			out[strings.ToLower(code)] = struct{}{}
+		}
+		if message, ok := value["message"].(string); ok {
+			var embedded any
+			if json.Unmarshal([]byte(message), &embedded) == nil {
+				collectErrorCodes(embedded, depth+1, out)
+			}
+		}
+		for key, child := range value {
+			if key == "code" || key == "message" {
+				continue
+			}
+			collectErrorCodes(child, depth+1, out)
+		}
+	case []any:
+		for _, child := range value {
+			collectErrorCodes(child, depth+1, out)
+		}
+	}
+}
+
+// isDeploymentSelfCollisionError reports whether a deployment failed because it
+// collided with another copy of the same PUT. Unlike isDeploymentActiveError
+// this is not a rejection of the PUT: the PUT was accepted and the failure
+// arrives later, from polling, as DeploymentFailed carrying a nested conflict.
+func isDeploymentSelfCollisionError(err error) bool {
+	var respErr *azcore.ResponseError
+	if !errors.As(err, &respErr) || respErr.RawResponse == nil {
+		return false
+	}
+	body, bodyErr := runtime.Payload(respErr.RawResponse)
+	if bodyErr != nil || len(body) == 0 {
+		return false
+	}
+	var document any
+	if json.Unmarshal(body, &document) != nil {
+		return false
+	}
+	codes := map[string]struct{}{}
+	collectErrorCodes(document, 0, codes)
+	for code := range codes {
+		if _, ok := deploymentSelfCollisionCodes[code]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// waitForActiveDeployment waits for the deployment that an Azure SDK retry
+// collided with to reach a terminal state, so the PUT can be sent again. The
+// deployment it collided with is the earlier attempt of the same PUT. It is
+// waited for and the PUT re-sent, rather than adopted, so the caller always gets
+// the result of a deployment it submitted and observed.
 func waitForActiveDeployment(
 	ctx context.Context,
 	deploymentDescription string,
+	reason string,
 	getProvisioningState func(ctx context.Context) (string, error),
 ) error {
 	logger := ginkgo.GinkgoLogr
-	logger.Info("deployment request was rejected with DeploymentActive by an Azure SDK retry because the earlier attempt of the same request was accepted; waiting for that deployment to finish before deploying again",
-		"deployment", deploymentDescription)
+	logger.Info("deployment collided with an earlier attempt of the same request that the service had already accepted; waiting for that deployment to finish before deploying again",
+		"deployment", deploymentDescription, "reason", reason)
 
 	var lastState string
 	var lastErr error
@@ -208,41 +297,154 @@ func waitForActiveDeployment(
 	return nil
 }
 
-// maxDeploymentResubmissions bounds how many times beginDeploymentWithResubmit
-// sends a deployment PUT again after DeploymentActive.
+// maxDeploymentResubmissions bounds how many times deployWithResubmit sends a
+// deployment PUT again after it collided with another copy of itself.
 const maxDeploymentResubmissions = 3
 
-// beginDeploymentWithResubmit sends a deployment PUT through begin. When an
-// Azure SDK retry of that PUT, sent after an attempt whose outcome was unknown,
-// is rejected with DeploymentActive because that earlier attempt was accepted,
-// it waits for the active deployment to finish and sends the PUT again, at most
-// maxDeploymentResubmissions times. Any other error, and DeploymentActive that
-// no unknown-outcome attempt of this PUT can explain, is returned without
-// resubmitting.
-func beginDeploymentWithResubmit[T any](
+// deploymentResubmitBackoff is the base delay before resubmitting a deployment
+// that failed because a duplicate copy of it won a contended resource name. It
+// is multiplied by the resubmission number, so the duplicate gets 30s, then
+// 60s, then 90s to finish. Creating the e2e customer Key Vault takes well under
+// a minute, so the first wait is usually enough.
+const deploymentResubmitBackoff = 30 * time.Second
+
+// deploymentPhase says which stage of a deployment failed, so callers can keep
+// their own wording for each. The wording matters beyond readability: the CI
+// failure-pattern classifier in tooling/cifailurepatterns matches on it.
+type deploymentPhase int
+
+const (
+	// deploymentPhaseSubmit is the PUT that starts the deployment.
+	deploymentPhaseSubmit deploymentPhase = iota
+	// deploymentPhaseWait is waiting for the accepted deployment to finish.
+	deploymentPhaseWait
+)
+
+// deployWithResubmit submits a deployment and waits for it, resubmitting when
+// the deployment collided with another copy of itself. That happens when the
+// Azure SDK re-sends a PUT whose outcome was unknown (a 503 from the Azure edge,
+// say) but which the service had in fact already applied, leaving two copies
+// running the same template.
+//
+// The collision surfaces in two different places, and both are handled here:
+//
+//   - The re-sent PUT is rejected with DeploymentActive, so submit fails.
+//   - The re-sent PUT is accepted, both copies run, and they contend for a
+//     deterministically named resource. Nothing fails until polling returns
+//     DeploymentFailed with a nested conflict such as VaultAlreadyExists.
+//
+// In either case the PUT is sent again, at most maxDeploymentResubmissions
+// times, once the duplicate has had a chance to finish: by then it owns the
+// contended resources, so the resubmission is an idempotent no-op over them and
+// succeeds. How that chance is given differs by phase. A rejected PUT means the
+// duplicate is still running under this deployment name and can be waited for
+// directly. A failed deployment means the name now holds our own terminal
+// record, so there is nothing left to observe and the only option is to back
+// off for resubmitBackoff, lengthening on each attempt.
+//
+// Resubmitting is deliberately gated on the SDK having re-sent a PUT whose
+// outcome was unknown: without that, a genuine, permanent conflict (a vault
+// name really taken by someone else) would be retried too, hiding a real
+// failure behind slow, repeated attempts. Any error the gate does not explain
+// is returned as-is.
+//
+// submit must return a wait function for the deployment it started. Only submit
+// runs under the attempt tracker, so waiting does not disturb the record of how
+// the PUT itself was sent.
+func deployWithResubmit[T any](
 	ctx context.Context,
 	deploymentDescription string,
-	begin func(ctx context.Context) (*runtime.Poller[T], error),
+	resubmitBackoff time.Duration,
+	submit func(ctx context.Context) (func(context.Context) (T, error), error),
 	getProvisioningState func(ctx context.Context) (string, error),
-) (*runtime.Poller[T], error) {
+) (T, deploymentPhase, error) {
+	var zero T
 	var conflicts []error
+	// Latched, not re-read each iteration. The duplicate copy is created by the
+	// very first PUT the SDK re-sent, and it outlives that iteration: a
+	// resubmission is normally sent once, cleanly, so its own tracker reports no
+	// retry even while the duplicate is still holding the contended name.
+	// Gating on the per-iteration tracker would therefore stop after a single
+	// resubmission, which is the case this function exists to survive.
+	duplicateMayExist := false
+
 	for resubmissions := 0; ; resubmissions++ {
-		createCtx, attempts := withRequestAttemptTracker(ctx)
-		poller, err := begin(createCtx)
+		submitCtx, attempts := withRequestAttemptTracker(ctx)
+		pollDone, err := submit(submitCtx)
+		if attempts.RetriedAfterUnknownOutcome() {
+			duplicateMayExist = true
+		}
+
+		phase := deploymentPhaseSubmit
 		if err == nil {
-			return poller, nil
+			if pollDone == nil {
+				return zero, phase, fmt.Errorf("deployment %s was submitted without returning a way to wait for it", deploymentDescription)
+			}
+			phase = deploymentPhaseWait
+			var result T
+			result, err = pollDone(ctx)
+			if err == nil {
+				return result, phase, nil
+			}
 		}
-		if !isDeploymentActiveError(err) || !attempts.RetriedAfterUnknownOutcome() {
-			return nil, errors.Join(append(conflicts, err)...)
+
+		collided := isDeploymentActiveError(err)
+		if phase == deploymentPhaseWait {
+			collided = isDeploymentSelfCollisionError(err)
 		}
+		if !collided || !duplicateMayExist {
+			if collided {
+				// Say so explicitly. Without this line a recurrence of the
+				// race is indistinguishable in CI logs from a name that is
+				// genuinely taken, and the next occurrence cannot tell us
+				// whether this guard simply did not apply.
+				ginkgo.GinkgoLogr.Info("deployment failed with an error that can mean a collision with a duplicate of itself, but no Azure SDK retry of this request was recorded, so it is not being resubmitted",
+					"deployment", deploymentDescription, "error", err.Error())
+			}
+			return zero, phase, errors.Join(append(conflicts, err)...)
+		}
+
 		conflicts = append(conflicts, err)
 		if resubmissions == maxDeploymentResubmissions {
-			return nil, fmt.Errorf("deployment %s was still rejected with DeploymentActive after %d resubmissions: %w",
+			return zero, phase, fmt.Errorf("deployment %s still collided with another copy of itself after %d resubmissions: %w",
 				deploymentDescription, maxDeploymentResubmissions, errors.Join(conflicts...))
 		}
-		if waitErr := waitForActiveDeployment(ctx, deploymentDescription, getProvisioningState); waitErr != nil {
-			return nil, errors.Join(append(conflicts, waitErr)...)
+
+		if phase == deploymentPhaseSubmit {
+			// The PUT was rejected by a deployment that is still running under
+			// this name, so it can be observed and waited for directly.
+			if waitErr := waitForActiveDeployment(ctx, deploymentDescription, err.Error(), getProvisioningState); waitErr != nil {
+				return zero, phase, errors.Join(append(conflicts, waitErr)...)
+			}
+			continue
 		}
+
+		// The deployment ran and failed, so the name now holds a terminal
+		// record: our own. The copy that won the contended resource cannot be
+		// observed through it, and getProvisioningState would return "Failed"
+		// at once. Back off instead, giving the winner time to release or
+		// finish claiming what it took, before trying again.
+		if backoffErr := sleepBeforeResubmit(ctx, deploymentDescription, resubmitBackoff, resubmissions, err); backoffErr != nil {
+			return zero, phase, errors.Join(append(conflicts, backoffErr)...)
+		}
+	}
+}
+
+// sleepBeforeResubmit waits, for longer on each successive resubmission, before
+// a deployment that lost a race with its own duplicate is sent again. It
+// returns an error if ctx ends first.
+func sleepBeforeResubmit(ctx context.Context, deploymentDescription string, backoff time.Duration, resubmissions int, cause error) error {
+	delay := backoff * time.Duration(resubmissions+1)
+	ginkgo.GinkgoLogr.Info("deployment failed after colliding with another copy of itself; waiting before deploying again",
+		"deployment", deploymentDescription, "delay", delay.String(), "reason", cause.Error())
+
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("failed waiting %s to resubmit deployment %s: %w", delay, deploymentDescription, context.Cause(ctx))
 	}
 }
 
