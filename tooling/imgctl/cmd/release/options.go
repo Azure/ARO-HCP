@@ -42,7 +42,6 @@ const defaultAllowedPaths = `^(tooling/imgctl/config\.yaml|config/.*|.*zz_fixtur
 // RawReleaseOptions holds the release command input.
 type RawReleaseOptions struct {
 	out io.Writer
-	err io.Writer
 
 	ConfigPath    string
 	Bundle        string
@@ -77,7 +76,6 @@ func DefaultReleaseOptions() *RawReleaseOptions {
 		GitEmail: "aro-hcp-robot[bot]@users.noreply.github.com",
 		Actor:    "aro-hcp-robot[bot]",
 		out:      os.Stdout,
-		err:      os.Stderr,
 	}
 }
 
@@ -254,8 +252,11 @@ func (v *ValidatedReleaseOptions) Complete(_ context.Context) (*CompletedRelease
 				}
 				return releaseUpdater{updater: prepared}, nil
 			},
-			Renderer:  makeRenderer{repo: v.Repo, prebuilt: v.Prebuilt},
-			Publisher: publishCommand{headRepo: v.HeadRepo, token: token, log: v.err},
+			Renderer: makeRenderer{repo: v.Repo, prebuilt: v.Prebuilt},
+			// Publish progress goes to stdout: the Prow step prints stdout on every
+			// run but stderr only when the run fails, and it records why a held
+			// proposal was or was not released.
+			Publisher: publishCommand{headRepo: v.HeadRepo, token: token, log: v.out},
 		},
 	}}, nil
 }
