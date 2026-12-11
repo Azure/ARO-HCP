@@ -106,10 +106,14 @@ func TestControllerKustoIntegration(t *testing.T) {
 	// The post-good question the table exists to answer: runs of the merged PR
 	// that tested its final head.
 	run1 := func(build, sha string, pr int64) map[string]any {
-		return map[string]any{"buildId": build, "refsStatus": "present", "org": "Azure", "repo": "ARO-HCP", "prNumber": pr, "sha": sha, "observedAt": time.Now().UTC()}
+		// ci-run-refs writes the lowercase spelling whatever Prow used; the
+		// snapshots come from a repository configured as Azure/ARO-HCP.
+		return map[string]any{"buildId": build, "refsStatus": "present", "org": "azure", "repo": "aro-hcp", "prNumber": pr, "sha": sha, "observedAt": time.Now().UTC()}
 	}
-	db.IngestRows(ctx, t, "ciRunRefs", "ciRunRefsMapping", run1("1", "c3c1f1e8", 8277), run1("2", "c3c1f1e8", 8277), run1("3", "aaaa", 8300))
+	// Build 1's rows were written twice (an ingestion retry).
+	db.IngestRows(ctx, t, "ciRunRefs", "ciRunRefsMapping", run1("1", "c3c1f1e8", 8277), run1("1", "c3c1f1e8", 8277), run1("2", "c3c1f1e8", 8277), run1("3", "aaaa", 8300))
 	good := db.Rows(ctx, t, `ciRunRefs | where refsStatus == "present"
+| distinct buildId, org, repo, prNumber, sha
 | join kind=inner (ciPullRequests | summarize arg_max(observedAt, *) by org, repo, prNumber | where isnotnull(mergedAt)) on org, repo, prNumber
 | where sha == headSha | project buildId`)
 	require.Len(t, good, 2, "the run-side head matches the merged head: builds 1 and 2")

@@ -143,8 +143,8 @@ func TestReconcileRecordsRefsForPresubmitAndBatchRuns(t *testing.T) {
 	single := byBuild["2128006394257870848"]
 	require.Len(t, single, 1)
 	require.Equal(t, "present", single[0].RefsStatus)
-	require.Equal(t, "Azure", single[0].Org)
-	require.Equal(t, "ARO-HCP", single[0].Repo)
+	require.Equal(t, "azure", single[0].Org, "stored lowercase so it joins ciPullRequests whatever Prow spelled")
+	require.Equal(t, "aro-hcp", single[0].Repo)
 	require.EqualValues(t, 8277, single[0].PRNumber)
 	require.Equal(t, "96cc77413ab8b37e14cb93247941ccabac087481", single[0].SHA, "the tested head, not base_sha")
 	batch := byBuild["2100862764498030592"]
@@ -178,6 +178,48 @@ func TestReconcileRecordsMarkerForRunsWithoutUsableRefs(t *testing.T) {
 			require.Zero(t, row.PRNumber)
 		})
 	}
+}
+
+// The outcome can be visible before Prow has uploaded prowjob.json, and a
+// marker is terminal, so a recently finished run is retried, not marked.
+func TestMissingArtifactOfARecentRunIsRetriedUntilItAppears(t *testing.T) {
+	var gets int
+	available := false
+	c, k := newController(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gets++
+		if !available {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(presubmitJSON(`[{"number":8277,"sha":"96cc774"}]`)))
+	}))
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	c.now = func() time.Time { return now }
+	k.outcomes["2128006394257870848"] = runOutcome{ProwURL: presubmitURL, Family: "presubmit", FinishedAt: now.Add(-time.Minute)}
+
+	delay, err := c.reconcile(t.Context(), "2128006394257870848")
+	require.NoError(t, err)
+	require.Positive(t, delay, "a retry is scheduled")
+	require.Empty(t, k.accepted, "no terminal marker for a run that just finished")
+
+	available = true
+	now = now.Add(2 * time.Minute)
+	_, err = c.reconcile(t.Context(), "2128006394257870848")
+	require.NoError(t, err)
+	require.Equal(t, 2, gets)
+	require.Len(t, k.accepted, 1)
+	require.Equal(t, "present", k.accepted[0].RefsStatus)
+}
+
+func TestMissingArtifactOfAnOldRunGetsTheUnavailableMarker(t *testing.T) {
+	c, k := newController(t, artifactAt(map[string]string{}))
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	c.now = func() time.Time { return now }
+	k.outcomes["2128006394257870848"] = runOutcome{ProwURL: presubmitURL, Family: "presubmit", FinishedAt: now.Add(-missingArtifactGrace - time.Minute)}
+	_, err := c.reconcile(t.Context(), "2128006394257870848")
+	require.NoError(t, err)
+	require.Len(t, k.accepted, 1)
+	require.Equal(t, statusUnavailable, k.accepted[0].RefsStatus)
 }
 
 func TestReconcileNeverFetchesPeriodicRuns(t *testing.T) {

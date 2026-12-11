@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Azure/azure-kusto-go/azkustodata"
@@ -120,8 +121,8 @@ func (c *Controller) initializeKustoWithCredential(ctx context.Context, credenti
 func (c *Controller) loadNewest(ctx context.Context, client *azkustodata.Client, numbers []int64) (map[int64]snapshotRow, error) {
 	settings := c.config.CIPullRequests
 	rows, err := c.query(ctx, client, newestQuery(settings.PullRequests.Table),
-		map[string]any{"org": settings.Repository.Org, "repo": settings.Repository.Name, "numbers": numbers},
-		map[string]string{"prNumber": "long", "observedAt": "datetime", "state": "string", "mergedAt": "datetime", "baseRef": "string", "headSha": "string", "mergeCommitSha": "string"})
+		map[string]any{"org": strings.ToLower(settings.Repository.Org), "repo": strings.ToLower(settings.Repository.Name), "numbers": numbers},
+		map[string]string{"prNumber": "long", "observedAt": "datetime", "state": "string", "closedAt": "datetime", "mergedAt": "datetime", "baseRef": "string", "headSha": "string", "mergeCommitSha": "string"})
 	if err != nil {
 		return nil, err
 	}
@@ -141,6 +142,14 @@ func (c *Controller) loadNewest(ctx context.Context, client *azkustodata.Client,
 			if *target, err = row.StringByName(name); err != nil {
 				return nil, err
 			}
+		}
+		closedAt, err := row.DateTimeByName("closedAt")
+		if err != nil {
+			return nil, fmt.Errorf("read closedAt: %w", err)
+		}
+		if closedAt != nil {
+			utc := closedAt.UTC()
+			snap.ClosedAt = &utc
 		}
 		mergedAt, err := row.DateTimeByName("mergedAt")
 		if err != nil {

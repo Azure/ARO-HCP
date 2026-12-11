@@ -40,7 +40,7 @@ const (
 )
 
 // outcomeColumns is the part of ciJobOutcomes this controller reads.
-var outcomeColumns = map[string]string{"buildId": "string", "prowUrl": "string", "family": "string"}
+var outcomeColumns = map[string]string{"buildId": "string", "prowUrl": "string", "family": "string", "finishedAt": "datetime"}
 
 func (c *Controller) initializeKusto(ctx context.Context) error {
 	credential, err := azidentity.NewDefaultAzureCredential(&azidentity.DefaultAzureCredentialOptions{RequireAzureTokenCredentials: true})
@@ -162,7 +162,7 @@ func (c *Controller) loadBuildIDs(ctx context.Context, client *azkustodata.Clien
 }
 
 func (c *Controller) loadRunOutcome(ctx context.Context, client *azkustodata.Client, build string) (runOutcome, bool, error) {
-	rows, err := c.query(ctx, client, outcomeQuery(c.config.CIJobOutcomes), map[string]any{"buildId": build}, map[string]string{"prowUrl": "string", "family": "string"})
+	rows, err := c.query(ctx, client, outcomeQuery(c.config.CIJobOutcomes), map[string]any{"buildId": build}, map[string]string{"prowUrl": "string", "family": "string", "finishedAt": "datetime"})
 	if err != nil || len(rows) == 0 {
 		return runOutcome{}, false, err
 	}
@@ -174,7 +174,15 @@ func (c *Controller) loadRunOutcome(ctx context.Context, client *azkustodata.Cli
 	if err != nil {
 		return runOutcome{}, false, err
 	}
-	return runOutcome{ProwURL: url, Family: family}, true, nil
+	finishedAt, err := rows[0].DateTimeByName("finishedAt")
+	if err != nil {
+		return runOutcome{}, false, err
+	}
+	outcome := runOutcome{ProwURL: url, Family: family}
+	if finishedAt != nil {
+		outcome.FinishedAt = finishedAt.UTC()
+	}
+	return outcome, true, nil
 }
 
 // query runs statement with payload bound as the dynamic parameter `request`.

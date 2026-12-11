@@ -70,6 +70,10 @@ const (
 	discoveryPageSize = 128
 	// sweepRest is the pause after a sweep reaches the oldest retained build.
 	sweepRest = 12 * time.Hour
+	// missingArtifactGrace is how long after a run finished an absent
+	// prowjob.json is retried before the run is recorded as unavailable. An
+	// outcome can become visible before Prow has uploaded the artifact.
+	missingArtifactGrace = 30 * time.Minute
 	// defaultOperationTimeout bounds a Kusto operation when the config sets no timeout.
 	defaultOperationTimeout = 2 * time.Minute
 )
@@ -130,8 +134,9 @@ type Controller struct {
 }
 
 type runOutcome struct {
-	ProwURL string
-	Family  string
+	ProwURL    string
+	Family     string
+	FinishedAt time.Time
 }
 
 func NewController(cfg *config.Config, logger *slog.Logger) *Controller {
@@ -415,6 +420,17 @@ func (c *Controller) reconcile(ctx context.Context, build string) (time.Duration
 		return 0, nil
 	}
 	status, pulls, err := c.fetchPulls(ctx, outcome.ProwURL)
+	if errors.Is(err, errArtifactAbsent) {
+		// A marker is terminal: discovery excludes the build once it is visible.
+		// An artifact that is absent now may still be uploaded, so a recently
+		// finished run is retried and only an old one is recorded as unavailable.
+		if c.now().Sub(outcome.FinishedAt) < missingArtifactGrace {
+			c.logger.Debug("Prow job artifact absent for a recently finished run; retrying", "buildId", build, "finishedAt", outcome.FinishedAt)
+			return c.retryDelay, nil
+		}
+		c.logger.Warn("Prow job artifact absent; recording unknown refs", "buildId", build, "error", err)
+		status, pulls, err = statusUnavailable, nil, nil
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -450,11 +466,18 @@ type pull struct {
 	Number         int64
 }
 
-var errArtifactUnusable = errors.New("artifact unavailable")
+var (
+	errArtifactUnusable = errors.New("artifact unavailable")
+	// errArtifactAbsent marks an artifact the bucket does not serve (yet); it is
+	// also an errArtifactUnusable.
+	errArtifactAbsent = fmt.Errorf("%w: not found", errArtifactUnusable)
+)
 
-// fetchPulls reads spec.refs.pulls of the run's prowjob.json. A missing or
-// malformed artifact is permanent and yields statusUnavailable; transport
-// failures and server errors are returned so the worker retries them.
+// fetchPulls reads spec.refs.pulls of the run's prowjob.json. A malformed
+// artifact is permanent and yields statusUnavailable. An absent one returns
+// errArtifactAbsent, which the caller turns into a retry or a marker by the
+// run's age. Transport failures and server errors are returned so the worker
+// retries them.
 func (c *Controller) fetchPulls(ctx context.Context, prowURL string) (string, []pull, error) {
 	info, err := snapshot.ParseProwURL(prowURL)
 	if err != nil {
@@ -474,6 +497,9 @@ func (c *Controller) fetchPulls(ctx context.Context, prowURL string) (string, []
 		} `json:"spec"`
 	}
 	if err := c.fetchJSON(ctx, url, &job); err != nil {
+		if errors.Is(err, errArtifactAbsent) {
+			return "", nil, fmt.Errorf("%w: %s", err, url)
+		}
 		if errors.Is(err, errArtifactUnusable) {
 			c.logger.Warn("Prow job artifact unusable; recording unknown refs", "url", url, "error", err)
 			return statusUnavailable, nil, nil
@@ -499,7 +525,8 @@ func (c *Controller) fetchPulls(ctx context.Context, prowURL string) (string, []
 			continue
 		}
 		seen[p.Number] = true
-		pulls = append(pulls, pull{Org: refs.Org, Repo: refs.Repo, Number: p.Number, SHA: p.SHA})
+		// GitHub names are case-insensitive; ciPullRequests stores the same lowercase spelling, so the join does not depend on how either source spelled them.
+		pulls = append(pulls, pull{Org: strings.ToLower(refs.Org), Repo: strings.ToLower(refs.Repo), Number: p.Number, SHA: p.SHA})
 	}
 	return statusPresent, pulls, nil
 }
@@ -517,7 +544,7 @@ func (c *Controller) fetchJSON(ctx context.Context, url string, into any) error 
 	switch {
 	case response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusForbidden:
 		// GCS answers 403 for an object that was never public or has been removed.
-		return fmt.Errorf("%w: status %d for %s", errArtifactUnusable, response.StatusCode, url)
+		return fmt.Errorf("%w: status %d for %s", errArtifactAbsent, response.StatusCode, url)
 	case response.StatusCode != http.StatusOK:
 		return fmt.Errorf("unexpected status %d fetching %s", response.StatusCode, url)
 	}
@@ -548,7 +575,7 @@ func outcomeQuery(settings config.CIJobOutcomesConfig) *kql.Builder {
 	return kql.New("").AddTable(settings.Outcomes.Table).AddLiteral(`
 | where buildId == tostring(request.buildId)
 | take 1
-| project prowUrl, family`)
+| project prowUrl, family, finishedAt`)
 }
 
 func visibleQuery(refs string) *kql.Builder {

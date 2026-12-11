@@ -83,9 +83,15 @@ type snapshotRow struct {
 // identity is what distinguishes one snapshot of a pull request from another: a
 // pull request's state, head commit, base branch and, once merged, merge commit.
 // An open pull request's GitHub merge_commit_sha is a test merge that changes
-// whenever the base moves, so it is recorded only after the merge.
+// whenever the base moves, so it is recorded only after the merge. The closing
+// time is part of it, so a pull request that reopens and closes again between
+// two polls (same state and commits) is still a new snapshot.
 func (r snapshotRow) identity() string {
-	return strings.Join([]string{strconv.FormatInt(r.PRNumber, 10), r.State, strconv.FormatBool(r.MergedAt != nil), r.BaseRef, r.HeadSHA, r.MergeCommitSHA}, "|")
+	closedAt := ""
+	if r.ClosedAt != nil {
+		closedAt = r.ClosedAt.UTC().Format(time.RFC3339)
+	}
+	return strings.Join([]string{strconv.FormatInt(r.PRNumber, 10), r.State, strconv.FormatBool(r.MergedAt != nil), r.BaseRef, r.HeadSHA, r.MergeCommitSHA, closedAt}, "|")
 }
 
 // pendingSnapshot is the newest snapshot this controller submitted for a pull
@@ -109,6 +115,10 @@ type Controller struct {
 
 	// initializeDelay paces initialization retries.
 	initializeDelay time.Duration
+
+	// sweepPage is the page an interrupted sweep resumes at (0 starts over); only
+	// the sweep goroutine touches it.
+	sweepPage int
 
 	// processMu serializes page reconciliation so the head pass and the sweep
 	// cannot both submit the same snapshot.
@@ -244,15 +254,18 @@ func (c *Controller) scanHead(ctx context.Context) error {
 }
 
 // sweep reconciles every page, newest update first, until a page reaches pull
-// requests last updated before the lookback or the listing ends. It keeps no
-// cursor: a pass that fails part way simply runs again, and nothing it did not
-// reach is assumed complete.
+// requests last updated before the lookback or the listing ends. It persists no
+// cursor, but an interrupted pass (rate limit or failure) remembers its page in
+// memory and resumes there, so a listing longer than one rate-limit window still
+// completes. Pages move only toward the end as pull requests are updated, so
+// resuming never skips one; the head pass covers the newest page meanwhile.
 func (c *Controller) sweep(ctx context.Context) error {
 	cutoff := c.now().Add(-c.config.CIPullRequests.GetLookback())
 	pulls := 0
-	for page := 1; ; page++ {
+	for page := max(c.sweepPage, 1); ; page++ {
 		rows, next, paused, err := c.processPage(ctx, page)
 		if err != nil || paused {
+			c.sweepPage = page
 			return err
 		}
 		pulls += len(rows)
@@ -261,6 +274,7 @@ func (c *Controller) sweep(ctx context.Context) error {
 			oldest = rows[len(rows)-1].UpdatedAt
 		}
 		if !next || len(rows) == 0 || (oldest != nil && oldest.Before(cutoff)) {
+			c.sweepPage = 0
 			c.scans.WithLabelValues("sweep").Inc()
 			c.logger.Info("Pull request sweep complete", "pages", page, "pullRequests", pulls)
 			return nil
@@ -369,6 +383,6 @@ func (c *Controller) reconcilePage(ctx context.Context, rows []snapshotRow) erro
 func newestQuery(table string) *kql.Builder {
 	return kql.New("").AddTable(table).AddLiteral(`
 | where org == tostring(request.org) and repo == tostring(request.repo) and prNumber in (request.numbers)
-| summarize arg_max(observedAt, state, mergedAt, baseRef, headSha, mergeCommitSha) by prNumber
-| project prNumber, observedAt, state, mergedAt, baseRef, headSha, mergeCommitSha`)
+| summarize arg_max(observedAt, state, closedAt, mergedAt, baseRef, headSha, mergeCommitSha) by prNumber
+| project prNumber, observedAt, state, closedAt, mergedAt, baseRef, headSha, mergeCommitSha`)
 }

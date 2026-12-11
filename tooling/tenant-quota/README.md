@@ -244,6 +244,7 @@ Both follow the existing controllers' contract: an accepted submission is not vi
 ```kusto
 ciRunRefs
 | where refsStatus == "present"
+| distinct buildId, org, repo, prNumber, sha
 | join kind=inner (
     ciPullRequests
     | summarize arg_max(observedAt, *) by org, repo, prNumber
@@ -253,7 +254,7 @@ ciRunRefs
 | join kind=inner ciJobOutcomes on buildId
 ```
 
-Runs without a `ciRunRefs` row are unknown, not superseded. A run's pull request has no snapshot when it was last updated before the lookback.
+The `distinct` collapses retry copies of a run's rows, so one run matches one pull request once. `org` and `repo` are stored lowercase in both tables, so the join does not depend on how Prow or the configuration spelled them. Runs without a `ciRunRefs` row are unknown, not superseded. A run's pull request has no snapshot when it was last updated before the lookback.
 
 ## CI Health Dashboard
 

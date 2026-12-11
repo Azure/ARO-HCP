@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/go-github/v69/github"
@@ -48,7 +49,7 @@ func (c *Controller) listFromGitHub(ctx context.Context, page int) ([]snapshotRo
 		// The list payload has no "merged" field; merged_at is how GitHub's own
 		// list reports a merge, and a merged pull request is always closed.
 		row := snapshotRow{
-			Org: settings.Repository.Org, Repo: settings.Repository.Name, PRNumber: int64(pull.GetNumber()), State: pull.GetState(),
+			Org: strings.ToLower(settings.Repository.Org), Repo: strings.ToLower(settings.Repository.Name), PRNumber: int64(pull.GetNumber()), State: pull.GetState(),
 			BaseRef: pull.GetBase().GetRef(), HeadSHA: pull.GetHead().GetSHA(),
 			CreatedAt: timePointer(pull.CreatedAt), UpdatedAt: timePointer(pull.UpdatedAt), ClosedAt: timePointer(pull.ClosedAt), MergedAt: timePointer(pull.MergedAt),
 		}

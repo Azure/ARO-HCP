@@ -30,6 +30,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-github/v69/github"
 	"github.com/stretchr/testify/require"
 
 	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/config"
@@ -39,6 +40,7 @@ type ghPull struct {
 	number   int64
 	state    string
 	mergedAt string // RFC3339, empty when not merged
+	closedAt string // RFC3339, empty when open
 	head     string
 	mergeSHA string
 	updated  time.Time
@@ -112,8 +114,12 @@ func (g *fakeGitHub) render(w http.ResponseWriter, r *http.Request) *gate {
 		if p.mergedAt != "" {
 			mergedAt = p.mergedAt
 		}
+		var closedAt any
+		if p.closedAt != "" {
+			closedAt = p.closedAt
+		}
 		out = append(out, map[string]any{
-			"number": p.number, "state": p.state, "merge_commit_sha": p.mergeSHA, "merged_at": mergedAt, "closed_at": nil,
+			"number": p.number, "state": p.state, "merge_commit_sha": p.mergeSHA, "merged_at": mergedAt, "closed_at": closedAt,
 			"created_at": "2026-12-01T00:00:00Z", "updated_at": p.updated.UTC().Format(time.RFC3339),
 			"head": map[string]any{"sha": p.head}, "base": map[string]any{"ref": "main"},
 		})
@@ -250,8 +256,8 @@ func TestListedFieldsMapToSnapshots(t *testing.T) {
 	require.Equal(t, "closed", merged.State)
 	require.Equal(t, "mergecommit", merged.MergeCommitSHA)
 	require.Equal(t, "96cc7741", merged.HeadSHA)
-	require.Equal(t, "Azure", merged.Org)
-	require.Equal(t, "ARO-HCP", merged.Repo)
+	require.Equal(t, "azure", merged.Org)
+	require.Equal(t, "aro-hcp", merged.Repo)
 	require.Equal(t, "main", merged.BaseRef)
 	require.Equal(t, epoch, merged.ObservedAt)
 	opened := byNumber[2]
@@ -454,6 +460,66 @@ func TestPullRequestClosingAgainBeforeTheNextPollKeepsTheLastState(t *testing.T)
 	for _, row := range k.accepted {
 		require.False(t, row.ObservedAt.After(last.ObservedAt))
 	}
+}
+
+// A pull request that reopens and closes again between two polls looks the same
+// as before except for its closing time, which is the only thing that shows the
+// second closure.
+func TestClosureTimeDistinguishesTwoClosedObservations(t *testing.T) {
+	closed := open(8277, "c3c1f1e8", epoch)
+	closed.state, closed.closedAt = "closed", "2026-12-02T09:00:00Z"
+	c, gh, k := newController(t, closed)
+	now := epoch
+	c.now = func() time.Time { return now }
+	require.NoError(t, c.scanHead(t.Context()))
+	k.publish()
+	now = now.Add(5 * time.Minute)
+	require.NoError(t, c.scanHead(t.Context()))
+	require.Equal(t, 1, k.submissions(), "the same closure is written once")
+
+	gh.set(func(g *fakeGitHub) { g.pulls[0].closedAt = "2026-12-02T10:30:00Z" })
+	now = now.Add(5 * time.Minute)
+	require.NoError(t, c.scanHead(t.Context()))
+	require.Equal(t, 2, k.submissions(), "closed again with a later closing time is a new snapshot")
+	require.Equal(t, "2026-12-02T10:30:00Z", k.accepted[1].ClosedAt.UTC().Format(time.RFC3339))
+	now = now.Add(5 * time.Minute)
+	require.NoError(t, c.scanHead(t.Context()))
+	require.Equal(t, 2, k.submissions(), "and is not written again while pending")
+}
+
+func TestSnapshotsAreKeyedByLowercaseRepository(t *testing.T) {
+	c, _, k := newController(t, open(8277, "c3c1f1e8", epoch))
+	require.NoError(t, c.scanHead(t.Context()))
+	require.Len(t, k.accepted, 1)
+	require.Equal(t, "azure", k.accepted[0].Org, "configured as Azure/ARO-HCP")
+	require.Equal(t, "aro-hcp", k.accepted[0].Repo)
+}
+
+// A rate limit interrupts a sweep part way; the next window resumes at the
+// limited page instead of spending its budget on pages already reconciled.
+func TestInterruptedSweepResumesAtTheLimitedPage(t *testing.T) {
+	c, gh, k := newController(t, manyPulls(250, epoch)...)
+	list := c.listPage
+	budget := 2
+	c.listPage = func(ctx context.Context, page int) ([]snapshotRow, bool, error) {
+		if budget == 0 {
+			return nil, false, &github.RateLimitError{}
+		}
+		budget--
+		return list(ctx, page)
+	}
+	require.NoError(t, c.sweep(t.Context()))
+	require.Equal(t, []int{1, 2}, gh.requested(), "the budget ends before page 3")
+	require.Equal(t, 200, k.submissions())
+
+	budget = 2 // the limit reset
+	require.NoError(t, c.sweep(t.Context()))
+	require.Equal(t, []int{1, 2, 3}, gh.requested(), "the second window starts at page 3, not page 1")
+	require.Equal(t, 250, k.submissions())
+
+	budget = 3
+	require.NoError(t, c.sweep(t.Context()))
+	require.Equal(t, []int{1, 2, 3, 1, 2, 3}, gh.requested(), "a completed sweep starts over")
 }
 
 func TestAcceptedSnapshotIsNotVisibleData(t *testing.T) {
