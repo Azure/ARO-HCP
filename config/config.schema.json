@@ -1708,6 +1708,25 @@
           "required": [
             "profile"
           ]
+        },
+        "alertSuppression": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Alert suppression controller settings.",
+          "properties": {
+            "pollInterval": {
+              "type": "string",
+              "description": "Interval at which the alert suppression controller runs its reconcile pass (catalog build, suppression rendering, drift correction, retirement, orphan deletion). Go duration format (e.g. 30s, 2m)."
+            },
+            "retireAfter": {
+              "type": "string",
+              "description": "How long an alert rule must be missing upstream before the alert suppression controller retires its catalog entry and the suppression declared on it. Go duration format (e.g. 2h, 2m)."
+            }
+          },
+          "required": [
+            "pollInterval",
+            "retireAfter"
+          ]
         }
       },
       "additionalProperties": false,
@@ -1716,7 +1735,8 @@
         "managedIdentityName",
         "k8s",
         "registration",
-        "nodePoolPlanning"
+        "nodePoolPlanning",
+        "alertSuppression"
       ]
     },
     "adminApi": {
@@ -3816,6 +3836,10 @@
     "regionRG": {
       "$ref": "#/definitions/resourceGroupName"
     },
+    "aprRG": {
+      "$ref": "#/definitions/resourceGroupName",
+      "description": "Dedicated regional resource group for alert processing rules rendered by the fleet alert suppression controller."
+    },
     "serviceKeyVault": {
       "type": "object",
       "properties": {
@@ -4199,6 +4223,7 @@
     "oidc",
     "region",
     "regionRG",
+    "aprRG",
     "serviceKeyVault",
     "serviceTreeId",
     "sessiongate",

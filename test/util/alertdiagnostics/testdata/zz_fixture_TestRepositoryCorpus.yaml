@@ -1669,6 +1669,23 @@
         unsupported: ""
 - source: dev-infrastructure/modules/metrics/rules/generatedDevServicesPrometheusAlertingRules.bicep
   group: fleet
+  alert: AlertSuppressionRuleCountNearCap
+  occurrence: 1
+  input: max by (subscription, cluster, region) (alertsuppression_actual_rules{mechanism="apr"}) > 800
+  plan:
+    expression: max by (subscription, cluster, region) (alertsuppression_actual_rules{mechanism="apr"}) > 800
+    conditions:
+      - expression: max by (subscription, cluster, region) (alertsuppression_actual_rules{mechanism="apr"}) > 800
+        path: root
+        queries:
+          - expression: max by (subscription, cluster, region) (alertsuppression_actual_rules{mechanism="apr"})
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 800
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedDevServicesPrometheusAlertingRules.bicep
+  group: fleet
   alert: FleetControllerPanic
   occurrence: 1
   input: sum by (controller, cluster, region) (increase(panic_total{namespace="fleet"}[5m])) > 0
@@ -7432,6 +7449,24 @@
         thresholds:
           - operator: '>'
             value: 1800
+        unsupported: ""
+- source: fleet/alerts/fleet-prometheusRule.yaml
+  group: fleet
+  alert: AlertSuppressionRuleCountNearCap
+  occurrence: 1
+  input: |
+    max by (subscription, cluster) (alertsuppression_actual_rules{mechanism="apr"}) > 800
+  plan:
+    expression: max by (subscription, cluster) (alertsuppression_actual_rules{mechanism="apr"}) > 800
+    conditions:
+      - expression: max by (subscription, cluster) (alertsuppression_actual_rules{mechanism="apr"}) > 800
+        path: root
+        queries:
+          - expression: max by (subscription, cluster) (alertsuppression_actual_rules{mechanism="apr"})
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 800
         unsupported: ""
 - source: fleet/alerts/fleet-prometheusRule.yaml
   group: fleet

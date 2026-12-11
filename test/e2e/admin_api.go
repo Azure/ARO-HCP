@@ -23,9 +23,12 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/client-go/rest"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/fleetapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/test/util/framework"
 	"github.com/Azure/ARO-HCP/test/util/labels"
@@ -462,7 +465,7 @@ var _ = Describe("SRE", func() {
 			Expect(err.Error()).To(ContainSubstring(vmName), "error should reference VM name %q", vmName)
 		})
 
-	It("should be able to perform alert processing rule CRUD operations",
+	It("should be able to perform alert suppression rule CRUD operations and render alert processing rules",
 		labels.RequireNothing,
 		labels.Medium,
 		labels.Positive,
@@ -470,63 +473,180 @@ var _ = Describe("SRE", func() {
 		labels.DevelopmentOnly,
 		labels.AroRpApiCompatible,
 		labels.MIContainers(0),
+		labels.Slow,
 		func(ctx context.Context) {
 			tc := framework.NewTestContext()
+
+			// The PUT validates against the alert rule catalog, which the
+			// fleet controller's alert suppression controller maintains from
+			// the region's Prometheus rule groups. The test owns its rule
+			// group on the services AMW, so the suppression target exists
+			// only where this test runs and cannot interfere with real
+			// alerting.
+			const (
+				scope     = "services"
+				alertName = "E2EAlertSuppressionTest"
+			)
+			ruleGroupName := fmt.Sprintf("e2e-alert-suppression-%s", rand.String(6))
+			alertRuleName := fmt.Sprintf("%s/%s", ruleGroupName, alertName)
 
 			By("getting services AMW resource ID")
 			servicesAMW, err := tc.GetServicesAMWResourceID(ctx)
 			Expect(err).NotTo(HaveOccurred(), "failed to get services AMW resource ID")
 
-			By("creating an alert processing rule")
-			now := time.Now().UTC()
-			startTime := now.Add(-time.Hour).Format("2006-01-02T15:04:05")
-			endTime := now.Add(time.Hour).Format("2006-01-02T15:04:05")
-
-			createReq := framework.AlertProcessingRuleRequest{
-				AlertRuleName: "TestAlertRule",
-				StartTime:     startTime,
-				EndTime:       endTime,
-				Description:   "Test alert processing rule",
-				Scopes:        []string{servicesAMW},
-			}
-			ruleName := fmt.Sprintf("test-apr-%s", rand.String(8))
-			createdRule, err := tc.CreateAlertProcessingRule(ctx, ruleName, createReq, http.StatusOK)
+			By("creating a test alert rule")
+			// The rule group must exist and be enabled for the fleet
+			// controller to catalog it. The test asserts on the rendered
+			// alert processing rules, not on fired alerts, so the rule is
+			// inert (it never fires) and carries no action groups.
+			inertExpression := "vector(0) > 0"
+			err = tc.CreatePrometheusRuleGroupAlertRule(ctx, servicesAMW, ruleGroupName, alertName, inertExpression, nil, nil)
 			DeferCleanup(func(ctx context.Context) {
-				_ = tc.DeleteAlertProcessingRule(ctx, ruleName, http.StatusNoContent)
+				_ = tc.DeletePrometheusRuleGroup(ctx, servicesAMW, ruleGroupName)
 			})
-			Expect(err).NotTo(HaveOccurred(), "failed to create alert processing rule")
-			Expect(createdRule.Name).To(Equal(ruleName), "created rule name should match request")
+			Expect(err).NotTo(HaveOccurred(), "failed to create prometheus rule group %q", ruleGroupName)
 
-			By("getting the alert processing rule")
-			retrievedRule, err := tc.GetAlertProcessingRule(ctx, ruleName, http.StatusOK)
-			Expect(err).NotTo(HaveOccurred(), "failed to get alert processing rule")
-			Expect(retrievedRule.Description).To(Equal(createReq.Description), "description mismatch")
-
-			By("updating the alert processing rule")
-			updateReq := framework.AlertProcessingRuleRequest{
-				AlertRuleName: "TestAlertRuleUpdated",
-				StartTime:     startTime,
-				EndTime:       endTime,
-				Description:   "Updated test alert processing rule",
-				Scopes:        []string{servicesAMW},
+			By("creating an alert suppression rule (waits for the fleet controller to catalog the test rule)")
+			now := time.Now().UTC()
+			createReq := framework.AlertRuleRequest{
+				Suppression: &framework.AlertRuleRequestSuppression{
+					Filters: []string{"cluster-one", "cluster-two"},
+					Jira:    "ARO-1234",
+					Reason:  "e2e test suppression",
+					Start:   now.Add(-time.Hour).Format(time.RFC3339),
+					End:     now.Add(2 * time.Hour).Format(time.RFC3339),
+				},
 			}
-			updatedRule, err := tc.UpdateAlertProcessingRule(ctx, ruleName, updateReq, http.StatusOK)
-			Expect(err).NotTo(HaveOccurred(), "failed to update alert processing rule")
-			Expect(updatedRule.Description).To(Equal(updateReq.Description), "updated description mismatch")
+			var created framework.AlertRule
+			// The catalog is maintained by the fleet controller's periodic
+			// poll, so the PUT can return 404 until the rule is cataloged.
+			var lastPutErr string
+			Eventually(func(g Gomega) {
+				var err error
+				created, err = tc.PutAlertSuppressionRule(ctx, scope, alertRuleName, createReq, http.StatusOK)
+				if err != nil && err.Error() != lastPutErr {
+					GinkgoLogr.Info("alert suppression rule not accepted yet",
+						"alertRuleName", alertRuleName, "error", err.Error())
+					lastPutErr = err.Error()
+				}
+				g.Expect(err).NotTo(HaveOccurred(), "failed to put alert suppression rule %q", alertRuleName)
+			}).WithTimeout(5*time.Minute).WithPolling(15*time.Second).Should(Succeed(),
+				"alert rule %q was never accepted by the alert suppression routes", alertRuleName)
+			Expect(created.AlertRuleName).To(Equal(alertRuleName), "created alert rule name mismatch")
+			Expect(created.Suppression).NotTo(BeNil(), "created alert rule carries the declared suppression")
+			Expect(created.Suppression.Jira).To(Equal(createReq.Suppression.Jira), "created suppression jira mismatch")
 
-			By("listing alert processing rules")
-			listResp, err := tc.ListAlertProcessingRules(ctx, http.StatusOK)
-			Expect(err).NotTo(HaveOccurred(), "failed to list alert processing rules")
-			Expect(len(listResp.Value)).To(BeNumerically(">", 0), "list should contain at least one rule")
-			Expect(listResp.Value).To(ContainElement(HaveField("Name", Equal(ruleName))), "list should contain the created rule %q", ruleName)
+			By("getting the alert suppression rule")
+			retrieved, err := tc.GetAlertSuppressionRule(ctx, scope, alertRuleName, http.StatusOK)
+			Expect(err).NotTo(HaveOccurred(), "failed to get alert suppression rule")
+			Expect(retrieved.Suppression).NotTo(BeNil(), "retrieved alert rule carries the suppression")
+			Expect(retrieved.Suppression.Jira).To(Equal(createReq.Suppression.Jira), "retrieved suppression jira mismatch")
+			Expect(retrieved.Suppression.Reason).To(Equal(createReq.Suppression.Reason), "retrieved suppression reason mismatch")
+			Expect(retrieved.Suppression.Filters).To(Equal([]string{"cluster-one", "cluster-two"}), "retrieved suppression filters mismatch (expected deduplicated and sorted)")
 
-			By("deleting the alert processing rule")
-			err = tc.DeleteAlertProcessingRule(ctx, ruleName, http.StatusNoContent)
-			Expect(err).NotTo(HaveOccurred(), "failed to delete alert processing rule")
+			By("updating the alert suppression rule")
+			// Six filters exceed the five values one alert processing rule
+			// condition allows, so the controller shards the suppression
+			// across two rules.
+			updateReq := framework.AlertRuleRequest{
+				Suppression: &framework.AlertRuleRequestSuppression{
+					Filters: []string{"cluster-one", "cluster-two", "cluster-three", "cluster-four", "cluster-five", "cluster-six"},
+					Jira:    "ARO-5678",
+					Reason:  "updated e2e test suppression",
+					Start:   createReq.Suppression.Start,
+					End:     createReq.Suppression.End,
+				},
+			}
+			updated, err := tc.PutAlertSuppressionRule(ctx, scope, alertRuleName, updateReq, http.StatusOK)
+			Expect(err).NotTo(HaveOccurred(), "failed to update alert suppression rule")
+			Expect(updated.Suppression).NotTo(BeNil(), "updated alert rule carries the suppression")
+			Expect(updated.Suppression.Jira).To(Equal(updateReq.Suppression.Jira), "updated suppression jira mismatch")
+			Expect(updated.Suppression.Filters).To(HaveLen(6), "updated suppression carries all six filters")
 
-			By("verifying the rule no longer exists")
-			_, err = tc.GetAlertProcessingRule(ctx, ruleName, http.StatusNotFound)
-			Expect(err).NotTo(HaveOccurred(), "expected 404 status code for deleted rule")
+			By("listing the alert rule catalog for the scope")
+			Eventually(func(g Gomega) {
+				var err error
+				listResp, err := tc.ListAlertSuppressionRules(ctx, scope, http.StatusOK)
+				g.Expect(err).NotTo(HaveOccurred(), "failed to list alert rules")
+				g.Expect(len(listResp.Value)).To(BeNumerically(">", 0), "list should contain at least one alert rule")
+				g.Expect(listResp.Value).To(ContainElement(HaveField("AlertRuleName", Equal(alertRuleName))),
+					"list should contain the alert rule %q", alertRuleName)
+			}).WithTimeout(5*time.Minute).WithPolling(15*time.Second).Should(Succeed(),
+				"alert rule %q was never listed in the alert rule catalog", alertRuleName)
+
+			By("waiting for the fleet controller to render the suppression")
+			// The controller renders the declared suppression into alert
+			// processing rules on its next reconcile, recording their names
+			// in the catalog entry's status and reporting the outcome on the
+			// Rendered condition. Its observed generation must match the
+			// update, and the six filters must shard across two rules.
+			const expectedAPRCount = 2
+			var lastRenderState string
+			Eventually(func(g Gomega) {
+				rule, err := tc.GetAlertSuppressionRule(ctx, scope, alertRuleName, http.StatusOK)
+				g.Expect(err).NotTo(HaveOccurred(), "failed to get alert suppression rule %q", alertRuleName)
+				rendered := meta.FindStatusCondition(rule.Conditions, fleetapi.ConditionTypeAlertSuppressionRendered)
+				renderState := fmt.Sprintf("renderedAPRs=%v condition=<none>", rule.RenderedAPRs)
+				if rendered != nil {
+					renderState = fmt.Sprintf("renderedAPRs=%v condition=%s observedGeneration=%d (reason %q: %s)",
+						rule.RenderedAPRs, rendered.Status, rendered.ObservedGeneration, rendered.Reason, rendered.Message)
+				}
+				if renderState != lastRenderState {
+					GinkgoLogr.Info("alert suppression render state",
+						"alertRuleName", alertRuleName, "expectedAPRCount", expectedAPRCount, "observed", renderState)
+					lastRenderState = renderState
+				}
+				g.Expect(rendered).NotTo(BeNil(), "alert rule %q has no %s condition yet",
+					alertRuleName, fleetapi.ConditionTypeAlertSuppressionRendered)
+				g.Expect(rendered.ObservedGeneration).To(Equal(updated.Generation),
+					"alert rule %q render condition must reflect generation %d from the update", alertRuleName, updated.Generation)
+				g.Expect(rendered.Status).To(Equal(metav1.ConditionTrue),
+					"alert rule %q %s condition is %s (reason %q: %s), expected True",
+					alertRuleName, rendered.Type, rendered.Status, rendered.Reason, rendered.Message)
+				g.Expect(rule.RenderedAPRs).To(HaveLen(expectedAPRCount),
+					"alert rule %q rendered alert processing rules %v, expected %d (one per five-filter shard)",
+					alertRuleName, rule.RenderedAPRs, expectedAPRCount)
+			}).WithTimeout(5*time.Minute).WithPolling(15*time.Second).Should(Succeed(),
+				"the fleet controller never rendered the suppression of %q into the expected alert processing rules", alertRuleName)
+
+			By("clearing the suppression with a null PUT")
+			cleared, err := tc.PutAlertSuppressionRule(ctx, scope, alertRuleName, framework.AlertRuleRequest{}, http.StatusOK)
+			Expect(err).NotTo(HaveOccurred(), "failed to clear alert suppression rule")
+			Expect(cleared.Suppression).To(BeNil(), "cleared alert rule must carry no suppression")
+
+			By("verifying the cleared rule through the GET route")
+			retrievedCleared, err := tc.GetAlertSuppressionRule(ctx, scope, alertRuleName, http.StatusOK)
+			Expect(err).NotTo(HaveOccurred(), "failed to get alert rule after clearing its suppression")
+			Expect(retrievedCleared.Suppression).To(BeNil(), "cleared alert rule must carry no suppression")
+
+			By("deleting the test alert rule")
+			// Removing the rule group retires its catalog entry through the
+			// fleet controller's retirement sequence, which also removes any
+			// suppression declared for it.
+			Expect(tc.DeletePrometheusRuleGroup(ctx, servicesAMW, ruleGroupName)).
+				NotTo(HaveOccurred(), "failed to delete prometheus rule group %q", ruleGroupName)
+
+			By("verifying suppression requests are rejected once the catalog entry is cleaned up")
+			// The fleet controller retires the catalog entry once the rule
+			// has been missing for its retirement grace period (2m in the
+			// environments this test runs in), so until then the PUT keeps
+			// succeeding (and recreating the suppression); once the entry is
+			// gone the PUT is rejected with the catalog 404.
+			var lastPutOutcome string
+			Eventually(func(g Gomega) {
+				_, err := tc.PutAlertSuppressionRule(ctx, scope, alertRuleName, createReq, http.StatusNotFound)
+				outcome := "rejected with 404"
+				if err != nil {
+					outcome = err.Error()
+				}
+				if outcome != lastPutOutcome {
+					GinkgoLogr.Info("suppression PUT outcome",
+						"alertRuleName", alertRuleName, "outcome", outcome)
+					lastPutOutcome = outcome
+				}
+				g.Expect(err).NotTo(HaveOccurred(), "expected PUT to be rejected with 404 once the alert rule is no longer cataloged")
+			}).WithTimeout(10*time.Minute).WithPolling(15*time.Second).Should(Succeed(),
+				"suppression requests for %q were never rejected after the alert rule was deleted", alertRuleName)
 		})
 })
 
