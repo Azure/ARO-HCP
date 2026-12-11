@@ -112,7 +112,7 @@ steps:
         --jq '.[] | {number, ecosystem: .dependency.package.ecosystem, package: .dependency.package.name, manifest: .dependency.manifest_path, ghsa: .security_advisory.ghsa_id, cve: .security_advisory.cve_id, severity: .security_advisory.severity, vulnerable_range: .security_vulnerability.vulnerable_version_range, first_patched: .security_vulnerability.first_patched_version.identifier}' \
         | jq -s '.' > dependabot-alerts.json
       # Inventory only verified owned security PRs, including those whose alerts disappeared.
-      "$RUNNER_TEMP/gh-aw/bin/depctl" dependabot inventory --repository "$EXPR_GITHUB_REPOSITORY" --output open-pull-requests.base.json
+      "$RUNNER_TEMP/gh-aw/bin/depctl" dependabot inventory --repository "$EXPR_GITHUB_REPOSITORY" --alerts dependabot-alerts.json --output open-pull-requests.base.json
       jq -c '.[]' open-pull-requests.base.json | while read -r pr; do
         n=$(printf '%s' "$pr" | jq -r .number)
         sha=$(printf '%s' "$pr" | jq -r .sha)
@@ -664,6 +664,8 @@ Write the unified diff to `/tmp/gh-aw/aw-owned-pr-repair.patch` (maximum 2 MiB).
 Produce **one pull request per vulnerability group**. First choose one canonical **owned security PR** for the ecosystem, package family, target version, and affected manifests; reconcile it before considering a new PR. Never create a second PR for a family with a still-open overlapping owned security PR, including one targeting a different version. The safe-output guard refreshes the same owned inventory and classifies actual Go/npm dependency edits, not PR titles or shared filenames alone. Human, native Dependabot and unrelated bot PRs do not participate in this veto. Go-toolchain-only edits and unrelated dependency changes in a shared manifest do not overlap. An actual family overlap or an unreliable relevant diff **within the owned inventory** defers only that group's create and logs its PR, dependency and reason; unrelated creates and non-create outputs continue. Malformed metadata and API/authentication errors still fail. Group by remediation family, not by individual alert:
 
 For owned security PRs, npm overlap includes lockfile-only changes to `package-lock.json` and `npm-shrinkwrap.json`. The guard compares complete immutable base/head resolutions, including nested and scoped packages, rather than inferring versions from partial hunks. An unsupported or unavailable relevant owned-PR lockfile comparison defers proposals for its corresponding `package.json`; API/authentication errors remain failures.
+
+For npm, use `npm_overlap` from `open-pull-requests.json` to select an existing PR. Its keys are Dependabot alert numbers. A reason saying the PR changes the dependency identifies a PR to reconcile. Incomplete evidence defers that group but does not authorize repair. If none of a group's alerts appear in any PR's `npm_overlap`, the group is eligible for a new proposal. Do not infer an npm overlap from the file list, title, labels, or a hold on another PR.
 Both lockfile revisions are read from commit objects in the base repository, so comparison does not depend on the fork repository remaining available.
 For ordinary modified files, GitHub's absent or null `previous_filename` uses the current filename; a non-null previous filename identifies the base path of a rename.
 
