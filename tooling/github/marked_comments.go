@@ -279,7 +279,7 @@ func (c *Client) convergeMarkedComment(ctx context.Context, receipt *Receipt, ac
 		}
 		survivor := owned[0]
 		target := winningMarkedTarget(owned, full, marker, settings)
-		receipt.CommentID = int(survivor.GetID())
+		receipt.CommentID = survivor.GetID()
 		editNeeded := !sameMarkedBody(survivor.GetBody(), target.body)
 		if !editNeeded && len(owned) == 1 {
 			if !sameMarkedBody(target.body, full) {

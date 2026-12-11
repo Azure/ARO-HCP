@@ -62,7 +62,7 @@ func (p PullRequest) URL(repository string) string {
 
 // Comment is one issue comment.
 type Comment struct {
-	ID        int    `json:"id"`
+	ID        int64  `json:"id"`
 	Author    string `json:"author"`
 	Body      string `json:"body"`
 	CreatedAt string `json:"createdAt"`
@@ -71,7 +71,7 @@ type Comment struct {
 
 // HoldEvent is one hold-label transition.
 type HoldEvent struct {
-	ID        int    `json:"id"`
+	ID        int64  `json:"id"`
 	Event     string `json:"event"`
 	Actor     string `json:"actor"`
 	CreatedAt string `json:"createdAt"`
@@ -79,7 +79,7 @@ type HoldEvent struct {
 
 // Status is one commit status.
 type Status struct {
-	ID        int    `json:"id"`
+	ID        int64  `json:"id"`
 	Context   string `json:"context"`
 	State     string `json:"state"`
 	CreatedAt string `json:"createdAt"`
@@ -88,7 +88,7 @@ type Status struct {
 
 // Check is one check run.
 type Check struct {
-	ID         int    `json:"id"`
+	ID         int64  `json:"id"`
 	Name       string `json:"name"`
 	HeadSHA    string `json:"headSHA"`
 	Status     string `json:"status"`
@@ -122,7 +122,7 @@ type Receipt struct {
 	HeadRepo      string
 	Base          string
 	HeadSHA       string
-	CommentID     int
+	CommentID     int64
 	RequestedHead string
 	ObservedHead  string
 	Outcome       string

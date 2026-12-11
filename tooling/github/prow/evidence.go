@@ -46,7 +46,7 @@ func unedited(comment github.Comment) error {
 
 // Orders unique comments before replay, refusing conflicting pagination evidence.
 func orderedComments(comments []github.Comment) ([]github.Comment, error) {
-	seen := map[int]github.Comment{}
+	seen := map[int64]github.Comment{}
 	ordered := make([]github.Comment, 0, len(comments))
 	for _, comment := range comments {
 		if comment.ID <= 0 {
@@ -155,7 +155,7 @@ type ciState struct {
 // Selects current commit statuses without discarding history needed for baselines.
 func latestStatuses(snapshot github.Snapshot) (map[string]github.Status, error) {
 	latest := map[string]github.Status{}
-	seenStatuses := map[int]github.Status{}
+	seenStatuses := map[int64]github.Status{}
 	for _, status := range snapshot.Statuses {
 		created, err := time.Parse(time.RFC3339, status.CreatedAt)
 		if status.ID <= 0 || status.Context == "" || err != nil {
@@ -198,7 +198,7 @@ func (c *Client) ci(snapshot github.Snapshot) (ciStates, error) {
 		}
 		result.statuses[strings.ToLower(status.Context)] = ciState{state: state, url: status.TargetURL}
 	}
-	seenChecks := map[int]github.Check{}
+	seenChecks := map[int64]github.Check{}
 	for _, check := range snapshot.Checks {
 		if check.ID <= 0 || check.Name == "" || check.HeadSHA != snapshot.Pull.HeadSHA {
 			return ciStates{}, errors.New("incomplete or old-head check evidence")

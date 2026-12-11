@@ -369,7 +369,7 @@ func (r *Reader) Snapshot(ctx context.Context, number int, expectedHead string) 
 			return forge.Snapshot{}, fmt.Errorf("%w: comment body is missing", forge.ErrEvidenceIncomplete)
 		}
 		snapshot.Comments = append(snapshot.Comments, forge.Comment{
-			ID: int(comment.GetID()), Author: comment.GetUser().GetLogin(), Body: comment.GetBody(),
+			ID: comment.GetID(), Author: comment.GetUser().GetLogin(), Body: comment.GetBody(),
 			CreatedAt: timestamp(comment.CreatedAt), UpdatedAt: timestamp(comment.UpdatedAt),
 		})
 	}
@@ -384,7 +384,7 @@ func (r *Reader) Snapshot(ctx context.Context, number int, expectedHead string) 
 			continue
 		}
 		snapshot.HoldEvents = append(snapshot.HoldEvents, forge.HoldEvent{
-			ID: int(event.GetID()), Event: event.GetEvent(), Actor: event.GetActor().GetLogin(),
+			ID: event.GetID(), Event: event.GetEvent(), Actor: event.GetActor().GetLogin(),
 			CreatedAt: timestamp(event.CreatedAt),
 		})
 	}
@@ -393,7 +393,7 @@ func (r *Reader) Snapshot(ctx context.Context, number int, expectedHead string) 
 			return forge.Snapshot{}, fmt.Errorf("%w: missing status", forge.ErrEvidenceIncomplete)
 		}
 		snapshot.Statuses = append(snapshot.Statuses, forge.Status{
-			ID: int(status.GetID()), Context: status.GetContext(), State: status.GetState(),
+			ID: status.GetID(), Context: status.GetContext(), State: status.GetState(),
 			CreatedAt: timestamp(status.CreatedAt), TargetURL: status.GetTargetURL(),
 		})
 	}
@@ -402,7 +402,7 @@ func (r *Reader) Snapshot(ctx context.Context, number int, expectedHead string) 
 			return forge.Snapshot{}, fmt.Errorf("%w: missing check", forge.ErrEvidenceIncomplete)
 		}
 		snapshot.Checks = append(snapshot.Checks, forge.Check{
-			ID: int(check.GetID()), Name: check.GetName(), HeadSHA: check.GetHeadSHA(),
+			ID: check.GetID(), Name: check.GetName(), HeadSHA: check.GetHeadSHA(),
 			Status: check.GetStatus(), Conclusion: check.GetConclusion(), DetailsURL: check.GetDetailsURL(),
 		})
 	}

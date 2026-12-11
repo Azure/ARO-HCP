@@ -301,7 +301,7 @@ func (c *Client) Snapshot(ctx context.Context, number int, expectedHead string) 
 		return Snapshot{}, err
 	}
 	for _, v := range comments {
-		s.Comments = append(s.Comments, Comment{ID: int(v.GetID()), Author: v.GetUser().GetLogin(), Body: v.GetBody(), CreatedAt: timestamp(v.CreatedAt), UpdatedAt: timestamp(v.UpdatedAt)})
+		s.Comments = append(s.Comments, Comment{ID: v.GetID(), Author: v.GetUser().GetLogin(), Body: v.GetBody(), CreatedAt: timestamp(v.CreatedAt), UpdatedAt: timestamp(v.UpdatedAt)})
 	}
 	events, err := paginate(func(o *gh.ListOptions) ([]*gh.IssueEvent, *gh.Response, error) {
 		return c.api.Issues.ListIssueEvents(ctx, c.owner, c.repo, number, o)
@@ -327,7 +327,7 @@ func (c *Client) Snapshot(ctx context.Context, number int, expectedHead string) 
 		if v.GetActor().GetLogin() == "" || v.CreatedAt == nil {
 			return Snapshot{}, ErrEvidenceIncomplete
 		}
-		s.HoldEvents = append(s.HoldEvents, HoldEvent{ID: int(v.GetID()), Event: v.GetEvent(), Actor: v.GetActor().GetLogin(), CreatedAt: timestamp(v.CreatedAt)})
+		s.HoldEvents = append(s.HoldEvents, HoldEvent{ID: v.GetID(), Event: v.GetEvent(), Actor: v.GetActor().GetLogin(), CreatedAt: timestamp(v.CreatedAt)})
 	}
 	ci, err := c.CI(ctx, expectedHead)
 	if err != nil {
@@ -363,7 +363,7 @@ func (c *Client) CI(ctx context.Context, head string) (CommitCI, error) {
 			return CommitCI{}, fmt.Errorf("invalid or duplicate commit status: %w", ErrEvidenceIncomplete)
 		}
 		seen[v.GetID()] = true
-		ci.Statuses = append(ci.Statuses, Status{ID: int(v.GetID()), Context: v.GetContext(), State: v.GetState(), CreatedAt: timestamp(v.CreatedAt), TargetURL: v.GetTargetURL()})
+		ci.Statuses = append(ci.Statuses, Status{ID: v.GetID(), Context: v.GetContext(), State: v.GetState(), CreatedAt: timestamp(v.CreatedAt), TargetURL: v.GetTargetURL()})
 	}
 	totalChecks := -1
 	checks, err := paginate(func(o *gh.ListOptions) ([]*gh.CheckRun, *gh.Response, error) {
@@ -393,7 +393,7 @@ func (c *Client) CI(ctx context.Context, head string) (CommitCI, error) {
 			return CommitCI{}, fmt.Errorf("invalid, foreign-head, or duplicate check run: %w", ErrEvidenceIncomplete)
 		}
 		seen[v.GetID()] = true
-		ci.Checks = append(ci.Checks, Check{ID: int(v.GetID()), Name: v.GetName(), HeadSHA: v.GetHeadSHA(), Status: v.GetStatus(), Conclusion: v.GetConclusion(), DetailsURL: v.GetDetailsURL()})
+		ci.Checks = append(ci.Checks, Check{ID: v.GetID(), Name: v.GetName(), HeadSHA: v.GetHeadSHA(), Status: v.GetStatus(), Conclusion: v.GetConclusion(), DetailsURL: v.GetDetailsURL()})
 	}
 	return ci, nil
 }

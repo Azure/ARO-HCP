@@ -109,7 +109,7 @@ func (s *source) PostComment(ctx context.Context, number int, expectedHead, key,
 	if actor == "" {
 		actor = "automation[bot]"
 	}
-	comment := github.Comment{ID: 100 + s.writes, Author: actor, Body: body + "\n\n" + github.CommentMarker(key, expectedHead), CreatedAt: stamp, UpdatedAt: stamp}
+	comment := github.Comment{ID: int64(100 + s.writes), Author: actor, Body: body + "\n\n" + github.CommentMarker(key, expectedHead), CreatedAt: stamp, UpdatedAt: stamp}
 	s.snapshot.Comments = append(s.snapshot.Comments, comment)
 	return github.Receipt{Number: number, URL: fmt.Sprintf("https://github.com/Azure/ARO-HCP/pull/%d#issuecomment-%d", number, comment.ID), Author: actor, CommentID: comment.ID, RequestedHead: expectedHead, ObservedHead: expectedHead, Outcome: "observed"}, nil
 }
@@ -1034,7 +1034,7 @@ func TestRecoveryMetadataExcludesUnrelatedHistoryAndBoundsPublication(t *testing
 	unrelated := failing()
 	for i := range 1000 {
 		unrelated.snapshot.Statuses = append(unrelated.snapshot.Statuses, github.Status{
-			ID: 10 + i, Context: fmt.Sprintf("optional-%d", i), State: "pending", CreatedAt: stamp,
+			ID: int64(10 + i), Context: fmt.Sprintf("optional-%d", i), State: "pending", CreatedAt: stamp,
 			TargetURL: strings.ReplaceAll(newRunURL, "/e2e/", "/other-job/"),
 		})
 	}
@@ -1047,7 +1047,7 @@ func TestRecoveryMetadataExcludesUnrelatedHistoryAndBoundsPublication(t *testing
 	oversized := failing()
 	for i := range 1200 {
 		oversized.snapshot.Statuses = append(oversized.snapshot.Statuses, github.Status{
-			ID: 10 + i, Context: "ci/prow/e2e", State: "failure", CreatedAt: "2026-11-19T11:00:00Z",
+			ID: int64(10 + i), Context: "ci/prow/e2e", State: "failure", CreatedAt: "2026-11-19T11:00:00Z",
 			TargetURL: strings.TrimSuffix(failureURL, "/100") + fmt.Sprintf("/%d", 1000+i),
 		})
 	}
