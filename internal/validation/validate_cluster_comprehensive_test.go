@@ -48,6 +48,14 @@ func testFeatureOptions(names ...string) map[string]bool {
 	return AFECsToValidationOptions(features)
 }
 
+// experimentalOptionsForAPIVersion registers the experimental AFEC and pins the
+// request's API version, the pair the UserDefinedRouting gate requires.
+func experimentalOptionsForAPIVersion(version metadataapi.APIVersion) map[string]bool {
+	options := testFeatureOptions(metadataapi.FeatureExperimentalReleaseFeatures)
+	options[metadataapi.APIVersionOption(version)] = true
+	return options
+}
+
 // Comprehensive tests for ValidateClusterCreate
 // using a subscription without AllowNonStableChannel flags
 func TestValidateClusterCreate(t *testing.T) {
@@ -449,6 +457,40 @@ func TestValidateClusterCreate(t *testing.T) {
 				c.CustomerProperties.Platform.OutboundType = "InvalidType"
 				return c
 			}(),
+			expectErrors: []utils.ExpectedError{
+				{Message: "Unsupported value", FieldPath: "customerProperties.platform.outboundType"},
+			},
+		},
+		{
+			name: "UserDefinedRouting accepted with the experimental AFEC on 2027-02-01 - create",
+			cluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.Platform.OutboundType = metadataapi.OutboundTypeUserDefinedRouting
+				return c
+			}(),
+			opOptions:    experimentalOptionsForAPIVersion(metadataapi.APIVersionV20270201),
+			expectErrors: []utils.ExpectedError{},
+		},
+		{
+			name: "UserDefinedRouting rejected with the experimental AFEC on an older API version - create",
+			cluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.Platform.OutboundType = metadataapi.OutboundTypeUserDefinedRouting
+				return c
+			}(),
+			opOptions: experimentalOptionsForAPIVersion(metadataapi.APIVersionV20261001),
+			expectErrors: []utils.ExpectedError{
+				{Message: "Unsupported value", FieldPath: "customerProperties.platform.outboundType"},
+			},
+		},
+		{
+			name: "UserDefinedRouting rejected on 2027-02-01 without the experimental AFEC - create",
+			cluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.Platform.OutboundType = metadataapi.OutboundTypeUserDefinedRouting
+				return c
+			}(),
+			opOptions: map[string]bool{metadataapi.APIVersionOption(metadataapi.APIVersionV20270201): true},
 			expectErrors: []utils.ExpectedError{
 				{Message: "Unsupported value", FieldPath: "customerProperties.platform.outboundType"},
 			},
@@ -1501,6 +1543,42 @@ func TestValidateClusterUpdate(t *testing.T) {
 			newCluster:   createValidCluster(),
 			oldCluster:   createValidCluster(),
 			expectErrors: []utils.ExpectedError{},
+		},
+		{
+			// outboundType is immutable, so an UPDATE re-sends the stored value.
+			// Neither gate may strand a cluster on a field it cannot change:
+			// this request carries no AFEC and no 2027-02-01 option at all.
+			name: "stored UserDefinedRouting stays updatable without the AFEC on an older API version",
+			newCluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.Platform.OutboundType = metadataapi.OutboundTypeUserDefinedRouting
+				return c
+			}(),
+			oldCluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.Platform.OutboundType = metadataapi.OutboundTypeUserDefinedRouting
+				return c
+			}(),
+			expectErrors: []utils.ExpectedError{},
+		},
+		{
+			name: "UserDefinedRouting cannot be introduced on update to a LoadBalancer cluster",
+			newCluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.Platform.OutboundType = metadataapi.OutboundTypeUserDefinedRouting
+				return c
+			}(),
+			oldCluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.Platform.OutboundType = metadataapi.OutboundTypeLoadBalancer
+				return c
+			}(),
+			opOptions: experimentalOptionsForAPIVersion(metadataapi.APIVersionV20270201),
+			expectErrors: []utils.ExpectedError{
+				// Immutability rejects it before the AFEC gate is consulted, so
+				// the AFEC cannot be used to switch a running cluster's egress.
+				{Message: "field is immutable", FieldPath: "customerProperties.platform.outboundType"},
+			},
 		},
 		{
 			name: "valid cluster update - systemData",
