@@ -32,6 +32,9 @@ const (
 	HCPResourceRequirementsResourceName     = "default"
 
 	ControlPlaneVersionRolloutResourceTypeName = "controlPlaneVersionRollouts"
+
+	AlertScopeResourceTypeName            = "alertScopes"
+	AlertRuleCatalogEntryResourceTypeName = "alertRuleCatalogEntries"
 )
 
 var (
@@ -43,4 +46,10 @@ var (
 	HCPResourceRequirementsResourceType     = azcorearm.NewResourceType(coreapi.ProviderNamespace, HCPResourceRequirementsResourceTypeName)
 
 	ControlPlaneVersionRolloutResourceType = azcorearm.NewResourceType(coreapi.ProviderNamespace, ControlPlaneVersionRolloutResourceTypeName)
+
+	// AlertRuleCatalogEntryResourceType is the nested type of catalog entries
+	// under an alert scope. The full path (not just the leaf segment) matches
+	// the parsed resource type of the nested resource ID, which is what the
+	// document envelope and list filters key on.
+	AlertRuleCatalogEntryResourceType = azcorearm.NewResourceType(coreapi.ProviderNamespace, AlertScopeResourceTypeName+"/"+AlertRuleCatalogEntryResourceTypeName)
 )
