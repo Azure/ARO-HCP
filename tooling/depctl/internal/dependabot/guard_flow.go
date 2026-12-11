@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
@@ -87,7 +88,8 @@ func GuardCreate(ctx context.Context, repo string, output map[string]any, ownedP
 	}
 	for index, candidate := range candidates {
 		for _, other := range candidates[:index] {
-			if FamilyMatches(candidate.Family, other.Family) || FamilyMatches(other.Family, candidate.Family) {
+			if candidate.Ecosystem == other.Ecosystem &&
+				(matchesDependency(candidate, other.Family) || matchesDependency(other, candidate.Family)) {
 				return fmt.Errorf("%w: multiple new PRs for the same family", ErrGuard)
 			}
 		}
@@ -329,12 +331,21 @@ func loadNPMFiles(ctx context.Context, repo string, number int, files []map[stri
 	return nil
 }
 
+// matchesDependency compares exact npm names and keeps Go family matching.
+func matchesDependency(candidate Candidate, pkg string) bool {
+	if candidate.Ecosystem == "npm" {
+		return candidate.Family == pkg
+	}
+	return FamilyMatches(candidate.Family, pkg)
+}
+
 // overlaps reports why an open pull request already covers a candidate.
 func overlaps(candidate Candidate, files []map[string]any) string {
 	manifestNames := map[string]bool{"go.mod": true}
 	if candidate.Ecosystem == "npm" {
 		manifestNames = map[string]bool{"package.json": true, "package-lock.json": true, "npm-shrinkwrap.json": true}
 	}
+	var incomplete string
 	for _, file := range files {
 		filename := stringField(file, "filename")
 		paths := map[string]bool{filename: true}
@@ -356,38 +367,47 @@ func overlaps(candidate Candidate, files []map[string]any) string {
 		}
 		if lockfile {
 			for filePath := range paths {
-				paths[baseNameDir(filePath)+"/package.json"] = true
+				if lockfileNames[baseName(filePath)] {
+					paths[path.Join(path.Dir(filePath), "package.json")] = true
+				}
 			}
 		}
 		packages, err := changedDependencies(candidate, file, lockfile)
 		if err != nil {
-			patch, _ := file["patch"].(string)
-			var tokens []string
-			for _, line := range strings.Split(patch, "\n") {
-				if !strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "-") {
-					continue
-				}
-				tokens = append(tokens, changedToken.FindAllString(line[1:], -1)...)
+			if incomplete != "" {
+				continue
 			}
 			relevantManifest := false
 			for filePath := range paths {
 				if candidate.Manifests[filePath] {
 					relevantManifest = true
+					break
 				}
 			}
 			if relevantManifest {
-				return fmt.Sprintf("%s: %v", filename, err)
+				incomplete = fmt.Sprintf("%s: %v", filename, err)
+				continue
 			}
-			for _, token := range tokens {
-				if FamilyMatches(candidate.Family, token) {
-					return fmt.Sprintf("%s: %v", filename, err)
+			patch, _ := file["patch"].(string)
+			for _, line := range strings.Split(patch, "\n") {
+				if !strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "-") {
+					continue
+				}
+				for _, token := range changedToken.FindAllString(line[1:], -1) {
+					if matchesDependency(candidate, token) {
+						incomplete = fmt.Sprintf("%s: %v", filename, err)
+						break
+					}
+				}
+				if incomplete != "" {
+					break
 				}
 			}
 			continue
 		}
 		var matching []string
 		for pkg := range packages {
-			if FamilyMatches(candidate.Family, pkg) {
+			if matchesDependency(candidate, pkg) {
 				matching = append(matching, pkg)
 			}
 		}
@@ -396,7 +416,7 @@ func overlaps(candidate Candidate, files []map[string]any) string {
 			return fmt.Sprintf("%s changes dependency %s", filename, strings.Join(matching, ", "))
 		}
 	}
-	return ""
+	return incomplete
 }
 
 // changedDependencies extracts packages changed by one file.
@@ -594,12 +614,4 @@ func baseName(file string) string {
 		return file[index+1:]
 	}
 	return file
-}
-
-// baseNameDir returns the directory prefix, or an empty string at the root.
-func baseNameDir(file string) string {
-	if index := strings.LastIndex(file, "/"); index >= 0 {
-		return file[:index]
-	}
-	return ""
 }

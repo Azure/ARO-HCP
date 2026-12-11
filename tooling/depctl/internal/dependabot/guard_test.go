@@ -228,6 +228,33 @@ func TestInventoryNPMOverlapWithSharedManifest(t *testing.T) {
 	}
 }
 
+func TestNPMOverlapEvidence(t *testing.T) {
+	missing := map[string]any{"filename": "package-lock.json"}
+	changed := map[string]any{
+		"filename": "package.json",
+		"npm_manifest_hunk": Hunk{OldStart: 1, NewStart: 1, Lines: [][2]string{
+			{"-", `{"dependencies":{"@eslint/js":"1.0.0"}}`},
+			{"+", `{"dependencies":{"@eslint/js":"1.0.1"}}`},
+		}},
+	}
+	for _, tt := range []struct {
+		name, pkg, want string
+		files           []map[string]any
+	}{
+		{"exact name", "eslint", "", []map[string]any{changed}},
+		{"root lockfile", "eslint", "package-lock.json: complete npm lockfile comparison unavailable", []map[string]any{missing}},
+		{"incomplete first", "@eslint/js", "package.json changes dependency @eslint/js", []map[string]any{missing, changed}},
+		{"confirmed first", "@eslint/js", "package.json changes dependency @eslint/js", []map[string]any{changed, missing}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			candidate := Candidate{Ecosystem: "npm", Family: tt.pkg, Manifests: map[string]bool{"package.json": true}}
+			if got := overlaps(candidate, tt.files); got != tt.want {
+				t.Fatalf("overlap = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestGuardRetestRequiresCurrentFailureAndComparison(t *testing.T) {
 	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
 	raw := func(_ context.Context, endpoint string) ([]byte, error) {
