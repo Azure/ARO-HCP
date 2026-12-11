@@ -7403,14 +7403,14 @@
   group: rp-user-journey-cluster-upgrade-monitor-rules
   alert: userJourneyClusterUpgradeStuckInDesired
   occurrence: 1
-  input: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) backend_resource_operation_phase_info{operation_type="delete",phase!~"succeeded|canceled"} == 1))
+  input: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) (max by (cluster, resource_id, region) (backend_resource_operation_start_time_seconds{operation_type="delete",phase=~"accepted|deleting|failed"}) >= on (cluster, resource_id) max by (cluster, resource_id, region) (backend_cluster_created_time_seconds))))
   plan:
-    expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) backend_resource_operation_phase_info{operation_type="delete",phase!~"succeeded|canceled"} == 1))
+    expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) (max by (cluster, resource_id, region) (backend_resource_operation_start_time_seconds{operation_type="delete",phase=~"accepted|deleting|failed"}) >= on (cluster, resource_id) max by (cluster, resource_id, region) (backend_cluster_created_time_seconds))))
     conditions:
-      - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) backend_resource_operation_phase_info{operation_type="delete",phase!~"succeeded|canceled"} == 1)))
+      - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) (max by (cluster, resource_id, region) (backend_resource_operation_start_time_seconds{operation_type="delete",phase=~"accepted|deleting|failed"}) >= on (cluster, resource_id) max by (cluster, resource_id, region) (backend_cluster_created_time_seconds)))))
         path: root/unless:left
         queries:
-          - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) backend_resource_operation_phase_info{operation_type="delete",phase!~"succeeded|canceled"} == 1)))
+          - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) (max by (cluster, resource_id, region) (backend_resource_operation_start_time_seconds{operation_type="delete",phase=~"accepted|deleting|failed"}) >= on (cluster, resource_id) max by (cluster, resource_id, region) (backend_cluster_created_time_seconds)))))
             role: signal
         thresholds:
           - operator: '>'
@@ -7420,14 +7420,14 @@
   group: rp-user-journey-cluster-upgrade-monitor-rules
   alert: userJourneyClusterUpgradeStuckInProgress
   occurrence: 1
-  input: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) backend_resource_operation_phase_info{operation_type="delete",phase!~"succeeded|canceled"} == 1))
+  input: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) (max by (cluster, resource_id, region) (backend_resource_operation_start_time_seconds{operation_type="delete",phase=~"accepted|deleting|failed"}) >= on (cluster, resource_id) max by (cluster, resource_id, region) (backend_cluster_created_time_seconds))))
   plan:
-    expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) backend_resource_operation_phase_info{operation_type="delete",phase!~"succeeded|canceled"} == 1))
+    expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) (max by (cluster, resource_id, region) (backend_resource_operation_start_time_seconds{operation_type="delete",phase=~"accepted|deleting|failed"}) >= on (cluster, resource_id) max by (cluster, resource_id, region) (backend_cluster_created_time_seconds))))
     conditions:
-      - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) backend_resource_operation_phase_info{operation_type="delete",phase!~"succeeded|canceled"} == 1)))
+      - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) (max by (cluster, resource_id, region) (backend_resource_operation_start_time_seconds{operation_type="delete",phase=~"accepted|deleting|failed"}) >= on (cluster, resource_id) max by (cluster, resource_id, region) (backend_cluster_created_time_seconds)))))
         path: root/unless:left
         queries:
-          - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) backend_resource_operation_phase_info{operation_type="delete",phase!~"succeeded|canceled"} == 1)))
+          - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) (max by (cluster, resource_id, region) (backend_resource_operation_start_time_seconds{operation_type="delete",phase=~"accepted|deleting|failed"}) >= on (cluster, resource_id) max by (cluster, resource_id, region) (backend_cluster_created_time_seconds)))))
             role: signal
         thresholds:
           - operator: '>'
@@ -13099,16 +13099,20 @@
       (
         backend_cluster_provision_state{phase="failed"} == 1
         and on (cluster, resource_id)
-        backend_resource_operation_phase_info{operation_type="delete", phase!~"succeeded|canceled"} == 1
+        (
+          max by (cluster, resource_id) (backend_resource_operation_start_time_seconds{operation_type="delete", phase=~"accepted|deleting|failed"})
+          >= on (cluster, resource_id)
+          max by (cluster, resource_id) (backend_cluster_created_time_seconds)
+        )
       )
     )
   plan:
-    expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) backend_resource_operation_phase_info{operation_type="delete",phase!~"succeeded|canceled"} == 1))
+    expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) (max by (cluster, resource_id) (backend_resource_operation_start_time_seconds{operation_type="delete",phase=~"accepted|deleting|failed"}) >= on (cluster, resource_id) max by (cluster, resource_id) (backend_cluster_created_time_seconds))))
     conditions:
-      - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) backend_resource_operation_phase_info{operation_type="delete",phase!~"succeeded|canceled"} == 1)))
+      - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) (max by (cluster, resource_id) (backend_resource_operation_start_time_seconds{operation_type="delete",phase=~"accepted|deleting|failed"}) >= on (cluster, resource_id) max by (cluster, resource_id) (backend_cluster_created_time_seconds)))))
         path: root/unless:left
         queries:
-          - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) backend_resource_operation_phase_info{operation_type="delete",phase!~"succeeded|canceled"} == 1)))
+          - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) (max by (cluster, resource_id) (backend_resource_operation_start_time_seconds{operation_type="delete",phase=~"accepted|deleting|failed"}) >= on (cluster, resource_id) max by (cluster, resource_id) (backend_cluster_created_time_seconds)))))
             role: signal
         thresholds:
           - operator: '>'
@@ -13128,16 +13132,20 @@
       (
         backend_cluster_provision_state{phase="failed"} == 1
         and on (cluster, resource_id)
-        backend_resource_operation_phase_info{operation_type="delete", phase!~"succeeded|canceled"} == 1
+        (
+          max by (cluster, resource_id) (backend_resource_operation_start_time_seconds{operation_type="delete", phase=~"accepted|deleting|failed"})
+          >= on (cluster, resource_id)
+          max by (cluster, resource_id) (backend_cluster_created_time_seconds)
+        )
       )
     )
   plan:
-    expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) backend_resource_operation_phase_info{operation_type="delete",phase!~"succeeded|canceled"} == 1))
+    expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) (max by (cluster, resource_id) (backend_resource_operation_start_time_seconds{operation_type="delete",phase=~"accepted|deleting|failed"}) >= on (cluster, resource_id) max by (cluster, resource_id) (backend_cluster_created_time_seconds))))
     conditions:
-      - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) backend_resource_operation_phase_info{operation_type="delete",phase!~"succeeded|canceled"} == 1)))
+      - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) (max by (cluster, resource_id) (backend_resource_operation_start_time_seconds{operation_type="delete",phase=~"accepted|deleting|failed"}) >= on (cluster, resource_id) max by (cluster, resource_id) (backend_cluster_created_time_seconds)))))
         path: root/unless:left
         queries:
-          - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) backend_resource_operation_phase_info{operation_type="delete",phase!~"succeeded|canceled"} == 1)))
+          - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) (max by (cluster, resource_id) (backend_resource_operation_start_time_seconds{operation_type="delete",phase=~"accepted|deleting|failed"}) >= on (cluster, resource_id) max by (cluster, resource_id) (backend_cluster_created_time_seconds)))))
             role: signal
         thresholds:
           - operator: '>'

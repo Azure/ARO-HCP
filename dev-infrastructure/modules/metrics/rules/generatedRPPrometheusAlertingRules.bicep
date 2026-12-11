@@ -615,7 +615,7 @@ Service Cluster: {{ $labels.cluster }}
           summary: '{{ $labels.cluster }}: Cluster version change on {{ $labels.resource_id }} to version {{ $labels.version }} not progressing'
           title: '{{ $labels.cluster }}: Cluster version change on {{ $labels.resource_id }} to version {{ $labels.version }} not progressing'
         }
-        expression: '(hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) backend_resource_operation_phase_info{operation_type="delete",phase!~"succeeded|canceled"} == 1))'
+        expression: '(hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) (max by (cluster, resource_id, region) (backend_resource_operation_start_time_seconds{operation_type="delete",phase=~"accepted|deleting|failed"}) >= on (cluster, resource_id) max by (cluster, resource_id, region) (backend_cluster_created_time_seconds))))'
         for: 'PT5M'
         severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
       }
@@ -648,7 +648,7 @@ Service Cluster: {{ $labels.cluster }}
           summary: '{{ $labels.cluster }}: Cluster version change on {{ $labels.resource_id }} to version {{ $labels.version }} stuck'
           title: '{{ $labels.cluster }}: Cluster version change on {{ $labels.resource_id }} to version {{ $labels.version }} stuck'
         }
-        expression: '(hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) backend_resource_operation_phase_info{operation_type="delete",phase!~"succeeded|canceled"} == 1))'
+        expression: '(hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) (max by (cluster, resource_id, region) (backend_resource_operation_start_time_seconds{operation_type="delete",phase=~"accepted|deleting|failed"}) >= on (cluster, resource_id) max by (cluster, resource_id, region) (backend_cluster_created_time_seconds))))'
         for: 'PT5M'
         severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
       }
