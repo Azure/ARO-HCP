@@ -1,1 +1,2 @@
-"target": "properties.platform.vmSize"
+    "message": "Invalid value: \"Standard_F2s_v2\": VM size is blocked for node pools",
+    "target": "properties.platform.vmSize"

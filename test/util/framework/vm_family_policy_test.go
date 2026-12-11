@@ -37,7 +37,7 @@ func familySKU(name, family, cpus string, opts ...skuOpt) *armcompute.ResourceSK
 }
 
 func TestConfiguredFamilySelection(t *testing.T) {
-	selector := VMSizeSelector{Name: "family-worker", Families: []string{"first", "second"}, Preferred: []string{"Standard_D8s_v5", "Standard_D8as_v5"}, MinVCPUs: 8, MaxVCPUs: 8, CPUArchitecture: "x64"}
+	selector := VMSizeSelector{Name: "family-worker", Families: []string{"first", "second"}, Preferred: []string{"Standard_DC8_v2", "Standard_D8s_v5", "Standard_D8as_v5"}, MinVCPUs: 8, MaxVCPUs: 8, CPUArchitecture: "x64"}
 	tests := []struct {
 		name string
 		skus []*armcompute.ResourceSKU
@@ -49,6 +49,7 @@ func TestConfiguredFamilySelection(t *testing.T) {
 		{"restricted family advances to next", []*armcompute.ResourceSKU{familySKU("Standard_D8s_v5", "first", "8", withLocationRestriction(testLocation)), familySKU("Standard_D8as_v5", "second", "8")}, "Standard_D8as_v5"},
 		{"all zones restricted permits non-zonal selection", []*armcompute.ResourceSKU{familySKU("Standard_D8s_v5", "first", "8", withZones(testLocation, "1", "2"), withZoneRestriction(testLocation, "1", "2"))}, "Standard_D8s_v5"},
 		{"one unrestricted zone remains", []*armcompute.ResourceSKU{familySKU("Standard_D8s_v5", "first", "8", withZones(testLocation, "1", "2"), withZoneRestriction(testLocation, "1"))}, "Standard_D8s_v5"},
+		{"blocked preferred SKU is also excluded from family discovery", []*armcompute.ResourceSKU{familySKU("Standard_DC8_v2", "first", "8")}, ""},
 		{"unlisted local disk worker", []*armcompute.ResourceSKU{familySKU("Standard_D8ds_v5", "first", "8")}, "Standard_D8ds_v5"},
 		{"wrong metadata family even for preferred name", []*armcompute.ResourceSKU{familySKU("Standard_D8s_v5", "outside", "8")}, ""},
 		{"missing family metadata", []*armcompute.ResourceSKU{makeSKU("Standard_D8s_v5", testLocation, withCapability(capabilityVCPUs, "8"))}, ""},

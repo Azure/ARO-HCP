@@ -7,7 +7,7 @@
 			"min": 1
 		},
 		"platform": {
-			"vmSize": ""
+			"vmSize": "Standard_F2s_v2"
 		},
 		"version": {
 			"channelGroup": "stable",

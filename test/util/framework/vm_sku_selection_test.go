@@ -373,16 +373,29 @@ func TestSelectVMSize(t *testing.T) {
 			wantErr: ErrNoUsableVMSize,
 		},
 		{
-			name: "direct VM selector accepts its preferred SKU",
+			name: "direct VM selector can use a blocked node pool SKU",
 			skus: []*armcompute.ResourceSKU{
-				makeSKU("Standard_D2ds_v5", testLocation, withCapability(capabilityVCPUs, "2")),
+				makeSKU("Standard_F2s_v2", testLocation, withCapability(capabilityVCPUs, "2")),
 			},
 			selector: VMSizeSelector{
 				Name:              "jumpbox",
-				Preferred:         []string{"Standard_D2ds_v5"},
+				Preferred:         []string{"Standard_F2s_v2"},
 				IgnoreRPBlocklist: true,
 			},
-			want: "Standard_D2ds_v5",
+			want: "Standard_F2s_v2",
+		},
+		{
+			name: "blocked preferred GPU SKU is also excluded from fallback",
+			skus: []*armcompute.ResourceSKU{
+				makeSKU("Standard_NC6s_v2", testLocation, withCapability(capabilityGPUs, "1")),
+			},
+			selector: VMSizeSelector{
+				Name:        "gpu",
+				Preferred:   []string{"Standard_NC6s_v2"},
+				NamePattern: regexp.MustCompile(`^Standard_N`),
+				RequireGPU:  true,
+			},
+			wantErr: ErrNoUsableVMSize,
 		},
 		{
 			name: "unlisted GPU SKUs are eligible for fallback",
