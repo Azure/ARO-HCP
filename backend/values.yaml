@@ -12,6 +12,7 @@ backupCadenceProfile: "{{ .backend.backupCadenceProfile }}"
 backupScheduleState: "{{ .backend.backupScheduleState }}"
 orphanedMRGCleanupTargetSubscriptionAFECFlags: "{{ .backend.orphanedMRGCleanupTargetSubscriptionAFECFlags }}"
 orphanedMRGCleanupExcludedSubscriptionAFECFlags: "{{ .backend.orphanedMRGCleanupExcludedSubscriptionAFECFlags }}"
+internalSubscriptionQuotaIdPrefixes: "{{ .backend.internalSubscriptionQuotaIdPrefixes }}"
 # Shared rollout mode for all environments; change here when promoting to delete mode.
 orphanedMRGCleanupRunningMode: "dry-run"
 deployment:

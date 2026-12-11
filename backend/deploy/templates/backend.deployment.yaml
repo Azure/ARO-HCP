@@ -81,6 +81,10 @@ spec:
         - "--orphaned-mrg-cleanup-excluded-subscription-afec-flags"
         - "{{ .Values.orphanedMRGCleanupExcludedSubscriptionAFECFlags }}"
         {{- end }}
+        {{- if .Values.internalSubscriptionQuotaIdPrefixes }}
+        - "--internal-subscription-quota-id-prefixes"
+        - "{{ .Values.internalSubscriptionQuotaIdPrefixes }}"
+        {{- end }}
        {{- if and .Values.miMock.certName (or .Values.miMock.clientId .Values.miMock.clientIdSecretName) (or .Values.miMock.principalId .Values.miMock.principalIdSecretName) .Values.miMock.tenantId
                   .Values.armPermissionsManagerIdentity.certName .Values.armPermissionsManagerIdentity.clientId .Values.armPermissionsManagerIdentity.tenantId
                   .Values.armPermissionsManagerIdentity.mockFirstPartyApplicationPrincipalId

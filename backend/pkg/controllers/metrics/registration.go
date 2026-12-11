@@ -32,6 +32,25 @@ func instantiateOperationPhaseMetricsController(controllerContext controllerconf
 		OperationPhaseMetricsControllerName, controllerContext.BackendInformers.AllOperations(), NewOperationPhaseMetricsHandler(controllerContext.MetricsRegisterer)), nil
 }
 
+func registerOperationLifecycleMetricsController() controllerconfig.ControllerRegistration {
+	return controllerconfig.ControllerRegistration{
+		Workers:     1,
+		Instantiate: controllerconfig.WithCacheSyncs(instantiateOperationLifecycleMetricsController, false),
+	}
+}
+
+func instantiateOperationLifecycleMetricsController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
+	_, subscriptionLister := controllerContext.BackendInformers.Subscriptions()
+	var internalSubscriptionQuotaIDPrefixes []string
+	if controllerContext.OperationMetricsConfig != nil {
+		internalSubscriptionQuotaIDPrefixes = controllerContext.OperationMetricsConfig.InternalSubscriptionQuotaIDPrefixes
+	}
+	return NewController(
+		OperationLifecycleMetricsControllerName,
+		controllerContext.BackendInformers.AllOperations(),
+		NewOperationLifecycleMetricsHandler(controllerContext.MetricsRegisterer, subscriptionLister, controllerContext.LeaderStart, internalSubscriptionQuotaIDPrefixes)), nil
+}
+
 func registerClusterMetricsController() controllerconfig.ControllerRegistration {
 	return controllerconfig.ControllerRegistration{
 		Workers:     1,
@@ -100,6 +119,7 @@ func instantiateClusterInfoMetricsController(controllerContext controllerconfig.
 
 func Register(registry map[string]controllerconfig.ControllerRegistration) {
 	registry[strings.ToLower(OperationPhaseMetricsControllerName)] = registerOperationPhaseMetricsController()
+	registry[strings.ToLower(OperationLifecycleMetricsControllerName)] = registerOperationLifecycleMetricsController()
 	registry[strings.ToLower(ClusterMetricsControllerName)] = registerClusterMetricsController()
 	registry[strings.ToLower(ClusterVersionMetricsControllerName)] = registerClusterVersionMetricsController()
 	registry[strings.ToLower(NodePoolMetricsControllerName)] = registerNodePoolMetricsController()
