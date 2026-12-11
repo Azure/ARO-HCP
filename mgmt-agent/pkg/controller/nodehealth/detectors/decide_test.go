@@ -868,6 +868,94 @@ func TestOverlaySuccessDoesNotSuppressASwiftWedge(t *testing.T) {
 	}
 }
 
+// TestOverlaySuccessDoesNotClearASwiftLabel is the other half of
+// TestOverlaySuccessDoesNotSuppressASwiftWedge. Once the stuck pods that held the
+// floor are deleted, swift-vf-teardown stops firing, and overlay sandboxes seen
+// by the unscoped cni-plugin-not-initialized detector must not count as recovery
+// from a delegated-NIC wedge.
+//
+// Pinned to prod-eastasia-mgmt-1 node aks-userswft1-11076210-vmss000000 on
+// 2026-11-30, where the label was cleared at 20:41:42Z and 21:12:41Z, each time
+// as a stuck router was deleted, while no delegated-NIC pod ever got a sandbox.
+func TestOverlaySuccessDoesNotClearASwiftLabel(t *testing.T) {
+	labeled := func(detector string) *corev1.Node {
+		n := testNode(true, true)
+		n.Labels[WedgedLabelKey] = WedgedLabelValue
+		n.Annotations = map[string]string{DetectorAnnotationKey: detector}
+		return n
+	}
+	const mtpnc = "Failed to get IP address from CNS: network is not ready - mtpnc is not ready"
+	// One router still stuck past dwell and one just arrived: below the floor.
+	events := []*corev1.Event{
+		failEventFor("router-a", ago(20*time.Second), mtpnc),
+		failEventFor("router-b", ago(10*time.Second), mtpnc),
+	}
+	pods := []*corev1.Pod{
+		withSwiftNIC(stuckPod("router-a", ago(30*time.Minute))),
+		withSwiftNIC(stuckPod("router-b", ago(30*time.Second))),
+		startedPod("ignition-server", ago(1*time.Minute), false),
+	}
+
+	if got, _ := Decide(labeled(swiftVFTeardown.Name()), events, pods, testNow); got != DecisionUnknown {
+		t.Errorf("overlay success cleared a swift-vf-teardown label: Decide() = %v, want Unknown", got)
+	}
+
+	recovered := append(pods, withSwiftNIC(startedPod("router-c", ago(1*time.Minute), false)))
+	if got, _ := Decide(labeled(swiftVFTeardown.Name()), events, recovered, testNow); got != DecisionHealthy {
+		t.Errorf("a delegated-NIC success must clear the label: Decide() = %v, want Healthy", got)
+	}
+
+	if got, _ := Decide(labeled(cniPluginNotInitialized.Name()), events, pods, testNow); got != DecisionHealthy {
+		t.Errorf("any sandbox must still clear a cni-plugin-not-initialized label: Decide() = %v, want Healthy", got)
+	}
+
+	if got, _ := Decide(testNode(true, true), events, pods, testNow); got != DecisionHealthy {
+		t.Errorf("unlabeled node: Decide() = %v, want Healthy", got)
+	}
+
+	stale := testNode(true, true)
+	stale.Annotations = map[string]string{DetectorAnnotationKey: swiftVFTeardown.Name()}
+	if got, _ := Decide(stale, events, pods, testNow); got != DecisionHealthy {
+		t.Errorf("an annotation left without the wedged label must not scope recovery: Decide() = %v, want Healthy", got)
+	}
+}
+
+// TestRecoveryOwner pins when a label's detector annotation scopes recovery.
+// Every case that does not scope it falls back to a success from any applicable
+// detector, so a label can always be retired on positive evidence.
+func TestRecoveryOwner(t *testing.T) {
+	// Decide never evaluates a pod detector that no longer applies to the node,
+	// so trusting only its success would keep its label forever.
+	notApplicable := swiftVFTeardown
+	notApplicable.appliesTo = func(*corev1.Node) bool { return false }
+
+	tests := []struct {
+		name     string
+		labeled  bool
+		owner    string
+		registry []PodDetector
+		want     string
+	}{
+		{name: "labeled by an applicable pod detector", labeled: true, owner: swiftVFTeardown.Name(), registry: podRegistry, want: swiftVFTeardown.Name()},
+		{name: "annotation left without the wedged label", owner: swiftVFTeardown.Name(), registry: podRegistry},
+		{name: "owner no longer applies to the node", labeled: true, owner: swiftVFTeardown.Name(), registry: []PodDetector{notApplicable, cniPluginNotInitialized}},
+		{name: "node detector", labeled: true, owner: neverReady.Name(), registry: podRegistry},
+		{name: "unknown detector", labeled: true, owner: "retired-detector", registry: podRegistry},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			node := testNode(true, true)
+			if tc.labeled {
+				node.Labels[WedgedLabelKey] = WedgedLabelValue
+			}
+			node.Annotations = map[string]string{DetectorAnnotationKey: tc.owner}
+			if got := recoveryOwner(node, tc.registry); got != tc.want {
+				t.Errorf("recoveryOwner() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestSuccessScopeDefaultsToEveryPod pins the zero value: a detector that does
 // not set a scope keeps counting every pod, so adding the field cannot silently
 // change a detector that did not opt in.

@@ -42,6 +42,8 @@ kubectl get nodes -l node-health.aro-hcp.azure.com/status=wedged
 kubectl get node <node-name> -o jsonpath='{.metadata.annotations}' | jq
 ```
 
+A `swift-vf-teardown` label is retired only once a pod that requests a delegated NIC gets a sandbox on the node, so a node that has healed but not yet run such a pod keeps its label. Before acting on a label, compare its `node-health.aro-hcp.azure.com/observed-at` annotation with the node's recent `FailedCreatePodSandBox` events.
+
 Fall back to the Kusto queries below if the label is not present (e.g. on a cluster that has not picked up the controller yet).
 
 ### 1. Identify the wedged node via Kusto (hcp-prod-{region})
