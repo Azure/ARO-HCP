@@ -97,8 +97,12 @@ without introducing a helper executable.
 
 Construct `prow.New(client, config)` with the target repository, trusted writer,
 retry bots, hold controllers, required checks and a distinct budget namespace.
-`ReleaseHold` accepts only proven bot retry-exhaustion holds whose revision belongs
-to the PR's commits and whose current required CI is positive. Optional check
+`ReleaseHold` accepts only proven bot retry-exhaustion holds whose current required
+CI is positive. A hold is proven when its revision belongs to the PR's commits, or
+when the trusted writer replaced that revision by force-push: every head force-push
+after the hold comment is the writer's and the latest one produced the current head.
+A force-push by anyone else after the hold, or a head the writer did not push,
+leaves the hold unexplained and unreleasable. Optional check
 conclusions do not gate maintenance; missing, pending, neutral or skipped required
 checks still block. `Retest` requires a current
 required-check failure, a distinct same-job comparison URL and a plain-text reason.

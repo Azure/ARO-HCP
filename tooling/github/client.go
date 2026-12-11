@@ -315,6 +315,14 @@ func (c *Client) Snapshot(ctx context.Context, number int, expectedHead string) 
 			return Snapshot{}, ErrEvidenceIncomplete
 		}
 		seen[v.GetID()] = true
+		if v.GetEvent() == "head_ref_force_pushed" {
+			push, err := headPush(v)
+			if err != nil {
+				return Snapshot{}, err
+			}
+			s.HeadPushes = append(s.HeadPushes, push)
+			continue
+		}
 		if v.GetEvent() != "labeled" && v.GetEvent() != "unlabeled" {
 			continue
 		}
@@ -343,6 +351,14 @@ func (c *Client) Snapshot(ctx context.Context, number int, expectedHead string) 
 	}
 	s.Pull = latest
 	return s, nil
+}
+
+// headPush converts a head force-push event, which must name its actor, time and resulting commit.
+func headPush(event *gh.IssueEvent) (HeadPush, error) {
+	if event.GetActor().GetLogin() == "" || event.CreatedAt == nil || !shaPattern.MatchString(event.GetCommitID()) {
+		return HeadPush{}, fmt.Errorf("incomplete head force-push evidence: %w", ErrEvidenceIncomplete)
+	}
+	return HeadPush{ID: event.GetID(), Actor: event.GetActor().GetLogin(), SHA: event.GetCommitID(), CreatedAt: timestamp(event.CreatedAt)}, nil
 }
 
 // CI reads every status and latest-check page for a full commit SHA without collecting PR history.
