@@ -15,6 +15,8 @@
 package v20270201
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -389,6 +391,14 @@ func newImageDigestMirrors(from []coreapi.ImageDigestMirror) []*generated.ImageD
 	return out
 }
 
+// newAutoNodeProfile omits inactive AutoNode state from responses.
+func newAutoNodeProfile(autoNode coreapi.AutoNodeMode) *generated.AutoNodeProfile {
+	if autoNode != coreapi.AutoNodeKarpenter {
+		return nil
+	}
+	return &generated.AutoNodeProfile{Mode: ptr.To(generated.AutoNodeModeEnabled)}
+}
+
 func newOperatorsAuthenticationProfile(from *coreapi.OperatorsAuthenticationProfile) generated.OperatorsAuthenticationProfile {
 	if from == nil {
 		return generated.OperatorsAuthenticationProfile{}
@@ -475,6 +485,7 @@ func (v version) NewCluster(from *coreapi.Cluster) coreapi.VersionedCluster {
 				ImageDigestMirrors:      newImageDigestMirrors(from.CustomerProperties.ImageDigestMirrors),
 				Status:                  newClusterResourceStatus(&from.Status),
 				CryptoRestrictions:      metadataapihelpers.PtrOrNil(generated.CryptoRestrictions(from.CustomerProperties.CryptoRestrictions)),
+				AutoNode:                newAutoNodeProfile(from.ServiceProviderProperties.ExperimentalFeatures.AutoNode),
 			},
 			Identity: newManagedServiceIdentity(from.Identity),
 		},
@@ -605,6 +616,9 @@ func (c *HcpOpenShiftCluster) ConvertToInternal(existing *coreapi.Cluster) (*cor
 		if c.Properties.CryptoRestrictions != nil {
 			normalizeCryptoRestrictions(c.Properties.CryptoRestrictions, &out.CustomerProperties.CryptoRestrictions)
 		}
+		if c.Properties.AutoNode != nil {
+			errs = append(errs, normalizeAutoNode(c.Properties.AutoNode, existing, out)...)
+		}
 	}
 
 	if existing != nil {
@@ -676,6 +690,77 @@ func normalizeIngress(p *generated.IngressProfile, out *coreapi.CustomerIngressP
 
 func normalizeCryptoRestrictions(p *generated.CryptoRestrictions, out *metadataapi.CryptoRestrictions) {
 	*out = metadataapi.CryptoRestrictions(metadataapihelpers.Deref(p))
+}
+
+// normalizeAutoNode records a typed AutoNode request on the stored mode.
+// Admission applies feature gating and rejects changes after creation.
+//
+// The typed mode is one input vocabulary. The legacy experimental tag is the
+// other. This function records the typed intent on
+// ExperimentalFeatures.AutoNode and never writes a tag. Admission reads the
+// final request, typed intent or legacy tag, and enforces one contract for
+// both vocabularies. A request that omits the typed field leaves the intent
+// untouched. Admission then inherits the stored mode. The create-only
+// stickiness matches BuildCSCluster's create-only AutoNode delivery.
+func normalizeAutoNode(p *generated.AutoNodeProfile, existing *coreapi.Cluster, out *coreapi.Cluster) field.ErrorList {
+	if p.Mode == nil {
+		return nil
+	}
+	mode := *p.Mode
+	if mode != generated.AutoNodeModeEnabled && mode != generated.AutoNodeModeDisabled {
+		return field.ErrorList{field.Invalid(
+			field.NewPath("properties", "autoNode", "mode"), mode,
+			fmt.Sprintf("must be %q or %q", generated.AutoNodeModeEnabled, generated.AutoNodeModeDisabled),
+		)}
+	}
+
+	var inherited coreapi.AutoNodeMode
+	if existing != nil {
+		inherited = existing.ServiceProviderProperties.ExperimentalFeatures.AutoNode
+	}
+	if mode == generated.AutoNodeModeDisabled {
+		if inherited != coreapi.DefaultAutoNodeMode {
+			return field.ErrorList{field.Invalid(
+				field.NewPath("properties", "autoNode", "mode"), mode,
+				"AutoNode cannot be changed after cluster creation",
+			)}
+		}
+		// Disabled must not agree with a legacy tag that enables AutoNode.
+		// Only an empty value does not conflict.
+		return autoNodeTagConflicts(mode, out.Tags, func(v string) bool { return v == "" })
+	}
+
+	// Check for conflicts before the intent is recorded. An empty value or
+	// the enabled value does not conflict.
+	if errs := autoNodeTagConflicts(mode, out.Tags, func(v string) bool {
+		return v == "" || v == string(coreapi.AutoNodeKarpenter)
+	}); len(errs) > 0 {
+		return errs
+	}
+
+	out.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
+	return nil
+}
+
+// autoNodeTagConflicts returns one error for each AutoNode tag key, in any
+// letter case, that has a value that allowed does not accept. It does not
+// change tags.
+func autoNodeTagConflicts(mode generated.AutoNodeMode, tags map[string]string, allowed func(string) bool) field.ErrorList {
+	var keys []string
+	for k := range tags {
+		if strings.EqualFold(k, metadataapi.TagClusterAutoNode) && !allowed(tags[k]) {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	var errs field.ErrorList
+	for _, k := range keys {
+		errs = append(errs, field.Invalid(
+			field.NewPath("properties", "autoNode", "mode"), mode,
+			fmt.Sprintf("conflicts with tags[%s]=%s", k, tags[k]),
+		))
+	}
+	return errs
 }
 
 func normalizePlatform(fldPath *field.Path, p *generated.PlatformProfile, out *coreapi.CustomerPlatformProfile, out2 *coreapi.ServiceProviderPlatformProfile) field.ErrorList {

@@ -64,6 +64,23 @@ type ExperimentalFeatures struct {
 	// "Enabled".
 	// Written by: Frontend PUT/PATCH Cluster (admission)
 	BackupScheduleOverride BackupScheduleState `json:"backupScheduleOverride,omitempty"`
+
+	// AutoNode enables dynamic node provisioning through Karpenter when set
+	// to "Karpenter". The stored mode has two input vocabularies. The legacy
+	// tag aro-hcp.experimental.cluster.autonode is honored on every served
+	// ARM API version. It allows clients on older API versions to enable the
+	// feature. The typed properties.autoNode.mode field exists only in the
+	// 2027-02-01 API. It is the reviewable surface going forward. The
+	// 2027-02-01 converter records the typed field here (see
+	// normalizeAutoNode); admission reads the tag from the request tags.
+	// Both vocabularies write the same stored mode and follow the same
+	// admission contract. The tag is input only; it is never written back.
+	// Admission sets the mode only at cluster creation. Updates inherit the
+	// stored mode. Admission rejects a change made after creation. Cluster
+	// Service receives mode "enabled" on create (see BuildCSCluster in
+	// internal/ocm/convert.go).
+	// Written by: Frontend PUT/PATCH Cluster (admission)
+	AutoNode AutoNodeMode `json:"autoNode,omitempty"`
 }
 
 // ZStreamUpdatePolicy controls how automatic z-stream updates are assigned.
@@ -85,4 +102,12 @@ type ControlPlanePodSizing string
 const (
 	DefaultControlPlanePodSizing ControlPlanePodSizing = ""
 	MinimalControlPlanePodSizing ControlPlanePodSizing = "Minimal"
+)
+
+// AutoNodeMode controls whether dynamic node provisioning is enabled for a cluster.
+type AutoNodeMode string
+
+const (
+	DefaultAutoNodeMode AutoNodeMode = ""
+	AutoNodeKarpenter   AutoNodeMode = "Karpenter"
 )

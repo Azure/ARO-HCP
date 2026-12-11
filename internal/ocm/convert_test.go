@@ -1635,6 +1635,47 @@ func TestBuildCSCluster(t *testing.T) {
 						))),
 		},
 		{
+			name: "CREATE - sets AutoNode when enabled",
+			cluster: &coreapi.Cluster{
+				ServiceProviderProperties: coreapi.ClusterServiceProviderProperties{
+					ExperimentalFeatures: coreapi.ExperimentalFeatures{
+						AutoNode: coreapi.AutoNodeKarpenter,
+					},
+				},
+			},
+			expectedCSCluster: getBaseCSClusterBuilder(false).
+				AutoNode(arohcpv1alpha1.NewClusterAutoNode().Mode(csAutoNodeModeEnabled)),
+		},
+		{
+			name: "CREATE - does not set AutoNode by default",
+			cluster: &coreapi.Cluster{
+				CustomerProperties: coreapi.ClusterCustomerProperties{
+					API: coreapi.CustomerAPIProfile{
+						AuthorizedCIDRs: nil,
+					},
+				},
+			},
+			expectedCSCluster: getBaseCSClusterBuilder(false),
+		},
+		{
+			name: "UPDATE - never sets AutoNode, even when the RP-side flag is enabled",
+			oldClusterServiceCluster: func() *arohcpv1alpha1.Cluster {
+				c, err := arohcpv1alpha1.NewCluster().Build()
+				if err != nil {
+					panic(err)
+				}
+				return c
+			}(),
+			cluster: &coreapi.Cluster{
+				ServiceProviderProperties: coreapi.ClusterServiceProviderProperties{
+					ExperimentalFeatures: coreapi.ExperimentalFeatures{
+						AutoNode: coreapi.AutoNodeKarpenter,
+					},
+				},
+			},
+			expectedCSCluster: getBaseCSClusterBuilder(true),
+		},
+		{
 			name: "UPDATE - sets ACR pull managed identity",
 			oldClusterServiceCluster: func() *arohcpv1alpha1.Cluster {
 				c, err := arohcpv1alpha1.NewCluster().Build()

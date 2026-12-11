@@ -136,19 +136,37 @@ func toSPExperimentalFeatures(oldObj *coreapi.ClusterServiceProviderProperties) 
 	return &oldObj.ExperimentalFeatures
 }
 
-// Translates the experimental tag set from the original (pre-mutation) cluster
-// into ExperimentalFeatures on the cluster's service provider properties.
-// Tags are read from admissionContext.OriginalCluster, never from the cluster
-// being mutated, because earlier steps may have overwritten its tag map.
-// Without AFEC registration ExperimentalFeatures is zeroed and tags are ignored;
-// with AFEC registered, unrecognized experimental tags and invalid values are
-// rejected. Single-replica availability is retained only for updates to
-// persisted single-replica clusters.
+// mutateClusterExperimentalFeatures translates the experimental tag set from
+// the original (pre-mutation) cluster into ExperimentalFeatures on the
+// cluster's service provider properties. Tags are *read from*
+// admissionContext.OriginalCluster — never from the cluster being mutated —
+// because earlier admission steps may have overwritten the cluster's tag map.
+// Without AFEC registration, ExperimentalFeatures is zeroed, tags are
+// ignored, and a typed enable request is rejected. With the AFEC registered,
+// unrecognized experimental tags and invalid values are rejected.
+// Single-replica availability is retained only for updates to persisted
+// single-replica clusters.
 func mutateClusterExperimentalFeatures(_ context.Context, admissionContext *ClusterAdmissionContext, op operation.Operation, _ *field.Path, newObj, oldObj *coreapi.ExperimentalFeatures) field.ErrorList {
+	var inheritedAutoNode coreapi.AutoNodeMode
+	if op.Type == operation.Update && oldObj != nil {
+		inheritedAutoNode = oldObj.AutoNode
+	}
+
 	subscription := admissionContext.Subscription
 	if subscription == nil || !subscription.HasRegisteredFeature(metadataapi.FeatureExperimentalReleaseFeatures) {
-		*newObj = coreapi.ExperimentalFeatures{}
-		return nil
+		var errs field.ErrorList
+		// A typed enable request must fail, not silently no-op. The intent
+		// equals the stored mode when a PATCH request only echoed the mode
+		// seeded from the stored cluster. That is an unrelated update, not a
+		// new enable request.
+		if newObj.AutoNode == coreapi.AutoNodeKarpenter && newObj.AutoNode != inheritedAutoNode {
+			errs = append(errs, field.Forbidden(
+				field.NewPath("properties", "autoNode", "mode"),
+				"AutoNode requires the ExperimentalReleaseFeatures feature",
+			))
+		}
+		*newObj = coreapi.ExperimentalFeatures{AutoNode: inheritedAutoNode}
+		return errs
 	}
 
 	var tags map[string]string
@@ -161,7 +179,7 @@ func mutateClusterExperimentalFeatures(_ context.Context, admissionContext *Clus
 	var errs field.ErrorList
 
 	// Reject unrecognized experimental tags.
-	knownTags := sets.New(metadataapi.TagClusterSingleReplica, metadataapi.TagClusterSizeOverride, metadataapi.TagClusterCPOImageOverride, metadataapi.TagClusterControlPlaneExactVersion, metadataapi.TagClusterZStreamUpdatePolicy, metadataapi.TagClusterMaxCreationDuration, metadataapi.TagClusterMaxUpdateDuration, metadataapi.TagClusterMaxDeletionDuration, metadataapi.TagClusterDisableSwift, metadataapi.TagClusterBackupScheduleOverride)
+	knownTags := sets.New(metadataapi.TagClusterSingleReplica, metadataapi.TagClusterSizeOverride, metadataapi.TagClusterCPOImageOverride, metadataapi.TagClusterControlPlaneExactVersion, metadataapi.TagClusterZStreamUpdatePolicy, metadataapi.TagClusterMaxCreationDuration, metadataapi.TagClusterMaxUpdateDuration, metadataapi.TagClusterMaxDeletionDuration, metadataapi.TagClusterDisableSwift, metadataapi.TagClusterBackupScheduleOverride, metadataapi.TagClusterAutoNode)
 	for k := range tags {
 		if strings.HasPrefix(strings.ToLower(k), metadataapi.ExperimentalClusterTagPrefix) && !knownTags.Has(strings.ToLower(k)) {
 			errs = append(errs, field.Invalid(tagsPath.Key(k), k, "unrecognized experimental tag"))
@@ -209,6 +227,48 @@ func mutateClusterExperimentalFeatures(_ context.Context, admissionContext *Clus
 			tagsPath.Key(metadataapi.TagClusterSizeOverride), sizeOverrideValue,
 			fmt.Sprintf("must be %q or empty", coreapi.MinimalControlPlanePodSizing),
 		))
+	}
+
+	// AutoNode is enabled when the legacy tag or the typed intent enables
+	// it. The typed intent arrives on newObj from the version converter. A
+	// PATCH request without an AutoNode signal carries the stored mode as
+	// its seed, which equals the inherited mode.
+	autoNodeValue := lookupTag(tags, metadataapi.TagClusterAutoNode)
+	switch coreapi.AutoNodeMode(autoNodeValue) {
+	case coreapi.AutoNodeKarpenter, coreapi.DefaultAutoNodeMode:
+		// enabled or absent
+	default:
+		errs = append(errs, field.Invalid(
+			tagsPath.Key(metadataapi.TagClusterAutoNode), autoNodeValue,
+			fmt.Sprintf("must be %q or empty", coreapi.AutoNodeKarpenter),
+		))
+	}
+	if coreapi.AutoNodeMode(autoNodeValue) == coreapi.AutoNodeKarpenter || newObj.AutoNode == coreapi.AutoNodeKarpenter {
+		experimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
+	}
+
+	if op.Type == operation.Update {
+		if experimentalFeatures.AutoNode != inheritedAutoNode {
+			// Report the change against the vocabulary the request used.
+			errPath := field.NewPath("properties", "autoNode", "mode")
+			errValue := string(experimentalFeatures.AutoNode)
+			if coreapi.AutoNodeMode(autoNodeValue) == coreapi.AutoNodeKarpenter {
+				errPath = tagsPath.Key(metadataapi.TagClusterAutoNode)
+				errValue = autoNodeValue
+			}
+			errs = append(errs, field.Invalid(
+				errPath, errValue,
+				"AutoNode cannot be changed after cluster creation",
+			))
+		}
+		// AutoNode is sticky: the stored mode is always inherited from oldObj,
+		// regardless of the request. The check above rejects any UPDATE that
+		// changes the mode. When that check passes, this assignment is a
+		// no-op. When it fails, the whole request fails. Stickiness is
+		// required: BuildCSCluster only sends AutoNode to Cluster Service on
+		// CREATE (see its comment). CS has no update path to reconcile a
+		// later drift.
+		experimentalFeatures.AutoNode = inheritedAutoNode
 	}
 
 	cpoImageValue := lookupTag(tags, metadataapi.TagClusterCPOImageOverride)

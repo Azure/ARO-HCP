@@ -1496,6 +1496,40 @@
         }
       }
     },
+    "AutoNodeMode": {
+      "type": "string",
+      "description": "Whether AutoNode dynamic node provisioning is enabled.",
+      "enum": [
+        "Enabled",
+        "Disabled"
+      ],
+      "x-ms-enum": {
+        "name": "AutoNodeMode",
+        "modelAsString": true,
+        "values": [
+          {
+            "name": "Enabled",
+            "value": "Enabled",
+            "description": "AutoNode is enabled."
+          },
+          {
+            "name": "Disabled",
+            "value": "Disabled",
+            "description": "AutoNode is disabled."
+          }
+        ]
+      }
+    },
+    "AutoNodeProfile": {
+      "type": "object",
+      "description": "AutoNode dynamic node provisioning configuration.",
+      "properties": {
+        "mode": {
+          "$ref": "#/definitions/AutoNodeMode",
+          "description": "Whether AutoNode dynamic node provisioning is enabled."
+        }
+      }
+    },
     "Azure.ResourceManager.CommonTypes.ManagedServiceIdentityUpdate": {
       "type": "object",
       "description": "Managed service identity (system assigned and/or user assigned identities)",
@@ -2526,6 +2560,14 @@
               }
             ]
           },
+          "x-ms-mutability": [
+            "read",
+            "create"
+          ]
+        },
+        "autoNode": {
+          "$ref": "#/definitions/AutoNodeProfile",
+          "description": "AutoNode dynamic node provisioning configuration. Changes after cluster creation are not supported.",
           "x-ms-mutability": [
             "read",
             "create"

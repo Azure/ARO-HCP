@@ -86,6 +86,7 @@ const (
 	CSCIDRBlockAllowAccessModeAllowList string = "allow_list"
 	csOsDiskPersistencePersistent       string = "persistent"
 	csOsDiskPersistenceEphemeral        string = "ephemeral"
+	csAutoNodeModeEnabled               string = "enabled"
 	CSProvisionShardStatusActive        string = "active"
 	CSProvisionShardStatusMaintenance   string = "maintenance"
 	CSProvisionShardStatusOffline       string = "offline"
@@ -703,6 +704,16 @@ func withImmutableAttributes(clusterBuilder *arohcpv1alpha1.ClusterBuilder, clus
 	}
 	if len(cluster.ServiceProviderProperties.DNS.BaseDomain) != 0 {
 		clusterBuilder.DNS(arohcpv1alpha1.NewDNS().BaseDomain(cluster.ServiceProviderProperties.DNS.BaseDomain))
+	}
+
+	// AutoNode is create-only: it is deliberately excluded from
+	// clusterUpdateDispatchConfig (see that file's header comment), since until
+	// Cluster Service persists and returns it on GET, diffing it there would show
+	// permanent drift. mutateClusterExperimentalFeatures (internal/admission) makes
+	// ExperimentalFeatures.AutoNode sticky post-create so this create-only signal
+	// never needs a matching update path.
+	if cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode == coreapi.AutoNodeKarpenter {
+		clusterBuilder.AutoNode(arohcpv1alpha1.NewClusterAutoNode().Mode(csAutoNodeModeEnabled))
 	}
 
 	return clusterBuilder, azureBuilder, nil
