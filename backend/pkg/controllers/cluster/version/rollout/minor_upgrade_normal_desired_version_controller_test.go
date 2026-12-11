@@ -85,6 +85,7 @@ func TestMinorUpgradeNormalDesiredVersionEUSStepwise(t *testing.T) {
 		nextVersion   *semver.Version
 		nextErr       bool
 		rolloutPin    string
+		sameMinorBest string
 		want          string
 		errorContains string
 		wantCalls     int
@@ -100,6 +101,11 @@ func TestMinorUpgradeNormalDesiredVersionEUSStepwise(t *testing.T) {
 		{name: "eus next-step selection error propagates", channelGroup: "eus", requested: "4.22", desired: "4.20.48", active: []coreapi.ServiceProviderClusterActiveVersion{completed("4.20.48")}, nextErr: true, want: "4.20.48", errorContains: "failed to select next eus step", wantCalls: 1},
 		{name: "eus nil next-step holds desired without skipping", channelGroup: "eus", requested: "4.22", desired: "4.20.48", active: []coreapi.ServiceProviderClusterActiveVersion{completed("4.20.48")}, nextVersion: nil, want: "4.20.48", wantCalls: 1, wantNoRewrite: true},
 		{name: "non-eus two-minor skip ignores stepping", channelGroup: "stable", requested: "4.22", desired: "4.20.48", active: []coreapi.ServiceProviderClusterActiveVersion{completed("4.20.48")}, nextVersion: v("4.21.6"), want: "4.22.8", wantCalls: 0},
+		// Regression: an exact-version pin was removed from an EUS cluster running an out-of-band build
+		// (a prerelease assembly release absent from Cincinnati). Requesting 4.22 must first transition the
+		// control plane to a recognized same-minor release (eus-4.20 best 4.20.49) before walking the
+		// graph, so the graph selector is not queried with an unrecognized start node.
+		{name: "eus out-of-band build transitions to recognized same-minor release", channelGroup: "eus", requested: "4.22", desired: "4.20.48-assembly.art2026120101", active: []coreapi.ServiceProviderClusterActiveVersion{completed("4.20.48-assembly.art2026120101")}, sameMinorBest: "4.20.49", nextVersion: v("4.21.45"), want: "4.20.49", wantCalls: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -115,7 +121,11 @@ func TestMinorUpgradeNormalDesiredVersionEUSStepwise(t *testing.T) {
 			if tc.rolloutPin != "" {
 				rollout.Spec.PinnedVersion.ExactVersion = v(tc.rolloutPin)
 			}
-			_, rolloutLister := newTestRolloutStore(t, rollout)
+			rollouts := []*fleetapi.ControlPlaneVersionRollout{rollout}
+			if tc.sameMinorBest != "" {
+				rollouts = append(rollouts, newTestRollout(tc.channelGroup+"-4.20", v(tc.sameMinorBest), fleetapi.ControlPlaneVersionRolloutStatus{}))
+			}
+			_, rolloutLister := newTestRolloutStore(t, rollouts...)
 			fake := &fakeBridgeVersionSelector{version: tc.nextVersion}
 			if tc.nextErr {
 				fake.err = context.DeadlineExceeded

@@ -438,7 +438,7 @@ func AdmitCluster(ctx context.Context, admissionContext *ClusterAdmissionContext
 	// CustomerProperties ClusterCustomerProperties `json:"customerProperties,omitempty"`
 	errs = append(errs, admitClusterCustomerProperties(ctx, admissionContext, op, field.NewPath("properties"), &newObj.CustomerProperties, safe.Field(oldObj, validation.ToClusterCustomerProperties))...)
 
-	errs = append(errs, admitClusterControlPlaneExactVersionBridge(admissionContext, newObj)...)
+	errs = append(errs, admitClusterControlPlaneExactVersionBridge(op, admissionContext, newObj)...)
 
 	return errs
 }
@@ -449,16 +449,25 @@ func AdmitCluster(ctx context.Context, admissionContext *ClusterAdmissionContext
 // a pin two minors above the running control plane (e.g. observed 4.20, pin 4.22.z) would skip the
 // required 4.21 step. The check compares the pin against the observed completed control-plane version
 // mirrored onto ServiceProviderCluster rather than version.id, so it also catches a tag-only retry
-// after a failed upgrade, where version.id already reads the target minor. It fails open until the
-// backend has mirrored observed versions (empty on a fresh install, which legitimately pins its own
-// install line).
-func admitClusterControlPlaneExactVersionBridge(admissionContext *ClusterAdmissionContext, newObj *coreapi.Cluster) field.ErrorList {
+// after a failed upgrade, where version.id already reads the target minor.
+//
+// On CREATE the pin is the cluster's own install line (no prior control plane to step up from), so an
+// absent observation is expected and the pin is allowed. On UPDATE an absent observation (missing
+// ServiceProviderCluster or no completed active version) means the backend mirror has not caught up,
+// not that the cluster is fresh, so the check fails closed: it cannot prove the pin does not skip the
+// bridge, and allowing it would let a 4.22 pin on a running 4.20 cluster bypass the 4.21 step. The
+// update is rejected until a completed observation is available; the customer retries once the mirror
+// catches up.
+func admitClusterControlPlaneExactVersionBridge(op operation.Operation, admissionContext *ClusterAdmissionContext, newObj *coreapi.Cluster) field.ErrorList {
 	exact := newObj.ServiceProviderProperties.ExperimentalFeatures.ControlPlaneExactVersion
 	if exact == nil || newObj.CustomerProperties.Version.ChannelGroup != metadataapi.ChannelGroupEus {
 		return nil
 	}
-	if admissionContext.ServiceProviderCluster == nil {
+	if op.Type != operation.Update {
 		return nil
+	}
+	if admissionContext.ServiceProviderCluster == nil {
+		return unobservedControlPlaneExactVersionBridgeError(exact)
 	}
 	var highestCompleted *semver.Version
 	for i := range admissionContext.ServiceProviderCluster.Status.ControlPlaneVersion.ActiveVersions {
@@ -471,7 +480,7 @@ func admitClusterControlPlaneExactVersionBridge(admissionContext *ClusterAdmissi
 		}
 	}
 	if highestCompleted == nil {
-		return nil
+		return unobservedControlPlaneExactVersionBridgeError(exact)
 	}
 	if exact.Major == highestCompleted.Major && exact.Minor > highestCompleted.Minor+1 {
 		tagPath := field.NewPath("tags").Key(metadataapi.TagClusterControlPlaneExactVersion)
@@ -480,6 +489,12 @@ func admitClusterControlPlaneExactVersionBridge(admissionContext *ClusterAdmissi
 				highestCompleted.Major, highestCompleted.Minor, exact.Major, exact.Minor))}
 	}
 	return nil
+}
+
+func unobservedControlPlaneExactVersionBridgeError(exact *semver.Version) field.ErrorList {
+	tagPath := field.NewPath("tags").Key(metadataapi.TagClusterControlPlaneExactVersion)
+	return field.ErrorList{field.Invalid(tagPath, exact.String(),
+		"cannot validate the exact-version pin against the control plane yet: the backend has not mirrored a completed control-plane version; retry the update")}
 }
 
 func admitClusterNotDeleting(op operation.Operation, oldObj *coreapi.Cluster) field.ErrorList {

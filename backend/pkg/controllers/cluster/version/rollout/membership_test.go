@@ -71,3 +71,33 @@ func TestFilterServiceProviderClustersForChannel_IncludesEUSClusterAtRequestedMi
 	}
 	require.Equal(t, []string{"arrived"}, names, "a cluster at its requested eus minor is a normal z-stream member of that channel")
 }
+
+// TestFilterServiceProviderClustersForChannel_ExcludesEUSBridgeEntryHopInFlight is a regression for the
+// handoff timing into the target channel. A cluster matched to eus-4.22 by its desired version (4.22.1)
+// whose control plane has completed only 4.21.45 is still finishing the bridge entry hop into 4.22;
+// admitting it to eus-4.22's progressive rollout would let that rollout overwrite the in-flight hop with
+// the channel best (4.22.3) and skip the selected bridge edge. It must be excluded until the control
+// plane completes a 4.22 release, at which point it rejoins the channel normally.
+func TestFilterServiceProviderClustersForChannel_ExcludesEUSBridgeEntryHopInFlight(t *testing.T) {
+	ctx := context.Background()
+	clusters := []*coreapi.Cluster{
+		newTestCluster("entering", metadataapi.ChannelGroupEus, "4.22"),
+		newTestCluster("completed-target-minor", metadataapi.ChannelGroupEus, "4.22"),
+	}
+	serviceProviderClusters := []*coreapi.ServiceProviderCluster{
+		// Desired 4.22.1 matches eus-4.22, but the completed control plane is still 4.21.45: the entry
+		// hop into 4.22 is in flight.
+		newTestServiceProviderCluster("entering", v("4.22.1"), []coreapi.ServiceProviderClusterActiveVersion{completed("4.21.45")}, nil),
+		// Completed 4.22.1: the entry hop finished, so this cluster is a normal member.
+		newTestServiceProviderCluster("completed-target-minor", v("4.22.1"), []coreapi.ServiceProviderClusterActiveVersion{completed("4.22.1")}, nil),
+	}
+
+	matched, err := filterServiceProviderClustersForChannel(ctx, clusters, serviceProviderClusters, "eus-4.22")
+	require.NoError(t, err, "filtering eus-4.22 membership should not error")
+
+	names := make([]string, 0, len(matched))
+	for _, m := range matched {
+		names = append(names, serviceProviderClusterName(m))
+	}
+	require.Equal(t, []string{"completed-target-minor"}, names, "a cluster still completing the bridge entry hop into 4.22 must be excluded from eus-4.22; one that has completed a 4.22 release is a member")
+}

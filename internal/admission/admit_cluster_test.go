@@ -2408,6 +2408,7 @@ func TestAdmitClusterControlPlaneExactVersionBridge(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name         string
+		op           operation.Type
 		channelGroup string
 		exact        *semver.Version
 		active       []coreapi.ServiceProviderClusterActiveVersion
@@ -2419,22 +2420,26 @@ func TestAdmitClusterControlPlaneExactVersionBridge(t *testing.T) {
 			// reads 4.22, so a tag-only retry pinning 4.22.z bypasses static validation. The observed
 			// completed control plane is still 4.20, so the pin would skip the 4.21 bridge.
 			name:         "tag-only retry pinning two minors above observed completed is rejected",
+			op:           operation.Update,
 			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"),
 			active:  []coreapi.ServiceProviderClusterActiveVersion{active("4.20.48", configv1.CompletedUpdate)},
 			wantErr: "cannot skip a minor with an exact-version pin",
 		},
 		{
 			name:         "single-minor pin from observed completed is allowed",
+			op:           operation.Update,
 			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.21.5"),
 			active: []coreapi.ServiceProviderClusterActiveVersion{active("4.20.48", configv1.CompletedUpdate)},
 		},
 		{
 			name:         "z-stream pin within observed completed minor is allowed",
+			op:           operation.Update,
 			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"),
 			active: []coreapi.ServiceProviderClusterActiveVersion{active("4.22.2", configv1.CompletedUpdate)},
 		},
 		{
 			name:         "pin one minor above the completed bridge is allowed",
+			op:           operation.Update,
 			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"),
 			active: []coreapi.ServiceProviderClusterActiveVersion{
 				active("4.21.45", configv1.CompletedUpdate), active("4.20.48", configv1.CompletedUpdate),
@@ -2444,6 +2449,7 @@ func TestAdmitClusterControlPlaneExactVersionBridge(t *testing.T) {
 			// A partial 4.21 does not count as completed, so the observed completed control plane is
 			// still 4.20 and a 4.22 pin is rejected.
 			name:         "partial bridge does not satisfy the completed check",
+			op:           operation.Update,
 			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"),
 			active: []coreapi.ServiceProviderClusterActiveVersion{
 				active("4.21.45", configv1.PartialUpdate), active("4.20.48", configv1.CompletedUpdate),
@@ -2452,21 +2458,42 @@ func TestAdmitClusterControlPlaneExactVersionBridge(t *testing.T) {
 		},
 		{
 			name:         "no exact pin is ignored",
+			op:           operation.Update,
 			channelGroup: metadataapi.ChannelGroupEus, exact: nil,
 			active: []coreapi.ServiceProviderClusterActiveVersion{active("4.20.48", configv1.CompletedUpdate)},
 		},
 		{
 			name:         "non-eus channel is ignored",
+			op:           operation.Update,
 			channelGroup: metadataapi.ChannelGroupStable, exact: ver("4.22.8"),
 			active: []coreapi.ServiceProviderClusterActiveVersion{active("4.20.48", configv1.CompletedUpdate)},
 		},
 		{
-			name:         "no completed observation fails open",
+			// On UPDATE a missing completed observation may mean the mirror has not caught up, not a
+			// fresh cluster, so the pin fails closed until the backend mirrors a completed version.
+			name:         "update with no completed observation is rejected",
+			op:           operation.Update,
+			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"),
+			active:  []coreapi.ServiceProviderClusterActiveVersion{active("4.20.48", configv1.PartialUpdate)},
+			wantErr: "the backend has not mirrored a completed control-plane version",
+		},
+		{
+			name:         "update with missing service provider cluster is rejected",
+			op:           operation.Update,
+			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"), noSPC: true,
+			wantErr: "the backend has not mirrored a completed control-plane version",
+		},
+		{
+			// On CREATE the pin is the cluster's own install line, so an absent observation is expected
+			// and the pin is allowed even two minors above anything observed.
+			name:         "create with no completed observation is allowed",
+			op:           operation.Create,
 			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"),
 			active: []coreapi.ServiceProviderClusterActiveVersion{active("4.20.48", configv1.PartialUpdate)},
 		},
 		{
-			name:         "missing service provider cluster fails open",
+			name:         "create with missing service provider cluster is allowed",
+			op:           operation.Create,
 			channelGroup: metadataapi.ChannelGroupEus, exact: ver("4.22.8"), noSPC: true,
 		},
 	} {
@@ -2482,7 +2509,7 @@ func TestAdmitClusterControlPlaneExactVersionBridge(t *testing.T) {
 				admissionContext.ServiceProviderCluster = spc
 			}
 
-			errs := admitClusterControlPlaneExactVersionBridge(admissionContext, cluster)
+			errs := admitClusterControlPlaneExactVersionBridge(operation.Operation{Type: tc.op}, admissionContext, cluster)
 			if len(tc.wantErr) == 0 {
 				if len(errs) != 0 {
 					t.Fatalf("expected no error, got %v", errs)
