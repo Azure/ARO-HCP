@@ -665,6 +665,56 @@
         unsupported: ""
 - source: backend/alerts/backend-retryhotloop-prometheusRule.yaml
   group: backend-retryhotloop
+  alert: BackendControllerReconcileErrorRate
+  occurrence: 1
+  input: |
+    (
+      sum by (controller, cluster) (
+        max without(prometheus_replica) (
+          rate(backend_controller_reconcile_errors_total{namespace="aro-hcp"}[10m])
+        )
+      )
+      /
+      clamp_min(
+        (
+          sum by (controller, cluster) (
+            max without(prometheus_replica) (
+              rate(backend_controller_reconcile_total{namespace="aro-hcp"}[10m])
+            )
+          )
+          -
+          (
+            sum by (controller, cluster) (
+              max without(prometheus_replica) (
+                rate(backend_controller_reconcile_cooldown_skips_total{namespace="aro-hcp"}[10m])
+              )
+            )
+            or
+            (
+              sum by (controller, cluster) (
+                max without(prometheus_replica) (
+                  rate(backend_controller_reconcile_total{namespace="aro-hcp"}[10m])
+                )
+              ) * 0
+            )
+          )
+        )
+      , 0)
+    ) > 0.5
+  plan:
+    expression: (sum by (controller, cluster) (max without (prometheus_replica) (rate(backend_controller_reconcile_errors_total{namespace="aro-hcp"}[10m]))) / clamp_min((sum by (controller, cluster) (max without (prometheus_replica) (rate(backend_controller_reconcile_total{namespace="aro-hcp"}[10m]))) - (sum by (controller, cluster) (max without (prometheus_replica) (rate(backend_controller_reconcile_cooldown_skips_total{namespace="aro-hcp"}[10m]))) or (sum by (controller, cluster) (max without (prometheus_replica) (rate(backend_controller_reconcile_total{namespace="aro-hcp"}[10m]))) * 0))), 0)) > 0.5
+    conditions:
+      - expression: (sum by (controller, cluster) (max without (prometheus_replica) (rate(backend_controller_reconcile_errors_total{namespace="aro-hcp"}[10m]))) / clamp_min((sum by (controller, cluster) (max without (prometheus_replica) (rate(backend_controller_reconcile_total{namespace="aro-hcp"}[10m]))) - (sum by (controller, cluster) (max without (prometheus_replica) (rate(backend_controller_reconcile_cooldown_skips_total{namespace="aro-hcp"}[10m]))) or (sum by (controller, cluster) (max without (prometheus_replica) (rate(backend_controller_reconcile_total{namespace="aro-hcp"}[10m]))) * 0))), 0)) > 0.5
+        path: root
+        queries:
+          - expression: sum by (controller, cluster) (max without (prometheus_replica) (rate(backend_controller_reconcile_errors_total{namespace="aro-hcp"}[10m]))) / clamp_min((sum by (controller, cluster) (max without (prometheus_replica) (rate(backend_controller_reconcile_total{namespace="aro-hcp"}[10m]))) - (sum by (controller, cluster) (max without (prometheus_replica) (rate(backend_controller_reconcile_cooldown_skips_total{namespace="aro-hcp"}[10m]))) or (sum by (controller, cluster) (max without (prometheus_replica) (rate(backend_controller_reconcile_total{namespace="aro-hcp"}[10m]))) * 0))), 0)
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 0.5
+        unsupported: ""
+- source: backend/alerts/backend-retryhotloop-prometheusRule.yaml
+  group: backend-retryhotloop
   alert: BackendControllerRetryHotLoop
   occurrence: 1
   input: |
@@ -1649,6 +1699,23 @@
         thresholds:
           - operator: ==
             value: 1
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedDevServicesPrometheusAlertingRules.bicep
+  group: backend-retryhotloop
+  alert: BackendControllerReconcileErrorRate
+  occurrence: 1
+  input: (sum by (controller, cluster, region) (max without (prometheus_replica) (rate(backend_controller_reconcile_errors_total{namespace="aro-hcp"}[10m]))) / clamp_min((sum by (controller, cluster, region) (max without (prometheus_replica) (rate(backend_controller_reconcile_total{namespace="aro-hcp"}[10m]))) - (sum by (controller, cluster, region) (max without (prometheus_replica) (rate(backend_controller_reconcile_cooldown_skips_total{namespace="aro-hcp"}[10m]))) or (sum by (controller, cluster, region) (max without (prometheus_replica) (rate(backend_controller_reconcile_total{namespace="aro-hcp"}[10m]))) * 0))), 0)) > 0.5
+  plan:
+    expression: (sum by (controller, cluster, region) (max without (prometheus_replica) (rate(backend_controller_reconcile_errors_total{namespace="aro-hcp"}[10m]))) / clamp_min((sum by (controller, cluster, region) (max without (prometheus_replica) (rate(backend_controller_reconcile_total{namespace="aro-hcp"}[10m]))) - (sum by (controller, cluster, region) (max without (prometheus_replica) (rate(backend_controller_reconcile_cooldown_skips_total{namespace="aro-hcp"}[10m]))) or (sum by (controller, cluster, region) (max without (prometheus_replica) (rate(backend_controller_reconcile_total{namespace="aro-hcp"}[10m]))) * 0))), 0)) > 0.5
+    conditions:
+      - expression: (sum by (controller, cluster, region) (max without (prometheus_replica) (rate(backend_controller_reconcile_errors_total{namespace="aro-hcp"}[10m]))) / clamp_min((sum by (controller, cluster, region) (max without (prometheus_replica) (rate(backend_controller_reconcile_total{namespace="aro-hcp"}[10m]))) - (sum by (controller, cluster, region) (max without (prometheus_replica) (rate(backend_controller_reconcile_cooldown_skips_total{namespace="aro-hcp"}[10m]))) or (sum by (controller, cluster, region) (max without (prometheus_replica) (rate(backend_controller_reconcile_total{namespace="aro-hcp"}[10m]))) * 0))), 0)) > 0.5
+        path: root
+        queries:
+          - expression: sum by (controller, cluster, region) (max without (prometheus_replica) (rate(backend_controller_reconcile_errors_total{namespace="aro-hcp"}[10m]))) / clamp_min((sum by (controller, cluster, region) (max without (prometheus_replica) (rate(backend_controller_reconcile_total{namespace="aro-hcp"}[10m]))) - (sum by (controller, cluster, region) (max without (prometheus_replica) (rate(backend_controller_reconcile_cooldown_skips_total{namespace="aro-hcp"}[10m]))) or (sum by (controller, cluster, region) (max without (prometheus_replica) (rate(backend_controller_reconcile_total{namespace="aro-hcp"}[10m]))) * 0))), 0)
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 0.5
         unsupported: ""
 - source: dev-infrastructure/modules/metrics/rules/generatedDevServicesPrometheusAlertingRules.bicep
   group: backend-retryhotloop

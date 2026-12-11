@@ -75,7 +75,7 @@ func TestChildWatchOwnerMappingAndDelete(t *testing.T) {
 		t.Run(owner, func(t *testing.T) {
 			id := metadataapi.Must(azcorearm.ParseResourceID(owner))
 			child := metadataapi.Must(azcorearm.ParseResourceID(owner + "/applyDesires/desired"))
-			c := NewGenericWatchingController("child-test", id.ResourceType, &stringSyncer{cooldown: neverAllowCooldown{}}, nil)
+			c := NewGenericWatchingController("child-test", id.ResourceType, &stringSyncer{cooldown: neverAllowCooldown{}}, nil, nil)
 			t.Cleanup(c.queue.ShutDown)
 			// Register both deep and direct types so maxDepth, rather than the
 			// interest filter alone, must reject a grandchild.
