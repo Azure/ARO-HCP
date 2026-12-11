@@ -47,7 +47,6 @@ change set on the bundle branch and writes the bundle card and JSON report.`,
 // runRelease executes the release lifecycle: Validate, Complete, then Run.
 func runRelease(cmd *cobra.Command, opts *RawReleaseOptions) error {
 	opts.out = cmd.OutOrStdout()
-	opts.err = cmd.ErrOrStderr()
 	validated, err := opts.Validate(cmd.Context())
 	if err != nil {
 		return fmt.Errorf("validate release options: %w", err)
