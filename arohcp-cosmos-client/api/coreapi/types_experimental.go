@@ -64,6 +64,20 @@ type ExperimentalFeatures struct {
 	// "Enabled".
 	// Written by: Frontend PUT/PATCH Cluster (admission)
 	BackupScheduleOverride BackupScheduleState `json:"backupScheduleOverride,omitempty"`
+
+	// AutoNode stores the provisioning mode selected at cluster creation.
+	// API 2027-02-01 accepts properties.autoNode.mode. Enabled stores Karpenter.
+	// The default is empty. Updates retain the stored mode.
+	// Written by: Frontend PUT/PATCH Cluster (admission)
+	AutoNode AutoNodeMode `json:"autoNode,omitempty"`
+}
+
+// IsAutoNodeEnabled reports whether the features select the AutoNode mode.
+// It is nil-safe, so callers can check a features pointer without a guard.
+// It only reads the persisted request mode. It grants no identity and
+// enables no controller. Every caller decides what the mode controls.
+func (features *ExperimentalFeatures) IsAutoNodeEnabled() bool {
+	return features != nil && features.AutoNode == AutoNodeKarpenter
 }
 
 // ZStreamUpdatePolicy controls how automatic z-stream updates are assigned.
@@ -85,4 +99,12 @@ type ControlPlanePodSizing string
 const (
 	DefaultControlPlanePodSizing ControlPlanePodSizing = ""
 	MinimalControlPlanePodSizing ControlPlanePodSizing = "Minimal"
+)
+
+// AutoNodeMode controls whether dynamic node provisioning is enabled for a cluster.
+type AutoNodeMode string
+
+const (
+	DefaultAutoNodeMode AutoNodeMode = ""
+	AutoNodeKarpenter   AutoNodeMode = "Karpenter"
 )

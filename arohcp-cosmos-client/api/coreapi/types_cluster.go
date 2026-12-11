@@ -411,6 +411,16 @@ func NewDefaultCluster(resourceID *azcorearm.ResourceID, azureLocation string) *
 	}
 }
 
+// IsAutoNodeEnabled reports whether the cluster requested AutoNode at creation.
+//
+// The method stays on this shared type by design. It only reads the persisted
+// request mode, as HasRegisteredFeature and IsTerminal read other persisted
+// values. It grants no identity and enables no controller. Every caller
+// decides what the mode controls.
+func (cluster *Cluster) IsAutoNodeEnabled() bool {
+	return cluster.ServiceProviderProperties.ExperimentalFeatures.IsAutoNodeEnabled()
+}
+
 // EnsureDefaults fills in default values for fields that may be absent in
 // Cosmos documents created before the field was introduced, or on the create
 // and preflight paths where the internal type is constructed from external input.

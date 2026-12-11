@@ -147,8 +147,13 @@ func toSPExperimentalFeatures(oldObj *coreapi.ClusterServiceProviderProperties) 
 func mutateClusterExperimentalFeatures(_ context.Context, admissionContext *ClusterAdmissionContext, op operation.Operation, _ *field.Path, newObj, oldObj *coreapi.ExperimentalFeatures) field.ErrorList {
 	subscription := admissionContext.Subscription
 	if subscription == nil || !subscription.HasRegisteredFeature(metadataapi.FeatureExperimentalReleaseFeatures) {
-		*newObj = coreapi.ExperimentalFeatures{}
-		return nil
+		// AutoNode is the only experimental feature with a typed request
+		// field. Without the AFEC, a typed enable request must fail, not
+		// silently no-op. Updates keep the stored mode.
+		var cleared coreapi.ExperimentalFeatures
+		errs := mutateClusterAutoNode(op, false, newObj.AutoNode, oldObj, &cleared.AutoNode)
+		*newObj = cleared
+		return errs
 	}
 
 	var tags map[string]string
@@ -210,6 +215,8 @@ func mutateClusterExperimentalFeatures(_ context.Context, admissionContext *Clus
 			fmt.Sprintf("must be %q or empty", coreapi.MinimalControlPlanePodSizing),
 		))
 	}
+
+	errs = append(errs, mutateClusterAutoNode(op, true, newObj.AutoNode, oldObj, &experimentalFeatures.AutoNode)...)
 
 	cpoImageValue := lookupTag(tags, metadataapi.TagClusterCPOImageOverride)
 	if cpoImageValue != "" {
@@ -274,6 +281,25 @@ func mutateClusterExperimentalFeatures(_ context.Context, admissionContext *Clus
 
 	*newObj = experimentalFeatures
 	return errs
+}
+
+// mutateClusterAutoNode checks registration and retains the stored mode on updates.
+func mutateClusterAutoNode(op operation.Operation, registered bool, requested coreapi.AutoNodeMode, oldObj *coreapi.ExperimentalFeatures, mode *coreapi.AutoNodeMode) field.ErrorList {
+	if op.Type == operation.Update && oldObj != nil {
+		*mode = oldObj.AutoNode
+	}
+	if requested != coreapi.AutoNodeKarpenter || requested == *mode {
+		return nil
+	}
+	modePath := field.NewPath("properties", "autoNode", "mode")
+	if !registered {
+		return field.ErrorList{field.Forbidden(modePath, "AutoNode requires the ExperimentalReleaseFeatures feature")}
+	}
+	if op.Type == operation.Update {
+		return field.ErrorList{field.Invalid(modePath, string(requested), "AutoNode cannot be changed after cluster creation")}
+	}
+	*mode = requested
+	return nil
 }
 
 // lookupTag returns the value for the given tag key using case-insensitive
