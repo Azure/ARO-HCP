@@ -1,0 +1,59 @@
+// Copyright 2026 Microsoft Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package stuckhostedclusterdeletion
+
+import (
+	"strings"
+	"time"
+
+	"github.com/Azure/ARO-HCP/backend/pkg/controllers/controllerconfig"
+)
+
+// Default dwell for reporting eligibility.
+const (
+	// defaultMinimumDwell is a chosen initial policy, not evidence of safety.
+	// It is set to be comfortably longer than a healthy HostedCluster teardown
+	// (minutes), not tuned to the observed orphan population, which is far
+	// older.
+	defaultMinimumDwell = time.Hour
+)
+
+func registerStuckHostedClusterDeletionController() controllerconfig.ControllerRegistration {
+	return controllerconfig.ControllerRegistration{
+		Workers: 1,
+		// Wait for the union informer before interpreting ReadDesire observations.
+		Instantiate: controllerconfig.WithCacheSyncs(instantiateStuckHostedClusterDeletionController, true),
+	}
+}
+
+func instantiateStuckHostedClusterDeletionController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
+	_, readDesireLister := controllerContext.UnionKubeApplierInformers.ReadDesires()
+	return NewStuckHostedClusterDeletionController(
+		controllerContext.FleetDBClient,
+		controllerContext.ResourcesDBClient,
+		controllerContext.KubeApplierDBClients,
+		readDesireLister,
+		controllerContext.FleetInformers,
+		Config{
+			MinimumDwell:  defaultMinimumDwell,
+			EnvIdentifier: controllerContext.MaestroSourceEnvironmentIdentifier,
+		},
+	), nil
+}
+
+// Register adds this package's controllers to the backend registry.
+func Register(registry map[string]controllerconfig.ControllerRegistration) {
+	registry[strings.ToLower(StuckHostedClusterDeletionControllerName)] = registerStuckHostedClusterDeletionController()
+}
