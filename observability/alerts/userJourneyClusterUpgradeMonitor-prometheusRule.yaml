@@ -24,13 +24,10 @@ spec:
   # complete. The complete alert may therefore fire for 4.19 clusters due to missing
   # data plane configuration rather than control plane failure.
   #
-  # Failed clusters with an accepted, deleting, or failed delete operation are excluded.
-  # Excluding only phase="deleting" let the alert resolve during every delete retry on a
-  # cluster stuck in deletion and re-fire when the retry failed. The phases are an allowlist
-  # so a new operation phase keeps alerting. The delete must also have started at or after
-  # the cluster's created time, because the delete operation series stays for the 7-day TTL
-  # and an older delete can belong to a previous cluster recreated with the same name. The
-  # max by collapses the old and new phase series that briefly overlap after a phase change.
+  # Clusters being deleted are excluded through hosted_control_plane_upgrade:cluster_deleting:info
+  # (userJourneyClusterUpgrade-recordingRule.yaml), which also covers failed clusters with a
+  # delete operation in flight. Excluding only phase="deleting" let the alert resolve during
+  # every delete retry on a cluster stuck in deletion and re-fire when the retry failed.
   - name: rp-user-journey-cluster-upgrade-monitor-rules
     rules:
     - alert: userJourneyClusterUpgradeStuckInDesired
@@ -39,17 +36,7 @@ spec:
           hosted_control_plane_upgrade:duration_in_desired:seconds > 1200
         )
         unless on (cluster, resource_id) (
-          backend_cluster_provision_state{phase="deleting"} == 1
-          or
-          (
-            backend_cluster_provision_state{phase="failed"} == 1
-            and on (cluster, resource_id)
-            (
-              max by (cluster, resource_id) (backend_resource_operation_start_time_seconds{operation_type="delete", phase=~"accepted|deleting|failed"})
-              >= on (cluster, resource_id)
-              max by (cluster, resource_id) (backend_cluster_created_time_seconds)
-            )
-          )
+          hosted_control_plane_upgrade:cluster_deleting:info == 1
         )
       for: 5m
       labels:
@@ -69,17 +56,7 @@ spec:
           hosted_control_plane_upgrade:duration_in_progress:seconds > 1800
         )
         unless on (cluster, resource_id) (
-          backend_cluster_provision_state{phase="deleting"} == 1
-          or
-          (
-            backend_cluster_provision_state{phase="failed"} == 1
-            and on (cluster, resource_id)
-            (
-              max by (cluster, resource_id) (backend_resource_operation_start_time_seconds{operation_type="delete", phase=~"accepted|deleting|failed"})
-              >= on (cluster, resource_id)
-              max by (cluster, resource_id) (backend_cluster_created_time_seconds)
-            )
-          )
+          hosted_control_plane_upgrade:cluster_deleting:info == 1
         )
       for: 5m
       labels:
