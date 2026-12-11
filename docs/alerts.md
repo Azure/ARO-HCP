@@ -81,19 +81,46 @@ selectors in the [rule file](../backend/alerts/backend-prometheusRule.yaml) and 
 If your alert relies on a metric that *does not yet exist in production*, land
 the metric in its own PR first, separately from the alert rule.
 
-**Why:** INT and Stage environments often lack sufficient data volume to validate alert thresholds. The
+**Why:** INT and Stage environments often lack sufficient data volume to validate alert thresholds. The
 [Alert Verification Guide](./alert-verification.md) and [alert-tester](https://github.com/mmazur/alert-tester) let you tune an alert against real PROD data - but only if the metric is already emitting there.
 
 **Workflow:**
 
 1. **Metric PR** - Introduce the new metric and merge it. Wait for it to deploy to PROD and
-   accumulate data (typically a day or more, depending on the signal).
+   accumulate data (typically a day or more, depending on the signal).
 2. **Alert PR** - Once the metric is present in PROD, author your alert rule,
-   verify it with [alert-tester](https://github.com/mmazur/alert-tester), and open a
-   separate PR.
+   verify it with [alert-tester](https://github.com/mmazur/alert-tester), and open a
+   separate PR.
 
 Keeping the metric and the alert in separate PRs ensures an untested alert is
 never deployed to production alongside the metric it depends on.
+
+CI enforces the split: `make -C observability alerts`, which the `observability-prometheus` presubmit
+runs, first runs `verify-alert-metrics`. It fails when an alert that is new, or whose `expr`
+changed, uses a recording rule (`record:` in rule YAML or hand-written Bicep), a Go metric (a
+quoted metric-like string in a `*.go` file) or a kube-state-metrics custom resource metric that
+the same PR adds. It also fails when an existing recording rule that an alert uses is changed to
+use such a name:
+
+```text
+ERROR: alert "FrontendFooErrorsHigh" (observability/alerts/frontend-prometheusRule.yaml)
+       uses "frontend:foo_errors:rate5m", which is added in this same PR
+       (observability/recording-rules/frontend-slo-recordingRule.yaml:42).
+
+Please split this PR: add the metric/recording rule first, let it be promoted to PROD, then add the alert in a follow-up PR.
+```
+
+The check compares with the PR base commit, so it proves that the metric landed on the base branch
+in an earlier PR - not that it is deployed to PROD yet. Waiting for the PROD rollout to accumulate
+data before opening the alert PR remains the author's responsibility.
+
+Alert-only and metric-only PRs pass, as do names that already exist on the base branch and metrics
+the check cannot see (for example Go names assembled from `Namespace`/`Subsystem`). Promtool test
+files, testdata fixtures and recording rules regenerated wholesale from upstream
+(`kubernetesControlPlane-prometheusRule*`) do not take part in the check. Locally it compares your
+commits with `git merge-base HEAD origin/main`; set `BASE_REF` to use another base, which is also
+resolved to its merge base with HEAD.
+
 ### 1. Create the rule file
 
 Create `<service>/alerts/<service>-prometheusRule.yaml` following the `PrometheusRule` CRD format:
@@ -134,7 +161,7 @@ spec:
 | `labels.severity` | One of `2`, `2.5`, `3`, `4` (canonical, the IcM Sev number); `critical`, `warning`, `info` accepted but deprecated |
 | `annotations.summary` | Short title -- becomes the IcM incident title |
 | `annotations.description` | Detailed explanation, can use `{{ $labels.X }}` and `{{ $value }}` |
-| `annotations.runbook_url` | Link to the troubleshooting guide for this alert |
+| `annotations.runbook_url` | Link to the troubleshooting guide for the alert |
 | `for` | (Optional) How long the condition must hold before firing (e.g. `5m`, `10m`). Defaults to the group's evaluation interval. |
 
 #### Severity mapping
@@ -168,7 +195,7 @@ The generator automatically sets a `correlationId` annotation on every alert unl
 
 IcM uses the correlation ID to group alerts into incidents. Alerts with the same correlation ID on the same cluster are merged into a single incident. Different alert names or different clusters produce separate incidents.
 
-This means that all firings of the same alert on the same cluster are grouped together. For example, if `BackendControllerQueueDepthHigh` fires for two different workqueues on the same cluster, they become one incident. The specific workqueue name is still visible in the alert `description`.
+This means that all firings of the same alert on the same cluster are grouped together. For example, if `BackendControllerQueueDepthHigh` fires for two different workqueues on the same cluster, they become one incident. The specific workqueue name is still visible in the alert's `description`.
 
 This default is intentional: fine-grained correlation IDs (per-pod, per-queue, etc.) were found to cause excessive incident fragmentation. If you need to distinguish between instances in the incident, include the relevant labels in the `description` annotation where they are visible to the responder.
 
@@ -185,7 +212,7 @@ annotations:
   correlationId: "hostedcluster-KubeAPIServer-ErrorBudgetBurn/{{ $labels.cluster }}/{{ $labels._id }}"
 ```
 
-Use this sparingly — only when distinct instances genuinely need independent incident tracking (e.g. different hosted clusters on the same management cluster).
+Use this sparingly — only when distinct instances genuinely need independent incident tracking (e.g. different hosted clusters on one management cluster).
 
 ### 2. Write tests
 
@@ -280,11 +307,10 @@ underlay_clusters{cluster="<cluster-name>", source="bicep"} = 1
 The module is instantiated from each cluster's own template -- `svc-cluster.bicep` for the
 service cluster and `mgmt-cluster.bicep` for each management cluster -- using that deployment's
 `aksClusterName`. Because management clusters are deployed once per EV2 stamp, each stamp emits
-its own series, and tearing a stamp down removes only that stamp's entry. The cluster name is
-the same value that sets the cluster's Prometheus `cluster` external label
+its own series, and tearing a stamp down removes only that stamp's entry. The cluster name is the
+same value that sets the cluster's Prometheus `cluster` external label
 (`observability/prometheus/values-{svc,mgmt}.yaml`), so the inventory lines up exactly with the
-`cluster` label on real metrics. The `source="bicep"` label marks the series as
-deploy-time-declared inventory, distinct from anything a cluster reports about itself; the series
+`cluster` label on real metrics. The `source="bicep"` label marks the series as deploy-time-declared inventory, distinct from anything a cluster reports about itself; the series
 is evaluated independently of whether the cluster is actually reachable.
 
 ### Alerting on absent clusters
@@ -292,9 +318,9 @@ is evaluated independently of whether the cluster is actually reachable.
 Alerts that watch a per-cluster signal (e.g. `up`) can only fire for clusters that are
 **still reporting**. A cluster that has gone completely absent -- its Prometheus stopped
 remote-writing, or the cluster was never provisioned -- produces no series at all, so there is
-nothing for the alert to evaluate and nothing fires. PromQL `absent()` does not solve this on
-its own: the synthetic series it returns carries only the labels written literally in the
-selector, so it has no `cluster` label to key an incident on. This is why the tier configs
+nothing for the alert to evaluate and nothing fires. PromQL `absent()` does not solve this on its
+own: the synthetic series it returns carries only the labels written literally in the selector,
+so it has no `cluster` label to key an incident on. This is why the tier configs
 rewrite `absent(up{job="..."} == 1)` into `count by (cluster) (up{job="..."} == 1) == 0` via
 `regexOutputReplacements` (see `observability/alerts-sre-hcps.yaml` and
 `observability/alerts-msft-services.yaml`) -- but that still only covers clusters whose `up` is
