@@ -12,7 +12,7 @@ Azure Managed Prometheus is enabled through the `aks-cluster-base.bicep` module 
 
 **Azure Managed Prometheus Configuration:**
 - Configured via `ama-metrics-settings-configmap` in the `kube-system` namespace
-- **Scrape Interval**: 30 seconds for all targets  
+- **Scrape Interval**: 30 seconds for all targets
 - **Built-in Targets Enabled**: kubelet, coredns, cadvisor, kubeproxy, apiserver, nodeexporter, control plane components (etcd, scheduler, controller-manager), and network observability (Retina, Hubble, Cilium)
 - **Disabled Targets**: kube-state-metrics (handled by self-managed Prometheus), Windows exporters
 - **Metadata Collection**: Supports custom `metricLabelsAllowlist` and `metricAnnotationsAllowList` via Bicep parameters
@@ -37,7 +37,7 @@ Self-managed Prometheus implements namespace-based routing to two Azure Monitor 
    - Handles infrastructure services, applications, and general cluster metrics
 
 2. **HCP Monitoring Workspace** (`prometheusSpec.hcpRemoteWriteUrl`):
-   - Receives metrics **only from** namespaces matching `^ocm-<environment>.*`  
+   - Receives metrics **only from** namespaces matching `^ocm-<environment>.*`
    - Handles Hosted Control Plane specific metrics (OCM-related components)
 
 **Deployment:**
@@ -67,9 +67,16 @@ To enable this, the `prometheus` namespace in the **management cluster** include
 
 Each **Hosted Control Plane** will have multiple `ServiceMonitor` and `PodMonitor` resources for core control plane components such as **etcd**, **kube-apiserver**, and others.  These monitors define how Prometheus should scrape metrics from each component, including details like the endpoint, port, and **TLS configuration**.  TLS settings in the monitors reference Kubernetes **Secrets** stored in the **hosted cluster namespace**. These secrets contain the certificates required to establish secure connections to the metrics endpoints.  The Prometheus server, running in the **management cluster**, has access to these secrets and uses them to configure TLS connections when scraping the Hosted Control Plane component metrics.
 
-### HCP Worker Node Metrics
+### HCP Worker Node and Karpenter Resource Metrics
 
-HCP worker nodes are only visible to the HCP's own API server, not the management cluster's. To monitor their health, the mgmt-agent deploys a [kube-state-metrics](https://github.com/kubernetes/kube-state-metrics) instance per HCP that scrapes node metrics directly from the HCP API server. These metrics are routed to the HCP Monitoring Workspace via the existing namespace-based remote write filter.
+HCP worker nodes and guest-cluster Karpenter resources are only visible to the HCP's own API server, not the management cluster's. To monitor their health, the mgmt-agent deploys a [kube-state-metrics](https://github.com/kubernetes/kube-state-metrics) instance per HCP that scrapes the HCP API server directly. These metrics are routed to the HCP Monitoring Workspace via the existing namespace-based remote write filter.
+
+In addition to Node metrics, the per-HCP KSM exports bounded state for Karpenter `NodePool`, `NodeClaim`, and `OpenShiftAzureNodeClass` resources:
+
+- Condition metrics carry `lastTransitionTime` as their value, so dashboards can show how long each condition has held without another metric series.
+- The ServiceMonitor drops conditions with `status=True` at ingestion. The only exception is NodeClaim `InstanceTerminating=True`, which marks deletion that stays in progress for too long.
+- NodeClaim metric labels carry only the claim name, condition, status, and reason. Provider IDs, node identities, and resource labels are not exported.
+- `False` and `Unknown` conditions can be transient during normal provisioning or deletion. Use the condition duration, not the status alone, to find stuck resources.
 
 See [`mgmt-agent/pkg/controller/ksmhcp/README.md`](../mgmt-agent/pkg/controller/ksmhcp/README.md) for implementation details.
 
@@ -83,7 +90,7 @@ ARO-HCP implements two Azure Monitor Workspace to separate metrics based on thei
 - **Scope**: Infrastructure services, applications, and general cluster metrics
 - **Sources**: Azure Managed Prometheus (infrastructure) + Self-managed Prometheus (applications)
 - **Namespace Filter**: All namespaces **except** `ocm-<environment>.*`
-- **Data Flow**: 
+- **Data Flow**:
   - Azure Managed Prometheus → Direct ingestion
   - Self-managed Prometheus → Remote write with namespace filtering
 

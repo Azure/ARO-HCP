@@ -32,7 +32,133 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/Azure/ARO-HCP/test/util/framework"
 )
+
+func TestServingPodPoolObservation(t *testing.T) {
+	const poolName = "autonode-e2e"
+	const nodeName = "aks-autonode-e2e-82psc"
+
+	readyPoolNode := func() *corev1.Node {
+		return &corev1.Node{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:   nodeName,
+				UID:    "uid-1",
+				Labels: map[string]string{framework.KarpenterNodePoolLabel: poolName},
+			},
+			Spec: corev1.NodeSpec{ProviderID: "azure:///subscriptions/test/virtualMachines/" + nodeName},
+			Status: corev1.NodeStatus{
+				Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
+			},
+		}
+	}
+
+	for _, tc := range []struct {
+		name      string
+		body      string
+		phase     corev1.PodPhase
+		count     int
+		noBinding bool
+		noNode    bool
+		node      *corev1.Node
+		permanent bool
+		wantError string
+	}{
+		{name: "response names the running pod on a pool node", body: "pod-0\n", phase: corev1.PodRunning, count: 1, node: readyPoolNode()},
+		{name: "a second pool node is as valid as the first", body: "pod-0", phase: corev1.PodRunning, count: 1, node: func() *corev1.Node {
+			node := readyPoolNode()
+			node.Name = "aks-autonode-e2e-lgbmg"
+			node.Spec.ProviderID = "azure:///subscriptions/test/virtualMachines/" + node.Name
+			return node
+		}()},
+		{name: "body from a different responder is not accepted", body: "other-9", phase: corev1.PodRunning, count: 1, node: readyPoolNode(),
+			wantError: `does not name the only serving pod`},
+		{name: "ambiguous pod set is not accepted", body: "pod-0", phase: corev1.PodRunning, count: 2, node: readyPoolNode(),
+			wantError: "got 2"},
+		{name: "no serving pod yet", body: "pod-0", phase: corev1.PodRunning, count: 0, node: readyPoolNode(),
+			wantError: "got 0"},
+		{name: "pending pod is not accepted", body: "pod-0", phase: corev1.PodPending, count: 1, node: readyPoolNode(),
+			wantError: `is in phase "Pending", not Running`},
+		{name: "unbound pod is not accepted", body: "pod-0", phase: corev1.PodRunning, count: 1, noBinding: true, node: readyPoolNode(),
+			wantError: "no node binding"},
+		{name: "missing bound node is retried", body: "pod-0", phase: corev1.PodRunning, count: 1, noNode: true,
+			wantError: "does not exist"},
+		{name: "terminating node is retried", body: "pod-0", phase: corev1.PodRunning, count: 1, node: func() *corev1.Node {
+			node := readyPoolNode()
+			now := metav1.Now()
+			node.DeletionTimestamp = &now
+			return node
+		}(), wantError: "terminating"},
+		{name: "pod outside the pool fails permanently", body: "pod-0", phase: corev1.PodRunning, count: 1, node: func() *corev1.Node {
+			node := readyPoolNode()
+			node.Labels = map[string]string{framework.KarpenterNodePoolLabel: "some-other-pool"}
+			return node
+		}(), permanent: true, wantError: `expected a node of Karpenter NodePool "autonode-e2e"`},
+		{name: "unlabeled node fails permanently", body: "pod-0", phase: corev1.PodRunning, count: 1, node: func() *corev1.Node {
+			node := readyPoolNode()
+			node.Labels = nil
+			return node
+		}(), permanent: true, wantError: `expected a node of Karpenter NodePool "autonode-e2e"`},
+		{name: "unready node is retried", body: "pod-0", phase: corev1.PodRunning, count: 1, node: func() *corev1.Node {
+			node := readyPoolNode()
+			node.Status.Conditions[0].Status = corev1.ConditionFalse
+			return node
+		}(), wantError: "not Ready+schedulable"},
+		{name: "unlinked node is retried", body: "pod-0", phase: corev1.PodRunning, count: 1, node: func() *corev1.Node {
+			node := readyPoolNode()
+			node.Spec.ProviderID = ""
+			return node
+		}(), wantError: "Spec.ProviderID is still empty"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			binding := nodeName
+			node := tc.node
+			if tc.noNode {
+				node = nil
+			}
+			if node != nil {
+				binding = node.Name
+			}
+			if tc.noBinding {
+				binding = ""
+			}
+			objects := []runtime.Object{}
+			if node != nil {
+				objects = append(objects, node)
+			}
+			for i := range tc.count {
+				objects = append(objects, &corev1.Pod{
+					ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("pod-%d", i), Namespace: "app", Labels: map[string]string{"app": "agnhost"}},
+					Spec:       corev1.PodSpec{NodeName: binding},
+					Status:     corev1.PodStatus{Phase: tc.phase},
+				})
+			}
+			pool := &servingPodPool{nodePoolName: poolName}
+			satisfied, err := pool.observe(t.Context(), fake.NewClientset(objects...), "app", tc.body)
+			if tc.wantError == "" {
+				require.NoError(t, err, "a pool node with a matching response must satisfy the observation")
+				require.True(t, satisfied, "the observation must report satisfaction without an error")
+				require.Equal(t, "pod-0", pool.observedPodName, "the observed pod name must be recorded for logging")
+				require.NotEmpty(t, pool.observedNodeName, "the observed node name must be recorded for logging")
+				require.NotEmpty(t, pool.observedProviderID, "the observed provider ID must be recorded for logging")
+				return
+			}
+			require.ErrorContains(t, err, tc.wantError, "the failure must name the missing pool condition")
+			var permanent permanentObservationError
+			if tc.permanent {
+				require.ErrorAs(t, err, &permanent, "a response from outside the pool must fail the verifier instead of retrying")
+			} else {
+				require.NotErrorAs(t, err, &permanent, "a transient condition must stay retryable")
+			}
+		})
+	}
+}
 
 func TestVerifyDefaultIngressCertificate(test *testing.T) {
 	for _, testCase := range []struct {
@@ -226,7 +352,7 @@ func TestWaitForRouteReachability_ImmediateSuccess(t *testing.T) {
 		}),
 	}
 
-	err := waitForRouteReachability(context.Background(), client, "https://example.com", 5*time.Second, "test")
+	err := waitForRouteReachability(context.Background(), client, "https://example.com", 5*time.Second, "test", nil)
 	if err != nil {
 		t.Fatalf("expected success, got: %v", err)
 	}
@@ -254,7 +380,7 @@ func TestWaitForRouteReachability_SuccessAfterNon200(t *testing.T) {
 		}),
 	}
 
-	err := waitForRouteReachability(context.Background(), client, "https://example.com", 5*time.Second, "test")
+	err := waitForRouteReachability(context.Background(), client, "https://example.com", 5*time.Second, "test", nil)
 	if err != nil {
 		t.Fatalf("expected success after retries, got: %v", err)
 	}
@@ -276,7 +402,7 @@ func TestWaitForRouteReachability_DNSErrorClassification(t *testing.T) {
 		}),
 	}
 
-	err := waitForRouteReachability(context.Background(), client, "https://test.example.com", 5*time.Second, "test")
+	err := waitForRouteReachability(context.Background(), client, "https://test.example.com", 5*time.Second, "test", nil)
 	if err != nil {
 		t.Fatalf("expected success after DNS retries, got: %v", err)
 	}
@@ -302,7 +428,7 @@ func TestWaitForRouteReachability_DNSErrorThenNonDNSError(t *testing.T) {
 		}),
 	}
 
-	err := waitForRouteReachability(context.Background(), client, "https://test.example.com", 5*time.Second, "test")
+	err := waitForRouteReachability(context.Background(), client, "https://test.example.com", 5*time.Second, "test", nil)
 	if err != nil {
 		t.Fatalf("expected success, got: %v", err)
 	}
@@ -328,7 +454,7 @@ func TestWaitForRouteReachability_TimeoutReturnsLastError(t *testing.T) {
 		}),
 	}
 
-	err := waitForRouteReachability(context.Background(), client, "https://example.com", 100*time.Millisecond, "test")
+	err := waitForRouteReachability(context.Background(), client, "https://example.com", 100*time.Millisecond, "test", nil)
 	if err == nil {
 		t.Fatal("expected timeout error, got nil")
 	}
@@ -348,7 +474,7 @@ func TestWaitForRouteReachability_DNSTimeoutReturnsLastError(t *testing.T) {
 		}),
 	}
 
-	err := waitForRouteReachability(context.Background(), client, "https://test.example.com", 100*time.Millisecond, "test")
+	err := waitForRouteReachability(context.Background(), client, "https://test.example.com", 100*time.Millisecond, "test", nil)
 	if err == nil {
 		t.Fatal("expected timeout error, got nil")
 	}

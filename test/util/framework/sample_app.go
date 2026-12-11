@@ -21,8 +21,6 @@ import (
 	"strings"
 	"time"
 
-	"go.yaml.in/yaml/v2"
-
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -81,22 +79,9 @@ func DeploySampleApp(ctx context.Context, adminRESTConfig *rest.Config, nodeSele
 	}
 
 	if len(nodeSelector) > 0 && nodeSelector[0] != nil {
-		var deploymentMap map[string]any
-		if err := yaml.Unmarshal(deploymentYAML, &deploymentMap); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal deployment YAML: %w", err)
-		}
-
-		if spec, ok := deploymentMap["spec"].(map[string]any); ok {
-			if template, ok := spec["template"].(map[string]any); ok {
-				if templateSpec, ok := template["spec"].(map[string]any); ok {
-					templateSpec["nodeSelector"] = nodeSelector[0]
-				}
-			}
-		}
-
-		deploymentYAML, err = yaml.Marshal(deploymentMap)
+		deploymentYAML, err = injectNodeSelector(deploymentYAML, nodeSelector[0])
 		if err != nil {
-			return nil, fmt.Errorf("failed to marshal modified deployment: %w", err)
+			return nil, err
 		}
 	}
 
@@ -154,6 +139,31 @@ func DeploySampleApp(ctx context.Context, adminRESTConfig *rest.Config, nodeSele
 		Namespace: nsName,
 		RouteHost: host,
 	}, nil
+}
+
+// injectNodeSelector adds a nodeSelector to a Deployment YAML's pod template.
+// It rejects a manifest without the spec.template.spec path, so a fixture
+// change cannot silently drop the selector again.
+func injectNodeSelector(deploymentYAML []byte, nodeSelector map[string]string) ([]byte, error) {
+	var deploymentMap map[string]any
+	if err := sigyaml.Unmarshal(deploymentYAML, &deploymentMap); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal deployment YAML: %w", err)
+	}
+	// NestedFieldNoCopy returns the actual nested map, not a copy, so the
+	// selector assignment below mutates deploymentMap.
+	templateSpecValue, found, err := unstructured.NestedFieldNoCopy(deploymentMap, "spec", "template", "spec")
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the deployment pod template: %w", err)
+	}
+	if !found {
+		return nil, fmt.Errorf("deployment YAML has no spec.template.spec path to carry a nodeSelector")
+	}
+	templateSpec, ok := templateSpecValue.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("deployment pod template spec is not a map")
+	}
+	templateSpec["nodeSelector"] = nodeSelector
+	return sigyaml.Marshal(deploymentMap)
 }
 
 // SampleAppManifests returns the serving app's Deployment, Service, and Route

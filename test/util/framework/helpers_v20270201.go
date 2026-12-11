@@ -25,6 +25,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/davecgh/go-spew/spew"
@@ -78,6 +79,7 @@ type ClusterParams20270201 struct {
 	CryptoRestrictions               *hcpsdk20270201.CryptoRestrictions
 	ContainerRegistryManagedIdentity *string
 	Tags                             map[string]*string
+	AutoNodeMode                     *hcpsdk20270201.AutoNodeMode
 }
 
 type NodePoolParams20270201 struct {
@@ -105,9 +107,14 @@ type NodePoolParams20270201 struct {
 // --- Functions from deployment_params.go ---
 
 func NewDefaultClusterParams20270201() ClusterParams20270201 {
+	return NewClusterParams20270201WithVersion(DefaultOpenshiftControlPlaneVersionId())
+}
+
+// NewClusterParams20270201WithVersion uses the caller's version without resolving a default.
+func NewClusterParams20270201WithVersion(version string) ClusterParams20270201 {
 	params := ClusterParams20270201{
 		DisableSwift:       true,
-		OpenshiftVersionId: DefaultOpenshiftControlPlaneVersionId(),
+		OpenshiftVersionId: version,
 		Network: NetworkConfig{
 			NetworkType: "OVNKubernetes",
 			PodCIDR:     DefaultPodCIDR,
@@ -135,9 +142,15 @@ func NewDefaultClusterParams20270201() ClusterParams20270201 {
 }
 
 func NewDefaultNodePoolParams20270201() NodePoolParams20270201 {
+	params := NewNodePoolParams20270201WithoutVersion()
+	params.OpenshiftVersionId = DefaultOpenshiftNodePoolVersionId()
+	return params
+}
+
+// NewNodePoolParams20270201WithoutVersion leaves the version empty for callers that read it from the guest.
+func NewNodePoolParams20270201WithoutVersion() NodePoolParams20270201 {
 	return NodePoolParams20270201{
-		OpenshiftVersionId: DefaultOpenshiftNodePoolVersionId(),
-		Replicas:           int32(2),
+		Replicas: int32(2),
 		// VMSize is intentionally left empty: CreateNodePoolFromParam20270201
 		// resolves it via the restriction-aware DefaultWorkerVMSizeSelector at
 		// create time. Set it explicitly to pin a specific size.
@@ -316,10 +329,11 @@ func (tc *perItOrDescribeTestContext) CreateClusterCustomerResources20270201(ctx
 		WithDeploymentName(managedIdentitiesDeploymentName),
 		WithClusterResourceGroup(*resourceGroup.Name),
 		WithParameters(map[string]interface{}{
-			"nsgName":      clusterParams.NsgName,
-			"vnetName":     clusterParams.VnetName,
-			"subnetName":   clusterParams.SubnetName,
-			"keyVaultName": clusterParams.KeyVaultName,
+			"nsgName":        clusterParams.NsgName,
+			"vnetName":       clusterParams.VnetName,
+			"subnetName":     clusterParams.SubnetName,
+			"keyVaultName":   clusterParams.KeyVaultName,
+			"enableAutoNode": clusterParams.autoNodeEnabled(),
 		}),
 	)
 
@@ -509,7 +523,23 @@ func BuildHCPClusterFromParams20270201(
 			ManagedIdentity: parameters.ContainerRegistryManagedIdentity,
 		}
 	}
+	if parameters.AutoNodeMode != nil {
+		cluster.Properties.AutoNode = &hcpsdk20270201.AutoNodeProfile{Mode: parameters.AutoNodeMode}
+	}
 	return cluster, nil
+}
+
+// Either the typed mode or the legacy tag can request the AutoNode identity.
+func (p ClusterParams20270201) autoNodeEnabled() bool {
+	if p.AutoNodeMode != nil && *p.AutoNodeMode == hcpsdk20270201.AutoNodeModeEnabled {
+		return true
+	}
+	for key, value := range p.Tags {
+		if strings.EqualFold(key, metadataapi.TagClusterAutoNode) {
+			return value != nil && *value == string(coreapi.AutoNodeKarpenter)
+		}
+	}
+	return false
 }
 
 func buildKmsEncryptionProfile20270201(parameters ClusterParams20270201) *hcpsdk20270201.KmsEncryptionProfile {
@@ -762,6 +792,28 @@ func GetNodePool20270201(
 }
 
 // --- Functions from per_test_framework.go ---
+
+// apiVersionProbeResourceGroup and apiVersionProbeCluster are names that the
+// probe expects to be absent. The probe needs no real resource.
+const (
+	apiVersionProbeResourceGroup = "aro-hcp-api-probe-does-not-exist"
+	apiVersionProbeCluster       = "aro-hcp-api-probe-does-not-exist"
+)
+
+// IsAPI20270201Deployed probes the v20270201 API with a read-only request.
+//
+// It returns false only when the service states that the API version is not
+// served. A 404 with a known not-found code counts as served. In that case, the
+// service accepted the api-version and reported the missing object. The probe
+// returns all other errors, for example 401, 403 and 500.
+//
+// Do not use IsAPINotDeployedError for this probe. That function matches a bare
+// 404, and a missing resource group also returns 404 when the API version is
+// served.
+func IsAPI20270201Deployed(ctx context.Context, client *hcpsdk20270201.HcpOpenShiftClustersClient) (bool, error) {
+	_, err := client.Get(ctx, apiVersionProbeResourceGroup, apiVersionProbeCluster, nil)
+	return classifyAPIVersionProbeError(err)
+}
 
 func (tc *perItOrDescribeTestContext) Get20270201ClientFactory(ctx context.Context) (*hcpsdk20270201.ClientFactory, error) {
 	tc.contextLock.RLock()

@@ -939,6 +939,15 @@ func TestDataPlaneWorkloadIdentityOIDCFederationSyncer_federatedIdentityCredenti
 	identityB := metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/" + testSubscriptionID + "/resourceGroups/" + testResourceGroupName + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/identity-b"))
 	diskSAs := buildTestDiskCSIDriverServiceAccounts(t)
 	diskCSIFICs := buildTestFICResourceIDs(t, identityA, testDiskCSIOperator, diskSAs)
+	autonodeSAs := buildTestAutoNodeServiceAccounts(t)
+	autonodeFICs := buildTestFICResourceIDs(t, identityA, string(azure.ClusterOperatorIdentifierAutoNode), autonodeSAs)
+	autonodeSubjects := func() []string {
+		out := make([]string, 0, len(autonodeSAs))
+		for _, sa := range autonodeSAs {
+			out = append(out, sa.AsOIDCSubject())
+		}
+		return out
+	}()
 	syncer := &dataPlaneWorkloadIdentityOIDCFederationSyncer{
 		clusterScopedIdentitiesConfig: buildTestDataPlaneOIDCFederationIdentitiesConfig(),
 	}
@@ -988,6 +997,28 @@ func TestDataPlaneWorkloadIdentityOIDCFederationSyncer_federatedIdentityCredenti
 			}),
 			identity:     identityA,
 			operatorName: "not-a-cluster-scoped-operator",
+		},
+		{
+			name: "autonode operator on a disabled cluster returns no credentials",
+			cluster: buildTestClusterWithIdentities(t, testClusterName, nil, map[string]*azcorearm.ResourceID{
+				string(azure.ClusterOperatorIdentifierAutoNode): identityA,
+			}),
+			identity:     identityA,
+			operatorName: string(azure.ClusterOperatorIdentifierAutoNode),
+		},
+		{
+			name: "autonode operator on an enabled cluster returns its credentials",
+			cluster: func() *coreapi.Cluster {
+				cluster := buildTestClusterWithIdentities(t, testClusterName, nil, map[string]*azcorearm.ResourceID{
+					string(azure.ClusterOperatorIdentifierAutoNode): identityA,
+				})
+				cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode = coreapi.AutoNodeKarpenter
+				return cluster
+			}(),
+			identity:     identityA,
+			operatorName: string(azure.ClusterOperatorIdentifierAutoNode),
+			wantIDs:      autonodeFICs,
+			wantSubjects: autonodeSubjects,
 		},
 	}
 

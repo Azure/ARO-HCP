@@ -274,9 +274,17 @@ func testControlPlaneOperatorIdentities() map[string]*arohcpv1alpha1.AzureContro
 	return identities
 }
 
+// testDataPlaneOperatorIdentities mirrors the fixture built by
+// coreapitesting.MinimumValidClusterTestCase, which only supplies an identity for operators
+// supported at the fixture's version: unlike control plane operators, some data plane operators
+// (e.g. autonode) have a MinVersionInclusive above the fixture's default version.
 func testDataPlaneOperatorIdentities() map[string]*arohcpv1alpha1.AzureDataPlaneManagedIdentityBuilder {
+	version := metadataapi.Must(semver.ParseTolerant(coreapitesting.MinimumValidClusterTestCase().CustomerProperties.Version.ID))
 	identities := map[string]*arohcpv1alpha1.AzureDataPlaneManagedIdentityBuilder{}
-	for operatorName := range azure.NewClusterScopedIdentitiesConfig(azure.RoleDefinitionConfigSetNameDev).DataPlaneOperatorsIdentities {
+	for operatorName, identity := range azure.NewClusterScopedIdentitiesConfig(azure.RoleDefinitionConfigSetNameDev).DataPlaneOperatorsIdentities {
+		if !identity.IsSupportedForOpenshiftVersion(&version) {
+			continue
+		}
 		identities[string(operatorName)] = arohcpv1alpha1.NewAzureDataPlaneManagedIdentity().
 			ResourceID(coreapitesting.NewTestOperatorUserAssignedIdentity(string(operatorName) + "-dataplane-identity").String())
 	}
@@ -1633,6 +1641,47 @@ func TestBuildCSCluster(t *testing.T) {
 								),
 							),
 						))),
+		},
+		{
+			name: "CREATE - sets AutoNode when enabled",
+			cluster: &coreapi.Cluster{
+				ServiceProviderProperties: coreapi.ClusterServiceProviderProperties{
+					ExperimentalFeatures: coreapi.ExperimentalFeatures{
+						AutoNode: coreapi.AutoNodeKarpenter,
+					},
+				},
+			},
+			expectedCSCluster: getBaseCSClusterBuilder(false).
+				AutoNode(arohcpv1alpha1.NewClusterAutoNode().Mode(csAutoNodeModeEnabled)),
+		},
+		{
+			name: "CREATE - does not set AutoNode by default",
+			cluster: &coreapi.Cluster{
+				CustomerProperties: coreapi.ClusterCustomerProperties{
+					API: coreapi.CustomerAPIProfile{
+						AuthorizedCIDRs: nil,
+					},
+				},
+			},
+			expectedCSCluster: getBaseCSClusterBuilder(false),
+		},
+		{
+			name: "UPDATE - never sets AutoNode, even when the RP-side flag is enabled",
+			oldClusterServiceCluster: func() *arohcpv1alpha1.Cluster {
+				c, err := arohcpv1alpha1.NewCluster().Build()
+				if err != nil {
+					panic(err)
+				}
+				return c
+			}(),
+			cluster: &coreapi.Cluster{
+				ServiceProviderProperties: coreapi.ClusterServiceProviderProperties{
+					ExperimentalFeatures: coreapi.ExperimentalFeatures{
+						AutoNode: coreapi.AutoNodeKarpenter,
+					},
+				},
+			},
+			expectedCSCluster: getBaseCSClusterBuilder(true),
 		},
 		{
 			name: "UPDATE - sets ACR pull managed identity",

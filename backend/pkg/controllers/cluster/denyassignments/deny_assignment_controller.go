@@ -122,7 +122,7 @@ func (c *clusterDenyAssignmentSyncer) syncDenyAssignmentNeedsWork(cluster *corea
 
 	// we need these identities to exclude them from deny assignments.
 	identities := cluster.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities
-	if len(identities.ControlPlaneOperators) == 0 || len(identities.DataPlaneOperators) == 0 || identities.ServiceManagedIdentity == nil {
+	if len(identities.ControlPlaneOperators) == 0 || identities.ServiceManagedIdentity == nil {
 		return false
 	}
 	for _, v := range identities.ControlPlaneOperators {
@@ -130,13 +130,7 @@ func (c *clusterDenyAssignmentSyncer) syncDenyAssignmentNeedsWork(cluster *corea
 			return false
 		}
 	}
-	for _, v := range identities.DataPlaneOperators {
-		if v == nil {
-			return false
-		}
-	}
-
-	// Wait for all configured principal IDs before reconciling deny assignments.
+	// Wait for all required principal IDs before reconciling deny assignments.
 	if !c.principalIDsResolvable(cluster, serviceProviderCluster) {
 		return false
 	}
@@ -167,11 +161,6 @@ func (c *clusterDenyAssignmentSyncer) principalIDsResolvable(cluster *coreapi.Cl
 			return false
 		}
 	}
-	for _, identity := range dataPlaneIdentities {
-		if identity == nil || identity.PrincipalID == nil || len(*identity.PrincipalID) == 0 || identity.RetrievalError != nil {
-			return false
-		}
-	}
 	serviceManagedIdentity := serviceProviderCluster.Status.MSIManagedIdentities.ServiceManagedIdentity
 	if serviceManagedIdentity == nil || serviceManagedIdentity.PrincipalID == nil || len(*serviceManagedIdentity.PrincipalID) == 0 {
 		return false
@@ -185,8 +174,36 @@ func (c *clusterDenyAssignmentSyncer) principalIDsResolvable(cluster *coreapi.Cl
 			return false
 		}
 	}
-	for _, identityResourceID := range identities.DataPlaneOperators {
+	autoNodeEnabled := isAutoNodeEnabled(cluster)
+	var unusedAutoNodeKey string
+	if id := identities.DataPlaneOperators[operatorAutoNode]; !autoNodeEnabled && id != nil {
+		unusedAutoNodeKey = strings.ToLower(id.String())
+	}
+	hasRequiredDataPlaneIdentity := false
+	for operatorName, identityResourceID := range identities.DataPlaneOperators {
+		if operatorName == operatorAutoNode && !autoNodeEnabled {
+			continue
+		}
+		if identityResourceID == nil {
+			return false
+		}
+		hasRequiredDataPlaneIdentity = true
+		// Keep the mirror check if an active data-plane operator uses the same identity.
+		if strings.EqualFold(unusedAutoNodeKey, identityResourceID.String()) {
+			unusedAutoNodeKey = ""
+		}
 		if _, err := resolvePrincipalID(serviceProviderCluster, identityResourceID); err != nil {
+			return false
+		}
+	}
+	if !hasRequiredDataPlaneIdentity {
+		return false
+	}
+	for key, identity := range dataPlaneIdentities {
+		if unusedAutoNodeKey != "" && key == unusedAutoNodeKey {
+			continue
+		}
+		if identity == nil || identity.PrincipalID == nil || len(*identity.PrincipalID) == 0 || identity.RetrievalError != nil {
 			return false
 		}
 	}

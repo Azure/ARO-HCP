@@ -21,9 +21,9 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
-	"net/http/httputil"
 	"strings"
 	"time"
 
@@ -53,6 +53,80 @@ const ingressReadinessTimeout = 25 * time.Minute
 type verifySimpleWebApp struct {
 	namespaceName string
 	nodeSelector  map[string]string
+	// servingPool, when set, ties the route response to the serving pod and
+	// requires that pod to run on a live node of the pool.
+	servingPool *servingPodPool
+}
+
+// servingPodPool is the placement contract for apps served by Karpenter node
+// pools: the route response must name the single Running serving pod, and that
+// pod must run on a node of the pool. Membership, not co-location with any
+// other test workload, is the contract: an untainted pool legally hosts nodes
+// that unrelated guest pods requested.
+type servingPodPool struct {
+	nodePoolName string
+	// observedPodName, observedNodeName and observedProviderID record the
+	// identities that satisfied the check, for logging.
+	observedPodName    string
+	observedNodeName   string
+	observedProviderID string
+}
+
+// permanentObservationError marks a serving-pool observation failure that
+// retrying cannot fix. waitForRouteReachability fails the verifier instead of
+// consuming the full route budget on it.
+type permanentObservationError struct {
+	err error
+}
+
+func (p permanentObservationError) Error() string { return p.err.Error() }
+
+func (p permanentObservationError) Unwrap() error { return p.err }
+
+// observe ties one route response body to the serving pod and its node, and
+// records the identities on success. A false return is a transient condition
+// (pod turnover, a node still settling): the caller retries the whole HTTP
+// observation. A permanentObservationError fails the verifier immediately.
+func (p *servingPodPool) observe(ctx context.Context, client kubernetes.Interface, namespace, body string) (bool, error) {
+	pods, err := client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: "app=agnhost"})
+	if err != nil {
+		return false, fmt.Errorf("list serving pods in %s: %w", namespace, err)
+	}
+	if len(pods.Items) != 1 {
+		return false, fmt.Errorf("expected one serving pod in %s, got %d", namespace, len(pods.Items))
+	}
+	pod := &pods.Items[0]
+	if pod.Status.Phase != corev1.PodRunning {
+		return false, fmt.Errorf("serving pod %s/%s is in phase %q, not Running", namespace, pod.Name, pod.Status.Phase)
+	}
+	if got := strings.TrimSpace(body); got != pod.Name {
+		return false, fmt.Errorf("route response body %q does not name the only serving pod %s/%s; the response did not come from this app", got, namespace, pod.Name)
+	}
+	if pod.Spec.NodeName == "" {
+		return false, fmt.Errorf("serving pod %s/%s is Running but has no node binding yet", namespace, pod.Name)
+	}
+	node, err := client.CoreV1().Nodes().Get(ctx, pod.Spec.NodeName, metav1.GetOptions{})
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			// A drained node disappears; the pod respawns on another pool node.
+			return false, fmt.Errorf("bound node %q of serving pod %s/%s does not exist: %w", pod.Spec.NodeName, namespace, pod.Name, err)
+		}
+		return false, permanentObservationError{fmt.Errorf("get bound node %q of serving pod %s/%s: %w", pod.Spec.NodeName, namespace, pod.Name, err)}
+	}
+	if node.DeletionTimestamp != nil {
+		return false, fmt.Errorf("bound node %q of serving pod %s/%s is terminating", node.Name, namespace, pod.Name)
+	}
+	if got, ok := node.Labels[framework.KarpenterNodePoolLabel]; !ok || got != p.nodePoolName {
+		return false, permanentObservationError{fmt.Errorf("serving pod %s/%s runs on node %q with %s=%q, expected a node of Karpenter NodePool %q",
+			namespace, pod.Name, node.Name, framework.KarpenterNodePoolLabel, got, p.nodePoolName)}
+	}
+	if reason := karpenterNodeNotReadyReason(node); reason != "" {
+		return false, fmt.Errorf("serving pod %s/%s runs on pool node %q, but the node is %s", namespace, pod.Name, node.Name, reason)
+	}
+	p.observedPodName = pod.Name
+	p.observedNodeName = node.Name
+	p.observedProviderID = node.Spec.ProviderID
+	return true, nil
 }
 
 func (v verifySimpleWebApp) Name() string {
@@ -95,12 +169,33 @@ func (v verifySimpleWebApp) Verify(ctx context.Context, adminRESTConfig *rest.Co
 	// First wait for app reachability using InsecureSkipVerify.
 	// Cert provisioning (OneCert -> Key Vault -> ACM -> IngressController) has
 	// variable latency, so this proves app availability independently of trust.
+	// With a serving pool configured, the same poll ties each 200 response to
+	// the serving pod and its pool node, and retries the whole observation
+	// while pod turnover or node startup makes the tie transiently false.
+	var observe routeObservation
+	if v.servingPool != nil {
+		guestClient, err := kubernetes.NewForConfig(adminRESTConfig)
+		if err != nil {
+			return fmt.Errorf("create guest client for the serving pool check: %w", err)
+		}
+		pool := v.servingPool
+		observe = func(ctx context.Context, body string) (bool, error) {
+			return pool.observe(ctx, guestClient, app.Namespace, body)
+		}
+	}
 	insecureTransport := http.DefaultTransport.(*http.Transport).Clone()
 	insecureTransport.TLSClientConfig = &tls.Config{
 		InsecureSkipVerify: true,
 	}
-	if err := waitForRouteReachability(ctx, &http.Client{Transport: insecureTransport}, url, 25*time.Minute, "insecure reachability"); err != nil {
+	if err := waitForRouteReachability(ctx, &http.Client{Transport: insecureTransport}, url, 25*time.Minute, "insecure reachability", observe); err != nil {
 		return err
+	}
+	if v.servingPool != nil {
+		ginkgo.GinkgoLogr.Info("Route response came from the serving pod on the Karpenter NodePool",
+			"nodePool", v.servingPool.nodePoolName,
+			"pod", v.servingPool.observedPodName,
+			"node", v.servingPool.observedNodeName,
+			"providerID", v.servingPool.observedProviderID)
 	}
 
 	// Then require strict TLS verification on the same route reachability check.
@@ -109,7 +204,7 @@ func (v verifySimpleWebApp) Verify(ctx context.Context, adminRESTConfig *rest.Co
 		return nil
 	}
 	secureTransport := http.DefaultTransport.(*http.Transport).Clone()
-	if err := waitForRouteReachability(ctx, &http.Client{Transport: secureTransport}, url, 10*time.Minute, "strict TLS verification"); err != nil {
+	if err := waitForRouteReachability(ctx, &http.Client{Transport: secureTransport}, url, 10*time.Minute, "strict TLS verification", nil); err != nil {
 		printTLSErrorDetails("strict TLS verification", err)
 		printNegotiatedCertificate(ctx, "strict TLS verification", app.RouteHost)
 		return err
@@ -252,10 +347,19 @@ func waitForRouterDefaultExternalIP(ctx context.Context, adminRESTConfig *rest.C
 
 var routeReachabilityPollInterval = 10 * time.Second
 
+// routeObservation runs after the route returns HTTP 200, with the response
+// body. A true return accepts the response and completes the poll. A false
+// return with a non-nil error is a transient condition: the poll remembers the
+// error and retries the whole HTTP request. A permanentObservationError fails
+// the verifier instead of retrying.
+type routeObservation func(ctx context.Context, body string) (bool, error)
+
 // waitForRouteReachability polls the URL with the provided client until a
 // successful HTTP 200 response is observed or timeout is reached. The phase
-// string is included in all log messages to distinguish check stages.
-func waitForRouteReachability(ctx context.Context, client *http.Client, url string, timeout time.Duration, phase string) error {
+// string is included in all log messages to distinguish check stages. A
+// non-nil observe runs on every 200 response and can keep the poll retrying
+// until the response satisfies a caller-defined invariant.
+func waitForRouteReachability(ctx context.Context, client *http.Client, url string, timeout time.Duration, phase string, observe routeObservation) error {
 	var lastErr error
 	startTime := time.Now()
 	logged5Min := false
@@ -311,7 +415,7 @@ func waitForRouteReachability(ctx context.Context, client *http.Client, url stri
 			return false, nil
 		}
 
-		responseByte, err := httputil.DumpResponse(resp, true)
+		body, err := io.ReadAll(resp.Body)
 		if err != nil {
 			if lastErr == nil || err.Error() != lastErr.Error() {
 				ginkgo.GinkgoLogr.Info("failed to read response from route",
@@ -324,17 +428,40 @@ func waitForRouteReachability(ctx context.Context, client *http.Client, url stri
 			return false, nil
 		}
 
+		if observe != nil {
+			satisfied, obsErr := observe(ctx, string(body))
+			if obsErr == nil && !satisfied {
+				obsErr = errors.New("the response did not satisfy the route observation")
+			}
+			if obsErr != nil {
+				var permanent permanentObservationError
+				if errors.As(obsErr, &permanent) {
+					return false, fmt.Errorf("route response failed the serving-pod observation: %w", obsErr)
+				}
+				if lastErr == nil || obsErr.Error() != lastErr.Error() {
+					ginkgo.GinkgoWriter.Printf("[%s] route returned 200 but the response is not tied to a qualifying serving pod yet: %v\n", phase, obsErr)
+				}
+				lastErr = obsErr
+				return false, nil
+			}
+		}
+
 		elapsed = time.Since(startTime)
 		if elapsed < 5*time.Minute {
 			ginkgo.GinkgoWriter.Printf("[%s] Route became available in less than 5 minutes: url=%s elapsed=%v\n", phase, url, elapsed)
 		}
-		ginkgo.GinkgoWriter.Printf("[%s] got successful response from route: response=%s\n", phase, string(responseByte))
+		ginkgo.GinkgoWriter.Printf("[%s] got successful response from route: response=%s\n", phase, string(body))
 		return true, nil
 	})
 
+	var permanent permanentObservationError
 	switch {
 	case err == nil:
 		return nil
+	case errors.As(err, &permanent):
+		// A permanent observation failure aborts the poll with its own error;
+		// do not relabel it as a reachability problem.
+		return fmt.Errorf("[%s] route check failed: %w", phase, err)
 	case lastErr != nil:
 		ginkgo.GinkgoLogr.Error(lastErr, "route check failed",
 			"phase", phase,
@@ -461,5 +588,26 @@ func VerifySimpleWebApp(nodeSelector ...map[string]string) HostedClusterVerifier
 	if len(nodeSelector) > 0 {
 		ns = nodeSelector[0]
 	}
-	return verifySimpleWebApp{nodeSelector: ns}
+	return VerifySimpleWebAppWithOptions(ns)
+}
+
+type ServingAppOption func(*verifySimpleWebApp)
+
+// WithServingPodOnKarpenterNodePool requires the route response to name the
+// Running serving pod, and requires that pod to run on a live, Ready,
+// cloud-linked node of the Karpenter NodePool with the given name. The check
+// accepts any node of the pool: the pool also serves unrelated guest demand,
+// so pool membership, not a specific node, is the placement contract.
+func WithServingPodOnKarpenterNodePool(nodePoolName string) ServingAppOption {
+	return func(v *verifySimpleWebApp) {
+		v.servingPool = &servingPodPool{nodePoolName: nodePoolName}
+	}
+}
+
+func VerifySimpleWebAppWithOptions(nodeSelector map[string]string, options ...ServingAppOption) HostedClusterVerifier {
+	v := verifySimpleWebApp{nodeSelector: nodeSelector}
+	for _, opt := range options {
+		opt(&v)
+	}
+	return v
 }

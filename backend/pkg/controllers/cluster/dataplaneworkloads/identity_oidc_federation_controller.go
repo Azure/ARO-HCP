@@ -758,6 +758,15 @@ func (s *dataPlaneWorkloadIdentityOIDCFederationSyncer) federatedIdentityCredent
 		return nil, nil
 	}
 
+	// The autonode operator's federated credential exists only on clusters
+	// with AutoNode enabled. The identity may be supplied on a disabled
+	// cluster, but the cluster must not hold a standing credential for an
+	// operator it cannot enable.
+	if azure.ClusterOperatorIdentifier(operatorName) == azure.ClusterOperatorIdentifierAutoNode &&
+		cluster.ServiceProviderProperties.ExperimentalFeatures.AutoNode != coreapi.AutoNodeKarpenter {
+		return nil, nil
+	}
+
 	// TODO in case the operator is not found in the cluster scoped identities config, do we want to return an error, or
 	// do we want to continue ignoring that operator?
 	operatorIdentity, ok := s.clusterScopedIdentitiesConfig.DataPlaneOperatorsIdentities[azure.ClusterOperatorIdentifier(operatorName)]
