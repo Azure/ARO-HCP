@@ -1238,6 +1238,7 @@ func TestReleaseHoldRefusesUnprovenSupersession(t *testing.T) {
 	}{
 		{"force-push by another actor", func(s *source) { s.snapshot.HeadPushes[0].Actor = "alice" }},
 		{"force-push before the hold", func(s *source) { s.snapshot.HeadPushes[0].CreatedAt = "2026-11-19T11:00:00Z" }},
+		{"only the writer's force-push is in the same second as the hold", func(s *source) { s.snapshot.HeadPushes[0].CreatedAt = stamp }},
 		{"another actor force-pushed in the same second as the hold", func(s *source) {
 			s.snapshot.HeadPushes = append([]github.HeadPush{{ID: 6, Actor: "alice", SHA: otherHead, CreatedAt: stamp}}, s.snapshot.HeadPushes...)
 		}},
