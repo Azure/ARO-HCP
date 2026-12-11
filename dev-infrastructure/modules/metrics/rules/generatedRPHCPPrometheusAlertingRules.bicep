@@ -869,7 +869,7 @@ resource arohcpClusterAutoscalerHealthAlerts 'Microsoft.AlertsManagement/prometh
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[UserJourneyClusterAutoscalerStalled] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
@@ -898,7 +898,7 @@ resource arohcpClusterAutoscalerHealthAlerts 'Microsoft.AlertsManagement/prometh
           for g in actionGroups: {
             actionGroupId: g
             actionProperties: {
-              'IcM.Title': '#$.labels.cluster#: #$.annotations.title#'
+              'IcM.Title': '[UserJourneyClusterAutoscalerMetricsAbsent] #$.labels.cluster#: #$.annotations.title#'
               'IcM.CorrelationId': '#$.annotations.correlationId#'
             }
           }
