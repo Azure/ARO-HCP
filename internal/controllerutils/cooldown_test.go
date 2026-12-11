@@ -116,6 +116,16 @@ func TestSettableCooldownChecker_TimeUntilReady(t *testing.T) {
 	}
 }
 
+func TestSettableCooldownChecker_ClearCooldown(t *testing.T) {
+	checker := NewSettableCooldownChecker()
+	key := "test-key"
+	checker.SetCooldown(key, time.Hour)
+	checker.ClearCooldown(key)
+	if !checker.CanSync(context.Background(), key) || checker.TimeUntilReady(key) != 0 {
+		t.Fatal("expected cleared cooldown to allow the key immediately")
+	}
+}
+
 func TestSettableCooldownChecker_OverwriteCooldown(t *testing.T) {
 	startTime := time.Now()
 	fakeClock := clocktesting.NewFakePassiveClock(startTime)
