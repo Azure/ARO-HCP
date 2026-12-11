@@ -261,15 +261,15 @@ func TestShallowTwoCommitProposalConflict(t *testing.T) {
 func TestSameChanges(t *testing.T) {
 	repository := newRepository(t)
 	mainBranch := runGit(t, repository, "symbolic-ref", "--short", "HEAD")
-	writeFile(t, repository, "shared.yaml", "alpha: old\nbeta: old\n")
+	writeFile(t, repository, "shared.yaml", "a:\n  digest: old\nb:\n  digest: old\nsibling: old\n")
 	runGit(t, repository, "add", "shared.yaml")
 	runGit(t, repository, "commit", "--quiet", "--message", "shared file")
 	runGit(t, repository, "checkout", "--quiet", "-b", "bundle")
-	writeFile(t, repository, "shared.yaml", "alpha: new\nbeta: old\n")
+	writeFile(t, repository, "shared.yaml", "a:\n  digest: new\nb:\n  digest: old\nsibling: old\n")
 	runGit(t, repository, "commit", "--quiet", "--all", "--message", "bundle digest")
 	tip := runGit(t, repository, "rev-parse", "HEAD")
 	runGit(t, repository, "checkout", "--quiet", mainBranch)
-	writeFile(t, repository, "shared.yaml", "alpha: old\nbeta: sibling\n")
+	writeFile(t, repository, "shared.yaml", "a:\n  digest: old\nb:\n  digest: old\nsibling: edited\n")
 	runGit(t, repository, "commit", "--quiet", "--all", "--message", "sibling bundle digest")
 	base := runGit(t, repository, "rev-parse", "HEAD")
 
@@ -278,10 +278,11 @@ func TestSameChanges(t *testing.T) {
 		content string
 		want    bool
 	}{
-		{name: "same digest on a base another bundle edited", content: "alpha: new\nbeta: sibling\n", want: true},
-		{name: "different digest", content: "alpha: newer\nbeta: sibling\n", want: false},
-		{name: "digest not updated", content: "alpha: old\nbeta: sibling\n", want: false},
-		{name: "also rewrites the sibling line", content: "alpha: new\nbeta: other\n", want: false},
+		{name: "same digest on a base another bundle edited", content: "a:\n  digest: new\nb:\n  digest: old\nsibling: edited\n", want: true},
+		{name: "different digest", content: "a:\n  digest: newer\nb:\n  digest: old\nsibling: edited\n", want: false},
+		{name: "digest not updated", content: "a:\n  digest: old\nb:\n  digest: old\nsibling: edited\n", want: false},
+		{name: "also rewrites the sibling line", content: "a:\n  digest: new\nb:\n  digest: old\nsibling: other\n", want: false},
+		{name: "same line change under a different parent", content: "a:\n  digest: old\nb:\n  digest: new\nsibling: edited\n", want: false},
 	}
 	ops := New(repository, "https://example.invalid/ARO-HCP.git", func(context.Context) (string, error) { return "", nil })
 	for _, test := range tests {

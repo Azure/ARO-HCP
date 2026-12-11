@@ -134,54 +134,50 @@ func New(repository, remoteURL string, token TokenSource) Ops {
 		}
 		return "", fmt.Errorf("resolve merge base for %s and %s: %w", base, tip, err)
 	}
+	// mergedTree merges other onto base from mergeBase without touching the work tree. It returns
+	// the merged tree and whether the merge was clean.
+	mergedTree := func(ctx context.Context, base, mergeBase, other string) (string, bool, error) {
+		command := exec.CommandContext(ctx, "git", "-C", repository, "merge-tree", "--write-tree", "--no-messages", "--merge-base="+mergeBase, base, other)
+		var stdout, stderr strings.Builder
+		command.Stdout = &stdout
+		command.Stderr = &stderr
+		err := command.Run()
+		if err == nil {
+			tree, _, _ := strings.Cut(stdout.String(), "\n")
+			return strings.TrimSpace(tree), true, nil
+		}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("git merge-tree %s %s: %w: %s", base, other, err, strings.TrimSpace(stderr.String()))
+	}
 	ops.mergesCleanly = func(ctx context.Context, base, tip string) (bool, error) {
 		mergeBase, err := resolveMergeBase(ctx, base, tip)
 		if err != nil {
 			return false, err
 		}
-		command := exec.CommandContext(ctx, "git", "-C", repository, "merge-tree", "--write-tree", "--no-messages", "--merge-base="+mergeBase, base, tip)
-		var stderr strings.Builder
-		command.Stderr = &stderr
-		err = command.Run()
-		if err == nil {
-			return true, nil
-		}
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() == 1 {
-			return false, nil
-		}
-		return false, fmt.Errorf("git merge-tree %s %s: %w: %s", base, tip, err, strings.TrimSpace(stderr.String()))
-	}
-	// changePatch renders the changes that to makes to paths relative to from. The index and hunk
-	// header lines are dropped because unrelated edits shift line numbers and blob ids.
-	changePatch := func(ctx context.Context, from, to string, paths []string) (string, error) {
-		out, err := run(ctx, nil, append([]string{"diff", "--no-color", "--no-ext-diff", "--no-renames", "--unified=0", from, to, "--"}, paths...)...)
-		if err != nil {
-			return "", err
-		}
-		var kept []string
-		for _, line := range SplitLines(out) {
-			if strings.HasPrefix(line, "index ") || strings.HasPrefix(line, "@@ ") {
-				continue
-			}
-			kept = append(kept, line)
-		}
-		return strings.Join(kept, "\n"), nil
+		_, clean, err := mergedTree(ctx, base, mergeBase, tip)
+		return clean, err
 	}
 	ops.sameChanges = func(ctx context.Context, base, tip, headBase, head string, paths []string) (bool, error) {
 		tipBase, err := resolveMergeBase(ctx, base, tip)
 		if err != nil {
 			return false, err
 		}
-		tipPatch, err := changePatch(ctx, tipBase, tip, paths)
+		tipTree, clean, err := mergedTree(ctx, base, tipBase, tip)
+		if err != nil || !clean {
+			return false, err
+		}
+		headTree, clean, err := mergedTree(ctx, base, headBase, head)
+		if err != nil || !clean {
+			return false, err
+		}
+		out, err := run(ctx, nil, append([]string{"diff", "--name-only", tipTree, headTree, "--"}, paths...)...)
 		if err != nil {
 			return false, err
 		}
-		headPatch, err := changePatch(ctx, headBase, head, paths)
-		if err != nil {
-			return false, err
-		}
-		return tipPatch == headPatch, nil
+		return out == "", nil
 	}
 	ops.fetch = func(ctx context.Context, rev string) error {
 		_, err := run(ctx, nil, "fetch", "--quiet", "--depth=2", remoteURL, rev)
@@ -236,9 +232,10 @@ func (o Ops) MergesCleanly(ctx context.Context, base, tip string) (bool, error) 
 	return o.mergesCleanly(ctx, base, tip)
 }
 
-// SameChanges reports whether tip, measured from its merge base with base, changes paths exactly
-// as head changes them from headBase. Edits other pull requests made to the same files after
-// tip was cut do not count as a difference.
+// SameChanges reports whether merging tip onto base, from its merge base, and merging head onto
+// base, from headBase, leave paths with identical content. Edits other pull requests made to the
+// same files after tip was cut do not count as a difference, and the same change at another
+// position in a file does.
 func (o Ops) SameChanges(ctx context.Context, base, tip, headBase, head string, paths []string) (bool, error) {
 	return o.sameChanges(ctx, base, tip, headBase, head, paths)
 }
