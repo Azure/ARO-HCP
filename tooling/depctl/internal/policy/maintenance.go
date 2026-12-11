@@ -286,15 +286,9 @@ func Assess(repository string, number int, expectedHead string, snapshot forge.S
 	if held && len(holds) == 0 && !cancellationPending {
 		blockers = append(blockers, "hold label has no active evidenced retry-exhaustion command")
 	}
-	if kind == KindDependency && held && len(holds) > 0 && len(blockers) == 0 {
-		decision.CanRepairHeldDependency = true
-		for _, hold := range holds {
-			if hold.SHA != expectedHead {
-				decision.CanRepairHeldDependency = false
-				break
-			}
-		}
-	}
+	// Hold replay already verifies that every retry-exhaustion SHA is in the PR history.
+	// Repair remains bound to the current head even when the hold names a prior commit.
+	decision.CanRepairHeldDependency = kind == KindDependency && held && len(holds) > 0 && len(blockers) == 0
 	decision.ReleaseBlockers = append([]string{}, blockers...)
 	decision.RetryBlockers = append([]string{}, blockers...)
 	decision.RefreshBlockers = append([]string{}, blockers...)
