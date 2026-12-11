@@ -27,9 +27,11 @@ Containers are provisioned by `apply-pool-assets` (see [Managing Slot Assets](#m
 ## Temporary Identity Consumer Guard
 
 The guard protects identities still needed by surviving HCPs or node pools.
-The catalog explicitly sets `identity_consumer_guard: enforce` for **INT, STG
-and PROD**. Unconfigured environments and direct test runs default to `disabled`.
-There is no environment-name bypass; an explicit policy works in any environment.
+The catalog sets `identity_consumer_guard: audit` for **INT, STG and PROD**:
+scans run and log, but cleanup and reuse proceed even when references or scan
+errors are found. Unconfigured environments and direct test runs default to
+`disabled`. There is no environment-name bypass; an explicit policy works in
+any environment.
 
 #### Acquisition
 
@@ -86,10 +88,10 @@ rejected. Cleanup errors still block reuse in every mode.
 Enabled scans log phase, mode, subscription, containers, job/build and decision.
 Matches identify the consumer and identity; teardown also records the spec.
 
-**Audit mode removes protection, not cleanup.** Keep enforcement until RP
-recovery after missing RBAC is verified. This temporary guard cannot repair
-already-stuck clusters or prevent an external writer from creating a consumer
-after the scan.
+**Audit mode removes protection, not cleanup.** The rollout starts in audit so live
+INT/STG/PROD scans can be validated before enforcement is enabled. This
+temporary guard cannot repair already-stuck clusters or prevent an external
+writer from creating a consumer after the scan.
 
 #### Local validation
 

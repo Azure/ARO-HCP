@@ -341,7 +341,7 @@ resource groups or identities.
 
 `identity_consumer_guard` is an optional catalog environment policy with values
 `disabled`, `audit`, or `enforce`. It defaults to `disabled`; the canonical catalog
-explicitly selects `enforce` for INT, STG and PROD. `--identity-consumer-guard`
+selects `audit` for INT, STG and PROD. `--identity-consumer-guard`
 overrides `ARO_HCP_IDENTITY_CONSUMER_GUARD`, which overrides the catalog. The
 resolved value is exported to tests, so acquisition and per-spec teardown use
 the same policy without environment-name branching.
