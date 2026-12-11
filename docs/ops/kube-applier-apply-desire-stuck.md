@@ -42,26 +42,32 @@ visible at 10 minutes, roughly half of the operation deadline.
 ## Investigation
 
 1. Find the stuck target. kube-applier logs `apply desire stuck` (with `name`,
-   `namespace`, `reason`, `age_seconds` and a bounded `message` excerpt) every
-   30 s once a desire has been stuck for 5 minutes, so use the most recent line:
+   `namespace`, `reason` and `age_seconds`) every 30 s once a desire has been
+   stuck for 5 minutes, so use the most recent line:
 
    ```kql
    kubeApplierLogs
    | where msg == "apply desire stuck"
    | where timestamp > ago(30m)
    | project timestamp, name=log.name, namespace=log.namespace,
-             reason=log.reason, message=log.message
+             reason=log.reason, age_seconds=log.age_seconds
    | take 20
    ```
 
    Note: the table's `namespace_name` column is the kube-applier pod's own
    namespace, not the stuck target's namespace. Use the `log.*` fields.
 
-2. Get the full rejection message from the ApplyDesire's
-   `status.conditions[SuccessfullyApplied]` (the log excerpt is bounded). If
-   kube-applier is not applying it at all, the message says why; `reason=KubeAPIError`
-   means the apiserver rejected the manifest, `reason=PreCheckFailed` means
-   kube-applier could not even issue the request (malformed spec, unknown GVR).
+   This line deliberately carries no rejection message. The apiserver's error
+   can echo the rejected manifest's own field values, so it is not copied into
+   centralized logs; the log identifies *which* desire is stuck, and step 2
+   gets *why*.
+
+2. Get the rejection message from the ApplyDesire's
+   `status.conditions[SuccessfullyApplied].message` in Cosmos — that is the only
+   place it is recorded. Use the `name`/`namespace` from step 1 to find the
+   desire. The reason narrows it before you look: `reason=KubeAPIError` means the
+   apiserver rejected the manifest, `reason=PreCheckFailed` means kube-applier
+   could not even issue the request (malformed spec, unknown GVR).
 
 3. Identify who is waiting. Backend logs for the operation report what failed
    to converge, e.g. `[hypershiftNodePool] hypershift node pool not cached yet`
