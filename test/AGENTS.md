@@ -249,6 +249,8 @@ Every test MUST include appropriate labels from these categories:
 - `labels.DevelopmentOnly`
 - `labels.IntegrationOnly`
 - `labels.StageAndProdOnly`
+- `labels.RolloutExcluded`: excludes the spec from rollout gating runs (Prow postsubmit in non-dev environments). Runs in all other run types.
+- `labels.RolloutGatingOnly`: excludes the spec from periodic, presubmit, and development runs. Runs only in rollout gating.
 
 ### Resource Demand Labels (required on every spec):
 - `labels.MIContainers(N)`: Declares how many managed identity containers the test needs (0 for tests that don't use MI containers). Enforced by `verify-mi-containers` CI check and runtime scheduler.
