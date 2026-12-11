@@ -184,7 +184,7 @@ func TestInventoryNPMOverlapWithSharedManifest(t *testing.T) {
 		case strings.HasSuffix(endpoint, "/files?per_page=100&page=1"):
 			return []byte("[" + strings.Repeat("{},", 99) + "{}]"), nil
 		case strings.HasSuffix(endpoint, "/files?per_page=100&page=2"):
-			return []byte(`[{"filename":"api/package.json","status":"modified"},{"filename":"api/package-lock.json","status":"modified"}]`), nil
+			return []byte(`[{"filename":"api/package.json","status":"modified","additions":1,"deletions":1,"patch":"@@ -10,3 +10,3 @@\n     \"legacy\": {\n-      \"minimatch\": \"1.0.0\"\n+      \"minimatch\": \"1.0.1\"\n     }"},{"filename":"api/package-lock.json","status":"modified"}]`), nil
 		case strings.HasSuffix(endpoint, "/pulls/7"):
 			return []byte(`{"base":{"sha":"base"},"head":{"sha":"head"}}`), nil
 		case strings.Contains(endpoint, "/compare/"):
@@ -194,7 +194,7 @@ func TestInventoryNPMOverlapWithSharedManifest(t *testing.T) {
 			if strings.HasSuffix(endpoint, "?ref=head") {
 				version, node = "1.0.1", "24"
 			}
-			document := fmt.Sprintf(`{"engines":{"node":%q},"dependencies":{"glob":"1.0.0"}}`, node)
+			document := fmt.Sprintf(`{"engines":{"node":%q},"dependencies":{"glob":"1.0.0"},"overrides":{"legacy":{"minimatch":%q}}}`, node, version)
 			if strings.Contains(endpoint, "package-lock.json") {
 				document = fmt.Sprintf(`{"lockfileVersion":3,"packages":{"node_modules/tar":{"version":%q},"node_modules/glob":{"version":"1.0.0"}}}`, version)
 			}
@@ -207,13 +207,15 @@ func TestInventoryNPMOverlapWithSharedManifest(t *testing.T) {
 	alerts := []SecurityAlert{
 		{Number: 1, Ecosystem: "npm", Package: "tar", Manifest: "api/package-lock.json"},
 		{Number: 2, Ecosystem: "npm", Package: "glob", Manifest: "api/package.json"},
+		{Number: 3, Ecosystem: "npm", Package: "minimatch", Manifest: "api/package.json"},
 	}
 	if err := AssessNPMOverlap(context.Background(), "owner/repo", records, alerts, raw); err != nil {
 		t.Fatal(err)
 	}
 	overlaps := records[0].NPMOverlap
-	if !strings.Contains(overlaps[1], "changes dependency tar") || overlaps[2] != "" {
-		t.Fatalf("want only tar to overlap, got %v", overlaps)
+	if !strings.Contains(overlaps[1], "changes dependency tar") || overlaps[2] != "" ||
+		!strings.Contains(overlaps[3], "changes dependency minimatch") {
+		t.Fatalf("want tar and nested minimatch to overlap, got %v", overlaps)
 	}
 
 	apiErr := errors.New("GitHub rate limit")

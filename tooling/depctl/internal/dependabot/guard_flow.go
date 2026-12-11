@@ -215,14 +215,8 @@ func loadNPMFiles(ctx context.Context, repo string, number int, files []map[stri
 	for _, file := range files {
 		filename := stringField(file, "filename")
 		previous := stringField(file, "previous_filename")
-		if lockfileNames[baseName(filename)] || lockfileNames[baseName(previous)] {
-			npmFiles = append(npmFiles, file)
-			continue
-		}
-		if baseName(filename) != "package.json" && baseName(previous) != "package.json" {
-			continue
-		}
-		if _, err := changedDependencies(Candidate{Ecosystem: "npm"}, file, false); err != nil {
+		if lockfileNames[baseName(filename)] || lockfileNames[baseName(previous)] ||
+			baseName(filename) == "package.json" || baseName(previous) == "package.json" {
 			npmFiles = append(npmFiles, file)
 		}
 	}
@@ -448,15 +442,13 @@ func changedDependencies(candidate Candidate, file map[string]any, lockfile bool
 		if hunk, ok := file["npm_manifest_hunk"].(Hunk); ok {
 			return NpmDependencies([]Hunk{hunk})
 		}
+		return nil, errors.New("complete npm manifest comparison unavailable")
 	}
 	hunks, err := PatchHunks(file)
 	if err != nil {
 		return nil, err
 	}
-	if candidate.Ecosystem == "go" {
-		return GoDependencies(hunks)
-	}
-	return NpmDependencies(hunks)
+	return GoDependencies(hunks)
 }
 
 // Status is one commit status entry.
