@@ -107,7 +107,7 @@ type gitOps interface {
 	Head(ctx context.Context) (string, error)
 	RevParse(ctx context.Context, rev string) (string, error)
 	ChangedFiles(ctx context.Context, from string) ([]string, error)
-	SameChanges(ctx context.Context, base, tip, headBase, head string, paths []string) (bool, error)
+	SameChanges(ctx context.Context, base, tip, headBase, head string) (bool, error)
 	MergesCleanly(ctx context.Context, base, tip string) (bool, error)
 	Fetch(ctx context.Context, rev string) error
 	RemoteTip(ctx context.Context, ref string) (string, error)
@@ -247,7 +247,7 @@ func (o *Options) Run(ctx context.Context) error {
 	retest := false
 	contentUnchanged := false
 	if branchTip != "" && prior != nil {
-		decided, err := o.unchangedAndHealthy(ctx, head, branchTip, baseCommit, preparedBase, files, prior)
+		decided, err := o.unchangedAndHealthy(ctx, head, branchTip, baseCommit, preparedBase, prior)
 		if err != nil {
 			return fmt.Errorf("compare the branch: %w", err)
 		}
@@ -290,11 +290,13 @@ func (o *Options) writeReceipt(receipt githublib.Receipt) error {
 }
 
 // unchangedAndHealthy reports whether the branch already carries the published
-// change set and its checks are not failing. The change set is compared from
-// each side's own base, so edits other bundles made to the same files after the
-// branch was cut neither force a republish nor block a hold release; Prow tests
-// the merge with the current base. Unknown evidence republishes.
-func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base, preparedBase string, files []string, prior *githublib.PullRequest) (decision, error) {
+// change set and its checks are not failing. Both sides are merged onto the
+// current base from their own bases and the resulting trees are compared, so
+// edits other bundles made to the same files after the branch was cut neither
+// force a republish nor block a hold release, while a rename or any other
+// difference does; Prow tests the merge with the current base. Unknown
+// evidence republishes.
+func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base, preparedBase string, prior *githublib.PullRequest) (decision, error) {
 	held := eligibility.HeldLabel(prior.Labels)
 	if err := o.git.Fetch(ctx, branchTip); err != nil {
 		if held {
@@ -304,7 +306,7 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base
 		fmt.Fprintf(o.log, "publish: cannot fetch the branch tip %s (%v), republishing\n", branchTip, err)
 		return decision{}, nil
 	}
-	priorFiles, known := filesFromMarker(prior.Body)
+	_, known := filesFromMarker(prior.Body)
 	if !known {
 		if held {
 			fmt.Fprintf(o.log, "publish: %s is held and has no file history, leaving it for a human\n", o.input.Branch)
@@ -313,8 +315,7 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base
 		fmt.Fprintf(o.log, "publish: %s has no file history, republishing\n", o.input.Branch)
 		return decision{}, nil
 	}
-	paths := unionPaths(files, priorFiles)
-	same, err := o.git.SameChanges(ctx, base, branchTip, preparedBase, head, paths)
+	same, err := o.git.SameChanges(ctx, base, branchTip, preparedBase, head)
 	if err != nil {
 		if held {
 			fmt.Fprintf(o.log, "publish: cannot compare the branch changes (%v), %s is held, leaving it for a human\n", err, o.input.Branch)
@@ -524,19 +525,6 @@ func filesFromMarker(body string) ([]string, bool) {
 		return nil, false
 	}
 	return files, true
-}
-
-// unionPaths returns the unique paths from both lists in sorted order.
-func unionPaths(first, second []string) []string {
-	seen := make(map[string]bool, len(first)+len(second))
-	for _, path := range append(append([]string{}, first...), second...) {
-		seen[path] = true
-	}
-	paths := make([]string, 0, len(seen))
-	for path := range seen {
-		paths = append(paths, path)
-	}
-	return sortedPaths(paths)
 }
 
 // sortedPaths returns a sorted copy of paths.

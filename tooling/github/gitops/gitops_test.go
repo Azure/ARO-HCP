@@ -291,10 +291,86 @@ func TestSameChanges(t *testing.T) {
 			writeFile(t, repository, "shared.yaml", test.content)
 			runGit(t, repository, "commit", "--quiet", "--all", "--allow-empty", "--message", "render")
 			head := runGit(t, repository, "rev-parse", "HEAD")
-			same, err := ops.SameChanges(context.Background(), base, tip, base, head, []string{"shared.yaml"})
+			same, err := ops.SameChanges(context.Background(), base, tip, base, head)
 			if err != nil || same != test.want {
 				t.Fatalf("SameChanges = %t, err = %v, want %t", same, err, test.want)
 			}
 		})
+	}
+}
+
+// TestSameChangesFollowsAFileRenamedOnTheBase covers a rename on the base after the branch was cut:
+// the comparison must see the edit at the new name and tell different digests apart.
+func TestSameChangesFollowsAFileRenamedOnTheBase(t *testing.T) {
+	repository := newRepository(t)
+	mainBranch := runGit(t, repository, "symbolic-ref", "--short", "HEAD")
+	writeFile(t, repository, "shared.yaml", "a:\n  digest: old\nb:\n  other: value\n")
+	runGit(t, repository, "add", "shared.yaml")
+	runGit(t, repository, "commit", "--quiet", "--message", "shared file")
+	runGit(t, repository, "checkout", "--quiet", "-b", "bundle")
+	writeFile(t, repository, "shared.yaml", "a:\n  digest: new\nb:\n  other: value\n")
+	runGit(t, repository, "commit", "--quiet", "--all", "--message", "bundle digest")
+	tip := runGit(t, repository, "rev-parse", "HEAD")
+	runGit(t, repository, "checkout", "--quiet", mainBranch)
+	runGit(t, repository, "mv", "shared.yaml", "renamed.yaml")
+	runGit(t, repository, "commit", "--quiet", "--message", "rename the shared file")
+	base := runGit(t, repository, "rev-parse", "HEAD")
+
+	tests := []struct {
+		name    string
+		content string
+		want    bool
+	}{
+		{name: "same digest at the new name", content: "a:\n  digest: new\nb:\n  other: value\n", want: true},
+		{name: "different digest at the new name", content: "a:\n  digest: other\nb:\n  other: value\n", want: false},
+	}
+	ops := New(repository, "https://example.invalid/ARO-HCP.git", func(context.Context) (string, error) { return "", nil })
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			runGit(t, repository, "checkout", "--quiet", "--detach", base)
+			writeFile(t, repository, "renamed.yaml", test.content)
+			runGit(t, repository, "commit", "--quiet", "--all", "--message", "render")
+			head := runGit(t, repository, "rev-parse", "HEAD")
+			same, err := ops.SameChanges(context.Background(), base, tip, base, head)
+			if err != nil || same != test.want {
+				t.Fatalf("SameChanges = %t, err = %v, want %t", same, err, test.want)
+			}
+		})
+	}
+}
+
+// TestSameChangesWhenTheBaseAdvancesAfterThePreparation covers a render prepared on an older base
+// than the one it is compared against.
+func TestSameChangesWhenTheBaseAdvancesAfterThePreparation(t *testing.T) {
+	// The edited lines are separated by unchanged ones: adjacent edits would be a textual conflict.
+	content := func(digest, sibling, later string) string {
+		return "a:\n  digest: " + digest + "\nspacer: one\nspacer: two\nsibling: " + sibling + "\nspacer: three\nspacer: four\nlater: " + later + "\n"
+	}
+	repository := newRepository(t)
+	mainBranch := runGit(t, repository, "symbolic-ref", "--short", "HEAD")
+	writeFile(t, repository, "shared.yaml", content("old", "old", "old"))
+	runGit(t, repository, "add", "shared.yaml")
+	runGit(t, repository, "commit", "--quiet", "--message", "shared file")
+	runGit(t, repository, "checkout", "--quiet", "-b", "bundle")
+	writeFile(t, repository, "shared.yaml", content("new", "old", "old"))
+	runGit(t, repository, "commit", "--quiet", "--all", "--message", "bundle digest")
+	tip := runGit(t, repository, "rev-parse", "HEAD")
+	runGit(t, repository, "checkout", "--quiet", mainBranch)
+	writeFile(t, repository, "shared.yaml", content("old", "edited", "old"))
+	runGit(t, repository, "commit", "--quiet", "--all", "--message", "sibling bundle digest")
+	prepared := runGit(t, repository, "rev-parse", "HEAD")
+	writeFile(t, repository, "shared.yaml", content("old", "edited", "edited"))
+	runGit(t, repository, "commit", "--quiet", "--all", "--message", "another bundle digest after the render was prepared")
+	current := runGit(t, repository, "rev-parse", "HEAD")
+
+	runGit(t, repository, "checkout", "--quiet", "--detach", prepared)
+	writeFile(t, repository, "shared.yaml", content("new", "edited", "old"))
+	runGit(t, repository, "commit", "--quiet", "--all", "--message", "render")
+	head := runGit(t, repository, "rev-parse", "HEAD")
+
+	ops := New(repository, "https://example.invalid/ARO-HCP.git", func(context.Context) (string, error) { return "", nil })
+	same, err := ops.SameChanges(context.Background(), current, tip, prepared, head)
+	if err != nil || !same {
+		t.Fatalf("SameChanges = %t, err = %v, want true", same, err)
 	}
 }
