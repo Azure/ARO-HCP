@@ -17,8 +17,12 @@
 package azureclient
 
 import (
+	"os"
+	"strings"
+
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/cloud"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 
 	"github.com/Azure/ARO-HCP/internal/azsdk"
@@ -36,7 +40,42 @@ func ClientOptions() azcore.ClientOptions {
 	return options
 }
 
-// ARMClientOptions is ClientOptions for ARM clients.
+// ARMClientOptions is ClientOptions for ARM clients. It honors the same endpoint configuration as the E2E framework's ARM clients: RESOURCE_MANAGER_ENDPOINT retargets ARM (for canary regions), and in development AROHCP_ENV routes to FRONTEND_ADDRESS (default http://localhost:8443) over plain HTTP. Without this, slot-manager would query public ARM while teardown talks to the configured backend.
 func ARMClientOptions() *azcorearm.ClientOptions {
-	return &azcorearm.ClientOptions{ClientOptions: ClientOptions()}
+	options := ClientOptions()
+	if endpoint := strings.TrimSpace(os.Getenv("RESOURCE_MANAGER_ENDPOINT")); endpoint != "" {
+		options.Cloud = armCloudConfiguration(endpoint)
+	}
+	if IsDevelopmentEnvironment() {
+		options.Cloud = armCloudConfiguration(frontendAddress())
+		options.InsecureAllowCredentialWithHTTP = true
+	}
+	return &azcorearm.ClientOptions{ClientOptions: options}
+}
+
+// armCloudConfiguration routes the Resource Manager service to the given endpoint while keeping the public cloud's authority host and audience.
+func armCloudConfiguration(endpoint string) cloud.Configuration {
+	return cloud.Configuration{
+		ActiveDirectoryAuthorityHost: cloud.AzurePublic.ActiveDirectoryAuthorityHost,
+		Services: map[cloud.ServiceName]cloud.ServiceConfiguration{
+			cloud.ResourceManager: {
+				Audience: cloud.AzurePublic.Services[cloud.ResourceManager].Audience,
+				Endpoint: endpoint,
+			},
+		},
+	}
+}
+
+// IsDevelopmentEnvironment reports whether AROHCP_ENV selects the local RP frontend.
+func IsDevelopmentEnvironment() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("AROHCP_ENV")), "development")
+}
+
+// frontendAddress returns the FRONTEND_ADDRESS value, defaulting to the local RP frontend.
+func frontendAddress() string {
+	address := strings.TrimSpace(os.Getenv("FRONTEND_ADDRESS"))
+	if address == "" {
+		return "http://localhost:8443"
+	}
+	return address
 }
