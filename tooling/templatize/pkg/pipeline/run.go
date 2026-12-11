@@ -938,7 +938,10 @@ func executeNode(logger logr.Logger, executor Executor, graphCtx *graph.Graph, n
 			}, state)
 			attemptCancel()
 			runCount++
-			if shouldRetryError(step, stepRunErr) {
+			// Checked first so a step without retries never reaches shouldExecuteStep, which
+			// would dereference them; the wait applies only when another attempt follows.
+			retryMatched := shouldRetryError(step, stepRunErr)
+			if retryMatched && shouldExecuteStep(step, runCount) {
 				logger.Info("Retrying step", "step", step.StepName(), "error", stepErrorForReporting(step, stepRunErr, subscriptionID).Error())
 				duration, err := time.ParseDuration(step.AutomatedRetries().DurationBetweenRetries)
 				if err != nil {
@@ -947,9 +950,12 @@ func executeNode(logger logr.Logger, executor Executor, graphCtx *graph.Graph, n
 				if err := waitForRetry(ctx, duration); err != nil {
 					return details, runCount, err
 				}
-			} else {
-				break
+				continue
 			}
+			if stepRunErr != nil {
+				logStepNotRetried(logger, step, retryMatched, runCount, subscriptionID)
+			}
+			break
 		}
 	}
 	if stepRunErr != nil {
@@ -1016,6 +1022,49 @@ func shouldRetryError(step types.Step, err error) bool {
 		}
 	}
 	return false
+}
+
+// Reasons a failed step is terminal. Kept to a closed set so logs stay greppable and aggregatable.
+const (
+	noRetryReasonNotConfigured = "no automated retry configured"
+	noRetryReasonNoRules       = "retry configured without rules"
+	noRetryReasonNoRuleMatched = "no retry rule matched the error"
+	noRetryReasonBudgetSpent   = "retry budget exhausted"
+)
+
+func noRetryReason(step types.Step, retryMatched bool) string {
+	retries := step.AutomatedRetries()
+	switch {
+	case retries == nil:
+		return noRetryReasonNotConfigured
+	case len(retries.ErrorContainsAny) == 0:
+		return noRetryReasonNoRules
+	case !retryMatched:
+		return noRetryReasonNoRuleMatched
+	default:
+		return noRetryReasonBudgetSpent
+	}
+}
+
+// logStepNotRetried records why a failed step will not run again and which rules were tested.
+// Rules are redacted like reported errors because they may quote text containing an ID.
+func logStepNotRetried(logger logr.Logger, step types.Step, retryMatched bool, attempts int, subscriptionID string) {
+	values := []any{
+		"reason", noRetryReason(step, retryMatched),
+		"attempts", attempts,
+	}
+	if retries := step.AutomatedRetries(); retries != nil {
+		known := []string{subscriptionID}
+		rules := make([]string, 0, len(retries.ErrorContainsAny))
+		for _, rule := range retries.ErrorContainsAny {
+			rules = append(rules, redactSubscriptionIDs(rule, known))
+		}
+		values = append(values,
+			"retryRules", rules,
+			"maximumRetryCount", retries.MaximumRetryCount,
+		)
+	}
+	logger.Info("Step failed; not retrying", values...)
 }
 
 // Render ARM errors only after retry matching, which must see the original error text. Both step
