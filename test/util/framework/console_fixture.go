@@ -64,8 +64,11 @@ const consoleDexImage = "ghcr.io/dexidp/dex@sha256:0881d3c9359b436d585b2061736ce
 
 // ConsoleFixture contains credentials for one test. Never log the whole value.
 // Username is the Dex login email, not the prefixed Kubernetes username.
+// ClientID/ClientSecret identify the confidential console OIDC client, reused by
+// AcquireOIDCIDToken to mint a bearer token for the cluster's kube-apiserver.
 type ConsoleFixture struct {
 	ConsoleURL, IssuerURL, Username, Password, Namespace, ConfigMapName, Marker string
+	ClientID, ClientSecret                                                      string
 	ConsoleCA, IssuerCA                                                         []byte
 }
 
@@ -138,6 +141,11 @@ func (tc *perItOrDescribeTestContext) SetupConsoleFixture20240610(ctx context.Co
 	fixture.Username = fixture.Namespace + "@example.com"
 	fixture.Password = rand.Text()
 	clientSecret := rand.Text()
+	// Expose the confidential console client credentials so a test can mint an
+	// OIDC bearer token directly (AcquireOIDCIDToken). ClientID is the Dex static
+	// client id, which the fixture sets equal to the namespace.
+	fixture.ClientID = fixture.Namespace
+	fixture.ClientSecret = clientSecret
 	if _, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: fixture.Namespace}}, metav1.CreateOptions{}); err != nil {
 		fixture.Namespace = ""
 		return fixture, consoleFixtureAPIError("create fixture namespace", err)
@@ -220,6 +228,96 @@ func (tc *perItOrDescribeTestContext) SetupConsoleFixture20240610(ctx context.Co
 	}
 	return fixture, nil
 }
+
+// AcquireOIDCIDToken mints an OIDC ID token for the confidential console client
+// using Dex's OAuth2 Resource Owner Password Credentials grant (enabled by the
+// fixture's enablePasswordDB). The returned token's audience is the client id,
+// which equals Namespace and matches the ExternalAuth Audiences, so the cluster
+// kube-apiserver accepts it as a bearer token. Traffic is pinned to the issuer
+// HTTPS origin and trusts only the system roots plus the fixture issuer CA.
+// Tokens, secrets, and response bodies are never logged or wrapped into errors.
+func (f ConsoleFixture) AcquireOIDCIDToken(ctx context.Context, timeout time.Duration) (string, error) {
+	if timeout <= 0 {
+		return "", fmt.Errorf("OIDC token acquisition requires a positive timeout")
+	}
+	if f.ClientID == "" || f.ClientSecret == "" || f.Username == "" || f.Password == "" {
+		return "", fmt.Errorf("OIDC token acquisition requires client and user credentials")
+	}
+	issuer, err := url.Parse(f.IssuerURL)
+	if err != nil || issuer.Scheme != "https" || issuer.Hostname() == "" || issuer.User != nil || issuer.RawQuery != "" || issuer.Fragment != "" || (issuer.Path != "" && issuer.Path != "/") {
+		return "", fmt.Errorf("issuer URL must be an HTTPS origin without credentials, query, or fragment")
+	}
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		return "", fmt.Errorf("load system certificate roots: %w", err)
+	}
+	if len(f.IssuerCA) == 0 || !roots.AppendCertsFromPEM(f.IssuerCA) {
+		return "", fmt.Errorf("fixture issuer CA is missing or invalid")
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
+	defer transport.CloseIdleConnections()
+	// Pin every request to the issuer origin: the test issuer CA must not be used
+	// to reach any other host.
+	pinned := &http.Client{
+		Timeout:       15 * time.Second,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
+		Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Scheme != "https" || req.URL.Host != issuer.Host || req.URL.User != nil {
+				return nil, fmt.Errorf("request outside the configured issuer HTTPS origin")
+			}
+			return transport.RoundTrip(req)
+		}),
+	}
+	form := url.Values{
+		"grant_type": {"password"},
+		"scope":      {"openid email groups"},
+		"username":   {f.Username},
+		"password":   {f.Password},
+	}
+	tokenURL := issuer.ResolveReference(&url.URL{Path: "/token"})
+	var idToken string
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	err = waitConsoleFixture(ctx, "Dex OIDC password-grant token", func(ctx context.Context) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL.String(), strings.NewReader(form.Encode()))
+		if err != nil {
+			return fmt.Errorf("construct Dex token request")
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.SetBasicAuth(f.ClientID, f.ClientSecret)
+		resp, err := pinned.Do(req)
+		if err != nil {
+			// url.Error can embed the request URL; discard it rather than wrapping.
+			return fmt.Errorf("token request to Dex failed (%T)", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			// The body can echo client secrets; report only the status.
+			return fmt.Errorf("token endpoint at Dex returned HTTP %d, want 200", resp.StatusCode)
+		}
+		var token struct {
+			IDToken string `json:"id_token"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&token); err != nil {
+			return fmt.Errorf("token response from Dex was not valid JSON")
+		}
+		if token.IDToken == "" {
+			return fmt.Errorf("token response from Dex did not include an id_token")
+		}
+		idToken = token.IDToken
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return idToken, nil
+}
+
+// roundTripperFunc adapts a function to http.RoundTripper.
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 // ConsoleFixtureDiagnostics returns a sanitized Dex status summary without
 // condition messages, logs, Secrets, configuration, or full objects. Collection
