@@ -270,6 +270,7 @@ cxKeyVault:
   softDelete: false
   tagKey: aroHCPPurpose
   tagValue: cx
+deleteFailedArmResourcesOnRetry: []
 dns:
   baseDnsZoneRG: global
   cxParentZoneName: hcp.osadev.cloud

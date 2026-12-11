@@ -270,6 +270,8 @@ cxKeyVault:
   softDelete: false
   tagKey: aroHCPPurpose
   tagValue: cx
+deleteFailedArmResourcesOnRetry:
+- Microsoft.DocumentDB/databaseAccounts
 dns:
   baseDnsZoneRG: global
   cxParentZoneName: hcp.osadev.cloud
