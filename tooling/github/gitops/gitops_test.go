@@ -255,3 +255,45 @@ func TestShallowTwoCommitProposalConflict(t *testing.T) {
 		t.Fatalf("two-commit proposal merge = %t, err = %v", clean, err)
 	}
 }
+
+// TestSameChanges covers comparing what two commits change, from their own bases, when another
+// pull request edited the same file after the first commit was cut.
+func TestSameChanges(t *testing.T) {
+	repository := newRepository(t)
+	mainBranch := runGit(t, repository, "symbolic-ref", "--short", "HEAD")
+	writeFile(t, repository, "shared.yaml", "alpha: old\nbeta: old\n")
+	runGit(t, repository, "add", "shared.yaml")
+	runGit(t, repository, "commit", "--quiet", "--message", "shared file")
+	runGit(t, repository, "checkout", "--quiet", "-b", "bundle")
+	writeFile(t, repository, "shared.yaml", "alpha: new\nbeta: old\n")
+	runGit(t, repository, "commit", "--quiet", "--all", "--message", "bundle digest")
+	tip := runGit(t, repository, "rev-parse", "HEAD")
+	runGit(t, repository, "checkout", "--quiet", mainBranch)
+	writeFile(t, repository, "shared.yaml", "alpha: old\nbeta: sibling\n")
+	runGit(t, repository, "commit", "--quiet", "--all", "--message", "sibling bundle digest")
+	base := runGit(t, repository, "rev-parse", "HEAD")
+
+	tests := []struct {
+		name    string
+		content string
+		want    bool
+	}{
+		{name: "same digest on a base another bundle edited", content: "alpha: new\nbeta: sibling\n", want: true},
+		{name: "different digest", content: "alpha: newer\nbeta: sibling\n", want: false},
+		{name: "digest not updated", content: "alpha: old\nbeta: sibling\n", want: false},
+		{name: "also rewrites the sibling line", content: "alpha: new\nbeta: other\n", want: false},
+	}
+	ops := New(repository, "https://example.invalid/ARO-HCP.git", func(context.Context) (string, error) { return "", nil })
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			runGit(t, repository, "checkout", "--quiet", "--detach", base)
+			writeFile(t, repository, "shared.yaml", test.content)
+			runGit(t, repository, "commit", "--quiet", "--all", "--allow-empty", "--message", "render")
+			head := runGit(t, repository, "rev-parse", "HEAD")
+			same, err := ops.SameChanges(context.Background(), base, tip, base, head, []string{"shared.yaml"})
+			if err != nil || same != test.want {
+				t.Fatalf("SameChanges = %t, err = %v, want %t", same, err, test.want)
+			}
+		})
+	}
+}

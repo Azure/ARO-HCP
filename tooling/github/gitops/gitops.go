@@ -46,7 +46,7 @@ type Ops struct {
 	head          func(ctx context.Context) (string, error)
 	revParse      func(ctx context.Context, rev string) (string, error)
 	changedFiles  func(ctx context.Context, from string) ([]string, error)
-	sameFiles     func(ctx context.Context, from, to string, paths []string) (bool, error)
+	sameChanges   func(ctx context.Context, base, tip, headBase, head string, paths []string) (bool, error)
 	mergesCleanly func(ctx context.Context, base, tip string) (bool, error)
 	fetch         func(ctx context.Context, rev string) error
 	remoteTip     func(ctx context.Context, ref string) (string, error)
@@ -118,22 +118,26 @@ func New(repository, remoteURL string, token TokenSource) Ops {
 		}
 		return SplitLines(out), nil
 	}
+	// resolveMergeBase finds the merge base of base and tip, deepening the shallow fetch until the histories meet.
+	resolveMergeBase := func(ctx context.Context, base, tip string) (string, error) {
+		value, err := run(ctx, nil, "merge-base", base, tip)
+		if err == nil {
+			return value, nil
+		}
+		for depth := 4; depth <= 1024; depth *= 2 {
+			size := strconv.Itoa(depth)
+			_, _ = run(ctx, nil, "fetch", "--quiet", "--depth="+size, remoteURL, base)
+			_, _ = run(ctx, nil, "fetch", "--quiet", "--depth="+size, remoteURL, tip)
+			if value, err = run(ctx, nil, "merge-base", base, tip); err == nil {
+				return value, nil
+			}
+		}
+		return "", fmt.Errorf("resolve merge base for %s and %s: %w", base, tip, err)
+	}
 	ops.mergesCleanly = func(ctx context.Context, base, tip string) (bool, error) {
-		mergeBase, err := run(ctx, nil, "merge-base", base, tip)
+		mergeBase, err := resolveMergeBase(ctx, base, tip)
 		if err != nil {
-			resolved := false
-			for depth := 4; depth <= 1024; depth *= 2 {
-				value := strconv.Itoa(depth)
-				_, _ = run(ctx, nil, "fetch", "--quiet", "--depth="+value, remoteURL, base)
-				_, _ = run(ctx, nil, "fetch", "--quiet", "--depth="+value, remoteURL, tip)
-				if mergeBase, err = run(ctx, nil, "merge-base", base, tip); err == nil {
-					resolved = true
-					break
-				}
-			}
-			if !resolved {
-				return false, fmt.Errorf("resolve merge base for %s and %s: %w", base, tip, err)
-			}
+			return false, err
 		}
 		command := exec.CommandContext(ctx, "git", "-C", repository, "merge-tree", "--write-tree", "--no-messages", "--merge-base="+mergeBase, base, tip)
 		var stderr strings.Builder
@@ -148,12 +152,36 @@ func New(repository, remoteURL string, token TokenSource) Ops {
 		}
 		return false, fmt.Errorf("git merge-tree %s %s: %w: %s", base, tip, err, strings.TrimSpace(stderr.String()))
 	}
-	ops.sameFiles = func(ctx context.Context, from, to string, paths []string) (bool, error) {
-		out, err := run(ctx, nil, append([]string{"diff", "--name-only", from, to, "--"}, paths...)...)
+	// changePatch renders the changes that to makes to paths relative to from. The index and hunk
+	// header lines are dropped because unrelated edits shift line numbers and blob ids.
+	changePatch := func(ctx context.Context, from, to string, paths []string) (string, error) {
+		out, err := run(ctx, nil, append([]string{"diff", "--no-color", "--no-ext-diff", "--no-renames", "--unified=0", from, to, "--"}, paths...)...)
+		if err != nil {
+			return "", err
+		}
+		var kept []string
+		for _, line := range SplitLines(out) {
+			if strings.HasPrefix(line, "index ") || strings.HasPrefix(line, "@@ ") {
+				continue
+			}
+			kept = append(kept, line)
+		}
+		return strings.Join(kept, "\n"), nil
+	}
+	ops.sameChanges = func(ctx context.Context, base, tip, headBase, head string, paths []string) (bool, error) {
+		tipBase, err := resolveMergeBase(ctx, base, tip)
 		if err != nil {
 			return false, err
 		}
-		return out == "", nil
+		tipPatch, err := changePatch(ctx, tipBase, tip, paths)
+		if err != nil {
+			return false, err
+		}
+		headPatch, err := changePatch(ctx, headBase, head, paths)
+		if err != nil {
+			return false, err
+		}
+		return tipPatch == headPatch, nil
 	}
 	ops.fetch = func(ctx context.Context, rev string) error {
 		_, err := run(ctx, nil, "fetch", "--quiet", "--depth=2", remoteURL, rev)
@@ -208,9 +236,11 @@ func (o Ops) MergesCleanly(ctx context.Context, base, tip string) (bool, error) 
 	return o.mergesCleanly(ctx, base, tip)
 }
 
-// SameFiles reports whether paths have identical content in from and to.
-func (o Ops) SameFiles(ctx context.Context, from, to string, paths []string) (bool, error) {
-	return o.sameFiles(ctx, from, to, paths)
+// SameChanges reports whether tip, measured from its merge base with base, changes paths exactly
+// as head changes them from headBase. Edits other pull requests made to the same files after
+// tip was cut do not count as a difference.
+func (o Ops) SameChanges(ctx context.Context, base, tip, headBase, head string, paths []string) (bool, error) {
+	return o.sameChanges(ctx, base, tip, headBase, head, paths)
 }
 
 // Fetch downloads one revision so its files can be compared locally.
