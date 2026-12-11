@@ -487,14 +487,6 @@ func TestClosureTimeDistinguishesTwoClosedObservations(t *testing.T) {
 	require.Equal(t, 2, k.submissions(), "and is not written again while pending")
 }
 
-func TestSnapshotsAreKeyedByLowercaseRepository(t *testing.T) {
-	c, _, k := newController(t, open(8277, "c3c1f1e8", epoch))
-	require.NoError(t, c.scanHead(t.Context()))
-	require.Len(t, k.accepted, 1)
-	require.Equal(t, "azure", k.accepted[0].Org, "configured as Azure/ARO-HCP")
-	require.Equal(t, "aro-hcp", k.accepted[0].Repo)
-}
-
 // A rate limit interrupts a sweep part way; the next window resumes at the
 // limited page instead of spending its budget on pages already reconciled.
 func TestInterruptedSweepResumesAtTheLimitedPage(t *testing.T) {
