@@ -588,6 +588,25 @@ func instantiateClusterRequirementsValidAggregatorController(controllerContext c
 	), nil
 }
 
+func registerClusterSubscriptionStateValidController() controllerconfig.ControllerRegistration {
+	return controllerconfig.ControllerRegistration{
+		Workers:     20,
+		Instantiate: controllerconfig.WithCacheSyncs(instantiateClusterSubscriptionStateValidController, false),
+	}
+}
+
+func instantiateClusterSubscriptionStateValidController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
+	_, clusterLister := controllerContext.BackendInformers.Clusters()
+	_, subscriptionLister := controllerContext.BackendInformers.Subscriptions()
+	return clusterstatus.NewClusterSubscriptionStateValidController(
+		controllerContext.ResourcesDBClient,
+		clusterLister,
+		subscriptionLister,
+		controllerContext.BackendInformers,
+		1*time.Minute,
+	), nil
+}
+
 func registerDesiredControlPlaneSizeController() controllerconfig.ControllerRegistration {
 	return controllerconfig.ControllerRegistration{
 		Workers:     20,
@@ -1449,6 +1468,7 @@ func Register(registry map[string]controllerconfig.ControllerRegistration) {
 	registry[strings.ToLower(clusteridentity.ClusterIdentitySyncControllerName)] = registerClusterIdentitySyncController()
 	registry[strings.ToLower(clusterstatus.ClusterDegradedAggregatorControllerName)] = registerClusterDegradedAggregatorController()
 	registry[strings.ToLower(clusterstatus.ClusterRequirementsValidAggregatorControllerName)] = registerClusterRequirementsValidAggregatorController()
+	registry[strings.ToLower(clusterstatus.ClusterSubscriptionStateValidControllerName)] = registerClusterSubscriptionStateValidController()
 	registry[strings.ToLower(clusterproperties.DesiredControlPlaneSizeControllerName)] = registerDesiredControlPlaneSizeController()
 	registry[strings.ToLower(clusterproperties.ServiceProviderClusterPropertiesSyncControllerName)] = registerServiceProviderClusterPropertiesSyncController()
 	registry[strings.ToLower(clustervalidation.ClusterValidationAzureResourceProvidersRegistrationValidationControllerName)] = registerAzureRPRegistrationValidationController()
