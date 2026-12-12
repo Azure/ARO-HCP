@@ -78,7 +78,9 @@ func testConfig(tenants ...config.TenantConfig) *config.Config {
 			Results: config.KustoTableConfig{Table: "ciFailurePatterns", IngestionMapping: "ciFailurePatternsMapping"},
 			Control: config.KustoTableConfig{Table: "ciFailurePatternControl", IngestionMapping: "ciFailurePatternControlMapping"},
 		},
-		Tenants: tenants,
+		CIRunRefs:      config.CIRunRefsConfig{Refs: config.KustoTableConfig{Table: "ciRunRefs", IngestionMapping: "ciRunRefsMapping"}},
+		CIPullRequests: config.CIPullRequestsConfig{PullRequests: config.KustoTableConfig{Table: "ciPullRequests", IngestionMapping: "ciPullRequestsMapping"}, Repository: config.ProwRepositoryConfig{Org: "Azure", Name: "ARO-HCP"}},
+		Tenants:        tenants,
 	}
 	if err := cfg.Validate(); err != nil {
 		panic(fmt.Sprintf("invalid test config: %v", err))

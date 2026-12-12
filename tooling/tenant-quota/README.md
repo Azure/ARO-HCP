@@ -229,6 +229,33 @@ ciFailurePatterns
 
 For frozen evidence while developing extraction rules, use hcpctl's raw-bundle export and offline replay instead of these results.
 
+## Pull Request Facts
+
+Two controllers record which pull request commits CI tested and what happened to those pull requests, so a run can be judged against the final state of its pull request (for example "did this run test the commit that merged"). Both reuse the Kusto connection from `ciJobOutcomes` (`ci-run-refs` also reads the `ciJobOutcomes.outcomes` table, which the `ci-job-outcomes` controller owns and validates) and always run, like `ci-failure-patterns`. They do not depend on each other at runtime. The Kusto deployment creates both tables and their mappings; deploy it before the collector image.
+
+**`ci-run-refs`** ([`pkg/cirunrefs`](pkg/cirunrefs/)) owns the `ciRunRefs` table. It finds `presubmit` and `batch` runs in `ciJobOutcomes` that have no `ciRunRefs` row (newest first, with a paced history sweep, so retained history fills in on its own), reads `spec.refs.pulls` from the run's `prowjob.json` (one extra small GCS request per run) and writes one row per tested pull request: the pull request number and the head commit the run tested. A batch run has several rows. A run whose artifact names no pull request gets one marker row with `refsStatus` `none`; a run whose artifact is gone or unreadable gets one with `unavailable`. Markers carry an empty `org`, `repo` and `sha` and `prNumber` 0, and exist so the run is not read again. Periodic runs are never read. A run with no row at all has not been processed yet; treat that as unknown.
+
+**`ci-pull-requests`** ([`pkg/cipullrequests`](pkg/cipullrequests/)) owns the `ciPullRequests` table. It lists the pull requests of `ciPullRequests.repository` (`GET /repos/{org}/{repo}/pulls?state=all&sort=updated&direction=desc`, 100 per page, the same listing the old CIHealth used), so the request volume is a few pages however many pull requests exist, and it works without a token. A head pass reads the newest page every `interval` (default 5m), where every change since the last pass appears; a sweep reads every page until it reaches pull requests last updated before `lookback` (default 2160h, the table retention) every `sweepInterval` (default 1h). There is no persisted cursor: a pass that fails part way runs again. A pull request is merged when `mergedAt` is set (the list payload has no `merged` field and the table stores none). It writes a snapshot only when the state, head commit, base branch or merge commit differs from the newest visible one, so the table is a history of changes and a comment or label alone adds nothing. The merge commit is recorded only once merged. Only the configured repository is read; it is the only one whose runs execute the e2e tests. Requests are unauthenticated, which GitHub limits to 60 per hour (about 12 head reads plus the sweep pages fit), unless the `GITHUB_TOKEN` environment variable is set (the chart does not provision one). When GitHub reports a rate limit all reads pause until it resets.
+
+Both follow the existing controllers' contract: an accepted submission is not visible data. A recently accepted submission is remembered in a bounded TTL cache and awaited, a lost one is written again once the cache entry expires, and after a restart visible Kusto data alone decides what is missing. Retry copies are possible; readers collapse them.
+
+**Querying.** The current state of a pull request is its newest snapshot. To find the runs that tested the commit that finally merged:
+
+```kusto
+ciRunRefs
+| where refsStatus == "present"
+| distinct buildId, org, repo, prNumber, sha
+| join kind=inner (
+    ciPullRequests
+    | summarize arg_max(observedAt, *) by org, repo, prNumber
+    | where isnotnull(mergedAt)
+  ) on org, repo, prNumber
+| where sha == headSha
+| join kind=inner ciJobOutcomes on buildId
+```
+
+The `distinct` collapses retry copies of a run's rows, so one run matches one pull request once. `org` and `repo` are stored lowercase in both tables, so the join does not depend on how Prow or the configuration spelled them. Runs without a `ciRunRefs` row are unknown, not superseded. A run's pull request has no snapshot when it was last updated before the lookback.
+
 ## CI Health Dashboard
 
 The ADX dashboard over the CI tables lives in

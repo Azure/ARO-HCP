@@ -96,6 +96,8 @@ var allServiceLogsTablesKQL = {
   ciTestResults: loadTextContent('tables/ciTestResults.kql')
   ciFailurePatterns: loadTextContent('tables/ciFailurePatterns.kql')
   ciFailurePatternControl: loadTextContent('tables/ciFailurePatternControl.kql')
+  ciRunRefs: loadTextContent('tables/ciRunRefs.kql')
+  ciPullRequests: loadTextContent('tables/ciPullRequests.kql')
   maestroMqttConnections: loadTextContent('tables/maestroMqttConnections.kql')
 }
 
