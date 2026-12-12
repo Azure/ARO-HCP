@@ -19,7 +19,7 @@ require (
 	github.com/Azure/ARO-HCP/tooling/templatize v0.0.0-00010101000000-000000000000
 	github.com/Azure/ARO-HCP/tooling/utilitytypes v0.0.0-00010101000000-000000000000
 	github.com/Azure/ARO-Tools/config v0.0.0-20261208122720-0ede7e9dcbe5
-	github.com/Azure/ARO-Tools/tools/prow-job-executor v0.0.0-20261208122720-0ede7e9dcbe5
+	github.com/Azure/ARO-Tools/tools/prow-job-executor v0.0.0-20261211224520-edcbdd8d08eb
 	github.com/Azure/azure-kusto-go/azkustodata v1.2.3
 	github.com/Azure/azure-sdk-for-go/sdk/messaging/azeventhubs/v2 v2.0.2
 	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/alertsmanagement/armalertsmanagement v0.11.0
