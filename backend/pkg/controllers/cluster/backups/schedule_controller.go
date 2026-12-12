@@ -190,7 +190,9 @@ func (c *backupScheduleSyncer) SyncOnce(ctx context.Context, key controllerutils
 	applyDesireNames := make(map[string]bool, len(configSchedules))
 	for _, scheduleConfig := range configSchedules {
 		schedule := NewScheduledBackup(resourceID, kmsKeyFingerprint, hostedClusterNamespace, controlPlaneNamespace, scheduleConfig, paused)
-		desire, err := buildApplyDesireFromSchedule(key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName, backupApplyDesireName(scheduleConfig.Name), managementClusterResourceID, schedule)
+		// Key by target name so stale-desire cleanup deletes the old Schedule
+		// rather than retargeting its ApplyDesire and leaving it running.
+		desire, err := buildApplyDesireFromSchedule(key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName, backupApplyDesireName(schedule.Name), managementClusterResourceID, schedule)
 		if err != nil {
 			return err
 		}

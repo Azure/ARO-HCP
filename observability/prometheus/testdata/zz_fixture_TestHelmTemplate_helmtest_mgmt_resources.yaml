@@ -67742,6 +67742,10 @@ data:
           kind: Backup
           version: v1
         labelsFromPath:
+          backup_target_namespace:
+          - spec
+          - includedNamespaces
+          - "0"
           name:
           - metadata
           - name
@@ -67841,6 +67845,11 @@ data:
           kind: Schedule
           version: v1
         labelsFromPath:
+          backup_target_namespace:
+          - spec
+          - template
+          - includedNamespaces
+          - "0"
           name:
           - metadata
           - name
@@ -68934,12 +68943,14 @@ spec:
       send: false
     # Combined into a single rule because sequential keep rules are AND
     # (a metric must match all rules to survive), but we need OR — keep if
-    # either namespace or hostedcontrolplane matches ocm-*.
+    # either namespace or hostedcontrolplane matches ocm-*. Also keep Velero
+    # key-rotation deletion requests: spec.backupName identifies the backup
+    # type but not the owning HCP. Preserve their real "velero" namespace.
     # See https://github.com/prometheus/prometheus/issues/3996
     writeRelabelConfigs:
-      - sourceLabels: [namespace, hostedcontrolplane]
+      - sourceLabels: [namespace, hostedcontrolplane, __name__, backupName]
         separator: ;
-        regex: '(ocm-arohcpdev[^;]*;.*|.*;ocm-arohcpdev.*)'
+        regex: '(ocm-arohcpdev[^;]*;.*|[^;]*;ocm-arohcpdev[^;]*;.*|velero;;veleroDeleteBackupRequest_(phase|info);kr-[0-9a-f]{24})'
         action: keep
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/templates/prometheus/rules-1.14/alertmanager.rules.yaml
@@ -71313,26 +71324,19 @@ spec:
       honorLabels: true
       metricRelabelings:
         - action: replace
-          regex: velero\.io;Schedule;(ocm-[a-z][a-z0-9]{0,9}-[a-z0-9]{32}).*
-          replacement: ${1}
+          regex: velero\.io;(Schedule|Backup);(ocm-arohcpdev-[a-z0-9]{32})
+          replacement: ${2}
           separator: ;
           sourceLabels:
           - customresource_group
           - customresource_kind
-          - name
+          - backup_target_namespace
           targetLabel: namespace
+        - action: labeldrop
+          regex: backup_target_namespace
         - action: replace
-          regex: velero\.io;Backup;(ocm-[a-z][a-z0-9]{0,9}-[a-z0-9]{32}).*
-          replacement: ${1}
-          separator: ;
-          sourceLabels:
-          - customresource_group
-          - customresource_kind
-          - name
-          targetLabel: namespace
-        - action: replace
-          regex: velero\.io;DeleteBackupRequest;(ocm-[a-z][a-z0-9]{0,9}-[a-z0-9]{32}).*
-          replacement: ${1}
+          regex: velero\.io;DeleteBackupRequest;([a-z0-9]{32})-(6-hourly|daily|weekly|10min)-[0-9]{14}
+          replacement: ocm-arohcpdev-${1}
           separator: ;
           sourceLabels:
           - customresource_group
