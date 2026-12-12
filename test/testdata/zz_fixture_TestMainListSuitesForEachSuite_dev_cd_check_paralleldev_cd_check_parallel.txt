@@ -142,6 +142,7 @@ Fleet should have HCP resource requirements data
 Fleet should have scheduling data for ready management clusters
 Engineering want metrics from HCP to be present in Azure Monitor Workspace
 Engineering want metrics from SVC and MGMT clusters to be present in Azure Monitor WOrkspace
+Nodepool IP Forwarding should create a nodepool with ipForwarding=AllowAllAddresses, have the Azure NIC configured accordingly, and reject a PATCH that changes it
 Customer should be able to list available HCP Operator Identity Role Sets and validate response content
 Customer should be able to get a specific HCP Operator Identity Role Set by version
 Customer should be able to create a 5.0 cluster with RHCOS marketplace image nodepools
