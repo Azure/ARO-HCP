@@ -175,7 +175,15 @@ func (s *hostedClusterReleaseImagesManagementSyncer) SyncOnce(ctx context.Contex
 		cincinnatiVersion = substitute
 	}
 
-	cincinnatiChannel := fmt.Sprintf("%s-%d.%d", channelGroup, cincinnatiVersion.Major, cincinnatiVersion.Minor)
+	// eus channels are published only for even minors, but an EUS upgrade steps the control
+	// plane through an odd bridge minor (e.g. 4.21 on the way to 4.22). That bridge release is
+	// listed only in the next even channel's graph (eus-4.22), so query that channel; otherwise
+	// the lookup targets a non-existent eus-4.21 channel and the release image never resolves.
+	cincinnatiChannelMinor := cincinnatiVersion.Minor
+	if channelGroup == metadataapi.ChannelGroupEus && cincinnatiVersion.Minor%2 != 0 {
+		cincinnatiChannelMinor = cincinnatiVersion.Minor + 1
+	}
+	cincinnatiChannel := fmt.Sprintf("%s-%d.%d", channelGroup, cincinnatiVersion.Major, cincinnatiChannelMinor)
 	clusterUUID, _, err := kubeapplierhelpers.GetCachedHostedClusterUUIDForCluster(ctx, s.readDesireLister, key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName)
 	if err != nil {
 		return utils.TrackError(err)

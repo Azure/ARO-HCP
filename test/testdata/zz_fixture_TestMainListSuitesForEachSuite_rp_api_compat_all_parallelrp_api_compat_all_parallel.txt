@@ -8,6 +8,7 @@ Customer should upgrade and update a nodepool from 4.21.z to 4.21.zLatest
 Customer should upgrade and update a nodepool from 4.20.z to 4.20.zLatest
 Customer should upgrade and update a nodepool from 4.22.z to 5.0.zLatest
 Customer should downgrade a nodepool to a lower minor version from 4.22.zLatest to 4.20.zLatest
+Customer should install an eus cluster, add a node pool, then upgrade both through the bridge minor
 ARO-HCP should be able to perform a control plane and node pool install with OCP candidate channel for 4.20
 ARO-HCP should be able to perform a control plane and node pool install with OCP candidate channel for 4.21
 ARO-HCP should be able to perform a control plane and node pool install with OCP candidate channel for 4.23
@@ -24,6 +25,7 @@ Customer should be able to successfully upgrade control plane minor version from
 Customer should be able to successfully upgrade control plane minor version from 4.22 minor to 4.23 minor
 Customer should be able to successfully upgrade control plane minor version from 4.22 minor to 5.0 minor
 Customer should be able to successfully upgrade control plane minor version from 5.0 minor to 5.1 minor
+Customer should be able to successfully upgrade control plane minor version from 4.20 minor to 4.22 minor on eus channel
 Customer should be able to update node pool labels and taints
 Customer should be able to create a no-CNI private cluster with a private key vault, a nodepool and install cilium CNI successfully
 ARO-HCP HyperShift Presubmit should create a cluster and nodepool to completion

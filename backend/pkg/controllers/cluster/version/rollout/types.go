@@ -54,6 +54,21 @@ type BestVersionSelector interface {
 	BestExactVersionForChannel(ctx context.Context, yStreamChannel string) (*semver.Version, error)
 }
 
+// BridgeVersionSelector returns the next control plane release an EUS cluster must advance to while
+// stepping toward its requested even minor. EUS channels publish only even minors (e.g. eus-4.22) but
+// their graphs include the odd bridge minor (4.21), so a cluster walks 4.20 -> 4.21 -> 4.22 while
+// staying on the eus channel group. Because the control plane can only upgrade to a direct successor of
+// its current version, the selector returns the immediate next release (one graph edge), not the far
+// target; the controller re-invokes it after each release completes. currentVersion is the control
+// plane's current completed version, rolloutTarget is the version the cluster is advancing toward, and
+// rolloutTargetIsPin marks rolloutTarget as an authoritative fleet pin that must be reached exactly
+// (the upgrade is held rather than substituted when no path exists). Returning (nil, nil) means the
+// channel group has no bridge stepping (any non-eus group), so callers fall back to the rollout best
+// version.
+type BridgeVersionSelector interface {
+	NextStepVersionForChannel(ctx context.Context, yStreamChannel string, currentVersion, rolloutTarget semver.Version, rolloutTargetIsPin bool) (*semver.Version, error)
+}
+
 // ClusterSelector chooses which of the eligible clusters to advance in a canary
 // or rolling step. Production uses RandomClusterSelector; tests inject a
 // deterministic selector.

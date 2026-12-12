@@ -22,6 +22,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/blang/semver/v4"
+
+	configv1 "github.com/openshift/api/config/v1"
 )
 
 func makeNode(version string) node {
@@ -75,11 +79,11 @@ func TestSelectControlPlaneVersionInstall(t *testing.T) {
 				},
 			},
 			offset:        1,
-			expectedError: "1 releases found in https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20, which is not enough for the requested 1 offset",
+			expectedError: "not enough releases in channel for requested offset: 1 releases found in https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20 for the requested 1 offset",
 		},
 		{
 			name:          "empty graph",
-			expectedError: "no releases found in https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20",
+			expectedError: "no releases found in channel: https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20",
 		},
 		{
 			// The channel graph lists prior-minor nodes; the offset must not spill
@@ -93,7 +97,7 @@ func TestSelectControlPlaneVersionInstall(t *testing.T) {
 				},
 			},
 			offset:        1,
-			expectedError: "1 releases found in https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20, which is not enough for the requested 1 offset",
+			expectedError: "not enough releases in channel for requested offset: 1 releases found in https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20 for the requested 1 offset",
 		},
 		{
 			// A graph with no node in the channel's own minor yields no releases,
@@ -105,7 +109,7 @@ func TestSelectControlPlaneVersionInstall(t *testing.T) {
 					makeNode("4.19.10"),
 				},
 			},
-			expectedError: "no releases found in https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20",
+			expectedError: "no releases found in channel: https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20",
 		},
 	}
 	for _, tt := range tests {
@@ -133,5 +137,135 @@ func TestSelectControlPlaneVersionInstall(t *testing.T) {
 				t.Errorf("expected version %q, but got %v", tt.expectedVersion, version)
 			}
 		})
+	}
+}
+
+func mustParse(t *testing.T, s string) semver.Version {
+	t.Helper()
+	v, err := semver.ParseTolerant(s)
+	if err != nil {
+		t.Fatalf("failed to parse version %q: %v", s, err)
+	}
+	return v
+}
+
+// edgeGraph builds a graph from a list of version strings and version-pair edges, resolving each
+// version to its node index so tests express edges by version rather than by index.
+func edgeGraph(versions []string, edges [][2]string) graph {
+	index := make(map[string]int, len(versions))
+	g := graph{}
+	for i, version := range versions {
+		index[version] = i
+		g.Nodes = append(g.Nodes, makeNode(version))
+	}
+	for _, edge := range edges {
+		g.Edges = append(g.Edges, []int{index[edge[0]], index[edge[1]]})
+	}
+	return g
+}
+
+func versionStrings(releases []configv1.Release) []string {
+	out := make([]string, 0, len(releases))
+	for _, release := range releases {
+		out = append(out, release.Version)
+	}
+	return out
+}
+
+// mixedMinorEUSGraph reproduces the eus-4.22 graph shape that broke a 4.20 -> 4.22 upgrade in CI
+// (AROSLSRE, Prow 2131105082115100672): from the penultimate 4.20.48 the only route to 4.22 is
+// 4.20.48 -> 4.20.49 -> 4.21.45 -> 4.22.25, while the penultimate target 4.22.24 is reachable only from
+// the older 4.21.44, which the current version cannot reach. A single-hop selector finds no bridge.
+func mixedMinorEUSGraph() graph {
+	return edgeGraph(
+		[]string{"4.20.48", "4.20.49", "4.21.44", "4.21.45", "4.22.24", "4.22.25"},
+		[][2]string{
+			{"4.20.48", "4.20.49"},
+			{"4.20.49", "4.21.45"},
+			{"4.21.45", "4.22.25"},
+			{"4.21.44", "4.22.24"},
+		},
+	)
+}
+
+func TestReachableBridgeReleasesMixedMinor(t *testing.T) {
+	g := mixedMinorEUSGraph()
+
+	bridges := reachableBridgeReleases(g, mustParse(t, "4.20.48"), mustParse(t, "4.22.24"), mustParse(t, "4.21.0"))
+	if got := versionStrings(bridges); len(got) != 1 || got[0] != "4.21.45" {
+		t.Errorf("expected bridge [4.21.45] reachable transitively from 4.20.48, got %v", got)
+	}
+
+	// The penultimate target 4.22.24 is unreachable from the bridge the cluster lands on, so the final
+	// hop must resolve to the reachable 4.22.25 rather than the channel-wide best.
+	finals := reachableReleasesInMinor(g, mustParse(t, "4.21.45"), mustParse(t, "4.22.0"))
+	if got := versionStrings(finals); len(got) != 1 || got[0] != "4.22.25" {
+		t.Errorf("expected reachable final [4.22.25] from 4.21.45, got %v", got)
+	}
+
+	// Nothing in the 4.21 minor is reachable from a current version with no outgoing path.
+	isolated := reachableBridgeReleases(g, mustParse(t, "4.22.25"), mustParse(t, "4.22.24"), mustParse(t, "4.21.0"))
+	if len(isolated) != 0 {
+		t.Errorf("expected no bridge reachable from 4.22.25, got %v", versionStrings(isolated))
+	}
+}
+
+func TestNextHopTowardTargetMixedMinor(t *testing.T) {
+	g := mixedMinorEUSGraph()
+	parsed := parseNodeVersions(g)
+
+	// The control plane walks one edge at a time: 4.20.48 -> 4.20.49 -> 4.21.45 -> 4.22.25. Each step
+	// returns the immediate successor, never the far target, because the control plane can only upgrade
+	// to a direct successor of its current version.
+	for _, step := range []struct{ from, want string }{
+		{from: "4.20.48", want: "4.20.49"},
+		{from: "4.20.49", want: "4.21.45"},
+		{from: "4.21.45", want: "4.22.25"},
+	} {
+		hop := nextHopTowardTarget(g, parsed, mustParse(t, step.from), mustParse(t, "4.22.25"))
+		if hop == nil || hop.Version != step.want {
+			t.Errorf("next hop from %s toward 4.22.25: want %s, got %v", step.from, step.want, hop)
+		}
+	}
+
+	// A pinned destination that is unreachable from the current version yields no hop, so the upgrade
+	// holds rather than substituting a different release.
+	if hop := nextHopTowardTarget(g, parsed, mustParse(t, "4.20.48"), mustParse(t, "4.22.24")); hop != nil {
+		t.Errorf("expected no hop toward unreachable 4.22.24 from 4.20.48, got %v", hop.Version)
+	}
+}
+
+func TestSelectNextStepVersionMixedMinor(t *testing.T) {
+	roundTripper := func(_ *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: jsonBody(mixedMinorEUSGraph())}, nil
+	}
+
+	// Non-pin: destination is the reachable 4.22.z at the eus offset (clamped to the only reachable
+	// 4.22.25), and the returned step is the first edge toward it.
+	step, err := SelectNextStepVersion(context.Background(), roundTripper, nil, "eus-4.22",
+		mustParse(t, "4.20.48"), mustParse(t, "4.22.24"), false, 1)
+	if err != nil {
+		t.Fatalf("unexpected error selecting next step: %v", err)
+	}
+	if step.Version != "4.20.49" {
+		t.Errorf("expected first step 4.20.49 toward reachable 4.22, got %q", step.Version)
+	}
+
+	// Pin: the destination must be exactly the pinned 4.22.24, which is unreachable from 4.20.48, so the
+	// upgrade is held (error) rather than redirected to 4.22.25.
+	_, err = SelectNextStepVersion(context.Background(), roundTripper, nil, "eus-4.22",
+		mustParse(t, "4.20.48"), mustParse(t, "4.22.24"), true, 1)
+	if err == nil {
+		t.Errorf("expected error (hold) for unreachable pinned destination 4.22.24")
+	}
+
+	// Bridge existence check used by the e2e preflight still resolves transitively.
+	bridge, err := SelectBridgeVersionForMinor(context.Background(), roundTripper, nil, "eus-4.22",
+		mustParse(t, "4.20.48"), mustParse(t, "4.22.24"), mustParse(t, "4.21.0"), 0)
+	if err != nil {
+		t.Fatalf("unexpected error selecting bridge: %v", err)
+	}
+	if bridge.Version != "4.21.45" {
+		t.Errorf("expected bridge 4.21.45, got %q", bridge.Version)
 	}
 }

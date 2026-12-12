@@ -23,6 +23,7 @@ import (
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/kubeapplierapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/corecosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/backend/pkg/kubeapplierhelpers"
@@ -101,28 +102,51 @@ func (c *acceptControlPlaneMinorVersionSyncer) SyncOnce(ctx context.Context, key
 		return utils.TrackError(fmt.Errorf("invalid requested control plane version %q: %w", requestedVersionID, err))
 	}
 	requestedMinor := fmt.Sprintf("%d.%d", requestedVersion.Major, requestedVersion.Minor)
+
+	// The minor to accept this pass. An EUS upgrade walks the bridge one minor at a time
+	// (4.20 -> 4.21 -> 4.22), and the release-image controller only resolves the image once the
+	// accepted minor equals the desired step's minor; accepting the requested minor directly would
+	// strand the intermediate bridge release and stall the upgrade. So for EUS, track the rollout's
+	// current desired step while it is still below the requested minor. Non-EUS upgrades advance one
+	// minor at a time, so desired already sits in the requested minor and the requested minor is used.
+	targetVersion := requestedVersion
+	targetMinor := requestedMinor
+	isIntermediateEUSStep := false
+	if cluster.CustomerProperties.Version.ChannelGroup == metadataapi.ChannelGroupEus {
+		if desired := version.DesiredVersion; desired != nil && desired.Major == requestedVersion.Major && desired.Minor < requestedVersion.Minor {
+			targetVersion = *desired
+			targetMinor = fmt.Sprintf("%d.%d", desired.Major, desired.Minor)
+			isIntermediateEUSStep = true
+		}
+	}
+
 	if version.AcceptedMinorVersion == nil {
-		return c.writeAcceptedMinor(ctx, key, serviceProviderCluster, requestedMinor)
+		return c.writeAcceptedMinor(ctx, key, serviceProviderCluster, targetMinor)
 	}
 
 	acceptedMinor := *version.AcceptedMinorVersion
-	if acceptedMinor == requestedMinor {
+	if acceptedMinor == targetMinor {
 		return nil
 	}
 	currentAcceptedMinorVersion, err := semver.ParseTolerant(acceptedMinor)
 	if err != nil {
 		return utils.TrackError(fmt.Errorf("invalid accepted control plane minor %q: %w", acceptedMinor, err))
 	}
-	if err := validateControlPlaneMinorUpgrade(currentAcceptedMinorVersion, requestedVersion); err != nil {
+	if err := validateControlPlaneMinorUpgrade(currentAcceptedMinorVersion, targetVersion); err != nil {
 		return utils.TrackError(fmt.Errorf("failed to classify control plane minor change: %w", err))
 	}
 
-	pinned, err := c.hasAuthorizedPin(ctx, cluster, serviceProviderCluster, requestedMinor)
-	if err != nil {
-		return utils.TrackError(fmt.Errorf("failed to check pin for control plane minor %s: %w", requestedMinor, err))
-	}
-	if pinned {
-		return c.writeAcceptedMinor(ctx, key, serviceProviderCluster, requestedMinor)
+	// A fleet or cluster pin authorizes jumping straight to the customer-requested minor. An
+	// intermediate EUS bridge minor has no rollout channel and is never pin-authorized; it is always
+	// gated on observed control-plane readiness below.
+	if !isIntermediateEUSStep {
+		pinned, err := c.hasAuthorizedPin(ctx, cluster, serviceProviderCluster, requestedMinor)
+		if err != nil {
+			return utils.TrackError(fmt.Errorf("failed to check pin for control plane minor %s: %w", requestedMinor, err))
+		}
+		if pinned {
+			return c.writeAcceptedMinor(ctx, key, serviceProviderCluster, requestedMinor)
+		}
 	}
 
 	observedHostedCluster, observationSucceeded, err := kubeapplierhelpers.GetCachedHostedClusterForCluster(ctx, c.readDesireLister, key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName)
@@ -130,19 +154,19 @@ func (c *acceptControlPlaneMinorVersionSyncer) SyncOnce(ctx context.Context, key
 		return utils.TrackError(fmt.Errorf("failed to read observed HostedCluster: %w", err))
 	}
 	if observedHostedCluster == nil || !observationSucceeded {
-		logger.Info("Waiting for a successful HostedCluster observation before accepting control plane minor", "requestedMinor", requestedMinor)
+		logger.Info("Waiting for a successful HostedCluster observation before accepting control plane minor", "targetMinor", targetMinor)
 		return nil
 	}
 	decision, err := evaluateControlPlaneMinorUpgradeDecision(observedHostedCluster.Status.Conditions)
 	if err != nil {
-		return utils.TrackError(fmt.Errorf("failed to evaluate HostedCluster conditions for control plane minor %s: %w", requestedMinor, err))
+		return utils.TrackError(fmt.Errorf("failed to evaluate HostedCluster conditions for control plane minor %s: %w", targetMinor, err))
 	}
 
 	if !decision.eligible {
-		logger.Info("Control plane minor acceptance blocked", "requestedMinor", requestedMinor, "condition", decision.conditionType, "reason", decision.reason, "message", decision.message)
+		logger.Info("Control plane minor acceptance blocked", "targetMinor", targetMinor, "condition", decision.conditionType, "reason", decision.reason, "message", decision.message)
 		return nil
 	}
-	return c.writeAcceptedMinor(ctx, key, serviceProviderCluster, requestedMinor)
+	return c.writeAcceptedMinor(ctx, key, serviceProviderCluster, targetMinor)
 }
 
 func (c *acceptControlPlaneMinorVersionSyncer) hasAuthorizedPin(ctx context.Context, cluster *coreapi.Cluster, serviceProviderCluster *coreapi.ServiceProviderCluster, requestedMinor string) (bool, error) {

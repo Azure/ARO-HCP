@@ -241,6 +241,108 @@ func VerifyHostedControlPlaneYStreamUpgrade(previousMinor, targetMinor string) H
 	return verifyHostedControlPlaneYStreamUpgrade{previousMinor: previousMinor, targetMinor: targetMinor}
 }
 
+type verifyControlPlaneSteppedThroughMinor struct {
+	bridgeMinor string
+}
+
+func (v verifyControlPlaneSteppedThroughMinor) Name() string {
+	return fmt.Sprintf("VerifyControlPlaneSteppedThroughMinor(bridgeMinor=%s)", v.bridgeMinor)
+}
+
+func (v verifyControlPlaneSteppedThroughMinor) Verify(ctx context.Context, adminRESTConfig *rest.Config) error {
+	configClient, err := configv1client.NewForConfig(adminRESTConfig)
+	if err != nil {
+		return fmt.Errorf("failed to create config client: %w", err)
+	}
+
+	clusterVersion, err := configClient.ClusterVersions().Get(ctx, "version", metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("failed to get clusterversion %q: %w", "version", err)
+	}
+
+	parsedBridgeMinor := metadataapi.Must(semver.ParseTolerant(v.bridgeMinor))
+	for _, historyEntry := range clusterVersion.Status.History {
+		if len(historyEntry.Version) == 0 {
+			continue
+		}
+		version, err := semver.ParseTolerant(historyEntry.Version)
+		if err != nil {
+			continue
+		}
+		if version.Major == parsedBridgeMinor.Major && version.Minor == parsedBridgeMinor.Minor {
+			return nil
+		}
+	}
+	return withClusterVersionSummary(clusterVersion.Status,
+		fmt.Errorf("clusterversion status.history has no entry in bridge minor %q; a direct minor skip would omit it", v.bridgeMinor))
+}
+
+// VerifyControlPlaneSteppedThroughMinor returns a verifier that clusterversion status.history contains
+// an entry whose major.minor equals bridgeMinor, in any state. This distinguishes a stepwise EUS walk
+// (which rolls the guest to the intermediate minor, e.g. 4.21, before 4.22) from an unsupported direct
+// skip. It does not require the bridge entry to be Completed: the backend advances the minor on the
+// management-side HostedCluster controlPlaneVersion history, which the guest ClusterVersion rollout
+// trails independently, so the backend can move to the target before the guest's bridge entry
+// completes. The guest still records a (possibly Partial) bridge entry, which a direct skip would omit.
+func VerifyControlPlaneSteppedThroughMinor(bridgeMinor string) HostedClusterVerifier {
+	return verifyControlPlaneSteppedThroughMinor{bridgeMinor: bridgeMinor}
+}
+
+type verifyControlPlaneMinorCompleted struct {
+	targetMinor string
+}
+
+func (v verifyControlPlaneMinorCompleted) Name() string {
+	return fmt.Sprintf("VerifyControlPlaneMinorCompleted(targetMinor=%s)", v.targetMinor)
+}
+
+func (v verifyControlPlaneMinorCompleted) Verify(ctx context.Context, adminRESTConfig *rest.Config) error {
+	configClient, err := configv1client.NewForConfig(adminRESTConfig)
+	if err != nil {
+		return fmt.Errorf("failed to create config client: %w", err)
+	}
+
+	clusterVersion, err := configClient.ClusterVersions().Get(ctx, "version", metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("failed to get clusterversion %q: %w", "version", err)
+	}
+
+	parsedTargetMinor := metadataapi.Must(semver.ParseTolerant(v.targetMinor))
+	completed := false
+	for _, historyEntry := range clusterVersion.Status.History {
+		if historyEntry.State != configv1.CompletedUpdate || len(historyEntry.Version) == 0 {
+			continue
+		}
+		version, err := semver.ParseTolerant(historyEntry.Version)
+		if err != nil {
+			continue
+		}
+		if version.Major == parsedTargetMinor.Major && version.Minor == parsedTargetMinor.Minor {
+			completed = true
+			break
+		}
+	}
+	if !completed {
+		return withClusterVersionSummary(clusterVersion.Status,
+			fmt.Errorf("clusterversion status.history has no completed entry in target minor %q", v.targetMinor))
+	}
+	for _, condition := range clusterVersion.Status.Conditions {
+		if condition.Type == configv1.OperatorProgressing && condition.Status == configv1.ConditionTrue {
+			return withClusterVersionSummary(clusterVersion.Status,
+				fmt.Errorf("clusterversion is still Progressing; rollout to target minor %q is not complete", v.targetMinor))
+		}
+	}
+	return nil
+}
+
+// VerifyControlPlaneMinorCompleted returns a verifier that the control plane finished rolling out to
+// targetMinor: clusterversion status.history holds a Completed entry at targetMinor and the
+// ClusterVersion is no longer Progressing. Minor presence plus a kube-apiserver change only prove the
+// rollout started, so this is required before a dependent step (e.g. a node-pool upgrade) proceeds.
+func VerifyControlPlaneMinorCompleted(targetMinor string) HostedClusterVerifier {
+	return verifyControlPlaneMinorCompleted{targetMinor: targetMinor}
+}
+
 type verifyKubeAPIServerServerVersionUpgraded struct {
 	preUpgrade *version.Info
 }
