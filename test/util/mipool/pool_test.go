@@ -15,11 +15,14 @@
 package mipool
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestNew(t *testing.T) {
@@ -473,5 +476,82 @@ func TestConcurrentAllocateRelease(t *testing.T) {
 
 	if got := p.Free(); got != 10 {
 		t.Fatalf("Free() = %d after concurrent alloc/release of 10, want 10", got)
+	}
+}
+
+func TestAllocateWaitBlocksUntilRelease(t *testing.T) {
+	p, err := New("rg-00 rg-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Allocate("holder", 2); err != nil {
+		t.Fatal(err)
+	}
+
+	got := make(chan error, 1)
+	go func() {
+		_, err := p.AllocateWait(context.Background(), "waiter", 1)
+		got <- err
+	}()
+	select {
+	case err := <-got:
+		t.Fatalf("AllocateWait returned %v before any container was free", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	if err := p.ReleaseWithCleanup("holder", func(string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-got; err != nil {
+		t.Fatalf("AllocateWait after release: %v", err)
+	}
+}
+
+func TestAllocateWaitFailsWhenQuarantineShrinksPoolBelowDemand(t *testing.T) {
+	p, err := New("rg-a rg-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Allocate("holder", 2); err != nil {
+		t.Fatal(err)
+	}
+
+	got := make(chan error, 1)
+	go func() {
+		_, err := p.AllocateWait(context.Background(), "waiter", 2)
+		got <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+
+	_ = p.ReleaseWithCleanup("holder", func(rg string) error {
+		if rg == "rg-a" {
+			return errors.New("ARM said no")
+		}
+		return nil
+	})
+	// The waiter, already queued, must be woken and refused rather than hang.
+	if err := <-got; !errors.Is(err, ErrInsufficientHealthy) {
+		t.Fatalf("queued AllocateWait = %v, want ErrInsufficientHealthy", err)
+	}
+	if _, err := p.AllocateWait(context.Background(), "later", 2); !errors.Is(err, ErrInsufficientHealthy) {
+		t.Fatalf("later AllocateWait = %v, want ErrInsufficientHealthy", err)
+	}
+	if _, err := p.AllocateWait(context.Background(), "fits", 1); err != nil {
+		t.Fatalf("a demand within the healthy total must still succeed: %v", err)
+	}
+}
+
+func TestAllocateWaitHonorsContext(t *testing.T) {
+	p, err := New("rg-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Allocate("holder", 1); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := p.AllocateWait(ctx, "waiter", 1); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("AllocateWait = %v, want deadline exceeded", err)
 	}
 }

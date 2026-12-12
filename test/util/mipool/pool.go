@@ -23,6 +23,7 @@
 package mipool
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -34,6 +35,14 @@ import (
 // each child process to communicate which MI containers are assigned to it.
 // The value is a space-separated list of container resource group names.
 const AssignedMIContainersEnvvar = "ASSIGNED_MI_CONTAINERS"
+
+// ParentManagedMIContainersEnvvar is set to "true" in the run-suite parent's
+// environment when the parent allocates MI containers, so every child it
+// spawns inherits it. A child that sees it without AssignedMIContainersEnvvar
+// knows the parent's allocation failed and must not fall back to the
+// file-based pool, which does not know the parent's allocations or
+// quarantine. Without it, the parent pool is disabled for the run.
+const ParentManagedMIContainersEnvvar = "MI_CONTAINERS_PARENT_MANAGED"
 
 // Pool manages a fixed set of MI container resource groups. It tracks which
 // containers are free and which are assigned to a running test. All methods
@@ -49,7 +58,19 @@ type Pool struct {
 	releasing   map[int][]string    // in-flight ReleaseWithCleanup ownership
 	quarantined []string            // cleanup failed; held out of Allocate until resolved
 	nextRel     int
+	changed     chan struct{} // closed and replaced whenever free or quarantined changes
 }
+
+// ErrInsufficientHealthy is returned by AllocateWait when a request exceeds
+// the containers that can still be handed out in this run, i.e. the pool size
+// minus the quarantined containers. Waiting cannot help: no release will make
+// more containers available.
+var ErrInsufficientHealthy = errors.New("not enough healthy MI containers")
+
+// MIContainersAllocationErrorEnvvar carries the parent's allocation failure
+// message to a child spawned without containers, so the child fails with the
+// infrastructure cause instead of a generic missing-assignment error.
+const MIContainersAllocationErrorEnvvar = "MI_CONTAINERS_ALLOCATION_ERROR"
 
 // New creates a pool from the space-separated container resource group names
 // in containers. Returns an error if containers is empty or contains
@@ -75,6 +96,7 @@ func New(containers string) (*Pool, error) {
 		free:      free,
 		assigned:  make(map[string][]string),
 		releasing: make(map[int][]string),
+		changed:   make(chan struct{}),
 	}, nil
 }
 
@@ -87,7 +109,10 @@ func New(containers string) (*Pool, error) {
 func (p *Pool) Allocate(testName string, n int) ([]string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.allocateLocked(testName, n)
+}
 
+func (p *Pool) allocateLocked(testName string, n int) ([]string, error) {
 	if _, exists := p.assigned[testName]; exists {
 		return nil, fmt.Errorf("test %q already has an allocation", testName)
 	}
@@ -122,16 +147,62 @@ func (p *Pool) Release(testName string) error {
 	}
 	p.free = append(p.free, containers...)
 	delete(p.assigned, testName)
+	p.signalLocked()
 	return nil
+}
+
+// signalLocked wakes AllocateWait callers. p.mu must be held.
+func (p *Pool) signalLocked() {
+	close(p.changed)
+	p.changed = make(chan struct{})
+}
+
+// AllocateWait is Allocate that blocks until n containers are free instead of
+// failing. The scheduler's mi-containers capacity is fixed for the run and
+// cannot learn that a container was quarantined, so it can dispatch a spec
+// that the healthy pool cannot serve yet; that spec waits here for other specs
+// to release containers. It fails with ErrInsufficientHealthy as soon as n
+// exceeds the healthy total, because no release can ever satisfy it.
+func (p *Pool) AllocateWait(ctx context.Context, testName string, n int) ([]string, error) {
+	for {
+		p.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			p.mu.Unlock()
+			return nil, fmt.Errorf("waiting for %d MI containers for test %q: %w", n, testName, err)
+		}
+		if n > 0 && n > p.healthyLocked() {
+			healthy, size := p.healthyLocked(), len(p.free)+p.assignedCount()+p.releasingCount()+len(p.quarantined)
+			p.mu.Unlock()
+			return nil, fmt.Errorf("%w: test %q needs %d but %d of %d containers remain after quarantining %d",
+				ErrInsufficientHealthy, testName, n, healthy, size, size-healthy)
+		}
+		if n <= len(p.free) {
+			defer p.mu.Unlock()
+			return p.allocateLocked(testName, n)
+		}
+		changed := p.changed
+		p.mu.Unlock()
+
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return nil, fmt.Errorf("waiting for %d MI containers for test %q: %w", n, testName, ctx.Err())
+		}
+	}
+}
+
+// healthyLocked returns the containers that are not quarantined. p.mu must be held.
+func (p *Pool) healthyLocked() int {
+	return len(p.free) + p.assignedCount() + p.releasingCount()
 }
 
 // ReleaseWithCleanup runs cleanupFn on each container assigned to testName.
 // Containers for which cleanupFn succeeds are returned to the free pool;
 // containers for which it fails are quarantined (held out of Allocate)
 // instead, since they may still carry residual FICs or role assignments —
-// handing one to the next test immediately could leak that state into it,
-// and CleanupAllContainers only sweeps at process startup. Quarantined
-// containers are visible via Quarantined() so a caller can retry or alert.
+// handing one to the next test immediately could leak that state into it.
+// Quarantined containers are visible via Quarantined() so a caller can retry
+// or alert.
 func (p *Pool) ReleaseWithCleanup(testName string, cleanupFn func(resourceGroup string) error) error {
 	p.mu.Lock()
 	containers, exists := p.assigned[testName]
@@ -154,6 +225,7 @@ func (p *Pool) ReleaseWithCleanup(testName string, cleanupFn func(resourceGroup 
 		p.free = append(p.free, cleaned...)
 		p.quarantined = append(p.quarantined, failed...)
 		delete(p.releasing, id)
+		p.signalLocked()
 		p.mu.Unlock()
 	}()
 

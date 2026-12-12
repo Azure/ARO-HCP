@@ -389,7 +389,10 @@ func (failTokenCredential) GetToken(context.Context, policy.TokenRequestOptions)
 	return azcore.AccessToken{}, fmt.Errorf("repro token denied")
 }
 
-func TestEnvAssignedContainersCleanedWithoutFilePool(t *testing.T) {
+// TestEnvAssignedContainersLeftToParent checks that a parent-managed child
+// neither cleans its containers, which the parent does under the run-wide
+// budget, nor touches the file-based pool.
+func TestEnvAssignedContainersLeftToParent(t *testing.T) {
 	t.Setenv("ARTIFACT_DIR", t.TempDir())
 	t.Setenv(leaseenv.MSIContainers, "rg-a")
 
@@ -425,12 +428,10 @@ func TestEnvAssignedContainersCleanedWithoutFilePool(t *testing.T) {
 		t.Fatalf("leasedIdentityContainers = %v, want [rg-a]", visible)
 	}
 
-	releaseErr := tc.releaseLeasedIdentities(context.Background())
-	if releaseErr == nil {
-		t.Fatal("releaseLeasedIdentities returned nil; env-assigned containers were not cleaned")
-	}
-	if !strings.Contains(releaseErr.Error(), "repro token denied") {
-		t.Fatalf("release error = %v, want the cleanup credential error", releaseErr)
+	// The credential fails every token request, so any Azure call would
+	// surface as an error here.
+	if err := tc.releaseLeasedIdentities(context.Background()); err != nil {
+		t.Fatalf("releaseLeasedIdentities made Azure calls for parent-assigned containers: %v", err)
 	}
 
 	after, err := os.ReadFile(state.statePath)
@@ -446,5 +447,62 @@ func TestEnvAssignedContainersCleanedWithoutFilePool(t *testing.T) {
 	}
 	if len(fileLeases) != 0 {
 		t.Fatalf("file-pool leases = %v, want empty", fileLeases)
+	}
+}
+
+func TestParentManagedRunNeverUsesFilePool(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		parentManaged string
+		wantFilePool  bool
+	}{
+		{name: "parent allocation failed", parentManaged: "true"},
+		{name: "parent pool disabled", parentManaged: "false", wantFilePool: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("ARTIFACT_DIR", t.TempDir())
+			t.Setenv(leaseenv.MSIContainers, "rg-a rg-b")
+			t.Setenv(mipool.ParentManagedMIContainersEnvvar, tc.parentManaged)
+			// The parent assigned nothing to this spec.
+			t.Setenv(mipool.AssignedMIContainersEnvvar, "")
+
+			spec := &perItOrDescribeTestContext{
+				perBinaryInvocationTestContext: &perBinaryInvocationTestContext{
+					pooledIdentities: true,
+					azureCredentials: failTokenCredential{},
+				},
+				subscriptionID: "00000000-0000-0000-0000-000000000000",
+			}
+			assignErr := spec.AssignIdentityContainers(context.Background(), 1, time.Millisecond)
+			_, statErr := os.Stat(msiPoolStateFilePath())
+			if tc.wantFilePool {
+				if assignErr != nil {
+					t.Fatalf("AssignIdentityContainers without a parent pool: %v", assignErr)
+				}
+				if statErr != nil {
+					t.Fatalf("file pool was not used without a parent pool: %v", statErr)
+				}
+				return
+			}
+
+			if assignErr == nil || !strings.Contains(assignErr.Error(), mipool.ParentManagedMIContainersEnvvar) {
+				t.Fatalf("AssignIdentityContainers error = %v, want a parent allocation failure", assignErr)
+			}
+			if _, err := spec.NextLeasedIdentityPool(); err == nil || !strings.Contains(err.Error(), mipool.ParentManagedMIContainersEnvvar) {
+				t.Fatalf("NextLeasedIdentityPool error = %v, want a parent allocation failure", err)
+			}
+			if leased, err := spec.leasedIdentityContainers(); err != nil || len(leased) != 0 {
+				t.Fatalf("leasedIdentityContainers = %v, %v; want none", leased, err)
+			}
+			if err := spec.releaseLeasedIdentities(context.Background()); err != nil {
+				t.Fatalf("releaseLeasedIdentities: %v", err)
+			}
+			if !os.IsNotExist(statErr) {
+				t.Fatalf("file pool state was touched in a parent-managed run: %v", statErr)
+			}
+			if _, err := os.Stat(msiPoolStateFilePath()); !os.IsNotExist(err) {
+				t.Fatalf("file pool state was created by lease, debug or release in a parent-managed run: %v", err)
+			}
+		})
 	}
 }
