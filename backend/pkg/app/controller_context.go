@@ -54,6 +54,7 @@ func (b *Backend) newControllerContext(ctx context.Context) ControllerContext {
 	)
 
 	return ControllerContext{
+		AlertEpisodesCachedReader:         b.options.AlertEpisodesCachedReader,
 		AzureLocation:                     b.options.AzureLocation,
 		ServiceTenantID:                   b.options.ServiceTenantID,
 		BackendIdentityAzureCachedReaders: b.options.BackendIdentityAzureCachedReaders,

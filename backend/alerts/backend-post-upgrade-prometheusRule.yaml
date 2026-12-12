@@ -1,0 +1,43 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  labels:
+    app.kubernetes.io/name: kube-prometheus
+    app.kubernetes.io/part-of: kube-prometheus
+    prometheus: k8s
+    role: alert-rules
+  name: backend-post-upgrade-rules
+  namespace: monitoring
+spec:
+  groups:
+  - name: backend-post-upgrade
+    labels:
+      component: backend
+    rules:
+    # Only the Backend leader exposes the gauge, and a new leader exposes it after its
+    # first refresh from Kusto. Looking back ten minutes bridges that gap, so a leader
+    # change does not resolve the alert and open a second incident when it fires again.
+    - alert: HCPPostUpgradeWorkloadAlert
+      expr: |
+        max by (cluster, resource_id, version, region, management_cluster_resource_id) (
+          max_over_time(backend_cluster_upgrade_new_alert_info{namespace="aro-hcp"}[10m])
+        ) == 1
+      labels:
+        severity: "4"
+      annotations:
+        correlationId: 'HCPPostUpgradeWorkloadAlert/{{ $labels.resource_id }}/{{ $labels.version }}'
+        summary: 'New workload alert on {{ $labels.resource_id }} after upgrade to {{ $labels.version }}'
+        description: 'A workload alert on {{ $labels.resource_id }} overlapped the reporting window for {{ $labels.version }}. The underlying alert may already have resolved.'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/post-upgrade-workload-alert.md'
+    - alert: BackendHCPAlertRefreshStale
+      expr: |
+        time() - max by (cluster) (
+          backend_hcp_alerts_last_refresh_time_seconds{namespace="aro-hcp"}
+        ) > 900
+      for: 15m
+      labels:
+        severity: "4"
+      annotations:
+        summary: 'Backend on {{ $labels.cluster }} has stopped refreshing HCP alert episodes'
+        description: 'Backend on {{ $labels.cluster }} has not refreshed HCP alert episodes from Kusto for 30 minutes, or for 15 minutes since it started. Firing alerts in ServiceProviderCluster status and post-upgrade findings are stale.'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-alert-refresh-stale.md'

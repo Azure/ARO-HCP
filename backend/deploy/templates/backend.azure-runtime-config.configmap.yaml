@@ -5,9 +5,13 @@ metadata:
   namespace: '{{ .Release.Namespace }}'
 data:
   config.yaml: |
+    hcpAzureMonitorWorkspaceId: {{ .Values.azure.hcpAzureMonitorWorkspaceId | quote }}
     cloudEnvironment: "{{ .Values.azure.cloudEnvironmentName }}"
     managedIdentitiesDataPlaneAudienceResource: "{{ .Values.azure.msiRpDataPlaneAudienceResource }}"
     tenantID: "{{ .Values.azure.tenantId }}"
+    kusto:
+      endpoint: {{ .Values.azure.kusto.endpoint | quote }}
+      monitoringEventsDatabase: "MonitoringEvents"
     ocpImagesACR:
       resourceID: "{{ .Values.azure.ocpAcrResourceId }}"
       hostname: "{{ .Values.azure.ocpAcrHostname }}"
