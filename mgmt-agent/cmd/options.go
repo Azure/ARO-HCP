@@ -392,6 +392,9 @@ func (o *ValidatedControllerOptions) Complete(ctx context.Context) (*ControllerO
 			kubeClientset,
 			dynamicClient,
 			hsInformers.Hypershift().V1beta1().HostedControlPlanes(),
+			// Shared with the capacity reporting controller; the control plane
+			// namespaces carry the Azure resource ID of the owning cluster.
+			clusterWideKubeInformers.Core().V1().Namespaces(),
 			ksmKubeInformers.Apps().V1().Deployments().Informer(),
 			ksmKubeInformers.Core().V1().Services().Informer(),
 			ksmKubeInformers.Core().V1().ConfigMaps().Informer(),

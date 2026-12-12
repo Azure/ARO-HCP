@@ -22,6 +22,46 @@ data:
                 endpoint_publishing_strategy_type: [spec, endpointPublishingStrategy, type]
                 dns_management_policy: [spec, endpointPublishingStrategy, loadBalancer, dnsManagementPolicy]
                 load_balancer_scope: [spec, endpointPublishingStrategy, loadBalancer, scope]
+        - name: "available"
+          help: "IngressController Available condition"
+          each:
+            type: StateSet
+            stateSet:
+              path: [status, conditions, "[type=Available]", status]
+              labelName: status
+              list: ["True", "False", "Unknown"]
+        - name: "load_balancer_ready"
+          help: "IngressController LoadBalancerReady condition"
+          each:
+            type: StateSet
+            stateSet:
+              path: [status, conditions, "[type=LoadBalancerReady]", status]
+              labelName: status
+              list: ["True", "False", "Unknown"]
+        - name: "dns_ready"
+          help: "IngressController DNSReady condition"
+          each:
+            type: StateSet
+            stateSet:
+              path: [status, conditions, "[type=DNSReady]", status]
+              labelName: status
+              list: ["True", "False", "Unknown"]
+        - name: "deployment_available"
+          help: "IngressController DeploymentAvailable condition"
+          each:
+            type: StateSet
+            stateSet:
+              path: [status, conditions, "[type=DeploymentAvailable]", status]
+              labelName: status
+              list: ["True", "False", "Unknown"]
+        - name: "degraded"
+          help: "IngressController Degraded condition"
+          each:
+            type: StateSet
+            stateSet:
+              path: [status, conditions, "[type=Degraded]", status]
+              labelName: status
+              list: ["True", "False", "Unknown"]
 kind: ConfigMap
 metadata:
   labels:
