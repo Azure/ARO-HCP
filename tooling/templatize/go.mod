@@ -12,7 +12,7 @@ require (
 	github.com/Azure/ARO-Tools/tools/helm v0.0.0-20261208122720-0ede7e9dcbe5
 	github.com/Azure/ARO-Tools/tools/istio-upgrade v0.0.0-20261208122720-0ede7e9dcbe5
 	github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261208122720-0ede7e9dcbe5
-	github.com/Azure/ARO-Tools/tools/prow-job-executor v0.0.0-20261208122720-0ede7e9dcbe5
+	github.com/Azure/ARO-Tools/tools/prow-job-executor v0.0.0-20261211224520-edcbdd8d08eb
 	github.com/Azure/ARO-Tools/tools/registration v0.0.0-20261208122720-0ede7e9dcbe5
 	github.com/Azure/ARO-Tools/tools/secret-sync v0.0.0-20261208122720-0ede7e9dcbe5
 	github.com/Azure/ARO-Tools/tools/stackctl v0.0.0-20261208122720-0ede7e9dcbe5

@@ -83,8 +83,8 @@ github.com/Azure/ARO-Tools/tools/istio-upgrade v0.0.0-20261208122720-0ede7e9dcbe
 github.com/Azure/ARO-Tools/tools/istio-upgrade v0.0.0-20261208122720-0ede7e9dcbe5/go.mod h1:/JnKmEAasDQDPLrxQHmK/MszEm+N7/GCK3iy2TT66Qg=
 github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261208122720-0ede7e9dcbe5 h1:89pk2Q5SLEQt/AWzt6pJ163+yohnKItpthB6keYWKtQ=
 github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261208122720-0ede7e9dcbe5/go.mod h1:mYlaYj3SGz89CqaeAk3LWCyFb8MO1y/BhGWx3uD/TN4=
-github.com/Azure/ARO-Tools/tools/prow-job-executor v0.0.0-20261208122720-0ede7e9dcbe5 h1:YilQeAeluSPwnfNBUzAUbDlK0TcnfaN5WINh+mUtOUY=
-github.com/Azure/ARO-Tools/tools/prow-job-executor v0.0.0-20261208122720-0ede7e9dcbe5/go.mod h1:h9ytqZhf2UzrcXiQJNawhj4l0A2mIr/52dCURMU4nIQ=
+github.com/Azure/ARO-Tools/tools/prow-job-executor v0.0.0-20261211224520-edcbdd8d08eb h1:4lmDilk3ca93S2+bAA0GfMmuKCYjKmpWVzU4qIrESK4=
+github.com/Azure/ARO-Tools/tools/prow-job-executor v0.0.0-20261211224520-edcbdd8d08eb/go.mod h1:h9ytqZhf2UzrcXiQJNawhj4l0A2mIr/52dCURMU4nIQ=
 github.com/Azure/ARO-Tools/tools/registration v0.0.0-20261208122720-0ede7e9dcbe5 h1:g5A4QJ3Xwc43VCK/7u5XFgaZsGbvtxjZsVUmYaYaW2A=
 github.com/Azure/ARO-Tools/tools/registration v0.0.0-20261208122720-0ede7e9dcbe5/go.mod h1:6ELbhjIKSedZEb5/RVRvvLLEp4qv/LeGorCwdgBj7zU=
 github.com/Azure/ARO-Tools/tools/secret-sync v0.0.0-20261208122720-0ede7e9dcbe5 h1:JAJatWQJ3evz/gZRa5f4L9PpHAq/C68m+I5Zx+uDFQg=

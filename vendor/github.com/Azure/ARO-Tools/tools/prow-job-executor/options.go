@@ -33,7 +33,7 @@ import (
 
 const (
 	// Default URLs for Prow API endpoints
-	defaultGangwayURL = "https://gangway-ci.apps.ci.l2s4.p1.openshiftapps.com/v1/executions"
+	defaultGangwayURL = "https://gangway-ci.apps.master.ci.devcluster.openshift.com/v1/executions"
 	defaultProwURL    = "https://prow.ci.openshift.org/prowjob"
 
 	// EV2 rollout annotation prefix
