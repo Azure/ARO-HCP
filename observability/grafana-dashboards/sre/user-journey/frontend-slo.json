@@ -26,7 +26,7 @@
       "id": 1,
       "options": {
         "code": { "language": "plaintext", "showLineNumbers": false, "showMiniMap": false },
-        "content": "### Frontend (ARM RP) SLO Dashboard\n\nUser-journey view of Frontend sync ARM SLIs. Prefer recording rules from [ARO-28705](https://redhat.atlassian.net/browse/ARO-28705) / PR [#6554](https://github.com/Azure/ARO-HCP/pull/6554).\n\n| SLI | Recording rule / source | Proposed SLO |\n|-----|-------------------------|--------------|\n| **Availability** | 1 − error traffic / total traffic; 30d uses `errors:frontend_http:request_rate:sum30d` and `traffic:frontend_http:request_rate:sum30d` | ≥ 99.95% / 30d |\n| **Errors** | `errors:frontend_http:error_rate:rate5m` | &lt; 0.05% 5xx |\n| **Latency** | `sli:frontend_http:latency_p99:rate5m` (+ `_p95:`) | p99 &lt; 1s |\n| **Traffic** | `traffic:frontend_http:request_rate:rate5m` | Baseline + anomaly (alerts: ARO-28707) |\n| **Ready** | `sli:frontend:ready:ratio5m` | kube /healthz available/spec |\n| **Saturation** | `sli:frontend:saturation_cpu:ratio5m` / `_memory:` | CPU &lt; 85% of request; memory vs limit |\n\nExcludes ARM async poll routes `hcpoperationresults` / `hcpoperationstatuses`. Cosmos RU / Istio pool saturation deferred until owned series exist.\n\n**Jira:** [ARO-28706](https://redhat.atlassian.net/browse/ARO-28706) · Epic [ARO-28703](https://redhat.atlassian.net/browse/ARO-28703)  \n**Runbook / TSG:** companion Frontend UJ runbook + [frontend-tsg](https://eng.ms/docs/cloud-ai-platform/azure-core/azure-cloud-native-and-management-platform/control-plane-bburns/azure-red-hat-openshift/azure-redhat-openshift-team-doc/hcp/troubleshooting/frontend-tsg.html) · component panels remain on Grafana folder **Frontend** / `frontend.json`",
+        "content": "### Frontend (ARM RP) SLO Dashboard\n\nUser-journey view of Frontend sync ARM SLIs. Prefer recording rules from [ARO-28705](https://redhat.atlassian.net/browse/ARO-28705) / PR [#6554](https://github.com/Azure/ARO-HCP/pull/6554).\n\n| SLI | Recording rule / source | Proposed SLO |\n|-----|-------------------------|--------------|\n| **Availability** | 1 − error traffic / total traffic; 30d uses `errors:frontend_http:request_rate:sum30d` and `traffic:frontend_http:request_rate:sum30d` | ≥ 99.95% / 30d |\n| **Errors** | `errors:frontend_http:error_rate:rate5m` | &lt; 0.05% 5xx |\n| **Latency** | `sli:frontend_http:latency_p99:rate5m` (+ `_p95:`) | p99 &lt; 1s |\n| **Traffic** | `traffic:frontend_http:request_rate:rate5m` | Baseline + anomaly (alerts: ARO-28707) |\n| **Ready** | `sli:frontend:ready:ratio5m` | kube /healthz available/spec |\n| **Saturation** | `sli:frontend:saturation_cpu:ratio5m` / `_memory:` | CPU &lt; 85% of request; memory vs request (no limit is set, [ARO-30405](https://redhat.atlassian.net/browse/ARO-30405)) |\n\nExcludes ARM async poll routes `hcpoperationresults` / `hcpoperationstatuses`. Cosmos RU / Istio pool saturation deferred until owned series exist.\n\n**Jira:** [ARO-28706](https://redhat.atlassian.net/browse/ARO-28706) · Epic [ARO-28703](https://redhat.atlassian.net/browse/ARO-28703)  \n**Runbook / TSG:** companion Frontend UJ runbook + [frontend-tsg](https://eng.ms/docs/cloud-ai-platform/azure-core/azure-cloud-native-and-management-platform/control-plane-bburns/azure-red-hat-openshift/azure-redhat-openshift-team-doc/hcp/troubleshooting/frontend-tsg.html) · component panels remain on Grafana folder **Frontend** / `frontend.json`",
         "mode": "markdown"
       },
       "pluginVersion": "11.6.9",
@@ -587,7 +587,7 @@
     },
     {
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
-      "description": "Frontend pod CPU (usage / request) and memory (working set / limit). CPU SLO line at 85%. Cosmos RU / Istio connection pool not wired yet.",
+      "description": "Frontend pod CPU (usage / request) and memory (working set / request). CPU SLO line at 85%. The frontend has no memory limit (ARO-30405), so memory is plotted against its request and 100% is the line that matters. Cosmos RU / Istio connection pool not wired yet.",
       "fieldConfig": {
         "defaults": {
           "color": { "mode": "palette-classic" },
@@ -600,7 +600,6 @@
             "thresholdsStyle": { "mode": "line" }
           },
           "decimals": 1,
-          "max": 100,
           "min": 0,
           "thresholds": {
             "mode": "absolute",
@@ -684,7 +683,7 @@
     },
     {
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
-      "description": "Current Frontend memory working set vs limit (sli:frontend:saturation_memory:ratio5m).",
+      "description": "Current Frontend memory working set vs request (sli:frontend:saturation_memory:ratio5m). Above 100% means the pods use more than the scheduler reserved.",
       "fieldConfig": {
         "defaults": {
           "color": { "mode": "thresholds" },
@@ -695,8 +694,8 @@
             "mode": "absolute",
             "steps": [
               { "color": "green" },
-              { "color": "yellow", "value": 70 },
-              { "color": "red", "value": 85 }
+              { "color": "yellow", "value": 85 },
+              { "color": "red", "value": 100 }
             ]
           },
           "unit": "percent"
