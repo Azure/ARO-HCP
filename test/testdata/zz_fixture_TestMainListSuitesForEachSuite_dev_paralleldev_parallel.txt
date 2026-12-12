@@ -90,6 +90,7 @@ Customer should be able to issue the default ingress serving certificate from Le
 Customer should be able to issue the default ingress serving certificate from Let's Encrypt using cert-manager with ACME DNS-01 challenges for cluster version 5.10
 Customer should be able to issue the default ingress serving certificate from Let's Encrypt using cert-manager with ACME DNS-01 challenges for cluster version 5.11
 Customer should be able to issue the default ingress serving certificate from Let's Encrypt using cert-manager with ACME DNS-01 challenges for cluster version 5.12
+Customer should be able to see an HCP cluster registered with console.redhat.com via the Insights Operator
 ARO-HCP should be able to perform a control plane and node pool install with OCP candidate channel for 5.2
 ARO-HCP should be able to perform a control plane and node pool install with OCP candidate channel for 5.3
 ARO-HCP should be able to perform a control plane and node pool install with OCP candidate channel for 5.4
