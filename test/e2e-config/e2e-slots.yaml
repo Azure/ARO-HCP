@@ -387,6 +387,28 @@ environments:
           allocation: dedicated
           resource_group_prefix: aro-hcp-msi-container-int-westus3-shard0
           resource_group_count: 100
+    # Small CAPZ pool: every CAPZ run creates one hosted cluster, so each slot
+    # leases one identity container and the pool bounds the CAPZ fleet at five
+    # concurrent hosted clusters. Worst-case role-assignment cost is 5 * 41 = 205.
+    - name: capz
+      labels:
+        slots.aro-hcp.azure.com/consumer: capz-int
+      subscriptions:
+        e2e: "ARO SRE Team - INT (EA Subscription 3)"
+      region: westus3
+      region_mode: runtime-selected
+      resource_type: aro-hcp-int-capz-slot
+      slot_count: 5
+      vm_family_policy:
+        helper_families:
+        - StandardDdsv6Family
+        - standardDDSv5Family
+        - standardDADSv5Family
+      slot_assets:
+        e2e_identities:
+          allocation: dedicated
+          resource_group_prefix: aro-hcp-msi-container-int-capz
+          resource_group_count: 1
   stg:
     deployment_environment:
       name: stg
@@ -437,6 +459,31 @@ environments:
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-stg
           resource_group_count: 75
+    # Small CAPZ pool: one hosted cluster per run, five concurrent runs. It
+    # shares this subscription with the 75 containers of shard1, so the
+    # subscription tops out at 80 of ~92 concurrent hosted clusters.
+    - name: capz
+      labels:
+        slots.aro-hcp.azure.com/consumer: capz-stg
+      subscriptions:
+        e2e: "ARO HCP E2E Hosted Clusters - Stage - 01 (MCA Sponsorship)"
+      region: westus3
+      region_mode: runtime-selected
+      resource_type: aro-hcp-stg-capz-slot
+      slot_count: 5
+      vm_family_policy:
+        regions:
+          westus3:
+            helper_families:
+            - StandardDdsv6Family
+            - standardDDSv5Family
+            - standardDADSv5Family
+      slot_assets:
+        e2e_identities:
+          allocation: dedicated
+          provisioning_region: westus3
+          resource_group_prefix: aro-hcp-msi-container-stg-capz
+          resource_group_count: 1
   prod:
     deployment_environment:
       name: prod
@@ -641,6 +688,41 @@ environments:
           allocation: dedicated
           resource_group_prefix: aro-hcp-msi-container-prod
           resource_group_count: 25
+    # Small CAPZ pool: one hosted cluster per run, five concurrent runs. The
+    # three 25-container slots of this subscription leave 17 of the ~92 hosted
+    # clusters the deny-assignment limit allows unused (a fourth slot does not
+    # fit), and this pool takes 5 of them.
+    - name: capz
+      labels:
+        slots.aro-hcp.azure.com/consumer: capz-prod
+      subscriptions:
+        e2e: "ARO HCP E2E Hosted Clusters - Prod - 05 (MCA Sponsorship)"
+      region: uksouth
+      region_mode: runtime-selected
+      resource_type: aro-hcp-prod-capz-slot
+      slot_count: 5
+      vm_family_policy:
+        regions:
+          switzerlandnorth:
+            worker_families:
+            - standardDSv5Family
+            - StandardDsv6Family
+            - standardDASv5Family
+          centralindia:
+            worker_families:
+            - standardDSv5Family
+            - StandardDsv6Family
+            - standardDASv5Family
+          eastus2:
+            worker_families:
+            - standardDSv5Family
+            - StandardDsv6Family
+            - standardDASv5Family
+      slot_assets:
+        e2e_identities:
+          allocation: dedicated
+          resource_group_prefix: aro-hcp-msi-container-prod-capz
+          resource_group_count: 1
     # Test-Test tenant (MSFT) prod sub "ARO HCP E2E" (403d9de9). Cross-tenant, so
     # identities are provisioned externally (provisioning: unmanaged).
     # Kept in the pool so the single prod gating job can lease it for the canary
