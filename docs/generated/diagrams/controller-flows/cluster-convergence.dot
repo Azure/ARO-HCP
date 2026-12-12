@@ -26,9 +26,9 @@ digraph cluster_convergence {
   cs -> place [label="provision shard"];
   place -> resources [label="actual management cluster"];
   cs -> resources [label="manifest response on miss / age >= 10s\n20s fetch budget; reuse younger cached result"];
-  place -> read [label="observed placement; live cluster also needs\nCS ID + nonempty base-domain prefix"];
-  images [label="HostedClusterReleaseImagesManagement\nresolve base + optional control-plane image"];
-  images -> resources [label="base image + optional override for HostedCluster\nAND resolved desired version from assignment"];
+  place -> read [label="observed placement + storage client\ncached nondeleting cluster: nonnil CS ID + DNS prefix"];
+  images [label="HostedClusterReleaseImagesManagement\ndesired major.minor = accepted minor\nresolve base + optional control-plane image"];
+  images -> resources [label="base image, nonempty channel if present\n+ optional override for HostedCluster\nAND resolved desired version from assignment"];
   resources -> apply [label="ApplyDesires; HostedCluster autoscaling\nkubeClientQPS=200 / kubeClientBurst=300"];
   cs -> ingress [label="nonnil ID: delivery helper gate\n(not certificate-name derivation)"];
   cs -> certificates [label="CS ID gates discovery;\ncertificate names derived from ID"];

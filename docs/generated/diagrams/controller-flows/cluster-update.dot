@@ -18,8 +18,12 @@ digraph cluster_update {
   put -> dispatch [label="desired configuration"];
   put -> desired [label="requested version / channel"];
   images [label="HostedClusterReleaseImagesManagement\nrelease-image selection panel"];
-  desired -> images [label="resolved target"];
-  images -> kube [label="HostedCluster overlay only: base + optional override\nAND desired version, parent manifest and placement", color="#4c8053"];
+  accept [label="AcceptControlPlaneMinorVersion\ninitialize from request; for a change require valid direction\nand a matching provider pin, eligible channel pin\nor eligible HostedCluster observation"];
+  put -> accept [label="requested version ID"];
+  mirror -> accept [label="observation path: successful HostedCluster read\nand eligible conditions", style=dashed, constraint=false];
+  accept -> images [label="accepted minor matches target"];
+  desired -> images [label="AND assigned exact version"];
+  images -> kube [label="HostedCluster overlay only: base, nonempty channel if present\n+ optional override\nAND desired version, parent manifest and placement", color="#4c8053"];
   desired -> upgrade [label="desired exact version"];
   desired -> op [label="SRE pin, else experimental exact override:\nrequested major.minor conflicts → InvalidRequestContent\notherwise require exact match\nunforced: match requested major.minor"];
   cs -> dispatch [label="GET current configuration", style=dashed, color="#857456", constraint=false];

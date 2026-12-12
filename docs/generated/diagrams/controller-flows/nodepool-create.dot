@@ -2,7 +2,7 @@ digraph nodepool_create {
   graph [rankdir=TB, bgcolor="white", pad="0.3", nodesep="0.4", ranksep="0.55", fontname="DejaVu Sans", fontsize=18, labelloc=t, label="Node pool create · controller flow", dpi=110];
   node [shape=box, style="rounded,filled", fillcolor="#e6f0fa", color="#35648a", fontname="DejaVu Sans", fontsize=12, margin="0.16,0.10"];
   edge [color="#536577", fontname="DejaVu Sans", fontsize=10, arrowsize=0.7];
-  api [label="Frontend PUT node pool\nsubmitted autoscaling: min >= 1, max >= min\nadmission: cached parent SPC, no SPNP required\nmissing SPC: internal error, no live fallback\nthen resource + Create Operation", fillcolor="#eee7fb", color="#7b59a4"];
+  api [label="Frontend PUT node pool\nsubmitted autoscaling: min >= 1, max >= min\nadmission: cached parent SPC, no SPNP required\nmissing SPC: internal error, no live fallback\noptional Marketplace image from registered feature + tag\nthen resource + Create Operation", fillcolor="#eee7fb", color="#7b59a4"];
   parent [label="Parent cluster\nClusterServiceID + DNS prefix", fillcolor="#e4f2e5", color="#4c8053"];
   create [label="NodePoolClusterServiceCreate", fillcolor="#e6f0fa", color="#35648a"];
   sp [label="CreateServiceProviderNodePool", fillcolor="#e6f0fa", color="#35648a"];
@@ -33,7 +33,7 @@ digraph nodepool_create {
   condition -> op [label="applicable: absent waits; True passes;\nFalse / Unknown: fail only when condition\nAND operation age >= 30m; otherwise wait"];
   version -> upgrade [label="desired exact version"];
   cs -> create [label="GET deterministic HREF;\nadopt after linked version resolves", style=dashed, constraint=false];
-  create -> cs [label="pool or linked version GET returns 404:\nattempt POST"];
+  create -> cs [label="pool or linked version GET returns 404:\nPOST with stored image override if set"];
   stored [label="Node pool document\nClusterServiceID", fillcolor="#e4f2e5", color="#4c8053"];
   create -> stored [label="after adapter success: Replace pool HREF\nETag conflict: reconcile again"];
   stored -> upgrade [label="confirmed pool CS ID"];
@@ -42,9 +42,9 @@ digraph nodepool_create {
   manifests [label="Cluster Service parent cluster\nresource manifest endpoint", fillcolor="#fff0da", color="#b27624"];
   manifests -> resources [label="poll using parent CS ID\nand observed placement"];
   placement [label="Parent ServiceProviderCluster\nobserved placement + control-plane versions", fillcolor="#e4f2e5", color="#4c8053"];
-  placement -> read [label="observed management cluster"];
-  parent -> read [label="nonempty base-domain prefix"];
-  stored -> read [label="nonempty pool CS ID supplies cluster ID"];
+  placement -> read [label="observed placement + storage client"];
+  parent -> read [label="cached nonempty base-domain prefix"];
+  stored -> read [label="cached nondeleting pool\nnonempty CS ID supplies cluster ID"];
   resources -> mirror [label="observed NodePool"];
   read -> mirror [label="ReadDesire"];
   mirror -> active [label="observed version"];
