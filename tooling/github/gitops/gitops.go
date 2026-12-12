@@ -46,7 +46,7 @@ type Ops struct {
 	head          func(ctx context.Context) (string, error)
 	revParse      func(ctx context.Context, rev string) (string, error)
 	changedFiles  func(ctx context.Context, from string) ([]string, error)
-	sameChanges   func(ctx context.Context, base, tip, headBase, head string, paths []string) (bool, error)
+	sameChanges   func(ctx context.Context, base, tip, headBase, head string) (bool, error)
 	mergesCleanly func(ctx context.Context, base, tip string) (bool, error)
 	fetch         func(ctx context.Context, rev string) error
 	remoteTip     func(ctx context.Context, ref string) (string, error)
@@ -160,7 +160,7 @@ func New(repository, remoteURL string, token TokenSource) Ops {
 		_, clean, err := mergedTree(ctx, base, mergeBase, tip)
 		return clean, err
 	}
-	ops.sameChanges = func(ctx context.Context, base, tip, headBase, head string, paths []string) (bool, error) {
+	ops.sameChanges = func(ctx context.Context, base, tip, headBase, head string) (bool, error) {
 		tipBase, err := resolveMergeBase(ctx, base, tip)
 		if err != nil {
 			return false, err
@@ -173,7 +173,7 @@ func New(repository, remoteURL string, token TokenSource) Ops {
 		if err != nil || !clean {
 			return false, err
 		}
-		out, err := run(ctx, nil, append([]string{"diff", "--name-only", tipTree, headTree, "--"}, paths...)...)
+		out, err := run(ctx, nil, "diff", "--name-only", tipTree, headTree)
 		if err != nil {
 			return false, err
 		}
@@ -233,11 +233,13 @@ func (o Ops) MergesCleanly(ctx context.Context, base, tip string) (bool, error) 
 }
 
 // SameChanges reports whether merging tip onto base, from its merge base, and merging head onto
-// base, from headBase, leave paths with identical content. Edits other pull requests made to the
-// same files after tip was cut do not count as a difference, and the same change at another
-// position in a file does.
-func (o Ops) SameChanges(ctx context.Context, base, tip, headBase, head string, paths []string) (bool, error) {
-	return o.sameChanges(ctx, base, tip, headBase, head, paths)
+// base, from headBase, leave identical trees. Edits other pull requests made to the same files
+// after tip was cut do not count as a difference, and neither does a file renamed on base when
+// both sides carry the same edit at the new name. A difference at any path, including a renamed
+// one, the same change at another position in a file, or a merge that is not clean makes the
+// answer false, so it fails closed.
+func (o Ops) SameChanges(ctx context.Context, base, tip, headBase, head string) (bool, error) {
+	return o.sameChanges(ctx, base, tip, headBase, head)
 }
 
 // Fetch downloads one revision so its files can be compared locally.
