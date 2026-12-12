@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "SubscriptionRequestsThrottled",
+    "message": "Number of 'read' requests for subscription '<subscription-id>' actor '<actor-id>' exceeded. Please try again after '10' seconds after additional tokens are available. Refer to https://aka.ms/arm-throttling for additional information."
+  }
+}
