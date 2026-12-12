@@ -232,3 +232,88 @@ tests:
   - eval_time: 30m
     alertname: KubeApplierReadFailing
     exp_alerts: []
+# Test: KubeApplierApplyDesireStuck fires as soon as the stuck age crosses 600s
+- interval: 1m
+  name: KubeApplierApplyDesireStuck fires when the stuck age crosses 600s
+  input_series:
+  - series: 'kube_applier_apply_desire_stuck_max_age_seconds{cluster="test-cluster", namespace="kube-applier", reason="KubeAPIError"}'
+    values: "0x10 601x8"
+  alert_rule_test:
+  - eval_time: 9m
+    alertname: KubeApplierApplyDesireStuck
+    exp_alerts: []
+  # eval at 10m samples t<600s only (promtool evaluates on a half-open
+  # interval), so the first firing evaluation lands at 11m.
+  - eval_time: 11m
+    alertname: KubeApplierApplyDesireStuck
+    exp_alerts:
+    - exp_labels:
+        cluster: test-cluster
+        component: kube-applier
+        namespace: kube-applier
+        reason: KubeAPIError
+        severity: warning
+      exp_annotations:
+        description: 'kube-applier on cluster test-cluster has an ApplyDesire that has not been successfully applied for more than 10 minutes (reason: KubeAPIError). The target is not converging, so any ARM operation waiting on it is at risk of missing its completion deadline. Locate the desire via kube-applier "apply desire stuck" log lines (target name and namespace), then inspect its status.conditions for what the kube-apiserver is rejecting.'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ops/kube-applier-apply-desire-stuck.md'
+        summary: 'kube-applier on cluster test-cluster has an ApplyDesire stuck for more than 10 minutes (KubeAPIError)'
+        title: 'kube-applier on cluster test-cluster has an ApplyDesire stuck for more than 10 minutes (KubeAPIError)'
+# Test: KubeApplierApplyDesireStuck fires per reason while below-threshold reasons stay silent
+- interval: 1m
+  name: KubeApplierApplyDesireStuck fires per reason and ignores below-threshold reasons
+  input_series:
+  - series: 'kube_applier_apply_desire_stuck_max_age_seconds{cluster="test-cluster", namespace="kube-applier", reason="PreCheckFailed"}'
+    values: "0x10 601x8"
+  - series: 'kube_applier_apply_desire_stuck_max_age_seconds{cluster="test-cluster", namespace="kube-applier", reason="KubeAPIError"}'
+    values: "0x10 300x8"
+  alert_rule_test:
+  - eval_time: 11m
+    alertname: KubeApplierApplyDesireStuck
+    exp_alerts:
+    - exp_labels:
+        cluster: test-cluster
+        component: kube-applier
+        namespace: kube-applier
+        reason: PreCheckFailed
+        severity: warning
+      exp_annotations:
+        description: 'kube-applier on cluster test-cluster has an ApplyDesire that has not been successfully applied for more than 10 minutes (reason: PreCheckFailed). The target is not converging, so any ARM operation waiting on it is at risk of missing its completion deadline. Locate the desire via kube-applier "apply desire stuck" log lines (target name and namespace), then inspect its status.conditions for what the kube-apiserver is rejecting.'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ops/kube-applier-apply-desire-stuck.md'
+        summary: 'kube-applier on cluster test-cluster has an ApplyDesire stuck for more than 10 minutes (PreCheckFailed)'
+        title: 'kube-applier on cluster test-cluster has an ApplyDesire stuck for more than 10 minutes (PreCheckFailed)'
+# Test: KubeApplierApplyDesireStuck deduplicates replicas reporting the same stuck reason
+- interval: 1m
+  name: KubeApplierApplyDesireStuck deduplicates replicas
+  input_series:
+  - series: 'kube_applier_apply_desire_stuck_max_age_seconds{cluster="test-cluster", namespace="kube-applier", reason="KubeAPIError", pod="kube-applier-0", instance="10.0.0.1:8080"}'
+    values: "601x10"
+  - series: 'kube_applier_apply_desire_stuck_max_age_seconds{cluster="test-cluster", namespace="kube-applier", reason="KubeAPIError", pod="kube-applier-1", instance="10.0.0.2:8080"}'
+    values: "605x10"
+  alert_rule_test:
+  - eval_time: 5m
+    alertname: KubeApplierApplyDesireStuck
+    exp_alerts:
+    - exp_labels:
+        cluster: test-cluster
+        component: kube-applier
+        namespace: kube-applier
+        reason: KubeAPIError
+        severity: warning
+      exp_annotations:
+        description: 'kube-applier on cluster test-cluster has an ApplyDesire that has not been successfully applied for more than 10 minutes (reason: KubeAPIError). The target is not converging, so any ARM operation waiting on it is at risk of missing its completion deadline. Locate the desire via kube-applier "apply desire stuck" log lines (target name and namespace), then inspect its status.conditions for what the kube-apiserver is rejecting.'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ops/kube-applier-apply-desire-stuck.md'
+        summary: 'kube-applier on cluster test-cluster has an ApplyDesire stuck for more than 10 minutes (KubeAPIError)'
+        title: 'kube-applier on cluster test-cluster has an ApplyDesire stuck for more than 10 minutes (KubeAPIError)'
+# Test: KubeApplierApplyDesireStuck never fires for bursts that recover below the threshold
+- interval: 1m
+  name: KubeApplierApplyDesireStuck ignores bursts that recover below the threshold
+  input_series:
+  - series: 'kube_applier_apply_desire_stuck_max_age_seconds{cluster="test-cluster", namespace="kube-applier", reason="KubeAPIError"}'
+    values: "0x3 53x3 0x30"
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: KubeApplierApplyDesireStuck
+    exp_alerts: []
+  - eval_time: 30m
+    alertname: KubeApplierApplyDesireStuck
+    exp_alerts: []

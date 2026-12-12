@@ -49,3 +49,30 @@ spec:
         runbook_url: 'TBD'
         summary: 'kube-applier on cluster {{ $labels.cluster }} failed to read {{ $labels.group }}/{{ $labels.resource }} due to {{ $labels.reason }}'
         title: 'kube-applier on cluster {{ $labels.cluster }} failed to read {{ $labels.group }}/{{ $labels.resource }} due to {{ $labels.reason }}'
+    - alert: KubeApplierApplyDesireStuck
+      # ARO-30527 AC#4. kube_applier_apply_desire_stuck_max_age_seconds is the
+      # age of the oldest ApplyDesire whose SuccessfullyApplied condition is
+      # False, computed from the condition's LastTransitionTime, which only
+      # moves when the status flips. Transient apply races therefore cannot
+      # trip it (the namespace-creation race never exceeds ~53 s), while a
+      # desire the apiserver is silently rejecting (the ARO-30527 reproducer)
+      # crosses the threshold at 10 minutes.
+      #
+      # 10 minutes is chosen to beat the shortest deadline a waiting operation
+      # realistically has, not the default one: node pool and cluster create
+      # default to a 60-minute completion deadline
+      # (internal/admission: defaultCreateOperationCompletionDeadlineDuration),
+      # but callers may shorten it via the max-creation-duration resource tag,
+      # and the e2e suite does exactly that (19m). Firing at 10 minutes leaves
+      # headroom under both. No for: the gauge already integrates persistence —
+      # the age only reaches 600 s after 10 continuous minutes — so adding one
+      # would delay detection for no additional confidence.
+      expr: |
+        max by (cluster, namespace, reason) (kube_applier_apply_desire_stuck_max_age_seconds) > 600
+      labels:
+        severity: warning
+      annotations:
+        description: 'kube-applier on cluster {{ $labels.cluster }} has an ApplyDesire that has not been successfully applied for more than 10 minutes (reason: {{ $labels.reason }}). The target is not converging, so any ARM operation waiting on it is at risk of missing its completion deadline. Locate the desire via kube-applier "apply desire stuck" log lines (target name and namespace), then inspect its status.conditions for what the kube-apiserver is rejecting.'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ops/kube-applier-apply-desire-stuck.md'
+        summary: 'kube-applier on cluster {{ $labels.cluster }} has an ApplyDesire stuck for more than 10 minutes ({{ $labels.reason }})'
+        title: 'kube-applier on cluster {{ $labels.cluster }} has an ApplyDesire stuck for more than 10 minutes ({{ $labels.reason }})'
