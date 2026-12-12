@@ -30,6 +30,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	utilsclock "k8s.io/utils/clock"
 	clocktesting "k8s.io/utils/clock/testing"
+	"k8s.io/utils/ptr"
 
 	secretsyncv1alpha1 "sigs.k8s.io/secrets-store-sync-controller/api/v1alpha1"
 
@@ -43,6 +44,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/kubeapplierapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
+	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
 	operationtesting "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils/operationtesting"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
@@ -530,6 +532,7 @@ func TestOperationClusterCreate_SynchronizeOperation(t *testing.T) {
 					}
 				}(),
 			}
+			skipNodePoolEgressForUnrelatedChecks(controller)
 			controller.statusCalculators, err = controller.newStatusCalculators()
 			require.NoError(t, err)
 
@@ -545,6 +548,37 @@ func TestOperationClusterCreate_SynchronizeOperation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOperationClusterCreate_DeletingClusterSkipsStatusSources(t *testing.T) {
+	fixture := operationtesting.NewClusterTestFixture()
+	cluster := fixture.NewCluster(nil)
+	cluster.CustomerProperties.Platform.OutboundType = metadataapi.OutboundTypeLoadBalancer
+	cluster.ServiceProviderProperties.DeletionTimestamp = ptr.To(metav1.Now())
+	operation := fixture.NewOperation(cosmosstorageutils.OperationRequestCreate)
+	cluster.ServiceProviderProperties.ActiveOperationID = operation.OperationID.Name
+	db, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(t.Context(), []any{cluster, operation})
+	require.NoError(t, err)
+	storedOperation, err := db.Operations(operationtesting.TestSubscriptionID).Get(t.Context(), operationtesting.TestOperationName)
+	require.NoError(t, err)
+	controller := &operationClusterCreate{
+		clock:                 utilsclock.RealClock{},
+		resourcesDBClient:     db,
+		clusterLister:         &corelistertesting.SliceClusterLister{Clusters: []*coreapi.Cluster{cluster}},
+		activeOperationLister: &corelistertesting.SliceActiveOperationLister{Operations: []*coreapi.Operation{storedOperation}},
+	}
+	controller.statusCalculators, err = controller.newStatusCalculators()
+	require.NoError(t, err)
+	require.True(t, controller.ShouldProcess(t.Context(), storedOperation), "the create operation must reach cluster dispatch")
+	before := db.GetAllDocuments()
+	require.NotPanics(t, func() {
+		require.NoError(t, controller.SynchronizeOperation(t.Context(), controllerutils.OperationKey{
+			SubscriptionID:   operationtesting.TestSubscriptionID,
+			OperationName:    operationtesting.TestOperationName,
+			ParentResourceID: fixture.ClusterResourceID.String(),
+		}))
+	})
+	require.Equal(t, before, db.GetAllDocuments(), "deletion must not wait for IP status or update a create operation")
 }
 
 func TestOperationClusterCreate_PlacementDeadline(t *testing.T) {
@@ -724,6 +758,7 @@ func TestOperationClusterCreate_PlacementDeadline(t *testing.T) {
 				readDesireLister:             &kubeapplierlistertesting.SliceReadDesireLister{},
 				resourcesDBClient:            db,
 			}
+			skipNodePoolEgressForUnrelatedChecks(controller)
 			controller.statusCalculators, err = controller.newStatusCalculators()
 			require.NoError(t, err)
 			placementState, err := (&clusterCreatePlacementCheck{clusterLister: controller.clusterLister, clock: controller.clock, serviceProviderClusterLister: spcLister}).CalculateOperationStatus(ctx, operation, struct{}{})
@@ -1305,6 +1340,7 @@ func TestOperationClusterCreate_CalculateOperationStatus(t *testing.T) {
 					},
 				},
 			}
+			skipNodePoolEgressForUnrelatedChecks(controller)
 			calculators, err := controller.newStatusCalculators()
 			require.NoError(t, err)
 			controller.statusCalculators = calculators
