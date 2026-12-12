@@ -3,6 +3,7 @@ prometheusRules:
   - alerts/HCPkasRecord-prometheusRule-KSM.yaml
   - alerts/HCPkasRecord-prometheusRule-apiserver-requests.yaml
   - alerts/HCPkasRecord-prometheusRule-latency.yaml
+  - alerts/HCPkasRecord-prometheusRule-kms-envelope.yaml
   - alerts/UserJourneyKubeApiserverAvailabilityRecord-prometheusRule-KSM.yaml
   - alerts/UserJourneyEtcdLatencyRecord-prometheusRule.yaml
   - recording-rules/ingress-availability-slo-recordingRule.yaml

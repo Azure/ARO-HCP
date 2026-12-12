@@ -1,0 +1,148 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: hcp-kas-kms-envelope-recording-rules
+  namespace: prometheus
+spec:
+  groups:
+  - name: hcp-kas-kms-envelope-recording-rules
+    interval: 1m
+    rules:
+    # KMS etcd-encryption signals from the hosted kube-apiserver, built on the
+    # upstream apiserver_envelope_encryption_* metrics
+    # (k8s.io/apiserver/pkg/storage/value/encrypt/envelope/metrics). These
+    # series reach the HCP workspace only when the control-plane-operator
+    # applies the SRE metrics set to the kube-apiserver ServiceMonitor and the
+    # kubeAPIServer keep list in
+    # hypershiftoperator/deploy/templates/sre-metrics-set.configmap.yaml admits
+    # them. Only kube-apiserver forwards them, so the ocm-* namespace filter is
+    # enough to scope the source.
+    #
+    # The management-cluster Prometheus runs HA replicas, so every scraped
+    # series lands once per prometheus_replica. Each rule collapses that label
+    # with max without (prometheus_replica) before aggregating, otherwise
+    # absolute rates would be multiplied by the replica count.
+    #
+    # Operation counts come from the _count series of the KMS gRPC latency
+    # histogram. method_name is kept (/v2.KeyManagementService/Status, Encrypt,
+    # Decrypt) so consumers can choose which methods count. With KMSv2 the
+    # Status health check (at least once a minute per provider per pod, from
+    # the apiserver's background KMS probe, plus readiness checks) is the only
+    # steady-state call. Encrypt runs only when the apiserver generates a DEK
+    # seed: at startup, before metrics are served, or when the KMS key ID
+    # changes. Decrypt runs on DEK cache misses. provider_name is aggregated
+    # away because Azure provider names embed a key hash and change on key
+    # rotation.
+    #
+    # Each label combination (pod, provider, method, code) gets its series on
+    # first use, so the first scraped sample already includes the calls made
+    # so far, and rate() cannot count them. In practice the startup Encrypt
+    # and most of the startup Decrypt burst are not visible, and an isolated
+    # failure that never repeats does not show up in the error rate.
+    - record: kas:kms_operations_total:rate5m
+      expr: |
+        sum by (namespace, cluster, method_name) (
+          max without (prometheus_replica) (
+            rate(apiserver_envelope_encryption_kms_operations_latency_seconds_count{namespace=~"ocm-.*"}[5m])
+          )
+        )
+    # A call failed when grpc_status_code is anything but "OK", including
+    # "unknown-non-grpc" for failures before the gRPC call. "Canceled" counts
+    # too, although Decrypt runs with the caller's request context, so a client
+    # that goes away also produces it. Each error code gets its own series the
+    # first time it occurs, so for methods with no error yet the rule falls
+    # back to 0 times the total rate. That keeps the error series present, and
+    # the rate_avg_* windows below averaging over real zeros instead of only
+    # the samples taken after the first error.
+    - record: kas:kms_operations_errors:rate5m
+      expr: |
+        sum by (namespace, cluster, method_name) (
+          max without (prometheus_replica) (
+            rate(apiserver_envelope_encryption_kms_operations_latency_seconds_count{namespace=~"ocm-.*", grpc_status_code!="OK"}[5m])
+          )
+        )
+        or
+        0 * sum by (namespace, cluster, method_name) (
+          max without (prometheus_replica) (
+            rate(apiserver_envelope_encryption_kms_operations_latency_seconds_count{namespace=~"ocm-.*"}[5m])
+          )
+        )
+    # Window averages of the two rates above, for multi-window burn-rate use,
+    # in the same plain-range avg_over_time form as
+    # kas:apiserver_request_*:rate_avg_*.
+    - record: kas:kms_operations_total:rate_avg_5m
+      expr: avg_over_time(kas:kms_operations_total:rate5m[5m])
+    - record: kas:kms_operations_total:rate_avg_30m
+      expr: avg_over_time(kas:kms_operations_total:rate5m[30m])
+    - record: kas:kms_operations_total:rate_avg_1h
+      expr: avg_over_time(kas:kms_operations_total:rate5m[1h])
+    - record: kas:kms_operations_total:rate_avg_6h
+      expr: avg_over_time(kas:kms_operations_total:rate5m[6h])
+    - record: kas:kms_operations_total:rate_avg_3d
+      expr: avg_over_time(kas:kms_operations_total:rate5m[3d])
+    - record: kas:kms_operations_errors:rate_avg_5m
+      expr: avg_over_time(kas:kms_operations_errors:rate5m[5m])
+    - record: kas:kms_operations_errors:rate_avg_30m
+      expr: avg_over_time(kas:kms_operations_errors:rate5m[30m])
+    - record: kas:kms_operations_errors:rate_avg_1h
+      expr: avg_over_time(kas:kms_operations_errors:rate5m[1h])
+    - record: kas:kms_operations_errors:rate_avg_6h
+      expr: avg_over_time(kas:kms_operations_errors:rate5m[6h])
+    - record: kas:kms_operations_errors:rate_avg_3d
+      expr: avg_over_time(kas:kms_operations_errors:rate5m[3d])
+    # P99 latency of KMS Encrypt and Decrypt calls across all kube-apiserver
+    # pods and providers, failed calls included. A window with no calls yields
+    # NaN, as the etcd p99 latency rules in
+    # UserJourneyEtcdLatencyRecord-prometheusRule.yaml do. Encrypt calls are
+    # rare and mostly happen before the first scrape (see above), so expect
+    # the Encrypt p99 to be NaN most of the time; Decrypt has data only while
+    # the DEK cache is missing entries.
+    - record: kas:kms_encrypt_latency:p99_5m
+      expr: |
+        histogram_quantile(0.99,
+          sum by (namespace, cluster, le) (
+            max without (prometheus_replica) (
+              rate(apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{namespace=~"ocm-.*", method_name="/v2.KeyManagementService/Encrypt"}[5m])
+            )
+          )
+        )
+    - record: kas:kms_decrypt_latency:p99_5m
+      expr: |
+        histogram_quantile(0.99,
+          sum by (namespace, cluster, le) (
+            max without (prometheus_replica) (
+              rate(apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{namespace=~"ocm-.*", method_name="/v2.KeyManagementService/Decrypt"}[5m])
+            )
+          )
+        )
+    # Smallest DEK source cache across kube-apiserver pods and providers. The
+    # cache approximates how many Decrypt calls a pod would need after a
+    # restart. The gauge is only set when an entry is added, and a provider
+    # has no series until its first entry. It is not lowered when entries
+    # expire (24h TTL) until the next addition, so it can overstate the live
+    # cache.
+    - record: kas:kms_dek_cache_size:min
+      expr: |
+        min by (namespace, cluster) (
+          max without (prometheus_replica) (
+            apiserver_envelope_encryption_dek_source_cache_size{namespace=~"ocm-.*"}
+          )
+        )
+    # Seconds since the most recent KMS Status response that carried a valid
+    # key ID, worst case across kube-apiserver pods and providers. The
+    # apiserver records the timestamp for every such response, at least once a
+    # minute, even when the plugin reports itself unhealthy, so this measures
+    # whether Status responses arrive, not whether they are healthy. Pair it
+    # with the error rate. A pod or provider that has never received a valid
+    # response has no series, so its age is absent rather than growing. The
+    # timestamps are kept per key ID (an LRU of 100 entries per apiserver), so
+    # key_id_hash is collapsed first and each pod and provider is judged by
+    # its newest response. In HyperShift a key rotation also rolls the pods,
+    # so this is defensive.
+    - record: kas:kms_status_check_age:max
+      expr: |
+        max by (namespace, cluster) (
+          time() - max without (prometheus_replica, key_id_hash) (
+            apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{namespace=~"ocm-.*"}
+          )
+        )
