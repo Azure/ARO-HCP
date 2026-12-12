@@ -6,9 +6,9 @@ RUN set -eux; \
     tdnf -y install unzip wget tar ca-certificates; \
     tdnf clean all
 
-ENV OC_MIRROR_4_16_VERSION=4.16.3
-ENV OC_MIRROR_4_18_VERSION=4.18.7
-ENV OC_VERSION=4.18.0-rc.9
+ENV OC_MIRROR_4_16_VERSION=4.16.77
+ENV OC_MIRROR_4_18_VERSION=4.18.62
+ENV OC_VERSION=4.18.62
 ENV YQ_VERSION=v4.45.1
 
 RUN curl -sfL https://mirror.openshift.com/pub/openshift-v4/clients/ocp/${OC_VERSION}/openshift-client-linux.tar.gz -o oc.tar.gz  && \
