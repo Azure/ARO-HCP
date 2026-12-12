@@ -1,0 +1,496 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 0 },
+      "id": 1,
+      "options": {
+        "code": { "language": "plaintext", "showLineNumbers": false, "showMiniMap": false },
+        "content": "### Cluster Autoscaler SLO Dashboard\n\nHealth and capacity of the HyperShift per-hosted-cluster cluster-autoscaler.\n\n- **cluster** = management cluster, **namespace** = hosted control plane (`ocm-*`).\n- Series exist **only for hosted clusters with at least one autoscaling-enabled NodePool** — HyperShift scales the autoscaler to zero otherwise, so an empty dashboard for a cluster is expected, not a fault.\n\n**Metrics source:** the `nodes:/pods:/health:/errors:cluster_autoscaler:*` recording rules (the dedup across Prometheus agent replicas and the `(cluster, namespace)` aggregation are done in the rules), shared with the `UserJourneyClusterAutoscaler*` alerts. Requires the recording rules to be deployed and evaluated in the target HCP Azure Monitor Workspace.\n\n**Alerting:** only `UserJourneyClusterAutoscalerMetricsAbsent` (pod down / scrape failing) and `UserJourneyClusterAutoscalerStalled` (main loop wedged) alert per hosted cluster. Safe-to-autoscale, failed scale-ups and internal errors are shown here but not alerted, because per cluster they are usually customer-caused (VM quota, unready nodes, a webhook blocking the API).\n\n**Ready vs Max:** Ready counts every node, including fixed-size NodePools; Max is the autoscaling ceiling (sum of autoscaled NodePool maxima, capped by maxNodesTotal). The two are not directly comparable when fixed-size NodePools exist.\n\n**Runbook:** https://aka.ms/arohcp-runbook-cluster-autoscaler",
+        "mode": "markdown"
+      },
+      "pluginVersion": "11.6.9",
+      "title": "Dashboard Info",
+      "type": "text"
+    },
+    {
+      "datasource": { "type": "datasource", "uid": "-- Mixed --" },
+      "description": "1 = autoscaler considers the cluster safe to autoscale; 0 = it has stopped making scaling decisions.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "Unsafe", "color": "red" }, "1": { "text": "Safe", "color": "green" } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "red" }, { "color": "green", "value": 1 } ] }
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 6, "w": 4, "x": 0, "y": 8 },
+      "id": 2,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": { "calcs": ["min"], "fields": "", "values": false },
+        "textMode": "auto"
+      },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "$datasource" },
+          "editorMode": "code",
+          "expr": "min(health:cluster_autoscaler:safe_to_autoscale{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
+          "instant": true,
+          "legendFormat": "Safe",
+          "refId": "A"
+        }
+      ],
+      "title": "Safe To Autoscale",
+      "transformations": [
+        { "id": "seriesToRows", "options": {} },
+        { "id": "merge", "options": {} },
+        { "id": "organize", "options": { "excludeByName": { "Time": true, "Metric": true } } },
+        { "id": "reduce", "options": { "mode": "reduceFields", "reducers": ["min"] } }
+      ],
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "datasource", "uid": "-- Mixed --" },
+      "description": "Ready worker nodes across all NodePools, including fixed-size ones (summed across selected hosted clusters and regions).",
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [ { "color": "blue" } ] } }, "overrides": [] },
+      "gridPos": { "h": 6, "w": 4, "x": 4, "y": 8 },
+      "id": 3,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": { "calcs": ["sum"], "fields": "", "values": false },
+        "textMode": "auto"
+      },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "$datasource" },
+          "editorMode": "code",
+          "expr": "sum(nodes:cluster_autoscaler:ready_count{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
+          "instant": true,
+          "legendFormat": "Ready nodes",
+          "refId": "A"
+        }
+      ],
+      "title": "Ready Nodes",
+      "transformations": [
+        { "id": "seriesToRows", "options": {} },
+        { "id": "merge", "options": {} },
+        { "id": "organize", "options": { "excludeByName": { "Time": true, "Metric": true } } },
+        { "id": "reduce", "options": { "mode": "reduceFields", "reducers": ["sum"] } }
+      ],
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "datasource", "uid": "-- Mixed --" },
+      "description": "Autoscaling ceiling: sum of the autoscaled NodePools' max sizes, capped by maxNodesTotal (summed across selected hosted clusters and regions). Fixed-size NodePools are not included.",
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [ { "color": "purple" } ] } }, "overrides": [] },
+      "gridPos": { "h": 6, "w": 4, "x": 8, "y": 8 },
+      "id": 4,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": { "calcs": ["sum"], "fields": "", "values": false },
+        "textMode": "auto"
+      },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "$datasource" },
+          "editorMode": "code",
+          "expr": "sum(nodes:cluster_autoscaler:max_count{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
+          "instant": true,
+          "legendFormat": "Max nodes",
+          "refId": "A"
+        }
+      ],
+      "title": "Max Nodes (Ceiling)",
+      "transformations": [
+        { "id": "seriesToRows", "options": {} },
+        { "id": "merge", "options": {} },
+        { "id": "organize", "options": { "excludeByName": { "Time": true, "Metric": true } } },
+        { "id": "reduce", "options": { "mode": "reduceFields", "reducers": ["sum"] } }
+      ],
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "datasource", "uid": "-- Mixed --" },
+      "description": "Hosted clusters whose autoscaler is expected (Deployment has desired a replica for 10m, Prometheus has a scrape target for it, HostedCluster not being deleted) but has emitted no metrics for 5m: pod down or crash-looping, or its scrape failing. Sustained > 0 for 15m fires UserJourneyClusterAutoscalerMetricsAbsent.",
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "decimals": 0, "thresholds": { "mode": "absolute", "steps": [ { "color": "green" }, { "color": "red", "value": 1 } ] } }, "overrides": [] },
+      "gridPos": { "h": 6, "w": 4, "x": 12, "y": 8 },
+      "id": 5,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": { "calcs": ["sum"], "fields": "", "values": false },
+        "textMode": "auto"
+      },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "$datasource" },
+          "editorMode": "code",
+          "expr": "count(health:cluster_autoscaler:metrics_availability{cluster=~\"$cluster\", namespace=~\"$namespace\"} == 0) or vector(0)",
+          "instant": true,
+          "legendFormat": "Missing metrics",
+          "refId": "A"
+        }
+      ],
+      "title": "Autoscalers Missing Metrics",
+      "transformations": [
+        { "id": "seriesToRows", "options": {} },
+        { "id": "merge", "options": {} },
+        { "id": "organize", "options": { "excludeByName": { "Time": true, "Metric": true } } },
+        { "id": "reduce", "options": { "mode": "reduceFields", "reducers": ["sum"] } }
+      ],
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "datasource", "uid": "-- Mixed --" },
+      "description": "Pods the scheduler could not place, which the autoscaler is trying to resolve. Sustained > 0 means unmet demand.",
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [ { "color": "green" }, { "color": "yellow", "value": 1 }, { "color": "red", "value": 10 } ] } }, "overrides": [] },
+      "gridPos": { "h": 6, "w": 4, "x": 16, "y": 8 },
+      "id": 6,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": { "calcs": ["sum"], "fields": "", "values": false },
+        "textMode": "auto"
+      },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "$datasource" },
+          "editorMode": "code",
+          "expr": "sum(pods:cluster_autoscaler:unschedulable_count{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
+          "instant": true,
+          "legendFormat": "Unschedulable",
+          "refId": "A"
+        }
+      ],
+      "title": "Unschedulable Pods",
+      "transformations": [
+        { "id": "seriesToRows", "options": {} },
+        { "id": "merge", "options": {} },
+        { "id": "organize", "options": { "excludeByName": { "Time": true, "Metric": true } } },
+        { "id": "reduce", "options": { "mode": "reduceFields", "reducers": ["sum"] } }
+      ],
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "datasource", "uid": "-- Mixed --" },
+      "description": "Worker nodes currently pending deletion by the autoscaler (summed across selected hosted clusters).",
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [ { "color": "orange" } ] } }, "overrides": [] },
+      "gridPos": { "h": 6, "w": 4, "x": 20, "y": 8 },
+      "id": 7,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": { "calcs": ["sum"], "fields": "", "values": false },
+        "textMode": "auto"
+      },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "$datasource" },
+          "editorMode": "code",
+          "expr": "sum(nodes:cluster_autoscaler:pending_node_deletions{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
+          "instant": true,
+          "legendFormat": "Pending deletions",
+          "refId": "A"
+        }
+      ],
+      "title": "Pending Node Deletions",
+      "transformations": [
+        { "id": "seriesToRows", "options": {} },
+        { "id": "merge", "options": {} },
+        { "id": "organize", "options": { "excludeByName": { "Time": true, "Metric": true } } },
+        { "id": "reduce", "options": { "mode": "reduceFields", "reducers": ["sum"] } }
+      ],
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "datasource", "uid": "-- Mixed --" },
+      "description": "Ready nodes vs the autoscaling ceiling per hosted cluster. Ready includes fixed-size NodePools while Max covers only autoscaled NodePools, so Ready can exceed Max when fixed-size NodePools exist.",
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" }, "custom": { "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never" }, "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
+      "id": 8,
+      "options": { "legend": { "calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "$datasource" },
+          "editorMode": "code",
+          "expr": "sum by (namespace) (nodes:cluster_autoscaler:ready_count{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
+          "legendFormat": "ready (all NodePools) — {{namespace}}",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "$datasource" },
+          "editorMode": "code",
+          "expr": "max by (namespace) (nodes:cluster_autoscaler:max_count{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
+          "legendFormat": "autoscaling max — {{namespace}}",
+          "refId": "B"
+        }
+      ],
+      "title": "Ready vs Max Nodes",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "datasource", "uid": "-- Mixed --" },
+      "description": "Unschedulable pods over time per hosted cluster.",
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" }, "custom": { "drawStyle": "line", "fillOpacity": 20, "lineWidth": 2, "showPoints": "never" }, "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
+      "id": 9,
+      "options": { "legend": { "calcs": ["max"], "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "$datasource" },
+          "editorMode": "code",
+          "expr": "sum by (namespace) (pods:cluster_autoscaler:unschedulable_count{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
+          "legendFormat": "{{namespace}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Unschedulable Pods Over Time",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "datasource", "uid": "-- Mixed --" },
+      "description": "Scale-up and scale-down node events (per-second rate, 15m window) driven by the autoscaler.",
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" }, "custom": { "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never" }, "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 22 },
+      "id": 10,
+      "options": { "legend": { "calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "$datasource" },
+          "editorMode": "code",
+          "expr": "sum by (namespace) (nodes:cluster_autoscaler:scaled_up:rate15m{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
+          "legendFormat": "scale up — {{namespace}}",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "$datasource" },
+          "editorMode": "code",
+          "expr": "-sum by (namespace) (nodes:cluster_autoscaler:scaled_down:rate15m{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
+          "legendFormat": "scale down — {{namespace}}",
+          "refId": "B"
+        }
+      ],
+      "title": "Scale Up / Down Rate",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "datasource", "uid": "-- Mixed --" },
+      "description": "Failed scale-up attempts and internal autoscaler errors (per-second rate, 15m window). Non-zero means the autoscaler cannot satisfy demand. Not alerted per cluster: usually customer-caused (VM quota, a webhook blocking the API).",
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" }, "custom": { "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2, "showPoints": "never" }, "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 22 },
+      "id": 11,
+      "options": { "legend": { "calcs": ["max"], "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "$datasource" },
+          "editorMode": "code",
+          "expr": "sum by (namespace) (errors:cluster_autoscaler:failed_scale_ups:rate15m{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
+          "legendFormat": "failed scale-ups — {{namespace}}",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "$datasource" },
+          "editorMode": "code",
+          "expr": "sum by (namespace) (errors:cluster_autoscaler:errors:rate15m{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
+          "legendFormat": "errors — {{namespace}}",
+          "refId": "B"
+        }
+      ],
+      "title": "Failed Scale-Ups & Errors",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "datasource", "uid": "-- Mixed --" },
+      "description": "Per-cluster autoscaler telemetry availability: 1 = metrics flowing for this hosted cluster, 0 = an autoscaler is expected here (its Deployment has desired a replica for 10m, Prometheus has a scrape target for it, and the HostedCluster is not being deleted) but no metrics arrived for 5m (pod down or scrape failing). Gap = no autoscaler expected: autoscaling not enabled or enabled under 10m ago, no scrape target (no autoscaler PodMonitor), or the cluster is being deleted.",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "custom": { "drawStyle": "line", "fillOpacity": 0, "lineWidth": 2, "showPoints": "never", "spanNulls": false, "stacking": { "mode": "none" }, "thresholdsStyle": { "mode": "off" } },
+          "decimals": 0,
+          "max": 1,
+          "min": 0,
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "red" }, { "color": "green", "value": 1 } ] },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 30 },
+      "id": 15,
+      "options": { "legend": { "calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "$datasource" },
+          "editorMode": "code",
+          "expr": "sum by (namespace) (health:cluster_autoscaler:metrics_availability{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
+          "instant": false,
+          "legendFormat": "{{namespace}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Autoscaler Metric Availability",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "datasource", "uid": "-- Mixed --" },
+      "description": "Seconds since the autoscaler main loop last ran, per hosted cluster. Sustained growth indicates a stalled (wedged-but-running) autoscaler (UserJourneyClusterAutoscalerStalled). When the pod is down this panel goes empty; see Autoscaler Metric Availability (UserJourneyClusterAutoscalerMetricsAbsent).",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": { "drawStyle": "line", "fillOpacity": 0, "lineWidth": 2, "showPoints": "never", "thresholdsStyle": { "mode": "line" } },
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green" }, { "color": "red", "value": 600 } ] },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 38 },
+      "id": 12,
+      "options": { "legend": { "calcs": ["max"], "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "$datasource" },
+          "editorMode": "code",
+          "expr": "health:cluster_autoscaler:seconds_since_last_activity{cluster=~\"$cluster\", namespace=~\"$namespace\"}",
+          "legendFormat": "{{namespace}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Time Since Last Main Loop",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "datasource", "uid": "-- Mixed --" },
+      "description": "Current per-hosted-cluster autoscaler state.",
+      "fieldConfig": {
+        "defaults": { "color": { "mode": "thresholds" }, "custom": { "align": "auto", "cellOptions": { "type": "auto" } }, "thresholds": { "mode": "absolute", "steps": [ { "color": "green" } ] } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "Safe" }, "properties": [ { "id": "mappings", "value": [ { "type": "value", "options": { "0": { "text": "Unsafe", "color": "red" }, "1": { "text": "Safe", "color": "green" } } } ] }, { "id": "custom.cellOptions", "value": { "type": "color-text" } } ] },
+          { "matcher": { "id": "byName", "options": "Unschedulable" }, "properties": [ { "id": "custom.cellOptions", "value": { "type": "color-background" } }, { "id": "thresholds", "value": { "mode": "absolute", "steps": [ { "color": "green" }, { "color": "red", "value": 1 } ] } } ] }
+        ]
+      },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 46 },
+      "id": 14,
+      "options": { "cellHeight": "sm", "footer": { "countRows": false, "fields": "", "reducer": ["sum"], "show": false }, "showHeader": true },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        { "datasource": { "type": "prometheus", "uid": "$datasource" }, "editorMode": "code", "expr": "sum by (cluster, namespace) (nodes:cluster_autoscaler:ready_count{cluster=~\"$cluster\", namespace=~\"$namespace\"})", "format": "table", "instant": true, "legendFormat": "__auto", "refId": "Ready" },
+        { "datasource": { "type": "prometheus", "uid": "$datasource" }, "editorMode": "code", "expr": "nodes:cluster_autoscaler:max_count{cluster=~\"$cluster\", namespace=~\"$namespace\"}", "format": "table", "instant": true, "legendFormat": "__auto", "refId": "Max" },
+        { "datasource": { "type": "prometheus", "uid": "$datasource" }, "editorMode": "code", "expr": "sum by (cluster, namespace) (pods:cluster_autoscaler:unschedulable_count{cluster=~\"$cluster\", namespace=~\"$namespace\"})", "format": "table", "instant": true, "legendFormat": "__auto", "refId": "Unschedulable" },
+        { "datasource": { "type": "prometheus", "uid": "$datasource" }, "editorMode": "code", "expr": "min by (cluster, namespace) (health:cluster_autoscaler:safe_to_autoscale{cluster=~\"$cluster\", namespace=~\"$namespace\"})", "format": "table", "instant": true, "legendFormat": "__auto", "refId": "Safe" }
+      ],
+      "title": "Per-Hosted-Cluster State",
+      "transformations": [
+        { "id": "merge", "options": {} },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": { "Time": true, "job": true },
+            "renameByName": {
+              "cluster": "Management Cluster",
+              "namespace": "Hosted Cluster",
+              "Value #Ready": "Ready",
+              "Value #Max": "Autoscaling Max",
+              "Value #Unschedulable": "Unschedulable",
+              "Value #Safe": "Safe"
+            }
+          }
+        }
+      ],
+      "type": "table"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["aro-hcp", "cluster-autoscaler", "slo", "user-journey"],
+  "templating": {
+    "list": [
+      {
+        "allowCustomValue": false,
+        "current": { "text": "All", "value": "$__all" },
+        "includeAll": true,
+        "name": "datasource",
+        "options": [],
+        "query": "prometheus",
+        "refresh": 1,
+        "regex": "^Managed_Prometheus_hcps-.*$",
+        "type": "datasource"
+      },
+      {
+        "current": {},
+        "datasource": { "type": "prometheus", "uid": "$datasource" },
+        "allValue": ".*",
+        "includeAll": true,
+        "multi": true,
+        "name": "cluster",
+        "query": { "qryType": 1, "query": "label_values(health:cluster_autoscaler:metrics_availability, cluster)", "refId": "PrometheusVariableQueryEditor-VariableQuery" },
+        "refresh": 2,
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "current": {},
+        "datasource": { "type": "prometheus", "uid": "$datasource" },
+        "allValue": ".*",
+        "includeAll": true,
+        "multi": true,
+        "name": "namespace",
+        "query": { "qryType": 1, "query": "label_values(health:cluster_autoscaler:metrics_availability{cluster=~\"$cluster\"}, namespace)", "refId": "PrometheusVariableQueryEditor-VariableQuery" },
+        "refresh": 2,
+        "sort": 1,
+        "type": "query"
+      }
+    ]
+  },
+  "time": { "from": "now-6h", "to": "now" },
+  "timepicker": {},
+  "timezone": "utc",
+  "title": "Cluster Autoscaler SLO",
+  "uid": "cluster-autoscaler-slo",
+  "version": 1
+}
