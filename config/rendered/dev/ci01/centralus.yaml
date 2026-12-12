@@ -87,7 +87,7 @@ armHelperTenantId: 64dc69e4-d083-49fc-9569-ebece1dd1408
 arobit:
   forwarder:
     image:
-      digest: sha256:633d504c74adbc37de0d7ac1b30de49ce163d73d9525095dfab470f68e5d4c07
+      digest: sha256:1fe76a756f6441f37232103ce320c9afe3ded590c30d8761563d8244fb3c6bb0
       registry: mcr.microsoft.com
       repository: oss/v2/fluent/fluent-bit
     resources:
@@ -103,7 +103,7 @@ arobit:
   mdsd:
     enabled: false
     image:
-      digest: sha256:62cea74df25a2e2b17545238daeab7287d00358ace738458c5e3e7d3812c4734
+      digest: sha256:71a3ae7bfd401d4a240fc43e1fc98efef4365c417dbe8787e8f61cc0a4e2d52b
       registry: mcr.microsoft.com
       repository: geneva/distroless/mdsd
   watson:
@@ -764,7 +764,7 @@ mgmt:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus
-        sha: 5006a35acaa3328a644d89765c0b24d4fcc8c41b3fc178e2365624055575ca42
+        sha: 4713ab71e72b87c9decd9b002e4bfad6523c71f88e8e3bd960582095a76acecd
       replicas: 2
       resources:
         limits:
@@ -1145,7 +1145,7 @@ svc:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus
-        sha: 5006a35acaa3328a644d89765c0b24d4fcc8c41b3fc178e2365624055575ca42
+        sha: 4713ab71e72b87c9decd9b002e4bfad6523c71f88e8e3bd960582095a76acecd
       replicas: 2
       resources:
         limits:
