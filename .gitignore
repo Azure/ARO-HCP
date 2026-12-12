@@ -39,6 +39,7 @@ must-gather-*
 snapshot-*/
 /hcpctl
 /tooling/depctl/depctl
+/hack/verify-mi-containers/verify-mi-containers
 timing-metadata-*
 /.claude/
 .tmp
