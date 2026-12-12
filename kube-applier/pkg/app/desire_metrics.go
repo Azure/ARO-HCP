@@ -37,20 +37,35 @@ const desireCollectInterval = 30 * time.Second
 
 // stuckDesireLogThreshold is how long an ApplyDesire may stay not successfully
 // applied before the collector starts logging about it. It sits well above the
-// observed ceiling of the benign namespace-creation race (~53 s) and well below
-// the ~19-20 minute ARM operation deadline, so only genuinely stuck desires
-// ever produce log lines.
+// observed ceiling of the benign namespace-creation race (~53 s on dev,
+// n=2110) and far below the 60-minute default create-operation deadline
+// (internal/admission: defaultCreateOperationCompletionDeadlineDuration), so
+// only genuinely stuck desires ever produce log lines.
 const stuckDesireLogThreshold = 5 * time.Minute
+
+// maxStuckDesiresLoggedPerPass caps how many stuck desires one collector pass
+// names individually. A management cluster hosts many HCPs and a cluster-wide
+// fault stalls their desires together — ARO-30527's own morning had 78
+// namespaces failing at once — so logging every stuck desire every 30 s scales
+// the log volume with the size of the incident, exactly when the logging
+// pipeline is least able to absorb it. The list is sorted oldest-first, so the
+// capped lines are the ones worth reading; the overflow is reported as a count
+// rather than dropped silently.
+const maxStuckDesiresLoggedPerPass = 10
 
 // stuckApplyDesire is the collector's bookkeeping for one ApplyDesire whose
 // SuccessfullyApplied condition is False: enough to log the identity of the
 // stuck target and why it last failed.
+//
+// The condition's free-form Message is deliberately not carried here. It can
+// echo values from the rejected manifest, nothing outside Cosmos needs it, and
+// keeping it off this struct means a future log line cannot pick it up by
+// accident. Operators read it from status.conditions (see the runbook).
 type stuckApplyDesire struct {
 	Name      string
 	Namespace string
 	Reason    string
 	Age       time.Duration
-	Message   string
 }
 
 type stuckReasonStats struct {
@@ -111,7 +126,15 @@ func (c *desireCollector) Run(ctx context.Context) {
 // to warrant it, oldest first.
 func (c *desireCollector) logStuckDesires(ctx context.Context) {
 	logger := utils.LoggerFromContext(ctx)
-	for _, sd := range filterStuckApplyDesires(c.collect(), stuckDesireLogThreshold) {
+	stuck := filterStuckApplyDesires(c.collect(), stuckDesireLogThreshold)
+	for i, sd := range stuck {
+		if i == maxStuckDesiresLoggedPerPass {
+			logger.Info("apply desires stuck, further targets not listed",
+				"logged", maxStuckDesiresLoggedPerPass,
+				"total", len(stuck),
+			)
+			break
+		}
 		logStuckApplyDesire(logger, sd)
 	}
 }
@@ -214,7 +237,6 @@ func stuckApplyDesireFrom(d *kubeapplierapi.ApplyDesire, now time.Time) (stuckAp
 		Namespace: d.Spec.TargetItem.Namespace,
 		Reason:    cond.Reason,
 		Age:       age,
-		Message:   cond.Message,
 	}, true
 }
 

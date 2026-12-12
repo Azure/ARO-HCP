@@ -1987,9 +1987,9 @@ resource kubeApplier 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01
         }
         annotations: {
           correlationId: 'KubeApplierApplyDesireStuck/{{ $labels.cluster }}/{{ $labels.reason }}'
-          description: 'kube-applier on cluster {{ $labels.cluster }} has an ApplyDesire that has not been successfully applied for more than 10 minutes (reason: {{ $labels.reason }}). The target is not converging and any operation waiting on it will miss its deadline. Locate the desire via kube-applier "apply desire stuck" log lines (target name and namespace), then inspect its status.conditions for what the kube-apiserver is rejecting.'
-          info: 'kube-applier on cluster {{ $labels.cluster }} has an ApplyDesire that has not been successfully applied for more than 10 minutes (reason: {{ $labels.reason }}). The target is not converging and any operation waiting on it will miss its deadline. Locate the desire via kube-applier "apply desire stuck" log lines (target name and namespace), then inspect its status.conditions for what the kube-apiserver is rejecting.'
-          runbook_url: 'TBD'
+          description: 'kube-applier on cluster {{ $labels.cluster }} has an ApplyDesire that has not been successfully applied for more than 10 minutes (reason: {{ $labels.reason }}). The target is not converging, so any ARM operation waiting on it is at risk of missing its completion deadline. Locate the desire via kube-applier "apply desire stuck" log lines (target name and namespace), then inspect its status.conditions for what the kube-apiserver is rejecting.'
+          info: 'kube-applier on cluster {{ $labels.cluster }} has an ApplyDesire that has not been successfully applied for more than 10 minutes (reason: {{ $labels.reason }}). The target is not converging, so any ARM operation waiting on it is at risk of missing its completion deadline. Locate the desire via kube-applier "apply desire stuck" log lines (target name and namespace), then inspect its status.conditions for what the kube-apiserver is rejecting.'
+          runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ops/kube-applier-apply-desire-stuck.md'
           summary: 'kube-applier on cluster {{ $labels.cluster }} has an ApplyDesire stuck for more than 10 minutes ({{ $labels.reason }})'
           title: 'kube-applier on cluster {{ $labels.cluster }} has an ApplyDesire stuck for more than 10 minutes ({{ $labels.reason }})'
         }

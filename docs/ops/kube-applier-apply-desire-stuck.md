@@ -5,9 +5,16 @@
 `KubeApplierApplyDesireStuck` (severity: warning) fires when the oldest
 `kube_applier_apply_desire_stuck_max_age_seconds` series on a management cluster
 exceeds 600 s — an ApplyDesire whose `SuccessfullyApplied` condition has been
-`False` continuously for more than 10 minutes. The target is not converging, and
-any ARM operation waiting on it will miss its deadline (typically as
-`[..] not cached yet` after the ~19-20 minute budget).
+`False` continuously for more than 10 minutes. The target is not converging, so
+any ARM operation waiting on it is at risk of missing its completion deadline —
+surfacing to the caller as a `DeadlineExceeded` failure naming whatever it was
+waiting for, e.g. `[hypershiftNodePool] hypershift node pool not cached yet`.
+
+How much time you have depends on the operation. Cluster and node pool creates
+default to a 60-minute completion deadline, but a caller can shorten it with the
+`max-creation-duration` resource tag — the e2e suite sets 19 minutes, which is
+why ARO-30527's CI reproducer died at ~20 minutes. Treat 10 minutes as the point
+where you still have room on the short deadlines, not as half of the budget.
 
 The age is computed from the condition's `LastTransitionTime`, which
 `meta.SetStatusCondition` only moves when the condition status flips, so a
@@ -37,7 +44,7 @@ ARO-30527's reproducer: the kube-apiserver silently rejected the desire's
 manifest with a non-retryable 4xx. kube-applier records that only in the
 desire's `status.conditions` — no retry, no sync-error log line — so nothing was
 visible until the operation's deadline expired. This alert makes that state
-visible at 10 minutes, roughly half of the operation deadline.
+visible at 10 minutes.
 
 ## Investigation
 
@@ -61,6 +68,13 @@ visible at 10 minutes, roughly half of the operation deadline.
    can echo the rejected manifest's own field values, so it is not copied into
    centralized logs; the log identifies *which* desire is stuck, and step 2
    gets *why*.
+
+   Each pass names at most 10 desires, oldest first. If more are stuck you will
+   also see `apply desires stuck, further targets not listed` carrying `logged`
+   and `total` — treat `total` as the real blast radius and the named ten as a
+   sample. A large `total` points at a cluster-wide fault (apiserver health,
+   webhook, RBAC) rather than any one desire; `kube_applier_apply_desires_stuck`
+   gives the same count per reason as a metric.
 
 2. Get the rejection message from the ApplyDesire's
    `status.conditions[SuccessfullyApplied].message` in Cosmos — that is the only

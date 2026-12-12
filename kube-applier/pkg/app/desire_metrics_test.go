@@ -15,6 +15,7 @@
 package app
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -367,6 +368,73 @@ func TestLogStuckDesires(t *testing.T) {
 	}
 	if got := testutil.ToFloat64(collector.stuckCount.WithLabelValues(kubeapplierapi.ConditionReasonKubeAPIError)); got != 3 {
 		t.Errorf("expected stuckCount{KubeAPIError}=3 including the young desire, got %v", got)
+	}
+}
+
+// TestLogStuckDesiresCapsPerPass pins the per-pass log cap. A management
+// cluster hosts many HCPs and a cluster-wide fault stalls their desires
+// together (ARO-30527's morning: 78 namespaces at once), so an uncapped pass
+// would scale log volume with the size of the incident. The cap keeps the
+// oldest offenders — the list is sorted oldest-first — and reports the rest as
+// a count.
+func TestLogStuckDesiresCapsPerPass(t *testing.T) {
+	now := time.Now()
+	collector, applyStore, _ := newCollectorForTest()
+
+	const stuckCount = maxStuckDesiresLoggedPerPass + 5
+	for i := range stuckCount {
+		// Ages descend with i, so desire-0 is oldest and must survive the cap
+		// while the last one must not.
+		age := time.Duration(stuckCount-i)*time.Minute + stuckDesireLogThreshold
+		d := applyDesireFixture(fmt.Sprintf("stuck-%02d", i), "ns-a",
+			kubeapplierapi.ApplyDesireTypeServerSideApply,
+			metav1.Condition{
+				Type:               kubeapplierapi.ConditionTypeSuccessfullyApplied,
+				Status:             metav1.ConditionFalse,
+				Reason:             kubeapplierapi.ConditionReasonKubeAPIError,
+				LastTransitionTime: metav1.NewTime(now.Add(-age)),
+			})
+		if err := applyStore.Add(d); err != nil {
+			t.Fatalf("failed to add ApplyDesire to store: %v", err)
+		}
+	}
+
+	sink := &capturingSink{}
+	collector.logStuckDesires(utils.ContextWithLogger(t.Context(), logr.New(sink)))
+
+	var named int
+	for _, e := range sink.entries {
+		if e.msg == "apply desire stuck" {
+			named++
+		}
+	}
+	if named != maxStuckDesiresLoggedPerPass {
+		t.Errorf("expected exactly %d desires named per pass, got %d", maxStuckDesiresLoggedPerPass, named)
+	}
+	// Oldest-first ordering decides which ones survive the cap.
+	if sink.find("apply desire stuck", "stuck-00") == nil {
+		t.Errorf("expected the oldest desire to be named")
+	}
+	if sink.find("apply desire stuck", fmt.Sprintf("stuck-%02d", stuckCount-1)) != nil {
+		t.Errorf("expected the youngest desire to be dropped by the cap")
+	}
+	// The overflow is reported, not silently dropped. It carries no "name"
+	// field, so match on the message alone rather than via sink.find.
+	var overflow *capturedLog
+	for i := range sink.entries {
+		if sink.entries[i].msg == "apply desires stuck, further targets not listed" {
+			overflow = &sink.entries[i]
+			break
+		}
+	}
+	if overflow == nil {
+		t.Fatalf("expected an overflow summary line, got %v", sink.entries)
+	}
+	if got := field(overflow, "total"); got != stuckCount {
+		t.Errorf("expected overflow total=%d, got %v", stuckCount, got)
+	}
+	if got := field(overflow, "logged"); got != maxStuckDesiresLoggedPerPass {
+		t.Errorf("expected overflow logged=%d, got %v", maxStuckDesiresLoggedPerPass, got)
 	}
 }
 
