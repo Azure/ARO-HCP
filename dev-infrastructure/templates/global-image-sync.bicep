@@ -1,3 +1,11 @@
+/*
+oc-mirror Container App jobs and their network, in the global resource group.
+
+Deployed as a deployment stack, so anything removed from this template is
+deleted on the next rollout. It must not contain role assignments: they live in
+global-image-sync-identity.bicep, because the INT/STG/PROD deploy role cannot
+delete them.
+*/
 import {
   csvToArray
   getLocationAvailabilityZonesCSV
@@ -45,10 +53,6 @@ param ocpPullSecretName string
 
 @description('The versions of the operator to mirror')
 param operatorVersionsToMirror string
-
-resource kv 'Microsoft.KeyVault/vaults@2026-02-01' existing = {
-  name: keyVaultName
-}
 
 //
 // Container App Infra
@@ -188,40 +192,10 @@ resource containerAppEnvironment 'Microsoft.App/managedEnvironments@2024-03-01' 
   }
 }
 
-resource uami 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+// Created with its ACR and pull-secret access by global-image-sync-identity.bicep.
+resource uami 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
   name: imageSyncManagedIdentity
-  location: location
 }
-
-// ACR permissions
-
-module acrPushPullPermissions '../modules/acr/acr-permissions.bicep' = [
-  for acrName in [svcAcrName, ocpAcrName]: {
-    name: '${imageSyncManagedIdentity}-${acrName}-acr-pushpull'
-    scope: resourceGroup(acrResourceGroup)
-    params: {
-      principalIds: [uami.properties.principalId]
-      grantPushAccess: true
-      grantPullAccess: true
-      acrName: acrName
-    }
-  }
-]
-
-module pullSecretPermission '../modules/keyvault/keyvault-secret-access.bicep' = [
-  for secretName in [ocpPullSecretName]: {
-    name: guid(imageSyncManagedIdentity, location, keyVaultName, secretName, 'secret-user')
-    params: {
-      keyVaultName: keyVaultName
-      secretName: secretName
-      roleName: 'Key Vault Secrets User'
-      managedIdentityPrincipalIds: [uami.properties.principalId]
-    }
-    dependsOn: [
-      kv
-    ]
-  }
-]
 
 //
 //  O C P   M I R R O R   J O B
@@ -363,8 +337,6 @@ resource ocMirrorJobs 'Microsoft.App/jobs@2024-03-01' = [
       }
     }
     dependsOn: [
-      kv
-      acrPushPullPermissions
       ocpAcrPrivateEndpoint
       svcAcrPrivateEndpoint
     ]

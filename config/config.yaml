@@ -139,8 +139,8 @@ defaults:
         enabled: false
         name: 'arohcpocp{{ .ctx.environment }}-overview'
     # Embargoed OCP control plane images: pull-through cached from the private
-    # openshift-release-dev repositories (see the ocpControlPlaneEmbargoCaching
-    # module in dev-infrastructure/templates/global-acr.bicep) using a dedicated
+    # openshift-release-dev repositories (see ocpControlPlaneEmbargoCacheRules in
+    # dev-infrastructure/modules/acr/global-cache-rules.bicep) using a dedicated
     # quay pull secret (quay-priv-username/quay-priv-password in the global KV).
     ocpControlPlaneEmbargo:
       name: 'arohcpocpcontrolplaneembargo{{ .ctx.environment }}' # [globally-unique]

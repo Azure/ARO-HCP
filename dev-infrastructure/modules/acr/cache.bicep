@@ -91,20 +91,10 @@ resource cacheRule 'Microsoft.ContainerRegistry/registries/cacheRules@2023-01-01
   }
 ]
 
-resource secretAccessPermission 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
-  for (repo, i) in quayRepositoriesToCache: {
-    scope: keyVault
-    name: guid(keyVault.id, 'quayPullSecrets', 'read', repo.ruleName, acrName)
-    properties: {
-      roleDefinitionId: subscriptionResourceId(
-        'Microsoft.Authorization/roleDefinitions/',
-        '4633458b-17de-408a-b874-0445c86b69e6'
-      )
-      principalId: cachePullCredential[i].identity.principalId
-      principalType: 'ServicePrincipal'
-    }
-  }
-]
+// The credential sets read their pull secrets from the KV through a role
+// assignment that lives in cache-permissions.bicep, deployed as a plain ARM
+// step: this module runs inside a deployment stack, and the INT/STG/PROD deploy
+// role cannot delete role assignments the stack would prune.
 
 //
 //   P U R G E   J O B S
