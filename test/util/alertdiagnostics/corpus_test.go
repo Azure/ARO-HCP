@@ -168,7 +168,8 @@ func TestRepositoryCorpus(t *testing.T) {
 		}
 	}
 	t.Logf("sources=%d alerts=%d authored-YAML=%d Bicep=%d inputs-with-unless=%d injected-subscription-exclusions=%d conditions=%d queries=%d errors=%d unsupported=%v", len(sources), len(entries), authoredYAML, bicep, unless, injected, conditions, queries, errors, reasons)
-	compareCorpus(t, entries)
+	compareFixture(t, "zz_fixture_TestRepositoryCorpus.yaml", entries)
+	compareRuleDependencies(t, root)
 }
 
 func yamlAlerts(data []byte) ([]corpusEntry, error) {
@@ -322,7 +323,7 @@ func decodeBicep(value string) (string, error) {
 	return out.String(), nil
 }
 
-func compareCorpus(t *testing.T, entries []corpusEntry) {
+func compareFixture(t *testing.T, name string, entries any) {
 	t.Helper()
 	var buffer bytes.Buffer
 	encoder := yaml.NewEncoder(&buffer)
@@ -333,7 +334,7 @@ func compareCorpus(t *testing.T, entries []corpusEntry) {
 	if err := encoder.Close(); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join("testdata", "zz_fixture_TestRepositoryCorpus.yaml")
+	path := filepath.Join("testdata", name)
 	if os.Getenv("UPDATE") != "" {
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			t.Fatal(err)

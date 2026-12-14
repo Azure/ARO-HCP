@@ -15,6 +15,7 @@ require (
 	github.com/Azure/ARO-HCP/tooling/entra-app-credentials v0.0.0-00010101000000-000000000000
 	github.com/Azure/ARO-HCP/tooling/github v0.0.0
 	github.com/Azure/ARO-HCP/tooling/hcpctl v0.0.0-20260113131010-8f869ff652e6
+	github.com/Azure/ARO-HCP/tooling/prometheus-rules v0.0.0-00010101000000-000000000000
 	github.com/Azure/ARO-HCP/tooling/templatize v0.0.0-00010101000000-000000000000
 	github.com/Azure/ARO-HCP/tooling/utilitytypes v0.0.0-00010101000000-000000000000
 	github.com/Azure/ARO-Tools/config v0.0.0-20261119152653-bc31149d518c
@@ -421,6 +422,8 @@ replace github.com/Azure/ARO-HCP/admin/server => ../admin/server
 replace github.com/Azure/ARO-HCP/backend => ../backend
 
 replace github.com/Azure/ARO-HCP/internal => ../internal
+
+replace github.com/Azure/ARO-HCP/tooling/prometheus-rules => ../tooling/prometheus-rules
 
 replace github.com/Azure/ARO-HCP/tooling/templatize => ../tooling/templatize
 
