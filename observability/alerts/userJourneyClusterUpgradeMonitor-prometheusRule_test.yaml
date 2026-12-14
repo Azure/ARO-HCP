@@ -447,7 +447,7 @@ tests:
         slo: cluster-upgrade-complete
         component: "slo"
       exp_annotations:
-        summary: "svc-1: Cluster version change on /sub/5/rg/c12 to version 4.19.21 stuck"
+        summary: "Cluster version change to version 4.19.21 stuck"
         description: |
           Cluster version change (upgrade or rollback) to 4.19.21 has been in progress for over 30 minutes without reaching completed. With the alert pending for 5 minutes, paging starts after ~35 minutes. Completed is when the target version change has finished and is reported as complete on the HCP cluster. Investigate backend_cluster_version_info on the affected cluster.
           Service Cluster: svc-1
@@ -488,7 +488,7 @@ tests:
         slo: cluster-upgrade-complete
         component: "slo"
       exp_annotations:
-        summary: "svc-1: Cluster version change on /sub/5/rg/c15 to version 4.19.21 stuck"
+        summary: "Cluster version change to version 4.19.21 stuck"
         description: |
           Cluster version change (upgrade or rollback) to 4.19.21 has been in progress for over 30 minutes without reaching completed. With the alert pending for 5 minutes, paging starts after ~35 minutes. Completed is when the target version change has finished and is reported as complete on the HCP cluster. Investigate backend_cluster_version_info on the affected cluster.
           Service Cluster: svc-1
@@ -528,7 +528,7 @@ tests:
         slo: cluster-upgrade-complete
         component: "slo"
       exp_annotations:
-        summary: "svc-1: Cluster version change on /sub/5/rg/c16 to version 4.19.21 stuck"
+        summary: "Cluster version change to version 4.19.21 stuck"
         description: |
           Cluster version change (upgrade or rollback) to 4.19.21 has been in progress for over 30 minutes without reaching completed. With the alert pending for 5 minutes, paging starts after ~35 minutes. Completed is when the target version change has finished and is reported as complete on the HCP cluster. Investigate backend_cluster_version_info on the affected cluster.
           Service Cluster: svc-1
@@ -598,7 +598,7 @@ tests:
         slo: cluster-upgrade-complete
         component: "slo"
       exp_annotations:
-        summary: "svc-1: Cluster version change on /sub/5/rg/c18 to version 4.19.21 stuck"
+        summary: "Cluster version change to version 4.19.21 stuck"
         description: |
           Cluster version change (upgrade or rollback) to 4.19.21 has been in progress for over 30 minutes without reaching completed. With the alert pending for 5 minutes, paging starts after ~35 minutes. Completed is when the target version change has finished and is reported as complete on the HCP cluster. Investigate backend_cluster_version_info on the affected cluster.
           Service Cluster: svc-1
@@ -637,7 +637,7 @@ tests:
         slo: cluster-upgrade-complete
         component: "slo"
       exp_annotations:
-        summary: "svc-1: Cluster version change on /sub/5/rg/c19 to version 4.19.21 stuck"
+        summary: "Cluster version change to version 4.19.21 stuck"
         description: |
           Cluster version change (upgrade or rollback) to 4.19.21 has been in progress for over 30 minutes without reaching completed. With the alert pending for 5 minutes, paging starts after ~35 minutes. Completed is when the target version change has finished and is reported as complete on the HCP cluster. Investigate backend_cluster_version_info on the affected cluster.
           Service Cluster: svc-1
