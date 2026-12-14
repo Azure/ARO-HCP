@@ -43,6 +43,7 @@ const (
 	NodePoolValidationAzureNodePoolVMQuotaValidationControllerName                      = "NodePoolValidationAzureNodePoolVMQuotaValidation"
 	NodePoolValidationAzureVMSizeSupportsEphemeralOSDiskValidationControllerName        = "NodePoolValidationAzureVMSizeSupportsEphemeralOSDiskValidation"
 	NodePoolValidationAzureNodePoolEncryptionAtHostValidationControllerName             = "NodePoolValidationAzureNodePoolEncryptionAtHostValidation"
+	NodePoolValidationAzureNodePoolDiskEncryptionSetValidationControllerName            = "NodePoolValidationAzureNodePoolDiskEncryptionSetValidation"
 	NodePoolValidationAzureNodePoolDiskEncryptionSetPermissionsValidationControllerName = "NodePoolValidationAzureNodePoolDiskEncryptionSetPermissionsValidation"
 	NodePoolValidationAzureNodePoolAvailabilityZoneValidationControllerName             = "NodePoolValidationAzureNodePoolAvailabilityZoneValidation"
 	NodePoolValidationAzureNodePoolPremiumOSDiskValidationControllerName                = "NodePoolValidationAzureNodePoolPremiumOSDiskValidation"
