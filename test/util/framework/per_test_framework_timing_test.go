@@ -41,7 +41,6 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v6"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
 
-	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20251223preview "github.com/Azure/ARO-HCP/test/sdk/v20251223preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20260630preview "github.com/Azure/ARO-HCP/test/sdk/v20260630preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
@@ -98,9 +97,6 @@ func TestCreateNodePoolValidationFailureRecordsFailedOutcomeAllAPIVersions(t *te
 		version string
 		create  func(*perItOrDescribeTestContext) error
 	}{
-		{"20240610", func(tc *perItOrDescribeTestContext) error {
-			return tc.CreateNodePoolFromParam20240610(ctx, logger, "rg", "managed", "cluster", NodePoolParams20240610{}, time.Second)
-		}},
 		{"20251223", func(tc *perItOrDescribeTestContext) error {
 			return tc.CreateNodePoolFromParam20251223(ctx, logger, "rg", "managed", "cluster", NodePoolParams20251223{}, time.Second)
 		}},
@@ -325,7 +321,7 @@ func TestFrameworkTimingLifecycle(t *testing.T) {
 						require.Equal(t, timing.OutcomeSucceeded, step.Outcome, "only the request, not provisioning, has succeeded")
 					}
 				}
-				require.Len(t, requests, 5, "all five API versions must retain their request spans")
+				require.Len(t, requests, 4, "each cluster create must retain its request span")
 			}
 			if scenario != "cleanup-overrun" {
 				// A callback that never returns before serialization cannot record its inner step.
@@ -454,7 +450,7 @@ func TestFrameworkTimingLifecycleChild(t *testing.T) {
 					}
 					status, body := http.StatusOK, `{"name":"accepted","location":"uksouth","properties":{"provisioningState":"Succeeded","replicas":1}}`
 					if req.Method == http.MethodPut {
-						var payload hcpsdk20240610preview.NodePool
+						var payload hcpsdk20260901preview.NodePool
 						if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
 							return nil, err
 						}
@@ -479,18 +475,18 @@ func TestFrameworkTimingLifecycleChild(t *testing.T) {
 					}, nil
 				}}
 				var err error
-				tc.clientFactory20240610, err = hcpsdk20240610preview.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
+				tc.clientFactory20260901, err = hcpsdk20260901preview.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
 				gomega.Expect(err).NotTo(gomega.HaveOccurred())
 				// Disable unrelated failure-bundle collection; all provisioning still uses the real wrapper.
 				tc.LogDirPath = ""
 				defer func() { tc.LogDirPath = root }()
-				params := NodePoolParams20240610{NodePoolName: "rejected", Replicas: 201, VMSize: "Standard_D4s_v3"}
-				err = tc.CreateNodePoolFromParam20240610(context.Background(), logr.Discard(), "rg", "managed", "cluster", params, time.Second)
+				params := NodePoolParams20260901{NodePoolName: "rejected", Replicas: 201, VMSize: "Standard_D4s_v3"}
+				err = tc.CreateNodePoolFromParam20260901(context.Background(), logr.Discard(), "rg", "managed", "cluster", params, time.Second)
 				var responseError *azcore.ResponseError
 				gomega.Expect(errors.As(err, &responseError)).To(gomega.BeTrue())
 				gomega.Expect(responseError.StatusCode).To(gomega.Equal(http.StatusBadRequest))
 				params.NodePoolName, params.Replicas = "accepted", 1
-				gomega.Expect(tc.CreateNodePoolFromParam20240610(context.Background(), logr.Discard(), "rg", "managed", "cluster", params, time.Second)).To(gomega.Succeed())
+				gomega.Expect(tc.CreateNodePoolFromParam20260901(context.Background(), logr.Discard(), "rg", "managed", "cluster", params, time.Second)).To(gomega.Succeed(), "expected the one-replica node pool to be accepted")
 				gomega.Expect(rejectedPUTs).To(gomega.Equal(1))
 				gomega.Expect(successfulPUTs).To(gomega.Equal(1))
 			}
@@ -577,8 +573,6 @@ func exerciseNoWaitClusterTiming(tc *perItOrDescribeTestContext) {
 		}, nil
 	}}
 	var err error
-	tc.clientFactory20240610, err = hcpsdk20240610preview.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
-	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	tc.clientFactory20251223, err = hcpsdk20251223preview.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	tc.clientFactory20260630, err = hcpsdk20260630preview.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
@@ -589,9 +583,6 @@ func exerciseNoWaitClusterTiming(tc *perItOrDescribeTestContext) {
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	ctx, logger := context.Background(), logr.Discard()
 	for _, create := range []func() error{
-		func() error {
-			return tc.CreateHCPClusterFromParam20240610(ctx, logger, "rg", ClusterParams20240610{ClusterName: "no-wait", OpenshiftVersionId: "4.21"}, 0)
-		},
 		func() error {
 			return tc.CreateHCPClusterFromParam20251223(ctx, logger, "rg", ClusterParams20251223{ClusterName: "no-wait", OpenshiftVersionId: "4.21"}, nil, 0)
 		},

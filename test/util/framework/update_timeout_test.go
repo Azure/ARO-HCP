@@ -30,7 +30,6 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
-	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20251223preview "github.com/Azure/ARO-HCP/test/sdk/v20251223preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20260630preview "github.com/Azure/ARO-HCP/test/sdk/v20260630preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
@@ -44,15 +43,6 @@ func TestUpdateHelpersPreserveOmittedTags(t *testing.T) {
 		timeoutTag string
 		update     func(*testing.T, *azcorearm.ClientOptions, map[string]*string) error
 	}{
-		{
-			name: "cluster 20240610", timeoutTag: metadataapi.TagClusterMaxUpdateDuration,
-			update: func(t *testing.T, options *azcorearm.ClientOptions, tags map[string]*string) error {
-				client, err := hcpsdk20240610preview.NewHcpOpenShiftClustersClient(fakeSubscriptionID, &azfake.TokenCredential{}, options)
-				require.NoError(t, err)
-				_, err = UpdateHCPCluster20240610(t.Context(), client, "rg", "cluster", hcpsdk20240610preview.HcpOpenShiftClusterUpdate{Tags: tags}, 10*time.Minute)
-				return err
-			},
-		},
 		{
 			name: "cluster 20251223", timeoutTag: metadataapi.TagClusterMaxUpdateDuration,
 			update: func(t *testing.T, options *azcorearm.ClientOptions, tags map[string]*string) error {
@@ -99,11 +89,11 @@ func TestUpdateHelpersPreserveOmittedTags(t *testing.T) {
 			},
 		},
 		{
-			name: "node pool 20240610", timeoutTag: metadataapi.TagNodePoolMaxUpdateDuration,
+			name: "node pool 20260901", timeoutTag: metadataapi.TagNodePoolMaxUpdateDuration,
 			update: func(t *testing.T, options *azcorearm.ClientOptions, tags map[string]*string) error {
-				client, err := hcpsdk20240610preview.NewNodePoolsClient(fakeSubscriptionID, &azfake.TokenCredential{}, options)
+				client, err := hcpsdk20260901preview.NewNodePoolsClient(fakeSubscriptionID, &azfake.TokenCredential{}, options)
 				require.NoError(t, err)
-				_, err = UpdateNodePoolAndWait20240610(t.Context(), client, "rg", "cluster", "pool", hcpsdk20240610preview.NodePoolUpdate{Tags: tags}, 10*time.Minute)
+				_, err = UpdateNodePoolAndWait20260901(t.Context(), client, "rg", "cluster", "pool", hcpsdk20260901preview.NodePoolUpdate{Tags: tags}, 10*time.Minute)
 				return err
 			},
 		},

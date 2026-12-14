@@ -8,13 +8,12 @@ For more information about ARO HCP environments, see the [ARO HCP Environments d
 
 ### SWIFT Networking
 
-The newer API-version default cluster parameters set `DisableSwift = true` to
+The default e2e cluster parameters set `DisableSwift = true` to
 reduce consumption of management-cluster SWIFT NICs. The request builder sets
 `aro-hcp.experimental.cluster.disable-swift: "true"` and omits
 `properties.platform.vnetIntegrationSubnetId`. The customer subscription must
 have the `ExperimentalReleaseFeatures` AFEC registered; there is no fallback to
-SWIFT when the opt-in is unavailable. The `2024-06-10-preview` helpers retain
-their existing non-SWIFT behavior.
+SWIFT when the opt-in is unavailable.
 
 Set `clusterParams.DisableSwift = false` explicitly for private API or private
 KMS scenarios, which always require VNet integration. Public SWIFT coverage is
