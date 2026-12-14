@@ -79,6 +79,9 @@ func (tc *perItOrDescribeTestContext) DeployTestVM(
 				"vmSize":       vmSize,
 			}),
 			WithTimeout(30*time.Minute),
+			// Test resources: a transient Azure-internal error must not fail
+			// the spec (ARO-31078).
+			WithResubmitOnAzureInternalError(true),
 		)
 		if deployErr == nil || strings.Contains(deployErr.Error(), "SkuNotAvailable") {
 			break

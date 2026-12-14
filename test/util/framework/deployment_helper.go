@@ -102,6 +102,12 @@ type bicepDeploymentConfig struct {
 	location         string
 	template         []byte
 	identityPool     *LeasedIdentityPool
+
+	// resubmitOnAzureInternalError gates the automatic re-submission of a
+	// terminally failed deployment whose failed operations are all
+	// Azure-internal errors (ARO-31078). Disabled by default so deployment
+	// failures always surface unless a call site opts in.
+	resubmitOnAzureInternalError bool
 }
 
 type BicepDeploymentOption func(*bicepDeploymentConfig)
@@ -163,6 +169,20 @@ func WithTemplateFromBytes(template []byte) BicepDeploymentOption {
 func WithIdentityPool(pool *LeasedIdentityPool) BicepDeploymentOption {
 	return func(cfg *bicepDeploymentConfig) {
 		cfg.identityPool = pool
+	}
+}
+
+// WithResubmitOnAzureInternalError controls whether a deployment that
+// terminally failed whose failed operations are all Azure-internal errors is
+// automatically re-submitted, at most maxTerminalFailureResubmissions times.
+// It is disabled by default so failures are never masked; opt in for
+// deployments of customer infra and other test resources where a transient
+// Azure-internal error must not fail the spec (ARO-31078). Keep it disabled
+// for deployments whose failures must always surface, such as managed
+// identity pools and full bicep service setups.
+func WithResubmitOnAzureInternalError(enabled bool) BicepDeploymentOption {
+	return func(cfg *bicepDeploymentConfig) {
+		cfg.resubmitOnAzureInternalError = enabled
 	}
 }
 
@@ -234,6 +254,7 @@ func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 	switch cfg.scope {
 	case BicepDeploymentScopeResourceGroup:
 		resp, err := submitDeploymentWithRetry(ctx, fmt.Sprintf("%q in resourcegroup=%q", cfg.deploymentName, cfg.resourceGroup),
+			cfg.resubmitOnAzureInternalError,
 			func(ctx context.Context) (*runtime.Poller[armresources.DeploymentsClientCreateOrUpdateResponse], error) {
 				return deploymentsClient.BeginCreateOrUpdate(ctx, cfg.resourceGroup, cfg.deploymentName, deploymentProperties, nil)
 			},
@@ -255,6 +276,7 @@ func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 
 	case BicepDeploymentScopeSubscription:
 		resp, err := submitDeploymentWithRetry(ctx, fmt.Sprintf("%q at subscription scope", cfg.deploymentName),
+			cfg.resubmitOnAzureInternalError,
 			func(ctx context.Context) (*runtime.Poller[armresources.DeploymentsClientCreateOrUpdateAtSubscriptionScopeResponse], error) {
 				return deploymentsClient.BeginCreateOrUpdateAtSubscriptionScope(ctx, cfg.deploymentName, deploymentProperties, nil)
 			},

@@ -40,13 +40,16 @@ var terminalFailureResubmitDelay = 30 * time.Second
 // listDeploymentOperationsTimeout caps each operations listing.
 const listDeploymentOperationsTimeout = 5 * time.Minute
 
-// submitDeploymentWithRetry re-submits a terminally Failed deployment when
-// every failed operation is an Azure-internal error (ARO-31078). It retries
-// at most maxTerminalFailureResubmissions times; other errors are returned
-// enriched with the failed operations that name the broken resource.
+// submitDeploymentWithRetry waits for a deployment and, when
+// resubmitOnAzureInternalError is set, re-submits a terminally Failed
+// deployment whose failed operations are all Azure-internal errors
+// (ARO-31078), at most maxTerminalFailureResubmissions times. Callers that
+// did not opt in, and failures outside that class, are returned enriched
+// with the failed operations that name the broken resource.
 func submitDeploymentWithRetry[T any](
 	ctx context.Context,
 	deploymentDescription string,
+	resubmitOnAzureInternalError bool,
 	begin func(ctx context.Context) (*runtime.Poller[T], error),
 	getProvisioningState func(ctx context.Context) (string, error),
 	listFailedOperations func(ctx context.Context) ([]*armresources.DeploymentOperation, error),
@@ -89,7 +92,7 @@ func submitDeploymentWithRetry[T any](
 		summary := failedOperationsSummary(failedOperations)
 		waitErr = fmt.Errorf("%w; failed operations: %s", waitErr, summary)
 
-		if !allAzureInternalErrorOperations(failedOperations) {
+		if !resubmitOnAzureInternalError || !allAzureInternalErrorOperations(failedOperations) {
 			return zero, waitErr
 		}
 		if resubmission >= maxTerminalFailureResubmissions {
