@@ -140,3 +140,7 @@ func (m *FirstPartyApplicationClientBuilderFunc) RoleAssignmentsClient(tenantID 
 func (m *FirstPartyApplicationClientBuilderFunc) DeploymentStacksClient(tenantID, subscriptionID string) (azureclient.DeploymentStacksClient, error) {
 	return nil, fmt.Errorf("not implemented")
 }
+
+func (m *FirstPartyApplicationClientBuilderFunc) VirtualMachineImagesClient(tenantID string, subscriptionID string) (azureclient.VirtualMachineImagesClient, error) {
+	return nil, fmt.Errorf("not implemented")
+}
