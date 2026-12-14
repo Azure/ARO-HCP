@@ -94,6 +94,7 @@ type gitRecorder struct {
 	trees            map[string]string
 	filesEqual       *bool
 	differing        []string
+	sameChangesArgs  []string
 	conflict         bool
 	preparedConflict bool
 	mergeErr         error
@@ -133,14 +134,11 @@ func (g recordingGit) RemoteTip(_ context.Context, ref string) (string, error) {
 	return g.recorder.branchTip, g.recorder.err
 }
 
-// SameChanges applies the recorded content differences.
-func (g recordingGit) SameChanges(_ context.Context, _, from, _, to string, paths []string) (bool, error) {
-	for _, path := range paths {
-		for _, differences := range g.recorder.differing {
-			if path == differences {
-				return false, g.recorder.err
-			}
-		}
+// SameChanges records the revisions it was given and applies the recorded content differences.
+func (g recordingGit) SameChanges(_ context.Context, base, from, headBase, to string) (bool, error) {
+	g.recorder.sameChangesArgs = []string{base, from, headBase, to}
+	if len(g.recorder.differing) > 0 {
+		return false, g.recorder.err
 	}
 	if g.recorder.filesEqual != nil {
 		return *g.recorder.filesEqual, g.recorder.err
@@ -812,6 +810,27 @@ func TestMovedBaseWithMatchingFilesSkips(t *testing.T) {
 	}
 	if len(git.pushes) != 0 || len(publisher.published) != 0 {
 		t.Fatalf("moved base pushed=%v published=%d", git.pushes, len(publisher.published))
+	}
+}
+
+// TestSameChangesGetsEachBaseInItsOwnPosition covers a base that advances after the render was
+// prepared: the current base and the preparation base are different commits and must not swap.
+func TestSameChangesGetsEachBaseInItsOwnPosition(t *testing.T) {
+	const currentBase = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	same := true
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, remoteBase: currentBase, files: []string{testFile}, branchTip: testTipSHA, filesEqual: &same}
+	publisher := &fakePublisher{open: []githublib.PullRequest{ownedProposal()}}
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.ciFor = func(context.Context) (CIReader, error) {
+		return fakeCI{ci: githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/e2e", State: "success"}}}}, nil
+	}
+	if err := options.Run(context.Background()); !errors.Is(err, ErrUnchanged) {
+		t.Fatalf("Run error = %v, want ErrUnchanged", err)
+	}
+	got := strings.Join(git.sameChangesArgs, " ")
+	want := strings.Join([]string{currentBase, testTipSHA, testBaseSHA, testHeadSHA}, " ")
+	if got != want {
+		t.Fatalf("SameChanges(base, tip, headBase, head) = %q, want %q", got, want)
 	}
 }
 
