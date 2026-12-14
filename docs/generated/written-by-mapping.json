@@ -750,17 +750,6 @@
         "NodePoolActiveVersions"
       ]
     },
-    "ServiceProviderNodePoolStatus": {
-      "Validations": [
-        "NodePoolValidationAzureNodePoolAvailabilityZoneValidation",
-        "NodePoolValidationAzureNodePoolDiskEncryptionSetPermissionsValidation",
-        "NodePoolValidationAzureNodePoolEncryptionAtHostValidation",
-        "NodePoolValidationAzureNodePoolNSGBasedRequiredConnectivityValidation",
-        "NodePoolValidationAzureNodePoolPremiumOSDiskValidation",
-        "NodePoolValidationAzureNodePoolVMQuotaValidation",
-        "NodePoolValidationAzureVMSizeSupportsEphemeralOSDiskValidation"
-      ]
-    },
     "ServiceProviderNodePoolStatusVersion": {
       "ActiveVersions": [
         "NodePoolActiveVersions"
