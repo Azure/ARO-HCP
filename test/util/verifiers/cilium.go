@@ -146,6 +146,9 @@ func VerifyCiliumOperational(ciliumNamespace string, ciliumLabelSelector string)
 
 type verifyCiliumConnectivityChecks struct {
 	ciliumVersion string
+	// placements, when set, pins every connectivity-check Deployment to a
+	// node pool; see WithCrossNodePoolPlacement.
+	placements map[ciliumPlacementRole]NodePlacement
 }
 
 func (v verifyCiliumConnectivityChecks) Name() string {
@@ -154,6 +157,12 @@ func (v verifyCiliumConnectivityChecks) Name() string {
 
 func (v verifyCiliumConnectivityChecks) Verify(ctx context.Context, adminRESTConfig *rest.Config) error {
 	logger := ginkgo.GinkgoLogr
+
+	if v.placements != nil {
+		if err := validateNodePlacements(v.placements); err != nil {
+			return err
+		}
+	}
 
 	kubeClient, err := kubernetes.NewForConfig(adminRESTConfig)
 	if err != nil {
@@ -229,6 +238,12 @@ func (v verifyCiliumConnectivityChecks) Verify(ctx context.Context, adminRESTCon
 		}
 
 		resource, err := createArbitraryResource(ctx, dynamicClient, namespace.Name, deploymentYAML,
+			func(obj *unstructured.Unstructured) error {
+				if obj.GetKind() == "Deployment" && v.placements != nil {
+					return applyNodePlacement(obj, v.placements)
+				}
+				return nil
+			},
 			func(obj *unstructured.Unstructured) error {
 				// The connectivity-check SCC is cluster-scoped, so its name must
 				// be unique across repeated invocations. Append the same random
@@ -460,12 +475,25 @@ func (v verifyCiliumConnectivityChecks) Verify(ctx context.Context, adminRESTCon
 		return fmt.Errorf("connectivity check failed waiting for pods in %s namespace: %w", namespaceName, err)
 	}
 
+	// Readiness alone does not show which nodes the checks ran between, so
+	// confirm that every pod landed on the node pool it was pinned to.
+	if v.placements != nil {
+		if err := verifyPodPlacement(ctx, kubeClient, namespaceName, v.placements); err != nil {
+			return err
+		}
+		logger.Info("connectivity check pods ran on their expected node pools")
+	}
+
 	return nil
 }
 
 // Deploy and run Cilium Connectivity Checks, set of deployments that will
 // perform a series of connectivity checks via liveness and readiness checks.
 // An unhealthy/unready pod indicates a problem.
-func VerifyCiliumConnectivityChecks(ciliumVersion string) HostedClusterVerifier {
-	return verifyCiliumConnectivityChecks{ciliumVersion: ciliumVersion}
+func VerifyCiliumConnectivityChecks(ciliumVersion string, opts ...CiliumConnectivityCheckOption) HostedClusterVerifier {
+	v := verifyCiliumConnectivityChecks{ciliumVersion: ciliumVersion}
+	for _, opt := range opts {
+		opt(&v)
+	}
+	return v
 }

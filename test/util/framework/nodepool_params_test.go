@@ -71,3 +71,16 @@ func TestNodePoolAutoRepairDefaults(t *testing.T) {
 		require.False(t, *nodePool.Properties.AutoRepair, "explicit auto-repair opt-out must be preserved")
 	})
 }
+
+func TestNodePoolEncryptionAtHost20251223(t *testing.T) {
+	t.Setenv("ARO_HCP_OPENSHIFT_NODEPOOL_VERSION", "4.21.0")
+
+	params := NewDefaultNodePoolParams20251223()
+	nodePool := BuildNodePoolFromParams20251223(params, "eastus")
+	require.Nil(t, nodePool.Properties.Platform.EnableEncryptionAtHost, "default node pool must not specify encryption at host")
+
+	params.EnableEncryptionAtHost = true
+	nodePool = BuildNodePoolFromParams20251223(params, "eastus")
+	require.NotNil(t, nodePool.Properties.Platform.EnableEncryptionAtHost, "explicit encryption at host opt-in must not be omitted")
+	require.True(t, *nodePool.Properties.Platform.EnableEncryptionAtHost, "explicit encryption at host opt-in must be preserved")
+}

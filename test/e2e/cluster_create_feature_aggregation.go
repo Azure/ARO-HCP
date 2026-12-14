@@ -41,6 +41,7 @@ import (
 
 	configv1 "github.com/openshift/api/config/v1"
 	operatorclient "github.com/openshift/client-go/operator/clientset/versioned"
+	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 
 	"github.com/Azure/ARO-HCP/test/pkg/publicip"
 	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
@@ -61,6 +62,10 @@ import (
 // - KeyVaultVisibility set to Private
 // - Node pool autoscaling configuration and minimum-node provisioning
 // - Node pool labels and taints
+// - Node pool encryption at host on both node pools, alongside Cilium and etcd encryption
+// - Node pool customer-managed OS disk encryption via a Disk Encryption Set (node pool A)
+// - Node pool ephemeral OS disk combined with encryption at host (node pool B)
+// - Cilium connectivity between node pools, with endpoints pinned to the tainted node pool B
 var _ = Describe("Customer", func() {
 	It("should be able to create a cluster and node pools with aggregated advanced features",
 		labels.RequireNothing,
@@ -130,6 +135,60 @@ var _ = Describe("Customer", func() {
 				framework.RBACScopeResourceGroup,
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to create customer resources for aggregated feature cluster")
+
+			By("verifying the subscription has the EncryptionAtHost feature registered")
+			// Fail fast with a clear message instead of a node pool validation failure
+			// after the (slow) cluster creation.
+			err = tc.VerifySubscriptionFeatureRegistered(ctx, framework.EncryptionAtHostFeatureNamespace, framework.EncryptionAtHostFeatureName)
+			Expect(err).NotTo(HaveOccurred(), "test subscription must have %s/%s registered to create node pools with encryption at host",
+				framework.EncryptionAtHostFeatureNamespace, framework.EncryptionAtHostFeatureName)
+
+			By("selecting node pool VM sizes that support encryption at host (and ephemeral OS disks for node pool B)")
+			nodePoolAVMSizeSelector := framework.DefaultWorkerVMSizeSelector()
+			nodePoolAVMSizeSelector.RequireEncryptionAtHost = true
+			nodePoolAVMSize, err := tc.SelectVMSize(ctx, nodePoolAVMSizeSelector)
+			Expect(err).NotTo(HaveOccurred(), "failed to select a worker VM size supporting encryption at host for node pool %q; check VM SKU restrictions/quota in %s", customerNodePoolNameA, tc.Location())
+
+			nodePoolBVMSizeSelector := framework.EphemeralOSDiskWorkerVMSizeSelector()
+			nodePoolBVMSizeSelector.RequireEncryptionAtHost = true
+			// Keep both node pools on x64 so the ephemeral/encryption-at-host interaction
+			// is not confounded by a mixed-architecture cluster.
+			nodePoolBVMSizeSelector.CPUArchitecture = "x64"
+			nodePoolBVMSize, err := tc.SelectVMSize(ctx, nodePoolBVMSizeSelector)
+			Expect(err).NotTo(HaveOccurred(), "failed to select a worker VM size supporting ephemeral OS disks and encryption at host for node pool %q; check VM SKU restrictions/quota in %s", customerNodePoolNameB, tc.Location())
+
+			By("deploying a dedicated key vault for the disk encryption set key")
+			// The etcd key vault is private, so the test runner cannot create keys in it
+			// through the data plane; a DES also requires purge protection on its vault.
+			desKeyVaultDeployment, err := tc.CreateBicepTemplateAndWait(ctx,
+				framework.WithTemplateFromFS(TestArtifactsFS, "test-artifacts/generated-test-artifacts/modules/disk-encryption-keyvault.json"),
+				framework.WithDeploymentName("des-keyvault"),
+				framework.WithScope(framework.BicepDeploymentScopeResourceGroup),
+				framework.WithClusterResourceGroup(*resourceGroup.Name),
+				framework.WithParameters(map[string]any{
+					"clusterName": customerClusterName,
+				}),
+				framework.WithTimeout(15*time.Minute),
+			)
+			Expect(err).NotTo(HaveOccurred(), "failed to deploy key vault for the disk encryption set")
+			desKeyVaultName, err := framework.GetOutputValueString(desKeyVaultDeployment, "keyVaultName")
+			Expect(err).NotTo(HaveOccurred(), "failed to read DES key vault name from deployment outputs")
+			Expect(desKeyVaultName).NotTo(BeEmpty(), "DES key vault name should not be empty in deployment outputs")
+
+			By("creating a customer-managed disk encryption set readable by the cluster identities")
+			Expect(clusterParams.UserAssignedIdentitiesProfile).NotTo(BeNil(), "cluster params missing UserAssignedIdentitiesProfile")
+			Expect(clusterParams.UserAssignedIdentitiesProfile.ServiceManagedIdentity).NotTo(BeNil(), "cluster params missing ServiceManagedIdentity resource ID")
+			serviceMIPrincipalID, err := tc.GetUserAssignedIdentityPrincipalID(ctx, *clusterParams.UserAssignedIdentitiesProfile.ServiceManagedIdentity)
+			Expect(err).NotTo(HaveOccurred(), "failed to resolve service managed identity principal ID")
+			clusterAPIAzureMIResourceID := clusterParams.UserAssignedIdentitiesProfile.ControlPlaneOperators["cluster-api-azure"]
+			Expect(clusterAPIAzureMIResourceID).NotTo(BeNil(), "cluster params missing cluster-api-azure control plane operator identity")
+			clusterAPIAzureMIPrincipalID, err := tc.GetUserAssignedIdentityPrincipalID(ctx, *clusterAPIAzureMIResourceID)
+			Expect(err).NotTo(HaveOccurred(), "failed to resolve cluster-api-azure managed identity principal ID")
+			miMockPrincipalID, err := framework.MIMockPrincipalID()
+			Expect(err).NotTo(HaveOccurred(), "failed to resolve MSI mock principal for disk encryption set roles")
+			desResourceID, err := tc.CreateDiskEncryptionSet(ctx, *resourceGroup.Name, desKeyVaultName, customerClusterName, tc.Location(),
+				serviceMIPrincipalID, clusterAPIAzureMIPrincipalID, miMockPrincipalID)
+			Expect(err).NotTo(HaveOccurred(), "failed to create disk encryption set for node pool %q", customerNodePoolNameA)
 
 			By("generating SSH key pair for authorized CIDR VM")
 			sshPublicKey, _, err := framework.GenerateSSHKeyPair()
@@ -367,14 +426,17 @@ var _ = Describe("Customer", func() {
 			err = framework.InstallCiliumChart(ctx, ciliumVersion, ciliumValues, adminKubeconfig, ciliumNamespace)
 			Expect(err).NotTo(HaveOccurred(), "failed to install Cilium chart via Helm SDK")
 
-			By("creating a node pool with autoscaling min/max configured for general workloads")
+			By("creating a node pool with autoscaling, encryption at host and a customer-managed disk encryption set")
 			// This pool is created with autoscaling bounds; the test only checks that
 			// those bounds are stored and that at least Min nodes join. It does not
 			// create pending workload or otherwise raise desired capacity.
 			nodePoolParamsA := framework.NewDefaultNodePoolParams20251223()
 			nodePoolParamsA.ClusterName = customerClusterName
 			nodePoolParamsA.NodePoolName = customerNodePoolNameA
+			nodePoolParamsA.VMSize = nodePoolAVMSize
 			nodePoolParamsA.AutoRepair = true
+			nodePoolParamsA.EnableEncryptionAtHost = true
+			nodePoolParamsA.EncryptionSetID = desResourceID
 			nodePoolParamsA.AutoScaling = &framework.NodePoolAutoScalingParams{
 				Min: autoscalingMin,
 				Max: autoscalingMax,
@@ -409,13 +471,20 @@ var _ = Describe("Customer", func() {
 			err = verifiers.VerifyHCPCluster(ctx, adminRESTConfig, verifiers.VerifySimpleWebApp(), verifiers.VerifyCiliumConnectivityChecks(ciliumVersion))
 			Expect(err).NotTo(HaveOccurred(), "failed to run simple web app and connectivity check app with cilium CNI")
 
-			By("creating a second node pool with labels and NoSchedule taints")
+			By("creating a second node pool with labels, NoSchedule taints, an ephemeral OS disk and encryption at host")
 			// Keep NoSchedule only on this pool so general workloads still schedule on np-a.
+			// Ephemeral OS disks place the OS disk on the host cache/temp disk, so with
+			// encryption at host the OS disk itself is encrypted on the host (platform-managed
+			// keys), and Cilium's eBPF datapath runs on top of it. Ephemeral OS disks require
+			// autoRepair.
 			nodePoolParamsB := framework.NewDefaultNodePoolParams20251223()
 			nodePoolParamsB.ClusterName = customerClusterName
 			nodePoolParamsB.NodePoolName = customerNodePoolNameB
 			nodePoolParamsB.Replicas = int32(1)
+			nodePoolParamsB.VMSize = nodePoolBVMSize
+			nodePoolParamsB.DiskType = hcpsdk20251223preview.OsDiskTypeEphemeral
 			nodePoolParamsB.AutoRepair = true
+			nodePoolParamsB.EnableEncryptionAtHost = true
 			nodePoolParamsB.Labels = []*hcpsdk20251223preview.Label{
 				{
 					Key:   to.Ptr(nodeLabelKey),
@@ -449,14 +518,18 @@ var _ = Describe("Customer", func() {
 			err = verifiers.VerifyHCPCluster(ctx, adminRESTConfig, verifiers.VerifySimpleWebApp(), verifiers.VerifyCiliumConnectivityChecks(ciliumVersion))
 			Expect(err).NotTo(HaveOccurred(), "failed to run simple web app and connectivity check app with cilium CNI")
 
-			By("verifying node pools use platform managed disk-level encryption, autoscaling configuration, labels, and taints")
+			By("verifying node pools report encryption at host, OS disk configuration, autoscaling configuration, labels, and taints")
 			nodePoolClient := tc.Get20251223ClientFactoryOrDie(ctx).NewNodePoolsClient()
 			nodePoolA, err := framework.GetNodePool20251223(ctx, nodePoolClient, *resourceGroup.Name, customerClusterName, customerNodePoolNameA)
 			Expect(err).NotTo(HaveOccurred(), "failed to get node pool %q", customerNodePoolNameA)
 			Expect(nodePoolA.Properties).ToNot(BeNil(), "node pool %q Properties was nil", customerNodePoolNameA)
 			Expect(nodePoolA.Properties.Platform).ToNot(BeNil(), "node pool %q Properties.Platform was nil", customerNodePoolNameA)
 			Expect(nodePoolA.Properties.Platform.OSDisk).ToNot(BeNil(), "node pool %q Properties.Platform.OSDisk was nil", customerNodePoolNameA)
-			Expect(nodePoolA.Properties.Platform.OSDisk.EncryptionSetID).To(BeNil(), "node pool %q should not specify an OSDisk EncryptionSetID when platform-managed disk encryption is expected", customerNodePoolNameA)
+			Expect(ptr.Deref(nodePoolA.Properties.Platform.EnableEncryptionAtHost, false)).To(BeTrue(), "node pool %q should have encryption at host enabled", customerNodePoolNameA)
+			Expect(nodePoolA.Properties.Platform.OSDisk.EncryptionSetID).ToNot(BeNil(), "node pool %q should specify the customer-managed OSDisk EncryptionSetID", customerNodePoolNameA)
+			Expect(strings.EqualFold(*nodePoolA.Properties.Platform.OSDisk.EncryptionSetID, desResourceID)).To(BeTrue(),
+				"node pool %q OSDisk EncryptionSetID %q should match the disk encryption set %q", customerNodePoolNameA, *nodePoolA.Properties.Platform.OSDisk.EncryptionSetID, desResourceID)
+			Expect(ptr.Deref(nodePoolA.Properties.Platform.OSDisk.DiskType, "")).To(Equal(hcpsdk20251223preview.OsDiskTypeManaged), "node pool %q should use a managed OS disk", customerNodePoolNameA)
 			Expect(nodePoolA.Properties.AutoScaling).NotTo(BeNil(), "node pool %q AutoScaling was nil", customerNodePoolNameA)
 			Expect(nodePoolA.Properties.AutoScaling.Min).To(Equal(to.Ptr(autoscalingMin)), "node pool %q autoscaling min should be %d", customerNodePoolNameA, autoscalingMin)
 			Expect(nodePoolA.Properties.AutoScaling.Max).To(Equal(to.Ptr(autoscalingMax)), "node pool %q autoscaling max should be %d", customerNodePoolNameA, autoscalingMax)
@@ -469,7 +542,10 @@ var _ = Describe("Customer", func() {
 			Expect(nodePoolB.Properties).ToNot(BeNil(), "node pool %q Properties was nil", customerNodePoolNameB)
 			Expect(nodePoolB.Properties.Platform).ToNot(BeNil(), "node pool %q Properties.Platform was nil", customerNodePoolNameB)
 			Expect(nodePoolB.Properties.Platform.OSDisk).ToNot(BeNil(), "node pool %q Properties.Platform.OSDisk was nil", customerNodePoolNameB)
+			Expect(ptr.Deref(nodePoolB.Properties.Platform.EnableEncryptionAtHost, false)).To(BeTrue(), "node pool %q should have encryption at host enabled", customerNodePoolNameB)
+			Expect(ptr.Deref(nodePoolB.Properties.Platform.OSDisk.DiskType, "")).To(Equal(hcpsdk20251223preview.OsDiskTypeEphemeral), "node pool %q should use an ephemeral OS disk", customerNodePoolNameB)
 			Expect(nodePoolB.Properties.Platform.OSDisk.EncryptionSetID).To(BeNil(), "node pool %q should not specify an OSDisk EncryptionSetID when platform-managed disk encryption is expected", customerNodePoolNameB)
+			Expect(ptr.Deref(nodePoolB.Properties.AutoRepair, false)).To(BeTrue(), "node pool %q should have autoRepair enabled as required by ephemeral OS disks", customerNodePoolNameB)
 			Expect(nodePoolB.Properties.Labels).To(HaveLen(1), "node pool %q should have exactly one label", customerNodePoolNameB)
 			Expect(ptr.Deref(nodePoolB.Properties.Labels[0].Key, "")).To(Equal(nodeLabelKey), "node pool %q label key should be %s", customerNodePoolNameB, nodeLabelKey)
 			Expect(ptr.Deref(nodePoolB.Properties.Labels[0].Value, "")).To(Equal(nodeLabelValue), "node pool %q label value should be %s", customerNodePoolNameB, nodeLabelValue)
@@ -477,6 +553,16 @@ var _ = Describe("Customer", func() {
 			Expect(ptr.Deref(nodePoolB.Properties.Taints[0].Key, "")).To(Equal(nodeTaintKey), "node pool %q taint key should be %s", customerNodePoolNameB, nodeTaintKey)
 			Expect(ptr.Deref(nodePoolB.Properties.Taints[0].Value, "")).To(Equal(nodeTaintValue), "node pool %q taint value should be %s", customerNodePoolNameB, nodeTaintValue)
 			Expect(ptr.Deref(nodePoolB.Properties.Taints[0].Effect, "")).To(Equal(hcpsdk20251223preview.EffectNoSchedule), "node pool %q taint effect should be NoSchedule", customerNodePoolNameB)
+
+			By("verifying the Azure VMs have encryption at host, the customer-managed OS disk key and the ephemeral OS disk")
+			computeFactory := tc.GetARMComputeClientFactoryOrDie(ctx)
+			err = verifiers.VerifyHCPCluster(ctx, adminRESTConfig,
+				verifiers.VerifyVMEncryptionAtHost(computeFactory, clusterParams.ManagedResourceGroupName, customerNodePoolNameA),
+				verifiers.VerifyVMOSDiskCustomerEncryption(computeFactory, clusterParams.ManagedResourceGroupName, customerNodePoolNameA, desResourceID),
+				verifiers.VerifyVMEncryptionAtHost(computeFactory, clusterParams.ManagedResourceGroupName, customerNodePoolNameB),
+				verifiers.VerifyVMEphemeralOSDisk(computeFactory, clusterParams.ManagedResourceGroupName, customerNodePoolNameB),
+			)
+			Expect(err).NotTo(HaveOccurred(), "failed to verify node pool VM encryption at host, customer-managed OS disk encryption and ephemeral OS disk for cluster %q", customerClusterName)
 
 			By("verifying labels and taints persisted onto cluster nodes")
 			// VerifyNodesReady only asserts that some nodes are Ready; poll until each
@@ -520,6 +606,36 @@ var _ = Describe("Customer", func() {
 					"exactly one node in node pool %q should have taint %s=%s:NoSchedule", customerNodePoolNameB, nodeTaintKey, nodeTaintValue)
 			}, 15*time.Minute, 15*time.Second).Should(Succeed(),
 				"node labels/taints should appear on the intended node pools of cluster %q", customerClusterName)
+
+			By("verifying Cilium connectivity across node pools, with endpoints pinned to the tainted ephemeral/encryption-at-host pool")
+			// The earlier connectivity checks run without tolerations, so the NoSchedule
+			// taint keeps every pod on np-a and np-b's datapath is never exercised.
+			// Pin echo-b (and the checks that must share its node) plus the pod-to-a*
+			// clients to np-b, and echo-a plus the multi-node clients to np-a, so traffic
+			// flows in both directions between the two pools.
+			nodes, err := kubeClient.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+			Expect(err).NotTo(HaveOccurred(), "failed to list nodes to resolve node pool selectors for cross-pool connectivity checks")
+			poolANodes, err := framework.SelectNodesBelongingToNodePool(nodes.Items, customerNodePoolNameA)
+			Expect(err).NotTo(HaveOccurred(), "failed to select nodes belonging to node pool %q", customerNodePoolNameA)
+			Expect(poolANodes).NotTo(BeEmpty(), "node pool %q should have nodes for cross-pool connectivity checks", customerNodePoolNameA)
+			poolBNodes, err := framework.SelectNodesBelongingToNodePool(nodes.Items, customerNodePoolNameB)
+			Expect(err).NotTo(HaveOccurred(), "failed to select nodes belonging to node pool %q", customerNodePoolNameB)
+			Expect(poolBNodes).NotTo(BeEmpty(), "node pool %q should have nodes for cross-pool connectivity checks", customerNodePoolNameB)
+			err = verifiers.VerifyCiliumConnectivityChecks(ciliumVersion, verifiers.WithCrossNodePoolPlacement(
+				verifiers.NodePlacement{
+					NodeSelector: map[string]string{hypershiftv1beta1.NodePoolLabel: poolANodes[0].Labels[hypershiftv1beta1.NodePoolLabel]},
+				},
+				verifiers.NodePlacement{
+					NodeSelector: map[string]string{hypershiftv1beta1.NodePoolLabel: poolBNodes[0].Labels[hypershiftv1beta1.NodePoolLabel]},
+					Tolerations: []corev1.Toleration{{
+						Key:      nodeTaintKey,
+						Operator: corev1.TolerationOpEqual,
+						Value:    nodeTaintValue,
+						Effect:   corev1.TaintEffectNoSchedule,
+					}},
+				},
+			)).Verify(ctx, adminRESTConfig)
+			Expect(err).NotTo(HaveOccurred(), "Cilium connectivity checks between node pools %q and %q failed", customerNodePoolNameA, customerNodePoolNameB)
 
 			By("creating an external OIDC auth provider and verifying its state")
 			app, sp, err := tc.NewAppRegistrationWithServicePrincipal(ctx)

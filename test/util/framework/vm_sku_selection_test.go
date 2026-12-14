@@ -299,6 +299,46 @@ func TestSelectVMSize(t *testing.T) {
 			want: "Standard_D8s_v3",
 		},
 		{
+			name: "RequireEncryptionAtHost selects SKU with EncryptionAtHostSupported=True",
+			skus: []*armcompute.ResourceSKU{
+				makeSKU("Standard_D8s_v3", testLocation, withCapability(capabilityVCPUs, "8"), withCapability(capabilityEncryptionAtHostSupported, "False")),
+				makeSKU("Standard_D8s_v5", testLocation, withCapability(capabilityVCPUs, "8"), withCapability(capabilityEncryptionAtHostSupported, "True")),
+			},
+			selector: VMSizeSelector{
+				Name:                    "encryption-at-host",
+				Preferred:               []string{"Standard_D8s_v3", "Standard_D8s_v5"},
+				RequireEncryptionAtHost: true,
+			},
+			want: "Standard_D8s_v5",
+		},
+		{
+			name: "RequireEncryptionAtHost excludes SKUs missing the capability",
+			skus: []*armcompute.ResourceSKU{
+				makeSKU("Standard_D8s_v5", testLocation, withCapability(capabilityVCPUs, "8")),
+			},
+			selector: VMSizeSelector{
+				Name:                    "encryption-at-host",
+				Preferred:               []string{"Standard_D8s_v5"},
+				NamePattern:             regexp.MustCompile(`^Standard_D`),
+				RequireEncryptionAtHost: true,
+			},
+			wantErr: ErrNoUsableVMSize,
+		},
+		{
+			name: "RequireEncryptionAtHost combined with RequireEphemeralOSDisk requires both capabilities",
+			skus: []*armcompute.ResourceSKU{
+				makeSKU("Standard_D8s_v3", testLocation, withCapability(capabilityVCPUs, "8"), withCapability(capabilityEphemeralOSDiskSupported, "True")),
+				makeSKU("Standard_D8as_v4", testLocation, withCapability(capabilityVCPUs, "8"), withCapability(capabilityEphemeralOSDiskSupported, "True"), withCapability(capabilityEncryptionAtHostSupported, "True")),
+			},
+			selector: VMSizeSelector{
+				Name:                    "ephemeral-encryption-at-host",
+				Preferred:               []string{"Standard_D8s_v3", "Standard_D8as_v4"},
+				RequireEphemeralOSDisk:  true,
+				RequireEncryptionAtHost: true,
+			},
+			want: "Standard_D8as_v4",
+		},
+		{
 			name: "SKU with all advertised zones restricted is usable without RequireZones",
 			skus: []*armcompute.ResourceSKU{
 				makeSKU("Standard_D8s_v3", testLocation,
