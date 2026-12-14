@@ -426,12 +426,13 @@ func newTestReadDesire(t *testing.T, resourceIDStr string, target kubeapplierapi
 // nonsensical.
 func TestDesireParentScope(t *testing.T) {
 	const (
-		sub        = "00000000-0000-0000-0000-000000000000"
-		rg         = "test-rg"
-		cluster    = "test-cluster"
-		nodePool   = "test-nodepool"
-		credReq    = "test-cred"
-		revocation = "test-rev"
+		sub          = "00000000-0000-0000-0000-000000000000"
+		rg           = "test-rg"
+		cluster      = "test-cluster"
+		nodePool     = "test-nodepool"
+		externalAuth = "test-external-auth"
+		credReq      = "test-cred"
+		revocation   = "test-rev"
 	)
 
 	t.Run("zero value errors", func(t *testing.T) {
@@ -445,6 +446,7 @@ func TestDesireParentScope(t *testing.T) {
 	}{
 		{name: "cluster", parent: ClusterDesireParent()},
 		{name: "nodepool", parent: NodePoolDesireParent(nodePool)},
+		{name: "externalAuth", parent: ExternalAuthDesireParent(externalAuth)},
 		{name: "credentialRequest", parent: CredentialRequestDesireParent(credReq)},
 		{name: "revocation", parent: RevocationDesireParent(revocation)},
 	}

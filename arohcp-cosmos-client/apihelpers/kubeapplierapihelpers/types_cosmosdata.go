@@ -73,6 +73,32 @@ func ToNodePoolScopedReadDesireResourceIDString(subscriptionName, resourceGroupN
 	))
 }
 
+// ToExternalAuthScopedApplyDesireResourceIDString returns the resource ID string for an ApplyDesire
+// nested under an external auth under a cluster.
+func ToExternalAuthScopedApplyDesireResourceIDString(subscriptionName, resourceGroupName, clusterName, externalAuthName, applyDesireName string,
+) string {
+	return strings.ToLower(path.Join(
+		"/subscriptions", subscriptionName,
+		"resourceGroups", resourceGroupName,
+		"providers", coreapi.ClusterResourceType.String(), clusterName,
+		coreapi.ExternalAuthResourceTypeName, externalAuthName,
+		kubeapplierapi.ApplyDesireResourceTypeName, applyDesireName,
+	))
+}
+
+// ToExternalAuthScopedReadDesireResourceIDString returns the resource ID string for a ReadDesire
+// nested under an external auth under a cluster.
+func ToExternalAuthScopedReadDesireResourceIDString(subscriptionName, resourceGroupName, clusterName, externalAuthName, readDesireName string,
+) string {
+	return strings.ToLower(path.Join(
+		"/subscriptions", subscriptionName,
+		"resourceGroups", resourceGroupName,
+		"providers", coreapi.ClusterResourceType.String(), clusterName,
+		coreapi.ExternalAuthResourceTypeName, externalAuthName,
+		kubeapplierapi.ReadDesireResourceTypeName, readDesireName,
+	))
+}
+
 // ToSystemAdminCredentialRequestScopedApplyDesireResourceIDString returns the resource ID string for an ApplyDesire
 // nested under a SystemAdminCredentialRequest under a cluster.
 func ToSystemAdminCredentialRequestScopedApplyDesireResourceIDString(subscriptionName, resourceGroupName, clusterName, credentialRequestName, applyDesireName string,

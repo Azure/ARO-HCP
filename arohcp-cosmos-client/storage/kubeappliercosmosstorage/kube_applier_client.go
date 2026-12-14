@@ -84,6 +84,8 @@ type KubeApplierDBClient interface {
 	ApplyDesiresForCluster(subscriptionID, resourceGroupName, clusterName string) (cosmosstorageutils.ResourceCRUD[kubeapplierapi.ApplyDesire, *kubeapplierapi.ApplyDesire], error)
 	// ApplyDesiresForNodePool returns a CRUD scoped to a nodepool parent.
 	ApplyDesiresForNodePool(subscriptionID, resourceGroupName, clusterName, nodePoolName string) (cosmosstorageutils.ResourceCRUD[kubeapplierapi.ApplyDesire, *kubeapplierapi.ApplyDesire], error)
+	// ApplyDesiresForExternalAuth returns a CRUD scoped to an external auth parent.
+	ApplyDesiresForExternalAuth(subscriptionID, resourceGroupName, clusterName, externalAuthName string) (cosmosstorageutils.ResourceCRUD[kubeapplierapi.ApplyDesire, *kubeapplierapi.ApplyDesire], error)
 	// ApplyDesiresForSystemAdminCredentialRequest returns a CRUD scoped to a SystemAdminCredentialRequest parent.
 	ApplyDesiresForSystemAdminCredentialRequest(subscriptionID, resourceGroupName, clusterName, credentialRequestName string) (cosmosstorageutils.ResourceCRUD[kubeapplierapi.ApplyDesire, *kubeapplierapi.ApplyDesire], error)
 	// ApplyDesiresForSystemAdminCredentialRevocation returns a CRUD scoped to a SystemAdminCredentialRevocation parent.
@@ -92,6 +94,8 @@ type KubeApplierDBClient interface {
 	ReadDesiresForCluster(subscriptionID, resourceGroupName, clusterName string) (cosmosstorageutils.ResourceCRUD[kubeapplierapi.ReadDesire, *kubeapplierapi.ReadDesire], error)
 	// ReadDesiresForNodePool returns a CRUD scoped to a nodepool parent.
 	ReadDesiresForNodePool(subscriptionID, resourceGroupName, clusterName, nodePoolName string) (cosmosstorageutils.ResourceCRUD[kubeapplierapi.ReadDesire, *kubeapplierapi.ReadDesire], error)
+	// ReadDesiresForExternalAuth returns a CRUD scoped to an external auth parent.
+	ReadDesiresForExternalAuth(subscriptionID, resourceGroupName, clusterName, externalAuthName string) (cosmosstorageutils.ResourceCRUD[kubeapplierapi.ReadDesire, *kubeapplierapi.ReadDesire], error)
 	// ReadDesiresForSystemAdminCredentialRequest returns a CRUD scoped to a SystemAdminCredentialRequest parent.
 	ReadDesiresForSystemAdminCredentialRequest(subscriptionID, resourceGroupName, clusterName, credentialRequestName string) (cosmosstorageutils.ResourceCRUD[kubeapplierapi.ReadDesire, *kubeapplierapi.ReadDesire], error)
 	// ReadDesiresForSystemAdminCredentialRevocation returns a CRUD scoped to a SystemAdminCredentialRevocation parent.
@@ -183,6 +187,14 @@ func (c *kubeApplierCosmosDBClient) ApplyDesiresForNodePool(subscriptionID, reso
 	return c.ApplyDesiresFor(parent)
 }
 
+func (c *kubeApplierCosmosDBClient) ApplyDesiresForExternalAuth(subscriptionID, resourceGroupName, clusterName, externalAuthName string) (cosmosstorageutils.ResourceCRUD[kubeapplierapi.ApplyDesire, *kubeapplierapi.ApplyDesire], error) {
+	parent, err := ExternalAuthScope(subscriptionID, resourceGroupName, clusterName, externalAuthName)
+	if err != nil {
+		return nil, err
+	}
+	return c.ApplyDesiresFor(parent)
+}
+
 func (c *kubeApplierCosmosDBClient) ApplyDesiresForSystemAdminCredentialRequest(subscriptionID, resourceGroupName, clusterName, credentialRequestName string) (cosmosstorageutils.ResourceCRUD[kubeapplierapi.ApplyDesire, *kubeapplierapi.ApplyDesire], error) {
 	parent, err := CredentialRequestScope(subscriptionID, resourceGroupName, clusterName, credentialRequestName)
 	if err != nil {
@@ -209,6 +221,14 @@ func (c *kubeApplierCosmosDBClient) ReadDesiresForCluster(subscriptionID, resour
 
 func (c *kubeApplierCosmosDBClient) ReadDesiresForNodePool(subscriptionID, resourceGroupName, clusterName, nodePoolName string) (cosmosstorageutils.ResourceCRUD[kubeapplierapi.ReadDesire, *kubeapplierapi.ReadDesire], error) {
 	parent, err := NodePoolScope(subscriptionID, resourceGroupName, clusterName, nodePoolName)
+	if err != nil {
+		return nil, err
+	}
+	return c.ReadDesiresFor(parent)
+}
+
+func (c *kubeApplierCosmosDBClient) ReadDesiresForExternalAuth(subscriptionID, resourceGroupName, clusterName, externalAuthName string) (cosmosstorageutils.ResourceCRUD[kubeapplierapi.ReadDesire, *kubeapplierapi.ReadDesire], error) {
+	parent, err := ExternalAuthScope(subscriptionID, resourceGroupName, clusterName, externalAuthName)
 	if err != nil {
 		return nil, err
 	}
@@ -309,6 +329,7 @@ func (g *cosmosKubeApplierListers) ApplyDesires() cosmosstorageutils.GlobalListe
 		ResourceTypes: []azcorearm.ResourceType{
 			kubeapplierapi.ClusterScopedApplyDesireResourceType,
 			kubeapplierapi.NodePoolScopedApplyDesireResourceType,
+			kubeapplierapi.ExternalAuthScopedApplyDesireResourceType,
 			kubeapplierapi.SystemAdminCredentialRequestScopedApplyDesireResourceType,
 			kubeapplierapi.SystemAdminCredentialRevocationScopedApplyDesireResourceType,
 			kubeapplierapi.ManagementClusterScopedApplyDesireResourceType,
@@ -322,6 +343,7 @@ func (g *cosmosKubeApplierListers) ReadDesires() cosmosstorageutils.GlobalLister
 		ResourceTypes: []azcorearm.ResourceType{
 			kubeapplierapi.ClusterScopedReadDesireResourceType,
 			kubeapplierapi.NodePoolScopedReadDesireResourceType,
+			kubeapplierapi.ExternalAuthScopedReadDesireResourceType,
 			kubeapplierapi.SystemAdminCredentialRequestScopedReadDesireResourceType,
 			kubeapplierapi.SystemAdminCredentialRevocationScopedReadDesireResourceType,
 			kubeapplierapi.ManagementClusterScopedReadDesireResourceType,

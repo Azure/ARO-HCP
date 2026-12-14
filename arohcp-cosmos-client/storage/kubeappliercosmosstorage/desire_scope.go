@@ -86,6 +86,15 @@ func NodePoolScope(subscriptionID, resourceGroupName, clusterName, nodePoolName 
 	return ParseDesireScope(id)
 }
 
+// ExternalAuthScope returns a DesireScope for an external auth parent.
+func ExternalAuthScope(subscriptionID, resourceGroupName, clusterName, externalAuthName string) (DesireScope, error) {
+	id, err := coreapihelpers.ToExternalAuthResourceID(subscriptionID, resourceGroupName, clusterName, externalAuthName)
+	if err != nil {
+		return DesireScope{}, err
+	}
+	return ParseDesireScope(id)
+}
+
 // CredentialRequestScope returns a DesireScope for a SystemAdminCredentialRequest parent.
 func CredentialRequestScope(subscriptionID, resourceGroupName, clusterName, credentialRequestName string) (DesireScope, error) {
 	id, err := coreapihelpers.ToSystemAdminCredentialRequestResourceID(subscriptionID, resourceGroupName, clusterName, credentialRequestName)
@@ -135,6 +144,7 @@ func ancestryForParentType(rt azcorearm.ResourceType) (Ancestry, bool) {
 	switch {
 	case metadataapi.ResourceTypeEqual(rt, coreapi.ClusterResourceType),
 		metadataapi.ResourceTypeEqual(rt, coreapi.NodePoolResourceType),
+		metadataapi.ResourceTypeEqual(rt, coreapi.ExternalAuthResourceType),
 		metadataapi.ResourceTypeEqual(rt, coreapi.SystemAdminCredentialRequestResourceType),
 		metadataapi.ResourceTypeEqual(rt, coreapi.SystemAdminCredentialRevocationResourceType):
 		return ClusterAncestry, true
