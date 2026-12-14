@@ -30,6 +30,8 @@ import (
 	"go.uber.org/mock/gomock"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	utilsclock "k8s.io/utils/clock"
+	clocktesting "k8s.io/utils/clock/testing"
 	"k8s.io/utils/ptr"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -247,8 +249,7 @@ func TestManagedResourceGroupSyncerSyncOnce(t *testing.T) {
 		expectErrContains    string
 		expectAzure          *azcorearm.ResourceID
 		expectPending        *azcorearm.ResourceID
-		// expectRequeue asserts that the syncer scheduled exactly one EnqueueAfter with the
-		// managedResourceGroupProvisioningRequeueInterval delay (the in-progress path).
+		// expectRequeue asserts that the syncer persisted a deadline and scheduled a poll.
 		expectRequeue bool
 	}{
 		{
@@ -425,6 +426,7 @@ func TestManagedResourceGroupSyncerSyncOnce(t *testing.T) {
 			getErr:           nil,
 			expectAzure:      mrgID,
 			expectPending:    nil,
+			expectRequeue:    true,
 		},
 		{
 			// The resource group exists but is owned by ANOTHER cluster (a foreign /
@@ -497,6 +499,7 @@ func TestManagedResourceGroupSyncerSyncOnce(t *testing.T) {
 				serviceProviderClusterLister: &corelistertesting.DBServiceProviderClusterLister{ResourcesDBClient: mockResourcesDB},
 				subscriptionLister:           &corelistertesting.SliceSubscriptionLister{Subscriptions: []*coreapi.Subscription{newTestSubscription(ptr.To(testTenantID))}},
 				azureFPAClientBuilder:        fpaClientBuilder,
+				clock:                        clocktesting.NewFakePassiveClock(time.Now()),
 				enqueueAfter:                 enqueuer,
 			}
 
@@ -526,7 +529,19 @@ func TestManagedResourceGroupSyncerSyncOnce(t *testing.T) {
 			if tc.expectRequeue {
 				require.Len(t, enqueuer.enqueuedKeys, 1, "expected exactly one requeue to be scheduled")
 				assert.Equal(t, key, enqueuer.enqueuedKeys[0], "requeue should use the cluster key")
-				assert.Equal(t, managedResourceGroupProvisioningRequeueInterval, enqueuer.enqueuedDurations[0], "requeue delay should be the provisioning interval")
+				interval := managedResourceGroupProvisioningRequeueInterval
+				if tc.deleting {
+					interval = managedResourceGroupDeletionRequeueInterval
+				}
+				assert.GreaterOrEqual(t, enqueuer.enqueuedDurations[0], interval)
+				assert.LessOrEqual(t, enqueuer.enqueuedDurations[0], interval*3/2+time.Second)
+				require.NotNil(t, updated.Spec.EarliestRecheckTimesByController[ManagedResourceGroupControllerName])
+				// An early informer event in either phase must not make another Azure call.
+				require.NoError(t, syncer.SyncOnce(ctx, key))
+				require.Len(t, enqueuer.enqueuedKeys, 1, "early reconciliation must not schedule another poll")
+				current, err := mockResourcesDB.ServiceProviderClusters(testSubscriptionID, testResourceGroupName, testClusterName).Get(ctx, coreapi.ServiceProviderClusterResourceName)
+				require.NoError(t, err)
+				assert.Equal(t, updated.GetInstanceVersion(), current.GetInstanceVersion())
 			} else {
 				assert.Empty(t, enqueuer.enqueuedKeys, "no requeue should be scheduled")
 			}
@@ -534,7 +549,7 @@ func TestManagedResourceGroupSyncerSyncOnce(t *testing.T) {
 	}
 }
 
-// TestManagedResourceGroupSyncerNeedsWork verifies the NeedsWork short-circuit:
+// TestManagedResourceGroupSyncerNeedsWork verifies the needsWork short-circuit:
 // a not-deleting cluster has work only until the managed resource group is reflected
 // as AzureResource; a deleting cluster has work only while a reference is still set.
 func TestManagedResourceGroupSyncerNeedsWork(t *testing.T) {
@@ -543,10 +558,11 @@ func TestManagedResourceGroupSyncerNeedsWork(t *testing.T) {
 	mrgID := testManagedResourceGroupID(t)
 
 	testCases := []struct {
-		name      string
-		deleting  bool
-		reference coreapi.AzureReference
-		expect    bool
+		name          string
+		deleting      bool
+		reference     coreapi.AzureReference
+		recheckOffset time.Duration
+		expect        bool
 	}{
 		{
 			name:      "not deleting and already reflected has no work",
@@ -584,15 +600,47 @@ func TestManagedResourceGroupSyncerNeedsWork(t *testing.T) {
 			reference: coreapi.AzureReference{},
 			expect:    false,
 		},
+		{
+			name:          "provisioning waits for its deadline",
+			reference:     coreapi.AzureReference{PendingAzureResource: mrgID},
+			recheckOffset: time.Second,
+			expect:        false,
+		},
+		{
+			name:          "deleting waits for its deadline",
+			deleting:      true,
+			reference:     coreapi.AzureReference{AzureResource: mrgID},
+			recheckOffset: time.Second,
+			expect:        false,
+		},
+		{
+			name:          "deleting ignores a pending reference's provisioning deadline",
+			deleting:      true,
+			reference:     coreapi.AzureReference{PendingAzureResource: mrgID},
+			recheckOffset: time.Second,
+			expect:        true,
+		},
+		{
+			name:          "deleting can poll after the deadline",
+			deleting:      true,
+			reference:     coreapi.AzureReference{AzureResource: mrgID},
+			recheckOffset: -time.Second,
+			expect:        true,
+		},
 	}
 
-	syncer := &managedResourceGroupSyncer{}
+	now := time.Now()
+	syncer := &managedResourceGroupSyncer{clock: clocktesting.NewFakePassiveClock(now)}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			cluster := newTestCluster(tc.deleting)
 			serviceProviderCluster := newTestServiceProviderCluster(tc.reference)
-			assert.Equal(t, tc.expect, syncer.NeedsWork(cluster, serviceProviderCluster))
+			if tc.recheckOffset != 0 {
+				deadline := metav1.NewTime(now.Add(tc.recheckOffset))
+				serviceProviderCluster.Spec.EarliestRecheckTimesByController = map[string]*metav1.Time{ManagedResourceGroupControllerName: &deadline}
+			}
+			assert.Equal(t, tc.expect, syncer.needsWork(cluster, serviceProviderCluster))
 		})
 	}
 }
@@ -624,6 +672,8 @@ func TestManagedResourceGroupSyncerSyncOnceEmptyManagedResourceGroupName(t *test
 		serviceProviderClusterLister: &corelistertesting.DBServiceProviderClusterLister{ResourcesDBClient: mockResourcesDB},
 		subscriptionLister:           &corelistertesting.SliceSubscriptionLister{Subscriptions: []*coreapi.Subscription{newTestSubscription(ptr.To(testTenantID))}},
 		azureFPAClientBuilder:        fpaClientBuilder,
+		clock:                        utilsclock.RealClock{},
+		enqueueAfter:                 &fakeAfterEnqueuer{},
 	}
 
 	key := controllerutils.HCPClusterKey{
@@ -638,7 +688,7 @@ func TestManagedResourceGroupSyncerSyncOnceEmptyManagedResourceGroupName(t *test
 }
 
 // TestManagedResourceGroupSyncerSyncOnceSkipsAzureWhenAlreadyReflected verifies
-// the NeedsWork short-circuit end to end: when the cluster is not being deleted and
+// the needsWork short-circuit end to end: when the cluster is not being deleted and
 // the managed resource group is already reflected as AzureResource, the controller
 // neither builds the FPA client nor queries Azure, and makes no write.
 func TestManagedResourceGroupSyncerSyncOnceSkipsAzureWhenAlreadyReflected(t *testing.T) {
@@ -666,6 +716,8 @@ func TestManagedResourceGroupSyncerSyncOnceSkipsAzureWhenAlreadyReflected(t *tes
 		serviceProviderClusterLister: &corelistertesting.DBServiceProviderClusterLister{ResourcesDBClient: mockResourcesDB},
 		subscriptionLister:           &corelistertesting.SliceSubscriptionLister{Subscriptions: []*coreapi.Subscription{newTestSubscription(ptr.To(testTenantID))}},
 		azureFPAClientBuilder:        fpaClientBuilder,
+		clock:                        utilsclock.RealClock{},
+		enqueueAfter:                 &fakeAfterEnqueuer{},
 	}
 
 	key := controllerutils.HCPClusterKey{
@@ -718,6 +770,8 @@ func TestManagedResourceGroupSyncerSyncOnceDeletingKeepsGateClosedOnGetError(t *
 		serviceProviderClusterLister: &corelistertesting.DBServiceProviderClusterLister{ResourcesDBClient: mockResourcesDB},
 		subscriptionLister:           &corelistertesting.SliceSubscriptionLister{Subscriptions: []*coreapi.Subscription{newTestSubscription(ptr.To(testTenantID))}},
 		azureFPAClientBuilder:        fpaClientBuilder,
+		clock:                        utilsclock.RealClock{},
+		enqueueAfter:                 &fakeAfterEnqueuer{},
 	}
 
 	key := controllerutils.HCPClusterKey{
@@ -823,6 +877,7 @@ func TestManagedResourceGroupSyncerOrphanedMRGDeletion(t *testing.T) {
 		clusterServiceID                *metadataapi.InternalID
 		getResponse                     armresources.ResourceGroupsClientGetResponse
 		expectBeginDelete               bool
+		expectRequeue                   bool
 		beginDeleteErr                  error
 		expectErr                       bool
 		expectErrContains               string
@@ -833,6 +888,7 @@ func TestManagedResourceGroupSyncerOrphanedMRGDeletion(t *testing.T) {
 			clusterServiceID:                nil,
 			getResponse:                     resourceGroupPresentResponseWithState(ownerClusterID, "Succeeded"),
 			expectBeginDelete:               true,
+			expectRequeue:                   true,
 		},
 		{
 			name:                            "CS finished and MRG already Deleting does not call BeginDelete",
@@ -840,6 +896,7 @@ func TestManagedResourceGroupSyncerOrphanedMRGDeletion(t *testing.T) {
 			clusterServiceID:                nil,
 			getResponse:                     resourceGroupPresentResponseWithState(ownerClusterID, "Deleting"),
 			expectBeginDelete:               false,
+			expectRequeue:                   true,
 		},
 		{
 			name:                            "CS not finished yet (ClusterServiceID set) does not delete",
@@ -847,6 +904,7 @@ func TestManagedResourceGroupSyncerOrphanedMRGDeletion(t *testing.T) {
 			clusterServiceID:                csClusterID,
 			getResponse:                     resourceGroupPresentResponseWithState(ownerClusterID, "Succeeded"),
 			expectBeginDelete:               false,
+			expectRequeue:                   true,
 		},
 		{
 			name:                            "ClusterServiceDeletionTimestamp not set does not delete",
@@ -854,6 +912,7 @@ func TestManagedResourceGroupSyncerOrphanedMRGDeletion(t *testing.T) {
 			clusterServiceID:                nil,
 			getResponse:                     resourceGroupPresentResponseWithState(ownerClusterID, "Succeeded"),
 			expectBeginDelete:               false,
+			expectRequeue:                   true,
 		},
 		{
 			name:                            "CS finished but BeginDelete fails returns error",
@@ -948,12 +1007,15 @@ func TestManagedResourceGroupSyncerOrphanedMRGDeletion(t *testing.T) {
 				Return(mockRGClient, nil).
 				Times(1)
 
+			enqueuer := &fakeAfterEnqueuer{}
 			syncer := &managedResourceGroupSyncer{
 				resourcesDBClient:            mockResourcesDB,
 				clusterLister:                &corelistertesting.DBClusterLister{ResourcesDBClient: mockResourcesDB},
 				serviceProviderClusterLister: &corelistertesting.DBServiceProviderClusterLister{ResourcesDBClient: mockResourcesDB},
 				subscriptionLister:           &corelistertesting.SliceSubscriptionLister{Subscriptions: []*coreapi.Subscription{newTestSubscription(ptr.To(testTenantID))}},
 				azureFPAClientBuilder:        fpaClientBuilder,
+				clock:                        clocktesting.NewFakePassiveClock(time.Now()),
+				enqueueAfter:                 enqueuer,
 			}
 
 			key := controllerutils.HCPClusterKey{
@@ -978,8 +1040,106 @@ func TestManagedResourceGroupSyncerOrphanedMRGDeletion(t *testing.T) {
 			gotReference := updated.Status.AzureResources.ManagedResourceGroup
 			assertResourceIDEqual(t, mrgID, gotReference.AzureResource, "AzureResource")
 			assertResourceIDEqual(t, nil, gotReference.PendingAzureResource, "PendingAzureResource")
+			if tc.expectRequeue {
+				require.Len(t, enqueuer.enqueuedDurations, 1)
+				assert.GreaterOrEqual(t, enqueuer.enqueuedDurations[0], managedResourceGroupDeletionRequeueInterval)
+				assert.LessOrEqual(t, enqueuer.enqueuedDurations[0], managedResourceGroupDeletionRequeueInterval*3/2+time.Second)
+				assert.Contains(t, updated.Spec.EarliestRecheckTimesByController, ManagedResourceGroupControllerName)
+			} else {
+				assert.Empty(t, enqueuer.enqueuedDurations)
+				assert.NotContains(t, updated.Spec.EarliestRecheckTimesByController, ManagedResourceGroupControllerName)
+			}
 		})
 	}
+}
+
+func TestManagedResourceGroupDeletionRecheckPersistsAndExpires(t *testing.T) {
+	t.Parallel()
+	ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
+	cluster := newTestCluster(true)
+	mrgID := testManagedResourceGroupID(t)
+	serviceProviderCluster := newTestServiceProviderCluster(coreapi.AzureReference{AzureResource: mrgID})
+	mockResourcesDB, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, []any{cluster, serviceProviderCluster})
+	require.NoError(t, err)
+	spcClient := mockResourcesDB.ServiceProviderClusters(testSubscriptionID, testResourceGroupName, testClusterName)
+
+	ctrl := gomock.NewController(t)
+	mockRGClient := azureclient.NewMockResourceGroupsClient(ctrl)
+	gomock.InOrder(
+		mockRGClient.EXPECT().Get(gomock.Any(), mrgID.Name, nil).DoAndReturn(func(context.Context, string, *armresources.ResourceGroupsClientGetOptions) (armresources.ResourceGroupsClientGetResponse, error) {
+			// Simulate a write between the lister read and the deadline Replace.
+			current, err := spcClient.Get(ctx, coreapi.ServiceProviderClusterResourceName)
+			require.NoError(t, err)
+			otherDeadline := metav1.NewTime(time.Now().Add(time.Hour))
+			current.Spec.EarliestRecheckTimesByController = map[string]*metav1.Time{"other-controller": &otherDeadline}
+			_, err = spcClient.Replace(ctx, current, nil)
+			require.NoError(t, err)
+			return resourceGroupPresentResponseWithState(cluster.ID.String(), "Succeeded"), nil
+		}),
+		mockRGClient.EXPECT().Get(gomock.Any(), mrgID.Name, nil).Return(resourceGroupPresentResponseWithState(cluster.ID.String(), "Succeeded"), nil),
+		mockRGClient.EXPECT().Get(gomock.Any(), mrgID.Name, nil).Return(resourceGroupPresentResponseWithState(cluster.ID.String(), "Deleting"), nil),
+		mockRGClient.EXPECT().Get(gomock.Any(), mrgID.Name, nil).Return(armresources.ResourceGroupsClientGetResponse{}, &azcore.ResponseError{StatusCode: http.StatusNotFound, ErrorCode: "ResourceGroupNotFound"}),
+	)
+	fpaClientBuilder := azureclient.NewMockFirstPartyApplicationClientBuilder(ctrl)
+	fpaClientBuilder.EXPECT().ResourceGroupsClient(testTenantID, testSubscriptionID).Return(mockRGClient, nil).Times(4)
+	enqueuer := &fakeAfterEnqueuer{}
+	fakeClock := clocktesting.NewFakePassiveClock(time.Now())
+	syncer := &managedResourceGroupSyncer{
+		resourcesDBClient:            mockResourcesDB,
+		clusterLister:                &corelistertesting.DBClusterLister{ResourcesDBClient: mockResourcesDB},
+		serviceProviderClusterLister: &corelistertesting.DBServiceProviderClusterLister{ResourcesDBClient: mockResourcesDB},
+		subscriptionLister:           &corelistertesting.SliceSubscriptionLister{Subscriptions: []*coreapi.Subscription{newTestSubscription(ptr.To(testTenantID))}},
+		azureFPAClientBuilder:        fpaClientBuilder,
+		clock:                        fakeClock,
+		enqueueAfter:                 enqueuer,
+	}
+	key := controllerutils.HCPClusterKey{SubscriptionID: testSubscriptionID, ResourceGroupName: testResourceGroupName, HCPClusterName: testClusterName}
+
+	require.NoError(t, syncer.SyncOnce(ctx, key))
+	initial, err := spcClient.Get(ctx, coreapi.ServiceProviderClusterResourceName)
+	require.NoError(t, err)
+	assert.NotContains(t, initial.Spec.EarliestRecheckTimesByController, ManagedResourceGroupControllerName)
+	assert.Empty(t, enqueuer.enqueuedDurations, "a conflicted deadline write must not schedule a poll")
+
+	// The concurrent update triggers a fresh reconciliation.
+	require.NoError(t, syncer.SyncOnce(ctx, key))
+	updated, err := spcClient.Get(ctx, coreapi.ServiceProviderClusterResourceName)
+	require.NoError(t, err)
+	assert.Equal(t, initial.GetInstanceVersion()+1, updated.GetInstanceVersion(), "polling writes the deadline once")
+	firstDeadline := updated.Spec.EarliestRecheckTimesByController[ManagedResourceGroupControllerName]
+	require.NotNil(t, firstDeadline)
+	require.Len(t, enqueuer.enqueuedDurations, 1)
+	assert.GreaterOrEqual(t, enqueuer.enqueuedDurations[0], managedResourceGroupDeletionRequeueInterval)
+	assert.LessOrEqual(t, enqueuer.enqueuedDurations[0], managedResourceGroupDeletionRequeueInterval*3/2+time.Second)
+
+	// An unrelated Cosmos update must not trigger another Azure GET or an SPC write.
+	otherRecheck := metav1.NewTime(time.Now().Add(time.Hour))
+	updated.Spec.EarliestRecheckTimesByController["other-controller"] = &otherRecheck
+	updated, err = spcClient.Replace(ctx, updated, nil)
+	require.NoError(t, err)
+	require.NoError(t, syncer.SyncOnce(ctx, key))
+	current, err := spcClient.Get(ctx, coreapi.ServiceProviderClusterResourceName)
+	require.NoError(t, err)
+	assert.Equal(t, updated.GetInstanceVersion(), current.GetInstanceVersion(), "early reconciliation must not write the SPC")
+	require.Len(t, enqueuer.enqueuedDurations, 1, "early reconciliation must not schedule another poll")
+
+	fakeClock.SetTime(firstDeadline.Time)
+	require.NoError(t, syncer.SyncOnce(ctx, key))
+	current, err = spcClient.Get(ctx, coreapi.ServiceProviderClusterResourceName)
+	require.NoError(t, err)
+	assert.Equal(t, updated.GetInstanceVersion()+1, current.GetInstanceVersion(), "polling renews the deadline once")
+	secondDeadline := current.Spec.EarliestRecheckTimesByController[ManagedResourceGroupControllerName]
+	require.NotNil(t, secondDeadline)
+	assert.True(t, secondDeadline.After(firstDeadline.Time))
+	require.Len(t, enqueuer.enqueuedDurations, 2)
+
+	fakeClock.SetTime(secondDeadline.Time)
+	require.NoError(t, syncer.SyncOnce(ctx, key))
+	updated, err = spcClient.Get(ctx, coreapi.ServiceProviderClusterResourceName)
+	require.NoError(t, err)
+	assert.Nil(t, updated.Status.AzureResources.ManagedResourceGroup.AzureResource)
+	assert.NotContains(t, updated.Spec.EarliestRecheckTimesByController, ManagedResourceGroupControllerName)
+	assert.Contains(t, updated.Spec.EarliestRecheckTimesByController, "other-controller")
 }
 
 func TestManagedResourceGroupSyncerOrphanedMRGDeletion_BeginDelete404(t *testing.T) {
@@ -1029,6 +1189,8 @@ func TestManagedResourceGroupSyncerOrphanedMRGDeletion_BeginDelete404(t *testing
 		serviceProviderClusterLister: &corelistertesting.DBServiceProviderClusterLister{ResourcesDBClient: mockResourcesDB},
 		subscriptionLister:           &corelistertesting.SliceSubscriptionLister{Subscriptions: []*coreapi.Subscription{newTestSubscription(ptr.To(testTenantID))}},
 		azureFPAClientBuilder:        fpaClientBuilder,
+		clock:                        utilsclock.RealClock{},
+		enqueueAfter:                 &fakeAfterEnqueuer{},
 	}
 
 	key := controllerutils.HCPClusterKey{
@@ -1065,6 +1227,9 @@ func TestManagedResourceGroupSyncerDeletionPromotesPendingOwnedMRG(t *testing.T)
 	// and we isolate the promotion behavior.
 	serviceProviderCluster := newTestServiceProviderCluster(coreapi.AzureReference{PendingAzureResource: mrgID})
 
+	provisioningDeadline := metav1.NewTime(time.Now().Add(time.Hour))
+	serviceProviderCluster.Spec.EarliestRecheckTimesByController = map[string]*metav1.Time{ManagedResourceGroupControllerName: &provisioningDeadline}
+
 	mockResourcesDB, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, []any{cluster, serviceProviderCluster})
 	require.NoError(t, err)
 
@@ -1073,20 +1238,23 @@ func TestManagedResourceGroupSyncerDeletionPromotesPendingOwnedMRG(t *testing.T)
 	mockRGClient.EXPECT().
 		Get(gomock.Any(), mrgID.Name, nil).
 		Return(resourceGroupPresentResponseWithState(ownerClusterID, "Succeeded"), nil).
-		Times(1)
+		Times(2)
 
 	fpaClientBuilder := azureclient.NewMockFirstPartyApplicationClientBuilder(ctrl)
 	fpaClientBuilder.EXPECT().
 		ResourceGroupsClient(testTenantID, testSubscriptionID).
 		Return(mockRGClient, nil).
-		Times(1)
+		Times(2)
 
+	enqueuer := &fakeAfterEnqueuer{}
 	syncer := &managedResourceGroupSyncer{
 		resourcesDBClient:            mockResourcesDB,
 		clusterLister:                &corelistertesting.DBClusterLister{ResourcesDBClient: mockResourcesDB},
 		serviceProviderClusterLister: &corelistertesting.DBServiceProviderClusterLister{ResourcesDBClient: mockResourcesDB},
 		subscriptionLister:           &corelistertesting.SliceSubscriptionLister{Subscriptions: []*coreapi.Subscription{newTestSubscription(ptr.To(testTenantID))}},
 		azureFPAClientBuilder:        fpaClientBuilder,
+		clock:                        utilsclock.RealClock{},
+		enqueueAfter:                 enqueuer,
 	}
 
 	key := controllerutils.HCPClusterKey{
@@ -1102,6 +1270,58 @@ func TestManagedResourceGroupSyncerDeletionPromotesPendingOwnedMRG(t *testing.T)
 	gotReference := updated.Status.AzureResources.ManagedResourceGroup
 	assertResourceIDEqual(t, mrgID, gotReference.AzureResource, "AzureResource should be promoted from pending during deletion")
 	assertResourceIDEqual(t, nil, gotReference.PendingAzureResource, "PendingAzureResource should be cleared after promotion")
+	assert.NotContains(t, updated.Spec.EarliestRecheckTimesByController, ManagedResourceGroupControllerName)
+	assert.Empty(t, enqueuer.enqueuedDurations, "promotion should finish this sync without starting a cooldown")
+
+	require.NoError(t, syncer.SyncOnce(ctx, key))
+	require.Len(t, enqueuer.enqueuedDurations, 1, "the next sync should schedule deletion polling")
+	updated, err = mockResourcesDB.ServiceProviderClusters(testSubscriptionID, testResourceGroupName, testClusterName).Get(ctx, coreapi.ServiceProviderClusterResourceName)
+	require.NoError(t, err)
+	assert.Contains(t, updated.Spec.EarliestRecheckTimesByController, ManagedResourceGroupControllerName)
+}
+
+func TestManagedResourceGroupDeletionPromotionConflictDoesNotStartCooldown(t *testing.T) {
+	t.Parallel()
+	ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
+	cluster := newTestCluster(true)
+	mrgID := testManagedResourceGroupID(t)
+	serviceProviderCluster := newTestServiceProviderCluster(coreapi.AzureReference{PendingAzureResource: mrgID})
+	mockResourcesDB, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, []any{cluster, serviceProviderCluster})
+	require.NoError(t, err)
+	spcClient := mockResourcesDB.ServiceProviderClusters(testSubscriptionID, testResourceGroupName, testClusterName)
+
+	ctrl := gomock.NewController(t)
+	mockRGClient := azureclient.NewMockResourceGroupsClient(ctrl)
+	mockRGClient.EXPECT().Get(gomock.Any(), mrgID.Name, nil).DoAndReturn(func(context.Context, string, *armresources.ResourceGroupsClientGetOptions) (armresources.ResourceGroupsClientGetResponse, error) {
+		current, err := spcClient.Get(ctx, coreapi.ServiceProviderClusterResourceName)
+		require.NoError(t, err)
+		otherRecheck := metav1.NewTime(time.Now().Add(time.Hour))
+		current.Spec.EarliestRecheckTimesByController = map[string]*metav1.Time{"other-controller": &otherRecheck}
+		_, err = spcClient.Replace(ctx, current, nil)
+		require.NoError(t, err)
+		return resourceGroupPresentResponseWithState(cluster.ID.String(), "Succeeded"), nil
+	})
+	fpaClientBuilder := azureclient.NewMockFirstPartyApplicationClientBuilder(ctrl)
+	fpaClientBuilder.EXPECT().ResourceGroupsClient(testTenantID, testSubscriptionID).Return(mockRGClient, nil)
+	enqueuer := &fakeAfterEnqueuer{}
+	syncer := &managedResourceGroupSyncer{
+		resourcesDBClient:            mockResourcesDB,
+		clusterLister:                &corelistertesting.DBClusterLister{ResourcesDBClient: mockResourcesDB},
+		serviceProviderClusterLister: &corelistertesting.DBServiceProviderClusterLister{ResourcesDBClient: mockResourcesDB},
+		subscriptionLister:           &corelistertesting.SliceSubscriptionLister{Subscriptions: []*coreapi.Subscription{newTestSubscription(ptr.To(testTenantID))}},
+		azureFPAClientBuilder:        fpaClientBuilder,
+		clock:                        utilsclock.RealClock{},
+		enqueueAfter:                 enqueuer,
+	}
+	key := controllerutils.HCPClusterKey{SubscriptionID: testSubscriptionID, ResourceGroupName: testResourceGroupName, HCPClusterName: testClusterName}
+
+	require.NoError(t, syncer.SyncOnce(ctx, key))
+	updated, err := spcClient.Get(ctx, coreapi.ServiceProviderClusterResourceName)
+	require.NoError(t, err)
+	assert.Nil(t, updated.Status.AzureResources.ManagedResourceGroup.AzureResource)
+	assert.NotNil(t, updated.Status.AzureResources.ManagedResourceGroup.PendingAzureResource)
+	assert.NotContains(t, updated.Spec.EarliestRecheckTimesByController, ManagedResourceGroupControllerName)
+	assert.Empty(t, enqueuer.enqueuedDurations)
 }
 
 // TestManagedResourceGroupSyncerDeletionDoesNotPromoteForeignPendingMRG is the regression
@@ -1144,6 +1364,8 @@ func TestManagedResourceGroupSyncerDeletionDoesNotPromoteForeignPendingMRG(t *te
 		serviceProviderClusterLister: &corelistertesting.DBServiceProviderClusterLister{ResourcesDBClient: mockResourcesDB},
 		subscriptionLister:           &corelistertesting.SliceSubscriptionLister{Subscriptions: []*coreapi.Subscription{newTestSubscription(ptr.To(testTenantID))}},
 		azureFPAClientBuilder:        fpaClientBuilder,
+		clock:                        utilsclock.RealClock{},
+		enqueueAfter:                 &fakeAfterEnqueuer{},
 	}
 
 	key := controllerutils.HCPClusterKey{
@@ -1200,6 +1422,8 @@ func TestManagedResourceGroupSyncerDeletionDoesNotPromoteUnclaimedPendingMRG(t *
 		serviceProviderClusterLister: &corelistertesting.DBServiceProviderClusterLister{ResourcesDBClient: mockResourcesDB},
 		subscriptionLister:           &corelistertesting.SliceSubscriptionLister{Subscriptions: []*coreapi.Subscription{newTestSubscription(ptr.To(testTenantID))}},
 		azureFPAClientBuilder:        fpaClientBuilder,
+		clock:                        utilsclock.RealClock{},
+		enqueueAfter:                 &fakeAfterEnqueuer{},
 	}
 
 	key := controllerutils.HCPClusterKey{
