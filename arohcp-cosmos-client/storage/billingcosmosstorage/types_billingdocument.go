@@ -33,9 +33,14 @@ import (
 type BillingDocument struct {
 	cosmosstorageutils.BaseDocument
 
-	// The cluster creation time represents the time when the cluster was provisioned successfully
+	// CreationTime is the hosting billing start, copied from the cluster's systemData.createdAt.
+	// If that timestamp is absent, CreateBillingDoc uses its current time when creating the document.
+	// Written by: CreateBillingDoc
 	CreationTime time.Time `json:"creationTime,omitempty"`
-	// The cluster deletion time
+	// DeletionTime is the hosting billing cutoff. Normal deletion records the current
+	// time after cleanup preconditions pass, before removing the cluster document.
+	// Orphan recovery uses the time it confirms an orphan after its grace period.
+	// Written by: ClusterDeletionController, OrphanedBillingCleanup
 	DeletionTime *time.Time `json:"deletionTime,omitempty"`
 	// OrphanedSince is the first observation of an unreferenced billing record,
 	// not the cluster's deletion time. Nil cancels a previous orphan candidacy.
