@@ -60,7 +60,7 @@ var _ = Describe("Customer", func() {
 	const rolloutDeadline = "2027-01-31T00:00:00Z"
 	timeBombDeadline := framework.Must(time.Parse(time.RFC3339, rolloutDeadline))
 
-	It("should be able to create a 5.0 cluster with RHCOS marketplace image nodepools",
+	It("should be able to create a 5.0 cluster with RHCOS marketplace image nodepools", labels.StartPriority(50),
 		labels.RequireNothing,
 		labels.Critical,
 		labels.Positive,

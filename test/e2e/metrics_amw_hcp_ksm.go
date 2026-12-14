@@ -30,7 +30,7 @@ import (
 )
 
 var _ = Describe("Engineering", func() {
-	It("want metrics from HCP to be present in Azure Monitor Workspace",
+	It("want metrics from HCP to be present in Azure Monitor Workspace", labels.StartPriority(20),
 		labels.Medium,
 		labels.Positive,
 		labels.RequireNothing,
