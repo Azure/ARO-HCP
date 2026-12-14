@@ -1,0 +1,2657 @@
+version: 1
+rules:
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_slo_windowed_recording_rules
+    record: errors:backend_resource_operation:failed_5m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - internal_subscription:info
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_slo_windowed_recording_rules
+    record: errors:backend_resource_operation:total_5m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - internal_subscription:info
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_slo_windowed_recording_rules
+    record: errors:backend_resource_operation:error_rate_5m
+    uses:
+      - errors:backend_resource_operation:failed_5m
+      - errors:backend_resource_operation:total_5m
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_slo_windowed_recording_rules
+    record: errors:backend_resource_operation:failed_30m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - internal_subscription:info
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_slo_windowed_recording_rules
+    record: errors:backend_resource_operation:total_30m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - internal_subscription:info
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_slo_windowed_recording_rules
+    record: errors:backend_resource_operation:error_rate_30m
+    uses:
+      - errors:backend_resource_operation:failed_30m
+      - errors:backend_resource_operation:total_30m
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_slo_windowed_recording_rules
+    record: errors:backend_resource_operation:failed_1h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - internal_subscription:info
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_slo_windowed_recording_rules
+    record: errors:backend_resource_operation:total_1h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - internal_subscription:info
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_slo_windowed_recording_rules
+    record: errors:backend_resource_operation:error_rate_1h
+    uses:
+      - errors:backend_resource_operation:failed_1h
+      - errors:backend_resource_operation:total_1h
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_slo_windowed_recording_rules
+    record: errors:backend_resource_operation:failed_6h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - internal_subscription:info
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_slo_windowed_recording_rules
+    record: errors:backend_resource_operation:total_6h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - internal_subscription:info
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_slo_windowed_recording_rules
+    record: errors:backend_resource_operation:error_rate_6h
+    uses:
+      - errors:backend_resource_operation:failed_6h
+      - errors:backend_resource_operation:total_6h
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_slo_windowed_recording_rules
+    record: errors:backend_resource_operation:failed_3d
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - internal_subscription:info
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_slo_windowed_recording_rules
+    record: errors:backend_resource_operation:total_3d
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - internal_subscription:info
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_slo_windowed_recording_rules
+    record: errors:backend_resource_operation:error_rate_3d
+    uses:
+      - errors:backend_resource_operation:failed_3d
+      - errors:backend_resource_operation:total_3d
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_latency_recording_rules
+    record: latency:backend_resource_operation:p50_1h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_latency_recording_rules
+    record: latency:backend_resource_operation:p95_1h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_latency_recording_rules
+    record: latency:backend_resource_operation:p99_1h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_latency_recording_rules
+    record: latency:backend_resource_operation:p50_6h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_latency_recording_rules
+    record: latency:backend_resource_operation:p95_6h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_latency_recording_rules
+    record: latency:backend_resource_operation:p99_6h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_latency_recording_rules
+    record: latency:backend_resource_operation:p50_3d
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_latency_recording_rules
+    record: latency:backend_resource_operation:p95_3d
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_latency_recording_rules
+    record: latency:backend_resource_operation:p99_3d
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_inflight_recording_rules
+    record: inflight:backend_resource_operation:max_duration_seconds
+    uses:
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+  - target: services
+    source: observability/recording-rules/backend-operation-slo-recordingRule.yaml
+    group: arohcp_backend_operation_inflight_recording_rules
+    record: inflight:backend_resource_operation:count
+    uses:
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/access-cluster-slo-recordingRule.yaml
+    group: arohcp_access_cluster_slo_recording_rules
+    record: errors:backend_credential_operation:succeeded_total
+    uses:
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/access-cluster-slo-recordingRule.yaml
+    group: arohcp_access_cluster_slo_recording_rules
+    record: errors:backend_credential_operation:terminal_total
+    uses:
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/access-cluster-slo-recordingRule.yaml
+    group: arohcp_access_cluster_slo_recording_rules
+    record: errors:backend_credential_operation:error_rate
+    uses:
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/access-cluster-slo-recordingRule.yaml
+    group: arohcp_access_cluster_slo_windowed_recording_rules
+    record: errors:backend_credential_operation:failed_5m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/access-cluster-slo-recordingRule.yaml
+    group: arohcp_access_cluster_slo_windowed_recording_rules
+    record: errors:backend_credential_operation:total_5m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/access-cluster-slo-recordingRule.yaml
+    group: arohcp_access_cluster_slo_windowed_recording_rules
+    record: errors:backend_credential_operation:error_rate_5m
+    uses:
+      - errors:backend_credential_operation:failed_5m
+      - errors:backend_credential_operation:total_5m
+  - target: services
+    source: observability/recording-rules/access-cluster-slo-recordingRule.yaml
+    group: arohcp_access_cluster_slo_windowed_recording_rules
+    record: errors:backend_credential_operation:failed_30m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/access-cluster-slo-recordingRule.yaml
+    group: arohcp_access_cluster_slo_windowed_recording_rules
+    record: errors:backend_credential_operation:total_30m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/access-cluster-slo-recordingRule.yaml
+    group: arohcp_access_cluster_slo_windowed_recording_rules
+    record: errors:backend_credential_operation:error_rate_30m
+    uses:
+      - errors:backend_credential_operation:failed_30m
+      - errors:backend_credential_operation:total_30m
+  - target: services
+    source: observability/recording-rules/access-cluster-slo-recordingRule.yaml
+    group: arohcp_access_cluster_slo_windowed_recording_rules
+    record: errors:backend_credential_operation:failed_1h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/access-cluster-slo-recordingRule.yaml
+    group: arohcp_access_cluster_slo_windowed_recording_rules
+    record: errors:backend_credential_operation:total_1h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/access-cluster-slo-recordingRule.yaml
+    group: arohcp_access_cluster_slo_windowed_recording_rules
+    record: errors:backend_credential_operation:error_rate_1h
+    uses:
+      - errors:backend_credential_operation:failed_1h
+      - errors:backend_credential_operation:total_1h
+  - target: services
+    source: observability/recording-rules/access-cluster-slo-recordingRule.yaml
+    group: arohcp_access_cluster_slo_windowed_recording_rules
+    record: errors:backend_credential_operation:failed_6h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/access-cluster-slo-recordingRule.yaml
+    group: arohcp_access_cluster_slo_windowed_recording_rules
+    record: errors:backend_credential_operation:total_6h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/access-cluster-slo-recordingRule.yaml
+    group: arohcp_access_cluster_slo_windowed_recording_rules
+    record: errors:backend_credential_operation:error_rate_6h
+    uses:
+      - errors:backend_credential_operation:failed_6h
+      - errors:backend_credential_operation:total_6h
+  - target: services
+    source: observability/recording-rules/access-cluster-slo-recordingRule.yaml
+    group: arohcp_access_cluster_slo_windowed_recording_rules
+    record: errors:backend_credential_operation:failed_3d
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/access-cluster-slo-recordingRule.yaml
+    group: arohcp_access_cluster_slo_windowed_recording_rules
+    record: errors:backend_credential_operation:total_3d
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/access-cluster-slo-recordingRule.yaml
+    group: arohcp_access_cluster_slo_windowed_recording_rules
+    record: errors:backend_credential_operation:error_rate_3d
+    uses:
+      - errors:backend_credential_operation:failed_3d
+      - errors:backend_credential_operation:total_3d
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_slo_recording_rules
+    record: errors:backend_cluster_provision:succeeded_total
+    uses:
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_slo_recording_rules
+    record: errors:backend_cluster_provision:terminal_total
+    uses:
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_slo_recording_rules
+    record: errors:backend_cluster_provision:error_rate
+    uses:
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_recording_rules
+    record: errors:backend_cluster_provision:failed_5m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_recording_rules
+    record: errors:backend_cluster_provision:total_5m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_recording_rules
+    record: errors:backend_cluster_provision:error_rate_5m
+    uses:
+      - errors:backend_cluster_provision:failed_5m
+      - errors:backend_cluster_provision:total_5m
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_recording_rules
+    record: errors:backend_cluster_provision:failed_30m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_recording_rules
+    record: errors:backend_cluster_provision:total_30m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_recording_rules
+    record: errors:backend_cluster_provision:error_rate_30m
+    uses:
+      - errors:backend_cluster_provision:failed_30m
+      - errors:backend_cluster_provision:total_30m
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_recording_rules
+    record: errors:backend_cluster_provision:failed_1h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_recording_rules
+    record: errors:backend_cluster_provision:total_1h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_recording_rules
+    record: errors:backend_cluster_provision:error_rate_1h
+    uses:
+      - errors:backend_cluster_provision:failed_1h
+      - errors:backend_cluster_provision:total_1h
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_recording_rules
+    record: errors:backend_cluster_provision:failed_6h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_recording_rules
+    record: errors:backend_cluster_provision:total_6h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_recording_rules
+    record: errors:backend_cluster_provision:error_rate_6h
+    uses:
+      - errors:backend_cluster_provision:failed_6h
+      - errors:backend_cluster_provision:total_6h
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_recording_rules
+    record: errors:backend_cluster_provision:failed_3d
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_recording_rules
+    record: errors:backend_cluster_provision:total_3d
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_recording_rules
+    record: errors:backend_cluster_provision:error_rate_3d
+    uses:
+      - errors:backend_cluster_provision:failed_3d
+      - errors:backend_cluster_provision:total_3d
+  - target: services
+    source: observability/recording-rules/cluster-provision-slo-recordingRule.yaml
+    group: arohcp_cluster_provision_latency_recording_rules
+    record: latency:backend_cluster_provision:inflight_duration_seconds
+    uses:
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_recording_rules
+    record: errors:backend_cluster_deletion_operation:error_rate
+    uses:
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_recording_rules
+    record: errors:backend_cluster_deletion_operation:latency_error_rate
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_recording_rules
+    record: errors:backend_cluster_deletion_operation:failed_1h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_recording_rules
+    record: errors:backend_cluster_deletion_operation:total_1h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_recording_rules
+    record: errors:backend_cluster_deletion_operation:error_rate_1h
+    uses:
+      - errors:backend_cluster_deletion_operation:failed_1h
+      - errors:backend_cluster_deletion_operation:total_1h
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_recording_rules
+    record: errors:backend_cluster_deletion_operation:failed_5m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_recording_rules
+    record: errors:backend_cluster_deletion_operation:total_5m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_recording_rules
+    record: errors:backend_cluster_deletion_operation:error_rate_5m
+    uses:
+      - errors:backend_cluster_deletion_operation:failed_5m
+      - errors:backend_cluster_deletion_operation:total_5m
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_recording_rules
+    record: errors:backend_cluster_deletion_operation:failed_6h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_recording_rules
+    record: errors:backend_cluster_deletion_operation:total_6h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_recording_rules
+    record: errors:backend_cluster_deletion_operation:error_rate_6h
+    uses:
+      - errors:backend_cluster_deletion_operation:failed_6h
+      - errors:backend_cluster_deletion_operation:total_6h
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_recording_rules
+    record: errors:backend_cluster_deletion_operation:failed_30m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_recording_rules
+    record: errors:backend_cluster_deletion_operation:total_30m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_recording_rules
+    record: errors:backend_cluster_deletion_operation:error_rate_30m
+    uses:
+      - errors:backend_cluster_deletion_operation:failed_30m
+      - errors:backend_cluster_deletion_operation:total_30m
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_recording_rules
+    record: errors:backend_cluster_deletion_operation:failed_3d
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_recording_rules
+    record: errors:backend_cluster_deletion_operation:total_3d
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_recording_rules
+    record: errors:backend_cluster_deletion_operation:error_rate_3d
+    uses:
+      - errors:backend_cluster_deletion_operation:failed_3d
+      - errors:backend_cluster_deletion_operation:total_3d
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_latency_recording_rules
+    record: errors:backend_cluster_deletion_operation:latency_slow_1h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_latency_recording_rules
+    record: errors:backend_cluster_deletion_operation:latency_total_1h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_latency_recording_rules
+    record: errors:backend_cluster_deletion_operation:latency_error_rate_1h
+    uses:
+      - errors:backend_cluster_deletion_operation:latency_slow_1h
+      - errors:backend_cluster_deletion_operation:latency_total_1h
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_latency_recording_rules
+    record: errors:backend_cluster_deletion_operation:latency_slow_5m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_latency_recording_rules
+    record: errors:backend_cluster_deletion_operation:latency_total_5m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_latency_recording_rules
+    record: errors:backend_cluster_deletion_operation:latency_error_rate_5m
+    uses:
+      - errors:backend_cluster_deletion_operation:latency_slow_5m
+      - errors:backend_cluster_deletion_operation:latency_total_5m
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_latency_recording_rules
+    record: errors:backend_cluster_deletion_operation:latency_slow_6h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_latency_recording_rules
+    record: errors:backend_cluster_deletion_operation:latency_total_6h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_latency_recording_rules
+    record: errors:backend_cluster_deletion_operation:latency_error_rate_6h
+    uses:
+      - errors:backend_cluster_deletion_operation:latency_slow_6h
+      - errors:backend_cluster_deletion_operation:latency_total_6h
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_latency_recording_rules
+    record: errors:backend_cluster_deletion_operation:latency_slow_30m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_latency_recording_rules
+    record: errors:backend_cluster_deletion_operation:latency_total_30m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_latency_recording_rules
+    record: errors:backend_cluster_deletion_operation:latency_error_rate_30m
+    uses:
+      - errors:backend_cluster_deletion_operation:latency_slow_30m
+      - errors:backend_cluster_deletion_operation:latency_total_30m
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_latency_recording_rules
+    record: errors:backend_cluster_deletion_operation:latency_slow_3d
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_latency_recording_rules
+    record: errors:backend_cluster_deletion_operation:latency_total_3d
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/cluster-deletion-slo-recordingRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_latency_recording_rules
+    record: errors:backend_cluster_deletion_operation:latency_error_rate_3d
+    uses:
+      - errors:backend_cluster_deletion_operation:latency_slow_3d
+      - errors:backend_cluster_deletion_operation:latency_total_3d
+  - target: services
+    source: observability/recording-rules/cluster-update-slo-recordingRule.yaml
+    group: arohcp_cluster_update_slo_recording_rules
+    record: current:backend_cluster_update:last_transition_time_seconds
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_recording_rules
+    record: errors:backend_nodepool_operation:succeeded_total
+    uses:
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_recording_rules
+    record: errors:backend_nodepool_operation:terminal_total
+    uses:
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_recording_rules
+    record: errors:backend_nodepool_operation:error_rate
+    uses:
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_recording_rules
+    record: nodepool:provision_state:count_by_phase
+    uses:
+      - backend_nodepool_provision_state
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_windowed_recording_rules
+    record: errors:backend_nodepool_operation:failed_5m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_windowed_recording_rules
+    record: errors:backend_nodepool_operation:total_5m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_windowed_recording_rules
+    record: errors:backend_nodepool_operation:error_rate_5m
+    uses:
+      - errors:backend_nodepool_operation:failed_5m
+      - errors:backend_nodepool_operation:total_5m
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_windowed_recording_rules
+    record: errors:backend_nodepool_operation:failed_30m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_windowed_recording_rules
+    record: errors:backend_nodepool_operation:total_30m
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_windowed_recording_rules
+    record: errors:backend_nodepool_operation:error_rate_30m
+    uses:
+      - errors:backend_nodepool_operation:failed_30m
+      - errors:backend_nodepool_operation:total_30m
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_windowed_recording_rules
+    record: errors:backend_nodepool_operation:failed_1h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_windowed_recording_rules
+    record: errors:backend_nodepool_operation:total_1h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_windowed_recording_rules
+    record: errors:backend_nodepool_operation:error_rate_1h
+    uses:
+      - errors:backend_nodepool_operation:failed_1h
+      - errors:backend_nodepool_operation:total_1h
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_windowed_recording_rules
+    record: errors:backend_nodepool_operation:failed_6h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_windowed_recording_rules
+    record: errors:backend_nodepool_operation:total_6h
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_windowed_recording_rules
+    record: errors:backend_nodepool_operation:error_rate_6h
+    uses:
+      - errors:backend_nodepool_operation:failed_6h
+      - errors:backend_nodepool_operation:total_6h
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_windowed_recording_rules
+    record: errors:backend_nodepool_operation:failed_3d
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_windowed_recording_rules
+    record: errors:backend_nodepool_operation:total_3d
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+  - target: services
+    source: observability/recording-rules/nodepool-slo-recordingRule.yaml
+    group: arohcp_nodepool_slo_windowed_recording_rules
+    record: errors:backend_nodepool_operation:error_rate_3d
+    uses:
+      - errors:backend_nodepool_operation:failed_3d
+      - errors:backend_nodepool_operation:total_3d
+  - target: services
+    source: observability/recording-rules/userJourneyClusterUpgrade-recordingRule.yaml
+    group: arohcp_user_journey_cluster_upgrade_recording_rules
+    record: hosted_control_plane_upgrade:upgrade_eligible:info
+    uses:
+      - backend_cluster_version_info
+  - target: services
+    source: observability/recording-rules/userJourneyClusterUpgrade-recordingRule.yaml
+    group: arohcp_user_journey_cluster_upgrade_recording_rules
+    record: hosted_control_plane_upgrade:version_state_first_seen:timestamp
+    uses:
+      - backend_cluster_version_info
+      - hosted_control_plane_upgrade:upgrade_eligible:info
+      - hosted_control_plane_upgrade:version_state_first_seen:timestamp
+  - target: services
+    source: observability/recording-rules/userJourneyClusterUpgrade-recordingRule.yaml
+    group: arohcp_user_journey_cluster_upgrade_recording_rules
+    record: hosted_control_plane_upgrade:in_progress:count
+    uses:
+      - backend_cluster_version_info
+      - hosted_control_plane_upgrade:upgrade_eligible:info
+  - target: services
+    source: observability/recording-rules/userJourneyClusterUpgrade-recordingRule.yaml
+    group: arohcp_user_journey_cluster_upgrade_recording_rules
+    record: hosted_control_plane_upgrade:duration_in_desired:seconds
+    uses:
+      - backend_cluster_version_info
+      - hosted_control_plane_upgrade:upgrade_eligible:info
+      - hosted_control_plane_upgrade:version_state_first_seen:timestamp
+  - target: services
+    source: observability/recording-rules/userJourneyClusterUpgrade-recordingRule.yaml
+    group: arohcp_user_journey_cluster_upgrade_recording_rules
+    record: hosted_control_plane_upgrade:duration_in_progress:seconds
+    uses:
+      - backend_cluster_version_info
+      - hosted_control_plane_upgrade:upgrade_eligible:info
+      - hosted_control_plane_upgrade:version_state_first_seen:timestamp
+  - target: services
+    source: observability/recording-rules/frontend-slo-recordingRule.yaml
+    group: arohcp_frontend_slo_recording_rules
+    record: sli:frontend_http:availability:rate5m
+    uses:
+      - frontend_http_requests_total
+  - target: services
+    source: observability/recording-rules/frontend-slo-recordingRule.yaml
+    group: arohcp_frontend_slo_recording_rules
+    record: errors:frontend_http:error_rate:rate5m
+    uses:
+      - frontend_http_requests_total
+  - target: services
+    source: observability/recording-rules/frontend-slo-recordingRule.yaml
+    group: arohcp_frontend_slo_recording_rules
+    record: sli:frontend_http:latency_p99:rate5m
+    uses:
+      - frontend_http_requests_duration_seconds_bucket
+      - frontend_http_requests_duration_seconds_count
+  - target: services
+    source: observability/recording-rules/frontend-slo-recordingRule.yaml
+    group: arohcp_frontend_slo_recording_rules
+    record: sli:frontend_http:latency_p95:rate5m
+    uses:
+      - frontend_http_requests_duration_seconds_bucket
+      - frontend_http_requests_duration_seconds_count
+  - target: services
+    source: observability/recording-rules/frontend-slo-recordingRule.yaml
+    group: arohcp_frontend_slo_recording_rules
+    record: traffic:frontend_http:request_rate:rate5m
+    uses:
+      - frontend_http_requests_total
+  - target: services
+    source: observability/recording-rules/frontend-slo-recordingRule.yaml
+    group: arohcp_frontend_slo_recording_rules
+    record: errors:frontend_http:request_rate:sum30d
+    uses:
+      - errors:frontend_http:error_rate:rate5m
+      - traffic:frontend_http:request_rate:rate5m
+  - target: services
+    source: observability/recording-rules/frontend-slo-recordingRule.yaml
+    group: arohcp_frontend_slo_recording_rules
+    record: traffic:frontend_http:request_rate:sum30d
+    uses:
+      - traffic:frontend_http:request_rate:rate5m
+  - target: services
+    source: observability/recording-rules/frontend-slo-recordingRule.yaml
+    group: arohcp_frontend_slo_recording_rules
+    record: sli:frontend:ready:ratio5m
+    uses:
+      - kube_deployment_spec_replicas
+      - kube_deployment_status_replicas_available
+  - target: services
+    source: observability/recording-rules/frontend-slo-recordingRule.yaml
+    group: arohcp_frontend_slo_recording_rules
+    record: sli:frontend:saturation_cpu:ratio5m
+    uses:
+      - container_cpu_usage_seconds_total
+      - kube_pod_container_resource_requests
+  - target: services
+    source: observability/recording-rules/frontend-slo-recordingRule.yaml
+    group: arohcp_frontend_slo_recording_rules
+    record: sli:frontend:saturation_memory:ratio5m
+    uses:
+      - container_memory_working_set_bytes
+      - kube_pod_container_resource_limits
+  - target: services
+    source: observability/recording-rules/hypershiftUserJourney-recordingRule.yaml
+    group: hypershift-operator-recording-rules
+    record: hypershift:operator:reconcile:rate5m
+    uses:
+      - controller_runtime_reconcile_total
+  - target: services
+    source: observability/recording-rules/certificate-rotation-slo-recordingRule.yaml
+    group: arohcp_certificate_rotation_slo_recording_rules
+    record: certificate:keyvault_certificate:lifetime_ratio
+    uses:
+      - keyvault_certificate_enabled
+      - keyvault_certificate_not_after_timestamp_seconds
+      - keyvault_certificate_not_before_timestamp_seconds
+  - target: services
+    source: observability/recording-rules/certificate-rotation-slo-recordingRule.yaml
+    group: arohcp_certificate_rotation_slo_recording_rules
+    record: certificate:keyvault_certificate:rotation_compliant
+    uses:
+      - certificate:keyvault_certificate:lifetime_ratio
+  - target: services
+    source: observability/recording-rules/certificate-rotation-slo-recordingRule.yaml
+    group: arohcp_certificate_rotation_slo_recording_rules
+    record: certificate:keyvault_certificate:enabled
+    uses:
+      - keyvault_certificate_enabled
+  - target: services
+    source: observability/recording-rules/certificate-rotation-slo-recordingRule.yaml
+    group: arohcp_certificate_rotation_slo_recording_rules
+    record: certificate:keyvault_certificate:collector_fresh
+    uses:
+      - keyvault_certificate_collector_last_success_timestamp_seconds
+  - target: services
+    source: observability/recording-rules/swift-networking-cns-recordingRule.yaml
+    group: arohcp_swift_cns_latency_recording_rules
+    record: cns:ip_assignment_latency:p99
+    uses:
+      - ip_assignment_latency_seconds_bucket
+  - target: services
+    source: observability/recording-rules/swift-networking-cns-recordingRule.yaml
+    group: arohcp_swift_cns_availability_recording_rules
+    record: cns:daemonset_availability:ratio
+    uses:
+      - kube_daemonset_status_desired_number_scheduled
+      - kube_daemonset_status_number_ready
+  - target: services
+    source: observability/recording-rules/workload-identity-slo-recordingRule.yaml
+    group: arohcp_workload_identity_slo_recording_rules
+    record: workload_identity:credential_refresher_expiry_observations:increase1h
+    uses:
+      - credential_refresher_days_until_msi_credential_expiration_bucket
+  - target: services
+    source: observability/recording-rules/workload-identity-slo-recordingRule.yaml
+    group: arohcp_workload_identity_slo_recording_rules
+    record: workload_identity:credential_refresher_expiry_le30d:increase1h
+    uses:
+      - credential_refresher_days_until_msi_credential_expiration_bucket
+  - target: services
+    source: observability/recording-rules/workload-identity-slo-recordingRule.yaml
+    group: arohcp_workload_identity_slo_recording_rules
+    record: workload_identity:credential_refresher_expiry_le7d:increase1h
+    uses:
+      - credential_refresher_days_until_msi_credential_expiration_bucket
+  - target: services
+    source: observability/recording-rules/workload-identity-slo-recordingRule.yaml
+    group: arohcp_workload_identity_slo_recording_rules
+    record: workload_identity:credential_refresher_expiry_le0d:increase1h
+    uses:
+      - credential_refresher_days_until_msi_credential_expiration_bucket
+  - target: services
+    source: observability/recording-rules/workload-identity-slo-recordingRule.yaml
+    group: arohcp_workload_identity_slo_recording_rules
+    record: workload_identity:credential_expiry:sli_ratio_1h
+    uses:
+      - workload_identity:credential_refresher_expiry_le0d:increase1h
+      - workload_identity:credential_refresher_expiry_le30d:increase1h
+      - workload_identity:credential_refresher_expiry_observations:increase1h
+  - target: services
+    source: observability/alerts/prometheus-prometheusRule.yaml
+    group: prometheus-wip-rules
+    alert: PrometheusJobUp
+    uses:
+      - up
+  - target: services
+    source: observability/alerts/prometheus-prometheusRule.yaml
+    group: prometheus-wip-rules
+    alert: PrometheusUptime
+    uses:
+      - up
+  - target: services
+    source: observability/alerts/prometheus-prometheusRule.yaml
+    group: prometheus-wip-rules
+    alert: PrometheusUptimeSampleCount
+    uses:
+      - up
+  - target: services
+    source: observability/alerts/prometheus-prometheusRule.yaml
+    group: prometheus-wip-rules
+    alert: PrometheusMetricsAbsentPerCluster
+    uses:
+      - up
+  - target: services
+    source: observability/alerts/prometheus-prometheusRule.yaml
+    group: prometheus-wip-rules
+    alert: PrometheusPendingRate
+    uses:
+      - prometheus_remote_storage_samples_in_flight
+      - prometheus_remote_storage_samples_pending
+  - target: services
+    source: observability/alerts/prometheus-prometheusRule.yaml
+    group: prometheus-wip-rules
+    alert: PrometheusFailedRate
+    uses:
+      - prometheus_remote_storage_samples_failed_total
+      - prometheus_remote_storage_samples_total
+  - target: services
+    source: observability/alerts/prometheus-prometheusRule.yaml
+    group: prometheus-rules
+    alert: PrometheusRemoteStorageFailures
+    uses:
+      - prometheus_remote_storage_failed_samples_total
+      - prometheus_remote_storage_samples_failed_total
+      - prometheus_remote_storage_samples_total
+      - prometheus_remote_storage_succeeded_samples_total
+  - target: services
+    source: observability/alerts/prometheus-prometheusRule.yaml
+    group: prometheus-rules
+    alert: PrometheusNotIngestingSamples
+    uses:
+      - prometheus_target_metadata_cache_entries
+      - prometheus_tsdb_head_samples_appended_total
+  - target: services
+    source: observability/alerts/prometheus-prometheusRule.yaml
+    group: prometheus-rules
+    alert: PrometheusBadConfig
+    uses:
+      - prometheus_config_last_reload_successful
+  - target: services
+    source: observability/alerts/prometheus-prometheusRule.yaml
+    group: prometheus-rules
+    alert: PrometheusScrapeSampleLimitHit
+    uses:
+      - prometheus_target_scrapes_exceeded_sample_limit_total
+  - target: services
+    source: observability/alerts/prometheus-prometheusRule.yaml
+    group: prometheus-operator-rules
+    alert: PrometheusOperatorNotReady
+    uses:
+      - prometheus_operator_ready
+  - target: services
+    source: observability/alerts/prometheus-prometheusRule.yaml
+    group: prometheus-operator-rules
+    alert: PrometheusOperatorRejectedResources
+    uses:
+      - prometheus_operator_managed_resources
+  - target: services
+    source: frontend/alerts/frontend-prometheusRule.yaml
+    group: frontend
+    alert: FrontendClusterServiceErrorRate
+    uses:
+      - frontend_clusters_service_client_request_count
+  - target: services
+    source: frontend/alerts/frontend-prometheusRule.yaml
+    group: frontend
+    alert: FrontendHighAuditLogErrorRate
+    uses:
+      - otel_audit_log_records_total
+      - otel_audit_log_send_errors_total
+  - target: services
+    source: frontend/alerts/frontend-prometheusRule.yaml
+    group: frontend
+    alert: FrontendAuditLogConnectionDegraded
+    uses:
+      - otel_audit_log_connection_degraded
+  - target: services
+    source: frontend/alerts/frontend-prometheusRule.yaml
+    group: frontend
+    alert: FrontendHttpRequestPanics
+    uses:
+      - frontend_http_request_panics_total
+  - target: services
+    source: backend/alerts/backend-prometheusRule.yaml
+    group: backend
+    alert: BackendControllerQueueDepthHigh
+    uses:
+      - backend_insecure_mock_managed_identities_enabled
+      - workqueue_depth
+  - target: services
+    source: backend/alerts/backend-prometheusRule.yaml
+    group: backend
+    alert: BackendControllerQueueDepthHigh
+    uses:
+      - backend_insecure_mock_managed_identities_enabled
+      - workqueue_depth
+  - target: services
+    source: backend/alerts/backend-prometheusRule.yaml
+    group: backend
+    alert: BackendControllerPanic
+    uses:
+      - panic_total
+  - target: services
+    source: backend/alerts/backend-prometheusRule.yaml
+    group: backend
+    alert: OrphanedMRGDetected
+    uses:
+      - aro_hcp_orphaned_managed_resource_groups_present
+  - target: services
+    source: backend/alerts/backend-prometheusRule.yaml
+    group: backend
+    alert: OrphanedMRGDeletionFailing
+    uses:
+      - aro_hcp_orphaned_managed_resource_groups_deletion_failed_total
+  - target: services
+    source: backend/alerts/backend-async-operations-prometheusRule.yaml
+    group: backend-async-operations
+    alert: BackendAsyncOperationClusterCreateStuck
+    uses:
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+      - internal_subscription:info
+  - target: services
+    source: backend/alerts/backend-async-operations-prometheusRule.yaml
+    group: backend-async-operations
+    alert: BackendAsyncOperationClusterUpdateStuck
+    uses:
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+      - internal_subscription:info
+  - target: services
+    source: backend/alerts/backend-async-operations-prometheusRule.yaml
+    group: backend-async-operations
+    alert: BackendAsyncOperationClusterDeleteStuck
+    uses:
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+      - internal_subscription:info
+  - target: services
+    source: backend/alerts/backend-async-operations-prometheusRule.yaml
+    group: backend-async-operations
+    alert: BackendAsyncOperationCredentialRequestStuck
+    uses:
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+      - internal_subscription:info
+  - target: services
+    source: backend/alerts/backend-async-operations-prometheusRule.yaml
+    group: backend-async-operations
+    alert: BackendAsyncOperationCredentialRevokeStuck
+    uses:
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+      - internal_subscription:info
+  - target: services
+    source: backend/alerts/backend-async-operations-prometheusRule.yaml
+    group: backend-async-operations
+    alert: BackendAsyncOperationNodePoolCreateStuck
+    uses:
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+      - internal_subscription:info
+  - target: services
+    source: backend/alerts/backend-async-operations-prometheusRule.yaml
+    group: backend-async-operations
+    alert: BackendAsyncOperationNodePoolUpdateStuck
+    uses:
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+      - internal_subscription:info
+  - target: services
+    source: backend/alerts/backend-async-operations-prometheusRule.yaml
+    group: backend-async-operations
+    alert: BackendAsyncOperationNodePoolDeleteStuck
+    uses:
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+      - internal_subscription:info
+  - target: services
+    source: backend/alerts/backend-async-operations-prometheusRule.yaml
+    group: backend-async-operations
+    alert: BackendAsyncOperationExternalAuthCreateStuck
+    uses:
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+      - internal_subscription:info
+  - target: services
+    source: backend/alerts/backend-async-operations-prometheusRule.yaml
+    group: backend-async-operations
+    alert: BackendAsyncOperationExternalAuthUpdateStuck
+    uses:
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+      - internal_subscription:info
+  - target: services
+    source: backend/alerts/backend-async-operations-prometheusRule.yaml
+    group: backend-async-operations
+    alert: BackendAsyncOperationExternalAuthDeleteStuck
+    uses:
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+      - internal_subscription:info
+  - target: services
+    source: backend/alerts/backend-async-operations-prometheusRule.yaml
+    group: backend-async-operations
+    alert: BackendAsyncOperationStuck
+    uses:
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+      - internal_subscription:info
+  - target: services
+    source: fleet/alerts/fleet-prometheusRule.yaml
+    group: fleet
+    alert: FleetControllerRetryHotLoop
+    uses:
+      - workqueue_adds_total
+      - workqueue_retries_total
+  - target: services
+    source: fleet/alerts/fleet-prometheusRule.yaml
+    group: fleet
+    alert: FleetControllerQueueDepthHigh
+    uses:
+      - workqueue_depth
+  - target: services
+    source: fleet/alerts/fleet-prometheusRule.yaml
+    group: fleet
+    alert: FleetControllerPanic
+    uses:
+      - panic_total
+  - target: services
+    source: admin/alerts/admin-prometheusRule.yaml
+    group: admin-api
+    alert: AdminHighAuditLogErrorRate
+    uses:
+      - otel_audit_log_records_total
+      - otel_audit_log_send_errors_total
+  - target: services
+    source: admin/alerts/admin-prometheusRule.yaml
+    group: admin-api
+    alert: AdminAuditLogConnectionDegraded
+    uses:
+      - otel_audit_log_connection_degraded
+  - target: services
+    source: observability/alerts/arobit-prometheusRule.yaml
+    group: arobit-rules
+    alert: ArobitForwarderJobUp
+    uses:
+      - up
+  - target: services
+    source: observability/alerts/arobit-prometheusRule.yaml
+    group: arobit-rules
+    alert: FluentBitIngestionPaused
+    uses:
+      - fluentbit_input_ingestion_paused
+  - target: services
+    source: observability/alerts/arobit-prometheusRule.yaml
+    group: arobit-rules
+    alert: FluentBitHighOutputRetries
+    uses:
+      - fluentbit_output_retries_total
+  - target: services
+    source: observability/alerts/arobit-prometheusRule.yaml
+    group: arobit-rules
+    alert: FluentBitOutputErrors
+    uses:
+      - fluentbit_output_errors_total
+  - target: services
+    source: observability/alerts/arobit-prometheusRule.yaml
+    group: arobit-rules
+    alert: FluentBitOutputRetriesExhausted
+    uses:
+      - fluentbit_output_retries_failed_total
+  - target: services
+    source: observability/alerts/service-tag-public-ip-usage.yaml
+    group: service-tag-capacity-rules
+    alert: AroHcpNonprodInboundCustomerapiCapacity
+    uses:
+      - public_ip_count_by_region_service_tag
+  - target: services
+    source: observability/alerts/service-tag-public-ip-usage.yaml
+    group: service-tag-capacity-rules
+    alert: AroHcpNonprodInboundSvcCapacity
+    uses:
+      - public_ip_count_by_region_service_tag
+  - target: services
+    source: observability/alerts/service-tag-public-ip-usage.yaml
+    group: service-tag-capacity-rules
+    alert: AroHcpNonprodOutboundCxCapacity
+    uses:
+      - public_ip_count_by_region_service_tag
+  - target: services
+    source: observability/alerts/service-tag-public-ip-usage.yaml
+    group: service-tag-capacity-rules
+    alert: AroHcpNonprodOutboundSvcCapacity
+    uses:
+      - public_ip_count_by_region_service_tag
+  - target: services
+    source: observability/alerts/service-tag-public-ip-usage.yaml
+    group: service-tag-capacity-rules
+    alert: AroHcpProdInboundCustomerapiCapacity
+    uses:
+      - public_ip_count_by_region_service_tag
+  - target: services
+    source: observability/alerts/service-tag-public-ip-usage.yaml
+    group: service-tag-capacity-rules
+    alert: AroHcpProdInboundCustomerapiUswest2Capacity
+    uses:
+      - public_ip_count_by_region_service_tag
+  - target: services
+    source: observability/alerts/service-tag-public-ip-usage.yaml
+    group: service-tag-capacity-rules
+    alert: AroHcpProdInboundCxCapacity
+    uses:
+      - public_ip_count_by_region_service_tag
+  - target: services
+    source: observability/alerts/service-tag-public-ip-usage.yaml
+    group: service-tag-capacity-rules
+    alert: AroHcpProdInboundSvcCapacity
+    uses:
+      - public_ip_count_by_region_service_tag
+  - target: services
+    source: observability/alerts/service-tag-public-ip-usage.yaml
+    group: service-tag-capacity-rules
+    alert: AroHcpProdOutboundCxCapacity
+    uses:
+      - public_ip_count_by_region_service_tag
+  - target: services
+    source: observability/alerts/service-tag-public-ip-usage.yaml
+    group: service-tag-capacity-rules
+    alert: AroHcpProdOutboundSvcCapacity
+    uses:
+      - public_ip_count_by_region_service_tag
+  - target: services
+    source: observability/alerts/hcp-test-clusters-prometheusRule.yaml
+    group: hcp-test-clusters-rules
+    alert: HCPClusterOlderThan3Hours
+    uses:
+      - backend_cluster_created_time_seconds
+  - target: services
+    source: observability/alerts/hcp-test-clusters-prometheusRule.yaml
+    group: hcp-test-clusters-rules
+    alert: ProdE2EHCPClusterOlderThan3Hours
+    uses:
+      - backend_cluster_created_time_seconds
+  - target: services
+    source: observability/alerts/kubeContainerOOM-prometheusRule.yaml
+    group: kube-container-oom-rules
+    alert: KubeContainerOOMKilled
+    uses:
+      - kube_pod_container_status_last_terminated_reason
+  - target: services
+    source: observability/alerts/kubeNode-prometheusRule.yaml
+    group: kube-node-rules
+    alert: KubeMemoryPressure
+    uses:
+      - kube_node_status_condition
+  - target: services
+    source: observability/alerts/kubeNode-prometheusRule.yaml
+    group: kube-node-rules
+    alert: NodeConntrackTableSaturation
+    uses:
+      - node_nf_conntrack_entries
+      - node_nf_conntrack_entries_limit
+  - target: services
+    source: observability/alerts/imageRegistryPolicy-prometheusRule.yaml
+    group: image-registry-policy
+    alert: ImageRegistryPolicyDenied
+    uses:
+      - apiserver_validating_admission_policy_check_total
+  - target: services
+    source: observability/alerts/imageRegistryPolicy-prometheusRule.yaml
+    group: image-registry-policy
+    alert: ImageRegistryPolicyAuditViolation
+    uses:
+      - apiserver_validating_admission_policy_check_total
+  - target: services
+    source: observability/alerts/kusto-logs-age-prometheusRule.yaml
+    group: kusto-logs-age-rules
+    alert: KustoLogsDataStale
+    uses:
+      - kubelet_runtime_operations_total
+      - kusto_logs_age_in_seconds
+  - target: services
+    source: observability/alerts/leaderelection-prometheusRule.yaml
+    group: leaderelection
+    alert: LeaderElectionLeaseStale
+    uses:
+      - kube_lease_renew_time
+  - target: services
+    source: observability/alerts/leaderelection-prometheusRule.yaml
+    group: leaderelection
+    alert: LeaderElectionLeaseStaleCritical
+    uses:
+      - kube_lease_renew_time
+  - target: services
+    source: frontend/alerts/frontend-latency-prometheusRule.yaml
+    group: frontend-latency
+    alert: FrontendLatency
+    uses:
+      - frontend_http_requests_duration_seconds_bucket
+  - target: services
+    source: backend/alerts/backend-retryhotloop-prometheusRule.yaml
+    group: backend-retryhotloop
+    alert: BackendControllerRetryHotLoop
+    uses:
+      - workqueue_adds_total
+      - workqueue_retries_total
+  - target: services
+    source: frontend/alerts/frontend-path-latency-prometheusRule.yaml
+    group: svc-frontend-path-latency
+    alert: FrontendPathLatency
+    uses:
+      - frontend_http_requests_duration_seconds_bucket
+      - frontend_http_requests_duration_seconds_count
+  - target: services
+    source: frontend/alerts/frontend-path-latency-prometheusRule.yaml
+    group: svc-frontend-path-latency
+    alert: FrontendPathMedianLatency
+    uses:
+      - frontend_http_requests_duration_seconds_bucket
+      - frontend_http_requests_duration_seconds_count
+  - target: services
+    source: observability/alerts/serviceMemoryResources-prometheusRule.yaml
+    group: svc-service-memory-resources-rules
+    alert: ServiceMemoryDrift
+    uses:
+      - container_memory_working_set_bytes
+      - kube_pod_container_resource_requests
+  - target: services
+    source: observability/alerts/serviceMemoryResources-prometheusRule.yaml
+    group: svc-service-memory-resources-rules
+    alert: ServiceCPUDrift
+    uses:
+      - container_cpu_usage_seconds_total
+      - kube_pod_container_resource_requests
+  - target: services
+    source: observability/alerts/serviceMemoryResources-prometheusRule.yaml
+    group: svc-service-memory-resources-rules
+    alert: ServiceMemoryTrend
+    uses:
+      - container_memory_working_set_bytes
+      - kube_pod_container_resource_requests
+  - target: services
+    source: frontend/alerts/mise-prometheusRule.yaml
+    group: msft-mise
+    alert: MiseEnvoyScrapeDown
+    uses:
+      - up
+  - target: services
+    source: observability/alerts/msi-credential-refresher-prometheusRule.yaml
+    group: msft-msi-credential-refresher
+    alert: ClusterCredentialExpiringSoon
+    uses:
+      - credential_refresher_days_until_msi_credential_expiration_bucket
+  - target: services
+    source: observability/alerts/msi-credential-refresher-prometheusRule.yaml
+    group: msft-msi-credential-refresher
+    alert: ClusterCredentialExpired
+    uses:
+      - credential_refresher_days_until_msi_credential_expiration_bucket
+  - target: services
+    source: observability/alerts/msi-credential-refresher-prometheusRule.yaml
+    group: msft-msi-credential-refresher
+    alert: ClusterCredentialNotRenewable
+    uses:
+      - credential_refresher_days_until_msi_credential_expiration_bucket
+  - target: services
+    source: observability/alerts/access-cluster-slo-prometheusRule.yaml
+    group: arohcp_access_cluster_slo_error_alerts
+    alert: userJourneyAccessClusterStuckOperation
+    uses:
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+      - internal_subscription:info
+  - target: services
+    source: observability/alerts/access-cluster-slo-prometheusRule.yaml
+    group: arohcp_access_cluster_saturation_alerts
+    alert: userJourneyAccessClusterSaturationQueueDepth
+    uses:
+      - workqueue_depth
+  - target: services
+    source: observability/alerts/access-cluster-slo-prometheusRule.yaml
+    group: arohcp_access_cluster_saturation_alerts
+    alert: userJourneyAccessClusterSaturationRetryHotLoop
+    uses:
+      - workqueue_adds_total
+      - workqueue_retries_total
+  - target: services
+    source: observability/alerts/access-cluster-slo-prometheusRule.yaml
+    group: arohcp_access_cluster_slo_windowed_error_alerts
+    alert: userJourneyAccessClusterErrors1h5m
+    uses:
+      - errors:backend_credential_operation:error_rate_1h
+      - errors:backend_credential_operation:error_rate_5m
+      - errors:backend_credential_operation:failed_1h
+  - target: services
+    source: observability/alerts/access-cluster-slo-prometheusRule.yaml
+    group: arohcp_access_cluster_slo_windowed_error_alerts
+    alert: userJourneyAccessClusterErrors6h30m
+    uses:
+      - errors:backend_credential_operation:error_rate_30m
+      - errors:backend_credential_operation:error_rate_6h
+      - errors:backend_credential_operation:total_6h
+  - target: services
+    source: observability/alerts/access-cluster-slo-prometheusRule.yaml
+    group: arohcp_access_cluster_slo_windowed_error_alerts
+    alert: userJourneyAccessClusterErrors3d
+    uses:
+      - errors:backend_credential_operation:error_rate_3d
+      - errors:backend_credential_operation:failed_3d
+      - errors:backend_credential_operation:total_3d
+  - target: services
+    source: observability/alerts/access-cluster-slo-prometheusRule.yaml
+    group: arohcp_access_cluster_slo_windowed_error_alerts
+    alert: userJourneyAccessClusterErrorsDegradation
+    uses:
+      - errors:backend_credential_operation:error_rate_30m
+      - errors:backend_credential_operation:error_rate_6h
+      - errors:backend_credential_operation:failed_6h
+      - errors:backend_credential_operation:total_6h
+  - target: services
+    source: observability/alerts/cluster-provision-slo-prometheusRule.yaml
+    group: arohcp_cluster_provision_slo_latency_alerts
+    alert: userJourneyClusterProvisionStuckOperation
+    uses:
+      - internal_subscription:info
+      - latency:backend_cluster_provision:inflight_duration_seconds
+  - target: services
+    source: observability/alerts/cluster-provision-slo-prometheusRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_error_alerts
+    alert: userJourneyClusterProvisionErrors1h5m
+    uses:
+      - errors:backend_cluster_provision:error_rate_1h
+      - errors:backend_cluster_provision:error_rate_5m
+      - errors:backend_cluster_provision:failed_1h
+  - target: services
+    source: observability/alerts/cluster-provision-slo-prometheusRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_error_alerts
+    alert: userJourneyClusterProvisionErrors6h30m
+    uses:
+      - errors:backend_cluster_provision:error_rate_30m
+      - errors:backend_cluster_provision:error_rate_6h
+      - errors:backend_cluster_provision:total_6h
+  - target: services
+    source: observability/alerts/cluster-provision-slo-prometheusRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_error_alerts
+    alert: userJourneyClusterProvisionErrors3d
+    uses:
+      - errors:backend_cluster_provision:error_rate_3d
+      - errors:backend_cluster_provision:failed_3d
+      - errors:backend_cluster_provision:total_3d
+  - target: services
+    source: observability/alerts/cluster-provision-slo-prometheusRule.yaml
+    group: arohcp_cluster_provision_slo_windowed_error_alerts
+    alert: userJourneyClusterProvisionErrorsDegradation
+    uses:
+      - errors:backend_cluster_provision:error_rate_30m
+      - errors:backend_cluster_provision:error_rate_6h
+      - errors:backend_cluster_provision:failed_6h
+      - errors:backend_cluster_provision:total_6h
+  - target: services
+    source: observability/alerts/cluster-update-slo-prometheusRule.yaml
+    group: arohcp_cluster_update_slo_error_alerts
+    alert: userJourneyClusterUpdateErrors1h5m
+    uses:
+      - errors:backend_resource_operation:error_rate_1h
+      - errors:backend_resource_operation:error_rate_5m
+      - errors:backend_resource_operation:failed_1h
+  - target: services
+    source: observability/alerts/cluster-update-slo-prometheusRule.yaml
+    group: arohcp_cluster_update_slo_error_alerts
+    alert: userJourneyClusterUpdateErrors6h30m
+    uses:
+      - errors:backend_resource_operation:error_rate_30m
+      - errors:backend_resource_operation:error_rate_6h
+      - errors:backend_resource_operation:total_6h
+  - target: services
+    source: observability/alerts/cluster-update-slo-prometheusRule.yaml
+    group: arohcp_cluster_update_slo_error_alerts
+    alert: userJourneyClusterUpdateErrors3d
+    uses:
+      - errors:backend_resource_operation:error_rate_3d
+      - errors:backend_resource_operation:failed_3d
+      - errors:backend_resource_operation:total_3d
+  - target: services
+    source: observability/alerts/cluster-update-slo-prometheusRule.yaml
+    group: arohcp_cluster_update_slo_stuck_alerts
+    alert: userJourneyClusterUpdateStuckOperation
+    uses:
+      - backend_resource_operation_start_time_seconds
+      - current:backend_cluster_update:last_transition_time_seconds
+      - internal_subscription:info
+  - target: services
+    source: observability/alerts/userJourneyClusterUpgradeMonitor-prometheusRule.yaml
+    group: rp-user-journey-cluster-upgrade-monitor-rules
+    alert: userJourneyClusterUpgradeStuckInDesired
+    uses:
+      - backend_cluster_provision_state
+      - hosted_control_plane_upgrade:duration_in_desired:seconds
+  - target: services
+    source: observability/alerts/userJourneyClusterUpgradeMonitor-prometheusRule.yaml
+    group: rp-user-journey-cluster-upgrade-monitor-rules
+    alert: userJourneyClusterUpgradeStuckInProgress
+    uses:
+      - backend_cluster_provision_state
+      - hosted_control_plane_upgrade:duration_in_progress:seconds
+  - target: services
+    source: observability/alerts/nodepool-slo-prometheusRule.yaml
+    group: arohcp_nodepool_slo_error_alerts
+    alert: userJourneyNodePoolCreateStuckOperation
+    uses:
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+      - internal_subscription:info
+  - target: services
+    source: observability/alerts/nodepool-slo-prometheusRule.yaml
+    group: arohcp_nodepool_slo_error_alerts
+    alert: userJourneyNodePoolUpdateStuckOperation
+    uses:
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+      - internal_subscription:info
+  - target: services
+    source: observability/alerts/nodepool-slo-prometheusRule.yaml
+    group: arohcp_nodepool_slo_error_alerts
+    alert: userJourneyNodePoolDeleteStuckOperation
+    uses:
+      - backend_resource_operation_phase_info
+      - backend_resource_operation_start_time_seconds
+      - internal_subscription:info
+  - target: services
+    source: observability/alerts/nodepool-slo-prometheusRule.yaml
+    group: arohcp_nodepool_slo_windowed_error_alerts
+    alert: userJourneyNodePoolErrors1h
+    uses:
+      - errors:backend_resource_operation:error_rate_1h
+      - errors:backend_resource_operation:failed_1h
+  - target: services
+    source: observability/alerts/nodepool-slo-prometheusRule.yaml
+    group: arohcp_nodepool_slo_windowed_error_alerts
+    alert: userJourneyNodePoolErrors6h1h
+    uses:
+      - errors:backend_resource_operation:error_rate_1h
+      - errors:backend_resource_operation:error_rate_6h
+      - errors:backend_resource_operation:total_6h
+  - target: services
+    source: observability/alerts/nodepool-slo-prometheusRule.yaml
+    group: arohcp_nodepool_slo_windowed_error_alerts
+    alert: userJourneyNodePoolErrors3d
+    uses:
+      - errors:backend_resource_operation:error_rate_3d
+      - errors:backend_resource_operation:failed_3d
+      - errors:backend_resource_operation:total_3d
+  - target: services
+    source: observability/alerts/nodepool-slo-prometheusRule.yaml
+    group: arohcp_nodepool_slo_windowed_error_alerts
+    alert: userJourneyNodePoolErrorsDegradation
+    uses:
+      - errors:backend_resource_operation:error_rate_1h
+      - errors:backend_resource_operation:error_rate_6h
+      - errors:backend_resource_operation:failed_6h
+      - errors:backend_resource_operation:total_6h
+  - target: services
+    source: observability/alerts/frontend-slo-prometheusRule.yaml
+    group: arohcp_frontend_slo_error_alerts
+    alert: userJourneyFrontendErrors1h5m
+    uses:
+      - frontend_http_requests_total
+  - target: services
+    source: observability/alerts/frontend-slo-prometheusRule.yaml
+    group: arohcp_frontend_slo_error_alerts
+    alert: userJourneyFrontendErrors6h30m
+    uses:
+      - frontend_http_requests_total
+  - target: services
+    source: observability/alerts/frontend-slo-prometheusRule.yaml
+    group: arohcp_frontend_slo_error_alerts
+    alert: userJourneyFrontendErrors3d6h
+    uses:
+      - frontend_http_requests_total
+  - target: services
+    source: observability/alerts/frontend-slo-prometheusRule.yaml
+    group: arohcp_frontend_slo_latency_alerts
+    alert: userJourneyFrontendLatency1h5m
+    uses:
+      - frontend_http_requests_duration_seconds_bucket
+  - target: services
+    source: observability/alerts/frontend-slo-prometheusRule.yaml
+    group: arohcp_frontend_slo_latency_alerts
+    alert: userJourneyFrontendLatency6h30m
+    uses:
+      - frontend_http_requests_duration_seconds_bucket
+      - frontend_http_requests_duration_seconds_count
+  - target: services
+    source: observability/alerts/frontend-slo-prometheusRule.yaml
+    group: arohcp_frontend_slo_latency_alerts
+    alert: userJourneyFrontendLatency3d6h
+    uses:
+      - frontend_http_requests_duration_seconds_bucket
+  - target: services
+    source: observability/alerts/frontend-slo-prometheusRule.yaml
+    group: arohcp_frontend_slo_ready_alerts
+    alert: userJourneyFrontendReady
+    uses:
+      - sli:frontend:ready:ratio5m
+  - target: services
+    source: observability/alerts/frontend-slo-prometheusRule.yaml
+    group: arohcp_frontend_slo_saturation_alerts
+    alert: userJourneyFrontendSaturationMemory
+    uses:
+      - sli:frontend:saturation_memory:ratio5m
+  - target: services
+    source: observability/alerts/cluster-deletion-slo-prometheusRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_error_alerts
+    alert: userJourneyClusterDeletionErrors1h5m
+    uses:
+      - errors:backend_cluster_deletion_operation:error_rate_1h
+      - errors:backend_cluster_deletion_operation:error_rate_5m
+      - errors:backend_cluster_deletion_operation:failed_1h
+  - target: services
+    source: observability/alerts/cluster-deletion-slo-prometheusRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_error_alerts
+    alert: userJourneyClusterDeletionErrors6h30m
+    uses:
+      - errors:backend_cluster_deletion_operation:error_rate_30m
+      - errors:backend_cluster_deletion_operation:error_rate_6h
+      - errors:backend_cluster_deletion_operation:total_6h
+  - target: services
+    source: observability/alerts/cluster-deletion-slo-prometheusRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_error_alerts
+    alert: userJourneyClusterDeletionErrors3d
+    uses:
+      - errors:backend_cluster_deletion_operation:error_rate_3d
+      - errors:backend_cluster_deletion_operation:failed_3d
+      - errors:backend_cluster_deletion_operation:total_3d
+  - target: services
+    source: observability/alerts/cluster-deletion-slo-prometheusRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_error_alerts
+    alert: userJourneyClusterDeletionErrorsDegradation
+    uses:
+      - errors:backend_cluster_deletion_operation:error_rate_6h
+      - errors:backend_cluster_deletion_operation:failed_6h
+      - errors:backend_cluster_deletion_operation:total_6h
+  - target: services
+    source: observability/alerts/cluster-deletion-slo-prometheusRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_error_alerts
+    alert: userJourneyClusterDeletionLatency1h5m
+    uses:
+      - errors:backend_cluster_deletion_operation:latency_error_rate_1h
+      - errors:backend_cluster_deletion_operation:latency_error_rate_5m
+      - errors:backend_cluster_deletion_operation:latency_total_1h
+  - target: services
+    source: observability/alerts/cluster-deletion-slo-prometheusRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_error_alerts
+    alert: userJourneyClusterDeletionLatency6h30m
+    uses:
+      - errors:backend_cluster_deletion_operation:latency_error_rate_30m
+      - errors:backend_cluster_deletion_operation:latency_error_rate_6h
+      - errors:backend_cluster_deletion_operation:latency_total_6h
+  - target: services
+    source: observability/alerts/cluster-deletion-slo-prometheusRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_error_alerts
+    alert: userJourneyClusterDeletionLatency3d
+    uses:
+      - errors:backend_cluster_deletion_operation:latency_error_rate_3d
+      - errors:backend_cluster_deletion_operation:latency_total_3d
+  - target: services
+    source: observability/alerts/cluster-deletion-slo-prometheusRule.yaml
+    group: arohcp_cluster_deletion_slo_windowed_error_alerts
+    alert: userJourneyClusterDeletionStuckOperation
+    uses:
+      - backend_resource_operation_last_transition_time_seconds
+      - backend_resource_operation_phase_info
+      - internal_subscription:info
+  - target: services
+    source: observability/alerts/cluster-deletion-slo-prometheusRule.yaml
+    group: arohcp_cluster_deletion_saturation_alerts
+    alert: userJourneyClusterDeletionQueueDepth
+    uses:
+      - workqueue_depth
+  - target: services
+    source: observability/alerts/hypershiftOperatorUserJourney-prometheusRule.yaml
+    group: hypershift-operator-monitor-rules
+    alert: hypershiftOperatorPodsUnavailable
+    uses:
+      - kube_deployment_spec_replicas
+      - kube_deployment_status_replicas_available
+  - target: services
+    source: observability/alerts/hypershiftOperatorUserJourney-prometheusRule.yaml
+    group: hypershift-operator-monitor-rules
+    alert: hypershiftOperatorPodsDown
+    uses:
+      - kube_deployment_spec_replicas
+      - kube_deployment_status_replicas_available
+  - target: services
+    source: observability/alerts/hypershiftOperatorUserJourney-prometheusRule.yaml
+    group: hypershift-operator-monitor-rules
+    alert: hypershiftOperatorIdle
+    uses:
+      - hypershift:operator:reconcile:rate5m
+      - hypershift_hostedclusters
+  - target: services
+    source: observability/alerts/backup-slo-prometheusRule.yaml
+    group: arohcp_backup_slo_storage_availability_alerts
+    alert: userJourneyBackupStorageAvailability
+    uses:
+      - velero_backup_location_status_gauge
+  - target: services
+    source: observability/alerts/backup-slo-prometheusRule.yaml
+    group: arohcp_backup_slo_metrics_absent_alerts
+    alert: userJourneyBackupMetricsAbsent
+    uses:
+      - underlay_clusters
+      - up
+  - target: services
+    source: observability/alerts/certificate-rotation-prometheusRule.yaml
+    group: arohcp_certificate_rotation_alerts
+    alert: userJourneyCertificateRotationFailure
+    uses:
+      - certificate:keyvault_certificate:lifetime_ratio
+  - target: services
+    source: observability/alerts/certificate-rotation-prometheusRule.yaml
+    group: arohcp_certificate_rotation_alerts
+    alert: userJourneyCertificateDisabled
+    uses:
+      - certificate:keyvault_certificate:enabled
+  - target: services
+    source: observability/alerts/certificate-rotation-prometheusRule.yaml
+    group: arohcp_certificate_rotation_alerts
+    alert: userJourneyCertificateCollectionStale
+    uses:
+      - certificate:keyvault_certificate:collector_fresh
+  - target: services
+    source: observability/alerts/certificate-rotation-prometheusRule.yaml
+    group: arohcp_certificate_rotation_alerts
+    alert: userJourneyCertificateExporterUnavailable
+    uses:
+      - kube_deployment_spec_replicas
+      - up
+  - target: services
+    source: observability/alerts/workload-identity-slo-prometheusRule.yaml
+    group: arohcp_workload_identity_slo_alerts
+    alert: userJourneyWorkloadIdentitySaturationCredentialExpiry
+    uses:
+      - workload_identity:credential_refresher_expiry_le0d:increase1h
+      - workload_identity:credential_refresher_expiry_le7d:increase1h
+  - target: services
+    source: observability/alerts/workload-identity-slo-prometheusRule.yaml
+    group: arohcp_workload_identity_slo_alerts
+    alert: userJourneyWorkloadIdentityRefresherStalled
+    uses:
+      - credential_refresher_refresh_controller_reconcile_latency_seconds_count
+      - kube_deployment_status_replicas_available
+      - up
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:ratio_avg_30d
+    uses:
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:ratio_avg_7d
+    uses:
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:ratio_avg_1d
+    uses:
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:ratio_avg_3d
+    uses:
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:sum_over_time_30m
+    uses:
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:sum_over_time_1h
+    uses:
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:sum_over_time_2h
+    uses:
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:sum_over_time_6h
+    uses:
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:count_over_time_30m
+    uses:
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:count_over_time_1h
+    uses:
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:count_over_time_2h
+    uses:
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:count_over_time_6h
+    uses:
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:count_over_time_1d
+    uses:
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:count_over_time_3d
+    uses:
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:sli_sum_15m
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:sli_count_15m
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:sli_sum_6h
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:sli_count_6h
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:sli_sum_3d
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-KSM.yaml
+    group: hcp-kms-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:sli_count_3d
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-apiserver-requests.yaml
+    group: hcp-kas-apiserver-request-recording-rules
+    record: kas:apiserver_request_total:rate5m
+    uses:
+      - apiserver_request_total
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-apiserver-requests.yaml
+    group: hcp-kas-apiserver-request-recording-rules
+    record: kas:apiserver_request_5xx:rate5m
+    uses:
+      - apiserver_request_total
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-apiserver-requests.yaml
+    group: hcp-kas-apiserver-request-recording-rules
+    record: kas:apiserver_request_total:rate_avg_30d
+    uses:
+      - kas:apiserver_request_total:rate5m
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-apiserver-requests.yaml
+    group: hcp-kas-apiserver-request-recording-rules
+    record: kas:apiserver_request_5xx:rate_avg_30d
+    uses:
+      - kas:apiserver_request_5xx:rate5m
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-apiserver-requests.yaml
+    group: hcp-kas-apiserver-request-recording-rules
+    record: kas:apiserver_request_total:rate_avg_1h
+    uses:
+      - kas:apiserver_request_total:rate5m
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-apiserver-requests.yaml
+    group: hcp-kas-apiserver-request-recording-rules
+    record: kas:apiserver_request_5xx:rate_avg_1h
+    uses:
+      - kas:apiserver_request_5xx:rate5m
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-apiserver-requests.yaml
+    group: hcp-kas-apiserver-request-recording-rules
+    record: kas:apiserver_request_total:rate_avg_6h
+    uses:
+      - kas:apiserver_request_total:rate5m
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-apiserver-requests.yaml
+    group: hcp-kas-apiserver-request-recording-rules
+    record: kas:apiserver_request_5xx:rate_avg_6h
+    uses:
+      - kas:apiserver_request_5xx:rate5m
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-apiserver-requests.yaml
+    group: hcp-kas-apiserver-request-recording-rules
+    record: kas:apiserver_request_total:rate_avg_3d
+    uses:
+      - kas:apiserver_request_total:rate5m
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-apiserver-requests.yaml
+    group: hcp-kas-apiserver-request-recording-rules
+    record: kas:apiserver_request_5xx:rate_avg_3d
+    uses:
+      - kas:apiserver_request_5xx:rate5m
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-apiserver-requests.yaml
+    group: hcp-kas-apiserver-request-recording-rules
+    record: kas:apiserver_request_total:rate_avg_5m
+    uses:
+      - kas:apiserver_request_total:rate5m
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-apiserver-requests.yaml
+    group: hcp-kas-apiserver-request-recording-rules
+    record: kas:apiserver_request_5xx:rate_avg_5m
+    uses:
+      - kas:apiserver_request_5xx:rate5m
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-apiserver-requests.yaml
+    group: hcp-kas-apiserver-request-recording-rules
+    record: kas:apiserver_request_total:rate_avg_30m
+    uses:
+      - kas:apiserver_request_total:rate5m
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-apiserver-requests.yaml
+    group: hcp-kas-apiserver-request-recording-rules
+    record: kas:apiserver_request_5xx:rate_avg_30m
+    uses:
+      - kas:apiserver_request_5xx:rate5m
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-latency.yaml
+    group: hcp-kas-latency-recording-rules
+    record: kas:apiserver_request_terminations:rate5m
+    uses:
+      - apiserver_request_terminations_total
+  - target: hcps
+    source: observability/alerts/HCPkasRecord-prometheusRule-latency.yaml
+    group: hcp-kas-latency-recording-rules
+    record: kas:apiserver_inflight_requests:avg_5m
+    uses:
+      - apiserver_current_inflight_requests
+  - target: hcps
+    source: observability/alerts/UserJourneyKubeApiserverAvailabilityRecord-prometheusRule-KSM.yaml
+    group: userjourney-kubeapiserver-availability-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:sli_sum_5m
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/UserJourneyKubeApiserverAvailabilityRecord-prometheusRule-KSM.yaml
+    group: userjourney-kubeapiserver-availability-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:sli_count_5m
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/UserJourneyKubeApiserverAvailabilityRecord-prometheusRule-KSM.yaml
+    group: userjourney-kubeapiserver-availability-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:sli_sum_1h
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/UserJourneyKubeApiserverAvailabilityRecord-prometheusRule-KSM.yaml
+    group: userjourney-kubeapiserver-availability-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:sli_count_1h
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/UserJourneyKubeApiserverAvailabilityRecord-prometheusRule-KSM.yaml
+    group: userjourney-kubeapiserver-availability-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:sli_sum_30m
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/UserJourneyKubeApiserverAvailabilityRecord-prometheusRule-KSM.yaml
+    group: userjourney-kubeapiserver-availability-recording-rules
+    record: hostedClusterAPI_kubeapiserver_available:sli_count_30m
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/alerts/UserJourneyEtcdLatencyRecord-prometheusRule.yaml
+    group: hcp-etcd-grpc-latency-recording-rules
+    record: etcd:grpc_server_handling:read_latency_p99:rate5m
+    uses:
+      - grpc_server_handling_seconds_bucket
+  - target: hcps
+    source: observability/alerts/UserJourneyEtcdLatencyRecord-prometheusRule.yaml
+    group: hcp-etcd-grpc-latency-recording-rules
+    record: etcd:grpc_server_handling:read_latency_p95:rate5m
+    uses:
+      - grpc_server_handling_seconds_bucket
+  - target: hcps
+    source: observability/alerts/UserJourneyEtcdLatencyRecord-prometheusRule.yaml
+    group: hcp-etcd-grpc-latency-recording-rules
+    record: etcd:grpc_server_handling:write_latency_p99:rate5m
+    uses:
+      - grpc_server_handling_seconds_bucket
+  - target: hcps
+    source: observability/alerts/UserJourneyEtcdLatencyRecord-prometheusRule.yaml
+    group: hcp-etcd-grpc-latency-recording-rules
+    record: etcd:grpc_server_handling:write_latency_p95:rate5m
+    uses:
+      - grpc_server_handling_seconds_bucket
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_hcp_liveness_filter
+    record: hostedClusterAPI_kubeapiserver_available:live
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - hostedClusterAPI_kubeapiserver_available
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_recording_rules
+    record: availability:ingress_canary:ratio
+    uses:
+      - ingress_canary_route_reachable
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_recording_rules
+    record: errors:ingress_canary:error_rate
+    uses:
+      - availability:ingress_canary:ratio
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules
+    record: errors:ingress_canary:succeeded_1m
+    uses:
+      - ingress_canary_route_reachable
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules
+    record: errors:ingress_canary:total_1m
+    uses:
+      - ingress_canary_route_reachable
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules
+    record: errors:ingress_canary:succeeded_5m
+    uses:
+      - errors:ingress_canary:succeeded_1m
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules
+    record: errors:ingress_canary:total_5m
+    uses:
+      - errors:ingress_canary:total_1m
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules
+    record: errors:ingress_canary:failed_5m
+    uses:
+      - errors:ingress_canary:succeeded_5m
+      - errors:ingress_canary:total_5m
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules
+    record: errors:ingress_canary:error_rate_5m
+    uses:
+      - errors:ingress_canary:failed_5m
+      - errors:ingress_canary:total_5m
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules
+    record: errors:ingress_canary:succeeded_30m
+    uses:
+      - errors:ingress_canary:succeeded_1m
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules
+    record: errors:ingress_canary:total_30m
+    uses:
+      - errors:ingress_canary:total_1m
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules
+    record: errors:ingress_canary:failed_30m
+    uses:
+      - errors:ingress_canary:succeeded_30m
+      - errors:ingress_canary:total_30m
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules
+    record: errors:ingress_canary:error_rate_30m
+    uses:
+      - errors:ingress_canary:failed_30m
+      - errors:ingress_canary:total_30m
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules
+    record: errors:ingress_canary:succeeded_1h
+    uses:
+      - errors:ingress_canary:succeeded_1m
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules
+    record: errors:ingress_canary:total_1h
+    uses:
+      - errors:ingress_canary:total_1m
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules
+    record: errors:ingress_canary:failed_1h
+    uses:
+      - errors:ingress_canary:succeeded_1h
+      - errors:ingress_canary:total_1h
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules
+    record: errors:ingress_canary:error_rate_1h
+    uses:
+      - errors:ingress_canary:failed_1h
+      - errors:ingress_canary:total_1h
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules_slow
+    record: errors:ingress_canary:succeeded_1m_slow
+    uses:
+      - ingress_canary_route_reachable
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules_slow
+    record: errors:ingress_canary:total_1m_slow
+    uses:
+      - ingress_canary_route_reachable
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules_slow
+    record: errors:ingress_canary:succeeded_6h
+    uses:
+      - errors:ingress_canary:succeeded_1m_slow
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules_slow
+    record: errors:ingress_canary:total_6h
+    uses:
+      - errors:ingress_canary:total_1m_slow
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules_slow
+    record: errors:ingress_canary:failed_6h
+    uses:
+      - errors:ingress_canary:succeeded_6h
+      - errors:ingress_canary:total_6h
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules_slow
+    record: errors:ingress_canary:error_rate_6h
+    uses:
+      - errors:ingress_canary:failed_6h
+      - errors:ingress_canary:total_6h
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules_slow
+    record: errors:ingress_canary:succeeded_3d
+    uses:
+      - errors:ingress_canary:succeeded_1m_slow
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules_slow
+    record: errors:ingress_canary:total_3d
+    uses:
+      - errors:ingress_canary:total_1m_slow
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules_slow
+    record: errors:ingress_canary:failed_3d
+    uses:
+      - errors:ingress_canary:succeeded_3d
+      - errors:ingress_canary:total_3d
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_availability_slo_windowed_recording_rules_slow
+    record: errors:ingress_canary:error_rate_3d
+    uses:
+      - errors:ingress_canary:failed_3d
+      - errors:ingress_canary:total_3d
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_latency_slo_recording_rules
+    record: latency:ingress_canary:ratio
+    uses:
+      - ingress_canary_check_duration_bucket
+  - target: hcps
+    source: observability/recording-rules/ingress-availability-slo-recordingRule.yaml
+    group: arohcp_ingress_latency_slo_recording_rules
+    record: errors:ingress_canary_latency:error_rate
+    uses:
+      - latency:ingress_canary:ratio
+  - target: hcps
+    source: observability/recording-rules/node-drain-recordingRule.yaml
+    group: arohcp_node_drain_recording_rules
+    record: duration:capiMachine_node_draining:seconds
+    uses:
+      - capiMachine_deleting_stage
+      - capiMachine_node_drain_start_time_seconds
+  - target: hcps
+    source: observability/alerts/swift-networking-recordingRule-KSM.yaml
+    group: arohcp_swift_networking_slo_recording_rules
+    record: swift_router_replicas:available
+    uses:
+      - kube_deployment_spec_replicas
+      - kube_deployment_status_replicas_available
+  - target: hcps
+    source: observability/alerts/swift-networking-recordingRule-KSM.yaml
+    group: arohcp_swift_networking_slo_recording_rules
+    record: swift_router_replicas:configured
+    uses:
+      - kube_deployment_spec_replicas
+  - target: hcps
+    source: observability/alerts/swift-networking-recordingRule-KSM.yaml
+    group: arohcp_swift_networking_slo_recording_rules
+    record: swift_router_replicas:unavailable_sustained
+    uses:
+      - kube_deployment_spec_replicas
+      - kube_deployment_status_replicas_available
+      - swift_router_replicas:configured
+  - target: hcps
+    source: observability/alerts/swift-networking-recordingRule-KSM.yaml
+    group: arohcp_swift_networking_slo_recording_rules
+    record: swift_router_capacity:degraded
+    uses:
+      - swift_router_replicas:configured
+      - swift_router_replicas:unavailable_sustained
+  - target: hcps
+    source: observability/alerts/swift-networking-recordingRule-KSM.yaml
+    group: arohcp_swift_networking_slo_recording_rules
+    record: router:startup_latency:seconds
+    uses:
+      - kube_pod_created
+      - kube_pod_owner
+      - kube_pod_status_phase
+  - target: hcps
+    source: observability/alerts/swift-networking-recordingRule-KSM.yaml
+    group: arohcp_swift_networking_slo_recording_rules
+    record: router:startup_latency:p99
+    uses:
+      - router:startup_latency:seconds
+  - target: hcps
+    source: observability/alerts/swift-networking-recordingRule-KSM.yaml
+    group: arohcp_swift_konnectivity_recording_rules
+    record: konnectivity:stream_errors:rate5m
+    uses:
+      - konnectivity_network_proxy_server_stream_errors_total
+  - target: hcps
+    source: observability/alerts/swift-networking-recordingRule-KSM.yaml
+    group: arohcp_swift_konnectivity_recording_rules
+    record: konnectivity:stream_error_rate:5m
+    uses:
+      - konnectivity_network_proxy_server_stream_errors_total
+      - konnectivity_network_proxy_server_stream_packets_total
+  - target: hcps
+    source: observability/alerts/swift-networking-recordingRule-KSM.yaml
+    group: arohcp_swift_konnectivity_recording_rules
+    record: konnectivity:dial_failure_rate:5m
+    uses:
+      - konnectivity_network_proxy_server_dial_failure_count
+      - konnectivity_network_proxy_server_stream_packets_total
+  - target: hcps
+    source: observability/alerts/mgmt-capacity-prometheusRule.yaml
+    group: mgmt-capacity-rules
+    alert: MgmtClusterHCPCapacityWarning
+    uses:
+      - kube_namespace_labels
+  - target: hcps
+    source: observability/alerts/mgmt-capacity-prometheusRule.yaml
+    group: mgmt-capacity-rules
+    alert: MgmtClusterNodeSwiftNICCapacityZero
+    uses:
+      - kube_node_status_capacity
+  - target: hcps
+    source: observability/alerts/mgmt-capacity-prometheusRule.yaml
+    group: mgmt-capacity-rules
+    alert: MgmtClusterHCPCapacityCritical
+    uses:
+      - kube_namespace_labels
+  - target: hcps
+    source: observability/alerts/mgmt-capacity-prometheusRule.yaml
+    group: mgmt-capacity-rules
+    alert: MgmtAgentCapacityReportingSyncFailing
+    uses:
+      - capacity_reporting_sync_errors_total
+  - target: hcps
+    source: observability/alerts/HCPclusterOperators-prometheusRule.yaml
+    group: hcp-cluster-operators-rules
+    alert: HCPClusterOperatorUnavailable
+    uses:
+      - cluster_operator_conditions
+      - node_collector_zone_size
+  - target: hcps
+    source: observability/alerts/HCPclusterOperators-prometheusRule.yaml
+    group: hcp-cluster-operators-rules
+    alert: HCPClusterOperatorDegraded
+    uses:
+      - cluster_operator_conditions
+      - node_collector_zone_size
+  - target: hcps
+    source: observability/alerts/HCPclusterOperators-prometheusRule.yaml
+    group: hcp-cluster-operators-rules
+    alert: HCPClusterVersionFailing
+    uses:
+      - cluster_operator_conditions
+  - target: hcps
+    source: kube-applier/alerts/kube-applier-prometheusRule.yaml
+    group: kube-applier
+    alert: KubeApplierDesiresMetricNotPresent
+    uses:
+      - kube_applier_desires
+      - kube_applier_health
+  - target: hcps
+    source: kube-applier/alerts/kube-applier-prometheusRule.yaml
+    group: kube-applier
+    alert: KubeApplierApplyFailing
+    uses:
+      - kube_applier_desire_operations_total
+  - target: hcps
+    source: kube-applier/alerts/kube-applier-prometheusRule.yaml
+    group: kube-applier
+    alert: KubeApplierReadFailing
+    uses:
+      - kube_applier_desire_operations_total
+  - target: hcps
+    source: observability/alerts/UserJourneyKubeApiserverAvailabilityMonitor-prometheusRule-KSM.yaml
+    group: rp-userjourney-kas-availability-monitor-rules
+    alert: userJourneyKubeApiserverAvailability1h5m
+    uses:
+      - hostedClusterAPI_kubeapiserver_available:sli_count_1h
+      - hostedClusterAPI_kubeapiserver_available:sli_count_5m
+      - hostedClusterAPI_kubeapiserver_available:sli_sum_1h
+      - hostedClusterAPI_kubeapiserver_available:sli_sum_5m
+  - target: hcps
+    source: observability/alerts/UserJourneyKubeApiserverAvailabilityMonitor-prometheusRule-KSM.yaml
+    group: rp-userjourney-kas-availability-monitor-rules
+    alert: userJourneyKubeApiserverAvailability6h30m
+    uses:
+      - hostedClusterAPI_kubeapiserver_available:sli_count_30m
+      - hostedClusterAPI_kubeapiserver_available:sli_count_6h
+      - hostedClusterAPI_kubeapiserver_available:sli_sum_30m
+      - hostedClusterAPI_kubeapiserver_available:sli_sum_6h
+  - target: hcps
+    source: observability/alerts/UserJourneyKubeApiserverAvailabilityMonitor-prometheusRule-KSM.yaml
+    group: rp-userjourney-kas-availability-monitor-rules
+    alert: userJourneyKubeApiserverAvailability3d6h
+    uses:
+      - hostedClusterAPI_kubeapiserver_available:sli_count_3d
+      - hostedClusterAPI_kubeapiserver_available:sli_count_6h
+      - hostedClusterAPI_kubeapiserver_available:sli_sum_3d
+      - hostedClusterAPI_kubeapiserver_available:sli_sum_6h
+  - target: hcps
+    source: observability/alerts/hypershiftUserJourney-prometheusRule.yaml
+    group: hypershift-cpo-monitor-rules
+    alert: hypershiftCPODown
+    uses:
+      - kube_deployment_spec_replicas
+      - kube_deployment_status_replicas_available
+  - target: hcps
+    source: observability/alerts/backup-slo-hcp-prometheusRule.yaml
+    group: arohcp_backup_slo_availability_alerts
+    alert: userJourneyBackupAvailability6Hourly
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - velero_hcp_backup_last_successful_timestamp
+  - target: hcps
+    source: observability/alerts/backup-slo-hcp-prometheusRule.yaml
+    group: arohcp_backup_slo_availability_alerts
+    alert: userJourneyBackupAvailabilityDaily
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - velero_hcp_backup_last_successful_timestamp
+  - target: hcps
+    source: observability/alerts/backup-slo-hcp-prometheusRule.yaml
+    group: arohcp_backup_slo_availability_alerts
+    alert: userJourneyBackupAvailabilityWeekly
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - velero_hcp_backup_last_successful_timestamp
+  - target: hcps
+    source: observability/alerts/backup-slo-hcp-prometheusRule.yaml
+    group: arohcp_backup_slo_availability_alerts
+    alert: userJourneyBackupNeverSucceeded6Hourly
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - velero_hcp_backup_last_status
+      - velero_hcp_backup_last_successful_timestamp
+  - target: hcps
+    source: observability/alerts/backup-slo-hcp-prometheusRule.yaml
+    group: arohcp_backup_slo_availability_alerts
+    alert: userJourneyBackupNeverSucceededDaily
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - velero_hcp_backup_last_status
+      - velero_hcp_backup_last_successful_timestamp
+  - target: hcps
+    source: observability/alerts/backup-slo-hcp-prometheusRule.yaml
+    group: arohcp_backup_slo_availability_alerts
+    alert: userJourneyBackupNeverSucceededWeekly
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - velero_hcp_backup_last_status
+      - velero_hcp_backup_last_successful_timestamp
+  - target: hcps
+    source: observability/alerts/backup-slo-hcp-prometheusRule.yaml
+    group: arohcp_backup_slo_error_alerts
+    alert: userJourneyBackupErrors
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - velero_hcp_backup_attempt_total
+      - velero_hcp_backup_failure_total
+      - velero_hcp_backup_partial_failure_total
+      - velero_hcp_backup_success_total
+      - velero_hcp_backup_validation_failure_total
+  - target: hcps
+    source: observability/alerts/backup-slo-hcp-prometheusRule.yaml
+    group: arohcp_backup_slo_latency_alerts
+    alert: userJourneyBackupLatency
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - velero_hcp_backup_duration_seconds_bucket
+      - velero_hcp_backup_duration_seconds_count
+  - target: hcps
+    source: observability/alerts/backup-slo-hcp-prometheusRule.yaml
+    group: arohcp_backup_slo_traffic_alerts
+    alert: userJourneyBackupTraffic
+    uses:
+      - velero_hcp_backup_attempt_total
+  - target: hcps
+    source: observability/alerts/backup-slo-hcp-prometheusRule.yaml
+    group: arohcp_backup_slo_gate_health_alerts
+    alert: userJourneyBackupDeletionGaugeAbsent
+    uses:
+      - hostedClusterAPI_available
+      - hostedClusterAPI_deletion_timestamp_seconds
+      - velero_hcp_backup_last_status
+  - target: hcps
+    source: observability/alerts/swift-networking-prometheusRule.yaml
+    group: arohcp_swift_networking_alerts
+    alert: userJourneySwiftRouterAvailability1h5m
+    uses:
+      - swift_router_capacity:degraded
+      - swift_router_replicas:configured
+  - target: hcps
+    source: observability/alerts/swift-networking-prometheusRule.yaml
+    group: arohcp_swift_networking_alerts
+    alert: userJourneySwiftRouterAvailability6h30m
+    uses:
+      - swift_router_capacity:degraded
+      - swift_router_replicas:configured
+  - target: hcps
+    source: observability/alerts/swift-networking-prometheusRule.yaml
+    group: arohcp_swift_networking_alerts
+    alert: userJourneySwiftRouterAvailability3d6h
+    uses:
+      - swift_router_capacity:degraded
+      - swift_router_replicas:configured
+  - target: hcps
+    source: observability/alerts/ingress-availability-slo-prometheusRule.yaml
+    group: arohcp_ingress_availability_slo_alerts
+    alert: userJourneyIngressAvailabilityErrors1h5m
+    uses:
+      - errors:ingress_canary:error_rate_1h
+      - errors:ingress_canary:error_rate_5m
+      - errors:ingress_canary:total_1h
+      - errors:ingress_canary:total_5m
+      - hostedClusterAPI_kubeapiserver_available:live
+  - target: hcps
+    source: observability/alerts/ingress-availability-slo-prometheusRule.yaml
+    group: arohcp_ingress_availability_slo_alerts
+    alert: userJourneyIngressAvailabilityErrors6h30m
+    uses:
+      - errors:ingress_canary:error_rate_30m
+      - errors:ingress_canary:error_rate_6h
+      - errors:ingress_canary:total_30m
+      - errors:ingress_canary:total_6h
+      - hostedClusterAPI_kubeapiserver_available:live
+  - target: hcps
+    source: observability/alerts/ingress-availability-slo-prometheusRule.yaml
+    group: arohcp_ingress_availability_slo_alerts
+    alert: userJourneyIngressAvailabilityErrors3d6h
+    uses:
+      - errors:ingress_canary:error_rate_3d
+      - errors:ingress_canary:error_rate_6h
+      - errors:ingress_canary:total_3d
+      - errors:ingress_canary:total_6h
+      - hostedClusterAPI_kubeapiserver_available:live
+  - target: hcps
+    source: observability/alerts/ingress-availability-slo-prometheusRule.yaml
+    group: arohcp_ingress_canary_liveness_alerts
+    alert: userJourneyIngressCanaryAbsent
+    uses:
+      - hostedClusterAPI_kubeapiserver_available:live
+      - ingress_canary_route_reachable
+  - target: hcps
+    source: observability/alerts/hosted-cluster-deletion-stuck-prometheusRule.yaml
+    group: rp-hosted-cluster-deletion-stuck
+    alert: userJourneyClusterDeletionStuck
+    uses:
+      - hostedClusterAPI_deletion_timestamp_seconds

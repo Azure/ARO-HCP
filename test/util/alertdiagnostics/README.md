@@ -98,3 +98,11 @@ covered by focused tests but do not occur at the extracted boundary in this corp
 The five absence fallbacks are tenant-quota telemetry-presence alerts: `TenantQuotaCollectorUp`,
 `TenantQuotaMetricsStale`, `AzureQuotaMetricsStale`,
 `AzureQuotaLimitMetricsStale`, and `E2EResourceGroupMetricsStale`.
+
+The same corpus test also maintains `testdata/zz_fixture_RuleDependencies.yaml`.
+It records generator-selected alerts and recording rules for the service and HCP
+Azure Monitor workspaces configured in `dev-infrastructure/templates/monitoring.bicep`.
+Each entry points to its authored YAML and lists exact metric selectors from the
+full effective PromQL expression. An open selector means the expression may
+also select other metric names. Upstream bundles, hand-authored Bicep and
+unclassified configurations are outside this inventory.

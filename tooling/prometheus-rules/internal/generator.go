@@ -427,6 +427,59 @@ func (o *Options) Generate() error {
 		}
 	}()
 
+	generatedRules := &bytes.Buffer{}
+	replacementWriter := NewReplacementWriter(generatedRules, o.outputReplacements, o.regexOutputReplacements)
+	hasGeneratedRules := false
+	err = o.visitGroups(func(_ string, group armprometheusrulegroups.PrometheusRuleGroupResource, recording bool) error {
+		hasGeneratedRules = true
+		if recording {
+			return writeRecordingGroups(group, replacementWriter)
+		}
+		return writeAlertGroups(group, replacementWriter)
+	})
+	if err != nil {
+		return err
+	}
+	isAlertingRulesFile := strings.Contains(o.outputBicep, "AlertingRules")
+
+	// Write parameters based on file type. Empty alerting modules need to
+	// suppress severityCeiling because no generated rule references it.
+	if isAlertingRulesFile {
+		severityCeilingSuppression := ""
+		if !hasGeneratedRules {
+			severityCeilingSuppression = "#disable-next-line no-unused-params\n"
+		}
+		if _, err := fmt.Fprintf(output, `#disable-next-line no-unused-params
+param azureMonitoring string
+
+#disable-next-line no-unused-params
+param actionGroups array
+
+@description('The minimum IcM severity level (highest priority) that alerts can fire at. Alerts more critical than this ceiling will be degraded to this value. 0 means no ceiling.')
+%sparam severityCeiling int = 0
+
+#disable-next-line no-unused-params
+param location string = resourceGroup().location
+`, severityCeilingSuppression); err != nil {
+			return err
+		}
+	} else {
+		if _, err := output.Write([]byte(`
+param azureMonitoring string
+
+param location string = resourceGroup().location
+`)); err != nil {
+			return err
+		}
+	}
+
+	_, err = generatedRules.WriteTo(output)
+	return err
+}
+
+// visitGroups supplies the effective rules after the generator has applied its group,
+// alert, namespace and subscription filters, with the original YAML path for diagnostics.
+func (o *Options) visitGroups(visit func(string, armprometheusrulegroups.PrometheusRuleGroupResource, bool) error) error {
 	// Determine if we're generating recording rules or alerting rules based on filename
 	isRecordingRulesFile := strings.Contains(o.outputBicep, "RecordingRules")
 	isAlertingRulesFile := strings.Contains(o.outputBicep, "AlertingRules")
@@ -436,9 +489,6 @@ func (o *Options) Generate() error {
 		return fmt.Errorf("output filename must contain exactly one of 'AlertingRules' or 'RecordingRules' to determine the rule type. Got: %s", o.outputBicep)
 	}
 
-	generatedRules := &bytes.Buffer{}
-	replacementWriter := NewReplacementWriter(generatedRules, o.outputReplacements, o.regexOutputReplacements)
-	hasGeneratedRules := false
 	for _, irf := range o.ruleFiles {
 		if irf.testDependency {
 			continue
@@ -647,52 +697,35 @@ func (o *Options) Generate() error {
 				// Use the file type to determine which function to call
 				// Groups are guaranteed to contain only one type of rule
 
-				if isRecordingRulesFile {
-					if err := writeRecordingGroups(armGroup, replacementWriter); err != nil {
-						return err
-					}
-				} else if isAlertingRulesFile {
-					if err := writeAlertGroups(armGroup, replacementWriter); err != nil {
-						return err
-					}
+				if err := visit(filepath.Join(irf.FolderName, irf.FileBaseName), armGroup, isRecordingRulesFile); err != nil {
+					return err
 				}
-				hasGeneratedRules = true
 			}
 		}
 	}
-	// Write parameters based on file type. Empty alerting modules need to
-	// suppress severityCeiling because no generated rule references it.
-	if isAlertingRulesFile {
-		severityCeilingSuppression := ""
-		if !hasGeneratedRules {
-			severityCeilingSuppression = "#disable-next-line no-unused-params\n"
+
+	return nil
+}
+
+// ConfiguredRule is a generator-selected rule and its effective PromQL expression.
+type ConfiguredRule struct {
+	Source, Group, Alert, Record, Expression string
+}
+
+func (o *Options) ConfiguredRules() ([]ConfiguredRule, error) {
+	var rules []ConfiguredRule
+	replacements := NewReplacementWriter(io.Discard, o.outputReplacements, o.regexOutputReplacements)
+	err := o.visitGroups(func(source string, group armprometheusrulegroups.PrometheusRuleGroupResource, _ bool) error {
+		for _, r := range group.Properties.Rules {
+			rules = append(rules, ConfiguredRule{
+				Source: source, Group: replacements.replace(*group.Name),
+				Alert: replacements.replace(ptr.Deref(r.Alert, "")), Record: replacements.replace(ptr.Deref(r.Record, "")),
+				Expression: replacements.replace(*r.Expression),
+			})
 		}
-		if _, err := fmt.Fprintf(output, `#disable-next-line no-unused-params
-param azureMonitoring string
-
-#disable-next-line no-unused-params
-param actionGroups array
-
-@description('The minimum IcM severity level (highest priority) that alerts can fire at. Alerts more critical than this ceiling will be degraded to this value. 0 means no ceiling.')
-%sparam severityCeiling int = 0
-
-#disable-next-line no-unused-params
-param location string = resourceGroup().location
-`, severityCeilingSuppression); err != nil {
-			return err
-		}
-	} else {
-		if _, err := output.Write([]byte(`
-param azureMonitoring string
-
-param location string = resourceGroup().location
-`)); err != nil {
-			return err
-		}
-	}
-
-	_, err = generatedRules.WriteTo(output)
-	return err
+		return nil
+	})
+	return rules, err
 }
 
 // A note on IcM: the connection between prometheusRuleGroups to IcM via actionGroups is tenuous. Keep the following
