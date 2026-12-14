@@ -764,7 +764,7 @@ mgmt:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus
-        sha: 4713ab71e72b87c9decd9b002e4bfad6523c71f88e8e3bd960582095a76acecd
+        sha: 4fc1422e590a0ad214a59557b18d5f16ce50f655e96073612b9205b13ebee67a
       replicas: 2
       resources:
         limits:
@@ -1145,7 +1145,7 @@ svc:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus
-        sha: 4713ab71e72b87c9decd9b002e4bfad6523c71f88e8e3bd960582095a76acecd
+        sha: 4fc1422e590a0ad214a59557b18d5f16ce50f655e96073612b9205b13ebee67a
       replicas: 2
       resources:
         limits:
