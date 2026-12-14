@@ -149,17 +149,17 @@ tests:
       value: 61667
     - labels: '{cluster="mgmt-1", namespace="ocm-arohcp-test-02", method_name="/v2.KeyManagementService/Status"}'
       value: 0
-# Test 3: P99 Encrypt and Decrypt latency. kas-0 is scraped by two replicas
-# and kas-1 by one, and the pods have different distributions, so counting
-# kas-0 twice would move the quantile.
+# Test 3: P99 Encrypt and Decrypt latency. Both HA Prometheus replicas (r0 and
+# r1) scrape both kube-apiserver pods, so every bucket series appears twice
+# with the same values. The rules sum bucket rates across replicas, which
+# doubles every bucket alike; histogram_quantile works on ratios between
+# buckets, so the result equals the single-replica quantile.
 # Encrypt per minute: kas-0 makes 100 calls, all <= 51.2ms; kas-1 makes 100,
 # 90 <= 51.2ms and 98 <= 102.4ms. Together 190 of 200 are <= 51.2ms and 198
-# <= 102.4ms, so the 99th percentile (rank 198) is 0.1024s. Without dedup it
-# would be 0.096s.
+# <= 102.4ms, so the 99th percentile (rank 198) is 0.1024s.
 # Decrypt per minute: kas-0 makes 100 calls, 50 <= 51.2ms and all <= 102.4ms;
 # kas-1 makes 100, all <= 51.2ms. Rank 198 falls 96% of the way through
-# (51.2ms, 102.4ms]: 0.0512 + 0.0512 * 0.96 = 0.100352s. Without dedup it
-# would be 0.100864s.
+# (51.2ms, 102.4ms]: 0.0512 + 0.0512 * 0.96 = 0.100352s.
 # Status calls are all slower than 204.8ms and must not affect either value.
 # Values are compared in whole microseconds because quantile interpolation
 # leaves platform-dependent floating-point noise in the last digits.
@@ -190,6 +190,14 @@ tests:
     values: "0+100x10"
   - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03", pod="kube-apiserver-1", prometheus_replica="r0", provider_name="azure-a", method_name="/v2.KeyManagementService/Encrypt", grpc_status_code="OK", le="+Inf"}'
     values: "0+100x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03", pod="kube-apiserver-1", prometheus_replica="r1", provider_name="azure-a", method_name="/v2.KeyManagementService/Encrypt", grpc_status_code="OK", le="0.0512"}'
+    values: "0+90x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03", pod="kube-apiserver-1", prometheus_replica="r1", provider_name="azure-a", method_name="/v2.KeyManagementService/Encrypt", grpc_status_code="OK", le="0.1024"}'
+    values: "0+98x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03", pod="kube-apiserver-1", prometheus_replica="r1", provider_name="azure-a", method_name="/v2.KeyManagementService/Encrypt", grpc_status_code="OK", le="0.2048"}'
+    values: "0+100x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03", pod="kube-apiserver-1", prometheus_replica="r1", provider_name="azure-a", method_name="/v2.KeyManagementService/Encrypt", grpc_status_code="OK", le="+Inf"}'
+    values: "0+100x10"
   - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-a", method_name="/v2.KeyManagementService/Decrypt", grpc_status_code="OK", le="0.0512"}'
     values: "0+50x10"
   - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-a", method_name="/v2.KeyManagementService/Decrypt", grpc_status_code="OK", le="0.1024"}'
@@ -213,6 +221,14 @@ tests:
   - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03", pod="kube-apiserver-1", prometheus_replica="r0", provider_name="azure-a", method_name="/v2.KeyManagementService/Decrypt", grpc_status_code="OK", le="0.2048"}'
     values: "0+100x10"
   - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03", pod="kube-apiserver-1", prometheus_replica="r0", provider_name="azure-a", method_name="/v2.KeyManagementService/Decrypt", grpc_status_code="OK", le="+Inf"}'
+    values: "0+100x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03", pod="kube-apiserver-1", prometheus_replica="r1", provider_name="azure-a", method_name="/v2.KeyManagementService/Decrypt", grpc_status_code="OK", le="0.0512"}'
+    values: "0+100x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03", pod="kube-apiserver-1", prometheus_replica="r1", provider_name="azure-a", method_name="/v2.KeyManagementService/Decrypt", grpc_status_code="OK", le="0.1024"}'
+    values: "0+100x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03", pod="kube-apiserver-1", prometheus_replica="r1", provider_name="azure-a", method_name="/v2.KeyManagementService/Decrypt", grpc_status_code="OK", le="0.2048"}'
+    values: "0+100x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03", pod="kube-apiserver-1", prometheus_replica="r1", provider_name="azure-a", method_name="/v2.KeyManagementService/Decrypt", grpc_status_code="OK", le="+Inf"}'
     values: "0+100x10"
   - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK", le="0.0512"}'
     values: "0+0x10"
@@ -242,6 +258,60 @@ tests:
     exp_samples:
     - labels: '{cluster="mgmt-1", namespace="ocm-arohcp-test-03"}'
       value: 100352
+# Test 3b: the replicas' bucket rates are summed before histogram_quantile.
+# The two replicas can see different histograms for the same pod, each
+# internally consistent. Here r0 sees 1 call/s, all <= 51.2ms, while r1 sees
+# 1 call/s in (51.2ms, 102.4ms]. Summed, 1/s is <= 51.2ms and 2/s <= 102.4ms,
+# so rank 1.98 lies 98% of the way through (51.2ms, 102.4ms]:
+# 0.0512 + 0.0512 * 0.98 = 0.101376s. A per-bucket max would combine r0's
+# 51.2ms bucket with r1's larger buckets (1/s in every bucket) and report
+# 0.050688s, as if r1's slower calls had not happened (AROSLSRE-1746).
+- interval: 1m
+  name: "Test 3b: P99 sums bucket rates across HA replicas"
+  input_series:
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03b", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-a", method_name="/v2.KeyManagementService/Encrypt", grpc_status_code="OK", le="0.0512"}'
+    values: "0+60x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03b", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-a", method_name="/v2.KeyManagementService/Encrypt", grpc_status_code="OK", le="0.1024"}'
+    values: "0+60x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03b", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-a", method_name="/v2.KeyManagementService/Encrypt", grpc_status_code="OK", le="0.2048"}'
+    values: "0+60x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03b", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-a", method_name="/v2.KeyManagementService/Encrypt", grpc_status_code="OK", le="+Inf"}'
+    values: "0+60x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03b", pod="kube-apiserver-0", prometheus_replica="r1", provider_name="azure-a", method_name="/v2.KeyManagementService/Encrypt", grpc_status_code="OK", le="0.0512"}'
+    values: "0+0x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03b", pod="kube-apiserver-0", prometheus_replica="r1", provider_name="azure-a", method_name="/v2.KeyManagementService/Encrypt", grpc_status_code="OK", le="0.1024"}'
+    values: "0+60x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03b", pod="kube-apiserver-0", prometheus_replica="r1", provider_name="azure-a", method_name="/v2.KeyManagementService/Encrypt", grpc_status_code="OK", le="0.2048"}'
+    values: "0+60x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03b", pod="kube-apiserver-0", prometheus_replica="r1", provider_name="azure-a", method_name="/v2.KeyManagementService/Encrypt", grpc_status_code="OK", le="+Inf"}'
+    values: "0+60x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03b", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-a", method_name="/v2.KeyManagementService/Decrypt", grpc_status_code="OK", le="0.0512"}'
+    values: "0+60x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03b", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-a", method_name="/v2.KeyManagementService/Decrypt", grpc_status_code="OK", le="0.1024"}'
+    values: "0+60x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03b", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-a", method_name="/v2.KeyManagementService/Decrypt", grpc_status_code="OK", le="0.2048"}'
+    values: "0+60x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03b", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-a", method_name="/v2.KeyManagementService/Decrypt", grpc_status_code="OK", le="+Inf"}'
+    values: "0+60x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03b", pod="kube-apiserver-0", prometheus_replica="r1", provider_name="azure-a", method_name="/v2.KeyManagementService/Decrypt", grpc_status_code="OK", le="0.0512"}'
+    values: "0+0x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03b", pod="kube-apiserver-0", prometheus_replica="r1", provider_name="azure-a", method_name="/v2.KeyManagementService/Decrypt", grpc_status_code="OK", le="0.1024"}'
+    values: "0+60x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03b", pod="kube-apiserver-0", prometheus_replica="r1", provider_name="azure-a", method_name="/v2.KeyManagementService/Decrypt", grpc_status_code="OK", le="0.2048"}'
+    values: "0+60x10"
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{cluster="mgmt-1", namespace="ocm-arohcp-test-03b", pod="kube-apiserver-0", prometheus_replica="r1", provider_name="azure-a", method_name="/v2.KeyManagementService/Decrypt", grpc_status_code="OK", le="+Inf"}'
+    values: "0+60x10"
+  promql_expr_test:
+  - expr: round(kas:kms_encrypt_latency:p99_5m * 1e6)
+    eval_time: 10m
+    exp_samples:
+    - labels: '{cluster="mgmt-1", namespace="ocm-arohcp-test-03b"}'
+      value: 101376
+  - expr: round(kas:kms_decrypt_latency:p99_5m * 1e6)
+    eval_time: 10m
+    exp_samples:
+    - labels: '{cluster="mgmt-1", namespace="ocm-arohcp-test-03b"}'
+      value: 101376
 # Test 4: smallest DEK source cache per hosted control plane namespace.
 - interval: 1m
   name: "Test 4: minimum DEK source cache size"

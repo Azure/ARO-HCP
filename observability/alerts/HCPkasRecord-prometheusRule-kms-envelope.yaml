@@ -19,9 +19,14 @@ spec:
     # enough to scope the source.
     #
     # The management-cluster Prometheus runs HA replicas, so every scraped
-    # series lands once per prometheus_replica. Each rule collapses that label
-    # with max without (prometheus_replica) before aggregating, otherwise
-    # absolute rates would be multiplied by the replica count.
+    # series lands once per prometheus_replica. The _count rate, DEK cache and
+    # Status age rules collapse that label with max without
+    # (prometheus_replica) before aggregating, otherwise absolute rates would
+    # be multiplied by the replica count. The p99 rules instead sum the bucket
+    # rates of all replicas: histogram_quantile works on ratios between
+    # buckets, so the duplicated counts cancel out, while a per-bucket max can
+    # mix buckets from different replicas into an inconsistent histogram and
+    # produce a wrong quantile (AROSLSRE-1746).
     #
     # Operation counts come from the _count series of the KMS gRPC latency
     # histogram. method_name is kept (/v2.KeyManagementService/Status, Encrypt,
@@ -101,18 +106,14 @@ spec:
       expr: |
         histogram_quantile(0.99,
           sum by (namespace, cluster, le) (
-            max without (prometheus_replica) (
-              rate(apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{namespace=~"ocm-.*", method_name="/v2.KeyManagementService/Encrypt"}[5m])
-            )
+            rate(apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{namespace=~"ocm-.*", method_name="/v2.KeyManagementService/Encrypt"}[5m])
           )
         )
     - record: kas:kms_decrypt_latency:p99_5m
       expr: |
         histogram_quantile(0.99,
           sum by (namespace, cluster, le) (
-            max without (prometheus_replica) (
-              rate(apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{namespace=~"ocm-.*", method_name="/v2.KeyManagementService/Decrypt"}[5m])
-            )
+            rate(apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{namespace=~"ocm-.*", method_name="/v2.KeyManagementService/Decrypt"}[5m])
           )
         )
     # Smallest DEK source cache across kube-apiserver pods and providers. The

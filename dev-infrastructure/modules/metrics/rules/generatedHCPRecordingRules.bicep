@@ -248,11 +248,11 @@ resource hcpKasKmsEnvelopeRecordingRules 'Microsoft.AlertsManagement/prometheusR
       }
       {
         record: 'kas:kms_encrypt_latency:p99_5m'
-        expression: 'histogram_quantile(0.99, sum by (namespace, cluster, le, region) (max without (prometheus_replica) (rate(apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{method_name="/v2.KeyManagementService/Encrypt",namespace=~"ocm-.*"}[5m]))))'
+        expression: 'histogram_quantile(0.99, sum by (namespace, cluster, le, region) (rate(apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{method_name="/v2.KeyManagementService/Encrypt",namespace=~"ocm-.*"}[5m])))'
       }
       {
         record: 'kas:kms_decrypt_latency:p99_5m'
-        expression: 'histogram_quantile(0.99, sum by (namespace, cluster, le, region) (max without (prometheus_replica) (rate(apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{method_name="/v2.KeyManagementService/Decrypt",namespace=~"ocm-.*"}[5m]))))'
+        expression: 'histogram_quantile(0.99, sum by (namespace, cluster, le, region) (rate(apiserver_envelope_encryption_kms_operations_latency_seconds_bucket{method_name="/v2.KeyManagementService/Decrypt",namespace=~"ocm-.*"}[5m])))'
       }
       {
         record: 'kas:kms_dek_cache_size:min'
