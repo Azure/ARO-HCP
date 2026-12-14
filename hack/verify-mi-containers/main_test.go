@@ -132,11 +132,18 @@ func TestResourceScopedE2EInvariant(t *testing.T) {
 func TestValidateResourceScopedSpecs(t *testing.T) {
 	t.Parallel()
 
-	valid := resourceScopedSpec{
+	canonical := resourceScopedSpec{
 		file: filepath.Join("test", "e2e", resourceScopedTestFile),
 		line: 37,
 		kind: "It",
 		name: resourceScopedTestName,
+		uses: 1,
+	}
+	nodePoolDES := resourceScopedSpec{
+		file: filepath.Join("test", "e2e", nodePoolDESTestFile),
+		line: 97,
+		kind: "It",
+		name: nodePoolDESTestName,
 		uses: 1,
 	}
 	tests := []struct {
@@ -145,63 +152,54 @@ func TestValidateResourceScopedSpecs(t *testing.T) {
 		wantViolation string
 	}{
 		{
-			name:  "canonical test is accepted",
-			specs: []resourceScopedSpec{valid},
+			name:  "allowlisted tests are accepted",
+			specs: []resourceScopedSpec{canonical, nodePoolDES},
 		},
 		{
-			name:          "missing resource-scoped test is rejected",
+			name:          "missing allowlisted test is rejected",
+			specs:         []resourceScopedSpec{nodePoolDES},
 			wantViolation: "found 0",
 		},
 		{
-			name: "multiple resource-scoped tests are rejected",
+			name: "unauthorized test is rejected",
 			specs: []resourceScopedSpec{
-				valid,
+				canonical,
+				nodePoolDES,
 				{file: "test/e2e/unrelated.go", line: 10, kind: "It", name: "unrelated", uses: 1},
+			},
+			wantViolation: "restricted to the allowlist",
+		},
+		{
+			name: "wrong file is rejected",
+			specs: []resourceScopedSpec{
+				{file: "test/e2e/unrelated.go", line: 10, kind: "It", name: resourceScopedTestName, uses: 1},
+				nodePoolDES,
+			},
+			wantViolation: "restricted to the allowlist",
+		},
+		{
+			name: "duplicate allowlisted test is rejected",
+			specs: []resourceScopedSpec{
+				canonical,
+				canonical,
+				nodePoolDES,
 			},
 			wantViolation: "found 2",
 		},
 		{
-			name: "wrong file is rejected",
-			specs: []resourceScopedSpec{{
-				file: "test/e2e/unrelated.go",
-				line: 10,
-				kind: "It",
-				name: resourceScopedTestName,
-				uses: 1,
-			}},
-			wantViolation: "expected cluster_delete_cx_rg.go",
-		},
-		{
-			name: "wrong spec is rejected",
-			specs: []resourceScopedSpec{{
-				file: filepath.Join("test", "e2e", resourceScopedTestFile),
-				line: 10,
-				kind: "It",
-				name: "unrelated",
-				uses: 1,
-			}},
-			wantViolation: resourceScopedTestName,
-		},
-		{
 			name: "describe table is rejected",
-			specs: []resourceScopedSpec{{
-				file: filepath.Join("test", "e2e", resourceScopedTestFile),
-				line: 10,
-				kind: "DescribeTable",
-				name: resourceScopedTestName,
-				uses: 1,
-			}},
+			specs: []resourceScopedSpec{
+				{file: filepath.Join("test", "e2e", resourceScopedTestFile), line: 10, kind: "DescribeTable", name: resourceScopedTestName, uses: 1},
+				nodePoolDES,
+			},
 			wantViolation: "DescribeTable",
 		},
 		{
-			name: "multiple uses in canonical spec are rejected",
-			specs: []resourceScopedSpec{{
-				file: filepath.Join("test", "e2e", resourceScopedTestFile),
-				line: 10,
-				kind: "It",
-				name: resourceScopedTestName,
-				uses: 2,
-			}},
+			name: "multiple uses in allowlisted spec are rejected",
+			specs: []resourceScopedSpec{
+				{file: filepath.Join("test", "e2e", resourceScopedTestFile), line: 10, kind: "It", name: resourceScopedTestName, uses: 2},
+				nodePoolDES,
+			},
 			wantViolation: "2 times; expected exactly once",
 		},
 	}
@@ -217,8 +215,15 @@ func TestValidateResourceScopedSpecs(t *testing.T) {
 				}
 				return
 			}
-			if len(violations) != 1 || !strings.Contains(violations[0], tc.wantViolation) {
-				t.Fatalf("validateResourceScopedSpecs() = %v, want one violation containing %q", violations, tc.wantViolation)
+			found := false
+			for _, v := range violations {
+				if strings.Contains(v, tc.wantViolation) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("validateResourceScopedSpecs() = %v, want a violation containing %q", violations, tc.wantViolation)
 			}
 		})
 	}
@@ -248,7 +253,7 @@ func register() {
 		t.Fatalf("findResourceScopedSpecsInFile() returned error: %v", err)
 	}
 	violations := validateResourceScopedSpecs(specs)
-	if len(violations) != 1 || !strings.Contains(violations[0], "2 times; expected exactly once") {
+	if !containsViolation(violations, "2 times; expected exactly once") {
 		t.Fatalf("validateResourceScopedSpecs() = %v, want multiple-use violation", violations)
 	}
 }
@@ -276,9 +281,18 @@ func register() {
 		t.Fatalf("findResourceScopedSpecsInFile() returned error: %v", err)
 	}
 	violations := validateResourceScopedSpecs(specs)
-	if len(violations) != 1 || !strings.Contains(violations[0], "DescribeTable") {
+	if !containsViolation(violations, "DescribeTable") {
 		t.Fatalf("validateResourceScopedSpecs() = %v, want DescribeTable violation", violations)
 	}
+}
+
+func containsViolation(violations []string, substr string) bool {
+	for _, v := range violations {
+		if strings.Contains(v, substr) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestFormatViolations(t *testing.T) {
