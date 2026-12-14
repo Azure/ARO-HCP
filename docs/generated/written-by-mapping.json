@@ -669,6 +669,9 @@
       ]
     },
     "ServiceProviderClusterSpecVersion": {
+      "AcceptedMinorVersion": [
+        "AcceptControlPlaneMinorVersion"
+      ],
       "DesiredVersion": [
         "Forced Cluster Desired Version Assignment",
         "InitialNormalClusterDesiredVersion",
@@ -745,6 +748,17 @@
     "ServiceProviderNodePoolActiveVersion": {
       "Version": [
         "NodePoolActiveVersions"
+      ]
+    },
+    "ServiceProviderNodePoolStatus": {
+      "Validations": [
+        "NodePoolValidationAzureNodePoolAvailabilityZoneValidation",
+        "NodePoolValidationAzureNodePoolDiskEncryptionSetPermissionsValidation",
+        "NodePoolValidationAzureNodePoolEncryptionAtHostValidation",
+        "NodePoolValidationAzureNodePoolNSGBasedRequiredConnectivityValidation",
+        "NodePoolValidationAzureNodePoolPremiumOSDiskValidation",
+        "NodePoolValidationAzureNodePoolVMQuotaValidation",
+        "NodePoolValidationAzureVMSizeSupportsEphemeralOSDiskValidation"
       ]
     },
     "ServiceProviderNodePoolStatusVersion": {
