@@ -103,6 +103,7 @@ type ServiceProviderNodePoolStatus struct {
 	// A Condition Status of True means that the validation passed successfully, and a Condition Status of False means that the validation failed.
 	// The Condition Reason and Message are used to provide more details about the validation status.
 	// The Condition LastTransitionTime is used to track the last time the validation transitioned from one status to another.
+	// Written by: NodePoolValidationAzureNodePoolAvailabilityZoneValidation, NodePoolValidationAzureNodePoolDiskEncryptionSetPermissionsValidation, NodePoolValidationAzureNodePoolEncryptionAtHostValidation, NodePoolValidationAzureNodePoolNSGBasedRequiredConnectivityValidation, NodePoolValidationAzureNodePoolPremiumOSDiskValidation, NodePoolValidationAzureNodePoolVMQuotaValidation, NodePoolValidationAzureVMSizeSupportsEphemeralOSDiskValidation
 	Validations []metav1.Condition `json:"validations,omitempty"`
 }
 
