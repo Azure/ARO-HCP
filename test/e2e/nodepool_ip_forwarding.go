@@ -27,6 +27,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v5"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v6"
 
 	hcpsdk20261001 "github.com/Azure/ARO-HCP/test/sdk/v20261001/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20270201 "github.com/Azure/ARO-HCP/test/sdk/v20270201/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
@@ -161,26 +163,13 @@ var _ = Describe("Nodepool IP Forwarding", func() {
 			kubeClient, err := kubernetes.NewForConfig(adminRESTConfig)
 			Expect(err).NotTo(HaveOccurred(), "failed to create kubernetes client from admin REST config")
 
-			nodeList, err := kubeClient.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
-			Expect(err).NotTo(HaveOccurred(), "failed to list nodes in cluster %q", customerClusterName)
-
-			poolNodes, err := framework.SelectNodesBelongingToNodePool(nodeList.Items, customerNodePoolName)
-			Expect(err).NotTo(HaveOccurred(), "failed to select nodes for node pool %q", customerNodePoolName)
-			Expect(poolNodes).NotTo(BeEmpty(), "expected at least one node for node pool %q", customerNodePoolName)
-
 			computeFactory := tc.GetARMComputeClientFactoryOrDie(ctx)
 			networkFactory, err := tc.GetARMNetworkClientFactory(ctx)
 			Expect(err).NotTo(HaveOccurred(), "failed to get ARM network client factory")
 
 			By("verifying each node's primary Azure NIC has enableIPForwarding=true")
-			for i := range poolNodes {
-				node := &poolNodes[i]
-				nic, err := framework.ResolveNodePrimaryNIC(ctx, computeFactory, networkFactory, node)
-				Expect(err).NotTo(HaveOccurred(), "failed to resolve primary network interface for node %s", node.Name)
-				Expect(nic.Properties).ToNot(BeNil(), "network interface for node %s has no properties", node.Name)
-				Expect(nic.Properties.EnableIPForwarding).ToNot(BeNil(), "network interface for node %s has no EnableIPForwarding value", node.Name)
-				Expect(*nic.Properties.EnableIPForwarding).To(BeTrue(), "expected network interface for node %s to have IP forwarding enabled", node.Name)
-			}
+			verifyNodePoolNICsIPForwarding(ctx, kubeClient, computeFactory, networkFactory,
+				customerClusterName, customerNodePoolName, true, framework.NodePoolCreationTimeout)
 
 			nodePoolsClient := tc.Get20270201ClientFactoryOrDie(ctx).NewNodePoolsClient()
 
@@ -266,20 +255,48 @@ var _ = Describe("Nodepool IP Forwarding", func() {
 			)
 
 			By("verifying the defaulted node pool's node(s) have the restrictive (non-forwarding) Azure NIC setting")
-			defaultNodeList, err := kubeClient.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
-			Expect(err).NotTo(HaveOccurred(), "failed to list nodes in cluster %q", customerClusterName)
-
-			defaultPoolNodes, err := framework.SelectNodesBelongingToNodePool(defaultNodeList.Items, defaultNodePoolName)
-			Expect(err).NotTo(HaveOccurred(), "failed to select nodes for node pool %q", defaultNodePoolName)
-			Expect(defaultPoolNodes).NotTo(BeEmpty(), "expected at least one node for node pool %q", defaultNodePoolName)
-
-			for i := range defaultPoolNodes {
-				node := &defaultPoolNodes[i]
-				nic, err := framework.ResolveNodePrimaryNIC(ctx, computeFactory, networkFactory, node)
-				Expect(err).NotTo(HaveOccurred(), "failed to resolve primary network interface for node %s", node.Name)
-				Expect(nic.Properties).ToNot(BeNil(), "network interface for node %s has no properties", node.Name)
-				Expect(nic.Properties.EnableIPForwarding).ToNot(BeNil(), "network interface for node %s has no EnableIPForwarding value", node.Name)
-				Expect(*nic.Properties.EnableIPForwarding).To(BeFalse(), "expected network interface for node %s to have IP forwarding disabled by default", node.Name)
-			}
+			verifyNodePoolNICsIPForwarding(ctx, kubeClient, computeFactory, networkFactory,
+				customerClusterName, defaultNodePoolName, false, framework.NodePoolCreationTimeout)
 		})
 })
+
+// verifyNodePoolNICsIPForwarding polls until every node backing nodePoolName has a primary
+// Azure NIC whose EnableIPForwarding equals want, failing after timeout. It re-lists nodes and
+// re-resolves NICs each iteration because the node-readiness and NIC-configuration reconcile
+// paths converge independently. Logs only when the observed aggregate state changes.
+func verifyNodePoolNICsIPForwarding(ctx context.Context, kubeClient kubernetes.Interface, computeFactory *armcompute.ClientFactory, networkFactory *armnetwork.ClientFactory, clusterName, nodePoolName string, want bool, timeout time.Duration) {
+	GinkgoHelper()
+	var lastState string
+	Eventually(func(g Gomega) {
+		nodeList, err := kubeClient.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+		g.Expect(err).NotTo(HaveOccurred(), "failed to list nodes in cluster %q", clusterName)
+
+		poolNodes, err := framework.SelectNodesBelongingToNodePool(nodeList.Items, nodePoolName)
+		g.Expect(err).NotTo(HaveOccurred(), "failed to select nodes for node pool %q", nodePoolName)
+		g.Expect(poolNodes).NotTo(BeEmpty(), "expected at least one node for node pool %q", nodePoolName)
+
+		observed := make([]string, 0, len(poolNodes))
+		values := make([]bool, 0, len(poolNodes))
+		names := make([]string, 0, len(poolNodes))
+		for i := range poolNodes {
+			node := &poolNodes[i]
+			nic, err := framework.ResolveNodePrimaryNIC(ctx, computeFactory, networkFactory, node)
+			g.Expect(err).NotTo(HaveOccurred(), "failed to resolve primary network interface for node %s", node.Name)
+			g.Expect(nic.Properties).ToNot(BeNil(), "network interface for node %s has no properties", node.Name)
+			g.Expect(nic.Properties.EnableIPForwarding).ToNot(BeNil(), "network interface for node %s has no EnableIPForwarding value", node.Name)
+			observed = append(observed, fmt.Sprintf("%s=%t", node.Name, *nic.Properties.EnableIPForwarding))
+			values = append(values, *nic.Properties.EnableIPForwarding)
+			names = append(names, node.Name)
+		}
+
+		// Delta-only logging: emit only when the observed aggregate state changes between polls.
+		if state := strings.Join(observed, ","); state != lastState {
+			GinkgoLogr.Info("observed node pool NIC IP forwarding state", "nodePool", nodePoolName, "want", want, "observed", state)
+			lastState = state
+		}
+
+		for i := range values {
+			g.Expect(values[i]).To(Equal(want), "expected network interface for node %s to have IP forwarding set to %t", names[i], want)
+		}
+	}, timeout, 15*time.Second).Should(Succeed(), "node pool %q NICs never converged to EnableIPForwarding=%t", nodePoolName, want)
+}

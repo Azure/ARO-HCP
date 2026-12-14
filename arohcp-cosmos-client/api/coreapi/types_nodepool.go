@@ -201,6 +201,7 @@ type NodePoolPlatformProfile struct {
 	// * It is optional during creation and immutable
 	AvailabilityZone string `json:"availabilityZone,omitempty"`
 	// IPForwarding controls Azure NIC source/destination address checking. Optional, immutable.
+	// Written by: Frontend PUT NodePool (Create)
 	IPForwarding metadataapi.IPForwarding `json:"ipForwarding,omitempty"`
 }
 
