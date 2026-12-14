@@ -451,6 +451,10 @@ global:
     repository: billing
     rg: placeholder
     subscriptionKey: hcp-billng-dev
+  globalMSIFederatedCredential:
+    enabled: false
+    issuer: ""
+    subject: ""
   globalMSIName: global-rollout-identity
   groupQuota:
     displayName: empty-sentinel

@@ -2,6 +2,9 @@ using '../templates/global-infra.bicep'
 
 param location = '{{ .global.region }}'
 param globalMSIName = '{{ .global.globalMSIName }}'
+param globalMSIFederatedCredentialEnabled = {{ .global.globalMSIFederatedCredential.enabled }}
+param globalMSIFederatedCredentialIssuer = '{{ .global.globalMSIFederatedCredential.issuer }}'
+param globalMSIFederatedCredentialSubject = '{{ .global.globalMSIFederatedCredential.subject }}'
 param cxParentZoneName = '{{ .dns.cxParentZoneName }}'
 param svcParentZoneName = '{{ .dns.svcParentZoneName }}'
 //  SafeDnsIntApplication object ID use to delegate child DNS

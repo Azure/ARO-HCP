@@ -45,6 +45,15 @@ param globalRegion = '{{ .global.region }}'
 param regionalRegion = '{{ .region }}'
 ```
 
+### Global MSI federation
+
+The global infrastructure template can create a `global-msi-federated-credential`
+credential on `global.globalMSIName`. Opt in by setting
+`global.globalMSIFederatedCredential.enabled` to `true` and providing its `issuer`
+and `subject`. The audience is `api://AzureADTokenExchange`. Federation is disabled
+by default; environment-specific values belong in the private SDP configuration
+overlay after the updated templates and schema have been imported.
+
 ## Deploying Bicep templates
 
 In ARO HCP, we deploy Bicep templates via [pipeline](pipeline-concept.md) files by supporting a dedicated step type for ARM/Bicep deployments.
