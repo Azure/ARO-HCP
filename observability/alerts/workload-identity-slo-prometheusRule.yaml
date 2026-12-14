@@ -28,7 +28,7 @@ spec:
       component: slo
     rules:
     # ----------------------------------------
-    # 7 days or less left (Sev 4 until orphan cleanup, ARO-30512)
+    # 7 days or less left (Sev 4 pending customer-blocked filtering rollout, ARO-30512)
     # ----------------------------------------
     - alert: userJourneyWorkloadIdentitySaturationCredentialExpiry
       expr: |
