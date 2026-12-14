@@ -6,6 +6,15 @@ param location string
 @description('The global msi name')
 param globalMSIName string
 
+@description('Whether to create a federated identity credential for the global MSI')
+param globalMSIFederatedCredentialEnabled bool = false
+
+@description('Issuer of the global MSI federated identity credential')
+param globalMSIFederatedCredentialIssuer string = ''
+
+@description('Subject of the global MSI federated identity credential')
+param globalMSIFederatedCredentialSubject string = ''
+
 @description('Name of the keyvault where the pull secret is stored')
 param keyVaultName string
 
@@ -92,6 +101,18 @@ param genevaActionsPrincipalId string
 resource globalMSI 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: globalMSIName
   location: location
+}
+
+resource globalMSIFederatedCredential 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials@2023-01-31' = if (globalMSIFederatedCredentialEnabled) {
+  parent: globalMSI
+  name: 'global-msi-federated-credential'
+  properties: {
+    audiences: [
+      'api://AzureADTokenExchange'
+    ]
+    issuer: globalMSIFederatedCredentialIssuer
+    subject: globalMSIFederatedCredentialSubject
+  }
 }
 
 //   G L O B A L    K V

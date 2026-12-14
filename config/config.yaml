@@ -82,6 +82,10 @@ defaults:
       repository: billing
       subscriptionKey: "hcp-billng-{{ .ctx.environment }}"
     globalMSIName: global-ev2-identity
+    globalMSIFederatedCredential:
+      enabled: false
+      issuer: ""
+      subject: ""
     nsp:
       name: nsp-global
       accessMode: 'Learning'
