@@ -88,6 +88,8 @@ func newHostedClusterReleaseImagesManagementTestSPC(desiredVersion *semver.Versi
 	}
 	if desiredVersion != nil {
 		spc.Spec.ControlPlaneVersion.DesiredVersion = desiredVersion
+		acceptedMinor := fmt.Sprintf("%d.%d", desiredVersion.Major, desiredVersion.Minor)
+		spc.Spec.ControlPlaneVersion.AcceptedMinorVersion = &acceptedMinor
 	}
 	return spc
 }
@@ -175,6 +177,7 @@ func TestHostedClusterReleaseImagesManagementSyncer_SetsReleaseImageInBand(t *te
 	stored, err := mockDB.ServiceProviderClusters(testSubscriptionID, testResourceGroupName, testClusterName).Get(ctx, "default")
 	require.NoError(t, err)
 	require.NotNil(t, stored.Spec.DesiredHostedCluster, "DesiredHostedCluster must be populated after in-band sync")
+	assert.Equal(t, "stable-4.19", stored.Spec.DesiredHostedCluster.Spec.Channel)
 	assert.Equal(t, "quay.io/openshift-release-dev/ocp-release@sha256:inband1234567890abcdef1234567890abcdef1234567890abcdef1234567890ab",
 		stored.Spec.DesiredHostedCluster.Spec.Release.Image)
 	assert.Nil(t, stored.Spec.DesiredHostedCluster.Spec.ControlPlaneRelease, "in-band must clear controlPlaneRelease")
@@ -550,6 +553,7 @@ func TestHostedClusterReleaseImagesManagementSyncer_NightlyRemapsDigestToACR(t *
 	stored, err := mockDB.ServiceProviderClusters(testSubscriptionID, testResourceGroupName, testClusterName).Get(ctx, "default")
 	require.NoError(t, err)
 	require.NotNil(t, stored.Spec.DesiredHostedCluster, "nightly DesiredHostedCluster must be populated")
+	assert.Empty(t, stored.Spec.DesiredHostedCluster.Spec.Channel)
 	assert.Equal(t, expectedMirroredImage, stored.Spec.DesiredHostedCluster.Spec.Release.Image,
 		"nightly release image must retain digest under configured ACR repository")
 	assert.Nil(t, stored.Spec.DesiredHostedCluster.Spec.ControlPlaneRelease, "nightly in-band must clear controlPlaneRelease")
@@ -675,3 +679,44 @@ func TestHostedClusterReleaseImagesManagementSyncer_NightlyMalformedImageErrorsW
 
 // Silence unused import if helpers change signature.
 var _ = fleetlistertesting.SliceControlPlaneVersionRolloutLister{}
+
+func TestHostedClusterReleaseImagesManagementSyncer_PreservesReleaseWhileAcceptancePending(t *testing.T) {
+	for _, acceptedMinor := range []string{"", "4.19"} {
+		t.Run("accepted="+acceptedMinor, func(t *testing.T) {
+			ctx := t.Context()
+			db := corecosmosstoragetesting.NewMockResourcesDBClient()
+			desired := semver.MustParse("4.20.1")
+			cluster := newHostedClusterReleaseImagesManagementTestCluster("stable", "4.20")
+			spc := newHostedClusterReleaseImagesManagementTestSPC(&desired)
+			spc.Spec.ControlPlaneVersion.AcceptedMinorVersion = nil
+			if len(acceptedMinor) > 0 {
+				spc.Spec.ControlPlaneVersion.AcceptedMinorVersion = &acceptedMinor
+			}
+			spc.Spec.DesiredHostedCluster = &hsv1beta1.HostedCluster{}
+			spc.Spec.DesiredHostedCluster.Spec.Channel = "stable-4.19"
+			spc.Spec.DesiredHostedCluster.Spec.Release.Image = "previous-release"
+			spc.Spec.DesiredHostedCluster.Spec.ControlPlaneRelease = &hsv1beta1.Release{Image: "previous-control-plane-release"}
+			spc.Spec.DesiredHostedCluster.SetAnnotations(map[string]string{
+				hsv1beta1.ForceUpgradeToAnnotation: "previous-control-plane-release",
+			})
+
+			_, err := db.HCPClusters(testSubscriptionID, testResourceGroupName).Create(ctx, cluster, nil)
+			require.NoError(t, err)
+			clusters := db.ServiceProviderClusters(testSubscriptionID, testResourceGroupName, testClusterName)
+			initial, err := clusters.Create(ctx, spc, nil)
+			require.NoError(t, err)
+
+			syncer := &hostedClusterReleaseImagesManagementSyncer{
+				resourcesDBClient:            db,
+				clusterLister:                &corelistertesting.DBClusterLister{ResourcesDBClient: db},
+				serviceProviderClusterLister: &corelistertesting.DBServiceProviderClusterLister{ResourcesDBClient: db},
+				cincinnatiClientCache:        cincinnati.NewMockClientCache(gomock.NewController(t)),
+			}
+			require.NoError(t, syncer.SyncOnce(ctx, hostedClusterReleaseImagesManagementTestKey))
+			current, err := clusters.Get(ctx, "default")
+			require.NoError(t, err)
+			assert.Equal(t, initial.Spec.DesiredHostedCluster, current.Spec.DesiredHostedCluster)
+			assert.Equal(t, initial.CosmosETag, current.CosmosETag)
+		})
+	}
+}

@@ -16,6 +16,8 @@ prow:
     org: "{{ .opstool.tenantQuota.prow.repository.org }}"
     name: "{{ .opstool.tenantQuota.prow.repository.name }}"
   excludeJobs: "{{ .opstool.tenantQuota.prow.excludeJobs }}"
+  trackedJobs: "{{ .opstool.tenantQuota.prow.trackedJobs }}"
+  gcsBucket: "{{ .opstool.tenantQuota.prow.gcsBucket }}"
 ciJobOutcomes:
   enabled: {{ .opstool.tenantQuota.ciJobOutcomes.enabled }}
   clusterURI: "{{ .opstool.tenantQuota.ciJobOutcomes.clusterURI }}"

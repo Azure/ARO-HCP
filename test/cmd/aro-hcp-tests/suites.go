@@ -28,10 +28,6 @@ func fastTestsOnly(query string) string {
 	return fmt.Sprintf("(%s) && !labels.exists(l, l==\"%s\")", query, labels.Slow[0])
 }
 
-func slowTestsOnly(query string) string {
-	return fmt.Sprintf("(%s) && labels.exists(l, l==\"%s\")", query, labels.Slow[0])
-}
-
 func hypershiftPresubmitTestsOnly(query string) string {
 	return fmt.Sprintf("(%s) && labels.exists(l, l==\"%s\")", query, labels.HypershiftPresubmit[0])
 }
@@ -49,32 +45,10 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 	integrationQuery := fmt.Sprintf(`labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.RequireNothing[0], labels.DevelopmentOnly[0], labels.StageAndProdOnly[0], labels.HypershiftPresubmit[0], labels.ExpectFailureLabelPrefix)
 	integrationTestTimeout := 150 * time.Minute
 	ext.AddSuite(e.Suite{
-		Name: "integration/parallel",
-		Qualifiers: []string{
-			fastTestsOnly(integrationQuery),
-		},
-		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
-		// Ordinary suites opt in to the acquired lease count unless the user overrides it.
-		Parallelism:   workers.resolve(24, true),
-		TestTimeout:   &integrationTestTimeout,
-		ResourcePools: miPools,
-	})
-
-	ext.AddSuite(e.Suite{
-		Name: "integration/parallel/slow",
-		Qualifiers: []string{
-			slowTestsOnly(integrationQuery),
-		},
-		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
-		// Ordinary suites opt in to the acquired lease count unless the user overrides it.
-		Parallelism:   workers.resolve(24, true),
-		TestTimeout:   &integrationTestTimeout,
-		ResourcePools: miPools,
-	})
-	ext.AddSuite(e.Suite{
-		Name:       "integration/parallel/all",
+		Name:       "integration/parallel",
 		Qualifiers: []string{integrationQuery},
-		// Keep the same resource limits as the existing Integration suites.
+		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
+		// Ordinary suites opt in to the acquired lease count unless the user overrides it.
 		Parallelism:   workers.resolve(24, true),
 		TestTimeout:   &integrationTestTimeout,
 		ResourcePools: miPools,
@@ -83,76 +57,31 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 	stageQuery := fmt.Sprintf(`labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.RequireNothing[0], labels.IntegrationOnly[0], labels.DevelopmentOnly[0], labels.HypershiftPresubmit[0], labels.ExpectFailureLabelPrefix)
 	stageTestTimeout := 150 * time.Minute
 	ext.AddSuite(e.Suite{
-		Name: "stage/parallel",
-		Qualifiers: []string{
-			fastTestsOnly(stageQuery),
-		},
-		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
-		// Ordinary suites opt in to the acquired lease count unless the user overrides it.
-		Parallelism:   workers.resolve(34, true),
-		TestTimeout:   &stageTestTimeout,
-		ResourcePools: miPools,
-	})
-	ext.AddSuite(e.Suite{
-		Name: "stage/parallel/slow",
-		Qualifiers: []string{
-			slowTestsOnly(stageQuery),
-		},
-		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
-		// Ordinary suites opt in to the acquired lease count unless the user overrides it.
-		Parallelism:   workers.resolve(34, true),
-		TestTimeout:   &stageTestTimeout,
-		ResourcePools: miPools,
-	})
-	ext.AddSuite(e.Suite{
-		Name:       "stage/parallel/all",
+		Name:       "stage/parallel",
 		Qualifiers: []string{stageQuery},
-		// Keep the same resource limits as the existing Stage suites.
+		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
+		// Ordinary suites opt in to the acquired lease count unless the user overrides it.
 		Parallelism:   workers.resolve(34, true),
 		TestTimeout:   &stageTestTimeout,
 		ResourcePools: miPools,
 	})
-
 	prodQuery := fmt.Sprintf(`labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.RequireNothing[0], labels.IntegrationOnly[0], labels.DevelopmentOnly[0], labels.HypershiftPresubmit[0], labels.ExpectFailureLabelPrefix)
 	prodTestTimeout := 150 * time.Minute
 	ext.AddSuite(e.Suite{
-		Name: "prod/parallel",
-		Qualifiers: []string{
-			fastTestsOnly(prodQuery),
-		},
-		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
-		// Ordinary suites opt in to the acquired lease count unless the user overrides it.
-		Parallelism:   workers.resolve(19, true),
-		TestTimeout:   &prodTestTimeout,
-		ResourcePools: miPools,
-	})
-	ext.AddSuite(e.Suite{
-		Name: "prod/parallel/slow",
-		Qualifiers: []string{
-			slowTestsOnly(prodQuery),
-		},
-		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
-		// Ordinary suites opt in to the acquired lease count unless the user overrides it.
-		Parallelism:   workers.resolve(19, true),
-		TestTimeout:   &prodTestTimeout,
-		ResourcePools: miPools,
-	})
-	ext.AddSuite(e.Suite{
-		Name:       "prod/parallel/all",
+		Name:       "prod/parallel",
 		Qualifiers: []string{prodQuery},
-		// Keep the same resource limits as the existing Prod suites.
+		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
+		// Ordinary suites opt in to the acquired lease count unless the user overrides it.
 		Parallelism:   workers.resolve(19, true),
 		TestTimeout:   &prodTestTimeout,
 		ResourcePools: miPools,
 	})
-
 	ext.AddSuite(e.Suite{
 		Name: "dev-cd-check/parallel",
 		Qualifiers: []string{
-			// Subset of E2E tests to be executed as a final step during ARO
-			// HCP Continous Deployment GitHub Action Workflow.
-			// TODO: revisit labels to tweak which tests to select here
-			fastTestsOnly(fmt.Sprintf(`labels.exists(l, l=="%s" ) && labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.AroRpApiCompatible[0], labels.Positive[0], labels.ExpectFailureLabelPrefix)),
+			// Every DEV test the continuous-deployment check can run, slow ones
+			// included, matching what the persistent environments select.
+			fmt.Sprintf(`labels.exists(l, l=="%s" ) && labels.exists(l, l=="%s") && !labels.exists(l, l.startsWith("%s"))`, labels.AroRpApiCompatible[0], labels.Positive[0], labels.ExpectFailureLabelPrefix),
 		},
 		// Only an explicit user override replaces this specialized default.
 		Parallelism:   workers.resolve(20, false),
@@ -174,16 +103,17 @@ func registerSuites(ext *e.Extension, miPools map[string]int, upgradeInPlaceCoun
 
 	rpApiCompatTestTimeout := 150 * time.Minute
 	ext.AddSuite(e.Suite{
-		Name:       "rp-api-compat-all/parallel",
-		Qualifiers: []string{fastTestsOnly(rpApiCompatBaseQualifier)},
-		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
+		Name:       "dev/parallel",
+		Qualifiers: []string{rpApiCompatBaseQualifier},
+		// The DEV environment suite: every spec that works against the ARO HCP RP,
+		// slow and negative ones included, named like the other environments.
 		Parallelism:   workers.resolve(24, true),
 		TestTimeout:   &rpApiCompatTestTimeout,
 		ResourcePools: miPools,
 	})
 	ext.AddSuite(e.Suite{
-		Name:       "rp-api-compat-all/parallel/slow",
-		Qualifiers: []string{slowTestsOnly(rpApiCompatBaseQualifier)},
+		Name:       "rp-api-compat-all/parallel",
+		Qualifiers: []string{fastTestsOnly(rpApiCompatBaseQualifier)},
 		// The resource-aware scheduler caps concurrent MI container usage via ResourcePools.
 		Parallelism:   workers.resolve(24, true),
 		TestTimeout:   &rpApiCompatTestTimeout,

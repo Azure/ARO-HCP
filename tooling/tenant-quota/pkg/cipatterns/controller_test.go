@@ -397,17 +397,7 @@ func TestReconcileCancellationAndInitializationRetryJoin(t *testing.T) {
 	require.True(t, closed.Load())
 }
 
-func TestCacheBoundsAndMetricsRegistration(t *testing.T) {
-	now := time.Now()
-	cache := newSubmissionCache(2, time.Minute)
-	cache.add("a", now)
-	cache.add("b", now)
-	require.True(t, cache.contains("a", now))
-	cache.add("c", now)
-	require.False(t, cache.contains("b", now))
-	require.True(t, cache.contains("a", now))
-	require.False(t, cache.contains("a", now.Add(time.Minute)))
-	require.LessOrEqual(t, len(cache.entries), 2)
+func TestMetricsRegistrationRejectsDuplicates(t *testing.T) {
 	c := newTestController(t)
 	registry := prometheus.NewRegistry()
 	require.NoError(t, c.RegisterMetrics(registry))

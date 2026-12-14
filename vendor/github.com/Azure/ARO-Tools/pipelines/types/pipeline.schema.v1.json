@@ -145,7 +145,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 34,
-      "pattern": "[a-zA-Z0-9\\-]{1,34}"
+      "pattern": "^[a-zA-Z0-9\\-]{1,34}$"
     },
     "input": {
       "type": "object",
@@ -1779,6 +1779,55 @@
         "name"
       ]
     },
+    "kustoScriptCleanupStep": {
+      "unevaluatedProperties": false,
+      "allOf": [
+        {
+          "$ref": "#/definitions/stepMeta"
+        },
+        {
+          "properties": {
+            "action": {
+              "const": "KustoScriptCleanup"
+            },
+            "clusterName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "databaseName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "scripts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "enabled": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timeout": {
+              "$ref": "#/definitions/durationString"
+            },
+            "identityFrom": {
+              "$ref": "#/definitions/input"
+            }
+          },
+          "required": [
+            "clusterName",
+            "databaseName",
+            "scripts",
+            "enabled",
+            "identityFrom"
+          ]
+        }
+      ]
+    },
     "kustoEntityGroupsStep": {
       "unevaluatedProperties": false,
       "allOf": [
@@ -1838,7 +1887,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 12,
-            "pattern": "[a-zA-Z0-9\\-]{1,12}"
+            "pattern": "^[a-zA-Z0-9\\-]{1,12}$"
           },
           "resourceGroup": {
             "type": "string",
@@ -2314,6 +2363,22 @@
                   },
                   "then": {
                     "$ref": "#/definitions/kustoEntityGroupsStep"
+                  }
+                },
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "KustoScriptCleanup"
+                      }
+                    },
+                    "required": [
+                      "action"
+                    ]
+                  },
+                  "then": {
+                    "$ref": "#/definitions/kustoScriptCleanupStep"
                   }
                 }
               ],

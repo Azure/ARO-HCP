@@ -289,3 +289,75 @@ func TestExtractNodePoolName(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckNodePoolOSImages(t *testing.T) {
+	node := func(name, osImage string) corev1.Node {
+		return corev1.Node{
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Status:     corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{OSImage: osImage}},
+		}
+	}
+
+	tests := []struct {
+		name         string
+		expected     string
+		nodes        []corev1.Node
+		wantContains []string
+		wantErr      bool
+	}{
+		{
+			name:     "all nodes match the expected major",
+			expected: "10",
+			nodes: []corev1.Node{
+				node("n1", "Red Hat Enterprise Linux CoreOS 10.2.20260724-0 (Coughlan)"),
+				node("n2", "Red Hat Enterprise Linux CoreOS 10.2.20260724-0 (Coughlan)"),
+			},
+		},
+		{
+			name:     "a RHEL 9 node in a RHEL 10 pool is rejected and named",
+			expected: "10",
+			nodes: []corev1.Node{
+				node("good", "Red Hat Enterprise Linux CoreOS 10.2.20260724-0 (Coughlan)"),
+				node("bad", "Red Hat Enterprise Linux CoreOS 9.8.20260428-0 (Plow)"),
+			},
+			wantErr:      true,
+			wantContains: []string{"bad", "RHEL major=9", "expected=10"},
+		},
+		{
+			name:     "an unparsable osImage is rejected, not treated as a match",
+			expected: "9",
+			nodes: []corev1.Node{
+				node("odd", "Ubuntu 22.04.3 LTS"),
+			},
+			wantErr:      true,
+			wantContains: []string{"odd", "could not parse RHEL version"},
+		},
+		{
+			name:     "every offending node is reported",
+			expected: "9",
+			nodes: []corev1.Node{
+				node("a", "Red Hat Enterprise Linux CoreOS 10.2.20260724-0 (Coughlan)"),
+				node("b", "Red Hat Enterprise Linux CoreOS 10.2.20260724-0 (Coughlan)"),
+			},
+			wantErr:      true,
+			wantContains: []string{"a (", "b ("},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkNodePoolOSImages("pool", tt.expected, tt.nodes)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("checkNodePoolOSImages() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err == nil {
+				return
+			}
+			for _, want := range tt.wantContains {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err.Error(), want)
+				}
+			}
+		})
+	}
+}

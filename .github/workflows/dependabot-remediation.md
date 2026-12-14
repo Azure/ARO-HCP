@@ -73,19 +73,21 @@ steps:
     with:
       persist-credentials: false
   - name: Set up Go from go.work
-    uses: actions/setup-go@v7.0.0
+    uses: actions/setup-go@v7.1.0
     with:
       go-version-file: go.work
       check-latest: true          # install the newest patch of the go.work-declared Go version instead of a possibly-older cached toolchain, so the agent's `make all-tidy` output is reproducible and the PR passes the go-modules check
   - name: Set up Node
-    uses: actions/setup-node@v7.1.0
+    uses: actions/setup-node@v7.2.0
     with:
       node-version: lts/*
   - name: Build depctl
-    run: make -C tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
+    run: |
+      mkdir -p "$RUNNER_TEMP/gh-aw/bin"
+      make -C tooling/depctl build BINARY="$RUNNER_TEMP/gh-aw/bin/depctl"
   - name: Mint App token to read alerts and PRs
     id: read-token
-    uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510  # v3.3.0
+    uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
     with:
       client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
       private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
@@ -110,7 +112,7 @@ steps:
         --jq '.[] | {number, ecosystem: .dependency.package.ecosystem, package: .dependency.package.name, manifest: .dependency.manifest_path, ghsa: .security_advisory.ghsa_id, cve: .security_advisory.cve_id, severity: .security_advisory.severity, vulnerable_range: .security_vulnerability.vulnerable_version_range, first_patched: .security_vulnerability.first_patched_version.identifier}' \
         | jq -s '.' > dependabot-alerts.json
       # Inventory only verified owned security PRs, including those whose alerts disappeared.
-      "$RUNNER_TEMP/depctl" dependabot inventory --repository "$EXPR_GITHUB_REPOSITORY" --output open-pull-requests.base.json
+      "$RUNNER_TEMP/gh-aw/bin/depctl" dependabot inventory --repository "$EXPR_GITHUB_REPOSITORY" --alerts dependabot-alerts.json --output open-pull-requests.base.json
       jq -c '.[]' open-pull-requests.base.json | while read -r pr; do
         n=$(printf '%s' "$pr" | jq -r .number)
         sha=$(printf '%s' "$pr" | jq -r .sha)
@@ -134,11 +136,46 @@ steps:
           elif any($checks[]; .status != "completed" or (.conclusion | good | not)) or any($statuses[]; .state | good | not) then "pending"
           elif (($checks | length) + ($statuses | length)) > 0 then "passing"
           else "pending" end')
-        printf '%s' "$pr" | jq --arg ms "$ms" --arg ci "$ci" --argjson files "$files" --argjson checks "$checks" --argjson statuses "$st" --argjson reviews "$reviews" \
-          '. + {mergeable_state: $ms, ci: $ci, files: $files, checks: $checks, statuses: $statuses, reviews: $reviews}'
+        repair_ref=""
+        if [[ "$ci" == failing || "$ms" == dirty ]] && printf '%s' "$pr" | jq -e --arg repo "$EXPR_GITHUB_REPOSITORY" '
+          .head_repo == $repo and .base == "main" and .author == "aro-hcp-robot[bot]" and
+          (.draft | not) and (.title | startswith("fix(deps): ")) and
+          (.labels | index("agentic-dependabot") != null)
+        ' >/dev/null && [[ "$n" =~ ^[1-9][0-9]*$ && "$sha" =~ ^[a-f0-9]{40}$ ]]; then
+          if printf '%s' "$pr" | jq -e '.labels | index("do-not-merge/hold") != null' >/dev/null &&
+            ! "$RUNNER_TEMP/gh-aw/bin/depctl" maintenance assess --repository "$EXPR_GITHUB_REPOSITORY" --number "$n" --head "$sha" --kind dependency |
+              jq -e '.can_repair_held_dependency == true' >/dev/null; then
+            echo "::notice::PR $n has a hold that does not authorize an exact-head repair" >&2
+          elif git fetch --no-tags --depth=1 origin "refs/pull/$n/head" &&
+            [[ "$(git rev-parse FETCH_HEAD)" == "$sha" ]]; then
+            ref="refs/heads/security-repair/$n"
+            git update-ref "$ref" "$sha"
+            repair_ref="$ref"
+          else
+            echo "::warning::Could not stage verified head for security PR $n" >&2
+          fi
+        fi
+        printf '%s' "$pr" | jq --arg ms "$ms" --arg ci "$ci" --arg repair_ref "$repair_ref" --argjson files "$files" --argjson checks "$checks" --argjson statuses "$st" --argjson reviews "$reviews" \
+          '. + {mergeable_state: $ms, ci: $ci, repair_ref: $repair_ref, files: $files, checks: $checks, statuses: $statuses, reviews: $reviews}'
       done | jq -s '.' > open-pull-requests.json
       rm -f open-pull-requests.base.json
       echo "Fetched $(jq length dependabot-alerts.json) open alerts and $(jq length open-pull-requests.json) owned security PRs"
+
+post-steps:
+  - name: Check repair artifact
+    if: always()
+    run: |
+      set -euo pipefail
+      # The compiler includes aw-*.patch in the agent artifact and detection inputs.
+      patch=/tmp/gh-aw/aw-owned-pr-repair.patch
+      if [[ ! -e "$patch" && ! -L "$patch" ]]; then exit 0; fi
+      if [[ ! -f "$patch" || -L "$patch" || ! -s "$patch" ]] || (( $(wc -c < "$patch") > 2097152 )); then
+        # The unconditional agent artifact upload must not pick up a rejected path.
+        quarantine=$(mktemp -d "$RUNNER_TEMP/rejected-repair.XXXXXX")
+        mv -T -- "$patch" "$quarantine/patch"
+        echo "::error::Repair patch must be a nonempty regular file no larger than 2 MiB"
+        exit 1
+      fi
 
 # PR creation is scoped here, not by the frontmatter permissions above. These writes are
 # NOT performed with the org-billed GITHUB_TOKEN; they use a GitHub App installation token
@@ -178,6 +215,22 @@ safe-outputs:
       items:
         type: string
   steps:
+    - name: Checkout trusted publication guard
+      if: contains(needs.agent.outputs.output_types, 'create_pull_request')
+      uses: actions/checkout@v7.0.1
+      with:
+        ref: ${{ github.event.repository.default_branch }}
+        path: publication-guard
+        persist-credentials: false
+    - name: Set up Go for publication guard
+      if: contains(needs.agent.outputs.output_types, 'create_pull_request')
+      uses: actions/setup-go@v7.1.0
+      with:
+        go-version-file: publication-guard/go.work
+        cache: false
+    - name: Build publication guard
+      if: contains(needs.agent.outputs.output_types, 'create_pull_request')
+      run: make -C publication-guard/tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
     - name: Defer overlapping dependency proposals before creation
       if: contains(needs.agent.outputs.output_types, 'create_pull_request')
       env:
@@ -216,7 +269,11 @@ safe-outputs:
       description: Apply a verified dependency repair to one owned agentic Dependabot PR (max 1 per run)
       max: 1                                # one full rebuild per run; extra repairs are dropped
       runs-on: ubuntu-latest
-      if: needs.detection.result == 'success'
+      if: needs.detection.result == 'success' && needs.detection.outputs.run_detection == 'true' && needs.detection.outputs.detection_success == 'true'
+      permissions:
+        contents: read
+        checks: read
+        statuses: read
       inputs:
         pull_request_number:
           description: Number of the owned PR to repair
@@ -226,8 +283,8 @@ safe-outputs:
           description: Current 40-character head SHA from the PR inventory
           required: true
           type: string
-        patch:
-          description: Unified diff against expected_head_sha, or against expected_base_sha to rebuild a conflicted PR on main
+        patch_sha256:
+          description: SHA-256 of the fixed-name repair artifact, a unified diff against the expected head or rebuild base
           required: true
           type: string
         expected_base_sha:
@@ -237,7 +294,7 @@ safe-outputs:
       steps:
         - name: Mint App token to repair owned PRs
           id: write-token
-          uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510  # v3.3.0
+          uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
           with:
             client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
             private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
@@ -250,12 +307,15 @@ safe-outputs:
           with:
             persist-credentials: false
         - name: Set up trusted repository Go version
-          uses: actions/setup-go@v7.0.0
+          uses: actions/setup-go@v7.1.0
           with:
             go-version-file: go.work
+        - name: Build trusted repair hold guard
+          run: make -C tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
         - name: Verify and apply repair
           env:
             GH_TOKEN: ${{ steps.write-token.outputs.token }}
+            CI_TOKEN: ${{ github.token }}
             REPO: ${{ github.repository }}
             GOTOOLCHAIN: local
           run: |
@@ -271,7 +331,7 @@ safe-outputs:
                 (.pull_request_number | type == "string" and test("^[1-9][0-9]*$")) and
                 (.expected_head_sha | type == "string" and test("^[0-9a-fA-F]{40}$")) and
                 ((.expected_base_sha == null) or (.expected_base_sha | type == "string" and test("^[0-9a-fA-F]{40}$"))) and
-                (.patch | type == "string" and length > 0 and (contains("\u0000") | not))
+                (.patch_sha256 | type == "string" and test("^[a-f0-9]{64}$"))
               ) and
               all($repairs[];
                 .pull_request_number as $n |
@@ -286,10 +346,15 @@ safe-outputs:
             fi
             n=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .pull_request_number' "$GH_AW_AGENT_OUTPUT")
             sha=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .expected_head_sha' "$GH_AW_AGENT_OUTPUT")
-            patch="$RUNNER_TEMP/owned-pr-repair.patch"
-            jq -r '.items[] | select(.type == "repair_owned_pr") | .patch' "$GH_AW_AGENT_OUTPUT" > "$patch"
-            if (( $(wc -c < "$patch") > 2097152 )); then
-              echo "Repair patch exceeds 2 MiB" >&2
+            patch="$(dirname "$GH_AW_AGENT_OUTPUT")/aw-owned-pr-repair.patch"
+            digest=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .patch_sha256' "$GH_AW_AGENT_OUTPUT")
+            if [[ ! -f "$patch" || -L "$patch" || ! -s "$patch" ]] || (( $(wc -c < "$patch") > 2097152 )); then
+              echo "Repair patch must be a nonempty regular file no larger than 2 MiB" >&2
+              exit 1
+            fi
+            printf '%s  %s\n' "$digest" "$patch" | sha256sum --check --status
+            if ! LC_ALL=C tr -d '\000' < "$patch" | cmp -s "$patch" -; then
+              echo "Repair patch cannot contain NUL bytes" >&2
               exit 1
             fi
             if grep -q '^GIT binary patch' "$patch"; then
@@ -352,17 +417,29 @@ safe-outputs:
             if git diff --cached --name-only | grep -Eq '(^|/)(go\.mod|go\.sum|go\.work|go\.work\.sum)$|^(vendor/|image-sync/oc-mirror/acrauth/vendor/)'; then
               make verify-vendor
             fi
-            if [[ "${GH_AW_SAFE_OUTPUTS_STAGED:-false}" == true ]]; then
-              echo "Staged repair for verified PR $n"
-              exit 0
-            fi
-            gh api "repos/$REPO/pulls/$n" | jq -e --arg sha "$sha" --arg repo "$REPO" '
+            fresh=$(gh api "repos/$REPO/pulls/$n")
+            jq -e --arg sha "$sha" --arg repo "$REPO" '
               .state == "open" and .user.login == "aro-hcp-robot[bot]" and
               .head.repo.full_name == $repo and .base.ref == "main" and
               (.title | startswith("fix(deps): ")) and
               any(.labels[]; .name == "agentic-dependabot") and
               .head.sha == $sha
-            ' >/dev/null || { echo "PR $n changed before repair could be pushed" >&2; exit 1; }
+            ' <<< "$fresh" >/dev/null || { echo "PR $n changed before repair could be pushed" >&2; exit 1; }
+            if jq -e 'any(.labels[]; .name == "do-not-merge/hold")' <<< "$fresh" >/dev/null; then
+              if [[ -n "$base" ]]; then
+                echo "PR $n is held; a base rebuild would discard hold provenance" >&2
+                exit 1
+              fi
+              "$RUNNER_TEMP/depctl" maintenance assess --repository "$REPO" --number "$n" --head "$sha" --kind dependency |
+                jq -e '.can_repair_held_dependency == true' >/dev/null || {
+                echo "PR $n hold does not authorize an exact-head repair" >&2
+                exit 1
+              }
+            fi
+            if [[ "${GH_AW_SAFE_OUTPUTS_STAGED:-false}" == true ]]; then
+              echo "Staged repair for verified PR $n"
+              exit 0
+            fi
             git config user.name "aro-hcp-robot[bot]"
             git config user.email "aro-hcp-robot[bot]@users.noreply.github.com"
             git commit -m "fix(deps): repair agentic dependency PR"
@@ -399,7 +476,7 @@ safe-outputs:
       steps:
         - name: Mint App token to reconcile owned PRs
           id: write-token
-          uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510  # v3.3.0
+          uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
           with:
             client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
             private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
@@ -412,6 +489,13 @@ safe-outputs:
           uses: actions/checkout@v7.0.1
           with:
             persist-credentials: false
+        - name: Set up Go for retest guard
+          uses: actions/setup-go@v7.1.0
+          with:
+            go-version-file: go.work
+            cache: false
+        - name: Build retest guard
+          run: make -C tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
         - name: Verify ownership and reconcile
           env:
             GH_TOKEN: ${{ steps.write-token.outputs.token }}
@@ -563,17 +647,25 @@ A `needs-rebase` label on an obsolete PR is not a reason to update-branch.
 
 - **Passing or pending checks**: keep the existing PR; wait for outstanding checks and human approvals. If a check is pending or its evidence is missing, never call the PR healthy or replace it on speculation. If an actionable review thread identifies an incomplete dependency fix, address it as described below.
 - **Behind base**: for an owned, still-needed PR with no conflicting dependency change, request `reconcile_owned_pr` with `pull_request_number`, `expected_head_sha`, and `action: update-branch`. The guarded output merges current `main` into that PR branch after rechecking ownership and SHA; check the new SHA and CI on a later run. It cannot resolve conflicts or change dependency files. Do not request repeated updates for a PR already waiting on CI at its current SHA. Do not update-branch a superseded PR.
-- **Failing CI or merge conflict**: follow the failed check's URL and the PR diff to identify the cause. Compare the same job on `main` and other PRs before calling a failure transient. A failed E2E test is not evidence of a transient failure: diagnose its logs and compare with a passing run of the same job before requesting a retest. If a failure is proven transient, request `reconcile_owned_pr` with `pull_request_number`, `expected_head_sha`, `action: retest`, and a short evidence sentence in `body` with both the current failed-check URL and a comparison-run URL (no slash commands); the guarded job enforces a 24-hour cooldown and appends `/retest-required`. Verify a new check starts on a later run. If the failure is fleet-wide or reproducible, report it instead of blindly retesting. If the fix is incomplete, repair the existing owned PR with `repair_owned_pr`: check out its exact head, run the workspace ritual and tests, and pass a unified `git diff` against that head as `patch` with its PR number and `expected_head_sha`. If the PR has a genuine merge conflict (`DIRTY`), reconstruct the **full dependency change** on freshly fetched `main`, rerun dependency generation and tests, and pass a unified diff against that exact `main` SHA with `expected_base_sha` as well as `expected_head_sha`. This rebuilds the same owned PR branch; it does not create a replacement. The guarded job checks ownership, both heads, patch paths, and an atomic force-with-lease before pushing. It permits TypeSpec tooling (`api/Makefile`) and generated SDK metadata only with an `api/package.json` update; regenerate generated Go files with `make -C api models testsdk`, never edit them manually. Keep the patch under 2 MiB and limited to existing files. Do not request both repair and reconciliation for the same PR. On the next run verify the new head and CI. If regeneration, the size limit, or a changed head prevents safe repair, report a blocker instead of opening a replacement.
+- **Failing CI or merge conflict**: follow the failed check's URL and the PR diff to identify the cause. Compare the same job on `main` and other PRs before calling a failure transient. A failed E2E test is not evidence of a transient failure: diagnose its logs and compare with a passing run of the same job before requesting a retest. If proven transient, request `reconcile_owned_pr` with `pull_request_number`, `expected_head_sha`, `action: retest`, and a short evidence sentence in `body` with the failed-check and comparison-run URLs (no slash commands). The guarded job enforces a 24-hour cooldown and appends `/retest-required`. Verify a new check starts on a later run. For an incomplete fix, validate a repair against the exact PR head and submit it using the artifact instructions below, with the PR number and `expected_head_sha`. For a genuine merge conflict (`DIRTY`), reconstruct the full dependency change on current `main`, rerun generation and tests, and submit the artifact diff against that exact `main` SHA as `expected_base_sha`, also providing `expected_head_sha`. The guarded job checks ownership, both heads, patch paths, and an atomic force-with-lease before pushing to the existing branch. It permits TypeSpec tooling (`api/Makefile`) and generated SDK metadata only with an `api/package.json` update; regenerate generated Go files with `make -C api models testsdk`, never edit them manually. Limit the patch to existing files. Do not request both repair and reconciliation for the same PR. On the next run verify the new head and CI. If regeneration, the size limit, or a changed head prevents safe repair, report a blocker instead of opening a replacement.
 - **Review feedback**: act only on an unresolved thread about a missing or incorrect dependency fix (section 5b). Do not dismiss or resolve threads on behalf of a reviewer. If review approval is missing, leave it for a human.
 - **No open alert**: do not infer the PR is obsolete just from the alert disappearing. Inspect its actual changes and whether they still provide a needed dependency fix. Never open a replacement solely for an orphaned PR. If the change is proven unnecessary on `main`, request `reconcile_owned_pr` with `pull_request_number`, `expected_head_sha`, `action: close`, and the evidence in `body` (no slash commands); the guarded job appends `/close`. For a superseded PR, request closure only after verifying the replacement is merged and covers the same fixes. Do not rebase or repair that superseded PR. On the next run verify Prow actually closed the PR; never use the GitHub PR-state API or a closing keyword.
 
 Do not use `push_to_pull_request_branch` here: this is a scheduled or manual run with no triggering PR, so that output cannot reliably push to an arbitrary existing head. Use the guarded `repair_owned_pr` job instead. If no safe automated change is justified, report the blocker with its PR and evidence rather than opening another PR.
+
+For a reproducible failure caused by the dependency change, use the inventory's `repair_ref` and verify that it resolves to the recorded `sha` before creating a detached worktree for the repair. The runner stages that ref before the sandbox starts; do not fetch it from inside the sandbox. If the ref is missing or differs, leave the PR unchanged. Validate the fix in that worktree and submit a patch against that exact head through `repair_owned_pr`. A separate pending check does not make a confirmed deterministic failure transient.
+
+A staged repair ref on a held PR is available only when every active hold is a verified Prow retry-exhaustion hold whose revision remains in the PR history. The held revision can be an ancestor of the current head after a prior repair. Always apply the next repair to the exact current head, preserving the held revision in the PR history. Do not request a base rebuild, cancel the hold, or request a blind retest. Dependency maintenance can release the obsolete bot hold after the repaired head passes its required CI. If an eligible repair cannot be validated or submitted, report the specific blocker instead of a successful no-op.
+
+Write the unified diff to `/tmp/gh-aw/aw-owned-pr-repair.patch` (maximum 2 MiB). Pass its lowercase `sha256sum` digest as `patch_sha256` to `repair_owned_pr`, not the diff text. Use this same artifact path for head-based repairs and rebuilds on an exact base. The workflow scans this file before the guarded repair job can apply it.
 
 ## 2. Group the alerts
 
 Produce **one pull request per vulnerability group**. First choose one canonical **owned security PR** for the ecosystem, package family, target version, and affected manifests; reconcile it before considering a new PR. Never create a second PR for a family with a still-open overlapping owned security PR, including one targeting a different version. The safe-output guard refreshes the same owned inventory and classifies actual Go/npm dependency edits, not PR titles or shared filenames alone. Human, native Dependabot and unrelated bot PRs do not participate in this veto. Go-toolchain-only edits and unrelated dependency changes in a shared manifest do not overlap. An actual family overlap or an unreliable relevant diff **within the owned inventory** defers only that group's create and logs its PR, dependency and reason; unrelated creates and non-create outputs continue. Malformed metadata and API/authentication errors still fail. Group by remediation family, not by individual alert:
 
 For owned security PRs, npm overlap includes lockfile-only changes to `package-lock.json` and `npm-shrinkwrap.json`. The guard compares complete immutable base/head resolutions, including nested and scoped packages, rather than inferring versions from partial hunks. An unsupported or unavailable relevant owned-PR lockfile comparison defers proposals for its corresponding `package.json`; API/authentication errors remain failures.
+
+For npm, use `npm_overlap` from `open-pull-requests.json` to select an existing PR. Its keys are Dependabot alert numbers. A reason saying the PR changes the dependency identifies a PR to reconcile. Incomplete evidence defers that group but does not authorize repair. If none of a group's alerts appear in any PR's `npm_overlap`, the group is eligible for a new proposal. Do not infer an npm overlap from the file list, title, labels, or a hold on another PR.
 Both lockfile revisions are read from commit objects in the base repository, so comparison does not depend on the fork repository remaining available.
 For ordinary modified files, GitHub's absent or null `previous_filename` uses the current filename; a non-null previous filename identifies the base path of a rename.
 
@@ -585,7 +677,7 @@ For ordinary modified files, GitHub's absent or null `previous_filename` uses th
 
 Aim for at most 6 groups. If there are more, prioritise by severity (critical > high > medium > low).
 
-Order candidate groups by severity before submission, retaining a stable order for ties. Schedule at most one new proposal per affected manifest in a run: unrelated npm dependencies remain separate groups, but changes to the same `package.json` are serialized rather than combined. The publication guard checks fresh owned-security-PR dependency overlaps first, then keeps the first eligible candidate for each manifest and defers later manifest collisions without aborting independent proposals. A candidate deferred for an owned-PR overlap does not reserve a manifest slot. Duplicate dependency families, malformed metadata and API failures remain errors. If filtering leaves no actionable outputs, the guard emits an explicit no-op with the deferral reason; it does not create a report issue.
+Order candidate groups by severity, with stable order for ties. Sharing a manifest or lockfile is not an overlap: if an open `tar` PR is blocked, still evaluate and validate a `glob` or `minimatch` update against clean `main`. Continue to the next eligible group if triage, repair, or validation blocks a candidate. The one-proposal-per-manifest limit applies only to new proposals in the same run; existing PRs, repairs, and deferred candidates do not reserve a slot. The publication guard defers actual family overlaps and, for the affected manifest, unsupported or unavailable comparisons against relevant owned PR lockfiles. It then keeps the first eligible proposal for each manifest. Duplicate families, malformed metadata, and API failures remain errors. If nothing actionable remains, the guard records the deferral reason without creating an issue.
 
 ## 3. Remediate each group
 
@@ -618,6 +710,7 @@ Some alerts name an indirect package that no release ever patches, while a direc
 ### npm groups
 1. Apply the fix in the relevant `package.json` (use an `overrides` entry when the vulnerable package is transitive) and refresh the lockfile.
 2. Keep the change npm-only. Do **not** let a Go bump leak into an npm PR, and never mix the two ecosystems in one PR.
+3. If an API npm change breaks a dependency consumer, find a compatible patched version or update the smallest necessary direct parent. For any proposal or repair touching `api/package.json` or `api/package-lock.json`, run `npm ci` in `api` and `make -C api generate validate-examples lint-openapi` from the repository root before emitting the safe output. Do not submit a patch that fails validation.
 
 ## 4. Keep each PR dependency-only
 
@@ -629,7 +722,7 @@ An existing owned PR may also need a small Go source correction when the depende
 
 For each group with no open overlapping owned security PR, submit one pull request **proposal** via the create-pull-request safe output. The tool's structured `data` argument is mandatory: `{ecosystem: "go"|"npm", package_family, target_version, manifests}`. The safe-output guard derives the publication title from validated `package_family` and `target_version`; `manifests` must be the affected `go.mod` or `package.json` paths. Do not omit `data`; a create without it is dropped and the PR is not opened. Do not underreport affected manifests. A successful safe-output call records a proposal, not proof that a PR was published: the later guard may defer it, and the publisher may fail. Do not resubmit merely because publication has not yet been confirmed.
 
-Before calling create-pull-request, write that candidate's JSON object (`title`, `data`, and its `patch` or `files` when available) to `/tmp/gh-aw/agent/dependency-proposal.json` and run `"$RUNNER_TEMP/depctl" dependabot validate /tmp/gh-aw/agent/dependency-proposal.json`. This is a local, read-only metadata preflight using the production validator, not the networked `create` command. Submit only a candidate that exits successfully, using the canonical title and unchanged validated metadata returned on stdout. On failure, correct or split the group and regenerate its dependency-only patch before retrying validation; never emit invalid metadata or remove it to bypass validation. The publication guard remains authoritative and rechecks fresh overlaps.
+Before calling create-pull-request, write the candidate's JSON object (`title`, `data`, and its `patch` or `files` when available) to `/tmp/gh-aw/agent/dependency-proposal.json` and run `"$RUNNER_TEMP/gh-aw/bin/depctl" dependabot validate /tmp/gh-aw/agent/dependency-proposal.json`. This is a local, read-only metadata preflight, not the networked `create` command. Submit only a candidate that exits successfully, using the canonical title and unchanged validated metadata returned on stdout. On failure, correct or split the group and regenerate its dependency-only patch before retrying validation; never emit invalid metadata or remove it to bypass validation. The publication guard rechecks fresh overlaps.
 
 In the final run summary, distinguish submitted proposals from published PRs. Report each proposed family, target, manifests and alert numbers as pending publication until the publisher confirms a PR number and URL; report guard deferrals or publication failures separately when available. A green agent job or accepted safe output alone is not a published PR, and no alert is fixed until the remediation merges and coverage is verified.
 

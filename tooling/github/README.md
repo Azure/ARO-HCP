@@ -97,8 +97,12 @@ without introducing a helper executable.
 
 Construct `prow.New(client, config)` with the target repository, trusted writer,
 retry bots, hold controllers, required checks and a distinct budget namespace.
-`ReleaseHold` accepts only proven bot retry-exhaustion holds whose revision belongs
-to the PR's commits and whose current required CI is positive. Optional check
+`ReleaseHold` accepts only proven bot retry-exhaustion holds whose current required
+CI is positive. A hold is proven when its revision belongs to the PR's commits, or
+when the trusted writer replaced that revision by force-push: every head force-push
+after the hold comment is the writer's and the latest one produced the current head.
+A force-push by anyone else after the hold, or a head the writer did not push,
+leaves the hold unexplained and unreleasable. Optional check
 conclusions do not gate maintenance; missing, pending, neutral or skipped required
 checks still block. `Retest` requires a current
 required-check failure, a distinct same-job comparison URL and a plain-text reason.
@@ -125,6 +129,34 @@ new current-head run of a currently eligible job. Historical runs form the
 already-seen baseline, not additional observation targets. Observation does not
 prove that this comment caused the run or that the run passed.
 `indeterminate` requires reconciliation, not blind retries.
+
+`UpsertMarkedComment` keeps one editable comment per marker, for dashboards and
+status comments that must follow a pull request. Its contract is deliberately
+weaker than `PostComment`: the marker is a caller-owned `<!-- name -->` line that
+names no commit, the pull request may be open, closed or merged (including one
+whose source fork is gone), and the head is neither bound nor compared, so a push
+during the call is tolerated. It only ever touches comments written by the acting
+account (logins and repository names compare case-insensitively, and CRLF line
+endings are ignored when reading markers, versions and bodies), so bind the actor with `WithActor` for
+GitHub App tokens. A body may not contain any marker line, and a stored comment that
+carries two markers belongs to neither key and is left untouched.
+
+GitHub has no conditional comment write, so the call converges instead of being
+atomic. The oldest matching comment is the survivor: every writer picks the same
+one, so no cleanup ever deletes it and concurrent cleanups cannot remove every
+comment. The call edits the survivor to hold the winning content first, deletes
+the other comments only once it is right (re-reading each one first and leaving
+any that changed), and re-reads the comments, repeating a
+bounded number of times while other writers change them. A last read-only round
+verifies the result. A comment that does not settle, or a final read without
+exactly one matching comment, is `indeterminate`. Writers with different bodies
+and no version compete and the last write wins. Pass `WithCommentVersion` with a
+value that only grows, such as the commit time of the head, and a call keeps newer
+content in the survivor and does not overwrite content it observes with a newer
+version; it reports `superseded` instead. A newer write that lands in the one
+request between the final check and the edit can still be overwritten; the newer
+writer's verification, or its next call, restores it. Use `PostComment` when a
+comment must be tied to one head.
 
 Each action collects one complete eligibility snapshot. Observation reads only PR
 state for hold release, or head-bound statuses/checks with PR identity bookends

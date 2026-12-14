@@ -15,9 +15,10 @@
 package clients
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -99,9 +100,7 @@ func hasEquivalentSemanticVersions(tags []Tag) bool {
 	for i, tag := range tags {
 		versions[i] = canonicalizeVersion(tag.Name)
 	}
-	sort.Slice(versions, func(i, j int) bool {
-		return semver.Compare(versions[i], versions[j]) < 0
-	})
+	slices.SortFunc(versions, semver.Compare)
 	for i := 1; i < len(versions); i++ {
 		if semver.Compare(versions[i-1], versions[i]) == 0 {
 			return true
@@ -145,22 +144,21 @@ func PrepareTagsForArchValidation(tags []Tag, repository string, tagPattern stri
 	useSemverSort := usesSemanticVersionOrdering(tags, tagPattern)
 
 	// Sort tags based on the tag pattern and type
-	sort.Slice(tags, func(i, j int) bool {
+	slices.SortFunc(tags, func(left, right Tag) int {
 		if useSemverSort {
 			// For semver tags, sort by version (descending)
-			cmp := semver.Compare(canonicalizeVersion(tags[i].Name), canonicalizeVersion(tags[j].Name))
-			if cmp != 0 {
-				return cmp > 0 // Higher version first
+			if order := semver.Compare(canonicalizeVersion(left.Name), canonicalizeVersion(right.Name)); order != 0 {
+				return -order
 			}
 		}
-
 		// Default: sort by date (newest first), fallback to tag name
-		// This applies to: unfiltered tags, SHA patterns, and non-semver pattern tags
-		if !tags[i].LastModified.Equal(tags[j].LastModified) {
-			return tags[i].LastModified.After(tags[j].LastModified)
+		if !left.LastModified.Equal(right.LastModified) {
+			if left.LastModified.After(right.LastModified) {
+				return -1
+			}
+			return 1
 		}
-		// Use tag name as tiebreaker when dates are identical, missing, or invalid
-		return tags[i].Name > tags[j].Name
+		return cmp.Compare(right.Name, left.Name)
 	})
 
 	return tags, nil

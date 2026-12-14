@@ -70,7 +70,7 @@ func TestMaintenanceScopesCIReadsAndRepositoryCommentWrites(t *testing.T) {
 			if input.Body != "/hold cancel" {
 				t.Errorf("body=%q", input.Body)
 			}
-			fmt.Fprintf(w, `{"id":42,"body":%q}`, input.Body)
+			fmt.Fprintf(w, `{"id":7585488617,"body":%q}`, input.Body)
 		case path == "/repos/owner/repo/pulls/1":
 			fmt.Fprintf(w, `{"number":1,"state":"open","draft":false,"merged":false,"body":"","title":"owned","labels":[],"user":{"login":"aro-hcp-robot[bot]"},"head":{"sha":%q,"ref":"branch","repo":{"full_name":"owner/repo"}},"base":{"ref":"main","repo":{"full_name":"owner/repo"}}}`, head)
 		case strings.HasSuffix(path, "/commits"):
@@ -93,7 +93,7 @@ func TestMaintenanceScopesCIReadsAndRepositoryCommentWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, err := reader.PostMaintenanceComment(context.Background(), 1, "/hold cancel")
-	if err != nil || id != 42 {
+	if err != nil || id != 7585488617 {
 		t.Fatalf("id=%d err=%v", id, err)
 	}
 	if seen["/repos/owner/repo/pulls/1"] != 2 {

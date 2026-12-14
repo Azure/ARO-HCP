@@ -1092,9 +1092,15 @@ func validateCustomerManagedEncryptionProfile(ctx context.Context, op operation.
 	//Kms            *KmsEncryptionProfile         `json:"kms,omitempty"`
 	union := validate.NewDiscriminatedUnionMembership("encryptionType", validate.NewDiscriminatedUnionMember("kms", "KMS"))
 	discriminatorExtractor := func(obj *coreapi.CustomerManagedEncryptionProfile) metadataapi.CustomerManagedEncryptionType {
+		if obj == nil {
+			return ""
+		}
 		return obj.EncryptionType
 	}
 	isCustomerManagedSetFn := func(obj *coreapi.CustomerManagedEncryptionProfile) bool {
+		if obj == nil {
+			return false
+		}
 		return obj.Kms != nil
 	}
 	// this verifies that Kms is set iff encryptionType==KMS

@@ -15,10 +15,8 @@
 package cipatterns
 
 import (
-	"container/list"
 	"context"
 	"fmt"
-	"sync"
 	"time"
 
 	buildversion "github.com/Azure/ARO-HCP/internal/version"
@@ -66,10 +64,9 @@ func (c *Controller) reconcileInputs(ctx context.Context, version failurePattern
 	// Acceptance is tracked per computation, not per set of missing computations, so a
 	// changed set (partial visibility, a new input or name) never resubmits a
 	// computation that was just accepted and is still waiting to become visible.
-	now := c.now()
 	pending := make([]input, 0, len(missing))
 	for _, i := range missing {
-		if !c.batches.contains(i.key, now) {
+		if _, submitted := c.batches.Get(i.key); !submitted {
 			pending = append(pending, i)
 		}
 	}
@@ -102,67 +99,10 @@ func (c *Controller) reconcileInputs(ctx context.Context, version failurePattern
 			return 0, fmt.Errorf("submit missing computations: %w", err)
 		}
 		c.metrics.accepted.Inc()
-		accepted := c.now()
 		for _, key := range batch.keys {
-			c.batches.add(key, accepted)
+			c.batches.Put(key, struct{}{})
 		}
 	}
 	c.logger.Debug("Submitted computations", "buildId", build, "inputs", len(inputs), "missing", len(missing), "submitted", len(pending), "batches", len(batches))
 	return c.retryDelay, nil
-}
-
-type cachedSubmission struct {
-	key     string
-	expires time.Time
-}
-
-type submissionCache struct {
-	mu       sync.Mutex
-	capacity int
-	ttl      time.Duration
-	entries  map[string]*list.Element
-	order    *list.List
-	bytes    int
-}
-
-func newSubmissionCache(capacity int, ttl time.Duration) *submissionCache {
-	return &submissionCache{capacity: capacity, ttl: ttl, entries: map[string]*list.Element{}, order: list.New()}
-}
-
-func (s *submissionCache) contains(key string, now time.Time) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	element, ok := s.entries[key]
-	if !ok {
-		return false
-	}
-	if !now.Before(element.Value.(cachedSubmission).expires) {
-		delete(s.entries, key)
-		s.order.Remove(element)
-		s.bytes -= len(key)
-		return false
-	}
-	s.order.MoveToFront(element)
-	return true
-}
-
-func (s *submissionCache) add(key string, now time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.capacity <= 0 || len(key) > maxReadBytes {
-		return
-	}
-	if previous := s.entries[key]; previous != nil {
-		s.order.Remove(previous)
-		s.bytes -= len(key)
-	}
-	s.entries[key] = s.order.PushFront(cachedSubmission{key: key, expires: now.Add(s.ttl)})
-	s.bytes += len(key)
-	for len(s.entries) > s.capacity || s.bytes > maxReadBytes {
-		last := s.order.Back()
-		key := last.Value.(cachedSubmission).key
-		delete(s.entries, key)
-		s.order.Remove(last)
-		s.bytes -= len(key)
-	}
 }

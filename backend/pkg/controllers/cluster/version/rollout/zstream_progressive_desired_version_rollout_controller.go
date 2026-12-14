@@ -39,6 +39,7 @@ import (
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
 	"github.com/Azure/ARO-HCP/internal/database/listers/fleetlisters"
 	"github.com/Azure/ARO-HCP/internal/utils"
+	"github.com/Azure/ARO-HCP/internal/utils/apihelpers"
 )
 
 // ZStreamProgressiveDesiredVersionRolloutControllerName is the single source of the name.
@@ -289,7 +290,7 @@ func (c *zStreamProgressiveDesiredVersionRolloutSyncer) SyncOnce(ctx context.Con
 	logger.Info("Loaded rollout membership and overrides", "channelMemberCount", len(serviceProviderClusters), "experimentalOverrideCount", len(clustersWithExperimentalAssignment))
 	var eligible []*coreapi.ServiceProviderCluster
 	if effectiveExactVersion(&rollout.Spec) != nil {
-		eligible = eligibleClusters(serviceProviderClusters, *effectiveExactVersion(&rollout.Spec), hasActiveRolloutPin(&rollout.Spec), clustersWithExperimentalAssignment)
+		eligible = eligibleClusters(serviceProviderClusters, *effectiveExactVersion(&rollout.Spec), apihelpers.HasActiveControlPlaneRolloutPin(&rollout.Spec), clustersWithExperimentalAssignment)
 	}
 
 	eligibleSet := make(map[*coreapi.ServiceProviderCluster]bool, len(eligible))
@@ -309,7 +310,7 @@ func (c *zStreamProgressiveDesiredVersionRolloutSyncer) SyncOnce(ctx context.Con
 			reason = "experimental version assignment is owned by forced assignment controller"
 		case desired == nil:
 			reason = "initial desired version is owned by initial assignment controller"
-		case desired.EQ(*best) || (!hasActiveRolloutPin(&rollout.Spec) && desired.GT(*best)):
+		case desired.EQ(*best) || (!apihelpers.HasActiveControlPlaneRolloutPin(&rollout.Spec) && desired.GT(*best)):
 			reason = "desired version is already at or above best version"
 		case pin.ExactVersion != nil && pin.UntilExactVersion == nil:
 			reason = "version pin has no release threshold"

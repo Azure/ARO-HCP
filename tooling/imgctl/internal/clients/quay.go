@@ -186,7 +186,7 @@ func (c *QuayClient) doRequestWithRetry(ctx context.Context, req *http.Request) 
 		resp, err = c.httpClient.Do(req)
 		if err != nil {
 			logger.V(2).Info("request failed, will retry", "url", req.URL.String(), "error", err.Error())
-			return err
+			return fmt.Errorf("request %s: %w", req.URL, err)
 		}
 
 		// Retry on 5xx server errors and 429 (rate limiting)
@@ -404,6 +404,7 @@ func (c *QuayClient) enrichTagsViaRegistryAPI(ctx context.Context, repository st
 	return enrichedTags, descriptorCache, configFileCache, nil
 }
 
+// GetArchSpecificDigest resolves the digest for the requested architecture.
 func (c *QuayClient) GetArchSpecificDigest(ctx context.Context, repository string, tagPattern string, arch string, wantMultiArch bool, versionLabel string) (*Tag, error) {
 	logger, err := logr.FromContext(ctx)
 	if err != nil {

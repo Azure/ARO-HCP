@@ -1363,6 +1363,140 @@ func TestEnsureHostedClusterAutoscaling(t *testing.T) {
 	assert.Equal(t, int64(defaultKubeClientBurst), burst, "kubeClientBurst should be pinned to fleet default")
 }
 
+func boundSASigningKeySecretSync(targetKeys ...string) *unstructured.Unstructured {
+	data := make([]interface{}, 0, len(targetKeys))
+	for i, key := range targetKeys {
+		data = append(data, map[string]interface{}{
+			"sourcePath": fmt.Sprintf("source-%d", i),
+			"targetKey":  key,
+		})
+	}
+	return &unstructured.Unstructured{
+		Object: map[string]interface{}{
+			"apiVersion": "secret-sync.x-k8s.io/v1alpha1",
+			"kind":       "SecretSync",
+			"metadata": map[string]interface{}{
+				"name":      "bound-service-account-signing-key",
+				"namespace": "test-namespace",
+			},
+			"spec": map[string]interface{}{
+				"secretProviderClassName": "bound-service-account-signing-key",
+				"serviceAccountName":      "default",
+				"secretObject": map[string]interface{}{
+					"type": "Opaque",
+					"data": data,
+				},
+			},
+		},
+	}
+}
+
+func secretSyncTargetKeys(t *testing.T, secretSync *unstructured.Unstructured) []string {
+	t.Helper()
+	data, found, err := unstructured.NestedSlice(secretSync.Object, "spec", "secretObject", "data")
+	require.NoError(t, err)
+	require.True(t, found, "expected spec.secretObject.data to be present")
+
+	keys := make([]string, 0, len(data))
+	for _, entry := range data {
+		entryMap, ok := entry.(map[string]interface{})
+		require.True(t, ok, "expected data entry to be an object")
+		keys = append(keys, entryMap["targetKey"].(string))
+	}
+	return keys
+}
+
+func TestEnsureBoundServiceAccountSigningKeySecretSync(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name        string
+		secretSync  *unstructured.Unstructured
+		wantErr     bool
+		wantTargets []string
+	}{
+		{
+			name:        "rewrites the Cluster Service legacy targetKey",
+			secretSync:  boundSASigningKeySecretSync("key", legacyBoundSAOldPublicKeyTargetKey),
+			wantTargets: []string{"key", hsv1beta1.ServiceAccountOldPublicKeySecretKey},
+		},
+		{
+			name:        "idempotent once already corrected",
+			secretSync:  boundSASigningKeySecretSync("key", hsv1beta1.ServiceAccountOldPublicKeySecretKey),
+			wantTargets: []string{"key", hsv1beta1.ServiceAccountOldPublicKeySecretKey},
+		},
+		{
+			// Clusters provisioned before Cluster Service began emitting the
+			// previous public key have nothing to rewrite.
+			name:        "no-op when there is no previous public key entry",
+			secretSync:  boundSASigningKeySecretSync("key"),
+			wantTargets: []string{"key"},
+		},
+		{
+			name: "no-op when secretObject.data is absent",
+			secretSync: &unstructured.Unstructured{
+				Object: map[string]interface{}{
+					"apiVersion": "secret-sync.x-k8s.io/v1alpha1",
+					"kind":       "SecretSync",
+					"spec":       map[string]interface{}{},
+				},
+			},
+		},
+		{
+			name: "errors when a data entry is not an object",
+			secretSync: &unstructured.Unstructured{
+				Object: map[string]interface{}{
+					"apiVersion": "secret-sync.x-k8s.io/v1alpha1",
+					"kind":       "SecretSync",
+					"spec": map[string]interface{}{
+						"secretObject": map[string]interface{}{
+							"data": []interface{}{"not-an-object"},
+						},
+					},
+				},
+			},
+			wantErr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := ensureBoundServiceAccountSigningKeySecretSync(tc.secretSync)
+			if tc.wantErr {
+				require.Error(t, err, "expected a rewrite error")
+				return
+			}
+			require.NoError(t, err, "rewriting the SecretSync targetKey should succeed")
+
+			if tc.wantTargets != nil {
+				assert.Equal(t, tc.wantTargets, secretSyncTargetKeys(t, tc.secretSync),
+					"unexpected targetKeys after rewrite")
+			}
+		})
+	}
+}
+
+func TestEnsureBoundServiceAccountSigningKeySecretSyncPreservesSourcePaths(t *testing.T) {
+	t.Parallel()
+
+	// The rewrite must only touch targetKey; the Key Vault sourcePath mapping has
+	// to survive untouched or the Secret would be populated from the wrong object.
+	secretSync := boundSASigningKeySecretSync("key", legacyBoundSAOldPublicKeyTargetKey)
+
+	err := ensureBoundServiceAccountSigningKeySecretSync(secretSync)
+	require.NoError(t, err, "rewriting the SecretSync targetKey should succeed")
+
+	data, found, err := unstructured.NestedSlice(secretSync.Object, "spec", "secretObject", "data")
+	require.NoError(t, err)
+	require.True(t, found, "expected spec.secretObject.data to be present")
+	require.Len(t, data, 2, "expected both data entries to survive the rewrite")
+
+	assert.Equal(t, "source-0", data[0].(map[string]interface{})["sourcePath"],
+		"private key sourcePath must be preserved")
+	assert.Equal(t, "source-1", data[1].(map[string]interface{})["sourcePath"],
+		"public key sourcePath must be preserved")
+}
+
 func TestHostedClusterOverlayNotReadyDoesNotDelete(t *testing.T) {
 	t.Parallel()
 	ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
@@ -1648,6 +1782,32 @@ func TestOverlayDesiredHostedClusterVersion(t *testing.T) {
 
 	c := &clusterResourcesController{}
 	ctx := utils.ContextWithLogger(context.Background(), logr.Discard())
+
+	t.Run("projects the previous accepted release and channel while the next minor is pending", func(t *testing.T) {
+		hc := newHostedCluster()
+		require.NoError(t, unstructured.SetNestedField(hc.Object, "stable-4.20", "spec", "channel"))
+		desired := &hsv1beta1.HostedCluster{Spec: hsv1beta1.HostedClusterSpec{
+			Release: hsv1beta1.Release{Image: releaseImage},
+			Channel: "stable-4.19",
+		}}
+		serviceProviderCluster := newSPC(desired)
+		acceptedMinor := "4.19"
+		requestedRelease := semver.MustParse("4.20.1")
+		serviceProviderCluster.Spec.ControlPlaneVersion.AcceptedMinorVersion = &acceptedMinor
+		serviceProviderCluster.Spec.ControlPlaneVersion.DesiredVersion = &requestedRelease
+		ready, err := c.overlayDesiredHostedClusterVersion(ctx, hc, serviceProviderCluster)
+		require.NoError(t, err)
+		require.True(t, ready)
+		channel, found, err := unstructured.NestedString(hc.Object, "spec", "channel")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, "stable-4.19", channel)
+		image, found, err := unstructured.NestedString(hc.Object, "spec", "release", "image")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, releaseImage, image)
+		assert.Equal(t, releaseImage, hc.GetAnnotations()[hsv1beta1.ForceUpgradeToAnnotation])
+	})
 
 	t.Run("not ready when DesiredHostedCluster is nil", func(t *testing.T) {
 		hc := newHostedCluster()

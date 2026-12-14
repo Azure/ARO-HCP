@@ -69,6 +69,7 @@ type RegistryClient interface {
 	GetDigestForTag(ctx context.Context, repository string, tag string, arch string, wantMultiArch bool, versionLabel string) (*Tag, error)
 }
 
+// Tag is one resolved repository tag.
 type Tag struct {
 	Name         string
 	Digest       string

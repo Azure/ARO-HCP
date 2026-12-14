@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
+	"github.com/Azure/ARO-HCP/tooling/github/prow"
 )
 
 const (
@@ -50,6 +52,7 @@ type fakePublisher struct {
 	openErr      error
 	published    []githublib.PublicationRequest
 	receipt      githublib.Receipt
+	closed       []int
 	errs         []error
 	afterPublish func()
 }
@@ -57,6 +60,12 @@ type fakePublisher struct {
 // OpenPullRequests returns the configured open proposal inventory.
 func (f *fakePublisher) OpenPullRequests(context.Context) ([]githublib.PullRequest, error) {
 	return f.open, f.openErr
+}
+
+// ClosePullRequest records the closed proposal number.
+func (f *fakePublisher) ClosePullRequest(_ context.Context, expected githublib.PullRequest, _ string) error {
+	f.closed = append(f.closed, expected.Number)
+	return nil
 }
 
 // Publish records the request and returns the configured receipt.
@@ -75,20 +84,23 @@ func (f *fakePublisher) Publish(_ context.Context, request githublib.Publication
 
 // gitRecorder records git interactions and serves fixed repository state.
 type gitRecorder struct {
-	committed    []string
-	commitPaths  []string
-	head         string
-	baseCommit   string
-	files        []string
-	remoteBase   string
-	branchTip    string
-	trees        map[string]string
-	filesEqual   *bool
-	differing    []string
-	fetched      []string
-	pushes       []string
-	pushExpected []string
-	err          error
+	committed        []string
+	commitPaths      []string
+	head             string
+	baseCommit       string
+	files            []string
+	remoteBase       string
+	branchTip        string
+	trees            map[string]string
+	filesEqual       *bool
+	differing        []string
+	conflict         bool
+	preparedConflict bool
+	mergeErr         error
+	fetched          []string
+	pushes           []string
+	pushExpected     []string
+	err              error
 }
 
 // recordingGit adapts the recorded state to the git interface.
@@ -121,8 +133,8 @@ func (g recordingGit) RemoteTip(_ context.Context, ref string) (string, error) {
 	return g.recorder.branchTip, g.recorder.err
 }
 
-// SameFiles applies the recorded content differences.
-func (g recordingGit) SameFiles(_ context.Context, from, to string, paths []string) (bool, error) {
+// SameChanges applies the recorded content differences.
+func (g recordingGit) SameChanges(_ context.Context, _, from, _, to string, paths []string) (bool, error) {
 	for _, path := range paths {
 		for _, differences := range g.recorder.differing {
 			if path == differences {
@@ -137,6 +149,17 @@ func (g recordingGit) SameFiles(_ context.Context, from, to string, paths []stri
 		return from == to, g.recorder.err
 	}
 	return g.recorder.trees[from] == g.recorder.trees[to], g.recorder.err
+}
+
+// MergesCleanly reports the recorded conflict state.
+func (g recordingGit) MergesCleanly(_ context.Context, _ string, tip string) (bool, error) {
+	if tip == g.recorder.head {
+		return !g.recorder.preparedConflict, g.recorder.err
+	}
+	if g.recorder.mergeErr != nil {
+		return false, g.recorder.mergeErr
+	}
+	return !g.recorder.conflict, g.recorder.err
 }
 
 // Fetch records the fetched revision.
@@ -314,6 +337,9 @@ func TestRunPublishesRollingProposal(t *testing.T) {
 					t.Fatalf("failure still published %d requests and pushed %v", len(publisher.published), git.pushes)
 				}
 				return
+			}
+			if test.wantBase != "" && !slices.Contains(git.fetched, test.wantBase) {
+				t.Fatalf("the advanced base was not fetched: %v", git.fetched)
 			}
 			if len(git.commitPaths) != 1 || git.commitPaths[0] != testFile {
 				t.Errorf("commit paths = %v, want [%s]", git.commitPaths, testFile)
@@ -927,5 +953,210 @@ func TestNilInjectedCIReaderRepublishes(t *testing.T) {
 	}
 	if len(git.pushes) != 1 || len(publisher.published) != 1 {
 		t.Fatalf("nil reader pushed=%v published=%d", git.pushes, len(publisher.published))
+	}
+}
+
+// fakeHoldReleaser records hold-release requests.
+type fakeHoldReleaser struct {
+	requests []prow.HoldRequest
+	err      error
+	outcome  string
+}
+
+// ReleaseHold records the request and returns the configured outcome.
+func (f *fakeHoldReleaser) ReleaseHold(_ context.Context, request prow.HoldRequest) (prow.Result, error) {
+	f.requests = append(f.requests, request)
+	if f.err != nil {
+		return prow.Result{}, f.err
+	}
+	return prow.Result{Receipt: githublib.Receipt{Outcome: f.outcome}}, nil
+}
+
+// TestHeldProposalRequestsHoldRelease covers the retry-hold release wiring.
+func TestHeldProposalRequestsHoldRelease(t *testing.T) {
+	prior := ownedProposal()
+	prior.Labels = []string{"do-not-merge/hold"}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}}
+	releaser := &fakeHoldReleaser{outcome: "requested"}
+	var log bytes.Buffer
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.log = &log
+	options.holdsFor = func(context.Context) (HoldReleaser, error) { return releaser, nil }
+	if err := options.Run(context.Background()); !errors.Is(err, ErrUnchanged) {
+		t.Fatalf("Run error = %v, want ErrUnchanged", err)
+	}
+	if len(releaser.requests) != 1 || releaser.requests[0].Number != prior.Number || releaser.requests[0].ExpectedHead != prior.HeadSHA {
+		t.Fatalf("hold requests = %+v", releaser.requests)
+	}
+	if !strings.Contains(log.String(), "requested hold release") {
+		t.Fatalf("log does not report the request: %s", log.String())
+	}
+}
+
+// TestHoldReleaseFailureStillSkips covers a refused hold release.
+func TestHoldReleaseFailureStillSkips(t *testing.T) {
+	prior := ownedProposal()
+	prior.Labels = []string{"do-not-merge/hold"}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}}
+	releaser := &fakeHoldReleaser{err: errors.New("human hold cannot be released")}
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.holdsFor = func(context.Context) (HoldReleaser, error) { return releaser, nil }
+	if err := options.Run(context.Background()); !errors.Is(err, ErrUnchanged) {
+		t.Fatalf("Run error = %v, want ErrUnchanged", err)
+	}
+	if len(releaser.requests) != 1 {
+		t.Fatalf("hold requests = %+v", releaser.requests)
+	}
+}
+
+// TestNewOptionsInstallsHoldReleaser covers the constructor default.
+func TestNewOptionsInstallsHoldReleaser(t *testing.T) {
+	options, err := NewOptions(Input{
+		Repo:     ".",
+		HeadRepo: "Azure/ARO-HCP",
+		Actor:    testActor,
+	}, WithToken(func(context.Context) (string, error) { return "token", nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if options.holdsFor == nil {
+		t.Fatal("NewOptions did not install a hold releaser")
+	}
+}
+
+// TestHeldChangedProposalDoesNotRequestRelease covers a newer digest on a held PR.
+func TestHeldChangedProposalDoesNotRequestRelease(t *testing.T) {
+	prior := ownedProposal()
+	prior.Labels = []string{"do-not-merge/hold"}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "head-tree", testTipSHA: "tip-tree"}}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}}
+	releaser := &fakeHoldReleaser{outcome: "observed"}
+	var logs bytes.Buffer
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.log = &logs
+	options.holdsFor = func(context.Context) (HoldReleaser, error) { return releaser, nil }
+	if err := options.Run(context.Background()); !errors.Is(err, ErrUnchanged) {
+		t.Fatalf("Run error = %v, want ErrUnchanged", err)
+	}
+	if len(releaser.requests) != 0 {
+		t.Fatalf("changed held proposal requested release: %+v", releaser.requests)
+	}
+	if !strings.Contains(logs.String(), "its changes differ from the new render") {
+		t.Fatalf("log does not give the reason the hold was kept: %q", logs.String())
+	}
+}
+
+// TestHeldConflictRepublishes covers a held branch that conflicts with the base.
+func TestHeldConflictRepublishes(t *testing.T) {
+	prior := ownedProposal()
+	prior.Labels = []string{"do-not-merge/hold"}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}, conflict: true}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}, receipt: githublib.Receipt{Outcome: "observed"}}
+	releaser := &fakeHoldReleaser{}
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.holdsFor = func(context.Context) (HoldReleaser, error) { return releaser, nil }
+	if err := options.Run(context.Background()); err != nil {
+		t.Fatalf("Run error = %v", err)
+	}
+	if len(git.pushes) != 1 || len(publisher.published) != 1 || len(releaser.requests) != 0 {
+		t.Fatalf("pushes=%v published=%d releases=%d", git.pushes, len(publisher.published), len(releaser.requests))
+	}
+}
+
+// TestBranchConflictRepublishes covers a healthy branch that conflicts with the base.
+func TestBranchConflictRepublishes(t *testing.T) {
+	prior := ownedProposal()
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}, conflict: true}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}, receipt: githublib.Receipt{Outcome: "observed"}}
+	if err := newTestOptions(git, publisher, &bytes.Buffer{}).Run(context.Background()); err != nil {
+		t.Fatalf("Run error = %v", err)
+	}
+	if len(git.pushes) != 1 || len(publisher.published) != 1 {
+		t.Fatalf("pushes=%v published=%d", git.pushes, len(publisher.published))
+	}
+}
+
+// TestHeldUnknownMergeStaysHeld covers a held branch whose merge cannot be checked.
+func TestHeldUnknownMergeStaysHeld(t *testing.T) {
+	prior := ownedProposal()
+	prior.Labels = []string{"do-not-merge/hold"}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}, mergeErr: errors.New("merge base unavailable")}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}, receipt: githublib.Receipt{Outcome: "observed"}}
+	releaser := &fakeHoldReleaser{}
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.holdsFor = func(context.Context) (HoldReleaser, error) { return releaser, nil }
+	if err := options.Run(context.Background()); !errors.Is(err, ErrHeld) {
+		t.Fatalf("Run error = %v, want ErrHeld", err)
+	}
+	if len(git.pushes) != 0 || len(publisher.published) != 0 || len(releaser.requests) != 0 {
+		t.Fatalf("pushes=%v published=%d releases=%d", git.pushes, len(publisher.published), len(releaser.requests))
+	}
+}
+
+// TestPreparedHeadConflictsWithAdvancedBase covers a preparation that no longer applies.
+func TestPreparedHeadConflictsWithAdvancedBase(t *testing.T) {
+	git := &gitRecorder{head: testHeadSHA, baseCommit: testBaseSHA, remoteBase: testTipSHA, files: []string{testFile}, committed: []string{testFile}, preparedConflict: true}
+	publisher := &fakePublisher{receipt: githublib.Receipt{Outcome: "observed"}}
+	if err := newTestOptions(git, publisher, &bytes.Buffer{}).Run(context.Background()); !errors.Is(err, githublib.ErrConflict) {
+		t.Fatalf("Run error = %v, want conflict", err)
+	}
+	if len(git.pushes) != 0 || len(publisher.published) != 0 {
+		t.Fatalf("conflicting preparation pushed %v and published %d", git.pushes, len(publisher.published))
+	}
+}
+
+// TestUnknownMergeRepublishes covers an unheld branch whose merge cannot be checked.
+func TestUnknownMergeRepublishes(t *testing.T) {
+	prior := ownedProposal()
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}, mergeErr: errors.New("merge base unavailable")}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}, receipt: githublib.Receipt{Outcome: "observed"}}
+	if err := newTestOptions(git, publisher, &bytes.Buffer{}).Run(context.Background()); err != nil {
+		t.Fatalf("Run error = %v", err)
+	}
+	if len(git.pushes) != 1 || len(publisher.published) != 1 {
+		t.Fatalf("pushes=%v published=%d", git.pushes, len(publisher.published))
+	}
+}
+
+// TestRetireClosesOwnedProposal covers retiring only the branch's own proposal.
+func TestRetireClosesOwnedProposal(t *testing.T) {
+	input := Input{Repo: ".", Base: "main", HeadRepo: "Azure/ARO-HCP", Actor: "bot", Branch: "bot/image-updater-add-ons", Marker: "<!-- marker -->"}
+	owned := func(number int) githublib.PullRequest {
+		return githublib.PullRequest{Number: number, Author: input.Actor, HeadRepo: input.HeadRepo, HeadRef: input.Branch, BaseRepo: input.HeadRepo, BaseRef: input.Base, Body: input.Marker}
+	}
+	publisher := &fakePublisher{open: []githublib.PullRequest{
+		owned(1),
+		func() githublib.PullRequest { p := owned(2); p.Author = "other"; return p }(),
+		func() githublib.PullRequest { p := owned(3); p.HeadRef = "bot/other"; return p }(),
+		func() githublib.PullRequest { p := owned(4); p.HeadRepo = "someone/ARO-HCP"; return p }(),
+		func() githublib.PullRequest { p := owned(5); p.BaseRepo = "someone/ARO-HCP"; return p }(),
+		func() githublib.PullRequest { p := owned(6); p.BaseRef = "release"; return p }(),
+		func() githublib.PullRequest { p := owned(7); p.Body = "prefix " + input.Marker; return p }(),
+	}}
+	closed, err := retire(context.Background(), publisher, input)
+	if err != nil || !closed {
+		t.Fatalf("retire = %t, err = %v", closed, err)
+	}
+	if len(publisher.closed) != 1 || publisher.closed[0] != 1 {
+		t.Fatalf("closed = %v, want [1]", publisher.closed)
+	}
+}
+
+// TestHeldStaleConflictRepublishes covers a held branch whose content is stale and conflicts with the base.
+func TestHeldStaleConflictRepublishes(t *testing.T) {
+	prior := ownedProposal()
+	prior.Labels = []string{"do-not-merge/hold"}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, differing: []string{testFile}, conflict: true}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}, receipt: githublib.Receipt{Outcome: "observed"}}
+	releaser := &fakeHoldReleaser{}
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.holdsFor = func(context.Context) (HoldReleaser, error) { return releaser, nil }
+	if err := options.Run(context.Background()); err != nil {
+		t.Fatalf("Run error = %v", err)
+	}
+	if len(git.pushes) != 1 || len(publisher.published) != 1 || len(releaser.requests) != 0 {
+		t.Fatalf("pushes=%v published=%d releases=%d", git.pushes, len(publisher.published), len(releaser.requests))
 	}
 }

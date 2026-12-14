@@ -1,0 +1,27 @@
+digraph hostedcluster_release_images {
+  graph [rankdir=TB, bgcolor="white", pad=0.3, nodesep=0.4, ranksep=0.55, fontname="DejaVu Sans", fontsize=18, labelloc=t, label="HostedCluster release images · version resolution and delivery", dpi=110];
+  node [shape=box, style="rounded,filled", fillcolor="#e6f0fa", color="#35648a", fontname="DejaVu Sans", fontsize=12, margin="0.16,0.10"];
+  edge [color="#536577", fontname="DejaVu Sans", fontsize=10, arrowsize=0.7];
+  desired [label="ServiceProviderCluster\nresolved desired version", fillcolor="#e4f2e5", color="#4c8053"];
+  ordinary [label="Ordinary target\nbase version = desired version", fillcolor="#e4f2e5", color="#4c8053"];
+  pinned [label="Allowlisted target\ncontrol-plane override = static digest\nbase = exact in-band nightly, or\nactive in-band channel pin / Fleet best", fillcolor="#e4f2e5", color="#4c8053"];
+  cincinnati [label="Cincinnati update graph\ncurrent release for the exact base version", fillcolor="#fff0da", color="#b27624"];
+  graphlookup [label="HostedClusterReleaseImagesManagement\nrequire usable base payload\nnightly: rewrite CI digest to configured ACR"];
+  images [label="ServiceProviderCluster.Spec.DesiredHostedCluster\nbase release image + optional control-plane override\nforce-upgrade-to = override or base", fillcolor="#e4f2e5", color="#4c8053"];
+  manifests [label="CS HostedCluster manifest\nnondeleting cached cluster + CS ID\nobserved management-cluster placement", fillcolor="#fff0da", color="#b27624"];
+  overlay [label="ClusterResources\nrequire desired version AND base image\nmissing: skip create/update; keep any\nexisting HostedCluster ApplyDesire"];
+  apply [label="HostedCluster ApplyDesire → kube-applier\napply base and override, or remove override"];
+  observed [label="HyperShift / Kubernetes\n→ read-desire version history", fillcolor="#fff0da", color="#b27624"];
+  desired -> ordinary [label="version outside allowlist"];
+  desired -> pinned [label="version on allowlist"];
+  ordinary -> graphlookup [label="base only"];
+  pinned -> graphlookup [label="resolved base + override"];
+  graphlookup -> cincinnati [label="cache miss: query multi-arch channel"];
+  cincinnati -> graphlookup [label="cache current release", style=dashed, constraint=false];
+  graphlookup -> images [label="on change: one provider Replace\nset base and annotation; set or clear override"];
+  images -> overlay [label="version fields only"];
+  manifests -> overlay [label="source object"];
+  overlay -> apply [label="ready: publish desired manifest"];
+  apply -> observed [label="external reconciliation"];
+  observed -> graphlookup [label="readonly HostedCluster event; UUID for client\nabsent UUID allowed", style=dashed, color="#857456", constraint=false];
+}

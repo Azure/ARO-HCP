@@ -60,6 +60,7 @@ const (
 // the publication did.
 type Publisher interface {
 	Publish(ctx context.Context, input publish.Input) (url string, outcome Outcome, err error)
+	Retire(ctx context.Context, input publish.Input) (bool, error)
 }
 
 // Dependencies are the injected operations of a run. NewUpdater runs after the
@@ -133,6 +134,11 @@ func Run(ctx context.Context, request Request, deps Dependencies) (Result, error
 		return Result{}, fmt.Errorf("list the %s changes: %w", request.Bundle, err)
 	}
 	if len(changes) == 0 {
+		if !request.DryRun {
+			if _, err := deps.Publisher.Retire(ctx, retireInput(request)); err != nil {
+				return Result{NoChanges: true}, fmt.Errorf("retire the %s proposal: %w", request.Bundle, err)
+			}
+		}
 		// Report the empty result directly: the results file may still hold a
 		// previous run's changes.
 		if err := writeArtifacts(request, []summary.Update{}, "", now().UTC()); err != nil {
@@ -190,6 +196,18 @@ func Run(ctx context.Context, request Request, deps Dependencies) (Result, error
 	return result, nil
 }
 
+// retireInput builds the proposal identity for an empty bundle.
+func retireInput(request Request) publish.Input {
+	return publish.Input{
+		Repo:     request.Repo,
+		Base:     request.Base,
+		HeadRepo: request.HeadRepo,
+		Branch:   request.Branch,
+		Marker:   request.Marker,
+		Actor:    request.Actor,
+	}
+}
+
 // publishablePaths rejects any change outside the allowed pattern.
 func publishablePaths(changes []string, allowed *regexp.Regexp) ([]string, error) {
 	paths := make([]string, 0, len(changes))
@@ -243,15 +261,15 @@ func writeArtifacts(request Request, updates []summary.Update, url string, gener
 
 	var page strings.Builder
 	if err := summary.RenderHTML(&page, report); err != nil {
-		return err
+		return fmt.Errorf("render the %s summary: %w", request.Bundle, err)
 	}
 	if err := summary.WriteArtifact(fmt.Sprintf("%s/imgctl-update-summary-%s.html", request.ArtifactDir, request.Bundle), []byte(page.String())); err != nil {
-		return err
+		return fmt.Errorf("write the %s HTML summary: %w", request.Bundle, err)
 	}
 
 	var encoded strings.Builder
 	if err := summary.EncodeJSON(&encoded, report); err != nil {
-		return err
+		return fmt.Errorf("encode the %s summary: %w", request.Bundle, err)
 	}
 	return summary.WriteArtifact(fmt.Sprintf("%s/imgctl-update-summary-%s.json", request.ArtifactDir, request.Bundle), []byte(encoded.String()))
 }

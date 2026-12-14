@@ -212,6 +212,7 @@ func RoundTripFuzzFuncs(apiVersion metadataapi.APIVersion) []interface{} {
 			j.ClusterServiceID = nil
 			j.DeleteOperationCompletionTimeout = nil
 			j.DeleteOperationCompletionDeadline = nil
+			j.MarketplaceImage = nil
 		},
 		func(j *coreapi.ExternalAuthServiceProviderProperties, c randfill.Continue) {
 			c.FillNoCustom(j)

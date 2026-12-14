@@ -33,8 +33,8 @@ type goRelease struct {
 	Stable  bool   `json:"stable"`
 }
 
-// LatestPatch selects the highest official stable patch in the current Go release line.
-func latestPatch(current string, releases []goRelease) (string, error) {
+// LatestPatch selects the highest official stable patch in the release line, capped by the builder when supplied.
+func latestPatch(current string, releases []goRelease, builder string) (string, error) {
 	current = "go" + strings.TrimPrefix(current, "go")
 	if !patchVersion.MatchString(current) {
 		return "", fmt.Errorf("invalid current Go patch %q", current)
@@ -43,6 +43,9 @@ func latestPatch(current string, releases []goRelease) (string, error) {
 	var latest string
 	for _, release := range releases {
 		if !release.Stable || !patchVersion.MatchString(release.Version) || version.Lang(release.Version) != line {
+			continue
+		}
+		if builder != "" && version.Compare(release.Version, builder) > 0 {
 			continue
 		}
 		if latest == "" || version.Compare(release.Version, latest) > 0 {
@@ -55,23 +58,23 @@ func latestPatch(current string, releases []goRelease) (string, error) {
 	return strings.TrimPrefix(latest, "go"), nil
 }
 
-// FetchLatestPatch reads the official Go release index before selecting a target.
-func fetchLatestPatch(ctx context.Context, client *http.Client, current string) (string, error) {
+// FetchGoReleases reads the official Go release index.
+func fetchGoReleases(ctx context.Context, client *http.Client) ([]goRelease, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, officialGoReleases, nil)
 	if err != nil {
-		return "", fmt.Errorf("build Go release index request: %w", err)
+		return nil, fmt.Errorf("build Go release index request: %w", err)
 	}
 	response, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("read official Go releases: %w", err)
+		return nil, fmt.Errorf("read official Go releases: %w", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("read official Go releases: HTTP %d", response.StatusCode)
+		return nil, fmt.Errorf("read official Go releases: HTTP %d", response.StatusCode)
 	}
 	var releases []goRelease
 	if err := json.NewDecoder(response.Body).Decode(&releases); err != nil {
-		return "", fmt.Errorf("decode official Go releases: %w", err)
+		return nil, fmt.Errorf("decode official Go releases: %w", err)
 	}
-	return latestPatch(current, releases)
+	return releases, nil
 }

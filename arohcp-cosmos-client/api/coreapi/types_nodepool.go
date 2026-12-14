@@ -152,6 +152,24 @@ type NodePoolServiceProviderProperties struct {
 	// Retries preserve deletion timestamps; a nil deadline leaves an existing operation unbounded.
 	// Written by: Frontend DELETE Cluster/Subscription (cascade), Frontend DELETE NodePool
 	DeleteOperationCompletionDeadline *metav1.Time `json:"deleteOperationCompletionDeadline,omitempty"`
+	// MarketplaceImage overrides the default RHCOS image for node pool VMs with
+	// an Azure Marketplace image. Set via the experimental tag
+	// "aro-hcp.experimental.nodepool.marketplace-image" as a URN
+	// (publisher:offer:sku:version). Immutable after creation.
+	// Written by: Frontend PUT NodePool (Create) via admission
+	MarketplaceImage *MarketplaceImage `json:"marketplaceImage,omitempty"`
+}
+
+// MarketplaceImage identifies an Azure Marketplace VM image by its URN components.
+type MarketplaceImage struct {
+	// Written by: Frontend PUT NodePool (Create) via admission
+	Publisher string `json:"publisher"`
+	// Written by: Frontend PUT NodePool (Create) via admission
+	Offer string `json:"offer"`
+	// Written by: Frontend PUT NodePool (Create) via admission
+	SKU string `json:"sku"`
+	// Written by: Frontend PUT NodePool (Create) via admission
+	Version string `json:"version"`
 }
 
 // NodePoolVersionProfile represents the worker node pool version.

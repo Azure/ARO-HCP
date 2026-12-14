@@ -593,6 +593,41 @@ func TestBuildCSNodePool(t *testing.T) {
 	}
 }
 
+func TestBuildCSNodePoolMarketplaceImage(t *testing.T) {
+	ctx := context.Background()
+	marketplaceImage := &coreapi.MarketplaceImage{
+		Publisher: "azureopenshift",
+		Offer:     "aro4",
+		SKU:       "aro_5-0_x64_gen2",
+		Version:   "10.2.20260423",
+	}
+	nodePool := getHCPNodePoolResource(func(np *coreapi.NodePool) {
+		np.ServiceProviderProperties.MarketplaceImage = marketplaceImage
+	})
+
+	t.Run("create carries all four image fields", func(t *testing.T) {
+		builder, err := BuildCSNodePool(ctx, nodePool, false)
+		require.NoError(t, err)
+		built, err := builder.Build()
+		require.NoError(t, err)
+		require.NotNil(t, built.AzureNodePool())
+		image := built.AzureNodePool().Image()
+		require.NotNil(t, image)
+		assert.Equal(t, marketplaceImage.Publisher, image.Publisher())
+		assert.Equal(t, marketplaceImage.Offer, image.Offer())
+		assert.Equal(t, marketplaceImage.SKU, image.SKU())
+		assert.Equal(t, marketplaceImage.Version, image.Version())
+	})
+
+	t.Run("update omits the image even when the override is populated", func(t *testing.T) {
+		builder, err := BuildCSNodePool(ctx, nodePool, true)
+		require.NoError(t, err)
+		built, err := builder.Build()
+		require.NoError(t, err)
+		assert.Nil(t, built.AzureNodePool())
+	})
+}
+
 func externalAuthResource(opts ...func(*coreapi.ExternalAuth)) *coreapi.ExternalAuth {
 	externalAuth := coreapi.NewDefaultExternalAuth(nil)
 

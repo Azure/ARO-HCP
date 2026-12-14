@@ -62,6 +62,7 @@ var publishBackoff = wait.Backoff{Duration: time.Second, Factor: 2, Jitter: 0.2,
 type Publisher interface {
 	OpenPullRequests(ctx context.Context) ([]githublib.PullRequest, error)
 	Publish(ctx context.Context, request githublib.PublicationRequest) (githublib.Receipt, error)
+	ClosePullRequest(ctx context.Context, expected githublib.PullRequest, marker string) error
 }
 
 // Input holds the validated input of one publication.
@@ -106,7 +107,8 @@ type gitOps interface {
 	Head(ctx context.Context) (string, error)
 	RevParse(ctx context.Context, rev string) (string, error)
 	ChangedFiles(ctx context.Context, from string) ([]string, error)
-	SameFiles(ctx context.Context, from, to string, paths []string) (bool, error)
+	SameChanges(ctx context.Context, base, tip, headBase, head string, paths []string) (bool, error)
+	MergesCleanly(ctx context.Context, base, tip string) (bool, error)
 	Fetch(ctx context.Context, rev string) error
 	RemoteTip(ctx context.Context, ref string) (string, error)
 	Push(ctx context.Context, branch, expectedTip string) error
@@ -115,6 +117,11 @@ type gitOps interface {
 // WithCIReader sets where the skip decision reads check evidence.
 func WithCIReader(provider func(ctx context.Context) (CIReader, error)) Option {
 	return func(options *Options) { options.ciFor = provider }
+}
+
+// WithHoldReleaser sets where a held proposal requests hold release.
+func WithHoldReleaser(provider func(ctx context.Context) (HoldReleaser, error)) Option {
+	return func(options *Options) { options.holdsFor = provider }
 }
 
 // Options is the completed publication that Run executes.
@@ -126,6 +133,7 @@ type Options struct {
 	git          gitOps
 	publisherFor func(ctx context.Context) (Publisher, error)
 	ciFor        func(ctx context.Context) (CIReader, error)
+	holdsFor     func(ctx context.Context) (HoldReleaser, error)
 }
 
 // NewOptions completes the input with git and publication dependencies.
@@ -152,6 +160,15 @@ func NewOptions(input Input, options ...Option) (*Options, error) {
 				return nil, err
 			}
 			return newCIReader(input.HeadRepo, value)
+		}
+	}
+	if completed.holdsFor == nil {
+		completed.holdsFor = func(ctx context.Context) (HoldReleaser, error) {
+			value, err := completed.token(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return newHoldReleaser(input.HeadRepo, value, input.Actor)
 		}
 	}
 	return completed, nil
@@ -197,11 +214,23 @@ func (o *Options) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read the %s tip: %w", o.input.Base, err)
 	}
+	preparedBase := baseCommit
 	// The base moves while the update is prepared. Publish against the current
 	// tip: the pull request diff is computed from the merge base, so the prepared
 	// files stay the complete change set, and CI validates the merged result.
-	if remoteBase != "" {
-		baseCommit = remoteBase
+	if remoteBase != "" && remoteBase != baseCommit {
+		if err := o.git.Fetch(ctx, remoteBase); err != nil {
+			fmt.Fprintf(o.log, "publish: cannot fetch the %s tip %s, using %s (%v)\n", o.input.Base, remoteBase, baseCommit, err)
+		} else {
+			baseCommit = remoteBase
+		}
+	}
+	clean, err := o.git.MergesCleanly(ctx, baseCommit, head)
+	if err != nil {
+		return fmt.Errorf("check the prepared change against %s: %w", o.input.Base, err)
+	}
+	if !clean {
+		return fmt.Errorf("%w: the prepared change conflicts with %s; prepare it again on the current base", githublib.ErrConflict, o.input.Base)
 	}
 	branchTip, err := o.git.RemoteTip(ctx, o.input.Branch)
 	if err != nil {
@@ -209,18 +238,18 @@ func (o *Options) Run(ctx context.Context) error {
 	}
 	publisher, err := o.publisherFor(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("prepare the publisher: %w", err)
 	}
 	prior, err := o.ownedProposal(ctx, publisher, branchTip)
 	if err != nil {
-		return err
+		return fmt.Errorf("read the owned proposal: %w", err)
 	}
 	retest := false
 	contentUnchanged := false
 	if branchTip != "" && prior != nil {
-		decided, err := o.unchangedAndHealthy(ctx, head, branchTip, files, prior)
+		decided, err := o.unchangedAndHealthy(ctx, head, branchTip, baseCommit, preparedBase, files, prior)
 		if err != nil {
-			return err
+			return fmt.Errorf("compare the branch: %w", err)
 		}
 		retest = decided.retest
 		contentUnchanged = decided.sameFiles
@@ -234,7 +263,7 @@ func (o *Options) Run(ctx context.Context) error {
 				HeadSHA:  prior.HeadSHA,
 			}
 			if err := o.writeReceipt(receipt); err != nil {
-				return err
+				return fmt.Errorf("write the receipt: %w", err)
 			}
 			if decided.held {
 				return fmt.Errorf("%w: %w", ErrUnchanged, ErrHeld)
@@ -243,7 +272,7 @@ func (o *Options) Run(ctx context.Context) error {
 		}
 	}
 	if err := o.git.Push(ctx, o.input.Branch, branchTip); err != nil {
-		return err
+		return fmt.Errorf("push %s: %w", o.input.Branch, err)
 	}
 	request := o.publicationRequest(head, baseCommit, files, prior, retest, contentUnchanged)
 	receipt, err := o.publishWithRetry(ctx, publisher, request)
@@ -260,29 +289,67 @@ func (o *Options) writeReceipt(receipt githublib.Receipt) error {
 	return encoder.Encode(receipt)
 }
 
-// unchangedAndHealthy reports whether the branch already holds the published
-// files and its checks are not failing. Comparing the bundle files rather than
-// the whole tree keeps a moved base from forcing a republish; Prow tests the
-// merge with the current base. Unknown evidence republishes.
-func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip string, files []string, prior *githublib.PullRequest) (decision, error) {
-	if eligibility.HeldLabel(prior.Labels) {
-		fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
-		return decision{skip: true, held: true}, nil
-	}
+// unchangedAndHealthy reports whether the branch already carries the published
+// change set and its checks are not failing. The change set is compared from
+// each side's own base, so edits other bundles made to the same files after the
+// branch was cut neither force a republish nor block a hold release; Prow tests
+// the merge with the current base. Unknown evidence republishes.
+func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base, preparedBase string, files []string, prior *githublib.PullRequest) (decision, error) {
+	held := eligibility.HeldLabel(prior.Labels)
 	if err := o.git.Fetch(ctx, branchTip); err != nil {
+		if held {
+			fmt.Fprintf(o.log, "publish: cannot fetch the branch tip %s (%v), %s is held, leaving it for a human\n", branchTip, err, o.input.Branch)
+			return decision{skip: true, held: true}, nil
+		}
 		fmt.Fprintf(o.log, "publish: cannot fetch the branch tip %s (%v), republishing\n", branchTip, err)
 		return decision{}, nil
 	}
 	priorFiles, known := filesFromMarker(prior.Body)
 	if !known {
+		if held {
+			fmt.Fprintf(o.log, "publish: %s is held and has no file history, leaving it for a human\n", o.input.Branch)
+			return decision{skip: true, held: true}, nil
+		}
 		fmt.Fprintf(o.log, "publish: %s has no file history, republishing\n", o.input.Branch)
 		return decision{}, nil
 	}
 	paths := unionPaths(files, priorFiles)
-	same, err := o.git.SameFiles(ctx, branchTip, head, paths)
+	same, err := o.git.SameChanges(ctx, base, branchTip, preparedBase, head, paths)
 	if err != nil {
-		fmt.Fprintf(o.log, "publish: cannot compare the branch files (%v), republishing\n", err)
+		if held {
+			fmt.Fprintf(o.log, "publish: cannot compare the branch changes (%v), %s is held, leaving it for a human\n", err, o.input.Branch)
+			return decision{skip: true, held: true}, nil
+		}
+		fmt.Fprintf(o.log, "publish: cannot compare the branch changes (%v), republishing\n", err)
 		return decision{}, nil
+	}
+	if same || held {
+		clean, err := o.git.MergesCleanly(ctx, base, branchTip)
+		if err != nil {
+			fmt.Fprintf(o.log, "publish: cannot check the merge with %s (%v)\n", o.input.Base, err)
+			if held {
+				fmt.Fprintf(o.log, "publish: %s is held and its merge with %s is unknown, leaving it held\n", o.input.Branch, o.input.Base)
+				return decision{skip: true, held: true}, nil
+			}
+			fmt.Fprintf(o.log, "publish: %s merge is unknown, republishing to be safe\n", o.input.Branch)
+			return decision{sameFiles: true}, nil
+		} else if !clean {
+			if held {
+				fmt.Fprintf(o.log, "publish: %s is held but conflicts with %s, republishing to resolve the conflict\n", o.input.Branch, o.input.Base)
+			} else {
+				fmt.Fprintf(o.log, "publish: %s conflicts with %s, republishing to resolve the conflict\n", o.input.Branch, o.input.Base)
+			}
+			return decision{sameFiles: same}, nil
+		}
+	}
+	if held {
+		if !same {
+			fmt.Fprintf(o.log, "publish: %s is held and its changes differ from the new render, leaving it for a human\n", o.input.Branch)
+			return decision{skip: true, held: true}, nil
+		}
+		o.releaseHold(ctx, prior)
+		fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
+		return decision{skip: true, held: true}, nil
 	}
 	if !same {
 		return decision{}, nil
@@ -418,7 +485,7 @@ type decision struct {
 	// of unchanged, failing checks.
 	retest bool
 	held   bool
-	// sameFiles reports that the proposal files already match the render.
+	// sameFiles reports that the proposal already carries the rendered change set.
 	sameFiles bool
 }
 

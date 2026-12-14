@@ -5,14 +5,18 @@ package toolchain
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	gh "github.com/google/go-github/v69/github"
 
@@ -20,6 +24,38 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/testkit"
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
+
+func TestReadPublicationPlanRequiresFreshBuilder(t *testing.T) {
+	now := time.Now().UTC()
+	for _, tt := range []struct {
+		name    string
+		builder *BuilderEvidence
+		wantErr bool
+	}{
+		{"ready", &BuilderEvidence{Version: "go1.26.11", BuildID: "123", FinishedAt: now.Add(-time.Hour)}, false},
+		{"missing", nil, true},
+		{"invalid build", &BuilderEvidence{Version: "go1.26.11", BuildID: "../123", FinishedAt: now.Add(-time.Hour)}, true},
+		{"invalid version", &BuilderEvidence{Version: "unknown", BuildID: "123", FinishedAt: now.Add(-time.Hour)}, true},
+		{"old compiler", &BuilderEvidence{Version: "go1.26.10", BuildID: "123", FinishedAt: now.Add(-time.Hour)}, true},
+		{"stale evidence", &BuilderEvidence{Version: "go1.26.11", BuildID: "123", FinishedAt: now.Add(-2 * builderMaxAge)}, true},
+		{"future evidence", &BuilderEvidence{Version: "go1.26.11", BuildID: "123", FinishedAt: now.Add(time.Hour)}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "plan.json")
+			data, err := json.Marshal(Plan{Schema: 1, Status: "ready", Repo: Repository, BaseSHA: strings.Repeat("a", 40), Target: "1.26.11", Builder: tt.builder})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, err = ReadPublicationPlan(path)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ReadPublicationPlan error = %v, want error %t", err, tt.wantErr)
+			}
+		})
+	}
+}
 
 func TestPublicationRejectsSupersededGoPatch(t *testing.T) {
 	for _, tt := range []struct {

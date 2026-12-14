@@ -73,7 +73,7 @@ func (c *Client) PostComment(ctx context.Context, number int, expectedHead, key,
 		return receipt, err
 	}
 	if duplicate != nil {
-		receipt.CommentID = int(duplicate.GetID())
+		receipt.CommentID = duplicate.GetID()
 		observed, _, readErr := c.api.Issues.GetComment(ctx, c.owner, c.repo, duplicate.GetID())
 		if readErr != nil {
 			return receipt, readErr
@@ -93,7 +93,7 @@ func (c *Client) PostComment(ctx context.Context, number int, expectedHead, key,
 		receipt.Outcome = "indeterminate"
 		return receipt, indeterminate("create comment", err)
 	}
-	receipt.CommentID = int(posted.GetID())
+	receipt.CommentID = posted.GetID()
 	observed, _, err := c.api.Issues.GetComment(ctx, c.owner, c.repo, posted.GetID())
 	if err != nil || observed == nil || observed.GetID() != posted.GetID() || observed.GetBody() != full || observed.GetUser().GetLogin() != actor {
 		receipt.Outcome = "indeterminate"

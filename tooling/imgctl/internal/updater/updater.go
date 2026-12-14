@@ -17,6 +17,7 @@ package updater
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -33,6 +34,7 @@ import (
 )
 
 const (
+	// DefaultArchitecture is used when a target does not pin one.
 	DefaultArchitecture       = "amd64"
 	maxConcurrentRepositories = 4
 )
@@ -47,20 +49,55 @@ type Updater struct {
 	Updates         map[string][]yaml.Update
 	OutputFile      string
 	OutputFormat    string
+	Out             io.Writer
 }
 
-// New creates a new Updater with all necessary resources pre-initialized
-func New(cfg *config.Config, dryRun bool, forceUpdate bool, registryClients map[string]clients.RegistryClient, yamlEditors map[string]yaml.EditorInterface, outputFile, outputFormat string) *Updater {
-	return &Updater{
+// out returns the configured output, defaulting to stdout for direct construction.
+func (u *Updater) out() io.Writer {
+	if u.Out == nil {
+		return os.Stdout
+	}
+	return u.Out
+}
+
+// Option configures an Updater.
+type Option func(*Updater)
+
+// WithDryRun keeps file changes in memory when true.
+func WithDryRun(dryRun bool) Option {
+	return func(u *Updater) { u.DryRun = dryRun }
+}
+
+// WithForceUpdate rewrites files even when the digest is unchanged.
+func WithForceUpdate(forceUpdate bool) Option {
+	return func(u *Updater) { u.ForceUpdate = forceUpdate }
+}
+
+// WithOutput sets the result file and format.
+func WithOutput(file, format string) Option {
+	return func(u *Updater) {
+		u.OutputFile = file
+		u.OutputFormat = format
+	}
+}
+
+// WithOut sets where non-file results are written.
+func WithOut(out io.Writer) Option {
+	return func(u *Updater) { u.Out = out }
+}
+
+// New creates an Updater from resolved clients and editors.
+func New(cfg *config.Config, registryClients map[string]clients.RegistryClient, yamlEditors map[string]yaml.EditorInterface, options ...Option) *Updater {
+	u := &Updater{
 		Config:          cfg,
-		DryRun:          dryRun,
-		ForceUpdate:     forceUpdate,
 		RegistryClients: registryClients,
 		YAMLEditors:     yamlEditors,
 		Updates:         make(map[string][]yaml.Update),
-		OutputFile:      outputFile,
-		OutputFormat:    outputFormat,
 	}
+	for _, option := range options {
+		option(u)
+	}
+	return u
 }
 
 func runDiscoveryWorker(name string, worker func() error) (err error) {
@@ -110,7 +147,7 @@ func (u *Updater) UpdateImages(ctx context.Context) error {
 		})
 	}
 	if err := group.Wait(); err != nil {
-		return err
+		return fmt.Errorf("resolve image digests: %w", err)
 	}
 
 	// Keep editor access and update aggregation serial. Editors are stateful and
@@ -183,10 +220,10 @@ func (u *Updater) outputResults(ctx context.Context) error {
 			return fmt.Errorf("failed to write output file %s: %w", u.OutputFile, err)
 		}
 		logger.Info("Results written successfully", "file", u.OutputFile, "format", u.OutputFormat)
-		fmt.Printf("Results written to %s\n", u.OutputFile)
+		fmt.Fprintf(u.out(), "Results written to %s\n", u.OutputFile)
 	} else {
 		logger.V(2).Info("Writing results to stdout", "format", u.OutputFormat)
-		fmt.Print(formattedOutput)
+		fmt.Fprint(u.out(), formattedOutput)
 	}
 
 	return nil

@@ -20,6 +20,8 @@ prow:
     org: ""
     name: ""
   excludeJobs: ""
+  trackedJobs: ""
+  gcsBucket: ""
 ciJobOutcomes:
   enabled: false
   gcsBucket: "test-platform-results-public"

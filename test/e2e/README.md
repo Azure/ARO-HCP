@@ -212,19 +212,15 @@ Or `integration/parallel` test suite:
 $ ./test/aro-hcp-tests run-suite "integration/parallel" --junit-path="junit.xml"
 ```
 
-The `integration/parallel/all`, `stage/parallel/all` and `prod/parallel/all`
-suites select the union of their fast (`*/parallel`) and Slow (`*/parallel/slow`)
-suites. Each retains its environment exclusions and runs both Slow-labeled and
-non-Slow tests in one suite. The stage and prod periodics use the `/all` suites
-so a single job covers the whole spec set:
+Each environment has one suite, `<env>/parallel`, which selects every test that
+environment can run, Slow-labeled ones included. Jobs and gates run that suite
+directly, so a single job covers the whole spec set:
 
 ```bash
-./test/aro-hcp-tests list tests --suite "integration/parallel/all" --output names
-./test/aro-hcp-tests run-suite "integration/parallel/all"
-./test/aro-hcp-tests list tests --suite "stage/parallel/all" --output names
-./test/aro-hcp-tests run-suite "stage/parallel/all"
-./test/aro-hcp-tests list tests --suite "prod/parallel/all" --output names
-./test/aro-hcp-tests run-suite "prod/parallel/all"
+./test/aro-hcp-tests list tests --suite "stage/parallel" --output names
+./test/aro-hcp-tests run-suite "stage/parallel"
+./test/aro-hcp-tests list tests --suite "prod/parallel" --output names
+./test/aro-hcp-tests run-suite "prod/parallel"
 ```
 
 The `expect-failure` suite collects exactly the tests labeled
@@ -443,7 +439,7 @@ unknown outcomes are labeled rather than reconstructed. Regenerate a report with
 The suite scheduler is FIFO: it hands out the first spec whose conflict group,
 taints and MI pool capacity allow it to run. Specs declaring `labels.StartPriority(N)`
 enter the queue ahead of lower priority specs, and `0` is the default. The
-`Speed:Slow` label only selects the `/parallel` and `/parallel/slow` suites and
+`Speed:Slow` label only excludes a spec from `rp-api-compat-all/parallel` and
 has no effect on queue order.
 
 Priority values come from measured durations, not from guesses. Rank a spec set

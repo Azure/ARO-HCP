@@ -15,8 +15,10 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,6 +35,14 @@ const (
 	repairVerifier  = "hack/verify-vendor.sh"
 )
 
+const (
+	repairMergedManifest = `{"typespec":"1.16.0","other":"new"}` + "\n"
+	repairFixedMakefile  = "models:\n\t@trap cleanup EXIT; echo fixed\n"
+	repairFixedModels    = "package generated\n\nconst Typespec = \"1.16.0\"\n"
+	// repairMaxBytes is the artifact size limit the workflow enforces.
+	repairMaxBytes = 2 << 20
+)
+
 const repairGHStub = `#!/bin/sh
 set -eu
 
@@ -42,7 +52,11 @@ fi
 if [ "$#" -ge 2 ] && [ "$1" = api ] && [ "$2" = repos/Azure/ARO-HCP/pulls/42 ]; then
     sha=$(git --git-dir="$TEST_REMOTE" rev-parse refs/heads/bot/typespec)
     if [ "$#" -eq 2 ]; then
-        printf '{"state":"open","user":{"login":"aro-hcp-robot[bot]"},"head":{"repo":{"full_name":"Azure/ARO-HCP"},"ref":"bot/typespec","sha":"%s"},"base":{"ref":"main"},"title":"fix(deps): typespec to 1.16.0","labels":[{"name":"agentic-dependabot"}]}\n' "$sha"
+        labels='{"name":"agentic-dependabot"}'
+        if [ "${TEST_HELD_PR:-}" = true ]; then
+            labels="$labels"',{"name":"do-not-merge/hold"}'
+        fi
+        printf '{"state":"open","user":{"login":"aro-hcp-robot[bot]"},"head":{"repo":{"full_name":"Azure/ARO-HCP"},"ref":"bot/typespec","sha":"%s"},"base":{"ref":"main"},"title":"fix(deps): typespec to 1.16.0","labels":[%s]}\n' "$sha" "$labels"
         exit 0
     fi
     if [ "$#" -eq 4 ] && [ "$3" = --jq ] && [ "$4" = '.head.sha' ]; then
@@ -72,13 +86,7 @@ func TestOwnedPRRepairRebuild(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newOwnedPRRepairFixture(t)
-			const mergedManifest = `{"typespec":"1.16.0","other":"new"}` + "\n"
-			const fixedMakefile = "models:\n\t@trap cleanup EXIT; echo fixed\n"
-			const fixedModels = "package generated\n\nconst Typespec = \"1.16.0\"\n"
-			nativeCLIWrite(t, filepath.Join(f.seed, repairManifest), mergedManifest, 0600)
-			nativeCLIWrite(t, filepath.Join(f.seed, repairMakefile), fixedMakefile, 0600)
-			nativeCLIWrite(t, filepath.Join(f.seed, repairGenerated), fixedModels, 0600)
-			patch := f.mustRun(t, f.seed, "git", "diff", "--", repairManifest, repairMakefile, repairGenerated)
+			patch := f.rebuildPatch(t)
 			if tc.staleBase {
 				f.runRepair(t, f.oldHead, patch, "main moved from the patch base")
 				if got := strings.TrimSpace(f.remoteGit(t, "rev-parse", repairBranch)); got != f.oldHead {
@@ -95,13 +103,62 @@ func TestOwnedPRRepairRebuild(t *testing.T) {
 			if got := strings.TrimSpace(f.remoteGit(t, "rev-parse", newHead+"^")); got != f.base {
 				t.Errorf("repaired parent = %s, want main %s", got, f.base)
 			}
-			for path, want := range map[string]string{repairManifest: mergedManifest, repairMakefile: fixedMakefile, repairGenerated: fixedModels} {
+			for path, want := range map[string]string{repairManifest: repairMergedManifest, repairMakefile: repairFixedMakefile, repairGenerated: repairFixedModels} {
 				if got := f.remoteGit(t, "show", newHead+":"+path); got != want {
 					t.Errorf("repaired %s = %q, want %q", path, got, want)
 				}
 			}
 			if got := f.remoteGit(t, "for-each-ref", "--format=%(refname)", "refs/heads"); got != repairBranch+"\nrefs/heads/main\n" {
 				t.Errorf("repair created an unexpected branch: %s", got)
+			}
+		})
+	}
+}
+
+// TestOwnedPRRepairRejectsHeldRebuild verifies that a repair cannot erase the held commit's history.
+func TestOwnedPRRepairRejectsHeldRebuild(t *testing.T) {
+	f := newOwnedPRRepairFixture(t)
+	f.env = append(f.env, "TEST_HELD_PR=true")
+	f.runRepair(t, f.base, f.rebuildPatch(t), "a base rebuild would discard hold provenance")
+	if got := strings.TrimSpace(f.remoteGit(t, "rev-parse", repairBranch)); got != f.oldHead {
+		t.Fatalf("rejected rebuild moved branch to %s, want %s", got, f.oldHead)
+	}
+}
+
+// TestOwnedPRRepairRechecksHeldHead verifies that dry and live repairs use the fresh hold decision.
+func TestOwnedPRRepairRechecksHeldHead(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		allow, dry bool
+	}{
+		{name: "eligible hold preserves parent", allow: true},
+		{name: "ineligible hold blocks push"},
+		{name: "ineligible hold blocks staged success", dry: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOwnedPRRepairFixture(t)
+			f.env = append(f.env, "TEST_HELD_PR=true", fmt.Sprintf("GH_AW_SAFE_OUTPUTS_STAGED=%t", tc.dry))
+			f.mustRun(t, f.seed, "git", "switch", "--detach", f.oldHead)
+			nativeCLIWrite(t, filepath.Join(f.seed, repairManifest), repairMergedManifest, 0600)
+			patch := f.mustRun(t, f.seed, "git", "diff", "--", repairManifest)
+			output, err := f.attemptRepair(t, "", patch, func(t *testing.T, path string) {
+				nativeCLIWrite(t, path, patch, 0600)
+				guard := fmt.Sprintf("#!/bin/sh\n[ \"$*\" = 'maintenance assess --repository Azure/ARO-HCP --number 42 --head %s --kind dependency' ] || exit 1\nprintf '%%s\\n' '{\"can_repair_held_dependency\":%t}'\n", f.oldHead, tc.allow)
+				nativeCLIWrite(t, filepath.Join(filepath.Dir(path), "depctl"), guard, 0700)
+			})
+			head := strings.TrimSpace(f.remoteGit(t, "rev-parse", repairBranch))
+			if !tc.allow {
+				if err == nil || !strings.Contains(output, "hold does not authorize an exact-head repair") ||
+					strings.Contains(output, "Staged repair for verified PR") || head != f.oldHead {
+					t.Fatalf("rejected repair: head = %s, error = %v\n%s", head, err, output)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("eligible repair: %v\n%s", err, output)
+			}
+			if parent := strings.TrimSpace(f.remoteGit(t, "rev-parse", head+"^")); parent != f.oldHead {
+				t.Fatalf("repair parent = %s, want held SHA %s", parent, f.oldHead)
 			}
 		})
 	}
@@ -253,8 +310,18 @@ func (f ownedPRRepairFixture) remoteGit(t *testing.T, args ...string) string {
 	return f.mustRun(t, f.root, "git", append([]string{"--git-dir", f.remote}, args...)...)
 }
 
-// runRepair executes the workflow script in a clean local checkout and checks its outcome and API boundary.
-func (f ownedPRRepairFixture) runRepair(t *testing.T, base, patch, wantFailure string) {
+// rebuildPatch writes the rebuild fixes into the seed checkout and returns their diff against main.
+func (f ownedPRRepairFixture) rebuildPatch(t *testing.T) string {
+	t.Helper()
+	nativeCLIWrite(t, filepath.Join(f.seed, repairManifest), repairMergedManifest, 0600)
+	nativeCLIWrite(t, filepath.Join(f.seed, repairMakefile), repairFixedMakefile, 0600)
+	nativeCLIWrite(t, filepath.Join(f.seed, repairGenerated), repairFixedModels, 0600)
+	return f.mustRun(t, f.seed, "git", "diff", "--", repairManifest, repairMakefile, repairGenerated)
+}
+
+// attemptRepair executes the workflow script in a clean local checkout and reports its output and error. The safe
+// output declares the digest of digestOf, and stage decides what ends up at the artifact path.
+func (f ownedPRRepairFixture) attemptRepair(t *testing.T, base, digestOf string, stage func(t *testing.T, path string)) (string, error) {
 	t.Helper()
 	runDir := t.TempDir()
 	runner := filepath.Join(runDir, "runner")
@@ -263,15 +330,18 @@ func (f ownedPRRepairFixture) runRepair(t *testing.T, base, patch, wantFailure s
 		"type":                "repair_owned_pr",
 		"pull_request_number": "42",
 		"expected_head_sha":   f.oldHead,
-		"expected_base_sha":   base,
-		"patch":               patch,
+		"patch_sha256":        fmt.Sprintf("%x", sha256.Sum256([]byte(digestOf))),
 	}}}
+	if base != "" {
+		envelope["items"][0]["expected_base_sha"] = base
+	}
 	payload, err := json.Marshal(envelope)
 	if err != nil {
 		t.Fatalf("marshal repair safe output: %v", err)
 	}
 	outputPath := filepath.Join(runDir, "agent-output.json")
 	nativeCLIWrite(t, outputPath, string(payload), 0600)
+	stage(t, filepath.Join(runDir, "aw-owned-pr-repair.patch"))
 	unexpectedGH := filepath.Join(runDir, "unexpected-gh")
 	cmd := exec.CommandContext(t.Context(), "bash", "-c", f.step)
 	cmd.Dir = runner
@@ -281,9 +351,16 @@ func (f ownedPRRepairFixture) runRepair(t *testing.T, base, patch, wantFailure s
 	if unexpected, readErr := os.ReadFile(unexpectedGH); !errors.Is(readErr, os.ErrNotExist) {
 		t.Fatalf("repair exceeded the GitHub stub boundary (read error: %v): %s\n%s", readErr, unexpected, output)
 	}
+	return string(output), err
+}
+
+// runRepair stages the patch as the artifact the digest names and checks the outcome of the workflow script.
+func (f ownedPRRepairFixture) runRepair(t *testing.T, base, patch, wantFailure string) {
+	t.Helper()
+	output, err := f.attemptRepair(t, base, patch, func(t *testing.T, path string) { nativeCLIWrite(t, path, patch, 0600) })
 	if wantFailure != "" {
 		var exitError *exec.ExitError
-		if !errors.As(err, &exitError) || !strings.Contains(string(output), wantFailure) {
+		if !errors.As(err, &exitError) || !strings.Contains(output, wantFailure) {
 			t.Fatalf("repair: want failure containing %q, got %v\n%s", wantFailure, err, output)
 		}
 		return
@@ -291,4 +368,177 @@ func (f ownedPRRepairFixture) runRepair(t *testing.T, base, patch, wantFailure s
 	if err != nil {
 		t.Fatalf("repair: %v\n%s", err, output)
 	}
+}
+
+// TestOwnedPRRepairRejectsUnsafeArtifact requires the integrity checks to stop an artifact before it is applied.
+// The staged patch is the one the rebuild test applies, so it would succeed if its check were missing.
+func TestOwnedPRRepairRejectsUnsafeArtifact(t *testing.T) {
+	const wantUnsafe = "Repair patch must be a nonempty regular file no larger than 2 MiB"
+	tests := []struct {
+		name     string
+		declared func(patch string) string
+		stage    func(t *testing.T, path, patch string)
+		want     string
+	}{
+		{
+			name:     "digest of a different patch",
+			declared: func(patch string) string { return patch + "# another repair\n" },
+			stage:    func(t *testing.T, path, patch string) { nativeCLIWrite(t, path, patch, 0600) },
+		},
+		{
+			name:     "raw NUL with a matching digest",
+			declared: func(patch string) string { return patch + "\x00" },
+			stage:    func(t *testing.T, path, patch string) { nativeCLIWrite(t, path, patch+"\x00", 0600) },
+			want:     "Repair patch cannot contain NUL bytes",
+		},
+		{
+			name:  "missing artifact",
+			stage: func(*testing.T, string, string) {},
+			want:  wantUnsafe,
+		},
+		{
+			name:  "empty artifact",
+			stage: func(t *testing.T, path, _ string) { nativeCLIWrite(t, path, "", 0600) },
+			want:  wantUnsafe,
+		},
+		{
+			name: "symlinked artifact",
+			stage: func(t *testing.T, path, patch string) {
+				target := filepath.Join(filepath.Dir(path), "real.patch")
+				nativeCLIWrite(t, target, patch, 0600)
+				if err := os.Symlink(target, path); err != nil {
+					t.Fatalf("symlink artifact: %v", err)
+				}
+			},
+			want: wantUnsafe,
+		},
+		{
+			name: "artifact over the size limit",
+			stage: func(t *testing.T, path, _ string) {
+				nativeCLIWrite(t, path, strings.Repeat("x", repairMaxBytes+1), 0600)
+			},
+			want: wantUnsafe,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOwnedPRRepairFixture(t)
+			patch := f.rebuildPatch(t)
+			declared := patch
+			if tc.declared != nil {
+				declared = tc.declared(patch)
+			}
+			output, err := f.attemptRepair(t, f.base, declared, func(t *testing.T, path string) { tc.stage(t, path, patch) })
+			var exitError *exec.ExitError
+			if !errors.As(err, &exitError) || !strings.Contains(output, tc.want) {
+				t.Fatalf("repair: want failure containing %q, got %v\n%s", tc.want, err, output)
+			}
+			if got := strings.TrimSpace(f.remoteGit(t, "rev-parse", repairBranch)); got != f.oldHead {
+				t.Fatalf("rejected artifact moved branch to %s, want %s", got, f.oldHead)
+			}
+		})
+	}
+}
+
+// TestRepairArtifactCheckQuarantinesRejectedPatch runs the generated post-step that keeps a rejected artifact
+// out of the unconditional agent artifact upload.
+func TestRepairArtifactCheckQuarantinesRejectedPatch(t *testing.T) {
+	tests := []struct {
+		name           string
+		stage          func(t *testing.T, path string)
+		wantFailure    bool
+		wantQuarantine bool
+	}{
+		{name: "no artifact", stage: func(*testing.T, string) {}},
+		{name: "valid artifact", stage: func(t *testing.T, path string) { nativeCLIWrite(t, path, "diff --git a/x b/x\n", 0600) }},
+		{
+			name:           "empty artifact",
+			stage:          func(t *testing.T, path string) { nativeCLIWrite(t, path, "", 0600) },
+			wantFailure:    true,
+			wantQuarantine: true,
+		},
+		{
+			name:           "artifact over the size limit",
+			stage:          func(t *testing.T, path string) { nativeCLIWrite(t, path, strings.Repeat("x", repairMaxBytes+1), 0600) },
+			wantFailure:    true,
+			wantQuarantine: true,
+		},
+		{
+			name: "symlinked artifact",
+			stage: func(t *testing.T, path string) {
+				nativeCLIWrite(t, filepath.Join(filepath.Dir(path), "real.patch"), "diff --git a/x b/x\n", 0600)
+				if err := os.Symlink(filepath.Join(filepath.Dir(path), "real.patch"), path); err != nil {
+					t.Fatalf("symlink artifact: %v", err)
+				}
+			},
+			wantFailure:    true,
+			wantQuarantine: true,
+		},
+		{
+			name: "directory instead of a file",
+			stage: func(t *testing.T, path string) {
+				if err := os.Mkdir(path, 0700); err != nil {
+					t.Fatalf("create directory artifact: %v", err)
+				}
+			},
+			wantFailure:    true,
+			wantQuarantine: true,
+		},
+	}
+	script := compiledRepairArtifactCheck(t)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "aw-owned-pr-repair.patch")
+			tc.stage(t, path)
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", strings.ReplaceAll(script, repairArtifactPath, path))
+			cmd.Env = append(os.Environ(), "RUNNER_TEMP="+dir)
+			output, err := cmd.CombinedOutput()
+			var exitError *exec.ExitError
+			if failed := errors.As(err, &exitError); failed != tc.wantFailure || (err != nil && !failed) {
+				t.Fatalf("check: failure = %v (%v), want %v\n%s", failed, err, tc.wantFailure, output)
+			}
+			_, statErr := os.Lstat(path)
+			if tc.wantQuarantine {
+				if !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("rejected artifact is still at the upload path (stat error: %v)", statErr)
+				}
+				if quarantined, _ := filepath.Glob(filepath.Join(dir, "rejected-repair.*", "patch")); len(quarantined) != 1 {
+					t.Fatalf("want one quarantined artifact, found %v", quarantined)
+				}
+				return
+			}
+			if tc.name == "valid artifact" && statErr != nil {
+				t.Fatalf("valid artifact was removed: %v", statErr)
+			}
+		})
+	}
+}
+
+// repairArtifactPath is where the generated workflow stages the repair artifact on the runner.
+const repairArtifactPath = "/tmp/gh-aw/aw-owned-pr-repair.patch"
+
+// compiledRepairArtifactCheck extracts the script of the generated step that checks the artifact after the agent
+// job, and requires the step to run after earlier failures.
+func compiledRepairArtifactCheck(t *testing.T) string {
+	t.Helper()
+	const workflow = "../../.github/workflows/dependabot-remediation.lock.yml"
+	data, err := os.ReadFile(workflow)
+	if err != nil {
+		t.Fatalf("read compiled repair workflow: %v", err)
+	}
+	const step = "\n      - if: always()\n        name: Check repair artifact\n        run: "
+	_, after, found := strings.Cut(string(data), step)
+	if !found {
+		t.Fatalf("%s: missing always-run Check repair artifact step", workflow)
+	}
+	line, _, _ := strings.Cut(after, "\n")
+	var script string
+	if err := json.Unmarshal([]byte(line), &script); err != nil {
+		t.Fatalf("%s: decode Check repair artifact script: %v", workflow, err)
+	}
+	if !strings.Contains(script, repairArtifactPath) {
+		t.Fatalf("%s: Check repair artifact no longer reads %s", workflow, repairArtifactPath)
+	}
+	return script
 }

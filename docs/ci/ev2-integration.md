@@ -23,7 +23,7 @@ validationSteps:
 
 Everything environment-specific comes from the `e2e` section of the config, so that is where to look when a rollout starts the wrong job or does not block on the result:
 
-- `e2e.regionTest.prowJobName` selects the Prow job. It is empty in `config/config.yaml` and set per environment in `config/config.msft.clouds-overlay.yaml`. INT and STG gate on a job that runs the combined `parallel/all` suite (fast and slow specs), PROD on the regular `prod/parallel` suite; the suite is set by `ARO_HCP_SUITE_NAME` in the job definition.
+- `e2e.regionTest.prowJobName` selects the Prow job. It is empty in `config/config.yaml` and set per environment in `config/config.msft.clouds-overlay.yaml`. All three gate on a job that runs the environment's `parallel` suite, which selects every test that environment can run, slow ones included; the suite is set by `ARO_HCP_SUITE_NAME` in the job definition.
 - `e2e.regionTest.gatePromotion` decides whether EV2 waits for the Prow result and blocks promotion to the next stage when the run fails. It defaults to `true` in `config/config.yaml`.
 - `e2e.regionTest.allowedSubscriptions` optionally restricts which E2E subscriptions the triggered run may use. PROD sets it for the `eastus2euap` canary region, which is only onboarded in one subscription; the executor passes it to the job as an override that the lease-acquire step prefers (see [slot-manager](../../test/cmd/aro-hcp-tests/slot-manager/DESIGN.md)).
 - `e2e.prow.globalKeyVaultTokenSecret` names the Key Vault secret that holds the Gangway token.

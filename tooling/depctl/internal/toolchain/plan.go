@@ -31,19 +31,20 @@ import (
 // Repository is the only repository supported by the readiness plan.
 const Repository = "Azure/ARO-HCP"
 
-// ErrBlocked distinguishes a verified blocker from unavailable evidence.
+// ErrBlocked distinguishes a normal readiness blocker from an unexpected verification error.
 var ErrBlocked = errors.New("go toolchain upgrade blocked")
 
 // Plan binds an official stable patch to the exact base and its readiness evidence.
 type Plan struct {
-	Schema         int       `json:"schema"`
-	Status         string    `json:"status"`
-	Repo           string    `json:"repo"`
-	Current        string    `json:"current"`
-	Target         string    `json:"target"`
-	BaseSHA        string    `json:"base_sha"`
-	Reason         string    `json:"reason"`
-	OverlappingPRs []Upgrade `json:"overlapping_prs"`
+	Schema         int              `json:"schema"`
+	Status         string           `json:"status"`
+	Repo           string           `json:"repo"`
+	Current        string           `json:"current"`
+	Target         string           `json:"target"`
+	BaseSHA        string           `json:"base_sha"`
+	Reason         string           `json:"reason"`
+	OverlappingPRs []Upgrade        `json:"overlapping_prs"`
+	Builder        *BuilderEvidence `json:"builder,omitempty"`
 }
 
 // MakePlan discovers toolchain readiness without changing the checkout or remote state.
@@ -62,7 +63,7 @@ func MakePlan(ctx context.Context, root, repo string, client *http.Client) (Plan
 	return plan, nil
 }
 
-// PopulatePlan stops at the first unverified prerequisite.
+// Populates readiness using the newest official patch supported by the published Prow builder.
 func populatePlan(ctx context.Context, root string, client *http.Client, plan *Plan,
 	verifyBase func(context.Context, string, string) error, listUpgrades func(context.Context, string) ([]Upgrade, error)) error {
 	repo, err := repository.Open(root)
@@ -98,7 +99,11 @@ func populatePlan(ctx context.Context, root string, client *http.Client, plan *P
 		return err
 	}
 	plan.Current = stableDirectiveVersion(workspace.Go)
-	plan.Target, err = fetchLatestPatch(ctx, client, plan.Current)
+	releases, err := fetchGoReleases(ctx, client)
+	if err != nil {
+		return err
+	}
+	plan.Target, err = latestPatch(plan.Current, releases, "")
 	if err != nil {
 		return fmt.Errorf("select official Go patch: %w", err)
 	}
@@ -107,6 +112,22 @@ func populatePlan(ctx context.Context, root string, client *http.Client, plan *P
 	}
 	if workspace.Go == plan.Target && (workspace.Toolchain == "" || workspace.Toolchain == "go"+plan.Target) {
 		plan.Status, plan.Reason = "current", fmt.Sprintf("workspace already requests Go %s", plan.Target)
+		return nil
+	}
+	builder, err := readBuilderEvidence(ctx, client)
+	if err != nil {
+		return fmt.Errorf("verify Prow builder readiness: %w", err)
+	}
+	plan.Builder = &builder
+	plan.Target, err = latestPatch(plan.Current, releases, builder.Version)
+	if err != nil {
+		return blockedf("Prow builder readiness build %s observed %s: %v", builder.BuildID, builder.Version, err)
+	}
+	if version.Compare(workspace.Toolchain, "go"+plan.Target) > 0 {
+		return blockedf("go.work already requests newer toolchain %s", workspace.Toolchain)
+	}
+	if workspace.Go == plan.Target && (workspace.Toolchain == "" || workspace.Toolchain == "go"+plan.Target) {
+		plan.Status, plan.Reason = "current", fmt.Sprintf("workspace already requests Go %s supported by Prow", plan.Target)
 		return nil
 	}
 	plan.OverlappingPRs, err = listUpgrades(ctx, plan.Repo)

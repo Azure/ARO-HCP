@@ -151,6 +151,11 @@ type ServiceProviderClusterSpecVersion struct {
 	// Written by: Forced Cluster Desired Version Assignment, InitialNormalClusterDesiredVersion, MinorUpgradeNormalClusterDesiredVersion, Z-stream Progressive Desired Version Rollout
 	DesiredVersion *semver.Version `json:"desired_version,omitempty"`
 
+	// AcceptedMinorVersion is the major.minor version accepted for control plane
+	// upgrades (for example, "4.20"). Acceptance is independent of exact
+	// payload resolution and does not indicate that an upgrade has completed.
+	AcceptedMinorVersion *string `json:"accepted_minor_version,omitempty"`
+
 	// DesiredVersionLastTransitionTime is when DesiredVersion last changed. It is
 	// used to decide when a cluster has been mismatched (desired set but not yet
 	// achieved) for longer than the allowed upgrade duration.

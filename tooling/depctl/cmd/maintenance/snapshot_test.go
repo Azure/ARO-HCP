@@ -176,3 +176,23 @@ func TestMaintenanceCommandsExposeSharedContract(t *testing.T) {
 		}
 	}
 }
+
+// TestNativeSnapshotAcceptsLargeGitHubIDs requires IDs above the 32-bit range to decode, and the hold's comment ID
+// to reach the result unchanged. Hold event and status IDs only need to decode, since the result does not echo them.
+func TestNativeSnapshotAcceptsLargeGitHubIDs(t *testing.T) {
+	input := nativeSnapshotInput()
+	input["comments"].([]any)[0].(map[string]any)["id"] = int64(7585488617)
+	input["hold_events"].([]any)[0].(map[string]any)["id"] = int64(7585488618)
+	input["statuses"].([]any)[0].(map[string]any)["id"] = int64(51234567890)
+	result, err := runNativeSnapshot(t, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"comment_id":7585488617`) {
+		t.Errorf("hold comment ID did not reach the result unchanged: %s", encoded)
+	}
+}

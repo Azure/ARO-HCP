@@ -73,7 +73,7 @@ administration:
   sreServiceTag: CorpNetSaw
 aksCommandRuntime:
   image:
-    digest: sha256:37df117f1179d78fd372fd35878d53ff30dfb350fb571fb197f3a2bee48bd157
+    digest: sha256:72460703f197cfad623e59669fab1d6b0b3812f557236780ce54d21b3725715e
     registry: mcr.microsoft.com
     repository: aks/command/runtime
 alertEventsEventHub:
@@ -87,7 +87,7 @@ armHelperTenantId: 64dc69e4-d083-49fc-9569-ebece1dd1408
 arobit:
   forwarder:
     image:
-      digest: sha256:633d504c74adbc37de0d7ac1b30de49ce163d73d9525095dfab470f68e5d4c07
+      digest: sha256:1fe76a756f6441f37232103ce320c9afe3ded590c30d8761563d8244fb3c6bb0
       registry: mcr.microsoft.com
       repository: oss/v2/fluent/fluent-bit
     resources:
@@ -103,7 +103,7 @@ arobit:
   mdsd:
     enabled: false
     image:
-      digest: sha256:62cea74df25a2e2b17545238daeab7287d00358ace738458c5e3e7d3812c4734
+      digest: sha256:71a3ae7bfd401d4a240fc43e1fc98efef4365c417dbe8787e8f61cc0a4e2d52b
       registry: mcr.microsoft.com
       repository: geneva/distroless/mdsd
   watson:
@@ -207,7 +207,7 @@ clustersService:
   deployDebugJobs: false
   environment: arohcppers
   image:
-    digest: sha256:c15d66ac379cfc1159ee5a06b6c1485a5bd05522b9cca04b1fd5d49f3a4c3f91
+    digest: sha256:be2d2c7e3d0695277746c28f2c8c2b3e5ab5e74c1cbab4d0ea82bdd26894071a
     registry: quay.io
     repository: app-sre/aro-hcp-clusters-service
   k8s:
@@ -509,7 +509,7 @@ hcpRecovery:
 hypershift:
   additionalInstallArg: --enable-cpo-overrides --disable-capi-migration
   image:
-    digest: sha256:b4682bda7e72e174d57b98ddfac80d2a8a10c1b0b4895f7c66bc7b373c805126
+    digest: sha256:5a852c46e70bb952cc30e50413f3374f2c6678f1deb1bffa4133caf8f029a9e8
     registry: quay.io
     repository: redhat-services-prod/crt-redhat-acm-tenant/hypershift/hypershift-operator
   limitClusterSizes: true
@@ -567,7 +567,7 @@ kubeApplier:
 kubeEvents:
   enabled: true
   image:
-    digest: sha256:4d95a0a538abf945f3ef827cba381fdee3e66b77a4702fee9b89247900d01eab
+    digest: sha256:829bca3a3fb2f3a81070b0a33570cee8f10cefdc0cb0b4c03977aebcff76cdd3
     registry: kubernetesshared.azurecr.io
     repository: shared/kube-events
   k8s:
@@ -744,7 +744,7 @@ mgmt:
           sha: 01038e7de14b78d702d2849c3aad72fd25903c4765af63cf16aa3398f5d5f2dd
     kubeStateMetrics:
       image:
-        digest: sha256:5602f8249fd999c5d5bed19e32a1b31cf0cd1cc09a10f750b6f33f9d2d2fda33
+        digest: sha256:077280d04bdd3b31cbdde08f17734c4dd0a23e006a6bea9787466267ad3858c3
         registry: mcr.microsoft.com/oss/v2
         repository: kubernetes/kube-state-metrics
     namespace: prometheus
@@ -764,7 +764,7 @@ mgmt:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus
-        sha: e7385d8e585502359224aed9cb15e66ee3a2f49d743d04848bbc12b3c9cda424
+        sha: 4713ab71e72b87c9decd9b002e4bfad6523c71f88e8e3bd960582095a76acecd
       replicas: 2
       resources:
         limits:
@@ -1125,7 +1125,7 @@ svc:
           sha: 01038e7de14b78d702d2849c3aad72fd25903c4765af63cf16aa3398f5d5f2dd
     kubeStateMetrics:
       image:
-        digest: sha256:5602f8249fd999c5d5bed19e32a1b31cf0cd1cc09a10f750b6f33f9d2d2fda33
+        digest: sha256:077280d04bdd3b31cbdde08f17734c4dd0a23e006a6bea9787466267ad3858c3
         registry: mcr.microsoft.com/oss/v2
         repository: kubernetes/kube-state-metrics
     namespace: prometheus
@@ -1145,7 +1145,7 @@ svc:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus
-        sha: e7385d8e585502359224aed9cb15e66ee3a2f49d743d04848bbc12b3c9cda424
+        sha: 4713ab71e72b87c9decd9b002e4bfad6523c71f88e8e3bd960582095a76acecd
       replicas: 2
       resources:
         limits:
@@ -1215,6 +1215,11 @@ swiftRecorder:
         memory: 64Mi
     serviceAccountName: swift-recorder
 tenantId: 64dc69e4-d083-49fc-9569-ebece1dd1408
+toolbox:
+  image:
+    digest: ""
+    registry: arohcpsvcdev.azurecr.io
+    repository: toolbox
 velero:
   azurePlugin:
     digest: sha256:7fbd22a37f618c4f79945fea41decdf6e48e51be0a67d8edcfa148f651e0b6fb

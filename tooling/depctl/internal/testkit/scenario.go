@@ -404,7 +404,7 @@ func seedEvidence(fake *forge.Fake, pull forge.PullRequest, name string) {
 	// A merged proposal with a full green current head.
 	for index, context := range []string{"ci/pipeline-gate", "ci/prow/e2e-parallel", "ci/prow/unit"} {
 		snapshot.Statuses = append(snapshot.Statuses, forge.Status{
-			ID: index + 1, Context: context, State: "success", CreatedAt: base.Format(time.RFC3339),
+			ID: int64(index + 1), Context: context, State: "success", CreatedAt: base.Format(time.RFC3339),
 		})
 	}
 	fake.Seed(pull, snapshot)

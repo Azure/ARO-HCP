@@ -22,6 +22,19 @@ tools:
 network:
   allowed: [defaults, go]
 safe-outputs:
+  # The shared agentic workflow alert tracks failures without opening per-run issues.
+  create-issue: false
+  report-failure-as-issue: false
+  report-failed-jobs: false
+  report-missing-data:
+    create-issue: false
+  report-missing-tool:
+    create-issue: false
+  report-incomplete:
+    create-issue: false
+  threat-detection:
+    continue-on-error: false
+    report-as-issue: false
   noop:
     report-as-issue: false
 jobs:
@@ -34,6 +47,8 @@ jobs:
     timeout-minutes: 90
     if: github.repository == 'Azure/ARO-HCP' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     permissions:
+      checks: read
+      statuses: read
       contents: read
       pull-requests: read
     env:
@@ -45,24 +60,25 @@ jobs:
         fetch-depth: 0
         persist-credentials: false
     - name: Set up current Go
-      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
       with:
         go-version-file: go.work
         cache: false
     - name: Build trusted depctl
       run: make -C tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
-    - name: Select the Go patch and check for an existing bump
+    - name: Select the Go patch and check the promoted Prow builder
       id: plan
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
         "$RUNNER_TEMP/depctl" toolchain plan > "$RUNNER_TEMP/go-toolchain-plan.json"
-        jq -r '"status=\(.status)\ntarget=\(.target // "")\nbase=\(.base_sha)\nmaintain=\(.status == "blocked" and (.overlapping_prs | length) == 1)"' "$RUNNER_TEMP/go-toolchain-plan.json" >> "$GITHUB_OUTPUT"
+        jq -r '"status=\(.status)\ntarget=\(.target // "")\nbase=\(.base_sha)\nmaintain=\(.status == "blocked" and .builder != null and (.overlapping_prs | length) == 1)"' "$RUNNER_TEMP/go-toolchain-plan.json" >> "$GITHUB_OUTPUT"
         jq -r '.reason' "$RUNNER_TEMP/go-toolchain-plan.json" >> "$GITHUB_STEP_SUMMARY"
+        jq -r '.builder | select(. != null) | "Published Prow compiler: \(.version) (build \(.build_id))"' "$RUNNER_TEMP/go-toolchain-plan.json" >> "$GITHUB_STEP_SUMMARY"
     - name: Set up the exact target Go compiler
       if: steps.plan.outputs.status == 'ready'
-      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
       with:
         go-version: ${{ steps.plan.outputs.target }}
         cache: false
@@ -84,7 +100,7 @@ jobs:
     - name: Mint the scoped publication token
       id: writer
       if: steps.recheck.outputs.ready == 'true' || steps.plan.outputs.maintain == 'true'
-      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
       with:
         client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
         private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
@@ -108,9 +124,9 @@ jobs:
 
 # Explain Go toolchain upgrade outcomes
 
-The trusted upgrade job opens Go patch PRs ready for review and updates an
-existing owned PR only when it is still needed and GitHub reports it behind
-and mergeable. Prow checks the proposed bump and Tide gates the merge. Do not
+The trusted upgrade job waits for evidence from the published Prow builder before
+opening or maintaining a Go patch PR. It may retry jobs that failed because the
+builder was too old. Prow checks the bump and Tide gates the merge. Do not
 change the checkout, request reviewers, or publish anything from the agent.
 Summarize the observed job outcome with `noop`. Never report a blocked or
 failed upgrade as published.

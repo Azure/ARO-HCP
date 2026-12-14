@@ -16,6 +16,7 @@ package dependabot
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -174,6 +175,85 @@ func TestGuardCreateDefersOverlapAndDropsMissingData(t *testing.T) {
 	}
 	if len(warnings) != 2 {
 		t.Fatalf("warnings = %v", warnings)
+	}
+}
+
+func TestInventoryNPMOverlapWithSharedManifest(t *testing.T) {
+	raw := func(_ context.Context, endpoint string) ([]byte, error) {
+		switch {
+		case strings.HasSuffix(endpoint, "/files?per_page=100&page=1"):
+			return []byte("[" + strings.Repeat("{},", 99) + "{}]"), nil
+		case strings.HasSuffix(endpoint, "/files?per_page=100&page=2"):
+			return []byte(`[{"filename":"api/package.json","status":"modified","additions":1,"deletions":1,"patch":"@@ -10,3 +10,3 @@\n     \"legacy\": {\n-      \"minimatch\": \"1.0.0\"\n+      \"minimatch\": \"1.0.1\"\n     }"},{"filename":"api/package-lock.json","status":"modified"}]`), nil
+		case strings.HasSuffix(endpoint, "/pulls/7"):
+			return []byte(`{"base":{"sha":"base"},"head":{"sha":"head"}}`), nil
+		case strings.Contains(endpoint, "/compare/"):
+			return []byte(`{"merge_base_commit":{"sha":"ancestor"}}`), nil
+		case strings.Contains(endpoint, "/contents/"):
+			version, node := "1.0.0", "22"
+			if strings.HasSuffix(endpoint, "?ref=head") {
+				version, node = "1.0.1", "24"
+			}
+			document := fmt.Sprintf(`{"engines":{"node":%q},"dependencies":{"glob":"1.0.0"},"overrides":{"legacy":{"minimatch":%q}}}`, node, version)
+			if strings.Contains(endpoint, "package-lock.json") {
+				document = fmt.Sprintf(`{"lockfileVersion":3,"packages":{"node_modules/tar":{"version":%q},"node_modules/glob":{"version":"1.0.0"}}}`, version)
+			}
+			return json.Marshal(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(document))})
+		default:
+			return nil, fmt.Errorf("unexpected endpoint %s", endpoint)
+		}
+	}
+	records := []Record{{Number: 7}}
+	alerts := []SecurityAlert{
+		{Number: 1, Ecosystem: "npm", Package: "tar", Manifest: "api/package-lock.json"},
+		{Number: 2, Ecosystem: "npm", Package: "glob", Manifest: "api/package.json"},
+		{Number: 3, Ecosystem: "npm", Package: "minimatch", Manifest: "api/package.json"},
+	}
+	if err := AssessNPMOverlap(context.Background(), "owner/repo", records, alerts, raw); err != nil {
+		t.Fatal(err)
+	}
+	overlaps := records[0].NPMOverlap
+	if !strings.Contains(overlaps[1], "changes dependency tar") || overlaps[2] != "" ||
+		!strings.Contains(overlaps[3], "changes dependency minimatch") {
+		t.Fatalf("want tar and nested minimatch to overlap, got %v", overlaps)
+	}
+
+	apiErr := errors.New("GitHub rate limit")
+	rateLimited := func(ctx context.Context, endpoint string) ([]byte, error) {
+		if strings.Contains(endpoint, "/contents/") {
+			return nil, apiErr
+		}
+		return raw(ctx, endpoint)
+	}
+	if err := AssessNPMOverlap(context.Background(), "owner/repo", []Record{{Number: 7}}, alerts, rateLimited); !errors.Is(err, apiErr) {
+		t.Fatalf("want snapshot API failure, got %v", err)
+	}
+}
+
+func TestNPMOverlapEvidence(t *testing.T) {
+	missing := map[string]any{"filename": "package-lock.json"}
+	changed := map[string]any{
+		"filename": "package.json",
+		"npm_manifest_hunk": Hunk{OldStart: 1, NewStart: 1, Lines: [][2]string{
+			{"-", `{"dependencies":{"@eslint/js":"1.0.0"}}`},
+			{"+", `{"dependencies":{"@eslint/js":"1.0.1"}}`},
+		}},
+	}
+	for _, tt := range []struct {
+		name, pkg, want string
+		files           []map[string]any
+	}{
+		{"exact name", "eslint", "", []map[string]any{changed}},
+		{"root lockfile", "eslint", "package-lock.json: complete npm lockfile comparison unavailable", []map[string]any{missing}},
+		{"incomplete first", "@eslint/js", "package.json changes dependency @eslint/js", []map[string]any{missing, changed}},
+		{"confirmed first", "@eslint/js", "package.json changes dependency @eslint/js", []map[string]any{changed, missing}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			candidate := Candidate{Ecosystem: "npm", Family: tt.pkg, Manifests: map[string]bool{"package.json": true}}
+			if got := overlaps(candidate, tt.files); got != tt.want {
+				t.Fatalf("overlap = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

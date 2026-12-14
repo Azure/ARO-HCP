@@ -124,7 +124,7 @@ func (w *Writer) RunOnce(ctx context.Context, options OneShotOptions, output io.
 		return err
 	}
 	w.dryRun = !options.Ingest
-	w.batches = newTTLCache[string, struct{}](w.config.CIJobOutcomes.GetCacheSize(), w.config.CIJobOutcomes.GetCacheTTL())
+	w.batches = w.newBatchCache()
 	if options.InspectArtifacts {
 		w.tagExists = func(context.Context, batchKind, BuildID) (bool, error) { return false, nil }
 		w.processedExists = func(context.Context, BuildID) (bool, error) { return false, nil }

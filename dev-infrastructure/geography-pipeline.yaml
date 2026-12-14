@@ -54,33 +54,60 @@ resourceGroups:
     parameters: configurations/subscription-lookup.tmpl.bicepparam
     deploymentLevel: ResourceGroup
     outputOnly: true
-# Detach matching ringless and default-ring stack records before their ARM deployments.
-- name: kustoDetach
+# One-time migration, remove after it ran in INT and STG: deletes the per-view
+# compatibility view script resources that routingViews-script replaced, freeing
+# their slots before kusto-infra/deploy (a Kusto cluster allows at most 50 script
+# resources). Shared DEV runs it through templatize, which ignores execution
+# constraints. STG uksouth and PROD never had these scripts and their AllAroHcpLogs
+# databases do not exist yet, so the cleanup must not run there. The constraints
+# omit clouds so that region synchronization leaves this resource group alone.
+- name: kusto-legacy
   resourceGroup: '{{ .kusto.rg }}'
   subscription: '{{ .global.subscription.key }}'
+  executionConstraints:
+  - environments:
+    - int
+    - stg
+    regions:
+    - westus3
   steps:
-  - name: detach-ringless
-    action: ARMStack
-    operation: delete
-    deploymentLevel: ResourceGroup
-    deploymentStackNameForDelete:
-      value: 6c7pgp7a2ssv4bp53v2db4tr7w4dxysccpdxtl46ttmmc-usw3
-    actionOnUnmanage: detach
+  - name: cleanup
+    action: KustoScriptCleanup
+    clusterName: '{{ .kusto.kustoName }}'
+    databaseName: '{{ .kusto.allAroHcpLogsDatabase }}'
+    scripts:
+    - hcpContainerLogsView-script
+    - frontendLogsView-script
+    - backendLogsView-script
+    - kubeApplierLogsView-script
+    - clustersServiceLogsView-script
+    - fleetLogsView-script
+    - kubernetesEventsView-script
+    - cosmosResourceSnapshotsView-script
+    - kubernetesResourceSnapshotsView-script
+    - systemdLogsView-script
+    - azureVnetLogsView-script
+    - containerLogsView-script
+    # In DEV only the environment deploying the shared cluster cleans it up.
+    enabled: '{{ .kusto.manageInstance }}'
+    timeout: "20m"
     identityFrom:
       resourceGroup: global
       step: output
       name: globalMSIId
-  - name: detach-default
-    action: ARMStack
-    operation: delete
-    deploymentLevel: ResourceGroup
-    deploymentStackNameForDelete:
-      value: 6c7pgp7a2ssv4bp53v2db4tr7w4dxysccpdxtl46ttmmc-default-usw3
-    actionOnUnmanage: detach
-    identityFrom:
-      resourceGroup: global
+    # Kusto rejects script changes while another one is in progress on the cluster,
+    # and throttles script deletions after a few in a row (TooManyRequests). Every
+    # attempt deletes what it can before it is throttled, so retry until all are gone.
+    automatedRetry:
+      errorContainsAny:
+      - "ServiceIsInMaintenance"
+      - "TooManyRequests"
+      maximumRetryCount: 5
+      durationBetweenRetries: 3m
+      honorRetryBudgetWhenFailingFast: true
+    dependsOn:
+    - resourceGroup: global
       step: output
-      name: globalMSIId
 - name: kusto-infra
   resourceGroup: '{{ .kusto.rg }}'
   subscription: '{{ .global.subscription.key }}'
@@ -131,10 +158,8 @@ resourceGroups:
     dependsOn:
     - resourceGroup: global
       step: output
-    - resourceGroup: kustoDetach
-      step: detach-ringless
-    - resourceGroup: kustoDetach
-      step: detach-default
+    - resourceGroup: kusto-legacy
+      step: cleanup
     automatedRetry:
       errorContainsAny:
       - "InternalServerError"
@@ -191,30 +216,6 @@ resourceGroups:
       resourceGroup: global
       step: output
       name: globalMSIId
-  # Previous ringless stack name for public/int/westus3.
-  - name: remove-ringless-stack
-    action: ARMStack
-    operation: delete
-    deploymentLevel: ResourceGroup
-    deploymentStackNameForDelete:
-      value: clasqeuq3xi5l33pm42ng3socf4nw5pg6vmou6w2vfofi-usw3
-    actionOnUnmanage: detach
-    identityFrom:
-      resourceGroup: global
-      step: output
-      name: globalMSIId
-  # Previous region-only stack name for public/int/westus3.
-  - name: remove-region-only-stack
-    action: ARMStack
-    operation: delete
-    deploymentLevel: ResourceGroup
-    deploymentStackNameForDelete:
-      value: clasqeuq3xi5l33pm42ng3socf4nw5pg6vmou6w2vfofi-westus3
-    actionOnUnmanage: detach
-    identityFrom:
-      resourceGroup: global
-      step: output
-      name: globalMSIId
   - name: kusto-monitoring
     action: ARMStack
     template: templates/kusto-monitoring.bicep
@@ -234,10 +235,6 @@ resourceGroups:
       step: kusto-lookup
     - resourceGroup: kusto-infra
       step: action-groups
-    - resourceGroup: kusto-infra
-      step: remove-region-only-stack
-    - resourceGroup: kusto-infra
-      step: remove-ringless-stack
     variables:
     - name: kustoClusterId
       input:

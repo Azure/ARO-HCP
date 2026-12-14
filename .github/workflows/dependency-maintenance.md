@@ -48,7 +48,7 @@ steps:
   - name: Install sandbox workflow validation
     run: python3 -m pip install --disable-pip-version-check yamllint==1.38.0
   - name: Set up sandbox Go from go.work
-    uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+    uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
     with:
       go-version-file: go.work
       check-latest: true
@@ -59,7 +59,7 @@ steps:
       make -C tooling/depctl build BINARY="$RUNNER_TEMP/gh-aw/bin/depctl"
       printf 'DEPCTL_BINARY=%s/gh-aw/bin/depctl\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
   - name: Set up sandbox Node using the repository convention
-    uses: actions/setup-node@v7.1.0
+    uses: actions/setup-node@v7.2.0
     with:
       node-version: lts/*
   - name: Install the repository-pinned workflow compiler
@@ -109,7 +109,7 @@ safe-outputs:
           persist-credentials: false
       - name: Set up trusted detection Go toolchain
         if: contains(needs.agent.outputs.output_types, 'native_replacement')
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: go.work
           cache: false
@@ -179,7 +179,7 @@ safe-outputs:
             ref: ${{ github.event.repository.default_branch }}
             persist-credentials: false
         - name: Set up trusted guard Go toolchain
-          uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+          uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
           with:
             go-version-file: go.work
             cache: false
@@ -190,7 +190,7 @@ safe-outputs:
             printf 'DEPCTL_BINARY=%s/gh-aw/bin/depctl\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
         - name: Mint PR-comment token
           id: write-token
-          uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510  # v3.3.0
+          uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
           with:
             client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
             private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
@@ -242,7 +242,7 @@ safe-outputs:
             persist-credentials: false
             fetch-depth: 0
         - name: Set up trusted guard Go toolchain
-          uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+          uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
           with:
             go-version-file: go.work
             cache: false
@@ -253,7 +253,7 @@ safe-outputs:
             printf 'DEPCTL_BINARY=%s/gh-aw/bin/depctl\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
         - name: Mint scoped replacement publication token
           id: write-token
-          uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510  # v3.3.0
+          uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
           with:
             client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
             private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
@@ -293,7 +293,7 @@ safe-outputs:
             persist-credentials: false
             fetch-depth: 0
         - name: Set up trusted guard Go toolchain
-          uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+          uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
           with:
             go-version-file: go.work
             cache: false
@@ -304,7 +304,7 @@ safe-outputs:
             printf 'DEPCTL_BINARY=%s/gh-aw/bin/depctl\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
         - name: Mint scoped native PR-comment token
           id: write-token
-          uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510  # v3.3.0
+          uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
           with:
             client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
             private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}

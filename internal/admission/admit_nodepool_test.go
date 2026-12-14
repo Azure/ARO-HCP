@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/blang/semver/v4"
+	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -387,6 +388,150 @@ func TestMutateNodePoolCreateOperationCompletionDeadline(t *testing.T) {
 			expected := fixedNow.Add(tt.expectedDuration)
 			if !deadline.Time.Equal(expected) {
 				t.Errorf("expected deadline %v, got %v", expected, deadline.Time)
+			}
+		})
+	}
+}
+
+func TestMutateNodePoolMarketplaceImage(t *testing.T) {
+	afecRegistered := &coreapi.Subscription{
+		Properties: &coreapi.SubscriptionProperties{
+			RegisteredFeatures: &[]coreapi.Feature{
+				{
+					Name:  ptr.To(metadataapi.FeatureExperimentalReleaseFeatures),
+					State: ptr.To("Registered"),
+				},
+			},
+		},
+	}
+	noAFEC := &coreapi.Subscription{
+		Properties: &coreapi.SubscriptionProperties{},
+	}
+
+	const validURN = "azureopenshift:aro4:aro_5-0_x64_gen2:10.2.20260423"
+
+	fixedNow, _ := time.Parse(time.RFC3339, "2025-01-15T10:00:00Z")
+	fakeClock := clocktesting.NewFakePassiveClock(fixedNow)
+
+	tests := []struct {
+		name         string
+		subscription *coreapi.Subscription
+		tags         map[string]string
+		op           operation.Operation
+		expectErrors []utils.ExpectedError
+		expected     *coreapi.MarketplaceImage
+	}{
+		{
+			name:         "CREATE with AFEC and a valid URN sets the image",
+			subscription: afecRegistered,
+			tags:         map[string]string{metadataapi.TagNodePoolMarketplaceImage: validURN},
+			op:           operation.Operation{Type: operation.Create},
+			expected: &coreapi.MarketplaceImage{
+				Publisher: "azureopenshift",
+				Offer:     "aro4",
+				SKU:       "aro_5-0_x64_gen2",
+				Version:   "10.2.20260423",
+			},
+		},
+		{
+			name:         "CREATE without AFEC ignores the tag",
+			subscription: noAFEC,
+			tags:         map[string]string{metadataapi.TagNodePoolMarketplaceImage: validURN},
+			op:           operation.Operation{Type: operation.Create},
+		},
+		{
+			name:         "CREATE with a nil subscription ignores the tag",
+			subscription: nil,
+			tags:         map[string]string{metadataapi.TagNodePoolMarketplaceImage: validURN},
+			op:           operation.Operation{Type: operation.Create},
+		},
+		{
+			name:         "UPDATE ignores the tag",
+			subscription: afecRegistered,
+			tags:         map[string]string{metadataapi.TagNodePoolMarketplaceImage: validURN},
+			op:           operation.Operation{Type: operation.Update},
+		},
+		{
+			name:         "CREATE with AFEC and no tag leaves the image nil",
+			subscription: afecRegistered,
+			op:           operation.Operation{Type: operation.Create},
+		},
+		{
+			name:         "CREATE with AFEC and an empty tag value leaves the image nil",
+			subscription: afecRegistered,
+			tags:         map[string]string{metadataapi.TagNodePoolMarketplaceImage: ""},
+			op:           operation.Operation{Type: operation.Create},
+		},
+		{
+			name:         "CREATE with AFEC and a case insensitive tag key sets the image",
+			subscription: afecRegistered,
+			tags:         map[string]string{"ARO-HCP.Experimental.Nodepool.Marketplace-Image": validURN},
+			op:           operation.Operation{Type: operation.Create},
+			expected: &coreapi.MarketplaceImage{
+				Publisher: "azureopenshift",
+				Offer:     "aro4",
+				SKU:       "aro_5-0_x64_gen2",
+				Version:   "10.2.20260423",
+			},
+		},
+		{
+			name:         "CREATE with AFEC and a URN with fewer than four segments is rejected",
+			subscription: afecRegistered,
+			tags:         map[string]string{metadataapi.TagNodePoolMarketplaceImage: "azureopenshift:aro4:aro_5-0_x64_gen2"},
+			op:           operation.Operation{Type: operation.Create},
+			expectErrors: []utils.ExpectedError{
+				{FieldPath: "tags", Message: "must be a valid marketplace image URN"},
+			},
+		},
+		{
+			name:         "CREATE with AFEC and an empty version segment is rejected",
+			subscription: afecRegistered,
+			tags:         map[string]string{metadataapi.TagNodePoolMarketplaceImage: "azureopenshift:aro4:aro_5-0_x64_gen2:"},
+			op:           operation.Operation{Type: operation.Create},
+			expectErrors: []utils.ExpectedError{
+				{FieldPath: "tags", Message: "must be a valid marketplace image URN"},
+			},
+		},
+		{
+			name:         "CREATE with AFEC and too many segments is rejected",
+			subscription: afecRegistered,
+			tags:         map[string]string{metadataapi.TagNodePoolMarketplaceImage: validURN + ":extra"},
+			op:           operation.Operation{Type: operation.Create},
+			expectErrors: []utils.ExpectedError{
+				{FieldPath: "tags", Message: "must be a valid marketplace image URN"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nodePool := &coreapi.NodePool{
+				TrackedResource: coreapi.TrackedResource{
+					Tags: tt.tags,
+				},
+			}
+			admissionContext := &NodePoolAdmissionContext{
+				Clock:            fakeClock,
+				Subscription:     tt.subscription,
+				OriginalNodePool: nodePool.DeepCopy(),
+				Cluster:          &coreapi.Cluster{},
+			}
+			errs := MutateNodePool(context.Background(), admissionContext, tt.op, nodePool, nil)
+
+			utils.VerifyErrorsMatch(t, tt.expectErrors, errs)
+
+			got := nodePool.ServiceProviderProperties.MarketplaceImage
+			if tt.expected == nil {
+				if got != nil {
+					t.Fatalf("expected no marketplace image, got %#v", got)
+				}
+				return
+			}
+			if got == nil {
+				t.Fatal("expected a marketplace image, got nil")
+			}
+			if diff := cmp.Diff(tt.expected, got); diff != "" {
+				t.Errorf("marketplace image mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}

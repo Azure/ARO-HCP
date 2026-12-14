@@ -111,6 +111,11 @@ environments:
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
+    # The six MCA subscriptions carry the supported 5,000 role-assignment
+    # limit. At the 80-container lease a run costs 2,096 assignments and the
+    # idle baseline is 42, so two concurrent runs consume 4,234 of the 5,000
+    # and a third would exceed it. Slot count is capped at 2 for these pools so
+    # Boskos queues further jobs instead of letting them breach the quota.
     - name: shard5
       labels:
         slots.aro-hcp.azure.com/consumer: aro-hcp-dev
@@ -122,7 +127,7 @@ environments:
       - centralus
       - canadacentral
       resource_type: aro-hcp-dev-shard5-slot
-      slot_count: 5
+      slot_count: 2
       identity_container_provisioning_count: 100
       slot_assets:
         mock_identities:
@@ -131,7 +136,7 @@ environments:
           allocation: dedicated
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-dev-shard5
-          resource_group_count: 58
+          resource_group_count: 80
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
@@ -146,7 +151,7 @@ environments:
       - centralus
       - canadacentral
       resource_type: aro-hcp-dev-shard6-slot
-      slot_count: 5
+      slot_count: 2
       identity_container_provisioning_count: 100
       slot_assets:
         mock_identities:
@@ -155,7 +160,7 @@ environments:
           allocation: dedicated
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-dev-shard6
-          resource_group_count: 58
+          resource_group_count: 80
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
@@ -170,7 +175,7 @@ environments:
       - centralus
       - canadacentral
       resource_type: aro-hcp-dev-shard7-slot
-      slot_count: 5
+      slot_count: 2
       identity_container_provisioning_count: 100
       slot_assets:
         mock_identities:
@@ -179,7 +184,7 @@ environments:
           allocation: dedicated
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-dev-shard7
-          resource_group_count: 58
+          resource_group_count: 80
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
@@ -194,7 +199,7 @@ environments:
       - centralus
       - canadacentral
       resource_type: aro-hcp-dev-shard8-slot
-      slot_count: 5
+      slot_count: 2
       identity_container_provisioning_count: 100
       slot_assets:
         mock_identities:
@@ -203,7 +208,7 @@ environments:
           allocation: dedicated
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-dev-shard8
-          resource_group_count: 58
+          resource_group_count: 80
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
@@ -218,7 +223,7 @@ environments:
       - centralus
       - canadacentral
       resource_type: aro-hcp-dev-shard9-slot
-      slot_count: 5
+      slot_count: 2
       identity_container_provisioning_count: 100
       slot_assets:
         mock_identities:
@@ -227,7 +232,7 @@ environments:
           allocation: dedicated
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-dev-shard9
-          resource_group_count: 58
+          resource_group_count: 80
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
@@ -242,7 +247,7 @@ environments:
       - centralus
       - canadacentral
       resource_type: aro-hcp-dev-shard10-slot
-      slot_count: 5
+      slot_count: 2
       identity_container_provisioning_count: 100
       slot_assets:
         mock_identities:
@@ -251,7 +256,7 @@ environments:
           allocation: dedicated
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-dev-shard10
-          resource_group_count: 58
+          resource_group_count: 80
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
@@ -665,6 +670,13 @@ environments:
             - standardDSv5Family
             - StandardDsv6Family
             - standardDASv5Family
+          # The eastus2euap canary exceeds the 300 vCPU DSv3 limit, and DSv3 is
+          # end-of-life with no quota increases; DSv5 has 460 vCPUs.
+          eastus2euap:
+            worker_families:
+            - standardDSv5Family
+            - standardDSv3Family
+            - StandardDsv6Family
       slot_assets:
         e2e_identities:
           allocation: dedicated

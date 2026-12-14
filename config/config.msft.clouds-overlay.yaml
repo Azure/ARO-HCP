@@ -7,7 +7,7 @@ clouds:
           # E2E
           e2e:
             regionTest:
-              prowJobName: branch-ci-Azure-ARO-HCP-main-e2e-integration-e2e-parallel-all
+              prowJobName: branch-ci-Azure-ARO-HCP-main-e2e-integration-e2e-parallel
           # RP Frontend
           frontend:
             audit:
@@ -124,7 +124,7 @@ clouds:
           # E2E
           e2e:
             regionTest:
-              prowJobName: branch-ci-Azure-ARO-HCP-main-e2e-stage-e2e-parallel-all
+              prowJobName: branch-ci-Azure-ARO-HCP-main-e2e-stage-e2e-parallel
           # Cluster Service
           clustersService:
             deployDebugJobs: true

@@ -626,14 +626,6 @@ spec:
       status: {}
 
 ---
-# Source: aro-hcp-hypershift-operator/templates/installer.serviceaccount.yaml
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  creationTimestamp: null
-  name: hypershift-installer
-  namespace: 'hypershift'
----
 # Source: aro-hcp-hypershift-operator/templates/pull-secret.secret.yaml
 apiVersion: v1
 data:
@@ -714,21 +706,6 @@ data:
         regex:        "cluster_operator_conditions|go_gc_duration_seconds(_sum|_count)?|go_goroutines|go_memstats_(alloc_bytes(_total)?|heap_(alloc|inuse)_bytes|mallocs_total|stack_inuse_bytes)|process_(cpu_seconds_total|resident_memory_bytes)"
         sourceLabels: ["__name__"]
 ---
-# Source: aro-hcp-hypershift-operator/templates/installer.clusterrolebinding.yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  creationTimestamp: null
-  name: hypershift-installer-cluster-role
-roleRef:
-  kind: ClusterRole
-  name: cluster-admin
-  apiGroup: rbac.authorization.k8s.io
-subjects:
-- kind: ServiceAccount
-  name: hypershift-installer
-  namespace: 'hypershift'
----
 # Source: aro-hcp-hypershift-operator/templates/acrpullbinding.yaml
 apiVersion: acrpull.microsoft.com/v1beta2
 kind: AcrPullBinding
@@ -747,6 +724,42 @@ spec:
       tenantID: '__imagePullerMsiTenantId__'
   serviceAccountName: operator
 
+---
+# Source: aro-hcp-hypershift-operator/templates/installer.serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  creationTimestamp: null
+  name: hypershift-installer
+  namespace: 'hypershift'
+  # Helm creates these credentials for the hook phase and removes them after a
+  # successful install or upgrade.
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded,hook-failed
+---
+# Source: aro-hcp-hypershift-operator/templates/installer.clusterrolebinding.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  creationTimestamp: null
+  name: hypershift-installer-cluster-role
+  # Keep these events and the weight in step with the installer Jobs: the
+  # credentials must match their events and stay below weight 1 so they exist
+  # while the jobs run.
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded,hook-failed
+roleRef:
+  kind: ClusterRole
+  name: cluster-admin
+  apiGroup: rbac.authorization.k8s.io
+subjects:
+- kind: ServiceAccount
+  name: hypershift-installer
+  namespace: 'hypershift'
 ---
 # Source: aro-hcp-hypershift-operator/templates/installer.job.yaml
 apiVersion: batch/v1

@@ -54,7 +54,9 @@ func TestMockIdentityCatalog(t *testing.T) {
 			total += pool.SlotCount
 		}
 	}
-	if total != 112 {
+	// The six MCA DEV pools are capped at two slots by the 5,000 role-assignment
+	// limit, which lowers the declared capacity from 112.
+	if total != 94 {
 		t.Fatalf("changed declared DEV capacity: %d", total)
 	}
 }

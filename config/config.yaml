@@ -210,14 +210,20 @@ defaults:
     image:
       registry: mcr.microsoft.com
       repository: aks/command/runtime
-      digest: sha256:37df117f1179d78fd372fd35878d53ff30dfb350fb571fb197f3a2bee48bd157 # master.261001.6 (2026-10-01 00:00)
+      digest: sha256:72460703f197cfad623e59669fab1d6b0b3812f557236780ce54d21b3725715e # master.261202.4 (2026-12-02 00:00)
+  # First-party kubectl/bash toolbox image replacing aks/command/runtime (AROSLSRE-2528)
+  toolbox:
+    image:
+      registry: arohcpsvcdev.azurecr.io
+      repository: toolbox
+      digest: ""
   # Arobit
   arobit:
     forwarder:
       image:
         registry: mcr.microsoft.com
         repository: oss/v2/fluent/fluent-bit
-        digest: sha256:633d504c74adbc37de0d7ac1b30de49ce163d73d9525095dfab470f68e5d4c07 # v5.2.1 (2026-12-02 10:16)
+        digest: sha256:1fe76a756f6441f37232103ce320c9afe3ded590c30d8761563d8244fb3c6bb0 # v5.2.1 (2026-12-11 06:01)
       resources:
         requests:
           cpu: 250m
@@ -249,14 +255,14 @@ defaults:
       image:
         registry: mcr.microsoft.com
         repository: geneva/distroless/mdsd
-        digest: sha256:62cea74df25a2e2b17545238daeab7287d00358ace738458c5e3e7d3812c4734 # 1.46.1-20261203-1 (2026-12-03 03:36)
+        digest: sha256:71a3ae7bfd401d4a240fc43e1fc98efef4365c417dbe8787e8f61cc0a4e2d52b # 1.46.1-20261211-1 (2026-12-11 16:59)
   # Kube Events
   kubeEvents:
     enabled: true
     image:
       registry: kubernetesshared.azurecr.io
       repository: shared/kube-events
-      digest: sha256:4d95a0a538abf945f3ef827cba381fdee3e66b77a4702fee9b89247900d01eab # 20261129.1 (2026-11-29 03:26)
+      digest: sha256:829bca3a3fb2f3a81070b0a33570cee8f10cefdc0cb0b4c03977aebcff76cdd3 # 20261213.1 (2026-12-13 03:25)
     k8s:
       namespace: monitoring
       serviceAccountName: ke-serviceaccount
@@ -482,7 +488,7 @@ defaults:
     image:
       registry: quay.io
       repository: redhat-services-prod/crt-redhat-acm-tenant/hypershift/hypershift-operator
-      digest: sha256:b4682bda7e72e174d57b98ddfac80d2a8a10c1b0b4895f7c66bc7b373c805126 # a0a701a8e71e9a81123ea8407f18524e6e12e481 (2026-12-03 16:46)
+      digest: sha256:5a852c46e70bb952cc30e50413f3374f2c6678f1deb1bffa4133caf8f029a9e8 # cc65166cc8b9fad84fc94a295b9c7a87e3c596ec (2026-12-12 06:32)
     namespace: hypershift
     additionalInstallArg: '--enable-cpo-overrides --disable-capi-migration'
     # By default we set it to empty as this tag is only required for msft environments. We override
@@ -738,7 +744,7 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus
-          sha: e7385d8e585502359224aed9cb15e66ee3a2f49d743d04848bbc12b3c9cda424 # v3.16.0 (2026-12-02 14:48)
+          sha: 4713ab71e72b87c9decd9b002e4bfad6523c71f88e8e3bd960582095a76acecd # v3.17.0 (2026-12-11 11:12)
         version: ""
         resources:
           requests:
@@ -757,7 +763,7 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: kubernetes/kube-state-metrics
-          digest: sha256:5602f8249fd999c5d5bed19e32a1b31cf0cd1cc09a10f750b6f33f9d2d2fda33 # v2.20.0 (2026-12-02 11:14)
+          digest: sha256:077280d04bdd3b31cbdde08f17734c4dd0a23e006a6bea9787466267ad3858c3 # v2.21.0 (2026-12-10 10:45)
       admissionWebhook:
         patch:
           image:
@@ -877,7 +883,7 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus
-          sha: e7385d8e585502359224aed9cb15e66ee3a2f49d743d04848bbc12b3c9cda424 # v3.16.0 (2026-12-02 14:48)
+          sha: 4713ab71e72b87c9decd9b002e4bfad6523c71f88e8e3bd960582095a76acecd # v3.17.0 (2026-12-11 11:12)
         resources:
           requests:
             cpu: NONE
@@ -895,7 +901,7 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: kubernetes/kube-state-metrics
-          digest: sha256:5602f8249fd999c5d5bed19e32a1b31cf0cd1cc09a10f750b6f33f9d2d2fda33 # v2.20.0 (2026-12-02 11:14)
+          digest: sha256:077280d04bdd3b31cbdde08f17734c4dd0a23e006a6bea9787466267ad3858c3 # v2.21.0 (2026-12-10 10:45)
       admissionWebhook:
         patch:
           image:
@@ -1188,7 +1194,7 @@ defaults:
     image:
       registry: quay.io
       repository: app-sre/aro-hcp-clusters-service
-      digest: sha256:c15d66ac379cfc1159ee5a06b6c1485a5bd05522b9cca04b1fd5d49f3a4c3f91 # 362e539fbc702a62dd040c8c8038bfce1fe5ca3b (2026-12-02 09:26)
+      digest: sha256:be2d2c7e3d0695277746c28f2c8c2b3e5ab5e74c1cbab4d0ea82bdd26894071a # ea1bef0c33b9d530867d6c2ca1f10d77418eefd1 (2026-12-08 20:44)
     # controls how many HCPs can be placed on an MC, sadly not configurable per MC
     provisionShardClusterLimit: 100
     provisionShardStatus: active

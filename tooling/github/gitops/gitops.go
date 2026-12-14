@@ -19,10 +19,12 @@ package gitops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -36,18 +38,19 @@ var shaPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // Ops exposes the git operations one publication needs.
 type Ops struct {
-	run          Runner
-	remoteURL    string
-	token        TokenSource
-	stagedPaths  func(ctx context.Context) ([]string, error)
-	commit       func(ctx context.Context, message, name, email string, paths []string) ([]string, error)
-	head         func(ctx context.Context) (string, error)
-	revParse     func(ctx context.Context, rev string) (string, error)
-	changedFiles func(ctx context.Context, from string) ([]string, error)
-	sameFiles    func(ctx context.Context, from, to string, paths []string) (bool, error)
-	fetch        func(ctx context.Context, rev string) error
-	remoteTip    func(ctx context.Context, ref string) (string, error)
-	push         func(ctx context.Context, branch, expectedTip string) error
+	run           Runner
+	remoteURL     string
+	token         TokenSource
+	stagedPaths   func(ctx context.Context) ([]string, error)
+	commit        func(ctx context.Context, message, name, email string, paths []string) ([]string, error)
+	head          func(ctx context.Context) (string, error)
+	revParse      func(ctx context.Context, rev string) (string, error)
+	changedFiles  func(ctx context.Context, from string) ([]string, error)
+	sameChanges   func(ctx context.Context, base, tip, headBase, head string, paths []string) (bool, error)
+	mergesCleanly func(ctx context.Context, base, tip string) (bool, error)
+	fetch         func(ctx context.Context, rev string) error
+	remoteTip     func(ctx context.Context, ref string) (string, error)
+	push          func(ctx context.Context, branch, expectedTip string) error
 }
 
 // New runs git in repository and pushes to remoteURL with token authentication.
@@ -115,15 +118,69 @@ func New(repository, remoteURL string, token TokenSource) Ops {
 		}
 		return SplitLines(out), nil
 	}
-	ops.sameFiles = func(ctx context.Context, from, to string, paths []string) (bool, error) {
-		out, err := run(ctx, nil, append([]string{"diff", "--name-only", from, to, "--"}, paths...)...)
+	// resolveMergeBase finds the merge base of base and tip, deepening the shallow fetch until the histories meet.
+	resolveMergeBase := func(ctx context.Context, base, tip string) (string, error) {
+		value, err := run(ctx, nil, "merge-base", base, tip)
+		if err == nil {
+			return value, nil
+		}
+		for depth := 4; depth <= 1024; depth *= 2 {
+			size := strconv.Itoa(depth)
+			_, _ = run(ctx, nil, "fetch", "--quiet", "--depth="+size, remoteURL, base)
+			_, _ = run(ctx, nil, "fetch", "--quiet", "--depth="+size, remoteURL, tip)
+			if value, err = run(ctx, nil, "merge-base", base, tip); err == nil {
+				return value, nil
+			}
+		}
+		return "", fmt.Errorf("resolve merge base for %s and %s: %w", base, tip, err)
+	}
+	// mergedTree merges other onto base from mergeBase without touching the work tree. It returns
+	// the merged tree and whether the merge was clean.
+	mergedTree := func(ctx context.Context, base, mergeBase, other string) (string, bool, error) {
+		command := exec.CommandContext(ctx, "git", "-C", repository, "merge-tree", "--write-tree", "--no-messages", "--merge-base="+mergeBase, base, other)
+		var stdout, stderr strings.Builder
+		command.Stdout = &stdout
+		command.Stderr = &stderr
+		err := command.Run()
+		if err == nil {
+			tree, _, _ := strings.Cut(stdout.String(), "\n")
+			return strings.TrimSpace(tree), true, nil
+		}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("git merge-tree %s %s: %w: %s", base, other, err, strings.TrimSpace(stderr.String()))
+	}
+	ops.mergesCleanly = func(ctx context.Context, base, tip string) (bool, error) {
+		mergeBase, err := resolveMergeBase(ctx, base, tip)
+		if err != nil {
+			return false, err
+		}
+		_, clean, err := mergedTree(ctx, base, mergeBase, tip)
+		return clean, err
+	}
+	ops.sameChanges = func(ctx context.Context, base, tip, headBase, head string, paths []string) (bool, error) {
+		tipBase, err := resolveMergeBase(ctx, base, tip)
+		if err != nil {
+			return false, err
+		}
+		tipTree, clean, err := mergedTree(ctx, base, tipBase, tip)
+		if err != nil || !clean {
+			return false, err
+		}
+		headTree, clean, err := mergedTree(ctx, base, headBase, head)
+		if err != nil || !clean {
+			return false, err
+		}
+		out, err := run(ctx, nil, append([]string{"diff", "--name-only", tipTree, headTree, "--"}, paths...)...)
 		if err != nil {
 			return false, err
 		}
 		return out == "", nil
 	}
 	ops.fetch = func(ctx context.Context, rev string) error {
-		_, err := run(ctx, nil, "fetch", "--quiet", "--depth=1", remoteURL, rev)
+		_, err := run(ctx, nil, "fetch", "--quiet", "--depth=2", remoteURL, rev)
 		return err
 	}
 	ops.remoteTip = func(ctx context.Context, ref string) (string, error) {
@@ -170,9 +227,17 @@ func (o Ops) ChangedFiles(ctx context.Context, from string) ([]string, error) {
 	return o.changedFiles(ctx, from)
 }
 
-// SameFiles reports whether paths have identical content in from and to.
-func (o Ops) SameFiles(ctx context.Context, from, to string, paths []string) (bool, error) {
-	return o.sameFiles(ctx, from, to, paths)
+// MergesCleanly reports whether tip merges into base without conflicts.
+func (o Ops) MergesCleanly(ctx context.Context, base, tip string) (bool, error) {
+	return o.mergesCleanly(ctx, base, tip)
+}
+
+// SameChanges reports whether merging tip onto base, from its merge base, and merging head onto
+// base, from headBase, leave paths with identical content. Edits other pull requests made to the
+// same files after tip was cut do not count as a difference, and the same change at another
+// position in a file does.
+func (o Ops) SameChanges(ctx context.Context, base, tip, headBase, head string, paths []string) (bool, error) {
+	return o.sameChanges(ctx, base, tip, headBase, head, paths)
 }
 
 // Fetch downloads one revision so its files can be compared locally.

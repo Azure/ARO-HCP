@@ -34,6 +34,7 @@ import (
 	"github.com/Azure/ARO-HCP/internal/database/listers/fleetlisters"
 	unionkubeapplierinformers "github.com/Azure/ARO-HCP/internal/database/unioninformers/kubeapplier"
 	"github.com/Azure/ARO-HCP/internal/utils"
+	"github.com/Azure/ARO-HCP/internal/utils/apihelpers"
 )
 
 // ForcedClusterDesiredVersionControllerName is the single source of the
@@ -150,7 +151,7 @@ func (c *forcedClusterDesiredVersionSyncer) SyncOnce(ctx context.Context, key co
 		}
 		if err == nil {
 			best = effectiveExactVersion(&rollout.Spec)
-			activeRolloutPin = hasActiveRolloutPin(&rollout.Spec)
+			activeRolloutPin = apihelpers.HasActiveControlPlaneRolloutPin(&rollout.Spec)
 		}
 	}
 

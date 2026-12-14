@@ -10,6 +10,7 @@ import (
 	"go/version"
 	"os"
 	"regexp"
+	"time"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 )
@@ -30,6 +31,11 @@ func ReadPublicationPlan(path string) (Plan, error) {
 	if plan.Schema != 1 || plan.Repo != Repository || !publicationSHA.MatchString(plan.BaseSHA) || !patchVersion.MatchString("go"+plan.Target) ||
 		plan.Status != "ready" && !maintenance {
 		return plan, fmt.Errorf("invalid publication readiness evidence")
+	}
+	if plan.Builder == nil || !builderBuildID.MatchString(plan.Builder.BuildID) ||
+		!patchVersion.MatchString(plan.Builder.Version) || version.Compare(plan.Builder.Version, "go"+plan.Target) < 0 ||
+		plan.Builder.FinishedAt.After(time.Now()) || time.Since(plan.Builder.FinishedAt) > builderMaxAge {
+		return plan, fmt.Errorf("publication requires fresh evidence of the promoted Prow compiler")
 	}
 	return plan, nil
 }

@@ -62,7 +62,7 @@ func (p PullRequest) URL(repository string) string {
 
 // Comment is one issue comment.
 type Comment struct {
-	ID        int    `json:"id"`
+	ID        int64  `json:"id"`
 	Author    string `json:"author"`
 	Body      string `json:"body"`
 	CreatedAt string `json:"createdAt"`
@@ -71,15 +71,23 @@ type Comment struct {
 
 // HoldEvent is one hold-label transition.
 type HoldEvent struct {
-	ID        int    `json:"id"`
+	ID        int64  `json:"id"`
 	Event     string `json:"event"`
 	Actor     string `json:"actor"`
 	CreatedAt string `json:"createdAt"`
 }
 
+// HeadPush is one force-push that replaced the pull request head.
+type HeadPush struct {
+	ID        int64  `json:"id"`
+	Actor     string `json:"actor"`
+	SHA       string `json:"sha"`
+	CreatedAt string `json:"createdAt"`
+}
+
 // Status is one commit status.
 type Status struct {
-	ID        int    `json:"id"`
+	ID        int64  `json:"id"`
 	Context   string `json:"context"`
 	State     string `json:"state"`
 	CreatedAt string `json:"createdAt"`
@@ -88,7 +96,7 @@ type Status struct {
 
 // Check is one check run.
 type Check struct {
-	ID         int    `json:"id"`
+	ID         int64  `json:"id"`
 	Name       string `json:"name"`
 	HeadSHA    string `json:"headSHA"`
 	Status     string `json:"status"`
@@ -108,8 +116,10 @@ type Snapshot struct {
 	Commits    []string    `json:"commits"`
 	Comments   []Comment   `json:"comments"`
 	HoldEvents []HoldEvent `json:"holdEvents"`
-	Statuses   []Status    `json:"statuses"`
-	Checks     []Check     `json:"checks"`
+	// HeadPushes are the force-pushes that replaced the head, oldest first as GitHub lists them.
+	HeadPushes []HeadPush `json:"headPushes"`
+	Statuses   []Status   `json:"statuses"`
+	Checks     []Check    `json:"checks"`
 	// CommitDetails is the complete ordered SDK evidence underlying Commits.
 	CommitDetails []*gh.RepositoryCommit `json:"-"`
 }
@@ -122,7 +132,7 @@ type Receipt struct {
 	HeadRepo      string
 	Base          string
 	HeadSHA       string
-	CommentID     int
+	CommentID     int64
 	RequestedHead string
 	ObservedHead  string
 	Outcome       string

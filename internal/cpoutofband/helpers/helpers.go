@@ -21,12 +21,12 @@ import (
 	"github.com/blang/semver/v4"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
-	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/fleetapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/internal/cpoutofband"
 	"github.com/Azure/ARO-HCP/internal/database/listers/fleetlisters"
 	"github.com/Azure/ARO-HCP/internal/utils"
+	"github.com/Azure/ARO-HCP/internal/utils/apihelpers"
 )
 
 // RecognizedVersionForOutOfBandPin returns the recognized control-plane version
@@ -58,7 +58,7 @@ func RecognizedVersionForOutOfBandPin(ctx context.Context, rolloutLister fleetli
 // y-stream channel derived from channelGroup and version's minor: the version
 // the channel's rollout would drive a cluster toward without the out-of-band
 // pin. It mirrors the Forced Cluster Desired Version pin-release logic:
-// if the rollout has an active channel pin (hasActiveRolloutPin) it returns
+// if the rollout has an active channel pin it returns
 // PinnedVersion.ExactVersion instead of BestExactVersion, holding the pin
 // until BestExactVersion strictly exceeds UntilExactVersion. An active pin
 // that is itself out-of-band is ignored: the cluster-level out-of-band pin
@@ -80,7 +80,7 @@ func channelBestExactVersion(ctx context.Context, rolloutLister fleetlisters.Con
 		return nil, utils.TrackError(fmt.Errorf("failed to get ControlPlaneVersionRollout %q: %w", channel, err))
 	}
 
-	if hasActiveRolloutPin(&rollout.Spec) {
+	if apihelpers.HasActiveControlPlaneRolloutPin(&rollout.Spec) {
 		if !cpoutofband.IsOutOfBandControlPlaneVersion(rollout.Spec.PinnedVersion.ExactVersion.String()) {
 			// In case this happens we don't want to fall back to the channel's best exact version rollout because the reason the channel level pin is there
 			// is to prevent using the channel level best exact version.
@@ -106,11 +106,4 @@ func minorString(v semver.Version) string {
 
 func yStreamChannel(channelGroup, minor string) string {
 	return channelGroup + "-" + minor
-}
-
-// hasActiveRolloutPin distinguishes an authoritative pin from normal selection,
-// including when the selected version would move a cluster backwards.
-func hasActiveRolloutPin(s *fleetapi.ControlPlaneVersionRolloutSpec) bool {
-	pin := s.PinnedVersion
-	return pin.ExactVersion != nil && (pin.UntilExactVersion == nil || s.BestExactVersion == nil || !s.BestExactVersion.GT(*pin.UntilExactVersion))
 }

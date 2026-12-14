@@ -227,7 +227,7 @@ var _ = Describe("Customer", func() {
 		Entry("from 4.20.z to 4.20.zLatest", labels.StartPriority(70),
 			labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible,
 			"4.20", "4.20"),
-		Entry("from 4.22.z to 5.0.zLatest", labels.StartPriority(90),
+		Entry("from 4.22.z to 5.0.zLatest", labels.StartPriority(70),
 			labels.RequireNothing, labels.Critical, labels.Positive, labels.AroRpApiCompatible,
 			"4.22", "5.0"),
 	)

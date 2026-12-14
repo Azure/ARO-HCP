@@ -78,13 +78,13 @@ func decodeSnapshotEvidence(reader io.Reader) (forge.Snapshot, string, error) {
 		Commits    []string               `json:"commits"`
 		Comments   []*github.IssueComment `json:"comments"`
 		HoldEvents []struct {
-			ID        *int         `json:"id"`
+			ID        *int64       `json:"id"`
 			Event     *string      `json:"event"`
 			Actor     *github.User `json:"actor"`
 			CreatedAt *string      `json:"created_at"`
 		} `json:"hold_events"`
 		Statuses []struct {
-			ID        *int    `json:"id"`
+			ID        *int64  `json:"id"`
 			Context   *string `json:"context"`
 			State     string  `json:"state"`
 			CreatedAt *string `json:"created_at"`
@@ -104,7 +104,7 @@ func decodeSnapshotEvidence(reader io.Reader) (forge.Snapshot, string, error) {
 		if comment.UpdatedAt != nil {
 			updated = comment.UpdatedAt.Format("2006-01-02T15:04:05.999999999Z07:00")
 		}
-		snapshot.Comments = append(snapshot.Comments, forge.Comment{ID: int(comment.GetID()), Author: comment.GetUser().GetLogin(), Body: comment.GetBody(), CreatedAt: comment.CreatedAt.Format("2006-01-02T15:04:05.999999999Z07:00"), UpdatedAt: updated})
+		snapshot.Comments = append(snapshot.Comments, forge.Comment{ID: comment.GetID(), Author: comment.GetUser().GetLogin(), Body: comment.GetBody(), CreatedAt: comment.CreatedAt.Format("2006-01-02T15:04:05.999999999Z07:00"), UpdatedAt: updated})
 	}
 	for _, event := range input.HoldEvents {
 		if event.ID == nil || event.Event == nil || event.Actor == nil || event.CreatedAt == nil {
@@ -122,7 +122,7 @@ func decodeSnapshotEvidence(reader io.Reader) (forge.Snapshot, string, error) {
 		if check == nil || check.Name == nil {
 			return snapshot, "", errors.New("missing check-run evidence")
 		}
-		snapshot.Checks = append(snapshot.Checks, forge.Check{ID: int(check.GetID()), Name: check.GetName(), HeadSHA: check.GetHeadSHA(), Status: check.GetStatus(), Conclusion: check.GetConclusion(), DetailsURL: check.GetDetailsURL()})
+		snapshot.Checks = append(snapshot.Checks, forge.Check{ID: check.GetID(), Name: check.GetName(), HeadSHA: check.GetHeadSHA(), Status: check.GetStatus(), Conclusion: check.GetConclusion(), DetailsURL: check.GetDetailsURL()})
 	}
 	return snapshot, input.Head, nil
 }

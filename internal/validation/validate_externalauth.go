@@ -364,9 +364,15 @@ func validateUsernameClaimProfile(ctx context.Context, op operation.Operation, f
 	errs = append(errs, validate.Enum(ctx, op, fldPath.Child("prefixPolicy"), &newObj.PrefixPolicy, safe.Field(oldObj, toUsernameClaimProfilePrefixPolicy), metadataapi.ValidUsernameClaimPrefixPolicies, nil)...)
 	union := validate.NewDiscriminatedUnionMembership("prefixPolicy", validate.NewDiscriminatedUnionMember("prefix", string(metadataapi.UsernameClaimPrefixPolicyPrefix)))
 	discriminatorExtractor := func(obj *coreapi.UsernameClaimProfile) metadataapi.UsernameClaimPrefixPolicy {
+		if obj == nil {
+			return ""
+		}
 		return obj.PrefixPolicy
 	}
 	isPrefixSetFn := func(obj *coreapi.UsernameClaimProfile) bool {
+		if obj == nil {
+			return false
+		}
 		return len(obj.Prefix) > 0
 	}
 	// this verifies that Prefix is set iff prefixPolicy==Prefix
@@ -414,9 +420,15 @@ func validateTokenClaimValidationRule(ctx context.Context, op operation.Operatio
 	errs = append(errs, validate.Enum(ctx, op, fldPath.Child("type"), &newObj.Type, safe.Field(oldObj, toTokenClaimValidationRuleType), metadataapi.ValidTokenValidationRuleTypes, nil)...)
 	union := validate.NewDiscriminatedUnionMembership("type", validate.NewDiscriminatedUnionMember("requiredClaim", string(metadataapi.TokenValidationRuleTypeRequiredClaim)))
 	discriminatorExtractor := func(obj *coreapi.TokenClaimValidationRule) metadataapi.TokenValidationRuleType {
+		if obj == nil {
+			return ""
+		}
 		return obj.Type
 	}
 	isRequiredClaimSetFn := func(obj *coreapi.TokenClaimValidationRule) bool {
+		if obj == nil {
+			return false
+		}
 		return !reflect.DeepEqual(obj.RequiredClaim, coreapi.TokenRequiredClaim{})
 	}
 	// this verifies that RequiredClaim is set iff Type==RequiredClaim

@@ -622,6 +622,16 @@
           "type": "string",
           "description": "CSV of exact Prow job names to exclude (empty for none)",
           "pattern": "^([^,]+(,[^,]+)*)?$"
+        },
+        "trackedJobs": {
+          "type": "string",
+          "description": "CSV of exact periodic or postsubmit Prow job names whose latest completed run is exported; for periodic jobs it stays exported after it leaves the retention window, unless Prow garbage-collects it while a newer run is still pending (empty for none)",
+          "pattern": "^([^,]+(,[^,]+)*)?$"
+        },
+        "gcsBucket": {
+          "type": "string",
+          "description": "GCS bucket holding Prow run artifacts, read to classify the latest failure of each tracked job (empty disables classification)",
+          "pattern": "^([a-z0-9][a-z0-9._-]*)?$"
         }
       },
       "required": ["enabled", "baseURL", "interval", "retention", "repository", "excludeJobs"]

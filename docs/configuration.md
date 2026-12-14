@@ -240,6 +240,12 @@ The structure of the configuration is strictly defined by a [JSON schema](https:
 
 By enforcing a schema, configuration files remain predictable and can be automatically validated before deployment, reducing misconfigurations and ensuring consistency across environments.
 
+Environments that ingest billing events during failover configure `billing.bcdr`
+in their overlay. It identifies the destination Kusto cluster, its resource group
+and region, and the source Event Hub namespace and resource group. Omit the
+block in environments without BCDR ingestion; when present, all five settings
+are required.
+
 ## Current Configuration Files
 
 - **[config.yaml](../config/config.yaml)** - Contains the baseline configuration for all ARO HCP environments and Red Hat development environment specific configuration under `clouds.dev`
