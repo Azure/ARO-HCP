@@ -3954,6 +3954,10 @@
     "acr": {
       "type": "object",
       "properties": {
+        "location": {
+          "type": "string",
+          "description": "Home region of the global ACRs. Empty uses global.region. An existing registry's home region cannot change, so an override needs new ACR names."
+        },
         "svc": {
           "$ref": "#/definitions/acr"
         },

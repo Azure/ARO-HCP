@@ -99,6 +99,9 @@ defaults:
       displayName: "empty-sentinel"
   # ACR
   acr:
+    # Home region of the global ACRs. Empty uses global.region. An existing
+    # registry's home region cannot change, so an override needs new ACR names.
+    location: ""
     svc:
       name: 'arohcpsvc{{ .ctx.environment }}' # [globally-unique]
       zoneRedundantMode: Enabled
