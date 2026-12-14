@@ -75,10 +75,13 @@ func orderedComments(comments []github.Comment) ([]github.Comment, error) {
 	return ordered, nil
 }
 
-// Replays hold ownership and validates the latest controller label transition.
-// Hold classification lives in tooling/github/eligibility; this guard adds the
-// prow-specific command-line and CI checks.
-func (c *Client) releaseEligible(snapshot github.Snapshot) (bool, error) {
+// retryHoldProvenance reports whether the snapshot carries a hold the caller may
+// act on: its provenance replays to retry-exhaustion holds authored by trusted
+// retry bots (or a pending trusted cancellation), and the latest controller
+// label transition came from a trusted controller. The action string names the
+// refused action in the error. A pending report means a trusted cancellation is
+// already in flight and the caller should not act again.
+func (c *Client) retryHoldProvenance(snapshot github.Snapshot, action string) (pending bool, err error) {
 	ordered, err := orderedComments(snapshot.Comments)
 	if err != nil {
 		return false, err
@@ -111,15 +114,15 @@ func (c *Client) releaseEligible(snapshot github.Snapshot) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if len(active) == 0 && pending {
-		return true, nil
-	}
 	if len(active) == 0 {
+		if pending {
+			return true, nil
+		}
 		return false, errors.New("hold label has no active command provenance")
 	}
 	for _, hold := range active {
 		if hold.Kind != "retry-exhaustion" {
-			return false, errors.New("human, unknown or unexplained hold cannot be released")
+			return false, fmt.Errorf("human, unknown or unexplained hold cannot be %s", action)
 		}
 	}
 	trusted, err := eligibility.TrustedHoldLabelWithActors(snapshot.HoldEvents, actors)
@@ -128,6 +131,17 @@ func (c *Client) releaseEligible(snapshot github.Snapshot) (bool, error) {
 	}
 	if !trusted {
 		return false, errors.New("hold label was not applied by a trusted controller")
+	}
+	return false, nil
+}
+
+// releaseEligible reports whether a proven retry hold is releasable: hold
+// provenance must replay and required current-head CI must be positive and
+// complete. A pending report means a trusted cancellation is already in flight.
+func (c *Client) releaseEligible(snapshot github.Snapshot) (bool, error) {
+	pending, err := c.retryHoldProvenance(snapshot, "released")
+	if err != nil || pending {
+		return pending, err
 	}
 	states, err := c.ci(snapshot)
 	if err != nil {
@@ -442,7 +456,10 @@ func (c *Client) prior(snapshot github.Snapshot, action, head string) (Result, b
 			continue
 		}
 		commands := commandLine.FindAllString(comment.Body, -1)
-		valid := len(commands) == 1 && ((action == "release" && commands[0] == "/hold cancel") || (action == "retest" && (commands[0] == "/retest-required" || strings.HasPrefix(commands[0], "/test ") && namePattern.MatchString(strings.TrimPrefix(commands[0], "/test ")))))
+		closeOperation := action == "close" && len(commands) == 0
+		releaseOperation := action == "release" && len(commands) == 1 && commands[0] == "/hold cancel"
+		retestOperation := action == "retest" && len(commands) == 1 && (commands[0] == "/retest-required" || strings.HasPrefix(commands[0], "/test ") && namePattern.MatchString(strings.TrimPrefix(commands[0], "/test ")))
+		valid := closeOperation || releaseOperation || retestOperation
 		if !valid || !strings.HasSuffix(comment.Body, "\n\n"+marker) || found != nil {
 			return Result{}, false, errors.New("ambiguous or duplicate operation metadata")
 		}

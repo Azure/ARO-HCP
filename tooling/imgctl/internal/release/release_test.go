@@ -239,6 +239,25 @@ func TestRunSkipsBundleWithoutChanges(t *testing.T) {
 	}
 }
 
+// TestRunClosedProposalDoesNotReportUpdates covers a held proposal closed as superseded.
+func TestRunClosedProposalDoesNotReportUpdates(t *testing.T) {
+	request := testRequest(t)
+	git, updater, renderer, publisher := testDeps()
+	publisher.outcome = Closed
+	publisher.url = "https://github.com/Azure/ARO-HCP/pull/42"
+
+	result, err := Run(context.Background(), request, depsFor(git, updater, renderer, publisher))
+	if err != nil {
+		t.Fatalf("Run returned an error: %v", err)
+	}
+	if !result.NoChanges || result.Components != 0 {
+		t.Fatalf("a closed proposal was reported as published: %#v", result)
+	}
+	if result.URL != "" {
+		t.Fatalf("a closed proposal was reported as ready: %q", result.URL)
+	}
+}
+
 // TestRunHeldProposalDoesNotReportUpdates covers a held proposal that may not
 // carry the rendered digests.
 func TestRunHeldProposalDoesNotReportUpdates(t *testing.T) {

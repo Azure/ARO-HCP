@@ -80,6 +80,15 @@ type HoldRequest struct {
 	Reason       string
 }
 
+// CloseRequest identifies a held proposal a caller wants closed because a fresh
+// render no longer agrees with it. Reason is recorded in the closing comment
+// for reviewers and must carry no commands.
+type CloseRequest struct {
+	Number       int
+	ExpectedHead string
+	Reason       string
+}
+
 // RetestRequest binds a diagnosis to a current failure and a distinct comparison
 // run of the same canonical Prow job. Job optionally selects that canonical job;
 // Config.JobTriggers supplies its /test alias. Otherwise /retest-required is used.
@@ -165,16 +174,49 @@ func (c *Client) ReleaseHold(ctx context.Context, request HoldRequest) (Result, 
 		return prior, err
 	}
 	if !hasHold(snapshot) {
-		return c.noAction(request.Number, request.ExpectedHead, "hold label is absent"), nil
+		return c.noAction(request.Number, request.ExpectedHead, "hold label is absent", "release"), nil
 	}
 	pending, err := c.releaseEligible(snapshot)
 	if err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrNotEligible, err)
 	}
 	if pending {
-		return c.noAction(request.Number, request.ExpectedHead, "hold cancellation is already pending"), nil
+		return c.noAction(request.Number, request.ExpectedHead, "hold cancellation is already pending", "release"), nil
 	}
 	return c.post(ctx, request.Number, request.ExpectedHead, "release", "/hold cancel\n\nReason: "+request.Reason, snapshot, nil)
+}
+
+// CloseHold records the provenance-gated reason for closing a held proposal
+// whose content no longer matches a fresh render of the base, and reports that
+// the close is authorized. The trust model is the same as ReleaseHold: the
+// hold must be a proven retry-exhaustion hold with trusted label provenance,
+// and the head must be the one this caller evaluated. The comment carries no
+// commands and the caller performs the close itself, which lets it revalidate
+// proposal identity at the write. The reason lands before any state change so
+// a failed close still leaves an audit trail.
+func (c *Client) CloseHold(ctx context.Context, request CloseRequest) (Result, error) {
+	if err := validateRequest(request.Number, request.ExpectedHead, request.Reason); err != nil {
+		return Result{}, err
+	}
+	snapshot, err := c.snapshot(ctx, request.Number, request.ExpectedHead)
+	if err != nil {
+		return Result{}, err
+	}
+	if prior, found, err := c.prior(snapshot, "close", request.ExpectedHead); err != nil || found {
+		return prior, err
+	}
+	if !hasHold(snapshot) {
+		return c.noAction(request.Number, request.ExpectedHead, "hold label is absent", "close"), nil
+	}
+	pending, err := c.retryHoldProvenance(snapshot, "closed")
+	if err != nil {
+		return Result{}, fmt.Errorf("%w: %w", ErrNotEligible, err)
+	}
+	if pending {
+		return c.noAction(request.Number, request.ExpectedHead, "hold cancellation is already pending", "close"), nil
+	}
+	body := "Superseded: " + request.Reason + "\n\nClosing this proposal so the rolling branch can be republished on the next run. A fresh pull request will open if the registry state still differs."
+	return c.post(ctx, request.Number, request.ExpectedHead, "close", body, snapshot, nil)
 }
 
 // Retest requests one diagnosed recovery per namespace and head, never while any
@@ -381,8 +423,8 @@ func (c *Client) key(action string) string {
 }
 
 // Records an inapplicable request without claiming that a remote action happened.
-func (c *Client) noAction(number int, head, detail string) Result {
-	return Result{Receipt: github.Receipt{Number: number, RequestedHead: head, ObservedHead: head, Outcome: "not-applicable"}, Detail: detail, client: c, action: "release"}
+func (c *Client) noAction(number int, head, detail, action string) Result {
+	return Result{Receipt: github.Receipt{Number: number, RequestedHead: head, ObservedHead: head, Outcome: "not-applicable"}, Detail: detail, client: c, action: action}
 }
 
 // Reports whether the complete label set includes Prow's hold label.

@@ -991,6 +991,66 @@ func (f *fakeHoldReleaser) ReleaseHold(_ context.Context, request prow.HoldReque
 	return prow.Result{Receipt: githublib.Receipt{Outcome: f.outcome}}, nil
 }
 
+// fakeHoldCloser records hold-close requests.
+type fakeHoldCloser struct {
+	requests []prow.CloseRequest
+	err      error
+	outcome  string
+}
+
+// CloseHold records the request and returns the configured outcome.
+func (f *fakeHoldCloser) CloseHold(_ context.Context, request prow.CloseRequest) (prow.Result, error) {
+	f.requests = append(f.requests, request)
+	if f.err != nil {
+		return prow.Result{}, f.err
+	}
+	return prow.Result{Receipt: githublib.Receipt{Outcome: f.outcome}}, nil
+}
+
+// TestHeldChangedProposalClosesAsSuperseded covers closing a retry-held stale PR.
+func TestHeldChangedProposalClosesAsSuperseded(t *testing.T) {
+	prior := ownedProposal()
+	prior.Labels = []string{"do-not-merge/hold"}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "head-tree", testTipSHA: "tip-tree"}}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}}
+	closer := &fakeHoldCloser{outcome: "requested"}
+	var logs bytes.Buffer
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.log = &logs
+	options.closerFor = func(context.Context) (HoldCloser, error) { return closer, nil }
+	err := options.Run(context.Background())
+	if !errors.Is(err, ErrUnchanged) || !errors.Is(err, ErrClosed) {
+		t.Fatalf("Run error = %v, want ErrUnchanged and ErrClosed", err)
+	}
+	if len(closer.requests) != 1 || closer.requests[0].Number != prior.Number || closer.requests[0].ExpectedHead != prior.HeadSHA {
+		t.Fatalf("hold close requests = %+v", closer.requests)
+	}
+	if len(publisher.closed) != 1 || publisher.closed[0] != prior.Number {
+		t.Fatalf("closed = %v, want [%d]", publisher.closed, prior.Number)
+	}
+	if len(publisher.published) != 0 || len(git.pushes) != 0 {
+		t.Fatalf("closed run pushed/published: %v/%d", git.pushes, len(publisher.published))
+	}
+}
+
+// TestHeldChangedProposalStaysOpenWhenCloseRefused covers a human hold refusing closure.
+func TestHeldChangedProposalStaysOpenWhenCloseRefused(t *testing.T) {
+	prior := ownedProposal()
+	prior.Labels = []string{"do-not-merge/hold"}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "head-tree", testTipSHA: "tip-tree"}}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}}
+	closer := &fakeHoldCloser{err: errors.New("human hold cannot be closed")}
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.closerFor = func(context.Context) (HoldCloser, error) { return closer, nil }
+	err := options.Run(context.Background())
+	if !errors.Is(err, ErrUnchanged) || errors.Is(err, ErrClosed) {
+		t.Fatalf("Run error = %v, want ErrUnchanged without ErrClosed", err)
+	}
+	if len(publisher.closed) != 0 {
+		t.Fatalf("closed = %v, want none", publisher.closed)
+	}
+}
+
 // TestHeldProposalRequestsHoldRelease covers the retry-hold release wiring.
 func TestHeldProposalRequestsHoldRelease(t *testing.T) {
 	prior := ownedProposal()
@@ -1042,6 +1102,9 @@ func TestNewOptionsInstallsHoldReleaser(t *testing.T) {
 	}
 	if options.holdsFor == nil {
 		t.Fatal("NewOptions did not install a hold releaser")
+	}
+	if options.closerFor == nil {
+		t.Fatal("NewOptions did not install a hold closer")
 	}
 }
 
@@ -1177,5 +1240,26 @@ func TestHeldStaleConflictRepublishes(t *testing.T) {
 	}
 	if len(git.pushes) != 1 || len(publisher.published) != 1 || len(releaser.requests) != 0 {
 		t.Fatalf("pushes=%v published=%d releases=%d", git.pushes, len(publisher.published), len(releaser.requests))
+	}
+}
+
+// TestHeldStaleCleanDoesNotClose covers a held branch that merges cleanly and differs from the render.
+func TestHeldStaleCleanDoesNotClose(t *testing.T) {
+	prior := ownedProposal()
+	prior.Labels = []string{"do-not-merge/hold"}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, differing: []string{testFile}}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}, receipt: githublib.Receipt{Outcome: "observed"}}
+	closer := &fakeHoldCloser{outcome: "requested"}
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.closerFor = func(context.Context) (HoldCloser, error) { return closer, nil }
+	err := options.Run(context.Background())
+	if !errors.Is(err, ErrUnchanged) || !errors.Is(err, ErrClosed) {
+		t.Fatalf("Run error = %v, want ErrUnchanged and ErrClosed", err)
+	}
+	if len(closer.requests) != 1 || len(publisher.closed) != 1 || publisher.closed[0] != prior.Number {
+		t.Fatalf("closes: requests=%v closed=%v", closer.requests, publisher.closed)
+	}
+	if len(git.pushes) != 0 || len(publisher.published) != 0 {
+		t.Fatalf("pushes=%v published=%d", git.pushes, len(publisher.published))
 	}
 }

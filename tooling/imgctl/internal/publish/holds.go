@@ -31,20 +31,26 @@ type HoldReleaser interface {
 	ReleaseHold(ctx context.Context, request prow.HoldRequest) (prow.Result, error)
 }
 
+// HoldCloser authorizes closing a proven retry-exhaustion hold whose content no
+// longer matches a fresh render of the base, and records the reason for reviewers.
+type HoldCloser interface {
+	CloseHold(ctx context.Context, request prow.CloseRequest) (prow.Result, error)
+}
+
 // imageUpdaterRequiredChecks are the gates an image digest proposal must pass
 // before a merge-bot retry hold can be released.
 var imageUpdaterRequiredChecks = []string{"ci/pipeline-gate", "ci/prow/e2e-parallel"}
 
-// newHoldReleaser binds the shared prow guards to the installation token.
-func newHoldReleaser(repository, token, actor string) (HoldReleaser, error) {
+// newImageUpdaterGuard binds the shared prow guards to the installation token.
+func newImageUpdaterGuard(repository, token, actor string) (*prow.Client, error) {
 	api := gh.NewClient(&http.Client{Transport: &tokenTransport{token: token}})
 	client, err := githublib.NewClient(repository, api)
 	if err != nil {
-		return nil, fmt.Errorf("build the hold-release client: %w", err)
+		return nil, fmt.Errorf("build the prow client: %w", err)
 	}
 	bound, err := client.WithActor(actor)
 	if err != nil {
-		return nil, fmt.Errorf("bind the hold-release actor: %w", err)
+		return nil, fmt.Errorf("bind the prow actor: %w", err)
 	}
 	releaser, err := prow.New(bound, prow.Config{
 		Repository: repository,
@@ -57,9 +63,68 @@ func newHoldReleaser(repository, token, actor string) (HoldReleaser, error) {
 		RequiredChecks:  imageUpdaterRequiredChecks,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("build the hold-release guard: %w", err)
+		return nil, fmt.Errorf("build the image-updater guard: %w", err)
 	}
 	return releaser, nil
+}
+
+// newHoldReleaser binds the shared prow guards to the installation token.
+func newHoldReleaser(repository, token, actor string) (HoldReleaser, error) {
+	return newImageUpdaterGuard(repository, token, actor)
+}
+
+// newHoldCloser binds the shared prow guards to the installation token.
+func newHoldCloser(repository, token, actor string) (HoldCloser, error) {
+	return newImageUpdaterGuard(repository, token, actor)
+}
+
+// closeSupersededHeld asks the shared guard to authorize closing a held proposal
+// whose content no longer matches a fresh render of the base, then closes it via
+// the publisher so proposal identity is revalidated at the write. The reason
+// comment lands before the state change so a failed close still leaves an audit
+// trail. Human and unexplained holds are refused by the guard.
+func (o *Options) closeSupersededHeld(ctx context.Context, prior *githublib.PullRequest) bool {
+	if o.closerFor == nil {
+		return false
+	}
+	closer, err := o.closerFor(ctx)
+	if err != nil {
+		fmt.Fprintf(o.log, "publish: cannot prepare hold close: %v\n", err)
+		return false
+	}
+	result, err := closer.CloseHold(ctx, prow.CloseRequest{
+		Number:       prior.Number,
+		ExpectedHead: prior.HeadSHA,
+		Reason:       "the held proposal no longer matches a fresh render of the base; its rolling branch must be republished from current main",
+	})
+	if err != nil {
+		if errors.Is(err, prow.ErrNotEligible) {
+			fmt.Fprintf(o.log, "publish: %s hold is not closeable: %v\n", o.input.Branch, err)
+			return false
+		}
+		fmt.Fprintf(o.log, "publish: %s hold close failed: %v\n", o.input.Branch, err)
+		return false
+	}
+	switch result.Receipt.Outcome {
+	case "not-applicable":
+		fmt.Fprintf(o.log, "publish: %s close not applicable: %s\n", o.input.Branch, result.Detail)
+		return false
+	case "requested", "duplicate":
+	default:
+		fmt.Fprintf(o.log, "publish: %s hold close not confirmed: %s\n", o.input.Branch, result.Detail)
+		return false
+	}
+	publisher, err := o.publisherFor(ctx)
+	if err != nil {
+		fmt.Fprintf(o.log, "publish: cannot prepare the close of %s: %v\n", o.input.Branch, err)
+		return false
+	}
+	if err := publisher.ClosePullRequest(ctx, *prior, o.input.Marker); err != nil {
+		fmt.Fprintf(o.log, "publish: cannot close %s: %v\n", o.input.Branch, err)
+		return false
+	}
+	fmt.Fprintf(o.log, "publish: closed %s as superseded\n", o.input.Branch)
+	return true
 }
 
 // releaseHold asks the shared guard to cancel a proven retry-exhaustion hold.

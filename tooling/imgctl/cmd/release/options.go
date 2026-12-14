@@ -375,6 +375,8 @@ func (p publishCommand) Publish(ctx context.Context, input publish.Input) (strin
 	outcome := release.Published
 	if err := options.Run(ctx); err != nil {
 		switch {
+		case errors.Is(err, publish.ErrClosed):
+			outcome = release.Closed
 		case errors.Is(err, publish.ErrHeld):
 			outcome = release.Held
 		case errors.Is(err, publish.ErrUnchanged):

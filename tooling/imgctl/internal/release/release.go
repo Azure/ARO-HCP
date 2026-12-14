@@ -54,6 +54,10 @@ const (
 	// Held reports a proposal left untouched because it is held, which may not
 	// carry the rendered updates.
 	Held
+	// Closed reports a held proposal closed as superseded; a fresh proposal
+	// opens on the next run if the registry state still differs. Treated like
+	// Held for artifact reporting so the summary does not claim updates landed.
+	Closed
 )
 
 // Publisher commits the change set and returns the pull request URL and what
@@ -177,9 +181,13 @@ func Run(ctx context.Context, request Request, deps Dependencies) (Result, error
 	}
 
 	result := Result{URL: url, DryRun: request.DryRun}
-	if outcome == Held {
+	if outcome == Held || outcome == Closed {
 		// The held proposal may carry an older tree, so do not report the
-		// rendered updates as present.
+		// rendered updates as present. A closed proposal is not a ready
+		// proposal: report no URL so run automation does not announce it.
+		if outcome == Closed {
+			result.URL = ""
+		}
 		result.NoChanges = true
 		if err := writeArtifacts(request, []summary.Update{}, url, now().UTC()); err != nil {
 			return result, fmt.Errorf("write the %s artifacts: %w", request.Bundle, err)

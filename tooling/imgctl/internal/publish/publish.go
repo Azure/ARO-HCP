@@ -53,6 +53,12 @@ var ErrUnchanged = errors.New("no publication needed")
 // protects it, so the branch may not carry the rendered updates.
 var ErrHeld = errors.New("the proposal is held and was left for a human")
 
+// ErrClosed reports a held proposal closed because a fresh render of the base
+// no longer agrees with it and the hold was a proven retry-exhaustion hold.
+// The closing comment names the reason; the next run publishes a new proposal
+// if the registry state still differs. The branch is left for the next push.
+var ErrClosed = errors.New("the held proposal was closed")
+
 // publishBackoff bounds publication retries while GitHub catches up with the pushed branch.
 // Steps bounds the loop, so no Cap is needed: with a Cap, the last delay can end the loop
 // without a following attempt.
@@ -124,6 +130,11 @@ func WithHoldReleaser(provider func(ctx context.Context) (HoldReleaser, error)) 
 	return func(options *Options) { options.holdsFor = provider }
 }
 
+// WithHoldCloser sets where a held proposal requests closure verification.
+func WithHoldCloser(provider func(ctx context.Context) (HoldCloser, error)) Option {
+	return func(options *Options) { options.closerFor = provider }
+}
+
 // Options is the completed publication that Run executes.
 type Options struct {
 	input        Input
@@ -134,6 +145,7 @@ type Options struct {
 	publisherFor func(ctx context.Context) (Publisher, error)
 	ciFor        func(ctx context.Context) (CIReader, error)
 	holdsFor     func(ctx context.Context) (HoldReleaser, error)
+	closerFor    func(ctx context.Context) (HoldCloser, error)
 }
 
 // NewOptions completes the input with git and publication dependencies.
@@ -169,6 +181,15 @@ func NewOptions(input Input, options ...Option) (*Options, error) {
 				return nil, err
 			}
 			return newHoldReleaser(input.HeadRepo, value, input.Actor)
+		}
+	}
+	if completed.closerFor == nil {
+		completed.closerFor = func(ctx context.Context) (HoldCloser, error) {
+			value, err := completed.token(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return newHoldCloser(input.HeadRepo, value, input.Actor)
 		}
 	}
 	return completed, nil
@@ -262,8 +283,14 @@ func (o *Options) Run(ctx context.Context) error {
 				Base:     prior.BaseRef,
 				HeadSHA:  prior.HeadSHA,
 			}
+			if decided.closed {
+				receipt.Outcome = "closed"
+			}
 			if err := o.writeReceipt(receipt); err != nil {
 				return fmt.Errorf("write the receipt: %w", err)
+			}
+			if decided.closed {
+				return fmt.Errorf("%w: %w", ErrUnchanged, ErrClosed)
 			}
 			if decided.held {
 				return fmt.Errorf("%w: %w", ErrUnchanged, ErrHeld)
@@ -345,6 +372,10 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base
 	}
 	if held {
 		if !same {
+			closed := o.closeSupersededHeld(ctx, prior)
+			if closed {
+				return decision{skip: true, held: true, closed: true}, nil
+			}
 			fmt.Fprintf(o.log, "publish: %s is held and its changes differ from the new render, leaving it for a human\n", o.input.Branch)
 			return decision{skip: true, held: true}, nil
 		}
@@ -486,6 +517,10 @@ type decision struct {
 	// of unchanged, failing checks.
 	retest bool
 	held   bool
+	// closed reports that a proven retry-exhaustion held proposal was closed
+	// because its content no longer matches a fresh render of the base. The
+	// next run publishes a new proposal if the registry state still differs.
+	closed bool
 	// sameFiles reports that the proposal already carries the rendered change set.
 	sameFiles bool
 }

@@ -1265,3 +1265,102 @@ func TestReleaseHoldRefusesUnprovenSupersession(t *testing.T) {
 		})
 	}
 }
+
+func closeRequest() prow.CloseRequest {
+	return prow.CloseRequest{Number: 42, ExpectedHead: head, Reason: "The held proposal no longer matches a fresh render of the base"}
+}
+
+func TestCloseHoldOwnershipAndProvenance(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(*source)
+	}{
+		{"human hold", func(s *source) { s.snapshot.Comments[0].Author = "alice" }},
+		{"unknown bot", func(s *source) { s.snapshot.Comments[0].Author = "unknown[bot]" }},
+		{"unexplained trusted bot", func(s *source) { s.snapshot.Comments[0].Body = "/hold" }},
+		{"edited bot", func(s *source) { s.snapshot.Comments[0].UpdatedAt = "2026-11-19T12:01:00Z" }},
+		{"unrelated revision hold", func(s *source) {
+			s.snapshot.Comments[0].Body = strings.ReplaceAll(s.snapshot.Comments[0].Body, head, otherHead)
+		}},
+		{"unknown revision", func(s *source) { s.snapshot.Commits = nil }},
+		{"unknown label actor", func(s *source) { s.snapshot.HoldEvents[0].Actor = "alice" }},
+		{"missing label provenance", func(s *source) { s.snapshot.HoldEvents = nil }},
+		{"latest label removed", func(s *source) {
+			s.snapshot.HoldEvents = append(s.snapshot.HoldEvents, github.HoldEvent{ID: 2, Event: "unlabeled", Actor: "prow[bot]", CreatedAt: stamp})
+		}},
+		{"ambiguous commands", func(s *source) { s.snapshot.Comments[0].Body += "\n/hold cancel" }},
+		{"pending CI is not required for a close", func(s *source) { s.snapshot.Statuses[0].State = "pending" }},
+		{"failed CI is not required for a close", func(s *source) { s.snapshot.Statuses[0].State = "failure" }},
+		{"missing CI is not required for a close", func(s *source) { s.snapshot.Statuses = nil }},
+		{"human plus bot", func(s *source) {
+			s.snapshot.Comments = append(s.snapshot.Comments, github.Comment{ID: 2, Author: "alice", Body: "/hold for review", CreatedAt: stamp, UpdatedAt: stamp})
+		}},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			s := fixture()
+			test.change(s)
+			result, err := client(t, s).CloseHold(context.Background(), closeRequest())
+			switch test.name {
+			case "pending CI is not required for a close", "failed CI is not required for a close", "missing CI is not required for a close":
+				if err != nil || s.writes != 1 || result.Receipt.Outcome != "requested" {
+					t.Fatalf("close requires current-head CI like release does not: result=%+v err=%v writes=%d", result, err, s.writes)
+				}
+			default:
+				if err == nil || s.writes != 0 {
+					t.Fatalf("unsafe hold close: err=%v writes=%d", err, s.writes)
+				}
+			}
+		})
+	}
+}
+
+func TestCloseHoldPostsSupersededCommentWithoutCommands(t *testing.T) {
+	s := fixture()
+	c := client(t, s)
+	result, err := c.CloseHold(context.Background(), closeRequest())
+	if err != nil || result.Receipt.Outcome != "requested" || s.writes != 1 {
+		t.Fatalf("close result=%+v err=%v writes=%d", result, err, s.writes)
+	}
+	body := s.bodies[0]
+	if !strings.Contains(body, "Superseded: "+closeRequest().Reason) {
+		t.Fatalf("close body lacks the reason: %q", body)
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "/") {
+			t.Fatalf("close body carries a command: %q", body)
+		}
+	}
+	if s.keys[0] != "prow/dependency/close" {
+		t.Fatalf("close key = %q, want prow/dependency/close", s.keys[0])
+	}
+}
+
+func TestCloseHoldAlreadyAbsentAndDeduplicated(t *testing.T) {
+	s := fixture()
+	c := client(t, s)
+	first, err := c.CloseHold(context.Background(), closeRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := c.CloseHold(context.Background(), closeRequest())
+	if err != nil || second.Receipt.Outcome != "duplicate" || second.Receipt.CommentID != first.Receipt.CommentID || s.writes != 1 {
+		t.Fatalf("close duplicate result=%+v err=%v writes=%d", second, err, s.writes)
+	}
+	s = fixture()
+	s.snapshot.Pull.Labels = nil
+	result, err := client(t, s).CloseHold(context.Background(), closeRequest())
+	if err != nil || result.Receipt.Outcome != "not-applicable" || s.writes != 0 {
+		t.Fatalf("absent hold result=%+v err=%v", result, err)
+	}
+}
+
+func TestCloseHoldRejectsReasonWithCommandsOrMentions(t *testing.T) {
+	for _, reason := range []string{"/hold cancel\n", "close /approve", "ping @alice", "<marker>", "short"} {
+		s := fixture()
+		_, err := client(t, s).CloseHold(context.Background(), prow.CloseRequest{Number: 42, ExpectedHead: head, Reason: reason})
+		if err == nil || s.writes != 0 {
+			t.Fatalf("unsafe reason %q accepted: err=%v writes=%d", reason, err, s.writes)
+		}
+	}
+}
