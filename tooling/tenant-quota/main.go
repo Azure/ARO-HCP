@@ -43,6 +43,8 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/azutils/subscriptions"
 	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/cijoboutcomes"
 	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/cipatterns"
+	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/cipullrequests"
+	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/cirunrefs"
 	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/config"
 	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/credentials"
 	prowmetrics "github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/prow"
@@ -150,6 +152,17 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("register CI failure-pattern metrics: %w", err)
 	}
 	controllers = append(controllers, controller.Start)
+	refs := cirunrefs.NewController(cfg, logger)
+	if err := refs.RegisterMetrics(registry); err != nil {
+		return fmt.Errorf("register CI run refs metrics: %w", err)
+	}
+	controllers = append(controllers, refs.Start)
+	// GITHUB_TOKEN is optional; unauthenticated reads are limited to 60 per hour.
+	pullRequests := cipullrequests.NewController(cfg, logger, os.Getenv("GITHUB_TOKEN"))
+	if err := pullRequests.RegisterMetrics(registry); err != nil {
+		return fmt.Errorf("register CI pull request metrics: %w", err)
+	}
+	controllers = append(controllers, pullRequests.Start)
 
 	server := &http.Server{
 		Addr:              ":" + port,

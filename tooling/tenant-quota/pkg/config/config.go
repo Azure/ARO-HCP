@@ -50,6 +50,14 @@ const (
 	// DefaultCIFailurePatternsInterval is the newest-build poll interval.
 	DefaultCIFailurePatternsInterval = 5 * time.Minute
 	DefaultCIFailurePatternsWorkers  = 4
+
+	DefaultCIRunRefsInterval = 5 * time.Minute
+	DefaultCIRunRefsWorkers  = 4
+
+	DefaultCIPullRequestsInterval      = 5 * time.Minute
+	DefaultCIPullRequestsSweepInterval = time.Hour
+	// DefaultCIPullRequestsLookback matches the 90-day retention of the Kusto tables.
+	DefaultCIPullRequestsLookback = 90 * 24 * time.Hour
 )
 
 var gcsBucketPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
@@ -65,6 +73,8 @@ type Config struct {
 
 	CIJobOutcomes     CIJobOutcomesConfig     `yaml:"ciJobOutcomes,omitempty"`
 	CIFailurePatterns CIFailurePatternsConfig `yaml:"ciFailurePatterns,omitempty"`
+	CIRunRefs         CIRunRefsConfig         `yaml:"ciRunRefs,omitempty"`
+	CIPullRequests    CIPullRequestsConfig    `yaml:"ciPullRequests,omitempty"`
 
 	intervalDuration time.Duration
 	timeoutDuration  time.Duration
@@ -380,6 +390,12 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	if err := c.CIRunRefs.validate(); err != nil {
+		return err
+	}
+	if err := c.CIPullRequests.validate(); err != nil {
+		return err
+	}
 	return c.CIFailurePatterns.validate(c.CIJobOutcomes)
 }
 
@@ -579,6 +595,125 @@ func (c *CIFailurePatternsConfig) validate(raw CIJobOutcomesConfig) error {
 	} {
 		if err := validateHTTPURL(value); err != nil {
 			return fmt.Errorf("%s %w", name, err)
+		}
+	}
+	return nil
+}
+
+// CIRunRefsConfig configures recording which pull request commits each
+// presubmit and batch run tested. Connection settings and the outcomes table
+// belong to CIJobOutcomes.
+type CIRunRefsConfig struct {
+	Refs      KustoTableConfig `yaml:"refs"`
+	Interval  string           `yaml:"interval,omitempty"`
+	Workers   *int             `yaml:"workers,omitempty"`
+	CacheSize *int             `yaml:"cacheSize,omitempty"`
+	CacheTTL  string           `yaml:"cacheTTL,omitempty"`
+
+	intervalDuration time.Duration
+	cacheTTLDuration time.Duration
+}
+
+func (c *CIRunRefsConfig) GetInterval() time.Duration { return c.intervalDuration }
+func (c *CIRunRefsConfig) GetCacheTTL() time.Duration { return c.cacheTTLDuration }
+
+func (c *CIRunRefsConfig) GetWorkers() int {
+	if c.Workers == nil {
+		return DefaultCIRunRefsWorkers
+	}
+	return *c.Workers
+}
+
+func (c *CIRunRefsConfig) GetCacheSize() int {
+	if c.CacheSize == nil {
+		return DefaultCIJobOutcomesCacheSize
+	}
+	return *c.CacheSize
+}
+
+func (c *CIRunRefsConfig) validate() error {
+	if err := parseDuration(c.Interval, DefaultCIRunRefsInterval, &c.intervalDuration, "ciRunRefs.interval"); err != nil {
+		return err
+	}
+	if err := parseDuration(c.CacheTTL, DefaultCIJobOutcomesCacheTTL, &c.cacheTTLDuration, "ciRunRefs.cacheTTL"); err != nil {
+		return err
+	}
+	if c.GetWorkers() <= 0 {
+		return fmt.Errorf("ciRunRefs.workers must be positive, got %d", c.GetWorkers())
+	}
+	if c.GetCacheSize() <= 0 {
+		return fmt.Errorf("ciRunRefs.cacheSize must be positive, got %d", c.GetCacheSize())
+	}
+	return requireSettings(map[string]string{
+		"ciRunRefs.refs.table":            c.Refs.Table,
+		"ciRunRefs.refs.ingestionMapping": c.Refs.IngestionMapping,
+	})
+}
+
+// CIPullRequestsConfig configures recording GitHub pull request snapshots of
+// one repository. Pull requests are read by listing the repository, newest
+// update first, so the API volume does not grow with the number of pull requests.
+type CIPullRequestsConfig struct {
+	PullRequests KustoTableConfig     `yaml:"pullRequests"`
+	Repository   ProwRepositoryConfig `yaml:"repository"`
+	// Requests to the public GitHub API are unauthenticated unless the
+	// GITHUB_TOKEN environment variable is set.
+	// Interval is how often the most recently updated page is read; SweepInterval
+	// is how often every page within Lookback is read.
+	Interval      string `yaml:"interval,omitempty"`
+	SweepInterval string `yaml:"sweepInterval,omitempty"`
+	// Lookback bounds the sweep: paging stops at pull requests last updated before it.
+	Lookback  string `yaml:"lookback,omitempty"`
+	CacheSize *int   `yaml:"cacheSize,omitempty"`
+	CacheTTL  string `yaml:"cacheTTL,omitempty"`
+
+	intervalDuration      time.Duration
+	sweepIntervalDuration time.Duration
+	lookbackDuration      time.Duration
+	cacheTTLDuration      time.Duration
+}
+
+func (c *CIPullRequestsConfig) GetInterval() time.Duration      { return c.intervalDuration }
+func (c *CIPullRequestsConfig) GetSweepInterval() time.Duration { return c.sweepIntervalDuration }
+func (c *CIPullRequestsConfig) GetLookback() time.Duration      { return c.lookbackDuration }
+func (c *CIPullRequestsConfig) GetCacheTTL() time.Duration      { return c.cacheTTLDuration }
+
+func (c *CIPullRequestsConfig) GetCacheSize() int {
+	if c.CacheSize == nil {
+		return DefaultCIJobOutcomesCacheSize
+	}
+	return *c.CacheSize
+}
+
+func (c *CIPullRequestsConfig) validate() error {
+	if err := parseDuration(c.Interval, DefaultCIPullRequestsInterval, &c.intervalDuration, "ciPullRequests.interval"); err != nil {
+		return err
+	}
+	if err := parseDuration(c.SweepInterval, DefaultCIPullRequestsSweepInterval, &c.sweepIntervalDuration, "ciPullRequests.sweepInterval"); err != nil {
+		return err
+	}
+	if err := parseDuration(c.Lookback, DefaultCIPullRequestsLookback, &c.lookbackDuration, "ciPullRequests.lookback"); err != nil {
+		return err
+	}
+	if err := parseDuration(c.CacheTTL, DefaultCIJobOutcomesCacheTTL, &c.cacheTTLDuration, "ciPullRequests.cacheTTL"); err != nil {
+		return err
+	}
+	if c.GetCacheSize() <= 0 {
+		return fmt.Errorf("ciPullRequests.cacheSize must be positive, got %d", c.GetCacheSize())
+	}
+	return requireSettings(map[string]string{
+		"ciPullRequests.pullRequests.table":            c.PullRequests.Table,
+		"ciPullRequests.pullRequests.ingestionMapping": c.PullRequests.IngestionMapping,
+		"ciPullRequests.repository.org":                strings.TrimSpace(c.Repository.Org),
+		"ciPullRequests.repository.name":               strings.TrimSpace(c.Repository.Name),
+	})
+}
+
+// requireSettings reports the first setting that is empty.
+func requireSettings(settings map[string]string) error {
+	for name, value := range settings {
+		if strings.TrimSpace(value) == "" {
+			return fmt.Errorf("%s is required", name)
 		}
 	}
 	return nil

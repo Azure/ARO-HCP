@@ -25,6 +25,10 @@ data:
       {{- toYaml .Values.ciJobOutcomes | nindent 6 }}
     ciFailurePatterns:
       {{- toYaml .Values.ciFailurePatterns | nindent 6 }}
+    ciRunRefs:
+      {{- toYaml .Values.ciRunRefs | nindent 6 }}
+    ciPullRequests:
+      {{- toYaml .Values.ciPullRequests | nindent 6 }}
     tenants:
       {{- with .Values.tenants.redHat0 }}
       - tenantId: "{{ .tenantId }}"
