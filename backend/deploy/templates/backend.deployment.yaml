@@ -72,6 +72,7 @@ spec:
         - "{{ .Values.maestro.sourceEnvironmentIdentifier }}"
         - "--exit-on-panic={{ .Values.exitOnPanic }}"
         - "--log-verbosity={{ .Values.logVerbosity }}"
+        - "--managed-resource-group-ownership-marker={{ .Values.managedResourceGroupOwnershipMarker }}"
         - "--orphaned-mrg-cleanup-running-mode={{ .Values.orphanedMRGCleanupRunningMode }}"
         {{- if .Values.orphanedMRGCleanupTargetSubscriptionAFECFlags }}
         - "--orphaned-mrg-cleanup-target-subscription-afec-flags"

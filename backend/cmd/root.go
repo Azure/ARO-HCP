@@ -78,6 +78,7 @@ type BackendRootCmdFlags struct {
 	OrphanedMRGCleanupTargetSubscriptionAFECFlags                                                 string
 	OrphanedMRGCleanupExcludedSubscriptionAFECFlags                                               []string
 	OrphanedMRGCleanupRunningMode                                                                 string
+	ManagedResourceGroupOwnershipMarker                                                           string
 }
 
 func (f *BackendRootCmdFlags) AddFlags(cmd *cobra.Command) {
@@ -249,6 +250,8 @@ func (f *BackendRootCmdFlags) AddFlags(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.BackupScheduleState, "backup-schedule-state", f.BackupScheduleState,
 		fmt.Sprintf("Backup schedule state. Accepted values: %s, %s", coreapi.BackupScheduleStateEnabled, coreapi.BackupScheduleStateDisabled))
 
+	cmd.Flags().StringVar(&f.ManagedResourceGroupOwnershipMarker, "managed-resource-group-ownership-marker", f.ManagedResourceGroupOwnershipMarker,
+		"Stable, unique identifier of this RP data instance, written to managed resource groups")
 	cmd.Flags().StringVar(&f.OrphanedMRGCleanupTargetSubscriptionAFECFlags, "orphaned-mrg-cleanup-target-subscription-afec-flags", f.OrphanedMRGCleanupTargetSubscriptionAFECFlags,
 		"AFEC flag identifying subscriptions owned by this environment for orphaned MRG cleanup (e.g. Microsoft.RedHatOpenShift/STAGING-APPROVED)")
 	cmd.Flags().StringSliceVar(&f.OrphanedMRGCleanupExcludedSubscriptionAFECFlags, "orphaned-mrg-cleanup-excluded-subscription-afec-flags", f.OrphanedMRGCleanupExcludedSubscriptionAFECFlags,
@@ -260,6 +263,9 @@ func (f *BackendRootCmdFlags) AddFlags(cmd *cobra.Command) {
 }
 
 func (f *BackendRootCmdFlags) validate() error {
+	if strings.TrimSpace(f.ManagedResourceGroupOwnershipMarker) != f.ManagedResourceGroupOwnershipMarker || len(f.ManagedResourceGroupOwnershipMarker) > 256 {
+		return fmt.Errorf("--managed-resource-group-ownership-marker must have no surrounding whitespace and be at most 256 bytes")
+	}
 	if len(f.AzureLocation) == 0 {
 		return utils.TrackError(fmt.Errorf("--location is required"))
 	}
@@ -558,6 +564,7 @@ func (f *BackendRootCmdFlags) ToBackendOptions(ctx context.Context, cmd *cobra.C
 	)
 
 	orphanedMRGCleanupConfig := &controllerconfig.OrphanedMRGCleanupConfig{
+		OwnershipMarker:               f.ManagedResourceGroupOwnershipMarker,
 		TargetSubscriptionAFECFlags:   f.OrphanedMRGCleanupTargetSubscriptionAFECFlags,
 		ExcludedSubscriptionAFECFlags: f.OrphanedMRGCleanupExcludedSubscriptionAFECFlags,
 		RunningMode:                   f.OrphanedMRGCleanupRunningMode,

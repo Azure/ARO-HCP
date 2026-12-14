@@ -27,6 +27,8 @@ type ResourceGroupsClient interface {
 	CreateOrUpdate(ctx context.Context, resourceGroupName string, parameters armresources.ResourceGroup,
 		options *armresources.ResourceGroupsClientCreateOrUpdateOptions) (
 		armresources.ResourceGroupsClientCreateOrUpdateResponse, error)
+	Update(ctx context.Context, resourceGroupName string, parameters armresources.ResourceGroupPatchable,
+		options *armresources.ResourceGroupsClientUpdateOptions) (armresources.ResourceGroupsClientUpdateResponse, error)
 	BeginDelete(ctx context.Context, resourceGroupName string,
 		options *armresources.ResourceGroupsClientBeginDeleteOptions) (
 		*runtime.Poller[armresources.ResourceGroupsClientDeleteResponse], error)

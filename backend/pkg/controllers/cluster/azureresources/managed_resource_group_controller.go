@@ -17,6 +17,8 @@ package azureresources
 import (
 	"context"
 	"fmt"
+	"maps"
+	"strings"
 	"time"
 
 	"k8s.io/utils/ptr"
@@ -62,6 +64,7 @@ const managedResourceGroupProvisioningRequeueInterval = 10 * time.Second
 // the managed resource group has been orphaned, and merely mirrors the observed state so the
 // cluster deletion gate can decide when it is safe to proceed.
 type managedResourceGroupSyncer struct {
+	ownershipMarker              string
 	resourcesDBClient            corecosmosstorage.ResourcesDBClient
 	clusterLister                corelisters.ClusterLister
 	serviceProviderClusterLister corelisters.ServiceProviderClusterLister
@@ -83,6 +86,7 @@ var _ controllerutils.ClusterSyncer = (*managedResourceGroupSyncer)(nil)
 // ServiceProviderCluster.Status.AzureResources.ManagedResourceGroup in sync with
 // its observed state.
 func NewManagedResourceGroupController(
+	ownershipMarker string,
 	resourcesDBClient corecosmosstorage.ResourcesDBClient,
 	serviceProviderClusterLister corelisters.ServiceProviderClusterLister,
 	subscriptionLister corelisters.SubscriptionLister,
@@ -93,6 +97,7 @@ func NewManagedResourceGroupController(
 	_, clusterLister := informers.Clusters()
 
 	syncer := &managedResourceGroupSyncer{
+		ownershipMarker:              ownershipMarker,
 		resourcesDBClient:            resourcesDBClient,
 		clusterLister:                clusterLister,
 		serviceProviderClusterLister: serviceProviderClusterLister,
@@ -130,15 +135,15 @@ func NewManagedResourceGroupController(
 //   - While the cluster is being deleted there is work only while a reference is
 //     still set: we re-check Azure until the managed resource group is gone, then
 //     clear the references (opening the deletion gate) and have nothing more to do.
-//   - While the cluster is not being deleted there is work only until the managed
-//     resource group is confirmed as AzureResource; it is immutable, so once
-//     confirmed there is nothing new to observe.
+//   - While the cluster is not being deleted, an unconfirmed resource group needs
+//     reconciliation. Confirmed groups need ownership tag reconciliation only
+//     when an ownership marker is configured.
 func (c *managedResourceGroupSyncer) NeedsWork(cluster *coreapi.Cluster, serviceProviderCluster *coreapi.ServiceProviderCluster) bool {
 	managedResourceGroup := serviceProviderCluster.Status.AzureResources.ManagedResourceGroup
 	if cluster.ServiceProviderProperties.DeletionTimestamp != nil {
 		return managedResourceGroup.PendingAzureResource != nil || managedResourceGroup.AzureResource != nil
 	}
-	return managedResourceGroup.AzureResource == nil
+	return managedResourceGroup.AzureResource == nil || c.ownershipMarker != ""
 }
 
 // SyncOnce reads the cluster and ServiceProviderCluster from the informer caches,
@@ -172,6 +177,9 @@ func (c *managedResourceGroupSyncer) SyncOnce(ctx context.Context, key controlle
 
 	if cluster.ServiceProviderProperties.DeletionTimestamp != nil {
 		return c.deleteManagedResourceGroup(ctx, cluster, existingServiceProviderCluster)
+	}
+	if existingServiceProviderCluster.Status.AzureResources.ManagedResourceGroup.AzureResource != nil {
+		return c.backfillManagedResourceGroup(ctx, cluster)
 	}
 	return c.reconcileManagedResourceGroup(ctx, key, cluster, existingServiceProviderCluster)
 }
@@ -259,6 +267,11 @@ func (c *managedResourceGroupSyncer) reconcileManagedResourceGroup(ctx context.C
 			c.enqueueAfter.EnqueueAfter(key, managedResourceGroupProvisioningRequeueInterval)
 			return nil
 		}
+		// Check for conflicting ownership before confirming. The confirmed-group path
+		// retries any tag write independently of controllers waiting on this reference.
+		if _, err := c.ownershipTagToBackfill(cluster, managedResourceGroupID.Name, getResponse.ResourceGroup); err != nil {
+			return err
+		}
 		return c.persistManagedResourceGroup(ctx, cluster, existingServiceProviderCluster, managedResourceGroupID)
 	}
 }
@@ -277,7 +290,11 @@ func (c *managedResourceGroupSyncer) createManagedResourceGroup(ctx context.Cont
 	logger := utils.LoggerFromContext(ctx)
 	logger.Info("creating managed resource group", "managedResourceGroup", managedResourceGroupName)
 
-	response, err := rgClient.CreateOrUpdate(ctx, managedResourceGroupName, buildDesiredManagedResourceGroup(cluster, managedResourceGroupName), nil)
+	desired := buildDesiredManagedResourceGroup(cluster, managedResourceGroupName)
+	if c.ownershipMarker != "" {
+		desired.Tags = map[string]*string{controllerutils.ManagedResourceGroupOwnershipTag: ptr.To(c.ownershipMarker)}
+	}
+	response, err := rgClient.CreateOrUpdate(ctx, managedResourceGroupName, desired, nil)
 	if err != nil {
 		return armresources.ResourceGroup{}, err
 	}
@@ -578,4 +595,67 @@ func (c *managedResourceGroupSyncer) resourceGroupsClient(ctx context.Context, s
 		return nil, fmt.Errorf("failed to build resource groups client: %w", err)
 	}
 	return rgClient, nil
+}
+
+// backfillManagedResourceGroup visits only groups referenced by a live local cluster.
+func (c *managedResourceGroupSyncer) backfillManagedResourceGroup(ctx context.Context, cluster *coreapi.Cluster) error {
+	name := cluster.CustomerProperties.Platform.ManagedResourceGroup
+	if name == "" {
+		return utils.TrackError(fmt.Errorf("managed resource group name is empty for cluster %q", cluster.ID.String()))
+	}
+	client, err := c.resourceGroupsClient(ctx, cluster.ID.SubscriptionID)
+	if err != nil {
+		return utils.TrackError(err)
+	}
+	rg, err := client.Get(ctx, name, nil)
+	if isNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return utils.TrackError(fmt.Errorf("failed to get managed resource group %q for ownership backfill: %w", name, err))
+	}
+	tagName, err := c.ownershipTagToBackfill(cluster, name, rg.ResourceGroup)
+	if err != nil || tagName == "" {
+		return err
+	}
+	tags := maps.Clone(rg.Tags)
+	if tags == nil {
+		tags = map[string]*string{}
+	}
+	tags[tagName] = ptr.To(c.ownershipMarker)
+	// shortcut: merge observed tags in this PoC; use atomic tag merge before supporting concurrent tag writers.
+	_, err = client.Update(ctx, name, armresources.ResourceGroupPatchable{Tags: tags}, nil)
+	if err != nil {
+		return utils.TrackError(fmt.Errorf("failed to backfill ownership marker on managed resource group %q: %w", name, err))
+	}
+	utils.LoggerFromContext(ctx).Info("Backfilled managed resource group ownership marker", "managedResourceGroup", name, "ownershipMarker", c.ownershipMarker)
+	return nil
+}
+
+// ownershipTagToBackfill returns the Azure tag key to write, preserving its existing casing.
+// An empty key means no write is needed. A conflicting owner or region is an error.
+func (c *managedResourceGroupSyncer) ownershipTagToBackfill(cluster *coreapi.Cluster, name string, rg armresources.ResourceGroup) (string, error) {
+	if c.ownershipMarker == "" {
+		return "", nil
+	}
+	if !ownedByThisCluster(rg.ManagedBy, cluster.ID) || !strings.EqualFold(ptr.Deref(rg.Location, ""), cluster.Location) {
+		return "", utils.TrackError(fmt.Errorf("refusing to tag managed resource group %q: ManagedBy or location does not match the local cluster", name))
+	}
+	if rg.Properties != nil && ptr.Deref(rg.Properties.ProvisioningState, "") == "Deleting" {
+		return "", nil
+	}
+	tagName := controllerutils.ManagedResourceGroupOwnershipTag
+	for key, value := range rg.Tags {
+		if !strings.EqualFold(key, tagName) {
+			continue
+		}
+		if ptr.Deref(value, "") == c.ownershipMarker {
+			return "", nil
+		}
+		if ptr.Deref(value, "") != "" {
+			return "", utils.TrackError(fmt.Errorf("managed resource group %q already belongs to RP instance %q", name, *value))
+		}
+		tagName = key
+	}
+	return tagName, nil
 }

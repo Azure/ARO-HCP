@@ -91,6 +91,7 @@ type AFECOwnershipConfig struct {
 
 // orphanedManagedResourceGroupController implements ManagedResourceGroupProcessor.
 type orphanedManagedResourceGroupController struct {
+	ownershipMarker       string
 	location              string
 	readOnly              bool
 	resourcesDBClient     corecosmosstorage.ResourcesDBClient
@@ -122,6 +123,7 @@ func NewOrphanedManagedResourceGroupController(
 	afecOwnership := parseAFECOwnership(config.TargetSubscriptionAFECFlags, config.ExcludedSubscriptionAFECFlags)
 
 	return &orphanedManagedResourceGroupController{
+		ownershipMarker:       config.OwnershipMarker,
 		location:              location,
 		readOnly:              config.RunningMode != "delete",
 		resourcesDBClient:     resourcesDBClient,
@@ -262,6 +264,9 @@ func (c *orphanedManagedResourceGroupController) needsWork(ctx context.Context, 
 // SyncOnce implements ManagedResourceGroupSyncer.
 // It checks if the MRG is orphaned and deletes it if necessary.
 func (c *orphanedManagedResourceGroupController) SyncOnce(ctx context.Context, key controllerutils.ManagedResourceGroupKey) (time.Duration, error) {
+	if c.ownershipMarker == "" {
+		return 0, nil
+	}
 	logger := utils.LoggerFromContext(ctx)
 
 	// Check if this MRG needs cleanup
@@ -325,6 +330,11 @@ func (c *orphanedManagedResourceGroupController) deleteOrphanedManagedResourceGr
 		logger.Info("Managed resource group changed since discovery, skipping deletion",
 			"currentManagedBy", rg.ManagedBy, "currentLocation", rg.Location)
 		return orphanedMRGDeletionRecheckInterval, nil
+	}
+	if !controllerutils.ManagedResourceGroupOwnershipMatches(rg.Tags, c.ownershipMarker) {
+		orphanedMRGsPresent.DeleteLabelValues(labels...)
+		logger.Info("Managed resource group is not marked for this RP instance, skipping", "ownershipMarker", c.ownershipMarker)
+		return 0, nil
 	}
 	orphanedMRGsPresent.WithLabelValues(labels...).Set(1)
 
