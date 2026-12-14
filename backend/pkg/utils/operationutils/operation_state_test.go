@@ -119,6 +119,110 @@ func TestCompareOperationState(t *testing.T) {
 	}
 }
 
+func TestSourceDiagnosticOrderIsWellFormed(t *testing.T) {
+	t.Parallel()
+
+	seen := make(map[string]bool, len(sourceDiagnosticOrder))
+	for i, source := range sourceDiagnosticOrder {
+		assert.NotEmpty(t, source, "sourceDiagnosticOrder[%d] is empty", i)
+		assert.False(t, seen[source], "sourceDiagnosticOrder lists %q more than once", source)
+		seen[source] = true
+	}
+}
+
+// TestSummarizeOperationStatesLeadsWithTheBlocker pins the ordering for the
+// stalled-create signature from ARO-29389. Every check reports that it is still
+// waiting, but only the Cluster Service state explains why; the rest describe
+// state that is derived from the blocked step. The blocker must lead the merged
+// message so that triage is not sent to the wrong component.
+func TestSummarizeOperationStatesLeadsWithTheBlocker(t *testing.T) {
+	t.Parallel()
+
+	// Deliberately supplied in the old alphabetical-by-message order, which is
+	// what this signature looked like in ARM before sources were ranked.
+	states := []*OperationState{
+		NewOperationState(coreapi.ProvisioningStateProvisioning, ".api.url is empty").WithSource("cosmosCluster"),
+		NewOperationState(coreapi.ProvisioningStateProvisioning, "ReadDesire has no kube content").WithSource("hypershiftHostedCluster"),
+		NewOperationState(coreapi.ProvisioningStateProvisioning, "ServingCABundle not yet populated").WithSource("servingCABundle"),
+		NewOperationState(coreapi.ProvisioningStateProvisioning, "TLS certificates not yet confirmed").WithSource("tlsCertificates"),
+		NewOperationState(coreapi.ProvisioningStateProvisioning, "cluster service is pending").WithSource("clusterServiceClusterStatus"),
+		NewOperationState(coreapi.ProvisioningStateProvisioning, "default ingress certificate not yet observed").WithSource("defaultIngressServingCertificate"),
+	}
+
+	got, err := SummarizeOperationStates(states)
+	assert.NoError(t, err)
+	assert.NotNil(t, got)
+	assert.Equal(t, coreapi.ProvisioningStateProvisioning, got.ProvisioningState)
+	assert.Equal(t,
+		"[clusterServiceClusterStatus] cluster service is pending; "+
+			"[hypershiftHostedCluster] ReadDesire has no kube content; "+
+			"[cosmosCluster] .api.url is empty; "+
+			"[servingCABundle] ServingCABundle not yet populated; "+
+			"[tlsCertificates] TLS certificates not yet confirmed; "+
+			"[defaultIngressServingCertificate] default ingress certificate not yet observed",
+		got.Message)
+}
+
+func TestCompareOperationStateDiagnosticRank(t *testing.T) {
+	t.Parallel()
+
+	provisioning := func(source, message string) *OperationState {
+		return NewOperationState(coreapi.ProvisioningStateProvisioning, message).WithSource(source)
+	}
+
+	tests := []struct {
+		name     string
+		lhs      *OperationState
+		rhs      *OperationState
+		expected int
+	}{
+		{
+			name:     "a more diagnostic source sorts first despite a later message",
+			lhs:      provisioning("clusterServiceClusterStatus", "zzz"),
+			rhs:      provisioning("cosmosCluster", "aaa"),
+			expected: -1,
+		},
+		{
+			name:     "an admission gate outranks the provisioning systems",
+			lhs:      provisioning("clusterValidation", "zzz"),
+			rhs:      provisioning("clusterServiceClusterStatus", "aaa"),
+			expected: -1,
+		},
+		{
+			name:     "Cluster Service is reported before HyperShift",
+			lhs:      provisioning("clusterServiceClusterStatus", "zzz"),
+			rhs:      provisioning("hypershiftHostedCluster", "aaa"),
+			expected: -1,
+		},
+		{
+			name:     "an unranked source sorts after every ranked source",
+			lhs:      provisioning("somethingNewAndUnranked", "aaa"),
+			rhs:      provisioning("defaultIngressServingCertificate", "zzz"),
+			expected: 1,
+		},
+		{
+			name:     "equally ranked sources fall back to message order",
+			lhs:      provisioning("alsoUnranked", "aaa"),
+			rhs:      provisioning("stillUnranked", "zzz"),
+			expected: -1,
+		},
+		{
+			name:     "rank never overrides provisioning state priority",
+			lhs:      NewOperationState(coreapi.ProvisioningStateFailed, "zzz").WithSource("defaultIngressServingCertificate"),
+			rhs:      provisioning("clusterValidation", "aaa"),
+			expected: -1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.expected, CompareOperationState(tt.lhs, tt.rhs))
+			assert.Equal(t, -tt.expected, CompareOperationState(tt.rhs, tt.lhs), "comparison is not antisymmetric")
+		})
+	}
+}
+
 func TestDeadlineExceededMessage(t *testing.T) {
 	t.Parallel()
 

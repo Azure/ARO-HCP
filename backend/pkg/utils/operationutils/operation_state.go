@@ -15,6 +15,7 @@
 package operationutils
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -125,6 +126,98 @@ var provisioningStatePriority = map[coreapi.ProvisioningState]int{
 	coreapi.ProvisioningStateSucceeded:      100,
 }
 
+// sourceDiagnosticOrder lists status sources from most to least diagnostic, and
+// is the order their messages appear in a merged operation message.
+//
+// When an operation stalls, most checks report that they are still waiting. Only
+// a few of them explain *why*: the rest are describing state that is simply
+// derived from the blocked step and could not possibly be populated yet. Sorting
+// the merged message alphabetically (the previous behaviour) buried the
+// explanation behind the consequences, so a stalled create surfaced to ARM as
+// "[cosmosCluster] .api.url is empty; ..." with the actual blocker
+// ("[clusterServiceClusterStatus] cluster service is pending") fifth in the
+// list. That repeatedly sent triage to the wrong component.
+//
+// The tiers below are ordered by how close a source sits to a root cause:
+//
+//  1. Admission and placement gates. If one of these is unsatisfied, nothing
+//     downstream can start, so it is always the whole story.
+//  2. The external systems that do the provisioning work, Cluster Service
+//     before HyperShift because CS provisioning precedes HyperShift
+//     convergence. CS state is also what tells a reader whether HyperShift is
+//     even worth looking at yet.
+//  3. Work that the above drive but that can independently lag or fail, so it
+//     is worth reporting but is rarely the first thing to check.
+//  4. State mirrored from a healthy control plane. These are pure consequences:
+//     they cannot be satisfied before the tiers above are, and on their own
+//     they say nothing about what went wrong.
+//
+// Sources absent from this list sort after every listed source. Adding a source
+// without ranking it is therefore safe, but prefer to place it.
+var sourceDiagnosticOrder = []string{
+	// 1. admission and placement gates
+	"clusterValidation",
+	"diskEncryptionSetPermissionsValidation",
+	"controlPlaneDesiredVersionResolution",
+	"nodePoolDesiredVersionResolution",
+	"placement",
+
+	// 2. the provisioning systems themselves
+	"clusterServiceClusterStatus",
+	"clusterServiceClusterSpec",
+	"clusterServiceNodePoolStatus",
+	"clusterServiceNodePoolSpec",
+	"clusterServiceExternalAuthSpec",
+	"externalAuthClusterServiceCreate",
+	"clusterServiceDeletion",
+	"clusterServiceStatus",
+	"hypershiftHostedCluster",
+	"hostedCluster",
+	"hypershiftNodePool",
+	"hypershiftHostedClusterExternalAuth",
+	"hypershiftControlPlaneClusterAutoscaler",
+
+	// 3. driven by the above, but can lag independently
+	"roleAssignments",
+	"dataPlaneOIDCFederation",
+	"descendantResources",
+	"resourceTeardown",
+
+	// 4. state mirrored from a healthy control plane
+	"cosmosCluster",
+	"servingCABundle",
+	"tlsCertificates",
+	"defaultIngressServingCertificate",
+}
+
+// sourceDiagnosticRank indexes sourceDiagnosticOrder for lookup.
+var sourceDiagnosticRank = func() map[string]int {
+	ranks := make(map[string]int, len(sourceDiagnosticOrder))
+	for rank, source := range sourceDiagnosticOrder {
+		ranks[source] = rank
+	}
+	return ranks
+}()
+
+// diagnosticRank reports how informative a source is about a stalled operation,
+// lower being more informative. Unranked sources sort after every ranked one.
+func diagnosticRank(source string) int {
+	if rank, ok := sourceDiagnosticRank[source]; ok {
+		return rank
+	}
+	return len(sourceDiagnosticOrder)
+}
+
+// IsSourceRanked reports whether a status source has been placed in
+// sourceDiagnosticOrder. An unranked source still works, it just reports last
+// in a merged message, which is wrong for anything that explains a stall.
+// Operation packages assert this over their registered sources so that a new
+// check cannot silently end up at the bottom.
+func IsSourceRanked(source string) bool {
+	_, ok := sourceDiagnosticRank[source]
+	return ok
+}
+
 func CompareOperationState(lhs, rhs *OperationState) int {
 	if lhs == nil && rhs == nil {
 		return 0
@@ -141,6 +234,12 @@ func CompareOperationState(lhs, rhs *OperationState) int {
 	}
 	if provisioningStatePriority[lhs.ProvisioningState] > provisioningStatePriority[rhs.ProvisioningState] {
 		return 1
+	}
+	// Within one provisioning state, lead with the source most likely to explain
+	// the operation's current state. Message order is the fallback so that
+	// equally ranked sources stay deterministic.
+	if lhsRank, rhsRank := diagnosticRank(lhs.Source), diagnosticRank(rhs.Source); lhsRank != rhsRank {
+		return cmp.Compare(lhsRank, rhsRank)
 	}
 	return strings.Compare(lhs.Message, rhs.Message)
 }
