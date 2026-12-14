@@ -25,6 +25,12 @@ resourceGroups:
   - clouds:
     - public
     environments:
+    - stg
+    regions:
+    - uksouth
+  - clouds:
+    - public
+    environments:
     - prod
     regions:
     - australiaeast
@@ -51,6 +57,15 @@ resourceGroups:
       configRef: kusto.rg
     - name: KUSTO_INSTANCE
       configRef: kusto.kustoName
+    # The script refuses to delete an instance that serves other regions.
+    - name: REGION
+      configRef: region
+    - name: AUDIT_LOGS_DATA_CONNECTION
+      configRef: auditLogsEventHub.kustoDataConnectionName
+    - name: ALERT_EVENTS_DATA_CONNECTION
+      configRef: alertEventsEventHub.kustoDataConnectionName
+    - name: MAESTRO_MQTT_DATA_CONNECTION
+      configRef: maestroMqttEventHub.kustoDataConnectionName
     shellIdentity:
       input:
         resourceGroup: global
