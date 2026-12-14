@@ -5,29 +5,22 @@ field comments for production writer changes since the baseline.
 
 ## Pin the comparison
 
-From the repository root, fetch upstream main and record both full commit SHAs
-in the run report. The default baseline is the latest commit on the pinned
-head's first-parent chain as of two weeks before the run (UTC, committer time).
-For replay, set `HEAD_SHA` and `BASELINE_SHA` to the recorded commits. An
-explicit ancestor baseline can also be used with the fetched head. For example,
-`BASELINE_SHA=247de33869e9e115b4d6362eb68f1e5b30862a18` selects the landed
-tree of #8282.
+Use the merge commit of [#8282](https://github.com/Azure/ARO-HCP/pull/8282)
+as the fixed baseline for every run. From the repository root, fetch upstream
+main and pin its head. Record both full SHAs in the run report. To replay a run,
+set `HEAD_SHA` to its recorded main commit.
 
 ```bash
 set -eu
 git fetch https://github.com/Azure/ARO-HCP.git refs/heads/main
 die() { printf '%s\n' "$1" >&2; exit 1; }
+base=247de33869e9e115b4d6362eb68f1e5b30862a18
 head=$(git rev-parse --verify "${HEAD_SHA:-FETCH_HEAD}^{commit}") ||
     die "Cannot resolve head. Check HEAD_SHA and fetch the upstream commit."
-if [ -n "${BASELINE_SHA:-}" ]; then
-    base=$(git rev-parse --verify "${BASELINE_SHA}^{commit}") ||
-        die "Cannot resolve baseline. Check BASELINE_SHA and fetch its history."
-else
-    base=$(TZ=UTC git rev-list --first-parent -1 --before='2 weeks ago' "$head")
-fi
-if [ -z "$base" ] || ! git merge-base --is-ancestor "$base" "$head"; then
-    die "Cannot establish baseline. Check the SHAs and fetch sufficient upstream history."
-fi
+git merge-base --is-ancestor "$head" FETCH_HEAD ||
+    die "Cannot verify the pinned head is on upstream main. Check HEAD_SHA and fetch sufficient history."
+git merge-base --is-ancestor "$base" "$head" ||
+    die "Cannot verify the #8282 baseline is an ancestor of the pinned head. Fetch sufficient history and check HEAD_SHA."
 printf 'baseline=%s\nhead=%s\n' "$base" "$head"
 git diff --find-renames "$base" "$head"
 ```
