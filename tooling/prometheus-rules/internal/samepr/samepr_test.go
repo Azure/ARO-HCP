@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"sigs.k8s.io/yaml"
 
 	"github.com/Azure/ARO-HCP/tooling/prometheus-rules/pkg/ruleinventory"
