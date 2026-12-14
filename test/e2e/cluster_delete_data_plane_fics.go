@@ -79,6 +79,9 @@ var _ = Describe("Customer", func() {
 					"clusterName": customerClusterName,
 				}),
 				framework.WithTimeout(45*time.Minute),
+				// Customer infra (NSG, VNet, Key Vault): a transient Azure-internal
+				// error must not fail the spec (ARO-31078).
+				framework.WithResubmitOnAzureInternalError(true),
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to deploy customer infrastructure")
 			clusterParams, err = framework.PopulateClusterParamsFromCustomerInfraDeployment20240610(clusterParams, customerInfraResult)
@@ -104,6 +107,9 @@ var _ = Describe("Customer", func() {
 					"clusterName":              customerClusterName,
 				}),
 				framework.WithTimeout(45*time.Minute),
+				// Managed identity deployment: resubmission stays off pending
+				// review of whether retrying it can mask real failures.
+				framework.WithResubmitOnAzureInternalError(false),
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to deploy dedicated managed identities")
 			clusterParams, err = framework.PopulateClusterParamsFromManagedIdentitiesDeployment20240610(clusterParams, managedIdentitiesResult)

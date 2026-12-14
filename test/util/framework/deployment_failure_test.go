@@ -324,7 +324,7 @@ func newFakeDeploymentClients(t *testing.T,
 // submitThroughRetry wires the fake clients into submitDeploymentWithRetry
 // the way CreateBicepTemplateAndWait does for resource-group-scoped
 // deployments.
-func submitThroughRetry(ctx context.Context, deploymentsClient *armresources.DeploymentsClient, operationsClient *armresources.DeploymentOperationsClient) (armresources.DeploymentsClientCreateOrUpdateResponse, error) {
+func submitThroughRetry(ctx context.Context, deploymentsClient *armresources.DeploymentsClient, operationsClient *armresources.DeploymentOperationsClient, resubmitOnAzureInternalError bool) (armresources.DeploymentsClientCreateOrUpdateResponse, error) {
 	// The azfake transports track poller responders by request path and
 	// never forget one that a polled terminal error exhausted, so a re-PUT
 	// of the same deployment name would reuse the spent responder instead
@@ -333,7 +333,7 @@ func submitThroughRetry(ctx context.Context, deploymentsClient *armresources.Dep
 	// re-PUTs of a failed deployment name, which beginDeploymentWithResubmit
 	// already relies on.
 	attempt := 0
-	return submitDeploymentWithRetry(ctx, `"dep" in resourcegroup="rg"`,
+	return submitDeploymentWithRetry(ctx, `"dep" in resourcegroup="rg"`, resubmitOnAzureInternalError,
 		func(ctx context.Context) (*runtime.Poller[armresources.DeploymentsClientCreateOrUpdateResponse], error) {
 			attempt++
 			return deploymentsClient.BeginCreateOrUpdate(ctx, "rg", fmt.Sprintf("dep-%d", attempt), armresources.Deployment{}, nil)
@@ -375,7 +375,7 @@ func TestSubmitDeploymentWithRetryResubmitsAfterAzureInternalError(t *testing.T)
 		},
 	)
 
-	deployment, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient)
+	deployment, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient, true)
 	if err != nil {
 		t.Fatalf("submitDeploymentWithRetry() unexpected error: %v", err)
 	}
@@ -386,6 +386,44 @@ func TestSubmitDeploymentWithRetryResubmitsAfterAzureInternalError(t *testing.T)
 	}
 	if beginCalls != 2 {
 		t.Errorf("deployment submitted %d times, want 2 (initial submission + 1 resubmission)", beginCalls)
+	}
+}
+
+// TestSubmitDeploymentWithRetryDisabledDoesNotResubmit covers call sites that
+// did not opt into resubmission (managed identity deployments, integration
+// setup): even a terminal failure whose operations are all Azure-internal
+// errors is returned as-is, enriched with the failed operations, without any
+// resubmission.
+func TestSubmitDeploymentWithRetryDisabledDoesNotResubmit(t *testing.T) {
+	beginCalls := 0
+	deploymentsClient, operationsClient := newFakeDeploymentClients(t,
+		func(ctx context.Context, resourceGroupName string, deploymentName string, parameters armresources.Deployment, options *armresources.DeploymentsClientBeginCreateOrUpdateOptions) (resp azfake.PollerResponder[armresources.DeploymentsClientCreateOrUpdateResponse], errResp azfake.ErrorResponder) {
+			beginCalls++
+			resp.AddNonTerminalResponse(http.StatusOK, nil)
+			resp.SetTerminalError(http.StatusOK, "DeploymentFailed")
+			return
+		},
+		func() armresources.ProvisioningState { return armresources.ProvisioningStateFailed },
+		func(resourceGroupName, deploymentName string) []*armresources.DeploymentOperation {
+			return []*armresources.DeploymentOperation{realFailedVNetOperation()}
+		},
+	)
+
+	_, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient, false)
+	if err == nil {
+		t.Fatal("submitDeploymentWithRetry() = nil error, want the deployment failure")
+	}
+	if beginCalls != 1 {
+		t.Errorf("deployment submitted %d times, want 1 (resubmission is opt-in; a call site that did not enable it must not have its failure masked)", beginCalls)
+	}
+	for _, want := range []string{
+		`failed waiting for deployment "dep" in resourcegroup="rg" to finish`,
+		"Microsoft.Network/virtualNetworks/customer-vnet",
+		"InternalServerError",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("submitDeploymentWithRetry() error = %q, want it to contain %q", err.Error(), want)
+		}
 	}
 }
 
@@ -406,7 +444,7 @@ func TestSubmitDeploymentWithRetryDoesNotResubmitFixableConflicts(t *testing.T) 
 		},
 	)
 
-	_, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient)
+	_, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient, true)
 	if err == nil {
 		t.Fatal("submitDeploymentWithRetry() = nil error, want the deployment failure")
 	}
@@ -441,7 +479,7 @@ func TestSubmitDeploymentWithRetryGivesUpAfterBoundedResubmissions(t *testing.T)
 		},
 	)
 
-	_, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient)
+	_, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient, true)
 	if err == nil {
 		t.Fatal("submitDeploymentWithRetry() = nil error, want the deployment failure")
 	}
@@ -476,7 +514,7 @@ func TestSubmitDeploymentWithRetryDoesNotResubmitWhileDeploymentStillRunning(t *
 	)
 
 	attempt := 0
-	_, err := submitDeploymentWithRetry(context.Background(), `"dep" in resourcegroup="rg"`,
+	_, err := submitDeploymentWithRetry(context.Background(), `"dep" in resourcegroup="rg"`, true,
 		func(ctx context.Context) (*runtime.Poller[armresources.DeploymentsClientCreateOrUpdateResponse], error) {
 			attempt++
 			return deploymentsClient.BeginCreateOrUpdate(ctx, "rg", fmt.Sprintf("dep-%d", attempt), armresources.Deployment{}, nil)
@@ -552,7 +590,7 @@ func TestSubmitDeploymentWithRetryResubmitsAfterAzureInternalErrorInNestedDeploy
 		},
 	)
 
-	deployment, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient)
+	deployment, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient, true)
 	if err != nil {
 		t.Fatalf("submitDeploymentWithRetry() unexpected error: %v", err)
 	}
@@ -592,7 +630,7 @@ func TestSubmitDeploymentWithRetryDoesNotResubmitFixableConflictInNestedDeployme
 		},
 	)
 
-	_, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient)
+	_, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient, true)
 	if err == nil {
 		t.Fatal("submitDeploymentWithRetry() = nil error, want the deployment failure")
 	}
@@ -647,7 +685,7 @@ func TestSubmitDeploymentWithRetryResubmitsAfterAzureInternalErrorInSubscription
 		},
 	)
 
-	_, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient)
+	_, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient, true)
 	if err != nil {
 		t.Fatalf("submitDeploymentWithRetry() unexpected error: %v", err)
 	}
@@ -680,7 +718,7 @@ func TestSubmitDeploymentWithRetryDoesNotResubmitNestedDeploymentInAnotherSubscr
 		},
 	)
 
-	_, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient)
+	_, err := submitThroughRetry(context.Background(), deploymentsClient, operationsClient, true)
 	if err == nil {
 		t.Fatal("submitDeploymentWithRetry() = nil error, want the deployment failure")
 	}
