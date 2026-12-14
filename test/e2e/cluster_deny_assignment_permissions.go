@@ -38,7 +38,7 @@ import (
 )
 
 var _ = Describe("Deny Assignment Permissions", func() {
-	It("should allow all expected customer permissions on the managed resource group",
+	It("should allow all expected customer permissions on the managed resource group", labels.StartPriority(30),
 		labels.RequireNothing,
 		labels.Critical,
 		labels.Positive,

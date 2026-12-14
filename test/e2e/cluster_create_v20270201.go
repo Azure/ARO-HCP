@@ -30,7 +30,7 @@ import (
 var _ = Describe("Customer", func() {
 	timeBombDeadline := framework.V20270201DeploymentDeadline
 
-	It("should create a cluster using v20270201 API and verify cluster health",
+	It("should create a cluster using v20270201 API and verify cluster health", labels.StartPriority(30),
 		labels.RequireNothing,
 		labels.Critical,
 		labels.Positive,
