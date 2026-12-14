@@ -95,31 +95,25 @@ the metric in its own PR first, separately from the alert rule.
 Keeping the metric and the alert in separate PRs ensures an untested alert is
 never deployed to production alongside the metric it depends on.
 
-CI enforces the split: `make -C observability alerts`, which the `observability-prometheus` presubmit
-runs, first runs `verify-alert-metrics`. It fails when an alert that is new, or whose `expr`
-changed, uses a recording rule (`record:` in rule YAML or hand-written Bicep), a Go metric (a
-quoted metric-like string in a `*.go` file) or a kube-state-metrics custom resource metric that
-the same PR adds. It also fails when an existing recording rule that an alert uses is changed to
-use such a name:
+The `observability-prometheus` presubmit runs `make -C observability test-alerts`.
+Its `verify-alert-metrics` prerequisite compares the committed alertdiagnostics
+dependency inventories at the PR base and HEAD, separately for the service and
+HCP Azure Monitor workspaces. It asks you to split a PR when an alert starts
+selecting a recording rule introduced in that PR. It also reports a path through
+an existing recording rule whose inputs changed, even if the alert file stayed
+the same. Each finding gives the workspace, selection chain and source files.
 
-```text
-ERROR: alert "FrontendFooErrorsHigh" (observability/alerts/frontend-prometheusRule.yaml)
-       uses "frontend:foo_errors:rate5m", which is added in this same PR
-       (observability/recording-rules/frontend-slo-recordingRule.yaml:42).
+Adding a recording rule by itself passes. If the base alert already selected
+the name, changing its threshold while adding a producer also passes. The check
+uses exact PromQL metric selectors from configured rule YAML. Raw Go metrics,
+hand-written Bicep, upstream rule bundles and uncertain dependencies are left
+to review. Verify production rollout separately before opening the alert PR.
 
-Please split this PR: add the metric/recording rule first, let it be promoted to PROD, then add the alert in a follow-up PR.
-```
-
-The check compares with the PR base commit, so it proves that the metric landed on the base branch
-in an earlier PR - not that it is deployed to PROD yet. Waiting for the PROD rollout to accumulate
-data before opening the alert PR remains the author's responsibility.
-
-Alert-only and metric-only PRs pass, as do names that already exist on the base branch and metrics
-the check cannot see (for example Go names assembled from `Namespace`/`Subsystem`). Promtool test
-files, testdata fixtures and recording rules regenerated wholesale from upstream
-(`kubernetesControlPlane-prometheusRule*`) do not take part in the check. Locally it compares your
-commits with `git merge-base HEAD origin/main`; set `BASE_REF` to use another base, which is also
-resolved to its merge base with HEAD.
+Regenerate the checked-in inventories with
+`cd test && UPDATE=1 go test ./util/alertdiagnostics -run '^TestRepositoryCorpus$' -count=1`.
+The corpus test checks them against the source configuration. Locally the gate
+uses the merge base with `origin/main`; set `BASE_REF` to select another base.
+A base predating the dependency inventory is reported as a skip.
 
 ### 1. Create the rule file
 

@@ -100,7 +100,7 @@ correlation-map:
 	go run ./... --correlation-map $(ALERT_CONFIGS) > $(OUTPUT)
 .PHONY: correlation-map
 
-# Fail if an alert uses a recording rule or metric added since the base commit
+# Fail if an alert starts using a recording rule added since the base commit
 # (BASE_REF, else PULL_BASE_SHA in Prow presubmits, else the merge base with
 # origin/main). See docs/alerts.md "New metrics: use a separate PR".
 verify-alert-metrics:

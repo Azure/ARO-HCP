@@ -41,7 +41,7 @@ func main() {
 	flag.CommandLine.StringVar(&promtoolPath, "promtool-path", "promtool", "Path to promtool binary ")
 	flag.CommandLine.BoolVar(&correlationMap, "correlation-map", false, "Output a YAML correlation map instead of generating Bicep")
 	flag.CommandLine.StringVar(&preserveAggregationLabels, "preserve-aggregation-labels", "region", "Comma-separated labels that must survive every aggregation in a rule's PromQL")
-	flag.CommandLine.BoolVar(&verifyAlertMetrics, "verify-alert-metrics", false, "Fail if an alert uses a recording rule or metric added since the base commit: $BASE_REF, else PULL_BASE_SHA in Prow presubmits, else the merge base with origin/main (see docs/alerts.md)")
+	flag.CommandLine.BoolVar(&verifyAlertMetrics, "verify-alert-metrics", false, "Fail if an alert starts using a recording rule added since the base commit: $BASE_REF, else PULL_BASE_SHA in Prow presubmits, else the merge base with origin/main (see docs/alerts.md)")
 	flag.Parse()
 
 	if verifyAlertMetrics {
