@@ -190,10 +190,11 @@ selector, for example
 `--pool-selector=slots.aro-hcp.azure.com/consumer=aro-hcp-int`.
 
 `ALLOWED_SUBSCRIPTIONS` is not a routing input. It narrows the candidate pools in
-both routes, which is how a job pins a tenant while selecting pools by label. The
-PROD canary relies on this: it selects the
-`slots.aro-hcp.azure.com/consumer=aro-hcp-prod` pools and pins
-`ALLOWED_SUBSCRIPTIONS` to the test-tenant subscription for one region.
+both routes, so a job can pin a tenant while selecting pools by label. The PROD
+canary no longer needs it: the Test-Tenant pool carries its own consumer label,
+`slots.aro-hcp.azure.com/consumer=aro-hcp-prod-canary`, and the canary gate job
+selects that label, while every job that selects `consumer=aro-hcp-prod` gets only
+the Red Hat tenant pools.
 
 There is no fixed region mode and no `ALLOWED_LOCATIONS`: a pool's identity is
 its labels and subscription, and its region is a property of the run. This keeps
