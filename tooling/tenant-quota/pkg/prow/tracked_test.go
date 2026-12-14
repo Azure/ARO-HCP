@@ -17,7 +17,11 @@ package prow
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -398,5 +402,361 @@ func TestReasonFetchTimeoutIsCapped(t *testing.T) {
 	}
 	if got := client.http.Timeout; got != maxReasonFetchTimeout {
 		t.Fatalf("fetch timeout = %s, want %s", got, maxReasonFetchTimeout)
+	}
+}
+
+func runningJob(name, buildID string, started time.Time) prowjobs.Job {
+	job := completedJob(name, buildID, "success", started.Add(30*time.Minute))
+	job.Spec.Type = "periodic"
+	job.Status.State = "pending" // Prow's state for an executing run
+	job.Status.PendingTime = started.Add(2 * time.Minute)
+	job.Status.CompletionTime = time.Time{}
+	return job
+}
+
+func abortedJob(name, buildID string, started, completed time.Time) prowjobs.Job {
+	job := completedJob(name, buildID, "aborted", completed)
+	job.Spec.Type = "periodic"
+	job.Status.StartTime = started
+	job.Status.PendingTime = started.Add(time.Minute)
+	return job
+}
+
+func TestTrackedJobExportsActiveRunStart(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	job := runningJob(trackedJob, "r1", now.Add(-10*time.Minute))
+	collector := NewCollector(trackedTestConfig(t), testLogger(), &fakeClient{jobs: []prowjobs.Job{job}})
+	collector.now = func() time.Time { return now }
+	collector.collect(context.Background())
+
+	assertGauge(t, gatherMetrics(t, collector), "prow_ci_tracked_job_active_start_timestamp_seconds",
+		trackedLabels, float64(job.Status.PendingTime.Unix()))
+}
+
+func TestTrackedJobNoActiveRunWhenNothingInFlight(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	collector := NewCollector(trackedTestConfig(t), testLogger(), &fakeClient{jobs: []prowjobs.Job{
+		periodicJob(trackedJob, "s1", "success", now.Add(-time.Hour)),
+	}})
+	collector.now = func() time.Time { return now }
+	collector.collect(context.Background())
+
+	assertMetricAbsent(t, gatherMetrics(t, collector), "prow_ci_tracked_job_active_start_timestamp_seconds")
+}
+
+func TestTrackedActiveRunIgnoresRunWaitingForPod(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	job := runningJob(trackedJob, "t1", now.Add(-40*time.Minute))
+	job.Status.State = "triggered"
+	job.Status.PendingTime = time.Time{}
+	collector := NewCollector(trackedTestConfig(t), testLogger(), &fakeClient{jobs: []prowjobs.Job{job}})
+	collector.now = func() time.Time { return now }
+	collector.collect(context.Background())
+
+	assertMetricAbsent(t, gatherMetrics(t, collector), "prow_ci_tracked_job_active_start_timestamp_seconds")
+}
+
+// Aborted runs are complete even though the state filter treats them as
+// nonterminal; they must not pin the oldest active run to a dead build.
+func TestTrackedActiveRunExcludesAbortedRun(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	collector := NewCollector(trackedTestConfig(t), testLogger(), &fakeClient{jobs: []prowjobs.Job{
+		abortedJob(trackedJob, "a1", now.Add(-4*time.Hour), now.Add(-90*time.Minute)),
+	}})
+	collector.now = func() time.Time { return now }
+	collector.collect(context.Background())
+
+	assertMetricAbsent(t, gatherMetrics(t, collector), "prow_ci_tracked_job_active_start_timestamp_seconds")
+}
+
+func TestTrackedDurationExcludesPodQueueWait(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	job := periodicJob(trackedJob, "q1", "success", now.Add(-17*time.Minute))
+	job.Status.StartTime = now.Add(-30 * time.Minute)
+	job.Status.PendingTime = now.Add(-24 * time.Minute)
+	collector := NewCollector(trackedTestConfig(t), testLogger(), &fakeClient{jobs: []prowjobs.Job{job}})
+	collector.now = func() time.Time { return now }
+	collector.collect(context.Background())
+
+	// 7 minutes of execution after a 6-minute queue wait, not 13 minutes.
+	assertGauge(t, gatherMetrics(t, collector), "prow_ci_tracked_job_last_duration_seconds",
+		trackedLabels, 7*60)
+	// The histogram keeps creation-to-completion (13 min: above the 600 s
+	// bucket, below the 900 s one).
+	histogram := withLabel(trackedLabels, "result", "success")
+	assertGauge(t, gatherMetrics(t, collector), "prow_ci_job_duration_window_runs",
+		withLabel(histogram, "le", "+Inf"), 1)
+	assertGauge(t, gatherMetrics(t, collector), "prow_ci_job_duration_window_runs",
+		withLabel(histogram, "le", "600"), 0)
+	assertGauge(t, gatherMetrics(t, collector), "prow_ci_job_duration_window_runs",
+		withLabel(histogram, "le", "900"), 1)
+}
+
+// A run without pendingTime falls back to startTime.
+func TestTrackedDurationFallsBackWithoutPendingTime(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	job := periodicJob(trackedJob, "n1", "success", now.Add(-10*time.Minute))
+	collector := NewCollector(trackedTestConfig(t), testLogger(), &fakeClient{jobs: []prowjobs.Job{job}})
+	collector.now = func() time.Time { return now }
+	collector.collect(context.Background())
+
+	// periodicJob: startTime = completion - 30 min.
+	assertGauge(t, gatherMetrics(t, collector), "prow_ci_tracked_job_last_duration_seconds",
+		trackedLabels, 30*60)
+}
+
+// A completed run whose pendingTime is after its completion is malformed and
+// must be dropped, not exported with a negative duration.
+func TestTrackedRejectsRunCompletedBeforePodStart(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	job := periodicJob(trackedJob, "x1", "failure", now.Add(-30*time.Minute))
+	job.Status.StartTime = now.Add(-40 * time.Minute)
+	job.Status.PendingTime = now.Add(-20 * time.Minute)
+	collector := NewCollector(trackedTestConfig(t), testLogger(), &fakeClient{jobs: []prowjobs.Job{job}})
+	collector.now = func() time.Time { return now }
+	collector.collect(context.Background())
+
+	assertMetricAbsent(t, gatherMetrics(t, collector), "prow_ci_tracked_job_last_duration_seconds")
+	assertCounter(t, gatherMetrics(t, collector), "prow_ci_invalid_jobs_total",
+		map[string]string{"reason": "invalid_time_range"}, 1)
+}
+
+// When several runs of one job are in flight, the oldest — the wedged one —
+// is exported, so a newer run cannot mask it.
+func TestTrackedActiveRunKeepsOldestInFlightRun(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	wedged := runningJob(trackedJob, "r1", now.Add(-4*time.Hour))
+	startedLater := runningJob(trackedJob, "r2", now.Add(-5*time.Minute))
+	for _, jobs := range [][]prowjobs.Job{{wedged, startedLater}, {startedLater, wedged}} {
+		collector := NewCollector(trackedTestConfig(t), testLogger(), &fakeClient{jobs: jobs})
+		collector.now = func() time.Time { return now }
+		collector.collect(context.Background())
+
+		assertGauge(t, gatherMetrics(t, collector), "prow_ci_tracked_job_active_start_timestamp_seconds",
+			trackedLabels, float64(wedged.Status.PendingTime.Unix()))
+	}
+}
+
+func TestTrackedActiveRunClearsWhenRunCompletes(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	client := &fakeClient{jobs: []prowjobs.Job{runningJob(trackedJob, "r1", now.Add(-10*time.Minute))}}
+	collector := NewCollector(trackedTestConfig(t), testLogger(), client)
+	collector.now = func() time.Time { return now }
+	collector.collect(context.Background())
+
+	client.jobs = []prowjobs.Job{periodicJob(trackedJob, "r1", "success", now)}
+	collector.collect(context.Background())
+
+	assertMetricAbsent(t, gatherMetrics(t, collector), "prow_ci_tracked_job_active_start_timestamp_seconds")
+}
+
+func TestTrackedActiveRunSurvivesFailedPoll(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	job := runningJob(trackedJob, "r1", now.Add(-10*time.Minute))
+	client := &fakeClient{jobs: []prowjobs.Job{job}}
+	collector := NewCollector(trackedTestConfig(t), testLogger(), client)
+	collector.now = func() time.Time { return now }
+	collector.collect(context.Background())
+
+	client.err = errors.New("prow unreachable")
+	collector.collect(context.Background())
+
+	assertGauge(t, gatherMetrics(t, collector), "prow_ci_tracked_job_active_start_timestamp_seconds",
+		trackedLabels, float64(job.Status.PendingTime.Unix()))
+}
+
+func TestTrackedConsecutiveFailuresStreak(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	client := &fakeClient{jobs: []prowjobs.Job{
+		periodicJob(trackedJob, "s1", "success", now.Add(-3*time.Hour)),
+		periodicJob(trackedJob, "f1", "failure", now.Add(-2*time.Hour)),
+	}}
+	collector := NewCollector(trackedTestConfig(t), testLogger(), client)
+	collector.now = func() time.Time { return now }
+	collector.collect(context.Background())
+	assertGauge(t, gatherMetrics(t, collector), "prow_ci_tracked_job_consecutive_failures", trackedLabels, 1)
+
+	// The same failed build republished on the next poll: the streak holds.
+	collector.collect(context.Background())
+	assertGauge(t, gatherMetrics(t, collector), "prow_ci_tracked_job_consecutive_failures", trackedLabels, 1)
+
+	// A new failed build: the streak grows.
+	client.jobs = append(client.jobs, periodicJob(trackedJob, "f2", "failure", now.Add(-1*time.Hour)))
+	collector.collect(context.Background())
+	assertGauge(t, gatherMetrics(t, collector), "prow_ci_tracked_job_consecutive_failures", trackedLabels, 2)
+
+	// A success resets it.
+	client.jobs = append(client.jobs, periodicJob(trackedJob, "s2", "success", now))
+	collector.collect(context.Background())
+	assertGauge(t, gatherMetrics(t, collector), "prow_ci_tracked_job_consecutive_failures", trackedLabels, 0)
+}
+
+// A restarted collector recounts the streak from the runs in its first poll.
+// Prow lists runs mostly newest first, so the input is in that order.
+func TestTrackedStreakRecoversFromHistoryAfterRestart(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	client := &fakeClient{jobs: []prowjobs.Job{
+		periodicJob(trackedJob, "f2", "failure", now.Add(-1*time.Hour)),
+		periodicJob(trackedJob, "f1", "failure", now.Add(-2*time.Hour)),
+		periodicJob(trackedJob, "s1", "success", now.Add(-3*time.Hour)),
+	}}
+	restarted := NewCollector(trackedTestConfig(t), testLogger(), client)
+	restarted.now = func() time.Time { return now }
+	restarted.collect(context.Background())
+	assertGauge(t, gatherMetrics(t, restarted), "prow_ci_tracked_job_consecutive_failures", trackedLabels, 2)
+}
+
+// A success and then a failure completing between two polls must reset the
+// streak, not extend it.
+func TestTrackedStreakAppliesEveryCompletionBetweenPolls(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	client := &fakeClient{jobs: []prowjobs.Job{
+		periodicJob(trackedJob, "f1", "failure", now.Add(-4*time.Hour)),
+		periodicJob(trackedJob, "f2", "failure", now.Add(-3*time.Hour)),
+	}}
+	collector := NewCollector(trackedTestConfig(t), testLogger(), client)
+	collector.now = func() time.Time { return now }
+	collector.collect(context.Background())
+	assertGauge(t, gatherMetrics(t, collector), "prow_ci_tracked_job_consecutive_failures", trackedLabels, 2)
+
+	client.jobs = append(client.jobs,
+		periodicJob(trackedJob, "s1", "success", now.Add(-2*time.Hour)),
+		periodicJob(trackedJob, "f3", "failure", now.Add(-1*time.Hour)),
+	)
+	collector.collect(context.Background())
+	assertGauge(t, gatherMetrics(t, collector), "prow_ci_tracked_job_consecutive_failures", trackedLabels, 1)
+}
+
+// Prow deleting the job's completed runs while the next run is pending must
+// not lose the streak.
+func TestTrackedStreakSurvivesPollWithNoCompletedRun(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	client := &fakeClient{jobs: []prowjobs.Job{
+		periodicJob(trackedJob, "f1", "failure", now.Add(-3*time.Hour)),
+		periodicJob(trackedJob, "f2", "failure", now.Add(-2*time.Hour)),
+	}}
+	collector := NewCollector(trackedTestConfig(t), testLogger(), client)
+	collector.now = func() time.Time { return now }
+	collector.collect(context.Background())
+	assertGauge(t, gatherMetrics(t, collector), "prow_ci_tracked_job_consecutive_failures", trackedLabels, 2)
+
+	client.jobs = []prowjobs.Job{runningJob(trackedJob, "p3", now.Add(-10*time.Minute))}
+	collector.collect(context.Background())
+
+	client.jobs = []prowjobs.Job{periodicJob(trackedJob, "f3", "failure", now)}
+	collector.collect(context.Background())
+	assertGauge(t, gatherMetrics(t, collector), "prow_ci_tracked_job_consecutive_failures", trackedLabels, 3)
+}
+
+// The streak must always equal the failed completions after the newest
+// success among the valid runs the collector has been shown since it started,
+// whatever the listing order, several completions between polls, runs
+// arriving late with older completions, error results, malformed runs,
+// successful and failed polls, restarts, and Prow deleting old runs from its
+// response.
+func TestTrackedStreakMatchesDefinition(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	rng := rand.New(rand.NewPCG(1, 2))
+	type knownRun struct {
+		completion time.Time
+		buildID    string
+		result     string
+	}
+	streak := func(collector *Collector) (float64, bool) {
+		got := gatherMetrics(t, collector)["prow_ci_tracked_job_consecutive_failures"]
+		if len(got) == 0 {
+			return 0, false
+		}
+		return got[0].GetGauge().GetValue(), true
+	}
+	for sequence := range 500 {
+		client := &fakeClient{}
+		collector := NewCollector(trackedTestConfig(t), testLogger(), client)
+		collector.now = func() time.Time { return now }
+		var history []prowjobs.Job
+		seen := map[string]bool{}
+		// Prow deletes runs by age, so the oldest run in its response only
+		// moves forward.
+		oldest := 0
+		for step := range 80 {
+			switch rng.IntN(6) {
+			case 0:
+				collector = NewCollector(trackedTestConfig(t), testLogger(), client)
+				collector.now = func() time.Time { return now }
+				seen = map[string]bool{}
+			case 1, 2:
+				result := []string{"success", "failure", "error"}[rng.IntN(3)]
+				// Late arrival: some runs become visible with a completion
+				// older than runs already shown.
+				late := 0
+				if rng.IntN(3) == 0 {
+					late = rng.IntN(10)
+				}
+				completed := now.Add(-time.Duration(1000-step+late) * time.Minute)
+				job := periodicJob(trackedJob, fmt.Sprintf("b%d", step), result, completed)
+				if rng.IntN(8) == 0 {
+					job.Status.BuildID = ""
+				}
+				history = append(history, job)
+				continue
+			case 3:
+				before, beforeOK := streak(collector)
+				client.err = errors.New("prow unreachable")
+				collector.collect(context.Background())
+				client.err = nil
+				if after, afterOK := streak(collector); after != before || afterOK != beforeOK {
+					t.Fatalf("sequence %d step %d: failed poll changed the streak from %v to %v", sequence, step, before, after)
+				}
+				continue
+			}
+			oldest = max(oldest, len(history)-rng.IntN(4))
+			visible := append([]prowjobs.Job(nil), history[oldest:]...)
+			rng.Shuffle(len(visible), func(i, j int) { visible[i], visible[j] = visible[j], visible[i] })
+			client.jobs = visible
+			collector.collect(context.Background())
+
+			valid := 0
+			for _, job := range visible {
+				if job.Status.BuildID != "" {
+					seen[job.Status.BuildID] = true
+					valid++
+				}
+			}
+			var known []knownRun
+			for _, job := range history {
+				if job.Status.BuildID == "" || !seen[job.Status.BuildID] {
+					continue
+				}
+				known = append(known, knownRun{
+					completion: job.Status.CompletionTime,
+					buildID:    job.Status.BuildID,
+					result:     job.Status.State,
+				})
+			}
+			slices.SortFunc(known, func(a, b knownRun) int {
+				if !a.completion.Equal(b.completion) {
+					return a.completion.Compare(b.completion)
+				}
+				return strings.Compare(a.buildID, b.buildID)
+			})
+			want := 0
+			for _, run := range known {
+				if run.result == "success" {
+					want = 0
+				} else {
+					want++
+				}
+			}
+			got, exported := streak(collector)
+			if valid == 0 {
+				if exported {
+					t.Fatalf("sequence %d step %d: streak exported with no valid completed run in the response", sequence, step)
+				}
+				continue
+			}
+			if !exported || got != float64(want) {
+				t.Fatalf("sequence %d step %d: streak = %v (exported %v), want %d", sequence, step, got, exported, want)
+			}
+		}
 	}
 }

@@ -48,6 +48,7 @@ type Spec struct {
 type Status struct {
 	State          string    `json:"state,omitempty"`
 	StartTime      time.Time `json:"startTime,omitempty"`
+	PendingTime    time.Time `json:"pendingTime,omitempty"`
 	CompletionTime time.Time `json:"completionTime,omitempty"`
 	URL            string    `json:"url,omitempty"`
 	BuildID        string    `json:"build_id,omitempty"`
