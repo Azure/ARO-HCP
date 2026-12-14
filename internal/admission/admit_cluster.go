@@ -33,9 +33,9 @@ import (
 	utilsclock "k8s.io/utils/clock"
 	"k8s.io/utils/ptr"
 
-	configv1 "github.com/openshift/api/config/v1"
-
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
+
+	configv1 "github.com/openshift/api/config/v1"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
