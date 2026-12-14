@@ -76,6 +76,10 @@ type Resource struct {
 	ResourceGroup string `json:"resourceGroup"`
 	// Name is the name of the resource.
 	Name string `json:"name"`
+	// ID is the operation's target resource ID exactly as ARM reported it; the parsed
+	// fields above cannot reconstruct it for extension or child resources. Not
+	// serialized - it names the subscription - and never logged either.
+	ID string `json:"-"`
 }
 
 // OperationsClientGetter returns a DeploymentOperationsClient for the given subscription ID.
@@ -242,6 +246,7 @@ func operationFor(item *armresources.DeploymentOperation) (*Operation, error) {
 			SubscriptionID: resourceId.SubscriptionID,
 			ResourceGroup:  resourceId.ResourceGroupName,
 			Name:           resourceId.Name,
+			ID:             *item.Properties.TargetResource.ID,
 		}
 	}
 

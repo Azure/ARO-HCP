@@ -42,17 +42,14 @@ import (
 
 const deleteSubscription = "00000000-0000-0000-0000-00000000d313"
 
-// fakeARMEndpoint is the resource-manager endpoint the fake clients are built
-// with: a reserved domain, so the tests depend on - and name - no real one. The
-// fake transport serves every request regardless of host.
+// fakeARMEndpoint is a reserved domain: the tests depend on - and name - no real
+// endpoint, and the fake transport serves every request regardless of host.
 const fakeARMEndpoint = "https://example.com"
 
 const (
-	// this provider answers with a default API version, as DocumentDB does. The
-	// key's casing is the SDK's exact "defaultApiVersion" (its custom unmarshalling
-	// is case-sensitive), and the default is older than the newest listed version,
-	// so the expectations prove default preference rather than the newest-version
-	// fallback the provider without a default exercises below.
+	// "defaultApiVersion" spelled exactly as the SDK's case-sensitive unmarshalling
+	// requires, and older than the newest listed version: the expectations prove
+	// default preference, not the fallback the no-default provider below exercises.
 	cosmosProviderBody = `{"resourceTypes":[{"resourceType":"databaseAccounts","apiVersions":["2021-04-15","2023-11-15","2024-11-15","2025-05-15"],"defaultApiVersion":"2024-11-15"}]}`
 	// this provider lists no default, so the newest version must be picked
 	eventGridProviderBody = `{"resourceTypes":[{"resourceType":"namespaces","apiVersions":["2023-06-01-preview","2025-02-15"]}]}`
@@ -61,7 +58,8 @@ const (
 // deleteAllowlist holds normalized (lower-case) keys, the shape failedResourceTypesToDelete produces.
 var deleteAllowlist = map[string]bool{"microsoft.documentdb/databaseaccounts": true, "microsoft.eventgrid/namespaces": true}
 
-func failedCreateOf(resourceType, name, state string) FailedOperation {
+// failedCreateAt builds a failed Create with the target ID given verbatim, as ARM reports it.
+func failedCreateAt(resourceType, name, id, state string) FailedOperation {
 	return FailedOperation{Operation: Operation{
 		OperationType:     "Create",
 		ProvisioningState: state,
@@ -70,8 +68,14 @@ func failedCreateOf(resourceType, name, state string) FailedOperation {
 			ResourceGroup:  "rg",
 			ResourceType:   resourceType,
 			Name:           name,
+			ID:             id,
 		},
 	}}
+}
+
+func failedCreateOf(resourceType, name, state string) FailedOperation {
+	return failedCreateAt(resourceType, name,
+		fmt.Sprintf("/subscriptions/%s/resourceGroups/rg/providers/%s/%s", deleteSubscription, resourceType, name), state)
 }
 
 func TestDeletableFailedCreates(t *testing.T) {
@@ -130,9 +134,19 @@ func TestDeletableFailedCreates(t *testing.T) {
 		{
 			name: "child resources are not addressable, even when their type is listed",
 			failed: []FailedOperation{
-				{Operation: Operation{OperationType: "Create", ProvisioningState: "Failed", Resource: &Resource{SubscriptionID: deleteSubscription, ResourceGroup: "rg", ResourceType: "Microsoft.DocumentDB/databaseAccounts/sqlDatabases", Name: "db"}}},
+				failedCreateAt("Microsoft.DocumentDB/databaseAccounts/sqlDatabases", "db",
+					"/subscriptions/"+deleteSubscription+"/resourceGroups/rg/providers/Microsoft.DocumentDB/databaseAccounts/account/sqlDatabases/db", "Failed"),
 			},
 			allowlist: map[string]bool{"microsoft.documentdb/databaseaccounts": true, "microsoft.documentdb/databaseaccounts/sqldatabases": true},
+		},
+		{
+			name: "extension resources scoped under another resource are not addressable, even when their type is listed",
+			failed: []FailedOperation{
+				// parsed type looks top-level, but the ID carries the DNS zone's scope
+				failedCreateAt("Microsoft.PolicyInsights/remediations", "rem",
+					"/subscriptions/"+deleteSubscription+"/resourceGroups/rg/providers/Microsoft.Network/dnsZones/zone1/providers/Microsoft.PolicyInsights/remediations/rem", "Failed"),
+			},
+			allowlist: map[string]bool{"microsoft.policyinsights/remediations": true},
 		},
 		{
 			name: "the same resource surfacing twice is deleted once",
@@ -268,10 +282,9 @@ func TestDeleteFailedARMResourcesBeforeRetryGates(t *testing.T) {
 	}
 }
 
-// TestExhaustedRetryBudgetSkipsDeletion covers the retry loop's final attempt:
-// when the error still matches a retry token but the retry budget is spent, the
-// loop must exit without running the deletion phase - resources deleted after
-// the final attempt would never be recreated, because no re-submission follows.
+// TestExhaustedRetryBudgetSkipsDeletion covers the retry loop's final attempt: with
+// the budget spent, the loop must exit without running the deletion phase - nothing
+// re-submits after the final attempt, so deletion would destroy without recreating.
 func TestExhaustedRetryBudgetSkipsDeletion(t *testing.T) {
 	pipeline := &types.Pipeline{
 		ServiceGroup: "Microsoft.Azure.ARO.HCP.Test",
@@ -308,9 +321,7 @@ func TestExhaustedRetryBudgetSkipsDeletion(t *testing.T) {
 		attempts++
 		return nil, func(_ context.Context) (*ExecutionDetails, error) {
 			fetches++
-			// Nothing deletable, so the gates under test end before any ARM
-			// client would be created and the test never reaches for real
-			// credentials.
+			// Nothing deletable: no ARM client is created, no real credentials reached.
 			return &ExecutionDetails{ARM: &ARMExecutionDetails{Operations: []Operation{
 				failedCreateOf("Microsoft.KeyVault/vaults", "vault", "Failed").Operation,
 			}}}, nil
@@ -332,9 +343,68 @@ func TestExhaustedRetryBudgetSkipsDeletion(t *testing.T) {
 	assert.Equal(t, 1, fetches, "the failed attempt's operations must be fetched only before a retry that actually re-submits")
 }
 
-// deletionServer fakes the ARM surface the deletion needs: provider lookups that resolve
-// API versions, resource reads that report the live state, and deletes that poll an
-// asynchronous operation. It records every request it sees.
+// TestUnparsableRetryDurationSkipsDeletion: an unparsable durationBetweenRetries (the
+// schema only requires a string) must fail the step before the deletion phase runs -
+// the parse error aborts the loop, so nothing recreates what a deletion destroyed.
+func TestUnparsableRetryDurationSkipsDeletion(t *testing.T) {
+	pipeline := &types.Pipeline{
+		ServiceGroup: "Microsoft.Azure.ARO.HCP.Test",
+		ResourceGroups: []*types.ResourceGroup{
+			{
+				ResourceGroupMeta: &types.ResourceGroupMeta{
+					Name:          "rg",
+					ResourceGroup: "resourceGroup",
+					Subscription:  TEST_SUBSCRIPTION_ID,
+				},
+				Steps: []types.Step{
+					&types.ARMStep{
+						StepMeta: types.StepMeta{
+							Name: "infra",
+							AutomatedRetry: &types.AutomatedRetry{
+								ErrorContainsAny:       []string{"synthetic failure"},
+								MaximumRetryCount:      2,
+								DurationBetweenRetries: "not a duration",
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	executionGraph, err := graph.ForPipeline(&topology.Service{ServiceGroup: "Microsoft.Azure.ARO.HCP.Test"}, pipeline)
+	require.NoError(t, err)
+	require.Len(t, executionGraph.Nodes, 1, "the pipeline must produce exactly one node")
+	node := executionGraph.Nodes[0].Identifier
+
+	attempts := 0
+	fetches := 0
+	var executor Executor = func(_ graph.Identifier, _ types.Step, _ context.Context, _ ExecutionTarget, _ *StepRunOptions, _ *ExecutionState) (Output, DetailsProducer, error) {
+		attempts++
+		return nil, func(_ context.Context) (*ExecutionDetails, error) {
+			fetches++
+			// Nothing deletable: no ARM client is created, no real credentials reached.
+			return &ExecutionDetails{ARM: &ARMExecutionDetails{Operations: []Operation{
+				failedCreateOf("Microsoft.KeyVault/vaults", "vault", "Failed").Operation,
+			}}}, nil
+		}, fmt.Errorf("synthetic failure")
+	}
+
+	options := &PipelineRunOptions{
+		BaseRunOptions: BaseRunOptions{
+			Configuration: configtypes.Configuration{"deleteFailedArmResourcesOnRetry": []any{"Microsoft.DocumentDB/databaseAccounts"}},
+		},
+		SubsciptionLookupFunc: func(_ context.Context, _ string) (string, error) { return "test", nil },
+		TopoDirLookupFunc:     func(_ string) (string, error) { return ".", nil },
+	}
+	_, _, err = executeNode(logr.Discard(), executor, executionGraph, node, t.Context(), options, NewExecutionState())
+
+	require.Error(t, err, "the unparsable wait must fail the step")
+	assert.ErrorContains(t, err, "failed to parse duration between retries", "the failure must name the misconfigured wait")
+	assert.Equal(t, 1, attempts, "the parse error must abort the loop after the first attempt")
+	assert.Equal(t, 0, fetches, "the failed attempt's operations must not be fetched: the step fails before the deletion phase")
+}
+
+// deletionServer fakes the ARM surface the deletion needs and records every request.
 type deletionServer struct {
 	// providerResponses maps a provider namespace to its GET response; a namespace
 	// missing from the map answers with a 500 naming the subscription.
@@ -392,9 +462,8 @@ func (s *deletionServer) transport() *fakeTransport {
 	}}
 }
 
-// providerNamespaceOf returns the namespace of a provider lookup path, or "" for any
-// other path. Provider lookups are scoped to the subscription, so their path is
-// /subscriptions/{id}/providers/{namespace}.
+// providerNamespaceOf returns the namespace of a subscription-scoped provider lookup
+// (/subscriptions/{id}/providers/{namespace}), or "" for any other path.
 func providerNamespaceOf(p string) string {
 	if strings.Contains(p, "/resourceGroups/") {
 		return ""

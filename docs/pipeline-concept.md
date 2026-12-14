@@ -293,12 +293,13 @@ For ARM steps, a retry re-submits the deployment under a fresh deployment name. 
 The mechanism is deliberately narrow:
 
 - Only resources created by the failed attempt's own `Create` operations are eligible, and only when the operation ended in terminal `Failed` state
+- Only resources sitting directly inside their resource group are addressable, verified against the `targetResource` ID ARM reported (which is the exact ID deletion addresses): extension resources carry a parent resource's scope in their ID, and child resources extend a parent's ID, so neither is deleted even when its type is listed
 - Each resource is re-checked live before deletion and left in place unless it still exists and still reports `Failed`
 - Deletion is best-effort and bounded: a resource that fails to delete is logged and the retry still runs, exactly as it would without the mechanism
 - Nothing is deleted after the final allowed attempt: with no re-submission to follow, deletion would only destroy state
 - The list is an operator decision per environment - deleting a failed creation of a type is only safe where that type's failed instances hold nothing worth keeping. ARM reports updates of pre-existing resources as `Create` operations too, so a failed update that leaves a listed resource in `Failed` state is deleted and recreated empty; the shared default is therefore an empty list, and only the disposable CI environments (`ci00`/`ci01`/`ci02`) list a type - Cosmos DB `databaseAccounts`
 
-Production rollouts never execute this: it is a templatize behavior, read only where templatize runs pipelines (DEV CI and personal environments).
+The mechanism only runs where templatize runs pipelines (DEV CI and personal environments).
 
 ### Step execution context
 

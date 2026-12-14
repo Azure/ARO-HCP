@@ -938,20 +938,20 @@ func executeNode(logger logr.Logger, executor Executor, graphCtx *graph.Graph, n
 			}, state)
 			attemptCancel()
 			runCount++
-			// Retry preparation only runs while the budget still allows another
-			// attempt: after the final attempt nothing re-submits the deployment,
-			// so deleting failed resources or waiting would only destroy state
-			// and delay the step's failure.
+			// Retry preparation only runs while the budget allows another attempt:
+			// past the final one, nothing re-submits, so deletion or waiting would
+			// only destroy state and delay the failure.
 			if shouldRetryError(step, stepRunErr) && shouldExecuteStep(step, runCount) {
 				logger.Info("Retrying step", "step", step.StepName(), "error", stepErrorForReporting(step, stepRunErr, subscriptionID).Error())
-				// The retry re-submits the deployment, which some resource providers
-				// reject while a failed instance of a resource still exists; configured
-				// failed resources are deleted first (ARO-30635).
-				deleteFailedARMResourcesBeforeRetry(ctx, logger, step, details, node, options)
 				duration, err := time.ParseDuration(step.AutomatedRetries().DurationBetweenRetries)
 				if err != nil {
 					return nil, 0, fmt.Errorf("failed to parse duration between retries: %w", err)
 				}
+				// Some resource providers reject the re-submission while a failed
+				// instance exists; configured failed resources are deleted first
+				// (ARO-30635). The wait is parsed above, so a bad duration fails
+				// the step before anything is deleted.
+				deleteFailedARMResourcesBeforeRetry(ctx, logger, step, details, node, options)
 				if err := waitForRetry(ctx, duration); err != nil {
 					return details, runCount, err
 				}

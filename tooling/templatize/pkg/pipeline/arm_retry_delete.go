@@ -41,32 +41,21 @@ import (
 )
 
 // armRetryDeleteTimeout bounds the whole deletion phase between a failed attempt and its
-// retry, so a stuck deletion cannot consume the step's remaining deadline. The configured
-// wait between retries runs afterwards, as it would without this mechanism.
+// retry, so a stuck deletion cannot consume the step's remaining deadline.
 const armRetryDeleteTimeout = 10 * time.Minute
 
 // deleteFailedARMResourcesOnRetryConfigPath names the configuration key holding the
 // resource types whose terminally-failed creations may be deleted before an ARM step's
-// retry re-submits its deployment. An absent or empty list leaves the mechanism off.
+// retry re-submits its deployment.
 const deleteFailedARMResourcesOnRetryConfigPath = "deleteFailedArmResourcesOnRetry"
 
-// deleteFailedARMResourcesBeforeRetry deletes the terminally-failed resources that the
-// failed attempt of an ARM step created, before automatedRetry re-submits the deployment.
-//
-// Why: some resource providers reject same-name re-creation while a failed instance
-// exists. Cosmos DB databaseAccounts answer the re-PUT of an account whose previous
-// create failed with a BadRequest demanding deletion first, so re-submitting the
-// deployment alone can never recover such a step (ARO-30635); EventGrid namespaces, by
-// contrast, accept the re-PUT and need nothing deleted. Deleting the failed instance
-// first lets the retry recreate it.
-//
-// Only resources the failed attempt's own Create operations left in terminal Failed
-// state are eligible, and only when their type is listed under
-// deleteFailedArmResourcesOnRetry in the run's configuration - the operator's judgment
-// that deleting a failed creation of that type is safe for the environment. Each
-// resource is re-checked live before deletion and left in place unless it still exists
-// and still reports Failed. Deletion is best-effort: every failure is logged and the
-// retry still runs, exactly as it would without this mechanism.
+// deleteFailedARMResourcesBeforeRetry deletes the terminally-failed resources the failed
+// attempt of an ARM step created, before automatedRetry re-submits the deployment: some
+// resource providers reject same-name re-creation while a failed instance exists (Cosmos
+// DB databaseAccounts, ARO-30635), so re-submission alone can never recover the step.
+// Only types listed under deleteFailedArmResourcesOnRetry are eligible, and each resource
+// is re-checked live before deletion. Deletion is best-effort: failures are logged and
+// the retry still runs.
 func deleteFailedARMResourcesBeforeRetry(ctx context.Context, logger logr.Logger, step types.Step, details DetailsProducer, node graph.Identifier, options *PipelineRunOptions) {
 	if _, ok := step.(*types.ARMStep); !ok {
 		return
@@ -82,9 +71,8 @@ func deleteFailedARMResourcesBeforeRetry(ctx context.Context, logger logr.Logger
 	ctx, cancel := context.WithTimeout(ctx, armRetryDeleteTimeout)
 	defer cancel()
 
-	// The producer closes over the failed attempt's deployment, so this fetches that
-	// attempt's operations, not a later attempt's. A fetch that fails partway can still
-	// name the resources worth deleting.
+	// The producer closes over the failed attempt's deployment; a fetch that fails
+	// partway can still name resources worth deleting, so errors are only logged.
 	executionDetails, err := details(ctx)
 	if err != nil {
 		logger.V(1).Info("Fetching the failed attempt's operations for deletion had errors.", responseErrorFields(err)...)
@@ -116,11 +104,9 @@ func configurationFor(node graph.Identifier, options *PipelineRunOptions) config
 	return options.Configuration
 }
 
-// failedResourceTypesToDelete reads the deleteFailedArmResourcesOnRetry allowlist from
-// the configuration. Values that are not a list of resource types are ignored, leaving
-// the mechanism off, so a malformed key cannot enable deletion. Keys are normalized to
-// lower case: ARM reports canonical casing, and a config entry that differs in case
-// should select its type rather than silently disable the mechanism.
+// failedResourceTypesToDelete reads the deleteFailedArmResourcesOnRetry allowlist,
+// lower-cased for matching against what ARM reports. A value of the wrong shape
+// disables the mechanism rather than enabling deletion.
 func failedResourceTypesToDelete(cfg configtypes.Configuration) map[string]bool {
 	if cfg == nil {
 		return nil
@@ -145,11 +131,8 @@ func failedResourceTypesToDelete(cfg configtypes.Configuration) map[string]bool 
 // deletableFailedCreates selects the failed operations whose resource a retry should
 // delete first: Create operations on allowlisted resource types that ended in terminal
 // Failed state. Updates of pre-existing resources also surface as Create operations, so
-// the allowlist carries the operator's judgment that a failed Create of the listed types
-// may be deleted; the live re-check before deletion is the final gate. Only top-level
-// resources (a provider/type pair inside a resource group) are addressable: parsing a
-// child resource's ID drops its parents' names, so its ID cannot be rendered again, and
-// subscription-scoped creations are not part of this mechanism either.
+// the allowlist carries the operator's judgment that deleting failed creations of the
+// listed types is safe; the live re-check before deletion is the final gate.
 func deletableFailedCreates(failed []FailedOperation, allowlist map[string]bool) []FailedOperation {
 	var out []FailedOperation
 	seen := map[string]bool{}
@@ -162,8 +145,7 @@ func deletableFailedCreates(failed []FailedOperation, allowlist map[string]bool)
 		if res.SubscriptionID == "" || res.ResourceGroup == "" || res.Name == "" {
 			continue
 		}
-		// exactly one separator: a provider namespace and a type, no child resources
-		if strings.Count(res.ResourceType, "/") != 1 {
+		if !immediateParentIsResourceGroup(res.ID) {
 			continue
 		}
 		if !allowlist[strings.ToLower(res.ResourceType)] {
@@ -176,28 +158,32 @@ func deletableFailedCreates(failed []FailedOperation, allowlist map[string]bool)
 			continue
 		}
 		// nested deployments can surface the same resource more than once
-		id := resourceIDFor(res)
-		if seen[id] {
+		if seen[res.ID] {
 			continue
 		}
-		seen[id] = true
+		seen[res.ID] = true
 		out = append(out, f)
 	}
 	return out
 }
 
-// resourceIDFor renders the fully-qualified ARM resource ID of a failed operation's
-// target. Correct for top-level resources only - the shape deletableFailedCreates
-// selects - because a child resource's parsed type drops its parents' names. Never
-// logged: it names the subscription.
-func resourceIDFor(res Resource) string {
-	return fmt.Sprintf("/subscriptions/%s/resourceGroups/%s/providers/%s/%s", res.SubscriptionID, res.ResourceGroup, res.ResourceType, res.Name)
+// immediateParentIsResourceGroup reports whether id is exactly
+// /subscriptions/{subscription}/resourceGroups/{group}/providers/{namespace}/{type}/{name},
+// a resource directly inside its resource group. Extension resources carry a parent
+// resource's scope and child resources append path segments, so both fail the shape.
+// Keywords compare case-insensitively; fixed positions make names containing them
+// ("providers", say) harmless.
+func immediateParentIsResourceGroup(id string) bool {
+	parts := strings.Split(id, "/")
+	return len(parts) == 9 &&
+		strings.EqualFold(parts[1], "subscriptions") &&
+		strings.EqualFold(parts[3], "resourcegroups") &&
+		strings.EqualFold(parts[5], "providers")
 }
 
-// deleteFailedResources deletes each candidate after re-checking it live. A resource that
-// another process already deleted or repaired is left alone; a deletion that fails to
-// start or complete is logged and does not stop the others - the retry re-submits the
-// deployment regardless, and its outcome bounds the cost of a deletion that did not help.
+// deleteFailedResources deletes each candidate after re-checking it live: one already
+// deleted or repaired is left alone, and a failed deletion is logged without stopping
+// the others - the retry re-submits the deployment regardless.
 func deleteFailedResources(ctx context.Context, logger logr.Logger, candidates []FailedOperation, deleters *armResourceDeleters) {
 	known := []string{}
 	for _, f := range candidates {
@@ -206,7 +192,7 @@ func deleteFailedResources(ctx context.Context, logger logr.Logger, candidates [
 	for _, f := range candidates {
 		op := f.Operation
 		res := *op.Resource
-		id := resourceIDFor(res)
+		id := res.ID
 		values := []any{"resourceType", res.ResourceType, "resourceName", res.Name, "resourceGroup", res.ResourceGroup}
 		client, err := deleters.forSubscription(res.SubscriptionID)
 		if err != nil {
@@ -245,8 +231,7 @@ func deleteFailedResources(ctx context.Context, logger logr.Logger, candidates [
 }
 
 // armResourceDeleters provides generic-resource clients per subscription, sharing one
-// credential: a nested deployment can name resources in a subscription other than the
-// step's own.
+// credential: nested deployments can name resources in other subscriptions.
 type armResourceDeleters struct {
 	cred azcore.TokenCredential
 	opts *azcorearm.ClientOptions

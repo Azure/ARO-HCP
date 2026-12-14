@@ -1271,12 +1271,13 @@ defaults:
   # futile (ARO-30635). Only resources created by the failed attempt's own Create
   # operations are eligible, each is re-checked to still report Failed before
   # deletion, and a deletion that fails is logged while the retry still runs.
-  # Read by templatize only; production rollouts never execute this. ARM reports updates
-  # of pre-existing resources as Create operations too, so a failed update that
-  # leaves a listed resource in Failed state is deleted as well - the shared
-  # default is therefore empty, and only the disposable CI environments
-  # (ci00/ci01/ci02 below) list a type, where a failed resource holds nothing
-  # worth keeping. An empty list disables the mechanism.
+  # Read only where templatize runs pipelines (DEV CI and personal
+  # environments). ARM reports updates of pre-existing resources as Create
+  # operations too, so a failed update that leaves a listed resource in
+  # Failed state is deleted as well - the shared default is therefore
+  # empty, and only the disposable CI environments (ci00/ci01/ci02 below)
+  # list a type, where a failed resource holds nothing worth keeping. An
+  # empty list disables the mechanism.
   deleteFailedArmResourcesOnRetry: []
   # Entra Application Owner IDs (replaces nested ownerIds in entraApplication objects)
   entraAppOwnerIds: ""
