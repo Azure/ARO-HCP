@@ -34,15 +34,15 @@ both** a control plane identity and a separate data plane identity:
 
 | Operator identifier | Operator | Plane(s) | Requirement | Doc |
 |---|---|---|---|---|
-| `cluster-api-azure` | Cluster API Provider Azure (CAPZ) | Control plane | Always |  |
-| `control-plane` | Hypershift Control Plane Operator | Control plane | Always |  |
+| `cluster-api-azure` | Cluster API Provider Azure (CAPZ) | Control plane | Always | [cluster-api-azure.md](cluster-api-azure.md) |
+| `control-plane` | Hypershift Control Plane Operator | Control plane | Always | [control-plane.md](control-plane.md) |
 | `cloud-controller-manager` | Cloud Controller Manager | Control plane | Always | [cloud-controller-manager.md](cloud-controller-manager.md) |
 | `ingress` | Cluster Ingress Operator | Control plane | Always | [ingress.md](ingress.md) |
 | `disk-csi-driver` | Azure Disk CSI Driver Operator | Control plane + Data plane | Always |  |
 | `file-csi-driver` | Azure File CSI Driver Operator | Control plane + Data plane | Always |  |
 | `image-registry` | Cluster Image Registry Operator | Control plane + Data plane | Always |  |
 | `cloud-network-config` | Cloud Network Config Controller (Network Operator) | Control plane | Always | [cloud-network-config.md](cloud-network-config.md) |
-| `kms` | KMS Plugin (etcd encryption) | Control plane | OnEnablement |  |
+| `kms` | KMS Plugin (etcd encryption) | Control plane | OnEnablement | [kms.md](kms.md) |
 
 `Requirement` reflects whether the identity is always assigned to a cluster
 (`Always`) or only assigned when a particular feature is enabled
