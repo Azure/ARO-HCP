@@ -44,10 +44,6 @@ const (
 	runtimeImageTLSNamespace = "runtime-image-tls-test"
 	runtimeImageTLSPodName   = "kubectl-tls-check"
 
-	// runtimeImageTLSAdminConfigTimeout bounds the admin credential request
-	// LRO. The observed baseline is minutes; this leaves headroom for a slow
-	// control plane without hiding a real failure.
-	runtimeImageTLSAdminConfigTimeout = 10 * time.Minute
 	// runtimeImageTLSClusterVersionTimeout bounds the wait for
 	// ClusterVersion.status.desired to report the installed version, which
 	// the node pool version is derived from. Same magnitude as the admin
@@ -188,7 +184,7 @@ var _ = Describe("ARO-HCP", func() {
 			By("getting admin credentials")
 			adminRESTConfig, err := tc.GetAdminRESTConfigForHCPCluster20261001(
 				ctx, hcpClient, *resourceGroup.Name, runtimeImageTLSClusterName,
-				runtimeImageTLSAdminConfigTimeout)
+				framework.GetAdminRESTConfigTimeout)
 			Expect(err).NotTo(HaveOccurred(), "failed to get admin REST config")
 
 			By("verifying cluster health")
