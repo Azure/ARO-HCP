@@ -45,10 +45,13 @@ type Source interface {
 // Writer is the authenticated Source actor; RetryBots may author retry-exhaustion
 // holds, and Controllers may apply the hold label. Writer and RetryBots may cancel
 // evidenced retry holds, but never another actor's human or unexplained hold.
+// Schedulers are the actors trusted to announce or schedule the second-stage
+// pipeline; an empty roster disables pipeline dispatch.
 type Actors struct {
 	Writer      string
 	RetryBots   []string
 	Controllers []string
+	Schedulers  []string
 }
 
 // Config preserves caller-specific required checks and recovery budget namespaces.
@@ -61,10 +64,18 @@ type Config struct {
 	// JobTriggers maps canonical Prow job names to unique trusted /test aliases.
 	// Named requests require a mapping; required-set requests do not.
 	JobTriggers map[string]string
+	// PipelineTrigger is the bare slash command (without leading /) the merge-bot
+	// offers for requesting second-stage dispatch. Empty disables dispatch.
+	PipelineTrigger string
+	// PipelineRequiredChecks names the required checks that must succeed before a
+	// pending second-stage dispatch may be requested. Empty requires every
+	// required check to be non-failing and at least one to be pending.
+	PipelineRequiredChecks []string
 }
 
-// Client implements only hold release and diagnosed CI recovery; it cannot approve,
-// merge, override policy, publish source, or issue arbitrary Prow commands.
+// Client implements only hold release, pipeline dispatch and diagnosed CI
+// recovery; it cannot approve, merge, override policy, publish source, or issue
+// arbitrary Prow commands.
 type Client struct {
 	source Source
 	config Config
@@ -75,6 +86,15 @@ var ErrNotEligible = errors.New("hold is not eligible for release")
 
 // HoldRequest identifies a held proposal and explains the requested release.
 type HoldRequest struct {
+	Number       int
+	ExpectedHead string
+	Reason       string
+}
+
+// PipelineDispatchRequest identifies the owned proposal whose second-stage
+// pipeline the merge-bot announced but never triggered. The fixed comment asks
+// Prow to hand off to the agentic gate; it never approves, merges or overrides.
+type PipelineDispatchRequest struct {
 	Number       int
 	ExpectedHead string
 	Reason       string
@@ -119,13 +139,39 @@ func New(source Source, config Config) (*Client, error) {
 	if !actorPattern.MatchString(config.Actors.Writer) || len(config.Actors.RetryBots) == 0 || len(config.Actors.Controllers) == 0 {
 		return nil, errors.New("explicit writer, retry-bot and hold-controller rosters are required")
 	}
-	for _, actor := range append(append([]string{config.Actors.Writer}, config.Actors.RetryBots...), config.Actors.Controllers...) {
+	if config.PipelineTrigger != "" && len(config.Actors.Schedulers) == 0 {
+		return nil, errors.New("a pipeline trigger requires an explicit scheduling-controller roster")
+	}
+	roster := append(append([]string{config.Actors.Writer}, config.Actors.RetryBots...), config.Actors.Controllers...)
+	roster = append(roster, config.Actors.Schedulers...)
+	for _, actor := range roster {
 		if !actorPattern.MatchString(actor) {
 			return nil, errors.New("invalid trusted actor")
 		}
 	}
 	if len(config.RequiredChecks) == 0 {
 		return nil, errors.New("caller must supply required CI checks")
+	}
+	if len(config.PipelineRequiredChecks) > 0 {
+		seenReadiness := map[string]bool{}
+		for _, name := range config.PipelineRequiredChecks {
+			if seenReadiness[name] {
+				return nil, errors.New("pipeline readiness checks must be unique")
+			}
+			seenReadiness[name] = true
+		}
+		for _, name := range config.PipelineRequiredChecks {
+			if strings.TrimSpace(name) != name || name == "" || strings.EqualFold(name, "tide") || !contains(config.RequiredChecks, name) {
+				return nil, errors.New("pipeline readiness checks must be nonempty, unique and members of required CI checks")
+			}
+		}
+		config.PipelineRequiredChecks = append([]string(nil), config.PipelineRequiredChecks...)
+	}
+	if config.PipelineTrigger != "" {
+		config.PipelineTrigger = strings.TrimPrefix(config.PipelineTrigger, "/")
+		if config.PipelineTrigger != "pipeline required" {
+			return nil, errors.New("pipeline trigger must be the fixed pipeline required command")
+		}
 	}
 	seen := map[string]bool{}
 	for _, name := range config.RequiredChecks {
@@ -147,7 +193,44 @@ func New(source Source, config Config) (*Client, error) {
 	config.RequiredChecks = append([]string(nil), config.RequiredChecks...)
 	config.Actors.RetryBots = append([]string(nil), config.Actors.RetryBots...)
 	config.Actors.Controllers = append([]string(nil), config.Actors.Controllers...)
+	config.Actors.Schedulers = append([]string(nil), config.Actors.Schedulers...)
 	return &Client{source: source, config: config}, nil
+}
+
+// PipelineDispatch requests the fixed second-stage handoff only when a trusted
+// scheduling controller announced eligible jobs, the readiness gate passed, one
+// or more required second-stage checks are pending without a failure or hold,
+// and no dispatch was already recorded for this head. One fresh snapshot gates
+// the request; guarded publication is not compare-and-swap. The trusted request
+// comment consumes the durable per-head dispatch budget.
+//
+// Two maintenance workflows may carry dispatch for overlapping owned PRs, each under
+// its own top-level concurrency group. A check-then-create marker cannot rule out a
+// cross-workflow race: two callers can both observe the absent marker and both post.
+// Callers either serialize maintenance for the repository or accept that the marker
+// bounds duplicates to that rare overlap rather than enforcing exactly-one.
+func (c *Client) PipelineDispatch(ctx context.Context, request PipelineDispatchRequest) (Result, error) {
+	if err := validateRequest(request.Number, request.ExpectedHead, request.Reason); err != nil {
+		return Result{}, err
+	}
+	if c.config.PipelineTrigger == "" {
+		return Result{}, errors.New("pipeline dispatch is not configured for this repository")
+	}
+	snapshot, err := c.snapshot(ctx, request.Number, request.ExpectedHead)
+	if err != nil {
+		return Result{}, err
+	}
+	if prior, found, err := c.prior(snapshot, "pipeline", request.ExpectedHead); err != nil || found {
+		return prior, err
+	}
+	pending, err := c.pipelineDispatchEligible(snapshot)
+	if err != nil {
+		return Result{}, fmt.Errorf("%w: %w", ErrNotEligible, err)
+	}
+	if !pending {
+		return c.noPipelineAction(request.Number, request.ExpectedHead, "no announced second-stage dispatch is pending for this head"), nil
+	}
+	return c.post(ctx, request.Number, request.ExpectedHead, "pipeline", "/"+c.config.PipelineTrigger+"\n\nReason: "+request.Reason, snapshot, nil)
 }
 
 // ReleaseHold requests cancellation only for proven bot retry-exhaustion holds
@@ -383,6 +466,13 @@ func (c *Client) key(action string) string {
 // Records an inapplicable request without claiming that a remote action happened.
 func (c *Client) noAction(number int, head, detail string) Result {
 	return Result{Receipt: github.Receipt{Number: number, RequestedHead: head, ObservedHead: head, Outcome: "not-applicable"}, Detail: detail, client: c, action: "release"}
+}
+
+// noPipelineAction records an inapplicable dispatch without claiming a remote action.
+func (c *Client) noPipelineAction(number int, head, detail string) Result {
+	result := c.noAction(number, head, detail)
+	result.action = "pipeline"
+	return result
 }
 
 // Reports whether the complete label set includes Prow's hold label.

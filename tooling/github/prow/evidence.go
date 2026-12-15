@@ -442,7 +442,7 @@ func (c *Client) prior(snapshot github.Snapshot, action, head string) (Result, b
 			continue
 		}
 		commands := commandLine.FindAllString(comment.Body, -1)
-		valid := len(commands) == 1 && ((action == "release" && commands[0] == "/hold cancel") || (action == "retest" && (commands[0] == "/retest-required" || strings.HasPrefix(commands[0], "/test ") && namePattern.MatchString(strings.TrimPrefix(commands[0], "/test ")))))
+		valid := len(commands) == 1 && ((action == "release" && commands[0] == "/hold cancel") || (action == "retest" && (commands[0] == "/retest-required" || strings.HasPrefix(commands[0], "/test ") && namePattern.MatchString(strings.TrimPrefix(commands[0], "/test ")))) || (action == "pipeline" && c.config.PipelineTrigger != "" && commands[0] == "/"+c.config.PipelineTrigger))
 		if !valid || !strings.HasSuffix(comment.Body, "\n\n"+marker) || found != nil {
 			return Result{}, false, errors.New("ambiguous or duplicate operation metadata")
 		}

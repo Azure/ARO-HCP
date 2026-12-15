@@ -296,6 +296,9 @@ func (c *Client) Snapshot(ctx context.Context, number int, expectedHead string) 
 		return Snapshot{}, ErrEvidenceIncomplete
 	}
 	s.CommitDetails = commits
+	if committer := commits[len(commits)-1].GetCommit().GetCommitter(); committer != nil && committer.Date != nil {
+		s.CommitTime = committer.Date.UTC()
+	}
 	comments, err := c.comments(ctx, number)
 	if err != nil {
 		return Snapshot{}, err
@@ -329,7 +332,7 @@ func (c *Client) Snapshot(ctx context.Context, number int, expectedHead string) 
 		if v.Label == nil || v.GetLabel().GetName() == "" {
 			return Snapshot{}, ErrEvidenceIncomplete
 		}
-		if v.GetLabel().GetName() != "do-not-merge/hold" {
+		if v.GetLabel().GetName() != HoldLabel {
 			continue
 		}
 		if v.GetActor().GetLogin() == "" || v.CreatedAt == nil {

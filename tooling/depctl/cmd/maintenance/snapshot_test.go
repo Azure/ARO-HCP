@@ -161,7 +161,7 @@ func TestMaintenanceCommandsExposeSharedContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"assess", "release-hold", "verify-upgrade", "recover-retry", "release-regenerated", "compiler-versions", "snapshot-evidence", "inventory"} {
+	for _, name := range []string{"assess", "release-hold", "verify-upgrade", "recover-retry", "release-regenerated", "compiler-versions", "snapshot-evidence", "inventory", "pipeline-required"} {
 		found, _, err := command.Find([]string{name})
 		if err != nil || found.Name() != name {
 			t.Fatalf("missing %s", name)
@@ -194,5 +194,34 @@ func TestNativeSnapshotAcceptsLargeGitHubIDs(t *testing.T) {
 	}
 	if !strings.Contains(string(encoded), `"comment_id":7585488617`) {
 		t.Errorf("hold comment ID did not reach the result unchanged: %s", encoded)
+	}
+}
+
+func TestPipelineDispatchValidatesBeforeAuthentication(t *testing.T) {
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("CI_TOKEN", "")
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "invalid repository", args: []string{"--repository", "not-a-repository"}, want: "repository must be OWNER/REPO"},
+		{name: "head without number", args: []string{"--repository", "Azure/ARO-HCP", "--head", nativeHead}, want: "--head requires --number"},
+		{name: "number without head", args: []string{"--repository", "Azure/ARO-HCP", "--number", "42"}, want: "expected head"},
+		{name: "unknown kind", args: []string{"--repository", "Azure/ARO-HCP", "--kind", "human"}, want: "kind must be"},
+		{name: "short reason", args: []string{"--repository", "Azure/ARO-HCP", "--reason", "short"}, want: "--reason must be"},
+		{name: "command reason", args: []string{"--repository", "Azure/ARO-HCP", "--reason", "/approve the superseded proposal"}, want: "--reason must be"},
+		{name: "multiline reason", args: []string{"--repository", "Azure/ARO-HCP", "--reason", "A scheduling handoff is needed\n/test all"}, want: "--reason must be"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			command := newPipelineDispatchCommand()
+			command.SetArgs(test.args)
+			command.SetOut(&bytes.Buffer{})
+			command.SetErr(&bytes.Buffer{})
+			if err := command.Execute(); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("validation error=%v, want %q", err, test.want)
+			}
+		})
 	}
 }
