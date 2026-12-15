@@ -65,18 +65,21 @@ selectors in the [rule file](../backend/alerts/backend-prometheusRule.yaml) and 
 ### Troubleshooting a high backend queue
 
 1. Use the alert's `cluster` and `name` labels to select the affected queue.
+
    Check `backend_insecure_mock_managed_identities_enabled{namespace="aro-hcp"}`
-   for that cluster to determine whether the 15-minute or 90-minute window applies.
-   An absent metric uses the 15-minute window.
+     for that cluster to determine whether the 15-minute or 90-minute window applies.
+     An absent metric uses the 15-minute window.
 2. Inspect `workqueue_depth`, `workqueue_adds_total`, and `workqueue_retries_total`
+
    for the same queue and cluster. Compare queue growth with incoming work and
-   retries; a growing queue with repeated failures needs investigation even in
-   mock mode. The longer window only accommodates the expected 4.5 QPS limit.
+     retries; a growing queue with repeated failures needs investigation even in
+     mock mode. The longer window only accommodates the expected 4.5 QPS limit.
 3. Inspect the corresponding backend controller logs and cluster validation
+
    conditions for failed permission checks, authentication errors, or throttling.
-   Resolve the reported errors or reduce incoming work, then confirm queue depth
-   falls to 10 or below. Do not increase the CheckAccessV2 limiter to clear the
-   alert: its configured rate protects the ARM Permissions Manager request quota.
+     Resolve the reported errors or reduce incoming work, then confirm queue depth
+     falls to 10 or below. Do not increase the CheckAccessV2 limiter to clear the
+     alert: its configured rate protects the ARM Permissions Manager request quota.
 
 ## Writing an alert rule
 
@@ -91,10 +94,12 @@ the metric in its own PR first, separately from the alert rule.
 **Workflow:**
 
 1. **Metric PR** - Introduce the new metric and merge it. Wait for it to deploy to PROD and
+
    accumulate data (typically a day or more, depending on the signal).
 2. **Alert PR** - Once the metric is present in PROD, author your alert rule,
+
    verify it with [alert-tester](https://github.com/mmazur/alert-tester), and open a
-   separate PR.
+     separate PR.
 
 Keeping the metric and the alert in separate PRs ensures an untested alert is
 never deployed to production alongside the metric it depends on.
@@ -237,7 +242,9 @@ Add your rule file to the appropriate configuration in `observability/`:
 | Config file | Purpose | When to use |
 |---|---|---|
 | `observability/alerts-sl-services.yaml` | Service and platform alerts (SL queue) | Most alerts go here |
-| `observability/alerts-sre-hcps.yaml` | HCP namespace alerts (SRE queue) | Alerts specific to hosted control planes |
+| `observability/alerts-sl-hcps.yaml` | HCP namespace alerts (SL queue) | SL alerts using HCP metrics |
+| `observability/alerts-sre-services.yaml` | Deprecated SRE queue | Do not add alerts; this queue is being removed |
+| `observability/alerts-sre-hcps.yaml` | Deprecated SRE queue | Do not add alerts; this queue is being removed |
 | `observability/alerts-rp-services.yaml` | Resource provider alerts (RP queue) | RP-specific alerts |
 | `observability/alerts-rp-hcps.yaml` | HCP namespace alerts (RP queue) | RP-specific alerts using HCP metrics |
 | `observability/alerts-msft-services.yaml` | MSFT-filtered alerts (MSFT queue) | Subset of alerts for MSFT environments (uses `includedAlertsByGroup`) |
@@ -345,27 +352,28 @@ bring-up too -- and we will only know once a few more management clusters have b
 
 ### Design / Review
 
-A few questions that can help complete your design or guide a review:
+Here's a few questions that can help complete your design or guide a review:
 
 - Is everything covered?
   - All error cases?
-    - Is manual intervention required?
+    - Is manual intervention required in case of an error?
+      - What kind?
     - Can they be resolved by an automated mechanism, making an alert superfluous?
   - Do we have indicators for proper functioning?
     - Consider whether there are invariants you can check (e.g., at least one node up and at most 5).
-    - Unexpected alerts can fail the observability check in CI, so these invariants can help validate features during E2E runs.
-- In which workspace are the metrics (`hcps` vs. `services`)? Is this the right one? Are all metrics that need correlation in the same workspace?
-- Are the alerts suitable when there is no HCP in a management cluster? Do we need gating for deleting clusters?
+    - Alerts that occur during e2e tests can fail the observability check in CI. This is something you might be able to use for feature validation as well, in case it's difficult to test otherwise.
+- Can the rule query every input in the same workspace (`hcps` or `services`)? Check the [Prometheus remote-write relabeling](../observability/prometheus/deploy/templates/prometheus.yaml) and / or query each input in the target PROD data source before registering the rule.
+- Are the alerts producing no false positives when there is no HCP in a management cluster? Do we need gating for deleting clusters?
 - Can the alert be simplified any further? Can a human understand it?
 - Is the documentation concise, helpful — and actually required?
 
-### Prefer raw metrics for alert rules
+### Prefer raw metrics to recording rules
 
 As a rule of thumb, recording rules are not a good fit for alerts. You can still use them if there is a compelling reason, but be aware of the following trade-offs:
 
 - Recording rules are not cost-free "function calls" or "aliases" — they create additional time series that cache values.
 - That cache can lag behind live metrics, which can lead to stale values or missed/delayed firings when the recording rule and alert rule evaluate on different cycles.
-- Recording-rule queries run on a regular interval in addition to the alert queries, increasing overall query volume.
+- Recording rules add scheduled evaluations and writes. They can still reduce total query cost when several alerts reuse the same expensive expression.
 - With high cardinality, every output label combination becomes a stored time series, increasing storage usage.
 - Alerts rarely benefit from precomputation the way dashboards do: a slightly slower alert query (e.g., triggering a few seconds later) is usually acceptable, whereas dashboards rely on cached queries for interactive responsiveness.
 
@@ -377,53 +385,46 @@ As a rule of thumb, recording rules are not a good fit for alerts. You can still
 
 There are cases where metrics enter an error state as soon as a HostedCluster is deleted or its deletion process has started.
 
-> Example: When a Velero backup runs for a cluster that is already being decommissioned, it will eventually fail to connect to KAS (because it is already gone). This causes an error state reflected in the metrics that can trigger alerts. See [#7785](https://github.com/Azure/ARO-HCP/pull/7785).
+> Example: When a Velero backup runs for a cluster that is already being decommissioned, it can eventually fail to connect to KAS (because it is already gone). This can cause an error state reflected in the metrics that can trigger alerts. See [#7785](https://github.com/Azure/ARO-HCP/pull/7785).
 
 You can approach this by gating on `hostedClusterAPI_deletion_timestamp_seconds` (emitted in the HCP workspace), which has three states:
 
 1. `== 0` -> cluster exists and has not been marked for deletion
 2. `> 0` -> cluster exists, but has been marked for deletion
-3. No series → the HostedCluster may have been deleted, or its telemetry may be missing.
-
-Make sure the join labels match what your metric carries — the Velero backup examples below join `on (cluster, namespace)` because the PodMonitor rewrites `velero_hcp_*` metrics to the HostedCluster namespace, whereas other rules join `on (_id)` (e.g., `observability/recording-rules/ingress-availability-slo-recordingRule.yaml`). Note also that authored `PrometheusRule` expressions omit `region` in `by (...)` clauses because `tooling/prometheus-rules` injects it automatically during Bicep generation.
+3. No series → the HostedCluster has been deleted (or its telemetry is missing)
 
 #### Exclude HostedClusters marked for deletion
 
 ```promql
 (
-  time()
-  -
-  min by (cluster) (
-    max by (cluster, schedule) (
-      velero_hcp_backup_last_successful_timestamp{schedule=~".+-6-hourly"}
-      unless on (cluster, namespace)
-      max by (cluster, namespace) (hostedClusterAPI_deletion_timestamp_seconds > 0)
+  time() - min by (cluster, region) (
+    max by (cluster, schedule, region) (velero_hcp_backup_last_successful_timestamp{schedule=~".+-6-hourly"}
+    unless on (cluster, namespace) max by (
+      cluster, namespace, region) (hostedClusterAPI_deletion_timestamp_seconds > 0)
     )
   )
 ) > 13 * 3600
 ```
 
-- Excludes backup series for HostedClusters marked for deletion (`hostedClusterAPI_deletion_timestamp_seconds > 0`). Other HostedClusters can still trigger the alert.
+- Excludes backup series for HostedClusters marked for deletion. Other HostedClusters can still trigger the alert.
 - Possible disadvantage: once the cluster has been deleted and the timestamp metric disappears, the alert can still fire if the underlying condition persists.
 
-#### Require a HostedCluster that is not marked for deletion
+#### Exclude HostedClusters marked for deletion - and those not present
 
 ```promql
 (
-  time()
-  -
-  min by (cluster) (
-    max by (cluster, schedule) (
-      velero_hcp_backup_last_successful_timestamp{schedule=~".+-6-hourly"}
-      and on (cluster, namespace)
-      max by (cluster, namespace) (hostedClusterAPI_deletion_timestamp_seconds == 0)
+  time() - min by (cluster, region) (
+    max by (cluster, schedule, region) (velero_hcp_backup_last_successful_timestamp{schedule=~".+-6-hourly"}
+    and on (cluster, namespace) max by (
+      cluster, namespace, region) (hostedClusterAPI_deletion_timestamp_seconds == 0)
     )
   )
 ) > 13 * 3600
 ```
 
-- Excludes backup series without a matching zero-valued deletion timestamp, including series from HostedClusters that are being deleted or are already gone.
-- Missing telemetry can also suppress the alert. Add a watchdog for the gate metric. For example, `userJourneyBackupDeletionGaugeAbsent` in [observability/alerts/backup-slo-hcp-prometheusRule.yaml](../observability/alerts/backup-slo-hcp-prometheusRule.yaml) detects when a management cluster reports Velero schedules and HostedCluster availability but no deletion timestamp series. It does not detect missing series for individual HostedClusters.
+- Excludes backup series for HostedClusters marked for deletion or already deleted / not present 
+- Possible disadvantage: Missing telemetry can also suppress the alert.
+  - Add a watchdog for the gate metric. For example, `userJourneyBackupDeletionGaugeAbsent` in [observability/alerts/backup-slo-hcp-prometheusRule.yaml](../observability/alerts/backup-slo-hcp-prometheusRule.yaml) detects when a management cluster reports Velero schedules and HostedCluster availability but no deletion timestamp series. 
 
 ## Merge gate
 
