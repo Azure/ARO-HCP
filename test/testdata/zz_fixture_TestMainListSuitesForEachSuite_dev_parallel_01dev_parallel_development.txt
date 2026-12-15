@@ -1,4 +1,5 @@
 Customer should upgrade control plane minor version when pods cannot be created from 5.0 minor to 5.1 minor
+Engineering should report alerts that are new since a control plane upgrade
 Customer should be able to rotate KMS key for a cluster with version >= 4.22
 Customer should create a cluster with private KAS and successfully scale nodepool replicas
 Customer should upgrade control plane minor version when pods cannot be created from 4.22 minor to 4.23 minor
