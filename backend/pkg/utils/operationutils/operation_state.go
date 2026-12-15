@@ -140,14 +140,26 @@ var provisioningStatePriority = map[coreapi.ProvisioningState]int{
 //
 // The tiers below are ordered by how close a source sits to a root cause:
 //
-//  1. Admission and placement gates. If one of these is unsatisfied, nothing
-//     downstream can start, so it is always the whole story.
+//  1. Gates that must clear before provisioning can even be attempted:
+//     admission, placement, and the preconditions the Cluster Service create
+//     controller enforces before it will POST (see SyncOnce in
+//     backend/pkg/controllers/cluster/creation/cluster_cluster_service_create_controller.go).
+//     While one of these is unsatisfied nothing downstream can start, so it is
+//     always the whole story. Critically, Cluster Service is never called at
+//     all, so clusterServiceClusterStatus reports "cluster service has not been
+//     successfully created" — a consequence that would bury the real blocker if
+//     it sorted first.
 //  2. The external systems that do the provisioning work, Cluster Service
 //     before HyperShift because CS provisioning precedes HyperShift
 //     convergence. CS state is also what tells a reader whether HyperShift is
 //     even worth looking at yet.
 //  3. Work that the above drive but that can independently lag or fail, so it
-//     is worth reporting but is rarely the first thing to check.
+//     is worth reporting but is rarely the first thing to check. Note that
+//     roleAssignments belongs here and not in tier 1: it reports on the
+//     cluster's own role assignments, which are not a Cluster Service creation
+//     precondition. The similarly named mock-FPA precondition in that
+//     controller reads a separate DeploymentStackDesire and has no status
+//     source of its own.
 //  4. State mirrored from a healthy control plane. These are pure consequences:
 //     they cannot be satisfied before the tiers above are, and on their own
 //     they say nothing about what went wrong.
@@ -155,12 +167,13 @@ var provisioningStatePriority = map[coreapi.ProvisioningState]int{
 // Sources absent from this list sort after every listed source. Adding a source
 // without ranking it is therefore safe, but prefer to place it.
 var sourceDiagnosticOrder = []string{
-	// 1. admission and placement gates
+	// 1. gates that block provisioning from starting, in pipeline order
 	"clusterValidation",
 	"diskEncryptionSetPermissionsValidation",
+	"placement",
 	"controlPlaneDesiredVersionResolution",
 	"nodePoolDesiredVersionResolution",
-	"placement",
+	"dataPlaneOIDCFederation",
 
 	// 2. the provisioning systems themselves
 	"clusterServiceClusterStatus",
@@ -179,7 +192,6 @@ var sourceDiagnosticOrder = []string{
 
 	// 3. driven by the above, but can lag independently
 	"roleAssignments",
-	"dataPlaneOIDCFederation",
 	"descendantResources",
 	"resourceTeardown",
 

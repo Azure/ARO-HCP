@@ -163,6 +163,32 @@ func TestSummarizeOperationStatesLeadsWithTheBlocker(t *testing.T) {
 		got.Message)
 }
 
+// TestSummarizeOperationStatesLeadsWithACreationPrecondition covers the case
+// where a Cluster Service creation precondition is the blocker. The create
+// controller refuses to POST until data-plane OIDC federation is ensured, so
+// Cluster Service is never called and reports that it has not been created.
+// That is a consequence of the stalled precondition, and must not outrank it.
+func TestSummarizeOperationStatesLeadsWithACreationPrecondition(t *testing.T) {
+	t.Parallel()
+
+	states := []*OperationState{
+		NewOperationState(coreapi.ProvisioningStateProvisioning, ".api.url is empty").WithSource("cosmosCluster"),
+		NewOperationState(coreapi.ProvisioningStateProvisioning, "hosted cluster state not cached yet").WithSource("hypershiftHostedCluster"),
+		NewOperationState(coreapi.ProvisioningStateProvisioning, "cluster service has not been successfully created").WithSource("clusterServiceClusterStatus"),
+		NewOperationState(coreapi.ProvisioningStateProvisioning, "data-plane OIDC federation not yet ensured for 1 operator(s): ingress (/subscriptions/x)").WithSource("dataPlaneOIDCFederation"),
+	}
+
+	got, err := SummarizeOperationStates(states)
+	assert.NoError(t, err)
+	assert.NotNil(t, got)
+	assert.Equal(t,
+		"[dataPlaneOIDCFederation] data-plane OIDC federation not yet ensured for 1 operator(s): ingress (/subscriptions/x); "+
+			"[clusterServiceClusterStatus] cluster service has not been successfully created; "+
+			"[hypershiftHostedCluster] hosted cluster state not cached yet; "+
+			"[cosmosCluster] .api.url is empty",
+		got.Message)
+}
+
 func TestCompareOperationStateDiagnosticRank(t *testing.T) {
 	t.Parallel()
 
@@ -187,6 +213,22 @@ func TestCompareOperationStateDiagnosticRank(t *testing.T) {
 			lhs:      provisioning("clusterValidation", "zzz"),
 			rhs:      provisioning("clusterServiceClusterStatus", "aaa"),
 			expected: -1,
+		},
+		{
+			// The create controller will not call Cluster Service until OIDC
+			// federation is ensured, so CS reporting "not created" is downstream.
+			name:     "a Cluster Service creation precondition outranks Cluster Service itself",
+			lhs:      provisioning("dataPlaneOIDCFederation", "zzz"),
+			rhs:      provisioning("clusterServiceClusterStatus", "aaa"),
+			expected: -1,
+		},
+		{
+			// roleAssignments is not a creation precondition; the mock-FPA
+			// precondition is a different concern with no status source.
+			name:     "cluster role assignments stay below the provisioning systems",
+			lhs:      provisioning("roleAssignments", "aaa"),
+			rhs:      provisioning("clusterServiceClusterStatus", "zzz"),
+			expected: 1,
 		},
 		{
 			name:     "Cluster Service is reported before HyperShift",
