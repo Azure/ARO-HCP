@@ -220,21 +220,26 @@ var _ = Describe("Customer", func() {
 			Expect(err).NotTo(HaveOccurred(), "failed to trigger eus upgrade of cluster %q to %s", clusterName, targetMinor)
 
 			By("verifying the control plane completed the bridge minor before reaching the target")
-			convergenceStart := time.Now()
-			var convergenceErr error
-			defer func() {
-				tc.RecordTestOperation(timing.KindConvergence, "Verify eus stepwise control plane converged", convergenceStart, time.Now(), convergenceErr)
+			// Scope the timer and the control-plane polling loop together in an IIFE: the deferred
+			// RecordTestOperation fires when the loop finishes (or fails), so the recorded convergence
+			// span ends before the node-pool upgrade below rather than at spec exit.
+			func() {
+				convergenceStart := time.Now()
+				var convergenceErr error
+				defer func() {
+					tc.RecordTestOperation(timing.KindConvergence, "Verify eus stepwise control plane converged", convergenceStart, time.Now(), convergenceErr)
+				}()
+				Eventually(func() error {
+					convergenceErr = verifiers.VerifyHCPCluster(ctx, adminRESTConfig,
+						verifiers.VerifyKubeAPIServerServerVersionUpgraded(preUpgradeKubeAPIServerVersion),
+						verifiers.VerifyHostedControlPlaneYStreamUpgrade(installMinor, targetMinor),
+						verifiers.VerifyControlPlaneSteppedThroughMinor(bridgeMinor),
+						// Require the target rollout to complete before the node-pool upgrade: minor presence
+						// and a kube-apiserver change only prove the rollout started.
+						verifiers.VerifyControlPlaneMinorCompleted(targetMinor))
+					return convergenceErr
+				}, framework.HCPClusterVersionUpgradeTimeout, 2*time.Minute).Should(Succeed())
 			}()
-			Eventually(func() error {
-				convergenceErr = verifiers.VerifyHCPCluster(ctx, adminRESTConfig,
-					verifiers.VerifyKubeAPIServerServerVersionUpgraded(preUpgradeKubeAPIServerVersion),
-					verifiers.VerifyHostedControlPlaneYStreamUpgrade(installMinor, targetMinor),
-					verifiers.VerifyControlPlaneSteppedThroughMinor(bridgeMinor),
-					// Require the target rollout to complete before the node-pool upgrade: minor presence
-					// and a kube-apiserver change only prove the rollout started.
-					verifiers.VerifyControlPlaneMinorCompleted(targetMinor))
-				return convergenceErr
-			}, framework.HCPClusterVersionUpgradeTimeout, 2*time.Minute).Should(Succeed())
 
 			By("confirming the channel group stayed eus across the upgrade")
 			clusterResp, err := hcpClient.Get(ctx, *resourceGroup.Name, clusterName, nil)

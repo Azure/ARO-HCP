@@ -31,6 +31,7 @@ import (
 	clusterversion "github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/version"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
 	"github.com/Azure/ARO-HCP/internal/admission"
+	"github.com/Azure/ARO-HCP/internal/cpoutofband"
 	"github.com/Azure/ARO-HCP/internal/database/informers/coreinformers"
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
 	"github.com/Azure/ARO-HCP/internal/database/listers/fleetlisters"
@@ -149,7 +150,7 @@ func (c *minorUpgradeNormalClusterDesiredVersionSyncer) SyncOnce(ctx context.Con
 	}
 	best := *effectiveExactVersion(&rollout.Spec)
 	bestIsPin := apihelpers.HasActiveControlPlaneRolloutPin(&rollout.Spec)
-	target, err := c.stepTarget(ctx, cluster, serviceProviderCluster, yStreamChannel, best, bestIsPin)
+	target, err := c.stepTarget(ctx, cluster, serviceProviderCluster, yStreamChannel, best, bestIsPin, rollout.Spec.BestExactVersion)
 	if err != nil {
 		return utils.TrackError(err)
 	}
@@ -182,8 +183,10 @@ func (c *minorUpgradeNormalClusterDesiredVersionSyncer) SyncOnce(ctx context.Con
 // the target: the control plane can only upgrade to a direct successor of its current version, so a
 // 4.20 -> 4.22 EUS upgrade is walked 4.20.48 -> 4.20.49 -> 4.21.45 -> 4.22.25 one hop at a time. The
 // destination is the rollout best version when it is an authoritative pin (held if unreachable), else
-// the release in the requested minor reachable from where the control plane currently sits.
-func (c *minorUpgradeNormalClusterDesiredVersionSyncer) stepTarget(ctx context.Context, cluster *coreapi.Cluster, serviceProviderCluster *coreapi.ServiceProviderCluster, yStreamChannel string, best semver.Version, bestIsPin bool) (semver.Version, error) {
+// the release in the requested minor reachable from where the control plane currently sits. recognizedBest
+// is the channel's graph-derived best (rollout Spec.BestExactVersion), used to plan the bridge when the
+// authoritative pin is an out-of-band build absent from Cincinnati.
+func (c *minorUpgradeNormalClusterDesiredVersionSyncer) stepTarget(ctx context.Context, cluster *coreapi.Cluster, serviceProviderCluster *coreapi.ServiceProviderCluster, yStreamChannel string, best semver.Version, bestIsPin bool, recognizedBest *semver.Version) (semver.Version, error) {
 	if cluster.CustomerProperties.Version.ChannelGroup != clusterversion.EUSChannelGroup {
 		return best, nil
 	}
@@ -235,7 +238,22 @@ func (c *minorUpgradeNormalClusterDesiredVersionSyncer) stepTarget(ctx context.C
 		}
 		return *highest, nil
 	}
-	next, err := c.bridgeSelector.NextStepVersionForChannel(ctx, yStreamChannel, *highest, best, bestIsPin)
+	// An authoritative pin that is an out-of-band build (e.g. 4.22.24-assembly.art...) is absent from
+	// Cincinnati, so it cannot be a graph destination for the bridge walk. Plan the bridge toward the
+	// channel's recognized graph best in the pin's minor instead; the handoff to the exact out-of-band
+	// pin happens once the control plane reaches the requested minor (handled above where
+	// requested.Minor <= highest.Minor returns best). Hold if no recognized release is available yet.
+	destination, destinationIsPin := best, bestIsPin
+	if bestIsPin && cpoutofband.IsOutOfBandControlPlaneVersion(best.String()) {
+		if recognizedBest == nil || cpoutofband.IsOutOfBandControlPlaneVersion(recognizedBest.String()) {
+			if currentDesired != nil {
+				return *currentDesired, nil
+			}
+			return *highest, nil
+		}
+		destination, destinationIsPin = *recognizedBest, false
+	}
+	next, err := c.bridgeSelector.NextStepVersionForChannel(ctx, yStreamChannel, *highest, destination, destinationIsPin)
 	if err != nil {
 		return semver.Version{}, fmt.Errorf("failed to select next eus step for channel %q stepping from %s to %s: %w", yStreamChannel, highest, requested, err)
 	}
@@ -250,10 +268,12 @@ func (c *minorUpgradeNormalClusterDesiredVersionSyncer) stepTarget(ctx context.C
 	return *next, nil
 }
 
-// recognizedSameMinorBest returns the rollout's effective exact version for the channel of current's own
-// minor (e.g. eus-4.20 for a 4.20.z build): a recognized Cincinnati release used as a transition target
-// when the control plane sits on an out-of-band build. Returns nil when that channel's rollout or best
-// version is not available yet.
+// recognizedSameMinorBest returns a recognized Cincinnati release in the channel of current's own minor
+// (e.g. eus-4.20 for a 4.20.z build), used as a transition target when the control plane sits on an
+// out-of-band build. The transition target must itself be recognized, so an active channel pin that is
+// an out-of-band build is skipped in favor of the graph-derived best; only a non-out-of-band channel pin
+// is honored. This mirrors internal/cpoutofband/helpers.channelBestExactVersion. Returns nil when that
+// channel's rollout or best version is not available yet.
 func (c *minorUpgradeNormalClusterDesiredVersionSyncer) recognizedSameMinorBest(ctx context.Context, channelGroup string, current semver.Version) (*semver.Version, error) {
 	channel := yStreamChannel(channelGroup, minorString(current))
 	rollout, err := c.rolloutLister.Get(ctx, channel)
@@ -263,7 +283,12 @@ func (c *minorUpgradeNormalClusterDesiredVersionSyncer) recognizedSameMinorBest(
 	if err != nil {
 		return nil, fmt.Errorf("failed to get rollout %q for same-minor transition: %w", channel, err)
 	}
-	return effectiveExactVersion(&rollout.Spec), nil
+	if apihelpers.HasActiveControlPlaneRolloutPin(&rollout.Spec) &&
+		rollout.Spec.PinnedVersion.ExactVersion != nil &&
+		!cpoutofband.IsOutOfBandControlPlaneVersion(rollout.Spec.PinnedVersion.ExactVersion.String()) {
+		return rollout.Spec.PinnedVersion.ExactVersion, nil
+	}
+	return rollout.Spec.BestExactVersion, nil
 }
 
 // validateNodePoolSkew rechecks both requested and observed node-pool versions

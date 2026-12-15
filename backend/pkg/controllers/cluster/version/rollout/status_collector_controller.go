@@ -173,7 +173,9 @@ func (c *statusCollectorSyncer) SyncOnce(ctx context.Context, key controllerutil
 	if err != nil {
 		return utils.TrackError(err)
 	}
-	matchedServiceProviderClusters, err := filterServiceProviderClustersForChannel(ctx, clusters, serviceProviderClusters, key.YStreamChannel)
+	// Status counts use the full accounting membership, including EUS clusters still
+	// owned by the minor-upgrade controller, so a stalled bridge trips the failure budget.
+	matchedServiceProviderClusters, _, err := filterServiceProviderClustersForChannel(ctx, clusters, serviceProviderClusters, key.YStreamChannel)
 	if err != nil {
 		return utils.TrackError(err)
 	}

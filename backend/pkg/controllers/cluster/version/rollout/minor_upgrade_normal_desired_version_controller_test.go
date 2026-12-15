@@ -86,6 +86,7 @@ func TestMinorUpgradeNormalDesiredVersionEUSStepwise(t *testing.T) {
 		nextErr       bool
 		rolloutPin    string
 		sameMinorBest string
+		sameMinorPin  string
 		want          string
 		errorContains string
 		wantCalls     int
@@ -106,6 +107,15 @@ func TestMinorUpgradeNormalDesiredVersionEUSStepwise(t *testing.T) {
 		// control plane to a recognized same-minor release (eus-4.20 best 4.20.49) before walking the
 		// graph, so the graph selector is not queried with an unrecognized start node.
 		{name: "eus out-of-band build transitions to recognized same-minor release", channelGroup: "eus", requested: "4.22", desired: "4.20.48-assembly.art2026120101", active: []coreapi.ServiceProviderClusterActiveVersion{completed("4.20.48-assembly.art2026120101")}, sameMinorBest: "4.20.49", nextVersion: v("4.21.45"), want: "4.20.49", wantCalls: 0},
+		// Regression (comment 2): the source same-minor channel still has an active out-of-band pin equal to
+		// the build the cluster is trying to leave. effectiveExactVersion would hand that same build back and
+		// stall; the transition must skip the out-of-band pin and use the recognized graph best (4.20.49).
+		{name: "eus out-of-band build ignores out-of-band same-minor pin and uses recognized best", channelGroup: "eus", requested: "4.22", desired: "4.20.48-assembly.art2026120101", active: []coreapi.ServiceProviderClusterActiveVersion{completed("4.20.48-assembly.art2026120101")}, sameMinorBest: "4.20.49", sameMinorPin: "4.20.48-assembly.art2026120101", nextVersion: v("4.21.45"), want: "4.20.49", wantCalls: 0},
+		// Regression (comment 3): an out-of-band channel pin (absent from Cincinnati) cannot be a graph
+		// destination. The bridge is planned toward the recognized graph best (4.22.8), so the selector is
+		// called with isPin=false; the exact out-of-band pin is handed off once the control plane reaches the
+		// requested minor.
+		{name: "eus out-of-band rollout pin plans bridge toward recognized best", channelGroup: "eus", requested: "4.22", desired: "4.20.48", active: []coreapi.ServiceProviderClusterActiveVersion{completed("4.20.48")}, rolloutPin: "4.22.24-assembly.art2026120101", nextVersion: v("4.20.49"), want: "4.20.49", wantCalls: 1, wantIsPin: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -123,7 +133,11 @@ func TestMinorUpgradeNormalDesiredVersionEUSStepwise(t *testing.T) {
 			}
 			rollouts := []*fleetapi.ControlPlaneVersionRollout{rollout}
 			if tc.sameMinorBest != "" {
-				rollouts = append(rollouts, newTestRollout(tc.channelGroup+"-4.20", v(tc.sameMinorBest), fleetapi.ControlPlaneVersionRolloutStatus{}))
+				sameMinorRollout := newTestRollout(tc.channelGroup+"-4.20", v(tc.sameMinorBest), fleetapi.ControlPlaneVersionRolloutStatus{})
+				if tc.sameMinorPin != "" {
+					sameMinorRollout.Spec.PinnedVersion.ExactVersion = v(tc.sameMinorPin)
+				}
+				rollouts = append(rollouts, sameMinorRollout)
 			}
 			_, rolloutLister := newTestRolloutStore(t, rollouts...)
 			fake := &fakeBridgeVersionSelector{version: tc.nextVersion}

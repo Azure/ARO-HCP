@@ -659,6 +659,97 @@ func TestVersionPinHandler_RejectsNonObjectAndTrailingJSON(t *testing.T) {
 	}
 }
 
+// TestVersionPinHandler_RejectsEUSBridgeSkip verifies that a per-cluster pin which would skip the EUS
+// bridge minor from the observed completed control plane is rejected (the forced-version controller
+// assigns the pin directly without bridge sequencing), while a pin within one minor, a same-minor pin,
+// and a pin on a cluster with no completed observation are all allowed.
+func TestVersionPinHandler_RejectsEUSBridgeSkip(t *testing.T) {
+	completed := func(version string) coreapi.ServiceProviderClusterActiveVersion {
+		return coreapi.ServiceProviderClusterActiveVersion{Version: ptr.To(semver.MustParse(version)), State: configv1.CompletedUpdate}
+	}
+	tests := []struct {
+		name          string
+		channelGroup  string
+		clusterLine   string
+		target        string
+		active        []coreapi.ServiceProviderClusterActiveVersion
+		expectedError string
+	}{
+		{
+			name:          "eus pin two minors above completed control plane is rejected",
+			channelGroup:  metadataapi.ChannelGroupEus,
+			clusterLine:   "4.22",
+			target:        "4.22.5",
+			active:        []coreapi.ServiceProviderClusterActiveVersion{completed("4.20.48")},
+			expectedError: "cannot skip a minor",
+		},
+		{
+			name:         "eus pin one minor above completed control plane is allowed",
+			channelGroup: metadataapi.ChannelGroupEus,
+			clusterLine:  "4.22",
+			target:       "4.22.5",
+			active:       []coreapi.ServiceProviderClusterActiveVersion{completed("4.21.45")},
+		},
+		{
+			name:         "eus same-minor pin is allowed",
+			channelGroup: metadataapi.ChannelGroupEus,
+			clusterLine:  "4.22",
+			target:       "4.22.5",
+			active:       []coreapi.ServiceProviderClusterActiveVersion{completed("4.22.1")},
+		},
+		{
+			name:         "eus pin without a completed observation is allowed",
+			channelGroup: metadataapi.ChannelGroupEus,
+			clusterLine:  "4.22",
+			target:       "4.22.5",
+			active:       nil,
+		},
+		{
+			name:         "non-eus two-minor pin is not bridge-checked",
+			channelGroup: "stable",
+			clusterLine:  "4.22",
+			target:       "4.22.5",
+			active:       []coreapi.ServiceProviderClusterActiveVersion{completed("4.20.48")},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
+			ctx = utils.ContextWithResourceID(ctx, metadataapi.Must(azcorearm.ParseResourceID(coreapitesting.TestClusterResourceID)))
+			resourceID, err := utils.ResourceIDFromContext(ctx)
+			require.NoError(t, err)
+			db := corecosmosstoragetesting.NewMockResourcesDBClient()
+			seedHCPCluster(ctx, t, db, resourceID, tt.clusterLine, tt.channelGroup)
+			storage := db.ServiceProviderClusters(resourceID.SubscriptionID, resourceID.ResourceGroupName, resourceID.Name)
+			provider, err := corecosmosstorage.GetOrCreateServiceProviderCluster(ctx, db, resourceID)
+			require.NoError(t, err)
+			provider.Status.ControlPlaneVersion.ActiveVersions = tt.active
+			_, err = storage.Replace(ctx, provider, nil)
+			require.NoError(t, err)
+
+			body := fmt.Sprintf(`{"exactVersion":%q}`, tt.target)
+			recorder := httptest.NewRecorder()
+			err = NewHCPVersionPinHandler(db).ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/controlplaneversionpin", strings.NewReader(body)).WithContext(ctx))
+			if len(tt.expectedError) > 0 {
+				var cloudErr *coreapi.CloudError
+				require.ErrorAs(t, err, &cloudErr)
+				require.Equal(t, http.StatusBadRequest, cloudErr.StatusCode)
+				require.ErrorContains(t, err, tt.expectedError)
+				after, readErr := storage.Get(ctx, coreapi.ServiceProviderClusterResourceName)
+				require.NoError(t, readErr)
+				require.Empty(t, after.Spec.PinnedVersion, "rejected pin must not be persisted")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, recorder.Code)
+			after, err := storage.Get(ctx, coreapi.ServiceProviderClusterResourceName)
+			require.NoError(t, err)
+			require.NotNil(t, after.Spec.PinnedVersion.ExactVersion)
+			require.Equal(t, tt.target, after.Spec.PinnedVersion.ExactVersion.String())
+		})
+	}
+}
+
 func TestVersionPinHandler_ValidatesTargetAgainstHistory(t *testing.T) {
 	completed := func(version string) hsv1beta1.ControlPlaneUpdateHistory {
 		return hsv1beta1.ControlPlaneUpdateHistory{Version: version, State: configv1.CompletedUpdate}

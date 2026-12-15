@@ -269,3 +269,83 @@ func TestSelectNextStepVersionMixedMinor(t *testing.T) {
 		t.Errorf("expected bridge 4.21.45, got %q", bridge.Version)
 	}
 }
+
+// TestSelectNextStepVersionRejectsMinorSkippingEdge verifies that when the graph offers both the
+// stepwise bridge path (4.20.9 -> 4.21.6 -> 4.22.8) and a direct minor-skipping edge (4.20.9 -> 4.22.8),
+// the next step is the bridge rather than the direct jump: the control plane must step through 4.21.
+func TestSelectNextStepVersionRejectsMinorSkippingEdge(t *testing.T) {
+	bridged := edgeGraph(
+		[]string{"4.20.9", "4.21.6", "4.22.8"},
+		[][2]string{
+			{"4.20.9", "4.21.6"},
+			{"4.21.6", "4.22.8"},
+			{"4.20.9", "4.22.8"},
+		},
+	)
+	roundTripper := func(_ *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: jsonBody(bridged)}, nil
+	}
+
+	step, err := SelectNextStepVersion(context.Background(), roundTripper, nil, "eus-4.22",
+		mustParse(t, "4.20.9"), mustParse(t, "4.22.8"), false, 0)
+	if err != nil {
+		t.Fatalf("unexpected error selecting next step: %v", err)
+	}
+	if step.Version != "4.21.6" {
+		t.Errorf("expected first step 4.21.6 (bridge), got %q; the direct 4.20.9 -> 4.22.8 edge must not be used", step.Version)
+	}
+}
+
+// TestSelectNextStepVersionHoldsWithoutBridgePath verifies that when the only route to the target minor
+// is a minor-skipping edge (4.20.9 -> 4.22.8 with no 4.21 bridge), the upgrade is held rather than
+// taking the skip.
+func TestSelectNextStepVersionHoldsWithoutBridgePath(t *testing.T) {
+	skipOnly := edgeGraph(
+		[]string{"4.20.9", "4.22.8"},
+		[][2]string{
+			{"4.20.9", "4.22.8"},
+		},
+	)
+	roundTripper := func(_ *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: jsonBody(skipOnly)}, nil
+	}
+
+	if _, err := SelectNextStepVersion(context.Background(), roundTripper, nil, "eus-4.22",
+		mustParse(t, "4.20.9"), mustParse(t, "4.22.8"), false, 0); err == nil {
+		t.Errorf("expected error (hold) when the only route to 4.22 skips minor 4.21")
+	}
+}
+
+// TestSelectNextStepVersionHonorsConfiguredMinimum verifies that the unpinned destination is never below
+// the configured minimum (the rollout target, already floored by the SRE minimum): with reachable 4.22.8,
+// 4.22.6 and 4.22.4 and a minimum of 4.22.8, an offset must not drop below 4.22.8.
+func TestSelectNextStepVersionHonorsConfiguredMinimum(t *testing.T) {
+	g := edgeGraph(
+		[]string{"4.21.45", "4.22.4", "4.22.6", "4.22.8"},
+		[][2]string{
+			{"4.21.45", "4.22.4"},
+			{"4.21.45", "4.22.6"},
+			{"4.21.45", "4.22.8"},
+		},
+	)
+	roundTripper := func(_ *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: jsonBody(g)}, nil
+	}
+
+	// Offset 1 would select 4.22.6 from the full reachable set, which is below the minimum 4.22.8; the
+	// minimum filter collapses the set to {4.22.8}, so the single hop targets 4.22.8.
+	step, err := SelectNextStepVersion(context.Background(), roundTripper, nil, "eus-4.22",
+		mustParse(t, "4.21.45"), mustParse(t, "4.22.8"), false, 1)
+	if err != nil {
+		t.Fatalf("unexpected error selecting next step: %v", err)
+	}
+	if step.Version != "4.22.8" {
+		t.Errorf("expected destination 4.22.8 (configured minimum), got %q", step.Version)
+	}
+
+	// No reachable 4.22 release satisfies a minimum of 4.22.10, so the upgrade holds.
+	if _, err := SelectNextStepVersion(context.Background(), roundTripper, nil, "eus-4.22",
+		mustParse(t, "4.21.45"), mustParse(t, "4.22.10"), false, 0); err == nil {
+		t.Errorf("expected error (hold) when no reachable destination satisfies the minimum 4.22.10")
+	}
+}

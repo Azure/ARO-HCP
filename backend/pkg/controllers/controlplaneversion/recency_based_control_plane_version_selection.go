@@ -120,9 +120,13 @@ func SelectNextStepVersion(ctx context.Context, roundTripper RoundTrip, updateSe
 	destination := targetVersion
 	if !targetIsPin {
 		targetMinor := semver.Version{Major: targetVersion.Major, Minor: targetVersion.Minor}
-		reachable := reachableReleasesInMinor(parsedGraph, currentVersion, targetMinor)
+		// targetVersion is the rollout best, already floored by the SRE minimum in the best-version
+		// controller, so it is the minimum acceptable destination. Keep only reachable releases at or
+		// above it; an offset into the full set could otherwise pick an older release below the minimum,
+		// and once desired reaches that minor the minor-upgrade controller stops correcting it.
+		reachable := releasesAtLeast(reachableReleasesInMinor(parsedGraph, currentVersion, targetMinor), targetVersion)
 		if len(reachable) == 0 {
-			return nil, fmt.Errorf("%w: no %d.%d release in %s is reachable from %s", ErrNoReleasesInChannel, targetMinor.Major, targetMinor.Minor, updateService, currentVersion)
+			return nil, fmt.Errorf("%w: no %d.%d release in %s reachable from %s satisfies minimum %s", ErrNoReleasesInChannel, targetMinor.Major, targetMinor.Minor, updateService, currentVersion, targetVersion)
 		}
 		if int(offset) >= len(reachable) {
 			offset = uint(len(reachable) - 1)
@@ -191,7 +195,7 @@ func nextHopTowardTarget(parsedGraph graph, parsed []*semver.Version, currentVer
 }
 
 // buildForwardAdjacency builds the forward adjacency list (node index -> successor indices) from the
-// graph's edges, skipping malformed or out-of-range edges.
+// graph's edges, skipping malformed, out-of-range, or minor-skipping edges.
 func buildForwardAdjacency(parsedGraph graph, parsed []*semver.Version) map[int][]int {
 	adjacency := make(map[int][]int)
 	for _, edge := range parsedGraph.Edges {
@@ -202,9 +206,24 @@ func buildForwardAdjacency(parsedGraph graph, parsed []*semver.Version) map[int]
 		if from < 0 || from >= len(parsed) || to < 0 || to >= len(parsed) {
 			continue
 		}
+		if isMinorSkippingEdge(parsed[from], parsed[to]) {
+			continue
+		}
 		adjacency[from] = append(adjacency[from], to)
 	}
 	return adjacency
+}
+
+// isMinorSkippingEdge reports whether an upgrade edge from->to advances more than one minor within the
+// same major, skipping a control-plane minor (e.g. 4.20 -> 4.22 skipping 4.21). The control plane can
+// only move one minor at a time, so such edges must never be traversed when computing reachability or
+// the next step; honoring them would let a graph with both a stepwise path and a direct jump bypass the
+// required bridge. Edges with an unparsed endpoint are left for the caller's existing handling.
+func isMinorSkippingEdge(from, to *semver.Version) bool {
+	if from == nil || to == nil {
+		return false
+	}
+	return from.Major == to.Major && to.Minor > from.Minor+1
 }
 
 // parseNodeVersions parses every node's version, leaving a nil entry for versions that do not parse.
@@ -254,6 +273,9 @@ func backwardReachableToMinor(parsedGraph graph, parsed []*semver.Version, minor
 		}
 		from, to := edge[0], edge[1]
 		if from < 0 || from >= len(parsed) || to < 0 || to >= len(parsed) {
+			continue
+		}
+		if isMinorSkippingEdge(parsed[from], parsed[to]) {
 			continue
 		}
 		reverseAdjacency[to] = append(reverseAdjacency[to], from)
@@ -331,6 +353,22 @@ func reachableReleasesInMinor(parsedGraph graph, currentVersion, targetMinor sem
 	return releasesForNodes(parsedGraph, parsed, targetMinor, currentVersion, func(i int) bool {
 		return reachableFromCurrent[i]
 	})
+}
+
+// releasesAtLeast returns only the releases whose version is greater than or equal to minimum,
+// preserving input order. Releases whose version does not parse are skipped.
+func releasesAtLeast(releases []configv1.Release, minimum semver.Version) []configv1.Release {
+	matchingReleases := make([]configv1.Release, 0, len(releases))
+	for _, release := range releases {
+		releaseVersion, err := semver.ParseTolerant(release.Version)
+		if err != nil {
+			continue
+		}
+		if releaseVersion.GTE(minimum) {
+			matchingReleases = append(matchingReleases, release)
+		}
+	}
+	return matchingReleases
 }
 
 // filterReleasesToMinor returns only the releases whose major.minor matches targetMinor's major.minor.

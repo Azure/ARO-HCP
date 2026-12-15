@@ -267,7 +267,10 @@ func (c *zStreamProgressiveDesiredVersionRolloutSyncer) SyncOnce(ctx context.Con
 			return nil
 		}
 	}
-	serviceProviderClusters, err := serviceProviderClustersForChannel(ctx, c.serviceProviderClusterLister, c.clusterLister, key.YStreamChannel)
+	// serviceProviderClusters is the full accounting membership (counts, totals, failure budget);
+	// assignableClusters excludes EUS clusters still owned by the minor-upgrade controller mid-bridge,
+	// which must not be handed to progressive z-stream assignment.
+	serviceProviderClusters, assignableClusters, err := serviceProviderClustersForChannel(ctx, c.serviceProviderClusterLister, c.clusterLister, key.YStreamChannel)
 	if err != nil {
 		return utils.TrackError(err)
 	}
@@ -290,7 +293,7 @@ func (c *zStreamProgressiveDesiredVersionRolloutSyncer) SyncOnce(ctx context.Con
 	logger.Info("Loaded rollout membership and overrides", "channelMemberCount", len(serviceProviderClusters), "experimentalOverrideCount", len(clustersWithExperimentalAssignment))
 	var eligible []*coreapi.ServiceProviderCluster
 	if effectiveExactVersion(&rollout.Spec) != nil {
-		eligible = eligibleClusters(serviceProviderClusters, *effectiveExactVersion(&rollout.Spec), apihelpers.HasActiveControlPlaneRolloutPin(&rollout.Spec), clustersWithExperimentalAssignment)
+		eligible = eligibleClusters(assignableClusters, *effectiveExactVersion(&rollout.Spec), apihelpers.HasActiveControlPlaneRolloutPin(&rollout.Spec), clustersWithExperimentalAssignment)
 	}
 
 	eligibleSet := make(map[*coreapi.ServiceProviderCluster]bool, len(eligible))

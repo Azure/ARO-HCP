@@ -16,6 +16,7 @@ package rollout
 
 import (
 	"context"
+	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -23,6 +24,17 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 )
+
+// sortedNames returns the ServiceProviderCluster names sorted, so assertions do not depend on the
+// membership iteration order.
+func sortedNames(clusters []*coreapi.ServiceProviderCluster) []string {
+	names := make([]string, 0, len(clusters))
+	for _, c := range clusters {
+		names = append(names, serviceProviderClusterName(c))
+	}
+	sort.Strings(names)
+	return names
+}
 
 // TestFilterServiceProviderClustersForChannel_ExcludesEUSMinorUpgradeInProgress verifies that a
 // cluster whose customer-requested minor is above the channel minor (an EUS bridge in progress) is
@@ -40,14 +52,11 @@ func TestFilterServiceProviderClustersForChannel_ExcludesEUSMinorUpgradeInProgre
 		newTestServiceProviderCluster("settled", v("4.20.49"), nil, nil),
 	}
 
-	matched, err := filterServiceProviderClustersForChannel(ctx, clusters, serviceProviderClusters, "eus-4.20")
+	matched, assignable, err := filterServiceProviderClustersForChannel(ctx, clusters, serviceProviderClusters, "eus-4.20")
 	require.NoError(t, err, "filtering eus-4.20 membership should not error")
 
-	names := make([]string, 0, len(matched))
-	for _, m := range matched {
-		names = append(names, serviceProviderClusterName(m))
-	}
-	require.Equal(t, []string{"settled"}, names, "the cluster upgrading from 4.20 toward 4.22 must be excluded from eus-4.20; the settled 4.20 cluster remains a member")
+	require.Equal(t, []string{"settled", "stepping"}, sortedNames(matched), "both clusters remain in eus-4.20 accounting membership; the stepping cluster is excluded only from assignment")
+	require.Equal(t, []string{"settled"}, sortedNames(assignable), "the cluster upgrading from 4.20 toward 4.22 must be excluded from eus-4.20 assignment; the settled 4.20 cluster remains assignable")
 }
 
 // TestFilterServiceProviderClustersForChannel_IncludesEUSClusterAtRequestedMinor verifies that once a
@@ -62,14 +71,11 @@ func TestFilterServiceProviderClustersForChannel_IncludesEUSClusterAtRequestedMi
 		newTestServiceProviderCluster("arrived", v("4.22.25"), nil, nil),
 	}
 
-	matched, err := filterServiceProviderClustersForChannel(ctx, clusters, serviceProviderClusters, "eus-4.22")
+	matched, assignable, err := filterServiceProviderClustersForChannel(ctx, clusters, serviceProviderClusters, "eus-4.22")
 	require.NoError(t, err, "filtering eus-4.22 membership should not error")
 
-	names := make([]string, 0, len(matched))
-	for _, m := range matched {
-		names = append(names, serviceProviderClusterName(m))
-	}
-	require.Equal(t, []string{"arrived"}, names, "a cluster at its requested eus minor is a normal z-stream member of that channel")
+	require.Equal(t, []string{"arrived"}, sortedNames(matched), "a cluster at its requested eus minor is in accounting membership")
+	require.Equal(t, []string{"arrived"}, sortedNames(assignable), "a cluster at its requested eus minor is a normal z-stream member of that channel")
 }
 
 // TestFilterServiceProviderClustersForChannel_ExcludesEUSBridgeEntryHopInFlight is a regression for the
@@ -92,12 +98,9 @@ func TestFilterServiceProviderClustersForChannel_ExcludesEUSBridgeEntryHopInFlig
 		newTestServiceProviderCluster("completed-target-minor", v("4.22.1"), []coreapi.ServiceProviderClusterActiveVersion{completed("4.22.1")}, nil),
 	}
 
-	matched, err := filterServiceProviderClustersForChannel(ctx, clusters, serviceProviderClusters, "eus-4.22")
+	matched, assignable, err := filterServiceProviderClustersForChannel(ctx, clusters, serviceProviderClusters, "eus-4.22")
 	require.NoError(t, err, "filtering eus-4.22 membership should not error")
 
-	names := make([]string, 0, len(matched))
-	for _, m := range matched {
-		names = append(names, serviceProviderClusterName(m))
-	}
-	require.Equal(t, []string{"completed-target-minor"}, names, "a cluster still completing the bridge entry hop into 4.22 must be excluded from eus-4.22; one that has completed a 4.22 release is a member")
+	require.Equal(t, []string{"completed-target-minor", "entering"}, sortedNames(matched), "both clusters stay in eus-4.22 accounting membership so a stalled bridge entry hop still trips the failure budget")
+	require.Equal(t, []string{"completed-target-minor"}, sortedNames(assignable), "a cluster still completing the bridge entry hop into 4.22 must be excluded from eus-4.22 assignment; one that has completed a 4.22 release is assignable")
 }

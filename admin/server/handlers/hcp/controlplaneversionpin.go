@@ -121,6 +121,9 @@ func (h *HCPVersionPinHandler) ServeHTTP(writer http.ResponseWriter, request *ht
 		if err := validateVersionPinTarget(existingServiceProviderCluster, *exactVersion); err != nil {
 			return err
 		}
+		if err := validateEUSVersionPinBridge(cluster.CustomerProperties.Version.ChannelGroup, existingServiceProviderCluster, *exactVersion); err != nil {
+			return err
+		}
 	}
 
 	replacement := existingServiceProviderCluster.DeepCopy()
@@ -234,6 +237,40 @@ func validateClusterVersionPin(version coreapi.VersionProfile, pin *coreapi.Serv
 	if pin.ExactVersion.Major != clusterVersion.Major || pin.ExactVersion.Minor != clusterVersion.Minor {
 		return coreapi.NewCloudError(http.StatusBadRequest, coreapi.CloudErrorCodeInvalidRequestContent, "",
 			"exactVersion %q must be in the cluster's release line %d.%d", pin.ExactVersion.String(), clusterVersion.Major, clusterVersion.Minor)
+	}
+	return nil
+}
+
+// validateEUSVersionPinBridge rejects an eus control-plane pin that skips the bridge minor from the
+// observed completed control plane. The forced-version controller assigns the pinned build directly
+// without eus bridge sequencing, so a pin two minors above the running control plane (observed 4.20,
+// pin 4.22.z) would skip the required 4.21 step. It compares against the highest completed control-plane
+// version mirrored onto the ServiceProviderCluster, mirroring the admission guard for customer
+// exact-version pins. When no completed control-plane version is observed yet the skip cannot be proven,
+// so the pin is allowed: a fresh eus cluster pins within its install line (the release-line check already
+// confines the pin to version.id's minor), and the skip case only arises once the cluster has a completed
+// lower-minor control plane.
+func validateEUSVersionPinBridge(channelGroup string, cluster *coreapi.ServiceProviderCluster, target semver.Version) error {
+	if channelGroup != metadataapi.ChannelGroupEus {
+		return nil
+	}
+	var highestCompleted *semver.Version
+	for i := range cluster.Status.ControlPlaneVersion.ActiveVersions {
+		active := cluster.Status.ControlPlaneVersion.ActiveVersions[i]
+		if active.Version == nil || active.State != configv1.CompletedUpdate {
+			continue
+		}
+		if highestCompleted == nil || active.Version.GT(*highestCompleted) {
+			highestCompleted = active.Version
+		}
+	}
+	if highestCompleted == nil {
+		return nil
+	}
+	if target.Major == highestCompleted.Major && target.Minor > highestCompleted.Minor+1 {
+		return coreapi.NewCloudError(http.StatusBadRequest, coreapi.CloudErrorCodeInvalidRequestContent, "",
+			"exactVersion %q cannot skip a minor: channel group \"eus\" steps through the bridge minor, but the control plane is on %d.%d; pin the bridge minor first",
+			target.String(), highestCompleted.Major, highestCompleted.Minor)
 	}
 	return nil
 }
