@@ -45,6 +45,64 @@ tests:
   - eval_time: 30m
     alertname: userJourneyWorkloadIdentitySaturationCredentialExpiry
     exp_alerts: []
+- name: unequal_baselines_do_not_fire_for_blocked_credentials
+  interval: 1m
+  input_series:
+  - series: 'credential_refresher_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="7"}'
+    values: "100x9 101x9 102x9 103x9 104x9 105x9 106x9 107x9 108x9 109"
+  - series: 'credential_refresher_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="0"}'
+    values: "100x90"
+  - series: 'credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="7"}'
+    values: "0x9 1x9 2x9 3x9 4x9 5x9 6x9 7x9 8x9 9"
+  - series: 'credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="0"}'
+    values: "0x90"
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: userJourneyWorkloadIdentitySaturationCredentialExpiry
+    exp_alerts: []
+  - eval_time: 60m
+    alertname: userJourneyWorkloadIdentitySaturationCredentialExpiry
+    exp_alerts: []
+- name: exporter_reset_does_not_fire_for_blocked_credentials
+  interval: 1m
+  input_series:
+  # The eligible counter has a historical baseline of 50, resets at 40m,
+  # then remains zero: only blocked live credentials are observed.
+  - series: 'credential_refresher_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="7"}'
+    values: "100x9 101x9 102x9 103x9 0x9 1x9 2x9 3x9 4x9 5"
+  - series: 'credential_refresher_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="0"}'
+    values: "50x39 0x50"
+  - series: 'credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="7"}'
+    values: "0x9 1x9 2x9 3x9 0x9 1x9 2x9 3x9 4x9 5"
+  - series: 'credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="0"}'
+    values: "0x90"
+  alert_rule_test:
+  - eval_time: 60m
+    alertname: userJourneyWorkloadIdentitySaturationCredentialExpiry
+    exp_alerts: []
+  - eval_time: 90m
+    alertname: userJourneyWorkloadIdentitySaturationCredentialExpiry
+    exp_alerts: []
+- name: exporter_reset_does_not_hide_real_failure
+  interval: 1m
+  input_series:
+  # After the 40m reset, each pass includes one blocked credential and
+  # one genuine failure. The reset must not erase the genuine increases.
+  - series: 'credential_refresher_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="7"}'
+    values: "100x9 101x9 102x9 103x9 0x9 2x9 4x9 6x9 8x9 10"
+  - series: 'credential_refresher_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="0"}'
+    values: "50x39 0x50"
+  - series: 'credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="7"}'
+    values: "0x9 1x9 2x9 3x9 0x9 1x9 2x9 3x9 4x9 5"
+  - series: 'credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="0"}'
+    values: "0x90"
+  alert_rule_test:
+  - eval_time: 75m
+    alertname: userJourneyWorkloadIdentitySaturationCredentialExpiry
+    exp_alerts: *critical-alert
+  - eval_time: 90m
+    alertname: userJourneyWorkloadIdentitySaturationCredentialExpiry
+    exp_alerts: *critical-alert
 - name: expired_and_customer_blocked_credentials_do_not_fire_with_rounding
   interval: 1m
   input_series:
@@ -73,6 +131,51 @@ tests:
   - expr: 'ALERTS{alertname="userJourneyWorkloadIdentitySaturationCredentialExpiry"}'
     eval_time: 85m
     exp_samples: []
+- name: offset_scrapes_do_not_hide_real_failure
+  interval: 1m
+  input_series:
+  # The same counters are scraped every 2m, offset by 1m. An expired
+  # observation at 2m30s and a blocked observation at 60m30s straddle the
+  # windows; the genuine observation at 30m must survive both subtractions.
+  - series: 'credential_refresher_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="7",prometheus_replica="a"}'
+    values: "100 _ 100 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _"
+  - series: 'credential_refresher_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="0",prometheus_replica="a"}'
+    values: "100 _ 100 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _"
+  - series: 'credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="7",prometheus_replica="a"}'
+    values: &offset-a-zero "100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _"
+  - series: 'credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="0",prometheus_replica="a"}'
+    values: *offset-a-zero
+  - series: 'credential_refresher_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="7",prometheus_replica="b"}'
+    values: "_ 100 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 102 _ 103"
+  - series: 'credential_refresher_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="0",prometheus_replica="b"}'
+    values: "_ 100 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101 _ 101"
+  - series: 'credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="7",prometheus_replica="b"}'
+    values: "_ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 101"
+  - series: 'credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="0",prometheus_replica="b"}'
+    values: "_ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100 _ 100"
+  alert_rule_test:
+  - eval_time: 61m
+    alertname: userJourneyWorkloadIdentitySaturationCredentialExpiry
+    exp_alerts: *critical-alert
+- name: replica_without_blocked_metric_preserves_alert
+  interval: 1m
+  input_series:
+  - series: 'credential_refresher_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="7",prometheus_replica="a"}'
+    values: "0+1x60"
+  - series: 'credential_refresher_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="0",prometheus_replica="a"}'
+    values: "0x60"
+  - series: 'credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="7",prometheus_replica="a"}'
+    values: "0+1x60"
+  - series: 'credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="0",prometheus_replica="a"}'
+    values: "0x60"
+  - series: 'credential_refresher_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="7",prometheus_replica="b"}'
+    values: "0+1x60"
+  - series: 'credential_refresher_days_until_msi_credential_expiration_bucket{cluster="svc-1",vault_name="kv-1",le="0",prometheus_replica="b"}'
+    values: "0x60"
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: userJourneyWorkloadIdentitySaturationCredentialExpiry
+    exp_alerts: *critical-alert
 # Test: firing-to-recovery. The refresher observes every credential in the
 # main histogram on every pass and additionally observes customer-blocked
 # credentials in the customer_blocked histogram (subset contract), so a

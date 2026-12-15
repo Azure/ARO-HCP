@@ -33,23 +33,32 @@ spec:
     - alert: userJourneyWorkloadIdentitySaturationCredentialExpiry
       # Customer-blocked observations must also be recorded in the main histogram
       # on the same pass, with matching expiry values, buckets and labels.
-      # An absent customer-blocked metric falls back to subtracting zero.
-      # Ignore floating-point residuals from extrapolating and subtracting buckets.
+      # Form the eligible counter before extrapolation; independent increases can
+      # diverge when the main and blocked counters have unequal baselines.
+      # Buckets must share an exporter lifecycle so increase handles their reset.
+      # Keep each target and replica separate until after reset correction.
+      # An absent customer-blocked metric on a replica subtracts zero for that replica.
       expr: |
-        (
-          sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h])))
-          -
-          sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[1h])))
-        )
-        -
-        (
-          (
-            sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h])))
-            -
-            sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[1h])))
+        sum by (cluster) (
+          max without (prometheus_replica) (
+            increase((
+              (
+                sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"})
+                -
+                sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})
+              )
+              -
+              (
+                (
+                  sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"})
+                  -
+                  sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})
+                )
+                or
+                sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) * 0
+              )
+            )[1h:1m])
           )
-          or
-          sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) * 0
         ) > 1e-9
       for: 15m
       labels:

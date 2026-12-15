@@ -5433,14 +5433,14 @@
   group: msft-msi-credential-refresher
   alert: ClusterCredentialExpiringSoon
   occurrence: 1
-  input: (sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) - sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[30m])))) - ((sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) - sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[30m])))) or sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) * 0) > 0.000000001
+  input: sum by (cluster, region) (max without (prometheus_replica) (increase(((sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) - sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) - ((sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) - sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) or sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) * 0))[30m:1m]))) > 0.000000001
   plan:
-    expression: (sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) - sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[30m])))) - ((sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) - sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[30m])))) or sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) * 0) > 0.000000001
+    expression: sum by (cluster, region) (max without (prometheus_replica) (increase(((sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) - sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) - ((sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) - sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) or sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) * 0))[30m:1m]))) > 0.000000001
     conditions:
-      - expression: (sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) - sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[30m])))) - ((sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) - sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[30m])))) or sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) * 0) > 0.000000001
+      - expression: sum by (cluster, region) (max without (prometheus_replica) (increase(((sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) - sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) - ((sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) - sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) or sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) * 0))[30m:1m]))) > 0.000000001
         path: root
         queries:
-          - expression: (sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) - sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[30m])))) - ((sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) - sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[30m])))) or sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) * 0)
+          - expression: sum by (cluster, region) (max without (prometheus_replica) (increase(((sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) - sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) - ((sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) - sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) or sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) * 0))[30m:1m])))
             role: signal
         thresholds:
           - operator: '>'
@@ -7326,14 +7326,14 @@
   group: arohcp_workload_identity_slo_alerts
   alert: userJourneyWorkloadIdentitySaturationCredentialExpiry
   occurrence: 1
-  input: (sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) - sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[1h])))) - ((sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) - sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[1h])))) or sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) * 0) > 0.000000001
+  input: sum by (cluster, region) (max without (prometheus_replica) (increase(((sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) - sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) - ((sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) - sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) or sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) * 0))[1h:1m]))) > 0.000000001
   plan:
-    expression: (sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) - sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[1h])))) - ((sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) - sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[1h])))) or sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) * 0) > 0.000000001
+    expression: sum by (cluster, region) (max without (prometheus_replica) (increase(((sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) - sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) - ((sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) - sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) or sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) * 0))[1h:1m]))) > 0.000000001
     conditions:
-      - expression: (sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) - sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[1h])))) - ((sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) - sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[1h])))) or sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) * 0) > 0.000000001
+      - expression: sum by (cluster, region) (max without (prometheus_replica) (increase(((sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) - sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) - ((sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) - sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) or sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) * 0))[1h:1m]))) > 0.000000001
         path: root
         queries:
-          - expression: (sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) - sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[1h])))) - ((sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) - sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[1h])))) or sum by (cluster, region) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) * 0)
+          - expression: sum by (cluster, region) (max without (prometheus_replica) (increase(((sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) - sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) - ((sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) - sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) or sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) * 0))[1h:1m])))
             role: signal
         thresholds:
           - operator: '>'
@@ -12129,28 +12129,34 @@
   alert: ClusterCredentialExpiringSoon
   occurrence: 1
   input: |
-    (
-      sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m])))
-      -
-      sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[30m])))
-    )
-    -
-    (
-      (
-        sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m])))
-        -
-        sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[30m])))
+    sum by (cluster) (
+      max without (prometheus_replica) (
+        increase((
+          (
+            sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"})
+            -
+            sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})
+          )
+          -
+          (
+            (
+              sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"})
+              -
+              sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})
+            )
+            or
+            sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) * 0
+          )
+        )[30m:1m])
       )
-      or
-      sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) * 0
     ) > 1e-9
   plan:
-    expression: (sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) - sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[30m])))) - ((sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) - sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[30m])))) or sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) * 0) > 0.000000001
+    expression: sum by (cluster) (max without (prometheus_replica) (increase(((sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) - sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) - ((sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) - sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) or sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) * 0))[30m:1m]))) > 0.000000001
     conditions:
-      - expression: (sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) - sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[30m])))) - ((sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) - sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[30m])))) or sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) * 0) > 0.000000001
+      - expression: sum by (cluster) (max without (prometheus_replica) (increase(((sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) - sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) - ((sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) - sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) or sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) * 0))[30m:1m]))) > 0.000000001
         path: root
         queries:
-          - expression: (sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) - sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[30m])))) - ((sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) - sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[30m])))) or sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}[30m]))) * 0)
+          - expression: sum by (cluster) (max without (prometheus_replica) (increase(((sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) - sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) - ((sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) - sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) or sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^30([.]0)?$"}) * 0))[30m:1m])))
             role: signal
         thresholds:
           - operator: '>'
@@ -13184,28 +13190,34 @@
   alert: userJourneyWorkloadIdentitySaturationCredentialExpiry
   occurrence: 1
   input: |
-    (
-      sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h])))
-      -
-      sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[1h])))
-    )
-    -
-    (
-      (
-        sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h])))
-        -
-        sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[1h])))
+    sum by (cluster) (
+      max without (prometheus_replica) (
+        increase((
+          (
+            sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"})
+            -
+            sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})
+          )
+          -
+          (
+            (
+              sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"})
+              -
+              sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})
+            )
+            or
+            sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) * 0
+          )
+        )[1h:1m])
       )
-      or
-      sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) * 0
     ) > 1e-9
   plan:
-    expression: (sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) - sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[1h])))) - ((sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) - sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[1h])))) or sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) * 0) > 0.000000001
+    expression: sum by (cluster) (max without (prometheus_replica) (increase(((sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) - sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) - ((sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) - sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) or sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) * 0))[1h:1m]))) > 0.000000001
     conditions:
-      - expression: (sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) - sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[1h])))) - ((sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) - sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[1h])))) or sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) * 0) > 0.000000001
+      - expression: sum by (cluster) (max without (prometheus_replica) (increase(((sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) - sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) - ((sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) - sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) or sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) * 0))[1h:1m]))) > 0.000000001
         path: root
         queries:
-          - expression: (sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) - sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[1h])))) - ((sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) - sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"}[1h])))) or sum by (cluster) (max without (prometheus_replica) (increase(credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}[1h]))) * 0)
+          - expression: sum by (cluster) (max without (prometheus_replica) (increase(((sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) - sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) - ((sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) - sum without (le) (credential_refresher_customer_blocked_days_until_msi_credential_expiration_bucket{le=~"^0([.]0)?$"})) or sum without (le) (credential_refresher_days_until_msi_credential_expiration_bucket{le=~"^7([.]0)?$"}) * 0))[1h:1m])))
             role: signal
         thresholds:
           - operator: '>'
