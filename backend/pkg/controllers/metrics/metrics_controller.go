@@ -60,6 +60,7 @@ const NodePoolMetricsControllerName = "NodePoolMetrics"
 const ExternalAuthMetricsControllerName = "ExternalAuthMetrics"
 
 const ClusterInfoMetricsControllerName = "ClusterInfoMetrics"
+const ClusterUpgradeNewAlertMetricsControllerName = "ClusterUpgradeNewAlertMetrics"
 
 // NewController creates a metrics controller for the given informer/handler pair.
 // The handler runs again for every resource at the informer's default resync period.

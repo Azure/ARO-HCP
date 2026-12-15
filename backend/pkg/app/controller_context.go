@@ -19,6 +19,7 @@ import (
 	"net/http"
 
 	"github.com/Azure/ARO-HCP/backend/pkg/azure/cachedreader"
+	"github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/alertepisodes"
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/controllerconfig"
 	"github.com/Azure/ARO-HCP/internal/database/informers/azureresourcesinformers"
 	"github.com/Azure/ARO-HCP/internal/database/informers/coreinformers"
@@ -52,8 +53,14 @@ func (b *Backend) newControllerContext(ctx context.Context) ControllerContext {
 		b.options.FPAClientBuilder,
 		b.options.AzureLocation,
 	)
+	// Without a Kusto cluster there are no alert episodes to read.
+	var alertEpisodesCachedReader *alertepisodes.CachedReader
+	if clients := b.options.BackendIdentityAzureClients; clients != nil && clients.Kusto != nil {
+		alertEpisodesCachedReader = alertepisodes.NewCachedReader(clients.Kusto, b.options.HCPAzureMonitorWorkspaceID, b.clock, b.options.MetricsRegisterer)
+	}
 
 	return ControllerContext{
+		AlertEpisodesCachedReader:         alertEpisodesCachedReader,
 		AzureLocation:                     b.options.AzureLocation,
 		ServiceTenantID:                   b.options.ServiceTenantID,
 		BackendIdentityAzureCachedReaders: b.options.BackendIdentityAzureCachedReaders,
