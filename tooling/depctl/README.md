@@ -199,6 +199,23 @@ forge and evidence services. It accepts `--scenario` and `--work-dir` only.
 depctl run --mode simulate --scenario held-failure --work-dir /tmp/depctl-sim
 ```
 
+### maintenance pipeline-required
+
+```bash
+depctl maintenance pipeline-required --repository OWNER/REPO [--kind upgrade|dependency|tool|non-compiler] [--number N --head SHA] [--reason TEXT]
+```
+
+Requests the fixed `/pipeline required` Prow command for owned proposals that are
+waiting for an announced second-stage dispatch. It refuses an absent or not-green
+`ci/pipeline-gate`, any failing or missing required check, any active hold (label or
+comment replay), an unannounced head, a head whose scheduling controller did not
+announce the still-pending jobs for this head after the head's last transition (force-push to this head if recorded, else
+its commit time), any announced job whose run already started, which blocks the non-job-scoped
+`/pipeline required`, and a head whose request was already recorded.
+A zero `--number` covers every open
+owned proposal in the requested kind scope. GH_TOKEN authorizes the comment;
+CI_TOKEN authorizes check and status reads.
+
 ### maintenance inspect
 
 ```bash
@@ -458,6 +475,7 @@ prints the same as JSON. `--verbosity` (global) sets the log level.
 | `run --mode simulate` | a fixture repository | a scratch directory under `--work-dir` |
 | `maintenance inspect` | `gh api` and public Prow artifacts | evidence files, journal, `--output` |
 | `maintenance inventory` | open owned proposals and their evidence | nothing, or `--output` |
+| `maintenance pipeline-required` | open owned proposals and their evidence | one fixed `/pipeline required` comment per eligible owned head |
 | `dependabot inventory` | open owned security proposals | nothing, or `--output` |
 | `dependabot guard` | rewrite agent proposals in place | the agent output file |
 | `dependabot validate` | one proposal preflight | nothing |
@@ -465,8 +483,10 @@ prints the same as JSON. `--verbosity` (global) sets the log level.
 | `evidence prow` | the public Prow bucket | artifacts and a manifest in `--output-dir` |
 | `version` | build metadata | nothing |
 
-No command pushes, opens a pull request, comments, dispatches a workflow or
-changes scheduling. Consumer logs, candidate worktrees and patches are allocated
+Only the guarded maintenance and dependabot commands comment on owned proposals;
+`maintenance pipeline-required` posts one fixed `/pipeline required` handoff for an
+announced, green, still-pending owned head and never merges, approves or changes
+scheduling. No command pushes, opens a pull request, approves or merges. Consumer logs, candidate worktrees and patches are allocated
 outside the repository unless you name a directory yourself.
 
 ## Prerequisites

@@ -96,6 +96,23 @@ steps:
       permission-contents: read
       permission-pull-requests: read
       permission-vulnerability-alerts: read
+  - name: Mint App token to request pipeline dispatch for owned security PRs
+    id: dispatch-token
+    uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+    with:
+      client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
+      private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
+      owner: ${{ github.repository_owner }}
+      repositories: ${{ github.event.repository.name }}
+      permission-pull-requests: write
+  - name: Request second-stage dispatch for owned security PRs that are waiting
+    env:
+      GH_TOKEN: ${{ steps.dispatch-token.outputs.token }}
+      CI_TOKEN: ${{ github.token }}
+      EXPR_GITHUB_REPOSITORY: ${{ github.repository }}
+    run: |
+      set -euo pipefail
+      "$RUNNER_TEMP/gh-aw/bin/depctl" maintenance pipeline-required --repository "$EXPR_GITHUB_REPOSITORY" --kind dependency
   - name: Pre-fetch open Dependabot alerts and owned security PRs
     env:
       GH_TOKEN: ${{ steps.read-token.outputs.token }}
@@ -606,6 +623,8 @@ safe-outputs:
 ---
 
 # Agentic Dependabot remediation for ARO-HCP
+
+Deterministic pipeline dispatch has already run before the agent starts: `depctl maintenance pipeline-required --repository <repo> --kind dependency` posts the fixed `/pipeline required` handoff only for open same-repository owned `fix(deps): ` PRs bearing `agentic-dependabot` whose trusted scheduling controller announced second-stage jobs, whose `ci/pipeline-gate` head is green, at least one required second-stage check is pending and none failed, no human or unexplained hold is active and no dispatch was already requested for that exact head. Read that step's log before deciding what to do. Do not post `/pipeline required`, `/test` or any slash command yourself; the privileged guard owns those commands. A requested or duplicate outcome means the handoff is recorded for this head; an inapplicable or refused outcome means dispatch is not warranted or not possible right now.
 
 You are remediating open Dependabot alerts for the `Azure/ARO-HCP` repository. This is a Go multi-module `go.work` workspace plus several npm manifests. Read the module list from `go.work` and the Go toolchain version from the `go`/`toolchain` directives in `go.work` (or the modules' `go.mod`); do not assume a fixed version or module count, use whatever the project declares. Native Dependabot cannot handle it, because a per-manifest bump skips the workspace sync/tidy/license regeneration and never re-tidies the other modules. Your job is to run that ritual correctly and open one clean, dependency-only pull request per group.
 
