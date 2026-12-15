@@ -47,7 +47,6 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	hcpsdk20251223preview "github.com/Azure/ARO-HCP/test/sdk/v20251223preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
-	hcpsdk20260630preview "github.com/Azure/ARO-HCP/test/sdk/v20260630preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20261001 "github.com/Azure/ARO-HCP/test/sdk/v20261001/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20270201 "github.com/Azure/ARO-HCP/test/sdk/v20270201/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
@@ -67,9 +66,6 @@ func checkOperationResult(expectModel, resultModel any) error {
 		cmpopts.IgnoreFields(hcpsdk20251223preview.HcpOpenShiftCluster{}, "SystemData"),
 		cmpopts.IgnoreFields(hcpsdk20251223preview.NodePool{}, "SystemData"),
 		cmpopts.IgnoreFields(hcpsdk20251223preview.ExternalAuth{}, "SystemData"),
-		cmpopts.IgnoreFields(hcpsdk20260630preview.HcpOpenShiftCluster{}, "SystemData"),
-		cmpopts.IgnoreFields(hcpsdk20260630preview.NodePool{}, "SystemData"),
-		cmpopts.IgnoreFields(hcpsdk20260630preview.ExternalAuth{}, "SystemData"),
 		cmpopts.IgnoreFields(hcpsdk20260901preview.HcpOpenShiftCluster{}, "SystemData"),
 		cmpopts.IgnoreFields(hcpsdk20260901preview.NodePool{}, "SystemData"),
 		cmpopts.IgnoreFields(hcpsdk20260901preview.ExternalAuth{}, "SystemData"),

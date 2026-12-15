@@ -21,8 +21,8 @@ retained by the OCP-version install table (`2025-12-23-preview`), node-pool
 deletion (`2026-09-01-preview`), telemetry (`2025-12-23-preview`), cluster/node-pool active versions
 (`2026-10-01`), and the independent HyperShift presubmit test. The install
 table covers each available OCP release line; entries without resolvable releases
-skip before creating a cluster. There is not yet a `2026-06-30-preview` creation
-test, and `2024-06-10-preview` cannot express SWIFT networking on creation.
+skip before creating a cluster. The `2024-06-10-preview` API cannot express
+SWIFT networking on creation.
 Private application ingress alone does not require SWIFT. Customer infrastructure
 still creates the integration subnet, but non-SWIFT requests do not use it.
 

@@ -42,7 +42,6 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
 
 	hcpsdk20251223preview "github.com/Azure/ARO-HCP/test/sdk/v20251223preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
-	hcpsdk20260630preview "github.com/Azure/ARO-HCP/test/sdk/v20260630preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20261001 "github.com/Azure/ARO-HCP/test/sdk/v20261001/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	"github.com/Azure/ARO-HCP/test/util/timing"
@@ -99,9 +98,6 @@ func TestCreateNodePoolValidationFailureRecordsFailedOutcomeAllAPIVersions(t *te
 	}{
 		{"20251223", func(tc *perItOrDescribeTestContext) error {
 			return tc.CreateNodePoolFromParam20251223(ctx, logger, "rg", "managed", "cluster", NodePoolParams20251223{}, time.Second)
-		}},
-		{"20260630", func(tc *perItOrDescribeTestContext) error {
-			return tc.CreateNodePoolFromParam20260630(ctx, logger, "rg", "managed", "cluster", NodePoolParams20260630{}, time.Second)
 		}},
 		{"20260901", func(tc *perItOrDescribeTestContext) error {
 			return tc.CreateNodePoolFromParam20260901(ctx, logger, "rg", "managed", "cluster", NodePoolParams20260901{}, time.Second)
@@ -321,7 +317,7 @@ func TestFrameworkTimingLifecycle(t *testing.T) {
 						require.Equal(t, timing.OutcomeSucceeded, step.Outcome, "only the request, not provisioning, has succeeded")
 					}
 				}
-				require.Len(t, requests, 4, "each cluster create must retain its request span")
+				require.Len(t, requests, 3, "each cluster create must retain its request span")
 			}
 			if scenario != "cleanup-overrun" {
 				// A callback that never returns before serialization cannot record its inner step.
@@ -575,8 +571,6 @@ func exerciseNoWaitClusterTiming(tc *perItOrDescribeTestContext) {
 	var err error
 	tc.clientFactory20251223, err = hcpsdk20251223preview.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	tc.clientFactory20260630, err = hcpsdk20260630preview.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
-	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	tc.clientFactory20260901, err = hcpsdk20260901preview.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	tc.clientFactory20261001, err = hcpsdk20261001.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
@@ -585,9 +579,6 @@ func exerciseNoWaitClusterTiming(tc *perItOrDescribeTestContext) {
 	for _, create := range []func() error{
 		func() error {
 			return tc.CreateHCPClusterFromParam20251223(ctx, logger, "rg", ClusterParams20251223{ClusterName: "no-wait", OpenshiftVersionId: "4.21"}, nil, 0)
-		},
-		func() error {
-			return tc.CreateHCPClusterFromParam20260630(ctx, logger, "rg", ClusterParams20260630{ClusterName: "no-wait", OpenshiftVersionId: "4.21"}, nil, 0)
 		},
 		func() error {
 			return tc.CreateHCPClusterFromParam20260901(ctx, logger, "rg", ClusterParams20260901{ClusterName: "no-wait", OpenshiftVersionId: "4.21"}, nil, 0)

@@ -31,7 +31,6 @@ import (
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	hcpsdk20251223preview "github.com/Azure/ARO-HCP/test/sdk/v20251223preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
-	hcpsdk20260630preview "github.com/Azure/ARO-HCP/test/sdk/v20260630preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20261001 "github.com/Azure/ARO-HCP/test/sdk/v20261001/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20270201 "github.com/Azure/ARO-HCP/test/sdk/v20270201/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
@@ -49,15 +48,6 @@ func TestUpdateHelpersPreserveOmittedTags(t *testing.T) {
 				client, err := hcpsdk20251223preview.NewHcpOpenShiftClustersClient(fakeSubscriptionID, &azfake.TokenCredential{}, options)
 				require.NoError(t, err)
 				_, err = UpdateHCPCluster20251223(t.Context(), client, "rg", "cluster", hcpsdk20251223preview.HcpOpenShiftClusterUpdate{Tags: tags}, 10*time.Minute)
-				return err
-			},
-		},
-		{
-			name: "cluster 20260630", timeoutTag: metadataapi.TagClusterMaxUpdateDuration,
-			update: func(t *testing.T, options *azcorearm.ClientOptions, tags map[string]*string) error {
-				client, err := hcpsdk20260630preview.NewHcpOpenShiftClustersClient(fakeSubscriptionID, &azfake.TokenCredential{}, options)
-				require.NoError(t, err)
-				_, err = UpdateHCPCluster20260630(t.Context(), client, "rg", "cluster", hcpsdk20260630preview.HcpOpenShiftClusterUpdate{Tags: tags}, 10*time.Minute)
 				return err
 			},
 		},

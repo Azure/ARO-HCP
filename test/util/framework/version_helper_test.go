@@ -88,14 +88,6 @@ func TestControlPlaneVersionPayload(t *testing.T) {
 				return BuildNodePoolFromParams20251223(NodePoolParams20251223{OpenshiftVersionId: version}, "test-location")
 			},
 		},
-		"20260630": {
-			cluster: func(version, channel string, tags map[string]*string, disableSwift bool) (any, error) {
-				return BuildHCPClusterFromParams20260630(ClusterParams20260630{OpenshiftVersionId: version, ChannelGroup: channel, Tags: tags, DisableSwift: disableSwift, VnetIntegrationSubnetID: "integration-subnet"}, "test-location", nil)
-			},
-			nodePool: func(version string) any {
-				return BuildNodePoolFromParams20260630(NodePoolParams20260630{OpenshiftVersionId: version}, "test-location")
-			},
-		},
 		"20260901": {
 			cluster: func(version, channel string, tags map[string]*string, disableSwift bool) (any, error) {
 				return BuildHCPClusterFromParams20260901(ClusterParams20260901{OpenshiftVersionId: version, ChannelGroup: channel, Tags: tags, DisableSwift: disableSwift, VnetIntegrationSubnetID: "integration-subnet"}, "test-location", nil)

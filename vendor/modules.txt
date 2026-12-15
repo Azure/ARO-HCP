@@ -4363,9 +4363,9 @@ sigs.k8s.io/yaml/goyaml.v3
 sigs.k8s.io/yaml/kyaml
 # github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp => ./test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp
 # github.com/Azure/ARO-HCP/test/sdk/v20251223preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp => ./test/sdk/v20251223preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp
-# github.com/Azure/ARO-HCP/test/sdk/v20260630preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp => ./test/sdk/v20260630preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp
 # github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp => ./test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp
 # github.com/Azure/ARO-HCP/test/sdk/v20261001/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp => ./test/sdk/v20261001/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp
 # github.com/Azure/ARO-HCP/test/sdk/v20270201/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp => ./test/sdk/v20270201/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp
 # github.com/onsi/ginkgo/v2 => github.com/openshift/onsi-ginkgo/v2 v2.6.1-0.20250416174521-4eb003743b54
+# github.com/Azure/ARO-HCP/test/sdk/v20260630preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp => ./test/sdk/v20260630preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp
 # github.com/go-echarts/go-echarts/v2 => github.com/stevekuznetsov/go-echarts/v2 v2.0.0-20251106144453-30c025b42a65
