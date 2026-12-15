@@ -772,8 +772,12 @@ tests:
   input_series:
   - series: 'velero_hcp_backup_attempt_total{cluster="mgmt-1", namespace="ns-hc1", schedule="ns-hc1-6-hourly"}'
     values: "0+1x1440 1440+0.004x900"
-  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ns-hc1"}'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ns-live", prometheus_replica="a"}'
     values: "0+0x6000"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ns-live", prometheus_replica="b"}'
+    values: "0+0x6000"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ns-deleting"}'
+    values: "86400+0x6000"
   alert_rule_test:
   - eval_time: 39h
     alertname: userJourneyBackupTraffic
@@ -829,6 +833,27 @@ tests:
         description: "Velero backup attempt rate on management cluster traffic-recovery is below 10% of its 1-day average, sustained across a 12h window for 1h. Likely a global/per-cluster backup-schedule pause (check backend.backupScheduleState and per-cluster admin API state before paging further), the Backup Schedule Controller stuck, or kube-applier delivery broken - not an individual HC's problem."
         runbook_url: "https://aka.ms/arohcp-runbook-backup"
   - eval_time: 34h
+    alertname: userJourneyBackupTraffic
+    exp_alerts: []
+- name: traffic_requires_live_hostedcluster
+  interval: 1m
+  input_series:
+  - series: velero_hcp_backup_attempt_total{cluster="traffic-deleting", namespace="ns-deleting", schedule="ns-deleting-6-hourly"}
+    values: 0+1x1440 1440+0x900
+  - series: hostedClusterAPI_deletion_timestamp_seconds{cluster="traffic-deleting", namespace="ns-deleting"}
+    values: 0x1440 86400+0x900
+  - series: velero_hcp_backup_attempt_total{cluster="traffic-deleted", namespace="ns-deleted", schedule="ns-deleted-6-hourly"}
+    values: 0+1x1440 1440+0x900
+  - series: hostedClusterAPI_deletion_timestamp_seconds{cluster="traffic-deleted", namespace="ns-deleted"}
+    values: 0x1440 stale
+  - series: velero_hcp_backup_attempt_total{cluster="traffic-no-inventory", namespace="ns-missing", schedule="ns-missing-6-hourly"}
+    values: 0+1x1440 1440+0x900
+  - series: hostedClusterAPI_deletion_timestamp_seconds{cluster="other-management-cluster", namespace="ns-live", prometheus_replica="a"}
+    values: 0x2341
+  - series: hostedClusterAPI_deletion_timestamp_seconds{cluster="other-management-cluster", namespace="ns-live", prometheus_replica="b"}
+    values: 0x2341
+  alert_rule_test:
+  - eval_time: 39h
     alertname: userJourneyBackupTraffic
     exp_alerts: []
 # ========================================
