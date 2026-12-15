@@ -356,7 +356,7 @@ type publishCommand struct {
 	log      io.Writer
 }
 
-// Retire closes an obsolete proposal for the bundle branch.
+// Retire requests closure of a redundant proposal for the bundle branch.
 func (p publishCommand) Retire(ctx context.Context, input publish.Input) (bool, error) {
 	return publish.Retire(ctx, input, p.token)
 }

@@ -52,7 +52,6 @@ type fakePublisher struct {
 	openErr      error
 	published    []githublib.PublicationRequest
 	receipt      githublib.Receipt
-	closed       []int
 	errs         []error
 	afterPublish func()
 }
@@ -60,12 +59,6 @@ type fakePublisher struct {
 // OpenPullRequests returns the configured open proposal inventory.
 func (f *fakePublisher) OpenPullRequests(context.Context) ([]githublib.PullRequest, error) {
 	return f.open, f.openErr
-}
-
-// ClosePullRequest records the closed proposal number.
-func (f *fakePublisher) ClosePullRequest(_ context.Context, expected githublib.PullRequest, _ string) error {
-	f.closed = append(f.closed, expected.Number)
-	return nil
 }
 
 // Publish records the request and returns the configured receipt.
@@ -1139,27 +1132,66 @@ func TestUnknownMergeRepublishes(t *testing.T) {
 	}
 }
 
-// TestRetireClosesOwnedProposal covers retiring only the branch's own proposal.
-func TestRetireClosesOwnedProposal(t *testing.T) {
+type retirementFixture struct {
+	fakePublisher
+	requests []int
+}
+
+func (s *retirementFixture) HasRedundantClose(_ context.Context, number int) (bool, error) {
+	return slices.Contains(s.requests, number), nil
+}
+
+func (s *retirementFixture) RequestRedundantClose(_ context.Context, p githublib.PullRequest) (githublib.Receipt, error) {
+	s.requests = append(s.requests, p.Number)
+	return githublib.Receipt{Outcome: "observed"}, nil
+}
+
+func TestRetireOnlyRedundantOwnedProposals(t *testing.T) {
 	input := Input{Repo: ".", Base: "main", HeadRepo: "Azure/ARO-HCP", Actor: "bot", Branch: "bot/image-updater-add-ons", Marker: "<!-- marker -->"}
-	owned := func(number int) githublib.PullRequest {
-		return githublib.PullRequest{Number: number, Author: input.Actor, HeadRepo: input.HeadRepo, HeadRef: input.Branch, BaseRepo: input.HeadRepo, BaseRef: input.Base, Body: input.Marker}
-	}
-	publisher := &fakePublisher{open: []githublib.PullRequest{
-		owned(1),
-		func() githublib.PullRequest { p := owned(2); p.Author = "other"; return p }(),
-		func() githublib.PullRequest { p := owned(3); p.HeadRef = "bot/other"; return p }(),
-		func() githublib.PullRequest { p := owned(4); p.HeadRepo = "someone/ARO-HCP"; return p }(),
-		func() githublib.PullRequest { p := owned(5); p.BaseRepo = "someone/ARO-HCP"; return p }(),
-		func() githublib.PullRequest { p := owned(6); p.BaseRef = "release"; return p }(),
-		func() githublib.PullRequest { p := owned(7); p.Body = "prefix " + input.Marker; return p }(),
-	}}
-	closed, err := retire(context.Background(), publisher, input)
-	if err != nil || !closed {
-		t.Fatalf("retire = %t, err = %v", closed, err)
-	}
-	if len(publisher.closed) != 1 || publisher.closed[0] != 1 {
-		t.Fatalf("closed = %v, want [1]", publisher.closed)
+	for _, tt := range []struct {
+		name        string
+		different   bool
+		labels      []string
+		change      func(*githublib.PullRequest)
+		wantRequest bool
+	}{
+		{name: "redundant", wantRequest: true},
+		{name: "still changes main", different: true},
+		{name: "redundant despite hold", labels: []string{"do-not-merge/hold"}, wantRequest: true},
+		{name: "held but still changes main", labels: []string{"do-not-merge/hold"}, different: true},
+		{name: "retargeted", change: func(p *githublib.PullRequest) { p.BaseRef = "release" }},
+		{name: "ownership marker removed", change: func(p *githublib.PullRequest) { p.Body = "" }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := githublib.PullRequest{Number: 1, State: "open", Author: input.Actor, HeadRepo: input.HeadRepo, HeadRef: input.Branch, HeadSHA: testTipSHA, BaseRepo: input.HeadRepo, BaseRef: input.Base, Body: input.Marker, Labels: tt.labels}
+			other := p
+			other.Number, other.Author = 2, "someone-else"
+			if tt.change != nil {
+				tt.change(&p)
+			}
+			src := &retirementFixture{fakePublisher: fakePublisher{open: []githublib.PullRequest{other, p}}}
+			equal := !tt.different
+			git := &gitRecorder{remoteBase: testBaseSHA, filesEqual: &equal}
+			requested, err := retire(context.Background(), src, git.ops(), input)
+			if err != nil || requested != tt.wantRequest || (tt.wantRequest && !slices.Equal(src.requests, []int{1})) || (!tt.wantRequest && len(src.requests) != 0) {
+				t.Fatalf("retire = %t, requests = %v, err = %v", requested, src.requests, err)
+			}
+			if tt.change != nil && len(git.sameChangesArgs) != 0 {
+				t.Fatalf("non-owned proposal was compared: %v", git.sameChangesArgs)
+			}
+			if tt.change == nil && !slices.Equal(git.sameChangesArgs, []string{testBaseSHA, testTipSHA, testBaseSHA, testBaseSHA}) {
+				t.Fatalf("comparison must prove merging the proposal leaves main unchanged: %v", git.sameChangesArgs)
+			}
+			if tt.wantRequest {
+				unequal := false
+				git = &gitRecorder{remoteBase: testHeadSHA, filesEqual: &unequal}
+				pending, err := retire(context.Background(), src, git.ops(), input)
+				if err != nil || !pending || len(git.sameChangesArgs) != 0 || !slices.Equal(src.requests, []int{1}) {
+					t.Fatalf("base advance must not unblock pending closure: pending=%t comparisons=%v requests=%v err=%v",
+						pending, git.sameChangesArgs, src.requests, err)
+				}
+			}
+		})
 	}
 }
 

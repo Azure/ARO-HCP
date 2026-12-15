@@ -295,6 +295,12 @@ func TestSameChanges(t *testing.T) {
 			if err != nil || same != test.want {
 				t.Fatalf("SameChanges = %t, err = %v, want %t", same, err, test.want)
 			}
+			if test.name == "same digest on a base another bundle edited" {
+				redundant, err := ops.SameChanges(context.Background(), head, tip, head, head)
+				if err != nil || !redundant {
+					t.Fatalf("proposal already contained in the base: redundant=%t err=%v", redundant, err)
+				}
+			}
 		})
 	}
 }

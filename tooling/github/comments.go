@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	gh "github.com/google/go-github/v69/github"
 )
@@ -35,12 +36,96 @@ func CommentMarker(key, head string) string {
 // A failed write or readback is indeterminate: callers must reconcile before attempting another write.
 // GitHub provides no atomic state- or head-conditioned comment write; a change first observed after writing is indeterminate.
 func (c *Client) PostComment(ctx context.Context, number int, expectedHead, key, body string) (Receipt, error) {
+	return c.postComment(ctx, number, expectedHead, key, body, nil)
+}
+
+const (
+	redundantCloseKey  = "image-updater/close"
+	redundantCloseBody = "The base branch already contains this image proposal's changes.\n\n/close"
+)
+
+// HasRedundantClose reports whether the bound actor requested closure during the current open lifecycle.
+func (c *Client) HasRedundantClose(ctx context.Context, number int) (bool, error) {
+	if c.actor == "" {
+		return false, fmt.Errorf("checking proposal closure requires a bound actor")
+	}
+	comments, err := c.redundantCloseRequests(ctx, number)
+	return len(comments) != 0, err
+}
+
+// Lists the actor's close requests that have not been superseded by a reopen.
+func (c *Client) redundantCloseRequests(ctx context.Context, number int) ([]*gh.IssueComment, error) {
+	comments, err := c.comments(ctx, number)
+	if err != nil {
+		return nil, err
+	}
+	prefix := redundantCloseBody + "\n\n<!-- aro-hcp-github:" + redundantCloseKey + ":"
+	var requests []*gh.IssueComment
+	for _, comment := range comments {
+		if comment.GetUser().GetLogin() != c.actor {
+			continue
+		}
+		head, found := strings.CutPrefix(comment.GetBody(), prefix)
+		if found && strings.HasSuffix(head, " -->") && shaPattern.MatchString(strings.TrimSuffix(head, " -->")) {
+			requests = append(requests, comment)
+		}
+	}
+	if len(requests) == 0 {
+		return nil, nil
+	}
+	events, err := paginate(func(o *gh.ListOptions) ([]*gh.IssueEvent, *gh.Response, error) {
+		return c.api.Issues.ListIssueEvents(ctx, c.owner, c.repo, number, o)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list proposal lifecycle events: %w", err)
+	}
+	var reopened time.Time
+	for _, event := range events {
+		if event == nil || event.Event == nil {
+			return nil, ErrEvidenceIncomplete
+		}
+		if event.GetEvent() != "reopened" {
+			continue
+		}
+		if event.CreatedAt == nil {
+			return nil, ErrEvidenceIncomplete
+		}
+		if event.CreatedAt.After(reopened) {
+			reopened = event.CreatedAt.Time
+		}
+	}
+	current := requests[:0]
+	for _, request := range requests {
+		if !request.CreatedAt.Before(reopened) {
+			current = append(current, request)
+		}
+	}
+	return current, nil
+}
+
+// RequestRedundantClose records the fixed Prow closure request for an evaluated proposal.
+func (c *Client) RequestRedundantClose(ctx context.Context, expected PullRequest) (Receipt, error) {
+	if c.actor == "" || expected.Author != c.actor {
+		return Receipt{}, fmt.Errorf("close proposal is not owned by the bound actor: %w", ErrConflict)
+	}
+	return c.postComment(ctx, expected.Number, expected.HeadSHA, redundantCloseKey, redundantCloseBody, &expected)
+}
+
+// Posts or reconciles one identity-bound comment, optionally tolerating an unmerged closure.
+func (c *Client) postComment(ctx context.Context, number int, expectedHead, key, body string, expected *PullRequest) (Receipt, error) {
 	receipt := Receipt{Number: number, RequestedHead: expectedHead, Outcome: "not-applicable"}
 	marker := CommentMarker(key, expectedHead)
 	if marker == "" || strings.TrimSpace(body) == "" || strings.Contains(body, "<!-- aro-hcp-github:") {
 		return receipt, fmt.Errorf("invalid comment key, head, or body")
 	}
-	pull, err := c.boundPull(ctx, number, expectedHead)
+	var pull PullRequest
+	var err error
+	if expected != nil {
+		pull = *expected
+		err = c.checkCommentPull(ctx, pull, expected, false)
+	} else {
+		pull, err = c.boundPull(ctx, number, expectedHead)
+	}
 	if err != nil {
 		return receipt, err
 	}
@@ -55,7 +140,12 @@ func (c *Client) PostComment(ctx context.Context, number int, expectedHead, key,
 	}
 	receipt.Author = actor
 	full := body + "\n\n" + marker
-	comments, err := c.comments(ctx, number)
+	var comments []*gh.IssueComment
+	if expected != nil {
+		comments, err = c.redundantCloseRequests(ctx, number)
+	} else {
+		comments, err = c.comments(ctx, number)
+	}
 	if err != nil {
 		return receipt, err
 	}
@@ -69,7 +159,7 @@ func (c *Client) PostComment(ctx context.Context, number int, expectedHead, key,
 		}
 		duplicate = v
 	}
-	if err = c.checkCommentPull(ctx, pull); err != nil {
+	if err = c.checkCommentPull(ctx, pull, expected, duplicate != nil); err != nil {
 		return receipt, err
 	}
 	if duplicate != nil {
@@ -81,7 +171,7 @@ func (c *Client) PostComment(ctx context.Context, number int, expectedHead, key,
 		if observed == nil || observed.GetID() != duplicate.GetID() || observed.GetBody() != full || observed.GetUser().GetLogin() != actor {
 			return receipt, ErrConflict
 		}
-		if err = c.checkCommentPull(ctx, pull); err != nil {
+		if err = c.checkCommentPull(ctx, pull, expected, true); err != nil {
 			return receipt, err
 		}
 		receipt.Outcome = "duplicate"
@@ -99,7 +189,7 @@ func (c *Client) PostComment(ctx context.Context, number int, expectedHead, key,
 		receipt.Outcome = "indeterminate"
 		return receipt, indeterminate("read back comment", err)
 	}
-	if err = c.checkCommentPull(ctx, pull); err != nil {
+	if err = c.checkCommentPull(ctx, pull, expected, true); err != nil {
 		receipt.Outcome = "indeterminate"
 		return receipt, indeterminate("verify proposal after comment write", err)
 	}
@@ -107,8 +197,8 @@ func (c *Client) PostComment(ctx context.Context, number int, expectedHead, key,
 	return receipt, nil
 }
 
-// CheckCommentPull revalidates the state and original identity without implying an atomic comment-write precondition.
-func (c *Client) checkCommentPull(ctx context.Context, initial PullRequest) error {
+// Revalidates identity, retaining the evaluated body until a close request is recorded.
+func (c *Client) checkCommentPull(ctx context.Context, initial PullRequest, closeTarget *PullRequest, commentExists bool) error {
 	p, _, err := c.api.PullRequests.Get(ctx, c.owner, c.repo, initial.Number)
 	if err != nil {
 		return err
@@ -128,14 +218,18 @@ func (c *Client) checkCommentPull(ctx context.Context, initial PullRequest) erro
 	if p.GetNumber() != initial.Number || p.GetUser().GetLogin() != initial.Author {
 		return fmt.Errorf("comment proposal number or author changed: %w", ErrConflict)
 	}
-	if p.GetState() != "open" || p.GetMerged() {
-		return fmt.Errorf("comment proposal is no longer open and unmerged: %w", ErrConflict)
-	}
 	if p.GetHead().GetSHA() != initial.HeadSHA || p.GetHead().GetRef() != initial.HeadRef || p.GetHead().GetRepo().GetFullName() != initial.HeadRepo {
 		return fmt.Errorf("comment proposal source changed: %w", ErrConflict)
 	}
 	if p.GetBase().GetRef() != initial.BaseRef || p.GetBase().GetRepo().GetFullName() != initial.BaseRepo {
 		return fmt.Errorf("comment proposal target changed: %w", ErrConflict)
+	}
+	closeRecorded := closeTarget != nil && commentExists
+	if p.GetMerged() || (p.GetState() != "open" && (p.GetState() != "closed" || !closeRecorded)) {
+		return fmt.Errorf("comment proposal is no longer open and unmerged: %w", ErrConflict)
+	}
+	if closeTarget != nil && !commentExists && (p.Body == nil || p.GetBody() != initial.Body) {
+		return fmt.Errorf("close proposal body changed: %w", ErrConflict)
 	}
 	return nil
 }
