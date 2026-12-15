@@ -16,6 +16,7 @@ package internal
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -439,10 +440,16 @@ func (o *Options) Generate() error {
 	generatedRules := &bytes.Buffer{}
 	replacementWriter := NewReplacementWriter(generatedRules, o.outputReplacements, o.regexOutputReplacements)
 	hasGeneratedRules := false
+	// Required-field violations are collected rather than returned one at a
+	// time, so that a single run reports every alerting rule that needs fixing.
+	var fieldErrs []error
 	for _, irf := range o.ruleFiles {
 		if irf.testDependency {
 			continue
 		}
+		// ruleFile locates the rule source in error messages. It is empty for
+		// rule files that were not read from disk.
+		ruleFile := filepath.Join(irf.FolderName, irf.FileBaseName)
 		for _, group := range irf.Rules.Spec.Groups {
 			// Skip this group if not in includedAlerts
 			if len(o.includedAlerts) > 0 {
@@ -596,12 +603,18 @@ func (o *Options) Generate() error {
 					} else if excludeInternalSubs && !o.internalSubFilter.Enabled {
 						return fmt.Errorf("alert %q has exclude_internal_subscriptions label but internalSubscriptionFilter is not enabled in the config", rule.Alert)
 					}
-					severity, err := severityFor(labels)
-					if err != nil {
-						return fmt.Errorf("alert %q: %w", rule.Alert, err)
+					severity, errs := checkAlertFields(labels, annotations, rule.Alert, group.Name)
+					if len(errs) > 0 {
+						for _, err := range errs {
+							if ruleFile != "" {
+								err = fmt.Errorf("%s: %w", ruleFile, err)
+							}
+							fieldErrs = append(fieldErrs, err)
+						}
+						continue
 					}
-					if err := requireLabel(labels, "component", rule.Alert, group.Name); err != nil {
-						return err
+					if runbookURL := strings.TrimSpace(ptr.Deref(annotations["runbook_url"], "")); !runbookURLConvention.MatchString(runbookURL) {
+						logger.WithFields(logrus.Fields{"alert": rule.Alert, "file": ruleFile}).Warnf("runbook_url %q does not match https://aka.ms/*", runbookURL)
 					}
 					armGroup.Properties.Rules = append(armGroup.Properties.Rules, &armprometheusrulegroups.PrometheusRule{
 						Alert:       ptr.To(rule.Alert),
@@ -659,6 +672,9 @@ func (o *Options) Generate() error {
 				hasGeneratedRules = true
 			}
 		}
+	}
+	if len(fieldErrs) > 0 {
+		return fmt.Errorf("%d alerting rule field violation(s) (see docs/alerts.md):\n%w", len(fieldErrs), errors.Join(fieldErrs...))
 	}
 	// Write parameters based on file type. Empty alerting modules need to
 	// suppress severityCeiling because no generated rule references it.
@@ -874,10 +890,84 @@ func parseToAzureDurationString(d *monitoringv1.Duration) *string {
 	return ptr.To(sb.String())
 }
 
+// requiredAlertAnnotations must be set to a non-blank value on every alerting
+// rule. docs/alerts.md documents them with the required labels.
+var requiredAlertAnnotations = []string{"summary", "description", "runbook_url"}
+
+// runbookURLPlaceholders are runbook_url values that stand in for a link that
+// was never written. They are compared case-insensitively, ignoring
+// surrounding whitespace and trailing slashes.
+var runbookURLPlaceholders = set.New("tbd", "todo", "fixme", "n/a", "none", "-")
+
+// runbookURLConvention matches the preferred runbook_url form, an
+// https://aka.ms/ short link. Other links only produce a warning.
+var runbookURLConvention = regexp.MustCompile(`^https://aka\.ms/.+`)
+
+// checkAlertFields validates the fields that every alerting rule must set, as
+// documented in docs/alerts.md. It returns the rule's IcM severity and one
+// error per violation, so that a single run reports all of them. labels must
+// already merge the group and rule labels.
+func checkAlertFields(labels, annotations map[string]*string, alert, group string) (*int32, []error) {
+	var errs []error
+	severity, err := requireSeverity(labels, alert, group)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if err := requireLabel(labels, "component", alert, group); err != nil {
+		errs = append(errs, err)
+	}
+	for _, name := range requiredAlertAnnotations {
+		if err := requireAnnotation(annotations, name, alert, group); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := rejectPlaceholderRunbookURL(annotations, alert, group); err != nil {
+		errs = append(errs, err)
+	}
+	return severity, errs
+}
+
+// requireSeverity returns the IcM severity of an alerting rule. It fails like
+// requireLabel when the severity label is missing or empty, and when
+// severityFor rejects its value.
+func requireSeverity(labels map[string]*string, alert, group string) (*int32, error) {
+	if err := requireLabel(labels, "severity", alert, group); err != nil {
+		return nil, err
+	}
+	severity, err := severityFor(labels)
+	if err != nil {
+		return nil, fmt.Errorf("alert %q in group %q: %w", alert, group, err)
+	}
+	return severity, nil
+}
+
 func requireLabel(labels map[string]*string, name, alert, group string) error {
 	v, ok := labels[name]
 	if !ok || v == nil || *v == "" {
 		return fmt.Errorf("alert %q in group %q: missing required %q label (set at group or rule level)", alert, group, name)
+	}
+	return nil
+}
+
+// requireAnnotation is the annotation counterpart of requireLabel. A value
+// made only of whitespace counts as empty.
+func requireAnnotation(annotations map[string]*string, name, alert, group string) error {
+	v, ok := annotations[name]
+	if !ok || v == nil {
+		return fmt.Errorf("alert %q in group %q: missing required %q annotation", alert, group, name)
+	}
+	if strings.TrimSpace(*v) == "" {
+		return fmt.Errorf("alert %q in group %q: required %q annotation is empty", alert, group, name)
+	}
+	return nil
+}
+
+// rejectPlaceholderRunbookURL fails a runbook_url such as "TBD" that stands in
+// for a link. requireAnnotation reports missing and blank values.
+func rejectPlaceholderRunbookURL(annotations map[string]*string, alert, group string) error {
+	runbookURL := strings.TrimSpace(ptr.Deref(annotations["runbook_url"], ""))
+	if runbookURLPlaceholders.Has(strings.ToLower(strings.TrimRight(runbookURL, "/"))) {
+		return fmt.Errorf("alert %q in group %q: runbook_url annotation %q is a placeholder, not a link", alert, group, runbookURL)
 	}
 	return nil
 }

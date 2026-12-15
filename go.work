@@ -15,7 +15,6 @@ use (
 	./hack/verify-gomega-assertions
 	./hack/verify-gomega-cmpdiff
 	./hack/verify-mi-containers
-	./hack/verify-runbook-urls
 	./hack/verify-schema-additional-properties
 	./hack/writtenby
 	./internal
