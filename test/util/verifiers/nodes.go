@@ -285,9 +285,9 @@ func VerifyNodePoolReadyAndSchedulableNodeCount(nodePoolName string, expected in
 }
 
 type verifyNodePoolUpgrade struct {
-	expectedVersion       string
-	nodePoolName          string
-	previousReleaseImages set.Set[string]
+	expectedVersion   string
+	nodePoolName      string
+	previousNodeNames set.Set[string]
 }
 
 // nodeSummary is a compact representation of a node for error messages.
@@ -348,7 +348,7 @@ func (v verifyNodePoolUpgrade) Verify(ctx context.Context, adminRESTConfig *rest
 			reasons = append(reasons, reason)
 			continue
 		}
-		if reason := v.nodeReleaseImagesUpdated(node); len(reason) > 0 {
+		if reason := v.nodeReplaced(node); len(reason) > 0 {
 			reasons = append(reasons, reason)
 		}
 	}
@@ -369,15 +369,16 @@ func (v verifyNodePoolUpgrade) Verify(ctx context.Context, adminRESTConfig *rest
 }
 
 // VerifyNodePoolUpgrade verifies after a node pool upgrade (y-stream or z-stream) for nodes in the
-// given node pool only: (1) all those nodes are ready, (2) they report a version in the same
-// major.minor as expectedVersion, and (3) each node's release images differ from previousReleaseImages.
+// given node pool only: (1) all those nodes are ready, (2) they report a kubelet version in the
+// expected Kubernetes minor for expectedVersion's OCP major.minor, and (3) every node name differs
+// from previousNodeNames (HCP uses Replace strategy, so nodes are recreated with new names).
 // nodePoolName must be non-empty. Nodes are selected with
 // framework.SelectNodesBelongingToNodePool (hypershift nodePool label ends with -<nodePoolName>; shortest label wins).
-func VerifyNodePoolUpgrade(expectedVersion string, nodePoolName string, previousReleaseImages set.Set[string]) HostedClusterVerifier {
+func VerifyNodePoolUpgrade(expectedVersion string, nodePoolName string, previousNodeNames set.Set[string]) HostedClusterVerifier {
 	return verifyNodePoolUpgrade{
-		expectedVersion:       expectedVersion,
-		nodePoolName:          nodePoolName,
-		previousReleaseImages: previousReleaseImages,
+		expectedVersion:   expectedVersion,
+		nodePoolName:      nodePoolName,
+		previousNodeNames: previousNodeNames,
 	}
 }
 
@@ -530,19 +531,9 @@ func (v verifyNodePoolUpgrade) nodeVersionInMinor(node *corev1.Node, expectedSem
 	return ""
 }
 
-// nodeReleaseImagesUpdated returns a non-empty reason if no release image on the node differs from previous.
-func (v verifyNodePoolUpgrade) nodeReleaseImagesUpdated(node *corev1.Node) string {
-	if len(node.Status.Images) == 0 {
-		return fmt.Sprintf("%s (node has no images yet)", node.Name)
+func (v verifyNodePoolUpgrade) nodeReplaced(node *corev1.Node) string {
+	if v.previousNodeNames.Has(node.Name) {
+		return fmt.Sprintf("%s (node was not replaced: name matches a pre-upgrade node)", node.Name)
 	}
-	var currentImgs []string
-	for _, img := range node.Status.Images {
-		currentImgs = append(currentImgs, img.Names...)
-	}
-	for _, name := range currentImgs {
-		if !v.previousReleaseImages.Has(name) {
-			return "" // at least one new image differs from previous
-		}
-	}
-	return fmt.Sprintf("%s (release images unchanged: %d image entries on node, none differ from pre-upgrade set)", node.Name, len(node.Status.Images))
+	return ""
 }

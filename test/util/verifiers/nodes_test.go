@@ -188,66 +188,30 @@ func TestOcpToK8sMinor(t *testing.T) {
 	}
 }
 
-func TestNodeReleaseImagesUpdated(t *testing.T) {
-	previous := set.New[string]("img-1", "img-2", "img-3", "img-4", "img-5", "img-6", "img-7")
-	v := verifyNodePoolUpgrade{previousReleaseImages: previous}
+func TestNodeReplaced(t *testing.T) {
+	previous := set.New[string]("old-node-1", "old-node-2")
+	v := verifyNodePoolUpgrade{previousNodeNames: previous}
 
-	t.Run("all images unchanged returns reason with image count", func(t *testing.T) {
+	t.Run("node with same name as pre-upgrade returns reason", func(t *testing.T) {
 		node := &corev1.Node{
-			ObjectMeta: metav1.ObjectMeta{Name: "node-1"},
-			Status: corev1.NodeStatus{
-				Images: []corev1.ContainerImage{
-					{Names: []string{"img-1"}},
-					{Names: []string{"img-2"}},
-					{Names: []string{"img-3"}},
-					{Names: []string{"img-4"}},
-					{Names: []string{"img-5"}},
-					{Names: []string{"img-6"}},
-					{Names: []string{"img-7"}},
-				},
-			},
+			ObjectMeta: metav1.ObjectMeta{Name: "old-node-1"},
 		}
-
-		got := v.nodeReleaseImagesUpdated(node)
+		got := v.nodeReplaced(node)
 		if got == "" {
-			t.Fatal("expected a non-empty reason since no image differs from previous")
+			t.Fatal("expected a non-empty reason for node that was not replaced")
 		}
-		expected := "node-1 (release images unchanged: 7 image entries on node, none differ from pre-upgrade set)"
-		if got != expected {
-			t.Errorf("expected %q, got %q", expected, got)
+		if !strings.Contains(got, "not replaced") {
+			t.Errorf("expected reason to mention 'not replaced', got %q", got)
 		}
 	})
 
-	t.Run("node with no images returns reason", func(t *testing.T) {
+	t.Run("node with new name returns empty reason", func(t *testing.T) {
 		node := &corev1.Node{
-			ObjectMeta: metav1.ObjectMeta{Name: "node-2"},
-			Status:     corev1.NodeStatus{},
+			ObjectMeta: metav1.ObjectMeta{Name: "new-node-1"},
 		}
-
-		got := v.nodeReleaseImagesUpdated(node)
-		if got == "" {
-			t.Fatal("expected a non-empty reason for node with no images")
-		}
-		expected := "node-2 (node has no images yet)"
-		if got != expected {
-			t.Errorf("expected %q, got %q", expected, got)
-		}
-	})
-
-	t.Run("at least one new image returns empty reason", func(t *testing.T) {
-		node := &corev1.Node{
-			ObjectMeta: metav1.ObjectMeta{Name: "node-3"},
-			Status: corev1.NodeStatus{
-				Images: []corev1.ContainerImage{
-					{Names: []string{"img-1"}},
-					{Names: []string{"new-img"}},
-				},
-			},
-		}
-
-		got := v.nodeReleaseImagesUpdated(node)
+		got := v.nodeReplaced(node)
 		if got != "" {
-			t.Errorf("expected empty reason when a new image is present, got %q", got)
+			t.Errorf("expected empty reason for replaced node, got %q", got)
 		}
 	})
 }
