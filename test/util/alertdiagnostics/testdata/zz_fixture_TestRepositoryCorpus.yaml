@@ -5303,6 +5303,162 @@
             value: 0
         unsupported: ""
 - source: dev-infrastructure/modules/metrics/rules/generatedKustoOnlyServicePrometheusAlertingRules.bicep
+  group: svc-arohcp_cluster_deletion_slo_error_alerts
+  alert: userJourneyClusterDeletionErrors1h5m
+  occurrence: 1
+  input: errors:backend_cluster_deletion_operation:failed_1h >= 3 and errors:backend_cluster_deletion_operation:error_rate_1h > 0.72 and errors:backend_cluster_deletion_operation:error_rate_5m > 0.72
+  uses:
+    - errors:backend_cluster_deletion_operation:error_rate_1h
+    - errors:backend_cluster_deletion_operation:error_rate_5m
+    - errors:backend_cluster_deletion_operation:failed_1h
+  plan:
+    expression: errors:backend_cluster_deletion_operation:failed_1h >= 3 and errors:backend_cluster_deletion_operation:error_rate_1h > 0.72 and errors:backend_cluster_deletion_operation:error_rate_5m > 0.72
+    conditions:
+      - expression: errors:backend_cluster_deletion_operation:failed_1h >= 3
+        path: root/and:left/and:left
+        queries:
+          - expression: errors:backend_cluster_deletion_operation:failed_1h
+            role: signal
+        thresholds:
+          - operator: '>='
+            value: 3
+        unsupported: ""
+      - expression: errors:backend_cluster_deletion_operation:error_rate_1h > 0.72
+        path: root/and:left/and:right
+        queries:
+          - expression: errors:backend_cluster_deletion_operation:error_rate_1h
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 0.72
+        unsupported: ""
+      - expression: errors:backend_cluster_deletion_operation:error_rate_5m > 0.72
+        path: root/and:right
+        queries:
+          - expression: errors:backend_cluster_deletion_operation:error_rate_5m
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 0.72
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedKustoOnlyServicePrometheusAlertingRules.bicep
+  group: svc-arohcp_cluster_deletion_slo_error_alerts
+  alert: userJourneyClusterDeletionErrors3d
+  occurrence: 1
+  input: errors:backend_cluster_deletion_operation:total_3d >= 10 and errors:backend_cluster_deletion_operation:failed_3d >= 2 and errors:backend_cluster_deletion_operation:error_rate_3d > 0.05
+  uses:
+    - errors:backend_cluster_deletion_operation:error_rate_3d
+    - errors:backend_cluster_deletion_operation:failed_3d
+    - errors:backend_cluster_deletion_operation:total_3d
+  plan:
+    expression: errors:backend_cluster_deletion_operation:total_3d >= 10 and errors:backend_cluster_deletion_operation:failed_3d >= 2 and errors:backend_cluster_deletion_operation:error_rate_3d > 0.05
+    conditions:
+      - expression: errors:backend_cluster_deletion_operation:total_3d >= 10
+        path: root/and:left/and:left
+        queries:
+          - expression: errors:backend_cluster_deletion_operation:total_3d
+            role: signal
+        thresholds:
+          - operator: '>='
+            value: 10
+        unsupported: ""
+      - expression: errors:backend_cluster_deletion_operation:failed_3d >= 2
+        path: root/and:left/and:right
+        queries:
+          - expression: errors:backend_cluster_deletion_operation:failed_3d
+            role: signal
+        thresholds:
+          - operator: '>='
+            value: 2
+        unsupported: ""
+      - expression: errors:backend_cluster_deletion_operation:error_rate_3d > 0.05
+        path: root/and:right
+        queries:
+          - expression: errors:backend_cluster_deletion_operation:error_rate_3d
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 0.05
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedKustoOnlyServicePrometheusAlertingRules.bicep
+  group: svc-arohcp_cluster_deletion_slo_error_alerts
+  alert: userJourneyClusterDeletionErrors6h30m
+  occurrence: 1
+  input: errors:backend_cluster_deletion_operation:total_6h >= 5 and errors:backend_cluster_deletion_operation:error_rate_6h > 0.3 and errors:backend_cluster_deletion_operation:error_rate_30m > 0.3
+  uses:
+    - errors:backend_cluster_deletion_operation:error_rate_30m
+    - errors:backend_cluster_deletion_operation:error_rate_6h
+    - errors:backend_cluster_deletion_operation:total_6h
+  plan:
+    expression: errors:backend_cluster_deletion_operation:total_6h >= 5 and errors:backend_cluster_deletion_operation:error_rate_6h > 0.3 and errors:backend_cluster_deletion_operation:error_rate_30m > 0.3
+    conditions:
+      - expression: errors:backend_cluster_deletion_operation:total_6h >= 5
+        path: root/and:left/and:left
+        queries:
+          - expression: errors:backend_cluster_deletion_operation:total_6h
+            role: signal
+        thresholds:
+          - operator: '>='
+            value: 5
+        unsupported: ""
+      - expression: errors:backend_cluster_deletion_operation:error_rate_6h > 0.3
+        path: root/and:left/and:right
+        queries:
+          - expression: errors:backend_cluster_deletion_operation:error_rate_6h
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 0.3
+        unsupported: ""
+      - expression: errors:backend_cluster_deletion_operation:error_rate_30m > 0.3
+        path: root/and:right
+        queries:
+          - expression: errors:backend_cluster_deletion_operation:error_rate_30m
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 0.3
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedKustoOnlyServicePrometheusAlertingRules.bicep
+  group: svc-arohcp_cluster_deletion_slo_error_alerts
+  alert: userJourneyClusterDeletionErrorsDegradation
+  occurrence: 1
+  input: errors:backend_cluster_deletion_operation:total_6h >= 5 and errors:backend_cluster_deletion_operation:failed_6h >= 2 and errors:backend_cluster_deletion_operation:error_rate_6h > 0.15
+  uses:
+    - errors:backend_cluster_deletion_operation:error_rate_6h
+    - errors:backend_cluster_deletion_operation:failed_6h
+    - errors:backend_cluster_deletion_operation:total_6h
+  plan:
+    expression: errors:backend_cluster_deletion_operation:total_6h >= 5 and errors:backend_cluster_deletion_operation:failed_6h >= 2 and errors:backend_cluster_deletion_operation:error_rate_6h > 0.15
+    conditions:
+      - expression: errors:backend_cluster_deletion_operation:total_6h >= 5
+        path: root/and:left/and:left
+        queries:
+          - expression: errors:backend_cluster_deletion_operation:total_6h
+            role: signal
+        thresholds:
+          - operator: '>='
+            value: 5
+        unsupported: ""
+      - expression: errors:backend_cluster_deletion_operation:failed_6h >= 2
+        path: root/and:left/and:right
+        queries:
+          - expression: errors:backend_cluster_deletion_operation:failed_6h
+            role: signal
+        thresholds:
+          - operator: '>='
+            value: 2
+        unsupported: ""
+      - expression: errors:backend_cluster_deletion_operation:error_rate_6h > 0.15
+        path: root/and:right
+        queries:
+          - expression: errors:backend_cluster_deletion_operation:error_rate_6h
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 0.15
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedKustoOnlyServicePrometheusAlertingRules.bicep
   group: svc-frontend-path-latency
   alert: FrontendPathLatency
   occurrence: 1
@@ -6700,6 +6856,46 @@
         thresholds:
           - operator: ==
             value: 0
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedKustoOnlyServicePrometheusAlertingRules.bicep
+  group: svc-rp-user-journey-cluster-upgrade-monitor-rules
+  alert: userJourneyClusterUpgradeStuckInDesired
+  occurrence: 1
+  input: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
+  uses:
+    - backend_cluster_provision_state
+    - hosted_control_plane_upgrade:duration_in_desired:seconds
+  plan:
+    expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
+    conditions:
+      - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
+        path: root/unless:left
+        queries:
+          - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 1200
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedKustoOnlyServicePrometheusAlertingRules.bicep
+  group: svc-rp-user-journey-cluster-upgrade-monitor-rules
+  alert: userJourneyClusterUpgradeStuckInProgress
+  occurrence: 1
+  input: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
+  uses:
+    - backend_cluster_provision_state
+    - hosted_control_plane_upgrade:duration_in_progress:seconds
+  plan:
+    expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
+    conditions:
+      - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
+        path: root/unless:left
+        queries:
+          - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 1800
         unsupported: ""
 - source: dev-infrastructure/modules/metrics/rules/generatedKustoOnlyServicePrometheusAlertingRules.bicep
   group: svc-service-memory-resources-rules
@@ -8504,162 +8700,6 @@
         unsupported: ""
 - source: dev-infrastructure/modules/metrics/rules/generatedRPPrometheusAlertingRules.bicep
   group: arohcp_cluster_deletion_slo_windowed_error_alerts
-  alert: userJourneyClusterDeletionErrors1h5m
-  occurrence: 1
-  input: errors:backend_cluster_deletion_operation:failed_1h >= 3 and errors:backend_cluster_deletion_operation:error_rate_1h > 0.72 and errors:backend_cluster_deletion_operation:error_rate_5m > 0.72
-  uses:
-    - errors:backend_cluster_deletion_operation:error_rate_1h
-    - errors:backend_cluster_deletion_operation:error_rate_5m
-    - errors:backend_cluster_deletion_operation:failed_1h
-  plan:
-    expression: errors:backend_cluster_deletion_operation:failed_1h >= 3 and errors:backend_cluster_deletion_operation:error_rate_1h > 0.72 and errors:backend_cluster_deletion_operation:error_rate_5m > 0.72
-    conditions:
-      - expression: errors:backend_cluster_deletion_operation:failed_1h >= 3
-        path: root/and:left/and:left
-        queries:
-          - expression: errors:backend_cluster_deletion_operation:failed_1h
-            role: signal
-        thresholds:
-          - operator: '>='
-            value: 3
-        unsupported: ""
-      - expression: errors:backend_cluster_deletion_operation:error_rate_1h > 0.72
-        path: root/and:left/and:right
-        queries:
-          - expression: errors:backend_cluster_deletion_operation:error_rate_1h
-            role: signal
-        thresholds:
-          - operator: '>'
-            value: 0.72
-        unsupported: ""
-      - expression: errors:backend_cluster_deletion_operation:error_rate_5m > 0.72
-        path: root/and:right
-        queries:
-          - expression: errors:backend_cluster_deletion_operation:error_rate_5m
-            role: signal
-        thresholds:
-          - operator: '>'
-            value: 0.72
-        unsupported: ""
-- source: dev-infrastructure/modules/metrics/rules/generatedRPPrometheusAlertingRules.bicep
-  group: arohcp_cluster_deletion_slo_windowed_error_alerts
-  alert: userJourneyClusterDeletionErrors3d
-  occurrence: 1
-  input: errors:backend_cluster_deletion_operation:total_3d >= 10 and errors:backend_cluster_deletion_operation:failed_3d >= 2 and errors:backend_cluster_deletion_operation:error_rate_3d > 0.05
-  uses:
-    - errors:backend_cluster_deletion_operation:error_rate_3d
-    - errors:backend_cluster_deletion_operation:failed_3d
-    - errors:backend_cluster_deletion_operation:total_3d
-  plan:
-    expression: errors:backend_cluster_deletion_operation:total_3d >= 10 and errors:backend_cluster_deletion_operation:failed_3d >= 2 and errors:backend_cluster_deletion_operation:error_rate_3d > 0.05
-    conditions:
-      - expression: errors:backend_cluster_deletion_operation:total_3d >= 10
-        path: root/and:left/and:left
-        queries:
-          - expression: errors:backend_cluster_deletion_operation:total_3d
-            role: signal
-        thresholds:
-          - operator: '>='
-            value: 10
-        unsupported: ""
-      - expression: errors:backend_cluster_deletion_operation:failed_3d >= 2
-        path: root/and:left/and:right
-        queries:
-          - expression: errors:backend_cluster_deletion_operation:failed_3d
-            role: signal
-        thresholds:
-          - operator: '>='
-            value: 2
-        unsupported: ""
-      - expression: errors:backend_cluster_deletion_operation:error_rate_3d > 0.05
-        path: root/and:right
-        queries:
-          - expression: errors:backend_cluster_deletion_operation:error_rate_3d
-            role: signal
-        thresholds:
-          - operator: '>'
-            value: 0.05
-        unsupported: ""
-- source: dev-infrastructure/modules/metrics/rules/generatedRPPrometheusAlertingRules.bicep
-  group: arohcp_cluster_deletion_slo_windowed_error_alerts
-  alert: userJourneyClusterDeletionErrors6h30m
-  occurrence: 1
-  input: errors:backend_cluster_deletion_operation:total_6h >= 5 and errors:backend_cluster_deletion_operation:error_rate_6h > 0.3 and errors:backend_cluster_deletion_operation:error_rate_30m > 0.3
-  uses:
-    - errors:backend_cluster_deletion_operation:error_rate_30m
-    - errors:backend_cluster_deletion_operation:error_rate_6h
-    - errors:backend_cluster_deletion_operation:total_6h
-  plan:
-    expression: errors:backend_cluster_deletion_operation:total_6h >= 5 and errors:backend_cluster_deletion_operation:error_rate_6h > 0.3 and errors:backend_cluster_deletion_operation:error_rate_30m > 0.3
-    conditions:
-      - expression: errors:backend_cluster_deletion_operation:total_6h >= 5
-        path: root/and:left/and:left
-        queries:
-          - expression: errors:backend_cluster_deletion_operation:total_6h
-            role: signal
-        thresholds:
-          - operator: '>='
-            value: 5
-        unsupported: ""
-      - expression: errors:backend_cluster_deletion_operation:error_rate_6h > 0.3
-        path: root/and:left/and:right
-        queries:
-          - expression: errors:backend_cluster_deletion_operation:error_rate_6h
-            role: signal
-        thresholds:
-          - operator: '>'
-            value: 0.3
-        unsupported: ""
-      - expression: errors:backend_cluster_deletion_operation:error_rate_30m > 0.3
-        path: root/and:right
-        queries:
-          - expression: errors:backend_cluster_deletion_operation:error_rate_30m
-            role: signal
-        thresholds:
-          - operator: '>'
-            value: 0.3
-        unsupported: ""
-- source: dev-infrastructure/modules/metrics/rules/generatedRPPrometheusAlertingRules.bicep
-  group: arohcp_cluster_deletion_slo_windowed_error_alerts
-  alert: userJourneyClusterDeletionErrorsDegradation
-  occurrence: 1
-  input: errors:backend_cluster_deletion_operation:total_6h >= 5 and errors:backend_cluster_deletion_operation:failed_6h >= 2 and errors:backend_cluster_deletion_operation:error_rate_6h > 0.15
-  uses:
-    - errors:backend_cluster_deletion_operation:error_rate_6h
-    - errors:backend_cluster_deletion_operation:failed_6h
-    - errors:backend_cluster_deletion_operation:total_6h
-  plan:
-    expression: errors:backend_cluster_deletion_operation:total_6h >= 5 and errors:backend_cluster_deletion_operation:failed_6h >= 2 and errors:backend_cluster_deletion_operation:error_rate_6h > 0.15
-    conditions:
-      - expression: errors:backend_cluster_deletion_operation:total_6h >= 5
-        path: root/and:left/and:left
-        queries:
-          - expression: errors:backend_cluster_deletion_operation:total_6h
-            role: signal
-        thresholds:
-          - operator: '>='
-            value: 5
-        unsupported: ""
-      - expression: errors:backend_cluster_deletion_operation:failed_6h >= 2
-        path: root/and:left/and:right
-        queries:
-          - expression: errors:backend_cluster_deletion_operation:failed_6h
-            role: signal
-        thresholds:
-          - operator: '>='
-            value: 2
-        unsupported: ""
-      - expression: errors:backend_cluster_deletion_operation:error_rate_6h > 0.15
-        path: root/and:right
-        queries:
-          - expression: errors:backend_cluster_deletion_operation:error_rate_6h
-            role: signal
-        thresholds:
-          - operator: '>'
-            value: 0.15
-        unsupported: ""
-- source: dev-infrastructure/modules/metrics/rules/generatedRPPrometheusAlertingRules.bicep
-  group: arohcp_cluster_deletion_slo_windowed_error_alerts
   alert: userJourneyClusterDeletionLatency1h5m
   occurrence: 1
   input: errors:backend_cluster_deletion_operation:latency_total_1h >= 5 and errors:backend_cluster_deletion_operation:latency_error_rate_1h > 0.72 and errors:backend_cluster_deletion_operation:latency_error_rate_5m > 0.72
@@ -9683,46 +9723,6 @@
         thresholds:
           - operator: '>='
             value: 1
-        unsupported: ""
-- source: dev-infrastructure/modules/metrics/rules/generatedRPPrometheusAlertingRules.bicep
-  group: rp-user-journey-cluster-upgrade-monitor-rules
-  alert: userJourneyClusterUpgradeStuckInDesired
-  occurrence: 1
-  input: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
-  uses:
-    - backend_cluster_provision_state
-    - hosted_control_plane_upgrade:duration_in_desired:seconds
-  plan:
-    expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
-    conditions:
-      - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
-        path: root/unless:left
-        queries:
-          - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
-            role: signal
-        thresholds:
-          - operator: '>'
-            value: 1200
-        unsupported: ""
-- source: dev-infrastructure/modules/metrics/rules/generatedRPPrometheusAlertingRules.bicep
-  group: rp-user-journey-cluster-upgrade-monitor-rules
-  alert: userJourneyClusterUpgradeStuckInProgress
-  occurrence: 1
-  input: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
-  uses:
-    - backend_cluster_provision_state
-    - hosted_control_plane_upgrade:duration_in_progress:seconds
-  plan:
-    expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
-    conditions:
-      - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
-        path: root/unless:left
-        queries:
-          - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
-            role: signal
-        thresholds:
-          - operator: '>'
-            value: 1800
         unsupported: ""
 - source: dev-infrastructure/modules/metrics/rules/generatedRecordingRules.bicep
   group: arohcp_access_cluster_slo_recording_rules
@@ -13275,32 +13275,8 @@
           - operator: '>'
             value: 0.65
         unsupported: ""
-- source: observability/alerts/cluster-deletion-slo-prometheusRule.yaml
-  group: arohcp_cluster_deletion_saturation_alerts
-  alert: userJourneyClusterDeletionQueueDepth
-  occurrence: 1
-  input: |
-    max by (name, cluster) (
-      max without(prometheus_replica) (
-        workqueue_depth{namespace="aro-hcp", name="OperationClusterDelete"}
-      )
-    ) > 10
-  uses:
-    - workqueue_depth
-  plan:
-    expression: max by (name, cluster) (max without (prometheus_replica) (workqueue_depth{name="OperationClusterDelete",namespace="aro-hcp"})) > 10
-    conditions:
-      - expression: max by (name, cluster) (max without (prometheus_replica) (workqueue_depth{name="OperationClusterDelete",namespace="aro-hcp"})) > 10
-        path: root
-        queries:
-          - expression: max by (name, cluster) (max without (prometheus_replica) (workqueue_depth{name="OperationClusterDelete",namespace="aro-hcp"}))
-            role: signal
-        thresholds:
-          - operator: '>'
-            value: 10
-        unsupported: ""
-- source: observability/alerts/cluster-deletion-slo-prometheusRule.yaml
-  group: arohcp_cluster_deletion_slo_windowed_error_alerts
+- source: observability/alerts/cluster-deletion-errors-slo-prometheusRule.yaml
+  group: arohcp_cluster_deletion_slo_error_alerts
   alert: userJourneyClusterDeletionErrors1h5m
   occurrence: 1
   input: |
@@ -13343,8 +13319,8 @@
           - operator: '>'
             value: 0.72
         unsupported: ""
-- source: observability/alerts/cluster-deletion-slo-prometheusRule.yaml
-  group: arohcp_cluster_deletion_slo_windowed_error_alerts
+- source: observability/alerts/cluster-deletion-errors-slo-prometheusRule.yaml
+  group: arohcp_cluster_deletion_slo_error_alerts
   alert: userJourneyClusterDeletionErrors3d
   occurrence: 1
   input: |
@@ -13387,8 +13363,8 @@
           - operator: '>'
             value: 0.05
         unsupported: ""
-- source: observability/alerts/cluster-deletion-slo-prometheusRule.yaml
-  group: arohcp_cluster_deletion_slo_windowed_error_alerts
+- source: observability/alerts/cluster-deletion-errors-slo-prometheusRule.yaml
+  group: arohcp_cluster_deletion_slo_error_alerts
   alert: userJourneyClusterDeletionErrors6h30m
   occurrence: 1
   input: |
@@ -13431,8 +13407,8 @@
           - operator: '>'
             value: 0.3
         unsupported: ""
-- source: observability/alerts/cluster-deletion-slo-prometheusRule.yaml
-  group: arohcp_cluster_deletion_slo_windowed_error_alerts
+- source: observability/alerts/cluster-deletion-errors-slo-prometheusRule.yaml
+  group: arohcp_cluster_deletion_slo_error_alerts
   alert: userJourneyClusterDeletionErrorsDegradation
   occurrence: 1
   input: |
@@ -13474,6 +13450,30 @@
         thresholds:
           - operator: '>'
             value: 0.15
+        unsupported: ""
+- source: observability/alerts/cluster-deletion-slo-prometheusRule.yaml
+  group: arohcp_cluster_deletion_saturation_alerts
+  alert: userJourneyClusterDeletionQueueDepth
+  occurrence: 1
+  input: |
+    max by (name, cluster) (
+      max without(prometheus_replica) (
+        workqueue_depth{namespace="aro-hcp", name="OperationClusterDelete"}
+      )
+    ) > 10
+  uses:
+    - workqueue_depth
+  plan:
+    expression: max by (name, cluster) (max without (prometheus_replica) (workqueue_depth{name="OperationClusterDelete",namespace="aro-hcp"})) > 10
+    conditions:
+      - expression: max by (name, cluster) (max without (prometheus_replica) (workqueue_depth{name="OperationClusterDelete",namespace="aro-hcp"})) > 10
+        path: root
+        queries:
+          - expression: max by (name, cluster) (max without (prometheus_replica) (workqueue_depth{name="OperationClusterDelete",namespace="aro-hcp"}))
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 10
         unsupported: ""
 - source: observability/alerts/cluster-deletion-slo-prometheusRule.yaml
   group: arohcp_cluster_deletion_slo_windowed_error_alerts

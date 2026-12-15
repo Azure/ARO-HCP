@@ -3,10 +3,12 @@ prometheusRules:
   - alerts/access-cluster-slo-prometheusRule.yaml
   - alerts/cluster-provision-slo-prometheusRule.yaml
   - alerts/cluster-update-slo-prometheusRule.yaml
-  - alerts/userJourneyClusterUpgradeMonitor-prometheusRule.yaml
   - alerts/nodepool-slo-prometheusRule.yaml
   - alerts/frontend-slo-prometheusRule.yaml
   - alerts/cluster-deletion-slo-prometheusRule.yaml
+  # The cluster upgrade monitor and cluster deletion error alerts are
+  # temporarily in alerts-kusto-services.yaml until https://redhat.atlassian.net/browse/AROSLSRE-2477
+  # (stuck deletion cleanup) is deployed and confirmed.
   - alerts/hypershiftOperatorUserJourney-prometheusRule.yaml
   - alerts/backup-slo-prometheusRule.yaml
   - alerts/certificate-rotation-prometheusRule.yaml
