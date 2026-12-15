@@ -626,14 +626,6 @@ spec:
       status: {}
 
 ---
-# Source: aro-hcp-hypershift-operator/templates/installer.serviceaccount.yaml
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  creationTimestamp: null
-  name: hypershift-installer
-  namespace: 'hypershift'
----
 # Source: aro-hcp-hypershift-operator/templates/pull-secret.secret.yaml
 apiVersion: v1
 data:
@@ -665,7 +657,7 @@ data:
         regex:        "workqueue_.*"
         sourceLabels: ["__name__"]
       - action:       "keep"
-        regex:        "aggregator_unavailable_apiservice|apiserver_(admission_controller_admission_duration_seconds_.*|client_certificate_expiration_seconds_(bucket|count|sum)|current_inflight_requests|flowcontrol_(current_inqueue_requests|dispatched_requests_total|request_(execution_seconds_(bucket|count|sum)|queue_length_after_enqueue_(bucket|count|sum)|wait_duration_seconds_(bucket|count|sum)))|longrunning_requests|request_(duration_seconds_.*|terminations_total|total)|response_sizes_.*|storage_objects)|etcd_request_errors_total|go_gc_duration_seconds(_sum|_count)?|go_goroutines|go_memstats_(alloc_bytes(_total)?|heap_(alloc|inuse)_bytes|mallocs_total|stack_inuse_bytes)|grpc_server_(handled|started)_total|kubernetes_build_info|process_(cpu_seconds_total|resident_memory_bytes)|rest_client_requests_total"
+        regex:        "aggregator_unavailable_apiservice|apiserver_(admission_controller_admission_duration_seconds_.*|client_certificate_expiration_seconds_(bucket|count|sum)|current_inflight_requests|envelope_encryption_(dek_source_cache_size|key_id_hash_status_last_timestamp_seconds|kms_operations_latency_seconds_(bucket|count))|flowcontrol_(current_inqueue_requests|dispatched_requests_total|request_(execution_seconds_(bucket|count|sum)|queue_length_after_enqueue_(bucket|count|sum)|wait_duration_seconds_(bucket|count|sum)))|longrunning_requests|request_(duration_seconds_.*|terminations_total|total)|response_sizes_.*|storage_objects)|etcd_request_errors_total|go_gc_duration_seconds(_sum|_count)?|go_goroutines|go_memstats_(alloc_bytes(_total)?|heap_(alloc|inuse)_bytes|mallocs_total|stack_inuse_bytes)|grpc_server_(handled|started)_total|kubernetes_build_info|process_(cpu_seconds_total|resident_memory_bytes)|rest_client_requests_total"
         sourceLabels: ["__name__"]
     kubeControllerManager:
       - action:       "drop"
@@ -693,21 +685,6 @@ data:
         regex:        "cluster_operator_conditions|go_gc_duration_seconds(_sum|_count)?|go_goroutines|go_memstats_(alloc_bytes(_total)?|heap_(alloc|inuse)_bytes|mallocs_total|stack_inuse_bytes)|process_(cpu_seconds_total|resident_memory_bytes)"
         sourceLabels: ["__name__"]
 ---
-# Source: aro-hcp-hypershift-operator/templates/installer.clusterrolebinding.yaml
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  creationTimestamp: null
-  name: hypershift-installer-cluster-role
-roleRef:
-  kind: ClusterRole
-  name: cluster-admin
-  apiGroup: rbac.authorization.k8s.io
-subjects:
-- kind: ServiceAccount
-  name: hypershift-installer
-  namespace: 'hypershift'
----
 # Source: aro-hcp-hypershift-operator/templates/acrpullbinding.yaml
 apiVersion: acrpull.microsoft.com/v1beta2
 kind: AcrPullBinding
@@ -726,6 +703,42 @@ spec:
       tenantID: '__imagePullerMsiTenantId__'
   serviceAccountName: operator
 
+---
+# Source: aro-hcp-hypershift-operator/templates/installer.serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  creationTimestamp: null
+  name: hypershift-installer
+  namespace: 'hypershift'
+  # Helm creates these credentials for the hook phase and removes them after a
+  # successful install or upgrade.
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded,hook-failed
+---
+# Source: aro-hcp-hypershift-operator/templates/installer.clusterrolebinding.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  creationTimestamp: null
+  name: hypershift-installer-cluster-role
+  # Keep these events and the weight in step with the installer Jobs: the
+  # credentials must match their events and stay below weight 1 so they exist
+  # while the jobs run.
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded,hook-failed
+roleRef:
+  kind: ClusterRole
+  name: cluster-admin
+  apiGroup: rbac.authorization.k8s.io
+subjects:
+- kind: ServiceAccount
+  name: hypershift-installer
+  namespace: 'hypershift'
 ---
 # Source: aro-hcp-hypershift-operator/templates/installer.job.yaml
 apiVersion: batch/v1
@@ -784,13 +797,14 @@ spec:
             --enable-conversion-webhook=false \
             --managed-service ARO-HCP \
             --aro-hcp-key-vault-users-client-id __csiSecretStoreClientId__ \
-            --registry-overrides "quay.io/openshift-release-dev/ocp-v4.0-art-dev=arohcpocpdev.azurecr.io/openshift-release-dev/ocp-v4.0-art-dev,quay.io/openshift-release-dev/ocp-v5.0-art-dev=arohcpocpdev.azurecr.io/openshift-release-dev/ocp-v5.0-art-dev,quay.io/openshift-release-dev/ocp-release=arohcpocpdev.azurecr.io/openshift-release-dev/ocp-release,quay.io/openshift-release-dev/ocp-release-nightly=arohcpocpdev.azurecr.io/openshift-release-dev/ocp-release-nightly,registry.redhat.io/redhat=arohcpocpdev.azurecr.io/redhat,quay.io/redhat-user-workloads/crt-redhat-acm-tenant=arohcpocpdev.azurecr.io/quay-cache/redhat-user-workloads/crt-redhat-acm-tenant" \
+            --registry-overrides "quay.io/openshift-release-dev/ocp-v4.0-art-dev=arohcpocpdev.azurecr.io/openshift-release-dev/ocp-v4.0-art-dev,quay.io/openshift-release-dev/ocp-v5.0-art-dev=arohcpocpdev.azurecr.io/openshift-release-dev/ocp-v5.0-art-dev,quay.io/openshift-release-dev/ocp-release=arohcpocpdev.azurecr.io/openshift-release-dev/ocp-release,quay.io/openshift-release-dev/ocp-release-nightly=arohcpocpdev.azurecr.io/openshift-release-dev/ocp-release-nightly,registry.redhat.io/redhat=arohcpocpdev.azurecr.io/redhat,quay.io/redhat-user-workloads/crt-redhat-acm-tenant=arohcpocpdev.azurecr.io/quay-cache/redhat-user-workloads/crt-redhat-acm-tenant,quay.io/openshift-release-dev/ocp-v4.0-art-dev-priv=arohcpocpcontrolplaneembargodev.azurecr.io/openshift-release-dev/ocp-v4.0-art-dev-priv,quay.io/openshift-release-dev/ocp-v5.0-art-dev-priv=arohcpocpcontrolplaneembargodev.azurecr.io/openshift-release-dev/ocp-v5.0-art-dev-priv,quay.io/openshift-release-dev/ocp-release-priv=arohcpocpcontrolplaneembargodev.azurecr.io/openshift-release-dev/ocp-release-priv" \
             --hypershift-image arohcpsvcdev.azurecr.io/redhat-services-prod/crt-redhat-acm-tenant/hypershift/hypershift-operator@sha256:1234567890 \
             --platform-monitoring=None \
             --metrics-set=SRE \
             --enable-size-tagging=true \
             --limit-crd-install=Azure \
             --additional-operator-env-vars IMAGE_SHARED_INGRESS_HAPROXY=arohcpocpdev.azurecr.io/redhat-user-workloads/crt-redhat-acm-tenant/hypershift-shared-ingress-main@sha256:1234567890 \
+            --control-plane-release-pull-secret-name acr-pull-ocp-control-plane-embargo-pull-binding \
             --enable-cpo-overrides --disable-capi-migration
       restartPolicy: Never
       serviceAccountName: hypershift-installer

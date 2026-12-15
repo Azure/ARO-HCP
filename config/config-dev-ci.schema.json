@@ -46,6 +46,7 @@
     "Configuration": {
       "type": "object",
       "properties": {
+        "regionRG": { "type": "string", "description": "Resource group of the ingress gateway public IP; empty disables the step's ingress annotation" },
         "svc": {
           "type": "object",
           "properties": {
@@ -68,6 +69,15 @@
                 "name": { "type": "string" },
                 "resourceGroup": { "type": "string" },
                 "id": { "type": "string", "description": "Full resource ID of the ACR" }
+              }
+            },
+            "istio": {
+              "type": "object",
+              "description": "Consumed by the IstioUpgrade pipeline step (templatize reads svc.istio.*), not by bicep",
+              "properties": {
+                "tag": { "type": "string", "description": "Stable revision tag alias flipped by the upgrade step" },
+                "versions": { "type": "string", "description": "Target mesh revision, e.g. asm-1-30" },
+                "ingressGatewayIPAddressName": { "type": "string", "description": "Static public IP the ingress gateway is pinned to" }
               }
             }
           }
@@ -148,12 +158,6 @@
                 "systemAgentPool": { "$ref": "#/$defs/AgentPoolConfig" },
                 "userAgentPool": { "$ref": "#/$defs/AgentPoolConfig" },
                 "infraAgentPool": { "$ref": "#/$defs/AgentPoolConfig" }
-              }
-            },
-            "istio": {
-              "type": "object",
-              "properties": {
-                "versions": { "type": "string" }
               }
             },
             "monitoring": {
@@ -282,6 +286,8 @@
                 "prow": { "$ref": "#/$defs/ProwMetricsConfig" },
                 "ciJobOutcomes": { "$ref": "#/$defs/CIJobOutcomesConfig" },
                 "ciFailurePatterns": { "$ref": "#/$defs/CIFailurePatternsConfig" },
+                "ciRunRefs": { "$ref": "#/$defs/CIRunRefsConfig" },
+                "ciPullRequests": { "$ref": "#/$defs/CIPullRequestsConfig" },
                 "tenants": {
                   "type": "object",
                   "description": "Azure AD tenants to monitor for directory and subscription quota, keyed by tenant key (redHat0 is rendered by the tenant-quota chart from ci.<env>; testTestAro lists its own subscription)",
@@ -548,12 +554,47 @@
       "additionalProperties": false,
       "properties": {
         "results": { "$ref": "#/$defs/KustoTableConfig" },
+        "control": { "$ref": "#/$defs/KustoTableConfig", "description": "Table recording coverage checks; the newest row names the active extractor version" },
         "interval": { "type": "string" },
         "workers": { "type": "integer", "minimum": 1 },
         "cacheSize": { "type": "integer", "minimum": 1 },
         "cacheTTL": { "type": "string" }
       },
-      "required": ["results", "interval", "workers", "cacheSize", "cacheTTL"]
+      "required": ["results", "control", "interval", "workers", "cacheSize", "cacheTTL"]
+    },
+    "CIRunRefsConfig": {
+      "type": "object",
+      "description": "Pull request commits tested by each presubmit and batch CI run, read from the run's prowjob.json",
+      "additionalProperties": false,
+      "properties": {
+        "refs": { "$ref": "#/$defs/KustoTableConfig", "description": "Table holding the tested pull request commits of each run" },
+        "interval": { "type": "string", "description": "Newest-run poll interval, as a positive Go duration" },
+        "workers": { "type": "integer", "minimum": 1 },
+        "cacheSize": { "type": "integer", "minimum": 1 },
+        "cacheTTL": { "type": "string" }
+      },
+      "required": ["refs", "interval", "workers", "cacheSize", "cacheTTL"]
+    },
+    "CIPullRequestsConfig": {
+      "type": "object",
+      "description": "GitHub pull request snapshots for the pull requests tested by collected CI runs",
+      "additionalProperties": false,
+      "properties": {
+        "pullRequests": { "$ref": "#/$defs/KustoTableConfig", "description": "Table holding pull request snapshots" },
+        "repository": {
+          "type": "object",
+          "description": "GitHub repository whose pull requests are listed",
+          "additionalProperties": false,
+          "properties": { "org": { "type": "string" }, "name": { "type": "string" } },
+          "required": ["org", "name"]
+        },
+        "interval": { "type": "string", "description": "How often the most recently updated page is read, as a positive Go duration" },
+        "sweepInterval": { "type": "string", "description": "How often every page within the lookback is read, as a positive Go duration" },
+        "lookback": { "type": "string", "description": "Paging stops at pull requests last updated before this long ago, as a positive Go duration" },
+        "cacheSize": { "type": "integer", "minimum": 1 },
+        "cacheTTL": { "type": "string" }
+      },
+      "required": ["pullRequests", "repository", "interval", "sweepInterval", "lookback", "cacheSize", "cacheTTL"]
     },
     "CIJobOutcomesConfig": {
       "type": "object",
@@ -617,6 +658,16 @@
           "type": "string",
           "description": "CSV of exact Prow job names to exclude (empty for none)",
           "pattern": "^([^,]+(,[^,]+)*)?$"
+        },
+        "trackedJobs": {
+          "type": "string",
+          "description": "CSV of exact periodic or postsubmit Prow job names whose latest completed run is exported; for periodic jobs it stays exported after it leaves the retention window, unless Prow garbage-collects it while a newer run is still pending (empty for none)",
+          "pattern": "^([^,]+(,[^,]+)*)?$"
+        },
+        "gcsBucket": {
+          "type": "string",
+          "description": "GCS bucket holding Prow run artifacts, read to classify the latest failure of each tracked job (empty disables classification)",
+          "pattern": "^([a-z0-9][a-z0-9._-]*)?$"
         }
       },
       "required": ["enabled", "baseURL", "interval", "retention", "repository", "excludeJobs"]

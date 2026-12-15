@@ -41,7 +41,7 @@ func parseSteps(raw []timing.StepTimingMetadata, logger logr.Logger) []StepTimin
 			logger.Error(err, "invalid step finish date", "identifier", step.Name)
 			continue
 		}
-		steps = append(steps, StepTimingMetadata{Name: step.Name, Kind: step.Kind, Outcome: step.Outcome, Incomplete: step.Incomplete, StartedAt: start, FinishedAt: finish})
+		steps = append(steps, StepTimingMetadata{ID: step.ID, Name: step.Name, Kind: step.Kind, Outcome: step.Outcome, Incomplete: step.Incomplete, StartedAt: start, FinishedAt: finish})
 	}
 	return steps
 }

@@ -22,14 +22,15 @@ import (
 )
 
 var (
-	alertTestIdentity  = regexp.MustCompile(`\[([^\]]+)\]\s+alert (.+?) does not fire`)
-	alertFiringStart   = regexp.MustCompile(`(?m)^[ \t]*Firing[ \t]+[0-9]+:`)
-	alertSummaryCount  = regexp.MustCompile(`alert fired ([0-9]+) time\(s\)(?: \(([0-9]+) unknown, ([0-9]+) known\))?`)
-	alertCosmosAccount = regexp.MustCompile(`\barohcpci[0-9]+-rp-j[0-9]+\b`)
-	alertLabelPair     = regexp.MustCompile(`^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*("(?:[^"\\]|\\.)*")`)
-	alertOrdinalPod    = regexp.MustCompile(`^([a-z0-9](?:[-a-z0-9.]*[a-z0-9])?)-[0-9]+$`)
-	alertReplicaPod    = regexp.MustCompile(`^([a-z0-9](?:[-a-z0-9.]*[a-z0-9])?)-[a-f0-9]{8,10}-[a-z0-9]{5}$`)
-	alertResourceName  = regexp.MustCompile(`^[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?$`)
+	alertTestIdentity   = regexp.MustCompile(`\[([^\]]+)\]\s+alert (.+?) does not fire`)
+	alertFiringStart    = regexp.MustCompile(`(?m)^[ \t]*Firing[ \t]+[0-9]+:`)
+	alertSummaryCount   = regexp.MustCompile(`alert fired ([0-9]+) time\(s\)(?: \(([0-9]+) unknown, ([0-9]+) known\))?`)
+	alertCosmosAccount  = regexp.MustCompile(`\barohcpci[0-9]+-rp-j[0-9]+\b`)
+	alertLabelPair      = regexp.MustCompile(`^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*("(?:[^"\\]|\\.)*")`)
+	alertOrdinalPod     = regexp.MustCompile(`^([a-z0-9](?:[-a-z0-9.]*[a-z0-9])?)-[0-9]+$`)
+	alertReplicaPod     = regexp.MustCompile(`^([a-z0-9](?:[-a-z0-9.]*[a-z0-9])?)-[a-f0-9]{8,10}-[a-z0-9]{5}$`)
+	alertResourceName   = regexp.MustCompile(`^[a-z0-9](?:[-a-z0-9.]*[a-z0-9])?$`)
+	alertControllerName = regexp.MustCompile(`^[A-Za-z0-9](?:[-A-Za-z0-9.]*[A-Za-z0-9])?$`)
 )
 
 // alertObservation retains original values and byte offsets. Parsing never
@@ -196,9 +197,36 @@ func extractAlertFinding(observation alertObservation) Finding {
 	switch observation.name {
 	case "KubePodNotReady":
 		return extractPodNotReadyAlert(observation)
+	case "FleetControllerRetryHotLoop", "BackendControllerQueueDepthHigh", "BackendControllerRetryHotLoop":
+		return extractControllerAlert(observation)
 	default:
 		return extractGenericAlert(observation)
 	}
+}
+
+// These controller-health alerts identify their workqueue with the name label.
+// Other alert families must not infer subjects from that otherwise arbitrary label.
+func extractControllerAlert(observation alertObservation) Finding {
+	subject := &Subject{Kind: "controller", Name: "unknown"}
+	finding := Finding{RuleID: "alert.controller", Outcome: "fallback", Subject: subject}
+	name := observation.labels["name"]
+	switch {
+	case slices.Contains(observation.reasons, "malformed_alert_labels"):
+		finding.QualityReasons = []string{"malformed_subject_evidence"}
+	case slices.Contains(observation.reasons, "ambiguous_alert_labels"):
+		finding.QualityReasons = []string{"ambiguous_subject_evidence"}
+	case name == "":
+		finding.QualityReasons = []string{"missing_subject_evidence"}
+	case !alertControllerName.MatchString(name):
+		finding.QualityReasons = []string{"malformed_subject_evidence"}
+	default:
+		subject.Name = name
+		subject.ObservedNames = []string{name}
+		finding.Outcome = "matched"
+	}
+	finding.Key = alertIdentityKey(observation, subject.Kind, subject.Name)
+	finding.Canonical = "alert [" + observation.scope + "] " + observation.name + " fired for controller " + subject.Name
+	return finding
 }
 
 func extractPodNotReadyAlert(observation alertObservation) Finding {

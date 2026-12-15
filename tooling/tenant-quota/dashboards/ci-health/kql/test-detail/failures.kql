@@ -1,0 +1,29 @@
+// Every failed test/step of the selected pattern, newest first (one row per failed test result). Select = failure id (cross-filter feeds Full JUnit).
+// "Viewing" marks (and a row color highlights) the failure currently shown in Full JUnit: _failure when it belongs to this list, else the newest.
+let effPattern = iff(isnotempty(_failTest) and isnotempty(_pattern) and toscalar(_failuresSel | where key == _pattern | take 1 | count) > 0, _pattern, "");
+let sel = _failuresSel
+    | where (isnotempty(effPattern) and key == effPattern) or (isempty(effPattern) and isnotempty(_failTest))
+    | extend fid = strcat(buildId, "|", source, "|", testId, "|", substring(messageHash, 0, 12));
+let rows = sel
+    | summarize at = max(coalesce(testStartedAt, runStartedAt)), env = take_any(env), jobName = take_any(jobName), prowUrl = take_any(prowUrl),
+        prNumber = take_any(prNumber), source = take_any(source), testName = take_any(testName), chars = max(messageChars) by fid, buildId
+    | order by at desc, buildId desc, fid asc;
+let chosen = coalesce(toscalar(rows | where fid == _failure | project fid | take 1), toscalar(rows | take 1 | project fid));
+// The explicit final sort is needed: union does not preserve row order.
+// The failure shown in Full JUnit is pinned to the first row so it is always visible, then the rest newest first.
+let r = rows
+    | order by iff(fid == chosen, 0, 1) asc, at desc, buildId desc, fid asc
+    | take 500
+    | serialize ord = row_number()
+    | project
+        ord,
+        Select = fid,
+        Viewing = iff(fid == chosen, "▶ Full JUnit", ""),
+        ["Date (UTC)"] = at,
+        ["Associated PR"] = iff(isnull(prNumber), iff(prowUrl has "/pull/batch/", "batch", "n/a"), strcat("PR #", prNumber)),
+        ["Prow run"] = buildId,
+        prUrl = iff(isnull(prNumber), "", strcat("https://github.com/Azure/ARO-HCP/pull/", prNumber)),
+        prowUrl;
+union r, (print ord = long(0), Select = "", ["Associated PR"] = iff(isempty(effPattern) and isempty(_failTest), "Select a test/step in the filter above to list its failures.", "No failures for the selected test/step with the current filters/window.") | where toscalar(r | count) == 0)
+| order by ord asc
+| project-away ord

@@ -46,10 +46,10 @@ spec:
         slo: control-plane-operator-availability
         service: control-plane-operator
       annotations:
-        summary: "{{ $labels.cluster }}/{{ $labels.namespace }}: control-plane-operator has no available pods"
+        summary: "control-plane-operator has no available pods"
         description: |
           control-plane-operator has had no available pods for 10 minutes.
           Management Cluster: {{ $labels.cluster }}
           Namespace: {{ $labels.namespace }}
-        runbook_url: https://aka.ms/arohcp-runbook-hypershift
+        runbook_url: https://aka.ms/hypershift-cpo-down-tsg
         correlationId: "hypershiftCPODown/{{ $labels.cluster }}/{{ $labels.namespace }}"

@@ -109,7 +109,7 @@ func (s *source) PostComment(ctx context.Context, number int, expectedHead, key,
 	if actor == "" {
 		actor = "automation[bot]"
 	}
-	comment := github.Comment{ID: 100 + s.writes, Author: actor, Body: body + "\n\n" + github.CommentMarker(key, expectedHead), CreatedAt: stamp, UpdatedAt: stamp}
+	comment := github.Comment{ID: int64(100 + s.writes), Author: actor, Body: body + "\n\n" + github.CommentMarker(key, expectedHead), CreatedAt: stamp, UpdatedAt: stamp}
 	s.snapshot.Comments = append(s.snapshot.Comments, comment)
 	return github.Receipt{Number: number, URL: fmt.Sprintf("https://github.com/Azure/ARO-HCP/pull/%d#issuecomment-%d", number, comment.ID), Author: actor, CommentID: comment.ID, RequestedHead: expectedHead, ObservedHead: expectedHead, Outcome: "observed"}, nil
 }
@@ -994,13 +994,13 @@ func TestMalformedDurableRecoveryMetadataCannotBuyAnotherAttempt(t *testing.T) {
 			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, head, otherHead, 1) })
 		}},
 		{"unknown version", func(t *testing.T, body string) string {
-			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, `"v":1`, `"v":2`, 1) })
+			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, `"v":2`, `"v":3`, 1) })
 		}},
 		{"duplicate JSON field", func(t *testing.T, body string) string {
-			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, `"v":1`, `"v":1,"v":1`, 1) })
+			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, `"v":2`, `"v":2,"v":2`, 1) })
 		}},
 		{"unknown JSON field", func(t *testing.T, body string) string {
-			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, `"v":1`, `"unknown":true,"v":1`, 1) })
+			return rewriteRecoveryMetadata(t, body, func(payload string) string { return strings.Replace(payload, `"v":2`, `"unknown":true,"v":2`, 1) })
 		}},
 		{"missing baseline", func(t *testing.T, body string) string {
 			return rewriteRecoveryMetadata(t, body, func(payload string) string {
@@ -1034,7 +1034,7 @@ func TestRecoveryMetadataExcludesUnrelatedHistoryAndBoundsPublication(t *testing
 	unrelated := failing()
 	for i := range 1000 {
 		unrelated.snapshot.Statuses = append(unrelated.snapshot.Statuses, github.Status{
-			ID: 10 + i, Context: fmt.Sprintf("optional-%d", i), State: "pending", CreatedAt: stamp,
+			ID: int64(10 + i), Context: fmt.Sprintf("optional-%d", i), State: "pending", CreatedAt: stamp,
 			TargetURL: strings.ReplaceAll(newRunURL, "/e2e/", "/other-job/"),
 		})
 	}
@@ -1047,7 +1047,7 @@ func TestRecoveryMetadataExcludesUnrelatedHistoryAndBoundsPublication(t *testing
 	oversized := failing()
 	for i := range 1200 {
 		oversized.snapshot.Statuses = append(oversized.snapshot.Statuses, github.Status{
-			ID: 10 + i, Context: "ci/prow/e2e", State: "failure", CreatedAt: "2026-11-19T11:00:00Z",
+			ID: int64(10 + i), Context: "ci/prow/e2e", State: "failure", CreatedAt: "2026-11-19T11:00:00Z",
 			TargetURL: strings.TrimSuffix(failureURL, "/100") + fmt.Sprintf("/%d", 1000+i),
 		})
 	}
@@ -1133,5 +1133,399 @@ func TestUntrustedRecoveryPayloadCannotSupplyObservationBaseline(t *testing.T) {
 	receipt, err := c.Observe(ctx, result, time.Millisecond)
 	if !errors.Is(err, context.DeadlineExceeded) || receipt.Outcome != "indeterminate" {
 		t.Fatalf("untrusted original baseline proved execution: receipt=%+v err=%v", receipt, err)
+	}
+}
+
+// TestReleaseHoldMatchesRequiredStatusCaseInsensitively covers mixed-case contexts.
+func TestReleaseHoldMatchesRequiredStatusCaseInsensitively(t *testing.T) {
+	const later = "2026-11-19T13:00:00Z"
+	for _, contexts := range [][2]string{{"CI/PROW/E2E", "ci/prow/e2e"}, {"ci/prow/e2e", "CI/PROW/E2E"}} {
+		s := fixture()
+		s.snapshot.Statuses = []github.Status{
+			{ID: 1, Context: contexts[0], State: "failure", CreatedAt: stamp},
+			{ID: 2, Context: contexts[1], State: "success", CreatedAt: later},
+		}
+		c := client(t, s)
+		if _, err := c.ReleaseHold(context.Background(), holdRequest()); err != nil {
+			t.Fatalf("ReleaseHold() error = %v", err)
+		}
+		if s.writes != 1 {
+			t.Fatalf("writes = %d", s.writes)
+		}
+	}
+}
+
+// TestCaseDistinctCheckRequirementsAreNotDoubleSatisfied covers ambiguous configurations.
+func TestCaseDistinctCheckRequirementsAreNotDoubleSatisfied(t *testing.T) {
+	s := fixture()
+	s.snapshot.Statuses = nil
+	s.snapshot.Checks = []github.Check{{ID: 1, Name: "ci/prow/e2e", HeadSHA: head, Status: "completed", Conclusion: "success", DetailsURL: newRunURL}}
+	cfg := config()
+	cfg.RequiredChecks = []string{"CI/PROW/E2E", "ci/prow/e2e"}
+	c := clientWithConfig(t, s, cfg)
+	if _, err := c.ReleaseHold(context.Background(), holdRequest()); err == nil || s.writes != 0 {
+		t.Fatalf("err=%v writes=%d", err, s.writes)
+	}
+}
+
+// TestCollidingStatusAndCheckDoNotMaskFailure covers case-colliding required evidence.
+func TestCollidingStatusAndCheckDoNotMaskFailure(t *testing.T) {
+	s := fixture()
+	s.snapshot.Statuses = []github.Status{{ID: 1, Context: "CI/PROW/E2E", State: "failure", CreatedAt: stamp}}
+	s.snapshot.Checks = []github.Check{{ID: 2, Name: "ci/prow/e2e", HeadSHA: head, Status: "completed", Conclusion: "success", DetailsURL: newRunURL}}
+	cfg := config()
+	cfg.RequiredChecks = []string{"CI/PROW/E2E", "ci/prow/e2e"}
+	c := clientWithConfig(t, s, cfg)
+	if _, err := c.ReleaseHold(context.Background(), holdRequest()); err == nil || s.writes != 0 {
+		t.Fatalf("err=%v writes=%d", err, s.writes)
+	}
+}
+
+// TestRetestMatchesCollidingFailingStatus covers retest with passing check and failing status.
+func TestRetestMatchesCollidingFailingStatus(t *testing.T) {
+	s := fixture()
+	s.snapshot.Statuses = []github.Status{{ID: 1, Context: "CI/PROW/E2E", State: "failure", CreatedAt: stamp, TargetURL: failureURL}}
+	s.snapshot.Checks = []github.Check{{ID: 2, Name: "ci/prow/e2e", HeadSHA: head, Status: "completed", Conclusion: "success", DetailsURL: newRunURL}}
+	cfg := config()
+	cfg.RequiredChecks = []string{"ci/prow/e2e"}
+	c := clientWithConfig(t, s, cfg)
+	result, err := c.Retest(context.Background(), retestRequest())
+	if err != nil || s.writes != 1 || result.Receipt.Outcome != "requested" {
+		t.Fatalf("result=%+v err=%v writes=%d", result, err, s.writes)
+	}
+}
+
+// TestReleaseAfterRecoveryComment covers a multi-command recovery cancel.
+func TestReleaseAfterRecoveryComment(t *testing.T) {
+	s := fixture()
+	s.snapshot.Comments = []github.Comment{
+		{ID: 1, Author: "automation[bot]", Body: "/hold cancel\n/retest-required\n\nReason: recovered", CreatedAt: "2026-11-19T11:00:00Z", UpdatedAt: "2026-11-19T11:00:00Z"},
+		{ID: 2, Author: "merge[bot]", Body: "/hold\n\nRevision " + head + " was retested 3 times: holding", CreatedAt: stamp, UpdatedAt: stamp},
+	}
+	c := client(t, s)
+	if _, err := c.ReleaseHold(context.Background(), holdRequest()); err != nil || s.writes != 1 {
+		t.Fatalf("err=%v writes=%d", err, s.writes)
+	}
+}
+
+// supersededHold is a held pull request whose retry hold names a revision the writer later replaced by force-push.
+func supersededHold() *source {
+	s := fixture()
+	s.snapshot.Comments[0].Body = strings.ReplaceAll(s.snapshot.Comments[0].Body, head, otherHead)
+	s.snapshot.HeadPushes = []github.HeadPush{{ID: 7, Actor: "automation[bot]", SHA: head, CreatedAt: "2026-11-19T13:00:00Z"}}
+	return s
+}
+
+// TestReleaseHoldAfterWriterForcePush releases a retry hold whose revision the writer replaced, once.
+func TestReleaseHoldAfterWriterForcePush(t *testing.T) {
+	s := supersededHold()
+	c := client(t, s)
+	result, err := c.ReleaseHold(context.Background(), holdRequest())
+	if err != nil || result.Receipt.Outcome != "requested" || s.writes != 1 || !strings.HasPrefix(s.bodies[0], "/hold cancel\n\n") {
+		t.Fatalf("release result=%+v err=%v writes=%d", result, err, s.writes)
+	}
+	second, err := c.ReleaseHold(context.Background(), holdRequest())
+	if err != nil || second.Receipt.Outcome != "duplicate" || s.writes != 1 {
+		t.Fatalf("repeated release result=%+v err=%v writes=%d", second, err, s.writes)
+	}
+}
+
+// TestReleaseHoldRefusesUnprovenSupersession keeps every other republished hold in place.
+func TestReleaseHoldRefusesUnprovenSupersession(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(*source)
+	}{
+		{"force-push by another actor", func(s *source) { s.snapshot.HeadPushes[0].Actor = "alice" }},
+		{"force-push before the hold", func(s *source) { s.snapshot.HeadPushes[0].CreatedAt = "2026-11-19T11:00:00Z" }},
+		{"only the writer's force-push is in the same second as the hold", func(s *source) { s.snapshot.HeadPushes[0].CreatedAt = stamp }},
+		{"another actor force-pushed in the same second as the hold", func(s *source) {
+			s.snapshot.HeadPushes = append([]github.HeadPush{{ID: 6, Actor: "alice", SHA: otherHead, CreatedAt: stamp}}, s.snapshot.HeadPushes...)
+		}},
+		{"another actor force-pushed afterwards", func(s *source) {
+			s.snapshot.HeadPushes = append(s.snapshot.HeadPushes, github.HeadPush{ID: 8, Actor: "alice", SHA: head, CreatedAt: "2026-11-19T14:00:00Z"})
+		}},
+		{"latest force-push is not the head", func(s *source) { s.snapshot.HeadPushes[0].SHA = otherHead }},
+		{"no force-push recorded", func(s *source) { s.snapshot.HeadPushes = nil }},
+		{"invalid force-push time", func(s *source) { s.snapshot.HeadPushes[0].CreatedAt = "yesterday" }},
+		{"edited hold comment", func(s *source) { s.snapshot.Comments[0].UpdatedAt = "2026-11-19T12:01:00Z" }},
+		{"human hold", func(s *source) { s.snapshot.Comments[0].Author = "alice" }},
+		{"hold label from an untrusted actor", func(s *source) { s.snapshot.HoldEvents[0].Actor = "alice" }},
+		{"failing required check", func(s *source) { s.snapshot.Statuses[0].State = "failure" }},
+		{"pending required check", func(s *source) { s.snapshot.Statuses[0].State = "pending" }},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			s := supersededHold()
+			test.change(s)
+			_, err := client(t, s).ReleaseHold(context.Background(), holdRequest())
+			if err == nil || s.writes != 0 {
+				t.Fatalf("unsafe release of a republished hold: err=%v writes=%d", err, s.writes)
+			}
+		})
+	}
+}
+
+func pipelineConfig() prow.Config {
+	cfg := config()
+	cfg.BudgetNamespace = "dependency-maintenance"
+	cfg.JobTriggers = nil
+	cfg.RequiredChecks = []string{"ci/pipeline-gate", "ci/prow/e2e-parallel", "ci/prow/e2e-parallel-inplace-upgrade"}
+	cfg.PipelineRequiredChecks = []string{"ci/pipeline-gate"}
+	cfg.PipelineTrigger = "pipeline required"
+	cfg.Actors.Schedulers = []string{"merge[bot]"}
+	return cfg
+}
+
+func pipelineFixture() *source {
+	s := &source{snapshot: github.Snapshot{
+		Pull:    github.PullRequest{Number: 42, State: "open", HeadSHA: head, HeadRepo: "Azure/ARO-HCP", BaseRepo: "Azure/ARO-HCP", BaseRef: "main", Labels: []string{"agentic-dependabot"}},
+		Commits: []string{head},
+		Comments: []github.Comment{
+			{ID: 1, Author: "merge[bot]", Body: "Scheduling tests matching the `pipeline_run_if_changed` or not excluded by `pipeline_skip_if_only_changed` parameters:\n/test e2e-parallel\n/test e2e-parallel-inplace-upgrade\n", CreatedAt: stamp, UpdatedAt: stamp},
+		},
+		Statuses: []github.Status{
+			{ID: 1, Context: "ci/pipeline-gate", State: "success", CreatedAt: "2026-11-19T10:00:00Z", TargetURL: ""},
+			{ID: 2, Context: "ci/prow/e2e-parallel", State: "pending", CreatedAt: "2026-11-19T10:00:00Z", TargetURL: ""},
+			{ID: 3, Context: "ci/prow/e2e-parallel-inplace-upgrade", State: "pending", CreatedAt: "2026-11-19T10:00:00Z", TargetURL: ""},
+		},
+		CommitTime: time.Date(2026, 11, 19, 10, 30, 0, 0, time.UTC),
+	}}
+	return s
+}
+
+func pipelineClient(t *testing.T, s *source) *prow.Client {
+	t.Helper()
+	client, err := prow.New(s, pipelineConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+func pipelineRequestFn() prow.PipelineDispatchRequest {
+	return prow.PipelineDispatchRequest{Number: 42, ExpectedHead: head, Reason: "Trusted scheduler selected second-stage jobs and no run started for this head"}
+}
+
+func TestPipelineDispatchPostsFixedHandoff(t *testing.T) {
+	s := pipelineFixture()
+	result, err := pipelineClient(t, s).PipelineDispatch(context.Background(), pipelineRequestFn())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Receipt.Outcome != "requested" || s.writes != 1 {
+		t.Fatalf("unexpected dispatch result=%+v writes=%d", result, s.writes)
+	}
+	if !strings.HasPrefix(s.bodies[0], "/pipeline required\n\nReason: ") {
+		t.Fatalf("dispatch body=%q", s.bodies[0])
+	}
+	if s.keys[0] != "prow/dependency-maintenance/pipeline" {
+		t.Fatalf("dispatch operation key=%q", s.keys[0])
+	}
+}
+
+func TestPipelineDispatchRejectsOtherCommands(t *testing.T) {
+	for _, trigger := range []string{"approve", "lgtm", "override ci", "test e2e-parallel", "pipeline required\n/approve"} {
+		t.Run(trigger, func(t *testing.T) {
+			cfg := pipelineConfig()
+			cfg.PipelineTrigger = trigger
+			if _, err := prow.New(pipelineFixture(), cfg); err == nil {
+				t.Fatalf("unsafe pipeline trigger %q was accepted", trigger)
+			}
+		})
+	}
+}
+
+func TestPipelineDispatchIgnoresEditedSchedulerStatus(t *testing.T) {
+	s := pipelineFixture()
+	s.snapshot.Comments = append(s.snapshot.Comments, github.Comment{
+		ID: 2, Author: "merge[bot]", Body: "Unrelated historical CI status",
+		CreatedAt: "2026-11-18T12:00:00Z", UpdatedAt: stamp,
+	})
+	result, err := pipelineClient(t, s).PipelineDispatch(context.Background(), pipelineRequestFn())
+	if err != nil || result.Receipt.Outcome != "requested" || s.writes != 1 {
+		t.Fatalf("result=%+v err=%v writes=%d", result, err, s.writes)
+	}
+}
+
+func TestPipelineDispatchAuthorizesCheckRunEvidence(t *testing.T) {
+	ready := github.Check{ID: 1, Name: "ci/pipeline-gate", HeadSHA: head, Status: "completed", Conclusion: "success"}
+	tests := []struct {
+		name       string
+		change     func(*source)
+		wantErr    bool
+		wantWrites int
+	}{
+		{name: "check-run-only evidence", change: func(s *source) {
+			s.snapshot.Statuses = nil
+			s.snapshot.Checks = []github.Check{
+				ready,
+				{ID: 2, Name: "ci/prow/e2e-parallel", HeadSHA: head, Status: "queued"},
+				{ID: 3, Name: "ci/prow/e2e-parallel-inplace-upgrade", HeadSHA: head, Status: "queued"},
+			}
+		}, wantWrites: 1},
+		{name: "pending readiness check", change: func(s *source) {
+			s.snapshot.Checks = []github.Check{ready}
+			s.snapshot.Checks[0].Status, s.snapshot.Checks[0].Conclusion = "queued", ""
+		}, wantErr: true},
+		{name: "check failure overrides status success", change: func(s *source) {
+			s.snapshot.Checks = []github.Check{ready}
+			s.snapshot.Checks[0].Conclusion = "failure"
+		}, wantErr: true},
+		{name: "status failure overrides check success", change: func(s *source) {
+			s.snapshot.Checks = []github.Check{ready}
+			s.snapshot.Statuses[0].State = "failure"
+		}, wantErr: true},
+		{name: "missing required check-runs", change: func(s *source) {
+			s.snapshot.Statuses = nil
+			s.snapshot.Checks = []github.Check{ready}
+		}, wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			s := pipelineFixture()
+			test.change(s)
+			result, err := pipelineClient(t, s).PipelineDispatch(context.Background(), pipelineRequestFn())
+			if (err != nil) != test.wantErr || s.writes != test.wantWrites {
+				t.Fatalf("result=%+v err=%v writes=%d", result, err, s.writes)
+			}
+			if test.wantWrites == 1 && result.Receipt.Outcome != "requested" {
+				t.Fatalf("eligible checks did not request dispatch: %+v", result)
+			}
+		})
+	}
+}
+
+func TestPipelineDispatchRefusesWithoutPendingAnnouncedJobs(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(*source)
+	}{
+		{"second-stage already green", func(s *source) {
+			s.snapshot.Statuses[1].State = "success"
+			s.snapshot.Statuses[2].State = "success"
+		}},
+		{"one announced job succeeded while another awaits dispatch", func(s *source) {
+			s.snapshot.Statuses[1].State = "success"
+			s.snapshot.Statuses[1].TargetURL = "https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/Azure_ARO-HCP/42/pull-ci-Azure-ARO-HCP-main-e2e-parallel/2131409804252418048"
+		}},
+		{"second-stage failing", func(s *source) {
+			s.snapshot.Statuses[1].State = "failure"
+			s.snapshot.Statuses[1].TargetURL = failureURL
+		}},
+		{"readiness gate pending", func(s *source) { s.snapshot.Statuses[0].State = "pending" }},
+		{"readiness gate failing", func(s *source) { s.snapshot.Statuses[0].State = "failure" }},
+		{"second-stage missing", func(s *source) { s.snapshot.Statuses = s.snapshot.Statuses[:1] }},
+		{"readiness gate missing", func(s *source) { s.snapshot.Statuses = s.snapshot.Statuses[1:] }},
+		{"scheduling announcement missing", func(s *source) { s.snapshot.Comments = nil }},
+		{"announcement from untrusted author", func(s *source) { s.snapshot.Comments[0].Author = "alice" }},
+		{"edited announcement", func(s *source) { s.snapshot.Comments[0].UpdatedAt = "2026-11-19T12:01:00Z" }},
+		{"active human hold", func(s *source) {
+			s.snapshot.Comments = append(s.snapshot.Comments, github.Comment{ID: 2, Author: "alice", Body: "/hold for review", CreatedAt: stamp, UpdatedAt: stamp})
+		}},
+		{"active retry-exhaustion hold", func(s *source) {
+			s.snapshot.Comments = append(s.snapshot.Comments, github.Comment{ID: 2, Author: "merge[bot]", Body: "/hold\n\nRevision " + head + " was retested 3 times: holding", CreatedAt: stamp, UpdatedAt: stamp})
+		}},
+		{"head moved", func(s *source) { s.snapshot.Pull.HeadSHA = otherHead }},
+		{"announcement precedes the head transition", func(s *source) {
+			s.snapshot.HeadPushes = []github.HeadPush{{ID: 7, Actor: "orig-author[bot]", SHA: head, CreatedAt: "2026-11-19T12:30:00Z"}}
+		}},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			s := pipelineFixture()
+			test.change(s)
+			result, err := pipelineClient(t, s).PipelineDispatch(context.Background(), pipelineRequestFn())
+			switch test.name {
+			case "second-stage failing", "readiness gate pending", "readiness gate failing", "readiness gate missing", "second-stage missing", "edited announcement", "active human hold", "active retry-exhaustion hold", "head moved":
+				if err == nil || s.writes != 0 {
+					t.Fatalf("err=%v writes=%d", err, s.writes)
+				}
+				return
+			case "announcement precedes the head transition":
+				// A stale revision's announcement must not be considered, which is silent ineligibility, not an error.
+				if err != nil || s.writes != 0 {
+					t.Fatalf("err=%v writes=%d", err, s.writes)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("err=%v", err)
+			}
+			if result.Receipt.Outcome == "requested" || s.writes != 0 {
+				t.Fatalf("unexpected dispatch result=%+v writes=%d", result, s.writes)
+			}
+		})
+	}
+}
+
+func TestPipelineDispatchRefusesStartedAnnouncedJob(t *testing.T) {
+	tests := []struct {
+		name        string
+		repository  string
+		base        string
+		status      string
+		checkStatus string
+		runURL      string
+	}{
+		{name: "canonical status", repository: "Azure/ARO-HCP", base: "main",
+			runURL: "https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/Azure_ARO-HCP/42/pull-ci-Azure-ARO-HCP-main-e2e-parallel/2131409804252418048"},
+		{name: "other repository", repository: "openshift/release", base: "main",
+			runURL: "https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/openshift_release/42/pull-ci-openshift-release-main-e2e-parallel/2131409804252418048"},
+		{name: "other base", repository: "Azure/ARO-HCP", base: "release-1.0",
+			runURL: "https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/Azure_ARO-HCP/42/pull-ci-Azure-ARO-HCP-release-1.0-e2e-parallel/2131409804252418048"},
+		{name: "in progress without URL", repository: "Azure/ARO-HCP", base: "main", checkStatus: "in_progress"},
+		{name: "in progress with noncanonical URL", repository: "Azure/ARO-HCP", base: "main", checkStatus: "in_progress", runURL: "https://ci.example/runs/123"},
+		{name: "completed without URL", repository: "Azure/ARO-HCP", base: "main", checkStatus: "completed"},
+		{name: "successful status without URL", repository: "Azure/ARO-HCP", base: "main", status: "success"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			s := pipelineFixture()
+			s.snapshot.Pull.HeadRepo, s.snapshot.Pull.BaseRepo = test.repository, test.repository
+			s.snapshot.Pull.BaseRef = test.base
+			s.snapshot.Statuses[1].TargetURL = test.runURL
+			if test.status != "" {
+				s.snapshot.Statuses[1].State = test.status
+			}
+			if test.checkStatus != "" {
+				s.snapshot.Statuses[1].TargetURL = ""
+				check := github.Check{ID: 1, Name: "ci/prow/e2e-parallel", HeadSHA: head, Status: test.checkStatus, DetailsURL: test.runURL}
+				if test.checkStatus == "completed" {
+					check.Conclusion = "success"
+				}
+				s.snapshot.Checks = []github.Check{check}
+			}
+			cfg := pipelineConfig()
+			cfg.Repository = test.repository
+			c, err := prow.New(s, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := c.PipelineDispatch(context.Background(), pipelineRequestFn())
+			if err != nil || result.Receipt.Outcome == "requested" || s.writes != 0 {
+				t.Fatalf("started job was dispatched again: result=%+v err=%v writes=%d", result, err, s.writes)
+			}
+		})
+	}
+}
+
+func TestPipelineDispatchAndPriorShareBudget(t *testing.T) {
+	s := pipelineFixture()
+	c := pipelineClient(t, s)
+	first, err := c.PipelineDispatch(context.Background(), pipelineRequestFn())
+	if err != nil || first.Receipt.Outcome != "requested" {
+		t.Fatalf("first dispatch result=%+v err=%v", first, err)
+	}
+	s.snapshot.Statuses = []github.Status{
+		{ID: 1, Context: "ci/pipeline-gate", State: "success", CreatedAt: stamp},
+		{ID: 2, Context: "ci/prow/e2e-parallel", State: "pending", CreatedAt: stamp},
+	}
+	second, err := c.PipelineDispatch(context.Background(), pipelineRequestFn())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Receipt.Outcome != "duplicate" || s.writes != 1 {
+		t.Fatalf("duplicate dispatch result=%+v writes=%d", second, s.writes)
 	}
 }

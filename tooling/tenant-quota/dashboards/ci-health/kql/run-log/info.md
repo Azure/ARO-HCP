@@ -1,0 +1,3 @@
+**Run log.** Every run of the selected UTC day (*Day*), newest first. Filters: *Environment*, *Failed at*, *Search* (case-insensitive substring over job, build id, tests, patterns and raw messages). *Failed test / step* is the failing test or pipeline step, or the number of them. Right-click the *Select* cell of a run row, then *Cross-filter*, to fill the failure tiles below; **Full JUnit** shows the complete failure text of the run's first failure (or of the one you cross-filter in the failures list). Right-click a failure row and choose *Drillthrough* to open it in Failures.
+
+The Failures page filters by its own *Time range* (the Run log's *Day* does not carry over): for a run older than that range, widen the range there or the failure will not be listed.

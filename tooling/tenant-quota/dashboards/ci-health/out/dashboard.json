@@ -1,0 +1,3348 @@
+{
+  "$schema": "https://dataexplorer.azure.com/static/d/schema/52/dashboard.json",
+  "autoRefresh": {
+    "defaultInterval": "15m",
+    "enabled": false,
+    "minInterval": "5m"
+  },
+  "baseQueries": [
+    {
+      "id": "eed183bd-f266-52ac-9a26-7a8e88adbd6e",
+      "queryId": "405f4799-932f-56a6-a581-3c74677b1944",
+      "variableName": "_envMap"
+    },
+    {
+      "id": "397f4b00-46c8-5182-ae93-d2fc5e0d3949",
+      "queryId": "e087b67e-7575-50a2-8ae3-4cf98604a31a",
+      "variableName": "_runsPool"
+    },
+    {
+      "id": "fd68a2c3-b39f-5f24-9800-f3cee7fc8b9a",
+      "queryId": "5d4d235f-9cba-5ac5-984d-cfabfd9d32e0",
+      "variableName": "_runsDayPool"
+    },
+    {
+      "id": "e2b637ef-366e-5c09-a4f1-4496bed8f0ac",
+      "queryId": "a1ab5794-4319-521c-abbd-077361e3aba0",
+      "variableName": "_runs"
+    },
+    {
+      "id": "77080d5a-0223-5264-b340-263d75f1ec0a",
+      "queryId": "984428be-9fa9-5a56-9358-e8e5d7d14182",
+      "variableName": "_runsDay"
+    },
+    {
+      "id": "c9dc3d4b-7cf5-5d74-82d8-6816d39b2222",
+      "queryId": "6f612e0c-3126-51a9-b9b2-3bb720281ab7",
+      "variableName": "_durPool"
+    },
+    {
+      "id": "457c78a5-f502-55cd-b772-6f2c5950b703",
+      "queryId": "310b01b8-dc91-5f35-a9dd-eb7f7dfbfdaa",
+      "variableName": "_dur"
+    },
+    {
+      "id": "ec617a58-80dd-57d0-a7bc-2a3668971423",
+      "queryId": "f16c64a4-9798-5df3-927d-2dcd4741503b",
+      "variableName": "_jobDurAll"
+    },
+    {
+      "id": "28740fbb-f719-5bbc-9d5a-bb6f620b291f",
+      "queryId": "083a8987-ced4-55c8-8b7f-0c4a3a352b96",
+      "variableName": "_jobDurPool"
+    },
+    {
+      "id": "2327299c-2fa9-51dd-a90d-72481e9bcf9d",
+      "queryId": "70cbccc0-7859-59ee-b4aa-b0c1b3ea9d1e",
+      "variableName": "_jobDur"
+    },
+    {
+      "id": "502cb632-9df6-5429-9052-7005c0cc5a37",
+      "queryId": "1a6946aa-3a20-5533-a066-0450c4e5c6a0",
+      "variableName": "_jobSpans"
+    },
+    {
+      "id": "4c4d20dc-efba-56f3-97cb-91f60e7f6da9",
+      "queryId": "7063c797-7b15-5d0f-b3d6-3129246b8af0",
+      "variableName": "_jobPhases"
+    },
+    {
+      "id": "fe813464-b0c7-55de-ad58-5fbbdaf53ec8",
+      "queryId": "f0a6881a-8a8e-5379-a44b-a1e6eefb3faa",
+      "variableName": "_failures"
+    },
+    {
+      "id": "ec50cc72-cccc-5c9d-9a1d-f259f78105d2",
+      "queryId": "ba67239c-afa2-5c03-8814-e9de5de14ffc",
+      "variableName": "_failItems"
+    },
+    {
+      "id": "8d59b5cc-ea4a-5f33-825f-45f14d508f52",
+      "queryId": "27b50355-0ca3-5fe8-8ebe-1ec4d03acf37",
+      "variableName": "_failuresSel"
+    },
+    {
+      "id": "54cdffb3-01a6-53b3-bec0-620ac79b082f",
+      "queryId": "dec8f3b6-1f57-5ebd-bc64-f425077e20f4",
+      "variableName": "_failuresDay"
+    }
+  ],
+  "dataSources": [
+    {
+      "clusterUri": "https://hcp-dev-us-2.eastus2.kusto.windows.net",
+      "database": "ServiceLogs",
+      "id": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+      "kind": "manual-kusto",
+      "name": "hcp-dev-us-2 ServiceLogs",
+      "scopeId": "kusto"
+    }
+  ],
+  "id": "228d0f95-13f5-5304-b3b3-5a8365c95936",
+  "pages": [
+    {
+      "id": "c22306c3-53ea-5c37-8d88-6a009bfb303a",
+      "name": "Overview"
+    },
+    {
+      "id": "31e526db-03c7-504d-9b9c-0f6e9d4e615c",
+      "name": "Test detail"
+    },
+    {
+      "id": "8c459007-5698-5844-8017-c1136722af23",
+      "name": "Failures"
+    },
+    {
+      "id": "42f5254f-ef27-51a0-877a-1be7ac23c2bc",
+      "name": "Run log"
+    },
+    {
+      "id": "1982bdf1-5982-5741-b6c6-c682a89d42e8",
+      "name": "Test durations"
+    },
+    {
+      "id": "eb8ab6b4-f42b-501a-8f60-1b41113b1482",
+      "name": "e2e job durations"
+    }
+  ],
+  "parameters": [
+    {
+      "beginVariableName": "_startTime",
+      "defaultValue": {
+        "count": 14,
+        "kind": "dynamic",
+        "unit": "days"
+      },
+      "description": "UTC time range (clamped to the data floor)",
+      "displayName": "Time range",
+      "endVariableName": "_endTime",
+      "id": "5733c022-9c4c-5210-bf70-44b1f4d4cd12",
+      "kind": "duration",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "c22306c3-53ea-5c37-8d88-6a009bfb303a",
+          "31e526db-03c7-504d-9b9c-0f6e9d4e615c",
+          "8c459007-5698-5844-8017-c1136722af23",
+          "1982bdf1-5982-5741-b6c6-c682a89d42e8",
+          "eb8ab6b4-f42b-501a-8f60-1b41113b1482"
+        ]
+      }
+    },
+    {
+      "dataSource": {
+        "columns": {
+          "value": "d"
+        },
+        "kind": "query",
+        "queryRef": {
+          "kind": "query",
+          "queryId": "b74b0f85-33c4-5193-9ca6-16fcb9ce75ea"
+        }
+      },
+      "defaultValue": {
+        "kind": "query-result"
+      },
+      "description": "Day (UTC)",
+      "displayName": "Day (UTC)",
+      "id": "14383964-e70f-5253-8705-9e306ed64667",
+      "includeAllOption": false,
+      "kind": "datetime",
+      "selectionType": "scalar",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "42f5254f-ef27-51a0-877a-1be7ac23c2bc"
+        ]
+      },
+      "variableName": "_day"
+    },
+    {
+      "allIsNull": true,
+      "dataSource": {
+        "kind": "static",
+        "values": [
+          {
+            "displayText": "dev",
+            "value": "dev"
+          },
+          {
+            "displayText": "int",
+            "value": "int"
+          },
+          {
+            "displayText": "stg",
+            "value": "stg"
+          },
+          {
+            "displayText": "prod",
+            "value": "prod"
+          },
+          {
+            "displayText": "other",
+            "value": "other"
+          }
+        ]
+      },
+      "defaultValue": {
+        "kind": "all"
+      },
+      "description": "All (null) = dev,int,stg,prod; 'other' = jobs without e2e-parallel",
+      "displayName": "Environment",
+      "id": "dca025b6-15b2-5642-86ee-8a0738145dc9",
+      "includeAllOption": true,
+      "kind": "string",
+      "selectionType": "array",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "c22306c3-53ea-5c37-8d88-6a009bfb303a",
+          "31e526db-03c7-504d-9b9c-0f6e9d4e615c",
+          "8c459007-5698-5844-8017-c1136722af23",
+          "42f5254f-ef27-51a0-877a-1be7ac23c2bc",
+          "1982bdf1-5982-5741-b6c6-c682a89d42e8",
+          "eb8ab6b4-f42b-501a-8f60-1b41113b1482"
+        ]
+      },
+      "variableName": "_env"
+    },
+    {
+      "allIsNull": true,
+      "dataSource": {
+        "kind": "static",
+        "values": [
+          {
+            "displayText": "gating",
+            "value": "gating"
+          },
+          {
+            "displayText": "periodic",
+            "value": "periodic"
+          },
+          {
+            "displayText": "presubmit",
+            "value": "presubmit"
+          }
+        ]
+      },
+      "defaultValue": {
+        "kind": "all"
+      },
+      "description": "gating = branch-ci-*, periodic = periodic-ci-*, presubmit = pull-ci-* (includes batch runs); All = no restriction",
+      "displayName": "Job family",
+      "id": "7e461978-d271-55b3-997a-902ca912cc6b",
+      "includeAllOption": true,
+      "kind": "string",
+      "selectionType": "array",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "c22306c3-53ea-5c37-8d88-6a009bfb303a",
+          "31e526db-03c7-504d-9b9c-0f6e9d4e615c",
+          "8c459007-5698-5844-8017-c1136722af23",
+          "42f5254f-ef27-51a0-877a-1be7ac23c2bc",
+          "1982bdf1-5982-5741-b6c6-c682a89d42e8",
+          "eb8ab6b4-f42b-501a-8f60-1b41113b1482"
+        ]
+      },
+      "variableName": "_family"
+    },
+    {
+      "allIsNull": true,
+      "dataSource": {
+        "autoReset": true,
+        "columns": {
+          "label": "label",
+          "value": "jobName"
+        },
+        "kind": "query",
+        "queryRef": {
+          "kind": "query",
+          "queryId": "41f22a31-dd1b-5a9e-b50a-04184c06e4c4"
+        }
+      },
+      "defaultValue": {
+        "kind": "all"
+      },
+      "description": "only jobs present in the population selected by time range, environment and family",
+      "displayName": "Job",
+      "id": "0097f8a6-f2f3-5994-a564-8d2b465e9f44",
+      "includeAllOption": true,
+      "kind": "string",
+      "selectionType": "array",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "c22306c3-53ea-5c37-8d88-6a009bfb303a",
+          "31e526db-03c7-504d-9b9c-0f6e9d4e615c",
+          "8c459007-5698-5844-8017-c1136722af23",
+          "1982bdf1-5982-5741-b6c6-c682a89d42e8",
+          "eb8ab6b4-f42b-501a-8f60-1b41113b1482"
+        ]
+      },
+      "variableName": "_job"
+    },
+    {
+      "dataSource": {
+        "kind": "static",
+        "values": [
+          {
+            "displayText": "AVG",
+            "value": "AVG"
+          },
+          {
+            "displayText": "P50",
+            "value": "P50"
+          },
+          {
+            "displayText": "P90",
+            "value": "P90"
+          },
+          {
+            "displayText": "P95",
+            "value": "P95"
+          }
+        ]
+      },
+      "defaultValue": {
+        "kind": "value",
+        "value": "P50"
+      },
+      "description": "Statistic",
+      "displayName": "Statistic",
+      "id": "1ccfab88-0050-580e-bc85-5afa40bca59a",
+      "includeAllOption": false,
+      "kind": "string",
+      "selectionType": "scalar",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "1982bdf1-5982-5741-b6c6-c682a89d42e8",
+          "eb8ab6b4-f42b-501a-8f60-1b41113b1482"
+        ]
+      },
+      "variableName": "_stat"
+    },
+    {
+      "dataSource": {
+        "kind": "static",
+        "values": [
+          {
+            "displayText": "success",
+            "value": "success"
+          },
+          {
+            "displayText": "failed",
+            "value": "failed"
+          },
+          {
+            "displayText": "all",
+            "value": "all"
+          }
+        ]
+      },
+      "defaultValue": {
+        "kind": "value",
+        "value": "success"
+      },
+      "description": "Run result",
+      "displayName": "Run result",
+      "id": "a79538a2-60aa-5b3f-be29-25471459ebcb",
+      "includeAllOption": false,
+      "kind": "string",
+      "selectionType": "scalar",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "eb8ab6b4-f42b-501a-8f60-1b41113b1482"
+        ]
+      },
+      "variableName": "_runResult"
+    },
+    {
+      "defaultValue": {
+        "kind": "value",
+        "value": ""
+      },
+      "description": "Selected job (full name)",
+      "displayName": "Selected job (full name)",
+      "id": "107b1409-f2be-53ee-ad9e-6d1f34ea3033",
+      "kind": "string",
+      "selectionType": "freetext",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "eb8ab6b4-f42b-501a-8f60-1b41113b1482"
+        ]
+      },
+      "variableName": "_selJob"
+    },
+    {
+      "allIsNull": true,
+      "dataSource": {
+        "kind": "static",
+        "values": [
+          {
+            "displayText": "e2e",
+            "value": "e2e"
+          },
+          {
+            "displayText": "rp-provision",
+            "value": "rp-provision"
+          },
+          {
+            "displayText": "rp-upgrade",
+            "value": "rp-upgrade"
+          }
+        ]
+      },
+      "defaultValue": {
+        "kind": "all"
+      },
+      "description": "All = the three duration sources",
+      "displayName": "Source",
+      "id": "4e794007-6f5b-524f-90c0-776449533ea7",
+      "includeAllOption": true,
+      "kind": "string",
+      "selectionType": "array",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "1982bdf1-5982-5741-b6c6-c682a89d42e8"
+        ]
+      },
+      "variableName": "_source"
+    },
+    {
+      "allIsNull": true,
+      "dataSource": {
+        "autoReset": true,
+        "columns": {
+          "label": "label",
+          "value": "testKey"
+        },
+        "kind": "query",
+        "queryRef": {
+          "kind": "query",
+          "queryId": "5bc609e4-08b9-5bb6-a2b3-a5050f1b0ded"
+        }
+      },
+      "defaultValue": {
+        "kind": "all"
+      },
+      "description": "only tests present in the population selected by the other filters",
+      "displayName": "Test",
+      "id": "a8147649-2455-5de5-ad97-27e43e27090c",
+      "includeAllOption": true,
+      "kind": "string",
+      "selectionType": "array",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "1982bdf1-5982-5741-b6c6-c682a89d42e8"
+        ]
+      },
+      "variableName": "_test"
+    },
+    {
+      "dataSource": {
+        "kind": "static",
+        "values": [
+          {
+            "displayText": "5",
+            "value": "5"
+          },
+          {
+            "displayText": "10",
+            "value": "10"
+          },
+          {
+            "displayText": "20",
+            "value": "20"
+          }
+        ]
+      },
+      "defaultValue": {
+        "kind": "value",
+        "value": "10"
+      },
+      "description": "Top N tests per chart",
+      "displayName": "Top N tests per chart",
+      "id": "1172e7e6-4f9a-5b99-89b7-dadaacdc28b8",
+      "includeAllOption": false,
+      "kind": "string",
+      "selectionType": "scalar",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "1982bdf1-5982-5741-b6c6-c682a89d42e8"
+        ]
+      },
+      "variableName": "_topN"
+    },
+    {
+      "dataSource": {
+        "kind": "static",
+        "values": [
+          {
+            "displayText": "passed",
+            "value": "passed"
+          },
+          {
+            "displayText": "all",
+            "value": "all"
+          }
+        ]
+      },
+      "defaultValue": {
+        "kind": "value",
+        "value": "passed"
+      },
+      "description": "Outcome",
+      "displayName": "Outcome",
+      "id": "502459d5-5824-5a58-942c-bd3675688b2e",
+      "includeAllOption": false,
+      "kind": "string",
+      "selectionType": "scalar",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "1982bdf1-5982-5741-b6c6-c682a89d42e8"
+        ]
+      },
+      "variableName": "_outcome"
+    },
+    {
+      "defaultValue": {
+        "kind": "value",
+        "value": ""
+      },
+      "description": "Selected test (source|testId)",
+      "displayName": "Selected test (source|testId)",
+      "id": "1df978e0-8b30-541f-939a-7fc0315e2720",
+      "kind": "string",
+      "selectionType": "freetext",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "1982bdf1-5982-5741-b6c6-c682a89d42e8"
+        ]
+      },
+      "variableName": "_selTest"
+    },
+    {
+      "allIsNull": true,
+      "dataSource": {
+        "autoReset": true,
+        "columns": {
+          "label": "label",
+          "value": "jobName"
+        },
+        "kind": "query",
+        "queryRef": {
+          "kind": "query",
+          "queryId": "0d383fa4-6eb4-535e-8f2a-aae3145ba250"
+        }
+      },
+      "defaultValue": {
+        "kind": "all"
+      },
+      "description": "only jobs present in the selected day, environment and family",
+      "displayName": "Job",
+      "id": "f029fc57-244c-51c0-a6b4-fefe1ab2d26a",
+      "includeAllOption": true,
+      "kind": "string",
+      "selectionType": "array",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "42f5254f-ef27-51a0-877a-1be7ac23c2bc"
+        ]
+      },
+      "variableName": "_jobDay"
+    },
+    {
+      "allIsNull": true,
+      "dataSource": {
+        "kind": "static",
+        "values": [
+          {
+            "displayText": "e2e",
+            "value": "e2e"
+          },
+          {
+            "displayText": "observability",
+            "value": "observability"
+          },
+          {
+            "displayText": "rp-provision",
+            "value": "rp-provision"
+          },
+          {
+            "displayText": "rp-upgrade",
+            "value": "rp-upgrade"
+          },
+          {
+            "displayText": "none",
+            "value": "none"
+          }
+        ]
+      },
+      "defaultValue": {
+        "kind": "all"
+      },
+      "description": "source of a failed test; 'none' = failed run without a failed test row; empty = all",
+      "displayName": "Failed at",
+      "id": "d4485dee-eb9f-5edf-8d1c-b4b1cfd45919",
+      "includeAllOption": true,
+      "kind": "string",
+      "selectionType": "array",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "8c459007-5698-5844-8017-c1136722af23",
+          "42f5254f-ef27-51a0-877a-1be7ac23c2bc"
+        ]
+      },
+      "variableName": "_failedAt"
+    },
+    {
+      "defaultValue": {
+        "kind": "value",
+        "value": ""
+      },
+      "description": "Search",
+      "displayName": "Search",
+      "id": "757a0dac-b558-5a59-8a2d-70af9fcbf2d9",
+      "kind": "string",
+      "selectionType": "freetext",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "8c459007-5698-5844-8017-c1136722af23",
+          "42f5254f-ef27-51a0-877a-1be7ac23c2bc"
+        ]
+      },
+      "variableName": "_search"
+    },
+    {
+      "defaultValue": {
+        "kind": "value",
+        "value": ""
+      },
+      "description": "Selected run (buildId)",
+      "displayName": "Selected run (buildId)",
+      "id": "049b99a1-2455-5dcd-99e0-27b0d7b6521a",
+      "kind": "string",
+      "selectionType": "freetext",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "42f5254f-ef27-51a0-877a-1be7ac23c2bc"
+        ]
+      },
+      "variableName": "_runId"
+    },
+    {
+      "defaultValue": {
+        "kind": "value",
+        "value": ""
+      },
+      "description": "Selected pattern (key)",
+      "displayName": "Selected pattern (key)",
+      "id": "00c1c2e3-fe24-52bf-9d30-da14a16d6ece",
+      "kind": "string",
+      "selectionType": "freetext",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "8c459007-5698-5844-8017-c1136722af23",
+          "31e526db-03c7-504d-9b9c-0f6e9d4e615c"
+        ]
+      },
+      "variableName": "_pattern"
+    },
+    {
+      "dataSource": {
+        "kind": "static",
+        "values": [
+          {
+            "displayText": "false",
+            "value": "false"
+          },
+          {
+            "displayText": "true",
+            "value": "true"
+          }
+        ]
+      },
+      "defaultValue": {
+        "kind": "value",
+        "value": "false"
+      },
+      "description": "Include unclassified patterns",
+      "displayName": "Include unclassified patterns",
+      "id": "7557b1b5-872e-5b10-a5b6-405e02c848f3",
+      "includeAllOption": false,
+      "kind": "string",
+      "selectionType": "scalar",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "8c459007-5698-5844-8017-c1136722af23",
+          "c22306c3-53ea-5c37-8d88-6a009bfb303a"
+        ]
+      },
+      "variableName": "_includeUnclassified"
+    },
+    {
+      "dataSource": {
+        "kind": "static",
+        "values": [
+          {
+            "displayText": "daily",
+            "value": "daily"
+          },
+          {
+            "displayText": "weekly",
+            "value": "weekly"
+          }
+        ]
+      },
+      "defaultValue": {
+        "kind": "value",
+        "value": "daily"
+      },
+      "description": "Aggregation",
+      "displayName": "Aggregation",
+      "id": "e6875d03-f460-5412-897e-87771dc9911d",
+      "includeAllOption": false,
+      "kind": "string",
+      "selectionType": "scalar",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "c22306c3-53ea-5c37-8d88-6a009bfb303a",
+          "1982bdf1-5982-5741-b6c6-c682a89d42e8",
+          "eb8ab6b4-f42b-501a-8f60-1b41113b1482"
+        ]
+      },
+      "variableName": "_granularity"
+    },
+    {
+      "defaultValue": {
+        "kind": "value",
+        "value": ""
+      },
+      "description": "Failure shown in the Full JUnit tile; set by cross-filter on the failures table; empty or not in the current list = newest",
+      "displayName": "Selected failure (run|source|test|hash)",
+      "id": "c5b10de3-8c0a-5a55-9822-b3d2e1be6a9a",
+      "kind": "string",
+      "selectionType": "freetext",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "8c459007-5698-5844-8017-c1136722af23",
+          "42f5254f-ef27-51a0-877a-1be7ac23c2bc",
+          "31e526db-03c7-504d-9b9c-0f6e9d4e615c"
+        ]
+      },
+      "variableName": "_failure"
+    },
+    {
+      "allIsNull": true,
+      "dataSource": {
+        "autoReset": true,
+        "columns": {
+          "label": "label",
+          "value": "testKey"
+        },
+        "kind": "query",
+        "queryRef": {
+          "kind": "query",
+          "queryId": "f8dc4eaf-3cc8-5431-8b08-0032738ead07"
+        }
+      },
+      "defaultValue": {
+        "kind": "all"
+      },
+      "description": "Failing tests/steps in the population of the other filters; also set by drillthrough from the Overview failure budget and bar chart. Test detail page only.",
+      "displayName": "Test / step",
+      "id": "d74493e8-e874-57d3-817c-02dc36918966",
+      "includeAllOption": true,
+      "kind": "string",
+      "selectionType": "array",
+      "showOnPages": {
+        "kind": "selection",
+        "pageIds": [
+          "31e526db-03c7-504d-9b9c-0f6e9d4e615c"
+        ]
+      },
+      "variableName": "_failTest"
+    }
+  ],
+  "queries": [
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "405f4799-932f-56a6-a581-3c74677b1944",
+      "text": "// Environment per job, derived from the job name (distinct jobs seen in ciJobOutcomes).\n// int: integration[-canary-arm-endpoint]-e2e-parallel; stg: stage[...]; prod: prod[...]; dev: any other e2e-parallel; other: no e2e-parallel.\nciJobOutcomes\n| distinct jobName\n| extend env = case(\n    jobName matches regex @\"integration(-canary-arm-endpoint)?-e2e-parallel\", \"int\",\n    jobName matches regex @\"stage(-canary-arm-endpoint)?-e2e-parallel\", \"stg\",\n    jobName matches regex @\"prod(-canary-arm-endpoint)?-e2e-parallel\", \"prod\",\n    jobName contains \"e2e-parallel\", \"dev\",\n    \"other\")",
+      "usedVariables": []
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "e087b67e-7575-50a2-8ae3-4cf98604a31a",
+      "text": "ciJobOutcomes\n| where startedAt >= max_of(_startTime, datetime(2026-11-04)) and startedAt < _endTime\n| where overallResult != \"ABORTED\"\n| join kind=leftouter _envMap on jobName\n| extend env = coalesce(env, \"other\")\n| where iff(isempty(_env), env != \"other\", env in (_env))\n| extend family = case(jobName startswith \"branch-ci\", \"gating\", jobName startswith \"periodic-ci\", \"periodic\", jobName startswith \"pull-ci\", \"presubmit\", \"other\")\n| where isempty(_family) or family in (_family)\n| join kind=leftouter (\n    ciTestResults\n    | where failed\n    | summarize\n        provFail = countif(source == \"rp-provision\"),\n        upgFail = countif(source == \"rp-upgrade\"),\n        e2eFail = countif(source == \"e2e\"),\n        obsFail = countif(source == \"observability\"),\n        failedSources = make_set(source),\n        failedTests = dcount(testId),\n        failureRows = count()\n        by buildId\n  ) on buildId\n| extend lane = case(not(failed), \"success\", provFail > 0, \"provision\", upgFail > 0, \"upgrade\", e2eFail > 0, \"e2e\", obsFail > 0, \"observability\", \"other\")\n| extend isBatch = prowUrl has \"/pull/batch/\"\n| extend prNumber = toint(extract(@\"/pull/[^/]+/(\\d+)/\", 1, prowUrl))\n| project buildId, jobName, family, env, startedAt, finishedAt, runFailed = failed, overallResult, lane,\n    isBatch, prNumber, prowUrl, runtimeRegion, leasedSlot, adoBuildId, failedSources, failedTests, failureRows",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "5d4d235f-9cba-5ac5-984d-cfabfd9d32e0",
+      "text": "ciJobOutcomes\n| where startedAt >= max_of(_day, datetime(2026-11-04)) and startedAt < _day + 1d\n| where overallResult != \"ABORTED\"\n| join kind=leftouter _envMap on jobName\n| extend env = coalesce(env, \"other\")\n| where iff(isempty(_env), env != \"other\", env in (_env))\n| extend family = case(jobName startswith \"branch-ci\", \"gating\", jobName startswith \"periodic-ci\", \"periodic\", jobName startswith \"pull-ci\", \"presubmit\", \"other\")\n| where isempty(_family) or family in (_family)\n| join kind=leftouter (\n    ciTestResults\n    | where failed\n    | summarize\n        provFail = countif(source == \"rp-provision\"),\n        upgFail = countif(source == \"rp-upgrade\"),\n        e2eFail = countif(source == \"e2e\"),\n        obsFail = countif(source == \"observability\"),\n        failedSources = make_set(source),\n        failedTests = dcount(testId),\n        failureRows = count()\n        by buildId\n  ) on buildId\n| extend lane = case(not(failed), \"success\", provFail > 0, \"provision\", upgFail > 0, \"upgrade\", e2eFail > 0, \"e2e\", obsFail > 0, \"observability\", \"other\")\n| extend isBatch = prowUrl has \"/pull/batch/\"\n| extend prNumber = toint(extract(@\"/pull/[^/]+/(\\d+)/\", 1, prowUrl))\n| project buildId, jobName, family, env, startedAt, finishedAt, runFailed = failed, overallResult, lane,\n    isBatch, prNumber, prowUrl, runtimeRegion, leasedSlot, adoBuildId, failedSources, failedTests, failureRows",
+      "usedVariables": [
+        "_day",
+        "_env",
+        "_envMap",
+        "_family"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "a1ab5794-4319-521c-abbd-077361e3aba0",
+      "text": "_runsPool\n| where isempty(_job) or jobName in (_job)",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_job",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "984428be-9fa9-5a56-9358-e8e5d7d14182",
+      "text": "_runsDayPool\n| where isempty(_jobDay) or jobName in (_jobDay)",
+      "usedVariables": [
+        "_day",
+        "_env",
+        "_envMap",
+        "_family",
+        "_jobDay",
+        "_runsDayPool"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "6f612e0c-3126-51a9-b9b2-3bb720281ab7",
+      "text": "// One row per test result of the runs in _runs (window, environment, family, job filters applied) for the duration sources.\n// Duration = finishedAt - startedAt for every source (e2e includes setup, test body and cleanup). Observability is not a duration.\n_runs\n| project buildId, runStartedAt = startedAt\n| join kind=inner (\n    ciTestResults\n    | where source in (\"e2e\", \"rp-provision\", \"rp-upgrade\")\n    | extend dur = finishedAt - startedAt\n    | where isnotnull(dur) and dur >= 0s\n    // The collector writes a missing phase time as year one; the phase split is only valid when all three are real and ordered.\n    | extend phasesOk = source == \"e2e\" and testStartTime >= datetime(2000-01-01) and cleanupStartTime >= datetime(2000-01-01) and startedAt <= testStartTime and testStartTime <= cleanupStartTime and cleanupStartTime <= finishedAt\n    | project buildId, source, testId, failed, durS = todouble(dur / 1s), setupS = iff(phasesOk, todouble((testStartTime - startedAt) / 1s), real(null)), bodyS = iff(phasesOk, todouble((cleanupStartTime - testStartTime) / 1s), real(null)), cleanupS = iff(phasesOk, todouble((finishedAt - cleanupStartTime) / 1s), real(null))\n  ) on buildId\n| lookup (ciTestNames | summarize name = take_any(name) by testId | extend name = replace_regex(name, @\"^Run pipeline step Microsoft\\.Azure\\.ARO\\.HCP\\.\", \"\")) on testId\n| extend testKey = strcat(source, \"|\", testId)\n| extend bucket = iff(_granularity == \"weekly\", bin_at(startofday(runStartedAt), 7d, datetime(2026-11-02)), startofday(runStartedAt))",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "310b01b8-dc91-5f35-a9dd-eb7f7dfbfdaa",
+      "text": "_durPool\n| where isempty(_source) or source in (_source)\n| where isempty(_test) or testKey in (_test)\n| where _outcome == \"all\" or not(failed)",
+      "usedVariables": [
+        "_durPool",
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_outcome",
+        "_runs",
+        "_runsPool",
+        "_source",
+        "_startTime",
+        "_test"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "f16c64a4-9798-5df3-927d-2dcd4741503b",
+      "text": "// One row per run of the population (window, environment, family; job and result filters NOT applied) with its duration and time bucket.\n_runsPool\n| extend durM = (finishedAt - startedAt) / 1m\n| where isnotnull(durM) and durM >= 0\n| extend bucket = iff(_granularity == \"weekly\", bin_at(startofday(startedAt), 7d, datetime(2026-11-02)), startofday(startedAt))\n| project buildId, jobName, env, family, lane, runFailed, startedAt, finishedAt, durM, bucket, prowUrl, runtimeRegion",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "083a8987-ced4-55c8-8b7f-0c4a3a352b96",
+      "text": "_jobDurAll\n| where isempty(_job) or jobName in (_job)",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_jobDurAll",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "70cbccc0-7859-59ee-b4aa-b0c1b3ea9d1e",
+      "text": "_jobDurPool\n| where _runResult == \"all\" or (_runResult == \"success\" and not(runFailed)) or (_runResult == \"failed\" and runFailed)",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_jobDurAll",
+        "_jobDurPool",
+        "_runResult",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "1a6946aa-3a20-5533-a066-0450c4e5c6a0",
+      "text": "// Per run: first start / last finish of the tests of each duration source (provision, e2e, upgrade).\nciTestResults\n    | where source in (\"rp-provision\", \"e2e\", \"rp-upgrade\")\n    | join kind=leftsemi (_jobDurAll | project buildId) on buildId\n    | summarize s = min(startedAt), e = max(finishedAt) by buildId, source\n    | summarize ps = minif(s, source == \"rp-provision\"), pe = maxif(e, source == \"rp-provision\"),\n                es = minif(s, source == \"e2e\"), ee = maxif(e, source == \"e2e\"),\n                us = minif(s, source == \"rp-upgrade\"), ue = maxif(e, source == \"rp-upgrade\") by buildId",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_jobDurAll",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "7063c797-7b15-5d0f-b3d6-3129246b8af0",
+      "text": "// Per run, where the time went: before provision, provision, gap before e2e, e2e, upgrade steps, after the last test (minutes).\n// Phase = first start to last finish of the tests of a source. Medians over runs that have the phase.\n_jobDurAll\n| join kind=leftouter _jobSpans on buildId\n| extend lastEnd = max_of(coalesce(pe, startedAt), coalesce(ee, startedAt), coalesce(ue, startedAt))\n| extend hasSpan = isnotnull(pe) or isnotnull(ee) or isnotnull(ue)\n| extend\n    preM = iff(isnotnull(ps), (ps - startedAt) / 1m, real(null)),\n    provM = iff(isnotnull(ps), (pe - ps) / 1m, real(null)),\n    gapM = iff(isnotnull(pe) and isnotnull(es), max_of((es - pe) / 1m, 0.0), real(null)),\n    e2eM = iff(isnotnull(es), (ee - es) / 1m, real(null)),\n    upgM = iff(isnotnull(us), (ue - us) / 1m, real(null)),\n    afterM = iff(hasSpan, max_of((finishedAt - lastEnd) / 1m, 0.0), real(null))\n| project buildId, jobName, env, family, lane, runFailed, bucket, durM, preM, provM, gapM, e2eM, upgM, afterM",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_jobDurAll",
+        "_jobSpans",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "f0a6881a-8a8e-5379-a44b-a1e6eefb3faa",
+      "text": "_runs\n| project buildId, env, jobName, prowUrl, prNumber, runStartedAt = startedAt, lane, runtimeRegion\n| join kind=inner (\n    ciTestResults\n    | where failed\n    | extend messageHash = hash_sha256(message), messageChars = string_size(message)\n    | project buildId, source, testId, messageHash, messageChars, testStartedAt = startedAt\n  ) on buildId\n// rp-provision/rp-upgrade step names always start with this prefix; dropping it leaves ServiceGroup/ResourceGroup/Step.\n| lookup (ciTestNames | distinct testId, name | project testId, testName = replace_regex(name, @\"^Run pipeline step Microsoft\\.Azure\\.ARO\\.HCP\\.\", \"\")) on testId\n| lookup (\n    // The active extractor version's results only (empty without control rows), one row per raw failure identity.\n    ciFailurePatternActive()\n    | summarize arg_max(computedAt, *) by buildId, source, testId, messageHash\n    | project buildId, source, testId, messageHash, extractorVersion, findings\n  ) on buildId, source, testId, messageHash\n// testKey: numeric hash of source|testId as a string (< 1e9, exact in JavaScript); the value of the Test / step parameter and of drillthroughs.\n| extend testKey = tostring(hash(strcat(source, \"|\", testId), 1000000000))\n| extend finding = findings[0]\n| extend key = tostring(finding.key), canonical = tostring(finding.canonical), outcome = tostring(finding.outcome), ruleId = tostring(finding.rule_id), findingCount = array_length(findings)\n| extend outcome = iff(isempty(key), \"pending\", outcome)\n| project buildId, env, jobName, prowUrl, prNumber, runStartedAt, lane, runtimeRegion, source, testId, testName,\n    messageHash, messageChars, testStartedAt, testKey, key, canonical, outcome, ruleId, findingCount",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_job",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "ba67239c-afa2-5c03-8814-e9de5de14ffc",
+      "text": "// One row per failing (run, source, test/step) with its token weight: every failed run has one token, split evenly across its distinct failing items.\n// Used by the Overview failure budget and bar chart and by Test detail. Not affected by the Test / step parameter.\n_failures\n| summarize runStartedAt = take_any(runStartedAt), prowUrl = take_any(prowUrl), env = take_any(env), testName = take_any(testName), testKey = take_any(testKey) by buildId, source, testId\n| as pairs\n| lookup (pairs | summarize items = count() by buildId) on buildId\n| extend w = 1.0 / items",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_failures",
+        "_family",
+        "_job",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "27b50355-0ca3-5fe8-8ebe-1ec4d03acf37",
+      "text": "_failures\n| where isempty(_failTest) or testKey in (_failTest)",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_failTest",
+        "_failures",
+        "_family",
+        "_job",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "dec8f3b6-1f57-5ebd-bc64-f425077e20f4",
+      "text": "_runsDay\n| project buildId, env, jobName, prowUrl, prNumber, runStartedAt = startedAt, lane, runtimeRegion\n| join kind=inner (\n    ciTestResults\n    | where failed\n    | extend messageHash = hash_sha256(message), messageChars = string_size(message)\n    | project buildId, source, testId, messageHash, messageChars, testStartedAt = startedAt\n  ) on buildId\n// rp-provision/rp-upgrade step names always start with this prefix; dropping it leaves ServiceGroup/ResourceGroup/Step.\n| lookup (ciTestNames | distinct testId, name | project testId, testName = replace_regex(name, @\"^Run pipeline step Microsoft\\.Azure\\.ARO\\.HCP\\.\", \"\")) on testId\n| lookup (\n    // The active extractor version's results only (empty without control rows), one row per raw failure identity.\n    ciFailurePatternActive()\n    | summarize arg_max(computedAt, *) by buildId, source, testId, messageHash\n    | project buildId, source, testId, messageHash, extractorVersion, findings\n  ) on buildId, source, testId, messageHash\n// testKey: numeric hash of source|testId as a string (< 1e9, exact in JavaScript); the value of the Test / step parameter and of drillthroughs.\n| extend testKey = tostring(hash(strcat(source, \"|\", testId), 1000000000))\n| extend finding = findings[0]\n| extend key = tostring(finding.key), canonical = tostring(finding.canonical), outcome = tostring(finding.outcome), ruleId = tostring(finding.rule_id), findingCount = array_length(findings)\n| extend outcome = iff(isempty(key), \"pending\", outcome)\n| project buildId, env, jobName, prowUrl, prNumber, runStartedAt, lane, runtimeRegion, source, testId, testName,\n    messageHash, messageChars, testStartedAt, testKey, key, canonical, outcome, ruleId, findingCount",
+      "usedVariables": [
+        "_day",
+        "_env",
+        "_envMap",
+        "_family",
+        "_jobDay",
+        "_runsDay",
+        "_runsDayPool"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "b74b0f85-33c4-5193-9ca6-16fcb9ce75ea",
+      "text": "range d from startofday(max_of(datetime(2026-11-04), ago(90d))) to startofday(now()) step 1d | sort by d desc | project d",
+      "usedVariables": []
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "41f22a31-dd1b-5a9e-b50a-04184c06e4c4",
+      "text": "_runsPool | summarize runs = count() by jobName | order by jobName asc | project jobName, label = replace_regex(jobName, @\"^(pull|branch|periodic)-ci-Azure-ARO-HCP-\", \"\")",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "5bc609e4-08b9-5bb6-a2b3-a5050f1b0ded",
+      "text": "_durPool | where isempty(_source) or source in (_source) | summarize n = count() by testKey, source, name | order by source asc, name asc | project testKey, label = strcat(\"[\", source, \"] \", name)",
+      "usedVariables": [
+        "_durPool",
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_runs",
+        "_runsPool",
+        "_source",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "0d383fa4-6eb4-535e-8f2a-aae3145ba250",
+      "text": "_runsDayPool | summarize runs = count() by jobName | order by jobName asc | project jobName, label = replace_regex(jobName, @\"^(pull|branch|periodic)-ci-Azure-ARO-HCP-\", \"\")",
+      "usedVariables": [
+        "_day",
+        "_env",
+        "_envMap",
+        "_family",
+        "_runsDayPool"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "f8dc4eaf-3cc8-5431-8b08-0032738ead07",
+      "text": "_failures | summarize n = count() by testKey, source, testName, testId | extend label = strcat(iff(isempty(testName), testId, testName), \" (\", source, \")\") | order by label asc | project testKey, label",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_failures",
+        "_family",
+        "_job",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "d90fe83b-a899-5732-bfb0-2183ff74de57",
+      "text": "// KPI cards: runs, success rate, gap vs 95% target, change vs previous equal-length window.\n// Population = _runs (floor 2026-11-04, ABORTED excluded, _env applied). Raw success rate.\n// The previous window cannot come from _runs, so it is rebuilt from ciJobOutcomes with the same base rules\n// (floor, ABORTED excluded, _envMap mapping, _env semantics). Validated against _runs in _check-prev-window.kql.\nlet _floor = datetime(2026-11-04);\nlet _from = max_of(_startTime, _floor);\nlet _len = _endTime - _from;\nlet _prevFrom = _from - _len;\nlet _prevTo = _from;\nlet _prevAvailable = _len > 0s and _prevFrom >= _floor;\nlet cur = materialize(_runs | summarize N = count(), S = countif(lane == \"success\"));\nlet prev = materialize(\n    ciJobOutcomes\n    | where _prevAvailable\n    | where startedAt >= _prevFrom and startedAt < _prevTo\n    | where overallResult != \"ABORTED\"\n    | join kind=leftouter _envMap on jobName\n    | extend env = coalesce(env, \"other\")\n    | where iff(isempty(_env), env != \"other\", env in (_env))\n    | extend family = case(jobName startswith \"branch-ci\", \"gating\", jobName startswith \"periodic-ci\", \"periodic\", jobName startswith \"pull-ci\", \"presubmit\", \"other\")\n    | where isempty(_family) or family in (_family)\n    | where isempty(_job) or jobName in (_job)\n    | summarize pN = count(), pS = countif(not(failed))\n);\nlet k = materialize(\n    cur\n    | extend pN = coalesce(toscalar(prev | project pN), 0), pS = coalesce(toscalar(prev | project pS), 0)\n    | extend rate = iff(N > 0, 100.0 * S / N, real(null))\n    | extend prevRate = iff(pN > 0, 100.0 * pS / pN, real(null))\n    | extend gap = rate - 95.0, change = rate - prevRate\n    | extend changeNote = case(\n        not(_prevAvailable), strcat(\"n/a: previous window (\", format_datetime(_prevFrom, \"yyyy-MM-dd HH:mm\"), \" to \", format_datetime(_prevTo, \"yyyy-MM-dd HH:mm\"), \" UTC) starts before the 2026-11-04 data floor\"),\n        pN == 0, strcat(\"n/a: no runs in the previous window \", format_datetime(_prevFrom, \"yyyy-MM-dd HH:mm\"), \" to \", format_datetime(_prevTo, \"yyyy-MM-dd HH:mm\"), \" UTC\"),\n        N == 0, \"n/a: no runs in the current window\",\n        strcat(\"previous window \", format_datetime(_prevFrom, \"yyyy-MM-dd HH:mm\"), \" to \", format_datetime(_prevTo, \"yyyy-MM-dd HH:mm\"), \" UTC: \", round(prevRate, 2), \"% (\", pS, \" of \", pN, \" runs)\"))\n);\nunion\n  (k | project Order = 1, Metric = \"Runs\", Value = todouble(N), Display = tostring(N),\n       Note = strcat(\"Runs in the window (population N), from \", format_datetime(_from, \"yyyy-MM-dd HH:mm\"), \" UTC; ABORTED excluded\")),\n  (k | project Order = 2, Metric = \"Success rate (%)\", Value = round(rate, 2),\n       Display = iff(isnull(rate), \"n/a\", strcat(round(rate, 2), \"%\")),\n       Note = strcat(S, \" successful of \", N, \" runs (100*S/N)\")),\n  (k | project Order = 3, Metric = \"Gap vs 95% target (pp)\", Value = round(gap, 2),\n       Display = iff(isnull(gap), \"n/a\", strcat(iff(gap > 0, \"+\", \"\"), round(gap, 2), \" pp\")),\n       Note = \"Success rate minus the 95% target, in percentage points\"),\n  (k | project Order = 4, Metric = \"Change vs previous window (pp)\", Value = round(change, 2),\n       Display = iff(isnull(change), \"n/a\", strcat(iff(change > 0, \"+\", \"\"), round(change, 2), \" pp\")),\n       Note = changeNote)\n| order by Order asc\n| project Metric, Value, Display, Note",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_job",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "2772d5b8-5310-55e5-88ea-af65c449180c",
+      "text": "// Lane partition (success / provision / upgrade / e2e / other) and CIHealth stage rates with their own eligible n.\n// Lane precedence is decided in _runs: provision > upgrade (rp-upgrade) > e2e (e2e tests) > observability (alerts only) > other.\nlet c = materialize(_runs | summarize\n    N = count(),\n    S = countif(lane == \"success\"),\n    P = countif(lane == \"provision\"),\n    U = countif(lane == \"upgrade\"),\n    E = countif(lane == \"e2e\"),\n    A = countif(lane == \"observability\"),\n    O = countif(lane == \"other\"),\n    UpOk = countif(jobName has \"upgrade\" and lane in (\"success\", \"e2e\", \"observability\")));\nc\n| project Items = pack_array(\n    pack(\"Order\", 1, \"Metric\", \"Successful runs\",     \"Count\", S, \"Out of\", N, \"Definition\", \"S / N\"),\n    pack(\"Order\", 2, \"Metric\", \"rp-provision failures\",  \"Count\", P, \"Out of\", N, \"Definition\", \"P / N (failed rp-provision)\"),\n    pack(\"Order\", 3, \"Metric\", \"rp-upgrade failures\",    \"Count\", U, \"Out of\", N, \"Definition\", \"U / N (failed rp-upgrade, no provision failure)\"),\n    pack(\"Order\", 4, \"Metric\", \"E2E failures\",        \"Count\", E, \"Out of\", N, \"Definition\", \"E / N (failed e2e test, no provision or upgrade failure)\"),\n    pack(\"Order\", 5, \"Metric\", \"Observability failures\", \"Count\", A, \"Out of\", N, \"Definition\", \"A / N (runs that failed only because an alert fired: no failed provision, upgrade or e2e test)\"),\n    pack(\"Order\", 6, \"Metric\", \"Other failures\",      \"Count\", O, \"Out of\", N, \"Definition\", \"O / N (failed run with no failed test/step row; not a pipeline stage)\"),\n    pack(\"Order\", 7, \"Metric\", \"rp-provision success rate\", \"Count\", S + U + E + A, \"Out of\", S + U + E + A + P, \"Definition\", \"(S+U+E+A) / (S+U+E+A+P); excludes other failures\"),\n    pack(\"Order\", 8, \"Metric\", \"rp-upgrade success rate\", \"Count\", UpOk, \"Out of\", UpOk + U, \"Definition\", \"Runs of upgrade jobs that passed provisioning: (success, e2e or observability failure) / (that + rp-upgrade failures)\"),\n    pack(\"Order\", 9, \"Metric\", \"E2E success rate\",     \"Count\", S + A, \"Out of\", S + A + E, \"Definition\", \"(S+A) / (S+A+E); e2e tests passed in observability-only runs; excludes provision, upgrade and other failures\"),\n    pack(\"Order\", 10, \"Metric\", \"Overall success rate\", \"Count\", S, \"Out of\", N, \"Definition\", \"S / N; other failures included in the denominator\"))\n| mv-expand Item = Items\n| extend Order = toreal(Item.Order), Metric = tostring(Item.Metric), Count = tolong(Item.Count), OutOf = tolong(Item[\"Out of\"]), Definition = tostring(Item.Definition)\n| order by Order asc\n| project\n    Metric,\n    Count,\n    [\"Out of (eligible n)\"] = OutOf,\n    [\"Share / rate (%)\"] = iff(OutOf > 0, round(100.0 * Count / OutOf, 2), real(null)),\n    [\"Low sample (n<30)\"] = iff(OutOf < 30, \"low sample\", \"\"),\n    Definition",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_job",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "ae0bbd3b-50ec-5243-8807-12cbefa56f52",
+      "text": "// Daily outcome volume (always daily, independent of _granularity). Days without runs are filled with zeros.\nlet _from = max_of(_startTime, datetime(2026-11-04));\nlet days = range Day from startofday(_from) to startofday(_endTime - 1tick) step 1d | project Day;\nlet counts = _runs\n    | summarize Success = countif(lane == \"success\"), Provision = countif(lane == \"provision\"), Upgrade = countif(lane == \"upgrade\"), E2E = countif(lane == \"e2e\"), Obs = countif(lane == \"observability\"), Other = countif(lane == \"other\")\n        by Day = startofday(startedAt);\ndays\n| join kind=leftouter counts on Day\n| project Day,\n    [\"Success\"] = coalesce(Success, 0),\n    [\"rp-provision failure\"] = coalesce(Provision, 0),\n    [\"rp-upgrade failure\"] = coalesce(Upgrade, 0),\n    [\"E2E failure\"] = coalesce(E2E, 0),\n    [\"observability failure\"] = coalesce(Obs, 0),\n    [\"Other failure\"] = coalesce(Other, 0)\n| order by Day asc",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "be55c64e-da70-5acf-b5bf-22a07aece0c1",
+      "text": "// Top 20 failing tests/steps by weighted impact (same token budget and ranking as the \"Where to start\" table), in weighted failed runs.\n// testKey is numeric on purpose: an extra string column makes the chart treat it as a series and draw thin, misaligned bars.\n// Long names are shortened in the middle (the distinguishing part, e.g. a version, is usually at the end).\n_failItems\n| summarize Weighted = sum(w), FailedRuns = count() by testKey, source, testId, testName\n| order by Weighted desc, FailedRuns desc, testName asc, testKey asc\n| take 20\n| project\n    [\"Test / step\"] = strcat(iff(isempty(testName), testId, iff(strlen(testName) > 100, strcat(substring(testName, 0, 45), \" … \", substring(testName, strlen(testName) - 50, 50)), testName)), \" (\", source, \")\"),\n    [\"Weighted failed runs\"] = round(Weighted, 1),\n    testKey = tolong(testKey)",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_failItems",
+        "_failures",
+        "_family",
+        "_job",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "e13d9ccb-b597-588c-b036-c3f590f8c9bc",
+      "text": "// \"Where to start\" token budget: every failed run has one token, split evenly across its distinct failing items (source, testId).\n// An item's weighted impact = sum of its tokens / failed runs that have at least one failing item, so the column adds up to 100% over all items.\n// A failure that is the only one in its run counts 1, one of four co-failures counts 0.25. Ranked by weighted impact.\n// Failed runs = distinct runs where the item failed; \"Runs fixed if only this is fixed\" = those where it was the only failing item.\nlet nRuns = toscalar(_failItems | summarize count_distinct(buildId));\nlet from = max_of(_startTime, datetime(2026-11-04));\nlet mid = from + (_endTime - from) / 2;\nlet topPattern = _failures\n    | where _includeUnclassified == \"true\" or outcome !in (\"fallback\", \"pending\")\n    | where isnotempty(canonical)\n    | summarize n = count() by testKey, canonical\n    | summarize arg_max(n, canonical) by testKey\n    | project testKey, topCanonical = canonical;\n_failItems\n| summarize\n    Weighted = sum(w),\n    FailedRuns = count(),\n    Exclusive = countif(items == 1),\n    Early = countif(runStartedAt < mid),\n    Recent = countif(runStartedAt >= mid),\n    envs = make_set(env),\n    arg_max(runStartedAt, buildId, prowUrl)\n  by testKey, source, testId, testName\n| order by Weighted desc, FailedRuns desc, testName asc, testKey asc\n| serialize Rank = row_number(), cum = row_cumsum(Weighted)\n| take 50\n| lookup kind=leftouter topPattern on testKey\n| project\n    Select = testKey,\n    Rank,\n    [\"Test / step\"] = iff(isempty(testName), testId, testName),\n    [\"Failed at\"] = source,\n    Env = strcat_array(array_sort_asc(envs), \", \"),\n    [\"Weighted impact (%)\"] = round(100.0 * Weighted / nRuns, 1),\n    [\"Cumulative (%)\"] = round(100.0 * cum / nRuns, 1),\n    [\"Failed runs\"] = FailedRuns,\n    [\"Runs fixed if only this is fixed\"] = Exclusive,\n    [\"Change (2nd vs 1st half)\"] = Recent - Early,\n    [\"Most common pattern\"] = iff(isempty(topCanonical), \"(unclassified)\", topCanonical),\n    [\"Last failed (UTC)\"] = runStartedAt,\n    [\"Latest run\"] = buildId,\n    prowUrl",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_failItems",
+        "_failures",
+        "_family",
+        "_includeUnclassified",
+        "_job",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "b01a9a04-1522-518c-ad85-26d971178fe3",
+      "text": "// Reliability chart: rates only. Same bucketing and counts-first aggregation as reliability-table.kql.\n// A series with n = 0 in a bucket yields a null rate (gap), never 0%.\nlet _weekly = _granularity == \"weekly\";\n_runs\n| summarize S = countif(lane == \"success\"), P = countif(lane == \"provision\"), U = countif(lane == \"upgrade\"), E = countif(lane == \"e2e\"), A = countif(lane == \"observability\"), N = count(),\n    // rp-upgrade rate population: runs of upgrade jobs that got past provisioning (only those jobs have an rp-upgrade phase)\n    UpOk = countif(jobName has \"upgrade\" and lane in (\"success\", \"e2e\", \"observability\"))\n    by Bucket = iff(_weekly, bin_at(startofday(startedAt), 7d, datetime(2026-11-02)), startofday(startedAt))\n| extend Series = pack_array(\n    pack(\"Series\", \"Overall success\",   \"k\", S,     \"n\", N),\n    pack(\"Series\", \"rp-provision success\", \"k\", S + U + E + A, \"n\", S + U + E + A + P),\n    pack(\"Series\", \"rp-upgrade success\", \"k\", UpOk, \"n\", UpOk + U),\n    pack(\"Series\", \"E2E success\",       \"k\", S + A, \"n\", S + A + E))\n| mv-expand Series\n| extend SeriesName = tostring(Series.Series), k = todouble(Series.k), n = todouble(Series.n)\n| project\n    [\"Period start (UTC)\"] = Bucket,\n    Series = SeriesName,\n    [\"Success rate (%)\"] = iff(n > 0, round(100.0 * k / n, 2), real(null))\n| order by Series asc, [\"Period start (UTC)\"] asc",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "cabdca78-e28b-562a-ab86-9930ed08907b",
+      "text": "// Pass rate per e2e test over the selected runs. NOT the Sippy snapshot.\n// A test counts once per run: it passed in a run when no row of that (run, test) failed (ciTestResults has a few duplicate rows per run/test).\n// Only source == \"e2e\" (observability is failures-only, rp-* are pipeline steps, not tests).\nlet perRun = _runs\n    | project buildId\n    | join kind=inner (\n        ciTestResults\n        | where source == \"e2e\"\n        | summarize anyFailed = max(failed) by buildId, testId\n      ) on buildId\n    | project buildId, testId, anyFailed;\nperRun\n| summarize Runs = count(), Passed = countif(not(anyFailed)) by testId\n| where Runs >= 10\n| extend rate = 100.0 * Passed / Runs\n| where rate < 95.0\n| join kind=leftouter (ciTestNames | summarize testName = take_any(name) by testId) on testId\n| extend testName = coalesce(testName, testId)\n| order by rate asc, Runs desc, testName asc\n| take 20\n| project [\"Pass rate (%)\"] = round(rate, 1), Runs, [\"Test name\"] = testName",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_job",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "729f572f-7d55-5c12-80f8-81009859cddc",
+      "text": "// Compact top patterns by impact. Same grouping as the Failure patterns page: (env, source, key), displaying canonical.\n// outcome fallback/pending rows are hidden unless _includeUnclassified == \"true\".\n// Impact = 100 * distinct runs affected / all runs of that env in the window (_runs).\nlet envRuns = _runs | summarize EnvRuns = count() by env;\n_failures\n| where _includeUnclassified == \"true\" or outcome !in (\"fallback\", \"pending\")\n| summarize canonical = take_any(canonical) by env, source, key, buildId\n| summarize RunsAffected = count(), canonical = take_any(canonical) by env, source, key\n| join kind=inner envRuns on env\n| extend impact = 100.0 * RunsAffected / EnvRuns\n| order by impact desc, RunsAffected desc, canonical asc, key asc\n| take 10\n| project\n    Pattern = iff(isnotempty(canonical), canonical, iff(isempty(key), \"(pending extraction)\", key)),\n    [\"Failed at\"] = source,\n    Environment = env,\n    [\"Runs affected\"] = RunsAffected,\n    [\"Impact (%)\"] = round(impact, 1),\n    [\"Pattern key\"] = key",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_failures",
+        "_family",
+        "_includeUnclassified",
+        "_job",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "7f2cbee4-777f-57b0-8191-9990dd7e4969",
+      "text": "// The selected test(s)/step(s): one row per item with its weighted impact (token budget, see Overview), raw failed runs and dates.\nlet nRuns = toscalar(_failItems | summarize count_distinct(buildId));\nlet from = max_of(_startTime, datetime(2026-11-04));\nlet mid = from + (_endTime - from) / 2;\nlet r = _failItems\n    | where isnotempty(_failTest) and testKey in (_failTest)\n    | summarize Weighted = sum(w), FailedRuns = count(), Exclusive = countif(items == 1), Early = countif(runStartedAt < mid), Recent = countif(runStartedAt >= mid),\n        envs = make_set(env), First = min(runStartedAt), Last = max(runStartedAt) by testKey, source, testId, testName\n    | order by Weighted desc, FailedRuns desc, testName asc\n    | project\n        [\"Test / step\"] = iff(isempty(testName), testId, testName),\n        [\"Failed at\"] = source,\n        Env = strcat_array(array_sort_asc(envs), \", \"),\n        [\"Weighted impact (%)\"] = round(100.0 * Weighted / nRuns, 1),\n        [\"Failed runs\"] = FailedRuns,\n        [\"Runs fixed if only this is fixed\"] = Exclusive,\n        [\"Change (2nd vs 1st half)\"] = Recent - Early,\n        [\"First failed (UTC)\"] = First,\n        [\"Last failed (UTC)\"] = Last;\nunion r, (print [\"Test / step\"] = iff(isempty(_failTest), \"Select a test/step in the Test / step filter above, or open it from the Overview (right-click a row or bar > Drillthrough).\", \"No failures for the selected test/step with the current filters/window.\") | where toscalar(r | count) == 0)",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_failItems",
+        "_failTest",
+        "_failures",
+        "_family",
+        "_job",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "184544c8-af5c-53dc-ba8e-746c6aa19521",
+      "text": "// Every failed test/step of the selected pattern, newest first (one row per failed test result). Select = failure id (cross-filter feeds Full JUnit).\n// \"Viewing\" marks (and a row color highlights) the failure currently shown in Full JUnit: _failure when it belongs to this list, else the newest.\nlet effPattern = iff(isnotempty(_failTest) and isnotempty(_pattern) and toscalar(_failuresSel | where key == _pattern | take 1 | count) > 0, _pattern, \"\");\nlet sel = _failuresSel\n    | where (isnotempty(effPattern) and key == effPattern) or (isempty(effPattern) and isnotempty(_failTest))\n    | extend fid = strcat(buildId, \"|\", source, \"|\", testId, \"|\", substring(messageHash, 0, 12));\nlet rows = sel\n    | summarize at = max(coalesce(testStartedAt, runStartedAt)), env = take_any(env), jobName = take_any(jobName), prowUrl = take_any(prowUrl),\n        prNumber = take_any(prNumber), source = take_any(source), testName = take_any(testName), chars = max(messageChars) by fid, buildId\n    | order by at desc, buildId desc, fid asc;\nlet chosen = coalesce(toscalar(rows | where fid == _failure | project fid | take 1), toscalar(rows | take 1 | project fid));\n// The explicit final sort is needed: union does not preserve row order.\n// The failure shown in Full JUnit is pinned to the first row so it is always visible, then the rest newest first.\nlet r = rows\n    | order by iff(fid == chosen, 0, 1) asc, at desc, buildId desc, fid asc\n    | take 500\n    | serialize ord = row_number()\n    | project\n        ord,\n        Select = fid,\n        Viewing = iff(fid == chosen, \"▶ Full JUnit\", \"\"),\n        [\"Date (UTC)\"] = at,\n        [\"Associated PR\"] = iff(isnull(prNumber), iff(prowUrl has \"/pull/batch/\", \"batch\", \"n/a\"), strcat(\"PR #\", prNumber)),\n        [\"Prow run\"] = buildId,\n        prUrl = iff(isnull(prNumber), \"\", strcat(\"https://github.com/Azure/ARO-HCP/pull/\", prNumber)),\n        prowUrl;\nunion r, (print ord = long(0), Select = \"\", [\"Associated PR\"] = iff(isempty(effPattern) and isempty(_failTest), \"Select a test/step in the filter above to list its failures.\", \"No failures for the selected test/step with the current filters/window.\") | where toscalar(r | count) == 0)\n| order by ord asc\n| project-away ord",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_failTest",
+        "_failure",
+        "_failures",
+        "_failuresSel",
+        "_family",
+        "_job",
+        "_pattern",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "720c684f-e532-5a39-8b05-b0a5d3cc13e5",
+      "text": "// Full JUnit failure text of one failure of the selected pattern, one table row per line (the table tile cannot expand a cell tall enough).\n// Shown failure: _failure when it belongs to the pattern's failures, otherwise the newest. Long lines are wrapped at whitespace into rows of at most 200 characters\n// (the Line column is empty on continuation rows). Display cap: 100000 characters and 3000 lines, with an explicit marker.\nlet maxChars = 100000;\nlet maxLines = 3000;\nlet effPattern = iff(isnotempty(_failTest) and isnotempty(_pattern) and toscalar(_failuresSel | where key == _pattern | take 1 | count) > 0, _pattern, \"\");\nlet sel = _failuresSel\n    | where (isnotempty(effPattern) and key == effPattern) or (isempty(effPattern) and isnotempty(_failTest))\n    | extend fid = strcat(buildId, \"|\", source, \"|\", testId, \"|\", substring(messageHash, 0, 12))\n    | extend at = coalesce(testStartedAt, runStartedAt);\n// Same ordering as the failures list (newest, then buildId desc, fid asc), so the text shown is the row marked \"Full JUnit\".\nlet newest = toscalar(sel | summarize at = max(at) by fid, buildId | order by at desc, buildId desc, fid asc | take 1 | project fid);\nlet chosen = coalesce(toscalar(sel | where fid == _failure | project fid | take 1), newest);\nlet pick = sel | where fid == chosen | take 1;\nlet b = toscalar(pick | project buildId);\nlet s = toscalar(pick | project source);\nlet t = toscalar(pick | project testId);\nlet h = toscalar(pick | project messageHash);\nlet meta = toscalar(pick | project strcat(\"▶ \", coalesce(testName, testId), \"  |  \", source, \"  |  \", jobName, \"  |  \", format_datetime(at, \"yyyy-MM-dd HH:mm:ss\"), \" UTC  |  run \", buildId));\nlet m = ciTestResults\n    | where failed and buildId == b and source == s and testId == t\n    | extend mh = hash_sha256(message)\n    | where mh == h\n    | take 1\n    | project message = replace_string(message, \"\\r\", \"\");\nlet total = toscalar(m | project string_size(message));\nlet allLines = m\n    | extend text = substring(message, 0, maxChars)\n    | extend lines = split(text, \"\\n\")\n    | mv-expand with_itemindex = ln line = lines to typeof(string)\n    | where ln < maxLines\n    | extend line = replace_string(line, \"\\t\", \"    \")\n    | extend parts = extract_all(@\"(.{1,200}(?:\\s|$)|.{1,200})\", line)\n    | extend parts = iff(array_length(parts) == 0, dynamic([\"\"]), parts)\n    | mv-expand with_itemindex = pi part = parts to typeof(string)\n    | project ord = ln * 100000 + pi, Line = iff(pi == 0, tostring(ln + 1), \"\"), Text = part;\nlet nLines = toscalar(m | project array_length(split(message, \"\\n\")));\nlet trunc = total > maxChars or nLines > maxLines;\nunion\n    (print ord = -1, Line = \"\", Text = meta | where isnotempty(meta)),\n    (allLines),\n    (print ord = 1000000000, Line = \"\", Text = strcat(\"[truncated for display: first \", min_of(total, maxChars), \" of \", total, \" characters, at most \", maxLines, \" lines; the complete message is in the Prow run artifacts]\") | where trunc),\n    (print ord = -2, Line = \"\", Text = iff(isempty(effPattern) and isempty(_failTest), \"Select a test/step in the filter above to see the full JUnit text of its failures.\", \"No failures for the selected pattern with the current filters/window.\") | where isempty(meta))\n| order by ord asc\n| project Line, Text",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_failTest",
+        "_failure",
+        "_failures",
+        "_failuresSel",
+        "_family",
+        "_job",
+        "_pattern",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "0b52ec9f-e7e9-5e4b-a0d4-47612bbef777",
+      "text": "// Daily reference counts (not distinct runs) for the selected pattern: the UTC days of the selected window, at most the last 14, so no day outside it is plotted as zero.\nlet wStart = max_of(_startTime, datetime(2026-11-04));\nlet wEnd = _endTime;\nlet lastDay = startofday(wEnd - 1tick);\nlet firstDay = max_of(startofday(wStart), lastDay - 13d);\nlet effPattern = iff(isnotempty(_failTest) and isnotempty(_pattern) and toscalar(_failuresSel | where key == _pattern | take 1 | count) > 0, _pattern, \"\");\nlet counts = _failuresSel\n    | where (isnotempty(effPattern) and key == effPattern) or (isempty(effPattern) and isnotempty(_failTest))\n    | extend day = startofday(coalesce(testStartedAt, runStartedAt))\n    | where day between (firstDay .. lastDay)\n    | summarize Failures = count() by day;\nrange Day from firstDay to lastDay step 1d\n| where isnotempty(effPattern) or isnotempty(_failTest)\n| join kind=leftouter counts on $left.Day == $right.day\n| project Day, Failures = coalesce(Failures, 0)\n| order by Day asc",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_failTest",
+        "_failures",
+        "_failuresSel",
+        "_family",
+        "_job",
+        "_pattern",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "082b5baf-a335-5e29-9736-ed736ee5edcb",
+      "text": "// Failure patterns of the selected test(s)/step(s). Cross-filtering a row (Select = pattern key) narrows Full JUnit and the failures list to that pattern.\n// Sorted by runs affected. Unclassified outcomes are included.\nlet effPattern = iff(isnotempty(_failTest) and isnotempty(_pattern) and toscalar(_failuresSel | where key == _pattern | take 1 | count) > 0, _pattern, \"\");\nlet sel = _failuresSel | where isnotempty(_failTest);\nlet perTest = sel | summarize testRuns = count_distinct(buildId) by testKey;\nlet r = sel\n    | summarize Runs = count_distinct(buildId), Occurrences = count(), Last = max(coalesce(testStartedAt, runStartedAt)), canonical = take_any(canonical),\n        Rule = strcat_array(make_set(ruleId), \", \"), Outcome = take_any(outcome), testName = take_any(testName) by testKey, key\n    | lookup perTest on testKey\n    | order by Runs desc, Last desc, canonical asc\n    | take 100\n    | serialize ord = row_number()\n    | project\n        ord,\n        Select = key,\n        Viewing = iff(isnotempty(key) and key == effPattern, \"shown above\", \"\"),\n        [\"Failure pattern\"] = case(isempty(key), \"(pattern pending: extractor row not visible yet)\", isempty(canonical), \"(unknown evidence)\", canonical),\n        [\"Runs affected\"] = Runs;\nunion r, (print ord = long(0), [\"Failure pattern\"] = iff(isempty(_failTest), \"Select a test/step in the Test / step filter above.\", \"No failures for the selected test/step with the current filters/window.\") | where toscalar(r | count) == 0)\n| order by ord asc\n| project-away ord",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_failTest",
+        "_failures",
+        "_failuresSel",
+        "_family",
+        "_job",
+        "_pattern",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "410ef407-ed2e-5f6b-a932-b47279f8a6e1",
+      "text": "// Summary stats (multistat): patterns, failures matched (raw occurrences), total runs (all runs in window+env), runs affected (distinct).\nlet searchHits = ciTestResults\n    | where failed and isnotempty(_search) and message contains _search\n    | join kind=leftsemi (_runs | project buildId) on buildId\n    | project buildId, source, testId, messageHash = hash_sha256(message)\n    | distinct buildId, source, testId, messageHash\n    | extend sampleHit = true;\nlet fl = _failures\n    | where isempty(_failedAt) or source in (_failedAt)\n    | where _includeUnclassified == \"true\" or outcome !in (\"fallback\", \"pending\")\n    | lookup kind=leftouter searchHits on buildId, source, testId, messageHash\n    | where isempty(_search) or canonical contains _search or testName contains _search or jobName contains _search or sampleHit == true\n    | project-away sampleHit;\nunion\n    (print Order = 1, Metric = \"Failure patterns\", Value = toscalar(fl | distinct env, source, key | count)),\n    (print Order = 2, Metric = \"Failures matched\", Value = toscalar(fl | count)),\n    (print Order = 3, Metric = \"Total runs\", Value = toscalar(_runs | count)),\n    (print Order = 4, Metric = \"Runs affected\", Value = toscalar(fl | summarize count_distinct(buildId)))\n| order by Order asc\n| project Metric, Value",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_failedAt",
+        "_failures",
+        "_family",
+        "_includeUnclassified",
+        "_job",
+        "_runs",
+        "_runsPool",
+        "_search",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "d9dc3722-b80b-54c5-ba64-cebca935fc46",
+      "text": "// Main table: one row per (env, source, key); impact = 100 * distinct affected runs / all runs of that env in the window.\nlet searchHits = ciTestResults\n    | where failed and isnotempty(_search) and message contains _search\n    | join kind=leftsemi (_runs | project buildId) on buildId\n    | project buildId, source, testId, messageHash = hash_sha256(message)\n    | distinct buildId, source, testId, messageHash\n    | extend sampleHit = true;\nlet fl = _failures\n    | where isempty(_failedAt) or source in (_failedAt)\n    | where _includeUnclassified == \"true\" or outcome !in (\"fallback\", \"pending\")\n    | lookup kind=leftouter searchHits on buildId, source, testId, messageHash\n    | where isempty(_search) or canonical contains _search or testName contains _search or jobName contains _search or sampleHit == true\n    | project-away sampleHit;\nlet runsPerEnv = _runs | summarize totalRuns = count() by env;\n// \"Also in\": same normalized canonical text in another environment, within the environments admitted by the _env parameter (limitation: not global).\nlet alsoIn = _failures\n    | extend c = replace_regex(tolower(canonical), @\"\\s+\", \" \")\n    | summarize envs = make_set(env) by c;\nfl\n| summarize Occurrences = count(), runs = count_distinct(buildId), tests = count_distinct(testId), oneTest = take_any(testName), canonical = take_any(canonical) by env, source, key\n| lookup runsPerEnv on env\n| extend c = replace_regex(tolower(canonical), @\"\\s+\", \" \")\n| lookup alsoIn on c\n| extend otherEnvs = array_sort_asc(set_difference(envs, pack_array(env)))\n| extend impact = iff(totalRuns > 0, round(100.0 * runs / totalRuns, 2), 0.0)\n| order by impact desc, runs desc, Occurrences desc, canonical asc\n| take 500\n| project\n    Select = key,\n    Viewing = iff(isnotempty(_pattern) and key == _pattern, \"▶ Selected\", \"\"),\n    Env = env,\n    [\"Failure pattern\"] = iff(isempty(canonical), \"(unknown evidence)\", canonical),\n    [\"Failed at\"] = source,\n    [\"Test / step\"] = case(tests == 1, iff(isempty(oneTest), \"n/a\", oneTest), strcat(tests, \" tests/steps (see below)\")),\n    [\"Runs affected\"] = runs,\n    Impact = impact,\n    Occurrences,\n    [\"Also in\"] = iff(array_length(otherEnvs) == 0, \"none\", toupper(strcat_array(otherEnvs, \", \")))",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_failedAt",
+        "_failures",
+        "_family",
+        "_includeUnclassified",
+        "_job",
+        "_pattern",
+        "_runs",
+        "_runsPool",
+        "_search",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "8db52b1d-63e8-5cc7-bf8c-9bf14914dfdb",
+      "text": "// Daily reference counts (not distinct runs) for the selected pattern: the UTC days of the selected window, at most the last 14, so no day outside it is plotted as zero.\nlet wStart = max_of(_startTime, datetime(2026-11-04));\nlet wEnd = _endTime;\nlet lastDay = startofday(wEnd - 1tick);\nlet firstDay = max_of(startofday(wStart), lastDay - 13d);\nlet counts = _failures\n    | where isnotempty(_pattern) and key == _pattern\n    | where isempty(_failedAt) or source in (_failedAt)\n    | extend day = startofday(coalesce(testStartedAt, runStartedAt))\n    | where day between (firstDay .. lastDay)\n    | summarize Failures = count() by day;\nrange Day from firstDay to lastDay step 1d\n| where isnotempty(_pattern)\n| join kind=leftouter counts on $left.Day == $right.day\n| project Day, Failures = coalesce(Failures, 0)\n| order by Day asc",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_failedAt",
+        "_failures",
+        "_family",
+        "_job",
+        "_pattern",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "a37cb25e-ec10-5702-912a-1ff6396c1fb0",
+      "text": "// Contributing tests/steps of the selected pattern; support = failure rows.\nlet sel = _failures\n    | where isnotempty(_pattern) and key == _pattern\n    | where isempty(_failedAt) or source in (_failedAt);\nlet r = sel\n    | summarize Support = count() by source, jobName, testName\n    | order by Support desc, source asc, jobName asc, testName asc\n    | take 500\n    | project [\"Failed at\"] = source, Job = jobName, [\"Test / step\"] = iff(isempty(testName), \"n/a\", testName), Support, jobUrl = strcat(\"https://prow.ci.openshift.org/?job=\", url_encode(jobName));\nunion r, (print [\"Failed at\"] = iff(isempty(_pattern), \"Select a failure in the table above to list its contributing tests/steps.\", \"No failures for the selected failure with the current filters/window.\") | where toscalar(r | count) == 0)",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_failedAt",
+        "_failures",
+        "_family",
+        "_job",
+        "_pattern",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "54d88ec8-b769-5b01-8d2d-bd68ee9fcff4",
+      "text": "// Every failed test/step of the selected pattern, newest first (one row per failed test result). Select = failure id (cross-filter feeds Full JUnit).\n// \"Viewing\" marks the failure currently shown in Full JUnit: _failure when it belongs to this list, else the newest.\nlet sel = _failures\n    | where isnotempty(_pattern) and key == _pattern\n    | where isempty(_failedAt) or source in (_failedAt)\n    | extend fid = strcat(buildId, \"|\", source, \"|\", testId, \"|\", substring(messageHash, 0, 12));\nlet rows = sel\n    | summarize at = max(coalesce(testStartedAt, runStartedAt)), env = take_any(env), jobName = take_any(jobName), prowUrl = take_any(prowUrl),\n        prNumber = take_any(prNumber), source = take_any(source), testName = take_any(testName), region = take_any(runtimeRegion) by fid, buildId\n    | order by at desc, buildId desc, fid asc;\nlet chosen = coalesce(toscalar(rows | where fid == _failure | project fid | take 1), toscalar(rows | take 1 | project fid));\nlet r = rows\n    | take 500\n    | serialize ord = row_number()\n    | project\n        ord,\n        Select = fid,\n        Viewing = iff(fid == chosen, \"shown in Full JUnit\", \"\"),\n        [\"Date (UTC)\"] = at,\n        Env = env,\n        Job = replace_regex(jobName, @\"^(pull|branch|periodic)-ci-Azure-ARO-HCP-\", \"\"),\n        [\"Failed at\"] = source,\n        [\"Test / step\"] = iff(isempty(testName), \"n/a\", testName),\n        Region = iff(isempty(region), \"n/a\", region),\n        [\"Associated PR\"] = iff(isnull(prNumber), iff(prowUrl has \"/pull/batch/\", \"batch\", \"n/a\"), strcat(\"PR #\", prNumber)),\n        [\"Prow run\"] = buildId,\n        prUrl = iff(isnull(prNumber), \"\", strcat(\"https://github.com/Azure/ARO-HCP/pull/\", prNumber)),\n        prowUrl;\nunion r, (print ord = long(0), Select = \"\", [\"Test / step\"] = iff(isempty(_pattern), \"Select a failure in the table above to list its failures.\", \"No failures for the selected failure with the current filters/window.\") | where toscalar(r | count) == 0)\n| order by ord asc\n| project-away ord",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_failedAt",
+        "_failure",
+        "_failures",
+        "_family",
+        "_job",
+        "_pattern",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "1ba65152-3a15-5801-84a1-c0074e3a3220",
+      "text": "// Full JUnit failure text of one failure of the selected pattern, one table row per line (the table tile cannot expand a cell tall enough).\n// Shown failure: _failure when it belongs to the pattern's failures, otherwise the newest. Long lines are wrapped at whitespace into rows of at most 200 characters\n// (the Line column is empty on continuation rows). Display cap: 100000 characters and 3000 lines, with an explicit marker.\nlet maxChars = 100000;\nlet maxLines = 3000;\nlet sel = _failures\n    | where isnotempty(_pattern) and key == _pattern\n    | where isempty(_failedAt) or source in (_failedAt)\n    | extend fid = strcat(buildId, \"|\", source, \"|\", testId, \"|\", substring(messageHash, 0, 12))\n    | extend at = coalesce(testStartedAt, runStartedAt);\n// Same ordering as the failures list (newest, then buildId desc, fid asc), so the text shown is the row marked \"Full JUnit\".\nlet newest = toscalar(sel | summarize at = max(at) by fid, buildId | order by at desc, buildId desc, fid asc | take 1 | project fid);\nlet chosen = coalesce(toscalar(sel | where fid == _failure | project fid | take 1), newest);\nlet pick = sel | where fid == chosen | take 1;\nlet b = toscalar(pick | project buildId);\nlet s = toscalar(pick | project source);\nlet t = toscalar(pick | project testId);\nlet h = toscalar(pick | project messageHash);\nlet meta = toscalar(pick | project strcat(\"▶ \", coalesce(testName, testId), \"  |  \", source, \"  |  \", jobName, \"  |  \", format_datetime(at, \"yyyy-MM-dd HH:mm:ss\"), \" UTC  |  run \", buildId));\nlet m = ciTestResults\n    | where failed and buildId == b and source == s and testId == t\n    | extend mh = hash_sha256(message)\n    | where mh == h\n    | take 1\n    | project message = replace_string(message, \"\\r\", \"\");\nlet total = toscalar(m | project string_size(message));\nlet allLines = m\n    | extend text = substring(message, 0, maxChars)\n    | extend lines = split(text, \"\\n\")\n    | mv-expand with_itemindex = ln line = lines to typeof(string)\n    | where ln < maxLines\n    | extend line = replace_string(line, \"\\t\", \"    \")\n    | extend parts = extract_all(@\"(.{1,200}(?:\\s|$)|.{1,200})\", line)\n    | extend parts = iff(array_length(parts) == 0, dynamic([\"\"]), parts)\n    | mv-expand with_itemindex = pi part = parts to typeof(string)\n    | project ord = ln * 100000 + pi, Line = iff(pi == 0, tostring(ln + 1), \"\"), Text = part;\nlet nLines = toscalar(m | project array_length(split(message, \"\\n\")));\nlet trunc = total > maxChars or nLines > maxLines;\nunion\n    (print ord = -1, Line = \"\", Text = meta | where isnotempty(meta)),\n    (allLines),\n    (print ord = 1000000000, Line = \"\", Text = strcat(\"[truncated for display: first \", min_of(total, maxChars), \" of \", total, \" characters, at most \", maxLines, \" lines; the complete message is in the Prow run artifacts]\") | where trunc),\n    (print ord = -2, Line = \"\", Text = iff(isempty(_pattern), \"Select a failure in the table above to see the full JUnit text of its failures.\", \"No failures for the selected failure with the current filters/window.\") | where isempty(meta))\n| order by ord asc\n| project Line, Text",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_failedAt",
+        "_failure",
+        "_failures",
+        "_family",
+        "_job",
+        "_pattern",
+        "_runs",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "5f816c96-ee04-59ae-a156-977b27d15aef",
+      "text": "// Day summary (not in the original): counts over the same runs the runs table shows (env, failed-at and search filters applied).\nlet perRun = _failuresDay\n    | summarize\n        failureRowsN = count(),\n        textHits = countif(isnotempty(_search) and (testName contains _search or canonical contains _search))\n        by buildId;\nlet msgHits = ciTestResults\n    | where isnotempty(_search) and failed\n    | join kind=leftsemi (_runsDay | project buildId) on buildId\n    | where message contains _search\n    | summarize msgHit = count() by buildId;\n_runsDay\n| lookup kind=leftouter perRun on buildId\n| lookup kind=leftouter msgHits on buildId\n| extend failedSrc = coalesce(failedSources, dynamic([]))\n| where isempty(_failedAt) or array_length(_failedAt) == 0\n    or array_length(set_intersect(failedSrc, _failedAt)) > 0\n    or (runFailed and array_length(failedSrc) == 0 and array_index_of(_failedAt, \"none\") >= 0)\n| where isempty(_search)\n    or jobName contains _search or buildId contains _search\n    or coalesce(textHits, 0) > 0 or coalesce(msgHit, 0) > 0\n| summarize\n    Runs = count(),\n    Failed = countif(runFailed),\n    Passed = countif(not(runFailed)),\n    NoDetails = countif(runFailed and coalesce(failureRowsN, 0) == 0)\n| extend slot = range(0, 3)\n| mv-expand slot to typeof(long)\n| project\n    Metric = case(slot == 0, \"Runs\", slot == 1, \"Failed\", slot == 2, \"Passed\", \"Failed without failure details\"),\n    Value = case(slot == 0, Runs, slot == 1, Failed, slot == 2, Passed, NoDetails)",
+      "usedVariables": [
+        "_day",
+        "_env",
+        "_envMap",
+        "_failedAt",
+        "_failuresDay",
+        "_family",
+        "_jobDay",
+        "_runsDay",
+        "_runsDayPool",
+        "_search"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "b7eaad30-a43c-5048-8cb3-a2621adbf003",
+      "text": "// Run log: one row per run of the selected day (_runsDay), CIHealth's nine logical columns split into plain columns.\n// Joins use `lookup` against right sides that are unique per buildId, so no fan-out (one output row per run).\nlet fmtRuntime = (secs: long) {\n    case(isnull(secs) or secs < 0, \"n/a\",\n         secs < 60, strcat(secs, \"s\"),\n         secs < 3600, strcat(secs / 60, \"m \", secs % 60, \"s\"),\n         strcat(secs / 3600, \"h \", (secs % 3600) / 60, \"m \", secs % 60, \"s\"))\n};\nlet perRun = _failuresDay\n    | summarize\n        failedTestsN = count_distinct(testId),\n        oneTest = take_any(testName),\n        failureRowsN = count(),\n        canon = make_set_if(canonical, isnotempty(canonical)),\n        pendingRows = countif(isempty(canonical)),\n        textHits = countif(isnotempty(_search) and (testName contains _search or canonical contains _search))\n        by buildId;\n// Raw failure messages are only scanned when a search term is set (the constant-false filter short-circuits otherwise).\nlet msgHits = ciTestResults\n    | where isnotempty(_search) and failed\n    | join kind=leftsemi (_runsDay | project buildId) on buildId\n    | where message contains _search\n    | summarize msgHit = count() by buildId;\n_runsDay\n| lookup kind=leftouter perRun on buildId\n| lookup kind=leftouter msgHits on buildId\n| extend failedSrc = coalesce(failedSources, dynamic([]))\n| where isempty(_failedAt) or array_length(_failedAt) == 0\n    or array_length(set_intersect(failedSrc, _failedAt)) > 0\n    or (runFailed and array_length(failedSrc) == 0 and array_index_of(_failedAt, \"none\") >= 0)\n| where isempty(_search)\n    or jobName contains _search or buildId contains _search\n    or coalesce(textHits, 0) > 0 or coalesce(msgHit, 0) > 0\n| extend nf = coalesce(failedTestsN, 0), rowsN = coalesce(failureRowsN, 0), nCanon = array_length(canon), pend = coalesce(pendingRows, 0)\n| extend secs = tolong(round((finishedAt - startedAt) / 1s))\n| order by startedAt desc, jobName asc, prowUrl asc\n| project\n    Select = buildId,\n    [\"Time (UTC)\"] = format_datetime(startedAt, \"HH:mm:ss\"),\n    Runtime = fmtRuntime(secs),\n    Job = replace_regex(jobName, @\"^(pull|branch|periodic)-ci-Azure-ARO-HCP-\", \"\"),\n    Region = iff(isempty(runtimeRegion), \"n/a\", runtimeRegion),\n    [\"Failed at\"] = iff(array_length(failedSrc) == 0, \"n/a\", strcat_array(array_sort_asc(failedSrc), \", \")),\n    PR = iff(isnull(prNumber), \"n/a\", strcat(\"PR #\", prNumber)),\n    [\"Failure summary\"] = case(\n        rowsN == 0, iff(runFailed, \"Failure details unavailable\", \"n/a\"),\n        nCanon == 1 and pend == 0, tostring(canon[0]),\n        nCanon == 0 and rowsN == 1, \"Failure pattern pending\",\n        strcat(\"Multiple failures (\", nf, \")\")),\n    [\"Failed test / step\"] = case(runFailed and rowsN == 0, \"n/a\", nf == 1, iff(isempty(oneTest), \"n/a\", oneTest), nf == 0, \"n/a\", strcat(nf, \" tests/steps failed\")),\n    Result = iff(runFailed, \"failed\", \"passed\"),\n    prowUrl,\n    prUrl = iff(isnull(prNumber), \"\", strcat(\"https://github.com/Azure/ARO-HCP/pull/\", prNumber))",
+      "usedVariables": [
+        "_day",
+        "_env",
+        "_envMap",
+        "_failedAt",
+        "_failuresDay",
+        "_family",
+        "_jobDay",
+        "_runsDay",
+        "_runsDayPool",
+        "_search"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "adcd420b-05da-595f-8cd7-a6fb495cd630",
+      "text": "// Selected-run failures (cross-filter on the runs table sets _runId). One row per failed test result.\n// Select = failure id; cross-filtering it picks the failure shown in Full JUnit.\nlet sel = _failuresDay\n    | where buildId == _runId\n    | extend order = case(source == \"rp-provision\", 0, source == \"e2e\", 1, source == \"observability\", 2, source == \"rp-upgrade\", 3, 4)\n    | order by order asc, testStartedAt asc, testId asc\n    | serialize ord = row_number()\n    | extend fid = strcat(buildId, \"|\", source, \"|\", testId, \"|\", substring(messageHash, 0, 12))\n    | project\n        ord,\n        Select = fid,\n        [\"Failed at\"] = source,\n        [\"Failure pattern\"] = case(outcome == \"pending\", \"(pattern pending: extractor row not visible yet)\", isempty(canonical), \"(no pattern)\", canonical),\n        [\"Test / step\"] = coalesce(testName, testId),\n        [\"Time (UTC)\"] = format_datetime(testStartedAt, \"HH:mm:ss\"),\n        Outcome = outcome,\n        [\"Message chars\"] = messageChars,\n        testId,\n        key;\nlet n = toscalar(sel | count);\n// The explicit final sort is needed: union does not preserve row order.\nunion\n    (sel),\n    (print ord = long(0), hint = iff(isempty(_runId), \"Select a run in the Runs table (right-click its Select cell > Cross-filter) to see its failures.\",\n                      strcat(\"No failed tests recorded for run \", _runId, \" on the selected day.\"))\n     | where n == 0\n     | project ord, Select = \"\", [\"Failed at\"] = \"\", [\"Failure pattern\"] = hint, [\"Test / step\"] = \"\", [\"Time (UTC)\"] = \"\", Outcome = \"\", [\"Message chars\"] = long(null), testId = \"\", key = \"\")\n| order by ord asc\n| project-away ord",
+      "usedVariables": [
+        "_day",
+        "_env",
+        "_envMap",
+        "_failuresDay",
+        "_family",
+        "_jobDay",
+        "_runId",
+        "_runsDay",
+        "_runsDayPool"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "bd5e3a68-0f58-5fb1-ad9e-9f6f7f24af8d",
+      "text": "// Full JUnit failure text of one failure of the selected run, one table row per line.\n// Shown failure: _failure when it belongs to the run, otherwise the first by phase (provision, e2e, observability, upgrade) then start time.\n// Long lines are wrapped at whitespace into rows of at most 200 characters (Line is empty on continuation rows).\n// Display cap: 100000 characters and 3000 lines, with an explicit marker.\nlet maxChars = 100000;\nlet maxLines = 3000;\nlet sel = _failuresDay\n    | where buildId == _runId\n    | extend fid = strcat(buildId, \"|\", source, \"|\", testId, \"|\", substring(messageHash, 0, 12))\n    | extend order = case(source == \"rp-provision\", 0, source == \"e2e\", 1, source == \"observability\", 2, source == \"rp-upgrade\", 3, 4)\n    | extend at = coalesce(testStartedAt, runStartedAt);\nlet firstFid = toscalar(sel | order by order asc, at asc, testId asc | take 1 | project fid);\nlet chosen = coalesce(toscalar(sel | where fid == _failure | project fid | take 1), firstFid);\nlet pick = sel | where fid == chosen | take 1;\nlet b = toscalar(pick | project buildId);\nlet s = toscalar(pick | project source);\nlet t = toscalar(pick | project testId);\nlet h = toscalar(pick | project messageHash);\nlet meta = toscalar(pick | project strcat(\"▶ \", coalesce(testName, testId), \"  |  \", source, \"  |  \", jobName, \"  |  \", format_datetime(at, \"yyyy-MM-dd HH:mm:ss\"), \" UTC  |  run \", buildId));\nlet m = ciTestResults\n    | where failed and buildId == b and source == s and testId == t\n    | extend mh = hash_sha256(message)\n    | where mh == h\n    | take 1\n    | project message = replace_string(message, \"\\r\", \"\");\nlet total = toscalar(m | project string_size(message));\nlet allLines = m\n    | extend text = substring(message, 0, maxChars)\n    | extend lines = split(text, \"\\n\")\n    | mv-expand with_itemindex = ln line = lines to typeof(string)\n    | where ln < maxLines\n    | extend line = replace_string(line, \"\\t\", \"    \")\n    | extend parts = extract_all(@\"(.{1,200}(?:\\s|$)|.{1,200})\", line)\n    | extend parts = iff(array_length(parts) == 0, dynamic([\"\"]), parts)\n    | mv-expand with_itemindex = pi part = parts to typeof(string)\n    | project ord = ln * 100000 + pi, Line = iff(pi == 0, tostring(ln + 1), \"\"), Text = part;\nlet nLines = toscalar(m | project array_length(split(message, \"\\n\")));\nlet trunc = total > maxChars or nLines > maxLines;\nunion\n    (print ord = -1, Line = \"\", Text = meta | where isnotempty(meta)),\n    (allLines),\n    (print ord = 1000000000, Line = \"\", Text = strcat(\"[truncated for display: first \", min_of(total, maxChars), \" of \", total, \" characters, at most \", maxLines, \" lines; the complete message is in the Prow run artifacts]\") | where trunc),\n    (print ord = -2, Line = \"\", Text = iff(isempty(_runId), \"Select a run in the Runs table (right-click its Select cell > Cross-filter) to see its full JUnit text.\", strcat(\"No failure text found for run \", _runId, \" on the selected day.\")) | where isempty(meta))\n| order by ord asc\n| project Line, Text",
+      "usedVariables": [
+        "_day",
+        "_env",
+        "_envMap",
+        "_failure",
+        "_failuresDay",
+        "_family",
+        "_jobDay",
+        "_runId",
+        "_runsDay",
+        "_runsDayPool"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "43ceb250-5a3a-50a8-aa7b-19392fd5e439",
+      "text": "// Summary of the population selected by the filters (outcome rule and source/test filters applied).\nlet failedExcluded = toscalar(_durPool | where isempty(_source) or source in (_source) | where isempty(_test) or testKey in (_test) | where _outcome == \"passed\" and failed | count);\nunion\n    (print Order = 1, Metric = \"Tests\", Value = toscalar(_dur | summarize dcount(testKey))),\n    (print Order = 2, Metric = \"Runs\", Value = toscalar(_dur | summarize dcount(buildId))),\n    (print Order = 3, Metric = \"Samples\", Value = toscalar(_dur | count)),\n    (print Order = 4, Metric = \"Failed samples excluded\", Value = failedExcluded)\n| order by Order asc\n| project Metric, Value",
+      "usedVariables": [
+        "_dur",
+        "_durPool",
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_outcome",
+        "_runs",
+        "_runsPool",
+        "_source",
+        "_startTime",
+        "_test"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "d5241308-c185-5d7b-b430-59d14d9ce2ea",
+      "text": "// Top-N tests of source \"e2e\": one line per test, value = selected statistic per bucket (all buckets shown; buckets with fewer than 5 samples are listed in the low-sample table).\n// Ranking is by the same statistic over the whole window, among tests with at least 20 samples. A non-empty Test filter overrides Top N.\nlet src = \"e2e\";\nlet unit = 60.0;\nlet minRank = 20;\nlet nTop = iff(isempty(_test), toint(_topN), 1000);\nlet pick = (a: real, p50: real, p90: real, p95: real) { case(_stat == \"AVG\", a, _stat == \"P90\", p90, _stat == \"P95\", p95, p50) };\nlet d = materialize(_dur | where source == src);\nlet top = d\n    | summarize n = count(), a = avg(durS), percentiles(durS, 50, 90, 95) by testKey\n    | where n >= minRank\n    | extend v = pick(a, percentile_durS_50, percentile_durS_90, percentile_durS_95)\n    | top nTop by v desc\n    | project testKey;\nd\n| join kind=inner top on testKey\n| summarize n = count(), a = avg(durS), percentiles(durS, 50, 90, 95) by bucket, testKey, name\n| extend v = pick(a, percentile_durS_50, percentile_durS_90, percentile_durS_95)\n| project\n    [\"Date (UTC)\"] = bucket,\n    Test = iff(strlen(name) > 80, strcat(substring(name, 0, 79), \"… \", substring(testKey, strlen(src) + 1, 4)), name),\n    [\"Duration (min)\"] = round(v / unit, 2)\n| order by Test asc, [\"Date (UTC)\"] asc",
+      "usedVariables": [
+        "_dur",
+        "_durPool",
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_outcome",
+        "_runs",
+        "_runsPool",
+        "_source",
+        "_startTime",
+        "_stat",
+        "_test",
+        "_topN"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "69c3eb20-ca90-5821-b7be-6950906b569f",
+      "text": "// Top-N tests of source \"rp-provision\": one line per test, value = selected statistic per bucket (all buckets shown; buckets with fewer than 5 samples are listed in the low-sample table).\n// Ranking is by the same statistic over the whole window, among tests with at least 20 samples. A non-empty Test filter overrides Top N.\nlet src = \"rp-provision\";\nlet unit = 1.0;\nlet minRank = 20;\nlet nTop = iff(isempty(_test), toint(_topN), 1000);\nlet pick = (a: real, p50: real, p90: real, p95: real) { case(_stat == \"AVG\", a, _stat == \"P90\", p90, _stat == \"P95\", p95, p50) };\nlet d = materialize(_dur | where source == src);\nlet top = d\n    | summarize n = count(), a = avg(durS), percentiles(durS, 50, 90, 95) by testKey\n    | where n >= minRank\n    | extend v = pick(a, percentile_durS_50, percentile_durS_90, percentile_durS_95)\n    | top nTop by v desc\n    | project testKey;\nd\n| join kind=inner top on testKey\n| summarize n = count(), a = avg(durS), percentiles(durS, 50, 90, 95) by bucket, testKey, name\n| extend v = pick(a, percentile_durS_50, percentile_durS_90, percentile_durS_95)\n| project\n    [\"Date (UTC)\"] = bucket,\n    Test = iff(strlen(name) > 80, strcat(substring(name, 0, 79), \"… \", substring(testKey, strlen(src) + 1, 4)), name),\n    [\"Duration (s)\"] = round(v / unit, 2)\n| order by Test asc, [\"Date (UTC)\"] asc",
+      "usedVariables": [
+        "_dur",
+        "_durPool",
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_outcome",
+        "_runs",
+        "_runsPool",
+        "_source",
+        "_startTime",
+        "_stat",
+        "_test",
+        "_topN"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "24581df4-3fa6-53e1-8913-8e9feffbe9ee",
+      "text": "// Top-N tests of source \"rp-upgrade\": one line per test, value = selected statistic per bucket (all buckets shown; buckets with fewer than 5 samples are listed in the low-sample table).\n// Ranking is by the same statistic over the whole window, among tests with at least 20 samples. A non-empty Test filter overrides Top N.\nlet src = \"rp-upgrade\";\nlet unit = 1.0;\nlet minRank = 20;\nlet nTop = iff(isempty(_test), toint(_topN), 1000);\nlet pick = (a: real, p50: real, p90: real, p95: real) { case(_stat == \"AVG\", a, _stat == \"P90\", p90, _stat == \"P95\", p95, p50) };\nlet d = materialize(_dur | where source == src);\nlet top = d\n    | summarize n = count(), a = avg(durS), percentiles(durS, 50, 90, 95) by testKey\n    | where n >= minRank\n    | extend v = pick(a, percentile_durS_50, percentile_durS_90, percentile_durS_95)\n    | top nTop by v desc\n    | project testKey;\nd\n| join kind=inner top on testKey\n| summarize n = count(), a = avg(durS), percentiles(durS, 50, 90, 95) by bucket, testKey, name\n| extend v = pick(a, percentile_durS_50, percentile_durS_90, percentile_durS_95)\n| project\n    [\"Date (UTC)\"] = bucket,\n    Test = iff(strlen(name) > 80, strcat(substring(name, 0, 79), \"… \", substring(testKey, strlen(src) + 1, 4)), name),\n    [\"Duration (s)\"] = round(v / unit, 2)\n| order by Test asc, [\"Date (UTC)\"] asc",
+      "usedVariables": [
+        "_dur",
+        "_durPool",
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_outcome",
+        "_runs",
+        "_runsPool",
+        "_source",
+        "_startTime",
+        "_stat",
+        "_test",
+        "_topN"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "10e2d07d-c8fe-56ad-b54b-511518c50269",
+      "text": "// Warning list: buckets with fewer than 5 samples for the tests drawn in the three charts (top N per source by the selected\n// statistic, or the tests picked in the Test filter). Their values in the charts are based on very few runs.\nlet minN = 5;\nlet minRank = 20;\nlet nTop = iff(isempty(_test), toint(_topN), 1000);\nlet pick = (a: real, p50: real, p90: real, p95: real) { case(_stat == \"AVG\", a, _stat == \"P90\", p90, _stat == \"P95\", p95, p50) };\nlet d = materialize(_dur);\nlet charted = d\n    | summarize n = count(), a = avg(durS), percentiles(durS, 50, 90, 95) by source, testKey\n    | where n >= minRank\n    | extend v = pick(a, percentile_durS_50, percentile_durS_90, percentile_durS_95)\n    | sort by source asc, v desc\n    | extend rk = row_number(1, prev(source) != source)\n    | where rk <= nTop\n    | project testKey;\nd\n| join kind=inner charted on testKey\n| summarize Samples = count(), a = avg(durS), percentiles(durS, 50, 90, 95) by bucket, source, name\n| where Samples < minN\n| extend v = pick(a, percentile_durS_50, percentile_durS_90, percentile_durS_95)\n| project\n    [\"Date (UTC)\"] = bucket,\n    Source = source,\n    Test = name,\n    Samples,\n    [\"Selected statistic (s)\"] = round(v, 1)\n| order by [\"Date (UTC)\"] desc, Source asc, Test asc\n| take 500",
+      "usedVariables": [
+        "_dur",
+        "_durPool",
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_outcome",
+        "_runs",
+        "_runsPool",
+        "_source",
+        "_startTime",
+        "_stat",
+        "_test",
+        "_topN"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "159be0cd-6707-5ce5-8a45-2d00014d0a6f",
+      "text": "// All tests of the population: sample count, AVG/P50/P90/P95 in seconds, and the change of the selected statistic\n// between the second and the first half of the time range (null when either half has fewer than 5 samples),\n// and how many of its buckets have fewer than 5 samples.\nlet minN = 5;\nlet pick = (a: real, p50: real, p90: real, p95: real) { case(_stat == \"AVG\", a, _stat == \"P90\", p90, _stat == \"P95\", p95, p50) };\nlet _from = max_of(_startTime, datetime(2026-11-04));\nlet _mid = _from + (_endTime - _from) / 2;\nlet overall = _dur\n    | summarize Samples = count(), a = avg(durS), percentiles(durS, 50, 90, 95) by testKey, source, name\n    | extend v = pick(a, percentile_durS_50, percentile_durS_90, percentile_durS_95);\nlet halves = _dur\n    | extend half = iff(runStartedAt < _mid, 1, 2)\n    | summarize n = count(), a = avg(durS), percentiles(durS, 50, 90, 95) by testKey, half\n    | extend v = pick(a, percentile_durS_50, percentile_durS_90, percentile_durS_95)\n    | summarize n1 = sumif(n, half == 1), n2 = sumif(n, half == 2), v1 = take_anyif(v, half == 1), v2 = take_anyif(v, half == 2) by testKey;\nlet lowBuckets = _dur\n    | summarize n = count() by testKey, bucket\n    | summarize LowBuckets = countif(n < minN), Buckets = count() by testKey;\noverall\n| lookup halves on testKey\n| lookup lowBuckets on testKey\n| order by v desc, Samples desc, name asc\n| take 600\n| project\n    Select = testKey,\n    Source = source,\n    Test = name,\n    Samples,\n    [\"Low-sample buckets\"] = strcat(LowBuckets, \" of \", Buckets),\n    [\"AVG (s)\"] = round(a, 1),\n    [\"P50 (s)\"] = round(percentile_durS_50, 1),\n    [\"P90 (s)\"] = round(percentile_durS_90, 1),\n    [\"P95 (s)\"] = round(percentile_durS_95, 1),\n    [\"Change (%)\"] = iff(n1 >= minN and n2 >= minN and v1 > 0, round(100.0 * (v2 - v1) / v1, 1), real(null))",
+      "usedVariables": [
+        "_dur",
+        "_durPool",
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_outcome",
+        "_runs",
+        "_runsPool",
+        "_source",
+        "_startTime",
+        "_stat",
+        "_test"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "146a9396-49ce-5b26-a64e-3b48eacbc5d1",
+      "text": "// Selected test (cross-filter on Select): AVG, P50, P90, P95 per bucket. Minutes for e2e, seconds for rp-provision / rp-upgrade.\n// Independent of the Source, Test and Top N filters; follows the outcome rule.\nlet unit = iff(_selTest startswith \"e2e|\", 60.0, 1.0);\n_durPool\n| where isnotempty(_selTest) and testKey == _selTest\n| where _outcome == \"all\" or not(failed)\n| summarize n = count(), a = avg(durS), percentiles(durS, 50, 90, 95) by bucket\n| extend S = pack_array(\n    pack(\"s\", \"AVG\", \"v\", a),\n    pack(\"s\", \"P50\", \"v\", percentile_durS_50),\n    pack(\"s\", \"P90\", \"v\", percentile_durS_90),\n    pack(\"s\", \"P95\", \"v\", percentile_durS_95))\n| mv-expand S\n| project [\"Date (UTC)\"] = bucket, Statistic = tostring(S.s), Duration = round(todouble(S.v) / unit, 2)\n| order by Statistic asc, [\"Date (UTC)\"] asc",
+      "usedVariables": [
+        "_durPool",
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_outcome",
+        "_runs",
+        "_runsPool",
+        "_selTest",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "779090a4-46aa-5ceb-b4b6-a4f8d548fc06",
+      "text": "// Selected e2e test: median setup, test body and cleanup (minutes) per bucket. Empty for rp-provision / rp-upgrade.\n_durPool\n| where isnotempty(_selTest) and testKey == _selTest and source == \"e2e\" and isnotnull(bodyS)\n| where _outcome == \"all\" or not(failed)\n| summarize n = count(), setup = percentile(setupS, 50), body = percentile(bodyS, 50), cleanup = percentile(cleanupS, 50) by bucket\n| project\n    [\"Date (UTC)\"] = bucket,\n    [\"Setup (min)\"] = round(setup / 60.0, 2),\n    [\"Test body (min)\"] = round(body / 60.0, 2),\n    [\"Cleanup (min)\"] = round(cleanup / 60.0, 2)\n| order by [\"Date (UTC)\"] asc",
+      "usedVariables": [
+        "_durPool",
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_outcome",
+        "_runs",
+        "_runsPool",
+        "_selTest",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "3a77e504-6bb5-518c-a335-498c3b9c9454",
+      "text": "// Selected test: samples per bucket (passed vs failed), so thin buckets are visible. Ignores the outcome rule.\n_durPool\n| where isnotempty(_selTest) and testKey == _selTest\n| summarize Passed = countif(not(failed)), Failed = countif(failed) by bucket\n| project [\"Date (UTC)\"] = bucket, Passed, Failed\n| order by [\"Date (UTC)\"] asc",
+      "usedVariables": [
+        "_durPool",
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_runs",
+        "_runsPool",
+        "_selTest",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "807adebc-ff6c-56dd-bf1f-312a48d381dc",
+      "text": "let s = _jobDur\n    | summarize Runs = count(), a = avg(durM), percentiles(durM, 50, 90, 95), Longest = max(durM)\n    | extend v = case(_stat == \"AVG\", a, _stat == \"P90\", percentile_durM_90, _stat == \"P95\", percentile_durM_95, percentile_durM_50);\nunion\n    (s | project Order = 1, Metric = \"Runs\", Value = todouble(Runs)),\n    (s | project Order = 2, Metric = strcat(_stat, \" (min)\"), Value = round(v, 1)),\n    (s | project Order = 3, Metric = \"P95 (min)\", Value = round(percentile_durM_95, 1)),\n    (s | project Order = 4, Metric = \"Longest (min)\", Value = round(Longest, 1))\n| order by Order asc\n| project Metric, Value",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_jobDur",
+        "_jobDurAll",
+        "_jobDurPool",
+        "_runResult",
+        "_runsPool",
+        "_startTime",
+        "_stat"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "d8ec5502-1a07-5885-82d6-5ab056a12a58",
+      "text": "// Duration of the selected statistic per environment and bucket, minutes. All buckets plotted; thin buckets (< 5 runs) are listed in the warning table.\nlet pick = (a: real, p50: real, p90: real, p95: real) { case(_stat == \"AVG\", a, _stat == \"P90\", p90, _stat == \"P95\", p95, p50) };\n_jobDur\n| summarize a = avg(durM), percentiles(durM, 50, 90, 95) by bucket, env\n| extend v = pick(a, percentile_durM_50, percentile_durM_90, percentile_durM_95)\n| project [\"Date (UTC)\"] = bucket, Environment = env, [\"Duration (min)\"] = round(v, 1)\n| order by Environment asc, [\"Date (UTC)\"] asc",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_jobDur",
+        "_jobDurAll",
+        "_jobDurPool",
+        "_runResult",
+        "_runsPool",
+        "_startTime",
+        "_stat"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "ea714e99-7ace-5bed-9b68-ae68f51e6aba",
+      "text": "// Warning list: environment buckets of the duration chart with fewer than 5 runs (their statistic rests on very few runs).\nlet pick = (a: real, p50: real, p90: real, p95: real) { case(_stat == \"AVG\", a, _stat == \"P90\", p90, _stat == \"P95\", p95, p50) };\n_jobDur\n| summarize Runs = count(), a = avg(durM), percentiles(durM, 50, 90, 95) by bucket, env\n| where Runs < 5\n| extend v = pick(a, percentile_durM_50, percentile_durM_90, percentile_durM_95)\n| project [\"Date (UTC)\"] = bucket, Environment = env, Runs, [\"Selected statistic (min)\"] = round(v, 1)\n| order by [\"Date (UTC)\"] desc, Environment asc\n| take 500",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_jobDur",
+        "_jobDurAll",
+        "_jobDurPool",
+        "_runResult",
+        "_runsPool",
+        "_startTime",
+        "_stat"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "657b9acc-24c2-5875-b443-4ac4d12f8d60",
+      "text": "// Median minutes per phase and bucket for the selected runs. Phases come from the first start / last finish of the tests of a source;\n// medians are over the runs that have the phase, so the stack does not add up exactly to the job duration.\n_jobPhases\n| where isempty(_job) or jobName in (_job)\n| where _runResult == \"all\" or (_runResult == \"success\" and not(runFailed)) or (_runResult == \"failed\" and runFailed)\n| summarize\n    [\"Before provision\"] = round(percentile(preM, 50), 1),\n    [\"Provision\"] = round(percentile(provM, 50), 1),\n    [\"Gap before e2e\"] = round(percentile(gapM, 50), 1),\n    [\"E2E tests\"] = round(percentile(e2eM, 50), 1),\n    [\"Upgrade steps\"] = round(percentile(upgM, 50), 1),\n    [\"After last test\"] = round(percentile(afterM, 50), 1)\n  by [\"Date (UTC)\"] = bucket\n| order by [\"Date (UTC)\"] asc",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_jobDurAll",
+        "_jobPhases",
+        "_jobSpans",
+        "_runResult",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "536edc11-7a55-5138-9146-b01e86761d9b",
+      "text": "// Run-duration distribution in 15-minute bins for the selected Run result (_runResult) and Job filter.\n// success: one series. failed: one series per failure lane (the failed runs, split by where they failed). all: success plus the failure lanes.\n_jobDur\n| extend Series = case(\n    lane == \"success\", \"Success\",\n    lane == \"provision\", \"rp-provision failure\",\n    lane == \"upgrade\", \"rp-upgrade failure\",\n    lane == \"e2e\", \"E2E failure\",\n    lane == \"observability\", \"observability failure\",\n    \"Other failure\")\n| summarize Runs = count() by [\"Duration bin (min)\"] = bin(durM, 15), Series\n| order by [\"Duration bin (min)\"] asc, Series asc",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_jobDur",
+        "_jobDurAll",
+        "_jobDurPool",
+        "_runResult",
+        "_runsPool",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "284b3dc4-02fd-5090-8bf0-6b3799070432",
+      "text": "// One row per job: runs and statistics in minutes (Run result filter applied), failed share over all runs of the job, and the change of the\n// selected statistic from the first to the second half of the range (null when either half has fewer than 5 runs).\nlet minN = 5;\nlet pick = (a: real, p50: real, p90: real, p95: real) { case(_stat == \"AVG\", a, _stat == \"P90\", p90, _stat == \"P95\", p95, p50) };\nlet _from = max_of(_startTime, datetime(2026-11-04));\nlet _mid = _from + (_endTime - _from) / 2;\nlet failedShare = _jobDurPool | summarize FailedPct = round(100.0 * countif(runFailed) / count(), 1) by jobName;\nlet overall = _jobDur\n    | summarize Runs = count(), a = avg(durM), percentiles(durM, 50, 90, 95) by jobName\n    | extend v = pick(a, percentile_durM_50, percentile_durM_90, percentile_durM_95);\nlet halves = _jobDur\n    | extend half = iff(startedAt < _mid, 1, 2)\n    | summarize n = count(), a = avg(durM), percentiles(durM, 50, 90, 95) by jobName, half\n    | extend v = pick(a, percentile_durM_50, percentile_durM_90, percentile_durM_95)\n    | summarize n1 = sumif(n, half == 1), n2 = sumif(n, half == 2), v1 = take_anyif(v, half == 1), v2 = take_anyif(v, half == 2) by jobName;\noverall\n| lookup halves on jobName\n| lookup failedShare on jobName\n| order by v desc, Runs desc\n| project\n    Select = jobName,\n    Job = replace_regex(jobName, @\"^(pull|branch|periodic)-ci-Azure-ARO-HCP-\", \"\"),\n    Runs,\n    [\"AVG (min)\"] = round(a, 1),\n    [\"P50 (min)\"] = round(percentile_durM_50, 1),\n    [\"P90 (min)\"] = round(percentile_durM_90, 1),\n    [\"P95 (min)\"] = round(percentile_durM_95, 1),\n    [\"Failed (%)\"] = FailedPct,\n    [\"Change (%)\"] = iff(n1 >= minN and n2 >= minN and v1 > 0, round(100.0 * (v2 - v1) / v1, 1), real(null))",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_jobDur",
+        "_jobDurAll",
+        "_jobDurPool",
+        "_runResult",
+        "_runsPool",
+        "_startTime",
+        "_stat"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "dd14c6f8-8f14-5dae-a5e9-4ce8e56cf26e",
+      "text": "// Selected job (cross-filter on Select): AVG, P50, P90, P95 per bucket in minutes. Ignores the Job filter; follows the Run result filter.\n_jobDurAll\n| where isnotempty(_selJob) and jobName == _selJob\n| where _runResult == \"all\" or (_runResult == \"success\" and not(runFailed)) or (_runResult == \"failed\" and runFailed)\n| summarize a = avg(durM), percentiles(durM, 50, 90, 95) by bucket\n| extend S = pack_array(pack(\"s\", \"AVG\", \"v\", a), pack(\"s\", \"P50\", \"v\", percentile_durM_50), pack(\"s\", \"P90\", \"v\", percentile_durM_90), pack(\"s\", \"P95\", \"v\", percentile_durM_95))\n| mv-expand S\n| project [\"Date (UTC)\"] = bucket, Statistic = tostring(S.s), [\"Duration (min)\"] = round(todouble(S.v), 1)\n| order by Statistic asc, [\"Date (UTC)\"] asc",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_jobDurAll",
+        "_runResult",
+        "_runsPool",
+        "_selJob",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "51d2d2ae-fb1c-5278-acd7-80e111471dfb",
+      "text": "// Selected job: median minutes per phase and bucket (see the phases chart above).\n_jobPhases\n| where isnotempty(_selJob) and jobName == _selJob\n| where _runResult == \"all\" or (_runResult == \"success\" and not(runFailed)) or (_runResult == \"failed\" and runFailed)\n| summarize\n    [\"Before provision\"] = round(percentile(preM, 50), 1),\n    [\"Provision\"] = round(percentile(provM, 50), 1),\n    [\"Gap before e2e\"] = round(percentile(gapM, 50), 1),\n    [\"E2E tests\"] = round(percentile(e2eM, 50), 1),\n    [\"Upgrade steps\"] = round(percentile(upgM, 50), 1),\n    [\"After last test\"] = round(percentile(afterM, 50), 1)\n  by [\"Date (UTC)\"] = bucket\n| order by [\"Date (UTC)\"] asc",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_jobDurAll",
+        "_jobPhases",
+        "_jobSpans",
+        "_runResult",
+        "_runsPool",
+        "_selJob",
+        "_startTime"
+      ]
+    },
+    {
+      "dataSource": {
+        "dataSourceId": "e49100d9-3211-5ea9-956b-8c13fc919c06",
+        "kind": "inline"
+      },
+      "id": "88d8daa7-b790-54d2-9523-f6c4f16991e0",
+      "text": "// The 20 longest runs of the selection (Run result filter applied).\n_jobDur\n| top 20 by durM desc\n| project\n    [\"Started (UTC)\"] = format_datetime(startedAt, \"yyyy-MM-dd HH:mm\"),\n    Environment = env,\n    Job = replace_regex(jobName, @\"^(pull|branch|periodic)-ci-Azure-ARO-HCP-\", \"\"),\n    [\"Duration (min)\"] = round(durM, 1),\n    Result = case(lane == \"success\", \"success\", lane == \"provision\", \"rp-provision failure\", lane == \"upgrade\", \"rp-upgrade failure\", lane == \"e2e\", \"e2e failure\", lane == \"observability\", \"observability failure\", \"other failure\"),\n    Region = iff(isempty(runtimeRegion), \"n/a\", runtimeRegion),\n    [\"Prow run\"] = buildId,\n    prowUrl",
+      "usedVariables": [
+        "_endTime",
+        "_env",
+        "_envMap",
+        "_family",
+        "_granularity",
+        "_job",
+        "_jobDur",
+        "_jobDurAll",
+        "_jobDurPool",
+        "_runResult",
+        "_runsPool",
+        "_startTime"
+      ]
+    }
+  ],
+  "schema_version": "52",
+  "tiles": [
+    {
+      "hideTitle": true,
+      "id": "2b2a919d-f0a7-53f2-9eb6-a7796bce5edb",
+      "layout": {
+        "x": 0,
+        "y": 0,
+        "width": 12,
+        "height": 6
+      },
+      "markdownText": "**Overview.** Every rate is the raw success rate: successful runs divided by all CI runs of the selected environments in the time range. *Tests below 95%* is the pass rate of E2E tests over the same runs. Click a day in the daily chart to open the Run log, or a pattern key in *Top failure patterns* to open Failures. *Where to start* ranks the failing tests/steps by how many failed runs they account for.\n\n*Data starts 2026-11-04 (UTC); ABORTED runs are excluded; Environment *All* = dev, int, stg, prod (select `other` explicitly for jobs outside the CIHealth map).*",
+      "pageId": "c22306c3-53ea-5c37-8d88-6a009bfb303a",
+      "title": "About this page",
+      "visualOptions": {},
+      "visualType": "markdownCard"
+    },
+    {
+      "id": "8b1fdc3f-2f36-59cf-b760-11ef22730132",
+      "layout": {
+        "x": 12,
+        "y": 0,
+        "width": 12,
+        "height": 6
+      },
+      "pageId": "c22306c3-53ea-5c37-8d88-6a009bfb303a",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "d90fe83b-a899-5732-bfb0-2183ff74de57"
+      },
+      "title": "Runs and success rate (all runs)",
+      "visualOptions": {
+        "multiStat__displayOrientation": "horizontal",
+        "multiStat__labelColumn": "Metric",
+        "multiStat__slot": {
+          "height": 1,
+          "width": 4
+        },
+        "multiStat__textSize": "auto",
+        "multiStat__valueColumn": "Value"
+      },
+      "visualType": "multistat"
+    },
+    {
+      "id": "5a5ca6b6-89d5-5490-9f84-14d30dafe25c",
+      "layout": {
+        "x": 0,
+        "y": 6,
+        "width": 12,
+        "height": 10
+      },
+      "pageId": "c22306c3-53ea-5c37-8d88-6a009bfb303a",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "2772d5b8-5310-55e5-88ea-af65c449180c"
+      },
+      "title": "Outcome lanes and stage success rates",
+      "visualOptions": {},
+      "visualType": "table"
+    },
+    {
+      "id": "b7cd78a0-e2f3-5cae-a6f9-856e67de4809",
+      "layout": {
+        "x": 12,
+        "y": 6,
+        "width": 12,
+        "height": 10
+      },
+      "pageId": "c22306c3-53ea-5c37-8d88-6a009bfb303a",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "ae0bbd3b-50ec-5243-8807-12cbefa56f52"
+      },
+      "title": "Daily run outcomes (click a day to open the Run log)",
+      "visualOptions": {
+        "drillthrough": [
+          {
+            "destinationPages": [
+              "42f5254f-ef27-51a0-877a-1be7ac23c2bc"
+            ],
+            "pairs": [
+              {
+                "parameterId": "14383964-e70f-5253-8705-9e306ed64667",
+                "property": "Day"
+              }
+            ]
+          }
+        ],
+        "drillthroughDisabled": false,
+        "xColumn": "Day",
+        "yColumns": [
+          "Success",
+          "rp-provision failure",
+          "rp-upgrade failure",
+          "E2E failure",
+          "observability failure",
+          "Other failure"
+        ]
+      },
+      "visualType": "stackedcolumn"
+    },
+    {
+      "hideTitle": true,
+      "id": "baf61a2e-197b-5adb-a64f-0a99e58b5410",
+      "layout": {
+        "x": 0,
+        "y": 16,
+        "width": 24,
+        "height": 4
+      },
+      "markdownText": "### Where to start\nEvery failed run has one token, split evenly across the distinct tests/steps that failed in it: a failure that is the only one in its run counts 1, one of four co-failures counts 0.25. **Weighted impact** is an item's share of those tokens, so the column adds up to 100% and ranks what is most worth fixing; **Cumulative** is the running total. **Failed runs** is the raw count; **Runs fixed if only this is fixed** counts runs where it was the only failure.\n\n**To see an item's failures: right-click a row's *Select* cell (or a bar) > *Drillthrough*.**",
+      "pageId": "c22306c3-53ea-5c37-8d88-6a009bfb303a",
+      "title": "Where to start",
+      "visualOptions": {},
+      "visualType": "markdownCard"
+    },
+    {
+      "id": "92d77ec2-4ff3-531d-ae80-074841dc7416",
+      "layout": {
+        "x": 0,
+        "y": 20,
+        "width": 24,
+        "height": 12
+      },
+      "pageId": "c22306c3-53ea-5c37-8d88-6a009bfb303a",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "be55c64e-da70-5acf-b5bf-22a07aece0c1"
+      },
+      "title": "Top 20 failing tests/steps by weighted impact. RIGHT-CLICK a bar > Drillthrough to open Test detail",
+      "visualOptions": {
+        "drillthrough": [
+          {
+            "destinationPages": [
+              "31e526db-03c7-504d-9b9c-0f6e9d4e615c"
+            ],
+            "pairs": [
+              {
+                "parameterId": "d74493e8-e874-57d3-817c-02dc36918966",
+                "property": "testKey"
+              }
+            ]
+          }
+        ],
+        "drillthroughDisabled": false,
+        "hideLegend": true,
+        "xColumn": "Test / step",
+        "yColumns": [
+          "Weighted failed runs"
+        ]
+      },
+      "visualType": "bar"
+    },
+    {
+      "id": "cee04d5d-c26a-57a4-9443-f394b6aef8f0",
+      "layout": {
+        "x": 0,
+        "y": 32,
+        "width": 24,
+        "height": 15
+      },
+      "pageId": "c22306c3-53ea-5c37-8d88-6a009bfb303a",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "e13d9ccb-b597-588c-b036-c3f590f8c9bc"
+      },
+      "title": "Failure budget: tests/steps ranked by weighted impact. RIGHT-CLICK a row's Select cell > Drillthrough to open Test detail",
+      "visualOptions": {
+        "drillthrough": [
+          {
+            "destinationPages": [
+              "31e526db-03c7-504d-9b9c-0f6e9d4e615c"
+            ],
+            "pairs": [
+              {
+                "parameterId": "d74493e8-e874-57d3-817c-02dc36918966",
+                "property": "Select"
+              }
+            ]
+          }
+        ],
+        "drillthroughDisabled": false,
+        "table__enableRenderLinks": true,
+        "table__renderLinks": [
+          {
+            "disabled": false,
+            "displayColumn": "Latest run",
+            "urlColumn": "prowUrl"
+          }
+        ]
+      },
+      "visualType": "table"
+    },
+    {
+      "id": "b8a8bc40-5a5b-54d5-aca5-e3313e509810",
+      "layout": {
+        "x": 0,
+        "y": 47,
+        "width": 24,
+        "height": 11
+      },
+      "pageId": "c22306c3-53ea-5c37-8d88-6a009bfb303a",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "b01a9a04-1522-518c-ad85-26d971178fe3"
+      },
+      "title": "Success rate over time (per day or week)",
+      "visualOptions": {
+        "seriesColumns": [
+          "Series"
+        ],
+        "xColumn": "Period start (UTC)",
+        "yAxisMaximumValue": 100,
+        "yAxisMinimumValue": 0,
+        "yColumns": [
+          "Success rate (%)"
+        ]
+      },
+      "visualType": "line"
+    },
+    {
+      "id": "adb525f2-75aa-5c13-b243-63d90f0cac0d",
+      "layout": {
+        "x": 0,
+        "y": 58,
+        "width": 12,
+        "height": 12
+      },
+      "pageId": "c22306c3-53ea-5c37-8d88-6a009bfb303a",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "cabdca78-e28b-562a-ab86-9930ed08907b"
+      },
+      "title": "E2E tests below 95% pass rate over the selected runs",
+      "visualOptions": {},
+      "visualType": "table"
+    },
+    {
+      "id": "330d2274-4d8c-5f49-86d3-ba02033d6796",
+      "layout": {
+        "x": 12,
+        "y": 58,
+        "width": 12,
+        "height": 12
+      },
+      "pageId": "c22306c3-53ea-5c37-8d88-6a009bfb303a",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "729f572f-7d55-5c12-80f8-81009859cddc"
+      },
+      "title": "Top failure patterns by impact (click Pattern key to open Failures)",
+      "visualOptions": {
+        "drillthrough": [
+          {
+            "destinationPages": [
+              "8c459007-5698-5844-8017-c1136722af23"
+            ],
+            "pairs": [
+              {
+                "parameterId": "00c1c2e3-fe24-52bf-9d30-da14a16d6ece",
+                "property": "Pattern key"
+              }
+            ]
+          }
+        ],
+        "drillthroughDisabled": false
+      },
+      "visualType": "table"
+    },
+    {
+      "hideTitle": true,
+      "id": "5c8acd6a-edce-535e-9c9d-daeb3338f690",
+      "layout": {
+        "x": 0,
+        "y": 0,
+        "width": 12,
+        "height": 6
+      },
+      "markdownText": "**Test detail.** One failing test or pipeline step in depth. Pick it in the *Test / step* filter, or open it from the Overview *Where to start* table or bar chart (right-click a row's *Select* cell or a bar > *Drillthrough*). Top to bottom: the selection with its weighted impact; every failure with links to the Prow run (cross-filter one to show it below); **Full JUnit**, the complete failure text of the newest failure or the one you chose; then the daily trend and the failure patterns of the test (cross-filter a pattern to narrow the list and Full JUnit to it). Time range, environment, job family and job filters apply; unclassified failures are included.\n\n*Data starts 2026-11-04 (UTC); ABORTED runs are excluded; Environment *All* = dev, int, stg, prod (select `other` explicitly for jobs outside the CIHealth map).*",
+      "pageId": "31e526db-03c7-504d-9b9c-0f6e9d4e615c",
+      "title": "About this page",
+      "visualOptions": {},
+      "visualType": "markdownCard"
+    },
+    {
+      "id": "ae7fc52a-aab0-5c91-bc33-e17dfbc28f4f",
+      "layout": {
+        "x": 12,
+        "y": 0,
+        "width": 12,
+        "height": 6
+      },
+      "pageId": "31e526db-03c7-504d-9b9c-0f6e9d4e615c",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "7f2cbee4-777f-57b0-8191-9990dd7e4969"
+      },
+      "title": "Selected test/step",
+      "visualOptions": {},
+      "visualType": "table"
+    },
+    {
+      "id": "04525eb5-c24f-5c3e-bbe7-73888d36deaa",
+      "layout": {
+        "x": 0,
+        "y": 6,
+        "width": 24,
+        "height": 10
+      },
+      "pageId": "31e526db-03c7-504d-9b9c-0f6e9d4e615c",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "184544c8-af5c-53dc-ba8e-746c6aa19521"
+      },
+      "title": "Failure of the selected test/step (right-click Select > Cross-filter to show one in Full JUnit)",
+      "visualOptions": {
+        "colorRules": [
+          {
+            "applyTo": "rows",
+            "applyToColumn": null,
+            "chainingOperator": "and",
+            "color": "blue",
+            "colorStyle": "light",
+            "conditions": [
+              {
+                "column": "Viewing",
+                "operator": "==",
+                "values": [
+                  "▶ Full JUnit"
+                ]
+              }
+            ],
+            "hideText": false,
+            "icon": null,
+            "id": "3c6c456f-8a08-5f10-91b1-5ecbdf11c283",
+            "ruleName": "Shown in Full JUnit",
+            "ruleType": "colorByCondition",
+            "tag": "",
+            "visualType": "table"
+          }
+        ],
+        "colorRulesDisabled": false,
+        "crossFilter": [
+          {
+            "interaction": "column",
+            "parameterId": "c5b10de3-8c0a-5a55-9822-b3d2e1be6a9a",
+            "property": "Select"
+          }
+        ],
+        "crossFilterDisabled": false,
+        "table__enableRenderLinks": true,
+        "table__renderLinks": [
+          {
+            "disabled": false,
+            "displayColumn": "Associated PR",
+            "urlColumn": "prUrl"
+          },
+          {
+            "disabled": false,
+            "displayColumn": "Prow run",
+            "urlColumn": "prowUrl"
+          }
+        ]
+      },
+      "visualType": "table"
+    },
+    {
+      "id": "37166b50-a74f-5d49-a465-60b78595be25",
+      "layout": {
+        "x": 0,
+        "y": 16,
+        "width": 24,
+        "height": 18
+      },
+      "pageId": "31e526db-03c7-504d-9b9c-0f6e9d4e615c",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "720c684f-e532-5a39-8b05-b0a5d3cc13e5"
+      },
+      "title": "Full JUnit",
+      "visualOptions": {},
+      "visualType": "table"
+    },
+    {
+      "id": "2ce8d282-0958-5e1e-a1c7-6c0961eb559c",
+      "layout": {
+        "x": 0,
+        "y": 34,
+        "width": 12,
+        "height": 10
+      },
+      "pageId": "31e526db-03c7-504d-9b9c-0f6e9d4e615c",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "0b52ec9f-e7e9-5e4b-a0d4-47612bbef777"
+      },
+      "title": "Daily failures of the selected test/step (failure references, not distinct runs)",
+      "visualOptions": {
+        "hideLegend": true,
+        "xColumn": "Day",
+        "yAxisMinimumValue": 0,
+        "yColumns": [
+          "Failures"
+        ]
+      },
+      "visualType": "column"
+    },
+    {
+      "id": "57a7e9b3-4cb9-54da-84d5-3ff781b4cdf6",
+      "layout": {
+        "x": 12,
+        "y": 34,
+        "width": 12,
+        "height": 10
+      },
+      "pageId": "31e526db-03c7-504d-9b9c-0f6e9d4e615c",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "082b5baf-a335-5e29-9736-ed736ee5edcb"
+      },
+      "title": "Distinct failures for this test/step, by runs affected (right-click Select > Cross-filter to focus one)",
+      "visualOptions": {
+        "crossFilter": [
+          {
+            "interaction": "column",
+            "parameterId": "00c1c2e3-fe24-52bf-9d30-da14a16d6ece",
+            "property": "Select"
+          }
+        ],
+        "crossFilterDisabled": false
+      },
+      "visualType": "table"
+    },
+    {
+      "hideTitle": true,
+      "id": "2a3ce187-2e44-53a1-8af9-6cac3361fc65",
+      "layout": {
+        "x": 0,
+        "y": 0,
+        "width": 12,
+        "height": 6
+      },
+      "markdownText": "**Failures.** Failures are grouped by *(environment, failed-at source, pattern key)* and shown with the full canonical text. *Test / step* is the failing test (or pipeline step, `ServiceGroup/ResourceGroup/Step`) when one is behind the group, else the number of them. *Runs affected* counts distinct runs; *Impact* is runs affected divided by all runs of that environment in the window. Right-click the *Select* cell of a row, then *Cross-filter*, to fill the tiles below it (daily occurrences, contributing tests/steps and the occurrences list); *Occurrences of the selected failure* lists every failed test/step, and **Full JUnit** shows the complete failure text of the newest one (or of the one you cross-filter in that list). Unclassified (`fallback`/pending) rows are hidden unless *Include unclassified patterns* is `true`.\n\n*Data starts 2026-11-04 (UTC); ABORTED runs are excluded; Environment *All* = dev, int, stg, prod (select `other` explicitly for jobs outside the CIHealth map).*",
+      "pageId": "8c459007-5698-5844-8017-c1136722af23",
+      "title": "About this page",
+      "visualOptions": {},
+      "visualType": "markdownCard"
+    },
+    {
+      "id": "5966a97f-0b9c-5c84-9e3a-1afed710a5b8",
+      "layout": {
+        "x": 12,
+        "y": 0,
+        "width": 12,
+        "height": 6
+      },
+      "pageId": "8c459007-5698-5844-8017-c1136722af23",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "410ef407-ed2e-5f6b-a932-b47279f8a6e1"
+      },
+      "title": "Summary (current filters)",
+      "visualOptions": {
+        "multiStat__displayOrientation": "horizontal",
+        "multiStat__labelColumn": "Metric",
+        "multiStat__slot": {
+          "height": 1,
+          "width": 4
+        },
+        "multiStat__textSize": "auto",
+        "multiStat__valueColumn": "Value"
+      },
+      "visualType": "multistat"
+    },
+    {
+      "id": "1c76577c-2747-562b-90b8-ca9b88270445",
+      "layout": {
+        "x": 0,
+        "y": 6,
+        "width": 24,
+        "height": 14
+      },
+      "pageId": "8c459007-5698-5844-8017-c1136722af23",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "d9dc3722-b80b-54c5-ba64-cebca935fc46"
+      },
+      "title": "Failures",
+      "visualOptions": {
+        "colorRules": [
+          {
+            "applyTo": "rows",
+            "applyToColumn": null,
+            "chainingOperator": "and",
+            "color": "blue",
+            "colorStyle": "light",
+            "conditions": [
+              {
+                "column": "Viewing",
+                "operator": "==",
+                "values": [
+                  "▶ Selected"
+                ]
+              }
+            ],
+            "hideText": false,
+            "icon": null,
+            "id": "9cad59cd-cf56-5b6e-b25a-b6d74ccd6bc8",
+            "ruleName": "Selected failure",
+            "ruleType": "colorByCondition",
+            "tag": "",
+            "visualType": "table"
+          }
+        ],
+        "colorRulesDisabled": false,
+        "crossFilter": [
+          {
+            "interaction": "column",
+            "parameterId": "00c1c2e3-fe24-52bf-9d30-da14a16d6ece",
+            "property": "Select"
+          }
+        ],
+        "crossFilterDisabled": false
+      },
+      "visualType": "table"
+    },
+    {
+      "id": "4679f1c4-3ee8-59fe-a9f6-bec8075a5168",
+      "layout": {
+        "x": 0,
+        "y": 20,
+        "width": 12,
+        "height": 9
+      },
+      "pageId": "8c459007-5698-5844-8017-c1136722af23",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "8db52b1d-63e8-5cc7-bf8c-9bf14914dfdb"
+      },
+      "title": "Daily occurrences of the selected failure",
+      "visualOptions": {
+        "hideLegend": true,
+        "xColumn": "Day",
+        "yAxisMinimumValue": 0,
+        "yColumns": [
+          "Failures"
+        ]
+      },
+      "visualType": "column"
+    },
+    {
+      "id": "ea51e290-ec44-59f7-933d-4aabb05fcf55",
+      "layout": {
+        "x": 12,
+        "y": 20,
+        "width": 12,
+        "height": 9
+      },
+      "pageId": "8c459007-5698-5844-8017-c1136722af23",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "a37cb25e-ec10-5702-912a-1ff6396c1fb0"
+      },
+      "title": "Contributing tests/steps",
+      "visualOptions": {
+        "table__enableRenderLinks": true,
+        "table__renderLinks": [
+          {
+            "disabled": false,
+            "displayColumn": "Job",
+            "urlColumn": "jobUrl"
+          }
+        ]
+      },
+      "visualType": "table"
+    },
+    {
+      "id": "9153e040-112f-55b0-8938-395707d74344",
+      "layout": {
+        "x": 0,
+        "y": 29,
+        "width": 24,
+        "height": 10
+      },
+      "pageId": "8c459007-5698-5844-8017-c1136722af23",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "54d88ec8-b769-5b01-8d2d-bd68ee9fcff4"
+      },
+      "title": "Occurrences of the selected failure (right-click Select > Cross-filter to show one in Full JUnit)",
+      "visualOptions": {
+        "crossFilter": [
+          {
+            "interaction": "column",
+            "parameterId": "c5b10de3-8c0a-5a55-9822-b3d2e1be6a9a",
+            "property": "Select"
+          }
+        ],
+        "crossFilterDisabled": false,
+        "table__enableRenderLinks": true,
+        "table__renderLinks": [
+          {
+            "disabled": false,
+            "displayColumn": "Associated PR",
+            "urlColumn": "prUrl"
+          },
+          {
+            "disabled": false,
+            "displayColumn": "Prow run",
+            "urlColumn": "prowUrl"
+          }
+        ]
+      },
+      "visualType": "table"
+    },
+    {
+      "id": "05a4bfaa-90f0-5683-b469-b8339e3b52bb",
+      "layout": {
+        "x": 0,
+        "y": 39,
+        "width": 24,
+        "height": 18
+      },
+      "pageId": "8c459007-5698-5844-8017-c1136722af23",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "1ba65152-3a15-5801-84a1-c0074e3a3220"
+      },
+      "title": "Full JUnit",
+      "visualOptions": {},
+      "visualType": "table"
+    },
+    {
+      "hideTitle": true,
+      "id": "df22377e-9220-5334-82dd-6ee9569ee2ac",
+      "layout": {
+        "x": 0,
+        "y": 0,
+        "width": 12,
+        "height": 6
+      },
+      "markdownText": "**Run log.** Every run of the selected UTC day (*Day*), newest first. Filters: *Environment*, *Failed at*, *Search* (case-insensitive substring over job, build id, tests, patterns and raw messages). *Failed test / step* is the failing test or pipeline step, or the number of them. Right-click the *Select* cell of a run row, then *Cross-filter*, to fill the failure tiles below; **Full JUnit** shows the complete failure text of the run's first failure (or of the one you cross-filter in the failures list). Right-click a failure row and choose *Drillthrough* to open it in Failures.\n\nThe Failures page filters by its own *Time range* (the Run log's *Day* does not carry over): for a run older than that range, widen the range there or the failure will not be listed.\n\n*Data starts 2026-11-04 (UTC); ABORTED runs are excluded; Environment *All* = dev, int, stg, prod (select `other` explicitly for jobs outside the CIHealth map).*",
+      "pageId": "42f5254f-ef27-51a0-877a-1be7ac23c2bc",
+      "title": "About this page",
+      "visualOptions": {},
+      "visualType": "markdownCard"
+    },
+    {
+      "id": "62416b83-8168-5840-bec0-2997b45f2e63",
+      "layout": {
+        "x": 12,
+        "y": 0,
+        "width": 12,
+        "height": 6
+      },
+      "pageId": "42f5254f-ef27-51a0-877a-1be7ac23c2bc",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "5f816c96-ee04-59ae-a156-977b27d15aef"
+      },
+      "title": "Day summary (filtered runs)",
+      "visualOptions": {
+        "multiStat__displayOrientation": "horizontal",
+        "multiStat__labelColumn": "Metric",
+        "multiStat__slot": {
+          "height": 1,
+          "width": 4
+        },
+        "multiStat__textSize": "auto",
+        "multiStat__valueColumn": "Value"
+      },
+      "visualType": "multistat"
+    },
+    {
+      "id": "ef10186e-04e3-50b6-b2ab-c9563b2a9513",
+      "layout": {
+        "x": 0,
+        "y": 6,
+        "width": 24,
+        "height": 16
+      },
+      "pageId": "42f5254f-ef27-51a0-877a-1be7ac23c2bc",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "b7eaad30-a43c-5048-8cb3-a2621adbf003"
+      },
+      "title": "Runs (right-click a row > Cross-filter on Select to select it)",
+      "visualOptions": {
+        "colorRules": [
+          {
+            "applyTo": "rows",
+            "applyToColumn": null,
+            "chainingOperator": "and",
+            "color": "green",
+            "colorStyle": "light",
+            "conditions": [
+              {
+                "column": "Result",
+                "operator": "==",
+                "values": [
+                  "passed"
+                ]
+              }
+            ],
+            "hideText": false,
+            "icon": null,
+            "id": "13b343d2-8d87-5230-b705-8f474f3d9658",
+            "ruleName": "Passed run",
+            "ruleType": "colorByCondition",
+            "tag": "",
+            "visualType": "table"
+          },
+          {
+            "applyTo": "rows",
+            "applyToColumn": null,
+            "chainingOperator": "and",
+            "color": "red",
+            "colorStyle": "light",
+            "conditions": [
+              {
+                "column": "Result",
+                "operator": "==",
+                "values": [
+                  "failed"
+                ]
+              }
+            ],
+            "hideText": false,
+            "icon": null,
+            "id": "98c91a81-f64b-5f20-85d3-8fe3d0afbdad",
+            "ruleName": "Failed run",
+            "ruleType": "colorByCondition",
+            "tag": "",
+            "visualType": "table"
+          }
+        ],
+        "colorRulesDisabled": false,
+        "crossFilter": [
+          {
+            "interaction": "column",
+            "parameterId": "049b99a1-2455-5dcd-99e0-27b0d7b6521a",
+            "property": "Select"
+          }
+        ],
+        "crossFilterDisabled": false,
+        "table__enableRenderLinks": true,
+        "table__renderLinks": [
+          {
+            "disabled": false,
+            "displayColumn": "Job",
+            "urlColumn": "prowUrl"
+          },
+          {
+            "disabled": false,
+            "displayColumn": "PR",
+            "urlColumn": "prUrl"
+          }
+        ]
+      },
+      "visualType": "table"
+    },
+    {
+      "id": "73f20679-f294-54d2-a471-dd2d517f4072",
+      "layout": {
+        "x": 0,
+        "y": 22,
+        "width": 24,
+        "height": 8
+      },
+      "pageId": "42f5254f-ef27-51a0-877a-1be7ac23c2bc",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "adcd420b-05da-595f-8cd7-a6fb495cd630"
+      },
+      "title": "Failures of the selected run (right-click Select > Cross-filter to show one in Full JUnit; Drillthrough opens Failures, which uses its own time range)",
+      "visualOptions": {
+        "crossFilter": [
+          {
+            "interaction": "column",
+            "parameterId": "c5b10de3-8c0a-5a55-9822-b3d2e1be6a9a",
+            "property": "Select"
+          }
+        ],
+        "crossFilterDisabled": false,
+        "drillthrough": [
+          {
+            "destinationPages": [
+              "8c459007-5698-5844-8017-c1136722af23"
+            ],
+            "pairs": [
+              {
+                "parameterId": "00c1c2e3-fe24-52bf-9d30-da14a16d6ece",
+                "property": "key"
+              }
+            ]
+          }
+        ],
+        "drillthroughDisabled": false
+      },
+      "visualType": "table"
+    },
+    {
+      "id": "4439e5e5-10d7-5d7f-9358-1b9354559e71",
+      "layout": {
+        "x": 0,
+        "y": 30,
+        "width": 24,
+        "height": 18
+      },
+      "pageId": "42f5254f-ef27-51a0-877a-1be7ac23c2bc",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "bd5e3a68-0f58-5fb1-ad9e-9f6f7f24af8d"
+      },
+      "title": "Full JUnit",
+      "visualOptions": {},
+      "visualType": "table"
+    },
+    {
+      "hideTitle": true,
+      "id": "99098342-c3e2-568c-a63a-b906aa563837",
+      "layout": {
+        "x": 0,
+        "y": 0,
+        "width": 12,
+        "height": 6
+      },
+      "markdownText": "**Test durations.** Duration of every test that ran. Duration is `finishedAt - startedAt` for every source: for e2e that is setup + test body + cleanup (the detail tile splits them); rp-provision / rp-upgrade are step wall time (1 s resolution). Charts show the top N tests per source by the selected *Statistic* (AVG, P50, P90, P95); a *Test* filter overrides Top N. Every bucket is plotted; buckets with fewer than 5 samples are listed in the warning table under the charts (and counted per test in the ranking table). Failed tests are excluded unless *Outcome* is `all`. Right-click the *Select* cell of a table row, then *Cross-filter*, to see that test's detail below. Observability is not a duration and is excluded.\n\n*Data starts 2026-11-04 (UTC); ABORTED runs are excluded; Environment *All* = dev, int, stg, prod (select `other` explicitly for jobs outside the CIHealth map).*",
+      "pageId": "1982bdf1-5982-5741-b6c6-c682a89d42e8",
+      "title": "About this page",
+      "visualOptions": {},
+      "visualType": "markdownCard"
+    },
+    {
+      "id": "8e37776d-b9ef-52fc-9137-1bfe27946bf2",
+      "layout": {
+        "x": 12,
+        "y": 0,
+        "width": 12,
+        "height": 6
+      },
+      "pageId": "1982bdf1-5982-5741-b6c6-c682a89d42e8",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "43ceb250-5a3a-50a8-aa7b-19392fd5e439"
+      },
+      "title": "Summary (current filters)",
+      "visualOptions": {
+        "multiStat__displayOrientation": "horizontal",
+        "multiStat__labelColumn": "Metric",
+        "multiStat__slot": {
+          "height": 1,
+          "width": 4
+        },
+        "multiStat__textSize": "auto",
+        "multiStat__valueColumn": "Value"
+      },
+      "visualType": "multistat"
+    },
+    {
+      "id": "06d043bf-0a56-5ee7-ad2a-7b6aec082495",
+      "layout": {
+        "x": 0,
+        "y": 6,
+        "width": 24,
+        "height": 10
+      },
+      "pageId": "1982bdf1-5982-5741-b6c6-c682a89d42e8",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "d5241308-c185-5d7b-b430-59d14d9ce2ea"
+      },
+      "title": "e2e: test duration incl. setup and cleanup, top tests by selected statistic (minutes)",
+      "visualOptions": {
+        "seriesColumns": [
+          "Test"
+        ],
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Duration (min)"
+        ]
+      },
+      "visualType": "line"
+    },
+    {
+      "id": "a228c5d3-f489-5162-bb1a-cbc8dd53e52b",
+      "layout": {
+        "x": 0,
+        "y": 16,
+        "width": 12,
+        "height": 10
+      },
+      "pageId": "1982bdf1-5982-5741-b6c6-c682a89d42e8",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "69c3eb20-ca90-5821-b7be-6950906b569f"
+      },
+      "title": "rp-provision: step duration, top steps by selected statistic (seconds)",
+      "visualOptions": {
+        "seriesColumns": [
+          "Test"
+        ],
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Duration (s)"
+        ]
+      },
+      "visualType": "line"
+    },
+    {
+      "id": "7fd176b0-9437-53d1-8748-ce726ff59870",
+      "layout": {
+        "x": 12,
+        "y": 16,
+        "width": 12,
+        "height": 10
+      },
+      "pageId": "1982bdf1-5982-5741-b6c6-c682a89d42e8",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "24581df4-3fa6-53e1-8913-8e9feffbe9ee"
+      },
+      "title": "rp-upgrade: step duration, top steps by selected statistic (seconds)",
+      "visualOptions": {
+        "seriesColumns": [
+          "Test"
+        ],
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Duration (s)"
+        ]
+      },
+      "visualType": "line"
+    },
+    {
+      "id": "7b5ac4a3-40d3-515d-9995-cdb4cd1ce201",
+      "layout": {
+        "x": 0,
+        "y": 26,
+        "width": 24,
+        "height": 8
+      },
+      "pageId": "1982bdf1-5982-5741-b6c6-c682a89d42e8",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "10e2d07d-c8fe-56ad-b54b-511518c50269"
+      },
+      "title": "Warning: buckets with fewer than 5 samples for the charted tests (their values are unreliable)",
+      "visualOptions": {},
+      "visualType": "table"
+    },
+    {
+      "id": "435e3b58-13cc-5319-8fe2-d541fe2a1244",
+      "layout": {
+        "x": 0,
+        "y": 34,
+        "width": 24,
+        "height": 14
+      },
+      "pageId": "1982bdf1-5982-5741-b6c6-c682a89d42e8",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "159be0cd-6707-5ce5-8a45-2d00014d0a6f"
+      },
+      "title": "All tests (right-click the Select cell > Cross-filter to open the detail below)",
+      "visualOptions": {
+        "crossFilter": [
+          {
+            "interaction": "column",
+            "parameterId": "1df978e0-8b30-541f-939a-7fc0315e2720",
+            "property": "Select"
+          }
+        ],
+        "crossFilterDisabled": false
+      },
+      "visualType": "table"
+    },
+    {
+      "id": "57a4b0c4-9811-5ece-8db3-6908e5b2c87d",
+      "layout": {
+        "x": 0,
+        "y": 48,
+        "width": 12,
+        "height": 9
+      },
+      "pageId": "1982bdf1-5982-5741-b6c6-c682a89d42e8",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "146a9396-49ce-5b26-a64e-3b48eacbc5d1"
+      },
+      "title": "Selected test: AVG / P50 / P90 / P95 (minutes for e2e, seconds otherwise)",
+      "visualOptions": {
+        "seriesColumns": [
+          "Statistic"
+        ],
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Duration"
+        ]
+      },
+      "visualType": "line"
+    },
+    {
+      "id": "86a85390-d3e6-5225-a063-c4c9a0f2d0cf",
+      "layout": {
+        "x": 12,
+        "y": 48,
+        "width": 12,
+        "height": 9
+      },
+      "pageId": "1982bdf1-5982-5741-b6c6-c682a89d42e8",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "779090a4-46aa-5ceb-b4b6-a4f8d548fc06"
+      },
+      "title": "Selected e2e test: median setup, test body and cleanup (minutes)",
+      "visualOptions": {
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Setup (min)",
+          "Test body (min)",
+          "Cleanup (min)"
+        ]
+      },
+      "visualType": "stackedcolumn"
+    },
+    {
+      "id": "55045488-baf9-5e6d-b960-8fb3b9ecd3c0",
+      "layout": {
+        "x": 0,
+        "y": 57,
+        "width": 24,
+        "height": 7
+      },
+      "pageId": "1982bdf1-5982-5741-b6c6-c682a89d42e8",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "3a77e504-6bb5-518c-a335-498c3b9c9454"
+      },
+      "title": "Selected test: samples per bucket",
+      "visualOptions": {
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Passed",
+          "Failed"
+        ]
+      },
+      "visualType": "stackedcolumn"
+    },
+    {
+      "hideTitle": true,
+      "id": "d041f6f9-c83e-5d05-8584-dff889cfd580",
+      "layout": {
+        "x": 0,
+        "y": 0,
+        "width": 12,
+        "height": 6
+      },
+      "markdownText": "**e2e job durations.** Wall time of each run (`finishedAt - startedAt`), ABORTED runs excluded. *Run result* defaults to successful runs, so the trend reflects how long a healthy run takes; failed runs stop early or time out. Choose the *Statistic* (AVG, P50, P90, P95) and *Aggregation* (daily or weekly; int, stg and prod have only a few runs per day, so weekly is steadier). *Where the time goes* shows median minutes per phase, taken from the first start and last finish of each source's tests. Right-click the *Select* cell of a job row, then *Cross-filter*, for that job's detail below. *Run duration distribution* counts runs per 15-minute duration bin for the selected *Run result* (successful runs by default, so it shows how long healthy runs take and how spread out they are; *failed* splits the failed runs by the phase they failed in, which shows whether they stop early or pile up at a timeout; *all* overlays both). Environment buckets with fewer than 5 runs are listed in the warning table.\n\n*Data starts 2026-11-04 (UTC); ABORTED runs are excluded; Environment *All* = dev, int, stg, prod (select `other` explicitly for jobs outside the CIHealth map).*",
+      "pageId": "eb8ab6b4-f42b-501a-8f60-1b41113b1482",
+      "title": "About this page",
+      "visualOptions": {},
+      "visualType": "markdownCard"
+    },
+    {
+      "id": "e03c601f-ef73-55eb-afe4-40d45d91851a",
+      "layout": {
+        "x": 12,
+        "y": 0,
+        "width": 12,
+        "height": 6
+      },
+      "pageId": "eb8ab6b4-f42b-501a-8f60-1b41113b1482",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "807adebc-ff6c-56dd-bf1f-312a48d381dc"
+      },
+      "title": "Summary (current filters)",
+      "visualOptions": {
+        "multiStat__displayOrientation": "horizontal",
+        "multiStat__labelColumn": "Metric",
+        "multiStat__slot": {
+          "height": 1,
+          "width": 4
+        },
+        "multiStat__textSize": "auto",
+        "multiStat__valueColumn": "Value"
+      },
+      "visualType": "multistat"
+    },
+    {
+      "id": "6dc7c1fd-5eda-56e7-8c61-a88d97a22774",
+      "layout": {
+        "x": 0,
+        "y": 6,
+        "width": 24,
+        "height": 10
+      },
+      "pageId": "eb8ab6b4-f42b-501a-8f60-1b41113b1482",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "d8ec5502-1a07-5885-82d6-5ab056a12a58"
+      },
+      "title": "Job duration by environment, selected statistic (minutes)",
+      "visualOptions": {
+        "seriesColumns": [
+          "Environment"
+        ],
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Duration (min)"
+        ]
+      },
+      "visualType": "line"
+    },
+    {
+      "id": "1082c925-963d-5f50-b7cb-4e6307aee89a",
+      "layout": {
+        "x": 0,
+        "y": 16,
+        "width": 24,
+        "height": 6
+      },
+      "pageId": "eb8ab6b4-f42b-501a-8f60-1b41113b1482",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "ea714e99-7ace-5bed-9b68-ae68f51e6aba"
+      },
+      "title": "Warning: environment buckets with fewer than 5 runs (the statistic is unreliable)",
+      "visualOptions": {},
+      "visualType": "table"
+    },
+    {
+      "id": "2ebb3182-b47b-5e50-912a-5f4b0095f615",
+      "layout": {
+        "x": 0,
+        "y": 22,
+        "width": 12,
+        "height": 10
+      },
+      "pageId": "eb8ab6b4-f42b-501a-8f60-1b41113b1482",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "657b9acc-24c2-5875-b443-4ac4d12f8d60"
+      },
+      "title": "Where the time goes: median minutes per phase",
+      "visualOptions": {
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Before provision",
+          "Provision",
+          "Gap before e2e",
+          "E2E tests",
+          "Upgrade steps",
+          "After last test"
+        ]
+      },
+      "visualType": "stackedcolumn"
+    },
+    {
+      "id": "b7a6a890-bbd4-54f5-8f72-6c33f8f44cf4",
+      "layout": {
+        "x": 12,
+        "y": 22,
+        "width": 12,
+        "height": 10
+      },
+      "pageId": "eb8ab6b4-f42b-501a-8f60-1b41113b1482",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "536edc11-7a55-5138-9146-b01e86761d9b"
+      },
+      "title": "Run duration distribution (15-minute bins; follows Run result and Job filters)",
+      "visualOptions": {
+        "seriesColumns": [
+          "Series"
+        ],
+        "xColumn": "Duration bin (min)",
+        "yColumns": [
+          "Runs"
+        ]
+      },
+      "visualType": "stackedcolumn"
+    },
+    {
+      "id": "52ae6c7f-e068-574b-8ff8-3cc0aedd49d3",
+      "layout": {
+        "x": 0,
+        "y": 32,
+        "width": 24,
+        "height": 12
+      },
+      "pageId": "eb8ab6b4-f42b-501a-8f60-1b41113b1482",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "284b3dc4-02fd-5090-8bf0-6b3799070432"
+      },
+      "title": "Jobs (right-click the Select cell > Cross-filter to open the detail below)",
+      "visualOptions": {
+        "crossFilter": [
+          {
+            "interaction": "column",
+            "parameterId": "107b1409-f2be-53ee-ad9e-6d1f34ea3033",
+            "property": "Select"
+          }
+        ],
+        "crossFilterDisabled": false
+      },
+      "visualType": "table"
+    },
+    {
+      "id": "cc323ba1-11a5-5576-b01b-fa5698cba9ab",
+      "layout": {
+        "x": 0,
+        "y": 44,
+        "width": 12,
+        "height": 9
+      },
+      "pageId": "eb8ab6b4-f42b-501a-8f60-1b41113b1482",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "dd14c6f8-8f14-5dae-a5e9-4ce8e56cf26e"
+      },
+      "title": "Selected job: AVG / P50 / P90 / P95 (minutes)",
+      "visualOptions": {
+        "seriesColumns": [
+          "Statistic"
+        ],
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Duration (min)"
+        ]
+      },
+      "visualType": "line"
+    },
+    {
+      "id": "4cb869b9-5261-5da3-9c95-783bb84f5e83",
+      "layout": {
+        "x": 12,
+        "y": 44,
+        "width": 12,
+        "height": 9
+      },
+      "pageId": "eb8ab6b4-f42b-501a-8f60-1b41113b1482",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "51d2d2ae-fb1c-5278-acd7-80e111471dfb"
+      },
+      "title": "Selected job: median minutes per phase",
+      "visualOptions": {
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Before provision",
+          "Provision",
+          "Gap before e2e",
+          "E2E tests",
+          "Upgrade steps",
+          "After last test"
+        ]
+      },
+      "visualType": "stackedcolumn"
+    },
+    {
+      "id": "ec2bf6cd-af04-59ed-ae8e-e323fae4ef4e",
+      "layout": {
+        "x": 0,
+        "y": 53,
+        "width": 24,
+        "height": 10
+      },
+      "pageId": "eb8ab6b4-f42b-501a-8f60-1b41113b1482",
+      "queryRef": {
+        "kind": "query",
+        "queryId": "88d8daa7-b790-54d2-9523-f6c4f16991e0"
+      },
+      "title": "Slowest runs of the selection",
+      "visualOptions": {
+        "table__enableRenderLinks": true,
+        "table__renderLinks": [
+          {
+            "disabled": false,
+            "displayColumn": "Prow run",
+            "urlColumn": "prowUrl"
+          }
+        ]
+      },
+      "visualType": "table"
+    }
+  ],
+  "title": "CI Health"
+}

@@ -58,6 +58,11 @@ func TestMainDispatch(t *testing.T) {
 		{"ci-discovery --unknown", "flag provided but not defined", true},
 		{"ci-outcomes --build-id 123", "flag provided but not defined", true},
 		{"ci-discovery --release Presubmits", "flag provided but not defined", true},
+		{"dashboards --help", "Usage: tenant-quota-collector dashboards", false},
+		{"dashboards", "Usage: tenant-quota-collector dashboards", true},
+		{"dashboards publish", "unknown dashboards command", true},
+		{"dashboards deploy", "--dashboard-id is required", true},
+		{"dashboards render extra", "positional arguments are not supported", true},
 	} {
 		t.Run(tc.args, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

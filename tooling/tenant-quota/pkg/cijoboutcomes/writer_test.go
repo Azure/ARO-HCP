@@ -42,6 +42,7 @@ func newTestWriter(t *testing.T) *Writer {
 	t.Helper()
 	cfg := &config.Config{CIFailurePatterns: config.CIFailurePatternsConfig{
 		Results: config.KustoTableConfig{Table: "ciFailurePatterns", IngestionMapping: "ciFailurePatternsMapping"},
+		Control: config.KustoTableConfig{Table: "ciFailurePatternControl", IngestionMapping: "ciFailurePatternControlMapping"},
 	}, CIJobOutcomes: config.CIJobOutcomesConfig{
 		ClusterURI:   "http://localhost:8080",
 		IngestionURI: "http://localhost:8081",
@@ -52,7 +53,10 @@ func newTestWriter(t *testing.T) *Writer {
 		TestNames:    config.KustoTableConfig{Table: "ciTestNames", IngestionMapping: "ciTestNamesMapping"},
 		Discovered:   config.KustoTableConfig{Table: "ciDiscoveredJobs", IngestionMapping: "ciDiscoveredJobsMapping"},
 		Processed:    config.KustoTableConfig{Table: "ciProcessedJobs", IngestionMapping: "ciProcessedJobsMapping"},
-	}, Tenants: []config.TenantConfig{{TenantID: "t", ClientIDKeyVaultSecretName: "c", ClientSecretKeyVaultSecretName: "s"}}}
+	},
+		CIRunRefs:      config.CIRunRefsConfig{Refs: config.KustoTableConfig{Table: "ciRunRefs", IngestionMapping: "ciRunRefsMapping"}},
+		CIPullRequests: config.CIPullRequestsConfig{PullRequests: config.KustoTableConfig{Table: "ciPullRequests", IngestionMapping: "ciPullRequestsMapping"}, Repository: config.ProwRepositoryConfig{Org: "Azure", Name: "ARO-HCP"}},
+		Tenants:        []config.TenantConfig{{TenantID: "t", ClientIDKeyVaultSecretName: "c", ClientSecretKeyVaultSecretName: "s"}}}
 	require.NoError(t, cfg.Validate())
 	w := NewWriter(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	w.tagExists = func(context.Context, batchKind, BuildID) (bool, error) { return false, nil }
@@ -127,14 +131,11 @@ func TestReconcileRequiresLiveCompletionNotAcceptedCache(t *testing.T) {
 
 func TestAcceptedCacheExpiryAllowsRepair(t *testing.T) {
 	w := newTestWriter(t)
-	require.Equal(t, 20000, w.batches.capacity)
-	require.Equal(t, 15*time.Minute, w.batches.ttl)
 	now := time.Now()
 	// Names expire on their own cache, so repair depends on both clocks.
 	clock := func() time.Time { return now }
-	w.batches.now = clock
+	w.now = clock
 	w.names.now = clock
-	w.names.claimed.now = clock
 	submissions := 0
 	w.submit = func(context.Context, batchKind, BuildID, *bytes.Buffer) error { submissions++; return nil }
 	for range 2 {
@@ -210,7 +211,7 @@ func TestRestartRepairsFailedIngestion(t *testing.T) {
 	w := newTestWriter(t)
 	_, err := w.reconcile(testContext(t, w), testJobURI)
 	require.NoError(t, err)
-	w.batches = newTTLCache[string, struct{}](20000, 15*time.Minute)
+	w.batches = w.newBatchCache()
 	w.tagExists = func(_ context.Context, kind batchKind, _ BuildID) (bool, error) { return kind != testsBatch, nil }
 	var submitted []batchKind
 	w.submit = func(_ context.Context, kind batchKind, _ BuildID, _ *bytes.Buffer) error {
@@ -282,7 +283,7 @@ func TestIndependentSourceFailuresAndOptionalEmpty(t *testing.T) {
 		_, err := w.reconcile(testContext(t, w), testJobURI)
 		require.NoError(t, err)
 		require.Equal(t, 1, acks, "settled optional absent/malformed/empty sources are terminally handled")
-		require.Zero(t, w.batches.size(), "only accepted writes may enter the cache")
+		require.Zero(t, w.batches.Size(), "only accepted writes may enter the cache")
 	}
 }
 
@@ -309,7 +310,7 @@ func TestDiscoveryUsesLiveRowsNotTags(t *testing.T) {
 	}
 	require.Equal(t, 1, checks)
 	require.Equal(t, 1, submissions)
-	w.batches = newTTLCache[string, struct{}](20000, 15*time.Minute)
+	w.batches = w.newBatchCache()
 	require.NoError(t, w.reconcileDiscovery(testContext(t, w), testJobURI))
 	require.Equal(t, 2, checks)
 	require.Equal(t, 1, submissions, "bulk bootstrap rows must suppress a per-URI submission without a matching tag")

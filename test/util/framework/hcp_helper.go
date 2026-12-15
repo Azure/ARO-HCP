@@ -35,6 +35,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
@@ -51,6 +52,7 @@ import (
 	hcpsdk20260630preview "github.com/Azure/ARO-HCP/test/sdk/v20260630preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20261001 "github.com/Azure/ARO-HCP/test/sdk/v20261001/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
+	hcpsdk20270201 "github.com/Azure/ARO-HCP/test/sdk/v20270201/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 )
 
 // checkOperationResult ensures the result model returned by a runtime.Poller
@@ -79,6 +81,9 @@ func checkOperationResult(expectModel, resultModel any) error {
 		cmpopts.IgnoreFields(hcpsdk20261001.HcpOpenShiftCluster{}, "SystemData"),
 		cmpopts.IgnoreFields(hcpsdk20261001.NodePool{}, "SystemData"),
 		cmpopts.IgnoreFields(hcpsdk20261001.ExternalAuth{}, "SystemData"),
+		cmpopts.IgnoreFields(hcpsdk20270201.HcpOpenShiftCluster{}, "SystemData"),
+		cmpopts.IgnoreFields(hcpsdk20270201.NodePool{}, "SystemData"),
+		cmpopts.IgnoreFields(hcpsdk20270201.ExternalAuth{}, "SystemData"),
 	)
 
 	if len(diff) > 0 {
@@ -140,13 +145,25 @@ func isTransientUpdateError(err error) bool {
 
 // IsAPINotDeployedError returns true if the error indicates the API version
 // has not been rolled out to this region yet.
+// It matches HTTP 404 (generic not-found), the ARM "NoRegisteredProviderFound"
+// error code, and the frontend's HTTP 400 "InvalidResourceType" response for
+// unrecognized API versions.
 func IsAPINotDeployedError(err error) bool {
 	var respErr *azcore.ResponseError
 	if !errors.As(err, &respErr) {
 		return false
 	}
-	return respErr.StatusCode == http.StatusNotFound ||
-		strings.Contains(respErr.ErrorCode, "NoRegisteredProviderFound")
+	if respErr.StatusCode == http.StatusNotFound {
+		return true
+	}
+	if strings.Contains(respErr.ErrorCode, "NoRegisteredProviderFound") {
+		return true
+	}
+	if respErr.StatusCode == http.StatusBadRequest &&
+		respErr.ErrorCode == coreapi.CloudErrorCodeInvalidResourceType {
+		return true
+	}
+	return false
 }
 
 type NonConformingClustersError struct {
@@ -157,20 +174,29 @@ func (e *NonConformingClustersError) Error() string {
 	return fmt.Sprintf("the following clusters did not have tags[%s]=%s: %v; we require end-to-end tests to opt into this tag to ensure that the control planes we provision during automated test runs have minimal footprints on our production infrastructure", metadataapi.TagClusterSizeOverride, coreapi.MinimalControlPlanePodSizing, e.clusters)
 }
 
+// CreateClusterRoleBinding grants cluster-admin to subject using the entra-admins binding.
 func CreateClusterRoleBinding(ctx context.Context, subject string, adminRESTConfig *rest.Config) error {
+	return CreateClusterRoleBindingForSubject(ctx, "entra-admins", subject, "cluster-admin", adminRESTConfig)
+}
+
+// CreateClusterRoleBindingForSubject binds a named cluster role to a single Kubernetes user.
+func CreateClusterRoleBindingForSubject(ctx context.Context, bindingName, subject, clusterRoleName string, adminRESTConfig *rest.Config) error {
+	if adminRESTConfig == nil {
+		return fmt.Errorf("admin REST config is required to create cluster role binding %q", bindingName)
+	}
 	kubeClient, err := kubernetes.NewForConfig(adminRESTConfig)
 	if err != nil {
-		return fmt.Errorf("failed to create kubernetes client: %w", err)
+		return consoleFixtureAPIError("create Kubernetes client for role binding", err)
 	}
 
 	_, err = kubeClient.RbacV1().ClusterRoleBindings().Create(ctx, &v1.ClusterRoleBinding{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: "entra-admins",
+			Name: bindingName,
 		},
 		RoleRef: v1.RoleRef{
 			APIGroup: "rbac.authorization.k8s.io",
 			Kind:     "ClusterRole",
-			Name:     "cluster-admin",
+			Name:     clusterRoleName,
 		},
 		Subjects: []v1.Subject{
 			{
@@ -182,7 +208,17 @@ func CreateClusterRoleBinding(ctx context.Context, subject string, adminRESTConf
 	}, metav1.CreateOptions{})
 
 	if err != nil {
-		return fmt.Errorf("failed to create cluster role binding: %w", err)
+		// Preserve the API status for callers such as apierrors.IsAlreadyExists,
+		// while keeping response bodies out of test failure output.
+		var status apierrors.APIStatus
+		if errors.As(err, &status) {
+			s := status.Status()
+			return &apierrors.StatusError{ErrStatus: metav1.Status{
+				Code: s.Code, Reason: s.Reason,
+				Message: fmt.Sprintf("create cluster role binding %q: HTTP %d (%s)", bindingName, s.Code, s.Reason),
+			}}
+		}
+		return consoleFixtureAPIError("create cluster role binding", err)
 	}
 
 	return nil

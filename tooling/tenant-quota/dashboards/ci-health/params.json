@@ -1,0 +1,312 @@
+[
+  {
+    "variableName": "_startTime",
+    "kind": "timerange-start",
+    "pages": [
+      "overview",
+      "test-detail",
+      "failure-patterns",
+      "durations",
+      "job-durations"
+    ],
+    "harnessDefault": "ago(7d)"
+  },
+  {
+    "variableName": "_endTime",
+    "kind": "timerange-end",
+    "pages": [
+      "overview",
+      "test-detail",
+      "failure-patterns",
+      "durations",
+      "job-durations"
+    ],
+    "harnessDefault": "now()"
+  },
+  {
+    "variableName": "_day",
+    "displayName": "Day (UTC)",
+    "kind": "datetime-single-query",
+    "pages": [
+      "run-log"
+    ],
+    "query": "range d from startofday(max_of(datetime({{DATA_FLOOR}}), ago(90d))) to startofday(now()) step 1d | sort by d desc | project d",
+    "harnessDefault": "startofday(now())"
+  },
+  {
+    "variableName": "_env",
+    "displayName": "Environment",
+    "kind": "string-multi-fixed",
+    "pages": [
+      "overview",
+      "test-detail",
+      "failure-patterns",
+      "run-log",
+      "durations",
+      "job-durations"
+    ],
+    "values": [
+      "dev",
+      "int",
+      "stg",
+      "prod",
+      "other"
+    ],
+    "note": "All (null) = dev,int,stg,prod; 'other' = jobs without e2e-parallel",
+    "harnessDefault": "dynamic(null)"
+  },
+  {
+    "variableName": "_family",
+    "displayName": "Job family",
+    "kind": "string-multi-fixed",
+    "pages": [
+      "overview",
+      "test-detail",
+      "failure-patterns",
+      "run-log",
+      "durations",
+      "job-durations"
+    ],
+    "values": [
+      "gating",
+      "periodic",
+      "presubmit"
+    ],
+    "note": "gating = branch-ci-*, periodic = periodic-ci-*, presubmit = pull-ci-* (includes batch runs); All = no restriction",
+    "harnessDefault": "dynamic(null)"
+  },
+  {
+    "variableName": "_job",
+    "displayName": "Job",
+    "kind": "string-multi-query",
+    "pages": [
+      "overview",
+      "test-detail",
+      "failure-patterns",
+      "durations",
+      "job-durations"
+    ],
+    "query": "_runsPool | summarize runs = count() by jobName | order by jobName asc | project jobName, label = replace_regex(jobName, @\"^(pull|branch|periodic)-ci-Azure-ARO-HCP-\", \"\")",
+    "column": "jobName",
+    "note": "only jobs present in the population selected by time range, environment and family",
+    "labelColumn": "label",
+    "harnessDefault": "dynamic(null)"
+  },
+  {
+    "variableName": "_stat",
+    "displayName": "Statistic",
+    "kind": "string-single-fixed",
+    "pages": [
+      "durations",
+      "job-durations"
+    ],
+    "values": [
+      "AVG",
+      "P50",
+      "P90",
+      "P95"
+    ],
+    "harnessDefault": "\"P50\""
+  },
+  {
+    "variableName": "_runResult",
+    "displayName": "Run result",
+    "kind": "string-single-fixed",
+    "pages": [
+      "job-durations"
+    ],
+    "values": [
+      "success",
+      "failed",
+      "all"
+    ],
+    "harnessDefault": "\"success\""
+  },
+  {
+    "variableName": "_selJob",
+    "displayName": "Selected job (full name)",
+    "kind": "string-freetext",
+    "pages": [
+      "job-durations"
+    ],
+    "harnessDefault": "\"\""
+  },
+  {
+    "variableName": "_source",
+    "displayName": "Source",
+    "kind": "string-multi-fixed",
+    "pages": [
+      "durations"
+    ],
+    "values": [
+      "e2e",
+      "rp-provision",
+      "rp-upgrade"
+    ],
+    "note": "All = the three duration sources",
+    "harnessDefault": "dynamic(null)"
+  },
+  {
+    "variableName": "_test",
+    "displayName": "Test",
+    "kind": "string-multi-query",
+    "pages": [
+      "durations"
+    ],
+    "query": "_durPool | where isempty(_source) or source in (_source) | summarize n = count() by testKey, source, name | order by source asc, name asc | project testKey, label = strcat(\"[\", source, \"] \", name)",
+    "column": "testKey",
+    "labelColumn": "label",
+    "note": "only tests present in the population selected by the other filters",
+    "harnessDefault": "dynamic(null)"
+  },
+  {
+    "variableName": "_topN",
+    "displayName": "Top N tests per chart",
+    "kind": "string-single-fixed",
+    "pages": [
+      "durations"
+    ],
+    "values": [
+      "5",
+      "10",
+      "20"
+    ],
+    "harnessDefault": "\"10\""
+  },
+  {
+    "variableName": "_outcome",
+    "displayName": "Outcome",
+    "kind": "string-single-fixed",
+    "pages": [
+      "durations"
+    ],
+    "values": [
+      "passed",
+      "all"
+    ],
+    "harnessDefault": "\"passed\""
+  },
+  {
+    "variableName": "_selTest",
+    "displayName": "Selected test (source|testId)",
+    "kind": "string-freetext",
+    "pages": [
+      "durations"
+    ],
+    "harnessDefault": "\"\""
+  },
+  {
+    "variableName": "_jobDay",
+    "displayName": "Job",
+    "kind": "string-multi-query",
+    "pages": [
+      "run-log"
+    ],
+    "query": "_runsDayPool | summarize runs = count() by jobName | order by jobName asc | project jobName, label = replace_regex(jobName, @\"^(pull|branch|periodic)-ci-Azure-ARO-HCP-\", \"\")",
+    "column": "jobName",
+    "note": "only jobs present in the selected day, environment and family",
+    "labelColumn": "label",
+    "harnessDefault": "dynamic(null)"
+  },
+  {
+    "variableName": "_failedAt",
+    "displayName": "Failed at",
+    "kind": "string-multi-fixed",
+    "pages": [
+      "failure-patterns",
+      "run-log"
+    ],
+    "values": [
+      "e2e",
+      "observability",
+      "rp-provision",
+      "rp-upgrade",
+      "none"
+    ],
+    "note": "source of a failed test; 'none' = failed run without a failed test row; empty = all",
+    "harnessDefault": "dynamic(null)"
+  },
+  {
+    "variableName": "_search",
+    "displayName": "Search",
+    "kind": "string-freetext",
+    "pages": [
+      "failure-patterns",
+      "run-log"
+    ],
+    "harnessDefault": "\"\""
+  },
+  {
+    "variableName": "_runId",
+    "displayName": "Selected run (buildId)",
+    "kind": "string-freetext",
+    "pages": [
+      "run-log"
+    ],
+    "harnessDefault": "\"\""
+  },
+  {
+    "variableName": "_pattern",
+    "displayName": "Selected pattern (key)",
+    "kind": "string-freetext",
+    "pages": [
+      "failure-patterns",
+      "test-detail"
+    ],
+    "harnessDefault": "\"\""
+  },
+  {
+    "variableName": "_includeUnclassified",
+    "displayName": "Include unclassified patterns",
+    "kind": "string-single-fixed",
+    "pages": [
+      "failure-patterns",
+      "overview"
+    ],
+    "values": [
+      "false",
+      "true"
+    ],
+    "harnessDefault": "\"false\""
+  },
+  {
+    "variableName": "_granularity",
+    "displayName": "Aggregation",
+    "kind": "string-single-fixed",
+    "pages": [
+      "overview",
+      "durations",
+      "job-durations"
+    ],
+    "values": [
+      "daily",
+      "weekly"
+    ],
+    "harnessDefault": "\"daily\""
+  },
+  {
+    "variableName": "_failure",
+    "displayName": "Selected failure (run|source|test|hash)",
+    "kind": "string-freetext",
+    "pages": [
+      "failure-patterns",
+      "run-log",
+      "test-detail"
+    ],
+    "note": "Failure shown in the Full JUnit tile; set by cross-filter on the failures table; empty or not in the current list = newest",
+    "harnessDefault": "\"\""
+  },
+  {
+    "variableName": "_failTest",
+    "displayName": "Test / step",
+    "kind": "string-multi-query",
+    "pages": [
+      "test-detail"
+    ],
+    "query": "_failures | summarize n = count() by testKey, source, testName, testId | extend label = strcat(iff(isempty(testName), testId, testName), \" (\", source, \")\") | order by label asc | project testKey, label",
+    "column": "testKey",
+    "labelColumn": "label",
+    "note": "Failing tests/steps in the population of the other filters; also set by drillthrough from the Overview failure budget and bar chart. Test detail page only.",
+    "harnessDefault": "dynamic(null)"
+  }
+]

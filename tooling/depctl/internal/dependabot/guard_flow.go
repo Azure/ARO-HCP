@@ -15,16 +15,21 @@
 package dependabot
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
+
+	gh "github.com/google/go-github/v69/github"
 )
 
 // RawAPI fetches one repository GET endpoint and returns its raw JSON body.
@@ -83,7 +88,8 @@ func GuardCreate(ctx context.Context, repo string, output map[string]any, ownedP
 	}
 	for index, candidate := range candidates {
 		for _, other := range candidates[:index] {
-			if FamilyMatches(candidate.Family, other.Family) || FamilyMatches(other.Family, candidate.Family) {
+			if candidate.Ecosystem == other.Ecosystem &&
+				(matchesDependency(candidate, other.Family) || matchesDependency(other, candidate.Family)) {
 				return fmt.Errorf("%w: multiple new PRs for the same family", ErrGuard)
 			}
 		}
@@ -101,7 +107,7 @@ func GuardCreate(ctx context.Context, repo string, output map[string]any, ownedP
 			}
 		}
 		if hasNPM {
-			if err := loadLockfiles(ctx, repo, number, files, raw); err != nil {
+			if err := loadNPMFiles(ctx, repo, number, files, raw); err != nil {
 				return err
 			}
 		}
@@ -176,17 +182,25 @@ func ensureNoop(output map[string]any) {
 	}
 }
 
-// pullRequestFiles reads one page of a pull request's files.
+// pullRequestFiles reads every page or reports GitHub's 3,000-file limit.
 func pullRequestFiles(ctx context.Context, repo string, number int, raw RawAPI) ([]map[string]any, error) {
-	body, err := raw(ctx, fmt.Sprintf("repos/%s/pulls/%d/files?per_page=100", repo, number))
-	if err != nil {
-		return nil, err
-	}
+	const pageSize = 100
 	var files []map[string]any
-	if err := json.Unmarshal(body, &files); err != nil {
-		return nil, err
+	for page := 1; page <= 30; page++ {
+		body, err := raw(ctx, fmt.Sprintf("repos/%s/pulls/%d/files?per_page=%d&page=%d", repo, number, pageSize, page))
+		if err != nil {
+			return nil, fmt.Errorf("read PR %d files page %d: %w", number, page, err)
+		}
+		var batch []map[string]any
+		if err := json.Unmarshal(body, &batch); err != nil {
+			return nil, fmt.Errorf("decode PR %d files page %d: %w", number, page, err)
+		}
+		files = append(files, batch...)
+		if len(batch) < pageSize {
+			return files, nil
+		}
 	}
-	return files, nil
+	return nil, fmt.Errorf("%w: PR %d reaches GitHub's 3,000-file limit", ErrGuard, number)
 }
 
 var (
@@ -195,17 +209,18 @@ var (
 	changedToken  = regexp.MustCompile(`[@a-zA-Z0-9._/+*-]+`)
 )
 
-// loadLockfiles reads base/head resolutions without including unrelated base moves.
-func loadLockfiles(ctx context.Context, repo string, number int, files []map[string]any, raw RawAPI) error {
-	locks := []map[string]any{}
+// loadNPMFiles reads base/head manifests and resolutions without including unrelated base moves.
+func loadNPMFiles(ctx context.Context, repo string, number int, files []map[string]any, raw RawAPI) error {
+	var npmFiles []map[string]any
 	for _, file := range files {
 		filename := stringField(file, "filename")
 		previous := stringField(file, "previous_filename")
-		if lockfileNames[baseName(filename)] || lockfileNames[baseName(previous)] {
-			locks = append(locks, file)
+		if lockfileNames[baseName(filename)] || lockfileNames[baseName(previous)] ||
+			baseName(filename) == "package.json" || baseName(previous) == "package.json" {
+			npmFiles = append(npmFiles, file)
 		}
 	}
-	if len(locks) == 0 {
+	if len(npmFiles) == 0 {
 		return nil
 	}
 	detail, err := jsonObject(ctx, raw, fmt.Sprintf("repos/%s/pulls/%d", repo, number))
@@ -219,13 +234,18 @@ func loadLockfiles(ctx context.Context, repo string, number int, files []map[str
 		return err
 	}
 	mergeBase := nestedString(comparison, "merge_base_commit", "sha")
-	for _, file := range locks {
+	for _, file := range npmFiles {
+		lockfile := lockfileNames[baseName(stringField(file, "filename"))] ||
+			lockfileNames[baseName(stringField(file, "previous_filename"))]
 		var documents []map[string]LockEntry
+		hunk := Hunk{OldStart: 1, NewStart: 1}
 		failed := false
 		for _, side := range []string{"base", "head"} {
 			status := stringField(file, "status")
 			if (side == "base" && status == "added") || (side == "head" && status == "removed") {
-				documents = append(documents, map[string]LockEntry{})
+				if lockfile {
+					documents = append(documents, nil)
+				}
 				continue
 			}
 			filePath := stringField(file, "filename")
@@ -235,8 +255,10 @@ func loadLockfiles(ctx context.Context, repo string, number int, files []map[str
 					filePath = stringField(file, "filename")
 				}
 			}
-			if !lockfileNames[baseName(filePath)] {
-				documents = append(documents, map[string]LockEntry{})
+			if (lockfile && !lockfileNames[baseName(filePath)]) || (!lockfile && baseName(filePath) != "package.json") {
+				if lockfile {
+					documents = append(documents, nil)
+				}
 				continue
 			}
 			ref := mergeBase
@@ -245,6 +267,10 @@ func loadLockfiles(ctx context.Context, repo string, number int, files []map[str
 			}
 			content, err := jsonObject(ctx, raw, fmt.Sprintf("repos/%s/contents/%s?ref=%s", repo, url.PathEscape(filePath), ref))
 			if err != nil {
+				var response *gh.ErrorResponse
+				if !errors.As(err, &response) || response.Response == nil || response.Response.StatusCode != http.StatusNotFound {
+					return fmt.Errorf("read PR %d %s at %s: %w", number, filePath, ref, err)
+				}
 				failed = true
 				break
 			}
@@ -256,6 +282,21 @@ func loadLockfiles(ctx context.Context, repo string, number int, files []map[str
 			if err != nil {
 				failed = true
 				break
+			}
+			if !lockfile {
+				var formatted bytes.Buffer
+				if err := json.Indent(&formatted, decoded, "", "  "); err != nil {
+					failed = true
+					break
+				}
+				marker := "-"
+				if side == "head" {
+					marker = "+"
+				}
+				for _, line := range strings.Split(formatted.String(), "\n") {
+					hunk.Lines = append(hunk.Lines, [2]string{marker, line})
+				}
+				continue
 			}
 			var document map[string]any
 			if err := json.Unmarshal(decoded, &document); err != nil {
@@ -269,6 +310,12 @@ func loadLockfiles(ctx context.Context, repo string, number int, files []map[str
 			}
 			documents = append(documents, versions)
 		}
+		if !lockfile {
+			if !failed {
+				file["npm_manifest_hunk"] = hunk
+			}
+			continue
+		}
 		if failed || len(documents) != 2 {
 			file["lock_versions"] = nil
 			continue
@@ -278,12 +325,21 @@ func loadLockfiles(ctx context.Context, repo string, number int, files []map[str
 	return nil
 }
 
+// matchesDependency compares exact npm names and keeps Go family matching.
+func matchesDependency(candidate Candidate, pkg string) bool {
+	if candidate.Ecosystem == "npm" {
+		return candidate.Family == pkg
+	}
+	return FamilyMatches(candidate.Family, pkg)
+}
+
 // overlaps reports why an open pull request already covers a candidate.
 func overlaps(candidate Candidate, files []map[string]any) string {
 	manifestNames := map[string]bool{"go.mod": true}
 	if candidate.Ecosystem == "npm" {
 		manifestNames = map[string]bool{"package.json": true, "package-lock.json": true, "npm-shrinkwrap.json": true}
 	}
+	var incomplete string
 	for _, file := range files {
 		filename := stringField(file, "filename")
 		paths := map[string]bool{filename: true}
@@ -305,38 +361,47 @@ func overlaps(candidate Candidate, files []map[string]any) string {
 		}
 		if lockfile {
 			for filePath := range paths {
-				paths[baseNameDir(filePath)+"/package.json"] = true
+				if lockfileNames[baseName(filePath)] {
+					paths[path.Join(path.Dir(filePath), "package.json")] = true
+				}
 			}
 		}
 		packages, err := changedDependencies(candidate, file, lockfile)
 		if err != nil {
-			patch, _ := file["patch"].(string)
-			var tokens []string
-			for _, line := range strings.Split(patch, "\n") {
-				if !strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "-") {
-					continue
-				}
-				tokens = append(tokens, changedToken.FindAllString(line[1:], -1)...)
+			if incomplete != "" {
+				continue
 			}
 			relevantManifest := false
 			for filePath := range paths {
 				if candidate.Manifests[filePath] {
 					relevantManifest = true
+					break
 				}
 			}
 			if relevantManifest {
-				return fmt.Sprintf("%s: %v", filename, err)
+				incomplete = fmt.Sprintf("%s: %v", filename, err)
+				continue
 			}
-			for _, token := range tokens {
-				if FamilyMatches(candidate.Family, token) {
-					return fmt.Sprintf("%s: %v", filename, err)
+			patch, _ := file["patch"].(string)
+			for _, line := range strings.Split(patch, "\n") {
+				if !strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "-") {
+					continue
+				}
+				for _, token := range changedToken.FindAllString(line[1:], -1) {
+					if matchesDependency(candidate, token) {
+						incomplete = fmt.Sprintf("%s: %v", filename, err)
+						break
+					}
+				}
+				if incomplete != "" {
+					break
 				}
 			}
 			continue
 		}
 		var matching []string
 		for pkg := range packages {
-			if FamilyMatches(candidate.Family, pkg) {
+			if matchesDependency(candidate, pkg) {
 				matching = append(matching, pkg)
 			}
 		}
@@ -345,7 +410,7 @@ func overlaps(candidate Candidate, files []map[string]any) string {
 			return fmt.Sprintf("%s changes dependency %s", filename, strings.Join(matching, ", "))
 		}
 	}
-	return ""
+	return incomplete
 }
 
 // changedDependencies extracts packages changed by one file.
@@ -361,9 +426,9 @@ func changedDependencies(candidate Candidate, file map[string]any, lockfile bool
 			return nil, errors.New("complete npm lockfile comparison unavailable")
 		}
 		packages := map[string]bool{}
-		for packagePath := range before {
-			if _, found := after[packagePath]; !found {
-				packages[before[packagePath].Package] = true
+		for packagePath, entry := range before {
+			if after[packagePath] != entry {
+				packages[entry.Package] = true
 			}
 		}
 		for packagePath := range after {
@@ -373,14 +438,17 @@ func changedDependencies(candidate Candidate, file map[string]any, lockfile bool
 		}
 		return packages, nil
 	}
+	if candidate.Ecosystem == "npm" {
+		if hunk, ok := file["npm_manifest_hunk"].(Hunk); ok {
+			return NpmDependencies([]Hunk{hunk})
+		}
+		return nil, errors.New("complete npm manifest comparison unavailable")
+	}
 	hunks, err := PatchHunks(file)
 	if err != nil {
 		return nil, err
 	}
-	if candidate.Ecosystem == "go" {
-		return GoDependencies(hunks)
-	}
-	return NpmDependencies(hunks)
+	return GoDependencies(hunks)
 }
 
 // Status is one commit status entry.
@@ -538,12 +606,4 @@ func baseName(file string) string {
 		return file[index+1:]
 	}
 	return file
-}
-
-// baseNameDir returns the directory prefix, or an empty string at the root.
-func baseNameDir(file string) string {
-	if index := strings.LastIndex(file, "/"); index >= 0 {
-		return file[:index]
-	}
-	return ""
 }

@@ -62,6 +62,12 @@ func TestCollectorRestartsAfterRecoveredPanic(t *testing.T) {
 		},
 		CIFailurePatterns: config.CIFailurePatternsConfig{
 			Results: config.KustoTableConfig{Table: "ciFailurePatterns", IngestionMapping: "ciFailurePatternsMapping"},
+			Control: config.KustoTableConfig{Table: "ciFailurePatternControl", IngestionMapping: "ciFailurePatternControlMapping"},
+		},
+		CIRunRefs: config.CIRunRefsConfig{Refs: config.KustoTableConfig{Table: "ciRunRefs", IngestionMapping: "ciRunRefsMapping"}},
+		CIPullRequests: config.CIPullRequestsConfig{
+			PullRequests: config.KustoTableConfig{Table: "ciPullRequests", IngestionMapping: "ciPullRequestsMapping"},
+			Repository:   config.ProwRepositoryConfig{Org: "Azure", Name: "ARO-HCP"},
 		},
 		Tenants: []config.TenantConfig{{TenantID: "tenant", ClientIDKeyVaultSecretName: "client", ClientSecretKeyVaultSecretName: "secret"}},
 		Prow: config.ProwConfig{
@@ -190,6 +196,20 @@ ciFailurePatterns:
   results:
     table: ciFailurePatterns
     ingestionMapping: ciFailurePatternsMapping
+  control:
+    table: ciFailurePatternControl
+    ingestionMapping: ciFailurePatternControlMapping
+ciRunRefs:
+  refs:
+    table: ciRunRefs
+    ingestionMapping: ciRunRefsMapping
+ciPullRequests:
+  pullRequests:
+    table: ciPullRequests
+    ingestionMapping: ciPullRequestsMapping
+  repository:
+    org: Azure
+    name: ARO-HCP
 `), 0600))
 	t.Setenv("SECRETS_STORE_PATH", directory)
 	t.Setenv("CONFIG_PATH", configPath)

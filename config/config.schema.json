@@ -1979,6 +1979,38 @@
           ],
           "additionalProperties": false
         },
+        "bcdr": {
+          "type": "object",
+          "description": "Ingestion settings for environments that deploy a separate billing Kusto cluster for Business Continuity and Disaster Recovery (BCDR).",
+          "properties": {
+            "clusterName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "resourceGroup": {
+              "$ref": "#/definitions/resourceGroupName"
+            },
+            "location": {
+              "type": "string",
+              "minLength": 1
+            },
+            "eventHubNamespace": {
+              "type": "string",
+              "minLength": 1
+            },
+            "eventHubResourceGroup": {
+              "$ref": "#/definitions/resourceGroupName"
+            }
+          },
+          "required": [
+            "clusterName",
+            "resourceGroup",
+            "location",
+            "eventHubNamespace",
+            "eventHubResourceGroup"
+          ],
+          "additionalProperties": false
+        },
         "imageArtifact": {
           "$ref": "#/definitions/imageArtifact"
         }
@@ -2716,6 +2748,27 @@
           "type": "string",
           "description": "The name of the MSI that will be used for deployments."
         },
+        "globalMSIFederatedCredential": {
+          "type": "object",
+          "description": "Opt-in federated identity credential for the global deployment MSI. Set issuer and subject when enabled.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "issuer": {
+              "type": "string"
+            },
+            "subject": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "enabled",
+            "issuer",
+            "subject"
+          ]
+        },
         "contributorRoleId": {
           "type": "string",
           "description": "The ID of the role assignment given to the global MSI to deploy our service."
@@ -3054,6 +3107,18 @@
       "properties": {
         "image": {
           "$ref": "#/definitions/containerImage"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "image"
+      ]
+    },
+    "toolbox": {
+      "type": "object",
+      "properties": {
+        "image": {
+          "$ref": "#/definitions/containerImageOptionalDigest"
         }
       },
       "additionalProperties": false,
@@ -3910,6 +3975,10 @@
     "acr": {
       "type": "object",
       "properties": {
+        "location": {
+          "type": "string",
+          "description": "Home region of the global ACRs. Empty uses global.region. An existing registry's home region cannot change, so an override needs new ACR names."
+        },
         "svc": {
           "$ref": "#/definitions/acr"
         },

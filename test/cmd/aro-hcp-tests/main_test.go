@@ -37,7 +37,8 @@ import (
 
 	"github.com/Azure/ARO-HCP/test/cmd/aro-hcp-tests/slot-manager/assets"
 	"github.com/Azure/ARO-HCP/test/cmd/aro-hcp-tests/slot-manager/assets/e2eidentities"
-	"github.com/Azure/ARO-HCP/test/cmd/aro-hcp-tests/slot-manager/slots"
+	"github.com/Azure/ARO-HCP/test/cmd/aro-hcp-tests/slot-manager/catalog"
+	"github.com/Azure/ARO-HCP/test/cmd/aro-hcp-tests/slot-manager/lease"
 	"github.com/Azure/ARO-HCP/test/pkg/leaseenv"
 	"github.com/Azure/ARO-HCP/test/util/framework"
 	"github.com/Azure/ARO-HCP/test/util/labels"
@@ -245,6 +246,8 @@ func TestMainListSuitesForEachSuite(t *testing.T) {
 		{suite: "stage/parallel", suffix: "stage-parallel"},
 		{suite: "prod/parallel", suffix: "prod-parallel"},
 		{suite: "dev-cd-check/parallel", suffix: "dev-cd-check-parallel"},
+		{suite: "dev/parallel", suffix: "dev-parallel"},
+		{suite: "dev/parallel", suffix: "dev-parallel-development", setDevelopmentEnv: true},
 		{suite: "rp-api-compat-all/parallel", suffix: "rp-api-compat-all-parallel"},
 		{suite: "rp-api-compat-all/parallel", suffix: "rp-api-compat-all-parallel-development", setDevelopmentEnv: true},
 		{suite: "hypershift-presubmit/parallel", suffix: "hypershift-presubmit-parallel"},
@@ -253,8 +256,12 @@ func TestMainListSuitesForEachSuite(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.suite, func(t *testing.T) {
+			// Every case sets its own environment, and t.Setenv restores it, so a
+			// development-mode case cannot change what a later case lists.
 			if test.setDevelopmentEnv {
-				os.Setenv("AROHCP_ENV", "development")
+				t.Setenv("AROHCP_ENV", "development")
+			} else {
+				t.Setenv("AROHCP_ENV", "")
 			}
 			t.Setenv("ARO_HCP_SUITE_PARALLELISM", "")
 			root, err := setupCli()
@@ -329,13 +336,13 @@ func TestSuiteConcurrencyMetadata(t *testing.T) {
 	t.Setenv(framework.UsePooledIdentitiesEnvvar, "false")
 	baseline := listSuites(t)
 	fallbacks := map[string]int{
-		"integration/parallel": 24, "integration/parallel/slow": 24, "integration/parallel/all": 24,
-		"stage/parallel": 34, "stage/parallel/slow": 34, "stage/parallel/all": 34,
-		"prod/parallel": 19, "prod/parallel/slow": 19, "prod/parallel/all": 19,
-		"dev-cd-check/parallel": 20, "rp-api-compat-all/parallel": 24,
-		"rp-api-compat-all/parallel/slow": 24, "hypershift-presubmit/parallel": 24,
-		"expect-failure":   24,
-		"upgrade/in-place": baseline["upgrade/in-place"].Parallelism,
+		"integration/parallel":  24,
+		"stage/parallel":        34,
+		"prod/parallel":         19,
+		"dev-cd-check/parallel": 20, "dev/parallel": 24, "rp-api-compat-all/parallel": 24,
+		"hypershift-presubmit/parallel": 24,
+		"expect-failure":                24,
+		"upgrade/in-place":              baseline["upgrade/in-place"].Parallelism,
 	}
 	for name, want := range fallbacks {
 		if got := baseline[name].Parallelism; got != want {
@@ -368,7 +375,7 @@ func TestSuiteConcurrencyMetadata(t *testing.T) {
 							want = 60
 						}
 						usesAcquired := strings.HasPrefix(name, "integration/") || strings.HasPrefix(name, "stage/") || strings.HasPrefix(name, "prod/") ||
-							strings.HasPrefix(name, "rp-api-compat-all/") || name == "hypershift-presubmit/parallel" || name == "expect-failure"
+							strings.HasPrefix(name, "rp-api-compat-all/") || name == "dev/parallel" || name == "hypershift-presubmit/parallel" || name == "expect-failure"
 						if override == "unset" && lease == acquired && usesAcquired {
 							want = 2
 						}
@@ -395,10 +402,10 @@ func TestSuiteConcurrencyMetadata(t *testing.T) {
 // Source the actual handler's published runtime file, including the downstream export boundary.
 func sourceIdentityLease(t *testing.T) string {
 	t.Helper()
-	contract := slots.NewRuntimeContractBuilder()
-	request := assets.LeaseRequest{AcquiredSlotState: &slots.AcquiredSlotState{Slot: slots.ExpandedSlot{
+	contract := lease.NewRuntimeContractBuilder()
+	request := assets.LeaseRequest{AcquiredSlotState: &lease.AcquiredSlotState{Slot: catalog.ExpandedSlot{
 		IdentityContainerCount: 10,
-		Assets: slots.ResolvedAssets{E2EIdentities: &slots.ResolvedE2EIdentitiesAsset{
+		Assets: catalog.ResolvedAssets{E2EIdentities: &catalog.ResolvedE2EIdentitiesAsset{
 			ResourceGroups: []string{"identity-rg-02", "identity-rg-01"},
 		}},
 	}}}
@@ -406,10 +413,10 @@ func sourceIdentityLease(t *testing.T) string {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if err := slots.WriteRuntimeContract(dir, contract); err != nil {
+	if err := lease.WriteRuntimeContract(dir, contract); err != nil {
 		t.Fatal(err)
 	}
-	envFile, err := slots.EnvFile(dir)
+	envFile, err := lease.EnvFile(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -495,16 +502,15 @@ func TestSuiteConcurrencyUsesActualRunner(t *testing.T) {
 		want        int
 	}{
 		{name: "original integration default without pooling", suite: "integration/parallel", parallelism: 24, want: 24},
-		{name: "original stage default with pooling", suite: "stage/parallel/all", parallelism: 34, pooled: true, want: 34},
-		{name: "environment without pooling", suite: "integration/parallel/slow", parallelism: 24, env: "60", want: 60},
-		{name: "environment with pooling", suite: "stage/parallel/slow", parallelism: 34, env: "75", pooled: true, want: 75},
-		{name: "explicit exceeds environment", suite: "integration/parallel/all", parallelism: 24, env: "60", explicit: "100", want: 60},
-		{name: "explicit exceeds suite default", suite: "prod/parallel/slow", parallelism: 19, explicit: "100", want: 19},
+		{name: "original stage default with pooling", suite: "stage/parallel", parallelism: 34, pooled: true, want: 34},
+		{name: "environment without pooling", suite: "integration/parallel", parallelism: 24, env: "60", want: 60},
+		{name: "environment with pooling", suite: "stage/parallel", parallelism: 34, env: "75", pooled: true, want: 75},
+		{name: "explicit exceeds environment", suite: "integration/parallel", parallelism: 24, env: "60", explicit: "100", want: 60},
+		{name: "explicit exceeds suite default", suite: "prod/parallel", parallelism: 19, explicit: "100", want: 19},
 		{name: "explicit below environment", suite: "integration/parallel", parallelism: 24, env: "75", explicit: "25", want: 25},
 		{name: "leased pool still limits demand", suite: "stage/parallel", parallelism: 34, env: "100", explicit: "100", pooled: true, demand: 1, want: 75},
 		{name: "upgrade explicit respects suite cap", suite: "upgrade/in-place", parallelism: 20, explicit: "100", want: 20},
 		{name: "dev CD environment override", suite: "dev-cd-check/parallel", parallelism: 20, env: "60", want: 60},
-		{name: "RP API explicit cap", suite: "rp-api-compat-all/parallel/slow", parallelism: 24, env: "60", explicit: "100", want: 60},
 		{name: "hypershift original default", suite: "hypershift-presubmit/parallel", parallelism: 24, want: 24},
 		{name: "unlisted future suite", suite: "future/specialized", parallelism: 3, explicit: "20", want: 3},
 		{name: "positive environment boundary", suite: "prod/parallel", parallelism: 19, env: "1", want: 1},
@@ -515,7 +521,6 @@ func TestSuiteConcurrencyUsesActualRunner(t *testing.T) {
 		{name: "user override beats acquired default", suite: "integration/parallel", acquired: true, env: "4", want: 4},
 		{name: "low lease dev CD default", suite: "dev-cd-check/parallel", acquired: true, env: "unset", want: 20},
 		{name: "low lease RP API default", suite: "rp-api-compat-all/parallel", acquired: true, env: "unset", want: 2},
-		{name: "low lease RP API slow default", suite: "rp-api-compat-all/parallel/slow", acquired: true, env: "unset", want: 2},
 		{name: "low lease hypershift default", suite: "hypershift-presubmit/parallel", acquired: true, env: "unset", want: 2},
 		{name: "large lease RP API default", suite: "rp-api-compat-all/parallel", env: "unset", explicit: "100", want: 75},
 	} {
@@ -740,97 +745,6 @@ func TestAcquiredLeaseUpgradeCohortUsesActualRunner(t *testing.T) {
 	}
 }
 
-func TestCombinedParallelAllSuitesIncludeFastAndSlow(t *testing.T) {
-	listNames := func(suite string) map[string]bool {
-		t.Helper()
-		output, err := os.CreateTemp(t.TempDir(), "suite-names-*.txt")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer output.Close()
-
-		t.Setenv("ARO_HCP_SUITE_PARALLELISM", "")
-		root, err := setupCli()
-		if err != nil {
-			t.Fatal(err)
-		}
-		root.SetArgs([]string{"list", "tests", "--suite", suite, "--output", "names"})
-		originalStdout := os.Stdout
-		func() {
-			os.Stdout = output
-			defer func() { os.Stdout = originalStdout }()
-			err = root.Execute()
-		}()
-		if err != nil {
-			t.Fatalf("listing %s tests: %v", suite, err)
-		}
-		if _, err := output.Seek(0, io.SeekStart); err != nil {
-			t.Fatal(err)
-		}
-		data, err := io.ReadAll(output)
-		if err != nil {
-			t.Fatal(err)
-		}
-		names := make(map[string]bool)
-		for _, name := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-			if name != "" {
-				names[name] = true
-			}
-		}
-		return names
-	}
-
-	cases := []struct {
-		env  string
-		fast string
-		slow string
-		all  string
-	}{
-		{
-			env:  "Integration",
-			fast: "integration/parallel",
-			slow: "integration/parallel/slow",
-			all:  "integration/parallel/all",
-		},
-		{
-			env:  "Stage",
-			fast: "stage/parallel",
-			slow: "stage/parallel/slow",
-			all:  "stage/parallel/all",
-		},
-		{
-			env:  "Prod",
-			fast: "prod/parallel",
-			slow: "prod/parallel/slow",
-			all:  "prod/parallel/all",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.env, func(t *testing.T) {
-			fast := listNames(tc.fast)
-			slow := listNames(tc.slow)
-			all := listNames(tc.all)
-			if len(fast) == 0 || len(slow) == 0 {
-				t.Fatalf("expected nonempty fast and Slow suites, got %d and %d", len(fast), len(slow))
-			}
-			for name := range slow {
-				if fast[name] {
-					t.Fatalf("test %q belongs to both fast and Slow suites", name)
-				}
-				fast[name] = true
-			}
-			if len(all) != len(fast) {
-				t.Fatalf("combined %s suite has %d tests, expected %d", tc.env, len(all), len(fast))
-			}
-			for name := range fast {
-				if !all[name] {
-					t.Fatalf("combined %s suite is missing %q", tc.env, name)
-				}
-			}
-		})
-	}
-}
-
 func TestWriteEV2RetryMetadata(t *testing.T) {
 	sampleSummary := ev2SuiteSummary{Total: 3, Passed: 1, Failed: 2, Skipped: 0, DurationSeconds: 12.5}
 
@@ -978,17 +892,11 @@ func TestExpectFailureSuiteSelection(t *testing.T) {
 		base []string
 	}{
 		{"integration/parallel", []string{labels.RequireNothing[0]}},
-		{"integration/parallel/slow", []string{labels.RequireNothing[0], labels.Slow[0]}},
-		{"integration/parallel/all", []string{labels.RequireNothing[0]}},
 		{"stage/parallel", []string{labels.RequireNothing[0]}},
-		{"stage/parallel/slow", []string{labels.RequireNothing[0], labels.Slow[0]}},
-		{"stage/parallel/all", []string{labels.RequireNothing[0]}},
 		{"prod/parallel", []string{labels.RequireNothing[0]}},
-		{"prod/parallel/slow", []string{labels.RequireNothing[0], labels.Slow[0]}},
-		{"prod/parallel/all", []string{labels.RequireNothing[0]}},
 		{"dev-cd-check/parallel", []string{labels.AroRpApiCompatible[0], labels.Positive[0]}},
+		{"dev/parallel", []string{labels.AroRpApiCompatible[0]}},
 		{"rp-api-compat-all/parallel", []string{labels.AroRpApiCompatible[0]}},
-		{"rp-api-compat-all/parallel/slow", []string{labels.AroRpApiCompatible[0], labels.Slow[0]}},
 		{"hypershift-presubmit/parallel", []string{labels.HypershiftPresubmit[0]}},
 		{"upgrade/in-place", []string{labels.UpgradeInPlace[0]}},
 	}
@@ -1039,14 +947,14 @@ func TestExpectFailureSuiteSelection(t *testing.T) {
 
 		t.Run("prefix match holds for any JIRA ID", func(t *testing.T) {
 			expectedFailure := suites["expect-failure"]
-			integrationAll := suites["integration/parallel/all"]
+			integration := suites["integration/parallel"]
 			for _, id := range []string{"ARO-1", "ARO-99999", "OCPBUGS-42"} {
 				spec := specWithLabels("xfail-"+id, labels.RequireNothing[0], labels.ExpectFailure(id)[0])
 				if !selectedBy(t, expectedFailure, spec) {
 					t.Fatalf(`ExpectFailure(%q) spec should be a member of "expect-failure"`, id)
 				}
-				if selectedBy(t, integrationAll, spec) {
-					t.Fatalf(`ExpectFailure(%q) spec must be excluded from "integration/parallel/all"`, id)
+				if selectedBy(t, integration, spec) {
+					t.Fatalf(`ExpectFailure(%q) spec must be excluded from "integration/parallel"`, id)
 				}
 			}
 		})
@@ -1135,9 +1043,7 @@ func TestStartPriorityDoesNotChangeSuiteMembership(t *testing.T) {
 		base  []string
 	}{
 		{"integration/parallel", []string{labels.RequireNothing[0]}},
-		{"integration/parallel/slow", []string{labels.RequireNothing[0], labels.Slow[0]}},
 		{"stage/parallel", []string{labels.RequireNothing[0]}},
-		{"stage/parallel/all", []string{labels.RequireNothing[0]}},
 		{"prod/parallel", []string{labels.RequireNothing[0]}},
 		{"rp-api-compat-all/parallel", []string{labels.AroRpApiCompatible[0]}},
 		{"upgrade/in-place", []string{labels.UpgradeInPlace[0]}},

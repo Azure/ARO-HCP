@@ -18,7 +18,9 @@ environments:
     cloud: dev
     ev2Cloud: public
     cxStamp: 1
-    regionShortSuffix: "${USER:0:4}"
+    regionShortSuffix:
+      variable: USER
+      length: 4
 - name: ci00
   description: |
     CI infra shard0 - PR end-to-end tests (fallback).
@@ -27,7 +29,10 @@ environments:
     cloud: dev
     ev2Cloud: public
     cxStamp: 1
-    regionShortOverride: "j${BUILD_ID: -7}"
+    regionShortOverride:
+      variable: BUILD_ID
+      prefix: j
+      offset: -7
 - name: ci01
   description: |
     CI infra shard1 - PR end-to-end tests.
@@ -36,7 +41,10 @@ environments:
     cloud: dev
     ev2Cloud: public
     cxStamp: 1
-    regionShortOverride: "j${BUILD_ID: -7}"
+    regionShortOverride:
+      variable: BUILD_ID
+      prefix: j
+      offset: -7
 - name: ci02
   description: |
     CI infra for upgrade/in-place tests.
@@ -46,7 +54,10 @@ environments:
     cloud: dev
     ev2Cloud: public
     cxStamp: 1
-    regionShortOverride: "j${BUILD_ID: -7}"
+    regionShortOverride:
+      variable: BUILD_ID
+      prefix: j
+      offset: -7
 - name: perf
   description: |
     Used for performance testing.
@@ -56,7 +67,10 @@ environments:
     cloud: dev
     ev2Cloud: public
     cxStamp: 1
-    regionShortSuffix: "p${USER:0:4}"
+    regionShortSuffix:
+      variable: USER
+      prefix: p
+      length: 4
 - name: dev-ci
   description: |
     Shared development and CI infrastructure topology.

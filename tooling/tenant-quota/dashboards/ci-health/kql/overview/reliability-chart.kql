@@ -1,0 +1,20 @@
+// Reliability chart: rates only. Same bucketing and counts-first aggregation as reliability-table.kql.
+// A series with n = 0 in a bucket yields a null rate (gap), never 0%.
+let _weekly = _granularity == "weekly";
+_runs
+| summarize S = countif(lane == "success"), P = countif(lane == "provision"), U = countif(lane == "upgrade"), E = countif(lane == "e2e"), A = countif(lane == "observability"), N = count(),
+    // rp-upgrade rate population: runs of upgrade jobs that got past provisioning (only those jobs have an rp-upgrade phase)
+    UpOk = countif(jobName has "upgrade" and lane in ("success", "e2e", "observability"))
+    by Bucket = iff(_weekly, bin_at(startofday(startedAt), 7d, datetime(2026-11-02)), startofday(startedAt))
+| extend Series = pack_array(
+    pack("Series", "Overall success",   "k", S,     "n", N),
+    pack("Series", "rp-provision success", "k", S + U + E + A, "n", S + U + E + A + P),
+    pack("Series", "rp-upgrade success", "k", UpOk, "n", UpOk + U),
+    pack("Series", "E2E success",       "k", S + A, "n", S + A + E))
+| mv-expand Series
+| extend SeriesName = tostring(Series.Series), k = todouble(Series.k), n = todouble(Series.n)
+| project
+    ["Period start (UTC)"] = Bucket,
+    Series = SeriesName,
+    ["Success rate (%)"] = iff(n > 0, round(100.0 * k / n, 2), real(null))
+| order by Series asc, ["Period start (UTC)"] asc

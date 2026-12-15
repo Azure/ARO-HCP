@@ -15,7 +15,8 @@ import (
 	gh "github.com/google/go-github/v69/github"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
-	automation "github.com/Azure/ARO-HCP/tooling/github"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
+	"github.com/Azure/ARO-HCP/tooling/github/gitops"
 )
 
 // Native publication Git uses only a private repository and a caller-validated remote.
@@ -36,18 +37,14 @@ func (g nativePublicationGit) run(ctx context.Context, input []byte, args ...str
 
 // RemoteHead rejects missing, duplicate, malformed or mismatched advertised refs without displaying remote diagnostics.
 func (g nativePublicationGit) remoteHead(ctx context.Context, branch string) (string, error) {
-	output, err := g.run(ctx, nil, "ls-remote", "--heads", g.remote, "refs/heads/"+branch)
+	run := gitops.Runner(func(ctx context.Context, input []byte, args ...string) (string, error) {
+		return g.run(ctx, input, args...)
+	})
+	tip, err := gitops.RemoteTip(ctx, run, g.remote, branch)
 	if err != nil {
 		return "", fmt.Errorf("read remote publication branch failed")
 	}
-	if output == "" {
-		return "", nil
-	}
-	fields := strings.Fields(output)
-	if len(fields) != 2 || !nativeSHA.MatchString(fields[0]) || fields[1] != "refs/heads/"+branch {
-		return "", fmt.Errorf("ambiguous remote publication branch")
-	}
-	return fields[0], nil
+	return tip, nil
 }
 
 // Fetch downloads exact refs into the private object database without hooks or local configuration.
@@ -62,10 +59,13 @@ func (g nativePublicationGit) fetch(ctx context.Context, ref string) error {
 func (g nativePublicationGit) publish(ctx context.Context, base, branch, old, head string, unchanged bool) error {
 	main, err := g.remoteHead(ctx, "main")
 	if err != nil {
-		return err
+		return fmt.Errorf("read remote main before publication: %w", err)
+	}
+	if main == "" {
+		return fmt.Errorf("remote main is missing before publication")
 	}
 	if main != base {
-		return fmt.Errorf("remote main moved before publication")
+		return errNativePublicationBaseMoved
 	}
 	current, err := g.remoteHead(ctx, branch)
 	if err != nil {
@@ -78,11 +78,11 @@ func (g nativePublicationGit) publish(ctx context.Context, base, branch, old, he
 		return nil
 	}
 	if _, err := g.run(ctx, nil, "push", "--porcelain", g.remote, head+":refs/heads/"+branch); err != nil {
-		return fmt.Errorf("push replacement failed; inspect remote before retry: %w", automation.ErrIndeterminate)
+		return fmt.Errorf("push replacement failed; inspect remote before retry: %w", githublib.ErrIndeterminate)
 	}
 	current, err = g.remoteHead(ctx, branch)
 	if err != nil || current != head {
-		return fmt.Errorf("pushed branch could not be verified: %w", automation.ErrIndeterminate)
+		return fmt.Errorf("pushed branch could not be verified: %w", githublib.ErrIndeterminate)
 	}
 	return nil
 }
@@ -94,8 +94,11 @@ func (p *NativePublisher) preparePublication(ctx context.Context, git nativePubl
 		return "", "", nil, false, err
 	}
 	fetched, err := git.run(ctx, nil, "rev-parse", "FETCH_HEAD")
-	if err != nil || fetched != base {
-		return "", "", nil, false, fmt.Errorf("main moved during publication fetch")
+	if err != nil {
+		return "", "", nil, false, fmt.Errorf("resolve fetched publication base: %w", err)
+	}
+	if fetched != base {
+		return "", "", nil, false, errNativePublicationBaseMoved
 	}
 	old, err := git.remoteHead(ctx, branch)
 	if err != nil {

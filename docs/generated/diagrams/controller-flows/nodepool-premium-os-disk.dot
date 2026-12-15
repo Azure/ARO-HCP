@@ -1,0 +1,30 @@
+digraph nodepool_premium_os_disk {
+  graph [rankdir=TB, bgcolor="white", pad="0.3", nodesep="0.45", ranksep="0.55", fontname="DejaVu Sans", fontsize=18, labelloc=t, label="Node pool premium OS disk validation", dpi=110];
+  node [shape=box, style="rounded,filled", fillcolor="#e6f0fa", color="#35648a", fontname="DejaVu Sans", fontsize=12, margin="0.16,0.10"];
+  edge [color="#536577", fontname="DejaVu Sans", fontsize=10, arrowsize=0.7];
+
+  input [label="NodePool and default provider events\nOne-minute NodePool resync", fillcolor="#e4f2e5", color="#4c8053"];
+  wrapper [label="NodePoolValidationAzureNodePool\nPremiumOSDiskValidation\nCooldown elapsed, live nondeleting parent and pool,\ncached provider and live subscription"];
+  premium [label="Effective Premium_LRS OS disk\nExplicit or defaulted on create or read\nCheck subscription tenant and VM SKU"];
+  sku [label="FPAVirtualMachineResourceSKUsCachedReader\nMatch region and exact VM-size name"];
+  azure [label="Azure Compute Resource SKUs\nRegional virtualMachines list", fillcolor="#fff0da", color="#b27624"];
+  condition [label="ServiceProviderNodePool.Status.Validations\nAzureNodePoolPremiumOSDiskValidation", fillcolor="#e4f2e5", color="#4c8053"];
+  aggregator [label="NodePoolRequirementsValidAggregator\nNondeleting pool and cached provider"];
+  status [label="NodePool.Status.UserFacingConditions\nRequirementsValid", fillcolor="#e4f2e5", color="#4c8053"];
+
+  child [label="Child Controller.Status.Conditions\nDegraded", fillcolor="#e4f2e5", color="#4c8053"];
+  health [label="NodePoolDegradedAggregator\nNodePool.Status.Conditions[Degraded]"];
+
+  input -> wrapper [label="enqueue pool key; cached NodePool absent:\nskip validation and child status"];
+  wrapper -> condition [label="other storage type:\nremove condition"];
+  wrapper -> wrapper [label="Failed / Unknown: delayed retry after cooldown + 1s\nUnknown error: also rate-limited workqueue retry\nearly pass: re-enqueue for remaining cooldown + 1s\nPassed / Skipped: set cooldown only", style=dashed, color="#857456", constraint=false];
+  wrapper -> premium [label="effective type is Premium_LRS"];
+  premium -> sku [label="with tenant: look up pool subscription,\nlocation and VM size"];
+  azure -> sku [label="FPA list result on cache fill", style=dashed, color="#857456"];
+  sku -> premium [label="matching SKU or lookup error", style=dashed, color="#857456", constraint=false];
+  premium -> condition [label="True: PremiumIO is True   •   False: other reported value\nUnknown: missing tenant, SKU lookup error or missing capability\napply shared transient-Unknown suppression"];
+  condition -> aggregator [label="read all recorded validations"];
+  wrapper -> child [label="sync error: Degraded=True\nclean return, including cooldown skip:\nDegraded=False"];
+  child -> health [label="observe child health with other sources;\napply degradation inertia", style=dashed, color="#857456"];
+  aggregator -> status [label="any non-True: False / Degraded\nall True or empty: True / Valid"];
+}

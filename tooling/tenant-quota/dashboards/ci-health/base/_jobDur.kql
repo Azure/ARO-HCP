@@ -1,0 +1,2 @@
+_jobDurPool
+| where _runResult == "all" or (_runResult == "success" and not(runFailed)) or (_runResult == "failed" and runFailed)

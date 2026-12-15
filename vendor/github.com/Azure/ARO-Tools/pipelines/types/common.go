@@ -939,3 +939,27 @@ func (s *KustoEntityGroupsStep) RequiredInputs() []StepDependency {
 func (s *KustoEntityGroupsStep) IsWellFormedOverInputs() bool {
 	return true
 }
+
+const StepActionKustoScriptCleanup = "KustoScriptCleanup"
+
+type KustoScriptCleanupStep struct {
+	StepMeta `json:",inline"`
+
+	ClusterName  string   `json:"clusterName"`
+	DatabaseName string   `json:"databaseName"`
+	Scripts      []string `json:"scripts"`
+
+	// Enabled is a string so it can be populated from templated boolean configuration.
+	Enabled string `json:"enabled"`
+	Timeout string `json:"timeout,omitempty"`
+
+	IdentityFrom Input `json:"identityFrom"`
+}
+
+func (s *KustoScriptCleanupStep) Description() string {
+	return fmt.Sprintf("Step %s\n  Kind: %s\n", s.Name, s.Action)
+}
+
+func (s *KustoScriptCleanupStep) RequiredInputs() []StepDependency {
+	return []StepDependency{s.IdentityFrom.StepDependency}
+}

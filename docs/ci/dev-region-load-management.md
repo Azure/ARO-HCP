@@ -10,7 +10,7 @@ Most DEV jobs get their region from slot-manager. The pools in [`e2e-slots.yaml`
 - Nothing evaluates regional health or changes weights automatically. Changing them is a manual configuration change.
 - A valid `MULTISTAGE_PARAM_OVERRIDE_LOCATION` bypasses the weights, so jobs that set one are pinned to a region.
 
-The DEV jobs defined in `Azure-ARO-HCP-main.yaml` (`e2e-parallel`, `e2e-parallel-slow`, `e2e-parallel-ocp-nightly` and `e2e-parallel-inplace-upgrade`) are all weighted. The CAPZ `dev` job (`/test capz-e2e-dev`, in `Azure-ARO-HCP-main__capz-e2e.yaml`) and the HyperShift `e2e-aro-hcp` jobs (in the `openshift/hypershift` config) are pinned. The live job configuration in [`openshift/release`](https://github.com/openshift/release/tree/main/ci-operator/config/Azure/ARO-HCP) is the source of truth for the current weights and pinned regions.
+The DEV jobs defined in `Azure-ARO-HCP-main.yaml` (`e2e-parallel`, `e2e-parallel-ocp-nightly` and `e2e-parallel-inplace-upgrade`) are all weighted. The CAPZ `dev` job (`/test capz-e2e-dev`, in `Azure-ARO-HCP-main__capz-e2e.yaml`) and the HyperShift `e2e-aro-hcp` jobs (in the `openshift/hypershift` config) are pinned. The live job configuration in [`openshift/release`](https://github.com/openshift/release/tree/main/ci-operator/config/Azure/ARO-HCP) is the source of truth for the current weights and pinned regions.
 
 ## Assess Regional Health
 

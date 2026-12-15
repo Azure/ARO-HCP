@@ -25,6 +25,7 @@ import (
 	"github.com/Azure/ARO-HCP/internal/azureapi/v20260630preview"
 	"github.com/Azure/ARO-HCP/internal/azureapi/v20260901preview"
 	v20261001 "github.com/Azure/ARO-HCP/internal/azureapi/v20261001"
+	v20270201 "github.com/Azure/ARO-HCP/internal/azureapi/v20270201"
 )
 
 func TestClearReadOnlyFields(t *testing.T) {
@@ -38,6 +39,7 @@ func TestClearReadOnlyFields(t *testing.T) {
 		"2026-06-30-preview": {(*v20260630preview.HcpOpenShiftCluster)(nil), (*v20260630preview.NodePool)(nil), (*v20260630preview.ExternalAuth)(nil)},
 		"2026-09-01-preview": {(*v20260901preview.HcpOpenShiftCluster)(nil), (*v20260901preview.NodePool)(nil), (*v20260901preview.ExternalAuth)(nil)},
 		"2026-10-01":         {(*v20261001.HcpOpenShiftCluster)(nil), (*v20261001.NodePool)(nil), (*v20261001.ExternalAuth)(nil)},
+		"2027-02-01":         {(*v20270201.HcpOpenShiftCluster)(nil), (*v20270201.NodePool)(nil), (*v20270201.ExternalAuth)(nil)},
 	}
 	cases := []struct {
 		name       string

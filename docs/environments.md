@@ -70,7 +70,7 @@ This table provides an overview of the various ARO HCP deployment environments, 
 >
 > - [e2e-slots.yaml](../test/e2e-config/e2e-slots.yaml) has the full list for each environment.
 > - PROD E2E gating in the `eastus2euap` canary region is pinned to **ARO HCP E2E**, a subscription in the separate [Test Test Azure Red Hat OpenShift tenant](sops/test-test-tenant-access.md).
-> - The pin is set by `e2e.regionTest.allowedSubscriptions` in [config.msft.clouds-overlay.yaml](../config/config.msft.clouds-overlay.yaml).
+> - The pin is the canary gate job: `e2e.regionTest.prowJobName` for `eastus2euap` in [config.msft.clouds-overlay.yaml](../config/config.msft.clouds-overlay.yaml) names a job that selects the pool labeled `consumer=aro-hcp-prod-canary`. No other PROD job can lease it.
 
 - **Deployment Environment**: This is the name of an ARO HCP deployment environment as the team refers to it. By using this name, the team understands the context and capabilities of the environment.
 - **Service Azure Tenant**: The Azure tenant where the ARO HCP service is deployed, e.g. where the Service and Management Clusters are running.

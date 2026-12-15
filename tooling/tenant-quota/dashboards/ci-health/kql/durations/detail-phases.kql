@@ -1,0 +1,11 @@
+// Selected e2e test: median setup, test body and cleanup (minutes) per bucket. Empty for rp-provision / rp-upgrade.
+_durPool
+| where isnotempty(_selTest) and testKey == _selTest and source == "e2e" and isnotnull(bodyS)
+| where _outcome == "all" or not(failed)
+| summarize n = count(), setup = percentile(setupS, 50), body = percentile(bodyS, 50), cleanup = percentile(cleanupS, 50) by bucket
+| project
+    ["Date (UTC)"] = bucket,
+    ["Setup (min)"] = round(setup / 60.0, 2),
+    ["Test body (min)"] = round(body / 60.0, 2),
+    ["Cleanup (min)"] = round(cleanup / 60.0, 2)
+| order by ["Date (UTC)"] asc

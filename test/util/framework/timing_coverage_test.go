@@ -265,26 +265,63 @@ func TestRecordCleanupStageRecordsOutcome(t *testing.T) {
 	tc := &perItOrDescribeTestContext{}
 	sentinel := errors.New("delete failed")
 
-	err := tc.recordCleanupStage("Delete clusters in rg", func() error { return sentinel })
+	err := tc.recordCleanupStage(StepIDDeleteHCPClusters, "Delete clusters in rg", func() error { return sentinel })
 	require.ErrorIs(t, err, sentinel)
 	require.Len(t, tc.timingMetadata.Steps, 1)
 	require.Equal(t, "Delete clusters in rg", tc.timingMetadata.Steps[0].Name)
 	require.Equal(t, timing.OutcomeFailed, tc.timingMetadata.Steps[0].Outcome)
 	require.Empty(t, tc.timingMetadata.Steps[0].Kind, "cleanup stages stay generic operations")
 
-	require.NoError(t, tc.recordCleanupStage("Delete resource group rg", func() error { return nil }))
+	require.NoError(t, tc.recordCleanupStage(StepIDDeleteResourceGroup, "Delete resource group rg", func() error { return nil }))
 	require.Equal(t, timing.OutcomeSucceeded, tc.timingMetadata.Steps[1].Outcome)
 
 	// A purge helper reports no error, so the stage must not claim success.
-	tc.recordBestEffortCleanupStage("Purge deleted Managed HSMs in rg", func() {})
+	tc.recordBestEffortCleanupStage(StepIDPurgeDeletedManagedHSMs, "Purge deleted Managed HSMs in rg", func() {})
 	require.Len(t, tc.timingMetadata.Steps, 3)
 	require.Empty(t, tc.timingMetadata.Steps[2].Outcome, "a best-effort purge must not record an outcome")
 
 	// A stage that returns after the context moved to the next spec must not append.
 	before := len(tc.timingMetadata.Steps)
-	require.NoError(t, tc.recordCleanupStage("Wait for managed resource groups in rg", func() error {
+	require.NoError(t, tc.recordCleanupStage(StepIDWaitManagedResourceGroup, "Wait for managed resource groups in rg", func() error {
 		tc.specGeneration++
 		return nil
 	}))
 	require.Len(t, tc.timingMetadata.Steps, before, "a stage from a previous spec must not append")
+}
+
+func TestStepIDsAreRecordedForAggregation(t *testing.T) {
+	tc := &perItOrDescribeTestContext{
+		timingMetadata: timing.SpecTimingMetadata{},
+	}
+	tc.RecordTestStepID(StepIDReleaseIdentities, "Release leased identities", time.Now(), time.Now())
+	require.NoError(t, tc.recordCleanupStage(StepIDDeleteResourceGroup, "Delete resource group rg", func() error { return nil }))
+
+	var ids []string
+	for _, step := range tc.timingMetadata.Steps {
+		ids = append(ids, step.ID)
+	}
+	require.Contains(t, ids, StepIDReleaseIdentities)
+	require.Contains(t, ids, StepIDDeleteResourceGroup)
+	for _, step := range tc.timingMetadata.Steps {
+		// A tagged span keeps its human name as well: the ID is additive, not a
+		// replacement, because the visualizer still prints the name.
+		require.NotEmpty(t, step.Name, "step %q lost its name", step.ID)
+	}
+}
+
+func TestOperationRecorderCarriesStepIDs(t *testing.T) {
+	tc := &perItOrDescribeTestContext{timingMetadata: timing.SpecTimingMetadata{}}
+	recorder := operationRecorder{tc: tc}
+	now := time.Now()
+	recorder.RecordID(timing.KindCreateCluster, StepIDDeployHCPCluster, "Deploy HCP cluster rg/c", now, now, nil)
+
+	require.Len(t, tc.timingMetadata.Steps, 1)
+	require.Equal(t, StepIDDeployHCPCluster, tc.timingMetadata.Steps[0].ID)
+	require.Equal(t, timing.KindCreateCluster, tc.timingMetadata.Steps[0].Kind)
+}
+
+func TestCleanupStepIDsAreDistinct(t *testing.T) {
+	// A shared constant would make aggregations conflate the RP-managed and
+	// no-RP cleanup paths, so the two flows must not be able to collapse.
+	require.NotEqual(t, StepIDCleanupResourceGroup, StepIDCleanupResourceGroupNoRP)
 }

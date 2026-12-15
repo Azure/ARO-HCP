@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	gh "github.com/google/go-github/v69/github"
 )
@@ -47,7 +48,7 @@ func testClient(t *testing.T, handler http.HandlerFunc) *Client {
 
 // TestPull supplies complete typed pull-request identity metadata.
 func testPull() *gh.PullRequest {
-	return &gh.PullRequest{Number: gh.Ptr(7), User: &gh.User{Login: gh.Ptr("robot")}, State: gh.Ptr("open"), Draft: gh.Ptr(true), Merged: gh.Ptr(false), Title: gh.Ptr("title"), Body: gh.Ptr("body\n<!-- owned -->"), Labels: []*gh.Label{}, Head: &gh.PullRequestBranch{Ref: gh.Ptr("update"), SHA: gh.Ptr(testHead), Repo: &gh.Repository{FullName: gh.Ptr("owner/repo")}}, Base: &gh.PullRequestBranch{Ref: gh.Ptr("main"), SHA: gh.Ptr(testBase), Repo: &gh.Repository{FullName: gh.Ptr("owner/repo")}}}
+	return &gh.PullRequest{Number: gh.Ptr(7), User: &gh.User{Login: gh.Ptr("robot")}, State: gh.Ptr("open"), Draft: gh.Ptr(true), Merged: gh.Ptr(false), Title: gh.Ptr("title"), Body: gh.Ptr("body\n<!-- owned -->"), Labels: []*gh.Label{{Name: gh.Ptr("area/tooling")}}, Head: &gh.PullRequestBranch{Ref: gh.Ptr("update"), SHA: gh.Ptr(testHead), Repo: &gh.Repository{FullName: gh.Ptr("owner/repo")}}, Base: &gh.PullRequestBranch{Ref: gh.Ptr("main"), SHA: gh.Ptr(testBase), Repo: &gh.Repository{FullName: gh.Ptr("owner/repo")}}}
 }
 
 // TestListedPull omits detail-only merge state from a complete list record.
@@ -105,10 +106,10 @@ func TestSnapshotPagesLatestChecksAndHeadRace(t *testing.T) {
 				case "/repos/owner/repo/pulls/7/commits":
 					if r.URL.Query().Get("page") == "1" {
 						w.Header().Set("Link", fmt.Sprintf("<http://%s%s?page=2>; rel=\"next\"", r.Host, r.URL.Path))
-						respond(t, w, []*gh.RepositoryCommit{{SHA: gh.Ptr(testBase), Author: &gh.User{Login: gh.Ptr("first-author"), Type: gh.Ptr("User")}}})
+						respond(t, w, []*gh.RepositoryCommit{{SHA: gh.Ptr(testBase), Author: &gh.User{Login: gh.Ptr("first-author"), Type: gh.Ptr("User")}, Commit: &gh.Commit{Committer: &gh.CommitAuthor{Date: &gh.Timestamp{Time: time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC)}}}}})
 						return
 					}
-					respond(t, w, []*gh.RepositoryCommit{{SHA: gh.Ptr(testHead), Author: &gh.User{Login: gh.Ptr("head-author"), Type: gh.Ptr("Bot")}}})
+					respond(t, w, []*gh.RepositoryCommit{{SHA: gh.Ptr(testHead), Author: &gh.User{Login: gh.Ptr("head-author"), Type: gh.Ptr("Bot")}, Commit: &gh.Commit{Committer: &gh.CommitAuthor{Date: &gh.Timestamp{Time: time.Date(2026, 11, 19, 0, 0, 0, 0, time.UTC)}}}}})
 				case "/repos/owner/repo/issues/7/comments":
 					if r.URL.Query().Get("page") == "1" {
 						w.Header().Set("Link", fmt.Sprintf("<http://%s%s?page=2>; rel=\"next\"", r.Host, r.URL.Path))
@@ -305,20 +306,39 @@ func TestPublicationRejectsAmbiguityAndChecksAllFiles(t *testing.T) {
 	}
 }
 
+// TestPublicationReadinessIsExplicitAndExistingReadinessIsPreserved checks readiness and moving-base create guards.
 func TestPublicationReadinessIsExplicitAndExistingReadinessIsPreserved(t *testing.T) {
 	cases := []struct {
 		name                   string
 		existing, ready, draft bool
+		createError            int
+		acceptedOnError        bool
+		allowAdvance           bool
+		baseBefore, baseAfter  string
+		advanceBeforeCreate    bool
+		rejectBaseAfter        bool
+		compareStatus          string
 	}{
 		{name: "default draft", draft: true},
 		{name: "explicit ready", ready: true},
 		{name: "existing ready", existing: true},
 		{name: "existing draft despite ready request", existing: true, ready: true, draft: true},
+		{name: "transient create failure", draft: true, createError: http.StatusInternalServerError},
+		{name: "create accepted despite server error", draft: true, createError: http.StatusInternalServerError, acceptedOnError: true},
+		{name: "draft with advancing main", draft: true, allowAdvance: true, baseBefore: strings.Repeat("c", 40), baseAfter: strings.Repeat("d", 40), compareStatus: "ahead"},
+		{name: "unrelated advance before create", ready: true, allowAdvance: true, baseBefore: strings.Repeat("c", 40), baseAfter: strings.Repeat("d", 40), compareStatus: "ahead", advanceBeforeCreate: true},
+		{name: "superseded before create", ready: true, allowAdvance: true, baseBefore: strings.Repeat("c", 40), baseAfter: strings.Repeat("d", 40), compareStatus: "ahead", advanceBeforeCreate: true, rejectBaseAfter: true},
+		{name: "superseded before retry", ready: true, allowAdvance: true, baseBefore: strings.Repeat("c", 40), baseAfter: strings.Repeat("d", 40), compareStatus: "ahead", advanceBeforeCreate: true, rejectBaseAfter: true, createError: http.StatusInternalServerError},
+		{name: "superseded after successful create", ready: true, allowAdvance: true, baseBefore: strings.Repeat("c", 40), baseAfter: strings.Repeat("d", 40), compareStatus: "ahead", rejectBaseAfter: true},
+		{name: "superseded after create accepted despite server error", ready: true, allowAdvance: true, baseBefore: strings.Repeat("c", 40), baseAfter: strings.Repeat("d", 40), compareStatus: "ahead", rejectBaseAfter: true, createError: http.StatusInternalServerError, acceptedOnError: true},
+		{name: "strict publication rejects newer main", draft: true, baseBefore: strings.Repeat("c", 40)},
+		{name: "moving base rejects rewritten history", draft: true, allowAdvance: true, baseBefore: strings.Repeat("c", 40), compareStatus: "diverged"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			existing := tc.existing
 			published := existing
+			advanced := false
 			writes := 0
 			p := testPull()
 			p.Draft = gh.Ptr(tc.draft)
@@ -330,8 +350,17 @@ func TestPublicationReadinessIsExplicitAndExistingReadinessIsPreserved(t *testin
 					sha := testHead
 					if strings.HasSuffix(r.URL.Path, "/main") {
 						sha = testBase
+						if tc.baseBefore != "" {
+							sha = tc.baseBefore
+						}
+						if (published || advanced) && tc.baseAfter != "" {
+							sha = tc.baseAfter
+						}
 					}
 					respond(t, w, &gh.Branch{Commit: &gh.RepositoryCommit{SHA: &sha}})
+				case r.URL.Path == "/repos/owner/repo/compare/"+testBase+"..."+tc.baseBefore,
+					r.URL.Path == "/repos/owner/repo/compare/"+testBase+"..."+tc.baseAfter:
+					respond(t, w, &gh.CommitsComparison{Status: gh.Ptr(tc.compareStatus)})
 				case r.URL.Path == "/repos/owner/repo/pulls" && r.Method == "POST":
 					writes++
 					var request gh.NewPullRequest
@@ -341,9 +370,22 @@ func TestPublicationReadinessIsExplicitAndExistingReadinessIsPreserved(t *testin
 					if request.GetDraft() == tc.ready || request.GetHead() != "update" || request.GetBase() != "main" {
 						t.Error("unsafe create request")
 					}
+					if writes == 1 && tc.createError != 0 {
+						published = tc.acceptedOnError
+						w.WriteHeader(tc.createError)
+						return
+					}
+					if published {
+						t.Error("create attempted again after GitHub accepted the proposal")
+						w.WriteHeader(http.StatusUnprocessableEntity)
+						return
+					}
 					published = true
 					respond(t, w, p)
 				case r.URL.Path == "/repos/owner/repo/pulls":
+					if tc.advanceBeforeCreate && (tc.createError == 0 || writes > 0) {
+						advanced = true
+					}
 					items := []*gh.PullRequest{}
 					if published {
 						items = append(items, testListedPull(p))
@@ -358,12 +400,49 @@ func TestPublicationReadinessIsExplicitAndExistingReadinessIsPreserved(t *testin
 					w.WriteHeader(404)
 				}
 			})
-			receipt, err := client.Publish(context.Background(), PublicationRequest{HeadRepository: "owner/repo", HeadRef: "update", ExpectedHead: testHead, BaseRef: "main", ExpectedBase: testBase, Actor: "robot", Marker: "<!-- owned -->", Title: "title", Body: "body\n<!-- owned -->", ExpectedFiles: []string{"expected"}, ReadyForReview: tc.ready})
+			request := testPublicationRequest()
+			request.AllowBaseAdvance = tc.allowAdvance
+			request.ReadyForReview = tc.ready
+			superseded := errors.New("base already requires the target Go version")
+			if tc.allowAdvance {
+				request.ValidateCreateBase = func(_ context.Context, base string) error {
+					if tc.rejectBaseAfter && base == tc.baseAfter {
+						return superseded
+					}
+					return nil
+				}
+			}
+			receipt, err := client.Publish(context.Background(), request)
+			if tc.advanceBeforeCreate && tc.rejectBaseAfter {
+				wantWrites := 0
+				wantOutcome := "not-applicable"
+				if tc.createError != 0 {
+					wantWrites = 1
+					wantOutcome = "indeterminate"
+				}
+				if !errors.Is(err, superseded) || receipt.Outcome != wantOutcome || published || writes != wantWrites {
+					t.Fatalf("superseding base must stop creation: receipt=%+v err=%v published=%t writes=%d", receipt, err, published, writes)
+				}
+				return
+			}
+			if tc.baseBefore != "" && tc.compareStatus != "ahead" {
+				if err == nil || published {
+					t.Fatalf("publication must reject this base before creating a PR: %+v, %v", receipt, err)
+				}
+				return
+			}
 			if err != nil || receipt.Outcome != "observed" || receipt.Number != 7 || p.GetDraft() != tc.draft {
 				t.Fatalf("%+v %v", receipt, err)
 			}
-			if existing && writes != 0 || !existing && writes != 1 {
-				t.Fatalf("writes %d", writes)
+			wantWrites := 1
+			switch {
+			case existing:
+				wantWrites = 0
+			case tc.createError != 0 && !tc.acceptedOnError:
+				wantWrites = 2
+			}
+			if writes != wantWrites {
+				t.Fatalf("writes = %d; want %d", writes, wantWrites)
 			}
 		})
 	}
@@ -549,5 +628,89 @@ func TestPublicationForkIdentity(t *testing.T) {
 	receipt, err := client.Publish(context.Background(), PublicationRequest{HeadRepository: "source/fork", HeadRef: "update", ExpectedHead: testHead, BaseRef: "main", ExpectedBase: testBase, Actor: "robot", Marker: "<!-- owned -->", Title: "title", Body: "body\n<!-- owned -->", ExpectedFiles: []string{"expected"}})
 	if err != nil || receipt.HeadRepo != "source/fork" || sourceReads == 0 || baseReads == 0 {
 		t.Fatalf("%+v %v source=%d base=%d", receipt, err, sourceReads, baseReads)
+	}
+}
+
+// TestClosePullRequest covers the destructive close operation and its guards.
+func TestClosePullRequest(t *testing.T) {
+	cases := []struct {
+		name         string
+		bind         bool
+		state        string
+		author       string
+		mutate       func(*gh.PullRequest)
+		patch        int
+		wantErr      bool
+		wantConflict bool
+		wantReads    int
+		wantWrites   int
+	}{
+		{name: "closes owned open proposal", bind: true, state: "open", author: "robot", patch: http.StatusOK, wantReads: 1, wantWrites: 1},
+		{name: "rejects a different author", bind: true, state: "open", author: "other", patch: http.StatusOK, wantErr: true, wantConflict: true, wantReads: 1},
+		{name: "requires a bound actor", state: "open", author: "robot", patch: http.StatusOK, wantErr: true},
+		{name: "is idempotent when already closed", bind: true, state: "closed", author: "robot", patch: http.StatusOK, wantReads: 1},
+		{name: "propagates a failed close", bind: true, state: "open", author: "robot", patch: http.StatusInternalServerError, wantErr: true, wantReads: 1, wantWrites: 1},
+		{name: "rejects a retargeted base", bind: true, state: "open", author: "robot", mutate: func(p *gh.PullRequest) { p.Base.Ref = gh.Ptr("release") }, patch: http.StatusOK, wantErr: true, wantConflict: true, wantReads: 1},
+		{name: "rejects a stripped marker", bind: true, state: "open", author: "robot", mutate: func(p *gh.PullRequest) { p.Body = gh.Ptr("body") }, patch: http.StatusOK, wantErr: true, wantConflict: true, wantReads: 1},
+		{name: "rejects a changed head", bind: true, state: "open", author: "robot", mutate: func(p *gh.PullRequest) { p.Head.SHA = gh.Ptr(testBase) }, patch: http.StatusOK, wantErr: true, wantConflict: true, wantReads: 1},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			reads, writes := 0, 0
+			pull := testPull()
+			pull.User.Login = gh.Ptr(test.author)
+			pull.State = gh.Ptr(test.state)
+			if test.mutate != nil {
+				test.mutate(pull)
+			}
+			client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/repos/owner/repo/pulls/7" {
+					t.Errorf("unexpected %s %s", r.Method, r.URL)
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				switch r.Method {
+				case http.MethodGet:
+					reads++
+					respond(t, w, pull)
+				case http.MethodPatch:
+					writes++
+					var fields map[string]json.RawMessage
+					if err := json.NewDecoder(r.Body).Decode(&fields); err != nil {
+						t.Error(err)
+					}
+					if string(fields["state"]) != `"closed"` || len(fields) != 1 {
+						t.Errorf("unexpected close fields %v", fields)
+					}
+					if test.patch != http.StatusOK {
+						w.WriteHeader(test.patch)
+						return
+					}
+					pull.State = gh.Ptr("closed")
+					respond(t, w, pull)
+				default:
+					t.Errorf("unexpected method %s", r.Method)
+					w.WriteHeader(http.StatusMethodNotAllowed)
+				}
+			})
+			if test.bind {
+				bound, err := client.WithActor("robot")
+				if err != nil {
+					t.Fatal(err)
+				}
+				client = bound
+			}
+			expected := PullRequest{Number: 7, Author: "robot", HeadRepo: "owner/repo", HeadRef: "update", HeadSHA: testHead, BaseRepo: "owner/repo", BaseRef: "main", Body: "body\n<!-- owned -->"}
+			err := client.ClosePullRequest(context.Background(), expected, "<!-- owned -->")
+			if (err != nil) != test.wantErr {
+				t.Fatalf("error = %v, wantErr %t", err, test.wantErr)
+			}
+			if test.wantConflict && !errors.Is(err, ErrConflict) {
+				t.Fatalf("error = %v, want ErrConflict", err)
+			}
+			if reads != test.wantReads || writes != test.wantWrites {
+				t.Fatalf("reads=%d writes=%d, want %d/%d", reads, writes, test.wantReads, test.wantWrites)
+			}
+		})
 	}
 }

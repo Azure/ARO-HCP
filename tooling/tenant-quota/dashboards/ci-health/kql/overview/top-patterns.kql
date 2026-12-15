@@ -1,0 +1,19 @@
+// Compact top patterns by impact. Same grouping as the Failure patterns page: (env, source, key), displaying canonical.
+// outcome fallback/pending rows are hidden unless _includeUnclassified == "true".
+// Impact = 100 * distinct runs affected / all runs of that env in the window (_runs).
+let envRuns = _runs | summarize EnvRuns = count() by env;
+_failures
+| where _includeUnclassified == "true" or outcome !in ("fallback", "pending")
+| summarize canonical = take_any(canonical) by env, source, key, buildId
+| summarize RunsAffected = count(), canonical = take_any(canonical) by env, source, key
+| join kind=inner envRuns on env
+| extend impact = 100.0 * RunsAffected / EnvRuns
+| order by impact desc, RunsAffected desc, canonical asc, key asc
+| take 10
+| project
+    Pattern = iff(isnotempty(canonical), canonical, iff(isempty(key), "(pending extraction)", key)),
+    ["Failed at"] = source,
+    Environment = env,
+    ["Runs affected"] = RunsAffected,
+    ["Impact (%)"] = round(impact, 1),
+    ["Pattern key"] = key

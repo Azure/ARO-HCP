@@ -108,7 +108,7 @@ func TestOneShotDefaultChecksLiveTagsWithoutIngestors(t *testing.T) {
 		w.config.CIJobOutcomes.IngestionURI = ":invalid-ingestion-endpoint"
 		w.config.CIJobOutcomes.Database = "ServiceLogs"
 		for _, kind := range batchKinds {
-			w.batches.put(kind.tag(testBuildID), struct{}{})
+			w.batches.Put(kind.tag(testBuildID), struct{}{})
 		}
 		w.submit = func(context.Context, batchKind, BuildID, *bytes.Buffer) error {
 			t.Fatal("dry-run submitted")

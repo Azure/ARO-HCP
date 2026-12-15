@@ -47,6 +47,9 @@ const (
 	UpdateHCPClusterTimeout         = 10 * time.Minute
 )
 
+// OIDCTokenAcquisitionTimeout allows a newly created Entra credential to propagate.
+const OIDCTokenAcquisitionTimeout = 2 * time.Minute
+
 // Identity assignment
 const (
 	IdentityContainerAssignmentRetryInterval = 60 * time.Second
@@ -59,6 +62,9 @@ const (
 	CSIVolumeVerifyTimeout          = 10 * time.Minute
 	CCMLoadBalancerVerifyTimeout    = 10 * time.Minute
 )
+
+// API version deployment deadlines (timebombs)
+var V20270201DeploymentDeadline = Must(time.Parse(time.RFC3339, "2027-03-01T00:00:00Z"))
 
 // Backup timeouts
 const (

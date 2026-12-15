@@ -1,0 +1,6 @@
+// One row per run of the population (window, environment, family; job and result filters NOT applied) with its duration and time bucket.
+_runsPool
+| extend durM = (finishedAt - startedAt) / 1m
+| where isnotnull(durM) and durM >= 0
+| extend bucket = iff(_granularity == "weekly", bin_at(startofday(startedAt), 7d, datetime(2026-11-02)), startofday(startedAt))
+| project buildId, jobName, env, family, lane, runFailed, startedAt, finishedAt, durM, bucket, prowUrl, runtimeRegion

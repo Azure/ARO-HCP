@@ -311,6 +311,7 @@ type TestInfo struct {
 }
 
 type StepTimingMetadata struct {
+	ID         string
 	Name       string
 	Kind       string
 	Outcome    string

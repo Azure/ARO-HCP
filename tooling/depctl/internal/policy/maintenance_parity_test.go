@@ -15,6 +15,7 @@
 package policy
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -137,5 +138,36 @@ func TestMaintenanceKindsRejectsUnknownScopes(t *testing.T) {
 	}
 	if _, err := MaintenanceKinds("images"); err == nil {
 		t.Fatal("unknown scope accepted")
+	}
+}
+
+// TestSharedPolicyEvidenceErrorsKeepSentinel covers the adapter boundary.
+func TestSharedPolicyEvidenceErrorsKeepSentinel(t *testing.T) {
+	_, _, err := ActiveHolds([]forge.Comment{{Author: "reviewer", Body: "/hold", CreatedAt: timeFixture, UpdatedAt: timeFixture}}, nil)
+	if !errors.Is(err, forge.ErrEvidenceIncomplete) {
+		t.Fatalf("err = %v, want ErrEvidenceIncomplete", err)
+	}
+}
+
+// TestCIEvidenceUsesNewestStatusAcrossContextCase covers case-insensitive grouping.
+func TestCIEvidenceUsesNewestStatusAcrossContextCase(t *testing.T) {
+	evidence, err := CIEvidence([]forge.Status{
+		{ID: 1, Context: "CI/Lint", State: "failure", CreatedAt: timeFixture},
+		{ID: 2, Context: "ci/lint", State: "success", CreatedAt: timeLater},
+	}, nil, strings.Repeat("a", 40))
+	if err != nil {
+		t.Fatalf("CIEvidence returned an error: %v", err)
+	}
+	if len(evidence.Blocked) != 0 {
+		t.Fatalf("stale failure stayed blocked: %+v", evidence.Blocked)
+	}
+	found := false
+	for _, name := range evidence.Positive {
+		if name == "ci/lint" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("newest success is not positive: %+v", evidence.Positive)
 	}
 }

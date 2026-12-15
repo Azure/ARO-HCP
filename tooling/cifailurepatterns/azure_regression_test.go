@@ -821,3 +821,54 @@ ERROR CODE: DeadlineExceeded
 		t.Fatalf("expected control-plane version to be normalized, got=%q", gotVersion)
 	}
 }
+
+func TestInvalidTemplateDeploymentRetainsLeafCauses(t *testing.T) {
+	t.Parallel()
+
+	var previousKey string
+	for _, cause := range []struct {
+		code    string
+		message string
+	}{
+		{"QuotaExceeded", "Compute cores quota exceeded for the requested family"},
+		{"AuthorizationFailed", "permission denied for virtual machine deployment"},
+	} {
+		var causeKey string
+		for _, deployment := range []string{"deployment-one", "deployment-two"} {
+			raw := fmt.Sprintf(`GET https://management.example.test/providers/Microsoft.Compute/virtualMachines/%s
+ERROR CODE: InvalidTemplateDeployment
+{"error":{"code":"InvalidTemplateDeployment","message":"validation failed for %s","details":[{"code":%q,"message":%q}]}}`,
+				deployment, deployment, cause.code, cause.message)
+			findings := Extract(Input{Text: raw, Source: "e2e"})
+			if len(findings) != 1 {
+				t.Fatalf("deployment wrapper changed finding cardinality: %+v", findings)
+			}
+			got := findings[0]
+			if got.OuterCode != "InvalidTemplateDeployment" || got.DetailCode != cause.code ||
+				got.Provider != "Microsoft.Compute" || !strings.Contains(got.Canonical, cause.message) {
+				t.Fatalf("aggregate deployment wrapper hid its leaf cause: %+v", got)
+			}
+			if causeKey != "" && causeKey != got.Key {
+				t.Fatalf("deployment identity fragmented the same leaf cause: %+v", got)
+			}
+			causeKey = got.Key
+		}
+		if causeKey == previousKey {
+			t.Fatal("quota and authorization failures merged under the deployment wrapper")
+		}
+		previousKey = causeKey
+	}
+}
+
+func TestInvalidTemplateDeploymentMissingLeafRemainsConservative(t *testing.T) {
+	t.Parallel()
+
+	raw := `GET https://management.example.test/providers/Microsoft.Compute/virtualMachines/example
+ERROR CODE: InvalidTemplateDeployment
+{"error":{"code":"InvalidTemplateDeployment"}}`
+	got := Extract(Input{Text: raw})[0]
+	if got.OuterCode != "InvalidTemplateDeployment" || got.Provider != "Microsoft.Compute" ||
+		got.DetailCode != "" || strings.Contains(got.Canonical, "detail message") {
+		t.Fatalf("missing deployment detail was fabricated: %+v", got)
+	}
+}

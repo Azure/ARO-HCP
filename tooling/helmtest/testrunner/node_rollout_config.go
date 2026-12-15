@@ -67,15 +67,16 @@ const (
 // test to surface it for review, which is the safer default.
 var flagCategories = map[string]flagEffect{
 	// Safe: only affect operator-level behavior, no node impact
-	"--enable-conversion-webhook":         flagSafe,
-	"--managed-service":                   flagSafe,
-	"--aro-hcp-key-vault-users-client-id": flagSafe,
-	"--platform-monitoring":               flagSafe,
-	"--enable-size-tagging":               flagSafe,
-	"--limit-crd-install":                 flagSafe,
-	"--hypershift-image":                  flagSafe,
-	"--install-scope":                     flagSafe, // phase selector (crds vs resources), does not affect node config
-	"--disable-capi-migration":            flagSafe,
+	"--enable-conversion-webhook":              flagSafe,
+	"--managed-service":                        flagSafe,
+	"--aro-hcp-key-vault-users-client-id":      flagSafe,
+	"--platform-monitoring":                    flagSafe,
+	"--enable-size-tagging":                    flagSafe,
+	"--limit-crd-install":                      flagSafe,
+	"--hypershift-image":                       flagSafe,
+	"--install-scope":                          flagSafe, // phase selector (crds vs resources), does not affect node config
+	"--disable-capi-migration":                 flagSafe,
+	"--control-plane-release-pull-secret-name": flagSafe, // names the operator-side Secret used for control plane release image lookups, never for data plane content
 
 	// Node-affecting: tracked in dedicated NodeRolloutConfig fields
 	"--registry-overrides": flagNodeAffecting,

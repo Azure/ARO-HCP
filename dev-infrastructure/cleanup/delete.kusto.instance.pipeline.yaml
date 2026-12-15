@@ -44,6 +44,8 @@ resourceGroups:
   - name: delete-kusto-instance
     action: Shell
     command: ./delete.kusto.instance.sh
+    # Package only this directory; without workingDir the step ships the whole repository.
+    workingDir: .
     variables:
     - name: RESOURCE_GROUP
       configRef: kusto.rg

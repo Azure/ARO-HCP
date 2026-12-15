@@ -1,0 +1,9 @@
+// Warning list: environment buckets of the duration chart with fewer than 5 runs (their statistic rests on very few runs).
+let pick = (a: real, p50: real, p90: real, p95: real) { case(_stat == "AVG", a, _stat == "P90", p90, _stat == "P95", p95, p50) };
+_jobDur
+| summarize Runs = count(), a = avg(durM), percentiles(durM, 50, 90, 95) by bucket, env
+| where Runs < 5
+| extend v = pick(a, percentile_durM_50, percentile_durM_90, percentile_durM_95)
+| project ["Date (UTC)"] = bucket, Environment = env, Runs, ["Selected statistic (min)"] = round(v, 1)
+| order by ["Date (UTC)"] desc, Environment asc
+| take 500

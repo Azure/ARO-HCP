@@ -30,7 +30,7 @@ import (
 func TestMetricsTrackAcceptanceAndLiveCacheSize(t *testing.T) {
 	w := newTestWriter(t)
 	now := time.Now()
-	w.batches.now = func() time.Time { return now }
+	w.now = func() time.Time { return now }
 	registry := prometheus.NewRegistry()
 	w.RegisterMetrics(registry)
 	_, err := w.reconcile(testContext(t, w), testJobURI)

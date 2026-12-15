@@ -1,0 +1,11 @@
+// Top 20 failing tests/steps by weighted impact (same token budget and ranking as the "Where to start" table), in weighted failed runs.
+// testKey is numeric on purpose: an extra string column makes the chart treat it as a series and draw thin, misaligned bars.
+// Long names are shortened in the middle (the distinguishing part, e.g. a version, is usually at the end).
+_failItems
+| summarize Weighted = sum(w), FailedRuns = count() by testKey, source, testId, testName
+| order by Weighted desc, FailedRuns desc, testName asc, testKey asc
+| take 20
+| project
+    ["Test / step"] = strcat(iff(isempty(testName), testId, iff(strlen(testName) > 100, strcat(substring(testName, 0, 45), " … ", substring(testName, strlen(testName) - 50, 50)), testName)), " (", source, ")"),
+    ["Weighted failed runs"] = round(Weighted, 1),
+    testKey = tolong(testKey)

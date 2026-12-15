@@ -42,6 +42,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/fleetapihelpers"
 	"github.com/Azure/ARO-HCP/internal/apitesting/coreapitesting"
 	"github.com/Azure/ARO-HCP/internal/azure"
+	"github.com/Azure/ARO-HCP/internal/cpoutofband"
 )
 
 const (
@@ -211,7 +212,7 @@ func TestWithImmutableAttributes(t *testing.T) {
 			require.NoError(t, arohcpv1alpha1.MarshalCluster(tc.want, &buf))
 			want := buf.String()
 			cluster := coreapitesting.ClusterTestCase(t, tc.cluster)
-			csVersionID, err := clusterCSVersionID(spcWithDesiredVersionFromHCPCluster(cluster), cluster)
+			csVersionID, err := clusterCSVersionID(spcWithDesiredVersionFromHCPCluster(cluster), cluster, nil)
 			require.NoError(t, err)
 			builder, azureBuilder, err := withImmutableAttributes(
 				ocmClusterDefaults(coreapitesting.TestLocation),
@@ -385,6 +386,69 @@ func getBaseCSNodePoolBuilder() *arohcpv1alpha1.NodePoolBuilder {
 		AutoRepair(false)
 }
 
+func TestClusterCSVersionIDOutOfBand(t *testing.T) {
+	const (
+		channelGroup     = "fast"
+		customerVersion  = "4.19.5"
+		outOfBandVersion = "4.19.99"
+		bestVersion      = "4.19.120"
+		// Any valid digest-pinned reference; the release image is not consulted here.
+		oobImage = "quay.io/openshift-release-dev/ocp-release-priv@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	)
+
+	cluster := &coreapi.Cluster{}
+	cluster.CustomerProperties.Version = coreapi.VersionProfile{ID: customerVersion, ChannelGroup: channelGroup}
+
+	t.Run("out-of-band desired version is replaced by the channel best", func(t *testing.T) {
+		cpoutofband.ConfigureControlPlaneVersions(map[string]string{outOfBandVersion: oobImage})
+		t.Cleanup(func() { cpoutofband.ConfigureControlPlaneVersions(nil) })
+
+		got, err := clusterCSVersionID(spcWithDesiredVersion(outOfBandVersion), cluster, ptr.To(semver.MustParse(bestVersion)))
+		require.NoError(t, err)
+		// Cluster Service must receive the channel's best exact version (the one
+		// the cluster would run without the pin), never the out-of-band pinned
+		// version it would reject.
+		assert.Equal(t, NewOpenShiftVersionXYZ(bestVersion, channelGroup), got)
+		assert.NotEqual(t, NewOpenShiftVersionXYZ(outOfBandVersion, channelGroup), got)
+	})
+
+	t.Run("out-of-band desired version with unresolved best errors", func(t *testing.T) {
+		cpoutofband.ConfigureControlPlaneVersions(map[string]string{outOfBandVersion: oobImage})
+		t.Cleanup(func() { cpoutofband.ConfigureControlPlaneVersions(nil) })
+
+		_, err := clusterCSVersionID(spcWithDesiredVersion(outOfBandVersion), cluster, nil)
+		require.Error(t, err, "an out-of-band pinned cluster must not be created without a resolved channel best")
+	})
+
+	t.Run("non-out-of-band desired version is sent as-is", func(t *testing.T) {
+		cpoutofband.ConfigureControlPlaneVersions(map[string]string{outOfBandVersion: oobImage})
+		t.Cleanup(func() { cpoutofband.ConfigureControlPlaneVersions(nil) })
+
+		const desired = "4.19.10"
+		got, err := clusterCSVersionID(spcWithDesiredVersion(desired), cluster, nil)
+		require.NoError(t, err)
+		// Not pinned to an out-of-band version: Cluster Service gets the resolved
+		// desired version; the channel best is not consulted.
+		assert.Equal(t, NewOpenShiftVersionXYZ(desired, channelGroup), got)
+	})
+
+	t.Run("out-of-band desired version on a nightly cluster is replaced by the exact nightly set on it", func(t *testing.T) {
+		cpoutofband.ConfigureControlPlaneVersions(map[string]string{outOfBandVersion: oobImage})
+		t.Cleanup(func() { cpoutofband.ConfigureControlPlaneVersions(nil) })
+
+		const nightly = "4.19.0-0.nightly-2026-11-20-123456"
+		nightlyCluster := &coreapi.Cluster{}
+		nightlyCluster.CustomerProperties.Version = coreapi.VersionProfile{ID: customerVersion, ChannelGroup: "nightly"}
+
+		got, err := clusterCSVersionID(spcWithDesiredVersion(outOfBandVersion), nightlyCluster, ptr.To(semver.MustParse(nightly)))
+		require.NoError(t, err)
+		// A nightly cluster is told the exact nightly build set on it (there is
+		// no channel best for nightly), never the out-of-band pinned version.
+		assert.Equal(t, NewOpenShiftVersionXYZ(nightly, "nightly"), got)
+		assert.NotEqual(t, NewOpenShiftVersionXYZ(outOfBandVersion, "nightly"), got)
+	})
+}
+
 func TestBuildCSNodePool(t *testing.T) {
 	resourceID := testResourceID(t)
 	testCases := []struct {
@@ -527,6 +591,41 @@ func TestBuildCSNodePool(t *testing.T) {
 			assert.Equalf(t, expected, generatedCSNodePool, "BuildCSNodePool(%v, %v)", resourceID, expected)
 		})
 	}
+}
+
+func TestBuildCSNodePoolMarketplaceImage(t *testing.T) {
+	ctx := context.Background()
+	marketplaceImage := &coreapi.MarketplaceImage{
+		Publisher: "azureopenshift",
+		Offer:     "aro4",
+		SKU:       "aro_5-0_x64_gen2",
+		Version:   "10.2.20260423",
+	}
+	nodePool := getHCPNodePoolResource(func(np *coreapi.NodePool) {
+		np.ServiceProviderProperties.MarketplaceImage = marketplaceImage
+	})
+
+	t.Run("create carries all four image fields", func(t *testing.T) {
+		builder, err := BuildCSNodePool(ctx, nodePool, false)
+		require.NoError(t, err)
+		built, err := builder.Build()
+		require.NoError(t, err)
+		require.NotNil(t, built.AzureNodePool())
+		image := built.AzureNodePool().Image()
+		require.NotNil(t, image)
+		assert.Equal(t, marketplaceImage.Publisher, image.Publisher())
+		assert.Equal(t, marketplaceImage.Offer, image.Offer())
+		assert.Equal(t, marketplaceImage.SKU, image.SKU())
+		assert.Equal(t, marketplaceImage.Version, image.Version())
+	})
+
+	t.Run("update omits the image even when the override is populated", func(t *testing.T) {
+		builder, err := BuildCSNodePool(ctx, nodePool, true)
+		require.NoError(t, err)
+		built, err := builder.Build()
+		require.NoError(t, err)
+		assert.Nil(t, built.AzureNodePool())
+	})
 }
 
 func externalAuthResource(opts ...func(*coreapi.ExternalAuth)) *coreapi.ExternalAuth {
@@ -1612,7 +1711,7 @@ func TestBuildCSCluster(t *testing.T) {
 			}
 
 			// Build actual CS cluster
-			actualClusterBuilder, err := BuildCSCluster(resourceID, coreapitesting.TestTenantID, cluster, tc.requiredProperties, tc.oldClusterServiceCluster, serviceProviderCluster)
+			actualClusterBuilder, err := BuildCSCluster(resourceID, coreapitesting.TestTenantID, cluster, tc.requiredProperties, tc.oldClusterServiceCluster, serviceProviderCluster, nil)
 
 			if tc.expectedError != "" {
 				require.Error(t, err)
@@ -1681,7 +1780,7 @@ func TestClusterCSVersionID(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := clusterCSVersionID(tc.spc, tc.cluster)
+			got, err := clusterCSVersionID(tc.spc, tc.cluster, nil)
 			if tc.wantError != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantError)

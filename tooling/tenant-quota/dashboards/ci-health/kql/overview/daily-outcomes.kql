@@ -1,0 +1,16 @@
+// Daily outcome volume (always daily, independent of _granularity). Days without runs are filled with zeros.
+let _from = max_of(_startTime, datetime({{DATA_FLOOR}}));
+let days = range Day from startofday(_from) to startofday(_endTime - 1tick) step 1d | project Day;
+let counts = _runs
+    | summarize Success = countif(lane == "success"), Provision = countif(lane == "provision"), Upgrade = countif(lane == "upgrade"), E2E = countif(lane == "e2e"), Obs = countif(lane == "observability"), Other = countif(lane == "other")
+        by Day = startofday(startedAt);
+days
+| join kind=leftouter counts on Day
+| project Day,
+    ["Success"] = coalesce(Success, 0),
+    ["rp-provision failure"] = coalesce(Provision, 0),
+    ["rp-upgrade failure"] = coalesce(Upgrade, 0),
+    ["E2E failure"] = coalesce(E2E, 0),
+    ["observability failure"] = coalesce(Obs, 0),
+    ["Other failure"] = coalesce(Other, 0)
+| order by Day asc

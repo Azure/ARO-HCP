@@ -1,0 +1,177 @@
+{
+  "tiles": [
+    {
+      "id": "summary",
+      "title": "Summary (current filters)",
+      "visualType": "multistat",
+      "layout": {
+        "x": 12,
+        "y": 0,
+        "width": 12,
+        "height": 6
+      },
+      "visualOptions": {
+        "multiStat__valueColumn": "Value",
+        "multiStat__labelColumn": "Metric",
+        "multiStat__displayOrientation": "horizontal",
+        "multiStat__textSize": "auto",
+        "multiStat__slot": {
+          "width": 4,
+          "height": 1
+        }
+      }
+    },
+    {
+      "id": "chart-env",
+      "title": "Job duration by environment, selected statistic (minutes)",
+      "visualType": "line",
+      "layout": {
+        "x": 0,
+        "y": 6,
+        "width": 24,
+        "height": 10
+      },
+      "visualOptions": {
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Duration (min)"
+        ],
+        "seriesColumns": [
+          "Environment"
+        ]
+      }
+    },
+    {
+      "id": "low-samples",
+      "title": "Warning: environment buckets with fewer than 5 runs (the statistic is unreliable)",
+      "visualType": "table",
+      "layout": {
+        "x": 0,
+        "y": 16,
+        "width": 24,
+        "height": 6
+      },
+      "visualOptions": {}
+    },
+    {
+      "id": "chart-phases",
+      "title": "Where the time goes: median minutes per phase",
+      "visualType": "stackedcolumn",
+      "layout": {
+        "x": 0,
+        "y": 22,
+        "width": 12,
+        "height": 10
+      },
+      "visualOptions": {
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Before provision",
+          "Provision",
+          "Gap before e2e",
+          "E2E tests",
+          "Upgrade steps",
+          "After last test"
+        ]
+      }
+    },
+    {
+      "id": "histogram",
+      "title": "Run duration distribution (15-minute bins; follows Run result and Job filters)",
+      "visualType": "stackedcolumn",
+      "layout": {
+        "x": 12,
+        "y": 22,
+        "width": 12,
+        "height": 10
+      },
+      "visualOptions": {
+        "xColumn": "Duration bin (min)",
+        "yColumns": [
+          "Runs"
+        ],
+        "seriesColumns": [
+          "Series"
+        ]
+      }
+    },
+    {
+      "id": "jobs-table",
+      "title": "Jobs (right-click the Select cell > Cross-filter to open the detail below)",
+      "visualType": "table",
+      "layout": {
+        "x": 0,
+        "y": 32,
+        "width": 24,
+        "height": 12
+      },
+      "visualOptions": {},
+      "crossFilter": [
+        {
+          "column": "Select",
+          "parameter": "_selJob"
+        }
+      ]
+    },
+    {
+      "id": "detail-stats",
+      "title": "Selected job: AVG / P50 / P90 / P95 (minutes)",
+      "visualType": "line",
+      "layout": {
+        "x": 0,
+        "y": 44,
+        "width": 12,
+        "height": 9
+      },
+      "visualOptions": {
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Duration (min)"
+        ],
+        "seriesColumns": [
+          "Statistic"
+        ]
+      }
+    },
+    {
+      "id": "detail-phases",
+      "title": "Selected job: median minutes per phase",
+      "visualType": "stackedcolumn",
+      "layout": {
+        "x": 12,
+        "y": 44,
+        "width": 12,
+        "height": 9
+      },
+      "visualOptions": {
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Before provision",
+          "Provision",
+          "Gap before e2e",
+          "E2E tests",
+          "Upgrade steps",
+          "After last test"
+        ]
+      }
+    },
+    {
+      "id": "slowest-runs",
+      "title": "Slowest runs of the selection",
+      "visualType": "table",
+      "layout": {
+        "x": 0,
+        "y": 53,
+        "width": 24,
+        "height": 10
+      },
+      "visualOptions": {},
+      "renderLinks": [
+        {
+          "urlColumn": "prowUrl",
+          "displayColumn": "Prow run"
+        }
+      ]
+    }
+  ]
+}

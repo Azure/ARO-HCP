@@ -8,10 +8,11 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
-	automation "github.com/Azure/ARO-HCP/tooling/github"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
 // TestNativePublicationIntegrationCreatesAndReuses proves real content, readiness, attribution and idempotence.
@@ -99,9 +100,6 @@ func TestNativePublicationIntegrationRejectsUntrustedSources(t *testing.T) {
 		name, reason string
 		change       func(*nativeIntegrationFixture, *NativePublicationRequest)
 	}{
-		{name: "stale main", reason: "main moved", change: func(f *nativeIntegrationFixture, r *NativePublicationRequest) {
-			r.request.ExpectedBaseSHA = strings.Repeat("f", 40)
-		}},
 		{name: "stale source", reason: "stale head", change: func(f *nativeIntegrationFixture, r *NativePublicationRequest) {
 			r.request.SourcePRs[0].HeadSHA = strings.Repeat("f", 40)
 		}},
@@ -258,7 +256,7 @@ func TestNativePublicationIntegrationHolds(t *testing.T) {
 
 // TestNativePublicationIntegrationRaces rechecks mutable authorization and advertised refs at the write boundary.
 func TestNativePublicationIntegrationRaces(t *testing.T) {
-	for _, mode := range []string{"source moved", "main moved", "human hold added", "concurrent normal push"} {
+	for _, mode := range []string{"source moved", "main moved", "remote main missing", "human hold added", "concurrent normal push"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newNativeIntegrationFixture(t)
 			request := f.request("v1.1.0", "2", 1)
@@ -286,15 +284,28 @@ func TestNativePublicationIntegrationRaces(t *testing.T) {
 					f.pulls[1]["head"].(map[string]any)["sha"] = strings.Repeat("f", 40)
 				case "main moved":
 					f.remoteGit("update-ref", "refs/heads/main", competing)
+				case "remote main missing":
+					f.remoteGit("update-ref", "-d", "refs/heads/main")
 				case "human hold added":
 					f.setHold(1, "human")
 				}
 			}
-			_, err := f.publish(request)
-			if err == nil {
-				t.Fatal("race accepted")
+			result, err := f.publish(request)
+			switch mode {
+			case "main moved":
+				if err != nil || result["status"] != "deferred" {
+					t.Fatalf("stale candidate = %v, %v; want deferral", result, err)
+				}
+			case "remote main missing":
+				if err == nil || !strings.Contains(err.Error(), "remote main is missing") {
+					t.Fatalf("missing remote main = %v, %v; want an error", result, err)
+				}
+			default:
+				if err == nil {
+					t.Fatal("race accepted")
+				}
 			}
-			if mode == "concurrent normal push" && !errors.Is(err, automation.ErrIndeterminate) {
+			if mode == "concurrent normal push" && !errors.Is(err, githublib.ErrIndeterminate) {
 				t.Fatalf("push failure lost uncertainty: %v", err)
 			}
 			got := f.remoteGit("for-each-ref", "--format=%(objectname)", "refs/heads/"+f.branch)
@@ -351,7 +362,7 @@ func TestNativePublicationIntegrationReplacementConflicts(t *testing.T) {
 	}
 }
 
-// TestNativePublicationIntegrationUncertainMutations preserves exact interrupted publication state without automatic retry.
+// TestNativePublicationIntegrationUncertainMutations preserves interrupted state after bounded create retries or a single metadata write.
 func TestNativePublicationIntegrationUncertainMutations(t *testing.T) {
 	for _, mutation := range []string{"POST pulls", "POST issues/100/labels", "PATCH pulls/100"} {
 		t.Run(mutation, func(t *testing.T) {
@@ -364,17 +375,18 @@ func TestNativePublicationIntegrationUncertainMutations(t *testing.T) {
 			f.writes = nil
 			f.failWrite = mutation
 			_, err := f.publish(request)
-			if !errors.Is(err, automation.ErrIndeterminate) {
+			if !errors.Is(err, githublib.ErrIndeterminate) {
 				t.Fatalf("uncertainty lost: %v", err)
 			}
-			attempts := 0
-			for _, write := range f.writes {
-				if write == mutation {
-					attempts++
-				}
+			wantWrites := []string{mutation}
+			switch mutation {
+			case "POST pulls":
+				wantWrites = []string{mutation, mutation, mutation}
+			case "POST issues/100/labels":
+				wantWrites = []string{"POST pulls", mutation}
 			}
-			if attempts != 1 || f.writes[len(f.writes)-1] != mutation {
-				t.Fatalf("uncertain mutation retried or followed by another write: %v", f.writes)
+			if !slices.Equal(f.writes, wantWrites) {
+				t.Fatalf("writes = %v; want %v", f.writes, wantWrites)
 			}
 			orphan := f.remoteGit("rev-parse", "refs/heads/"+f.branch)
 			f.failWrite = ""
@@ -436,7 +448,7 @@ func TestNativePublicationIntegrationMergedSuccession(t *testing.T) {
 			orphan := ""
 			if mode == "interrupted next release" {
 				f.failWrite = "POST pulls"
-				if _, err := f.publish(request); !errors.Is(err, automation.ErrIndeterminate) {
+				if _, err := f.publish(request); !errors.Is(err, githublib.ErrIndeterminate) {
 					t.Fatalf("expected uncertain create: %v", err)
 				}
 				orphan = f.remoteGit("rev-parse", "refs/heads/"+f.branch)
@@ -466,7 +478,7 @@ func TestNativePublicationIntegrationRejectsInexactOrphans(t *testing.T) {
 			f := newNativeIntegrationFixture(t)
 			request := f.request("v1.1.0", "2", 1)
 			f.failWrite = "POST pulls"
-			if _, err := f.publish(request); !errors.Is(err, automation.ErrIndeterminate) {
+			if _, err := f.publish(request); !errors.Is(err, githublib.ErrIndeterminate) {
 				t.Fatalf("expected interrupted publication: %v", err)
 			}
 			orphan := f.remoteGit("rev-parse", "refs/heads/"+f.branch)
@@ -649,7 +661,7 @@ func TestNativePublicationIntegrationClosedAfterRecheck(t *testing.T) {
 		pull["state"] = "closed"
 	}
 	_, err := f.publish(request)
-	if !closed || !errors.Is(err, automation.ErrConflict) {
+	if !closed || !errors.Is(err, githublib.ErrConflict) {
 		t.Fatalf("closure did not fail with shared identity conflict: closed=%t err=%v", closed, err)
 	}
 	if len(f.writes) != 0 || len(f.pulls) != pullCount || pull["state"] != "closed" || pull["title"] != title || pull["body"] != body || pull["draft"] != draft {

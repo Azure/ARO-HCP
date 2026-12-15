@@ -7,7 +7,7 @@ clouds:
           # E2E
           e2e:
             regionTest:
-              prowJobName: branch-ci-Azure-ARO-HCP-main-e2e-integration-e2e-parallel-all
+              prowJobName: branch-ci-Azure-ARO-HCP-main-e2e-integration-e2e-parallel
           # RP Frontend
           frontend:
             audit:
@@ -124,7 +124,7 @@ clouds:
           # E2E
           e2e:
             regionTest:
-              prowJobName: branch-ci-Azure-ARO-HCP-main-e2e-stage-e2e-parallel-all
+              prowJobName: branch-ci-Azure-ARO-HCP-main-e2e-stage-e2e-parallel
           # Cluster Service
           clustersService:
             deployDebugJobs: true
@@ -166,9 +166,10 @@ clouds:
           eastus2euap:
             e2e:
               regionTest:
-                # Canary: eastus2euap is pinned to the Test-Tenant sub, the only
-                # PROD sub onboarded into the canary program.
-                allowedSubscriptions: "ARO HCP E2E"
+                # Canary: eastus2euap gates on a dedicated job that selects the
+                # Test-Tenant pool (consumer=aro-hcp-prod-canary), the only PROD
+                # sub onboarded into the canary program.
+                prowJobName: branch-ci-Azure-ARO-HCP-main-e2e-prod-e2e-parallel-canary
             kusto:
               location: "eastus2"
             # Canary/EUAP replica: keep its regional data endpoint disabled so it

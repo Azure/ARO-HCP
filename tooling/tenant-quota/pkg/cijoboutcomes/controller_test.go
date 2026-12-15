@@ -102,7 +102,7 @@ func TestDiscoveryPagesEnqueueUnconditionally(t *testing.T) {
 	require.NoError(t, err)
 	pages := 0
 	w.jobCursor = func(context.Context, GCSJob) (string, error) { return string(testBuildID), nil }
-	w.batches.put(discoveryTag(testJobURI), struct{}{})
+	w.batches.Put(discoveryTag(testJobURI), struct{}{})
 	w.client.Transport = ingestionTransport(func(r *http.Request) (*http.Response, error) {
 		pages++
 		body := fmt.Sprintf(`{"prefixes":[%q],"nextPageToken":"next"}`, job.Prefix+string(testBuildID)+"/")
@@ -161,7 +161,7 @@ func TestDiscoveryWorkerRetriesAcceptanceUntilLiveRowVisible(t *testing.T) {
 	queue := &discoveryDelayQueue{TypedRateLimitingInterface: w.discoveryQueue}
 	w.discoveryQueue = queue
 	now := time.Now()
-	w.batches.now = func() time.Time { return now }
+	w.now = func() time.Time { return now }
 	checks, submissions := 0, 0
 	visible := false
 	w.discoveredExists = func(context.Context, JobURI) (bool, error) {
@@ -180,8 +180,8 @@ func TestDiscoveryWorkerRetriesAcceptanceUntilLiveRowVisible(t *testing.T) {
 	}{
 		{checks: 1, submissions: 1, delayed: true},
 		{advance: time.Minute, checks: 1, submissions: 1, delayed: true},
-		{advance: w.batches.ttl, checks: 2, submissions: 2, delayed: true},
-		{advance: w.batches.ttl, visible: true, checks: 3, submissions: 2},
+		{advance: w.config.CIJobOutcomes.GetCacheTTL(), checks: 2, submissions: 2, delayed: true},
+		{advance: w.config.CIJobOutcomes.GetCacheTTL(), visible: true, checks: 3, submissions: 2},
 		{visible: true, checks: 4, submissions: 2},
 	} {
 		now = now.Add(step.advance)
@@ -196,7 +196,7 @@ func TestDiscoveryWorkerRetriesAcceptanceUntilLiveRowVisible(t *testing.T) {
 			require.Equal(t, []time.Duration{15 * time.Minute}, queue.delays)
 		} else {
 			require.Empty(t, queue.delays, "a live discovery row must stop the retry chain")
-			require.Zero(t, w.batches.size(), "live rows must not enter the acceptance cache")
+			require.Zero(t, w.batches.Size(), "live rows must not enter the acceptance cache")
 		}
 	}
 }

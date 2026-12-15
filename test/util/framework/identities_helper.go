@@ -287,7 +287,7 @@ func (tc *perItOrDescribeTestContext) AssignIdentityContainers(ctx context.Conte
 	startTime := time.Now()
 	defer func() {
 		finishTime := time.Now()
-		tc.RecordTestStep(fmt.Sprintf("Assign %d identity containers", count), startTime, finishTime)
+		tc.RecordTestStepID(StepIDAssignIdentities, fmt.Sprintf("Assign %d identity containers", count), startTime, finishTime)
 	}()
 
 	if containers := strings.Fields(os.Getenv(mipool.AssignedMIContainersEnvvar)); len(containers) > 0 {
@@ -392,7 +392,7 @@ func (tc *perItOrDescribeTestContext) getLeasedIdentities() (LeasedIdentityPool,
 	startTime := time.Now()
 	defer func() {
 		finishTime := time.Now()
-		tc.RecordTestStep("Lease identity container", startTime, finishTime)
+		tc.RecordTestStepID(StepIDLeaseIdentity, "Lease identity container", startTime, finishTime)
 	}()
 
 	tc.contextLock.RLock()
@@ -463,7 +463,7 @@ func (tc *perItOrDescribeTestContext) NextLeasedIdentityPool() (LeasedIdentityPo
 func (tc *perItOrDescribeTestContext) DeleteUserAssignedIdentities(ctx context.Context, resourceGroup string, identityNames []string) error {
 	startTime := time.Now()
 	defer func() {
-		tc.RecordTestStep(fmt.Sprintf("Delete %d user-assigned identities in resource group %s", len(identityNames), resourceGroup), startTime, time.Now())
+		tc.RecordTestStepID(StepIDDeleteIdentities, fmt.Sprintf("Delete %d user-assigned identities in resource group %s", len(identityNames), resourceGroup), startTime, time.Now())
 	}()
 
 	// The env var lists every container in the pool, so this also rejects containers
@@ -538,7 +538,7 @@ func (tc *perItOrDescribeTestContext) releaseLeasedIdentities(ctx context.Contex
 	startTime := time.Now()
 	defer func() {
 		finishTime := time.Now()
-		tc.RecordTestStep("Release leased identities", startTime, finishTime)
+		tc.RecordTestStepID(StepIDReleaseIdentities, "Release leased identities", startTime, finishTime)
 	}()
 
 	tc.contextLock.RLock()

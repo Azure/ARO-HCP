@@ -17,7 +17,7 @@ import (
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/model"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
-	automation "github.com/Azure/ARO-HCP/tooling/github"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
 // NativeActionRequest binds one of four guarded actions to an exact PR head.
@@ -221,14 +221,14 @@ func (p *NativePublisher) nativeActionComment(ctx context.Context, request *Nati
 }
 
 // NativeRobotMarker recognizes only exact robot-authored durable markers.
-func nativeRobotMarker(comments []automation.Comment, marker string) bool {
-	return slices.ContainsFunc(comments, func(comment automation.Comment) bool {
+func nativeRobotMarker(comments []githublib.Comment, marker string) bool {
+	return slices.ContainsFunc(comments, func(comment githublib.Comment) bool {
 		return comment.Author == nativePublicationRobot && strings.Contains(comment.Body, marker)
 	})
 }
 
 // NativeRecoveryComment licenses a single evidenced retry on a non-pending current head.
-func nativeRecoveryComment(comments []automation.Comment, ci model.CIEvidence, head, evidence string, held bool) (string, error) {
+func nativeRecoveryComment(comments []githublib.Comment, ci model.CIEvidence, head, evidence string, held bool) (string, error) {
 	failed := make(map[string]bool, len(ci.Blocked))
 	for _, check := range ci.Blocked {
 		if check.URL != "" {

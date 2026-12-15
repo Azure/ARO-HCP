@@ -234,6 +234,39 @@ func (c *Client) comments(ctx context.Context, number int) ([]*gh.IssueComment, 
 	return items, nil
 }
 
+// ClosePullRequest closes the selected proposal after revalidating its identity.
+func (c *Client) ClosePullRequest(ctx context.Context, expected PullRequest, marker string) error {
+	if expected.Number <= 0 {
+		return fmt.Errorf("invalid pull request number")
+	}
+	if c.actor == "" {
+		return fmt.Errorf("closing a proposal requires a bound actor")
+	}
+	if marker == "" {
+		return fmt.Errorf("closing a proposal requires an ownership marker")
+	}
+	if expected.Author != c.actor {
+		return fmt.Errorf("proposal author differs: %w", ErrConflict)
+	}
+	p, err := c.PullRequest(ctx, expected.Number)
+	if err != nil {
+		return err
+	}
+	if p.Author != c.actor || p.Author != expected.Author ||
+		p.HeadRepo != expected.HeadRepo || p.HeadRef != expected.HeadRef || p.HeadSHA != expected.HeadSHA ||
+		p.BaseRepo != expected.BaseRepo || p.BaseRef != expected.BaseRef || !hasMarker(p.Body, marker) {
+		return fmt.Errorf("proposal identity changed: %w", ErrConflict)
+	}
+	if p.State == "closed" {
+		return nil
+	}
+	state := "closed"
+	if _, _, err := c.writer.PullRequests.Edit(ctx, c.owner, c.repo, expected.Number, &gh.PullRequest{State: &state}); err != nil {
+		return fmt.Errorf("close pull request %d: %w", expected.Number, err)
+	}
+	return nil
+}
+
 // Snapshot collects every evidence page, retains commit attribution and rechecks identity after collection.
 func (c *Client) Snapshot(ctx context.Context, number int, expectedHead string) (Snapshot, error) {
 	p, err := c.boundPull(ctx, number, expectedHead)
@@ -263,12 +296,15 @@ func (c *Client) Snapshot(ctx context.Context, number int, expectedHead string) 
 		return Snapshot{}, ErrEvidenceIncomplete
 	}
 	s.CommitDetails = commits
+	if committer := commits[len(commits)-1].GetCommit().GetCommitter(); committer != nil && committer.Date != nil {
+		s.CommitTime = committer.Date.UTC()
+	}
 	comments, err := c.comments(ctx, number)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	for _, v := range comments {
-		s.Comments = append(s.Comments, Comment{ID: int(v.GetID()), Author: v.GetUser().GetLogin(), Body: v.GetBody(), CreatedAt: timestamp(v.CreatedAt), UpdatedAt: timestamp(v.UpdatedAt)})
+		s.Comments = append(s.Comments, Comment{ID: v.GetID(), Author: v.GetUser().GetLogin(), Body: v.GetBody(), CreatedAt: timestamp(v.CreatedAt), UpdatedAt: timestamp(v.UpdatedAt)})
 	}
 	events, err := paginate(func(o *gh.ListOptions) ([]*gh.IssueEvent, *gh.Response, error) {
 		return c.api.Issues.ListIssueEvents(ctx, c.owner, c.repo, number, o)
@@ -282,19 +318,27 @@ func (c *Client) Snapshot(ctx context.Context, number int, expectedHead string) 
 			return Snapshot{}, ErrEvidenceIncomplete
 		}
 		seen[v.GetID()] = true
+		if v.GetEvent() == "head_ref_force_pushed" {
+			push, err := headPush(v)
+			if err != nil {
+				return Snapshot{}, err
+			}
+			s.HeadPushes = append(s.HeadPushes, push)
+			continue
+		}
 		if v.GetEvent() != "labeled" && v.GetEvent() != "unlabeled" {
 			continue
 		}
 		if v.Label == nil || v.GetLabel().GetName() == "" {
 			return Snapshot{}, ErrEvidenceIncomplete
 		}
-		if v.GetLabel().GetName() != "do-not-merge/hold" {
+		if v.GetLabel().GetName() != HoldLabel {
 			continue
 		}
 		if v.GetActor().GetLogin() == "" || v.CreatedAt == nil {
 			return Snapshot{}, ErrEvidenceIncomplete
 		}
-		s.HoldEvents = append(s.HoldEvents, HoldEvent{ID: int(v.GetID()), Event: v.GetEvent(), Actor: v.GetActor().GetLogin(), CreatedAt: timestamp(v.CreatedAt)})
+		s.HoldEvents = append(s.HoldEvents, HoldEvent{ID: v.GetID(), Event: v.GetEvent(), Actor: v.GetActor().GetLogin(), CreatedAt: timestamp(v.CreatedAt)})
 	}
 	ci, err := c.CI(ctx, expectedHead)
 	if err != nil {
@@ -310,6 +354,14 @@ func (c *Client) Snapshot(ctx context.Context, number int, expectedHead string) 
 	}
 	s.Pull = latest
 	return s, nil
+}
+
+// headPush converts a head force-push event, which must name its actor, time and resulting commit.
+func headPush(event *gh.IssueEvent) (HeadPush, error) {
+	if event.GetActor().GetLogin() == "" || event.CreatedAt == nil || !shaPattern.MatchString(event.GetCommitID()) {
+		return HeadPush{}, fmt.Errorf("incomplete head force-push evidence: %w", ErrEvidenceIncomplete)
+	}
+	return HeadPush{ID: event.GetID(), Actor: event.GetActor().GetLogin(), SHA: event.GetCommitID(), CreatedAt: timestamp(event.CreatedAt)}, nil
 }
 
 // CI reads every status and latest-check page for a full commit SHA without collecting PR history.
@@ -330,7 +382,7 @@ func (c *Client) CI(ctx context.Context, head string) (CommitCI, error) {
 			return CommitCI{}, fmt.Errorf("invalid or duplicate commit status: %w", ErrEvidenceIncomplete)
 		}
 		seen[v.GetID()] = true
-		ci.Statuses = append(ci.Statuses, Status{ID: int(v.GetID()), Context: v.GetContext(), State: v.GetState(), CreatedAt: timestamp(v.CreatedAt), TargetURL: v.GetTargetURL()})
+		ci.Statuses = append(ci.Statuses, Status{ID: v.GetID(), Context: v.GetContext(), State: v.GetState(), CreatedAt: timestamp(v.CreatedAt), TargetURL: v.GetTargetURL()})
 	}
 	totalChecks := -1
 	checks, err := paginate(func(o *gh.ListOptions) ([]*gh.CheckRun, *gh.Response, error) {
@@ -360,7 +412,7 @@ func (c *Client) CI(ctx context.Context, head string) (CommitCI, error) {
 			return CommitCI{}, fmt.Errorf("invalid, foreign-head, or duplicate check run: %w", ErrEvidenceIncomplete)
 		}
 		seen[v.GetID()] = true
-		ci.Checks = append(ci.Checks, Check{ID: int(v.GetID()), Name: v.GetName(), HeadSHA: v.GetHeadSHA(), Status: v.GetStatus(), Conclusion: v.GetConclusion(), DetailsURL: v.GetDetailsURL()})
+		ci.Checks = append(ci.Checks, Check{ID: v.GetID(), Name: v.GetName(), HeadSHA: v.GetHeadSHA(), Status: v.GetStatus(), Conclusion: v.GetConclusion(), DetailsURL: v.GetDetailsURL()})
 	}
 	return ci, nil
 }

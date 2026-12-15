@@ -1,0 +1,45 @@
+// Full JUnit failure text of one failure of the selected run, one table row per line.
+// Shown failure: _failure when it belongs to the run, otherwise the first by phase (provision, e2e, observability, upgrade) then start time.
+// Long lines are wrapped at whitespace into rows of at most 200 characters (Line is empty on continuation rows).
+// Display cap: 100000 characters and 3000 lines, with an explicit marker.
+let maxChars = 100000;
+let maxLines = 3000;
+let sel = _failuresDay
+    | where buildId == _runId
+    | extend fid = strcat(buildId, "|", source, "|", testId, "|", substring(messageHash, 0, 12))
+    | extend order = case(source == "rp-provision", 0, source == "e2e", 1, source == "observability", 2, source == "rp-upgrade", 3, 4)
+    | extend at = coalesce(testStartedAt, runStartedAt);
+let firstFid = toscalar(sel | order by order asc, at asc, testId asc | take 1 | project fid);
+let chosen = coalesce(toscalar(sel | where fid == _failure | project fid | take 1), firstFid);
+let pick = sel | where fid == chosen | take 1;
+let b = toscalar(pick | project buildId);
+let s = toscalar(pick | project source);
+let t = toscalar(pick | project testId);
+let h = toscalar(pick | project messageHash);
+let meta = toscalar(pick | project strcat("▶ ", coalesce(testName, testId), "  |  ", source, "  |  ", jobName, "  |  ", format_datetime(at, "yyyy-MM-dd HH:mm:ss"), " UTC  |  run ", buildId));
+let m = ciTestResults
+    | where failed and buildId == b and source == s and testId == t
+    | extend mh = hash_sha256(message)
+    | where mh == h
+    | take 1
+    | project message = replace_string(message, "\r", "");
+let total = toscalar(m | project string_size(message));
+let allLines = m
+    | extend text = substring(message, 0, maxChars)
+    | extend lines = split(text, "\n")
+    | mv-expand with_itemindex = ln line = lines to typeof(string)
+    | where ln < maxLines
+    | extend line = replace_string(line, "\t", "    ")
+    | extend parts = extract_all(@"(.{1,200}(?:\s|$)|.{1,200})", line)
+    | extend parts = iff(array_length(parts) == 0, dynamic([""]), parts)
+    | mv-expand with_itemindex = pi part = parts to typeof(string)
+    | project ord = ln * 100000 + pi, Line = iff(pi == 0, tostring(ln + 1), ""), Text = part;
+let nLines = toscalar(m | project array_length(split(message, "\n")));
+let trunc = total > maxChars or nLines > maxLines;
+union
+    (print ord = -1, Line = "", Text = meta | where isnotempty(meta)),
+    (allLines),
+    (print ord = 1000000000, Line = "", Text = strcat("[truncated for display: first ", min_of(total, maxChars), " of ", total, " characters, at most ", maxLines, " lines; the complete message is in the Prow run artifacts]") | where trunc),
+    (print ord = -2, Line = "", Text = iff(isempty(_runId), "Select a run in the Runs table (right-click its Select cell > Cross-filter) to see its full JUnit text.", strcat("No failure text found for run ", _runId, " on the selected day.")) | where isempty(meta))
+| order by ord asc
+| project Line, Text

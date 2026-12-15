@@ -240,6 +240,25 @@ func instantiateNodePoolNSGBasedRequiredConnectivityValidationController(control
 	), nil
 }
 
+func registerAzureNodePoolDiskEncryptionSetValidationController() controllerconfig.ControllerRegistration {
+	return controllerconfig.ControllerRegistration{
+		Workers:     20,
+		Instantiate: controllerconfig.WithCacheSyncs(instantiateAzureNodePoolDiskEncryptionSetValidationController, true),
+	}
+}
+
+func instantiateAzureNodePoolDiskEncryptionSetValidationController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
+	_, serviceProviderNodePoolLister := controllerContext.BackendInformers.ServiceProviderNodePools()
+	return nodepoolvalidation.NewNamedNodePoolValidationController(
+		nodepoolvalidation.NodePoolValidationAzureNodePoolDiskEncryptionSetValidationControllerName,
+		validationutils.NewAzureNodePoolDiskEncryptionSetValidation(controllerContext.SMIClientBuilder),
+		controllerContext.ResourcesDBClient,
+		serviceProviderNodePoolLister,
+		controllerContext.BackendInformers,
+		controllerContext.UnionKubeApplierInformers,
+	), nil
+}
+
 func registerAzureNodePoolDiskEncryptionSetPermissionsValidationController() controllerconfig.ControllerRegistration {
 	return controllerconfig.ControllerRegistration{
 		Workers:     20,
@@ -256,6 +275,25 @@ func instantiateAzureNodePoolDiskEncryptionSetPermissionsValidationController(co
 			controllerContext.MIDataplaneBasedIdentityAccessTokenRetrieverBuilder,
 			controllerContext.CloudEnvironment.CheckAccessV2Scope(),
 		),
+		controllerContext.ResourcesDBClient,
+		serviceProviderNodePoolLister,
+		controllerContext.BackendInformers,
+		controllerContext.UnionKubeApplierInformers,
+	), nil
+}
+
+func registerAzureNodePoolPremiumOSDiskValidationController() controllerconfig.ControllerRegistration {
+	return controllerconfig.ControllerRegistration{
+		Workers:     20,
+		Instantiate: controllerconfig.WithCacheSyncs(instantiateAzureNodePoolPremiumOSDiskValidationController, true),
+	}
+}
+
+func instantiateAzureNodePoolPremiumOSDiskValidationController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
+	_, serviceProviderNodePoolLister := controllerContext.BackendInformers.ServiceProviderNodePools()
+	return nodepoolvalidation.NewNamedNodePoolValidationController(
+		nodepoolvalidation.NodePoolValidationAzureNodePoolPremiumOSDiskValidationControllerName,
+		validationutils.NewAzureNodePoolPremiumOSDiskValidation(controllerContext.VirtualMachineResourceSKUsCachedReaderController),
 		controllerContext.ResourcesDBClient,
 		serviceProviderNodePoolLister,
 		controllerContext.BackendInformers,
@@ -445,7 +483,9 @@ func Register(registry map[string]controllerconfig.ControllerRegistration) {
 	registry[strings.ToLower(nodepoolvalidation.NodePoolValidationAzureNodePoolEncryptionAtHostValidationControllerName)] = registerAzureNodePoolEncryptionAtHostValidationController()
 	registry[strings.ToLower(nodepoolvalidation.NodePoolValidationAzureNodePoolAvailabilityZoneValidationControllerName)] = registerAzureNodePoolAvailabilityZoneValidationController()
 	registry[strings.ToLower(nodepoolvalidation.NodePoolValidationAzureNodePoolNSGBasedRequiredConnectivityValidationControllerName)] = registerNodePoolNSGBasedRequiredConnectivityValidationController()
+	registry[strings.ToLower(nodepoolvalidation.NodePoolValidationAzureNodePoolDiskEncryptionSetValidationControllerName)] = registerAzureNodePoolDiskEncryptionSetValidationController()
 	registry[strings.ToLower(nodepoolvalidation.NodePoolValidationAzureNodePoolDiskEncryptionSetPermissionsValidationControllerName)] = registerAzureNodePoolDiskEncryptionSetPermissionsValidationController()
+	registry[strings.ToLower(nodepoolvalidation.NodePoolValidationAzureNodePoolPremiumOSDiskValidationControllerName)] = registerAzureNodePoolPremiumOSDiskValidationController()
 	registry[strings.ToLower(nodepoolversion.NodepoolVersionControllerName)] = registerNodePoolVersionController()
 	registry[strings.ToLower(nodepoolversion.NodePoolActiveVersionsControllerName)] = registerNodePoolActiveVersionController()
 	registry[strings.ToLower(nodepoolreaddesires.CreateNodePoolScopedReadDesiresControllerName)] = registerCreateNodePoolScopedReadDesiresController()

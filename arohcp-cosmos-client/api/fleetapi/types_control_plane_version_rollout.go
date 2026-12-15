@@ -49,8 +49,14 @@ type ControlPlaneVersionRolloutSpec struct {
 	// Version identifies the minor version and channel group coordinated by this
 	// rollout. ID is a canonical major.minor version; the resource name is the
 	// corresponding Cincinnati channel name.
-	// Written by: ControlPlaneVersionRolloutSeeding, ControlPlaneVersionCincinnatiSeeding, CosmosRolloutVersionMigration (legacy profiles)
+	// Written by: ControlPlaneVersionCincinnatiSeeding, ControlPlaneVersionRolloutSeeding, CosmosRolloutVersionMigration (legacy profiles)
 	Version coreapi.VersionProfile `json:"version"`
+
+	// PinnedVersion overrides the rollout target until BestExactVersion is strictly
+	// newer than UntilExactVersion. A nil ExactVersion means no pin; a nil
+	// UntilExactVersion holds the pin indefinitely. An empty pin serializes as {}.
+	// Written by: Admin API RolloutVersionPinHandler (set/clear)
+	PinnedVersion ServiceProviderClusterPinnedVersion `json:"pinnedVersion,omitempty"`
 
 	// BestExactVersion is selected from the y-stream channel by recency and its
 	// z-stream offset, subject to the SRE minimum-version floor. It is the exact
@@ -110,4 +116,14 @@ type ControlPlaneVersionRolloutStatus struct {
 	// minVersionReadyDuration.
 	// Written by: ControlPlaneVersionStatusCollector
 	SuccessfulClusterCountByAchievedExactVersion map[string]int64 `json:"successfulClusterCountByAchievedExactVersion,omitempty"`
+}
+
+// ServiceProviderClusterPinnedVersion is an SRE-specified rollout version override.
+type ServiceProviderClusterPinnedVersion struct {
+	// ExactVersion is the override, including nightly versions.
+	// Written by: Admin API RolloutVersionPinHandler (set/clear)
+	ExactVersion *semver.Version `json:"exactVersion,omitempty"`
+	// UntilExactVersion is the threshold BestExactVersion must exceed to release the pin.
+	// Written by: Admin API RolloutVersionPinHandler (set/clear)
+	UntilExactVersion *semver.Version `json:"untilExactVersion,omitempty"`
 }

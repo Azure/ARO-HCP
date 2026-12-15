@@ -1,0 +1,102 @@
+{
+  "title": "CI Health",
+  "dataSource": {
+    "name": "hcp-dev-us-2 ServiceLogs",
+    "clusterUri": "https://hcp-dev-us-2.eastus2.kusto.windows.net",
+    "database": "ServiceLogs"
+  },
+  "dataFloor": "2026-11-04",
+  "timeRangeDays": 14,
+  "baseQueries": [
+    {
+      "name": "_envMap"
+    },
+    {
+      "name": "_runsPool",
+      "vars": {
+        "FROM": "_startTime",
+        "TO": "_endTime"
+      }
+    },
+    {
+      "name": "_runsDayPool",
+      "file": "_runsPool.kql",
+      "vars": {
+        "FROM": "_day",
+        "TO": "_day + 1d"
+      }
+    },
+    {
+      "name": "_runs"
+    },
+    {
+      "name": "_runsDay"
+    },
+    {
+      "name": "_durPool"
+    },
+    {
+      "name": "_dur"
+    },
+    {
+      "name": "_jobDurAll"
+    },
+    {
+      "name": "_jobDurPool"
+    },
+    {
+      "name": "_jobDur"
+    },
+    {
+      "name": "_jobSpans"
+    },
+    {
+      "name": "_jobPhases"
+    },
+    {
+      "name": "_failures",
+      "vars": {
+        "RUNS": "_runs"
+      }
+    },
+    {
+      "name": "_failItems"
+    },
+    {
+      "name": "_failuresSel"
+    },
+    {
+      "name": "_failuresDay",
+      "file": "_failures.kql",
+      "vars": {
+        "RUNS": "_runsDay"
+      }
+    }
+  ],
+  "pages": [
+    {
+      "id": "overview",
+      "title": "Overview"
+    },
+    {
+      "id": "test-detail",
+      "title": "Test detail"
+    },
+    {
+      "id": "failure-patterns",
+      "title": "Failures"
+    },
+    {
+      "id": "run-log",
+      "title": "Run log"
+    },
+    {
+      "id": "durations",
+      "title": "Test durations"
+    },
+    {
+      "id": "job-durations",
+      "title": "e2e job durations"
+    }
+  ]
+}

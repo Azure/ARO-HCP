@@ -9,9 +9,10 @@
   these resources and set the cluster's parameters, use the
   `CreateClusterCustomerResources20240610` method from the framework module.
   Use `RBACScopeResourceGroup` as RBACScope argument of
-  `CreateClusterCustomerResources20240610` function, but make sure that
-  `framework.RBACScopeResource` is used in at least one test case in E2E
-  test suite.
+  `CreateClusterCustomerResources20240610` function. `framework.RBACScopeResource`
+  (per-resource scope) is restricted to the explicit allowlist in
+  `hack/verify-mi-containers` (`allowedResourceScopedTests`); add a test there
+  before using it.
 * **Nodepool creation:** To create a nodepool, utilize the `CreateNodePoolFromParam20240610` method. Beforehand, the default nodepool parameters should be prepared using the `NewDefaultNodePoolParams20240610` method. Both of these methods are located within the `framework` module. Like cluster parameters, custom configurations can be assigned to the nodepool parameter values.
 * **API version suffix convention:** Framework helpers that call the ARM SDK must use explicit API version suffixes in their names. Prefer `...20240610` helpers for the stable test path (for example `GetHCPCluster20240610`, `UpdateHCPCluster20240610`, `CreateNodePoolAndWait20240610`) and `...20251223` or any future versions helpers only when testing preview-specific behavior (for example `BuildHCPClusterFromParams20251223`, `CreateHCPClusterAndWait20251223`).
 * **Timeouts:** Add named constants in [`test/util/framework/constants.go`](util/framework/constants.go) only for durations **shared across multiple test cases** (same ARM operation, framework helper, or verifier pattern). A timeout that is unique to one test and used once can stay as a local literal (e.g. in an `Eventually` block). When several tests need the same budget, use the matching constant instead of repeating a magic number:
@@ -35,11 +36,16 @@ All cluster and node pool operations are tied to a specific API version. This me
 * **HTTPS Requests:** To interact with RP/ARM, use the hcp client.. Use context with timeout to cancel requests which are asynchronous.
 * **Code location:** Such helper functions should be located in the util module `framework` in file `hcp_helper.go`. ([https://github.com/Azure/ARO-HCP/blob/main/test/util/framework/hcp\_helper.go](https://github.com/Azure/ARO-HCP/blob/main/test/util/framework/hcp_helper.go))
 
+## Entra external authentication
+
+Use `tc.SetupExternalAuthAccess20240610` for an uninterrupted setup, such as feature aggregation, when the runner can bind cluster-admin and use the returned OIDC config. Use `tc.SetupEntraExternalAuth20240610` and the individual grant and token steps when a scenario needs assertions between operations (such as `external_auth_create`), custom claims or a non-admin role. With authorized CIDRs, the runner may need to create the binding from an allowed VM using the returned `Subject`.
+
 ## Kubernetes verifiers
 
 * **K8S client-go:** Use this client to communicate with created HCP clusters. Client requires rest Config which is provided by method `GetAdminRESTConfigForHCPCluster20240610` with 10 minutes timeout.
 * **HostedClusterVerifier:** This interface is designed for all verifiers and provides the essential `Name` and `Verify` methods for extension.
 * **Parallel checks:** Use `VerifyHCPCluster(ctx, adminRESTConfig, verifiers.VerifyFoo(), verifiers.VerifyBar(), ...)` to run independent verifiers in parallel. Each verifier is responsible for its own polling, diagnostics, and delta-only logging when it needs to wait.
+* **Specific parallel checks:** Use `VerifyAll(ctx, adminRESTConfig, verifiers.VerifyFoo(), verifiers.VerifyBar(), ...)` when a step checks specific cluster properties and must not re-run the standard cluster checks. `VerifyAll` runs exactly the given verifiers and joins every failure; `VerifyHCPCluster` adds `VerifyBasicAccess` and `VerifyAllAPIServicesAvailable` on top of them.
 * **Polling:** Verifiers that poll require a timeout parameter (e.g. `verifiers.VerifyDaemonSetReady(ns, name, 10*time.Minute)`). The timeout must be > 0; passing zero is a runtime error. Verifiers that are inherently single-shot (e.g. `VerifyPullSecretAuthData`) do not accept a timeout. Polling runs inside each verifier's `Verify` method via shared helpers in `poll.go` using `verifiers.DefaultPollInterval`. Reuse `verifiers.VerifyDaemonSetReady(namespace, name, timeout)` for any DaemonSet readiness check; `VerifyGlobalPullSecretSyncer` is a thin alias for the syncer in kube-system.
 * **Phased checks:** When a verifier depends on resources established by earlier steps (e.g. Cilium running before a web app test), run `VerifyHCPCluster` for the independent batch first, then call dependent verifiers with `Expect(verifier.Verify(...)).NotTo(HaveOccurred(), "...")` in a later `By` step. See `cluster_create_cni_cilium.go`.
 * **Code location:** Verifiers are located in the util module `verifiers`. ([https://github.com/Azure/ARO-HCP/tree/main/test/util/verifiers](https://github.com/Azure/ARO-HCP/tree/main/test/util/verifiers))
@@ -244,6 +250,8 @@ Every test MUST include appropriate labels from these categories:
 - `labels.DevelopmentOnly`
 - `labels.IntegrationOnly`
 - `labels.StageAndProdOnly`
+- `labels.RolloutExcluded`: excludes the spec from rollout gating runs (Prow postsubmit in non-dev environments). Runs in all other run types.
+- `labels.RolloutGatingOnly`: excludes the spec from periodic, presubmit, and development runs. Runs only in rollout gating.
 
 ### Resource Demand Labels (required on every spec):
 - `labels.MIContainers(N)`: Declares how many managed identity containers the test needs (0 for tests that don't use MI containers). Enforced by `verify-mi-containers` CI check and runtime scheduler.

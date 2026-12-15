@@ -29,11 +29,11 @@ $(ADDLICENSE): $(BINGO_DIR)/addlicense.mod
 	@echo "(re)installing $(GOBIN)/addlicense-v1.2.0"
 	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=addlicense.mod -o=$(GOBIN)/addlicense-v1.2.0 "github.com/google/addlicense"
 
-APPLYCONFIGURATION_GEN := $(GOBIN)/applyconfiguration-gen-v0.37.2
+APPLYCONFIGURATION_GEN := $(GOBIN)/applyconfiguration-gen-v0.37.4
 $(APPLYCONFIGURATION_GEN): $(BINGO_DIR)/applyconfiguration-gen.mod
 	@# Install binary/ries using Go 1.14+ build command. This is using bwplotka/bingo-controlled, separate go module with pinned dependencies.
-	@echo "(re)installing $(GOBIN)/applyconfiguration-gen-v0.37.2"
-	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=applyconfiguration-gen.mod -o=$(GOBIN)/applyconfiguration-gen-v0.37.2 "k8s.io/code-generator/cmd/applyconfiguration-gen"
+	@echo "(re)installing $(GOBIN)/applyconfiguration-gen-v0.37.4"
+	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=applyconfiguration-gen.mod -o=$(GOBIN)/applyconfiguration-gen-v0.37.4 "k8s.io/code-generator/cmd/applyconfiguration-gen"
 
 BINGO := $(GOBIN)/bingo-v0.10.0
 $(BINGO): $(BINGO_DIR)/bingo.mod
@@ -41,23 +41,23 @@ $(BINGO): $(BINGO_DIR)/bingo.mod
 	@echo "(re)installing $(GOBIN)/bingo-v0.10.0"
 	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=bingo.mod -o=$(GOBIN)/bingo-v0.10.0 "github.com/bwplotka/bingo"
 
-CLIENT_GEN := $(GOBIN)/client-gen-v0.37.2
+CLIENT_GEN := $(GOBIN)/client-gen-v0.37.4
 $(CLIENT_GEN): $(BINGO_DIR)/client-gen.mod
 	@# Install binary/ries using Go 1.14+ build command. This is using bwplotka/bingo-controlled, separate go module with pinned dependencies.
-	@echo "(re)installing $(GOBIN)/client-gen-v0.37.2"
-	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=client-gen.mod -o=$(GOBIN)/client-gen-v0.37.2 "k8s.io/code-generator/cmd/client-gen"
+	@echo "(re)installing $(GOBIN)/client-gen-v0.37.4"
+	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=client-gen.mod -o=$(GOBIN)/client-gen-v0.37.4 "k8s.io/code-generator/cmd/client-gen"
 
-DEEPCOPY_GEN := $(GOBIN)/deepcopy-gen-v0.37.2
+DEEPCOPY_GEN := $(GOBIN)/deepcopy-gen-v0.37.4
 $(DEEPCOPY_GEN): $(BINGO_DIR)/deepcopy-gen.mod
 	@# Install binary/ries using Go 1.14+ build command. This is using bwplotka/bingo-controlled, separate go module with pinned dependencies.
-	@echo "(re)installing $(GOBIN)/deepcopy-gen-v0.37.2"
-	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=deepcopy-gen.mod -o=$(GOBIN)/deepcopy-gen-v0.37.2 "k8s.io/code-generator/cmd/deepcopy-gen"
+	@echo "(re)installing $(GOBIN)/deepcopy-gen-v0.37.4"
+	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=deepcopy-gen.mod -o=$(GOBIN)/deepcopy-gen-v0.37.4 "k8s.io/code-generator/cmd/deepcopy-gen"
 
-GOIMPORTS := $(GOBIN)/goimports-v0.53.0
+GOIMPORTS := $(GOBIN)/goimports-v0.54.0
 $(GOIMPORTS): $(BINGO_DIR)/goimports.mod
 	@# Install binary/ries using Go 1.14+ build command. This is using bwplotka/bingo-controlled, separate go module with pinned dependencies.
-	@echo "(re)installing $(GOBIN)/goimports-v0.53.0"
-	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=goimports.mod -o=$(GOBIN)/goimports-v0.53.0 "golang.org/x/tools/cmd/goimports"
+	@echo "(re)installing $(GOBIN)/goimports-v0.54.0"
+	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=goimports.mod -o=$(GOBIN)/goimports-v0.54.0 "golang.org/x/tools/cmd/goimports"
 
 GOJQ := $(GOBIN)/gojq-v0.12.20
 $(GOJQ): $(BINGO_DIR)/gojq.mod
@@ -65,29 +65,29 @@ $(GOJQ): $(BINGO_DIR)/gojq.mod
 	@echo "(re)installing $(GOBIN)/gojq-v0.12.20"
 	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=gojq.mod -o=$(GOBIN)/gojq-v0.12.20 "github.com/itchyny/gojq/cmd/gojq"
 
-GOLANGCI_LINT := $(GOBIN)/golangci-lint-v2.15.0
+GOLANGCI_LINT := $(GOBIN)/golangci-lint-v2.16.0
 $(GOLANGCI_LINT): $(BINGO_DIR)/golangci-lint.mod
 	@# Install binary/ries using Go 1.14+ build command. This is using bwplotka/bingo-controlled, separate go module with pinned dependencies.
-	@echo "(re)installing $(GOBIN)/golangci-lint-v2.15.0"
-	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=golangci-lint.mod -o=$(GOBIN)/golangci-lint-v2.15.0 "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
+	@echo "(re)installing $(GOBIN)/golangci-lint-v2.16.0"
+	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=golangci-lint.mod -o=$(GOBIN)/golangci-lint-v2.16.0 "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
 
-HELM := $(GOBIN)/helm-v3.22.1
+HELM := $(GOBIN)/helm-v3.22.2
 $(HELM): $(BINGO_DIR)/helm.mod
 	@# Install binary/ries using Go 1.14+ build command. This is using bwplotka/bingo-controlled, separate go module with pinned dependencies.
-	@echo "(re)installing $(GOBIN)/helm-v3.22.1"
-	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=helm.mod -o=$(GOBIN)/helm-v3.22.1 "helm.sh/helm/v3/cmd/helm"
+	@echo "(re)installing $(GOBIN)/helm-v3.22.2"
+	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=helm.mod -o=$(GOBIN)/helm-v3.22.2 "helm.sh/helm/v3/cmd/helm"
 
-INFORMER_GEN := $(GOBIN)/informer-gen-v0.37.2
+INFORMER_GEN := $(GOBIN)/informer-gen-v0.37.4
 $(INFORMER_GEN): $(BINGO_DIR)/informer-gen.mod
 	@# Install binary/ries using Go 1.14+ build command. This is using bwplotka/bingo-controlled, separate go module with pinned dependencies.
-	@echo "(re)installing $(GOBIN)/informer-gen-v0.37.2"
-	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=informer-gen.mod -o=$(GOBIN)/informer-gen-v0.37.2 "k8s.io/code-generator/cmd/informer-gen"
+	@echo "(re)installing $(GOBIN)/informer-gen-v0.37.4"
+	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=informer-gen.mod -o=$(GOBIN)/informer-gen-v0.37.4 "k8s.io/code-generator/cmd/informer-gen"
 
-LISTER_GEN := $(GOBIN)/lister-gen-v0.37.2
+LISTER_GEN := $(GOBIN)/lister-gen-v0.37.4
 $(LISTER_GEN): $(BINGO_DIR)/lister-gen.mod
 	@# Install binary/ries using Go 1.14+ build command. This is using bwplotka/bingo-controlled, separate go module with pinned dependencies.
-	@echo "(re)installing $(GOBIN)/lister-gen-v0.37.2"
-	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=lister-gen.mod -o=$(GOBIN)/lister-gen-v0.37.2 "k8s.io/code-generator/cmd/lister-gen"
+	@echo "(re)installing $(GOBIN)/lister-gen-v0.37.4"
+	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=lister-gen.mod -o=$(GOBIN)/lister-gen-v0.37.4 "k8s.io/code-generator/cmd/lister-gen"
 
 MOCKGEN := $(GOBIN)/mockgen-v0.6.0
 $(MOCKGEN): $(BINGO_DIR)/mockgen.mod
@@ -95,11 +95,11 @@ $(MOCKGEN): $(BINGO_DIR)/mockgen.mod
 	@echo "(re)installing $(GOBIN)/mockgen-v0.6.0"
 	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=mockgen.mod -o=$(GOBIN)/mockgen-v0.6.0 "go.uber.org/mock/mockgen"
 
-ORAS := $(GOBIN)/oras-v1.2.3
+ORAS := $(GOBIN)/oras-v1.4.0
 $(ORAS): $(BINGO_DIR)/oras.mod
 	@# Install binary/ries using Go 1.14+ build command. This is using bwplotka/bingo-controlled, separate go module with pinned dependencies.
-	@echo "(re)installing $(GOBIN)/oras-v1.2.3"
-	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=oras.mod -o=$(GOBIN)/oras-v1.2.3 "oras.land/oras/cmd/oras"
+	@echo "(re)installing $(GOBIN)/oras-v1.4.0"
+	@cd $(BINGO_DIR) && GOWORK=off GOOS=$(GOHOSTOS) GOARCH=$(GOHOSTARCH) GOARM=$(GOHOSTARM) $(GO) build -mod=mod -modfile=oras.mod -o=$(GOBIN)/oras-v1.4.0 "oras.land/oras/cmd/oras"
 
 YAMLFMT := $(GOBIN)/yamlfmt-v0.21.0
 $(YAMLFMT): $(BINGO_DIR)/yamlfmt.mod

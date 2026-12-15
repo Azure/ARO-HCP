@@ -220,6 +220,99 @@ func TestAssessEligibleReleaseRequiresGreenRequiredChecks(t *testing.T) {
 	}
 }
 
+// TestAssessHeldDependencyRepair verifies that evidenced retry holds permit repairs without authorizing early release.
+func TestAssessHeldDependencyRepair(t *testing.T) {
+	const oldHead = "29af3a51dca8b0507907cd9f00c2d33ad659e227"
+	for _, tc := range []struct {
+		name        string
+		change      func(*forge.Snapshot)
+		wantRepair  bool
+		wantRelease bool
+	}{
+		{name: "exact-head retry exhaustion with failing CI", wantRepair: true},
+		{name: "human hold alongside retry exhaustion", change: func(s *forge.Snapshot) {
+			s.Comments = append(s.Comments, forge.Comment{ID: 2, Author: "maintainer", Body: "/hold", CreatedAt: timeLater, UpdatedAt: timeLater})
+		}},
+		{name: "unknown label provenance", change: func(s *forge.Snapshot) {
+			s.HoldEvents[0].Actor = "maintainer"
+		}},
+		{name: "no active hold command", change: func(s *forge.Snapshot) {
+			s.Comments = nil
+		}},
+		{name: "earlier commit still in PR history permits another repair", wantRepair: true, change: func(s *forge.Snapshot) {
+			s.Comments[0].Body = "/hold\n\nRevision " + oldHead + " was retested 3 times: holding\n"
+		}},
+		{name: "current head differs from the requested repair revision", change: func(s *forge.Snapshot) {
+			s.Pull.HeadSHA = oldHead
+		}},
+		{name: "rebuilt history no longer contains held commit", change: func(s *forge.Snapshot) {
+			s.Comments[0].Body = "/hold\n\nRevision " + oldHead + " was retested 3 times: holding\n"
+			s.Commits = []string{headSHA}
+			s.Statuses[1].State = "success"
+		}},
+		{name: "repaired head with green CI can release old hold", wantRepair: true, wantRelease: true, change: func(s *forge.Snapshot) {
+			s.Comments[0].Body = "/hold\n\nRevision " + oldHead + " was retested 3 times: holding\n"
+			s.Statuses[1].State = "success"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pull := robotToolPull()
+			pull.Title = DependencyTitle + "tar"
+			pull.Labels = []string{DependencyLabel, HoldLabel}
+			snapshot := forge.Snapshot{
+				Pull: pull, Commits: []string{oldHead, headSHA},
+				Comments: []forge.Comment{{
+					ID: 1, Author: MergeBot, Body: "/hold\n\nRevision " + headSHA + " was retested 3 times: holding\n",
+					CreatedAt: timeFixture, UpdatedAt: timeFixture,
+				}},
+				HoldEvents: []forge.HoldEvent{{ID: 1, Event: "labeled", Actor: ProwBot, CreatedAt: timeFixture}},
+				Statuses: []forge.Status{
+					{ID: 1, Context: "ci/pipeline-gate", State: "success", CreatedAt: timeFixture},
+					{ID: 2, Context: "ci/prow/e2e-parallel", State: "failure", CreatedAt: timeFixture},
+				},
+			}
+			if tc.change != nil {
+				tc.change(&snapshot)
+			}
+			got, err := Assess(pull.BaseRepo, pull.Number, headSHA, snapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.CanRepairHeldDependency != tc.wantRepair || got.CanReleaseHold != tc.wantRelease {
+				t.Fatalf("repair = %t, release = %t; want %t, %t", got.CanRepairHeldDependency, got.CanReleaseHold, tc.wantRepair, tc.wantRelease)
+			}
+		})
+	}
+}
+
+// TestAssessEligibleReleaseUsesNormalizedRequiredGate covers mixed-case status contexts.
+func TestAssessEligibleReleaseUsesNormalizedRequiredGate(t *testing.T) {
+	pull := robotToolPull()
+	pull.Labels = append(pull.Labels, HoldLabel)
+	snapshot := forge.Snapshot{
+		Pull:    pull,
+		Commits: []string{headSHA},
+		Comments: []forge.Comment{{
+			ID: 1, Author: MergeBot,
+			Body:      "/hold\n\nRevision " + headSHA + " was retested 3 times: holding\n",
+			CreatedAt: timeFixture, UpdatedAt: timeFixture,
+		}},
+		HoldEvents: []forge.HoldEvent{{ID: 1, Event: "labeled", Actor: ProwBot, CreatedAt: timeFixture}},
+		Statuses: []forge.Status{
+			{ID: 1, Context: "ci/pipeline-gate", State: "success", CreatedAt: timeFixture},
+			{ID: 2, Context: "CI/Pipeline-Gate", State: "success", CreatedAt: timeLater},
+			{ID: 3, Context: "ci/prow/e2e-parallel", State: "success", CreatedAt: timeFixture},
+		},
+	}
+	decision, err := Assess("Azure/ARO-HCP", pull.Number, headSHA, snapshot)
+	if err != nil {
+		t.Fatalf("Assess() error = %v", err)
+	}
+	if !decision.CanReleaseHold || decision.ReleaseStatus != ReleaseEligible {
+		t.Fatalf("mixed-case gate blocked release: %+v (%v)", decision.ReleaseStatus, decision.ReleaseBlockers)
+	}
+}
+
 func TestAssessConsumesPerHeadRecoveryBudget(t *testing.T) {
 	pull := robotToolPull()
 	pull.Labels = append(pull.Labels, HoldLabel)

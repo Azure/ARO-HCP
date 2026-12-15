@@ -234,11 +234,31 @@ regional override to restore the empty default, deploy both steps, and repeat
 verification. Remove the temporary identity's role assignments after successful cutback.
 Incremental ARM deployments do not automatically remove superseded role assignments.
 
+## Global ACR Home Region
+
+`acr.location` sets the home region of the global ACRs (`svc`, `ocp` and
+`ocpControlPlaneEmbargo`) and of their purge tasks, diagnostics workspaces and
+dashboards. An empty value uses `global.region`. Keep the ARO-HCP default empty
+so the override is opt-in. Environment-specific values belong in the private
+`sdp-pipelines/hcp/config.msft.sensitive.clouds-overlay.yaml` overlay.
+
+Azure resources cannot move to another region in place. When overriding
+`acr.location` for an environment whose registries already exist, also set new
+`acr.*.name` values, plus new diagnostics workspace and dashboard names if those
+are enabled. Migrate images and consumers to the new registries before removing
+the old ones.
+
 ## Schema
 
 The structure of the configuration is strictly defined by a [JSON schema](https://json-schema.org/) to ensure correctness, enforce required fields, and enable validation. This schema is maintained in [config.schema.json](../config/config.schema.json) and dictates the format of the YAML configuration, including supported properties, nested structures, and allowed values.
 
 By enforcing a schema, configuration files remain predictable and can be automatically validated before deployment, reducing misconfigurations and ensuring consistency across environments.
+
+Environments that ingest billing events during failover configure `billing.bcdr`
+in their overlay. It identifies the destination Kusto cluster, its resource group
+and region, and the source Event Hub namespace and resource group. Omit the
+block in environments without BCDR ingestion; when present, all five settings
+are required.
 
 ## Current Configuration Files
 

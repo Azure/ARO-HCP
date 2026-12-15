@@ -18,7 +18,7 @@ spec:
     filters:
     - type: RequestHeaderModifier
       requestHeaderModifier:
-        add:
+        set:
         - name: mise-inbound-policies-to-filter
           value: "{{ .Values.mise.policyLabel }}"
     backendRefs:

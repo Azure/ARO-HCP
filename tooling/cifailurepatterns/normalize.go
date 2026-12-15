@@ -109,6 +109,9 @@ func cleanCanonical(value string) string {
 	text = reNotReadyNodes.ReplaceAllString(text, `${1}[<node>]`)
 	text = trimUnmatchedTerminalQuote(text)
 	text = normalizeGeneratedNames(text)
+	if strings.Contains(text, "stream error: stream ID ") {
+		text = reHTTP2StreamErrorID.ReplaceAllString(text, "${1}<id>${2}")
+	}
 	return text
 }
 

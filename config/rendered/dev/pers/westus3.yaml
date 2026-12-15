@@ -1,4 +1,5 @@
 acr:
+  location: ""
   ocp:
     diagnosticSettings:
       enabled: true
@@ -41,7 +42,7 @@ acr:
 acrDNSSuffix: azurecr.io
 acrPull:
   image:
-    digest: sha256:267697be88449eb020f149c98e0bff9dc4d9d2acdbc2cb993209030fc9eb6972
+    digest: sha256:f121af0009b72c06935b609a701e1ec900deb52e0076d6beb98226fc061dbde3
     registry: mcr.microsoft.com
     repository: aks/msi-acrpull
 adminApi:
@@ -73,7 +74,7 @@ administration:
   sreServiceTag: CorpNetSaw
 aksCommandRuntime:
   image:
-    digest: sha256:37df117f1179d78fd372fd35878d53ff30dfb350fb571fb197f3a2bee48bd157
+    digest: sha256:72460703f197cfad623e59669fab1d6b0b3812f557236780ce54d21b3725715e
     registry: mcr.microsoft.com
     repository: aks/command/runtime
 alertEventsEventHub:
@@ -87,7 +88,7 @@ armHelperTenantId: 64dc69e4-d083-49fc-9569-ebece1dd1408
 arobit:
   forwarder:
     image:
-      digest: sha256:feba4dcc8ce4747a1e95cfda1cb070441f3d788465e92d4cecfff93a4e5636e8
+      digest: sha256:1fe76a756f6441f37232103ce320c9afe3ded590c30d8761563d8244fb3c6bb0
       registry: mcr.microsoft.com
       repository: oss/v2/fluent/fluent-bit
     resources:
@@ -103,12 +104,12 @@ arobit:
   mdsd:
     enabled: false
     image:
-      digest: sha256:e4c17e3548f62079a0ad25072b05863fa6fc6e25ad57029f949d4f236ce0f571
+      digest: sha256:71a3ae7bfd401d4a240fc43e1fc98efef4365c417dbe8787e8f61cc0a4e2d52b
       registry: mcr.microsoft.com
       repository: geneva/distroless/mdsd
   watson:
     image:
-      digest: sha256:8e5ef3e76be33794cef7460712eb9ff0c73bce8b8e5ffc33c5c6bfe0762f5db0
+      digest: sha256:6df65cbe9451809392071671b69e17ba5018d619c96ea7a0b93297fe09538aed
       registry: mcr.microsoft.com
       repository: azure-watson/agent/azlinux3
     resources:
@@ -207,7 +208,7 @@ clustersService:
   deployDebugJobs: false
   environment: arohcppers
   image:
-    digest: sha256:52fd7478f2c9640f3325f4fd7b07523076d1aba460e0e84efd6ef68fde20dae7
+    digest: sha256:be2d2c7e3d0695277746c28f2c8c2b3e5ab5e74c1cbab4d0ea82bdd26894071a
     registry: quay.io
     repository: app-sre/aro-hcp-clusters-service
   k8s:
@@ -451,6 +452,10 @@ global:
     repository: billing
     rg: placeholder
     subscriptionKey: hcp-billng-pers
+  globalMSIFederatedCredential:
+    enabled: false
+    issuer: ""
+    subject: ""
   globalMSIName: global-rollout-identity
   groupQuota:
     displayName: empty-sentinel
@@ -509,7 +514,7 @@ hcpRecovery:
 hypershift:
   additionalInstallArg: --enable-cpo-overrides --disable-capi-migration
   image:
-    digest: sha256:253aec94d67f93a5a9fe93382d6b187611306e4beaab56199111df81119e53b7
+    digest: sha256:db33f3cd4bea7af8ae07c1422dab07fadf21df848eb586daa22c41f05c3f7f06
     registry: quay.io
     repository: redhat-services-prod/crt-redhat-acm-tenant/hypershift/hypershift-operator
   limitClusterSizes: true
@@ -567,7 +572,7 @@ kubeApplier:
 kubeEvents:
   enabled: true
   image:
-    digest: sha256:59dcbcb3960d65a7a42b8a4a11e10d2ebe4c2308d16eeb1c5582fc561b955af0
+    digest: sha256:829bca3a3fb2f3a81070b0a33570cee8f10cefdc0cb0b4c03977aebcff76cdd3
     registry: kubernetesshared.azurecr.io
     repository: shared/kube-events
   k8s:
@@ -744,7 +749,7 @@ mgmt:
           sha: 01038e7de14b78d702d2849c3aad72fd25903c4765af63cf16aa3398f5d5f2dd
     kubeStateMetrics:
       image:
-        digest: sha256:abc4a74fde8a54f4fc6a4214073345fc958c50ed5c8cf801e01fddd86c146416
+        digest: sha256:077280d04bdd3b31cbdde08f17734c4dd0a23e006a6bea9787466267ad3858c3
         registry: mcr.microsoft.com/oss/v2
         repository: kubernetes/kube-state-metrics
     namespace: prometheus
@@ -753,18 +758,18 @@ mgmt:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus-config-reloader
-        sha: 9fd9f590befae5bcfde70d48011456e4d7bd30fc2100de0ceb8f71335559ccd0
+        sha: 9180d7b0a419e2dc461a6c343017736829c2276613cc6cc51a7ea1a154c69700
     prometheusOperator:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus-operator
-        sha: d136963b6a482ef1a937140eeaed667a4394651b36276fe12573951b050e7b26
+        sha: 57540e37e65498050afc5e3eaeaffd9e91a3502fe85643e1810e2f62312d9332
       version: ""
     prometheusSpec:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus
-        sha: b304cb19d173b1be794ffd3c6b93ed649500b8c5e7262dd950234f4b6d6a8dbe
+        sha: 4fc1422e590a0ad214a59557b18d5f16ce50f655e96073612b9205b13ebee67a
       replicas: 2
       resources:
         limits:
@@ -1005,7 +1010,7 @@ secretSyncController:
         memory: 100Mi
     serviceAccountName: secrets-store-sync-controller-manager
   providerImage:
-    digest: sha256:53e35fba301a1d015794c8158185e735e09518ff451b049075614368d29e3755
+    digest: sha256:33b2efc3a2c9d2139e47c7055c208b6720ba595cc9187adb60fb0ed8e34b2ecd
     registry: mcr.microsoft.com
     repository: oss/v2/azure/secrets-store/provider-azure
 serviceKeyVault:
@@ -1125,7 +1130,7 @@ svc:
           sha: 01038e7de14b78d702d2849c3aad72fd25903c4765af63cf16aa3398f5d5f2dd
     kubeStateMetrics:
       image:
-        digest: sha256:abc4a74fde8a54f4fc6a4214073345fc958c50ed5c8cf801e01fddd86c146416
+        digest: sha256:077280d04bdd3b31cbdde08f17734c4dd0a23e006a6bea9787466267ad3858c3
         registry: mcr.microsoft.com/oss/v2
         repository: kubernetes/kube-state-metrics
     namespace: prometheus
@@ -1134,18 +1139,18 @@ svc:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus-config-reloader
-        sha: 9fd9f590befae5bcfde70d48011456e4d7bd30fc2100de0ceb8f71335559ccd0
+        sha: 9180d7b0a419e2dc461a6c343017736829c2276613cc6cc51a7ea1a154c69700
     prometheusOperator:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus-operator
-        sha: d136963b6a482ef1a937140eeaed667a4394651b36276fe12573951b050e7b26
+        sha: 57540e37e65498050afc5e3eaeaffd9e91a3502fe85643e1810e2f62312d9332
       version: ""
     prometheusSpec:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus
-        sha: b304cb19d173b1be794ffd3c6b93ed649500b8c5e7262dd950234f4b6d6a8dbe
+        sha: 4fc1422e590a0ad214a59557b18d5f16ce50f655e96073612b9205b13ebee67a
       replicas: 2
       resources:
         limits:
@@ -1215,6 +1220,11 @@ swiftRecorder:
         memory: 64Mi
     serviceAccountName: swift-recorder
 tenantId: 64dc69e4-d083-49fc-9569-ebece1dd1408
+toolbox:
+  image:
+    digest: ""
+    registry: arohcpsvcdev.azurecr.io
+    repository: toolbox
 velero:
   azurePlugin:
     digest: sha256:7fbd22a37f618c4f79945fea41decdf6e48e51be0a67d8edcfa148f651e0b6fb

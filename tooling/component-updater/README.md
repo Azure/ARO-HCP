@@ -75,9 +75,9 @@ and Helm fixtures together. A tooling-only change does not require a version bum
 
 ### Relation to `image-updater`
 
-`tooling/image-updater` does **not** run materialize itself. After an image
+`tooling/imgctl` does **not** run materialize itself. After an image
 digest bump you still run `make -C config materialize` (documented in
-`tooling/image-updater/AGENTS.md`). This component-updater runs that step by
+`tooling/imgctl/AGENTS.md`). This component-updater runs that step by
 default on `update` so a local Istio bump produces a complete, reviewable diff
 in one command. To inspect a prospective bump without writing anything, run
 `check`.

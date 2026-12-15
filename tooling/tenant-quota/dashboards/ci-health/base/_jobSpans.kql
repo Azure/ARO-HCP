@@ -1,0 +1,8 @@
+// Per run: first start / last finish of the tests of each duration source (provision, e2e, upgrade).
+ciTestResults
+    | where source in ("rp-provision", "e2e", "rp-upgrade")
+    | join kind=leftsemi (_jobDurAll | project buildId) on buildId
+    | summarize s = min(startedAt), e = max(finishedAt) by buildId, source
+    | summarize ps = minif(s, source == "rp-provision"), pe = maxif(e, source == "rp-provision"),
+                es = minif(s, source == "e2e"), ee = maxif(e, source == "e2e"),
+                us = minif(s, source == "rp-upgrade"), ue = maxif(e, source == "rp-upgrade") by buildId

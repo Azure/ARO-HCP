@@ -16,6 +16,8 @@ prow:
     org: "{{ .opstool.tenantQuota.prow.repository.org }}"
     name: "{{ .opstool.tenantQuota.prow.repository.name }}"
   excludeJobs: "{{ .opstool.tenantQuota.prow.excludeJobs }}"
+  trackedJobs: "{{ .opstool.tenantQuota.prow.trackedJobs }}"
+  gcsBucket: "{{ .opstool.tenantQuota.prow.gcsBucket }}"
 ciJobOutcomes:
   enabled: {{ .opstool.tenantQuota.ciJobOutcomes.enabled }}
   clusterURI: "{{ .opstool.tenantQuota.ciJobOutcomes.clusterURI }}"
@@ -53,10 +55,33 @@ ciFailurePatterns:
   results:
     table: "{{ .opstool.tenantQuota.ciFailurePatterns.results.table }}"
     ingestionMapping: "{{ .opstool.tenantQuota.ciFailurePatterns.results.ingestionMapping }}"
+  control:
+    table: "{{ .opstool.tenantQuota.ciFailurePatterns.control.table }}"
+    ingestionMapping: "{{ .opstool.tenantQuota.ciFailurePatterns.control.ingestionMapping }}"
   interval: "{{ .opstool.tenantQuota.ciFailurePatterns.interval }}"
   workers: {{ .opstool.tenantQuota.ciFailurePatterns.workers }}
   cacheSize: {{ .opstool.tenantQuota.ciFailurePatterns.cacheSize }}
   cacheTTL: "{{ .opstool.tenantQuota.ciFailurePatterns.cacheTTL }}"
+ciRunRefs:
+  refs:
+    table: "{{ .opstool.tenantQuota.ciRunRefs.refs.table }}"
+    ingestionMapping: "{{ .opstool.tenantQuota.ciRunRefs.refs.ingestionMapping }}"
+  interval: "{{ .opstool.tenantQuota.ciRunRefs.interval }}"
+  workers: {{ .opstool.tenantQuota.ciRunRefs.workers }}
+  cacheSize: {{ .opstool.tenantQuota.ciRunRefs.cacheSize }}
+  cacheTTL: "{{ .opstool.tenantQuota.ciRunRefs.cacheTTL }}"
+ciPullRequests:
+  pullRequests:
+    table: "{{ .opstool.tenantQuota.ciPullRequests.pullRequests.table }}"
+    ingestionMapping: "{{ .opstool.tenantQuota.ciPullRequests.pullRequests.ingestionMapping }}"
+  repository:
+    org: "{{ .opstool.tenantQuota.ciPullRequests.repository.org }}"
+    name: "{{ .opstool.tenantQuota.ciPullRequests.repository.name }}"
+  interval: "{{ .opstool.tenantQuota.ciPullRequests.interval }}"
+  sweepInterval: "{{ .opstool.tenantQuota.ciPullRequests.sweepInterval }}"
+  lookback: "{{ .opstool.tenantQuota.ciPullRequests.lookback }}"
+  cacheSize: {{ .opstool.tenantQuota.ciPullRequests.cacheSize }}
+  cacheTTL: "{{ .opstool.tenantQuota.ciPullRequests.cacheTTL }}"
 tenants:
   redHat0:
     tenantId: "{{ .opstool.tenantQuota.tenants.redHat0.tenantId }}"

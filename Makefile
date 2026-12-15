@@ -124,7 +124,7 @@ verify-tool-automation: $(JQ)
 .PHONY: verify-tool-automation
 
 verify-agentic-maintenance:
-	go test -C tooling/depctl -timeout 600s . ./cmd/maintenance ./cmd/dependabot/... ./internal/dependabot/... ./internal/policy ./internal/orchestration ./internal/forge/ghapi ./internal/repository ./internal/consumers
+	go test -C tooling/depctl -timeout 600s . ./cmd/maintenance ./cmd/dependabot/... ./cmd/toolchain ./internal/toolchain ./internal/dependabot/... ./internal/policy ./internal/orchestration ./internal/forge/ghapi ./internal/repository ./internal/consumers
 	@set -e; directory=$$(mktemp -d); trap 'rm -rf "$$directory"' EXIT; \
 		CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 GOWORK=off $(MAKE) -C tooling/depctl build BINARY="$$directory/depctl-darwin-arm64"; \
 		$(MAKE) -C tooling/depctl build BINARY="$$directory/depctl"
@@ -133,8 +133,12 @@ verify-agentic-maintenance:
 update: deepcopy json-format
 .PHONY: update
 
-verify: verify-deepcopy verify-json-format verify-generate verify-yamlfmt verify-materialize verify-gomega-assertions verify-gomega-cmpdiff verify-mi-containers verify-schema verify-bicep-fixtures verify-tool-versions verify-tool-automation verify-agentic-maintenance
+verify: verify-deepcopy verify-json-format verify-generate verify-yamlfmt verify-materialize verify-gomega-assertions verify-gomega-cmpdiff verify-mi-containers verify-schema verify-bicep-fixtures verify-tool-versions verify-tool-automation verify-agentic-maintenance verify-image-updater-bundles
 .PHONY: verify
+
+verify-image-updater-bundles:
+	go -C tooling/imgctl run . validate --config config.yaml
+.PHONY: verify-image-updater-bundles
 
 verify-schema:
 	go run ./hack/verify-schema-additional-properties config/config.schema.json
@@ -375,7 +379,7 @@ local-grafana-help:
 # - Placement of a service is controlled via services_svc and services_mgmt
 #   variables
 # - If the name of the service contains a dot, it's interpreted as directory
-#   separator "/" (used for maestro only).
+#   separator "/".
 
 # Services deployed on "svc" aks cluster
 services_svc =
@@ -404,7 +408,7 @@ services_all = $(join services_svc,services_mgmt)
 # Pipelines section
 # This sections is used to reference pipeline runs and should replace
 # the usage of `svc-deploy.sh` script in the future.
-services_svc_pipelines = backend frontend cluster-service maestro.server
+services_svc_pipelines = backend frontend cluster-service
 services_mgmt_pipelines = secret-sync-controller hypershiftoperator mgmt-agent swift-recorder
 %.deploy_pipeline: $(ORAS_LINK) $(YQ)
 	$(eval export dirname=$(subst .,/,$(basename $@)))
@@ -474,7 +478,7 @@ generate-kiota:
 PERS_OVERRIDE_FILE ?= /tmp/personal-dev-override.yaml
 
 build-services: $(TEMPLATIZE)
-	$(MAKE) $(BUILD_SERVICES_OPTS) build-frontend build-backend build-admin build-sessiongate build-mgmt-agent build-swift-recorder build-kube-applier build-fleet build-aro-hcp-exporter
+	$(MAKE) $(BUILD_SERVICES_OPTS) build-frontend build-backend build-admin build-sessiongate build-mgmt-agent build-swift-recorder build-kube-applier build-fleet build-aro-hcp-exporter build-toolbox
 .PHONY: build-services
 
 build-frontend:
@@ -513,6 +517,10 @@ build-aro-hcp-exporter:
 	$(MAKE) -C tooling/aro-hcp-exporter build-and-push
 .PHONY: build-aro-hcp-exporter
 
+build-toolbox:
+	$(MAKE) -C toolbox build-and-push
+.PHONY: build-toolbox
+
 record-services-override: $(YQ) $(ORAS)
 	$(MAKE) -C frontend record-override OVERRIDE_CONFIG_FILE=/tmp/_frontend-override.yaml
 	$(MAKE) -C backend record-override OVERRIDE_CONFIG_FILE=/tmp/_backend-override.yaml
@@ -523,6 +531,7 @@ record-services-override: $(YQ) $(ORAS)
 	$(MAKE) -C kube-applier record-override OVERRIDE_CONFIG_FILE=/tmp/_kube-applier-override.yaml
 	$(MAKE) -C fleet record-override OVERRIDE_CONFIG_FILE=/tmp/_fleet-override.yaml
 	$(MAKE) -C tooling/aro-hcp-exporter record-override OVERRIDE_CONFIG_FILE=/tmp/_aro-hcp-exporter-override.yaml
+	$(MAKE) -C toolbox record-override OVERRIDE_CONFIG_FILE=/tmp/_toolbox-override.yaml
 	$(YQ) eval-all '. as $$item ireduce ({}; . * $$item)' \
 	  /tmp/_frontend-override.yaml \
 	  /tmp/_backend-override.yaml \
@@ -533,6 +542,7 @@ record-services-override: $(YQ) $(ORAS)
 	  /tmp/_kube-applier-override.yaml \
 	  /tmp/_fleet-override.yaml \
 	  /tmp/_aro-hcp-exporter-override.yaml \
+	  /tmp/_toolbox-override.yaml \
 	  > $(PERS_OVERRIDE_FILE)
 .PHONY: record-services-override
 
@@ -540,16 +550,12 @@ record-services-override: $(YQ) $(ORAS)
 # Query ACR for the latest image digest of each service (no build/push)
 #
 latest-services-override: $(YQ)
-	$(MAKE) -C frontend record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_frontend-override.yaml &
-	$(MAKE) -C backend record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_backend-override.yaml &
-	$(MAKE) -C admin record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_admin-override.yaml &
-	$(MAKE) -C sessiongate record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_sessiongate-override.yaml &
-	$(MAKE) -C mgmt-agent record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_mgmt-agent-override.yaml &
-	$(MAKE) -C swift-recorder record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_swift-recorder-override.yaml &
-	$(MAKE) -C kube-applier record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_kube-applier-override.yaml &
-	$(MAKE) -C fleet record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_fleet-override.yaml &
-	$(MAKE) -C tooling/aro-hcp-exporter record-latest-override OVERRIDE_CONFIG_FILE=/tmp/_aro-hcp-exporter-override.yaml &
-	wait
+	@pids=(); \
+	for module in frontend backend admin sessiongate mgmt-agent swift-recorder kube-applier fleet tooling/aro-hcp-exporter toolbox; do \
+		$(MAKE) -C "$$module" record-latest-override OVERRIDE_CONFIG_FILE="/tmp/_$$(basename "$$module")-override.yaml" & \
+		pids+=($$!); \
+	done; \
+	for pid in "$${pids[@]}"; do wait "$$pid" || exit 1; done
 	$(YQ) eval-all '. as $$item ireduce ({}; . * $$item)' \
 	  /tmp/_frontend-override.yaml \
 	  /tmp/_backend-override.yaml \
@@ -560,6 +566,7 @@ latest-services-override: $(YQ)
 	  /tmp/_kube-applier-override.yaml \
 	  /tmp/_fleet-override.yaml \
 	  /tmp/_aro-hcp-exporter-override.yaml \
+	  /tmp/_toolbox-override.yaml \
 	  > $(PERS_OVERRIDE_FILE)
 .PHONY: latest-services-override
 
@@ -730,7 +737,7 @@ cleanup: $(TEMPLATIZE)
 
 # Image Updater
 image-updater:
-	@$(MAKE) -C tooling/image-updater update
+	@$(MAKE) -C tooling/imgctl update
 .PHONY: image-updater
 
 # Component updater (shared version bumper; Istio wired today — tooling/component-updater/README.md)

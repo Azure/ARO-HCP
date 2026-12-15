@@ -35,9 +35,9 @@ type NodePool struct {
 	CosmosMetadata `json:"cosmosMetadata"`
 
 	TrackedResource
-	// Written by: Frontend PUT/PATCH NodePool, OperationNodePoolCreate, OperationNodePoolUpdate, OperationNodePoolDelete
+	// Written by: Frontend PUT/PATCH NodePool, OperationNodePoolCreate, OperationNodePoolDelete, OperationNodePoolUpdate
 	Properties NodePoolProperties `json:"properties,omitempty"`
-	// Written by: Frontend PUT/PATCH/DELETE NodePool, OperationNodePool* controllers, NodePoolClusterServiceCreate, NodePoolDeletion* controllers
+	// Written by: Frontend PUT/PATCH/DELETE NodePool, NodePoolClusterServiceCreate, NodePoolDeletion* controllers, OperationNodePool* controllers
 	ServiceProviderProperties NodePoolServiceProviderProperties `json:"serviceProviderProperties,omitempty"`
 	Identity                  *ManagedServiceIdentity           `json:"identity,omitempty"`
 	// Written by: NodePoolDegradedAggregator, NodePoolRequirementsValidAggregator
@@ -90,7 +90,7 @@ var _ CosmosPersistable = &NodePool{}
 // NodePoolProperties represents the property bag of a
 // NodePool resource.
 type NodePoolProperties struct {
-	// Written by: Frontend PUT/PATCH/DELETE NodePool, OperationNodePoolCreate, OperationNodePoolUpdate, OperationNodePoolDelete
+	// Written by: Frontend PUT/PATCH/DELETE NodePool, OperationNodePoolCreate, OperationNodePoolDelete, OperationNodePoolUpdate
 	ProvisioningState ProvisioningState `json:"provisioningState,omitempty"`
 	// Written by: Frontend PUT/PATCH NodePool
 	Version NodePoolVersionProfile `json:"version,omitempty"`
@@ -113,7 +113,7 @@ type NodePoolProperties struct {
 type NodePoolServiceProviderProperties struct {
 	// Written by: Frontend PUT NodePool (Create), NodePoolClusterServiceCreate, NodePoolDeletionClusterServiceIDClearer
 	ClusterServiceID *metadataapi.InternalID `json:"clusterServiceID,omitempty"`
-	// Written by: Frontend PUT/PATCH/DELETE NodePool, OperationNodePoolCreate, OperationNodePoolUpdate, OperationNodePoolDelete
+	// Written by: Frontend PUT/PATCH/DELETE NodePool, OperationNodePoolCreate, OperationNodePoolDelete, OperationNodePoolUpdate
 	ActiveOperationID string `json:"activeOperationId,omitempty"`
 	// DeletionTimestamp is the timestamp at which the NodePool deletion was requested.
 	// The timestamp is in UTC.
@@ -150,8 +150,26 @@ type NodePoolServiceProviderProperties struct {
 	// DeleteOperationCompletionDeadline is reset from each accepted deletion attempt,
 	// using DeleteOperationCompletionTimeout or the default 50-minute budget.
 	// Retries preserve deletion timestamps; a nil deadline leaves an existing operation unbounded.
-	// Written by: Frontend DELETE NodePool, Frontend DELETE Cluster/Subscription (cascade)
+	// Written by: Frontend DELETE Cluster/Subscription (cascade), Frontend DELETE NodePool
 	DeleteOperationCompletionDeadline *metav1.Time `json:"deleteOperationCompletionDeadline,omitempty"`
+	// MarketplaceImage overrides the default RHCOS image for node pool VMs with
+	// an Azure Marketplace image. Set via the experimental tag
+	// "aro-hcp.experimental.nodepool.marketplace-image" as a URN
+	// (publisher:offer:sku:version). Immutable after creation.
+	// Written by: Frontend PUT NodePool (Create) via admission
+	MarketplaceImage *MarketplaceImage `json:"marketplaceImage,omitempty"`
+}
+
+// MarketplaceImage identifies an Azure Marketplace VM image by its URN components.
+type MarketplaceImage struct {
+	// Written by: Frontend PUT NodePool (Create) via admission
+	Publisher string `json:"publisher"`
+	// Written by: Frontend PUT NodePool (Create) via admission
+	Offer string `json:"offer"`
+	// Written by: Frontend PUT NodePool (Create) via admission
+	SKU string `json:"sku"`
+	// Written by: Frontend PUT NodePool (Create) via admission
+	Version string `json:"version"`
 }
 
 // NodePoolVersionProfile represents the worker node pool version.
@@ -196,7 +214,10 @@ type OSDiskProfile struct {
 
 // NodePoolAutoScaling represents a node pool autoscaling configuration.
 // Visibility for the entire struct is "read create update".
-// Min must be >= 1. Cluster Service rejects min_replica < 1.
+// Min must be >= 1: a node pool cannot scale its replicas to zero, because the
+// PodDisruptionBudgets HyperShift/OCP set on core workloads block draining the
+// last nodes. Cluster Service rejects min_replica < 1 for that reason.
+// TODO(OCPBUGS-85364): drop the floor to 0 once that is resolved.
 // max=200 for both Min and Max when the node pool's Platform.AvailabilityZone is unset.
 type NodePoolAutoScaling struct {
 	Min int32 `json:"min,omitempty"`

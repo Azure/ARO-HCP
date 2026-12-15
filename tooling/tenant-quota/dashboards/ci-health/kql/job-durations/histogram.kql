@@ -1,0 +1,12 @@
+// Run-duration distribution in 15-minute bins for the selected Run result (_runResult) and Job filter.
+// success: one series. failed: one series per failure lane (the failed runs, split by where they failed). all: success plus the failure lanes.
+_jobDur
+| extend Series = case(
+    lane == "success", "Success",
+    lane == "provision", "rp-provision failure",
+    lane == "upgrade", "rp-upgrade failure",
+    lane == "e2e", "E2E failure",
+    lane == "observability", "observability failure",
+    "Other failure")
+| summarize Runs = count() by ["Duration bin (min)"] = bin(durM, 15), Series
+| order by ["Duration bin (min)"] asc, Series asc

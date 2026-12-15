@@ -1,0 +1,10 @@
+let s = _jobDur
+    | summarize Runs = count(), a = avg(durM), percentiles(durM, 50, 90, 95), Longest = max(durM)
+    | extend v = case(_stat == "AVG", a, _stat == "P90", percentile_durM_90, _stat == "P95", percentile_durM_95, percentile_durM_50);
+union
+    (s | project Order = 1, Metric = "Runs", Value = todouble(Runs)),
+    (s | project Order = 2, Metric = strcat(_stat, " (min)"), Value = round(v, 1)),
+    (s | project Order = 3, Metric = "P95 (min)", Value = round(percentile_durM_95, 1)),
+    (s | project Order = 4, Metric = "Longest (min)", Value = round(Longest, 1))
+| order by Order asc
+| project Metric, Value

@@ -1,0 +1,12 @@
+// The 20 longest runs of the selection (Run result filter applied).
+_jobDur
+| top 20 by durM desc
+| project
+    ["Started (UTC)"] = format_datetime(startedAt, "yyyy-MM-dd HH:mm"),
+    Environment = env,
+    Job = replace_regex(jobName, @"^(pull|branch|periodic)-ci-Azure-ARO-HCP-", ""),
+    ["Duration (min)"] = round(durM, 1),
+    Result = case(lane == "success", "success", lane == "provision", "rp-provision failure", lane == "upgrade", "rp-upgrade failure", lane == "e2e", "e2e failure", lane == "observability", "observability failure", "other failure"),
+    Region = iff(isempty(runtimeRegion), "n/a", runtimeRegion),
+    ["Prow run"] = buildId,
+    prowUrl

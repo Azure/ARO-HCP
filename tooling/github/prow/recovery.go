@@ -54,9 +54,12 @@ func newRecoveryMetadata(head string, snapshot github.Snapshot, targets map[stri
 		keys = append(keys, target)
 	}
 	sort.Strings(keys)
-	metadata := recoveryMetadata{Version: 1, Head: head, Targets: make([]recoveryTarget, 0, len(keys))}
+	metadata := recoveryMetadata{Version: 2, Head: head, Targets: make([]recoveryTarget, 0, len(keys))}
 	for _, key := range keys {
-		context, job, _ := strings.Cut(key, "\x00")
+		kind, context, job := splitTargetKey(key)
+		if kind != "" {
+			context = kind + ":" + context
+		}
 		bucket, canonical, _ := strings.Cut(job, "/")
 		metadata.Targets = append(metadata.Targets, recoveryTarget{Context: context, Bucket: bucket, Job: canonical})
 		jobs[job] = true
@@ -89,7 +92,11 @@ func (metadata recoveryMetadata) observation() (map[string]bool, map[string]bool
 	targets := make(map[string]bool, len(metadata.Targets))
 	baseline := make(map[string]bool, len(metadata.Seen))
 	for _, target := range metadata.Targets {
-		targets[target.Context+"\x00"+target.Bucket+"/"+target.Job] = true
+		key := target.Context + "\x00" + target.Bucket + "/" + target.Job
+		if metadata.Version == 1 {
+			key = "legacy:" + target.Context + "\x00" + target.Bucket + "/" + target.Job
+		}
+		targets[key] = true
 	}
 	for _, identity := range metadata.Seen {
 		baseline[identity] = true
@@ -119,7 +126,7 @@ func decodeRecoveryMetadata(body, marker, head, job string) (recoveryMetadata, b
 	}
 	// Canonical re-encoding rejects duplicate/unknown JSON fields and extra data.
 	canonical, err := encodeRecoveryMetadata(metadata)
-	if err != nil || canonical != encoded || metadata.Version != 1 || metadata.Head != head || len(metadata.Targets) == 0 {
+	if err != nil || canonical != encoded || (metadata.Version != 1 && metadata.Version != 2) || metadata.Head != head || len(metadata.Targets) == 0 {
 		return metadata, true, invalid
 	}
 	previous := ""

@@ -17,8 +17,10 @@
 package dependabot
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge"
@@ -30,16 +32,17 @@ var ErrInventory = errors.New("security pull-request inventory is incomplete")
 
 // Record is the identity projection the remediation agent reads.
 type Record struct {
-	Number   int      `json:"number"`
-	Title    string   `json:"title"`
-	Body     string   `json:"body"`
-	Head     string   `json:"head"`
-	HeadRepo string   `json:"head_repo"`
-	Base     string   `json:"base"`
-	SHA      string   `json:"sha"`
-	Draft    bool     `json:"draft"`
-	Author   string   `json:"author"`
-	Labels   []string `json:"labels"`
+	Number     int            `json:"number"`
+	Title      string         `json:"title"`
+	Body       string         `json:"body"`
+	Head       string         `json:"head"`
+	HeadRepo   string         `json:"head_repo"`
+	Base       string         `json:"base"`
+	SHA        string         `json:"sha"`
+	Draft      bool           `json:"draft"`
+	Author     string         `json:"author"`
+	Labels     []string       `json:"labels"`
+	NPMOverlap map[int]string `json:"npm_overlap,omitempty"`
 }
 
 // commit matches a full lowercase commit SHA.
@@ -79,4 +82,57 @@ func OwnedSecurityProposals(pulls []forge.PullRequest, repository string) ([]Rec
 		})
 	}
 	return records, nil
+}
+
+// SecurityAlert identifies an open alert and its consumer manifest for overlap assessment.
+type SecurityAlert struct {
+	Number    int    `json:"number"`
+	Ecosystem string `json:"ecosystem"`
+	Package   string `json:"package"`
+	Manifest  string `json:"manifest"`
+}
+
+// AssessNPMOverlap attaches actual or uncertain overlaps by alert number to each owned PR.
+func AssessNPMOverlap(ctx context.Context, repo string, records []Record, alerts []SecurityAlert, raw RawAPI) error {
+	candidates := make(map[int]Candidate)
+	for _, alert := range alerts {
+		if alert.Ecosystem != "npm" {
+			continue
+		}
+		manifest := alert.Manifest
+		if lockfileNames[path.Base(manifest)] {
+			manifest = path.Join(path.Dir(manifest), "package.json")
+		}
+		if alert.Number <= 0 || alert.Package == "" || path.Base(manifest) != "package.json" ||
+			path.IsAbs(alert.Manifest) || path.Clean(alert.Manifest) != alert.Manifest || containsDotDot(alert.Manifest) {
+			return fmt.Errorf("%w: invalid npm alert %d", ErrInventory, alert.Number)
+		}
+		candidates[alert.Number] = Candidate{
+			Ecosystem: "npm", Family: alert.Package, Manifests: map[string]bool{manifest: true},
+		}
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	for i := range records {
+		record := &records[i]
+		files, err := pullRequestFiles(ctx, repo, record.Number, raw)
+		if err != nil {
+			return fmt.Errorf("read security PR %d files: %w", record.Number, err)
+		}
+		if err := loadNPMFiles(ctx, repo, record.Number, files, raw); err != nil {
+			return fmt.Errorf("read security PR %d npm snapshots: %w", record.Number, err)
+		}
+		for number, candidate := range candidates {
+			reason := overlaps(candidate, files)
+			if reason == "" {
+				continue
+			}
+			if record.NPMOverlap == nil {
+				record.NPMOverlap = make(map[int]string)
+			}
+			record.NPMOverlap[number] = reason
+		}
+	}
+	return nil
 }

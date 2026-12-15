@@ -118,12 +118,8 @@ var _ = Describe("Customer", func() {
 			Expect(err).NotTo(HaveOccurred(), "failed to create node pool %s", customerNodePoolName)
 
 			By("verifying initial node count and readiness")
-			Expect(verifiers.VerifyNodeCount(customerClusterName, nodePoolReplicas).Verify(ctx, adminRESTConfig)).To(
-				Succeed(), "failed to verify initial node count of %d", nodePoolReplicas,
-			)
-			Expect(verifiers.VerifyNodesReady().Verify(ctx, adminRESTConfig)).To(
-				Succeed(), "failed to verify all nodes are ready after node pool creation",
-			)
+			err = verifiers.VerifyAll(ctx, adminRESTConfig, verifiers.VerifyNodeCount(customerClusterName, nodePoolReplicas), verifiers.VerifyNodesReady())
+			Expect(err).NotTo(HaveOccurred(), "failed to verify node count of %d and ready status after node pool creation", nodePoolReplicas)
 
 			By("creating a Kubernetes client")
 			kubeClient, err := kubernetes.NewForConfig(adminRESTConfig)

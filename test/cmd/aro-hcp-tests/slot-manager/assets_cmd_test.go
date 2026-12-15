@@ -61,6 +61,7 @@ environments:
     - name: unmanaged
       subscriptions: {e2e: customer}
       region: westus3
+      region_mode: runtime-selected
       slot_count: 1
       slot_assets:
         e2e_identities:

@@ -1,0 +1,50 @@
+// KPI cards: runs, success rate, gap vs 95% target, change vs previous equal-length window.
+// Population = _runs (floor {{DATA_FLOOR}}, ABORTED excluded, _env applied). Raw success rate.
+// The previous window cannot come from _runs, so it is rebuilt from ciJobOutcomes with the same base rules
+// (floor, ABORTED excluded, _envMap mapping, _env semantics). Validated against _runs in _check-prev-window.kql.
+let _floor = datetime({{DATA_FLOOR}});
+let _from = max_of(_startTime, _floor);
+let _len = _endTime - _from;
+let _prevFrom = _from - _len;
+let _prevTo = _from;
+let _prevAvailable = _len > 0s and _prevFrom >= _floor;
+let cur = materialize(_runs | summarize N = count(), S = countif(lane == "success"));
+let prev = materialize(
+    ciJobOutcomes
+    | where _prevAvailable
+    | where startedAt >= _prevFrom and startedAt < _prevTo
+    | where overallResult != "ABORTED"
+    | join kind=leftouter _envMap on jobName
+    | extend env = coalesce(env, "other")
+    | where iff(isempty(_env), env != "other", env in (_env))
+    | extend family = case(jobName startswith "branch-ci", "gating", jobName startswith "periodic-ci", "periodic", jobName startswith "pull-ci", "presubmit", "other")
+    | where isempty(_family) or family in (_family)
+    | where isempty(_job) or jobName in (_job)
+    | summarize pN = count(), pS = countif(not(failed))
+);
+let k = materialize(
+    cur
+    | extend pN = coalesce(toscalar(prev | project pN), 0), pS = coalesce(toscalar(prev | project pS), 0)
+    | extend rate = iff(N > 0, 100.0 * S / N, real(null))
+    | extend prevRate = iff(pN > 0, 100.0 * pS / pN, real(null))
+    | extend gap = rate - 95.0, change = rate - prevRate
+    | extend changeNote = case(
+        not(_prevAvailable), strcat("n/a: previous window (", format_datetime(_prevFrom, "yyyy-MM-dd HH:mm"), " to ", format_datetime(_prevTo, "yyyy-MM-dd HH:mm"), " UTC) starts before the {{DATA_FLOOR}} data floor"),
+        pN == 0, strcat("n/a: no runs in the previous window ", format_datetime(_prevFrom, "yyyy-MM-dd HH:mm"), " to ", format_datetime(_prevTo, "yyyy-MM-dd HH:mm"), " UTC"),
+        N == 0, "n/a: no runs in the current window",
+        strcat("previous window ", format_datetime(_prevFrom, "yyyy-MM-dd HH:mm"), " to ", format_datetime(_prevTo, "yyyy-MM-dd HH:mm"), " UTC: ", round(prevRate, 2), "% (", pS, " of ", pN, " runs)"))
+);
+union
+  (k | project Order = 1, Metric = "Runs", Value = todouble(N), Display = tostring(N),
+       Note = strcat("Runs in the window (population N), from ", format_datetime(_from, "yyyy-MM-dd HH:mm"), " UTC; ABORTED excluded")),
+  (k | project Order = 2, Metric = "Success rate (%)", Value = round(rate, 2),
+       Display = iff(isnull(rate), "n/a", strcat(round(rate, 2), "%")),
+       Note = strcat(S, " successful of ", N, " runs (100*S/N)")),
+  (k | project Order = 3, Metric = "Gap vs 95% target (pp)", Value = round(gap, 2),
+       Display = iff(isnull(gap), "n/a", strcat(iff(gap > 0, "+", ""), round(gap, 2), " pp")),
+       Note = "Success rate minus the 95% target, in percentage points"),
+  (k | project Order = 4, Metric = "Change vs previous window (pp)", Value = round(change, 2),
+       Display = iff(isnull(change), "n/a", strcat(iff(change > 0, "+", ""), round(change, 2), " pp")),
+       Note = changeNote)
+| order by Order asc
+| project Metric, Value, Display, Note

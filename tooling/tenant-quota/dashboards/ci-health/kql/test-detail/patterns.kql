@@ -1,0 +1,21 @@
+// Failure patterns of the selected test(s)/step(s). Cross-filtering a row (Select = pattern key) narrows Full JUnit and the failures list to that pattern.
+// Sorted by runs affected. Unclassified outcomes are included.
+let effPattern = iff(isnotempty(_failTest) and isnotempty(_pattern) and toscalar(_failuresSel | where key == _pattern | take 1 | count) > 0, _pattern, "");
+let sel = _failuresSel | where isnotempty(_failTest);
+let perTest = sel | summarize testRuns = count_distinct(buildId) by testKey;
+let r = sel
+    | summarize Runs = count_distinct(buildId), Occurrences = count(), Last = max(coalesce(testStartedAt, runStartedAt)), canonical = take_any(canonical),
+        Rule = strcat_array(make_set(ruleId), ", "), Outcome = take_any(outcome), testName = take_any(testName) by testKey, key
+    | lookup perTest on testKey
+    | order by Runs desc, Last desc, canonical asc
+    | take 100
+    | serialize ord = row_number()
+    | project
+        ord,
+        Select = key,
+        Viewing = iff(isnotempty(key) and key == effPattern, "shown above", ""),
+        ["Failure pattern"] = case(isempty(key), "(pattern pending: extractor row not visible yet)", isempty(canonical), "(unknown evidence)", canonical),
+        ["Runs affected"] = Runs;
+union r, (print ord = long(0), ["Failure pattern"] = iff(isempty(_failTest), "Select a test/step in the Test / step filter above.", "No failures for the selected test/step with the current filters/window.") | where toscalar(r | count) == 0)
+| order by ord asc
+| project-away ord

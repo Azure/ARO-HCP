@@ -32,9 +32,16 @@ resourceGroups:
         resourceGroup: global
         step: output
         name: globalMSIId
+    - name: globalMSIPrincipalId
+      input:
+        resourceGroup: global
+        step: output
+        name: globalMSIPrincipalId
   - name: delete-svc
     action: Shell
     command: ./delete.sh
+    # Package only this directory; without workingDir the step ships the whole repository.
+    workingDir: .
     variables:
     - name: RESOURCE_GROUP
       configRef: svc.rg

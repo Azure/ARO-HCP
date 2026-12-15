@@ -18,7 +18,7 @@
 // line number of the target scalar, then performs a line-based splice so that
 // nothing else in the file is disturbed.
 //
-// This mirrors the approach used by tooling/image-updater, generalized to
+// This mirrors the approach used by tooling/imgctl, generalized to
 // replace arbitrary scalar values (e.g. resource requests) rather than image
 // digests.
 package editor

@@ -1,0 +1,7 @@
+// One row per failing (run, source, test/step) with its token weight: every failed run has one token, split evenly across its distinct failing items.
+// Used by the Overview failure budget and bar chart and by Test detail. Not affected by the Test / step parameter.
+_failures
+| summarize runStartedAt = take_any(runStartedAt), prowUrl = take_any(prowUrl), env = take_any(env), testName = take_any(testName), testKey = take_any(testKey) by buildId, source, testId
+| as pairs
+| lookup (pairs | summarize items = count() by buildId) on buildId
+| extend w = 1.0 / items

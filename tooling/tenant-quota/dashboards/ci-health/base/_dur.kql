@@ -1,0 +1,4 @@
+_durPool
+| where isempty(_source) or source in (_source)
+| where isempty(_test) or testKey in (_test)
+| where _outcome == "all" or not(failed)

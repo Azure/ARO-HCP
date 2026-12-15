@@ -1,4 +1,4 @@
-go 1.26.0
+go 1.26.10
 
 use (
 	./admin/client
@@ -16,6 +16,7 @@ use (
 	./hack/verify-gomega-cmpdiff
 	./hack/verify-mi-containers
 	./hack/verify-schema-additional-properties
+	./hack/writtenby
 	./internal
 	./kube-applier
 	./mgmt-agent
@@ -23,6 +24,7 @@ use (
 	./swift-recorder
 	./test
 	./test-integration
+	./toolbox
 	// image-sync/oc-mirror/acrauth is deliberately outside this workspace: it requires a newer azcore/azidentity, and workspace version selection would raise those for every module listed here.
 	./tooling/aro-hcp-exporter
 	./tooling/azutils
@@ -36,7 +38,7 @@ use (
 	./tooling/grafanactl
 	./tooling/hcpctl
 	./tooling/helmtest
-	./tooling/image-updater
+	./tooling/imgctl
 	./tooling/kustoctl
 	./tooling/metricscache
 	./tooling/olm-bundle-repkg

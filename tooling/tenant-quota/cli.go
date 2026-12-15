@@ -36,8 +36,11 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer, lo
 	if len(args) > 0 && (args[0] == "ci-outcomes" || args[0] == "ci-discovery") {
 		return runCICommand(ctx, args[0], args[1:], stdout, stderr, logger)
 	}
+	if len(args) > 0 && args[0] == "dashboards" {
+		return runDashboards(ctx, args[1:], stdout, stderr, logger)
+	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "-help") {
-		_, err := fmt.Fprintln(stderr, "Usage: tenant-quota-collector [ci-outcomes|ci-discovery OPTIONS]\n\nNo arguments: run the service using CONFIG_PATH.\nci-outcomes: process exact GCS job URIs (read-only by default).\nci-discovery: bounded GCS discovery (read-only by default).\nUse COMMAND --help for selection and output options.")
+		_, err := fmt.Fprintln(stderr, "Usage: tenant-quota-collector [ci-outcomes|ci-discovery|dashboards OPTIONS]\n\nNo arguments: run the service using CONFIG_PATH.\nci-outcomes: process exact GCS job URIs (read-only by default).\nci-discovery: bounded GCS discovery (read-only by default).\ndashboards: render or deploy the CI Health ADX dashboard.\nUse COMMAND --help for selection and output options.")
 		return err
 	}
 	return fmt.Errorf("unknown command or arguments %q; use --help", args)

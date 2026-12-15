@@ -1,0 +1,33 @@
+// Lane partition (success / provision / upgrade / e2e / other) and CIHealth stage rates with their own eligible n.
+// Lane precedence is decided in _runs: provision > upgrade (rp-upgrade) > e2e (e2e tests) > observability (alerts only) > other.
+let c = materialize(_runs | summarize
+    N = count(),
+    S = countif(lane == "success"),
+    P = countif(lane == "provision"),
+    U = countif(lane == "upgrade"),
+    E = countif(lane == "e2e"),
+    A = countif(lane == "observability"),
+    O = countif(lane == "other"),
+    UpOk = countif(jobName has "upgrade" and lane in ("success", "e2e", "observability")));
+c
+| project Items = pack_array(
+    pack("Order", 1, "Metric", "Successful runs",     "Count", S, "Out of", N, "Definition", "S / N"),
+    pack("Order", 2, "Metric", "rp-provision failures",  "Count", P, "Out of", N, "Definition", "P / N (failed rp-provision)"),
+    pack("Order", 3, "Metric", "rp-upgrade failures",    "Count", U, "Out of", N, "Definition", "U / N (failed rp-upgrade, no provision failure)"),
+    pack("Order", 4, "Metric", "E2E failures",        "Count", E, "Out of", N, "Definition", "E / N (failed e2e test, no provision or upgrade failure)"),
+    pack("Order", 5, "Metric", "Observability failures", "Count", A, "Out of", N, "Definition", "A / N (runs that failed only because an alert fired: no failed provision, upgrade or e2e test)"),
+    pack("Order", 6, "Metric", "Other failures",      "Count", O, "Out of", N, "Definition", "O / N (failed run with no failed test/step row; not a pipeline stage)"),
+    pack("Order", 7, "Metric", "rp-provision success rate", "Count", S + U + E + A, "Out of", S + U + E + A + P, "Definition", "(S+U+E+A) / (S+U+E+A+P); excludes other failures"),
+    pack("Order", 8, "Metric", "rp-upgrade success rate", "Count", UpOk, "Out of", UpOk + U, "Definition", "Runs of upgrade jobs that passed provisioning: (success, e2e or observability failure) / (that + rp-upgrade failures)"),
+    pack("Order", 9, "Metric", "E2E success rate",     "Count", S + A, "Out of", S + A + E, "Definition", "(S+A) / (S+A+E); e2e tests passed in observability-only runs; excludes provision, upgrade and other failures"),
+    pack("Order", 10, "Metric", "Overall success rate", "Count", S, "Out of", N, "Definition", "S / N; other failures included in the denominator"))
+| mv-expand Item = Items
+| extend Order = toreal(Item.Order), Metric = tostring(Item.Metric), Count = tolong(Item.Count), OutOf = tolong(Item["Out of"]), Definition = tostring(Item.Definition)
+| order by Order asc
+| project
+    Metric,
+    Count,
+    ["Out of (eligible n)"] = OutOf,
+    ["Share / rate (%)"] = iff(OutOf > 0, round(100.0 * Count / OutOf, 2), real(null)),
+    ["Low sample (n<30)"] = iff(OutOf < 30, "low sample", ""),
+    Definition

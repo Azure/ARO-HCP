@@ -29,7 +29,7 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/model"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
-	automation "github.com/Azure/ARO-HCP/tooling/github"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
 type nativeInventoryKey struct {
@@ -73,7 +73,7 @@ type nativeInventorySourceEvidence struct {
 	err    error
 }
 
-// Inventory observes complete native sources, owned replacements and current-head closure requests without writes.
+// Inventory observes native PR evidence without writes and pins the base for candidate preparation.
 func (p *NativePublisher) Inventory(ctx context.Context) (map[string]any, error) {
 	base, err := p.mainSHA(ctx)
 	if err != nil {
@@ -134,13 +134,6 @@ func (p *NativePublisher) Inventory(ctx context.Context) (map[string]any, error)
 		}
 		group.NextAction = decision
 	}
-	latest, err := p.mainSHA(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("recheck inventory base: %w", err)
-	}
-	if latest != base {
-		return nil, nativeReject("main changed during inventory")
-	}
 	return map[string]any{"repository": p.repository, "base_sha": base, "groups": groups, "replacements": replacements}, nil
 }
 
@@ -156,7 +149,7 @@ func (p *NativePublisher) nativeInventorySource(ctx context.Context, pull *githu
 	snapshot, err := p.nativePublicationSnapshot(ctx, number, head, nativePublicationBot)
 	if err != nil {
 		var policyErr *NativePolicyError
-		if !errors.As(err, &policyErr) && !errors.Is(err, automation.ErrConflict) && !errors.Is(err, automation.ErrEvidenceIncomplete) {
+		if !errors.As(err, &policyErr) && !errors.Is(err, githublib.ErrConflict) && !errors.Is(err, githublib.ErrEvidenceIncomplete) {
 			return nil, evidence, fmt.Errorf("read source snapshot: %w", err)
 		}
 		evidence.err = err
@@ -271,7 +264,7 @@ func (p *NativePublisher) nativeInventoryReplacements(ctx context.Context) ([]na
 }
 
 // NativeInventoryClosureRequests accepts only exact current-head commands from the trusted robot.
-func nativeInventoryClosureRequests(head string, comments []automation.Comment) []int {
+func nativeInventoryClosureRequests(head string, comments []githublib.Comment) []int {
 	prefix := "<!-- " + nativePublicationMarker + "close:" + head + ":"
 	seen := make(map[int]bool)
 	requests := []int{}

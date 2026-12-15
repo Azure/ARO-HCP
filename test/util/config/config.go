@@ -15,7 +15,6 @@
 package config
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -198,7 +197,7 @@ func applyDevEnvironmentRegionShort(opts ConfigOptions, regionShort string) stri
 		return regionShort
 	}
 
-	env, err := devSettings.Resolve(context.Background(), "dev", opts.DeployEnv)
+	env, err := devSettings.Resolve("dev", opts.DeployEnv)
 	if err != nil {
 		return regionShort
 	}

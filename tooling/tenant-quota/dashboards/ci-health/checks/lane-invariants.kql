@@ -1,0 +1,3 @@
+// Validation (not a dashboard tile): lane partition S+P+U+E+O == N.
+let part = _runs | summarize N = count(), S = countif(lane == "success"), P = countif(lane == "provision"), U = countif(lane == "upgrade"), E = countif(lane == "e2e"), A = countif(lane == "observability"), O = countif(lane == "other"), notFailedSuccess = countif(not(runFailed) == (lane == "success"));
+part | extend partitionOk = (S + P + U + E + A + O == N), laneMatchesRunFailed = (notFailedSuccess == N)

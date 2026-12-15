@@ -1,0 +1,29 @@
+// One row per job: runs and statistics in minutes (Run result filter applied), failed share over all runs of the job, and the change of the
+// selected statistic from the first to the second half of the range (null when either half has fewer than 5 runs).
+let minN = 5;
+let pick = (a: real, p50: real, p90: real, p95: real) { case(_stat == "AVG", a, _stat == "P90", p90, _stat == "P95", p95, p50) };
+let _from = max_of(_startTime, datetime({{DATA_FLOOR}}));
+let _mid = _from + (_endTime - _from) / 2;
+let failedShare = _jobDurPool | summarize FailedPct = round(100.0 * countif(runFailed) / count(), 1) by jobName;
+let overall = _jobDur
+    | summarize Runs = count(), a = avg(durM), percentiles(durM, 50, 90, 95) by jobName
+    | extend v = pick(a, percentile_durM_50, percentile_durM_90, percentile_durM_95);
+let halves = _jobDur
+    | extend half = iff(startedAt < _mid, 1, 2)
+    | summarize n = count(), a = avg(durM), percentiles(durM, 50, 90, 95) by jobName, half
+    | extend v = pick(a, percentile_durM_50, percentile_durM_90, percentile_durM_95)
+    | summarize n1 = sumif(n, half == 1), n2 = sumif(n, half == 2), v1 = take_anyif(v, half == 1), v2 = take_anyif(v, half == 2) by jobName;
+overall
+| lookup halves on jobName
+| lookup failedShare on jobName
+| order by v desc, Runs desc
+| project
+    Select = jobName,
+    Job = replace_regex(jobName, @"^(pull|branch|periodic)-ci-Azure-ARO-HCP-", ""),
+    Runs,
+    ["AVG (min)"] = round(a, 1),
+    ["P50 (min)"] = round(percentile_durM_50, 1),
+    ["P90 (min)"] = round(percentile_durM_90, 1),
+    ["P95 (min)"] = round(percentile_durM_95, 1),
+    ["Failed (%)"] = FailedPct,
+    ["Change (%)"] = iff(n1 >= minN and n2 >= minN and v1 > 0, round(100.0 * (v2 - v1) / v1, 1), real(null))

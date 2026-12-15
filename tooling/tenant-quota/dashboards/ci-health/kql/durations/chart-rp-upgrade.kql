@@ -1,0 +1,23 @@
+// Top-N tests of source "rp-upgrade": one line per test, value = selected statistic per bucket (all buckets shown; buckets with fewer than 5 samples are listed in the low-sample table).
+// Ranking is by the same statistic over the whole window, among tests with at least 20 samples. A non-empty Test filter overrides Top N.
+let src = "rp-upgrade";
+let unit = 1.0;
+let minRank = 20;
+let nTop = iff(isempty(_test), toint(_topN), 1000);
+let pick = (a: real, p50: real, p90: real, p95: real) { case(_stat == "AVG", a, _stat == "P90", p90, _stat == "P95", p95, p50) };
+let d = materialize(_dur | where source == src);
+let top = d
+    | summarize n = count(), a = avg(durS), percentiles(durS, 50, 90, 95) by testKey
+    | where n >= minRank
+    | extend v = pick(a, percentile_durS_50, percentile_durS_90, percentile_durS_95)
+    | top nTop by v desc
+    | project testKey;
+d
+| join kind=inner top on testKey
+| summarize n = count(), a = avg(durS), percentiles(durS, 50, 90, 95) by bucket, testKey, name
+| extend v = pick(a, percentile_durS_50, percentile_durS_90, percentile_durS_95)
+| project
+    ["Date (UTC)"] = bucket,
+    Test = iff(strlen(name) > 80, strcat(substring(name, 0, 79), "… ", substring(testKey, strlen(src) + 1, 4)), name),
+    ["Duration (s)"] = round(v / unit, 2)
+| order by Test asc, ["Date (UTC)"] asc

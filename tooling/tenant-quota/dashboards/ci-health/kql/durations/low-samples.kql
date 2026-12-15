@@ -1,0 +1,28 @@
+// Warning list: buckets with fewer than 5 samples for the tests drawn in the three charts (top N per source by the selected
+// statistic, or the tests picked in the Test filter). Their values in the charts are based on very few runs.
+let minN = 5;
+let minRank = 20;
+let nTop = iff(isempty(_test), toint(_topN), 1000);
+let pick = (a: real, p50: real, p90: real, p95: real) { case(_stat == "AVG", a, _stat == "P90", p90, _stat == "P95", p95, p50) };
+let d = materialize(_dur);
+let charted = d
+    | summarize n = count(), a = avg(durS), percentiles(durS, 50, 90, 95) by source, testKey
+    | where n >= minRank
+    | extend v = pick(a, percentile_durS_50, percentile_durS_90, percentile_durS_95)
+    | sort by source asc, v desc
+    | extend rk = row_number(1, prev(source) != source)
+    | where rk <= nTop
+    | project testKey;
+d
+| join kind=inner charted on testKey
+| summarize Samples = count(), a = avg(durS), percentiles(durS, 50, 90, 95) by bucket, source, name
+| where Samples < minN
+| extend v = pick(a, percentile_durS_50, percentile_durS_90, percentile_durS_95)
+| project
+    ["Date (UTC)"] = bucket,
+    Source = source,
+    Test = name,
+    Samples,
+    ["Selected statistic (s)"] = round(v, 1)
+| order by ["Date (UTC)"] desc, Source asc, Test asc
+| take 500

@@ -14,7 +14,7 @@ spec:
         regex: '.+'
     headers:
       request:
-        add:
+        set:
           mise-inbound-policies-to-filter: "{{ .Values.mise.policyLabel }}"
     route:
     - destination:

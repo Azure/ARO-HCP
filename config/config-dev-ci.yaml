@@ -25,6 +25,18 @@ clouds:
         acr:
           name: "arohcpsvcdev"
           resourceGroup: "global"
+        # Read by the IstioUpgrade pipeline step (templatize reads these exact
+        # svc.istio paths), not by bicep. ingressGatewayIPAddressName and
+        # regionRG are empty: unlike svc, opstool has no dedicated PIP for the
+        # AKS-managed external gateway — the shared opstool-gateway PIP is
+        # owned by the Gateway-API gateway Service via the dev-ci gateway
+        # chart, so the step must not annotate the managed gateway with it.
+        # Empty values make the step skip ingress annotation entirely.
+        istio:
+          tag: "prod-stable"
+          versions: "asm-1-30"
+          ingressGatewayIPAddressName: ""
+      regionRG: ""
       monitoring:
         alertRuleOwningTeamTag: ""
       global:
@@ -43,7 +55,7 @@ clouds:
           vnetAddressPrefix: "10.0.0.0/16"
           subnetPrefix: "10.0.1.0/24"
           podSubnetPrefix: "10.0.2.0/24"
-          kubernetesVersion: "1.35"
+          kubernetesVersion: "1.36"
           networkDataplane: "cilium"
           networkPolicy: "cilium"
           upgradeSettings:
@@ -78,8 +90,6 @@ clouds:
             osDiskSizeGB: 64
             zones: "1"
             zoneRedundantMode: "Disabled"
-        istio:
-          versions: "asm-1-28"
         monitoring:
           workspaceName: "opstool-monitor-{{ .ctx.regionShort }}"
         prometheus:
@@ -164,7 +174,7 @@ clouds:
           image:
             registry: "arohcpsvcdev.azurecr.io"
             repository: "tenant-quota-collector"
-            digest: sha256:5680d2821cd189db146837387dd222d397afd2c29212e2d36b7c58feafe5c8d0 # feb3475fa9 (2026-11-24 18:00)
+            digest: sha256:64e36e248728aef537dd9515f661cb0faaa3d87634d047ee9e570cc3a4a1ef2f # 62caa4d (2026-12-07 10:31)
           ciJobOutcomes:
             # Records the outcome of each CI job run so the alerts and logs in
             # the dev Kusto can be attributed to the run that produced them.
@@ -211,9 +221,35 @@ clouds:
             results:
               table: "ciFailurePatterns"
               ingestionMapping: "ciFailurePatternsMapping"
+            control:
+              table: "ciFailurePatternControl"
+              ingestionMapping: "ciFailurePatternControlMapping"
             # Newest-build poll interval; the paced history sweep is separate.
             interval: "5m"
             workers: 4
+            cacheSize: 20000
+            cacheTTL: "15m"
+          ciRunRefs:
+            refs:
+              table: "ciRunRefs"
+              ingestionMapping: "ciRunRefsMapping"
+            # Newest-run poll interval; the paced history sweep is separate.
+            interval: "5m"
+            workers: 4
+            cacheSize: 20000
+            cacheTTL: "15m"
+          ciPullRequests:
+            pullRequests:
+              table: "ciPullRequests"
+              ingestionMapping: "ciPullRequestsMapping"
+            repository:
+              org: "Azure"
+              name: "ARO-HCP"
+            # The newest page of the repository's pull requests is read every
+            # interval; every page within the lookback every sweepInterval.
+            interval: "5m"
+            sweepInterval: "1h"
+            lookback: "2160h"
             cacheSize: 20000
             cacheTTL: "15m"
           prow:
@@ -225,6 +261,10 @@ clouds:
               org: "Azure"
               name: "ARO-HCP"
             excludeJobs: ""
+            # These jobs run every day (add-ons only once); tracking keeps each
+            # job's latest run exported after it leaves the retention window.
+            trackedJobs: "periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-add-ons,periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-control-plane,periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-observability"
+            gcsBucket: "test-platform-results-public"
           # Tenants are keyed by name. redHat0 monitors every ci.<env>
           # subscription (infrastructure + E2E) in the ci.<env>.regions regions;
           # its subscription list is derived by the tenant-quota chart.

@@ -54,6 +54,60 @@ resourceGroups:
     parameters: configurations/subscription-lookup.tmpl.bicepparam
     deploymentLevel: ResourceGroup
     outputOnly: true
+# One-time migration, remove after it ran in INT and STG: deletes the per-view
+# compatibility view script resources that routingViews-script replaced, freeing
+# their slots before kusto-infra/deploy (a Kusto cluster allows at most 50 script
+# resources). Shared DEV runs it through templatize, which ignores execution
+# constraints. STG uksouth and PROD never had these scripts and their AllAroHcpLogs
+# databases do not exist yet, so the cleanup must not run there. The constraints
+# omit clouds so that region synchronization leaves this resource group alone.
+- name: kusto-legacy
+  resourceGroup: '{{ .kusto.rg }}'
+  subscription: '{{ .global.subscription.key }}'
+  executionConstraints:
+  - environments:
+    - int
+    - stg
+    regions:
+    - westus3
+  steps:
+  - name: cleanup
+    action: KustoScriptCleanup
+    clusterName: '{{ .kusto.kustoName }}'
+    databaseName: '{{ .kusto.allAroHcpLogsDatabase }}'
+    scripts:
+    - hcpContainerLogsView-script
+    - frontendLogsView-script
+    - backendLogsView-script
+    - kubeApplierLogsView-script
+    - clustersServiceLogsView-script
+    - fleetLogsView-script
+    - kubernetesEventsView-script
+    - cosmosResourceSnapshotsView-script
+    - kubernetesResourceSnapshotsView-script
+    - systemdLogsView-script
+    - azureVnetLogsView-script
+    - containerLogsView-script
+    # In DEV only the environment deploying the shared cluster cleans it up.
+    enabled: '{{ .kusto.manageInstance }}'
+    timeout: "20m"
+    identityFrom:
+      resourceGroup: global
+      step: output
+      name: globalMSIId
+    # Kusto rejects script changes while another one is in progress on the cluster,
+    # and throttles script deletions after a few in a row (TooManyRequests). Every
+    # attempt deletes what it can before it is throttled, so retry until all are gone.
+    automatedRetry:
+      errorContainsAny:
+      - "ServiceIsInMaintenance"
+      - "TooManyRequests"
+      maximumRetryCount: 5
+      durationBetweenRetries: 3m
+      honorRetryBudgetWhenFailingFast: true
+    dependsOn:
+    - resourceGroup: global
+      step: output
 - name: kusto-infra
   resourceGroup: '{{ .kusto.rg }}'
   subscription: '{{ .global.subscription.key }}'
@@ -91,10 +145,11 @@ resourceGroups:
     - westus2
   steps:
   - name: deploy
-    action: ARM
+    action: ARMStack
     template: templates/kusto.bicep
     parameters: configurations/kusto.tmpl.bicepparam
     deploymentLevel: ResourceGroup
+    actionOnUnmanage: delete
     variables:
     - name: grafanaPrincipalId
       input:
@@ -104,6 +159,8 @@ resourceGroups:
     dependsOn:
     - resourceGroup: global
       step: output
+    - resourceGroup: kusto-legacy
+      step: cleanup
     automatedRetry:
       errorContainsAny:
       - "InternalServerError"
@@ -160,30 +217,6 @@ resourceGroups:
       resourceGroup: global
       step: output
       name: globalMSIId
-  # Previous empty-ring stack name for public/int/westus3.
-  - name: remove-ring-stack
-    action: ARMStack
-    operation: delete
-    deploymentLevel: ResourceGroup
-    deploymentStackNameForDelete:
-      value: clasqeuq3xi5l33pm42ng3socf4nw5pg6vmou6w2vfofi-usw3-
-    actionOnUnmanage: detach
-    identityFrom:
-      resourceGroup: global
-      step: output
-      name: globalMSIId
-  # Previous region-only stack name for public/int/westus3.
-  - name: remove-region-only-stack
-    action: ARMStack
-    operation: delete
-    deploymentLevel: ResourceGroup
-    deploymentStackNameForDelete:
-      value: clasqeuq3xi5l33pm42ng3socf4nw5pg6vmou6w2vfofi-westus3
-    actionOnUnmanage: detach
-    identityFrom:
-      resourceGroup: global
-      step: output
-      name: globalMSIId
   - name: kusto-monitoring
     action: ARMStack
     template: templates/kusto-monitoring.bicep
@@ -203,10 +236,6 @@ resourceGroups:
       step: kusto-lookup
     - resourceGroup: kusto-infra
       step: action-groups
-    - resourceGroup: kusto-infra
-      step: remove-region-only-stack
-    - resourceGroup: kusto-infra
-      step: remove-ring-stack
     variables:
     - name: kustoClusterId
       input:
@@ -249,6 +278,8 @@ resourceGroups:
       - "connection refused"
       - "context deadline exceeded"
       - "missing a valid aroHCPEnvironment tag"
+      # Resource Graph can lag behind the Kusto deployment this step depends on.
+      - "target Kusto cluster is not ready"
       - "Client.Timeout exceeded while awaiting headers"
       maximumRetryCount: 3
       durationBetweenRetries: 2m

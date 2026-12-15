@@ -17,6 +17,7 @@ package internal
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -98,7 +99,9 @@ func TestInfrastructureIdentityResourceGroupSchema(t *testing.T) {
 	}
 }
 
-func TestBillingKustoLocationSchema(t *testing.T) {
+func loadBillingSchemaTestConfig(t *testing.T) (config.ConfigResolver, configtypes.Configuration) {
+	t.Helper()
+
 	provider, err := config.NewConfigProvider(filepath.Join(repoRootDir, "config/config.yaml"))
 	require.NoError(t, err)
 	ev2, err := ev2config.ResolveConfig("public", "westus3")
@@ -114,6 +117,11 @@ func TestBillingKustoLocationSchema(t *testing.T) {
 	require.NoError(t, err)
 	baseline, err := resolver.GetRegionConfiguration("westus3")
 	require.NoError(t, err)
+	return resolver, baseline
+}
+
+func TestBillingKustoLocationSchema(t *testing.T) {
+	resolver, baseline := loadBillingSchemaTestConfig(t)
 	kusto, err := baseline.GetByPath("billing.kusto")
 	require.NoError(t, err)
 	billingKusto := kusto.(map[string]any)
@@ -129,6 +137,51 @@ func TestBillingKustoLocationSchema(t *testing.T) {
 
 	billingKusto["location"] = 123
 	require.ErrorContains(t, resolver.ValidateSchema(baseline), "/billing/kusto/location", "billing Kusto location must be a string")
+}
+
+func TestBillingBCDRSchema(t *testing.T) {
+	resolver, baseline := loadBillingSchemaTestConfig(t)
+	billing, ok := baseline["billing"].(map[string]any)
+	require.True(t, ok, "resolved config must contain billing settings")
+	delete(billing, "bcdr")
+	require.NoError(t, resolver.ValidateSchema(baseline), "billing.bcdr may be omitted")
+
+	validate := func(block any) error {
+		cfg := maps.Clone(baseline)
+		settings := maps.Clone(billing)
+		settings["bcdr"] = block
+		cfg["billing"] = settings
+		return resolver.ValidateSchema(cfg)
+	}
+	valid := map[string]any{
+		"clusterName":           "examplebcdr",
+		"resourceGroup":         "example-kusto-rg",
+		"location":              "eastus2",
+		"eventHubNamespace":     "example-events",
+		"eventHubResourceGroup": "example-events-rg",
+	}
+	require.NoError(t, validate(valid), "a complete billing.bcdr block must be valid")
+	for _, invalid := range []any{nil, "not an object", map[string]any{}} {
+		require.ErrorContains(t, validate(invalid), "/billing/bcdr", "invalid billing.bcdr block: %#v", invalid)
+	}
+
+	t.Run("unknown key", func(t *testing.T) {
+		block := maps.Clone(valid)
+		block["locaton"] = block["location"]
+		require.ErrorContains(t, validate(block), "locaton")
+	})
+	for field := range valid {
+		t.Run(field, func(t *testing.T) {
+			block := maps.Clone(valid)
+			delete(block, field)
+			require.ErrorContains(t, validate(block), field, "field must be required")
+
+			for _, invalid := range []any{"", 123, nil} {
+				block[field] = invalid
+				require.ErrorContains(t, validate(block), "/billing/bcdr/"+field, "invalid field value: %#v", invalid)
+			}
+		})
+	}
 }
 
 func TestKustoClusterIdentity(t *testing.T) {

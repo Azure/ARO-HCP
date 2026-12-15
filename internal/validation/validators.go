@@ -206,7 +206,10 @@ func OpenshiftVersionAtMostOneMinorSkew(previousVersionID, newVersionID string) 
 		}
 		previousVersionReleaseLine := fmt.Sprintf("%d.%d", parsedPreviousVersion.Major, parsedPreviousVersion.Minor)
 		desiredVersionReleaseLine := fmt.Sprintf("%d.%d", parsedDesiredVersion.Major, parsedDesiredVersion.Minor)
-		allowedTargetReleaseLine := metadataapi.AllowMajorUpgradePaths[previousVersionReleaseLine]
+		allowedTargetReleaseLine, ok := metadataapi.AllowMajorUpgradePaths[previousVersionReleaseLine]
+		if !ok || len(allowedTargetReleaseLine) == 0 {
+			return fmt.Errorf("invalid upgrade path from %s to %s: cross-major upgrade from %s is not supported", previousVersionID, newVersionID, previousVersionReleaseLine)
+		}
 		if desiredVersionReleaseLine != allowedTargetReleaseLine {
 			return fmt.Errorf("invalid upgrade path from %s to %s: cross-major upgrade from %s is only allowed to %s", previousVersionID, newVersionID, previousVersionReleaseLine, allowedTargetReleaseLine)
 		}

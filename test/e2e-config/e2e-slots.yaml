@@ -20,6 +20,8 @@ environments:
     # At the current role-assignment cost, five full runs consume 7,615 of the
     # 8,000-assignment quota, leaving 385 assignments of gross headroom.
     - name: shard0
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters (EA Subscription)"
       region_mode: weighted
@@ -41,6 +43,8 @@ environments:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard1
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters 2 (EA Subscription)"
       region_mode: weighted
@@ -62,6 +66,8 @@ environments:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard2
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 02"
       region_mode: weighted
@@ -83,6 +89,8 @@ environments:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard3
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 03"
       region_mode: weighted
@@ -103,7 +111,14 @@ environments:
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
+    # The six MCA subscriptions carry the supported 5,000 role-assignment
+    # limit. At the 80-container lease a run costs 2,096 assignments and the
+    # idle baseline is 42, so two concurrent runs consume 4,234 of the 5,000
+    # and a third would exceed it. Slot count is capped at 2 for these pools so
+    # Boskos queues further jobs instead of letting them breach the quota.
     - name: shard5
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 05 (MCA Sponsorship)"
       region_mode: weighted
@@ -112,7 +127,7 @@ environments:
       - centralus
       - canadacentral
       resource_type: aro-hcp-dev-shard5-slot
-      slot_count: 5
+      slot_count: 2
       identity_container_provisioning_count: 100
       slot_assets:
         mock_identities:
@@ -121,11 +136,13 @@ environments:
           allocation: dedicated
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-dev-shard5
-          resource_group_count: 58
+          resource_group_count: 80
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard6
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 06 (MCA Sponsorship)"
       region_mode: weighted
@@ -134,7 +151,7 @@ environments:
       - centralus
       - canadacentral
       resource_type: aro-hcp-dev-shard6-slot
-      slot_count: 5
+      slot_count: 2
       identity_container_provisioning_count: 100
       slot_assets:
         mock_identities:
@@ -143,11 +160,13 @@ environments:
           allocation: dedicated
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-dev-shard6
-          resource_group_count: 58
+          resource_group_count: 80
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard7
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 07 (MCA Sponsorship)"
       region_mode: weighted
@@ -156,7 +175,7 @@ environments:
       - centralus
       - canadacentral
       resource_type: aro-hcp-dev-shard7-slot
-      slot_count: 5
+      slot_count: 2
       identity_container_provisioning_count: 100
       slot_assets:
         mock_identities:
@@ -165,11 +184,13 @@ environments:
           allocation: dedicated
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-dev-shard7
-          resource_group_count: 58
+          resource_group_count: 80
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard8
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 08 (MCA Sponsorship)"
       region_mode: weighted
@@ -178,7 +199,7 @@ environments:
       - centralus
       - canadacentral
       resource_type: aro-hcp-dev-shard8-slot
-      slot_count: 5
+      slot_count: 2
       identity_container_provisioning_count: 100
       slot_assets:
         mock_identities:
@@ -187,11 +208,13 @@ environments:
           allocation: dedicated
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-dev-shard8
-          resource_group_count: 58
+          resource_group_count: 80
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard9
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 09 (MCA Sponsorship)"
       region_mode: weighted
@@ -200,7 +223,7 @@ environments:
       - centralus
       - canadacentral
       resource_type: aro-hcp-dev-shard9-slot
-      slot_count: 5
+      slot_count: 2
       identity_container_provisioning_count: 100
       slot_assets:
         mock_identities:
@@ -209,11 +232,13 @@ environments:
           allocation: dedicated
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-dev-shard9
-          resource_group_count: 58
+          resource_group_count: 80
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: shard10
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-dev
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 10 (MCA Sponsorship)"
       region_mode: weighted
@@ -222,7 +247,7 @@ environments:
       - centralus
       - canadacentral
       resource_type: aro-hcp-dev-shard10-slot
-      slot_count: 5
+      slot_count: 2
       identity_container_provisioning_count: 100
       slot_assets:
         mock_identities:
@@ -231,11 +256,13 @@ environments:
           allocation: dedicated
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-dev-shard10
-          resource_group_count: 58
+          resource_group_count: 80
         infrastructure_identities:
           allocation: leased
           asset_pool: dev-infrastructure-identities
     - name: hypershift
+      labels:
+        slots.aro-hcp.azure.com/consumer: hypershift-dev
       subscriptions:
         e2e: "Hypershift Managed Azure"
       region_mode: weighted
@@ -281,6 +308,8 @@ environments:
     # config) — otherwise excess specs block waiting for a free identity
     # container and the suite eventually times out.
     - name: shard4
+      labels:
+        slots.aro-hcp.azure.com/consumer: shared-dev-xs
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Dev - 04"
       region_mode: weighted
@@ -305,6 +334,8 @@ environments:
     # up to 6 concurrent HCPs per run. Keep the broader ci01 jobs on the
     # existing two-slot dev/hypershift pool.
     - name: hypershift
+      labels:
+        slots.aro-hcp.azure.com/consumer: hypershift-dev-xs
       subscriptions:
         e2e: "Hypershift Managed Azure"
       region_mode: weighted
@@ -336,23 +367,13 @@ environments:
     deployment_environment:
       name: int
     pools:
-    - name: shard0
-      subscriptions:
-        e2e: "ARO SRE Team - INT (EA Subscription 3)"
-      region: uksouth
-      region_mode: fixed
-      resource_type: aro-hcp-int-shard0-slot
-      slot_count: 1
-      slot_assets:
-        e2e_identities:
-          allocation: dedicated
-          resource_group_prefix: aro-hcp-msi-container-int-shard0
-          resource_group_count: 20
     - name: westus3-shard0
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-int
       subscriptions:
         e2e: "ARO SRE Team - INT (EA Subscription 3)"
       region: westus3
-      region_mode: fixed
+      region_mode: runtime-selected
       resource_type: aro-hcp-int-westus3-shard0-slot
       slot_count: 1
       identity_container_provisioning_count: 100
@@ -366,15 +387,39 @@ environments:
           allocation: dedicated
           resource_group_prefix: aro-hcp-msi-container-int-westus3-shard0
           resource_group_count: 100
+    # Small CAPZ pool: every CAPZ run creates one hosted cluster, so each slot
+    # leases one identity container and the pool bounds the CAPZ fleet at five
+    # concurrent hosted clusters. Worst-case role-assignment cost is 5 * 41 = 205.
+    - name: capz
+      labels:
+        slots.aro-hcp.azure.com/consumer: capz-int
+      subscriptions:
+        e2e: "ARO SRE Team - INT (EA Subscription 3)"
+      region: westus3
+      region_mode: runtime-selected
+      resource_type: aro-hcp-int-capz-slot
+      slot_count: 5
+      vm_family_policy:
+        helper_families:
+        - StandardDdsv6Family
+        - standardDDSv5Family
+        - standardDADSv5Family
+      slot_assets:
+        e2e_identities:
+          allocation: dedicated
+          resource_group_prefix: aro-hcp-msi-container-int-capz
+          resource_group_count: 1
   stg:
     deployment_environment:
       name: stg
     pools:
     - name: shard0
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-stg
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Stage - 00"
       region: westus3
-      region_mode: fixed
+      region_mode: runtime-selected
       resource_type: aro-hcp-stg-shard0-slot
       slot_count: 1
       identity_container_provisioning_count: 100
@@ -392,10 +437,12 @@ environments:
           resource_group_prefix: aro-hcp-msi-container-stg
           resource_group_count: 75
     - name: shard1
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-stg
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Stage - 01 (MCA Sponsorship)"
       region: westus3
-      region_mode: fixed
+      region_mode: runtime-selected
       resource_type: aro-hcp-stg-shard1-slot
       slot_count: 1
       identity_container_provisioning_count: 100
@@ -412,6 +459,31 @@ environments:
           provisioning_region: westus3
           resource_group_prefix: aro-hcp-msi-container-stg
           resource_group_count: 75
+    # Small CAPZ pool: one hosted cluster per run, five concurrent runs. It
+    # shares this subscription with the 75 containers of shard1, so the
+    # subscription tops out at 80 of ~92 concurrent hosted clusters.
+    - name: capz
+      labels:
+        slots.aro-hcp.azure.com/consumer: capz-stg
+      subscriptions:
+        e2e: "ARO HCP E2E Hosted Clusters - Stage - 01 (MCA Sponsorship)"
+      region: westus3
+      region_mode: runtime-selected
+      resource_type: aro-hcp-stg-capz-slot
+      slot_count: 5
+      vm_family_policy:
+        regions:
+          westus3:
+            helper_families:
+            - StandardDdsv6Family
+            - standardDDSv5Family
+            - standardDADSv5Family
+      slot_assets:
+        e2e_identities:
+          allocation: dedicated
+          provisioning_region: westus3
+          resource_group_prefix: aro-hcp-msi-container-stg-capz
+          resource_group_count: 1
   prod:
     deployment_environment:
       name: prod
@@ -426,6 +498,8 @@ environments:
     # created in AME. See the "Deny Assignments" section in
     # docs/ci/e2e-capacity.md for the full explanation.
     - name: shard0
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-prod
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Prod - 00"
       region: uksouth
@@ -455,6 +529,8 @@ environments:
           resource_group_prefix: aro-hcp-msi-container-prod
           resource_group_count: 25
     - name: shard1
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-prod
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Prod - 01"
       region: uksouth
@@ -485,6 +561,8 @@ environments:
           resource_group_prefix: aro-hcp-msi-container-prod
           resource_group_count: 25
     - name: shard2
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-prod
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Prod - 02 (MCA Sponsorship)"
       region: uksouth
@@ -515,6 +593,8 @@ environments:
           resource_group_prefix: aro-hcp-msi-container-prod
           resource_group_count: 25
     - name: shard3
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-prod
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Prod - 03 (MCA Sponsorship)"
       region: uksouth
@@ -545,6 +625,8 @@ environments:
           resource_group_prefix: aro-hcp-msi-container-prod
           resource_group_count: 25
     - name: shard4
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-prod
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Prod - 04 (MCA Sponsorship)"
       region: uksouth
@@ -575,6 +657,8 @@ environments:
           resource_group_prefix: aro-hcp-msi-container-prod
           resource_group_count: 25
     - name: shard5
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-prod
       subscriptions:
         e2e: "ARO HCP E2E Hosted Clusters - Prod - 05 (MCA Sponsorship)"
       region: uksouth
@@ -604,13 +688,52 @@ environments:
           allocation: dedicated
           resource_group_prefix: aro-hcp-msi-container-prod
           resource_group_count: 25
+    # Small CAPZ pool: one hosted cluster per run, five concurrent runs. The
+    # three 25-container slots of this subscription leave 17 of the ~92 hosted
+    # clusters the deny-assignment limit allows unused (a fourth slot does not
+    # fit), and this pool takes 5 of them.
+    - name: capz
+      labels:
+        slots.aro-hcp.azure.com/consumer: capz-prod
+      subscriptions:
+        e2e: "ARO HCP E2E Hosted Clusters - Prod - 05 (MCA Sponsorship)"
+      region: uksouth
+      region_mode: runtime-selected
+      resource_type: aro-hcp-prod-capz-slot
+      slot_count: 5
+      vm_family_policy:
+        regions:
+          switzerlandnorth:
+            worker_families:
+            - standardDSv5Family
+            - StandardDsv6Family
+            - standardDASv5Family
+          centralindia:
+            worker_families:
+            - standardDSv5Family
+            - StandardDsv6Family
+            - standardDASv5Family
+          eastus2:
+            worker_families:
+            - standardDSv5Family
+            - StandardDsv6Family
+            - standardDASv5Family
+      slot_assets:
+        e2e_identities:
+          allocation: dedicated
+          resource_group_prefix: aro-hcp-msi-container-prod-capz
+          resource_group_count: 1
     # Test-Test tenant (MSFT) prod sub "ARO HCP E2E" (403d9de9). Cross-tenant, so
     # identities are provisioned externally (provisioning: unmanaged).
-    # Kept in the pool so the single prod gating job can lease it for the canary
-    # region (eastus2euap), which only this sub is EUAP-onboarded for. The test
+    # Kept as its own consumer so the jobs that select consumer=aro-hcp-prod
+    # (the Red Hat tenant shards above) never lease it. Only the PROD canary
+    # gate (prod-e2e-parallel-canary) selects aro-hcp-prod-canary: eastus2euap
+    # is the canary region, which only this sub is EUAP-onboarded for. The test
     # step resolves this sub's owning tenant/service principal from the
     # /var/run/aro-hcp-prod cluster profile via SELECTED_CLUSTER_PROFILE_DIR.
     - name: testtenant
+      labels:
+        slots.aro-hcp.azure.com/consumer: aro-hcp-prod-canary
       subscriptions:
         e2e: "ARO HCP E2E"
       region: uksouth
@@ -623,6 +746,21 @@ environments:
         - standardDSv5Family
         - standardDASv5Family
         - StandardDsv6Family
+        # East Asia has a 10 vCPU DSv3 limit, below the 16 vCPUs a two-node
+        # default pool needs, while DSv5 has 1,000 vCPUs.
+        regions:
+          eastasia:
+            worker_families:
+            - standardDSv5Family
+            - StandardDsv6Family
+            - standardDASv5Family
+          # The eastus2euap canary exceeds the 300 vCPU DSv3 limit, and DSv3 is
+          # end-of-life with no quota increases; DSv5 has 460 vCPUs.
+          eastus2euap:
+            worker_families:
+            - standardDSv5Family
+            - standardDSv3Family
+            - StandardDsv6Family
       slot_assets:
         e2e_identities:
           allocation: dedicated

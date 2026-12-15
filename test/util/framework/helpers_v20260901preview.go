@@ -280,7 +280,7 @@ func (tc *perItOrDescribeTestContext) CreateClusterCustomerResources20260901(ctx
 	startTime := time.Now()
 	defer func() {
 		finishTime := time.Now()
-		tc.RecordTestStep(fmt.Sprintf("Deploy customer resources in resource group %s", *resourceGroup.Name), startTime, finishTime)
+		tc.RecordTestStepID(StepIDDeployCustomerResources, fmt.Sprintf("Deploy customer resources in resource group %s", *resourceGroup.Name), startTime, finishTime)
 	}()
 
 	// Generate unique deployment names by combining cluster name with random suffix
@@ -387,7 +387,7 @@ func (tc *perItOrDescribeTestContext) CreateNodePoolFromParam20260901(
 	startTime := time.Now()
 	defer func() {
 		finishTime := time.Now()
-		tc.RecordTestOperation(timing.KindCreateNodePool, fmt.Sprintf("Deploy node pool %s", parameters.NodePoolName), startTime, finishTime, operationErr)
+		tc.RecordTestOperationID(timing.KindCreateNodePool, StepIDDeployNodePool, fmt.Sprintf("Deploy node pool %s", parameters.NodePoolName), startTime, finishTime, operationErr)
 	}()
 
 	nodePoolName := parameters.NodePoolName
@@ -541,11 +541,11 @@ func CreateHCPClusterAndWait20260901(
 	recorder := beginOperation()
 	startTime := time.Now()
 	defer func() {
-		kind, format := timing.KindCreateCluster, "Deploy HCP cluster %s/%s (v20260901preview)"
+		kind, format, id := timing.KindCreateCluster, "Deploy HCP cluster %s/%s (v20260901preview)", StepIDDeployHCPCluster
 		if timeout <= 0*time.Second {
-			kind, format = timing.KindCreateClusterRequest, "Submit HCP cluster %s/%s (v20260901preview)"
+			kind, format, id = timing.KindCreateClusterRequest, "Submit HCP cluster %s/%s (v20260901preview)", ""
 		}
-		recorder.Record(kind, fmt.Sprintf(format, resourceGroupName, hcpClusterName), startTime, time.Now(), operationErr)
+		recorder.RecordID(kind, id, fmt.Sprintf(format, resourceGroupName, hcpClusterName), startTime, time.Now(), operationErr)
 	}()
 	if timeout > 0*time.Second {
 		var cancel context.CancelFunc
@@ -842,7 +842,7 @@ func (tc *perItOrDescribeTestContext) GetAdminRESTConfigForHCPCluster20260901(
 	startTime := time.Now()
 	defer func() {
 		finishTime := time.Now()
-		tc.RecordTestStep("Collect admin credentials for cluster", startTime, finishTime)
+		tc.RecordTestStepID(StepIDCollectAdminCredentials, "Collect admin credentials for cluster", startTime, finishTime)
 	}()
 
 	privKey, err := rsa.GenerateKey(cryptorand.Reader, 4096)
