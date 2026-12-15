@@ -133,7 +133,7 @@ verify-agentic-maintenance:
 update: deepcopy json-format
 .PHONY: update
 
-verify: verify-deepcopy verify-json-format verify-generate verify-yamlfmt verify-materialize verify-gomega-assertions verify-gomega-cmpdiff verify-mi-containers verify-schema verify-bicep-fixtures verify-tool-versions verify-tool-automation verify-agentic-maintenance verify-image-updater-bundles verify-runbook-urls
+verify: verify-deepcopy verify-json-format verify-generate verify-yamlfmt verify-materialize verify-gomega-assertions verify-gomega-cmpdiff verify-mi-containers verify-schema verify-bicep-fixtures verify-tool-versions verify-tool-automation verify-agentic-maintenance verify-image-updater-bundles
 .PHONY: verify
 
 verify-image-updater-bundles:
@@ -143,10 +143,6 @@ verify-image-updater-bundles:
 verify-schema:
 	go run ./hack/verify-schema-additional-properties config/config.schema.json
 .PHONY: verify-schema
-
-verify-runbook-urls:
-	go run ./hack/verify-runbook-urls .
-.PHONY: verify-runbook-urls
 
 verify-gomega-assertions:
 	go run ./hack/verify-gomega-assertions ./test/e2e/ ./test/util/

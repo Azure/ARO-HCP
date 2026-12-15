@@ -34,6 +34,7 @@ resource InstancesDownV1 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-0
           correlationId: 'InstancesDownV1/{{ $labels.cluster }}'
           description: 'All instances of the App are down'
           info: 'All instances of the App are down'
+          runbook_url: 'https://aka.ms/arohcp-runbook-example'
           summary: 'All instances of the App are down'
           title: 'All instances of the App are down'
         }
