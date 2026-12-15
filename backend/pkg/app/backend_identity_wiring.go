@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/Azure/azure-kusto-go/azkustodata"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/authorization/armauthorization/v2"
 	"github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azcertificates"
@@ -55,6 +56,13 @@ func NewBackendIdentityAzureClients(ctx context.Context, azureConfig *azureconfi
 		},
 		DataplaneIdentitiesOIDCConfigurationBlobStorageClient: blobStorageClient,
 		RoleDefinitionsClient: roleDefinitionsClient,
+	}
+
+	if endpoint := azureConfig.AzureRuntimeConfig.Kusto.Endpoint; len(endpoint) > 0 {
+		clients.Kusto, err = azkustodata.New(azkustodata.NewConnectionStringBuilder(endpoint).WithTokenCredential(defaultAzureCredential))
+		if err != nil {
+			return nil, utils.TrackError(fmt.Errorf("failed to create Kusto query client: %w", err))
+		}
 	}
 
 	return clients, nil

@@ -7,6 +7,9 @@ param backendMsiName string
 @description('The resourcegroup for regional infrastructure')
 param regionalResourceGroup string
 
+@description('The regional HCP Azure Monitor workspace name')
+param hcpMonitorName string
+
 @description('The name of the CosmosDB into which the Frontend will write data')
 param rpCosmosDbName string
 
@@ -72,3 +75,9 @@ output regionalOidcStorageAccountBlobEndpoint string = regionalOidcStorageAccoun
 output oidcIssuerBaseUrl string = regionalOidcStorageAccount.properties.allowBlobPublicAccess
   ? regionalOidcStorageAccount.properties.primaryEndpoints.web
   : afdOidcBaseEndpoint
+
+resource hcpMonitor 'Microsoft.Monitor/accounts@2021-06-03-preview' existing = {
+  scope: resourceGroup(regionalResourceGroup)
+  name: hcpMonitorName
+}
+output hcpAzureMonitorWorkspaceId string = hcpMonitor.id
