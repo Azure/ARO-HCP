@@ -29,6 +29,7 @@ import (
 	"github.com/Azure/ARO-HCP/backend/pkg/azure/cachedreader"
 	azureclient "github.com/Azure/ARO-HCP/backend/pkg/azure/client"
 	azureconfig "github.com/Azure/ARO-HCP/backend/pkg/azure/config"
+	"github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/alertepisodes"
 	clusterbackups "github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/backups"
 	internalazure "github.com/Azure/ARO-HCP/internal/azure"
 	"github.com/Azure/ARO-HCP/internal/cincinnati"
@@ -82,6 +83,7 @@ type ControllerContext struct {
 	SMIClientBuilder                                    azureclient.ServiceManagedIdentityClientBuilder
 	Clock                                               utilsclock.PassiveClock
 	AsyncOperationNotificationClient                    *http.Client
+	AlertEpisodesCachedReader                           *alertepisodes.CachedReader
 
 	OrphanedMRGCleanupConfig *OrphanedMRGCleanupConfig
 	OCPImagesACRHostname     string
