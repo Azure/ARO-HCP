@@ -3,14 +3,8 @@
 This document captures how asynchronous operations work in the ARO-HCP frontend
 and backend. It assumes a basic understanding of ARM's asynchronous operations
 contract. The [Azure Resource Manager Resource Provider
-Contract](https://github.com/cloud-and-ai-microsoft/resource-provider-contract/blob/master/v1.0/async-api-reference.md)<sup>(RPC)</sup>
+Contract](https://eng.ms/docs/products/arm/api_contracts/resource-provider-contract/intro)
 is the best reference for that contract.
-
-> [!NOTE]
-> Links to the Resource Provider Contract have a <sup>(RPC)</sup> superscript
-> and require a Microsoft Enterprise Managed User (EMU) GitHub account – aka
-> `b-yourname@microsoft.com`. Visit https://aka.ms/copilot/vendors to request
-> membership in the GitHub Copilot for Vendors entitlement.
 
 ## Roles
 
@@ -22,8 +16,7 @@ is the best reference for that contract.
 The frontend never creates or deletes Cluster Service resources for cluster /
 node pool / external auth lifecycle. That work belongs to backend controllers
 (for example `ClusterClusterServiceCreate` and
-`ClusterClusterServiceDeleteDispatch`). The frontend still uses Cluster Service
-for read-only concerns such as version listing.
+`ClusterClusterServiceDeleteDispatch`).
 
 Backend controllers run only on the elected leader, using a Kubernetes lease
 (`backend-leader`).
@@ -35,13 +28,7 @@ Backend controllers run only on the elected leader, using a Kubernetes lease
    operation is non-terminal.
 2. Concurrency across frontend and backend writers is handled with Cosmos
    **transactional batches** on a single subscription partition, optimistic
-   concurrency (`_etag`), and soft `activeOperationId` ownership checks — not
-   with a distributed lock protocol.
-
-> [!NOTE]
-> A `Locks` Cosmos container is still provisioned (default TTL 10 seconds) for
-> historical reasons, but frontend and backend Go code no longer acquire or
-> renew locks. Treat it as unused infrastructure.
+   concurrency (`_etag`), and soft `activeOperationId` ownership checks.
 
 ## Cosmos DB data model
 
@@ -49,6 +36,11 @@ Documents live primarily in the **Resources** container, partitioned by Azure
 subscription ID (`/partitionKey`). The container default TTL is `-1` (no
 automatic expiry). Operation documents override TTL to **7 days** (`604800`
 seconds).
+
+> [!NOTE]
+> A `Locks` Cosmos container is still provisioned (default TTL 10 seconds) for
+> historical reasons, but frontend and backend Go code no longer acquire or
+> renew locks. Treat it as unused infrastructure.
 
 Documents are heterogeneous typed objects. On the wire they are serialized as a
 `GenericDocument`:
@@ -58,7 +50,7 @@ Documents are heterogeneous typed objects. On the wire they are serialized as a
   "id":           <deterministic UUID from resource ID>,
   "partitionKey": <lowercased Azure subscription ID>,
   "resourceID":   <Azure resource ID>,
-  "resourceType": <Azure resource type>,
+  "resourceType": <lowercased Azure resource type>,
   "ttl":          <optional; set for operations>,
   "properties": { ... typed payload ... },
   "_etag" and other Cosmos system fields
@@ -86,18 +78,29 @@ Resource types:
 * `microsoft.redhatopenshift/hcpopenshiftclusters/externalauths`
 
 These are full desired/observed resource documents, not thin cross-reference
-rows. Async-operation-relevant fields live under service-provider properties:
+rows. The async-operation-relevant fields are:
 
-| Field | Purpose |
-|---|---|
-| `provisioningState` | Mirrors the latest PUT/PATCH/DELETE operation status for the resource |
-| `activeOperationId` | Name (UUID) of the current non-terminal operation; cleared when that operation becomes terminal |
-| `clusterServiceID` | Cluster Service internal ID (`/api/aro_hcp/v1alpha1/...`); often empty at create time and filled by a backend controller |
-| `deletionTimestamp` | Set by frontend when a delete is accepted |
+| Field | Location | Purpose |
+|---|---|---|
+| `provisioningState` | `serviceProviderProperties` for clusters; `properties` for node pools and external auths | Mirrors the latest PUT/PATCH/DELETE operation status for the resource |
+| `activeOperationId` | `serviceProviderProperties` | Name (UUID) of the current non-terminal operation; cleared when that operation becomes terminal |
+| `clusterServiceID` | `serviceProviderProperties` | Cluster Service internal ID (`/api/aro_hcp/v1alpha1/...`); often empty at create time and filled by a backend controller |
+| `deletionTimestamp` | `serviceProviderProperties` | Set by frontend when a delete is accepted |
 
-Identity, system data, tags, and customer desired state are also persisted on
-the resource document. Cluster Service does not own Azure system metadata or
-tags, so the RP must store them.
+> [!NOTE]
+> The `deletionTimestamp` is a workaround for the Cosmos DB Go SDK only
+> supporting the ["latest version" change feed
+> mode](https://docs.azure.cn/en-us/cosmos-db/change-feed-modes?tabs=latest-version),
+> where actual deletions are not emitted as change feed events since there would
+> be no "latest version" of a deleted item. If the Go SDK ever supports "all
+> versions and deletes" mode then the `deletionTimestamp` field could
+> potentially be dropped.
+
+System data and customer desired state are also persisted on the resource
+document. Clusters and node pools additionally persist Azure tags and managed
+identity (they are tracked resources); external auths are proxy resources with
+neither. Cluster Service does not own Azure system metadata or tags, so the RP
+must store them.
 
 ### Asynchronous operations
 
@@ -114,7 +117,7 @@ Typed fields (`coreapi.Operation`):
 | `clientId` | From `x-ms-client-object-id`; used for status visibility checks on explicit ops |
 | `request` | `Create`, `Update`, `Delete`, `RequestCredential`, or `RevokeCredentials` |
 | `externalId` | Azure resource ID of the target resource |
-| `internalId` | Cluster Service path when known (often empty at create; filled later) |
+| `internalId` | Cluster Service path, when the operation was created with one. Lifecycle operations leave it empty and it is not backfilled; controllers read `serviceProviderProperties.clusterServiceID` from the target resource document instead |
 | `operationId` | Azure resource ID of the operation status endpoint (always set by `NewOperation`) |
 | `clientRequestId` / `correlationRequestId` | Correlation headers, when present |
 | `notificationUri` | From `Azure-AsyncNotificationUri` when ARM async callbacks are used |
@@ -155,6 +158,11 @@ and checks the tenant and client IDs when they are set on the operation. New
 implicit operations have an `operationId`, but ARM receives no polling URL for
 them.
 
+The tenant and client ID checks are an [RPC
+requirement](https://eng.ms/docs/products/arm/api_contracts/resource-provider-contract/v10/async-api-reference.html#operation-result-rules)
+to ensure only the client that initiated the async operation can poll its
+status.
+
 ## ARM response headers
 
 After a successful Cosmos transaction, `addOperationResponseHeaders` sets:
@@ -166,6 +174,14 @@ After a successful Cosmos transaction, `addOperationResponseHeaders` sets:
 
 If `Azure-AsyncNotificationUri` was supplied, the response also includes
 `Azure-AsyncNotification: Enabled`.
+
+See [Resource Provider Contract / Asynchronous API
+Reference](https://eng.ms/docs/products/arm/api_contracts/resource-provider-contract/v10/async-api-reference.html#creating-replacing-or-updating-resources-asynchronously)
+for the `Azure-AsyncOperation` and `Location` headers, and [Async Operation
+Callbacks](https://eng.ms/docs/products/arm/api_contracts/asyncoperationcallback)
+for the `Azure-AsyncNotificationUri` and `Azure-AsyncNotification` headers. The
+async callback contract is implemented in the RP, but the opt-in feature is not
+enabled in our ARM manifest, so it is unused today.
 
 ## Backend architecture
 
@@ -310,9 +326,21 @@ When a delete (or certain other flows) supersedes an in-progress operation,
 `status=Canceled` and an error such as “This operation was superseded by
 another”. `Canceled` is terminal and requires an error body.
 
-## Serving operation status
+## Serving operation status and result
 
-Frontend handlers for operation status / result endpoints load the operation
-document by ID, enforce `OperationIsVisible`, and convert it with
-`cosmosstorageutils.ToStatus` into the ARM async operation resource format
-(including `endTime` once terminal).
+Both frontend handlers load the operation document by ID and enforce
+`OperationIsVisible`, but they return different things.
+
+**`OperationStatus`** (the `Azure-AsyncOperation` URL) converts the document
+with `cosmosstorageutils.ToStatus` into the ARM async operation resource format
+(including `endTime` once terminal). This is the only endpoint that returns a
+status JSON body.
+
+**`OperationResult`** (the `Location` URL) never returns the status resource.
+While the operation is non-terminal it returns **202 Accepted** with a refreshed
+`Location` header. Once the operation has succeeded it responds exactly as the
+synchronous call would have: 201/200 with the resource or credential body for
+create/update/credential-request, and **204 No Content** for delete and
+credential revocation. ARM only calls this endpoint after it has seen
+`Succeeded`, so a `Failed` / `Canceled` document here is treated as an internal
+error.
