@@ -3,6 +3,7 @@ prometheusRules:
   - alerts/access-cluster-slo-prometheusRule.yaml
   - alerts/cluster-provision-slo-prometheusRule.yaml
   - alerts/cluster-update-slo-prometheusRule.yaml
+  - alerts/backend-post-upgrade-prometheusRule.yaml
   - alerts/nodepool-slo-prometheusRule.yaml
   - alerts/frontend-slo-prometheusRule.yaml
   - alerts/cluster-deletion-slo-prometheusRule.yaml
