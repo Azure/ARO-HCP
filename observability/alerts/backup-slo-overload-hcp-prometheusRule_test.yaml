@@ -2355,3 +2355,44 @@ tests:
     exp_samples:
     - labels: '{cluster="formula-mc"}'
       value: 1
+
+# DeletionQueueBacklog formula unit checks. The alert_rule_test above only
+# feeds *_info series, so dropping the phase exclusion / `== 1` filter would
+# still pass it. Mirror the Backup queue formula coverage for
+# veleroDeleteBackupRequest_* : New + zero-valued InProgress/Processed
+# siblings must stay counted; active InProgress/Processed must be excluded.
+- interval: 1m
+  name: overload_deletion_queue_formula_unit_checks
+  input_series:
+  - series: 'veleroDeleteBackupRequest_info{cluster="del-formula-mc", name="d-queued-a", namespace="ns-f"}'
+    values: "1x10"
+  - series: 'veleroDeleteBackupRequest_phase{cluster="del-formula-mc", name="d-queued-a", namespace="ns-f", phase="New"}'
+    values: "1x10"
+  # StateSet zero-valued siblings for a genuinely-New DeleteBackupRequest.
+  - series: 'veleroDeleteBackupRequest_phase{cluster="del-formula-mc", name="d-queued-a", namespace="ns-f", phase="InProgress"}'
+    values: "0x10"
+  - series: 'veleroDeleteBackupRequest_phase{cluster="del-formula-mc", name="d-queued-a", namespace="ns-f", phase="Processed"}'
+    values: "0x10"
+  - series: 'veleroDeleteBackupRequest_info{cluster="del-formula-mc", name="d-inprogress-a", namespace="ns-f"}'
+    values: "1x10"
+  - series: 'veleroDeleteBackupRequest_phase{cluster="del-formula-mc", name="d-inprogress-a", namespace="ns-f", phase="InProgress"}'
+    values: "1x10"
+  - series: 'veleroDeleteBackupRequest_info{cluster="del-formula-mc", name="d-processed-a", namespace="ns-f"}'
+    values: "1x10"
+  - series: 'veleroDeleteBackupRequest_phase{cluster="del-formula-mc", name="d-processed-a", namespace="ns-f", phase="Processed"}'
+    values: "1x10"
+  - series: 'veleroDeleteBackupRequest_info{cluster="del-formula-mc", name="d-nophase-a", namespace="ns-f"}'
+    values: "1x10"
+  promql_expr_test:
+  # Expected: d-queued-a (New + zero siblings) + d-nophase-a = 2.
+  # d-inprogress-a / d-processed-a excluded by phase!="New" == 1.
+  - expr: |
+      count by (cluster) (
+        group by (cluster, name, namespace) (veleroDeleteBackupRequest_info)
+        unless on (cluster, name, namespace)
+        group by (cluster, name, namespace) (veleroDeleteBackupRequest_phase{phase!="New"} == 1)
+      )
+    eval_time: 5m
+    exp_samples:
+    - labels: '{cluster="del-formula-mc"}'
+      value: 2
