@@ -23,7 +23,11 @@ import (
 )
 
 // MSIClientFactory returns a managed identity client factory scoped to the
-// test subscription.
+// test subscription. It uses getClientFactoryOptions so the client inherits the
+// suite's throttle-tolerant retry policy: specs share MSI container resource
+// groups, so Microsoft.ManagedIdentity routinely answers 429 with a Retry-After
+// beyond the SDK default MaxRetryDelay, which makes the default policy give up
+// instead of waiting (ARO-31079).
 func (tc *perItOrDescribeTestContext) MSIClientFactory(ctx context.Context) (*armmsi.ClientFactory, error) {
 	creds, err := tc.AzureCredential()
 	if err != nil {
@@ -33,7 +37,7 @@ func (tc *perItOrDescribeTestContext) MSIClientFactory(ctx context.Context) (*ar
 	if err != nil {
 		return nil, fmt.Errorf("failed to get subscription ID: %w", err)
 	}
-	factory, err := armmsi.NewClientFactory(subscriptionID, creds, nil)
+	factory, err := armmsi.NewClientFactory(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
 	if err != nil {
 		return nil, fmt.Errorf("failed to create managed identity client factory: %w", err)
 	}
