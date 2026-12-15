@@ -643,13 +643,15 @@ environments:
           resource_group_count: 25
     # Test-Test tenant (MSFT) prod sub "ARO HCP E2E" (403d9de9). Cross-tenant, so
     # identities are provisioned externally (provisioning: unmanaged).
-    # Kept in the pool so the single prod gating job can lease it for the canary
-    # region (eastus2euap), which only this sub is EUAP-onboarded for. The test
+    # Kept as its own consumer so the jobs that select consumer=aro-hcp-prod
+    # (the Red Hat tenant shards above) never lease it. Only the PROD canary
+    # gate (prod-e2e-parallel-canary) selects aro-hcp-prod-canary: eastus2euap
+    # is the canary region, which only this sub is EUAP-onboarded for. The test
     # step resolves this sub's owning tenant/service principal from the
     # /var/run/aro-hcp-prod cluster profile via SELECTED_CLUSTER_PROFILE_DIR.
     - name: testtenant
       labels:
-        slots.aro-hcp.azure.com/consumer: aro-hcp-prod
+        slots.aro-hcp.azure.com/consumer: aro-hcp-prod-canary
       subscriptions:
         e2e: "ARO HCP E2E"
       region: uksouth
