@@ -212,8 +212,13 @@ func (h *operationLifecycleMetricsHandler) Sync(ctx context.Context, op *coreapi
 
 	startedSubscriptionType, alreadyCountedStart := h.startedKeys[key]
 	_, alreadyCountedTerminal := h.countedKeys[key]
-	shouldEmitStarted := !alreadyCountedStart && !op.StartTime.Before(h.runStart)
-	shouldEmitTerminal := !alreadyCountedTerminal && op.Status.IsTerminal() && !op.LastTransitionTime.Before(h.runStart)
+	// A DELETE completes with the billing cutoff as its LastTransitionTime, which
+	// can predate runStart, so an operation that started in this term also owns
+	// its terminal.
+	startedThisTerm := !op.StartTime.Before(h.runStart)
+	shouldEmitStarted := !alreadyCountedStart && startedThisTerm
+	shouldEmitTerminal := !alreadyCountedTerminal && op.Status.IsTerminal() &&
+		(startedThisTerm || !op.LastTransitionTime.Before(h.runStart))
 	if !shouldEmitStarted && !shouldEmitTerminal {
 		return
 	}

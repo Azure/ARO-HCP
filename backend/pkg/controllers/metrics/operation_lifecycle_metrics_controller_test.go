@@ -409,3 +409,13 @@ func TestController_RunRecordsRunStartBeforeWorkers(t *testing.T) {
 	c.Run(ctx, 1)
 	require.False(t, handler.runStart.Before(before))
 }
+
+func TestOperationLifecycleMetricsHandler_CountsTerminalWithCutoffBeforeLeader(t *testing.T) {
+	handler, _ := newTestLifecycleHandler(t, nil, nil)
+	cutoff := testLeaderStart.Add(-time.Minute)
+
+	op := newTestOperation(t, "op-1", coreapi.OperationRequestDelete, coreapi.ProvisioningStateSucceeded, testClusterExternalID, afterLeader, cutoff)
+	handler.Sync(context.Background(), op)
+	require.Equal(t, 1.0, startedValue(handler, "delete", "customer"))
+	require.Equal(t, 1.0, totalValue(handler, "delete", "succeeded", "customer"))
+}
