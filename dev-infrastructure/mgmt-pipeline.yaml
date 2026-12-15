@@ -171,6 +171,8 @@ resourceGroups:
       - "Timed out"
       - "dns readiness (login.microsoftonline.com): giving up"
       - "az login (globalMSI): giving up"
+      # Transient MCR failure when ACI pulls the azure-cli image for the container group.
+      - "RegistryErrorResponse"
       maximumRetryCount: 3
       durationBetweenRetries: 1m
   - name: infra
