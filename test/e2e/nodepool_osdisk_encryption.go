@@ -21,9 +21,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
-	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/msi/armmsi"
-
 	hcpsdk20261001 "github.com/Azure/ARO-HCP/test/sdk/v20261001/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	"github.com/Azure/ARO-HCP/test/util/framework"
 	"github.com/Azure/ARO-HCP/test/util/labels"
@@ -86,38 +83,20 @@ var _ = Describe("Nodepool OS Disk Encryption", func() {
 			Expect(clusterParams.UserAssignedIdentitiesProfile).NotTo(BeNil(), "cluster params missing UserAssignedIdentitiesProfile")
 			Expect(clusterParams.UserAssignedIdentitiesProfile.ServiceManagedIdentity).NotTo(BeNil(), "cluster params missing ServiceManagedIdentity resource ID")
 
-			serviceMIResourceID, err := azcorearm.ParseResourceID(*clusterParams.UserAssignedIdentitiesProfile.ServiceManagedIdentity)
-			Expect(err).NotTo(HaveOccurred(), "failed to parse service managed identity resource ID")
-
-			subscriptionID, err := tc.SubscriptionID(ctx)
-			Expect(err).NotTo(HaveOccurred(), "failed to get subscription ID")
-
-			creds, err := tc.AzureCredential()
-			Expect(err).NotTo(HaveOccurred(), "failed to get Azure credentials")
-
-			msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, nil)
-			Expect(err).NotTo(HaveOccurred(), "failed to create MSI client factory")
-
-			serviceMI, err := msiClientFactory.NewUserAssignedIdentitiesClient().Get(ctx, serviceMIResourceID.ResourceGroupName, serviceMIResourceID.Name, nil)
-			Expect(err).NotTo(HaveOccurred(), "failed to get service managed identity")
-			Expect(serviceMI.Properties).NotTo(BeNil(), "service managed identity has no properties")
-			Expect(serviceMI.Properties.PrincipalID).NotTo(BeNil(), "service managed identity has no principal ID")
+			serviceMIPrincipalID, err := tc.GetUserAssignedIdentityPrincipalID(ctx, *clusterParams.UserAssignedIdentitiesProfile.ServiceManagedIdentity)
+			Expect(err).NotTo(HaveOccurred(), "failed to resolve service managed identity principal ID")
 
 			By("resolving cluster-api-azure managed identity principal ID")
 			Expect(clusterParams.UserAssignedIdentitiesProfile.ControlPlaneOperators).NotTo(BeNil(), "cluster params missing ControlPlaneOperators")
 			clusterAPIAzureResourceIDStr := clusterParams.UserAssignedIdentitiesProfile.ControlPlaneOperators["cluster-api-azure"]
 			Expect(clusterAPIAzureResourceIDStr).NotTo(BeNil(), "cluster params missing cluster-api-azure identity")
-			clusterAPIAzureResourceID, err := azcorearm.ParseResourceID(*clusterAPIAzureResourceIDStr)
-			Expect(err).NotTo(HaveOccurred(), "failed to parse cluster-api-azure resource ID")
-			clusterAPIAzureMI, err := msiClientFactory.NewUserAssignedIdentitiesClient().Get(ctx, clusterAPIAzureResourceID.ResourceGroupName, clusterAPIAzureResourceID.Name, nil)
-			Expect(err).NotTo(HaveOccurred(), "failed to get cluster-api-azure managed identity")
-			Expect(clusterAPIAzureMI.Properties).NotTo(BeNil(), "cluster-api-azure managed identity has no properties")
-			Expect(clusterAPIAzureMI.Properties.PrincipalID).NotTo(BeNil(), "cluster-api-azure managed identity has no principal ID")
+			clusterAPIAzurePrincipalID, err := tc.GetUserAssignedIdentityPrincipalID(ctx, *clusterAPIAzureResourceIDStr)
+			Expect(err).NotTo(HaveOccurred(), "failed to resolve cluster-api-azure managed identity principal ID")
 
 			By("creating disk encryption set backed by KeyVault")
 			miMockPrincipalID, err := framework.MIMockPrincipalID()
 			Expect(err).NotTo(HaveOccurred(), "failed to resolve MSI mock principal for disk encryption roles")
-			desResourceID, err := tc.CreateDiskEncryptionSet(ctx, *resourceGroup.Name, clusterParams.KeyVaultName, customerClusterName, tc.Location(), *serviceMI.Properties.PrincipalID, *clusterAPIAzureMI.Properties.PrincipalID, miMockPrincipalID)
+			desResourceID, err := tc.CreateDiskEncryptionSet(ctx, *resourceGroup.Name, clusterParams.KeyVaultName, customerClusterName, tc.Location(), serviceMIPrincipalID, clusterAPIAzurePrincipalID, miMockPrincipalID)
 			Expect(err).NotTo(HaveOccurred(), "failed to create disk encryption set")
 
 			By("creating the HCP cluster")
