@@ -25,8 +25,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"sigs.k8s.io/yaml"
-
-	"github.com/Azure/ARO-HCP/tooling/prometheus-rules/pkg/ruleinventory"
 )
 
 // gitTest runs git commands and writes files in a throwaway repository.
@@ -60,11 +58,11 @@ func (g *gitTest) writeFile(file, content string) {
 }
 
 func TestRunWithGit(t *testing.T) {
-	record := func(name string, uses ...string) ruleinventory.Rule {
-		return ruleinventory.Rule{Target: "services", Source: "records.yaml", Record: name, Uses: uses}
+	record := func(name string, uses ...string) rule {
+		return rule{Source: ruleDirectory + "generatedRecordingRules.bicep", Record: name, Uses: uses}
 	}
-	alert := func(uses ...string) ruleinventory.Rule {
-		return ruleinventory.Rule{Target: "services", Source: "alerts.yaml", Alert: "High", Uses: uses}
+	alert := func(uses ...string) rule {
+		return rule{Source: ruleDirectory + "generatedPrometheusAlertingRules.bicep", Alert: "High", Uses: uses}
 	}
 	raw := alert("B")
 	indirect := alert("A")
@@ -72,37 +70,56 @@ func TestRunWithGit(t *testing.T) {
 	newA := record("A", "B")
 	b := record("B", "raw")
 	hcp := b
-	hcp.Target = "hcps"
+	hcp.Source = ruleDirectory + "generatedHCPRecordingRules.bicep"
 	open := alert()
 	open.Open = true
 	openWithExact := alert("B")
 	openWithExact.Open = true
+	authored := raw
+	authored.Source = "component/alerts/rules.yaml"
+	authoredRecord := b
+	authoredRecord.Source = "observability/recording-rules/test.yaml"
+	upstream := raw
+	upstream.Source = upstreamSource
+	directChain := "High (" + raw.Source + ") -> B (" + b.Source + ")"
+	indirectChain := "High (" + raw.Source + ") -> A (" + oldA.Source + ") -> B (" + b.Source + ")"
 	for _, tc := range []struct {
 		name       string
-		base, head []ruleinventory.Rule
+		base, head []rule
 		want       string
 	}{
-		{"direct", nil, []ruleinventory.Rule{raw, b}, "High (alerts.yaml) -> B (records.yaml)"},
-		{"existing record", []ruleinventory.Rule{b}, []ruleinventory.Rule{raw, b}, ""},
-		{"threshold edit and new producer", []ruleinventory.Rule{raw}, []ruleinventory.Rule{raw, b}, ""},
-		{"record only", nil, []ruleinventory.Rule{b}, ""},
-		{"raw metric only", nil, []ruleinventory.Rule{raw}, ""},
-		{"different workspace", nil, []ruleinventory.Rule{raw, hcp}, ""},
-		{"ambiguous selector at base", []ruleinventory.Rule{open}, []ruleinventory.Rule{raw, b}, ""},
-		{"ambiguous selector at head", nil, []ruleinventory.Rule{open, b}, ""},
-		{"exact selector alongside open selector", nil, []ruleinventory.Rule{openWithExact, b}, "High (alerts.yaml) -> B (records.yaml)"},
-		{"indirect unchanged alert", []ruleinventory.Rule{indirect, oldA}, []ruleinventory.Rule{indirect, newA, b}, "High (alerts.yaml) -> A (records.yaml) -> B (records.yaml)"},
-		{"old indirect selection", []ruleinventory.Rule{indirect, newA}, []ruleinventory.Rule{indirect, newA, b}, ""},
-		{"ambiguous intermediate", []ruleinventory.Rule{indirect, oldA}, []ruleinventory.Rule{indirect, oldA, newA, b}, ""},
-		{"cycle", []ruleinventory.Rule{indirect, record("A", "A")}, []ruleinventory.Rule{indirect, record("A", "A", "B"), b}, "High (alerts.yaml) -> A (records.yaml) -> B (records.yaml)"},
+		{"direct", nil, []rule{raw, b}, directChain},
+		{"authored alert only", nil, []rule{authored, b}, ""},
+		{"authored record only", nil, []rule{raw, authoredRecord}, ""},
+		{"authored and deployed copies", nil, []rule{authored, authoredRecord, raw, b}, directChain},
+		{"promoted upstream alert", nil, []rule{upstream, raw, b}, ""},
+		{"existing record", []rule{b}, []rule{raw, b}, ""},
+		{"threshold edit and new producer", []rule{raw}, []rule{raw, b}, ""},
+		{"record only", nil, []rule{b}, ""},
+		{"raw metric only", nil, []rule{raw}, ""},
+		{"different workspace", nil, []rule{raw, hcp}, ""},
+		{"ambiguous selector at base", []rule{open}, []rule{raw, b}, ""},
+		{"ambiguous selector at head", nil, []rule{open, b}, ""},
+		{"exact selector alongside open selector", nil, []rule{openWithExact, b}, directChain},
+		{"indirect unchanged alert", []rule{indirect, oldA}, []rule{indirect, newA, b}, indirectChain},
+		{"old indirect selection", []rule{indirect, newA}, []rule{indirect, newA, b}, ""},
+		{"ambiguous intermediate", []rule{indirect, oldA}, []rule{indirect, oldA, newA, b}, ""},
+		{"cycle", []rule{indirect, record("A", "A")}, []rule{indirect, record("A", "A", "B"), b}, indirectChain},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := newGitTest(t)
 			g.run("init", "-q")
-			write := func(rules []ruleinventory.Rule) {
-				data, err := yaml.Marshal(ruleinventory.Inventory{Version: 1, Rules: rules})
+			write := func(rules []rule) {
+				snapshot := []rule{{Source: "unused.yaml", Alert: "Baseline", Uses: []string{}}}
+				for _, r := range rules {
+					if r.Uses == nil {
+						r.Uses = []string{}
+					}
+					snapshot = append(snapshot, r)
+				}
+				data, err := yaml.Marshal(snapshot)
 				require.NoError(t, err)
-				g.writeFile(ruleinventory.Path, string(data))
+				g.writeFile(corpusPath, string(data))
 				g.run("add", "-A")
 				g.run("commit", "--allow-empty", "-qm", "snapshot")
 			}
@@ -187,9 +204,17 @@ func TestInventoryRollout(t *testing.T) {
 	}
 	var out bytes.Buffer
 	require.Error(t, Run(&out, git, env), "missing HEAD inventory")
-	g.writeFile(ruleinventory.Path, "version: 1\nrules: []\n")
+	g.writeFile(corpusPath, "- source: old.yaml\n  alert: Existing\n  input: up\n  plan: {}\n")
+	g.run("add", "-A")
+	g.run("commit", "-qm", "legacy corpus")
+	legacy := strings.TrimSpace(g.run("rev-parse", "HEAD"))
+	g.writeFile(corpusPath, "- source: example.yaml\n  record: metric\n  uses: []\n")
 	g.run("add", "-A")
 	g.run("commit", "-qm", "inventory")
+	require.NoError(t, Run(&out, git, env))
+	require.Contains(t, out.String(), "base predates")
+	base = legacy
+	out.Reset()
 	require.NoError(t, Run(&out, git, env))
 	require.Contains(t, out.String(), "base predates")
 }

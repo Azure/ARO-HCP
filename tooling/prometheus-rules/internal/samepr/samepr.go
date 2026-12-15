@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package samepr checks new alert dependencies against generator-selected recording rules.
+// Package samepr checks new alert dependencies against deployed recording rules in the same workspace.
 package samepr
 
 import (
@@ -25,8 +25,6 @@ import (
 	"strings"
 
 	"sigs.k8s.io/yaml"
-
-	"github.com/Azure/ARO-HCP/tooling/prometheus-rules/pkg/ruleinventory"
 )
 
 // Git runs git with the given arguments and returns its standard output.
@@ -98,7 +96,7 @@ func isCommit(git Git, rev string) error {
 	return err
 }
 
-// Run compares committed inventories. The corpus test verifies their freshness independently.
+// Run compares the committed rule corpus at the PR base and HEAD. The corpus test verifies their freshness independently.
 func Run(w io.Writer, git Git, getenv func(string) string) error {
 	base, skip, err := resolveBase(git, getenv)
 	if err != nil {
@@ -108,11 +106,14 @@ func Run(w io.Writer, git Git, getenv func(string) string) error {
 		fmt.Fprintln(w, skip)
 		return nil
 	}
-	head, err := readInventory(git, "HEAD")
+	head, legacy, err := readCorpus(git, "HEAD")
 	if err != nil {
 		return err
 	}
-	files, err := git("ls-tree", "--name-only", base, "--", ruleinventory.Path)
+	if legacy {
+		return errors.New("HEAD corpus lacks rule dependencies")
+	}
+	files, err := git("ls-tree", "--name-only", base, "--", corpusPath)
 	if err != nil {
 		return err
 	}
@@ -120,9 +121,13 @@ func Run(w io.Writer, git Git, getenv func(string) string) error {
 		fmt.Fprintln(w, "alert metric check: SKIP (base predates the recording-rule inventory)")
 		return nil
 	}
-	old, err := readInventory(git, base)
+	old, legacy, err := readCorpus(git, base)
 	if err != nil {
 		return err
+	}
+	if legacy {
+		fmt.Fprintln(w, "alert metric check: SKIP (base predates the recording-rule inventory)")
+		return nil
 	}
 	findings := violations(old, head)
 	if len(findings) == 0 {
@@ -135,27 +140,97 @@ func Run(w io.Writer, git Git, getenv func(string) string) error {
 	return fmt.Errorf("please split this PR: land the recording rule first and allow it to reach PROD before introducing the alert dependency")
 }
 
-func readInventory(git Git, rev string) (ruleinventory.Inventory, error) {
-	var inv ruleinventory.Inventory
-	content, err := git("show", rev+":"+ruleinventory.Path)
+const corpusPath = "test/util/alertdiagnostics/testdata/zz_fixture_TestRepositoryCorpus.yaml"
+const ruleDirectory = "dev-infrastructure/modules/metrics/rules/"
+const upstreamSource = "observability/alerts/kubernetesControlPlane-prometheusRule.yaml"
+
+// Only the fields used by the gate are decoded. Diagnostic plans belong to alertdiagnostics.
+type rule struct {
+	Source   string
+	Alert    string
+	Record   string
+	Uses     []string
+	Open     bool
+	Target   string `json:"-"`
+	Upstream bool   `json:"-"`
+}
+
+// monitoring.bicep routes these deployed modules to distinct workspaces.
+// Authored copies and unclassified deployments cannot establish a dependency.
+func workspace(source string) string {
+	switch source {
+	case ruleDirectory + "generatedHCPRecordingRules.bicep",
+		ruleDirectory + "generatedDevHcpsPrometheusAlertingRules.bicep",
+		ruleDirectory + "generatedHCPPrometheusAlertingRules.bicep",
+		ruleDirectory + "generatedKustoOnlyHCPPrometheusAlertingRules.bicep",
+		ruleDirectory + "generatedRPHCPPrometheusAlertingRules.bicep",
+		ruleDirectory + "generatedSLHCPPrometheusAlertingRules.bicep":
+		return "hcps"
+	case ruleDirectory + "generatedRecordingRules.bicep",
+		ruleDirectory + "defaultRecordingRuleGroups.bicep",
+		ruleDirectory + "generatedDevServicesPrometheusAlertingRules.bicep",
+		ruleDirectory + "generatedKustoOnlyServicePrometheusAlertingRules.bicep",
+		ruleDirectory + "generatedMsftPrometheusAlertingRules.bicep",
+		ruleDirectory + "generatedPrometheusAlertingRules.bicep",
+		ruleDirectory + "generatedRPPrometheusAlertingRules.bicep",
+		ruleDirectory + "generatedSREServicePrometheusAlertingRules.bicep",
+		"dev-infrastructure/modules/metrics/underlay-clusters-metric.bicep":
+		return "services"
+	default:
+		return ""
+	}
+}
+
+func readCorpus(git Git, rev string) (deployed []rule, legacy bool, err error) {
+	content, err := git("show", rev+":"+corpusPath)
 	if err != nil {
-		return inv, err
+		return nil, false, err
 	}
-	if err := yaml.UnmarshalStrict([]byte(content), &inv); err != nil {
-		return inv, fmt.Errorf("%s inventory: %w", rev, err)
+	var entries []rule
+	if err := yaml.Unmarshal([]byte(content), &entries); err != nil {
+		return nil, false, fmt.Errorf("%s corpus: %w", rev, err)
 	}
-	if inv.Version != 1 {
-		return inv, fmt.Errorf("%s: unsupported inventory version %d", rev, inv.Version)
+	if len(entries) == 0 {
+		return nil, false, fmt.Errorf("%s corpus is empty", rev)
 	}
-	return inv, nil
+	type identity struct{ alert, record string }
+	upstream := map[identity]bool{}
+	legacyAlerts := 0
+	for _, r := range entries {
+		if (r.Alert == "") == (r.Record == "") || r.Source == "" {
+			return nil, false, fmt.Errorf("%s: invalid corpus rule in %q", rev, r.Source)
+		}
+		if r.Uses == nil && r.Alert != "" {
+			legacyAlerts++
+		} else if r.Uses == nil {
+			return nil, false, fmt.Errorf("%s: missing uses for %s", rev, r.Record)
+		}
+		if r.Source == upstreamSource {
+			upstream[identity{r.Alert, r.Record}] = true
+		}
+	}
+	if legacyAlerts == len(entries) {
+		return nil, true, nil
+	}
+	if legacyAlerts != 0 {
+		return nil, false, fmt.Errorf("%s: incomplete corpus dependency data", rev)
+	}
+	for _, r := range entries {
+		r.Target = workspace(r.Source)
+		if r.Target != "" {
+			r.Upstream = r.Source == ruleDirectory+"defaultRecordingRuleGroups.bicep" || upstream[identity{r.Alert, r.Record}]
+			deployed = append(deployed, r)
+		}
+	}
+	return deployed, false, nil
 }
 
 type key struct{ target, name string }
-type ruleIndex map[key][]ruleinventory.Rule
+type ruleIndex map[key][]rule
 
-func index(inv ruleinventory.Inventory) (alerts, records ruleIndex) {
+func index(inv []rule) (alerts, records ruleIndex) {
 	alerts, records = ruleIndex{}, ruleIndex{}
-	for _, r := range inv.Rules {
+	for _, r := range inv {
 		if r.Record != "" {
 			k := key{r.Target, r.Record}
 			records[k] = append(records[k], r)
@@ -170,9 +245,9 @@ func index(inv ruleinventory.Inventory) (alerts, records ruleIndex) {
 // dependencies records one shortest path to each selected name, including raw metrics.
 // At base, follow every possible producer so ambiguity cannot turn an old use into a new one.
 // At HEAD, follow only unambiguous, existing recording rules. A new output terminates a path.
-func dependencies(roots []ruleinventory.Rule, records, baseRecords ruleIndex) (map[string][]string, bool) {
+func dependencies(roots []rule, records, baseRecords ruleIndex) (map[string][]string, bool) {
 	type step struct {
-		rule ruleinventory.Rule
+		rule rule
 		path []string
 	}
 	var queue []step
@@ -193,7 +268,7 @@ func dependencies(roots []ruleinventory.Rule, records, baseRecords ruleIndex) (m
 			paths[name] = path
 			k := key{current.rule.Target, name}
 			producers := records[k]
-			if baseRecords != nil && (len(baseRecords[k]) == 0 || len(producers) != 1) {
+			if baseRecords != nil && (len(baseRecords[k]) == 0 || len(producers) != 1 || producers[0].Upstream) {
 				continue
 			}
 			for _, producer := range producers {
@@ -204,22 +279,22 @@ func dependencies(roots []ruleinventory.Rule, records, baseRecords ruleIndex) (m
 	return paths, open
 }
 
-func violations(old, head ruleinventory.Inventory) []string {
+func violations(old, head []rule) []string {
 	oldAlerts, oldRecords := index(old)
 	_, records := index(head)
 	var findings []string
-	for _, alert := range head.Rules {
-		if alert.Alert == "" {
+	for _, alert := range head {
+		if alert.Alert == "" || alert.Upstream {
 			continue
 		}
 		previous, uncertain := dependencies(oldAlerts[key{alert.Target, alert.Alert}], oldRecords, nil)
 		if uncertain {
 			continue
 		}
-		current, _ := dependencies([]ruleinventory.Rule{alert}, records, oldRecords)
+		current, _ := dependencies([]rule{alert}, records, oldRecords)
 		for _, name := range slices.Sorted(maps.Keys(current)) {
 			k := key{alert.Target, name}
-			if _, used := previous[name]; used || len(oldRecords[k]) != 0 || len(records[k]) != 1 {
+			if _, used := previous[name]; used || len(oldRecords[k]) != 0 || len(records[k]) != 1 || records[k][0].Upstream {
 				continue
 			}
 			chain := []string{fmt.Sprintf("%s (%s)", alert.Alert, alert.Source)}

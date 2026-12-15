@@ -97,7 +97,7 @@ never deployed to production alongside the metric it depends on.
 
 The `observability-prometheus` presubmit runs `make -C observability test-alerts`.
 Its `verify-alert-metrics` prerequisite compares the committed alertdiagnostics
-dependency inventories at the PR base and HEAD, separately for the service and
+corpus at the PR base and HEAD, separately for the service and
 HCP Azure Monitor workspaces. It asks you to split a PR when an alert starts
 selecting a recording rule introduced in that PR. It also reports a path through
 an existing recording rule whose inputs changed, even if the alert file stayed
@@ -105,15 +105,15 @@ the same. Each finding gives the workspace, selection chain and source files.
 
 Adding a recording rule by itself passes. If the base alert already selected
 the name, changing its threshold while adding a producer also passes. The check
-uses exact PromQL metric selectors from configured rule YAML. Raw Go metrics,
-hand-written Bicep, upstream rule bundles and uncertain dependencies are left
-to review. Verify production rollout separately before opening the alert PR.
+reads exact metric selectors from the deployed Bicep entries whose workspaces
+are known. Authored YAML copies, unclassified deployments, upstream bundles,
+raw Go metrics and uncertain selectors are left to review. Verify production rollout separately before opening the alert PR.
 
-Regenerate the checked-in inventories with
+Regenerate the shared corpus with
 `cd test && UPDATE=1 go test ./util/alertdiagnostics -run '^TestRepositoryCorpus$' -count=1`.
-The corpus test checks them against the source configuration. Locally the gate
+The corpus test checks it against the authored YAML and Bicep. Locally the gate
 uses the merge base with `origin/main`; set `BASE_REF` to select another base.
-A base predating the dependency inventory is reported as a skip.
+A base predating dependency fields in the corpus is reported as a skip.
 
 ### 1. Create the rule file
 
