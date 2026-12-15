@@ -80,7 +80,6 @@ func (b *Backend) newControllerContext(ctx context.Context) ControllerContext {
 		AsyncOperationNotificationClient:                    http.DefaultClient,
 		OrphanedMRGCleanupConfig:                            b.options.OrphanedMRGCleanupConfig,
 		OperationMetricsConfig:                              b.options.OperationMetricsConfig,
-		LeaderStart:                                         controllerconfig.NewLeaderStart(),
 		BackendInformers:                                    backendInformers,
 		FleetInformers:                                      fleetInformers,
 		AzureResourcesInformers:                             azureResourcesInformers,

@@ -16,11 +16,11 @@ package metrics
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
-	"github.com/Azure/ARO-HCP/backend/pkg/controllers/controllerconfig"
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
@@ -95,8 +95,15 @@ type operationLifecycleMetricsHandler struct {
 	duration *prometheus.HistogramVec
 	started  *prometheus.CounterVec
 
-	subscriptionLister                  corelisters.SubscriptionLister
-	leaderStart                         *controllerconfig.LeaderStart
+	subscriptionLister corelisters.SubscriptionLister
+	// runStart is when the controller started running, set by RecordRunStart
+	// before any worker starts, so Sync reads it without a lock. Work that
+	// finished before it was counted by a previous leader, and an informer
+	// relist would otherwise replay it. The comparison mixes this replica's
+	// clock with the frontend's StartTime and the writer's LastTransitionTime,
+	// so an operation within the clock skew of a leader handoff can be skipped
+	// or counted by both leaders.
+	runStart                            time.Time
 	internalSubscriptionQuotaIDPrefixes []string
 
 	// Keyed by cosmos doc key, the same key Delete receives. Not guarded by
@@ -114,7 +121,6 @@ type operationLifecycleMetricsHandler struct {
 func NewOperationLifecycleMetricsHandler(
 	r prometheus.Registerer,
 	subscriptionLister corelisters.SubscriptionLister,
-	leaderStart *controllerconfig.LeaderStart,
 	internalSubscriptionQuotaIDPrefixes []string,
 ) Handler[*coreapi.Operation] {
 	prefixes := make([]string, 0, len(internalSubscriptionQuotaIDPrefixes))
@@ -144,7 +150,6 @@ func NewOperationLifecycleMetricsHandler(
 			Help: "Number of operations started, counted by the current leader for operations that started after it took over. Operations in flight across a leadership change appear in the terminal counters without a matching start.",
 		}, operationLifecycleStartedLabelNames),
 		subscriptionLister:                  subscriptionLister,
-		leaderStart:                         leaderStart,
 		internalSubscriptionQuotaIDPrefixes: prefixes,
 		countedKeys:                         make(map[string]struct{}, 2000),
 		startedKeys:                         make(map[string]string, 2000),
@@ -167,6 +172,11 @@ func NewOperationLifecycleMetricsHandler(
 	return h
 }
 
+// RecordRunStart implements runStartRecorder.
+func (h *operationLifecycleMetricsHandler) RecordRunStart(t time.Time) {
+	h.runStart = t
+}
+
 func (h *operationLifecycleMetricsHandler) Sync(ctx context.Context, op *coreapi.Operation) {
 	logger := utils.LoggerFromContext(ctx)
 	if op.ExternalID == nil {
@@ -187,10 +197,9 @@ func (h *operationLifecycleMetricsHandler) Sync(ctx context.Context, op *coreapi
 		return
 	}
 
-	// LeaderStart is set in OnStartedLeading before any controller starts, so
-	// this only guards against a handler constructed without it.
-	leaderStart := h.leaderStart.Get()
-	if leaderStart.IsZero() {
+	// Run records the start before any worker syncs, so this only guards
+	// against a handler used outside the controller.
+	if h.runStart.IsZero() {
 		return
 	}
 
@@ -202,8 +211,8 @@ func (h *operationLifecycleMetricsHandler) Sync(ctx context.Context, op *coreapi
 
 	startedSubscriptionType, alreadyCountedStart := h.startedKeys[key]
 	_, alreadyCountedTerminal := h.countedKeys[key]
-	shouldEmitStarted := !alreadyCountedStart && !op.StartTime.Before(leaderStart)
-	shouldEmitTerminal := !alreadyCountedTerminal && op.Status.IsTerminal() && !op.LastTransitionTime.Before(leaderStart)
+	shouldEmitStarted := !alreadyCountedStart && !op.StartTime.Before(h.runStart)
+	shouldEmitTerminal := !alreadyCountedTerminal && op.Status.IsTerminal() && !op.LastTransitionTime.Before(h.runStart)
 	if !shouldEmitStarted && !shouldEmitTerminal {
 		return
 	}

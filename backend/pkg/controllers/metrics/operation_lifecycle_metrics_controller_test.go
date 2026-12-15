@@ -24,11 +24,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/util/workqueue"
 	"k8s.io/utils/ptr"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
-	"github.com/Azure/ARO-HCP/backend/pkg/controllers/controllerconfig"
 )
 
 const testClusterExternalID = "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-1"
@@ -65,11 +65,10 @@ var (
 func newTestLifecycleHandler(t *testing.T, subscriptions map[string]*coreapi.Subscription, prefixes []string) (*operationLifecycleMetricsHandler, *prometheus.Registry) {
 	t.Helper()
 
-	leaderStart := controllerconfig.NewLeaderStart()
-	leaderStart.Set(testLeaderStart)
 	reg := prometheus.NewRegistry()
-	handler, ok := NewOperationLifecycleMetricsHandler(reg, &stubSubscriptionLister{subscriptions: subscriptions}, leaderStart, prefixes).(*operationLifecycleMetricsHandler)
+	handler, ok := NewOperationLifecycleMetricsHandler(reg, &stubSubscriptionLister{subscriptions: subscriptions}, prefixes).(*operationLifecycleMetricsHandler)
 	require.True(t, ok)
+	handler.RecordRunStart(testLeaderStart)
 	return handler, reg
 }
 
@@ -378,4 +377,20 @@ func TestOperationLifecycleControllerSyncResource_DeleteClearsKeys(t *testing.T)
 	require.Empty(t, handler.startedKeys)
 	// Counters are cumulative and are not decremented when the operation ages out.
 	require.Equal(t, 1.0, totalValue(handler, "create", "succeeded", "customer"))
+}
+
+func TestController_RunRecordsRunStartBeforeWorkers(t *testing.T) {
+	handler, _ := newTestLifecycleHandler(t, nil, nil)
+	handler.runStart = time.Time{}
+	c := &Controller[*coreapi.Operation]{
+		name:    OperationLifecycleMetricsControllerName,
+		handler: handler,
+		queue:   workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]()),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	before := time.Now()
+	c.Run(ctx, 1)
+	require.False(t, handler.runStart.Before(before))
 }

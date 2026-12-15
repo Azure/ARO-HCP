@@ -86,8 +86,6 @@ type ControllerContext struct {
 	OrphanedMRGCleanupConfig *OrphanedMRGCleanupConfig
 	OperationMetricsConfig   *OperationMetricsConfig
 	OCPImagesACRHostname     string
-	// LeaderStart is set when this replica acquires the leader lease.
-	LeaderStart *LeaderStart
 
 	BackendInformers                                 coreinformers.BackendInformers
 	FleetInformers                                   fleetinformers.FleetInformers

@@ -48,7 +48,7 @@ func instantiateOperationLifecycleMetricsController(controllerContext controller
 	return NewController(
 		OperationLifecycleMetricsControllerName,
 		controllerContext.BackendInformers.AllOperations(),
-		NewOperationLifecycleMetricsHandler(controllerContext.MetricsRegisterer, subscriptionLister, controllerContext.LeaderStart, internalSubscriptionQuotaIDPrefixes)), nil
+		NewOperationLifecycleMetricsHandler(controllerContext.MetricsRegisterer, subscriptionLister, internalSubscriptionQuotaIDPrefixes)), nil
 }
 
 func registerClusterMetricsController() controllerconfig.ControllerRegistration {

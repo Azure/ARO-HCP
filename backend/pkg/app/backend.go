@@ -454,7 +454,6 @@ func (b *Backend) runBackendControllersUnderLeaderElection(ctx context.Context, 
 		RetryPeriod:   sharedleaderelection.RecommendedRetryPeriod,
 		Callbacks: leaderelection.LeaderCallbacks{
 			OnStartedLeading: func(ctx context.Context) {
-				controllerContext.LeaderStart.Set(b.clock.Now())
 				startControllers(ctx, controllers, controllerContext)
 			},
 			OnStoppedLeading: func() {
