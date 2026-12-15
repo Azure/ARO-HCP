@@ -580,6 +580,74 @@ resource arohcpClusterUpdateSloStuckAlerts 'Microsoft.AlertsManagement/prometheu
   }
 }
 
+resource backendPostUpgrade 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
+  name: 'backend-post-upgrade'
+  location: location
+  properties: {
+    interval: 'PT1M'
+    rules: [
+      {
+        actions: [
+          for g in actionGroups: {
+            actionGroupId: g
+            actionProperties: {
+              'IcM.Title': '[HCPPostUpgradeNewAlert] #$.labels.cluster#: #$.annotations.title#'
+              'IcM.CorrelationId': '#$.annotations.correlationId#'
+            }
+          }
+        ]
+        alert: 'HCPPostUpgradeNewAlert'
+        enabled: true
+        labels: {
+          component: 'backend'
+          severity: '3'
+        }
+        annotations: {
+          correlationId: 'HCPPostUpgradeNewAlert/{{ $labels.resource_id }}/{{ $labels.version }}'
+          description: 'An alert on {{ $labels.resource_id }} overlapped the reporting window for {{ $labels.version }}. The underlying alert may already have resolved.'
+          info: 'An alert on {{ $labels.resource_id }} overlapped the reporting window for {{ $labels.version }}. The underlying alert may already have resolved.'
+          runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/post-upgrade-new-alert.md'
+          summary: 'New alert on {{ $labels.resource_id }} during or after the upgrade to {{ $labels.version }}'
+          title: 'New alert on {{ $labels.resource_id }} during or after the upgrade to {{ $labels.version }}'
+        }
+        expression: '(max by (cluster, resource_id, version, region, management_cluster_resource_id) (max_over_time(backend_cluster_upgrade_new_alert_info{namespace="aro-hcp"}[10m])) == 1) unless on (cluster, resource_id) (max_over_time(backend_cluster_provision_state{phase="deleting"}[15m]) == 1)'
+        severity: severityCeiling > 0 ? max(3, severityCeiling) : 3
+      }
+      {
+        actions: [
+          for g in actionGroups: {
+            actionGroupId: g
+            actionProperties: {
+              'IcM.Title': '[BackendHCPAlertRefreshStale] #$.labels.cluster#: #$.annotations.title#'
+              'IcM.CorrelationId': '#$.annotations.correlationId#'
+            }
+          }
+        ]
+        alert: 'BackendHCPAlertRefreshStale'
+        enabled: true
+        labels: {
+          component: 'backend'
+          severity: '3'
+        }
+        annotations: {
+          correlationId: 'BackendHCPAlertRefreshStale/{{ $labels.cluster }}'
+          description: 'Backend keeps a copy of the alerts on customer HCPs, which it reads from Kusto every minute. On {{ $labels.cluster }} that read has not succeeded for 30 minutes, or for 15 minutes since Backend started. The alerts themselves are not affected. HCPPostUpgradeNewAlert reports nothing new and keeps its last state.'
+          info: 'Backend keeps a copy of the alerts on customer HCPs, which it reads from Kusto every minute. On {{ $labels.cluster }} that read has not succeeded for 30 minutes, or for 15 minutes since Backend started. The alerts themselves are not affected. HCPPostUpgradeNewAlert reports nothing new and keeps its last state.'
+          runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-alert-refresh-stale.md'
+          summary: 'Backend on {{ $labels.cluster }} cannot refresh its copy of HCP alerts from Kusto'
+          title: 'Backend on {{ $labels.cluster }} cannot refresh its copy of HCP alerts from Kusto'
+        }
+        expression: 'time() - max by (cluster, region) (backend_hcp_alerts_last_refresh_time_seconds{namespace="aro-hcp"}) > 900'
+        for: 'PT15M'
+        severity: severityCeiling > 0 ? max(3, severityCeiling) : 3
+      }
+    ]
+    scopes: [
+      azureMonitoring
+    ]
+  }
+}
+
 resource arohcpNodepoolSloErrorAlerts 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
   name: 'arohcp_nodepool_slo_error_alerts'
   location: location
