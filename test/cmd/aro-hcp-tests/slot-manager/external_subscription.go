@@ -31,9 +31,9 @@ import (
 	"github.com/Azure/ARO-HCP/test/cmd/aro-hcp-tests/slot-manager/assets/mockidentities"
 	"github.com/Azure/ARO-HCP/test/cmd/aro-hcp-tests/slot-manager/azureclient"
 	"github.com/Azure/ARO-HCP/test/cmd/aro-hcp-tests/slot-manager/catalog"
-	"github.com/Azure/ARO-HCP/test/cmd/aro-hcp-tests/slot-manager/subscriptions"
 	"github.com/Azure/ARO-HCP/test/util/framework"
 	"github.com/Azure/ARO-HCP/tooling/entra-app-credentials/pkg/graph"
+	"github.com/Azure/ARO-HCP/tooling/subscription-management/pkg/subscriptions"
 )
 
 // grantAKSRBAC mirrors `grantAksRbac` in dev-infrastructure/configurations/ci-bot-rbac-dev.tmpl.bicepparam.
