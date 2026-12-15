@@ -43,7 +43,7 @@ func newCIReader(repository, token string) (CIReader, error) {
 }
 
 // newPublisher binds the shared client to the installation token and actor.
-func newPublisher(repository, token, actor string) (Publisher, error) {
+func newPublisher(repository, token, actor string) (*githublib.Client, error) {
 	api := gh.NewClient(&http.Client{Transport: &tokenTransport{token: token}})
 	client, err := githublib.NewClient(repository, api)
 	if err != nil {

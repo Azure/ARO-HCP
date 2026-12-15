@@ -103,7 +103,7 @@ type Result struct {
 	Components int
 }
 
-// Run executes one bundle: reset, update, render, publish, then report.
+// Run retires redundant proposals or renders and publishes updates for one bundle.
 func Run(ctx context.Context, request Request, deps Dependencies) (Result, error) {
 	if request.AllowedPaths == nil {
 		return Result{}, fmt.Errorf("an allowed path pattern is required")
@@ -119,6 +119,16 @@ func Run(ctx context.Context, request Request, deps Dependencies) (Result, error
 	if err := deps.Git.Reset(ctx, request.BaseCommit); err != nil {
 		return Result{}, fmt.Errorf("reset the checkout: %w", err)
 	}
+	if !request.DryRun {
+		retiring, err := deps.Publisher.Retire(ctx, retireInput(request))
+		if err != nil {
+			return Result{}, fmt.Errorf("retire the %s proposal: %w", request.Bundle, err)
+		}
+		if retiring {
+			// Leave the rolling branch unchanged while Prow closes its obsolete PR.
+			return reportNoChanges(request, now().UTC())
+		}
+	}
 	updater, err := deps.NewUpdater(ctx)
 	if err != nil {
 		return Result{}, fmt.Errorf("prepare the %s updater: %w", request.Bundle, err)
@@ -133,22 +143,12 @@ func Run(ctx context.Context, request Request, deps Dependencies) (Result, error
 	if err != nil {
 		return Result{}, fmt.Errorf("list the %s changes: %w", request.Bundle, err)
 	}
-	if len(changes) == 0 {
-		if !request.DryRun {
-			if _, err := deps.Publisher.Retire(ctx, retireInput(request)); err != nil {
-				return Result{NoChanges: true}, fmt.Errorf("retire the %s proposal: %w", request.Bundle, err)
-			}
-		}
-		// Report the empty result directly: the results file may still hold a
-		// previous run's changes.
-		if err := writeArtifacts(request, []summary.Update{}, "", now().UTC()); err != nil {
-			return Result{NoChanges: true}, fmt.Errorf("write the %s artifacts: %w", request.Bundle, err)
-		}
-		return Result{NoChanges: true}, nil
-	}
 	paths, err := publishablePaths(changes, request.AllowedPaths)
 	if err != nil {
 		return Result{}, fmt.Errorf("validate the %s changes: %w", request.Bundle, err)
+	}
+	if len(changes) == 0 {
+		return reportNoChanges(request, now().UTC())
 	}
 	updates, err := summary.ReadUpdates(request.UpdatesPath)
 	if err != nil {
@@ -206,6 +206,15 @@ func retireInput(request Request) publish.Input {
 		Marker:   request.Marker,
 		Actor:    request.Actor,
 	}
+}
+
+// Reports no publication without reusing stale updates or a proposal URL.
+func reportNoChanges(request Request, generated time.Time) (Result, error) {
+	result := Result{NoChanges: true}
+	if err := writeArtifacts(request, []summary.Update{}, "", generated); err != nil {
+		return result, fmt.Errorf("write the %s artifacts: %w", request.Bundle, err)
+	}
+	return result, nil
 }
 
 // publishablePaths rejects any change outside the allowed pattern.

@@ -17,10 +17,23 @@ package publish
 import (
 	"context"
 	"fmt"
+	"log/slog"
+
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
+	"github.com/Azure/ARO-HCP/tooling/github/gitops"
 )
 
-// Retire closes the open proposal owned by the actor for the publication branch.
+type retirementSource interface {
+	OpenPullRequests(context.Context) ([]githublib.PullRequest, error)
+	RequestRedundantClose(context.Context, githublib.PullRequest) (githublib.Receipt, error)
+	HasRedundantClose(context.Context, int) (bool, error)
+}
+
+// Retire requests Prow closure only if the owned proposal adds nothing to the current base.
 func Retire(ctx context.Context, input Input, token TokenSource) (bool, error) {
+	if input.Base != "main" {
+		return false, nil
+	}
 	if token == nil {
 		return false, fmt.Errorf("retiring a proposal requires a token source")
 	}
@@ -32,27 +45,69 @@ func Retire(ctx context.Context, input Input, token TokenSource) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return retire(ctx, publisher, input)
+	git := gitops.New(input.Repo, "https://github.com/"+input.HeadRepo+".git", gitops.TokenSource(token))
+	return retire(ctx, publisher, git, input)
 }
 
-// retire closes matching proposals and reports whether it closed any.
-func retire(ctx context.Context, publisher Publisher, input Input) (bool, error) {
-	open, err := publisher.OpenPullRequests(ctx)
+// Requests closure for owned proposals whose complete merge introduces no changes.
+func retire(ctx context.Context, source retirementSource, git gitOps, input Input) (bool, error) {
+	open, err := source.OpenPullRequests(ctx)
 	if err != nil {
 		return false, fmt.Errorf("list open proposals: %w", err)
 	}
-	closed := false
+	requested := false
 	for _, proposal := range open {
-		if proposal.Author != input.Actor || proposal.HeadRepo != input.HeadRepo || proposal.HeadRef != input.Branch {
+		if !ownsRetirement(input, proposal) {
 			continue
 		}
-		if proposal.BaseRepo != input.HeadRepo || proposal.BaseRef != input.Base || !hasMarker(proposal.Body, input.Marker) {
+		pending, err := source.HasRedundantClose(ctx, proposal.Number)
+		if err != nil {
+			return requested, fmt.Errorf("check pending retirement of proposal %d: %w", proposal.Number, err)
+		}
+		if pending {
+			slog.InfoContext(ctx, "waiting for Prow to close image proposal", "pullRequest", proposal.Number)
+			return true, nil
+		}
+		base, err := git.RemoteTip(ctx, input.Base)
+		if err != nil {
+			return requested, fmt.Errorf("read retirement base: %w", err)
+		}
+		if base == "" {
+			return requested, fmt.Errorf("cannot find retirement base %s", input.Base)
+		}
+		for _, sha := range []string{base, proposal.HeadSHA} {
+			if err := git.Fetch(ctx, sha); err != nil {
+				return requested, fmt.Errorf("fetch retirement revision %s: %w", sha, err)
+			}
+		}
+		unchanged, err := git.SameChanges(ctx, base, proposal.HeadSHA, base, base)
+		if err != nil {
+			return requested, fmt.Errorf("compare proposal %d with current base: %w", proposal.Number, err)
+		}
+		if !unchanged {
+			slog.InfoContext(ctx, "image proposal still changes the base", "pullRequest", proposal.Number)
 			continue
 		}
-		if err := publisher.ClosePullRequest(ctx, proposal, input.Marker); err != nil {
-			return closed, err
+		tip, err := git.RemoteTip(ctx, input.Base)
+		if err != nil {
+			return requested, fmt.Errorf("recheck retirement base: %w", err)
 		}
-		closed = true
+		if tip != base {
+			slog.InfoContext(ctx, "image proposal retirement base moved", "pullRequest", proposal.Number)
+			continue
+		}
+		if _, err := source.RequestRedundantClose(ctx, proposal); err != nil {
+			return requested, fmt.Errorf("request retirement of proposal %d: %w", proposal.Number, err)
+		}
+		slog.InfoContext(ctx, "requested Prow retirement of redundant image proposal", "pullRequest", proposal.Number)
+		requested = true
 	}
-	return closed, nil
+	return requested, nil
+}
+
+// Matches an open proposal to the image updater's rolling branch and ownership marker.
+func ownsRetirement(input Input, proposal githublib.PullRequest) bool {
+	return proposal.State == "open" && !proposal.Merged &&
+		proposal.Author == input.Actor && proposal.HeadRepo == input.HeadRepo && proposal.HeadRef == input.Branch &&
+		proposal.BaseRepo == input.HeadRepo && proposal.BaseRef == input.Base && hasMarker(proposal.Body, input.Marker)
 }
