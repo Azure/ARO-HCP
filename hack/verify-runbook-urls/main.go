@@ -89,7 +89,7 @@ func candidateFiles(roots []string) []string {
 			base := filepath.Base(path)
 			if (strings.HasSuffix(base, ".yaml") || strings.HasSuffix(base, ".yml")) &&
 				!strings.HasSuffix(base, "_test.yaml") &&
-				strings.Contains(filepath.ToSlash(path), "/alerts/") {
+				strings.Contains("/"+filepath.ToSlash(path), "/alerts/") {
 				files = append(files, path)
 			}
 			return nil
