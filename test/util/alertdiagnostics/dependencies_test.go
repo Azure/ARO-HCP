@@ -15,59 +15,35 @@
 package alertdiagnostics
 
 import (
-	"path/filepath"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
-
-	"github.com/Azure/ARO-HCP/tooling/prometheus-rules/pkg/prometheusrules"
-	"github.com/Azure/ARO-HCP/tooling/prometheus-rules/pkg/ruleinventory"
 )
 
-// These configs have known Azure Monitor workspaces in dev-infrastructure/templates/monitoring.bicep.
-// Enumerate them explicitly so a new, unclassified target never establishes a dependency.
-func compareRuleDependencies(t *testing.T, root string) {
-	t.Helper()
-	inventory := ruleinventory.Inventory{Version: 1}
-	for _, target := range []struct {
-		name    string
-		configs []string
-	}{
-		{"services", []string{"recording-rules-services", "alerts-dev-services", "alerts-kusto-services", "alerts-msft-services", "alerts-rp-services", "alerts-sl-services", "alerts-sre-services"}},
-		{"hcps", []string{"recording-rules-hcps", "alerts-dev-hcps", "alerts-kusto-hcps", "alerts-rp-hcps", "alerts-sl-hcps", "alerts-sre-hcps"}},
-	} {
-		for _, config := range target.configs {
-			rules, err := prometheusrules.ConfiguredRules(filepath.Join(root, "observability", config+".yaml"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, r := range rules {
-				// Upstream rule bundles are promoted as a single unit.
-				if strings.HasPrefix(filepath.Base(r.Source), "kubernetesControlPlane-prometheusRule") {
-					continue
-				}
-				source, err := filepath.Rel(root, r.Source)
-				if err != nil {
-					t.Fatal(err)
-				}
-				uses, open := exactSelectors(r.Expression)
-				entry := ruleinventory.Rule{Target: target.name, Source: filepath.ToSlash(source), Group: r.Group, Alert: r.Alert, Record: r.Record, Uses: uses, Open: open}
-				inventory.Rules = append(inventory.Rules, entry)
-			}
+// Parse the full rule once. Only alerts have a diagnostic plan.
+func (entry *corpusEntry) analyze() error {
+	expr, err := parser.NewParser(parser.Options{}).ParseExpr(entry.Input)
+	if err != nil {
+		return fmt.Errorf("%s: group %q, rule %q: %w", entry.Source, entry.Group, entry.name(), err)
+	}
+	entry.Uses, entry.Open = exactSelectors(expr)
+	if entry.Alert != "" {
+		plan, err := diagnosticPlan(expr)
+		if err != nil {
+			entry.Error = err.Error()
+		} else {
+			entry.Plan = &plan
 		}
 	}
-	compareFixture(t, filepath.Base(ruleinventory.Path), inventory)
+	return nil
 }
 
-// Extract selectors from the entire expression, including both operands of unless.
-func exactSelectors(expression string) ([]string, bool) {
-	expr, err := parser.NewParser(parser.Options{}).ParseExpr(expression)
-	if err != nil {
-		return nil, true
-	}
+// Include both operands of unless when collecting dependencies.
+func exactSelectors(expr parser.Expr) ([]string, bool) {
 	var uses []string
 	open := false
 	for _, matchers := range parser.ExtractSelectors(expr) {
@@ -107,11 +83,21 @@ func TestExactSelectors(t *testing.T) {
 		{`sum by (looks_like_a_metric) (foo{job="bar"})`, []string{"foo"}, false},
 		{`foo or {__name__=~"bar|baz"}`, []string{"foo"}, true},
 		{`{__name__="foo",__name__!="foo"}`, nil, false},
-		{"invalid(", nil, true},
 	} {
-		names, open := exactSelectors(tc.expr)
+		entry := corpusEntry{Input: tc.expr}
+		if err := entry.analyze(); err != nil {
+			t.Fatal(err)
+		}
+		names, open := entry.Uses, entry.Open
 		if !slices.Equal(names, tc.names) || open != tc.open {
 			t.Errorf("%s: got %v, open=%t", tc.expr, names, open)
 		}
+	}
+}
+
+func TestInvalidCorpusExpression(t *testing.T) {
+	entry := corpusEntry{Source: "rules.bicep", Group: "example", Record: "broken", Input: "invalid("}
+	if err := entry.analyze(); err == nil || !strings.Contains(err.Error(), `rules.bicep: group "example", rule "broken"`) {
+		t.Fatalf("expected parse error with rule location, got %v", err)
 	}
 }
