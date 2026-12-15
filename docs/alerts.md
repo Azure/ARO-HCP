@@ -371,7 +371,7 @@ As a rule of thumb, recording rules are not a good fit for alerts. You can still
 
 > [!NOTE]
 >
-> If you do decide to use recording rules, [alert-tester](https://github.com/mmazur/alert-tester) can inline them automatically — just be sure to check the resulting queries.
+> The [alert-tester skill](./alert-verification.md#ai-generated-reports) can inline recording rules before testing. Review the expanded queries and remember that they do not capture recording-rule evaluation delays or gaps.
 
 ### Cluster Deletion Gating
 
