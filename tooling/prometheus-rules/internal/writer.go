@@ -44,11 +44,7 @@ func NewReplacementWriter(w io.Writer, replacements []Replacements, regexReplace
 }
 
 func (rw *ReplacementWriter) Write(p []byte) (n int, err error) {
-	content := rw.replace(string(p))
-	return rw.writer.Write([]byte(content))
-}
-
-func (rw *ReplacementWriter) replace(content string) string {
+	content := string(p)
 
 	for _, replacement := range rw.replacements {
 		content = strings.ReplaceAll(content, replacement.From, replacement.To)
@@ -58,7 +54,12 @@ func (rw *ReplacementWriter) replace(content string) string {
 		content = regexReplacement.From.ReplaceAllString(content, regexReplacement.To)
 	}
 
-	return content
+	bytesWritten, err := rw.writer.Write([]byte(content))
+	if err != nil {
+		return 0, err
+	}
+
+	return bytesWritten, nil
 }
 
 var _ io.Writer = &ReplacementWriter{}

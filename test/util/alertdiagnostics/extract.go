@@ -57,6 +57,10 @@ func Extract(expression string) (Plan, error) {
 	if err != nil {
 		return Plan{}, fmt.Errorf("parse alert expression: %w", err)
 	}
+	return diagnosticPlan(expr)
+}
+
+func diagnosticPlan(expr parser.Expr) (Plan, error) {
 	if expr.Type() != parser.ValueTypeVector {
 		return Plan{}, fmt.Errorf("alert expression must return an instant vector, got %s", expr.Type())
 	}

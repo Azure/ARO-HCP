@@ -44,8 +44,8 @@ An unchanged numeric expression can still contain intentional internal filters.
 
 ## Corpus
 
-`TestRepositoryCorpus` walks the repository, discovers YAML/Bicep `alert:`
-declarations, and records every occurrence sorted by source/group/alert/occurrence.
+`TestRepositoryCorpus` walks the repository, discovers YAML/Bicep `alert:` and `record:`
+declarations, and records every occurrence sorted by source, group, rule kind and name, and occurrence.
 It includes disabled/authored alerts, duplicate alert names, the customized
 Kubernetes rules, hand-authored tenant-quota Bicep, and committed generated Bicep.
 The latter covers deployed expression variants, including aggregation-label
@@ -58,18 +58,21 @@ Dependency/build trees (`.git`, `vendor`, `node_modules`) are not traversed.
 Production YAML is decoded structurally before selecting `PrometheusRule`
 documents, including quoted keys and flow-style mappings. Non-rule documents
 and promtool test inputs are not treated as alert declarations. Unrendered Helm
-templates/chart files and templated `values.yaml` are excluded, but alert-key
+templates/chart files and templated `values.yaml` are excluded, but rule-key
 syntax in them fails loudly, requiring explicit rendering coverage.
-For Bicep, declaration counts must equal parsed alert counts, preventing silent
+For Bicep, declaration counts must equal parsed rule counts, preventing silent
 omissions when a new authoring format appears. The reader deliberately supports
 only the current literal single-line expression and literal variable
-interpolation subset. It requires alert before expression at the same indentation
-in the same object; a closing object rejects a pending alert instead of borrowing
+interpolation subset. Group identifiers retain deployment parameters as written. The reader requires the rule name before its expression at the same indentation
+in the same object; a closing object rejects a pending rule instead of borrowing
 the next recording rule's expression. Unknown syntax/escapes/interpolation fail
 discovery, not extraction. This is a restricted scanner, not a Bicep parser.
 
-The human-readable golden includes the original decoded PromQL input and each
-resulting plan or error. Every full expression, condition fallback, and query
+Each fixture entry includes the original PromQL input and a sorted `uses` list
+of exact metric names from the whole expression. An empty list means there were
+no exact names. `open: true` marks a selector with an undetermined metric name.
+Invalid PromQL fails fixture generation with the rule location. Alert entries
+also include the diagnostic plan or type error. Every full expression, condition fallback, and query
 is reparsed, checked for instant-vector type, and checked for JSON serialization.
 Focused tests also evaluate queries with Prometheus against synthetic series,
 including unsafe exclusion counterexamples.
@@ -98,11 +101,3 @@ covered by focused tests but do not occur at the extracted boundary in this corp
 The five absence fallbacks are tenant-quota telemetry-presence alerts: `TenantQuotaCollectorUp`,
 `TenantQuotaMetricsStale`, `AzureQuotaMetricsStale`,
 `AzureQuotaLimitMetricsStale`, and `E2EResourceGroupMetricsStale`.
-
-The same corpus test also maintains `testdata/zz_fixture_RuleDependencies.yaml`.
-It records generator-selected alerts and recording rules for the service and HCP
-Azure Monitor workspaces configured in `dev-infrastructure/templates/monitoring.bicep`.
-Each entry points to its authored YAML and lists exact metric selectors from the
-full effective PromQL expression. An open selector means the expression may
-also select other metric names. Upstream bundles, hand-authored Bicep and
-unclassified configurations are outside this inventory.

@@ -78,12 +78,3 @@ func GenerateCorrelationMap(configFilePaths []string) ([]CorrelationMapEntry, er
 	}
 	return all, nil
 }
-
-// ConfiguredRules returns the generator-selected rules without writing Bicep or running promtool.
-func ConfiguredRules(config string) ([]internal.ConfiguredRule, error) {
-	o := internal.NewOptions().WithPreserveAggregationLabels([]string{"region"})
-	if err := o.Complete(config, "promtool"); err != nil {
-		return nil, err
-	}
-	return o.ConfiguredRules()
-}
