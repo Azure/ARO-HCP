@@ -21,8 +21,8 @@ before making any changes. Name the branch after the component(s) being updated
 or excluded:
 
 - Single component: `bump-<component>` (e.g. `bump-hypershift`)
-- Multiple components: `bump-<component1>-<component2>` (e.g. `bump-maestro-hypershift`)
-- All except some: `bump-all-except-<excluded>` (e.g. `bump-all-except-maestro`)
+- Multiple components: `bump-<component1>-<component2>` (e.g. `bump-velero-server-hypershift`)
+- All except some: `bump-all-except-<excluded>` (e.g. `bump-all-except-hypershift`)
 - All components: `bump-all`
 
 ```bash
@@ -51,7 +51,7 @@ Use `--exclude-components` to skip specific components:
 
 ```bash
 cd tooling/imgctl
-./imgctl update --config config.yaml --tags --exclude-components maestro,hypershift --output-format markdown
+./imgctl update --config config.yaml --tags --exclude-components hypershift,velero-server --output-format markdown
 ```
 
 ### Bump by Group

@@ -3208,15 +3208,6 @@
             },
             "k8s": {
               "$ref": "#/definitions/k8sDeployment"
-            },
-            "sidecar": {
-              "type:": "object",
-              "additionalProperties": false,
-              "properties": {
-                "image": {
-                  "$ref": "#/definitions/containerImage"
-                }
-              }
             }
           },
           "additionalProperties": false,
@@ -3225,7 +3216,6 @@
             "certSAN",
             "certCN",
             "loglevel",
-            "sidecar",
             "managedIdentityName",
             "k8s"
           ]
@@ -3267,9 +3257,6 @@
             "private"
           ]
         },
-        "image": {
-          "$ref": "#/definitions/containerImage"
-        },
         "postgres": {
           "$ref": "#/definitions/postgres"
         },
@@ -3283,7 +3270,6 @@
         "agent",
         "server",
         "eventGrid",
-        "image",
         "postgres",
         "restrictIstioIngress"
       ]
