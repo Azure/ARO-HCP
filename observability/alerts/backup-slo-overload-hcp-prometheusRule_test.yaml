@@ -2355,7 +2355,6 @@ tests:
     exp_samples:
     - labels: '{cluster="formula-mc"}'
       value: 1
-
 # DeletionQueueBacklog formula unit checks. The alert_rule_test above only
 # feeds *_info series, so dropping the phase exclusion / `== 1` filter would
 # still pass it. Mirror the Backup queue formula coverage for
