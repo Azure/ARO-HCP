@@ -171,7 +171,7 @@ func (p *NativePublisher) nativePublicationSourceIntent(ctx context.Context, sna
 			return nil, err
 		}
 		documents[filename] = [2]string{before, after}
-		changes, err := nativeChanges(ctx, p.nativePublicationRead, filename, before, after)
+		changes, err := nativeChanges(ctx, p.nativePublicationRead, filename, before, after, false)
 		if err != nil {
 			return nil, fmt.Errorf("derive source changes for %s: %w", filename, err)
 		}

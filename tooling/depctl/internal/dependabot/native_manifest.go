@@ -22,6 +22,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/semver"
 )
 
 // Native versions retain the structural occurrence key and package identity.
@@ -357,7 +359,10 @@ func nativeMaskNPM(text string, changed []nativeVersion) (any, error) {
 }
 
 // Native changes validate manifest-only edits and record dependency transitions.
-func nativeChanges(ctx context.Context, read NativeReadFunc, filename, before, after string) ([]map[string]any, error) {
+//
+// Agentic tag pins are accepted only for callers that prove compiled consumer
+// coverage for every changed source; the publisher tree keeps the commit rule.
+func nativeChanges(ctx context.Context, read NativeReadFunc, filename, before, after string, allowAgenticTags bool) ([]map[string]any, error) {
 	old, err := nativeManifestVersions(filename, before)
 	if err != nil {
 		return nil, err
@@ -439,25 +444,26 @@ func nativeChanges(ctx context.Context, read NativeReadFunc, filename, before, a
 			return nil, nativeReject("non-dependency npm manifest change")
 		}
 	case ecosystem == "actions":
-		if err := nativeActionChanges(ctx, read, filename, before, after, ordered, old, current); err != nil {
+		if err := nativeActionChanges(ctx, read, filename, before, after, ordered, old, current, allowAgenticTags); err != nil {
 			return nil, err
 		}
 	}
 	return result, nil
 }
 
-// Native action changes permit immutable pins and descriptive version comments only.
-func nativeActionChanges(ctx context.Context, read NativeReadFunc, filename, before, after string, ordered []string, old, current nativeVersionSet) error {
+// Native action changes permit immutable pins, proven agentic tags and exact version comments.
+func nativeActionChanges(ctx context.Context, read NativeReadFunc, filename, before, after string, ordered []string, old, current nativeVersionSet, allowAgenticTags bool) error {
 	left, right := nativeLines(before), nativeLines(after)
 	if len(left) != len(right) {
 		return nativeReject("action source layout changed")
 	}
+	proofs := map[string]error{}
 	for _, key := range ordered {
 		previous, next := old[key], current[key]
-		if !nativeSHA.MatchString(next.Version) {
-			return nativeReject("Actions targets must be full immutable SHAs")
-		}
 		index := next.Key.([]any)[0].(int)
+		if err := nativeActionPinChange(ctx, read, filename, next.Package, right[index], next, allowAgenticTags, proofs); err != nil {
+			return err
+		}
 		left[index] = strings.Replace(left[index], "@"+previous.Version, "@<PIN>", 1)
 		right[index] = strings.Replace(right[index], "@"+next.Version, "@<PIN>", 1)
 		left[index] = strings.TrimRight(strings.SplitN(left[index], "#", 2)[0], " \t")
@@ -472,6 +478,65 @@ func nativeActionChanges(ctx context.Context, read NativeReadFunc, filename, bef
 		return nativeReject("non-pin Actions source change")
 	}
 	return nil
+}
+
+// Native action pins stay immutable SHAs except in editable agentic sources.
+//
+// An editable source may pin a stable official tag instead of a commit; the
+// compiled consumer coverage proves that tag resolves to the intended commit.
+// Only a caller that proves coverage for every changed source may accept it.
+// A descriptive version comment must describe the exact pinned release.
+func nativeActionPinChange(ctx context.Context, read NativeReadFunc, filename, pkg, line string, next nativeVersion, allowAgenticTags bool, proofs map[string]error) error {
+	if nativeSHA.MatchString(next.Version) {
+		return nativeActionVersionComment(ctx, read, nativeUpgradeFamily("actions", pkg), line, next.Version, proofs)
+	}
+	if !allowAgenticTags || !strings.HasSuffix(filename, ".md") || !nativeActionTag(next.Version) {
+		return nativeReject("Actions targets must be full immutable SHAs")
+	}
+	return nativeActionTagComment(line, next.Version)
+}
+
+// Native action tags are stable official semantic versions.
+func nativeActionTag(value string) bool {
+	return nativePublicationReleaseTag.MatchString(value) && semver.IsStable(value)
+}
+
+// Native action tag comments must name the tag the source pins.
+func nativeActionTagComment(line, version string) error {
+	_, comment, found := strings.Cut(line, "#")
+	if !found {
+		return nil
+	}
+	if strings.TrimSpace(comment) != version {
+		return nativeReject("Actions pin comment does not describe the pinned tag")
+	}
+	return nil
+}
+
+// Native action version comments must describe the exact official release pin.
+//
+// Successful proofs are memoized for one validation pass, keyed by repository,
+// tag and commit, because a dependency bump repeats the same release on every
+// consumer line.
+func nativeActionVersionComment(ctx context.Context, read NativeReadFunc, family, line, sha string, proofs map[string]error) error {
+	_, comment, found := strings.Cut(line, "#")
+	if !found {
+		return nil
+	}
+	tag := strings.TrimSpace(comment)
+	if !nativeActionTag(tag) {
+		return nativeReject("Actions pin comment is not a stable official release tag")
+	}
+	if proofs == nil {
+		proofs = map[string]error{}
+	}
+	key := family + "@" + tag + "@" + sha
+	if err, proven := proofs[key]; proven {
+		return err
+	}
+	err := NativeVerifyOfficialRelease(ctx, read, family, tag, sha)
+	proofs[key] = err
+	return err
 }
 
 // Native compiler headers permit only hashes and official intended action descriptions.

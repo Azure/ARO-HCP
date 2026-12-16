@@ -155,7 +155,7 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 			if err != nil {
 				return err
 			}
-			entries, err := nativeChanges(ctx, read, filename, before, after)
+			entries, err := nativeChanges(ctx, read, filename, before, after, false)
 			if err != nil {
 				return err
 			}
