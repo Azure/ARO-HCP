@@ -7100,18 +7100,18 @@
   group: arohcp_frontend_slo_saturation_alerts
   alert: userJourneyFrontendSaturationMemory
   occurrence: 1
-  input: sli:frontend:saturation_memory:ratio5m > 0.85
+  input: sli:frontend:saturation_memory:ratio5m > 1
   plan:
-    expression: sli:frontend:saturation_memory:ratio5m > 0.85
+    expression: sli:frontend:saturation_memory:ratio5m > 1
     conditions:
-      - expression: sli:frontend:saturation_memory:ratio5m > 0.85
+      - expression: sli:frontend:saturation_memory:ratio5m > 1
         path: root
         queries:
           - expression: sli:frontend:saturation_memory:ratio5m
             role: signal
         thresholds:
           - operator: '>'
-            value: 0.85
+            value: 1
         unsupported: ""
 - source: dev-infrastructure/modules/metrics/rules/generatedRPPrometheusAlertingRules.bicep
   group: arohcp_nodepool_slo_error_alerts
@@ -10167,18 +10167,18 @@
   alert: userJourneyFrontendSaturationMemory
   occurrence: 1
   input: |
-    sli:frontend:saturation_memory:ratio5m > 0.85
+    sli:frontend:saturation_memory:ratio5m > 1
   plan:
-    expression: sli:frontend:saturation_memory:ratio5m > 0.85
+    expression: sli:frontend:saturation_memory:ratio5m > 1
     conditions:
-      - expression: sli:frontend:saturation_memory:ratio5m > 0.85
+      - expression: sli:frontend:saturation_memory:ratio5m > 1
         path: root
         queries:
           - expression: sli:frontend:saturation_memory:ratio5m
             role: signal
         thresholds:
           - operator: '>'
-            value: 0.85
+            value: 1
         unsupported: ""
 - source: observability/alerts/hcp-test-clusters-prometheusRule.yaml
   group: hcp-test-clusters-rules

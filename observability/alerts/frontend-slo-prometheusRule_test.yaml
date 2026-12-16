@@ -386,10 +386,11 @@ tests:
   # ----------------------------------------
 
   # ----------------------------------------
-  # Saturation memory
+  # Saturation memory: the frontend has no memory limit, so the SLI is working
+  # set / request and the alert fires above 1.0, not 0.85 (ARO-30405).
   input_series:
   - series: 'sli:frontend:saturation_memory:ratio5m{cluster="svc-1"}'
-    values: "0.9+0x35"
+    values: "1.1+0x35"
   alert_rule_test:
   - eval_time: 17m
     alertname: userJourneyFrontendSaturationMemory
@@ -401,9 +402,20 @@ tests:
         severity: "4"
         slo: frontend-saturation
       exp_annotations:
-        summary: "svc-1: Frontend pod memory above 85% of limit for 15+ minutes"
-        description: "Frontend container memory (working set/limit) on cluster svc-1 is above 85% for 15m."
+        summary: "svc-1: Frontend pod memory above its request for 15+ minutes"
+        description: "Frontend container memory (working set/request) on cluster svc-1 is above 100% for 15m. The frontend has no memory limit; exceeding the request means the reservation is too small and the pods are evicted first under node memory pressure."
         runbook_url: "https://aka.ms/arohcp-runbook-frontend"
+- interval: 1m
+  # 0.9 used to trip the old 0.85 threshold, but it is still within the request.
+  # Under the request-based SLI the alert must stay quiet: only going over the
+  # request counts as saturation.
+  input_series:
+  - series: 'sli:frontend:saturation_memory:ratio5m{cluster="svc-1"}'
+    values: "0.9+0x35"
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: userJourneyFrontendSaturationMemory
+    exp_alerts: []
 - interval: 1m
   # Replica outage: ready=0 pages; HTTP drought path does not apply.
 

@@ -26,8 +26,11 @@ spec:
   #   Latency:      p99 < 1s ARM sync (no more than 1% of requests over 1s)
   #   Traffic:      request rate (anomaly detection is alert-side)
   #   Ready:        kube Deployment available/spec (kube /healthz probes)
-  #   Saturation:   Frontend pod CPU vs request, memory vs limit (Istio /
-  #                 Cosmos RU saturation deferred until owned series are wired)
+  #   Saturation:   Frontend pod CPU vs request, memory vs request. The frontend
+  #                 has no memory limit (config says "unlimited" and the Helm
+  #                 template drops it), so the request is the only ceiling
+  #                 kube-state-metrics can report (ARO-30405). Istio / Cosmos RU
+  #                 saturation deferred until owned series are wired.
   #
   # Scope: synchronous Frontend HTTP on svc clusters. Excludes ARM async poll
   # routes hcpoperationresults and hcpoperationstatuses (status polls dilute SLIs).
@@ -280,7 +283,22 @@ spec:
           > 0
         )
     - record: sli:frontend:saturation_memory:ratio5m
-      # Saturation, memory: working set / limit (ratio). Frontend sets a memory limit.
+      # Working set memory divided by requested memory. 1.0 means the pods use
+      # exactly what the scheduler reserved for them.
+      #
+      # We divide by requests rather than limits because the frontend has no
+      # memory limit. config sets frontend.k8s.resources.limits.memory to
+      # "unlimited", frontend/deploy/templates/frontend.deployment.yaml then
+      # omits the limits block, and kube-state-metrics has nothing to report in
+      # kube_pod_container_resource_limits (ARO-30405). Requests are always
+      # present, and they are what the scheduler and the eviction manager plan
+      # against, so going over them is exactly the signal that the reservation
+      # is too small.
+      #
+      # Values above 1 are normal and meaningful, so the alert threshold is 1
+      # rather than the 0.85 headroom used for CPU. If a real limit is ever
+      # configured, divide by kube_pod_container_resource_limits again and
+      # retune the alert.
 
       expr: |
         (
@@ -295,7 +313,7 @@ spec:
           /
           sum by (cluster) (
             max by (cluster, namespace, pod, container) (
-              kube_pod_container_resource_limits{
+              kube_pod_container_resource_requests{
                 namespace="aro-hcp",
                 container="aro-hcp-frontend",
                 resource="memory",
@@ -308,7 +326,7 @@ spec:
         (
           sum by (cluster) (
             max by (cluster, namespace, pod, container) (
-              kube_pod_container_resource_limits{
+              kube_pod_container_resource_requests{
                 namespace="aro-hcp",
                 container="aro-hcp-frontend",
                 resource="memory",

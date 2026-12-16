@@ -1170,13 +1170,13 @@ resource arohcpFrontendSloSaturationAlerts 'Microsoft.AlertsManagement/prometheu
         }
         annotations: {
           correlationId: 'userJourneyFrontendSaturationMemory/{{ $labels.cluster }}'
-          description: 'Frontend container memory (working set/limit) on cluster {{ $labels.cluster }} is above 85% for 15m.'
-          info: 'Frontend container memory (working set/limit) on cluster {{ $labels.cluster }} is above 85% for 15m.'
+          description: 'Frontend container memory (working set/request) on cluster {{ $labels.cluster }} is above 100% for 15m. The frontend has no memory limit; exceeding the request means the reservation is too small and the pods are evicted first under node memory pressure.'
+          info: 'Frontend container memory (working set/request) on cluster {{ $labels.cluster }} is above 100% for 15m. The frontend has no memory limit; exceeding the request means the reservation is too small and the pods are evicted first under node memory pressure.'
           runbook_url: 'https://aka.ms/arohcp-runbook-frontend'
-          summary: '{{ $labels.cluster }}: Frontend pod memory above 85% of limit for 15+ minutes'
-          title: '{{ $labels.cluster }}: Frontend pod memory above 85% of limit for 15+ minutes'
+          summary: '{{ $labels.cluster }}: Frontend pod memory above its request for 15+ minutes'
+          title: '{{ $labels.cluster }}: Frontend pod memory above its request for 15+ minutes'
         }
-        expression: 'sli:frontend:saturation_memory:ratio5m > 0.85'
+        expression: 'sli:frontend:saturation_memory:ratio5m > 1'
         for: 'PT15M'
         severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
       }
