@@ -230,7 +230,7 @@ defaults:
       image:
         registry: mcr.microsoft.com
         repository: oss/v2/fluent/fluent-bit
-        digest: sha256:1fe76a756f6441f37232103ce320c9afe3ded590c30d8761563d8244fb3c6bb0 # v5.2.1 (2026-12-11 06:01)
+        digest: sha256:ef0bba97653c8bd7262d6f9fc4fcbe026e3f29135c4dd7f8f9206efbc60858b3 # v5.2.2 (2026-12-15 13:13)
       resources:
         requests:
           cpu: 250m
@@ -765,7 +765,7 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus-config-reloader
-          sha: 9180d7b0a419e2dc461a6c343017736829c2276613cc6cc51a7ea1a154c69700 # v0.95.2 (2026-12-02 14:18)
+          sha: db505882b6d53b1f8332aaee79eb09aa6fee447376c2b9fedc9bbf9d5308ec30 # v0.96.0 (2026-12-15 11:50)
       kubeStateMetrics:
         image:
           registry: mcr.microsoft.com/oss/v2
@@ -903,7 +903,7 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus-config-reloader
-          sha: 9180d7b0a419e2dc461a6c343017736829c2276613cc6cc51a7ea1a154c69700 # v0.95.2 (2026-12-02 14:18)
+          sha: db505882b6d53b1f8332aaee79eb09aa6fee447376c2b9fedc9bbf9d5308ec30 # v0.96.0 (2026-12-15 11:50)
       kubeStateMetrics:
         image:
           registry: mcr.microsoft.com/oss/v2
