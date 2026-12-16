@@ -253,9 +253,11 @@ the old ones.
 When changing an `acr.*.name`, set `acr.*.previousName` to the old name in the
 same change. The old registry must be in the same resource group as the new one.
 While `previousName` is set, the service and management clusters keep pull access
-to the old registry, and Cluster Service and the backend keep token management on
-the old OCP registry, so workloads that still reference the old registry keep
-working until they move to the new one.
+to the old registry, their image registry policy still allows images from it, and
+Cluster Service and the backend keep token management on the old OCP registry, so
+workloads that still reference the old registry keep working until they move to
+the new one. Do not add the old registry to
+`imageRegistryPolicy.extraAllowedRegistries`.
 
 Setting `previousName` also changes the parameters of the service and management
 cluster deployments, so incremental rollouts run them again and grant access to the
@@ -263,10 +265,11 @@ new registry. Without it, incremental rollouts skip those deployments, because t
 registry IDs reach them only as outputs of the global deployment, and workloads
 move to a registry their clusters cannot pull from.
 
-Once nothing uses the old registry, clear `previousName`. The next cluster
-deployments remove the access to the old registry. Clear it before deleting the
-old registry, because the cluster deployments fail if a registry named in
-`previousName` does not exist.
+Once nothing uses the old registry, clear `previousName`. The next deployments
+remove the clusters' access to the old registry and remove it from the image
+registry policy, which then denies new pods that reference it. Clear it before
+deleting the old registry, because the cluster deployments fail if a registry
+named in `previousName` does not exist.
 
 ## Schema
 

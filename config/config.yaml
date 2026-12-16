@@ -106,8 +106,9 @@ defaults:
     # Home region of the global ACRs. Empty uses global.region. An existing
     # registry's home region cannot change, so an override needs new ACR names.
     # When renaming a registry, set its previousName to the old name so the
-    # service and management clusters keep access to the old registry until
-    # nothing uses it (see docs/configuration.md).
+    # service and management clusters can still pull from the old registry, and
+    # their image registry policy still allows it, until nothing uses it
+    # (see docs/configuration.md).
     location: ""
     svc:
       name: 'arohcpsvc{{ .ctx.environment }}' # [globally-unique]
