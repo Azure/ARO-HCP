@@ -272,3 +272,12 @@ images:
       filePath: ../../config/config.yaml
     - jsonPath: defaults.mgmt.prometheus.thanos.image.sha
       filePath: ../../config/config.yaml
+# Digests in the target files that the release flow owns instead of a component.
+# Every other committed digest must be written by a component above.
+unmanaged:
+- file: ../../config/config.yaml
+  path: defaults.customExporter.image
+  reason: "digest is owned by the sdp-pipelines release flow (AROSLSRE-1173)"
+- file: ../../config/config.yaml
+  path: defaults.imageSync.ocMirror.image
+  reason: "digest is owned by the sdp-pipelines release flow (AROSLSRE-1829)"

@@ -35,8 +35,17 @@ const (
 
 // Config represents the image updater configuration
 type Config struct {
-	Bundles map[string][]string    `yaml:"bundles,omitempty"`
-	Images  map[string]ImageConfig `yaml:"images"`
+	Bundles   map[string][]string    `yaml:"bundles,omitempty"`
+	Images    map[string]ImageConfig `yaml:"images"`
+	Unmanaged []UnmanagedImage       `yaml:"unmanaged,omitempty"`
+}
+
+// UnmanagedImage declares an image digest in a target file that no component
+// writes, together with the reason it is excluded from the update.
+type UnmanagedImage struct {
+	File   string `yaml:"file"`
+	Path   string `yaml:"path"`
+	Reason string `yaml:"reason"`
 }
 
 // ImageConfig defines a single image's source and target configuration
@@ -214,6 +223,18 @@ func (c *Config) validateImages() error {
 		}
 		if err := imageConfig.Source.Validate(); err != nil {
 			return fmt.Errorf("invalid configuration for image %q: %w", name, err)
+		}
+	}
+
+	for index, entry := range c.Unmanaged {
+		if strings.TrimSpace(entry.File) == "" {
+			return fmt.Errorf("unmanaged entry %d: file is required", index)
+		}
+		if strings.TrimSpace(entry.Path) == "" {
+			return fmt.Errorf("unmanaged entry %d: path is required", index)
+		}
+		if strings.TrimSpace(entry.Reason) == "" {
+			return fmt.Errorf("unmanaged entry %d: reason is required", index)
 		}
 	}
 
