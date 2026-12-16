@@ -41,7 +41,7 @@ the discovery chain for resolving correlation IDs into the magic strings
 - `backendLogs` links to `frontendLogs` via `correlation_request_id` and contains state dumps from controllers.
 - **Kubernetes events**: `database('ServiceLogs').table('kubernetesEvents')` — scope `cluster`, `eventNamespace`,
   `objectName`, `reason`. Snapshot `controlPlaneEvents` / `hypershift/events` use this table. See
-  [kubernetes-events.md](../../tooling/hcpctl/pkg/agent/prompts/exemplars/kubernetes-events.md).
+  [control-plane event diagnostics](../../tooling/hcpctl/pkg/snapshot/queries/hypershift/controlPlaneEvents/README.md).
 - `containerLogs` is filtered by `namespace_name` and `container_name` to isolate HyperShift logs.
 - **mgmt-agent** (`container_name == 'mgmt-agent-controller'`, Service database, management `cluster`):
   `log.msg == 'resource event'` — CR add/update/delete with full `log.object` (HyperShift, CAPI,

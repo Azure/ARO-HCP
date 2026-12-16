@@ -59,6 +59,6 @@ These are REST APIs accessed via `kubectl exec`, not CRDs:
 
 ### Operational Docs
 
-- [Cleanup Stuck Cluster Deletion](docs/ops/cleanup-stuck-cluster-deletion.md) — includes historical Maestro-specific procedures
+- [Cleanup Stuck Cluster Deletion](docs/ops/cleanup-stuck-cluster-deletion.md)
 - [HCP Cluster Creation Flow](docs/ops/hcp-cluster-creation-flow.md) — includes component debug commands
 - [Postgres Breakglass](docs/ops/postgres-breakglass.md)
