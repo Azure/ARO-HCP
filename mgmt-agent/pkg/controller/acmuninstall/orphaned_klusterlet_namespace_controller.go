@@ -82,12 +82,12 @@ type orphanedKlusterletStep struct {
 //  3. Clear every finalizer on ConfigurationPolicy objects so the terminating
 //     namespace can finish
 type OrphanedKlusterletNamespaceController struct {
-	name                         string
-	kubeClient                   kubernetes.Interface
-	dynamicClient                dynamic.Interface
-	queue                        workqueue.TypedRateLimitingInterface[string]
-	steps                        []orphanedKlusterletStep
-	namespaceInformerCacheSynced cache.InformerSynced
+	name                        string
+	kubeClient                  kubernetes.Interface
+	dynamicClient               dynamic.Interface
+	queue                       workqueue.TypedRateLimitingInterface[string]
+	steps                       []orphanedKlusterletStep
+	namespaceEventHandlerSynced cache.InformerSynced
 }
 
 func NewOrphanedKlusterletNamespaceController(kubeClient kubernetes.Interface, dynamicClient dynamic.Interface, namespaceInformer coreinformers.NamespaceInformer) (*OrphanedKlusterletNamespaceController, error) {
@@ -102,21 +102,23 @@ func NewOrphanedKlusterletNamespaceController(kubeClient kubernetes.Interface, d
 			workqueue.DefaultTypedControllerRateLimiter[string](),
 			workqueue.TypedRateLimitingQueueConfig[string]{Name: orphanedKlusterletNamespaceControllerName},
 		),
-		namespaceInformerCacheSynced: namespaceInformer.Informer().HasSynced,
 	}
 	c.steps = []orphanedKlusterletStep{
 		{name: stepEnsureNoHostedClusterOrHostedControlPlane, run: c.ensureNoHostedClusterOrHostedControlPlane},
 		{name: stepDeleteOrphanedKlusterletNamespace, run: c.ensureOrphanedKlusterletNamespaceDeleted},
 		{name: stepClearConfigurationPolicyFinalizers, run: c.ensureConfigurationPolicyFinalizersCleared},
 	}
-	if _, err := namespaceInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+	registration, err := namespaceInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    c.enqueueNamespace,
 		UpdateFunc: func(_, newObject interface{}) { c.enqueueNamespace(newObject) },
 		DeleteFunc: c.enqueueNamespace,
-	}); err != nil {
+	})
+	if err != nil {
 		c.queue.ShutDown()
 		return nil, utils.TrackError(fmt.Errorf("add namespace event handler: %w", err))
 	}
+	// The informer can report synced before this handler receives the initial Adds.
+	c.namespaceEventHandlerSynced = registration.HasSynced
 	return c, nil
 }
 
@@ -142,9 +144,9 @@ func (c *OrphanedKlusterletNamespaceController) Run(ctx context.Context) error {
 	logger := utils.LoggerFromContext(ctx).WithValues(utils.LogValues{}.AddControllerName(c.name)...)
 	ctx = utils.ContextWithLogger(ctx, logger)
 	logger.Info("Starting orphaned klusterlet namespace cleanup controller")
-	logger.Info("Waiting for namespace informer cache to sync")
-	if !cache.WaitForCacheSync(ctx.Done(), c.namespaceInformerCacheSynced) {
-		return utils.TrackError(fmt.Errorf("failed to wait for namespace cache to sync"))
+	logger.Info("Waiting for namespace event handler to sync")
+	if !cache.WaitForCacheSync(ctx.Done(), c.namespaceEventHandlerSynced) {
+		return utils.TrackError(fmt.Errorf("failed to wait for namespace event handler to sync"))
 	}
 
 	logger.Info("Starting workers", "count", orphanedKlusterletWorkers)

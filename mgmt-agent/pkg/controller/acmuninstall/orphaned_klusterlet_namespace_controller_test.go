@@ -186,7 +186,7 @@ func TestNamespaceInformerEnqueuesMatchingNamespace(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	fixture.factory.Start(ctx.Done())
-	require.True(t, cache.WaitForCacheSync(ctx.Done(), fixture.controller.namespaceInformerCacheSynced), "namespace informer cache did not sync")
+	require.True(t, cache.WaitForCacheSync(ctx.Done(), fixture.controller.namespaceEventHandlerSynced), "namespace event handler did not sync")
 	require.Equal(t, 1, fixture.controller.queue.Len())
 	key, shutdown := fixture.controller.queue.Get()
 	require.False(t, shutdown, "queue shut down unexpectedly")
