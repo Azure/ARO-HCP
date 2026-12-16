@@ -53,8 +53,21 @@ func (s *stubSubscriptionLister) Get(_ context.Context, subscriptionID string) (
 	return sub, nil
 }
 
-func subscriptionWithQuotaID(quotaID *string) *coreapi.Subscription {
-	return &coreapi.Subscription{Properties: &coreapi.SubscriptionProperties{QuotaId: quotaID}}
+const (
+	testInternalAFEC = "Microsoft.Foo/Internal"
+	testOtherAFEC    = "Microsoft.Foo/Other"
+)
+
+func subscriptionWithFeatures(features ...coreapi.Feature) *coreapi.Subscription {
+	return &coreapi.Subscription{Properties: &coreapi.SubscriptionProperties{RegisteredFeatures: &features}}
+}
+
+func feature(name, state string) coreapi.Feature {
+	return coreapi.Feature{Name: ptr.To(name), State: ptr.To(state)}
+}
+
+func internalSubscription() *coreapi.Subscription {
+	return subscriptionWithFeatures(feature(testInternalAFEC, "Registered"))
 }
 
 var (
@@ -62,11 +75,11 @@ var (
 	afterLeader     = testLeaderStart.Add(time.Minute)
 )
 
-func newTestLifecycleHandler(t *testing.T, subscriptions map[string]*coreapi.Subscription, prefixes []string) (*operationLifecycleMetricsHandler, *prometheus.Registry) {
+func newTestLifecycleHandler(t *testing.T, subscriptions map[string]*coreapi.Subscription, afecFlags []string) (*operationLifecycleMetricsHandler, *prometheus.Registry) {
 	t.Helper()
 
 	reg := prometheus.NewRegistry()
-	handler, ok := NewOperationLifecycleMetricsHandler(reg, &stubSubscriptionLister{subscriptions: subscriptions}, prefixes).(*operationLifecycleMetricsHandler)
+	handler, ok := NewOperationLifecycleMetricsHandler(reg, &stubSubscriptionLister{subscriptions: subscriptions}, afecFlags).(*operationLifecycleMetricsHandler)
 	require.True(t, ok)
 	handler.RecordRunStart(testLeaderStart)
 	return handler, reg
@@ -231,32 +244,34 @@ func TestOperationLifecycleMetricsHandler_ZeroStartTimeSkipsHistogram(t *testing
 
 func TestOperationLifecycleMetricsHandler_SubscriptionType(t *testing.T) {
 	subscriptions := map[string]*coreapi.Subscription{
-		"sub-foo":      subscriptionWithQuotaID(ptr.To("foooffer_2014-09-01")),
-		"sub-bar":      subscriptionWithQuotaID(ptr.To("BarOffer_2014-09-01")),
-		"sub-customer": subscriptionWithQuotaID(ptr.To("OtherOffer_2014-09-01")),
-		"sub-nilquota": subscriptionWithQuotaID(nil),
-		"sub-nilprops": {},
+		"sub-lowercase":    subscriptionWithFeatures(feature("microsoft.foo/internal", "Registered")),
+		"sub-second-flag":  subscriptionWithFeatures(feature("Microsoft.Bar/Test", "Registered")),
+		"sub-other-afec":   subscriptionWithFeatures(feature(testOtherAFEC, "Registered")),
+		"sub-unregistered": subscriptionWithFeatures(feature(testInternalAFEC, "Unregistered")),
+		"sub-nofeatures":   subscriptionWithFeatures(),
+		"sub-nilprops":     {},
 	}
-	prefixes := []string{"BarOffer_", " FooOffer_ ", ""}
+	afecFlags := []string{"Microsoft.Bar/Test", " " + testInternalAFEC + " ", ""}
 
 	tests := []struct {
 		subscriptionID string
-		prefixes       []string
+		afecFlags      []string
 		expected       string
 		expectedKnown  bool
 	}{
-		{"sub-foo", prefixes, "internal", true},
-		{"sub-bar", prefixes, "internal", true},
-		{"sub-customer", prefixes, "customer", true},
-		{"sub-nilquota", prefixes, "customer", true},
-		{"sub-nilprops", prefixes, "customer", true},
-		{"sub-missing", prefixes, "customer", false},
-		{"sub-foo", nil, "customer", true},
+		{"sub-lowercase", afecFlags, "internal", true},
+		{"sub-second-flag", afecFlags, "internal", true},
+		{"sub-other-afec", afecFlags, "customer", true},
+		{"sub-unregistered", afecFlags, "customer", true},
+		{"sub-nofeatures", afecFlags, "customer", true},
+		{"sub-nilprops", afecFlags, "customer", true},
+		{"sub-missing", afecFlags, "customer", false},
+		{"sub-lowercase", nil, "customer", true},
 		{"sub-missing", nil, "customer", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.subscriptionID+"/"+tt.expected, func(t *testing.T) {
-			handler, _ := newTestLifecycleHandler(t, subscriptions, tt.prefixes)
+			handler, _ := newTestLifecycleHandler(t, subscriptions, tt.afecFlags)
 			label, known := handler.subscriptionTypeMetricLabel(context.Background(), tt.subscriptionID)
 			require.Equal(t, tt.expected, label)
 			require.Equal(t, tt.expectedKnown, known)
@@ -266,21 +281,21 @@ func TestOperationLifecycleMetricsHandler_SubscriptionType(t *testing.T) {
 
 func TestOperationLifecycleMetricsHandler_DefersUntilSubscriptionCached(t *testing.T) {
 	subscriptions := map[string]*coreapi.Subscription{}
-	handler, _ := newTestLifecycleHandler(t, subscriptions, []string{"FooOffer_"})
+	handler, _ := newTestLifecycleHandler(t, subscriptions, []string{testInternalAFEC})
 
 	accepted := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateAccepted, testClusterExternalID, afterLeader, afterLeader)
 	handler.Sync(context.Background(), accepted)
 	require.Equal(t, 0.0, startedValue(handler, "create", "internal"))
 	require.Equal(t, 0.0, startedValue(handler, "create", "customer"))
 
-	subscriptions["sub-1"] = subscriptionWithQuotaID(ptr.To("FooOffer_2014-09-01"))
+	subscriptions["sub-1"] = internalSubscription()
 	handler.Sync(context.Background(), accepted)
 	require.Equal(t, 1.0, startedValue(handler, "create", "internal"))
 	require.Equal(t, 0.0, startedValue(handler, "create", "customer"))
 }
 
 func TestOperationLifecycleMetricsHandler_TerminalFallsBackWhenSubscriptionMissing(t *testing.T) {
-	handler, _ := newTestLifecycleHandler(t, nil, []string{"FooOffer_"})
+	handler, _ := newTestLifecycleHandler(t, nil, []string{testInternalAFEC})
 	op := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateFailed, testClusterExternalID, afterLeader, afterLeader.Add(time.Minute))
 
 	handler.Sync(context.Background(), op)
@@ -291,18 +306,18 @@ func TestOperationLifecycleMetricsHandler_TerminalFallsBackWhenSubscriptionMissi
 
 func TestOperationLifecycleMetricsHandler_SubscriptionTypeFixedAtStart(t *testing.T) {
 	tests := []struct {
-		name        string
-		changeQuota func(subscriptions map[string]*coreapi.Subscription)
+		name               string
+		changeSubscription func(subscriptions map[string]*coreapi.Subscription)
 	}{
 		{
-			name: "quotaId no longer matches",
-			changeQuota: func(subscriptions map[string]*coreapi.Subscription) {
-				subscriptions["sub-1"] = subscriptionWithQuotaID(ptr.To("OtherOffer_2014-09-01"))
+			name: "AFEC unregistered",
+			changeSubscription: func(subscriptions map[string]*coreapi.Subscription) {
+				subscriptions["sub-1"] = subscriptionWithFeatures(feature(testInternalAFEC, "Unregistered"))
 			},
 		},
 		{
 			name: "subscription dropped from cache",
-			changeQuota: func(subscriptions map[string]*coreapi.Subscription) {
+			changeSubscription: func(subscriptions map[string]*coreapi.Subscription) {
 				delete(subscriptions, "sub-1")
 			},
 		},
@@ -310,14 +325,14 @@ func TestOperationLifecycleMetricsHandler_SubscriptionTypeFixedAtStart(t *testin
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			subscriptions := map[string]*coreapi.Subscription{
-				"sub-1": subscriptionWithQuotaID(ptr.To("FooOffer_2014-09-01")),
+				"sub-1": internalSubscription(),
 			}
-			handler, reg := newTestLifecycleHandler(t, subscriptions, []string{"FooOffer_"})
+			handler, reg := newTestLifecycleHandler(t, subscriptions, []string{testInternalAFEC})
 
 			accepted := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateAccepted, testClusterExternalID, afterLeader, afterLeader)
 			handler.Sync(context.Background(), accepted)
 
-			tt.changeQuota(subscriptions)
+			tt.changeSubscription(subscriptions)
 			succeeded := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateSucceeded, testClusterExternalID, afterLeader, afterLeader.Add(time.Minute))
 			handler.Sync(context.Background(), succeeded)
 
@@ -333,8 +348,8 @@ func TestOperationLifecycleMetricsHandler_SubscriptionTypeFixedAtStart(t *testin
 
 func TestOperationLifecycleMetricsHandler_LabelsAreLowercase(t *testing.T) {
 	handler, reg := newTestLifecycleHandler(t, map[string]*coreapi.Subscription{
-		"SUB-1": subscriptionWithQuotaID(ptr.To("FooOffer_2014-09-01")),
-	}, []string{"FooOffer_"})
+		"SUB-1": internalSubscription(),
+	}, []string{testInternalAFEC})
 	op := newTestOperation(t, "op-1", coreapi.OperationRequestSystemAdminCredentialRevocation, coreapi.ProvisioningStateSucceeded,
 		"/subscriptions/SUB-1/resourceGroups/RG/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/Cluster-1", afterLeader, afterLeader.Add(time.Minute))
 

@@ -15,8 +15,8 @@ package controllerconfig
 
 // OperationMetricsConfig contains settings for the operation lifecycle metrics.
 type OperationMetricsConfig struct {
-	// InternalSubscriptionQuotaIDPrefixes are matched case-insensitively against
-	// the subscription's quotaId. A
-	// matching subscription is labeled internal, everything else is customer.
-	InternalSubscriptionQuotaIDPrefixes []string
+	// InternalSubscriptionAFECFlags are matched case-insensitively against the
+	// subscription's registered features. A subscription with any of them in the
+	// Registered state is labeled internal, everything else is customer.
+	InternalSubscriptionAFECFlags []string
 }

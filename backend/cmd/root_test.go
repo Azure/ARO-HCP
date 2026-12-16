@@ -252,12 +252,12 @@ func TestExcludedSubscriptionAFECFlagsParseAtCLI(t *testing.T) {
 	}
 }
 
-func TestInternalSubscriptionQuotaIDPrefixesParseAtCLI(t *testing.T) {
+func TestInternalSubscriptionAFECFlagsParseAtCLI(t *testing.T) {
 	f := validBaseFlags()
 	cmd := &cobra.Command{}
 	f.AddFlags(cmd)
 
-	err := cmd.Flags().Set("internal-subscription-quota-id-prefixes", "FooOffer_,BarOffer_")
+	err := cmd.Flags().Set("internal-subscription-afec-flags", "Microsoft.Foo/Internal,Microsoft.Bar/Test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,9 +265,9 @@ func TestInternalSubscriptionQuotaIDPrefixesParseAtCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := []string{"FooOffer_", "BarOffer_"}
-	if !slices.Equal(f.InternalSubscriptionQuotaIDPrefixes, want) {
-		t.Fatalf("internal subscription quotaId prefixes = %v, want %v", f.InternalSubscriptionQuotaIDPrefixes, want)
+	want := []string{"Microsoft.Foo/Internal", "Microsoft.Bar/Test"}
+	if !slices.Equal(f.InternalSubscriptionAFECFlags, want) {
+		t.Fatalf("internal subscription AFEC flags = %v, want %v", f.InternalSubscriptionAFECFlags, want)
 	}
 }
 

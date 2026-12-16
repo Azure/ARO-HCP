@@ -103,15 +103,16 @@ type operationLifecycleMetricsHandler struct {
 	// clock with the frontend's StartTime and the writer's LastTransitionTime,
 	// so an operation within the clock skew of a leader handoff can be skipped
 	// or counted by both leaders.
-	runStart                            time.Time
-	internalSubscriptionQuotaIDPrefixes []string
+	runStart                      time.Time
+	internalSubscriptionAFECFlags []string
 
 	// Keyed by cosmos doc key, the same key Delete receives. Not guarded by
 	// a mutex because Sync and Delete both run on the controller's single
 	// worker (Workers: 1 in registerOperationLifecycleMetricsController in
 	// registration.go). Raising the worker count needs a mutex here. startedKeys
 	// holds the subscription type the start was counted under, so the
-	// terminal count uses the same one even if the quotaId changes in between.
+	// terminal count uses the same one even if the AFEC registration changes
+	// in between.
 	countedKeys map[string]struct{}
 	startedKeys map[string]string
 }
@@ -121,19 +122,19 @@ type operationLifecycleMetricsHandler struct {
 func NewOperationLifecycleMetricsHandler(
 	r prometheus.Registerer,
 	subscriptionLister corelisters.SubscriptionLister,
-	internalSubscriptionQuotaIDPrefixes []string,
+	internalSubscriptionAFECFlags []string,
 ) Handler[*coreapi.Operation] {
-	prefixes := make([]string, 0, len(internalSubscriptionQuotaIDPrefixes))
-	for _, prefix := range internalSubscriptionQuotaIDPrefixes {
-		prefix = strings.ToLower(strings.TrimSpace(prefix))
-		if len(prefix) > 0 {
-			prefixes = append(prefixes, prefix)
+	afecFlags := make([]string, 0, len(internalSubscriptionAFECFlags))
+	for _, flag := range internalSubscriptionAFECFlags {
+		flag = strings.TrimSpace(flag)
+		if len(flag) > 0 {
+			afecFlags = append(afecFlags, flag)
 		}
 	}
-	utils.DefaultLogger().Info("configured internal subscription quotaId prefixes for operation metrics",
+	utils.DefaultLogger().Info("configured internal subscription AFEC flags for operation metrics",
 		"controller_name", OperationLifecycleMetricsControllerName,
-		"internal_subscription_quota_id_prefixes", prefixes,
-		"dropped_empty_prefixes", len(internalSubscriptionQuotaIDPrefixes)-len(prefixes))
+		"internal_subscription_afec_flags", afecFlags,
+		"dropped_empty_afec_flags", len(internalSubscriptionAFECFlags)-len(afecFlags))
 
 	h := &operationLifecycleMetricsHandler{
 		total: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -149,10 +150,10 @@ func NewOperationLifecycleMetricsHandler(
 			Name: "backend_resource_operation_started_total",
 			Help: "Number of operations started, counted by the current leader for operations that started after it took over. Operations in flight across a leadership change appear in the terminal counters without a matching start.",
 		}, operationLifecycleStartedLabelNames),
-		subscriptionLister:                  subscriptionLister,
-		internalSubscriptionQuotaIDPrefixes: prefixes,
-		countedKeys:                         make(map[string]struct{}, 2000),
-		startedKeys:                         make(map[string]string, 2000),
+		subscriptionLister:            subscriptionLister,
+		internalSubscriptionAFECFlags: afecFlags,
+		countedKeys:                   make(map[string]struct{}, 2000),
+		startedKeys:                   make(map[string]string, 2000),
 	}
 
 	for resourceType, requests := range operationLifecycleKnownOperations {
@@ -259,24 +260,20 @@ func (h *operationLifecycleMetricsHandler) Delete(key string) {
 	delete(h.startedKeys, key)
 }
 
-// subscriptionTypeMetricLabel returns internal when the subscription's quotaId
-// starts with one of the configured prefixes, and customer otherwise. The
-// second return value is false when the subscription is not in the cache, in
-// which case the label falls back to customer.
+// subscriptionTypeMetricLabel returns internal when the subscription has any of
+// the configured AFEC flags in the Registered state, and customer otherwise.
+// The second return value is false when the subscription is not in the cache,
+// in which case the label falls back to customer.
 func (h *operationLifecycleMetricsHandler) subscriptionTypeMetricLabel(ctx context.Context, subscriptionID string) (string, bool) {
-	if len(h.internalSubscriptionQuotaIDPrefixes) == 0 || h.subscriptionLister == nil {
+	if len(h.internalSubscriptionAFECFlags) == 0 || h.subscriptionLister == nil {
 		return subscriptionTypeCustomer, true
 	}
 	subscription, err := h.subscriptionLister.Get(ctx, subscriptionID)
 	if err != nil || subscription == nil {
 		return subscriptionTypeCustomer, false
 	}
-	if subscription.Properties == nil || subscription.Properties.QuotaId == nil {
-		return subscriptionTypeCustomer, true
-	}
-	quotaID := strings.ToLower(*subscription.Properties.QuotaId)
-	for _, prefix := range h.internalSubscriptionQuotaIDPrefixes {
-		if strings.HasPrefix(quotaID, prefix) {
+	for _, flag := range h.internalSubscriptionAFECFlags {
+		if subscription.HasRegisteredFeature(flag) {
 			return subscriptionTypeInternal, true
 		}
 	}

@@ -78,7 +78,7 @@ type BackendRootCmdFlags struct {
 	OrphanedMRGCleanupTargetSubscriptionAFECFlags                                                 string
 	OrphanedMRGCleanupExcludedSubscriptionAFECFlags                                               []string
 	OrphanedMRGCleanupRunningMode                                                                 string
-	InternalSubscriptionQuotaIDPrefixes                                                           []string
+	InternalSubscriptionAFECFlags                                                                 []string
 }
 
 func (f *BackendRootCmdFlags) AddFlags(cmd *cobra.Command) {
@@ -258,8 +258,8 @@ func (f *BackendRootCmdFlags) AddFlags(cmd *cobra.Command) {
 		"Running mode for orphaned MRG cleanup: 'delete' to actually delete, 'dry-run' for read-only mode.")
 	cmd.MarkFlagsMutuallyExclusive("orphaned-mrg-cleanup-target-subscription-afec-flags", "orphaned-mrg-cleanup-excluded-subscription-afec-flags")
 
-	cmd.Flags().StringSliceVar(&f.InternalSubscriptionQuotaIDPrefixes, "internal-subscription-quota-id-prefixes", f.InternalSubscriptionQuotaIDPrefixes,
-		"Subscription quotaId prefixes that mark a subscription as internal for operation metrics, matched case-insensitively (comma-separated or repeated)")
+	cmd.Flags().StringSliceVar(&f.InternalSubscriptionAFECFlags, "internal-subscription-afec-flags", f.InternalSubscriptionAFECFlags,
+		"AFEC flags that mark a subscription as internal for operation metrics when any is Registered, matched case-insensitively (comma-separated or repeated)")
 
 }
 
@@ -567,7 +567,7 @@ func (f *BackendRootCmdFlags) ToBackendOptions(ctx context.Context, cmd *cobra.C
 		RunningMode:                   f.OrphanedMRGCleanupRunningMode,
 	}
 	operationMetricsConfig := &controllerconfig.OperationMetricsConfig{
-		InternalSubscriptionQuotaIDPrefixes: f.InternalSubscriptionQuotaIDPrefixes,
+		InternalSubscriptionAFECFlags: f.InternalSubscriptionAFECFlags,
 	}
 	storageControllerContext := app.ControllerContext{
 		HasRealFPA:               !f.InsecureIgnoreUserAzureManagedIdentitiesThatNeedManagedIdentitiesDataplaneAvailableAndUseMock,

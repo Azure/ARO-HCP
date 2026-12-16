@@ -1473,9 +1473,9 @@
           "type": "string",
           "description": "Comma-separated AFEC flags identifying subscriptions owned by OTHER environments for orphaned MRG cleanup"
         },
-        "internalSubscriptionQuotaIdPrefixes": {
+        "internalSubscriptionAFECFlags": {
           "type": "string",
-          "description": "Comma-separated subscription quotaId prefixes that label a subscription as internal in backend operation metrics. Matched case-insensitively. Empty labels every subscription as customer."
+          "description": "Comma-separated AFEC flags that label a subscription as internal in backend operation metrics when any is Registered. Matched case-insensitively. Empty labels every subscription as customer."
         },
         "clusterScopedIdentitiesConfig": {
           "$ref": "#/definitions/clusterScopedIdentitiesConfig"
