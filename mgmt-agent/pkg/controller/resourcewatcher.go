@@ -35,14 +35,11 @@ import (
 // watchedGroupSuffixes is the hardcoded list of API group domain suffixes
 // whose resources will be discovered and watched.
 var watchedGroupSuffixes = []string{
-	// Remove after ACM uninstall has been deployed to all production management
-	// clusters; also remove the ACM uninstall, ownership-cleanup, and
-	// orphaned-klusterlet namespace controllers.
-	"open-cluster-management.io",
+	// Maestro uses ManifestWork and AppliedManifestWork for resource delivery.
+	"work.open-cluster-management.io",
 	"cluster.x-k8s.io",
 	"hypershift.openshift.io",
 	"agent-install.openshift.io",
-	"multicluster.openshift.io",
 	"acn.azure.com",
 	"velero.io",
 	"route.openshift.io",

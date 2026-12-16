@@ -3,10 +3,10 @@
 This reference covers every concrete controller in the current checkout: backend,
 fleet, kube-applier, management-agent, sessiongate, and shared informer management.
 It maps their inputs, decisions and effects across Cosmos DB, Azure, Cluster Service
-and Kubernetes. The source revision is
-`5ce248a20b2874557dd5234c91211178fce43528`. The catalog contains 162 concrete
+and Kubernetes. The catalog was generated from
+`5ce248a20b2874557dd5234c91211178fce43528` and updated for management-agent controller retirement on base `95a8f82016e0dab1b2991669c9d2d29e7cb9120e`. The catalog contains 160 concrete
 controller entries, with source-to-startup evidence, endpoint/admission and storage
-contracts, shared ownership, and nine primary plus seventeen focused lifecycle diagrams.
+contracts, shared ownership, and nine primary plus sixteen focused lifecycle diagrams.
 External components are boundaries: repository configuration and observed-state
 contracts do not establish the behavior or health of a live deployment.
 
@@ -21,8 +21,7 @@ The [frontend registry](../../frontend/pkg/frontend/frontend.go#L110-L115) serve
 [looks up the requested version](../../frontend/pkg/frontend/middleware_validateapi.go#L40-L64)
 before handing the versioned interface to the endpoint.
 
-Management-agent drains non-local ManagedClusters before removing MCE so that
-its cleanup controllers can process their finalizers. ClusterResources and
+ClusterResources and
 kube-applier deliver manifests. Fleet readiness depends on Cluster Service
 registration and shared ingress. The [manifest delivery panel](#manifest-delivery-boundaries)
 describes the external boundaries and field-manager compatibility.
@@ -1579,8 +1578,8 @@ type validation reports errors at `identity.type`, not `identity.state`, through
 
 ## 2. Complete Controller Catalog
 
-The catalog contains **162 concrete controller entries**: 132 backend instances, 10 fleet controllers,
-three kube-applier controller types, 14 management-agent controllers/watchers,
+The catalog contains **160 concrete controller entries**: 132 backend instances, 10 fleet controllers,
+three kube-applier controller types, 12 management-agent controllers/watchers,
 two sessiongate controllers and one shared union-informer controller. Dynamic
 validation and metrics instances are listed individually; dynamically created
 Kubernetes read controllers are described once. Optional, legacy and example
@@ -1588,7 +1587,7 @@ controllers remain in the inventory. External operators are boundaries, not coun
 as in-repo controllers. Generic watching/operation wrappers, HTTP servers, informer
 factories, leader election and Prometheus collectors are infrastructure rather than
 additional business controllers.
-This is an inventory count, not a claim that 162 goroutines run in each deployment:
+This is an inventory count, not a claim that 160 goroutines run in each deployment:
 feature gates can suppress launches, the shared union type runs in two services,
 and the kube-applier read-controller type can have multiple runtime instances.
 The four [frontend admission informers](#admission-caches-and-startup) are likewise
@@ -1606,13 +1605,12 @@ entries are expanded again in the lifecycle catalog).
 | Backend supporting controller | Azure SKU cached reader: **1**. Union informer management is counted once in the shared row, not again here. |
 | Fleet | **10** service-specific entries; the eleventh launch entry is the shared union controller. Node-pool planning is feature-gated. |
 | Kube-applier | **3** controller types: ApplyDesire, read-informer manager and dynamically instantiated Kubernetes reader. Desire-metric collectors are instrumentation, not additional reconcilers. |
-| Management-agent | **14** controller/watcher types, including optional KSM, AMA network policy and monitor translation. |
+| Management-agent | **12** controller/watcher types, including optional KSM, AMA network policy and monitor translation. |
 | Sessiongate | **2** controllers; servers, proxy handlers and leader election are excluded. |
 | Shared | **1** union kube-applier informer controller type, instantiated by backend and Fleet. |
 
 Removed dump/credential/UID-backfill implementations are not counted as live or
-optional controllers. Management-agent registers the `acm-uninstall` controller
-under leader election; external ACM/MCE operators are not repository controllers. Generic watching, operation, cache-sync and single-worker
+optional controllers. Generic watching, operation, cache-sync and single-worker
 adapters remain wrappers; external operators remain boundary nodes.
 
 ### Source-to-startup census
@@ -1631,7 +1629,7 @@ collectors, cache factories and generic wrappers are not extra entries.
 
 The other launch paths are [kube-applier](../../kube-applier/pkg/app/kube_applier.go#L215),
 its [dynamic reader manager](../../kube-applier/pkg/controllers/read_desire_manager/controller.go#L329),
-[management-agent leader election](../../mgmt-agent/cmd/options.go#L570), and
+[management-agent leader election](../../mgmt-agent/cmd/options.go#L556), and
 sessiongate's [data-plane launch](../../sessiongate/cmd/options.go#L337) and
 [control-plane leader election](../../sessiongate/cmd/options.go#L350).
 
@@ -1779,30 +1777,28 @@ sessiongate's [data-plane launch](../../sessiongate/cmd/options.go#L337) and
 | `MockFPARoleAssignments` | [NewMockFPARoleAssignmentsController](../../backend/pkg/controllers/cluster/mockfparoleassignments/mock_fpa_role_assignments_controller.go#L86) · [SyncOnce](../../backend/pkg/controllers/cluster/mockfparoleassignments/mock_fpa_role_assignments_controller.go#L133) | [Binding](../../backend/pkg/controllers/cluster/registration.go#L1477); 20 workers; no real FPA only, union cache sync |
 | `AzureDeploymentStackDesires` | [NewController](../../backend/pkg/controllers/azuredeploymentstackdesires/controller.go#L101) · [SyncOnce](../../backend/pkg/controllers/azuredeploymentstackdesires/controller.go#L218) | [Binding](../../backend/pkg/controllers/azuredeploymentstackdesires/registration.go#L24); 20 workers |
 | `NodePoolValidationAzureNodePoolAvailabilityZoneValidation` | [NewAzureNodePoolAvailabilityZoneValidation](../../backend/pkg/utils/validationutils/azure_nodepool_availability_zone_validation.go#L35) · [Validate](../../backend/pkg/utils/validationutils/azure_nodepool_availability_zone_validation.go#L45) | [Binding](../../backend/pkg/controllers/nodepool/registration.go#L465); 20 workers, union cache sync |
-| `acm-ownership-cleanup` | [NewOwnershipCleanupController](../../mgmt-agent/pkg/controller/acmuninstall/ownership_cleanup_controller.go#L110) · [Run](../../mgmt-agent/pkg/controller/acmuninstall/ownership_cleanup_controller.go#L130) | [Construction](../../mgmt-agent/cmd/options.go#L350) · [Launch](../../mgmt-agent/cmd/options.go#L708); 4 workers, leader elected |
 | `union-kube-applier-informers-controller` | [NewUnionKubeApplierInformersController](../../internal/database/unioninformers/kubeapplier/controller.go#L125)<br>[SyncOnce](../../internal/database/unioninformers/kubeapplier/controller.go#L284) | [Binding](../../internal/database/unioninformers/kubeapplier/registration.go#L24); 1 worker in backend, [2 in Fleet](../../fleet/pkg/manager/controller_registry.go#L46) |
 | `ApplyDesireController` | [NewApplyDesireController](../../kube-applier/pkg/controllers/apply_desire/controller.go#L167) · [Run](../../kube-applier/pkg/controllers/apply_desire/controller.go#L207)<br>[SyncOnce](../../kube-applier/pkg/controllers/apply_desire/controller.go#L287) | [Construction](../../kube-applier/pkg/app/kube_applier.go#L188) · [Launch](../../kube-applier/pkg/app/kube_applier.go#L215) |
 | `ReadDesireKubernetesController` | [NewReadDesireKubernetesController](../../kube-applier/pkg/controllers/read_desire_kubernetes/controller.go#L103) · [Run](../../kube-applier/pkg/controllers/read_desire_kubernetes/controller.go#L162)<br>[SyncOnce](../../kube-applier/pkg/controllers/read_desire_kubernetes/controller.go#L256) | [Construction](../../kube-applier/pkg/controllers/read_desire_manager/controller.go#L188) · [Launch](../../kube-applier/pkg/controllers/read_desire_manager/controller.go#L329) |
 | `ReadDesireInformerManagingController` | [NewReadDesireInformerManagingController](../../kube-applier/pkg/controllers/read_desire_manager/controller.go#L131) · [Run](../../kube-applier/pkg/controllers/read_desire_manager/controller.go#L194)<br>[SyncOnce](../../kube-applier/pkg/controllers/read_desire_manager/controller.go#L288) | [Construction](../../kube-applier/pkg/app/kube_applier.go#L192) · [Launch](../../kube-applier/pkg/app/kube_applier.go#L216) |
-| `ama-network-policy` | [NewAMANetworkPolicyController](../../mgmt-agent/pkg/controller/amanetpolicy/controller.go#L66) · [Run](../../mgmt-agent/pkg/controller/amanetpolicy/controller.go#L146)<br>[syncHandler](../../mgmt-agent/pkg/controller/amanetpolicy/controller.go#L197) · [reconcile](../../mgmt-agent/pkg/controller/amanetpolicy/controller.go#L223) | [Construction](../../mgmt-agent/cmd/options.go#L419) · [Launch](../../mgmt-agent/cmd/options.go#L657) |
-| `BackupCleanup` | [NewController](../../mgmt-agent/pkg/controller/backupcleanup/controller.go#L86) · [Run](../../mgmt-agent/pkg/controller/backupcleanup/controller.go#L191)<br>[reconcile](../../mgmt-agent/pkg/controller/backupcleanup/controller.go#L267) | [Construction](../../mgmt-agent/cmd/options.go#L309) · [Launch](../../mgmt-agent/cmd/options.go#L680) |
-| `capacity-reporting` | [NewCapacityReportController](../../mgmt-agent/pkg/controller/capacityreporting/controller.go#L78) · [Run](../../mgmt-agent/pkg/controller/capacityreporting/controller.go#L111) | [Construction](../../mgmt-agent/cmd/options.go#L365) · [Launch](../../mgmt-agent/cmd/options.go#L673) |
-| `ConfigMapWatcher` | [NewConfigMapWatcher](../../mgmt-agent/pkg/controller/cmwatcher.go#L40) · [Run](../../mgmt-agent/pkg/controller/cmwatcher.go#L79) | [Construction](../../mgmt-agent/cmd/options.go#L234) · [Launch](../../mgmt-agent/cmd/options.go#L633) |
-| `SwiftNIC` | [NewSwiftNICController](../../mgmt-agent/pkg/controller/controller.go#L69) · [Run](../../mgmt-agent/pkg/controller/controller.go#L107)<br>[syncHandler](../../mgmt-agent/pkg/controller/controller.go#L154) · [process](../../mgmt-agent/pkg/controller/controller.go#L186) | [Construction](../../mgmt-agent/cmd/options.go#L201) · [Launch](../../mgmt-agent/cmd/options.go#L612) |
-| `KSMHCP` | [NewKSMHCPController](../../mgmt-agent/pkg/controller/ksmhcp/controller.go#L109) · [Run](../../mgmt-agent/pkg/controller/ksmhcp/controller.go#L210)<br>[syncHandler](../../mgmt-agent/pkg/controller/ksmhcp/controller.go#L257) · [reconcile](../../mgmt-agent/pkg/controller/ksmhcp/controller.go#L288) | [Construction](../../mgmt-agent/cmd/options.go#L391) · [Launch](../../mgmt-agent/cmd/options.go#L641) |
-| `monitor-translator` | [NewMonitorTranslatorController](../../mgmt-agent/pkg/controller/monitortranslator/controller.go#L100) · [Run](../../mgmt-agent/pkg/controller/monitortranslator/controller.go#L156)<br>[syncHandler](../../mgmt-agent/pkg/controller/monitortranslator/controller.go#L223) | [Construction](../../mgmt-agent/cmd/options.go#L436) · [Launch](../../mgmt-agent/cmd/options.go#L649) |
-| `node-health` | [NewController](../../mgmt-agent/pkg/controller/nodehealth/controller.go#L75) · [Run](../../mgmt-agent/pkg/controller/nodehealth/controller.go#L226)<br>[syncHandler](../../mgmt-agent/pkg/controller/nodehealth/controller.go#L355) | [Construction](../../mgmt-agent/cmd/options.go#L264) · [Launch](../../mgmt-agent/cmd/options.go#L619) |
-| `PodWatcher` | [NewPodWatcher](../../mgmt-agent/pkg/controller/podwatcher.go#L35) · [Run](../../mgmt-agent/pkg/controller/podwatcher.go#L80) | [Construction](../../mgmt-agent/cmd/options.go#L224) · [Launch](../../mgmt-agent/cmd/options.go#L665) |
-| `RepositoryCleanup` | [NewController](../../mgmt-agent/pkg/controller/repositorycleanup/controller.go#L72) · [Run](../../mgmt-agent/pkg/controller/repositorycleanup/controller.go#L296)<br>[reconcile](../../mgmt-agent/pkg/controller/repositorycleanup/controller.go#L583) | [Construction](../../mgmt-agent/cmd/options.go#L326) · [Launch](../../mgmt-agent/cmd/options.go#L687) |
-| `ResourceWatcher` | [NewResourceWatcher](../../mgmt-agent/pkg/controller/resourcewatcher.go#L89) · [Run](../../mgmt-agent/pkg/controller/resourcewatcher.go#L102) | [Construction](../../mgmt-agent/cmd/options.go#L221) · [Launch](../../mgmt-agent/cmd/options.go#L626) |
-| `snapshot-pvc-finalizer-cleanup` | [NewSnapshotPVCFinalizerCleanupController](../../mgmt-agent/pkg/controller/snapshotpvcfinalizercleanup/controller.go#L78) · [Run](../../mgmt-agent/pkg/controller/snapshotpvcfinalizercleanup/controller.go#L161)<br>[syncHandler](../../mgmt-agent/pkg/controller/snapshotpvcfinalizercleanup/controller.go#L227) | [Construction](../../mgmt-agent/cmd/options.go#L336) · [Launch](../../mgmt-agent/cmd/options.go#L694) |
-| `acm-uninstall` | [NewController](../../mgmt-agent/pkg/controller/acmuninstall/controller.go#L141) · [Run](../../mgmt-agent/pkg/controller/acmuninstall/controller.go#L170) · [ownership gates](../../mgmt-agent/pkg/controller/acmuninstall/ownership_gates.go) | [Construction](../../mgmt-agent/cmd/options.go#L346) · [Launch](../../mgmt-agent/cmd/options.go#L701); one singleton worker |
+| `ama-network-policy` | [NewAMANetworkPolicyController](../../mgmt-agent/pkg/controller/amanetpolicy/controller.go#L66) · [Run](../../mgmt-agent/pkg/controller/amanetpolicy/controller.go#L146)<br>[syncHandler](../../mgmt-agent/pkg/controller/amanetpolicy/controller.go#L197) · [reconcile](../../mgmt-agent/pkg/controller/amanetpolicy/controller.go#L223) | [Construction](../../mgmt-agent/cmd/options.go#L407) · [Launch](../../mgmt-agent/cmd/options.go#L643) |
+| `BackupCleanup` | [NewController](../../mgmt-agent/pkg/controller/backupcleanup/controller.go#L86) · [Run](../../mgmt-agent/pkg/controller/backupcleanup/controller.go#L191)<br>[reconcile](../../mgmt-agent/pkg/controller/backupcleanup/controller.go#L267) | [Construction](../../mgmt-agent/cmd/options.go#L306) · [Launch](../../mgmt-agent/cmd/options.go#L666) |
+| `capacity-reporting` | [NewCapacityReportController](../../mgmt-agent/pkg/controller/capacityreporting/controller.go#L78) · [Run](../../mgmt-agent/pkg/controller/capacityreporting/controller.go#L111) | [Construction](../../mgmt-agent/cmd/options.go#L353) · [Launch](../../mgmt-agent/cmd/options.go#L659) |
+| `ConfigMapWatcher` | [NewConfigMapWatcher](../../mgmt-agent/pkg/controller/cmwatcher.go#L40) · [Run](../../mgmt-agent/pkg/controller/cmwatcher.go#L79) | [Construction](../../mgmt-agent/cmd/options.go#L231) · [Launch](../../mgmt-agent/cmd/options.go#L619) |
+| `SwiftNIC` | [NewSwiftNICController](../../mgmt-agent/pkg/controller/controller.go#L69) · [Run](../../mgmt-agent/pkg/controller/controller.go#L107)<br>[syncHandler](../../mgmt-agent/pkg/controller/controller.go#L154) · [process](../../mgmt-agent/pkg/controller/controller.go#L186) | [Construction](../../mgmt-agent/cmd/options.go#L198) · [Launch](../../mgmt-agent/cmd/options.go#L598) |
+| `KSMHCP` | [NewKSMHCPController](../../mgmt-agent/pkg/controller/ksmhcp/controller.go#L109) · [Run](../../mgmt-agent/pkg/controller/ksmhcp/controller.go#L210)<br>[syncHandler](../../mgmt-agent/pkg/controller/ksmhcp/controller.go#L257) · [reconcile](../../mgmt-agent/pkg/controller/ksmhcp/controller.go#L288) | [Construction](../../mgmt-agent/cmd/options.go#L379) · [Launch](../../mgmt-agent/cmd/options.go#L627) |
+| `monitor-translator` | [NewMonitorTranslatorController](../../mgmt-agent/pkg/controller/monitortranslator/controller.go#L100) · [Run](../../mgmt-agent/pkg/controller/monitortranslator/controller.go#L156)<br>[syncHandler](../../mgmt-agent/pkg/controller/monitortranslator/controller.go#L223) | [Construction](../../mgmt-agent/cmd/options.go#L424) · [Launch](../../mgmt-agent/cmd/options.go#L635) |
+| `node-health` | [NewController](../../mgmt-agent/pkg/controller/nodehealth/controller.go#L75) · [Run](../../mgmt-agent/pkg/controller/nodehealth/controller.go#L226)<br>[syncHandler](../../mgmt-agent/pkg/controller/nodehealth/controller.go#L355) | [Construction](../../mgmt-agent/cmd/options.go#L261) · [Launch](../../mgmt-agent/cmd/options.go#L605) |
+| `PodWatcher` | [NewPodWatcher](../../mgmt-agent/pkg/controller/podwatcher.go#L35) · [Run](../../mgmt-agent/pkg/controller/podwatcher.go#L80) | [Construction](../../mgmt-agent/cmd/options.go#L221) · [Launch](../../mgmt-agent/cmd/options.go#L651) |
+| `RepositoryCleanup` | [NewController](../../mgmt-agent/pkg/controller/repositorycleanup/controller.go#L72) · [Run](../../mgmt-agent/pkg/controller/repositorycleanup/controller.go#L296)<br>[reconcile](../../mgmt-agent/pkg/controller/repositorycleanup/controller.go#L583) | [Construction](../../mgmt-agent/cmd/options.go#L323) · [Launch](../../mgmt-agent/cmd/options.go#L673) |
+| `ResourceWatcher` | [NewResourceWatcher](../../mgmt-agent/pkg/controller/resourcewatcher.go#L87) · [Run](../../mgmt-agent/pkg/controller/resourcewatcher.go#L100) | [Construction](../../mgmt-agent/cmd/options.go#L218) · [Launch](../../mgmt-agent/cmd/options.go#L612) |
+| `snapshot-pvc-finalizer-cleanup` | [NewSnapshotPVCFinalizerCleanupController](../../mgmt-agent/pkg/controller/snapshotpvcfinalizercleanup/controller.go#L78) · [Run](../../mgmt-agent/pkg/controller/snapshotpvcfinalizercleanup/controller.go#L161)<br>[syncHandler](../../mgmt-agent/pkg/controller/snapshotpvcfinalizercleanup/controller.go#L227) | [Construction](../../mgmt-agent/cmd/options.go#L333) · [Launch](../../mgmt-agent/cmd/options.go#L680) |
 | `DataplaneController` | [NewDataplaneController](../../sessiongate/pkg/controller/dataplanecontroller.go#L49) · [Run](../../sessiongate/pkg/controller/dataplanecontroller.go#L93) | [Construction](../../sessiongate/cmd/options.go#L230) · [Launch](../../sessiongate/cmd/options.go#L337) |
 | `SessionControlPlaneController` | [NewSessionController](../../sessiongate/pkg/controller/sessioncontroller.go#L87) · [Run](../../sessiongate/pkg/controller/sessioncontroller.go#L172) | [Construction](../../sessiongate/cmd/options.go#L215) · [Launch](../../sessiongate/cmd/options.go#L363) |
 
 All 143 registry identities are distinct (132 backend including the SKU reader,
 10 Fleet and one shared union type). The 19 other concrete Run implementations
-are three kube-applier types, 14 management-agent types and two sessiongate types.
+are three kube-applier types, 12 management-agent types and two sessiongate types.
 `snapshot-pvc-finalizer-cleanup` is the runtime constant for the
 `SnapshotPVCFinalizerCleanupController` implementation; watcher types without a
 queue-name literal are identified by their Go type. Backend's 131 business
@@ -1813,7 +1809,7 @@ are excluded rather than counted as additional business controllers.
 
 The detailed entries below distinguish periodic resync, delayed polling, error
 retry and completion observations. The source census totals 132 backend,
-10 Fleet, three kube-applier, 14 management-agent, two sessiongate and one
+10 Fleet, three kube-applier, 12 management-agent, two sessiongate and one
 shared controller type.
 
 ### Registration and trigger conventions
@@ -4408,8 +4404,7 @@ constructed; its launch also has a defensive nil check. These management-agent a
 Cosmos reconcile-status documents; their Kubernetes and Azure effects are listed below. The node-health controller is instantiated
 even when its dynamic configuration disables detection.
 
-There are eleven unconditional types, including `acm-uninstall` and
-`acm-ownership-cleanup`, and three optional
+There are nine unconditional types and three optional
 types, with launches subject to the feature gates above. The leader callback starts informer factories before launching each
 controller; individual controllers own their cache barriers. A failed `Run` is logged,
 not restarted by a supervisor. The metrics/health HTTP servers and leader-election
@@ -4756,87 +4751,6 @@ version in a matching group flushes logs and exits the process with status 1;
 it does not wait for CRD Established. CRD deletion does not trigger that restart.
 No Kubernetes mutation; process termination is the direct non-logging effect.
 
-#### acm-uninstall
-
-[Source and ordered reconcile](../../mgmt-agent/pkg/controller/acmuninstall/controller.go) ·
-[Ownership gates](../../mgmt-agent/pkg/controller/acmuninstall/ownership_gates.go) ·
-[Construction and Run](../../mgmt-agent/cmd/options.go) ·
-[RBAC](../../mgmt-agent/deploy/templates/clusterrole.yaml).
-
-Unconditionally constructed and run under management-agent leader election. One
-startup singleton key drives a single worker; there are no informer event triggers.
-Errors use the default rate-limited queue, pending prerequisites/deletion use 30s
-delayed retries, and a completed uninstall is rechecked every 15m. All observations
-are live Kubernetes reads. No Cosmos domain or inherited Controller-status writes.
-
-Before destructive steps, checks PodNetworks, PodNetworkInstances, then every
-HostedCluster and the selected resources in its namespace: NodePools, ConfigMaps,
-Secrets, SecretSyncs and SecretProviderClasses, plus its namespace and derived
-`<hc-namespace>-<hc-name>` control-plane namespace. Any owner reference of kind
-`AppliedManifestWork` or with an API group ending in `open-cluster-management.io`
-blocks cleanup. This is a specific ownership scan, not an inventory of all objects
-inside the control-plane namespace. Missing APIs/objects treated as NotFound or
-NoMatch are empty for the dynamic reads; other read failures retry.
-
-Only after those ownership checks does it GET `hypershift/operator` Deployment and
-merge-patch `hypershift.open-cluster-management.io/not-by-mce=true` if needed. A patch
-is not completion: it waits for a later GET to confirm the annotation. Deployment
-NotFound is an error, not permission to bypass protection. Once all prerequisites
-pass, an in-memory latch skips them until this controller is reconstructed; the
-15m idle recheck repeats deletion stages, not ownership checks. It does not transfer
-owner references itself.
-
-Deletion first lists all ManagedClusters and deletes each except `local-cluster`,
-which is left for MCE removal. Non-local registrations already terminating are
-not deleted again, and their finalizers are preserved for ACM controllers to
-finish cleanup. A successful DELETE is not completion: any non-local registration
-still in the list blocks subsequent stages, including MCE removal. An absent
-ManagedCluster API (NotFound/NoMatch) counts as empty. The
-[managed-cluster cleanup test](../../mgmt-agent/pkg/controller/acmuninstall/controller_test.go)
-checks the MCE barrier, preserved finalizers, no repeated deletes and retention of
-`local-cluster`; the [ClusterRole](../../mgmt-agent/deploy/templates/clusterrole.yaml)
-grants list/delete on `cluster.open-cluster-management.io/managedclusters`.
-
-Deletion then proceeds in order: `MultiClusterEngine/multiclusterengine`, namespace
-`multicluster-engine`, all AppliedManifestWorks, then CRDs whose names end in
-`.open-cluster-management.io`. Each stage waits for live absence/an empty matching
-list before advancing. AppliedManifestWorks have all finalizers cleared by Update
-before Delete; the other stages do not force-clear finalizers. Already-terminating
-objects are observed, not repeatedly deleted. This management-cluster migration is
-not a prerequisite in an individual ARM cluster/node-pool/external-auth lifecycle.
-See the [focused cleanup diagram](#acm-uninstall-lifecycle).
-
-#### acm-ownership-cleanup
-
-[Implementation and Run](../../mgmt-agent/pkg/controller/acmuninstall/ownership_cleanup_controller.go) · [Construction and leader-elected launch](../../mgmt-agent/cmd/options.go).
-
-**Trigger/inputs:** Four workers consume per-object GVR/namespace/name keys. A
-producer live-lists candidates once successfully, retrying list failures after 30s;
-it does not continuously discover new candidates after that pass. Candidates are
-HostedClusters, their namespaces and derived control-plane namespaces, NodePools,
-ConfigMaps, Secrets, SecretSyncs and SecretProviderClasses in HostedCluster
-namespaces, plus all PodNetworks and PodNetworkInstances. Only candidates with a
-nonempty AppliedManifestWork owner-reference name are enqueued; keys are deduplicated.
-
-**Gates/effects:** Each worker live-GETs the candidate and executes ordered steps.
-First it follows the referenced AppliedManifestWork's `spec.manifestWorkName` to
-`local-cluster`, and force-applies `spec.deleteOption.propagationPolicy=Orphan` to
-nondeleting ManifestWorks. Next it clears all finalizers on referenced
-AppliedManifestWorks that are already deleting. Finally it removes only named
-AppliedManifestWork owner references from the candidate, preserving other owners.
-Each modifying step returns for a subsequent verification pass; pending work waits
-30s and errors use rate-limited retry. Missing objects/APIs count as gone. Kubernetes
-Update calls retain resource-version concurrency; ManifestWork SSA uses the
-`acm-ownership-cleanup` field manager.
-
-**Completion/boundary:** Once all steps observe completion the key drains. This
-may release the independent `acm-uninstall` controller's ownership gates; it does
-not bypass them or promise all OCM-group owners were removed. The producer's
-one-time inventory and the uninstall controller's separately latched prerequisites
-are distinct. No Cosmos or ARM operation writes, and no individual cluster lifecycle
-gate is added. This is temporary background migration, not a generic ownership
-transfer mechanism.
-
 ### Sessiongate controllers
 
 [Startup](../../sessiongate/cmd/options.go) constructs exactly two controllers. Both wait for namespace-scoped Session and managed-by-labelled Secret caches (5m resync); the control plane runs only under the leader lease, while the dataplane runs on every replica. Each has configurable workers (default five); the control plane also runs one management-cluster inventory worker. The HTTP server, proxy registry, provider informer factories, metrics and leader-election loop support these controllers and are not additional catalog entries. Neither controller writes Cosmos, including inherited Controller-status documents.
@@ -4873,12 +4787,10 @@ The [ingress suppression contract](#ingress-certificate-selection-and-legacy-wir
 separates backend desire filtering from external HCCO guest mutations.
 The [deployment topology](../../topology.yaml) omits ACM/MCE, the Maestro agent and the Maestro server.
 [Fleet registration](../../fleet/registration/pipeline.yaml) runs independently of ACM policy deployment.
-Management-agent's [acm-uninstall](#acm-uninstall) checks ownership prerequisites,
-then deletes legacy resources in order. Its resource watcher still observes OCM
-API groups during migration. Fleet runtime Ready aggregation remains independent:
-both Cluster Service registration and shared ingress conditions must be present
-before their True values are combined; otherwise existing Ready is preserved.
-Neither legacy cleanup nor desire suppression proves guest certificate delivery,
+The resource watcher observes the Maestro work API. Fleet combines the Cluster Service
+registration and shared ingress conditions when both are present. If either is
+missing, Fleet preserves the existing Ready condition.
+Desire suppression alone does not prove guest certificate delivery,
 retention, renewal or validity. Fleet throughput registration is configuration
 metadata, not an Azure throughput mutation.
 
@@ -4902,11 +4814,9 @@ metadata, not an Azure throughput mutation.
 | Cluster Service cluster/node pool/external auth | Create, update-dispatch, upgrade and delete-dispatch controllers call the external API | ID clearers observe 404; operation pollers observe completion. [ClusterServiceMatchingClusters](#clusterservicematchingclusters) also deletes aged, live-rechecked orphan clusters. |
 | Cluster Service provision shards | Fleet ClustersServiceRegistrationController creates/adopts shards by AKS resource ID and reconciles scheduling status | Fleet recomputes Ready when ClustersServiceRegistered and SharedIngressAvailable are both present. If either is absent, the existing Ready value persists. Fleet lifecycle removes the legacy `MaestroRegistered` condition from the document. |
 | Cluster Service manifests / management-cluster Kubernetes objects | [ClusterResources](../../backend/pkg/controllers/clusterresources/cluster_resources_controller.go) writes per-management-cluster ApplyDesires; [ApplyDesireController](../../kube-applier/pkg/controllers/apply_desire/controller.go) performs Kubernetes SSA/deletion | A successful [kube-applier read](../../kube-applier/pkg/controllers/read_desire_kubernetes/controller.go#L295-L343) reports observed content or absence in ReadDesire status. The reader redacts sensitive Secret fields. Backend controllers consume those observations independently. [Manifest delivery](#manifest-delivery-boundaries) |
-| ACM ManifestWork and AppliedManifestWork ownership | [acm-ownership-cleanup](#acm-ownership-cleanup) verifies a live candidate scan and individual objects | Force-applies the ManifestWork Orphan policy, clears finalizers only on deleting AppliedManifestWorks, then removes named AppliedManifestWork owners. The independent uninstall controller still checks all OCM ownership gates. |
-| ACM/MCE management-cluster cleanup | Management-agent [acm-uninstall](#acm-uninstall) directly patches the HyperShift operator Deployment and deletes legacy Kubernetes objects | After ownership checks pass once, delete non-local ManagedClusters and wait for their removal without clearing finalizers; leave `local-cluster` to MCE. Only then delete MCE, its namespace, AppliedManifestWorks (clearing their finalizers), then OCM-suffixed CRDs. Live absence/list checks gate each step. No Cosmos writes or ARM operation gate. |
 | Retired Maestro Key Vault certificates | [Management](../../dev-infrastructure/mgmt-pipeline.yaml) and [service](../../dev-infrastructure/svc-pipeline.yaml) deployment Shell steps invoke [maestro-cert-cleanup](../../dev-infrastructure/scripts/maestro-cert-cleanup/main.go), not a runtime controller | Both steps set `CLEANUP_MODE=apply` but `CLEANUP_DRY_RUN=true`: list/report matching names without deleting. Non-dry-run apply soft-deletes matched certificates; more than the per-vault limit (default 10) skips the entire vault. All reported failures still exit zero, so pipeline success is not deletion evidence. The [management infrastructure template](../../dev-infrastructure/templates/mgmt-infra.bicep) grants the global pipeline identity Key Vault Certificates Officer alongside a configured nonempty certificate officer through the [role-assignment module](../../dev-infrastructure/modules/keyvault/keyvault-secret-access.bicep); it does not add that identity to Secrets Officer. Empty officer IDs skip the officer-only grants and are filtered from the combined certificate grant; dev configuration leaves those officer IDs empty. Permission to clean up is not evidence of deletion while dry-run remains enabled. No purge, Cosmos write or ARM-operation completion gate. |
 | Kubernetes desired manifests | [ApplyDesireController](#applydesirecontroller) applies/deletes objects | Backend `ClusterResources`, backup and credential controllers write intent documents. An ApplyDesire **Delete request** executes a Kubernetes deletion; removal of the Cosmos intent alone does not. |
-| Guest ingress certificate Secret and default reference | External HyperShift/HCCO consumes dedicated certificate delivery; no ACM ingress-policy deployment remains in this repository | Backend certificate desires and mirrored observations are not live guest verification. Object retention and native-consumer convergence depend on external ownership and namespace lifecycle; neither is proved by legacy-desire removal or ACM cleanup. |
+| Guest ingress certificate Secret and default reference | External HyperShift/HCCO consumes dedicated certificate delivery; no ACM ingress-policy deployment remains in this repository | Backend certificate desires and mirrored observations are not live guest verification. Object retention and native-consumer convergence depend on external ownership and namespace lifecycle; neither is proved by legacy-desire removal. |
 | AMA monitor CRs and ingress NetworkPolicy | [monitor-translator](#monitor-translator) translates HCP-owned monitors; [ama-network-policy](#ama-network-policy) applies HCP-owned ingress policy | Enabled only for `azmonitoring.coreos.com`. KSM owns its own monitor directly; Kubernetes owner-reference GC performs cleanup. Apply success does not prove ingestion or connectivity. |
 | Velero Backups and DeleteBackupRequests | [BackupCleanup](#backupcleanup) SSA-applies deletion requests and deletes its processed requests for retry; external Velero performs backup/data deletion | An empty live HC list in the namespace derived from the Backup, recognized backup scope, terminal phases, no active uploads/restores/downloads and no matching opt-outs gate requests. No direct Backup deletion. Backup absence ends this controller's work, not repository GC. |
 | BackupRepositories, BackupRepositoryCleanups, maintenance Jobs/Pods and Azure Kopia prefixes | [RepositoryCleanup](#repositorycleanup) handles repository-finalizer handoff, immutable intent/status SSA, terminal maintenance removal and direct scoped Azure deletion | Requires an empty HC list in the repository’s derived base namespace, absent consumers and unambiguous storage, then repository absence and drained maintenance before sweeping. Completed intents remain monitored tombstones. Normal Azure APIs delete live versions/snapshots but retain soft-deleted history. Neither cleanup controller writes Cosmos or gates ARM success. |
@@ -5223,7 +5133,6 @@ ClusterResources sets `spec.operatorConfiguration.ingressOperator.defaultCertifi
 | Edge evidence | Meaning |
 |---|---|
 | [Manifest processing and name predicate](../../backend/pkg/controllers/clusterresources/cluster_resources_controller.go), [unit cases](../../backend/pkg/controllers/clusterresources/cluster_resources_controller_test.go) | ManagedCluster, DefaultIngressConfigMap and default-ingress SecretSync/SecretProviderClass are suppressed case-insensitively, regardless of AFEC, version or previous selection. Existing owned legacy intents are reaped as stale through [EnsureApplyDesireRemoved](../../backend/pkg/kubeapplierhelpers/desire_deletion.go), not raw document deletion. Kube-applier checks the named target, requests deletion when needed and polls while deletion is pending. A missing live ApplyDesire skips this path and permits paired-read cleanup directly. |
-| [Deployment topology](../../topology.yaml) · [Fleet registration](../../fleet/registration/pipeline.yaml) · [ACM uninstall](#acm-uninstall) | Fleet registration has no ACM policy deployment prerequisite. The cleanup controller waits for ownership transfer, then removes legacy infrastructure. ClusterResources independently suppresses and retires its four legacy desires. Neither removal path proves guest certificate delivery, retention or renewal. |
 | [Dedicated delivery](#serving-certificate-delivery) | Publishes desires for delivery into the HostedCluster namespace. The create monitor checks the mirrored ingress SecretSync’s nonzero `lastSuccessfulSyncTime` and the HostedCluster’s `IngressDefaultCertificateSynced=True` condition. |
 | [Multiversion lifecycle checks](../../test/e2e/complete_cluster_create_multiversion.go), [ingress verifiers](../../test/util/verifiers/ingress.go) | Tests explicitly skip affected candidate ingress checks, separately test nonempty TLS data/default-ingress-cert wiring, and require the ACM cluster-ingress-cert Secret to be absent. The [serving-app verifier](../../test/util/verifiers/serving_app.go#L80) waits for ingress availability and a router external IP before checking DNS. These checks run in tests. |
 
@@ -5598,19 +5507,6 @@ The [delete dispatcher](../../backend/pkg/controllers/externalauth/deletion/exte
 
 With a nil or empty CS ID, the dispatcher skips the external DELETE and stamps dispatch after 120s from its first observation of deletion. With a nonempty ID, a 404 has the same grace period. A successful DELETE or the recognized parent-uninstalling response can stamp dispatch immediately. [Child cleanup](../../backend/pkg/controllers/externalauth/deletion/external_auth_child_resources_cleanup_controller.go#L72) and [final deletion](../../backend/pkg/controllers/externalauth/deletion/external_auth_deletion_controller.go#L72) require both timestamps and a **nil** ID, not merely an empty ID string; an empty nonnil ID is not normalized by these controllers. Cleanup deletes the provider singleton but excludes Controller status documents, which also do not block final deletion. CS errors can fail the operation while asynchronous cleanup continues; the diagram separates that outcome from successful absence observation.
 
-### ACM uninstall lifecycle
-
-![Guarded management-cluster ACM cleanup](diagrams/controller-flows/acm-uninstall.png)
-[Full PNG](diagrams/controller-flows/acm-uninstall.png) · [DOT source](diagrams/controller-flows/acm-uninstall.dot)
-
-| Edge evidence | Contract |
-|---|---|
-| [Startup](../../mgmt-agent/cmd/options.go) · [worker and reconcile](../../mgmt-agent/pkg/controller/acmuninstall/controller.go) | Leader-elected singleton; prerequisites latch only after all pass. Pending work retries at 30s, errors are rate-limited, successful cleanup rechecks deletion stages at 15m. |
-| [Ownership cleanup](../../mgmt-agent/pkg/controller/acmuninstall/ownership_cleanup_controller.go) | Independent one-time inventory enqueues named AppliedManifestWork-owned candidates. Per object, set nondeleting ManifestWork Orphan policy, clear finalizers on deleting AppliedManifestWorks, then remove those named owner references. Each modifying step waits for another verification pass; other OCM owners can still block uninstall. |
-| [Ownership gates](../../mgmt-agent/pkg/controller/acmuninstall/ownership_gates.go) | PodNetworks, PodNetworkInstances and selected HostedCluster resources must lack ACM owners; the controller observes but does not remove those owner references. |
-| [ManagedCluster drain](../../mgmt-agent/pkg/controller/acmuninstall/controller.go) · [barrier test](../../mgmt-agent/pkg/controller/acmuninstall/controller_test.go) · [RBAC](../../mgmt-agent/deploy/templates/clusterrole.yaml) | After ownership/annotation prerequisites latch, list/delete non-local ManagedClusters before requesting MCE deletion. Keep `local-cluster` for MCE removal; preserve finalizers and do not repeat deletes for terminating registrations. Any remaining non-local entry blocks MCE deletion; missing API counts as empty. This ordering does not establish that external ACM cleanup controllers are healthy. |
-| [Ordered mutations](../../mgmt-agent/pkg/controller/acmuninstall/controller.go) | Only after that drain, delete MCE, its namespace, AppliedManifestWorks and OCM CRDs in sequence. Clear finalizers only on AppliedManifestWorks; wait for observed absence at each stage. No individual ARM lifecycle depends on this background migration. |
-
 ## 4. Shared Fields and Ownership
 
 ### Data-plane federation ownership
@@ -5670,7 +5566,6 @@ observations.
 | `ServiceProviderNodePool.Status.Validations[AzureNodePoolEncryptionAtHostValidation]` / `[AzureNodePoolDiskEncryptionSetPermissionsValidation]` | The two named validation controllers write or remove their own conditions through the shared wrapper. RequirementsValid aggregates both; only the applicable permission condition is consumed by OperationNodePoolCreate with a 30-minute grace. Feature opt-out bypasses stale failure at the consumer before asynchronous condition removal. Neither condition proves CS or Kubernetes convergence. |
 | Billing `/managedResourceGroup` | CreateBillingDoc initializes the configured managed-group ARM ID; ReconcileBillingManagedResourceGroup repairs only active, UID-linked records and can clear stale metadata when configuration is absent. Neither mutates Azure or overwrites billing watermarks. |
 | Billing `/orphanedSince` and `/deletionTime` | OrphanedBillingCleanup persists/clears candidate time and records confirmation-time cutoff after a 24h grace period. ClusterDeletionController independently records cutoffs before deleting a cluster. Server-side absent/null deletionTime predicates preserve an existing cutoff across races; records remain as billing history. |
-| ACM/MCE objects and OCM CRDs | Management-agent [acm-uninstall](#acm-uninstall) patches the HyperShift operator opt-out annotation, then deletes non-local ManagedClusters while preserving their finalizers and keeping `local-cluster` for MCE. Their observed absence gates MCE deletion. Later stages clear AppliedManifestWork finalizers and wait for ordered cleanup. External finalizers/garbage collection can delay completion; no Cosmos or ARM operation writes. |
 | Default-ingress ConfigMap ApplyDesire | [ClusterResources](#clusterresources) suppresses new legacy wiring and retires its legacy ApplyDesires through explicit Delete intents. If a selected cached ApplyDesire is absent on live GET, its paired ReadDesire can be removed immediately. The controller neither authors `data.default-certificate-name` nor reads prior selection. Removed ACM deployment templates do not restore the suppressed desire or configure the guest default reference. |
 | Fleet ManagementCluster `Status.KubeApplierCosmosContainerMaxScale` | [Registration CLI](#fleet-registration-writes-and-admin-projection) writes the configured autoscale maximum (RU/s), and admin responses expose it. Storage validation requires positive values on every create/update, including unchanged legacy zero. [Backend storage](#per-controller-and-per-container-ru-budgets) uses it on first limited MC-container budget construction; cached budgets are not refreshed. This is not an Azure throughput mutation. |
 | Provider `Spec.DesiredHostedCluster` release fields and `hypershift.openshift.io/force-upgrade-to` | [Image management](#hostedclusterreleaseimagesmanagement) owns the base release and optional control-plane override in Resources. Certificate controllers share the provider object. [ClusterResources](#clusterresources) overlays only the release fields and derives the annotation on the HostedCluster intent; kube-applier owns delivery. |

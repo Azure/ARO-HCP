@@ -268,8 +268,9 @@ hcpctl must-gather  query --kusto $kusto --region $region  --subscription-id $su
 
 The base backend, frontend, kube-applier, and fleet log queries always use the ARM subscription and resource group scope. They do not filter on Clusters Service IDs, including when `--cluster-id` or `--cluster-name` is specified. The `--cluster-id` flag takes a Clusters Service ID, not an ARM resource ID.
 
-The `detailedInfraOrchestrationLogs` custom query includes Hypershift
-and ACM agent logs, identified by a `source` field. Must-gather executes this
+The `detailedInfraOrchestrationLogs` custom query correlates HyperShift logs by
+Clusters Service ID and kube-applier logs by resource group and, when supplied,
+subscription ID. The `source` field identifies each component. Must-gather executes this
 query in five-minute output windows to reduce the risk of exceeding Kusto's
 result-size limit, while discovering cluster IDs over the
 entire requested interval. The windows feed the same JSONL file and do not
@@ -292,11 +293,11 @@ Only the orchestration child's final output changes: it returns `rows`,
 `estimatedBytes`, `firstSeen`, and `lastSeen` grouped by `source`, using exactly
 the same discovery and filters as log collection. An empty arm has no summary
 row, so consumers must compare against both expected source names
-(`hypershift`, `acm-agent`). Byte estimates are not exact wire sizes.
+(`hypershift`, `kube-applier`). Byte estimates are not exact wire sizes.
 This is a library rendering option, not a CLI flag. The E2E presence verifier
 sets `GathererOptions.SummarizeOrchestrationLogs` to execute one full-range
 summary instead of downloading the orchestration payloads. It requires a positive
-`rows` count for every arm; an absent or zero-count arm fails validation. Other
+`rows` count for HyperShift. Kube-applier rows are informational. Other
 source checks are unchanged. Normal must-gather and the separate CLI smoke test
 still collect full logs in windows: a successful summary alone does not prove
 that the full logs can be collected.

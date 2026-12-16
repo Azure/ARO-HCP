@@ -112,8 +112,8 @@ func (s *gatheredLogSources) verify(expectedSources []expectedLogSource) error {
 		}
 	}
 	if len(missingSources) > 0 || len(missingOrchestrationSources) > 0 {
-		return fmt.Errorf("missing expected log sources: %v; detailedInfraOrchestrationLogs expected at least one row per required source, missing: %v; observed counts: hypershift=%d, acm-agent=%d",
-			missingSources, missingOrchestrationSources, s.orchestrationCounts["hypershift"], s.orchestrationCounts["acm-agent"])
+		return fmt.Errorf("missing expected log sources: %v; detailedInfraOrchestrationLogs expected at least one row per required source, missing: %v; observed counts: hypershift=%d, kube-applier=%d",
+			missingSources, missingOrchestrationSources, s.orchestrationCounts["hypershift"], s.orchestrationCounts["kube-applier"])
 	}
 	return nil
 }

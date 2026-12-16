@@ -208,7 +208,7 @@ func TestListCRs(t *testing.T) {
 			expectedTotalCRs:       1,
 		},
 		{
-			name: "skips cluster-scoped non-OCM CRDs",
+			name: "skips cluster-scoped CRDs",
 			namespace: &corev1.Namespace{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-hc-ns",
@@ -397,41 +397,6 @@ func TestListCRs(t *testing.T) {
 			expectedCRListCount:    1,
 			expectedTotalCRs:       2,
 		},
-		{
-			name: "fetches ManagedCluster CR matching cluster ID",
-			namespace: &corev1.Namespace{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "test-hc-ns",
-					Labels: map[string]string{
-						clusterIDLabelKey: "cluster-123",
-					},
-				},
-			},
-			crds: []*apiextensionsv1.CustomResourceDefinition{
-				{
-					ObjectMeta: metav1.ObjectMeta{Name: ManagedClusterCRD},
-					Spec: apiextensionsv1.CustomResourceDefinitionSpec{
-						Group: "cluster.open-cluster-management.io",
-						Names: apiextensionsv1.CustomResourceDefinitionNames{
-							Kind:     "ManagedCluster",
-							ListKind: "ManagedClusterList",
-							Plural:   "managedclusters",
-						},
-						Scope: apiextensionsv1.ClusterScoped,
-						Versions: []apiextensionsv1.CustomResourceDefinitionVersion{
-							{Name: "v1", Storage: true, Served: true},
-						},
-					},
-				},
-			},
-			crs: []*unstructured.Unstructured{
-				createClusterScopedUnstructuredCR("cluster.open-cluster-management.io/v1", "ManagedCluster", "cluster-123", nil),
-				createClusterScopedUnstructuredCR("cluster.open-cluster-management.io/v1", "ManagedCluster", "other-cluster", nil),
-			},
-			hostedClusterNamespace: "test-hc-ns",
-			expectedCRListCount:    1,
-			expectedTotalCRs:       1,
-		},
 	}
 
 	for _, tc := range testCases {
@@ -465,25 +430,7 @@ func TestListCRs(t *testing.T) {
 				objs = append(objs, cr)
 			}
 
-			clientBuilder := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...)
-
-			// Add field index for ManagedCluster CRD which uses metadata.name field selector
-			for _, crd := range tc.crds {
-				if crd.Name == ManagedClusterCRD {
-					gvk := schema.GroupVersionKind{
-						Group:   crd.Spec.Group,
-						Version: crd.Spec.Versions[0].Name,
-						Kind:    crd.Spec.Names.Kind,
-					}
-					obj := &unstructured.Unstructured{}
-					obj.SetGroupVersionKind(gvk)
-					clientBuilder = clientBuilder.WithIndex(obj, "metadata.name", func(o client.Object) []string {
-						return []string{o.GetName()}
-					})
-				}
-			}
-
-			fakeClient := clientBuilder.Build()
+			fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
 			lister := NewCustomResourceLister(fakeClient)
 			ctx := context.Background()
 

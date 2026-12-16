@@ -65,8 +65,6 @@ The command creates a `crs/<namespace>/` subdirectory containing YAML files for 
     └── <namespace>/
         ├── hostedclusterlist.hypershift.openshift.io.yaml
         ├── nodepool.hypershift.openshift.io.yaml
-        ├── managedclusterlist.cluster.open-cluster-management.io.yaml
-        ├── managedclusterinfolist.internal.open-cluster-management.io.yaml
         ├── manifestworklist.work.open-cluster-management.io.yaml
         ├── secretproviderclasslist.secrets-store.csi.x-k8s.io.yaml
         ├── secretsynclist.secret-sync.x-k8s.io.yaml
@@ -81,8 +79,6 @@ The command collects:
 
 1. **Namespace-scoped CRs**: All CRs in the HostedCluster namespace
 2. **ManifestWork CRs**: From the `local-cluster` namespace, filtered by the cluster ID label
-3. **ManagedCluster CR**: The cluster-scoped ManagedCluster resource matching the cluster ID
-
 
 ## Troubleshooting
 

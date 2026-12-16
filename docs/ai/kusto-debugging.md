@@ -44,7 +44,7 @@ the discovery chain for resolving correlation IDs into the magic strings
   [kubernetes-events.md](../../tooling/hcpctl/pkg/agent/prompts/exemplars/kubernetes-events.md).
 - `containerLogs` is filtered by `namespace_name` and `container_name` to isolate HyperShift logs.
 - **mgmt-agent** (`container_name == 'mgmt-agent-controller'`, Service database, management `cluster`):
-  `log.msg == 'resource event'` — CR add/update/delete with full `log.object` (Hypershift, ACM, CAPI,
+  `log.msg == 'resource event'` — CR add/update/delete with full `log.object` (Hypershift, Maestro work resources, CAPI,
   `multitenancy.acn.azure.com`, …). `log.msg == 'pod event'` — pod lifecycle with full Pod in `log.object`.
   Write ad-hoc scoped queries; do not expect these in the snapshot dump. See
   [mgmt-agent-event-logs.md](../../tooling/hcpctl/pkg/agent/prompts/exemplars/mgmt-agent-event-logs.md).
