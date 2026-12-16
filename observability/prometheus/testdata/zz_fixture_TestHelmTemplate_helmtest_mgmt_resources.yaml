@@ -67737,6 +67737,50 @@ data:
           help: HostedCluster deletion timestamp in Unix seconds, or zero when deletion
             has not been requested.
           name: deletion_timestamp_seconds
+        - each:
+            gauge:
+              nilIsZero: true
+              path:
+              - status
+              - controlPlaneVersion
+              - history
+              - '[state=Completed]'
+              - completionTime
+            type: Gauge
+          help: Unix time of the latest completed HostedCluster control-plane rollout,
+            or zero before completion. The ServiceMonitor filters ambiguous zeros.
+          labelsFromPath:
+            aro_install_completion_time:
+            - status
+            - controlPlaneVersion
+            - history
+            - '[state=Completed]'
+            - completionTime
+            aro_install_cp_completed:
+            - status
+            - controlPlaneVersion
+            - history
+            - '[state=Completed]'
+            - state
+            aro_install_guest_completed:
+            - status
+            - version
+            - history
+            - '[state=Completed]'
+            - state
+            aro_install_oldest_state:
+            - status
+            - controlPlaneVersion
+            - history
+            - "-1"
+            - state
+            aro_install_oldest_version:
+            - status
+            - controlPlaneVersion
+            - history
+            - "-1"
+            - version
+          name: install_completed_time_seconds_raw
       - groupVersionKind:
           group: velero.io
           kind: Backup
@@ -71339,6 +71383,30 @@ spec:
           - customresource_kind
           - backupName
           targetLabel: namespace
+        - action: replace
+          regex: hostedClusterAPI_install_completed_time_seconds_raw;Completed;[2-9][0-9]{3}-.+
+          replacement: hostedClusterAPI_install_completed_time_seconds
+          sourceLabels:
+          - __name__
+          - aro_install_cp_completed
+          - aro_install_completion_time
+          targetLabel: __name__
+        - action: replace
+          regex: hostedClusterAPI_install_completed_time_seconds_raw;;;Partial;4\.(20\.(1[5-9]|[2-9][0-9]|[1-9][0-9]{2,})|21\.[1-9][0-9]*|(2[2-9]|[3-9][0-9])\.[0-9]+)
+          replacement: hostedClusterAPI_install_completed_time_seconds
+          sourceLabels:
+          - __name__
+          - aro_install_cp_completed
+          - aro_install_guest_completed
+          - aro_install_oldest_state
+          - aro_install_oldest_version
+          targetLabel: __name__
+        - action: drop
+          regex: hostedClusterAPI_install_completed_time_seconds_raw
+          sourceLabels:
+          - __name__
+        - action: labeldrop
+          regex: aro_install_(completion_time|cp_completed|guest_completed|oldest_state|oldest_version)
       relabelings:
         - action: replace
           replacement: service
