@@ -210,8 +210,8 @@ waiting for an announced second-stage dispatch. It refuses an absent or not-gree
 `ci/pipeline-gate`, any failing or missing required check, any active hold (label or
 comment replay), an unannounced head, a head whose scheduling controller did not
 announce the still-pending jobs for this head after the head's last transition (force-push to this head if recorded, else
-its commit time), any announced job whose run already started, which blocks the non-job-scoped
-`/pipeline required`, and a head whose request was already recorded.
+its commit time), any announced job whose latest status or check shows its run already started, which blocks the
+non-job-scoped `/pipeline required`, and a head whose request was already recorded.
 A zero `--number` covers every open
 owned proposal in the requested kind scope. GH_TOKEN authorizes the comment;
 CI_TOKEN authorizes check and status reads.
@@ -370,7 +370,12 @@ Publishes the replacement prepared by `validate-candidate` and `prepare-request`
 It verifies the request artifact's digest before reading credentials, then checks
 the current base, exact source PRs, dependency changes and hold history. It applies
 the patch in a temporary Git repository and repeats the checks before pushing.
-It never runs candidate code and never force-pushes.
+It never runs candidate code and never force-pushes. A new publication targets
+`native-dependabot-<group>` by default. When that branch is an abandoned
+interrupted publication on an older base that no pull request references, the
+publisher leaves it alone and targets
+`native-dependabot-<group>-<base-prefix>` instead. A retry publishes on the head
+branch of its authorized pull request.
 Historical PR rechecks compare ownership, source mappings and merge identities,
 not repository activity timestamps or unrelated PR text.
 

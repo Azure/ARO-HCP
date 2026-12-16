@@ -171,7 +171,7 @@ func (p *NativePublisher) validateReplacement(pull *github.PullRequest, merged, 
 	if err != nil {
 		return nil, fmt.Errorf("validate replacement marker: %w", err)
 	}
-	if (!publicationWindow && !nativePublicationHasLabel(pull, nativePublicationLabel)) || !strings.HasPrefix(pull.GetTitle(), "chore(deps): ") || pull.GetHead().GetRef() != "native-dependabot-"+meta["group"].(string) {
+	if (!publicationWindow && !nativePublicationHasLabel(pull, nativePublicationLabel)) || !strings.HasPrefix(pull.GetTitle(), "chore(deps): ") || !nativePublicationOnBranch(pull, meta["group"].(string)) {
 		return nil, nativeReject("unverified replacement identity")
 	}
 	return meta, nil
@@ -345,6 +345,13 @@ func (p *NativePublisher) nativePublicationInventory(ctx context.Context, author
 	return p.nativeCreatorInventory(ctx, author)
 }
 
+// NativePublicationOnBranch reports whether the pull request head is the canonical or a base-scoped branch for the group.
+func nativePublicationOnBranch(pull *github.PullRequest, group string) bool {
+	branch := "native-dependabot-" + group
+	ref := pull.GetHead().GetRef()
+	return ref == branch || strings.HasPrefix(ref, branch+"-")
+}
+
 // NativeCreatorInventory verifies every creator-filtered issue and resolves relevant pull details.
 func (p *NativePublisher) nativeCreatorInventory(ctx context.Context, author string) ([]*github.PullRequest, error) {
 	state := "open"
@@ -430,7 +437,7 @@ func (p *NativePublisher) authorize(ctx context.Context, request nativePublicati
 			continue
 		}
 		if pull.GetState() == "closed" && pull.Merged != nil && !pull.GetMerged() {
-			if pull.GetHead().GetRef() == branch {
+			if pull.GetHead().GetRef() == branch || strings.HasPrefix(pull.GetHead().GetRef(), branch+"-") {
 				result.closed = append(result.closed, pull)
 			}
 			continue

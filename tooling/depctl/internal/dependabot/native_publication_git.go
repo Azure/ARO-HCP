@@ -145,14 +145,12 @@ func (p *NativePublisher) preparePublication(ctx context.Context, git nativePubl
 			}
 		}
 	}
-	if previous != nil {
-		covered, err := p.publicationAlreadyCovered(ctx, git, base, authorization.group)
-		if err != nil {
-			return "", "", nil, false, err
-		}
-		if covered {
-			return "", "", nil, false, fmt.Errorf("merged replacement already covers current native intent; do not create another PR")
-		}
+	covered, err := p.publicationAlreadyCovered(ctx, git, base, authorization.group)
+	if err != nil {
+		return "", "", nil, false, err
+	}
+	if covered {
+		return "", "", nil, false, fmt.Errorf("current main already covers native intent; do not create another PR")
 	}
 	if old != "" {
 		oldTree, err := git.run(ctx, nil, "rev-parse", old+"^{tree}")

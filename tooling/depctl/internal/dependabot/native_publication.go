@@ -97,6 +97,69 @@ func NewNativePublisher(repository string, options ...NativePublisherOption) (*N
 	return p, nil
 }
 
+// PublicationBranch selects the authorized replacement head, or a base-scoped branch beside an abandoned one.
+func (p *NativePublisher) publicationBranch(ctx context.Context, git nativePublicationGit, request nativePublicationRequest, authorization nativePublicationAuthorization) (string, error) {
+	branch := "native-dependabot-" + authorization.group["group"].(string)
+	if authorization.existing != nil {
+		return authorization.existing.GetHead().GetRef(), nil
+	}
+	old, err := git.remoteHead(ctx, branch)
+	if err != nil || old == "" {
+		return branch, err
+	}
+	if err := git.fetch(ctx, branch); err != nil {
+		return "", err
+	}
+	message, err := git.run(ctx, nil, "show", "-s", "--format=%B", old)
+	if err != nil {
+		return "", fmt.Errorf("read publication branch message: %w", err)
+	}
+	meta, err := nativePublicationMetadata(message)
+	if err != nil || meta["group"] != authorization.group["group"] {
+		return branch, nil
+	}
+	parents, err := git.run(ctx, nil, "show", "-s", "--format=%P", old)
+	if err != nil {
+		return "", fmt.Errorf("read publication branch parents: %w", err)
+	}
+	base := ""
+	for _, line := range strings.Split(message, "\n") {
+		if strings.HasPrefix(line, "native-dependabot-base: ") {
+			base = strings.TrimPrefix(line, "native-dependabot-base: ")
+		}
+	}
+	if base == "" || base == request.ExpectedBaseSHA || strings.TrimSpace(parents) != base {
+		return branch, nil
+	}
+	used, err := p.branchTipClaims(ctx, branch, old)
+	if err != nil {
+		return "", err
+	}
+	if used {
+		return branch, nil
+	}
+	suffix := request.ExpectedBaseSHA
+	if len(suffix) > 12 {
+		suffix = suffix[:12]
+	}
+	return branch + "-" + suffix, nil
+}
+
+// BranchTipClaims reports whether any pull request owns the exact branch tip, and fails closed on error.
+func (p *NativePublisher) branchTipClaims(ctx context.Context, branch, tip string) (bool, error) {
+	options := &gh.PullRequestListOptions{State: "all", Head: p.owner + ":" + branch, ListOptions: gh.ListOptions{PerPage: 100}}
+	pulls, _, err := p.api.PullRequests.List(ctx, p.owner, p.repo, options)
+	if err != nil {
+		return false, fmt.Errorf("list publication branch references: %w", err)
+	}
+	for _, pull := range pulls {
+		if pull.GetHead().GetRef() == branch && pull.GetHead().GetSHA() == tip && pull.GetHead().GetRepo().GetFullName() == p.repository {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // NativePublishOptions identifies a validated request and the checkout whose exact origin is trusted.
 type NativePublishOptions struct {
 	Root    string
@@ -158,7 +221,10 @@ func (p *NativePublisher) Publish(ctx context.Context, options NativePublishOpti
 	if _, err := git.run(ctx, nil, "init", "--quiet", "--template="); err != nil {
 		return nil, fmt.Errorf("initialize publication repository: %w", err)
 	}
-	branch := "native-dependabot-" + authorization.group["group"].(string)
+	branch, err := p.publicationBranch(ctx, git, request, authorization)
+	if err != nil {
+		return nil, err
+	}
 	head, old, previous, unchanged, err := p.preparePublication(ctx, git, request, authorization, paths, marker, title, branch)
 	if err != nil {
 		return nil, err
