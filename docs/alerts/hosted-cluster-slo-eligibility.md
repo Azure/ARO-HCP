@@ -27,12 +27,14 @@ verify both gauges in the HCP workspace before using the eligibility rule.
 The annotation and completed rollout history keep the HCP eligible through
 later outages and upgrades. The rollout history can advance after a successful
 upgrade. Both signals can appear before ARM finishes the create operation.
-Eligibility is evaluated from the samples available at each evaluation time.
-Scrape gaps, a missing annotation on an older or restored object, and
-unavailable rollout history can remove the HCP from the eligible set. A
-deletion starts excluding the HCP when its Kubernetes deletion timestamp becomes
-visible to the rule. After the object and its telemetry disappear, the series
-becomes absent. Use the recording rule for the period in which it was collected.
+A missing annotation on an older or restored object yields a zero gauge.
+Scrape gaps or unavailable rollout history can leave the rule without a sample.
+
+Deletion takes effect when the rule observes a positive Kubernetes deletion
+timestamp. A fast teardown can finish between scrapes. In that case the last
+`1` can remain visible until the series goes stale, then disappear without an
+intermediate `0`. Consumers should require a matching workload sample at each
+evaluation and allow for scrape and recording delays.
 
 ## Join with control plane metrics
 
