@@ -303,17 +303,24 @@ var _ = Describe("Deny Assignment Permissions", func() {
 			diskResourceID := fmt.Sprintf("/subscriptions/%s/resourceGroups/%s/providers/Microsoft.Compute/disks/%s", subscriptionID, managedResourceGroupName, diskName)
 
 			By("writing a tag on the test disk (tags/write)")
-			_, err = tagsClient.CreateOrUpdateAtScope(ctx, diskResourceID, armresources.TagsResource{
-				Properties: &armresources.Tags{
-					Tags: map[string]*string{
-						"e2e-deny-test": to.Ptr("test-value"),
+			// Retry transient 409 OperationNotAllowed disk-lock conflicts; 403s still fail immediately.
+			err = framework.RetryOnOperationNotAllowed(ctx, "write tag on test disk", func(ctx context.Context) error {
+				_, callErr := tagsClient.CreateOrUpdateAtScope(ctx, diskResourceID, armresources.TagsResource{
+					Properties: &armresources.Tags{
+						Tags: map[string]*string{
+							"e2e-deny-test": to.Ptr("test-value"),
+						},
 					},
-				},
-			}, nil)
+				}, nil)
+				return callErr
+			})
 			Expect(err).NotTo(HaveOccurred(), "failed to write tag on test disk in managed resource group %q", managedResourceGroupName)
 
 			By("deleting the tag from the test disk (tags/delete)")
-			_, err = tagsClient.DeleteAtScope(ctx, diskResourceID, nil)
+			err = framework.RetryOnOperationNotAllowed(ctx, "delete tag on test disk", func(ctx context.Context) error {
+				_, callErr := tagsClient.DeleteAtScope(ctx, diskResourceID, nil)
+				return callErr
+			})
 			Expect(err).NotTo(HaveOccurred(), "failed to delete tag on test disk in managed resource group %q", managedResourceGroupName)
 
 			// roleAssignments/delete is intentionally not permitted (customers could remove
