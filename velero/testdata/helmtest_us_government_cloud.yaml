@@ -1,0 +1,5 @@
+values: ../deploy/values.yaml
+name: velero-us-government-cloud
+namespace: velero
+testData:
+  cloudEnvironmentName: AzureUSGovernmentCloud
