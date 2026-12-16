@@ -1,6 +1,0 @@
-identifier:
-- example cluster lifecycle
-startedAt: "2022-03-17T16:00:00Z"
-finishedAt: "2022-03-17T18:00:00Z"
-deployments:
-  example-rg: {}
