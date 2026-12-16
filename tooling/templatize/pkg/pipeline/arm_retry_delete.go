@@ -130,9 +130,16 @@ func failedResourceTypesToDelete(cfg configtypes.Configuration) map[string]bool 
 
 // deletableFailedCreates selects the failed operations whose resource a retry should
 // delete first: Create operations on allowlisted resource types that ended in terminal
-// Failed state. Updates of pre-existing resources also surface as Create operations, so
-// the allowlist carries the operator's judgment that deleting failed creations of the
-// listed types is safe; the live re-check before deletion is the final gate.
+// Failed state.
+//
+// The Create gate cannot distinguish a failed first creation from a failed update of a
+// pre-existing resource: armresources.ProvisioningOperation has no Update value, so ARM
+// reports an idempotent PUT over an existing resource as Create too, and the live
+// re-check before deletion only confirms the resource still reports Failed - which a
+// failed update does as well. The allowlist therefore carries that judgment, and the
+// environments it may be set in are themselves constrained: config.schema.json rejects
+// a non-empty deleteFailedArmResourcesOnRetry outside the disposable CI environments,
+// whose resource groups are created fresh per build.
 func deletableFailedCreates(failed []FailedOperation, allowlist map[string]bool) []FailedOperation {
 	var out []FailedOperation
 	seen := map[string]bool{}

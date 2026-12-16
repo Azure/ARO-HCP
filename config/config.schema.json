@@ -4139,7 +4139,7 @@
         "pattern": "^[^/\\s]+/[^/\\s]+$"
       },
       "uniqueItems": true,
-      "description": "Resource types (provider/type, e.g. Microsoft.DocumentDB/databaseAccounts) whose terminally-Failed creations templatize deletes before an ARM step's automatedRetry re-submits its deployment, so the retry can recreate them. Only resources created by the failed attempt's Create operations are eligible; an empty list disables the mechanism. Read only where templatize runs pipelines (DEV CI and personal environments). ARM reports updates of pre-existing resources as Create operations too, so the shared default is empty and only disposable environments (the CI shards) list types: a failed update of a listed type leaves the resource deleted and recreated empty."
+      "description": "Resource types (provider/type, e.g. Microsoft.DocumentDB/databaseAccounts) whose terminally-Failed creations templatize deletes before an ARM step's automatedRetry re-submits its deployment, so the retry can recreate them. Only resources created by the failed attempt's Create operations are eligible; an empty list disables the mechanism. Read only where templatize runs pipelines (DEV CI and personal environments). ARM reports updates of pre-existing resources as Create operations too - the Create-only gate cannot tell a failed first creation from a failed update, and neither can the live re-check - so a failed update of a listed type leaves the resource deleted and recreated empty. The shared default is therefore empty, and a CEL validation rejects a non-empty list outside the disposable CI environments ci00/ci01/ci02, where a failed resource holds nothing worth keeping."
     },
     "entraAppOwnerIds": {
       "$ref": "#/definitions/csv",
@@ -4208,6 +4208,10 @@
     {
       "rule": "!has(self.mgmt.aks.systemPoolOnly) || !self.mgmt.aks.systemPoolOnly",
       "message": "systemPoolOnly is not supported for management clusters"
+    },
+    {
+      "rule": "!has(self.deleteFailedArmResourcesOnRetry) || size(self.deleteFailedArmResourcesOnRetry) == 0 || self.environmentName in ['ci00', 'ci01', 'ci02']",
+      "message": "deleteFailedArmResourcesOnRetry is supported only in the disposable CI environments ci00, ci01 and ci02; ARM reports updates of pre-existing resources as Create operations, so a listed type in any other environment risks deleting a resource and its data"
     },
     {
       "rule": "!self.monitoring.adxIntegrationEnabled || self.monitoring.adxIntegrationGeographies != ''",

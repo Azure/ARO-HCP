@@ -1273,11 +1273,13 @@ defaults:
   # deletion, and a deletion that fails is logged while the retry still runs.
   # Read only where templatize runs pipelines (DEV CI and personal
   # environments). ARM reports updates of pre-existing resources as Create
-  # operations too, so a failed update that leaves a listed resource in
-  # Failed state is deleted as well - the shared default is therefore
-  # empty, and only the disposable CI environments (ci00/ci01/ci02 below)
-  # list a type, where a failed resource holds nothing worth keeping. An
-  # empty list disables the mechanism.
+  # operations too, and neither the Create-only gate nor the live Failed
+  # re-check can tell a failed first creation from a failed update, so a
+  # failed update that leaves a listed resource in Failed state is deleted
+  # as well. The shared default is therefore empty, and a CEL validation in
+  # config.schema.json rejects a non-empty list outside the disposable CI
+  # environments (ci00/ci01/ci02 below), where a failed resource holds
+  # nothing worth keeping. An empty list disables the mechanism.
   deleteFailedArmResourcesOnRetry: []
   # Entra Application Owner IDs (replaces nested ownerIds in entraApplication objects)
   entraAppOwnerIds: ""

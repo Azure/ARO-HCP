@@ -280,8 +280,105 @@ func TestSystemPoolOnlyConfigSchema(t *testing.T) {
 					}
 					if test.environment != "" {
 						mutated["environmentName"] = test.environment
+						// deleteFailedArmResourcesOnRetry carries its own environment
+						// restriction (TestDeleteFailedArmResourcesOnRetryConfigSchema);
+						// clear it so these cases isolate the systemPoolOnly rule.
+						mutated["deleteFailedArmResourcesOnRetry"] = []any{}
 					}
 					err = resolver.ValidateSchema(mutated)
+					if test.wantError == "" {
+						require.NoError(t, err)
+					} else {
+						require.ErrorContains(t, err, test.wantError)
+					}
+				})
+			}
+		})
+	}
+}
+
+// TestDeleteFailedArmResourcesOnRetryConfigSchema pins the environment restriction on
+// the delete-before-retry allowlist. ARM has no Update provisioning operation, so a
+// failed update of a pre-existing resource is reported as a failed Create and the
+// mechanism's own gates cannot tell it from a failed first creation; the environment
+// scoping is therefore the safety mechanism, and the schema enforces it rather than
+// leaving it to configuration review.
+func TestDeleteFailedArmResourcesOnRetryConfigSchema(t *testing.T) {
+	const wantError = "deleteFailedArmResourcesOnRetry is supported only in the disposable CI environments ci00, ci01 and ci02"
+
+	provider, err := config.NewConfigProvider(filepath.Join(repoRootDir, "config/config.yaml"))
+	require.NoError(t, err)
+
+	for _, environment := range []string{"ci00", "pers"} {
+		t.Run(environment, func(t *testing.T) {
+			region, regionShort := "centralus", "cus"
+			if environment == "pers" {
+				region, regionShort = "westus3", "usw3"
+			}
+			ev2, err := ev2config.ResolveConfig("public", region)
+			require.NoError(t, err)
+			resolver, err := provider.GetResolver(&config.ConfigReplacements{
+				CloudReplacement:       "dev",
+				EnvironmentReplacement: environment,
+				RegionReplacement:      region,
+				RegionShortReplacement: regionShort,
+				StampReplacement:       "1",
+				Ev2Config:              ev2,
+			})
+			require.NoError(t, err)
+			baseline, err := resolver.GetRegionConfiguration(region)
+			require.NoError(t, err)
+			require.NoError(t, resolver.ValidateSchema(baseline), "resolved baseline must pass before mutations")
+
+			wantListed := environment == "ci00"
+			require.Equal(t, wantListed, len(baseline["deleteFailedArmResourcesOnRetry"].([]any)) > 0,
+				"only the disposable CI environments list a type; everything else renders the empty shared default")
+
+			baselineJSON, err := json.Marshal(baseline)
+			require.NoError(t, err)
+
+			for _, test := range []struct {
+				name        string
+				value       any
+				remove      bool
+				environment string
+				wantError   string
+			}{
+				{name: "baseline list unchanged"},
+				{name: "emptied", value: []any{}},
+				{name: "omitted", remove: true},
+				{name: "listed in ci00", value: []any{"Microsoft.DocumentDB/databaseAccounts"}, environment: "ci00"},
+				{name: "listed in ci01", value: []any{"Microsoft.DocumentDB/databaseAccounts"}, environment: "ci01"},
+				{name: "listed in ci02", value: []any{"Microsoft.DocumentDB/databaseAccounts"}, environment: "ci02"},
+				{name: "listed in pers", value: []any{"Microsoft.DocumentDB/databaseAccounts"}, environment: "pers", wantError: wantError},
+				{name: "listed in perf", value: []any{"Microsoft.DocumentDB/databaseAccounts"}, environment: "perf", wantError: wantError},
+				{name: "listed in dev", value: []any{"Microsoft.DocumentDB/databaseAccounts"}, environment: "dev", wantError: wantError},
+				{name: "listed in prod", value: []any{"Microsoft.DocumentDB/databaseAccounts"}, environment: "prod", wantError: wantError},
+				{name: "listed in an unknown CI shard", value: []any{"Microsoft.DocumentDB/databaseAccounts"}, environment: "ci03", wantError: wantError},
+				{name: "emptied outside CI", value: []any{}, environment: "pers"},
+				{name: "omitted outside CI", remove: true, environment: "pers"},
+				{name: "single-segment type rejected", value: []any{"Microsoft.DocumentDB"}, environment: "ci00", wantError: "deleteFailedArmResourcesOnRetry/0"},
+				{name: "duplicate entries rejected", value: []any{"Microsoft.DocumentDB/databaseAccounts", "Microsoft.DocumentDB/databaseAccounts"}, environment: "ci00", wantError: "deleteFailedArmResourcesOnRetry"},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					// Deep-copy so mutations cannot change another case's baseline.
+					var mutated configtypes.Configuration
+					require.NoError(t, json.Unmarshal(baselineJSON, &mutated))
+					if test.remove {
+						delete(mutated, "deleteFailedArmResourcesOnRetry")
+					} else if test.value != nil {
+						mutated["deleteFailedArmResourcesOnRetry"] = test.value
+					}
+					if test.environment != "" {
+						mutated["environmentName"] = test.environment
+						// svc.aks.systemPoolOnly carries its own environment
+						// restriction (TestSystemPoolOnlyConfigSchema); clear it so
+						// these cases isolate the allowlist rule.
+						aks, err := mutated.GetByPath("svc.aks")
+						require.NoError(t, err)
+						delete(aks.(map[string]any), "systemPoolOnly")
+					}
+					err := resolver.ValidateSchema(mutated)
 					if test.wantError == "" {
 						require.NoError(t, err)
 					} else {
