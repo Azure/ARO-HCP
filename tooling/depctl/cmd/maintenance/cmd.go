@@ -27,7 +27,7 @@ import (
 func NewCommand(group string) (*cobra.Command, error) {
 	command := &cobra.Command{
 		Use:     "maintenance",
-		Short:   "Assess owned proposals and guard fixed hold-recovery commands",
+		Short:   "Assess owned proposals and guard fixed Prow maintenance commands",
 		GroupID: group,
 		Args:    cli.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -47,6 +47,7 @@ func NewCommand(group string) (*cobra.Command, error) {
 	for _, mode := range []string{"assess", "verify-upgrade", "release-hold", "recover-retry", "release-regenerated"} {
 		command.AddCommand(newActionCommand(mode))
 	}
+	command.AddCommand(newPipelineDispatchCommand())
 	command.AddCommand(newCompilerVersionsCommand(), newSnapshotEvidenceCommand())
 	return command, nil
 }

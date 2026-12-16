@@ -196,13 +196,13 @@ func TestRunSkipsBundleWithoutChanges(t *testing.T) {
 	request := testRequest(t)
 	git, updater, renderer, publisher := testDeps()
 	git.changes = nil
-	publisher.retired = true
 	// The results path keeps a changed component from a previous run.
 
 	result, err := Run(context.Background(), request, depsFor(git, updater, renderer, publisher))
 	if err != nil {
 		t.Fatalf("Run returned an error: %v", err)
 	}
+
 	if !result.NoChanges {
 		t.Fatalf("result is not a no-op: %#v", result)
 	}
@@ -236,6 +236,17 @@ func TestRunSkipsBundleWithoutChanges(t *testing.T) {
 	}
 	if strings.Contains(string(page), "hypershift") {
 		t.Fatalf("no-change card reused the previous results file: %s", page)
+	}
+}
+
+func TestRunWaitsForRetirementBeforePublishing(t *testing.T) {
+	request := testRequest(t)
+	git, updater, renderer, publisher := testDeps()
+	publisher.retired = true
+	result, err := Run(context.Background(), request, depsFor(git, updater, renderer, publisher))
+	if err != nil || updater.called || renderer.called || publisher.called || !publisher.retireCalled || !result.NoChanges || result.URL != "" {
+		t.Fatalf("retiring proposal should block updates: result=%+v retire=%t update=%t render=%t publish=%t err=%v",
+			result, publisher.retireCalled, updater.called, renderer.called, publisher.called, err)
 	}
 }
 

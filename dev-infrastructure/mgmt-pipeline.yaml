@@ -171,6 +171,8 @@ resourceGroups:
       - "Timed out"
       - "dns readiness (login.microsoftonline.com): giving up"
       - "az login (globalMSI): giving up"
+      # Transient MCR failure when ACI pulls the azure-cli image for the container group.
+      - "RegistryErrorResponse"
       maximumRetryCount: 3
       durationBetweenRetries: 1m
   - name: infra
@@ -501,10 +503,11 @@ resourceGroups:
   # workload-identity federated credentials, KeyVault/Geneva access, metrics,
   # Maestro, kube-applier, HCP backups, diagnostic settings.
   - name: cluster
-    action: ARM
+    action: ARMStack
     template: templates/mgmt-cluster.bicep
     parameters: configurations/mgmt-cluster.tmpl.bicepparam
     deploymentLevel: ResourceGroup
+    actionOnUnmanage: delete
     variables:
     - name: nodeSubnetId
       input:

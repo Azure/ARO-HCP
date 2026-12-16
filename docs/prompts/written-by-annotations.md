@@ -1,28 +1,52 @@
 # Regenerate the field-level writer mapping
 
-Work from the current checkout of ARO-HCP. Regenerate
-`docs/generated/written-by-mapping.json`.
-The mapping tracks which controllers and frontend actions write each Cosmos
-struct field. This prompt is maintained separately from the generated output.
+Update `docs/generated/written-by-mapping.json` and the corresponding Cosmos
+field comments for production writer changes since the baseline.
+
+## Pin the comparison
+
+Use the merge commit of [#8282](https://github.com/Azure/ARO-HCP/pull/8282)
+as the fixed baseline for every run. From the repository root, fetch upstream
+main and pin its head. Record both full SHAs in the run report. To replay a run,
+set `HEAD_SHA` to its recorded main commit.
+
+```bash
+set -eu
+git fetch https://github.com/Azure/ARO-HCP.git refs/heads/main
+die() { printf '%s\n' "$1" >&2; exit 1; }
+base=247de33869e9e115b4d6362eb68f1e5b30862a18
+head=$(git rev-parse --verify "${HEAD_SHA:-FETCH_HEAD}^{commit}") ||
+    die "Cannot resolve head. Check HEAD_SHA and fetch the upstream commit."
+git merge-base --is-ancestor "$head" FETCH_HEAD ||
+    die "Cannot verify the pinned head is on upstream main. Check HEAD_SHA and fetch sufficient history."
+git merge-base --is-ancestor "$base" "$head" ||
+    die "Cannot verify the #8282 baseline is an ancestor of the pinned head. Fetch sufficient history and check HEAD_SHA."
+printf 'baseline=%s\nhead=%s\n' "$base" "$head"
+git diff --find-renames "$base" "$head"
+```
 
 ## Establish scope and evidence
 
-1. Read repository and applicable directory guidance.
-2. Inventory **every concrete controller** that writes to Cosmos struct fields.
-   Follow constructors through application startup to actual `Run` calls.
-   Include each controller registered via `controllerregistry.Registration` in
-   `registration.go` files. Cover backend, fleet, kube-applier, mgmt-agent,
-   and sessiongate.
-3. Inventory every mutating frontend endpoint in `frontend/pkg/frontend/` and
-   admin actions in `admin/server/`.
-4. For each controller and frontend action, trace through the implementation to
-   identify every Cosmos struct field it writes. Follow delegated helpers,
-   desire builders, storage calls, and inline assignments. Read implementations
-   and delegated helpers, not just comments or names. Cross-check each write
-   against the actual field assignment, storage call, or patch builder.
-5. Only include fields in Go files under `arohcp-cosmos-client/api/`
-   subdirectories that have `json:` struct tags. Exclude embedded structs
-   that serve purely as containers (e.g. `CosmosMetadata`).
+1. Read repository and applicable directory guidance. Work from the pinned
+   head's tree and use its current mapping as the starting point.
+2. Compare production source at both endpoints. Inspect additions and deletions
+   in persisted types, controller registrations, frontend endpoints, admin actions
+   and their helpers. Check Go and JSON paths through nested and embedded types
+   for moves or renames. Include every new persisted field and every existing
+   field that gained or lost a writer, even when its declaration did not change.
+   Scope field annotations to JSON-tagged fields under `arohcp-cosmos-client/api/`,
+   excluding embedded structs that serve purely as containers.
+3. Trace each candidate from its registered controller or handler to the field
+   assignment and the Cosmos create, replace, patch or executed transaction.
+   Follow shared syncers, desire builders and conditional paths. To drop a
+   writer, identify its baseline write and verify that no path from that actor
+   still persists the field at the head. Moving an assignment into a helper
+   preserves ownership. Clearing a stored value is itself a write.
+4. For each verified delta, record the before/after source evidence and the
+   complete active writer list at the head. Preserve all still-active co-writers
+   on touched fields and leave unrelated entries alone. Skip historical gaps.
+   If all deltas are already reflected in both mapping and comments, leave an
+   empty diff.
 
 Useful entry points (discover new ones rather than treating this as a closed
 list):
@@ -70,7 +94,7 @@ directly into source comments.
 
 ## JSON output format
 
-Produce a single JSON file at `docs/generated/written-by-mapping.json`. The
+Edit the existing JSON mapping at `docs/generated/written-by-mapping.json`. The
 schema is:
 
 ```json
@@ -93,11 +117,11 @@ Concrete rules:
 - **Values**: Arrays of writer name strings. Writers within each array must be
   sorted alphabetically (Go default string ordering). This ensures
   deterministic output and avoids churn.
-- **Coverage**: Include every leaf struct field that any controller or frontend
-  action writes. If a struct field has no known writers, omit it from the
-  mapping (do not include an empty array).
-- **Sort keys**: Sort all JSON object keys alphabetically at every level for
-  deterministic output.
+- **Coverage**: For each affected field list all current writers. Remove the
+  entry when the field is removed or its last writer disappears. Omit empty
+  writer arrays.
+- **Sort keys**: Insert new keys in alphabetical order within their objects
+  and preserve the ordering of unrelated entries.
 
 Example:
 
@@ -126,28 +150,25 @@ Example:
 
 ## Applying annotations
 
-After generating the JSON mapping, run the codegen tool to update the source
-annotations:
+After updating the mapping, run the generator from the repository root:
 
 ```bash
 go run ./hack/writtenby/
 ```
 
-The tool reads `docs/generated/written-by-mapping.json` and updates
-`// Written by:` comments in `arohcp-cosmos-client/api/`. Writers are sorted
-alphabetically. The tool is idempotent: running it twice produces no diff.
+The generator visits mapped fields only. When the last writer disappears and
+the field survives, remove its mapping entry **and** delete its stale
+`// Written by:` comment manually. Run the generator again and verify that
+the second run produces no additional changes.
 
 ## Verification and delivery
 
-- Cross-check the generated mapping against existing `// Written by:`
-  annotations in the source. Report any discrepancies (missing writers,
-  extra writers, or fields with annotations not in the mapping) as a
-  summary table in the PR description.
-- Verify that every controller name in the mapping corresponds to an actual
-  `*ControllerName` constant or frontend handler in the source.
-- Verify that every field path in the mapping corresponds to an actual struct
-  field in the source file.
-- After running the codegen tool, verify that `go build ./...` still succeeds.
+- Cross-check each affected field's Go declaration, generated comment and
+  sorted mapping against its production writers. Use the controller name
+  constant or canonical endpoint name. In the PR description, record both
+  SHAs and tabulate additions, removals and already-covered deltas, citing
+  the source evidence for each.
+- Review the net diff for unrelated edits. After regeneration, run
+  `go build ./...` from `arohcp-cosmos-client/`.
 - Regeneration is a documentation task. Do not change runtime behavior or
   contact live Azure/Kubernetes resources to manufacture evidence.
-- Keep this prompt in `docs/prompts/written-by-annotations.md`.

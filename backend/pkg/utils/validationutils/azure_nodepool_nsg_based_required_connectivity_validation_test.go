@@ -72,6 +72,10 @@ func (f *fakeSMIClientBuilder) FederatedIdentityCredentialsClient(context.Contex
 	return nil, nil
 }
 
+func (f *fakeSMIClientBuilder) DiskEncryptionSetsClient(context.Context, string, *azcorearm.ResourceID, string) (azureclient.DiskEncryptionSetsClient, error) {
+	return nil, nil
+}
+
 func testCluster() *coreapi.Cluster {
 	cluster := coreapitesting.MinimumValidClusterTestCase()
 	cluster.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ServiceManagedIdentity = metadataapi.Must(azcorearm.ParseResourceID(

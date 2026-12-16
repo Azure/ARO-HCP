@@ -32,7 +32,7 @@ func snapshotWithEvents(t *testing.T, events []*gh.IssueEvent) *Client {
 		case "/repos/owner/repo/pulls/7":
 			respond(t, w, testPull())
 		case "/repos/owner/repo/pulls/7/commits":
-			respond(t, w, []*gh.RepositoryCommit{{SHA: gh.Ptr(testHead)}})
+			respond(t, w, []*gh.RepositoryCommit{{SHA: gh.Ptr(testHead), Commit: &gh.Commit{Committer: &gh.CommitAuthor{Date: &gh.Timestamp{Time: time.Date(2026, 11, 19, 0, 0, 0, 0, time.UTC)}}}}})
 		case "/repos/owner/repo/issues/7/comments":
 			respond(t, w, []*gh.IssueComment{})
 		case "/repos/owner/repo/issues/7/events":

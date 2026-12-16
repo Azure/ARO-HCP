@@ -18,12 +18,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -31,7 +34,9 @@ import (
 	appsac "k8s.io/client-go/applyconfigurations/apps/v1"
 	coreac "k8s.io/client-go/applyconfigurations/core/v1"
 	"k8s.io/client-go/dynamic"
+	coreinformers "k8s.io/client-go/informers/core/v1"
 	"k8s.io/client-go/kubernetes"
+	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/klog/v2"
@@ -97,9 +102,12 @@ type KSMHCPController struct {
 	kubeClientset kubernetes.Interface
 	dynamicClient dynamic.Interface
 	hcpLister     hcplisters.HostedControlPlaneLister
-	hasSynced     []cache.InformerSynced
-	workqueue     workqueue.TypedRateLimitingInterface[string]
-	ksmImage      string
+	// namespaceLister reads the control plane namespaces, which carry the
+	// Azure resource ID of the owning cluster.
+	namespaceLister corelisters.NamespaceLister
+	hasSynced       []cache.InformerSynced
+	workqueue       workqueue.TypedRateLimitingInterface[string]
+	ksmImage        string
 	// monitoringAPIGroup is the API group of the ServiceMonitor the controller
 	// creates (monitoring.coreos.com by default, azmonitoring.coreos.com in AMA mode).
 	monitoringAPIGroup string
@@ -110,6 +118,7 @@ func NewKSMHCPController(
 	kubeClientset kubernetes.Interface,
 	dynamicClient dynamic.Interface,
 	hcpInformer hcpinformers.HostedControlPlaneInformer,
+	namespaceInformer coreinformers.NamespaceInformer,
 	deploymentInformer cache.SharedIndexInformer,
 	serviceInformer cache.SharedIndexInformer,
 	configMapInformer cache.SharedIndexInformer,
@@ -124,9 +133,11 @@ func NewKSMHCPController(
 		kubeClientset:      kubeClientset,
 		dynamicClient:      dynamicClient,
 		hcpLister:          hcpInformer.Lister(),
+		namespaceLister:    namespaceInformer.Lister(),
 		monitoringAPIGroup: monitoringAPIGroup,
 		hasSynced: []cache.InformerSynced{
 			hcpInformer.Informer().HasSynced,
+			namespaceInformer.Informer().HasSynced,
 			deploymentInformer.HasSynced,
 			serviceInformer.HasSynced,
 			configMapInformer.HasSynced,
@@ -159,6 +170,10 @@ func NewKSMHCPController(
 
 	if _, err := hcpInformer.Informer().AddEventHandler(enqueueHCP); err != nil {
 		return nil, fmt.Errorf("failed to add HCP event handler: %w", err)
+	}
+
+	if _, err := namespaceInformer.Informer().AddEventHandler(c.namespaceEventHandler()); err != nil {
+		return nil, fmt.Errorf("failed to add Namespace event handler: %w", err)
 	}
 
 	enqueueOwner := cache.ResourceEventHandlerFuncs{
@@ -204,6 +219,73 @@ func (c *KSMHCPController) enqueueForOwner(obj interface{}) {
 			return
 		}
 	}
+}
+
+// namespaceEventHandler reconciles the HostedControlPlanes of a namespace when
+// its Azure resource ID annotation appears or changes. HyperShift may set the
+// annotation after the HostedControlPlane exists, and the identity labels must
+// follow it without waiting for an unrelated HostedControlPlane event.
+func (c *KSMHCPController) namespaceEventHandler() cache.ResourceEventHandlerFuncs {
+	return cache.ResourceEventHandlerFuncs{
+		AddFunc: func(obj interface{}) {
+			if resourceIDAnnotation(obj) != "" {
+				c.enqueueHCPsInNamespace(obj)
+			}
+		},
+		UpdateFunc: func(old, new interface{}) {
+			if resourceIDAnnotation(old) != resourceIDAnnotation(new) {
+				c.enqueueHCPsInNamespace(new)
+			}
+		},
+	}
+}
+
+// enqueueHCPsInNamespace enqueues every HostedControlPlane in the given
+// Namespace object.
+func (c *KSMHCPController) enqueueHCPsInNamespace(obj interface{}) {
+	namespace, ok := obj.(*corev1.Namespace)
+	if !ok {
+		return
+	}
+	hcps, err := c.hcpLister.HostedControlPlanes(namespace.Name).List(labels.Everything())
+	if err != nil {
+		utilruntime.HandleError(fmt.Errorf("failed to list HostedControlPlanes in namespace %q: %w", namespace.Name, err))
+		return
+	}
+	for _, hcp := range hcps {
+		c.workqueue.Add(hcp.Namespace + "/" + hcp.Name)
+	}
+}
+
+// resourceIDAnnotation returns the Azure resource ID annotation of a Namespace
+// object, or an empty string for any other object.
+func resourceIDAnnotation(obj interface{}) string {
+	namespace, ok := obj.(*corev1.Namespace)
+	if !ok {
+		return ""
+	}
+	return namespace.Annotations[hypershiftv1beta1.ManagedAzureResourceIDAnnotation]
+}
+
+// identityFor returns the identity of the cluster that owns hcp. It reads only
+// management cluster objects: the HostedControlPlane, whose spec.clusterID
+// HyperShift copies from the HostedCluster, and its control plane namespace, to
+// which HyperShift propagates the Azure resource ID annotation of the
+// HostedCluster. A value that is not set yet stays empty, so its label is
+// omitted instead of guessed. The HCP and Namespace event handlers reconcile
+// again once the value is set.
+func (c *KSMHCPController) identityFor(hcp *hypershiftv1beta1.HostedControlPlane) (hcpIdentity, error) {
+	identity := hcpIdentity{clusterID: strings.TrimSpace(hcp.Spec.ClusterID)}
+
+	namespace, err := c.namespaceLister.Get(hcp.Namespace)
+	if apierrors.IsNotFound(err) {
+		return identity, nil
+	}
+	if err != nil {
+		return hcpIdentity{}, fmt.Errorf("failed to get namespace %q: %w", hcp.Namespace, err)
+	}
+	identity.resourceID = strings.TrimSpace(namespace.Annotations[hypershiftv1beta1.ManagedAzureResourceIDAnnotation])
+	return identity, nil
 }
 
 // Run starts the controller workers and blocks until the context is cancelled.
@@ -311,7 +393,18 @@ func (c *KSMHCPController) reconcile(ctx context.Context, hcp *hypershiftv1beta1
 		return fmt.Errorf("failed to apply service in %s: %w", ns, err)
 	}
 
-	serviceMonitor, err := buildServiceMonitor(ns, c.monitoringAPIGroup, ownerRef)
+	// The identity is resolved after the KSM workload is applied, so that node
+	// and IngressController info collection does not depend on it.
+	identity, err := c.identityFor(hcp)
+	if err != nil {
+		return fmt.Errorf("failed to resolve identity of HostedControlPlane %s/%s: %w", ns, hcp.Name, err)
+	}
+	if identity.clusterID == "" || identity.resourceID == "" {
+		logger.V(4).Info("HostedControlPlane identity is incomplete, omitting the missing identity labels until it is set",
+			"clusterIDSet", identity.clusterID != "", "resourceIDSet", identity.resourceID != "")
+	}
+
+	serviceMonitor, err := buildServiceMonitor(ns, c.monitoringAPIGroup, ownerRef, identity)
 	if err != nil {
 		return fmt.Errorf("failed to build servicemonitor in %s: %w", ns, err)
 	}

@@ -28,6 +28,30 @@ import (
 )
 
 func TestHypershiftMetrics(t *testing.T) {
+	// The kube-apiserver KMS envelope-encryption series
+	// (k8s.io/apiserver/pkg/storage/value/encrypt/envelope/metrics) that the
+	// kas:kms_* recording rules in
+	// observability/alerts/HCPkasRecord-prometheusRule-kms-envelope.yaml
+	// consume. The rules select them by namespace only, so only kube-apiserver
+	// may forward them.
+	kasEnvelopeEncryptionMetrics := []string{
+		"apiserver_envelope_encryption_dek_source_cache_size",
+		"apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds",
+		"apiserver_envelope_encryption_kms_operations_latency_seconds_bucket",
+		"apiserver_envelope_encryption_kms_operations_latency_seconds_count",
+	}
+	// The rest of the envelope-encryption family. No recording rule consumes
+	// these series, so they stay out of the HCP workspace.
+	kasEnvelopeEncryptionUnusedMetrics := []string{
+		"apiserver_envelope_encryption_dek_cache_fill_percent",
+		"apiserver_envelope_encryption_dek_cache_inter_arrival_time_seconds_bucket",
+		"apiserver_envelope_encryption_dek_cache_inter_arrival_time_seconds_count",
+		"apiserver_envelope_encryption_dek_cache_inter_arrival_time_seconds_sum",
+		"apiserver_envelope_encryption_invalid_key_id_from_status_total",
+		"apiserver_envelope_encryption_key_id_hash_last_timestamp_seconds",
+		"apiserver_envelope_encryption_key_id_hash_total",
+		"apiserver_envelope_encryption_kms_operations_latency_seconds_sum",
+	}
 	for _, mode := range []struct {
 		name        string
 		performance bool
@@ -126,6 +150,21 @@ func TestHypershiftMetrics(t *testing.T) {
 							"apiserver_request_slo_duration_seconds_bucket",
 							"apiserver_request_body_size_bytes_bucket",
 						}
+					}
+					if component == "kubeAPIServer" {
+						retained = append(retained, kasEnvelopeEncryptionMetrics...)
+						removed = append(removed, kasEnvelopeEncryptionUnusedMetrics...)
+						removed = append(removed,
+							// The envelope metrics are allowlisted by name, so a
+							// new upstream metric in the family is not admitted
+							// without review.
+							"apiserver_envelope_encryption_unexpected",
+							// The histogram is allowlisted by series suffix only.
+							"apiserver_envelope_encryption_kms_operations_latency_seconds",
+						)
+					} else {
+						removed = append(removed, kasEnvelopeEncryptionMetrics...)
+						removed = append(removed, kasEnvelopeEncryptionUnusedMetrics...)
 					}
 					for _, metric := range removed {
 						assert.False(t, keep.MatchString(metric), "%s must not be retained", metric)

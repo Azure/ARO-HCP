@@ -59,8 +59,10 @@ type Deps struct {
 	Forge        forge.Reader
 	Writer       forge.Writer
 	HoldReleaser HoldReleaser
-	Evidence     evidence.Fetcher
-	Journal      *state.Journal
+	// PipelineDispatcher requests the fixed second-stage handoff for owned proposals.
+	PipelineDispatcher PipelineDispatcher
+	Evidence           evidence.Fetcher
+	Journal            *state.Journal
 	// Runner executes consumers; when nil a default runner is used.
 	Runner *consumers.Runner
 	// ToolPaths selects the exact executable per validation phase, keyed by

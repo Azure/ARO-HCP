@@ -17,6 +17,7 @@ package github
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	gh "github.com/google/go-github/v69/github"
 )
@@ -110,10 +111,14 @@ type CommitCI struct {
 	Checks   []Check  `json:"checks"`
 }
 
+// HoldLabel is the hold label shared with Prow hold replay.
+const HoldLabel = "do-not-merge/hold"
+
 // Snapshot is a complete, head-bound evidence set.
 type Snapshot struct {
 	Pull       PullRequest `json:"pull"`
 	Commits    []string    `json:"commits"`
+	CommitTime time.Time   `json:"commitTime"`
 	Comments   []Comment   `json:"comments"`
 	HoldEvents []HoldEvent `json:"holdEvents"`
 	// HeadPushes are the force-pushes that replaced the head, oldest first as GitHub lists them.

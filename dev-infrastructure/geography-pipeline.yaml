@@ -145,10 +145,11 @@ resourceGroups:
     - westus2
   steps:
   - name: deploy
-    action: ARM
+    action: ARMStack
     template: templates/kusto.bicep
     parameters: configurations/kusto.tmpl.bicepparam
     deploymentLevel: ResourceGroup
+    actionOnUnmanage: delete
     variables:
     - name: grafanaPrincipalId
       input:
@@ -277,6 +278,8 @@ resourceGroups:
       - "connection refused"
       - "context deadline exceeded"
       - "missing a valid aroHCPEnvironment tag"
+      # Resource Graph can lag behind the Kusto deployment this step depends on.
+      - "target Kusto cluster is not ready"
       - "Client.Timeout exceeded while awaiting headers"
       maximumRetryCount: 3
       durationBetweenRetries: 2m
