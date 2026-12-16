@@ -11,7 +11,6 @@ digraph ingress_certificate_selection {
   apply [label="ApplyDesireController\nGET target; DELETE if needed\npoll while deletion remains in flight"];
   gone [label="Management-cluster target absent\nSuccessfullyDeleted=True", fillcolor="#fff0da", color="#b27624"];
   purge [label="ClusterResources\npurge confirmed ApplyDesire if present\ndelete paired read by scope + name, any tag", fillcolor="#e4f2e5", color="#4c8053"];
-  acm [label="ACM/MCE deployment removed\nFleet registration has no policy-deploy prerequisite\nManagement-agent acm-uninstall: guarded cleanup\nSeparate from per-cluster legacy desire retirement\nNeither path proves guest certificate health", fillcolor="#eee7fb", color="#7b59a4"];
   delivery [label="Independent dedicated ingress delivery\nIngressServingCertificateK8sResources\nsee serving-certificate panel"];
   overlay [label="ClusterResources · HostedCluster manifest\nset ingress defaultCertificate.name\nbase release image + desired version required"];
   native [label="External HyperShift/HCCO\nconsumes the referenced TLS Secret\nin the HostedCluster namespace", fillcolor="#fff0da", color="#b27624"];
@@ -31,7 +30,6 @@ digraph ingress_certificate_selection {
   overlay -> native [label="HostedCluster ApplyDesire\nkube-applier applies the reference"];
   delivery -> native [label="SPC / SecretSync desires\nexternal secret-sync supplies the Secret"];
   { rank=same; manifests; existing; }
-  gate -> acm [style=invis];
   remove -> note [style=invis];
   apply -> delivery [style=invis];
 }
