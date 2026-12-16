@@ -157,6 +157,7 @@ param roles = [
       'Microsoft.Compute/disks/write'
       'Microsoft.Compute/virtualMachines/delete'
       'Microsoft.Compute/virtualMachines/read'
+      'Microsoft.Compute/virtualMachines/reapply/action'
       'Microsoft.Compute/virtualMachines/write'
       'Microsoft.Network/loadBalancers/backendAddressPools/join/action'
       'Microsoft.Network/networkInterfaces/delete'

@@ -34,7 +34,7 @@ both** a control plane identity and a separate data plane identity:
 
 | Operator identifier | Operator | Plane(s) | Requirement | Doc |
 |---|---|---|---|---|
-| `cluster-api-azure` | Cluster API Provider Azure (CAPZ) | Control plane | Always |  |
+| `cluster-api-azure` | Cluster API Provider Azure (CAPZ) | Control plane | Always | [cluster-api-azure.md](cluster-api-azure.md) |
 | `control-plane` | Hypershift Control Plane Operator | Control plane | Always |  |
 | `cloud-controller-manager` | Cloud Controller Manager | Control plane | Always | [cloud-controller-manager.md](cloud-controller-manager.md) |
 | `ingress` | Cluster Ingress Operator | Control plane | Always | [ingress.md](ingress.md) |
