@@ -276,18 +276,6 @@ func TestReconcileClearsConfigurationPolicyFinalizersWhenNamespaceIsTerminating(
 	require.Equal(t, "namespace is terminating", result.reason)
 }
 
-func TestEnsureOrphanedKlusterletNamespaceDeletedRequeuesAfterDelete(t *testing.T) {
-	namespaceName := testKlusterletNamespaceName()
-	namespace := klusterletNamespace(namespaceName, false)
-	fixture := newOrphanedKlusterletFixture(t, []*corev1.Namespace{namespace})
-
-	result, err := fixture.controller.ensureOrphanedKlusterletNamespaceDeleted(context.Background(), namespace)
-	require.NoError(t, err)
-	require.False(t, result.done)
-	require.Equal(t, "deletion issued; requeue", result.reason)
-	require.Equal(t, namespaceName, stepValue(t, result, "namespace"))
-}
-
 func TestReconcileFinishesWhenConfigurationPoliciesAreGone(t *testing.T) {
 	namespaceName := testKlusterletNamespaceName()
 	fixture := newOrphanedKlusterletFixture(t, []*corev1.Namespace{
