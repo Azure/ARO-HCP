@@ -77,8 +77,7 @@ Not continuing to the next destructor` in `clustersServiceLogs`. If it is waitin
 HostedCluster, check both backend deletion progress and the health of CS's HostedCluster
 ReadDesire: its mirrored content may be stale after the object is gone. Correlate backend
 controller conditions, kube-applier logs, ReadDesire state, Kubernetes events, and the target
-object's finalizers. ManagedCluster addon pre-delete hooks can still block its removal; check
-`conditions/acm/managedClusterConditions` when that object exists.
+object's finalizers.
 
 ### Node Pool Deletion
 

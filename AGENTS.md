@@ -52,7 +52,6 @@ These are REST APIs accessed via `kubectl exec`, not CRDs:
 - **Namespaces**: `ocm-${CLUSTER_PREFIX}-${CLUSTER_ID}` (HostedCluster ns) and `ocm-${CLUSTER_PREFIX}-${CLUSTER_ID}-${CLUSTER_NAME}` (Control Plane ns)
 - **CLUSTER_PREFIX**: `arohcpint` (int), `arohcpstg` (stage), `arohcpprod` (prod)
 - **ManifestWork** in `local-cluster` namespace, named by cluster ID
-- **ManagedCluster** is cluster-scoped, named by cluster ID
 
 ### Common Finalizers That Block Deletion
 
@@ -61,7 +60,7 @@ These are REST APIs accessed via `kubectl exec`, not CRDs:
 | `hypershift.openshift.io/finalizer` | HostedCluster, HostedControlPlane | Hypershift Operator |
 | `hypershift.openshift.io/component-finalizer` | Deployments in CP namespace | Hypershift Operator |
 | `cluster.cluster.x-k8s.io` | Cluster (CAPI) | Cluster API |
-| `cluster.open-cluster-management.io/manifest-work-cleanup` | ManifestWork | ACM Work Agent |
+| `cluster.open-cluster-management.io/manifest-work-cleanup` | ManifestWork | ManifestWork agent |
 
 ### Known Issues
 

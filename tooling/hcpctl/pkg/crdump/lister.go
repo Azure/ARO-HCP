@@ -30,11 +30,7 @@ const (
 	clusterIDLabelKey = "api.openshift.com/id"
 )
 
-const (
-	ManifestWorkCRD       = "manifestworks.work.open-cluster-management.io"
-	ManagedClusterCRD     = "managedclusters.cluster.open-cluster-management.io"
-	ManagedClusterInfoCRD = "managedclusterinfos.internal.open-cluster-management.io"
-)
+const ManifestWorkCRD = "manifestworks.work.open-cluster-management.io"
 
 type CustomResourceLister interface {
 	ListCRDs(ctx context.Context) (*apiextensionsv1.CustomResourceDefinitionList, error)
@@ -122,7 +118,7 @@ func (l *customResourceLister) listCRsForCRD(ctx context.Context, crd *apiextens
 
 	gvk := getGVK(crd, version)
 
-	if !l.shouldFetchCR(crd, namespace, clusterID) {
+	if crd.Name != ManifestWorkCRD && !isNamespaceScoped(crd) {
 		// Skip this CRD
 		return &unstructured.UnstructuredList{}, nil
 	}
@@ -136,44 +132,14 @@ func (l *customResourceLister) listCRsForCRD(ctx context.Context, crd *apiextens
 }
 
 func (l *customResourceLister) getListOptions(crd *apiextensionsv1.CustomResourceDefinition, namespace, clusterID string) []client.ListOption {
-	switch crd.Name {
-	case ManifestWorkCRD:
+	if crd.Name == ManifestWorkCRD {
 		return []client.ListOption{
 			client.InNamespace("local-cluster"),
 			// For manifestwork, filter by cluster ID label.
 			client.MatchingLabels{clusterIDLabelKey: clusterID},
 		}
-	case ManagedClusterCRD:
-		// For managed cluster cr, the name is of the resource is the cluster ID.
-		return []client.ListOption{
-			client.MatchingFields{"metadata.name": clusterID},
-		}
-	case ManagedClusterInfoCRD:
-		// managed cluster info cr resides in the namespace named after the cluster ID.
-		return []client.ListOption{
-			client.InNamespace(clusterID),
-		}
-	default:
-		// For other crds, only list namespace-scoped resources.
-		if isNamespaceScoped(crd) {
-			return []client.ListOption{client.InNamespace(namespace)}
-		}
-		// cluster-scoped CRDs that aren't in the OCM API list
-		return []client.ListOption{}
 	}
-}
-func (l *customResourceLister) shouldFetchCR(crd *apiextensionsv1.CustomResourceDefinition, namespace, clusterID string) bool {
-	// Check if this is a special OCM CRD
-	switch crd.Name {
-	case ManifestWorkCRD, ManagedClusterCRD, ManagedClusterInfoCRD:
-		return true
-	default:
-		if isNamespaceScoped(crd) {
-			return true
-		}
-		// cluster-scoped CRD that isn't in the OCM API list
-		return false
-	}
+	return []client.ListOption{client.InNamespace(namespace)}
 }
 
 func (l *customResourceLister) getClusterID(ctx context.Context, namespace string) (string, error) {

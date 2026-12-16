@@ -28,7 +28,7 @@ to identify the responsible component:
 - **Maestro** — multi-cluster orchestration (server or agent)
 - **Kube Applier** — management-cluster resource application, deletion, and observation through Cosmos desires
 - **HyperShift** — HyperShift operator, hosted control plane components, CAPI
-- **RH Upstream** — bugs in upstream Red Hat components (MCE, ACM, OLM, etc.)
+- **RH Upstream** — bugs in upstream Red Hat components (HyperShift, OLM, etc.)
 
 When `l1_category` is NOT `"Product Failures"`, omit `l2_subcategory`.
 
