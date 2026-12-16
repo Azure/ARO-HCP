@@ -403,7 +403,7 @@ func (f *nativeIntegrationFixture) mergePublication(number int) {
 	f.t.Helper()
 	pull := f.detail(number)
 	head := pull["head"].(map[string]any)["sha"].(string)
-	f.git("fetch", f.remote, "refs/heads/"+f.branch)
+	f.git("fetch", f.remote, "refs/heads/"+pull["head"].(map[string]any)["ref"].(string))
 	f.git("merge", "--quiet", "--no-ff", "-m", "merge replacement", head)
 	f.base = f.git("rev-parse", "HEAD")
 	f.git("push", f.remote, "HEAD:refs/heads/main")
