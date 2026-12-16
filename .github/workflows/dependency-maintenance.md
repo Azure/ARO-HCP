@@ -28,6 +28,7 @@ network:
     - defaults
     - go
     - node
+    - github.com
     - release-assets.githubusercontent.com
     - objects.githubusercontent.com
     - prow.ci.openshift.org
