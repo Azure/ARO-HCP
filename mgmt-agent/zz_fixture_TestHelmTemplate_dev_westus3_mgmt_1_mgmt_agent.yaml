@@ -664,6 +664,7 @@ rules:
   - watch
   - update
   - patch
+  - delete
 - apiGroups:
   - ""
   resources:
@@ -672,6 +673,15 @@ rules:
   - multicluster-engine
   verbs:
   - delete
+- apiGroups:
+  - policy.open-cluster-management.io
+  resources:
+  - configurationpolicies
+  verbs:
+  - get
+  - list
+  - update
+  - patch
 - apiGroups:
   - cluster.open-cluster-management.io
   resources:
