@@ -19,18 +19,6 @@ param svcAcrResourceId string
 @description('The resource ID of the OCP control plane embargo ACR')
 param ocpControlPlaneEmbargoAcrResourceId string
 
-@description('The Azure resource ID of the eventgrid namespace for Maestro.')
-param maestroEventGridNamespaceId string
-
-@description('The name of the maestro consumer.')
-param maestroConsumerMIName string
-
-@description('The namespace of the maestro consumer.')
-param maestroConsumerNamespace string
-
-@description('The service account name of the maestro consumer.')
-param maestroConsumerServiceAccountName string
-
 @description('The resource ID of the Cosmos DB account for the RP')
 param rpCosmosDbAccountId string
 
@@ -147,11 +135,6 @@ module managedIdentities '../modules/managed-identities.bicep' = {
 }
 
 var workloadIdentities = items({
-  maestro_wi: {
-    uamiName: maestroConsumerMIName
-    namespace: maestroConsumerNamespace
-    serviceAccountName: maestroConsumerServiceAccountName
-  }
   mgmt_agent_wi: {
     uamiName: mgmtAgentMIName
     namespace: mgmtAgentNamespace
@@ -309,30 +292,6 @@ module genevaClusterLogsCertCSIAccess '../modules/keyvault/key-vault-secret-acce
     keyVaultName: mgmtKeyVaultName
     principalId: aksCluster.properties.addonProfiles.azureKeyvaultSecretsProvider.identity.objectId
     secretName: genevaClusterLogsName
-  }
-}
-
-//
-//   M A E S T R O
-//
-
-// Maestro is retired. The consumer Event Grid client registration and its certificate
-// access are gone; the managed identity and its federated credential remain because the
-// identity still exists and is not part of this removal.
-
-//
-//  E V E N T   G R I D   P R I V A T E   E N D P O I N T   C O N N E C T I O N
-//
-
-module eventGrindPrivateEndpoint '../modules/private-endpoint.bicep' = {
-  name: 'eventGridPrivateEndpoint'
-  params: {
-    location: location
-    subnetIds: [nodeSubnetId]
-    privateLinkServiceId: maestroEventGridNamespaceId
-    vnetId: vnetId
-    serviceType: 'eventgrid'
-    groupId: 'topicspace'
   }
 }
 

@@ -51,13 +51,10 @@ param rpCosmosDbAccountId string
 @description('The resourcegroup for regional infrastructure')
 param regionalResourceGroup string
 
-@description('The name of the eventgrid namespace for Maestro.')
-param maestroEventGridNamespacesName string
-
 @description('Deploy CS Postgres if true')
 param csPostgresDeploy bool
 
-@description('The zone redundant mode of the Maestro Postgres Database')
+@description('The zone redundant mode of the CS Postgres Database')
 param csPostgresZoneRedundantMode string
 
 @description('The number of days to retain backups for the CS Postgres server')
@@ -90,52 +87,6 @@ param csPostgresEnhancedMetricsEnabled bool
 
 @description('If true, make the CS Postgres instance private')
 param clusterServicePostgresPrivate bool = true
-
-@description('Deploy ARO HCP Maestro Postgres if true')
-param deployMaestroPostgres bool = true
-
-@description('The zone redundant mode of the Maestro Postgres Database')
-param maestroPostgresZoneRedundantMode string
-
-@description('The number of days to retain backups for the Maestro Postgres server')
-param maestroPostgresBackupRetentionDays int
-
-@description('Enable geo-redundant backups for the Maestro Postgres server')
-param maestroPostgresGeoRedundantBackup bool
-
-@description('If true, make the Maestro Postgres instance private')
-param maestroPostgresPrivate bool = true
-
-@description('The name of the Postgres server for Maestro')
-@maxLength(60)
-param maestroPostgresServerName string
-
-@description('The version of the Postgres server for Maestro')
-param maestroPostgresServerVersion string
-
-@description('The minimum TLS version for the Postgres server for Maestro')
-param maestroPostgresServerMinTLSVersion string
-
-@description('The size of the Postgres server for Maestro')
-param maestroPostgresServerStorageSizeGB int
-
-@description('The SKU of the Postgres server for Maestro')
-param maestroPostgresServerSku string
-
-@description('The name of the Maestro Postgres database')
-param maestroPostgresDatabaseName string
-
-@description('Enable enhanced metrics for the Maestro PostgreSQL server')
-param maestroPostgresEnhancedMetricsEnabled bool
-
-@description('The name of the maestro managed identity')
-param maestroMIName string
-
-@description('The namespace of the maestro managed identity')
-param maestroNamespace string
-
-@description('The service account name of the maestro managed identity')
-param maestroServiceAccountName string
 
 @description('The name of the service keyvault')
 param serviceKeyVaultName string
@@ -353,11 +304,6 @@ var workloadIdentities = items({
     namespace: 'billing'
     serviceAccountName: 'aro-billing'
   }
-  maestro_wi: {
-    uamiName: maestroMIName
-    namespace: maestroNamespace
-    serviceAccountName: maestroServiceAccountName
-  }
   cs_wi: {
     uamiName: csMIName
     namespace: csNamespace
@@ -501,38 +447,6 @@ output cosmosDBName string = rpCosmosDbName
 output frontend_mi_client_id string = frontendMI.uamiClientID
 
 //
-//   M A E S T R O
-//
-
-module maestroServer '../modules/maestro/maestro-server.bicep' = {
-  name: 'maestro-server'
-  params: {
-    regionalResourceGroup: regionalResourceGroup
-    deployPostgres: deployMaestroPostgres
-    postgresServerName: maestroPostgresServerName
-    postgresServerVersion: maestroPostgresServerVersion
-    postgresServerMinTLSVersion: maestroPostgresServerMinTLSVersion
-    postgresServerStorageSizeGB: maestroPostgresServerStorageSizeGB
-    postgresServerSku: maestroPostgresServerSku
-    postgresZoneRedundantMode: determineZoneRedundancyForRegion(location, maestroPostgresZoneRedundantMode)
-      ? 'ZoneRedundant'
-      : 'SameZone'
-    postgresBackupRetentionDays: maestroPostgresBackupRetentionDays
-    postgresGeoRedundantBackup: maestroPostgresGeoRedundantBackup
-    privateEndpointSubnetId: nodeSubnetId
-    privateEndpointVnetId: vnetId
-    privateEndpointResourceGroup: resourceGroup().name
-    maestroDatabaseName: maestroPostgresDatabaseName
-    postgresServerPrivate: maestroPostgresPrivate
-    postgresAdministrationManagedIdentityId: globalMSIId
-    postgresEnhancedMetricsEnabled: maestroPostgresEnhancedMetricsEnabled
-  }
-  dependsOn: [
-    serviceKeyVault
-  ]
-}
-
-//
 //   C L U S T E R   S E R V I C E
 //
 
@@ -565,7 +479,6 @@ module cs '../modules/cluster-service.bicep' = {
     ocpAcrResourceId: ocpAcrResourceId
     postgresAdministrationManagedIdentityId: globalMSIId
   }
-  dependsOn: csPostgresDeploy && deployMaestroPostgres ? [maestroServer] : []
 }
 
 //
@@ -652,28 +565,6 @@ module oidc '../modules/oidc/region/main.bicep' = {
     globalMSIId: globalMSIId
     storageAccountBlobPublicAccess: oidcStorageAccountPublic
     frontDoorManage: azureFrontDoorManage
-  }
-}
-
-//
-//  E V E N T   G R I D   P R I V A T E   E N D P O I N T   C O N N E C T I O N
-//
-
-resource eventGridNamespace 'Microsoft.EventGrid/namespaces@2024-06-01-preview' existing = {
-  name: maestroEventGridNamespacesName
-  scope: resourceGroup(regionalResourceGroup)
-}
-
-// todo manage only if maestro.eventgrid is not set to private
-module eventGrindPrivateEndpoint '../modules/private-endpoint.bicep' = {
-  name: 'eventGridPrivateEndpoint'
-  params: {
-    location: location
-    subnetIds: [nodeSubnetId]
-    privateLinkServiceId: eventGridNamespace.id
-    serviceType: 'eventgrid'
-    groupId: 'topicspace'
-    vnetId: vnetId
   }
 }
 

@@ -27,23 +27,6 @@ param sessiongateServiceAccountName = '{{ .sessiongate.k8s.serviceAccountName }}
 param sessiongateIngressCertName = '{{ .sessiongate.cert.name }}'
 param sessiongateIngressCertSAN = '{{ .sessiongate.cert.san }}'
 
-param maestroMIName = '{{ .maestro.server.managedIdentityName }}'
-param maestroNamespace = '{{ .maestro.server.k8s.namespace }}'
-param maestroServiceAccountName = '{{ .maestro.server.k8s.serviceAccountName }}'
-param maestroEventGridNamespacesName = '{{ .maestro.eventGrid.name }}'
-param maestroPostgresServerName = '{{ .maestro.postgres.name }}'
-param maestroPostgresServerMinTLSVersion = '{{ .maestro.postgres.minTLSVersion }}'
-param maestroPostgresServerVersion = '{{ .maestro.postgres.serverVersion }}'
-param maestroPostgresServerStorageSizeGB = {{ .maestro.postgres.serverStorageSizeGB }}
-param maestroPostgresServerSku = '{{ .maestro.postgres.serverSku }}'
-param maestroPostgresDatabaseName = '{{ .maestro.postgres.databaseName }}'
-param deployMaestroPostgres = {{ .maestro.postgres.deploy }}
-param maestroPostgresZoneRedundantMode = '{{ .maestro.postgres.zoneRedundantMode }}'
-param maestroPostgresBackupRetentionDays = {{ .maestro.postgres.backupRetentionDays }}
-param maestroPostgresGeoRedundantBackup = {{ .maestro.postgres.geoRedundantBackup }}
-param maestroPostgresPrivate = {{ .maestro.postgres.private }}
-param maestroPostgresEnhancedMetricsEnabled = {{ .maestro.postgres.enhancedMetricsEnabled }}
-
 param csPostgresDeploy = {{ .clustersService.postgres.deploy }}
 param csPostgresZoneRedundantMode = '{{ .clustersService.postgres.zoneRedundantMode }}'
 param csPostgresBackupRetentionDays = {{ .clustersService.postgres.backupRetentionDays }}

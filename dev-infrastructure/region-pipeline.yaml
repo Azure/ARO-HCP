@@ -3,7 +3,6 @@
 # Managed Resources:
 # * regional SVC and CX DNS zones and delegates them to the global ones
 # * CosmosDB account for the RP
-# * Eventgrid Namespaces MQTT for Maestro
 # * regional replication for the OCP and SVC ACRs
 # * regional Azure Monitor Workspace & linking into global Grafana
 # * regional Azure Log Analytics Workspace
@@ -184,12 +183,6 @@ resourceGroups:
       - "500 Internal Server Error"
       maximumRetryCount: 3
       durationBetweenRetries: 1m
-    variables:
-    - name: maestroMqttEventHubId
-      input:
-        resourceGroup: auditLogs
-        step: auditLogsEventHub
-        name: maestroMqttEventHubId
 - name: auditLogs
   # In most regions this will be the same as the regional RG,
   # but in dev, we want to deploy the event hub to the shared RG
@@ -202,6 +195,11 @@ resourceGroups:
     parameters: configurations/audit-logs-eventhub.tmpl.bicepparam
     deploymentLevel: ResourceGroup
     actionOnUnmanage: delete
+    dependsOn:
+    - resourceGroup: kusto
+      step: maestroMqttDataConnection
+    - resourceGroup: regional
+      step: maestroMqttDiagnostics
     variables:
     - name: kustoPrincipalId
       input:
@@ -266,6 +264,8 @@ resourceGroups:
     dependsOn:
     - resourceGroup: regional
       step: rpRegistration
+    - resourceGroup: regional
+      step: maestroMqttDiagnostics
   - name: maestroMqttDiagnostics
     action: ARMStack
     template: templates/maestro-mqtt-diagnostics.bicep
@@ -274,13 +274,7 @@ resourceGroups:
     actionOnUnmanage: delete
     dependsOn:
     - resourceGroup: regional
-      step: infra
-    variables:
-    - name: eventHubAuthorizationRuleId
-      input:
-        resourceGroup: auditLogs
-        step: auditLogsEventHub
-        name: auditLogsEventHubAuthRuleId
+      step: rpRegistration
   - name: housekeeping
     action: Shell
     command: ./regional-housekeeping.sh
