@@ -34,7 +34,61 @@ import (
 	"github.com/Azure/azure-kusto-go/azkustodata/kql"
 	azkquery "github.com/Azure/azure-kusto-go/azkustodata/query"
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
+
+	"github.com/Azure/ARO-HCP/tooling/hcpctl/pkg/common"
 )
+
+// SeedMode records how resource discovery is seeded. It is decided once by the
+// caller and threaded explicitly into discovery so branching is on intent rather
+// than inferred from whether individual fields happen to be set.
+type SeedMode string
+
+const (
+	// SeedModeRequest seeds discovery from frontend ARM request logs. It is the
+	// zero value, so callers that do not care (from-prow-job) keep the original
+	// request-anchored behaviour.
+	SeedModeRequest SeedMode = "request"
+	// SeedModeIdentity seeds discovery from a cluster identity, independent of
+	// whether the resource group saw ARM traffic in the window.
+	SeedModeIdentity SeedMode = "identity"
+)
+
+// normalized maps the zero value onto the request-seeded default.
+func (m SeedMode) normalized() SeedMode {
+	if m == "" {
+		return SeedModeRequest
+	}
+	return m
+}
+
+// skipsRequestDiscovery reports whether frontend request discovery is skipped for
+// this seed mode. Identity-seeded runs are not request-anchored, so request-scoped
+// output and request-derived resources are intentionally omitted.
+func (m SeedMode) skipsRequestDiscovery() bool {
+	return m.normalized() == SeedModeIdentity
+}
+
+// selectCosmosDiscoveryData picks the cluster identity that drives Cosmos and
+// per-resource discovery. In identity mode the seed pins discovery to the
+// requested cluster, regardless of ARM traffic to other clusters in the same
+// resource group (frontendRequests is filtered by resource group only, so it may
+// surface a different HCP). In request mode the cluster is derived from the first
+// request data that carries both a cluster id and subscription. Returns a zero
+// queryData when request mode has no qualifying request.
+func selectCosmosDiscoveryData(mode SeedMode, seedData queryData, requestData []queryData) queryData {
+	if mode.skipsRequestDiscovery() {
+		return seedData
+	}
+	for _, d := range requestData {
+		if d.ClusterResourceID != "" && d.SubscriptionID != "" {
+			out := seedData
+			out.ClusterResourceID = d.ClusterResourceID
+			out.SubscriptionID = d.SubscriptionID
+			return out
+		}
+	}
+	return queryData{}
+}
 
 // GatherInput provides the parameters needed to gather a diagnostic snapshot.
 type GatherInput struct {
@@ -72,6 +126,19 @@ type GatherInput struct {
 	ManagementClusterName              string
 	ManagementClusterNames             []string
 	ManagementClusterPlacementResolved bool
+
+	// SeedMode selects how resource discovery is bootstrapped. The zero value is
+	// SeedModeRequest, which seeds from frontend ARM request logs.
+	SeedMode SeedMode
+
+	// SeedClusterResourceID and SeedSubscriptionID identify the cluster to seed
+	// discovery with in SeedModeIdentity. When SeedClusterResourceID is set it is
+	// used directly and its subscription is parsed from it. Otherwise the cluster
+	// is resolved from ResourceGroup (narrowed by SeedSubscriptionID when set) via
+	// the backend/clusterByResourceGroup query. Both are ignored in
+	// SeedModeRequest.
+	SeedClusterResourceID string
+	SeedSubscriptionID    string
 }
 
 // validate checks that all required fields are set.
@@ -101,7 +168,21 @@ func (g GatherInput) validate() error {
 	if len(missing) > 0 {
 		return fmt.Errorf("missing required fields: %s", strings.Join(missing, ", "))
 	}
+	switch g.SeedMode {
+	case "", SeedModeRequest, SeedModeIdentity:
+	default:
+		return fmt.Errorf("invalid SeedMode %q: must be %q or %q", g.SeedMode, SeedModeRequest, SeedModeIdentity)
+	}
 	return nil
+}
+
+// queryTimeout returns the effective per-query timeout. A zero value would make
+// context.WithTimeout expire immediately, so it falls back to a usable default.
+func (g GatherInput) queryTimeout() time.Duration {
+	if g.QueryTimeout > 0 {
+		return g.QueryTimeout
+	}
+	return 5 * time.Minute
 }
 
 // concurrency returns the effective concurrency limit.
@@ -288,21 +369,41 @@ func (g *Gatherer) Gather(ctx context.Context, input GatherInput, outputDir stri
 
 	discoveryDir := filepath.Join(outputDir, "discovery")
 
-	// Discover frontend requests first. This query only needs the service
-	// cluster filter, and its results identify the cluster whose placement
-	// must be resolved before management-side queries can be scoped.
-	if _, err := g.executeQuery(ctx, frontendRequestQuery, &seedData, discoveryDir, input); err != nil {
-		return nil, nil, fmt.Errorf("context query %s failed: %w", frontendRequestQuery.key(), err)
+	// Identity seeding resolves the cluster to snapshot up front, without relying
+	// on ARM request logs, so discovery works for a cluster that saw no ARM
+	// traffic in the window.
+	mode := input.SeedMode.normalized()
+	if mode == SeedModeIdentity {
+		seedClusterID, seedSubscriptionID, err := g.resolveSeedCluster(ctx, input, seedData)
+		if err != nil {
+			return nil, nil, err
+		}
+		seedData.ClusterResourceID = seedClusterID
+		seedData.SubscriptionID = seedSubscriptionID
+		seedData.SeedFromIdentity = true
+		logger.Info("Identity-seeded discovery; request-scoped sections are omitted (use --seed=request to include them)",
+			"clusterResourceID", seedClusterID)
 	}
 
-	// Discover all ARM requests from the frontend request data.
-	requests, err := g.discoverRequests(ctx, input, seedData)
-	if err != nil {
-		logger.Error(err, "Failed to discover requests, continuing with empty request list")
-		requests = nil
+	var requests []frontendRequest
+	if !mode.skipsRequestDiscovery() {
+		// Discover frontend requests first. This query only needs the service
+		// cluster filter, and its results identify the cluster whose placement
+		// must be resolved before management-side queries can be scoped.
+		if _, err := g.executeQuery(ctx, frontendRequestQuery, &seedData, discoveryDir, input); err != nil {
+			return nil, nil, fmt.Errorf("context query %s failed: %w", frontendRequestQuery.key(), err)
+		}
+
+		// Discover all ARM requests from the frontend request data.
+		var err error
+		requests, err = g.discoverRequests(ctx, input, seedData)
+		if err != nil {
+			logger.Error(err, "Failed to discover requests, continuing with empty request list")
+			requests = nil
+		}
 	}
 
-	if input.ServiceClusterName != "" {
+	if resolvesManagementClusterPlacement(input, mode) {
 		managementClusterNames, err := g.resolveManagementCluster(ctx, input, seedData, requests, discoveryDir)
 		if err != nil {
 			return nil, nil, err
@@ -327,7 +428,7 @@ func (g *Gatherer) Gather(ctx context.Context, input GatherInput, outputDir stri
 	pool := &queryPool{gatherer: g, input: input}
 
 	// Run per-request and per-resource discovery.
-	trackedReqs, resources, resourceOrder := g.runDiscovery(ctx, pool, seedData, requests, discoveryDir, report, logger)
+	trackedReqs, resources, resourceOrder := g.runDiscovery(ctx, pool, mode, seedData, requests, discoveryDir, report, logger)
 
 	if ctx.Err() != nil {
 		return nil, nil, ctx.Err()
@@ -346,10 +447,12 @@ func (g *Gatherer) Gather(ctx context.Context, input GatherInput, outputDir stri
 			TestStartTime:    input.TestStartTime,
 			CleanupStartTime: input.CleanupStartTime,
 		},
-		ResourceGroup:   input.ResourceGroup,
-		KustoCluster:    input.ClusterURI,
-		KustoDatabase:   input.ServiceDatabase,
-		DirectoryLayout: directoryLayout(),
+		ResourceGroup:     input.ResourceGroup,
+		KustoCluster:      input.ClusterURI,
+		KustoDatabase:     input.ServiceDatabase,
+		SeedMode:          string(mode),
+		ClusterResourceID: seedData.ClusterResourceID,
+		DirectoryLayout:   directoryLayout(),
 	}
 
 	for _, phase := range phases {
@@ -391,12 +494,100 @@ func (g *Gatherer) Gather(ctx context.Context, input GatherInput, outputDir stri
 	return manifest, report, nil
 }
 
+// resolvesManagementClusterPlacement reports whether hosted-cluster placement
+// can be resolved for this run. Placement targets are derived from the frontend
+// requests, so an identity-seeded run has none: resolution would fail outright
+// rather than fall back. Leaving placement unresolved drops the cluster filter
+// from the query templates, which is broader than narrowing to the hosting
+// stamp but never narrows to the service cluster alone.
+func resolvesManagementClusterPlacement(input GatherInput, mode SeedMode) bool {
+	return input.ServiceClusterName != "" && !mode.skipsRequestDiscovery()
+}
+
+// resolveSeedCluster determines the cluster resource id (and its subscription
+// id) that identity-seeded discovery is pinned to.
+//
+// An explicit SeedClusterResourceID is used directly, with its subscription
+// parsed from the ARM id. Otherwise the cluster is resolved from the resource
+// group via the backend/clusterByResourceGroup query, narrowed by
+// SeedSubscriptionID when one was supplied.
+func (g *Gatherer) resolveSeedCluster(ctx context.Context, input GatherInput, seedData queryData) (clusterResourceID, subscriptionID string, err error) {
+	if input.SeedClusterResourceID != "" {
+		parsed, perr := common.ValidateAzureResourceID(input.SeedClusterResourceID)
+		if perr != nil {
+			return "", "", fmt.Errorf("invalid SeedClusterResourceID %q: %w", input.SeedClusterResourceID, perr)
+		}
+		// When a subscription is supplied alongside an explicit cluster id, it must
+		// agree with the id; a mismatch is a caller error, not a silent override.
+		if input.SeedSubscriptionID != "" && !strings.EqualFold(input.SeedSubscriptionID, parsed.SubscriptionID) {
+			return "", "", fmt.Errorf("SeedSubscriptionID %q does not match subscription %q in SeedClusterResourceID %q", input.SeedSubscriptionID, parsed.SubscriptionID, input.SeedClusterResourceID)
+		}
+		return strings.ToLower(input.SeedClusterResourceID), strings.ToLower(parsed.SubscriptionID), nil
+	}
+
+	// Resolve the cluster from the resource group via Cosmos snapshots. The
+	// subscription filter is a case-sensitive '==' on a lowercased Cosmos column.
+	d := seedData
+	d.SubscriptionID = strings.ToLower(input.SeedSubscriptionID)
+	rendered, err := renderQuery("queries/backend/clusterByResourceGroup/query.kql", d)
+	if err != nil {
+		return "", "", fmt.Errorf("failed to render clusterByResourceGroup query: %w", err)
+	}
+	rows, err := g.executeKQL(ctx, rendered, seedData.ServiceDatabase, input.queryTimeout())
+	if err != nil {
+		return "", "", fmt.Errorf("clusterByResourceGroup query failed: %w", err)
+	}
+	return resolveClusterFromResourceGroup(rows, input.SeedSubscriptionID, input.ResourceGroup)
+}
+
+// resolveClusterFromResourceGroup picks the single cluster from the
+// clusterByResourceGroup query rows, returning a descriptive error for the
+// zero-row (wrong scope / created after the window end) and multi-row
+// (ambiguous) cases. Rows carry the cluster resource id and its subscription id,
+// so a resource-group-only lookup still yields the subscription to query with.
+func resolveClusterFromResourceGroup(rows []resultRow, subscriptionID, resourceGroup string) (clusterResourceID, resolvedSubscriptionID string, err error) {
+	type cluster struct{ id, subscription string }
+	var clusters []cluster
+	for _, r := range rows {
+		if len(r.values) < 2 || r.values[0] == "" {
+			continue
+		}
+		clusters = append(clusters, cluster{id: r.values[0], subscription: r.values[1]})
+	}
+
+	scope := fmt.Sprintf("resource group %q", resourceGroup)
+	if subscriptionID != "" {
+		scope = fmt.Sprintf("subscription %q %s", subscriptionID, scope)
+	}
+
+	switch len(clusters) {
+	case 0:
+		// clusterByResourceGroup scans all history up to the window end (it ignores
+		// the window start), so a miss means the cluster does not exist at or before
+		// the end time, not that it was merely idle during the window.
+		return "", "", fmt.Errorf("no HCP cluster found in %s at or before the window end", scope)
+	case 1:
+		return clusters[0].id, clusters[0].subscription, nil
+	default:
+		ids := make([]string, 0, len(clusters))
+		for _, c := range clusters {
+			ids = append(ids, c.id)
+		}
+		hint := "re-run with --cluster-resource-id to select one"
+		if subscriptionID == "" {
+			hint = "re-run with --subscription to narrow the lookup, or --cluster-resource-id to select one"
+		}
+		return "", "", fmt.Errorf("%s contains %d HCP clusters (%s); %s", scope, len(clusters), strings.Join(ids, ", "), hint)
+	}
+}
+
 // runDiscovery executes request-level and resource-level discovery queries,
 // writing output to the discovery directory. Returns the tracked requests,
 // deduplicated resources, and resource ordering.
 func (g *Gatherer) runDiscovery(
 	ctx context.Context,
 	pool *queryPool,
+	mode SeedMode,
 	seedData queryData,
 	requests []frontendRequest,
 	discoveryDir string,
@@ -467,16 +658,14 @@ func (g *Gatherer) runDiscovery(
 	// Cosmos resource discovery: find all resource types under the cluster prefix
 	// =========================================================================
 
-	// Collect the first ClusterResourceID + SubscriptionID from tracked requests.
-	var cosmosDiscoveryData queryData
+	// Determine the cluster that drives Cosmos/per-resource discovery. See
+	// selectCosmosDiscoveryData: identity mode pins to the seed; request mode
+	// derives from the first tracked request that supplied a cluster.
+	requestData := make([]queryData, len(trackedReqs))
 	for i := range trackedReqs {
-		if trackedReqs[i].data.ClusterResourceID != "" && trackedReqs[i].data.SubscriptionID != "" {
-			cosmosDiscoveryData = seedData
-			cosmosDiscoveryData.ClusterResourceID = trackedReqs[i].data.ClusterResourceID
-			cosmosDiscoveryData.SubscriptionID = trackedReqs[i].data.SubscriptionID
-			break
-		}
+		requestData[i] = trackedReqs[i].data
 	}
+	cosmosDiscoveryData := selectCosmosDiscoveryData(mode, seedData, requestData)
 
 	// cosmosChildTypes maps lowercased parent resource ID → set of child resource types.
 	cosmosChildTypes := make(map[string]map[string]bool)
@@ -486,7 +675,7 @@ func (g *Gatherer) runDiscovery(
 	if cosmosDiscoveryData.ClusterResourceID != "" {
 		rendered, err := renderQuery("queries/backend/cosmosResourceDiscovery/query.kql", cosmosDiscoveryData)
 		if err == nil {
-			rows, queryErr := g.executeKQL(ctx, rendered, cosmosDiscoveryData.ServiceDatabase, 2*time.Minute)
+			rows, queryErr := g.executeKQL(ctx, rendered, cosmosDiscoveryData.ServiceDatabase, pool.input.queryTimeout())
 			if queryErr != nil {
 				logger.Error(queryErr, "Cosmos resource discovery query failed, continuing without discovery")
 			} else {
@@ -955,7 +1144,7 @@ func (g *Gatherer) discoverRequests(ctx context.Context, input GatherInput, data
 		return nil, err
 	}
 
-	rows, err := g.executeKQL(ctx, rendered, input.ServiceDatabase, input.QueryTimeout)
+	rows, err := g.executeKQL(ctx, rendered, input.ServiceDatabase, input.queryTimeout())
 	if err != nil {
 		return nil, fmt.Errorf("failed to query frontend requests: %w", err)
 	}
@@ -1084,7 +1273,7 @@ func (g *Gatherer) executeQuery(ctx context.Context, q querySpec, data *queryDat
 
 	db := input.databaseFor(q.database)
 
-	rows, err := g.executeKQL(ctx, rendered, db, input.QueryTimeout)
+	rows, err := g.executeKQL(ctx, rendered, db, input.queryTimeout())
 	if err != nil {
 		return nil, fmt.Errorf("query %s failed: %w", q.key(), err)
 	}
@@ -1124,7 +1313,7 @@ func (g *Gatherer) executeQueryToDir(ctx context.Context, q querySpec, data *que
 
 	db := input.databaseFor(q.database)
 
-	rows, err := g.executeKQL(ctx, rendered, db, input.QueryTimeout)
+	rows, err := g.executeKQL(ctx, rendered, db, input.queryTimeout())
 	if err != nil {
 		return nil, fmt.Errorf("query %s failed: %w", q.key(), err)
 	}
