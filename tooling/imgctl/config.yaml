@@ -92,6 +92,18 @@ images:
     targets:
     - jsonPath: defaults.arobit.mdsd.image.digest
       filePath: ../../config/config.yaml
+  # Azure Watson crash-dump agent
+  # The 2.x tags are a separate product line; follow the major 1 line until the
+  # move to 2.x is chosen deliberately.
+  arobit-watson:
+    group: obs-agents
+    source:
+      image: mcr.microsoft.com/azure-watson/agent/azlinux3
+      tagPattern: "^1\\.\\d+\\.\\d+\\.\\d+$"
+      multiArch: true # This image only publishes OCI image indexes
+    targets:
+    - jsonPath: defaults.arobit.watson.image.digest
+      filePath: ../../config/config.yaml
   # Secret Sync Controller image
   secretSyncController:
     group: platform-utils
