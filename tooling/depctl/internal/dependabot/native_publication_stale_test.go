@@ -83,6 +83,24 @@ func TestNativePublicationIntegrationRefusesHumanPRBranch(t *testing.T) {
 	}
 }
 
+// TestNativePublicationIntegrationPublishesBesideMergedBranchPR ignores a merged publication on the same group branch.
+func TestNativePublicationIntegrationPublishesBesideMergedBranchPR(t *testing.T) {
+	f, stale, next := interruptedPublication(t)
+	merged := f.pull(43, nativePublicationRobot, f.branch, f.git("rev-parse", f.base), "chore(deps): bump example", "")
+	merged["state"], merged["merged"] = "closed", true
+	f.pulls[43] = merged
+	result := f.published(next)
+	if result["number"] != 100 {
+		t.Fatalf("merged reference result: %v", result)
+	}
+	if got := f.remoteGit("rev-parse", "refs/heads/"+f.branch); got != stale {
+		t.Fatalf("merged reference branch changed: %s", got)
+	}
+	if ref := f.pulls[100]["head"].(map[string]any)["ref"]; ref != publicationBranch(f, f.base) {
+		t.Fatalf("replacement branch = %v", ref)
+	}
+}
+
 // TestNativePublicationIntegrationReusesPublishedBranch retries a scoped publication on the authorized PR branch.
 func TestNativePublicationIntegrationReusesPublishedBranch(t *testing.T) {
 	f, _, next := interruptedPublication(t)

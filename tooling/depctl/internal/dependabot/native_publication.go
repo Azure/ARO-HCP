@@ -131,11 +131,11 @@ func (p *NativePublisher) publicationBranch(ctx context.Context, git nativePubli
 	if base == "" || base == request.ExpectedBaseSHA || strings.TrimSpace(parents) != base {
 		return branch, nil
 	}
-	referenced, err := p.branchReferencedByPullRequest(ctx, branch)
+	used, err := p.branchTipClaims(ctx, branch, old)
 	if err != nil {
 		return "", err
 	}
-	if referenced {
+	if used {
 		return branch, nil
 	}
 	suffix := request.ExpectedBaseSHA
@@ -145,15 +145,15 @@ func (p *NativePublisher) publicationBranch(ctx context.Context, git nativePubli
 	return branch + "-" + suffix, nil
 }
 
-// BranchReferencedByPullRequest lists every pull request state for the exact branch and fails closed on error.
-func (p *NativePublisher) branchReferencedByPullRequest(ctx context.Context, branch string) (bool, error) {
+// BranchTipClaims reports whether any pull request owns the exact branch tip, and fails closed on error.
+func (p *NativePublisher) branchTipClaims(ctx context.Context, branch, tip string) (bool, error) {
 	options := &gh.PullRequestListOptions{State: "all", Head: p.owner + ":" + branch, ListOptions: gh.ListOptions{PerPage: 100}}
 	pulls, _, err := p.api.PullRequests.List(ctx, p.owner, p.repo, options)
 	if err != nil {
 		return false, fmt.Errorf("list publication branch references: %w", err)
 	}
 	for _, pull := range pulls {
-		if pull.GetHead().GetRef() == branch && pull.GetHead().GetRepo().GetFullName() == p.repository {
+		if pull.GetHead().GetRef() == branch && pull.GetHead().GetSHA() == tip && pull.GetHead().GetRepo().GetFullName() == p.repository {
 			return true, nil
 		}
 	}
