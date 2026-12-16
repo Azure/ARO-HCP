@@ -1,5 +1,9 @@
 # Copilot Instructions
 
+## Cleanup of Orphaned Service Association Links
+
+When resource group deletion in the ARO-HCP dev subscription is blocked by a `RedHatOpenShift` service association link, follow [the cleanup runbook](../.claude/skills/cleanup-orphaned-sal/SKILL.md). Before deleting anything, verify the target subscription and confirm through the dev RP that no live HCP cluster owns the affected subnet. Stop if either check is inconclusive.
+
 ## Pull Request Standards
 
 All PR rules are maintained in a single source of truth:
