@@ -24,7 +24,9 @@ images:
     targets:
     - jsonPath: defaults.hypershift.image.digest
       filePath: ../../config/config.yaml
-  # HyperShift shared ingress HAProxy image
+  # HyperShift shared ingress HAProxy image, control plane. The digest reaches
+  # the node pools through IMAGE_SHARED_INGRESS_HAPROXY, so changing it rolls
+  # worker nodes; the tag stays pinned (AROSLSRE-978).
   hypershift-shared-ingress:
     group: hypershift-stack
     source:
@@ -33,6 +35,20 @@ images:
       multiArch: true
     targets:
     - jsonPath: defaults.hypershift.sharedIngressImage.digest
+      filePath: ../../config/config.yaml
+  # HyperShift shared ingress HAProxy image, data plane. Clusters Service passes
+  # it to the hosted clusters as --data-plane-ha-proxy-image and pulls it from
+  # the OCP ACR, so a fix can land here without touching the control plane
+  # digest and rolling worker nodes. Pinned separately so each side moves on its
+  # own review.
+  hypershift-shared-ingress-dataplane:
+    group: hypershift-stack
+    source:
+      image: quay.io/redhat-user-workloads/crt-redhat-acm-tenant/hypershift-shared-ingress-main
+      tag: "0903f6b78a608541892ecbe8005899a91bda9ad5"
+      multiArch: true
+    targets:
+    - jsonPath: defaults.clustersService.dataPlaneHAProxyImage.digest
       filePath: ../../config/config.yaml
   # Clusters Service image
   clusters-service:
