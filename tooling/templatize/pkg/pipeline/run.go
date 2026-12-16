@@ -944,7 +944,9 @@ func executeNode(logger logr.Logger, executor Executor, graphCtx *graph.Graph, n
 			// error with a context-deadline error the outer step budget did not allocate for.
 			retryMatched := shouldRetryError(step, stepRunErr)
 			if retryMatched && shouldExecuteStep(step, runCount) {
-				logger.Info("Retrying step", "step", step.StepName(), "error", stepErrorForReporting(step, stepRunErr, subscriptionID).Error())
+				// The logger already carries serviceGroup/resourceGroup/step from the consumer;
+				// logr appends duplicate keys rather than deduplicating them.
+				logger.Info("Retrying step", "error", stepErrorForReporting(step, stepRunErr, subscriptionID).Error())
 				duration, err := time.ParseDuration(step.AutomatedRetries().DurationBetweenRetries)
 				if err != nil {
 					return nil, 0, fmt.Errorf("failed to parse duration between retries: %w", err)
