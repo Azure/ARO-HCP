@@ -82,6 +82,33 @@ func TestComputeRolloutStatusCounts(t *testing.T) {
 	assert.Equal(t, int64(2), counts.Achieved["4.21.4"])
 }
 
+// TestFoldBridgingClustersIntoBest verifies that EUS clusters still bridging to the destination minor
+// are accounted at the destination best version, not their transient bridge step, so a stalled bridge
+// trips the destination channel's failure budget (which reads only the best-version bucket).
+func TestFoldBridgingClustersIntoBest(t *testing.T) {
+	t.Parallel()
+	cfg := NewDefaultRolloutConfig()
+	cfg.MaxUpgradeDuration["4.20"] = time.Hour
+	cfg.MaxUpgradeDuration["4.22"] = time.Hour
+	best := v("4.22.3")
+
+	bridging := []*coreapi.ServiceProviderCluster{
+		// Stepping through 4.20 toward 4.22, stalled past the 4.20 max upgrade duration -> failed at best.
+		desiredSince(newTestServiceProviderCluster("stalled-low", v("4.20.49"), nil, nil), 3*time.Hour),
+		// Entry hop at 4.22.1 while the control plane is still on 4.21, within the duration -> mismatched at best.
+		desiredSince(newTestServiceProviderCluster("entering", v("4.22.1"), []coreapi.ServiceProviderClusterActiveVersion{completed("4.21.45")}, nil), 10*time.Minute),
+	}
+
+	counts := computeRolloutStatusCounts(nil, cfg, statusTestNow)
+	foldBridgingClustersIntoBest(counts, bridging, best, cfg, statusTestNow)
+
+	assert.Equal(t, int64(2), counts.Desired["4.22.3"], "both bridging clusters are accounted as desiring the destination best")
+	assert.Equal(t, int64(2), counts.Mismatched["4.22.3"], "neither bridging cluster has achieved the destination best")
+	assert.Equal(t, int64(1), counts.Failed["4.22.3"], "the stalled bridge step counts as a failure at the destination best")
+	assert.Empty(t, counts.Desired["4.20.49"], "a bridging cluster is not bucketed under its transient bridge step")
+	assert.Empty(t, counts.Failed["4.20.49"], "a stalled bridge failure is not hidden under its transient bridge step")
+}
+
 func TestComputeRolloutStatusCounts_ZeroTransitionTimesLeaveFailedAndSuccessfulEmpty(t *testing.T) {
 	t.Parallel()
 	cfg := NewDefaultRolloutConfig()

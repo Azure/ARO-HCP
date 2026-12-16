@@ -105,6 +105,10 @@ func (c *minorUpgradeNormalClusterDesiredVersionSyncer) NeedsWork(cluster *corea
 	if err != nil {
 		return false
 	}
+	// Ownership ends once desired reaches the requested minor; comparing only the minor is intentional.
+	// Within a minor the control plane needs no graph stepping (HyperShift drives it from the release
+	// image directly, CS has every z-stream row, and the channel and skew are unchanged), so z-stream
+	// progression to the channel best is safely handed to progressive/Immediate rollout.
 	return minorString(requested) != minorString(*desired)
 }
 

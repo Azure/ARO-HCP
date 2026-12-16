@@ -41,36 +41,39 @@ func clusterMinor(serviceProviderCluster *coreapi.ServiceProviderCluster) (strin
 	return "", false
 }
 
-// serviceProviderClustersForChannel returns every ServiceProviderCluster that
-// belongs to the given y-stream channel: its cluster's channel group matches and
-// its effective minor (see clusterMinor) equals the channel's minor. Clusters
-// whose backing Cluster is gone or deleting, or which have no
-// channel group, are not matched (there is no default channel group).
+// serviceProviderClustersForChannel returns the ServiceProviderClusters that belong to the given
+// y-stream channel. A cluster belongs when its backing cluster's channel group matches and its
+// membership minor equals the channel's minor. For EUS clusters the membership minor is the
+// customer-requested (destination) minor, so a cluster bridging up (e.g. 4.20 -> 4.22) is attributed to
+// its destination channel (eus-4.22) rather than an intermediate one. For other groups it is the
+// effective minor (see clusterMinor). Clusters whose backing Cluster is gone or deleting, or which have
+// no channel group, are not matched (there is no default channel group).
 //
-// It returns two sets. The first is the full accounting membership: every cluster
-// that belongs to the channel, used for rollout status counts and the failure
-// budget so a stalled EUS cluster still trips the budget. The second is the
-// assignable membership: the accounting set minus EUS clusters still owned by the
-// minor-upgrade controller mid-bridge, used for progressive z-stream assignment.
-func serviceProviderClustersForChannel(ctx context.Context, serviceProviderClusterLister corelisters.ServiceProviderClusterLister, clusterLister corelisters.ClusterLister, yStreamChannel string) ([]*coreapi.ServiceProviderCluster, []*coreapi.ServiceProviderCluster, error) {
+// It returns three sets. The first is the full accounting membership: every cluster that belongs to the
+// channel, used for rollout status counts and the failure budget so a stalled EUS cluster still trips the
+// budget. The second is the assignable membership: the accounting set minus EUS clusters still owned by
+// the minor-upgrade controller mid-bridge, used for progressive z-stream assignment. The third is the
+// bridging set (accounting minus assignable): EUS clusters mid-bridge to this channel's minor, whose
+// transient desired version must be folded into the destination best version for accounting.
+func serviceProviderClustersForChannel(ctx context.Context, serviceProviderClusterLister corelisters.ServiceProviderClusterLister, clusterLister corelisters.ClusterLister, yStreamChannel string) ([]*coreapi.ServiceProviderCluster, []*coreapi.ServiceProviderCluster, []*coreapi.ServiceProviderCluster, error) {
 	clusters, err := clusterLister.List(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to list Clusters: %w", err)
+		return nil, nil, nil, fmt.Errorf("failed to list Clusters: %w", err)
 	}
 	serviceProviderClusters, err := serviceProviderClusterLister.List(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to list ServiceProviderClusters: %w", err)
+		return nil, nil, nil, fmt.Errorf("failed to list ServiceProviderClusters: %w", err)
 	}
 	return filterServiceProviderClustersForChannel(ctx, clusters, serviceProviderClusters, yStreamChannel)
 }
 
-// filterServiceProviderClustersForChannel returns the accounting membership and the assignable
-// membership for a channel (see serviceProviderClustersForChannel).
-func filterServiceProviderClustersForChannel(ctx context.Context, clusters []*coreapi.Cluster, serviceProviderClusters []*coreapi.ServiceProviderCluster, yStreamChannel string) ([]*coreapi.ServiceProviderCluster, []*coreapi.ServiceProviderCluster, error) {
+// filterServiceProviderClustersForChannel returns the accounting, assignable, and bridging memberships
+// for a channel (see serviceProviderClustersForChannel).
+func filterServiceProviderClustersForChannel(ctx context.Context, clusters []*coreapi.Cluster, serviceProviderClusters []*coreapi.ServiceProviderCluster, yStreamChannel string) ([]*coreapi.ServiceProviderCluster, []*coreapi.ServiceProviderCluster, []*coreapi.ServiceProviderCluster, error) {
 	logger := utils.LoggerFromContext(ctx).WithValues("ystreamChannel", yStreamChannel)
 	profile, err := fleetapihelpers.RolloutVersionFromName(yStreamChannel)
 	if err != nil {
-		return nil, nil, fmt.Errorf("invalid y-stream channel %q: %w", yStreamChannel, err)
+		return nil, nil, nil, fmt.Errorf("invalid y-stream channel %q: %w", yStreamChannel, err)
 	}
 	channelGroup, minor := profile.ChannelGroup, profile.ID
 	channelMinorVersion, channelMinorErr := semver.ParseTolerant(minor)
@@ -91,13 +94,8 @@ func filterServiceProviderClustersForChannel(ctx context.Context, clusters []*co
 	}
 
 	logger.Info("Matching clusters to rollout channel", "clusterCount", len(clusters), "serviceProviderClusterCount", len(serviceProviderClusters))
-	var matched, assignable []*coreapi.ServiceProviderCluster
+	var matched, assignable, bridging []*coreapi.ServiceProviderCluster
 	for _, serviceProviderCluster := range serviceProviderClusters {
-		clusterMinorVersion, ok := clusterMinor(serviceProviderCluster)
-		if !ok || clusterMinorVersion != minor {
-			logger.V(1).Info("Excluding cluster from rollout: minor version unknown or does not match", "resourceID", serviceProviderCluster.ResourceID, "minorKnown", ok, "clusterMinor", clusterMinorVersion, "channelMinor", minor, "desiredVersion", versionString(serviceProviderCluster.Spec.ControlPlaneVersion.DesiredVersion), "activeVersion", versionString(earliestActiveVersion(serviceProviderCluster.Status.ControlPlaneVersion.ActiveVersions)))
-			continue
-		}
 		if serviceProviderCluster.ResourceID == nil || serviceProviderCluster.ResourceID.Parent == nil {
 			logger.V(1).Info("Excluding cluster from rollout: missing cluster resource ID", "resourceID", serviceProviderCluster.ResourceID)
 			continue
@@ -108,25 +106,50 @@ func filterServiceProviderClustersForChannel(ctx context.Context, clusters []*co
 			logger.V(1).Info("Excluding cluster from rollout: backing cluster missing, deleting, or channel group does not match", "resourceID", serviceProviderCluster.ResourceID, "clusterFound", ok, "clusterChannelGroup", clusterChannelGroup, "channelGroup", channelGroup)
 			continue
 		}
+		requestedVersion, hasRequested := requestedVersionByClusterID[parentKey]
+		// EUS clusters are attributed to their customer-requested (destination) minor so a cluster
+		// bridging up counts against its destination rollout's budget, not an intermediate channel. Other
+		// groups use the effective minor (desired, else earliest active).
+		var membershipMinor string
+		if channelGroup == metadataapi.ChannelGroupEus {
+			if !hasRequested {
+				logger.V(1).Info("Excluding cluster from rollout: EUS requested version unknown", "resourceID", serviceProviderCluster.ResourceID)
+				continue
+			}
+			membershipMinor = minorString(requestedVersion)
+		} else {
+			effectiveMinor, ok := clusterMinor(serviceProviderCluster)
+			if !ok {
+				logger.V(1).Info("Excluding cluster from rollout: minor version unknown", "resourceID", serviceProviderCluster.ResourceID, "desiredVersion", versionString(serviceProviderCluster.Spec.ControlPlaneVersion.DesiredVersion), "activeVersion", versionString(earliestActiveVersion(serviceProviderCluster.Status.ControlPlaneVersion.ActiveVersions)))
+				continue
+			}
+			membershipMinor = effectiveMinor
+		}
+		if membershipMinor != minor {
+			logger.V(1).Info("Excluding cluster from rollout: minor version does not match", "resourceID", serviceProviderCluster.ResourceID, "clusterMinor", membershipMinor, "channelMinor", minor)
+			continue
+		}
 		// An EUS cluster mid-bridge is owned by the minor-upgrade controller, which walks the bridge one
 		// minor at a time, so progressive z-stream rollout must not compete for it and overwrite an
-		// in-flight bridge step with a release that may have no route onward to the requested minor. Such
-		// a cluster is excluded from the assignable set only; it stays in the accounting membership so a
-		// stalled bridge still counts toward the channel's mismatched/failed totals and failure budget.
-		// Two cases flag ownership:
-		//   1. The customer-requested minor is above this channel's minor: the cluster is bridging up
-		//      through a lower channel and has not reached its destination minor yet.
+		// in-flight bridge step with a release that may have no route onward to the destination minor. Such
+		// a cluster is excluded from the assignable set only; it stays in the accounting membership (as a
+		// bridging cluster) so a stalled bridge still counts toward this destination channel's failure
+		// budget. Two states flag a bridge still in flight to this channel's minor:
+		//   1. The desired version is still below this channel's minor (same major): the cluster is
+		//      stepping up and has not reached its destination minor yet.
 		//   2. The control plane has completed only a lower minor of the same major than this channel's:
-		//      the cluster matched this (destination) channel by its desired version, but the entry hop
-		//      into this minor is still in flight. Handing it to progressive rollout now would let that
-		//      rollout jump desired to the channel best and skip the bridge edge the minor-upgrade
-		//      controller selected. Ownership releases once the control plane completes this minor.
+		//      desired may have reached this minor (entry hop), but the hop into it is not finished.
+		//      Handing it to progressive rollout now would let that rollout jump desired to the channel
+		//      best and skip the bridge edge the minor-upgrade controller selected. Ownership releases
+		//      once the control plane completes a release in this minor.
 		assignableCluster := true
 		if channelGroup == metadataapi.ChannelGroupEus && channelMinorErr == nil {
-			if requestedVersion, ok := requestedVersionByClusterID[parentKey]; ok && requestedVersion.Major == channelMinorVersion.Major && requestedVersion.Minor > channelMinorVersion.Minor {
-				logger.V(1).Info("Excluding cluster from assignment: EUS minor upgrade in progress is owned by the minor-upgrade controller", "resourceID", serviceProviderCluster.ResourceID, "requestedVersion", requestedVersion.String(), "channelMinor", minor)
+			desired := serviceProviderCluster.Spec.ControlPlaneVersion.DesiredVersion
+			highestCompleted := highestCompletedActiveVersion(serviceProviderCluster.Status.ControlPlaneVersion.ActiveVersions)
+			if desired != nil && desired.Major == channelMinorVersion.Major && desired.Minor < channelMinorVersion.Minor {
+				logger.V(1).Info("Excluding cluster from assignment: EUS bridge stepping up to this minor is owned by the minor-upgrade controller", "resourceID", serviceProviderCluster.ResourceID, "desiredVersion", versionString(desired), "channelMinor", minor)
 				assignableCluster = false
-			} else if highestCompleted := highestCompletedActiveVersion(serviceProviderCluster.Status.ControlPlaneVersion.ActiveVersions); highestCompleted != nil && highestCompleted.Major == channelMinorVersion.Major && highestCompleted.Minor < channelMinorVersion.Minor {
+			} else if highestCompleted != nil && highestCompleted.Major == channelMinorVersion.Major && highestCompleted.Minor < channelMinorVersion.Minor {
 				logger.V(1).Info("Excluding cluster from assignment: EUS bridge entry hop into this minor is still in flight", "resourceID", serviceProviderCluster.ResourceID, "highestCompletedVersion", highestCompleted.String(), "channelMinor", minor)
 				assignableCluster = false
 			}
@@ -135,7 +158,9 @@ func filterServiceProviderClustersForChannel(ctx context.Context, clusters []*co
 		matched = append(matched, serviceProviderCluster)
 		if assignableCluster {
 			assignable = append(assignable, serviceProviderCluster)
+		} else {
+			bridging = append(bridging, serviceProviderCluster)
 		}
 	}
-	return matched, assignable, nil
+	return matched, assignable, bridging, nil
 }

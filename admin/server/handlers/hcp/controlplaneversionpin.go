@@ -246,10 +246,15 @@ func validateClusterVersionPin(version coreapi.VersionProfile, pin *coreapi.Serv
 // without eus bridge sequencing, so a pin two minors above the running control plane (observed 4.20,
 // pin 4.22.z) would skip the required 4.21 step. It compares against the highest completed control-plane
 // version mirrored onto the ServiceProviderCluster, mirroring the admission guard for customer
-// exact-version pins. When no completed control-plane version is observed yet the skip cannot be proven,
-// so the pin is allowed: a fresh eus cluster pins within its install line (the release-line check already
-// confines the pin to version.id's minor), and the skip case only arises once the cluster has a completed
-// lower-minor control plane.
+// exact-version pins.
+//
+// When no completed control-plane version is observed yet, the pin is rejected unless the mirrored desired
+// version already sits in the pin's minor. version.id can read the target minor while the control plane
+// still runs two minors below it mid-bridge, so the release-line check alone does not prove the pin is
+// safe. The minor-upgrade controller advances desired one edge at a time, so a desired version in the
+// pin's minor implies the control plane has completed at least the minor below it, leaving the pin at most
+// one minor ahead. This matches the customer exact-version admission guard, which also fails closed when
+// no completed version is observed on an update.
 func validateEUSVersionPinBridge(channelGroup string, cluster *coreapi.ServiceProviderCluster, target semver.Version) error {
 	if channelGroup != metadataapi.ChannelGroupEus {
 		return nil
@@ -265,7 +270,13 @@ func validateEUSVersionPinBridge(channelGroup string, cluster *coreapi.ServicePr
 		}
 	}
 	if highestCompleted == nil {
-		return nil
+		desired := cluster.Spec.ControlPlaneVersion.DesiredVersion
+		if desired != nil && desired.Major == target.Major && desired.Minor == target.Minor {
+			return nil
+		}
+		return coreapi.NewCloudError(http.StatusBadRequest, coreapi.CloudErrorCodeInvalidRequestContent, "",
+			"exactVersion %q cannot be validated: channel group \"eus\" steps through the bridge minor and no completed control-plane version has been observed yet; retry once the control plane version is available",
+			target.String())
 	}
 	if target.Major == highestCompleted.Major && target.Minor > highestCompleted.Minor+1 {
 		return coreapi.NewCloudError(http.StatusBadRequest, coreapi.CloudErrorCodeInvalidRequestContent, "",

@@ -672,6 +672,7 @@ func TestVersionPinHandler_RejectsEUSBridgeSkip(t *testing.T) {
 		channelGroup  string
 		clusterLine   string
 		target        string
+		desired       string
 		active        []coreapi.ServiceProviderClusterActiveVersion
 		expectedError string
 	}{
@@ -698,11 +699,29 @@ func TestVersionPinHandler_RejectsEUSBridgeSkip(t *testing.T) {
 			active:       []coreapi.ServiceProviderClusterActiveVersion{completed("4.22.1")},
 		},
 		{
-			name:         "eus pin without a completed observation is allowed",
+			name:         "eus pin without a completed observation is allowed when desired is in the pin's minor",
 			channelGroup: metadataapi.ChannelGroupEus,
 			clusterLine:  "4.22",
 			target:       "4.22.5",
+			desired:      "4.22.1",
 			active:       nil,
+		},
+		{
+			name:          "eus pin without a completed observation is rejected when desired is in a lower minor",
+			channelGroup:  metadataapi.ChannelGroupEus,
+			clusterLine:   "4.22",
+			target:        "4.22.5",
+			desired:       "4.20.49",
+			active:        nil,
+			expectedError: "no completed control-plane version has been observed yet",
+		},
+		{
+			name:          "eus pin without a completed observation or desired version is rejected",
+			channelGroup:  metadataapi.ChannelGroupEus,
+			clusterLine:   "4.22",
+			target:        "4.22.5",
+			active:        nil,
+			expectedError: "no completed control-plane version has been observed yet",
 		},
 		{
 			name:         "non-eus two-minor pin is not bridge-checked",
@@ -724,6 +743,9 @@ func TestVersionPinHandler_RejectsEUSBridgeSkip(t *testing.T) {
 			provider, err := corecosmosstorage.GetOrCreateServiceProviderCluster(ctx, db, resourceID)
 			require.NoError(t, err)
 			provider.Status.ControlPlaneVersion.ActiveVersions = tt.active
+			if len(tt.desired) > 0 {
+				provider.Spec.ControlPlaneVersion.DesiredVersion = ptr.To(semver.MustParse(tt.desired))
+			}
 			_, err = storage.Replace(ctx, provider, nil)
 			require.NoError(t, err)
 

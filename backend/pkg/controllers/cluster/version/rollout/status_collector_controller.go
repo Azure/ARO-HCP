@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/blang/semver/v4"
+
 	"k8s.io/apimachinery/pkg/api/equality"
 	utilsclock "k8s.io/utils/clock"
 	"k8s.io/utils/ptr"
@@ -148,6 +150,34 @@ func computeRolloutStatusCounts(serviceProviderClusters []*coreapi.ServiceProvid
 	return counts
 }
 
+// foldBridgingClustersIntoBest attributes EUS bridge-owned clusters to the destination channel's best
+// version. A cluster still walking the bridge to this channel's minor carries a transient desired version
+// (e.g. 4.20.49 while bridging to 4.22) that computeRolloutStatusCounts would bucket away from the best
+// version the failure budget checks, so a stalled bridge would never trip the destination budget. From
+// the destination rollout's perspective such a cluster desires best, has not achieved it, and is failed
+// when its current step has stalled past the max upgrade duration for that step's minor. The bridging
+// clusters are the accounting membership minus the assignable membership (see
+// filterServiceProviderClustersForChannel). It mutates counts in place.
+func foldBridgingClustersIntoBest(counts rolloutCounts, bridging []*coreapi.ServiceProviderCluster, best *semver.Version, config RolloutConfig, now time.Time) {
+	if best == nil {
+		return
+	}
+	key := best.String()
+	for _, serviceProviderCluster := range bridging {
+		counts.Desired[key]++
+		counts.Mismatched[key]++
+		desired := serviceProviderCluster.Spec.ControlPlaneVersion.DesiredVersion
+		if desired == nil {
+			continue
+		}
+		maxDur := config.MaxUpgradeDurationForMinor(minorString(*desired))
+		desiredSince := serviceProviderCluster.Spec.ControlPlaneVersion.DesiredVersionLastTransitionTime
+		if desiredSince != nil && !desiredSince.IsZero() && now.Sub(desiredSince.Time) > maxDur {
+			counts.Failed[key]++
+		}
+	}
+}
+
 // SyncOnce recomputes the status counts for one rollout channel.
 func (c *statusCollectorSyncer) SyncOnce(ctx context.Context, key controllerutils.ControlPlaneVersionRolloutKey) error {
 	logger := utils.LoggerFromContext(ctx)
@@ -173,14 +203,16 @@ func (c *statusCollectorSyncer) SyncOnce(ctx context.Context, key controllerutil
 	if err != nil {
 		return utils.TrackError(err)
 	}
-	// Status counts use the full accounting membership, including EUS clusters still
-	// owned by the minor-upgrade controller, so a stalled bridge trips the failure budget.
-	matchedServiceProviderClusters, _, err := filterServiceProviderClustersForChannel(ctx, clusters, serviceProviderClusters, key.YStreamChannel)
+	// Status counts cover the full accounting membership. Normal members are counted by their desired
+	// version; EUS clusters still bridging to this channel's minor are folded into the destination best
+	// version so a stalled bridge trips this channel's failure budget rather than bucketing away from it.
+	_, assignableServiceProviderClusters, bridgingServiceProviderClusters, err := filterServiceProviderClustersForChannel(ctx, clusters, serviceProviderClusters, key.YStreamChannel)
 	if err != nil {
 		return utils.TrackError(err)
 	}
-	counts := computeRolloutStatusCounts(matchedServiceProviderClusters, c.config, c.clock.Now())
-	logger.Info("Computed rollout status", "clusterCount", len(matchedServiceProviderClusters), "desired", counts.Desired, "mismatched", counts.Mismatched, "failed", counts.Failed, "achieved", counts.Achieved, "successful", counts.Successful)
+	counts := computeRolloutStatusCounts(assignableServiceProviderClusters, c.config, c.clock.Now())
+	foldBridgingClustersIntoBest(counts, bridgingServiceProviderClusters, effectiveExactVersion(&rollout.Spec), c.config, c.clock.Now())
+	logger.Info("Computed rollout status", "clusterCount", len(assignableServiceProviderClusters)+len(bridgingServiceProviderClusters), "bridgingClusterCount", len(bridgingServiceProviderClusters), "desired", counts.Desired, "mismatched", counts.Mismatched, "failed", counts.Failed, "achieved", counts.Achieved, "successful", counts.Successful)
 
 	replacement := rollout.DeepCopy()
 	replacement.Status.ReferencingClusterCount = ptr.To(refs[rollout.Spec.Version])
