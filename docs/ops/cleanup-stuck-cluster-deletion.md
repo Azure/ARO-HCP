@@ -4,6 +4,10 @@
 
 This document provides a systematic procedure for manually cleaning up ARO HCP clusters that become stuck during deletion. Stuck deletions occur when Kubernetes controllers fail to complete cleanup operations and remove resource finalizers, causing the deletion chain to halt indefinitely.
 
+For the current deletion path, check the backend ClusterResources controller, persisted desires and kube-applier reconciliation. Clusters Service can also wait on the HostedCluster mirrored by its ReadDesire. The [ClusterResources controller description](../generated/service-provider-control-flow.md#clusterresources) and [Clusters Service deletion diagnostics](../../tooling/hcpctl/pkg/snapshot/queries/clustersService/phases/README.md) describe these dependencies.
+
+The ResourceBundle, ManifestWork and Maestro agent procedures below document the historical delivery path. They apply only to investigations of that implementation. The HyperShift, CAPI and namespace finalizer checks also apply to clusters managed through kube-applier.
+
 ## Prerequisites
 
 - Access to the Management Cluster where the HCP cluster is hosted (via `hcpctl mc breakglass <mc-name>`)
@@ -14,7 +18,7 @@ This document provides a systematic procedure for manually cleaning up ARO HCP c
 
 ## Understanding the Resource Hierarchy
 
-ARO HCP clusters create resources across multiple layers. Understanding this hierarchy is critical for systematic troubleshooting.
+The following diagram describes the historical Maestro delivery path.
 
 ### Service Cluster Layer
 
@@ -537,7 +541,7 @@ curl -s 'http://localhost:8002/api/maestro/v1/resource-bundles?size=2900' | \
 | `cluster.x-k8s.io/machineset` | MachineSet (CAPI) | Cluster API |
 | `cluster.x-k8s.io/machinedeployment` | MachineDeployment (CAPI) | Cluster API |
 | `azuremachine.infrastructure.cluster.x-k8s.io` | AzureMachine | CAPZ (Cluster API Provider Azure) |
-| `cluster.open-cluster-management.io/manifest-work-cleanup` | ManifestWork | ManifestWork agent |
+| `cluster.open-cluster-management.io/manifest-work-cleanup` | ManifestWork | Historical work agent |
 | `snapshot.storage.kubernetes.io/pvc-as-source-protection` | PersistentVolumeClaim | External snapshot controller; management-agent removes a stale finalizer on deleting PVCs only after its grace period and snapshot checks |
 
 ## Quick Reference: Key Controller Logs

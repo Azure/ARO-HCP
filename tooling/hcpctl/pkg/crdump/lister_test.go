@@ -43,8 +43,8 @@ func newFakeClient(scheme *runtime.Scheme, objs ...client.Object) client.Client 
 	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
 }
 
-func createUnstructuredCR(apiVersion, kind, name, namespace string, labels map[string]string) *unstructured.Unstructured {
-	obj := &unstructured.Unstructured{
+func createUnstructuredCR(apiVersion, kind, name, namespace string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{
 		Object: map[string]interface{}{
 			"apiVersion": apiVersion,
 			"kind":       kind,
@@ -54,14 +54,10 @@ func createUnstructuredCR(apiVersion, kind, name, namespace string, labels map[s
 			},
 		},
 	}
-	if labels != nil {
-		obj.SetLabels(labels)
-	}
-	return obj
 }
 
-func createClusterScopedUnstructuredCR(apiVersion, kind, name string, labels map[string]string) *unstructured.Unstructured {
-	obj := &unstructured.Unstructured{
+func createClusterScopedUnstructuredCR(apiVersion, kind, name string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{
 		Object: map[string]interface{}{
 			"apiVersion": apiVersion,
 			"kind":       kind,
@@ -70,10 +66,6 @@ func createClusterScopedUnstructuredCR(apiVersion, kind, name string, labels map
 			},
 		},
 	}
-	if labels != nil {
-		obj.SetLabels(labels)
-	}
-	return obj
 }
 
 func TestListCRDs(t *testing.T) {
@@ -142,9 +134,6 @@ func TestListCRs(t *testing.T) {
 			namespace: &corev1.Namespace{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-hc-ns",
-					Labels: map[string]string{
-						clusterIDLabelKey: "cluster-123",
-					},
 				},
 			},
 			crds: []*apiextensionsv1.CustomResourceDefinition{
@@ -165,8 +154,8 @@ func TestListCRs(t *testing.T) {
 				},
 			},
 			crs: []*unstructured.Unstructured{
-				createUnstructuredCR("hypershift.openshift.io/v1beta1", "HostedCluster", "my-hc", "test-hc-ns", nil),
-				createUnstructuredCR("hypershift.openshift.io/v1beta1", "HostedCluster", "another-hc", "test-hc-ns", nil),
+				createUnstructuredCR("hypershift.openshift.io/v1beta1", "HostedCluster", "my-hc", "test-hc-ns"),
+				createUnstructuredCR("hypershift.openshift.io/v1beta1", "HostedCluster", "another-hc", "test-hc-ns"),
 			},
 			hostedClusterNamespace: "test-hc-ns",
 			expectedCRListCount:    1,
@@ -177,9 +166,6 @@ func TestListCRs(t *testing.T) {
 			namespace: &corev1.Namespace{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-hc-ns",
-					Labels: map[string]string{
-						clusterIDLabelKey: "cluster-123",
-					},
 				},
 			},
 			crds: []*apiextensionsv1.CustomResourceDefinition{
@@ -200,8 +186,8 @@ func TestListCRs(t *testing.T) {
 				},
 			},
 			crs: []*unstructured.Unstructured{
-				createUnstructuredCR("hypershift.openshift.io/v1beta1", "HostedCluster", "my-hc", "test-hc-ns", nil),
-				createUnstructuredCR("hypershift.openshift.io/v1beta1", "HostedCluster", "other-hc", "other-ns", nil),
+				createUnstructuredCR("hypershift.openshift.io/v1beta1", "HostedCluster", "my-hc", "test-hc-ns"),
+				createUnstructuredCR("hypershift.openshift.io/v1beta1", "HostedCluster", "other-hc", "other-ns"),
 			},
 			hostedClusterNamespace: "test-hc-ns",
 			expectedCRListCount:    1,
@@ -212,9 +198,6 @@ func TestListCRs(t *testing.T) {
 			namespace: &corev1.Namespace{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-hc-ns",
-					Labels: map[string]string{
-						clusterIDLabelKey: "cluster-123",
-					},
 				},
 			},
 			crds: []*apiextensionsv1.CustomResourceDefinition{
@@ -235,24 +218,15 @@ func TestListCRs(t *testing.T) {
 				},
 			},
 			crs: []*unstructured.Unstructured{
-				createClusterScopedUnstructuredCR("example.com/v1", "ClusterWide", "my-clusterwide", nil),
+				createClusterScopedUnstructuredCR("example.com/v1", "ClusterWide", "my-clusterwide"),
 			},
 			hostedClusterNamespace: "test-hc-ns",
 			expectedCRListCount:    0,
 			expectedTotalCRs:       0,
 		},
 		{
-			name: "returns error when namespace missing cluster ID label",
-			namespace: &corev1.Namespace{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:   "test-hc-ns",
-					Labels: map[string]string{},
-				},
-			},
-			crds:                   []*apiextensionsv1.CustomResourceDefinition{},
-			crs:                    []*unstructured.Unstructured{},
-			hostedClusterNamespace: "test-hc-ns",
-			expectedError:          "namespace test-hc-ns missing label api.openshift.com/id",
+			name:          "requires a target namespace",
+			expectedError: "hosted cluster namespace is required",
 		},
 		{
 			name:                   "returns error when namespace does not exist",
@@ -267,9 +241,6 @@ func TestListCRs(t *testing.T) {
 			namespace: &corev1.Namespace{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-hc-ns",
-					Labels: map[string]string{
-						clusterIDLabelKey: "cluster-123",
-					},
 				},
 			},
 			crds:                   []*apiextensionsv1.CustomResourceDefinition{},
@@ -283,9 +254,6 @@ func TestListCRs(t *testing.T) {
 			namespace: &corev1.Namespace{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-hc-ns",
-					Labels: map[string]string{
-						clusterIDLabelKey: "cluster-123",
-					},
 				},
 			},
 			crds: []*apiextensionsv1.CustomResourceDefinition{
@@ -315,9 +283,6 @@ func TestListCRs(t *testing.T) {
 			namespace: &corev1.Namespace{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-hc-ns",
-					Labels: map[string]string{
-						clusterIDLabelKey: "cluster-123",
-					},
 				},
 			},
 			crds: []*apiextensionsv1.CustomResourceDefinition{
@@ -353,49 +318,13 @@ func TestListCRs(t *testing.T) {
 				},
 			},
 			crs: []*unstructured.Unstructured{
-				createUnstructuredCR("hypershift.openshift.io/v1beta1", "HostedCluster", "my-hc", "test-hc-ns", nil),
-				createUnstructuredCR("hypershift.openshift.io/v1beta1", "NodePool", "my-nodepool-1", "test-hc-ns", nil),
-				createUnstructuredCR("hypershift.openshift.io/v1beta1", "NodePool", "my-nodepool-2", "test-hc-ns", nil),
+				createUnstructuredCR("hypershift.openshift.io/v1beta1", "HostedCluster", "my-hc", "test-hc-ns"),
+				createUnstructuredCR("hypershift.openshift.io/v1beta1", "NodePool", "my-nodepool-1", "test-hc-ns"),
+				createUnstructuredCR("hypershift.openshift.io/v1beta1", "NodePool", "my-nodepool-2", "test-hc-ns"),
 			},
 			hostedClusterNamespace: "test-hc-ns",
 			expectedCRListCount:    2,
 			expectedTotalCRs:       3,
-		},
-		{
-			name: "fetches ManifestWork CRs from local-cluster namespace with cluster ID label",
-			namespace: &corev1.Namespace{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "test-hc-ns",
-					Labels: map[string]string{
-						clusterIDLabelKey: "cluster-123",
-					},
-				},
-			},
-			crds: []*apiextensionsv1.CustomResourceDefinition{
-				{
-					ObjectMeta: metav1.ObjectMeta{Name: ManifestWorkCRD},
-					Spec: apiextensionsv1.CustomResourceDefinitionSpec{
-						Group: "work.open-cluster-management.io",
-						Names: apiextensionsv1.CustomResourceDefinitionNames{
-							Kind:     "ManifestWork",
-							ListKind: "ManifestWorkList",
-							Plural:   "manifestworks",
-						},
-						Scope: apiextensionsv1.NamespaceScoped,
-						Versions: []apiextensionsv1.CustomResourceDefinitionVersion{
-							{Name: "v1", Storage: true, Served: true},
-						},
-					},
-				},
-			},
-			crs: []*unstructured.Unstructured{
-				createUnstructuredCR("work.open-cluster-management.io/v1", "ManifestWork", "mw-1", "local-cluster", map[string]string{clusterIDLabelKey: "cluster-123"}),
-				createUnstructuredCR("work.open-cluster-management.io/v1", "ManifestWork", "mw-2", "local-cluster", map[string]string{clusterIDLabelKey: "cluster-123"}),
-				createUnstructuredCR("work.open-cluster-management.io/v1", "ManifestWork", "mw-other", "local-cluster", map[string]string{clusterIDLabelKey: "other-cluster"}),
-			},
-			hostedClusterNamespace: "test-hc-ns",
-			expectedCRListCount:    1,
-			expectedTotalCRs:       2,
 		},
 	}
 
@@ -465,9 +394,6 @@ func TestListCRs_CRDWithoutStorageVersion(t *testing.T) {
 	namespace := &corev1.Namespace{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "test-hc-ns",
-			Labels: map[string]string{
-				clusterIDLabelKey: "cluster-123",
-			},
 		},
 	}
 
@@ -515,9 +441,6 @@ func TestStreamCRs(t *testing.T) {
 			namespace: &corev1.Namespace{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-hc-ns",
-					Labels: map[string]string{
-						clusterIDLabelKey: "cluster-123",
-					},
 				},
 			},
 			crds: []*apiextensionsv1.CustomResourceDefinition{
@@ -553,26 +476,18 @@ func TestStreamCRs(t *testing.T) {
 				},
 			},
 			crs: []*unstructured.Unstructured{
-				createUnstructuredCR("hypershift.openshift.io/v1beta1", "HostedCluster", "my-hc", "test-hc-ns", nil),
-				createUnstructuredCR("hypershift.openshift.io/v1beta1", "NodePool", "my-nodepool-1", "test-hc-ns", nil),
-				createUnstructuredCR("hypershift.openshift.io/v1beta1", "NodePool", "my-nodepool-2", "test-hc-ns", nil),
+				createUnstructuredCR("hypershift.openshift.io/v1beta1", "HostedCluster", "other-hc", "other-ns"),
+				createUnstructuredCR("hypershift.openshift.io/v1beta1", "HostedCluster", "my-hc", "test-hc-ns"),
+				createUnstructuredCR("hypershift.openshift.io/v1beta1", "NodePool", "my-nodepool-1", "test-hc-ns"),
+				createUnstructuredCR("hypershift.openshift.io/v1beta1", "NodePool", "my-nodepool-2", "test-hc-ns"),
 			},
 			hostedClusterNamespace: "test-hc-ns",
 			expectedCRListCount:    2,
 			expectedTotalCRs:       3,
 		},
 		{
-			name: "returns error when namespace missing cluster ID label",
-			namespace: &corev1.Namespace{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:   "test-hc-ns",
-					Labels: map[string]string{},
-				},
-			},
-			crds:                   []*apiextensionsv1.CustomResourceDefinition{},
-			crs:                    []*unstructured.Unstructured{},
-			hostedClusterNamespace: "test-hc-ns",
-			expectedError:          "namespace test-hc-ns missing label api.openshift.com/id",
+			name:          "requires a target namespace",
+			expectedError: "hosted cluster namespace is required",
 		},
 	}
 

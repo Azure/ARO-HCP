@@ -1791,7 +1791,7 @@ sessiongate's [data-plane launch](../../sessiongate/cmd/options.go#L337) and
 | `node-health` | [NewController](../../mgmt-agent/pkg/controller/nodehealth/controller.go#L75) · [Run](../../mgmt-agent/pkg/controller/nodehealth/controller.go#L226)<br>[syncHandler](../../mgmt-agent/pkg/controller/nodehealth/controller.go#L355) | [Construction](../../mgmt-agent/cmd/options.go#L261) · [Launch](../../mgmt-agent/cmd/options.go#L605) |
 | `PodWatcher` | [NewPodWatcher](../../mgmt-agent/pkg/controller/podwatcher.go#L35) · [Run](../../mgmt-agent/pkg/controller/podwatcher.go#L80) | [Construction](../../mgmt-agent/cmd/options.go#L221) · [Launch](../../mgmt-agent/cmd/options.go#L651) |
 | `RepositoryCleanup` | [NewController](../../mgmt-agent/pkg/controller/repositorycleanup/controller.go#L72) · [Run](../../mgmt-agent/pkg/controller/repositorycleanup/controller.go#L296)<br>[reconcile](../../mgmt-agent/pkg/controller/repositorycleanup/controller.go#L583) | [Construction](../../mgmt-agent/cmd/options.go#L323) · [Launch](../../mgmt-agent/cmd/options.go#L673) |
-| `ResourceWatcher` | [NewResourceWatcher](../../mgmt-agent/pkg/controller/resourcewatcher.go#L87) · [Run](../../mgmt-agent/pkg/controller/resourcewatcher.go#L100) | [Construction](../../mgmt-agent/cmd/options.go#L218) · [Launch](../../mgmt-agent/cmd/options.go#L612) |
+| `ResourceWatcher` | [NewResourceWatcher](../../mgmt-agent/pkg/controller/resourcewatcher.go#L85) · [Run](../../mgmt-agent/pkg/controller/resourcewatcher.go#L98) | [Construction](../../mgmt-agent/cmd/options.go#L218) · [Launch](../../mgmt-agent/cmd/options.go#L612) |
 | `snapshot-pvc-finalizer-cleanup` | [NewSnapshotPVCFinalizerCleanupController](../../mgmt-agent/pkg/controller/snapshotpvcfinalizercleanup/controller.go#L78) · [Run](../../mgmt-agent/pkg/controller/snapshotpvcfinalizercleanup/controller.go#L161)<br>[syncHandler](../../mgmt-agent/pkg/controller/snapshotpvcfinalizercleanup/controller.go#L227) | [Construction](../../mgmt-agent/cmd/options.go#L333) · [Launch](../../mgmt-agent/cmd/options.go#L680) |
 | `DataplaneController` | [NewDataplaneController](../../sessiongate/pkg/controller/dataplanecontroller.go#L49) · [Run](../../sessiongate/pkg/controller/dataplanecontroller.go#L93) | [Construction](../../sessiongate/cmd/options.go#L230) · [Launch](../../sessiongate/cmd/options.go#L337) |
 | `SessionControlPlaneController` | [NewSessionController](../../sessiongate/pkg/controller/sessioncontroller.go#L87) · [Run](../../sessiongate/pkg/controller/sessioncontroller.go#L172) | [Construction](../../sessiongate/cmd/options.go#L215) · [Launch](../../sessiongate/cmd/options.go#L363) |
@@ -4787,7 +4787,7 @@ The [ingress suppression contract](#ingress-certificate-selection-and-legacy-wir
 separates backend desire filtering from external HCCO guest mutations.
 The [deployment topology](../../topology.yaml) omits ACM/MCE, the Maestro agent and the Maestro server.
 [Fleet registration](../../fleet/registration/pipeline.yaml) runs independently of ACM policy deployment.
-The resource watcher observes the Maestro work API. Fleet combines the Cluster Service
+Fleet combines the Cluster Service
 registration and shared ingress conditions when both are present. If either is
 missing, Fleet preserves the existing Ready condition.
 Desire suppression alone does not prove guest certificate delivery,
