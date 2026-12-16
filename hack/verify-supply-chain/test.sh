@@ -185,6 +185,25 @@ main() {
     repo=$(mktemp -d)
     expect "non-repo -> exit 2" "$repo" 2
 
+    # Regression: invoked from a subdirectory with no argument, the scan
+    # must still cover the whole tree -- git ls-files narrows to the current
+    # directory's subtree -- and must not misreport live allowlist entries
+    # as stale because it cannot see them.
+    repo=$(new_repo)
+    add_all_approved "$repo"
+    add_file "$repo" .claude/settings.json
+    mkdir -p "$repo/subdir"
+    commit "$repo"
+    out=$(cd "$repo/subdir" && "$checker" 2>&1)
+    code=$?
+    if ((code != 1)) || [[ $out != *"unlisted-config"* ]] || [[ $out == *stale-allowlist-entry* ]]; then
+        echo "FAIL: subdir invocation does not scan the whole tree" >&2
+        echo "$out" | sed 's/^/    /' >&2
+        fails=$((fails + 1))
+    else
+        echo "ok: subdir invocation scans the whole tree"
+    fi
+
     if ((fails > 0)); then
         echo "$fails failure(s)" >&2
         exit 1

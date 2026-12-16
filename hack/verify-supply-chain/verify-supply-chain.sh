@@ -224,13 +224,22 @@ report() {
 }
 
 main() {
-    local root=${1:-.}
-    if ! cd "$root" 2>/dev/null; then
-        echo "internal error: cannot enter repository root $root" >&2
+    local start=${1:-.}
+    if ! cd "$start" 2>/dev/null; then
+        echo "internal error: cannot enter $start" >&2
         exit 2
     fi
-    if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-        echo "internal error: $root is not a git working tree" >&2
+    # Always scan from the repository root: git ls-files lists only the
+    # current directory's subtree, so a run from a subdirectory would
+    # silently narrow the scan and misreport live allowlist entries as
+    # stale, telling the developer to delete them.
+    local root
+    root=$(git rev-parse --show-toplevel 2>/dev/null) || {
+        echo "internal error: $start is not inside a git working tree" >&2
+        exit 2
+    }
+    if ! cd "$root" 2>/dev/null; then
+        echo "internal error: cannot enter repository root $root" >&2
         exit 2
     fi
     findings=()
