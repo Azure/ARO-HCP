@@ -248,6 +248,26 @@ Azure resources cannot move to another region in place. When overriding
 are enabled. Migrate images and consumers to the new registries before removing
 the old ones.
 
+### Renaming a Global ACR
+
+When changing an `acr.*.name`, set `acr.*.previousName` to the old name in the
+same change. The old registry must be in the same resource group as the new one.
+While `previousName` is set, the service and management clusters keep pull access
+to the old registry, and Cluster Service and the backend keep token management on
+the old OCP registry, so workloads that still reference the old registry keep
+working until they move to the new one.
+
+Setting `previousName` also changes the parameters of the service and management
+cluster deployments, so incremental rollouts run them again and grant access to the
+new registry. Without it, incremental rollouts skip those deployments, because the
+registry IDs reach them only as outputs of the global deployment, and workloads
+move to a registry their clusters cannot pull from.
+
+Once nothing uses the old registry, clear `previousName`. The next cluster
+deployments remove the access to the old registry. Clear it before deleting the
+old registry, because the cluster deployments fail if a registry named in
+`previousName` does not exist.
+
 ## Schema
 
 The structure of the configuration is strictly defined by a [JSON schema](https://json-schema.org/) to ensure correctness, enforce required fields, and enable validation. This schema is maintained in [config.schema.json](../config/config.schema.json) and dictates the format of the YAML configuration, including supported properties, nested structures, and allowed values.

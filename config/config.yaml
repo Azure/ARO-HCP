@@ -105,9 +105,13 @@ defaults:
   acr:
     # Home region of the global ACRs. Empty uses global.region. An existing
     # registry's home region cannot change, so an override needs new ACR names.
+    # When renaming a registry, set its previousName to the old name so the
+    # service and management clusters keep access to the old registry until
+    # nothing uses it (see docs/configuration.md).
     location: ""
     svc:
       name: 'arohcpsvc{{ .ctx.environment }}' # [globally-unique]
+      previousName: ""
       zoneRedundantMode: Enabled
       untaggedImagesRetention:
         enabled: true
@@ -118,6 +122,7 @@ defaults:
       replicationState: true
     ocp:
       name: 'arohcpocp{{ .ctx.environment }}' # [globally-unique]
+      previousName: ""
       zoneRedundantMode: Enabled
       untaggedImagesRetention:
         enabled: true
@@ -151,6 +156,7 @@ defaults:
     # quay pull secret (quay-priv-username/quay-priv-password in the global KV).
     ocpControlPlaneEmbargo:
       name: 'arohcpocpcontrolplaneembargo{{ .ctx.environment }}' # [globally-unique]
+      previousName: ""
       zoneRedundantMode: Enabled
       untaggedImagesRetention:
         enabled: true
