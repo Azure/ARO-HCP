@@ -210,8 +210,8 @@ waiting for an announced second-stage dispatch. It refuses an absent or not-gree
 `ci/pipeline-gate`, any failing or missing required check, any active hold (label or
 comment replay), an unannounced head, a head whose scheduling controller did not
 announce the still-pending jobs for this head after the head's last transition (force-push to this head if recorded, else
-its commit time), any announced job whose run already started, which blocks the non-job-scoped
-`/pipeline required`, and a head whose request was already recorded.
+its commit time), any announced job whose latest status or check shows its run already started, which blocks the
+non-job-scoped `/pipeline required`, and a head whose request was already recorded.
 A zero `--number` covers every open
 owned proposal in the requested kind scope. GH_TOKEN authorizes the comment;
 CI_TOKEN authorizes check and status reads.
