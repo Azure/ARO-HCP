@@ -6858,46 +6858,6 @@
             value: 0
         unsupported: ""
 - source: dev-infrastructure/modules/metrics/rules/generatedKustoOnlyServicePrometheusAlertingRules.bicep
-  group: svc-rp-user-journey-cluster-upgrade-monitor-rules
-  alert: userJourneyClusterUpgradeStuckInDesired
-  occurrence: 1
-  input: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
-  uses:
-    - backend_cluster_provision_state
-    - hosted_control_plane_upgrade:duration_in_desired:seconds
-  plan:
-    expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
-    conditions:
-      - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
-        path: root/unless:left
-        queries:
-          - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
-            role: signal
-        thresholds:
-          - operator: '>'
-            value: 1200
-        unsupported: ""
-- source: dev-infrastructure/modules/metrics/rules/generatedKustoOnlyServicePrometheusAlertingRules.bicep
-  group: svc-rp-user-journey-cluster-upgrade-monitor-rules
-  alert: userJourneyClusterUpgradeStuckInProgress
-  occurrence: 1
-  input: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
-  uses:
-    - backend_cluster_provision_state
-    - hosted_control_plane_upgrade:duration_in_progress:seconds
-  plan:
-    expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
-    conditions:
-      - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
-        path: root/unless:left
-        queries:
-          - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
-            role: signal
-        thresholds:
-          - operator: '>'
-            value: 1800
-        unsupported: ""
-- source: dev-infrastructure/modules/metrics/rules/generatedKustoOnlyServicePrometheusAlertingRules.bicep
   group: svc-service-memory-resources-rules
   alert: ServiceCPUDrift
   occurrence: 1
@@ -6974,6 +6934,46 @@
         thresholds:
           - operator: '>'
             value: 2
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedKustoOnlyServicePrometheusAlertingRules.bicep
+  group: svc-user-journey-cluster-upgrade-monitor-rules
+  alert: userJourneyClusterUpgradeStuckInDesired
+  occurrence: 1
+  input: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
+  uses:
+    - backend_cluster_provision_state
+    - hosted_control_plane_upgrade:duration_in_desired:seconds
+  plan:
+    expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
+    conditions:
+      - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
+        path: root/unless:left
+        queries:
+          - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 1200
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedKustoOnlyServicePrometheusAlertingRules.bicep
+  group: svc-user-journey-cluster-upgrade-monitor-rules
+  alert: userJourneyClusterUpgradeStuckInProgress
+  occurrence: 1
+  input: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
+  uses:
+    - backend_cluster_provision_state
+    - hosted_control_plane_upgrade:duration_in_progress:seconds
+  plan:
+    expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
+    conditions:
+      - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
+        path: root/unless:left
+        queries:
+          - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 1800
         unsupported: ""
 - source: dev-infrastructure/modules/metrics/rules/generatedMsftPrometheusAlertingRules.bicep
   group: msft-kubernetes-apps
@@ -18992,7 +18992,7 @@
     - kube_deployment_status_replicas_available
     - swift_router_replicas:configured
 - source: observability/alerts/userJourneyClusterUpgradeMonitor-prometheusRule.yaml
-  group: rp-user-journey-cluster-upgrade-monitor-rules
+  group: user-journey-cluster-upgrade-monitor-rules
   alert: userJourneyClusterUpgradeStuckInDesired
   occurrence: 1
   input: |
@@ -19018,7 +19018,7 @@
             value: 1200
         unsupported: ""
 - source: observability/alerts/userJourneyClusterUpgradeMonitor-prometheusRule.yaml
-  group: rp-user-journey-cluster-upgrade-monitor-rules
+  group: user-journey-cluster-upgrade-monitor-rules
   alert: userJourneyClusterUpgradeStuckInProgress
   occurrence: 1
   input: |

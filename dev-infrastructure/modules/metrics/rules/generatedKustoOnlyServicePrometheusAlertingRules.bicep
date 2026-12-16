@@ -1883,8 +1883,8 @@ Investigate for potential memory leaks or increased workload.
   }
 }
 
-resource svcRpUserJourneyClusterUpgradeMonitorRules 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
-  name: 'svc-rp-user-journey-cluster-upgrade-monitor-rules'
+resource svcUserJourneyClusterUpgradeMonitorRules 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
+  name: 'svc-user-journey-cluster-upgrade-monitor-rules'
   location: location
   properties: {
     interval: 'PT1M'
