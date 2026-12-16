@@ -470,6 +470,10 @@
   },
   "coreapi/types_operation.go": {
     "Operation": {
+      "BillingDocumentID": [
+        "Frontend DELETE Cluster",
+        "Frontend PUT Subscription (Deleted state cascade)"
+      ],
       "SystemAdminCredentialRequest": [
         "Frontend POST requestAdminCredential",
         "backend systemadmincredentialcontrollers"
@@ -653,8 +657,9 @@
         "KubeAPIServerServingCertificateK8sResources"
       ],
       "EarliestRecheckTimesByController": [
-        "DataPlaneOIDCFederation",
-        "FetchDataPlaneOperatorsManagedIdentitiesInfoController",
+        "DataPlaneWorkloadIdentityOIDCFederationController",
+        "EnsureManagedResourceGroup",
+        "FetchDataPlaneOperatorsManagedIdentitiesInfo",
         "FetchMSIIdentitiesInfo",
         "FetchManagedIdentitiesInfo",
         "IdentityRoleAssignments"
@@ -754,6 +759,7 @@
       "Validations": [
         "NodePoolValidationAzureNodePoolAvailabilityZoneValidation",
         "NodePoolValidationAzureNodePoolDiskEncryptionSetPermissionsValidation",
+        "NodePoolValidationAzureNodePoolDiskEncryptionSetValidation",
         "NodePoolValidationAzureNodePoolEncryptionAtHostValidation",
         "NodePoolValidationAzureNodePoolNSGBasedRequiredConnectivityValidation",
         "NodePoolValidationAzureNodePoolPremiumOSDiskValidation",
