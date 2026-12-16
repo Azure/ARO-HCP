@@ -1510,6 +1510,20 @@ func TestPipelineDispatchRefusesStartedAnnouncedJob(t *testing.T) {
 	}
 }
 
+// TestPipelineDispatchRefusesCanonicalRunUnderAnotherContext keeps current run evidence when the
+// announced context is a URL-less placeholder but another context links to the announced job.
+func TestPipelineDispatchRefusesCanonicalRunUnderAnotherContext(t *testing.T) {
+	s := pipelineFixture()
+	s.snapshot.Statuses = append(s.snapshot.Statuses, github.Status{
+		ID: 4, Context: "ci/prow/legacy-e2e-parallel", State: "pending", CreatedAt: stamp,
+		TargetURL: "https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/Azure_ARO-HCP/42/pull-ci-Azure-ARO-HCP-main-e2e-parallel/2131409804252418048",
+	})
+	result, err := pipelineClient(t, s).PipelineDispatch(context.Background(), pipelineRequestFn())
+	if err != nil || result.Receipt.Outcome == "requested" || s.writes != 0 {
+		t.Fatalf("canonical run under another context was ignored: result=%+v err=%v writes=%d", result, err, s.writes)
+	}
+}
+
 // TestPipelineDispatchUsesLatestStatusPerContext covers a started run that the scheduler later reset to
 // a URL-less pending placeholder, as happens when a run ends without posting a terminal status.
 func TestPipelineDispatchUsesLatestStatusPerContext(t *testing.T) {

@@ -322,8 +322,8 @@ func announcedJobContext(job string) string {
 }
 
 // hasRunForAnnouncedJob detects started checks and canonical runs for the proposal's repository and base.
-// Status evidence is judged only from the newest status per context: an older run URL that the scheduler
-// already superseded with a fresh, URL-less pending placeholder must not block dispatch forever.
+// Run URLs come from the newest status per context, so a URL that one context has already superseded no
+// longer blocks dispatch, while a run reported under any other current context still does.
 func hasRunForAnnouncedJob(snapshot github.Snapshot, latest map[string]github.Status, job string) bool {
 	context := announcedJobContext(job)
 	jobName := "pull-ci-" + strings.ReplaceAll(snapshot.Pull.BaseRepo, "/", "-") + "-" + strings.ReplaceAll(snapshot.Pull.BaseRef, "/", "-") + "-" + job
@@ -335,15 +335,11 @@ func hasRunForAnnouncedJob(snapshot github.Snapshot, latest map[string]github.St
 			return true
 		}
 	}
+	for _, status := range latest {
+		if match := prowRun.FindStringSubmatch(status.TargetURL); match != nil && strings.EqualFold(match[3], jobName) {
+			return true
+		}
+	}
 	status, ok := latest[strings.ToLower(context)]
-	if !ok {
-		return false
-	}
-	if status.State == "success" {
-		return true
-	}
-	if match := prowRun.FindStringSubmatch(status.TargetURL); match != nil && strings.EqualFold(match[3], jobName) {
-		return true
-	}
-	return false
+	return ok && status.State == "success"
 }
