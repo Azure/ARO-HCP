@@ -7707,6 +7707,9 @@
   alert: userJourneyBackupDeletionQueueBacklog
   occurrence: 1
   input: count by (cluster, region) (group by (cluster, name, namespace, region) (veleroDeleteBackupRequest_info) unless on (cluster, name, namespace) group by (cluster, name, namespace, region) (veleroDeleteBackupRequest_phase{phase!="New"} == 1)) > 300
+  uses:
+    - veleroDeleteBackupRequest_info
+    - veleroDeleteBackupRequest_phase
   plan:
     expression: count by (cluster, region) (group by (cluster, name, namespace, region) (veleroDeleteBackupRequest_info) unless on (cluster, name, namespace) group by (cluster, name, namespace, region) (veleroDeleteBackupRequest_phase{phase!="New"} == 1)) > 300
     conditions:
@@ -7724,6 +7727,8 @@
   alert: userJourneyBackupDeletionStuckInProgress
   occurrence: 1
   input: max by (cluster, name, namespace, region) (veleroDeleteBackupRequest_phase{phase="InProgress"} == 1)
+  uses:
+    - veleroDeleteBackupRequest_phase
   plan:
     expression: max by (cluster, name, namespace, region) (veleroDeleteBackupRequest_phase{phase="InProgress"} == 1)
     conditions:
@@ -7739,6 +7744,8 @@
   alert: userJourneyBackupNonTerminalBacklog
   occurrence: 1
   input: count by (cluster, region) (group by (cluster, name, namespace, region) (veleroBackup_phase) unless on (cluster, name, namespace) group by (cluster, name, namespace, region) (veleroBackup_phase{phase=~"Completed|InProgress|New|Queued|ReadyToStart|Failed|PartiallyFailed|FailedValidation"} == 1)) > 100
+  uses:
+    - veleroBackup_phase
   plan:
     expression: count by (cluster, region) (group by (cluster, name, namespace, region) (veleroBackup_phase) unless on (cluster, name, namespace) group by (cluster, name, namespace, region) (veleroBackup_phase{phase=~"Completed|InProgress|New|Queued|ReadyToStart|Failed|PartiallyFailed|FailedValidation"} == 1)) > 100
     conditions:
@@ -7756,6 +7763,9 @@
   alert: userJourneyBackupQueueBacklog
   occurrence: 1
   input: count by (cluster, region) (group by (cluster, name, namespace, region) (veleroBackup_info) unless on (cluster, name, namespace) group by (cluster, name, namespace, region) (veleroBackup_phase{phase!~"New|Queued|ReadyToStart"} == 1)) > 300
+  uses:
+    - veleroBackup_info
+    - veleroBackup_phase
   plan:
     expression: count by (cluster, region) (group by (cluster, name, namespace, region) (veleroBackup_info) unless on (cluster, name, namespace) group by (cluster, name, namespace, region) (veleroBackup_phase{phase!~"New|Queued|ReadyToStart"} == 1)) > 300
     conditions:
@@ -13209,6 +13219,9 @@
       unless on (cluster, name, namespace)
       group by (cluster, name, namespace) (veleroDeleteBackupRequest_phase{phase!="New"} == 1)
     ) > 300
+  uses:
+    - veleroDeleteBackupRequest_info
+    - veleroDeleteBackupRequest_phase
   plan:
     expression: count by (cluster) (group by (cluster, name, namespace) (veleroDeleteBackupRequest_info) unless on (cluster, name, namespace) group by (cluster, name, namespace) (veleroDeleteBackupRequest_phase{phase!="New"} == 1)) > 300
     conditions:
@@ -13227,6 +13240,8 @@
   occurrence: 1
   input: |
     max by (cluster, name, namespace) (veleroDeleteBackupRequest_phase{phase="InProgress"} == 1)
+  uses:
+    - veleroDeleteBackupRequest_phase
   plan:
     expression: max by (cluster, name, namespace) (veleroDeleteBackupRequest_phase{phase="InProgress"} == 1)
     conditions:
@@ -13247,6 +13262,8 @@
       unless on (cluster, name, namespace)
       group by (cluster, name, namespace) (veleroBackup_phase{phase=~"Completed|InProgress|New|Queued|ReadyToStart|Failed|PartiallyFailed|FailedValidation"} == 1)
     ) > 100
+  uses:
+    - veleroBackup_phase
   plan:
     expression: count by (cluster) (group by (cluster, name, namespace) (veleroBackup_phase) unless on (cluster, name, namespace) group by (cluster, name, namespace) (veleroBackup_phase{phase=~"Completed|InProgress|New|Queued|ReadyToStart|Failed|PartiallyFailed|FailedValidation"} == 1)) > 100
     conditions:
@@ -13269,6 +13286,9 @@
       unless on (cluster, name, namespace)
       group by (cluster, name, namespace) (veleroBackup_phase{phase!~"New|Queued|ReadyToStart"} == 1)
     ) > 300
+  uses:
+    - veleroBackup_info
+    - veleroBackup_phase
   plan:
     expression: count by (cluster) (group by (cluster, name, namespace) (veleroBackup_info) unless on (cluster, name, namespace) group by (cluster, name, namespace) (veleroBackup_phase{phase!~"New|Queued|ReadyToStart"} == 1)) > 300
     conditions:
