@@ -151,13 +151,16 @@ func computeRolloutStatusCounts(serviceProviderClusters []*coreapi.ServiceProvid
 }
 
 // foldBridgingClustersIntoBest attributes EUS bridge-owned clusters to the destination channel's best
-// version. A cluster still walking the bridge to this channel's minor carries a transient desired version
-// (e.g. 4.20.49 while bridging to 4.22) that computeRolloutStatusCounts would bucket away from the best
-// version the failure budget checks, so a stalled bridge would never trip the destination budget. From
-// the destination rollout's perspective such a cluster desires best, has not achieved it, and is failed
-// when its current step has stalled past the max upgrade duration for that step's minor. The bridging
-// clusters are the accounting membership minus the assignable membership (see
-// filterServiceProviderClustersForChannel). It mutates counts in place.
+// version for the failure budget. A cluster still walking the bridge to this channel's minor carries a
+// transient desired version (e.g. 4.20.49 while bridging to 4.22) that computeRolloutStatusCounts would
+// bucket away from the best version the failure budget checks, so a stalled bridge would never trip the
+// destination budget. Each bridging cluster's target is the destination best, so it belongs in the
+// budget's denominator (Desired[best]); it is a failure at best only when a bridge step is in flight and
+// has stalled past that step's minor max upgrade duration. The budget's numerator and denominator are the
+// only buckets folded: Mismatched/Achieved are left to settled members so bridging clusters do not perturb
+// the canary/rolling pacing of unrelated z-stream assignments. The bridging clusters are the accounting
+// membership minus the assignable membership (see filterServiceProviderClustersForChannel). It mutates
+// counts in place.
 func foldBridgingClustersIntoBest(counts rolloutCounts, bridging []*coreapi.ServiceProviderCluster, best *semver.Version, config RolloutConfig, now time.Time) {
 	if best == nil {
 		return
@@ -165,9 +168,16 @@ func foldBridgingClustersIntoBest(counts rolloutCounts, bridging []*coreapi.Serv
 	key := best.String()
 	for _, serviceProviderCluster := range bridging {
 		counts.Desired[key]++
-		counts.Mismatched[key]++
 		desired := serviceProviderCluster.Spec.ControlPlaneVersion.DesiredVersion
 		if desired == nil {
+			continue
+		}
+		// Only an in-flight step can be stalled. A cluster still sitting on a completed version it has
+		// already achieved (e.g. a fresh 4.20 -> 4.22 request whose desired is still the completed 4.20.z
+		// before the first bridge hop is assigned) carries the timestamp of that earlier completed
+		// assignment and has not started a hop, so it is not failing.
+		achievedEntry := earliestActiveVersionEntry(serviceProviderCluster.Status.ControlPlaneVersion.ActiveVersions)
+		if achievedEntry != nil && achievedEntry.Version.EQ(*desired) {
 			continue
 		}
 		maxDur := config.MaxUpgradeDurationForMinor(minorString(*desired))
