@@ -1062,12 +1062,18 @@ func shouldExecuteStep(step types.Step, runCount int) bool {
 	return runCount < step.AutomatedRetries().MaximumRetryCount
 }
 
+// shouldRetryError matches ErrorContainsAny case-insensitively, per the field's documented
+// contract. The repo's rules mix casings for the same Azure failure class ("500 Internal
+// Server Error" in admin/backend/cluster-service, "Internal server error" in opstool,
+// geography and monitoring), so case-sensitive matching silently drops the other casing —
+// the same inertness logStepNotRetried exists to surface.
 func shouldRetryError(step types.Step, err error) bool {
 	if step.AutomatedRetries() == nil || err == nil {
 		return false
 	}
+	errText := strings.ToLower(err.Error())
 	for _, retry := range step.AutomatedRetries().ErrorContainsAny {
-		if strings.Contains(err.Error(), retry) {
+		if strings.Contains(errText, strings.ToLower(retry)) {
 			return true
 		}
 	}

@@ -1344,6 +1344,30 @@ func TestShouldRetryError(t *testing.T) {
 			expected: false,
 		},
 		{
+			name: "matches case-insensitively per the documented contract",
+			step: &types.ShellStep{
+				StepMeta: types.StepMeta{
+					AutomatedRetry: &types.AutomatedRetry{
+						ErrorContainsAny: []string{"500 Internal Server Error"},
+					},
+				},
+			},
+			err:      fmt.Errorf("500 Internal server error"),
+			expected: true,
+		},
+		{
+			name: "matches case-insensitively in the other direction",
+			step: &types.ShellStep{
+				StepMeta: types.StepMeta{
+					AutomatedRetry: &types.AutomatedRetry{
+						ErrorContainsAny: []string{"internal server error"},
+					},
+				},
+			},
+			err:      fmt.Errorf("500 Internal Server Error"),
+			expected: true,
+		},
+		{
 			name: "no retries",
 			step: &types.ShellStep{
 				StepMeta: types.StepMeta{
