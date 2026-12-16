@@ -101,11 +101,11 @@ func TestNativePublicationPrimaryNPMGraph(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			publisher := &NativePublisher{}
-			primary, err := nativeChanges(context.Background(), nil, test.manifest, before, after)
+			primary, err := nativeChanges(context.Background(), nil, test.manifest, before, after, false)
 			if err != nil {
 				t.Fatal(err)
 			}
-			locks, err := nativeChanges(context.Background(), nil, test.lock, oldLock, newLock)
+			locks, err := nativeChanges(context.Background(), nil, test.lock, oldLock, newLock, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -199,7 +199,7 @@ func TestNativePublicationLockOnlyIntent(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			intents, err := nativeChanges(context.Background(), nil, "package-lock.json", test.before, test.after)
+			intents, err := nativeChanges(context.Background(), nil, "package-lock.json", test.before, test.after, false)
 			if err != nil {
 				t.Fatal(err)
 			}
