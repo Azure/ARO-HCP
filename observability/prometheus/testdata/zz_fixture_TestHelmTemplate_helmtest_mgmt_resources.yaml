@@ -67683,6 +67683,17 @@ data:
           help: KubeAPIServer availability condition
           name: kubeapiserver_available
         - each:
+            gauge:
+              nilIsZero: true
+              path:
+              - metadata
+              - annotations
+              - hypershift.openshift.io/HasBeenAvailable=true
+            type: Gauge
+          help: 1 when HyperShift has marked the HostedCluster available at least once,
+            otherwise 0.
+          name: has_been_available
+        - each:
             stateSet:
               labelName: status
               list:
