@@ -1524,6 +1524,21 @@ func TestPipelineDispatchRefusesCanonicalRunUnderAnotherContext(t *testing.T) {
 	}
 }
 
+// TestPipelineDispatchIgnoresSupersededRunUnderAnotherContext covers the companion case where the
+// alternate context itself supersedes its canonical run URL with a URL-less pending placeholder.
+func TestPipelineDispatchIgnoresSupersededRunUnderAnotherContext(t *testing.T) {
+	s := pipelineFixture()
+	s.snapshot.Statuses = append(s.snapshot.Statuses,
+		github.Status{ID: 4, Context: "ci/prow/legacy-e2e-parallel", State: "pending", CreatedAt: "2026-11-19T11:00:00Z",
+			TargetURL: "https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/Azure_ARO-HCP/42/pull-ci-Azure-ARO-HCP-main-e2e-parallel/2131409804252418048"},
+		github.Status{ID: 5, Context: "ci/prow/legacy-e2e-parallel", State: "pending", CreatedAt: stamp},
+	)
+	result, err := pipelineClient(t, s).PipelineDispatch(context.Background(), pipelineRequestFn())
+	if err != nil || result.Receipt.Outcome != "requested" || s.writes != 1 {
+		t.Fatalf("superseded alternate-context run blocked dispatch: result=%+v err=%v writes=%d", result, err, s.writes)
+	}
+}
+
 // TestPipelineDispatchUsesLatestStatusPerContext covers a started run that the scheduler later reset to
 // a URL-less pending placeholder, as happens when a run ends without posting a terminal status.
 func TestPipelineDispatchUsesLatestStatusPerContext(t *testing.T) {
