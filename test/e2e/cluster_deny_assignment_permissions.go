@@ -303,17 +303,21 @@ var _ = Describe("Deny Assignment Permissions", func() {
 			diskResourceID := fmt.Sprintf("/subscriptions/%s/resourceGroups/%s/providers/Microsoft.Compute/disks/%s", subscriptionID, managedResourceGroupName, diskName)
 
 			By("writing a tag on the test disk (tags/write)")
-			_, err = tagsClient.CreateOrUpdateAtScope(ctx, diskResourceID, armresources.TagsResource{
+			// Use the framework helpers rather than calling the SDK directly: Azure Compute RP
+			// intermittently returns a transient 409 ProviderError (wrapping OperationNotAllowed)
+			// while a prior disk operation is still releasing its lock, while deny-assignment 403
+			// errors are still surfaced immediately.
+			_, err = framework.CreateOrUpdateTagsAtScope(ctx, tagsClient, diskResourceID, armresources.TagsResource{
 				Properties: &armresources.Tags{
 					Tags: map[string]*string{
 						"e2e-deny-test": to.Ptr("test-value"),
 					},
 				},
-			}, nil)
+			})
 			Expect(err).NotTo(HaveOccurred(), "failed to write tag on test disk in managed resource group %q", managedResourceGroupName)
 
 			By("deleting the tag from the test disk (tags/delete)")
-			_, err = tagsClient.DeleteAtScope(ctx, diskResourceID, nil)
+			err = framework.DeleteTagsAtScope(ctx, tagsClient, diskResourceID)
 			Expect(err).NotTo(HaveOccurred(), "failed to delete tag on test disk in managed resource group %q", managedResourceGroupName)
 
 			// roleAssignments/delete is intentionally not permitted (customers could remove
