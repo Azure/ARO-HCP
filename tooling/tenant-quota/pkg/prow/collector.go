@@ -79,12 +79,15 @@ var (
 )
 
 type runMetrics struct {
-	jobName      string
-	jobType      string
-	buildID      string
-	result       string
-	url          string
+	jobName string
+	jobType string
+	buildID string
+	result  string
+	url     string
+	// duration is creation-to-completion (window histogram); execution is
+	// pod-start-to-completion (tracked duration gauge).
 	duration     float64
+	execution    float64
 	completionAt time.Time
 }
 
@@ -110,7 +113,78 @@ type trackedRun struct {
 	hasInfo bool
 	// failureReason is info's classified reason when it failed, empty when
 	// no classification is available.
-	failureReason string
+	failureReason       string
+	consecutiveFailures int
+}
+
+type activeRun struct {
+	jobName   string
+	jobType   string
+	startedAt time.Time
+}
+
+type failureStreak struct {
+	// runs holds the most recent success followed by every failure after it,
+	// carried across polls so Prow deleting runs, polls missing completed
+	// runs, and runs arriving late cannot lose or corrupt the count.
+	runs []runMetrics
+}
+
+func (s failureStreak) count() int {
+	if len(s.runs) == 0 {
+		return 0
+	}
+	if s.runs[0].result == "success" {
+		return len(s.runs) - 1
+	}
+	return len(s.runs)
+}
+
+// nextFailureStreak recomputes the streak from every run seen for the job,
+// merging the carried runs with the poll's, deduplicated by build ID and
+// ordered by completion. Late-arriving runs are reconciled in that order.
+func nextFailureStreak(prev failureStreak, runs []runMetrics) failureStreak {
+	merged := make(map[string]runMetrics, len(prev.runs)+len(runs))
+	for _, run := range prev.runs {
+		merged[run.buildID] = run
+	}
+	for _, run := range runs {
+		merged[run.buildID] = run
+	}
+	all := make([]runMetrics, 0, len(merged))
+	for _, run := range merged {
+		all = append(all, run)
+	}
+	slices.SortFunc(all, func(a, b runMetrics) int {
+		if runNewer(a, b) {
+			return 1
+		}
+		if runNewer(b, a) {
+			return -1
+		}
+		return 0
+	})
+	lastSuccess := -1
+	for i, run := range all {
+		if run.result == "success" {
+			lastSuccess = i
+		}
+	}
+	return failureStreak{runs: append([]runMetrics(nil), all[max(0, lastSuccess):]...)}
+}
+
+// isInFlight reports whether the run's pod has started and not finished.
+// Prow's startTime is job creation; pendingTime is the pod start, so a run
+// waiting for a pod is queued, not wedged.
+func isInFlight(job prowjobs.Job) bool {
+	return !job.Status.PendingTime.IsZero() && job.Status.CompletionTime.IsZero()
+}
+
+func podStart(job prowjobs.Job) time.Time {
+	if job.Status.PendingTime.IsZero() {
+		return job.Status.StartTime
+	}
+	return job.Status.PendingTime
 }
 
 // runNewer orders runs by completion time, then build ID.
@@ -153,6 +227,8 @@ type Collector struct {
 	trackedLastRunDesc        *prometheus.Desc
 	trackedLastCompletionDesc *prometheus.Desc
 	trackedLastDurationDesc   *prometheus.Desc
+	trackedStreakDesc         *prometheus.Desc
+	trackedActiveStartDesc    *prometheus.Desc
 
 	// reasons classifies tracked-job failures; nil when no results bucket is
 	// configured. The caches are only touched by the collection goroutine.
@@ -163,8 +239,10 @@ type Collector struct {
 	// they are published.
 	pendingReasons []runMetrics
 
-	mu      sync.RWMutex
-	tracked map[string]trackedRun
+	mu            sync.RWMutex
+	tracked       map[string]trackedRun
+	trackedActive map[string]activeRun
+	streaks       map[string]failureStreak
 	// missingTracked are tracked jobs already reported absent from the Prow
 	// response, so the warning fires once per absence rather than every poll.
 	missingTracked       sets.Set[string]
@@ -197,6 +275,8 @@ func NewCollector(cfg *config.Config, logger *slog.Logger, clients ...prowjobs.C
 		reasonMisses:   make(map[string]int),
 		missingTracked: sets.New[string](),
 		tracked:        make(map[string]trackedRun),
+		trackedActive:  make(map[string]activeRun),
+		streaks:        make(map[string]failureStreak),
 		trackedLastRunDesc: prometheus.NewDesc(
 			"prow_ci_tracked_job_last_run_info",
 			"The most recent completed run of a tracked Prow CI job; failure_reason names the failing step and its first error line when the run failed and artifacts are available",
@@ -211,7 +291,19 @@ func NewCollector(cfg *config.Config, logger *slog.Logger, clients ...prowjobs.C
 		),
 		trackedLastDurationDesc: prometheus.NewDesc(
 			"prow_ci_tracked_job_last_duration_seconds",
-			"Duration in seconds of the most recent completed run of a tracked Prow CI job",
+			"Execution time in seconds of the most recent completed run of a tracked Prow CI job, measured from the run's pendingTime (when Prow reports the pod); falls back to startTime when pendingTime is unknown",
+			[]string{"job_name", "job_type"},
+			nil,
+		),
+		trackedStreakDesc: prometheus.NewDesc(
+			"prow_ci_tracked_job_consecutive_failures",
+			"Consecutive failed completed runs of a tracked Prow CI job; reset by a success",
+			[]string{"job_name", "job_type"},
+			nil,
+		),
+		trackedActiveStartDesc: prometheus.NewDesc(
+			"prow_ci_tracked_job_active_start_timestamp_seconds",
+			"Unix pod start time of the oldest executing run of a tracked Prow CI job; runs waiting for a pod are not exported",
 			[]string{"job_name", "job_type"},
 			nil,
 		),
@@ -274,6 +366,8 @@ func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.trackedLastRunDesc
 	ch <- c.trackedLastCompletionDesc
 	ch <- c.trackedLastDurationDesc
+	ch <- c.trackedStreakDesc
+	ch <- c.trackedActiveStartDesc
 }
 
 func (c *Collector) Collect(ch chan<- prometheus.Metric) {
@@ -288,6 +382,10 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 	tracked := make([]trackedRun, 0, len(c.tracked))
 	for _, run := range c.tracked {
 		tracked = append(tracked, run)
+	}
+	active := make([]activeRun, 0, len(c.trackedActive))
+	for _, run := range c.trackedActive {
+		active = append(active, run)
 	}
 	invalidJobCounts := make(map[string]float64, len(invalidJobReasons))
 	for _, reason := range invalidJobReasons {
@@ -371,7 +469,13 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(c.trackedLastCompletionDesc, prometheus.GaugeValue,
 			float64(run.completionAt.Unix()), run.jobName, run.jobType)
 		ch <- prometheus.MustNewConstMetric(c.trackedLastDurationDesc, prometheus.GaugeValue,
-			run.duration, run.jobName, run.jobType)
+			run.execution, run.jobName, run.jobType)
+		ch <- prometheus.MustNewConstMetric(c.trackedStreakDesc, prometheus.GaugeValue,
+			float64(tr.consecutiveFailures), run.jobName, run.jobType)
+	}
+	for _, ar := range active {
+		ch <- prometheus.MustNewConstMetric(c.trackedActiveStartDesc, prometheus.GaugeValue,
+			float64(ar.startedAt.Unix()), ar.jobName, ar.jobType)
 	}
 	ch <- prometheus.MustNewConstMetric(c.collectionSuccessDesc, prometheus.GaugeValue, collectionSuccess)
 	ch <- prometheus.MustNewConstMetric(c.lastSuccessDesc, prometheus.GaugeValue, lastSuccessTimestamp)
@@ -470,13 +574,14 @@ func (c *Collector) finalReason(run runMetrics) (string, bool) {
 // publishTrackedLocked publishes each tracked job's latest run. A failed run
 // enters last_run_info once its reason is final; until then last_run_info
 // keeps the previous run.
-func (c *Collector) publishTrackedLocked(latest map[string]runMetrics) {
+func (c *Collector) publishTrackedLocked(latest map[string]runMetrics, history map[string][]runMetrics) {
 	next := make(map[string]trackedRun, len(latest))
 	c.pendingReasons = c.pendingReasons[:0]
 	current := sets.New[string]()
 	for jobName, run := range latest {
 		current.Insert(run.key())
-		tr := trackedRun{run: run}
+		c.streaks[jobName] = nextFailureStreak(c.streaks[jobName], history[jobName])
+		tr := trackedRun{run: run, consecutiveFailures: c.streaks[jobName].count()}
 		if reason, final := c.finalReason(run); final {
 			tr.info, tr.hasInfo, tr.failureReason = run, true, reason
 		} else {
@@ -551,6 +656,8 @@ func (c *Collector) collectOnce(ctx context.Context) error {
 	excluded := sets.New(c.config.Prow.ExcludeJobs...)
 	trackedJobs := sets.New(c.config.Prow.TrackedJobs...)
 	latestTracked := make(map[string]runMetrics, len(c.config.Prow.TrackedJobs))
+	trackedHistory := make(map[string][]runMetrics, len(c.config.Prow.TrackedJobs))
+	latestActive := make(map[string]activeRun, len(c.config.Prow.TrackedJobs))
 
 	matched := 0
 	completed := 0
@@ -566,7 +673,21 @@ func (c *Collector) collectOnce(ctx context.Context) error {
 		if excluded.Has(jobName) {
 			continue
 		}
+		jobType := strings.TrimSpace(job.Spec.Type)
+		if jobType == "" {
+			jobType = "unknown"
+		}
 		if !prowjobs.IsTerminalState(job.Status.State) {
+			if trackedJobs.Has(jobName) && isInFlight(job) {
+				started := job.Status.PendingTime.UTC()
+				if current, ok := latestActive[jobName]; !ok || started.Before(current.startedAt) {
+					latestActive[jobName] = activeRun{
+						jobName:   jobName,
+						jobType:   jobType,
+						startedAt: started,
+					}
+				}
+			}
 			continue
 		}
 		if reason := invalidCompletedJobReason(job); reason != "" {
@@ -587,12 +708,9 @@ func (c *Collector) collectOnce(ctx context.Context) error {
 		}
 
 		result := prowjobs.NormalizeState(job.Status.State)
-		jobType := strings.TrimSpace(job.Spec.Type)
-		if jobType == "" {
-			jobType = "unknown"
-		}
 		buildID := strings.TrimSpace(job.Status.BuildID)
 		completion := job.Status.CompletionTime.UTC()
+		started := podStart(job).UTC()
 		run := runMetrics{
 			jobName:      jobName,
 			jobType:      jobType,
@@ -600,10 +718,12 @@ func (c *Collector) collectOnce(ctx context.Context) error {
 			result:       result,
 			url:          strings.TrimSpace(job.Status.URL),
 			duration:     completion.Sub(job.Status.StartTime.UTC()).Seconds(),
+			execution:    completion.Sub(started).Seconds(),
 			completionAt: completion,
 		}
 		c.runs[jobName+"/"+buildID] = run
 		if trackedJobs.Has(jobName) {
+			trackedHistory[jobName] = append(trackedHistory[jobName], run)
 			if current, ok := latestTracked[jobName]; !ok || runNewer(run, current) {
 				latestTracked[jobName] = run
 			}
@@ -611,7 +731,8 @@ func (c *Collector) collectOnce(ctx context.Context) error {
 		completed++
 	}
 
-	c.publishTrackedLocked(latestTracked)
+	c.publishTrackedLocked(latestTracked, trackedHistory)
+	c.trackedActive = latestActive
 	c.pruneLocked(now)
 	c.collectionSuccess = 1
 	c.lastSuccessTimestamp = float64(now.Unix())
@@ -664,6 +785,8 @@ func invalidCompletedJobReason(job prowjobs.Job) string {
 	case job.Status.CompletionTime.IsZero():
 		return invalidReasonMissingCompletionTime
 	case job.Status.CompletionTime.Before(job.Status.StartTime):
+		return invalidReasonInvalidTimeRange
+	case !job.Status.PendingTime.IsZero() && job.Status.CompletionTime.Before(job.Status.PendingTime):
 		return invalidReasonInvalidTimeRange
 	default:
 		return ""
