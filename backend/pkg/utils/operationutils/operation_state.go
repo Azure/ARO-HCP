@@ -83,7 +83,14 @@ func NewFailedOperationState(code, message string, operationError *coreapi.Cloud
 // PickWorstCloudErrorCode selects a code from states matching provisioningState.
 // Invalid* codes rank worst, followed by other codes, then InternalServerError.
 // Successful states have no error code. Otherwise, missing codes default to
-// InternalServerError; equal priorities keep the first code.
+// InternalServerError; equal priorities keep the first code in slice order.
+//
+// That last clause couples this function to source ranking. Callers that sort
+// with CompareOperationState first -- SummarizeOperationStates does -- resolve
+// ties between equal-priority codes in favour of the higher-ranked source.
+// Editing sourceDiagnosticOrder can therefore change the reported code, not
+// just the order of the merged message, and that code is both customer-visible
+// and emitted as telemetry. Codes of unequal priority are unaffected.
 func PickWorstCloudErrorCode(states []*OperationState, provisioningState coreapi.ProvisioningState) string {
 	if provisioningState == coreapi.ProvisioningStateSucceeded {
 		return ""

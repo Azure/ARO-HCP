@@ -189,6 +189,59 @@ func TestSummarizeOperationStatesLeadsWithACreationPrecondition(t *testing.T) {
 		got.Message)
 }
 
+// TestSummarizeOperationStatesReportsTheBlockingSourceCloudErrorCode pins a
+// second-order effect of ranking. PickWorstCloudErrorCode breaks ties on slice
+// order, and the slice it reads is the one CompareOperationState has just
+// sorted, so when two sources report the same provisioning state with error
+// codes of equal priority the reported code follows source rank rather than
+// the alphabetical message order it used to follow. The code is customer-facing
+// and is emitted as telemetry, so it is pinned here rather than left incidental
+// to the sort.
+func TestSummarizeOperationStatesReportsTheBlockingSourceCloudErrorCode(t *testing.T) {
+	t.Parallel()
+
+	// Both codes carry the Invalid* priority, so cloudErrorCodePriority cannot
+	// separate them and source rank decides. The messages are chosen so that the
+	// previous alphabetical tie-break would have selected the other source.
+	states := []*OperationState{
+		NewFailedOperationState(coreapi.CloudErrorCodeInvalidParameter, "aaa cluster service rejected the request", nil).WithSource("clusterServiceClusterStatus"),
+		NewFailedOperationState(coreapi.CloudErrorCodeInvalidRequestContent, "zzz requested version is not resolvable", nil).WithSource("controlPlaneDesiredVersionResolution"),
+	}
+
+	got, err := SummarizeOperationStates(states)
+	assert.NoError(t, err)
+	assert.NotNil(t, got)
+	assert.Equal(t, coreapi.ProvisioningStateFailed, got.ProvisioningState)
+	assert.Equal(t, coreapi.CloudErrorCodeInvalidRequestContent, got.CloudErrorCode)
+	assert.Equal(t,
+		"[controlPlaneDesiredVersionResolution] zzz requested version is not resolvable; "+
+			"[clusterServiceClusterStatus] aaa cluster service rejected the request",
+		got.Message)
+}
+
+// TestSummarizeOperationStatesKeepsCloudErrorCodePriorityOverRank is the
+// counterpart: rank only decides ties. A lower-ranked source still wins the
+// code when its code has the higher priority.
+func TestSummarizeOperationStatesKeepsCloudErrorCodePriorityOverRank(t *testing.T) {
+	t.Parallel()
+
+	states := []*OperationState{
+		NewFailedOperationState(coreapi.CloudErrorCodeInternalServerError, "validation could not be completed", nil).WithSource("clusterValidation"),
+		NewFailedOperationState(coreapi.CloudErrorCodeInvalidParameter, "api.url is not a valid URL", nil).WithSource("cosmosCluster"),
+	}
+
+	got, err := SummarizeOperationStates(states)
+	assert.NoError(t, err)
+	assert.NotNil(t, got)
+	// clusterValidation leads the message as the higher-ranked source...
+	assert.Equal(t,
+		"[clusterValidation] validation could not be completed; "+
+			"[cosmosCluster] api.url is not a valid URL",
+		got.Message)
+	// ...but the Invalid* code from the lower-ranked source still wins.
+	assert.Equal(t, coreapi.CloudErrorCodeInvalidParameter, got.CloudErrorCode)
+}
+
 func TestCompareOperationStateDiagnosticRank(t *testing.T) {
 	t.Parallel()
 
