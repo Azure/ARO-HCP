@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -293,8 +294,31 @@ func (tc *perItOrDescribeTestContext) AssignIdentityContainers(ctx context.Conte
 	if containers := strings.Fields(os.Getenv(mipool.AssignedMIContainersEnvvar)); len(containers) > 0 {
 		return tc.assignFromEnv(containers, int(count))
 	}
+	if parentManagesMIContainers() {
+		return errParentAllocationFailed(int(count))
+	}
 
 	return tc.assignFromFileState(ctx, count, waitBetweenRetries, startTime)
+}
+
+// parentManagesMIContainers reports whether the run-suite parent allocates MI
+// containers for this run. When it does, the file-based pool must not be used
+// at all: it does not know which containers the parent has handed out or
+// quarantined, so leasing from it could hand this spec a container another
+// spec is using, and this spec's cleanup would then delete that spec's FICs
+// and role assignments.
+func parentManagesMIContainers() bool {
+	managed, _ := strconv.ParseBool(os.Getenv(mipool.ParentManagedMIContainersEnvvar))
+	return managed
+}
+
+func errParentAllocationFailed(count int) error {
+	if reason := os.Getenv(mipool.MIContainersAllocationErrorEnvvar); reason != "" {
+		return fmt.Errorf("the run-suite parent could not assign the %d MI containers this spec needs: %s", count, reason)
+	}
+	return fmt.Errorf("the run-suite parent manages MI containers (%s=true) but assigned none to this spec via %s (need %d); "+
+		"its allocation failed, see the parent's mipool log, and the file-based pool is not used in a parent-managed run",
+		mipool.ParentManagedMIContainersEnvvar, mipool.AssignedMIContainersEnvvar, count)
 }
 
 func (tc *perItOrDescribeTestContext) assignFromEnv(containers []string, count int) error {
@@ -400,6 +424,9 @@ func (tc *perItOrDescribeTestContext) getLeasedIdentities() (LeasedIdentityPool,
 	tc.contextLock.RUnlock()
 	if envAssigned {
 		return tc.leaseFromEnv()
+	}
+	if parentManagesMIContainers() {
+		return LeasedIdentityPool{}, errParentAllocationFailed(1)
 	}
 
 	return tc.leaseFromFileState()
@@ -515,6 +542,9 @@ func (tc *perItOrDescribeTestContext) leasedIdentityContainers() ([]string, erro
 	if leased, envAssigned := tc.copyEnvLeasedContainers(); envAssigned {
 		return leased, nil
 	}
+	if parentManagesMIContainers() {
+		return nil, nil
+	}
 
 	if !tc.UsePooledIdentities() {
 		return nil, nil
@@ -544,7 +574,9 @@ func (tc *perItOrDescribeTestContext) releaseLeasedIdentities(ctx context.Contex
 	tc.contextLock.RLock()
 	envAssigned := tc.miEnvAssigned
 	tc.contextLock.RUnlock()
-	if envAssigned {
+	// In a parent-managed run without an env assignment this releases no
+	// containers, only tracked role assignments, and never opens the file pool.
+	if envAssigned || parentManagesMIContainers() {
 		return tc.releaseEnvAssignedIdentities(ctx)
 	}
 
@@ -634,57 +666,28 @@ func (tc *perItOrDescribeTestContext) copyEnvLeasedContainers() ([]string, bool)
 	return slices.Clone(tc.miEnvAssignedContainers[:tc.miEnvAssignedIdx]), true
 }
 
-// releaseEnvAssignedIdentities deletes federated credentials and role
-// assignments for containers leased from ASSIGNED_MI_CONTAINERS. It does not
-// open the file-based pool: those containers were never marked busy there, and
-// opening the file would publish them as free for other specs.
+// releaseEnvAssignedIdentities releases a spec in a parent-managed run. It
+// deletes only the role assignments the test tracked, which belong to the test
+// like its resource groups do. It does not clean the containers leased from
+// ASSIGNED_MI_CONTAINERS: the run-suite parent cleans every container it
+// assigned after the child exits, under one run-wide worker budget, so child
+// cleanups running in parallel cannot exceed it. It also never opens the
+// file-based pool: those containers were never marked busy there, and opening
+// the file would publish them as free for other specs.
 func (tc *perItOrDescribeTestContext) releaseEnvAssignedIdentities(ctx context.Context) error {
-	containers, _ := tc.copyEnvLeasedContainers()
-
 	tc.contextLock.RLock()
 	hasTrackedAssignments := len(tc.createdRoleAssignmentIDs) > 0
 	tc.contextLock.RUnlock()
-
-	if len(containers) == 0 && !hasTrackedAssignments {
+	if !hasTrackedAssignments {
 		return nil
 	}
 
-	creds, err := tc.perBinaryInvocationTestContext.getAzureCredentials()
-	if err != nil {
-		return err
-	}
 	subscriptionID, err := tc.getSubscriptionIDUnlocked(ctx)
 	if err != nil {
 		return err
 	}
-
-	var errs []error
-	if len(containers) > 0 {
-		client, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, nil)
-		if err != nil {
-			return err
-		}
-		msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, nil)
-		if err != nil {
-			return err
-		}
-		ficsClient := msiClientFactory.NewFederatedIdentityCredentialsClient()
-
-		for _, resourceGroup := range containers {
-			if err := tc.cleanupLeasedIdentityContainerFICs(ctx, ficsClient, resourceGroup); err != nil {
-				errs = append(errs, fmt.Errorf("failed to cleanup FICs for identity container %s: %w", resourceGroup, err))
-			}
-			if err := tc.cleanupLeasedIdentityContainerRoleAssignments(ctx, client, resourceGroup); err != nil {
-				errs = append(errs, fmt.Errorf("failed to cleanup role assignments for identity container %s: %w", resourceGroup, err))
-			}
-		}
-	}
-
 	if err := tc.cleanupRoleAssignments(ctx, subscriptionID); err != nil {
-		errs = append(errs, fmt.Errorf("failed to cleanup role assignments: %w", err))
-	}
-	if len(errs) > 0 {
-		return fmt.Errorf("failed cleanup operations: %w", errors.Join(errs...))
+		return fmt.Errorf("failed to cleanup role assignments: %w", err)
 	}
 	return nil
 }
