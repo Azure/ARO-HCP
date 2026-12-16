@@ -290,6 +290,17 @@ func (f *nativeIntegrationFixture) serve(w http.ResponseWriter, r *http.Request)
 			numbers = append(numbers, number)
 		}
 		sort.Ints(numbers)
+		if head := r.URL.Query().Get("head"); path == "pulls" && head != "" {
+			ref := strings.TrimPrefix(head, "owner:")
+			for _, number := range numbers {
+				pull := f.detail(number)
+				if pull["head"].(map[string]any)["ref"] == ref {
+					rows = append(rows, pull)
+				}
+			}
+			f.respond(w, rows)
+			return
+		}
 		for _, number := range numbers {
 			pull := f.detail(number)
 			if path == "pulls" {

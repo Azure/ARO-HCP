@@ -370,7 +370,12 @@ Publishes the replacement prepared by `validate-candidate` and `prepare-request`
 It verifies the request artifact's digest before reading credentials, then checks
 the current base, exact source PRs, dependency changes and hold history. It applies
 the patch in a temporary Git repository and repeats the checks before pushing.
-It never runs candidate code and never force-pushes.
+It never runs candidate code and never force-pushes. A new publication targets
+`native-dependabot-<group>` by default. When that branch is an abandoned
+interrupted publication on an older base that no pull request references, the
+publisher leaves it alone and targets
+`native-dependabot-<group>-<base-prefix>` instead. A retry publishes on the head
+branch of its authorized pull request.
 Historical PR rechecks compare ownership, source mappings and merge identities,
 not repository activity timestamps or unrelated PR text.
 
