@@ -35,8 +35,6 @@ import (
 // watchedGroupSuffixes is the hardcoded list of API group domain suffixes
 // whose resources will be discovered and watched.
 var watchedGroupSuffixes = []string{
-	// Maestro uses ManifestWork and AppliedManifestWork for resource delivery.
-	"work.open-cluster-management.io",
 	"cluster.x-k8s.io",
 	"hypershift.openshift.io",
 	"agent-install.openshift.io",

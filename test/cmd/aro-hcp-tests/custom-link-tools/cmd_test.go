@@ -90,23 +90,35 @@ func assertAllServiceLinkQueriesContainTimeWindow(t *testing.T, links []LinkDeta
 	}
 }
 
+// Keep the portal origin in published fixtures synthetic. A change to the origin
+// in generated links still changes the golden comparison.
+func compareHTMLFixture(t *testing.T, path, suffix string) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = bytes.ReplaceAll(raw, []byte("https://dataexplorer.azure.com/"), []byte("https://dataexplorer.example.invalid/"))
+	testutil.CompareWithFixture(t, raw, testutil.WithSuffix(suffix), testutil.WithExtension(".html"))
+}
+
 func TestGeneratedHTML(t *testing.T) {
 	ctx := logr.NewContext(t.Context(), testr.New(t))
 	tmpdir := t.TempDir()
 
 	kusto := KustoInfo{
-		KustoName:                      "hcp-dev-us-2",
-		KustoRegion:                    "eastus2",
+		KustoName:                      "example-kusto",
+		KustoRegion:                    "example-region",
 		ServiceLogsDatabase:            "ServiceLogs",
 		HostedControlPlaneLogsDatabase: "HostedControlPlaneLogs",
 	}
 
 	opts := Options{
 		completedOptions: &completedOptions{
-			TimingInputDir:  "../testdata/output",
+			TimingInputDir:  "testdata",
 			OutputDir:       tmpdir,
-			SvcClusterName:  "hcp-underlay-prow-usw3j688-svc-1",
-			MgmtClusterName: "hcp-underlay-prow-usw3j688-mgmt-1",
+			SvcClusterName:  "example-svc-1",
+			MgmtClusterName: "example-mgmt-1",
 			SubscriptionID:  "00000000-0000-0000-0000-000000000000",
 			Kusto:           kusto,
 			Clock:           clocktesting.NewFakePassiveClock(time.Date(2022, 3, 17, 19, 0, 0, 0, time.UTC)),
@@ -123,9 +135,9 @@ func TestGeneratedHTML(t *testing.T) {
 		t.Fatalf("failed to run custom link tools: %v", err)
 	}
 
-	testutil.CompareFileWithFixture(t, filepath.Join(tmpdir, "custom-link-tools.html"), testutil.WithSuffix("custom-link-tools"))
-	testutil.CompareFileWithFixture(t, filepath.Join(tmpdir, "custom-link-tools-test-table.html"), testutil.WithSuffix("custom-link-tools-test-table"))
-	testutil.CompareFileWithFixture(t, filepath.Join(tmpdir, "custom-link-tools-commands.html"), testutil.WithSuffix("custom-link-tools-commands"))
+	compareHTMLFixture(t, filepath.Join(tmpdir, "custom-link-tools.html"), "custom-link-tools")
+	compareHTMLFixture(t, filepath.Join(tmpdir, "custom-link-tools-test-table.html"), "custom-link-tools-test-table")
+	compareHTMLFixture(t, filepath.Join(tmpdir, "custom-link-tools-commands.html"), "custom-link-tools-commands")
 }
 
 func TestGeneratedHTMLWithoutStepsUsesTimingFallback(t *testing.T) {
@@ -133,19 +145,19 @@ func TestGeneratedHTMLWithoutStepsUsesTimingFallback(t *testing.T) {
 	tmpdir := t.TempDir()
 
 	kusto := KustoInfo{
-		KustoName:                      "hcp-dev-us-2",
-		KustoRegion:                    "eastus2",
+		KustoName:                      "example-kusto",
+		KustoRegion:                    "example-region",
 		ServiceLogsDatabase:            "ServiceLogs",
 		HostedControlPlaneLogsDatabase: "HostedControlPlaneLogs",
 	}
 
 	opts := Options{
 		completedOptions: &completedOptions{
-			TimingInputDir:  "../testdata/output",
+			TimingInputDir:  "testdata",
 			OutputDir:       tmpdir,
 			Steps:           nil,
-			SvcClusterName:  "hcp-underlay-prow-usw3j688-svc-1",
-			MgmtClusterName: "hcp-underlay-prow-usw3j688-mgmt-1",
+			SvcClusterName:  "example-svc-1",
+			MgmtClusterName: "example-mgmt-1",
 			Kusto:           kusto,
 			Clock:           clocktesting.NewFakePassiveClock(time.Date(2022, 3, 17, 19, 0, 0, 0, time.UTC)),
 		},
@@ -155,15 +167,15 @@ func TestGeneratedHTMLWithoutStepsUsesTimingFallback(t *testing.T) {
 		t.Fatalf("failed to run custom link tools: %v", err)
 	}
 
-	testutil.CompareFileWithFixture(t, filepath.Join(tmpdir, "custom-link-tools.html"), testutil.WithSuffix("custom-link-tools-no-steps"))
-	testutil.CompareFileWithFixture(t, filepath.Join(tmpdir, "custom-link-tools-test-table.html"), testutil.WithSuffix("custom-link-tools-test-table"))
-	testutil.CompareFileWithFixture(t, filepath.Join(tmpdir, "custom-link-tools-commands.html"), testutil.WithSuffix("custom-link-tools-commands-no-steps"))
+	compareHTMLFixture(t, filepath.Join(tmpdir, "custom-link-tools.html"), "custom-link-tools-no-steps")
+	compareHTMLFixture(t, filepath.Join(tmpdir, "custom-link-tools-test-table.html"), "custom-link-tools-test-table")
+	compareHTMLFixture(t, filepath.Join(tmpdir, "custom-link-tools-commands.html"), "custom-link-tools-commands-no-steps")
 }
 
 func TestGetServiceLogLinksWithExplicitTimeWindow(t *testing.T) {
 	kusto := KustoInfo{
-		KustoName:                      "hcp-dev-us-2",
-		KustoRegion:                    "eastus2",
+		KustoName:                      "example-kusto",
+		KustoRegion:                    "example-region",
 		ServiceLogsDatabase:            "ServiceLogs",
 		HostedControlPlaneLogsDatabase: "HostedControlPlaneLogs",
 	}
@@ -198,8 +210,8 @@ func TestGetServiceLogLinksUsesCLIStartFallbackWhenStepsAndTimingUnavailable(t *
 	}
 
 	kusto := KustoInfo{
-		KustoName:                      "hcp-dev-us-2",
-		KustoRegion:                    "eastus2",
+		KustoName:                      "example-kusto",
+		KustoRegion:                    "example-region",
 		ServiceLogsDatabase:            "ServiceLogs",
 		HostedControlPlaneLogsDatabase: "HostedControlPlaneLogs",
 	}
@@ -230,8 +242,8 @@ mgmt:
   aks:
     name: mgmt-cluster
 kusto:
-  kustoName: hcp-dev-us-2
-  location: eastus2
+  kustoName: example-kusto
+  location: example-region
   serviceLogsDatabase: ServiceLogs
   hostedControlPlaneLogsDatabase: HostedControlPlaneLogs
 `), 0644)

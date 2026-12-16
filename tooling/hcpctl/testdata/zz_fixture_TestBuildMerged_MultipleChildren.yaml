@@ -43,18 +43,18 @@ kql: |
           | project timestamp, container_name, msg, log
       ),
       (
-          // HostedCluster conditions: Cluster status conditions as seen by Clusters Service
-          // Shows conditions like Available, Degraded, Progressing, ReconciliationSucceeded, etc.
-          database('ServiceLogs').table('clustersServiceLogs')
+          // HostedCluster conditions from kube-applier ReadDesire snapshots
+          database('ServiceLogs').table('cosmosResourceSnapshots')
           | where timestamp between (_startTime .. _endTime)
-          | where resource_id has 'test-rg'
-          | extend extracted=extract_all(@'{"name":"([A-Za-z0-9]+)-Message","fieldValue":{"type":"String","string":"([^"]+)"}}', dynamic([1,2]), tostring(msg))
-          | mv-expand matches = extracted to typeof(dynamic)
-          | extend status_name = tostring(matches[0])
-          | extend status_message = tostring(matches[1])
+          | where resourceGroup =~ 'test-rg'
+          | where resourceType =~ 'microsoft.redhatopenshift/hcpopenshiftclusters/readdesires'
+          | extend manifest = parse_json(content).properties.status.kubeContent
+          | where manifest.kind == 'HostedCluster'
+          | mv-expand condition = manifest.status.conditions
+          | extend status_name = tostring(condition.type), status_message = tostring(condition.message)
           | where status_name != "" and status_message != ""
           | summarize arg_min(timestamp, *) by status_name, status_message
-          | project timestamp, container_name = "clusters-service (status)", msg = strcat(status_name, ": ", status_message), log = bag_pack("status_name", status_name, "status_message", status_message)
+          | project timestamp, container_name = "HostedCluster (status)", msg = strcat(status_name, ": ", status_message), log = bag_pack("status_name", status_name, "status_message", status_message)
       )
   | order by timestamp asc
 
