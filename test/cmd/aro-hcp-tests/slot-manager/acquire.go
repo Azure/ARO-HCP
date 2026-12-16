@@ -43,6 +43,7 @@ const (
 	DefaultAdmissionTimeout  = 10 * time.Minute
 )
 
+// DefaultAcquireOptions loads acquisition selectors and policies from the environment.
 func DefaultAcquireOptions() *RawAcquireOptions {
 	allowedSubscriptions, selectedLocation := defaultAcquireSelectors()
 	admissionTimeout := strings.TrimSpace(os.Getenv("ARO_HCP_ADMISSION_TIMEOUT"))
@@ -50,19 +51,20 @@ func DefaultAcquireOptions() *RawAcquireOptions {
 		admissionTimeout = DefaultAdmissionTimeout.String()
 	}
 	return &RawAcquireOptions{
-		ClusterProfileDir:      strings.TrimSpace(os.Getenv("CLUSTER_PROFILE_DIR")),
-		ClusterProfileDirs:     splitSelectorValues(os.Getenv("CLUSTER_PROFILE_DIRS")),
-		Environment:            strings.TrimSpace(os.Getenv("ARO_HCP_SLOT_ENV")),
-		DeployEnv:              strings.TrimSpace(os.Getenv(leaseenv.RuntimeDeployEnvironment)),
-		AllowedSubscriptions:   allowedSubscriptions,
-		SelectedLocation:       selectedLocation,
-		PoolSelector:           effectiveAcquireEnv("POOL_SELECTOR"),
-		LocationWeights:        strings.TrimSpace(os.Getenv("LOCATION_WEIGHTS")),
-		BuildID:                strings.TrimSpace(os.Getenv("BUILD_ID")),
-		SharedDir:              strings.TrimSpace(os.Getenv("SHARED_DIR")),
-		DisabledAssetAdmission: splitSelectorValues(os.Getenv("ARO_HCP_DISABLE_ASSET_ADMISSION")),
-		AdmissionTimeout:       admissionTimeout,
-		AssetAdmissionOptions:  splitSelectorValues(os.Getenv("ARO_HCP_ASSET_ADMISSION_OPTIONS")),
+		ClusterProfileDir:         strings.TrimSpace(os.Getenv("CLUSTER_PROFILE_DIR")),
+		ClusterProfileDirs:        splitSelectorValues(os.Getenv("CLUSTER_PROFILE_DIRS")),
+		Environment:               strings.TrimSpace(os.Getenv("ARO_HCP_SLOT_ENV")),
+		DeployEnv:                 strings.TrimSpace(os.Getenv(leaseenv.RuntimeDeployEnvironment)),
+		AllowedSubscriptions:      allowedSubscriptions,
+		SelectedLocation:          selectedLocation,
+		PoolSelector:              effectiveAcquireEnv("POOL_SELECTOR"),
+		LocationWeights:           strings.TrimSpace(os.Getenv("LOCATION_WEIGHTS")),
+		BuildID:                   strings.TrimSpace(os.Getenv("BUILD_ID")),
+		SharedDir:                 strings.TrimSpace(os.Getenv("SHARED_DIR")),
+		DisabledAssetAdmission:    splitSelectorValues(os.Getenv("ARO_HCP_DISABLE_ASSET_ADMISSION")),
+		AdmissionTimeout:          admissionTimeout,
+		AssetAdmissionOptions:     splitSelectorValues(os.Getenv("ARO_HCP_ASSET_ADMISSION_OPTIONS")),
+		IdentityConsumerGuardMode: os.Getenv(testutilframework.IdentityConsumerGuardEnvvar),
 
 		LeaseProxyServerURL: strings.TrimSpace(os.Getenv("LEASE_PROXY_SERVER_URL")),
 		LeaseProxyTimeout:   lease.DefaultLeaseProxyTimeout,
@@ -138,6 +140,7 @@ func normalizeValues(parts []string) []string {
 	return values
 }
 
+// BindAcquireOptions binds acquisition controls and asset-specific admission options.
 func BindAcquireOptions(opts *RawAcquireOptions, cmd *cobra.Command) error {
 	opts.flags = cmd.Flags()
 	cmd.Flags().StringVar(&opts.PoolSelector, "pool-selector", opts.PoolSelector, "Comma-separated pool label requirements (key=value, all must match) in the resolved environment; pool.name is always available. Selects the pool selector API.")
@@ -152,6 +155,7 @@ func BindAcquireOptions(opts *RawAcquireOptions, cmd *cobra.Command) error {
 	cmd.Flags().StringVar(&opts.CatalogPath, "slot-catalog", opts.CatalogPath, "Path to the canonical E2E slot catalog")
 	cmd.Flags().StringSliceVar(&opts.DisabledAssetAdmission, "disable-asset-admission", opts.DisabledAssetAdmission, "Emergency opt-out of admission for named asset kinds (repeatable or comma-separated). All other assets remain admitted. Defaults from ARO_HCP_DISABLE_ASSET_ADMISSION.")
 	cmd.Flags().StringVar(&opts.AdmissionTimeout, "admission-timeout", opts.AdmissionTimeout, "Maximum duration for the entire asset admission phase (e.g. 20m). Defaults from ARO_HCP_ADMISSION_TIMEOUT, or 10m when unset.")
+	cmd.Flags().StringVar(&opts.IdentityConsumerGuardMode, "identity-consumer-guard", opts.IdentityConsumerGuardMode, "Identity consumer guard: disabled, audit or enforce. Overrides the catalog environment policy; defaults from ARO_HCP_IDENTITY_CONSUMER_GUARD.")
 	assetAdmissionOptionUsage := "Per-asset admission option as <kind>.<key>=<value> (repeatable or comma-separated). Defaults from ARO_HCP_ASSET_ADMISSION_OPTIONS."
 	if opts.AssetRegistry != nil {
 		if registryUsage := opts.AssetRegistry.OptionsUsage(); registryUsage != "" {
@@ -168,29 +172,30 @@ func BindAcquireOptions(opts *RawAcquireOptions, cmd *cobra.Command) error {
 }
 
 type RawAcquireOptions struct {
-	WriteState             func(string, *lease.AcquiredSlotState) error
-	ClusterProfileDir      string
-	ClusterProfileDirs     []string
-	Environment            string
-	DeployEnv              string
-	AllowedSubscriptions   []string
-	SelectedLocation       string
-	PoolSelector           string
-	flags                  *pflag.FlagSet
-	LocationWeights        string
-	BuildID                string
-	SharedDir              string
-	CatalogPath            string
-	LeaseProxyServerURL    string
-	LeaseProxyTimeout      time.Duration
-	MaxWaitForLease        time.Duration
-	LeaseWaitInterval      time.Duration
-	Now                    func() time.Time
-	AssetRegistry          *assets.Registry
-	DisabledAssetAdmission []string
-	AdmissionTimeout       string
-	AssetAdmissionOptions  []string
-	ResolveSubscriptions   func(context.Context, string, string, string, string) (catalog.ResolvedSubscriptions, error)
+	WriteState                func(string, *lease.AcquiredSlotState) error
+	ClusterProfileDir         string
+	ClusterProfileDirs        []string
+	Environment               string
+	DeployEnv                 string
+	AllowedSubscriptions      []string
+	SelectedLocation          string
+	PoolSelector              string
+	flags                     *pflag.FlagSet
+	LocationWeights           string
+	BuildID                   string
+	SharedDir                 string
+	CatalogPath               string
+	LeaseProxyServerURL       string
+	LeaseProxyTimeout         time.Duration
+	MaxWaitForLease           time.Duration
+	LeaseWaitInterval         time.Duration
+	Now                       func() time.Time
+	AssetRegistry             *assets.Registry
+	DisabledAssetAdmission    []string
+	AdmissionTimeout          string
+	AssetAdmissionOptions     []string
+	IdentityConsumerGuardMode string
+	ResolveSubscriptions      func(context.Context, string, string, string, string) (catalog.ResolvedSubscriptions, error)
 	// AzureGlobalLoggerLogPath is the file the Azure SDK's global logger writes
 	// to. See DefaultAcquireOptions for how the CLI computes a default.
 	AzureGlobalLoggerLogPath string
@@ -252,7 +257,11 @@ func Acquire(ctx context.Context, opts *RawAcquireOptions) error {
 	return completed.Run(ctx)
 }
 
+// Validate rejects invalid acquisition controls before loading a catalog or leasing assets.
 func (o *RawAcquireOptions) Validate() (*ValidatedAcquireOptions, error) {
+	if _, err := testutilframework.IdentityConsumerGuardMode(o.IdentityConsumerGuardMode); err != nil {
+		return nil, err
+	}
 	switch {
 	case len(o.effectiveClusterProfileDirs()) == 0:
 		return nil, fmt.Errorf("--cluster-profile-dir or --cluster-profile-dirs must not be empty")
@@ -305,6 +314,7 @@ func (o *RawAcquireOptions) effectiveClusterProfileDirs() []string {
 	return nil
 }
 
+// Complete resolves catalog policy, asset options and runtime dependencies before acquisition.
 func (o *ValidatedAcquireOptions) Complete(_ context.Context) (*AcquireOptions, error) {
 	slotCatalog, err := catalog.LoadCatalog(o.CatalogPath)
 	if err != nil {
@@ -321,6 +331,19 @@ func (o *ValidatedAcquireOptions) Complete(_ context.Context) (*AcquireOptions, 
 		LocationWeights:      o.LocationWeights,
 		BuildID:              o.BuildID,
 	})
+	if err != nil {
+		return nil, err
+	}
+
+	environment := strings.TrimSpace(o.Environment)
+	if environment == "" {
+		environment = plan.PoolEnvironment
+	}
+	mode := o.IdentityConsumerGuardMode
+	if mode == "" {
+		mode = slotCatalog.Environments[environment].IdentityConsumerGuard
+	}
+	mode, err = testutilframework.IdentityConsumerGuardMode(mode)
 	if err != nil {
 		return nil, err
 	}
@@ -360,20 +383,21 @@ func (o *ValidatedAcquireOptions) Complete(_ context.Context) (*AcquireOptions, 
 		completedAcquireOptions: &completedAcquireOptions{
 			Plan: plan,
 			RunConfig: acquire.RunConfig{
-				AssetInventories:       assetInventories,
-				WriteState:             o.WriteState,
-				ClusterProfileDirs:     o.effectiveClusterProfileDirs(),
-				DeployEnvironment:      o.DeployEnv,
-				SharedDir:              o.SharedDir,
-				LeaseProxyURL:          o.LeaseProxyServerURL,
-				LeaseProxyTimeout:      o.LeaseProxyTimeout,
-				MaxWaitForLease:        o.MaxWaitForLease,
-				LeaseWaitInterval:      o.LeaseWaitInterval,
-				AssetRegistry:          registry,
-				DisabledAssetAdmission: disabledAssetAdmission,
-				AdmissionTimeout:       o.admissionTimeout,
-				ResolveSubscriptions:   o.ResolveSubscriptions,
-				Now:                    o.Now,
+				AssetInventories:          assetInventories,
+				WriteState:                o.WriteState,
+				ClusterProfileDirs:        o.effectiveClusterProfileDirs(),
+				DeployEnvironment:         o.DeployEnv,
+				SharedDir:                 o.SharedDir,
+				LeaseProxyURL:             o.LeaseProxyServerURL,
+				LeaseProxyTimeout:         o.LeaseProxyTimeout,
+				MaxWaitForLease:           o.MaxWaitForLease,
+				LeaseWaitInterval:         o.LeaseWaitInterval,
+				AssetRegistry:             registry,
+				DisabledAssetAdmission:    disabledAssetAdmission,
+				AdmissionTimeout:          o.admissionTimeout,
+				IdentityConsumerGuardMode: mode,
+				ResolveSubscriptions:      o.ResolveSubscriptions,
+				Now:                       o.Now,
 			},
 			AzureGlobalLoggerCloser: azureGlobalLoggerCloser,
 		},
