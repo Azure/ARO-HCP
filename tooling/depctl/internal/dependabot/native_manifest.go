@@ -488,12 +488,24 @@ func nativeActionPinChange(ctx context.Context, read NativeReadFunc, filename, p
 	if !strings.HasSuffix(filename, ".md") || !nativeActionTag(next.Version) {
 		return nativeReject("Actions targets must be full immutable SHAs")
 	}
-	return nil
+	return nativeActionTagComment(line, next.Version)
 }
 
 // Native action tags are stable official semantic versions.
 func nativeActionTag(value string) bool {
 	return nativePublicationReleaseTag.MatchString(value) && semver.IsStable(value)
+}
+
+// Native action tag comments must name the tag the source pins.
+func nativeActionTagComment(line, version string) error {
+	_, comment, found := strings.Cut(line, "#")
+	if !found {
+		return nil
+	}
+	if strings.TrimSpace(comment) != version {
+		return nativeReject("Actions pin comment does not describe the pinned tag")
+	}
+	return nil
 }
 
 // Native action version comments must describe the exact official release pin.
