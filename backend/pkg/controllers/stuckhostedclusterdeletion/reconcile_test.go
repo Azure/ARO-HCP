@@ -381,9 +381,12 @@ func TestNamespaceDeletionPinsIdentityAndReportsEligibilityAfterRestart(t *testi
 
 	var observed stuckclustercleanup.Request
 	require.NoError(t, json.Unmarshal(executor.Spec.ServerSideApply.KubeContent.Raw, &observed))
+	require.Nil(t, observed.Status)
+	require.NoError(t, readIndexer.Add(observedReadDesire(t, stamp, executionDesireName(namespaceName), executor.Spec.TargetItem, observed)))
+	require.NoError(t, syncer.SyncOnce(ctx, key), "a new cleanup CR can be observed before mgmt-agent sets status")
 	mismatch := observed
 	mismatch.Spec.NamespaceUID = "unexpected-uid"
-	require.NoError(t, readIndexer.Add(observedReadDesire(t, stamp, executionDesireName(namespaceName), executor.Spec.TargetItem, mismatch)))
+	require.NoError(t, readIndexer.Update(observedReadDesire(t, stamp, executionDesireName(namespaceName), executor.Spec.TargetItem, mismatch)))
 	require.ErrorContains(t, syncer.SyncOnce(ctx, key), "does not match")
 	persisted, err = crud.Get(ctx, namespaceName)
 	require.NoError(t, err)

@@ -92,6 +92,9 @@ func (s *stuckHostedClusterDeletionSyncer) reconcileExecution(ctx context.Contex
 		setDegraded(request, reasonExecutionObservationMismatch, message)
 		return utils.TrackError(errors.New(message))
 	}
+	if observed.Status == nil {
+		return nil
+	}
 	progress := meta.FindStatusCondition(observed.Status.Conditions, stuckclustercleanup.ConditionSuccessfullyDeleted)
 	if progress != nil && progress.ObservedGeneration == observed.Generation {
 		// The namespace observations still determine Fleet completion.
