@@ -678,10 +678,7 @@ rules:
   resources:
   - configurationpolicies
   verbs:
-  - get
-  - list
   - update
-  - patch
 - apiGroups:
   - cluster.open-cluster-management.io
   resources:
