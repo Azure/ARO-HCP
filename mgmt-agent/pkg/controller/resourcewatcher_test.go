@@ -73,7 +73,7 @@ func TestMatchesGroupSuffix(t *testing.T) {
 		{"hypershift.openshift.io", true},
 		{"cluster.x-k8s.io", true},
 		{"infrastructure.cluster.x-k8s.io", true},
-		{"work.open-cluster-management.io", true},
+		{"work.open-cluster-management.io", false},
 		{"open-cluster-management.io", false},
 		{"cluster.open-cluster-management.io", false},
 		{"agent-install.openshift.io", true},
@@ -140,7 +140,7 @@ func TestDiscoverGVRs(t *testing.T) {
 					GroupVersion: "work.open-cluster-management.io/v1",
 					APIResources: []metav1.APIResource{
 						{Name: "manifestworks", Verbs: metav1.Verbs{"get", "list", "watch"}},
-						{Name: "appliedmanifestworks", Verbs: metav1.Verbs{"get", "list"}}, // no watch
+						{Name: "appliedmanifestworks", Verbs: metav1.Verbs{"get", "list", "watch"}},
 					},
 				},
 				{
@@ -167,7 +167,6 @@ func TestDiscoverGVRs(t *testing.T) {
 	expected := []schema.GroupVersionResource{
 		{Group: "hypershift.openshift.io", Version: "v1beta1", Resource: "hostedclusters"},
 		{Group: "hypershift.openshift.io", Version: "v1beta1", Resource: "nodepools"},
-		{Group: "work.open-cluster-management.io", Version: "v1", Resource: "manifestworks"},
 		{Group: "multitenancy.acn.azure.com", Version: "v1alpha1", Resource: "multitenantpodnetworkconfigs"},
 	}
 
@@ -336,14 +335,14 @@ func TestNewMatchingGVRsFromCRD(t *testing.T) {
 		},
 		{
 			name: "CRD with multiple served versions all new",
-			obj: makeCRD("work.open-cluster-management.io", "manifestworks", []interface{}{
+			obj: makeCRD("velero.io", "backups", []interface{}{
 				map[string]interface{}{"name": "v1", "served": true, "storage": true},
 				map[string]interface{}{"name": "v2", "served": true, "storage": false},
 			}),
 			knownGVRs: sets.New[schema.GroupVersionResource](),
 			want: sets.New(
-				schema.GroupVersionResource{Group: "work.open-cluster-management.io", Version: "v1", Resource: "manifestworks"},
-				schema.GroupVersionResource{Group: "work.open-cluster-management.io", Version: "v2", Resource: "manifestworks"},
+				schema.GroupVersionResource{Group: "velero.io", Version: "v1", Resource: "backups"},
+				schema.GroupVersionResource{Group: "velero.io", Version: "v2", Resource: "backups"},
 			),
 		},
 	}
