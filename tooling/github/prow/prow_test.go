@@ -1510,6 +1510,24 @@ func TestPipelineDispatchRefusesStartedAnnouncedJob(t *testing.T) {
 	}
 }
 
+// TestPipelineDispatchUsesLatestStatusPerContext covers a started run that the scheduler later reset to
+// a URL-less pending placeholder, as happens when a run ends without posting a terminal status.
+func TestPipelineDispatchUsesLatestStatusPerContext(t *testing.T) {
+	s := pipelineFixture()
+	s.snapshot.Statuses = append(s.snapshot.Statuses,
+		github.Status{ID: 4, Context: "ci/prow/e2e-parallel", State: "pending", CreatedAt: "2026-11-19T11:00:00Z",
+			TargetURL: "https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/Azure_ARO-HCP/42/pull-ci-Azure-ARO-HCP-main-e2e-parallel/2131409804252418048"},
+		github.Status{ID: 5, Context: "ci/prow/e2e-parallel-inplace-upgrade", State: "pending", CreatedAt: "2026-11-19T11:00:00Z",
+			TargetURL: "https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/Azure_ARO-HCP/42/pull-ci-Azure-ARO-HCP-main-e2e-parallel-inplace-upgrade/2131409804252418049"},
+		github.Status{ID: 6, Context: "ci/prow/e2e-parallel", State: "pending", CreatedAt: stamp},
+		github.Status{ID: 7, Context: "ci/prow/e2e-parallel-inplace-upgrade", State: "pending", CreatedAt: stamp},
+	)
+	result, err := pipelineClient(t, s).PipelineDispatch(context.Background(), pipelineRequestFn())
+	if err != nil || result.Receipt.Outcome != "requested" || s.writes != 1 {
+		t.Fatalf("superseded run evidence blocked dispatch: result=%+v err=%v writes=%d", result, err, s.writes)
+	}
+}
+
 func TestPipelineDispatchAndPriorShareBudget(t *testing.T) {
 	s := pipelineFixture()
 	c := pipelineClient(t, s)

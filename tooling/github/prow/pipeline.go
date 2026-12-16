@@ -40,12 +40,8 @@ type requiredCI struct {
 
 // classifyRequiredCI reads every required status and the latest check-runs bound
 // to this head. Pending check-runs, missing and failing entries are reported, not thrown.
-func (c *Client) classifyRequiredCI(snapshot github.Snapshot) (requiredCI, error) {
+func (c *Client) classifyRequiredCI(snapshot github.Snapshot, latest map[string]github.Status) (requiredCI, error) {
 	result := requiredCI{checks: map[string]ciState{}}
-	latest, err := latestStatuses(snapshot)
-	if err != nil {
-		return result, fmt.Errorf("incomplete required CI evidence: %w", err)
-	}
 	for _, status := range latest {
 		if !containsFold(c.config.RequiredChecks, status.Context) {
 			continue
@@ -146,7 +142,11 @@ func (c *Client) pipelineDispatchEligible(snapshot github.Snapshot) (bool, error
 			return false, errors.New("an active hold blocks pipeline dispatch")
 		}
 	}
-	states, err := c.classifyRequiredCI(snapshot)
+	latest, err := latestStatuses(snapshot)
+	if err != nil {
+		return false, fmt.Errorf("incomplete required CI evidence: %w", err)
+	}
+	states, err := c.classifyRequiredCI(snapshot, latest)
 	if err != nil {
 		return false, err
 	}
@@ -172,7 +172,7 @@ func (c *Client) pipelineDispatchEligible(snapshot github.Snapshot) (bool, error
 		return false, nil
 	}
 	for _, announcedJob := range announced {
-		if hasRunForAnnouncedJob(snapshot, announcedJob) {
+		if hasRunForAnnouncedJob(snapshot, latest, announcedJob) {
 			return false, nil
 		}
 	}
@@ -322,24 +322,28 @@ func announcedJobContext(job string) string {
 }
 
 // hasRunForAnnouncedJob detects started checks and canonical runs for the proposal's repository and base.
-func hasRunForAnnouncedJob(snapshot github.Snapshot, job string) bool {
+// Status evidence is judged only from the newest status per context: an older run URL that the scheduler
+// already superseded with a fresh, URL-less pending placeholder must not block dispatch forever.
+func hasRunForAnnouncedJob(snapshot github.Snapshot, latest map[string]github.Status, job string) bool {
 	context := announcedJobContext(job)
+	jobName := "pull-ci-" + strings.ReplaceAll(snapshot.Pull.BaseRepo, "/", "-") + "-" + strings.ReplaceAll(snapshot.Pull.BaseRef, "/", "-") + "-" + job
 	for _, check := range snapshot.Checks {
 		if strings.EqualFold(check.Name, context) && (check.Status == "in_progress" || check.Status == "completed") {
 			return true
 		}
-	}
-	for _, status := range snapshot.Statuses {
-		if strings.EqualFold(status.Context, context) && status.State == "success" {
+		if match := prowRun.FindStringSubmatch(check.DetailsURL); match != nil && check.ID > 0 && check.HeadSHA == snapshot.Pull.HeadSHA && strings.EqualFold(match[3], jobName) {
 			return true
 		}
 	}
-	jobName := "pull-ci-" + strings.ReplaceAll(snapshot.Pull.BaseRepo, "/", "-") + "-" + strings.ReplaceAll(snapshot.Pull.BaseRef, "/", "-") + "-" + job
-	for _, identity := range runs(snapshot) {
-		base := identity.job[strings.LastIndex(identity.job, "/")+1:]
-		if strings.EqualFold(base, jobName) {
-			return true
-		}
+	status, ok := latest[strings.ToLower(context)]
+	if !ok {
+		return false
+	}
+	if status.State == "success" {
+		return true
+	}
+	if match := prowRun.FindStringSubmatch(status.TargetURL); match != nil && strings.EqualFold(match[3], jobName) {
+		return true
 	}
 	return false
 }
