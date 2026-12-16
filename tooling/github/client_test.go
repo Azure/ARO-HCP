@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	gh "github.com/google/go-github/v69/github"
 )
@@ -105,10 +106,10 @@ func TestSnapshotPagesLatestChecksAndHeadRace(t *testing.T) {
 				case "/repos/owner/repo/pulls/7/commits":
 					if r.URL.Query().Get("page") == "1" {
 						w.Header().Set("Link", fmt.Sprintf("<http://%s%s?page=2>; rel=\"next\"", r.Host, r.URL.Path))
-						respond(t, w, []*gh.RepositoryCommit{{SHA: gh.Ptr(testBase), Author: &gh.User{Login: gh.Ptr("first-author"), Type: gh.Ptr("User")}}})
+						respond(t, w, []*gh.RepositoryCommit{{SHA: gh.Ptr(testBase), Author: &gh.User{Login: gh.Ptr("first-author"), Type: gh.Ptr("User")}, Commit: &gh.Commit{Committer: &gh.CommitAuthor{Date: &gh.Timestamp{Time: time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC)}}}}})
 						return
 					}
-					respond(t, w, []*gh.RepositoryCommit{{SHA: gh.Ptr(testHead), Author: &gh.User{Login: gh.Ptr("head-author"), Type: gh.Ptr("Bot")}}})
+					respond(t, w, []*gh.RepositoryCommit{{SHA: gh.Ptr(testHead), Author: &gh.User{Login: gh.Ptr("head-author"), Type: gh.Ptr("Bot")}, Commit: &gh.Commit{Committer: &gh.CommitAuthor{Date: &gh.Timestamp{Time: time.Date(2026, 11, 19, 0, 0, 0, 0, time.UTC)}}}}})
 				case "/repos/owner/repo/issues/7/comments":
 					if r.URL.Query().Get("page") == "1" {
 						w.Header().Set("Link", fmt.Sprintf("<http://%s%s?page=2>; rel=\"next\"", r.Host, r.URL.Path))

@@ -154,6 +154,7 @@ type ServiceProviderClusterSpecVersion struct {
 	// AcceptedMinorVersion is the major.minor version accepted for control plane
 	// upgrades (for example, "4.20"). Acceptance is independent of exact
 	// payload resolution and does not indicate that an upgrade has completed.
+	// Written by: AcceptControlPlaneMinorVersion
 	AcceptedMinorVersion *string `json:"accepted_minor_version,omitempty"`
 
 	// DesiredVersionLastTransitionTime is when DesiredVersion last changed. It is

@@ -17,6 +17,7 @@ package orchestration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -41,12 +42,24 @@ type actionForge struct {
 	receipt   int64
 }
 
-func (f *actionForge) Snapshot(_ context.Context, _ int, _ string) (forge.Snapshot, error) {
+func (f *actionForge) Snapshot(_ context.Context, _ int, expectedHead string) (forge.Snapshot, error) {
 	f.reads++
 	if f.failRead == f.reads {
 		return forge.Snapshot{}, errors.New("API unavailable")
 	}
-	return f.snapshots[min(f.reads-1, len(f.snapshots)-1)], nil
+	snapshot := f.snapshots[min(f.reads-1, len(f.snapshots)-1)]
+	if expectedHead != "" && snapshot.Pull.HeadSHA != expectedHead {
+		return forge.Snapshot{}, fmt.Errorf("head moved before fake read")
+	}
+	return snapshot, nil
+}
+func (f *actionForge) PullRequest(_ context.Context, number int) (forge.PullRequest, error) {
+	snapshot := f.snapshots[min(f.reads, len(f.snapshots)-1)]
+	if number != snapshot.Pull.Number {
+		return forge.PullRequest{}, fmt.Errorf("unknown pull request %d", number)
+	}
+	// Return the latest snapshot the test staged, not the raw count, so the race assertion sees the moved head.
+	return snapshot.Pull, nil
 }
 func (f *actionForge) PostMaintenanceComment(_ context.Context, _ int, body string) (int64, error) {
 	f.writes++
@@ -303,5 +316,145 @@ func TestMaintenanceReleaseNoActionReportsGuardDisposition(t *testing.T) {
 		if !test.wantHeld && len(result.ActiveHolds) != 0 {
 			t.Fatalf("absent hold left active holds: %+v", result.ActiveHolds)
 		}
+	}
+}
+
+type stubDispatcher struct {
+	results  []prow.Result
+	err      error
+	requests []prow.PipelineDispatchRequest
+}
+
+func (d *stubDispatcher) PipelineDispatch(_ context.Context, request prow.PipelineDispatchRequest) (prow.Result, error) {
+	d.requests = append(d.requests, request)
+	if d.err != nil {
+		return prow.Result{}, d.err
+	}
+	if len(d.results) == 0 {
+		return prow.Result{Receipt: githublib.Receipt{Number: request.Number, RequestedHead: request.ExpectedHead, ObservedHead: request.ExpectedHead, Author: "automation[bot]", CommentID: 9, Outcome: "requested"}}, nil
+	}
+	result := d.results[0]
+	d.results = d.results[1:]
+	return result, nil
+}
+
+func pendingDependencySnapshot() forge.Snapshot {
+	pull, snapshot := inventorySnapshot(8529, maintenanceHead)
+	pull.Title, pull.Labels = "fix(deps): glob to 14.0.9", []string{policy.DependencyLabel}
+	snapshot.Pull = pull
+	snapshot.Commits = []string{maintenanceHead}
+	snapshot.Comments = []forge.Comment{{ID: 1, Author: policy.MergeBot, Body: "Scheduling tests matching the `pipeline_run_if_changed` or not excluded by `pipeline_skip_if_only_changed` parameters:\n/test e2e-parallel\n", CreatedAt: maintenanceTime, UpdatedAt: maintenanceTime}}
+	snapshot.Statuses = []forge.Status{
+		{ID: 1, Context: "ci/pipeline-gate", State: "success", CreatedAt: maintenanceTime},
+		{ID: 2, Context: "ci/prow/e2e-parallel", State: "pending", CreatedAt: maintenanceTime},
+		{ID: 3, Context: "ci/prow/e2e-parallel-inplace-upgrade", State: "pending", CreatedAt: maintenanceTime},
+	}
+	return snapshot
+}
+
+func TestPipelineDispatchOwnedScopeAndFreshReads(t *testing.T) {
+	first, second := pendingDependencySnapshot(), pendingDependencySnapshot()
+	remote := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{first, second}}
+	dispatcher := &stubDispatcher{}
+	results, err := New(Deps{Forge: remote}).ExecutePipelineDispatch(context.Background(), MaintenanceDispatchAction{Repository: "Azure/ARO-HCP", Kind: "dependency", Number: 8529, Head: maintenanceHead}, dispatcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Outcome != "requested" || len(dispatcher.requests) != 1 {
+		t.Fatalf("results=%+v requests=%+v", results, dispatcher.requests)
+	}
+	if dispatcher.requests[0].ExpectedHead != maintenanceHead || dispatcher.requests[0].Number != 8529 {
+		t.Fatalf("request=%+v", dispatcher.requests[0])
+	}
+	if remote.reads != 2 {
+		t.Fatalf("dispatch read count=%d", remote.reads)
+	}
+}
+
+func TestPipelineDispatchBulkFiltersScopeAndContinuesAfterFailure(t *testing.T) {
+	remote := forge.NewFake()
+	first, second := pendingDependencySnapshot(), pendingDependencySnapshot()
+	first.Pull.Number, second.Pull.Number = 1, 2
+	remote.Seed(second.Pull, second)
+	remote.Seed(first.Pull, first)
+	tool, toolSnapshot := inventorySnapshot(3, maintenanceHead)
+	remote.Seed(tool, toolSnapshot)
+	human := pendingDependencySnapshot()
+	human.Pull.Number, human.Pull.Author = 4, "human"
+	remote.Seed(human.Pull, human)
+	unrelated := pendingDependencySnapshot()
+	unrelated.Pull.Number, unrelated.Pull.Title, unrelated.Pull.Labels = 5, "Automated - Update component image digests", []string{"image-updater"}
+	remote.Seed(unrelated.Pull, unrelated)
+	remote.FailOn("snapshot")
+	dispatcher := &stubDispatcher{}
+
+	results, err := New(Deps{Forge: remote}).ExecutePipelineDispatch(context.Background(), MaintenanceDispatchAction{
+		Repository: "Azure/ARO-HCP", Kind: "dependency",
+	}, dispatcher)
+	var batch BatchError
+	if !errors.As(err, &batch) || len(batch.Failures) != 1 || !strings.Contains(batch.Failures[0], "#1:") {
+		t.Fatalf("batch error = %v, failures=%v", err, batch.Failures)
+	}
+	if len(results) != 2 || results[0].PullRequest != 1 || results[0].Outcome != "indeterminate" ||
+		results[1].PullRequest != 2 || results[1].Outcome != "requested" || results[1].CommentID != 9 {
+		t.Fatalf("partial results = %+v", results)
+	}
+	if len(dispatcher.requests) != 1 || dispatcher.requests[0].Number != 2 || dispatcher.requests[0].ExpectedHead != maintenanceHead {
+		t.Fatalf("dispatch requests = %+v", dispatcher.requests)
+	}
+}
+
+func TestPipelineDispatchRefusesOtherHeadBeforeWrite(t *testing.T) {
+	moved := pendingDependencySnapshot()
+	moved.Pull.HeadSHA = maintenancePrevious
+	moved.Commits = []string{maintenancePrevious}
+	tests := []struct {
+		name      string
+		snapshots []forge.Snapshot
+		failRead  int
+		wantErr   bool
+	}{
+		{name: "head moves before first read", snapshots: []forge.Snapshot{moved}},
+		{name: "head moves before final read", snapshots: []forge.Snapshot{pendingDependencySnapshot(), moved}},
+		{name: "first read API failure", snapshots: []forge.Snapshot{pendingDependencySnapshot()}, failRead: 1, wantErr: true},
+		{name: "final read API failure", snapshots: []forge.Snapshot{pendingDependencySnapshot()}, failRead: 2, wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			remote := &actionForge{Fake: forge.NewFake(), snapshots: test.snapshots, failRead: test.failRead}
+			dispatcher := &stubDispatcher{}
+			results, err := New(Deps{Forge: remote}).ExecutePipelineDispatch(context.Background(), MaintenanceDispatchAction{Repository: "Azure/ARO-HCP", Kind: "dependency", Number: 8529, Head: maintenanceHead}, dispatcher)
+			outcome := "refused"
+			if test.wantErr {
+				outcome = "indeterminate"
+			}
+			if (err != nil) != test.wantErr || len(results) != 1 || results[0].Outcome != outcome || len(dispatcher.requests) != 0 {
+				t.Fatalf("results=%+v err=%v requests=%+v", results, err, dispatcher.requests)
+			}
+		})
+	}
+}
+
+func TestPipelineDispatchSeparatesRefusalFromOperationalFailure(t *testing.T) {
+	tests := []struct {
+		name    string
+		err     error
+		outcome string
+	}{
+		{name: "hold or readiness refusal", err: fmt.Errorf("active hold: %w", prow.ErrNotEligible), outcome: "refused"},
+		{name: "publication failure", err: errors.New("comment publication failed"), outcome: "indeterminate"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			remote := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{pendingDependencySnapshot(), pendingDependencySnapshot()}}
+			dispatcher := &stubDispatcher{err: test.err}
+			results, err := New(Deps{Forge: remote}).ExecutePipelineDispatch(context.Background(), MaintenanceDispatchAction{Repository: "Azure/ARO-HCP", Kind: "dependency", Number: 8529, Head: maintenanceHead}, dispatcher)
+			if len(results) != 1 || results[0].Outcome != test.outcome {
+				t.Fatalf("results=%+v err=%v", results, err)
+			}
+			if (err != nil) != (test.outcome == "indeterminate") {
+				t.Fatalf("unexpected batch error: %v", err)
+			}
+		})
 	}
 }

@@ -2748,6 +2748,27 @@
           "type": "string",
           "description": "The name of the MSI that will be used for deployments."
         },
+        "globalMSIFederatedCredential": {
+          "type": "object",
+          "description": "Opt-in federated identity credential for the global deployment MSI. Set issuer and subject when enabled.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "issuer": {
+              "type": "string"
+            },
+            "subject": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "enabled",
+            "issuer",
+            "subject"
+          ]
+        },
         "contributorRoleId": {
           "type": "string",
           "description": "The ID of the role assignment given to the global MSI to deploy our service."
@@ -3954,6 +3975,10 @@
     "acr": {
       "type": "object",
       "properties": {
+        "location": {
+          "type": "string",
+          "description": "Home region of the global ACRs. Empty uses global.region. An existing registry's home region cannot change, so an override needs new ACR names."
+        },
         "svc": {
           "$ref": "#/definitions/acr"
         },

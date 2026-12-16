@@ -1,0 +1,70 @@
+// Copyright 2026 Microsoft Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// GitHub pull request snapshots of the repository whose CI runs are collected,
+// written by the tenant-quota collector's pull request controller
+// (tooling/tenant-quota/pkg/cipullrequests), which lists the repository's pull
+// requests, most recently updated first, and covers those updated within its
+// lookback.
+//
+// A row is written when the pull request's state, head commit, base branch or
+// merge commit differs from the newest visible row, so the table is a history of
+// changes, not a census. The current state of a pull request is its newest row:
+//
+//     ciPullRequests
+//     | summarize arg_max(observedAt, *) by org, repo, prNumber
+//
+// observedAt is when the collector read GitHub; updatedAt, createdAt, closedAt and
+// mergedAt are GitHub's own timestamps (empty when GitHub reports none). headSha is
+// the head commit; join it to ciRunRefs.sha to tell whether a run tested the
+// final head. mergeCommitSha is set only once merged: for an open pull request
+// GitHub's value is a test merge commit that changes whenever the base moves.
+// Retry copies are allowed.
+// Retention inherits the ServiceLogs database policy (90 days).
+.create-merge table ciPullRequests (
+    org: string,
+    repo: string,
+    prNumber: long,
+    state: string,
+    baseRef: string,
+    headSha: string,
+    mergeCommitSha: string,
+    createdAt: datetime,
+    updatedAt: datetime,
+    closedAt: datetime,
+    mergedAt: datetime,
+    observedAt: datetime
+)
+with (
+    docstring = "GitHub pull request snapshots for pull requests tested by CI runs, written by the opstool tenant-quota collector",
+    folder = "CI"
+)
+
+.create-or-alter table ciPullRequests ingestion json mapping "ciPullRequestsMapping"
+```
+[
+  {"column":"org","path":"$['org']","datatype":"string"},
+  {"column":"repo","path":"$['repo']","datatype":"string"},
+  {"column":"prNumber","path":"$['prNumber']","datatype":"long"},
+  {"column":"state","path":"$['state']","datatype":"string"},
+  {"column":"baseRef","path":"$['baseRef']","datatype":"string"},
+  {"column":"headSha","path":"$['headSha']","datatype":"string"},
+  {"column":"mergeCommitSha","path":"$['mergeCommitSha']","datatype":"string"},
+  {"column":"createdAt","path":"$['createdAt']","datatype":"datetime"},
+  {"column":"updatedAt","path":"$['updatedAt']","datatype":"datetime"},
+  {"column":"closedAt","path":"$['closedAt']","datatype":"datetime"},
+  {"column":"mergedAt","path":"$['mergedAt']","datatype":"datetime"},
+  {"column":"observedAt","path":"$['observedAt']","datatype":"datetime"}
+]
+```

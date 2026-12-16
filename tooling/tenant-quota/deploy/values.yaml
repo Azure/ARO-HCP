@@ -47,5 +47,25 @@ ciFailurePatterns:
   workers: 4
   cacheSize: 20000
   cacheTTL: "15m"
+ciRunRefs:
+  refs:
+    table: "ciRunRefs"
+    ingestionMapping: "ciRunRefsMapping"
+  interval: "5m"
+  workers: 4
+  cacheSize: 20000
+  cacheTTL: "15m"
+ciPullRequests:
+  pullRequests:
+    table: "ciPullRequests"
+    ingestionMapping: "ciPullRequestsMapping"
+  repository:
+    org: "Azure"
+    name: "ARO-HCP"
+  interval: "5m"
+  sweepInterval: "1h"
+  lookback: "2160h"
+  cacheSize: 20000
+  cacheTTL: "15m"
 tenants: {}
 ci: {}

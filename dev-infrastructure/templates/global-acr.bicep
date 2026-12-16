@@ -22,7 +22,11 @@ param globalMSIName string
 
 param globalKeyVaultName string
 
+@description('The global region. Also the ACR home region unless acrLocation is set.')
 param location string
+
+@description('Home region of the global ACRs. Empty uses location.')
+param acrLocation string = ''
 
 @description('The zone redundancy mode for the OCP ACR')
 param ocpAcrZoneRedundantMode string
@@ -78,6 +82,9 @@ param ocpControlPlaneEmbargoAcrOverviewDashboardEnabled bool = false
 @minLength(1)
 param ocpControlPlaneEmbargoAcrOverviewDashboardName string = 'placeholder-dashboard-name'
 
+// ACRs and their caches, diagnostics and dashboards all live in the ACR home region.
+var acrHomeLocation = empty(acrLocation) ? location : acrLocation
+
 resource globalMSI 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
   name: globalMSIName
 }
@@ -95,8 +102,8 @@ module ocpAcr '../modules/acr/acr.bicep' = {
       enabled: ocpAcrUntaggedImagesRetentionEnabled
       days: ocpAcrUntaggedImagesRetentionDays
     }
-    location: location
-    zoneRedundant: determineZoneRedundancyForRegion(location, ocpAcrZoneRedundantMode)
+    location: acrHomeLocation
+    zoneRedundant: determineZoneRedundancyForRegion(acrHomeLocation, ocpAcrZoneRedundantMode)
   }
 }
 
@@ -104,7 +111,7 @@ module ocpCaching '../modules/acr/cache.bicep' = {
   name: '${ocpAcrName}-caching'
   params: {
     acrName: ocpAcrName
-    location: location
+    location: acrHomeLocation
     quayRepositoriesToCache: [
       {
         ruleName: 'openshiftReleaseDev'
@@ -134,7 +141,7 @@ module ocpRedhatProdCaching '../modules/acr/cache.bicep' = {
   name: '${ocpAcrName}-redhat-prod-caching'
   params: {
     acrName: ocpAcrName
-    location: location
+    location: acrHomeLocation
     quayRepositoriesToCache: [
       {
         ruleName: 'redhat-prod-redhat-operator-index'
@@ -156,7 +163,7 @@ module ocpRedhatPendingCaching '../modules/acr/cache.bicep' = {
   name: '${ocpAcrName}-redhat-pending-caching'
   params: {
     acrName: ocpAcrName
-    location: location
+    location: acrHomeLocation
     quayRepositoriesToCache: [
       {
         ruleName: 'redhat-pending-certified-operator-index'
@@ -203,8 +210,8 @@ module ocpControlPlaneEmbargoAcr '../modules/acr/acr.bicep' = {
       enabled: ocpControlPlaneEmbargoAcrUntaggedImagesRetentionEnabled
       days: ocpControlPlaneEmbargoAcrUntaggedImagesRetentionDays
     }
-    location: location
-    zoneRedundant: determineZoneRedundancyForRegion(location, ocpControlPlaneEmbargoAcrZoneRedundantMode)
+    location: acrHomeLocation
+    zoneRedundant: determineZoneRedundancyForRegion(acrHomeLocation, ocpControlPlaneEmbargoAcrZoneRedundantMode)
   }
 }
 
@@ -216,7 +223,7 @@ module ocpControlPlaneEmbargoCaching '../modules/acr/cache.bicep' = {
   name: '${ocpControlPlaneEmbargoAcrName}-caching'
   params: {
     acrName: ocpControlPlaneEmbargoAcrName
-    location: location
+    location: acrHomeLocation
     quayRepositoriesToCache: [
       {
         ruleName: 'ocp-v4-0-art-dev-priv'
@@ -263,8 +270,8 @@ module svcAcr '../modules/acr/acr.bicep' = {
       enabled: svcAcrUntaggedImagesRetentionEnabled
       days: svcAcrUntaggedImagesRetentionDays
     }
-    location: location
-    zoneRedundant: determineZoneRedundancyForRegion(location, svcAcrZoneRedundantMode)
+    location: acrHomeLocation
+    zoneRedundant: determineZoneRedundancyForRegion(acrHomeLocation, svcAcrZoneRedundantMode)
   }
 }
 
@@ -272,7 +279,7 @@ module svcCaching '../modules/acr/cache.bicep' = {
   name: '${svcAcrName}-caching'
   params: {
     acrName: svcAcrName
-    location: location
+    location: acrHomeLocation
     quayRepositoriesToCache: [
       {
         ruleName: 'acm-d-multicluster-engine'
@@ -385,7 +392,7 @@ module ocpAcrLogAnalyticsWorkspace '../modules/monitor/log-analytics-workspace.b
   name: '${ocpAcrName}-diagnostics-workspace'
   params: {
     workspaceName: ocpAcrLogAnalyticsWorkspaceName
-    location: location
+    location: acrHomeLocation
     sku: ocpAcrLogAnalyticsWorkspaceSku
     retentionInDays: ocpAcrLogAnalyticsWorkspaceRetentionInDays
   }
@@ -415,7 +422,7 @@ module ocpAcrOverviewDashboard '../modules/monitor/acr-dashboard.bicep' = if (oc
   name: '${ocpAcrName}-overview-dashboard'
   params: {
     dashboardName: ocpAcrOverviewDashboardName
-    location: location
+    location: acrHomeLocation
     dashboardTitle: 'ACR ${ocpAcrName} Overview'
     logAnalyticsWorkspaceId: ocpAcrLogAnalyticsWorkspace!.outputs.workspaceId
   }
@@ -429,7 +436,7 @@ module ocpControlPlaneEmbargoAcrLogAnalyticsWorkspace '../modules/monitor/log-an
   name: '${ocpControlPlaneEmbargoAcrName}-diagnostics-workspace'
   params: {
     workspaceName: ocpControlPlaneEmbargoAcrLogAnalyticsWorkspaceName
-    location: location
+    location: acrHomeLocation
     sku: ocpControlPlaneEmbargoAcrLogAnalyticsWorkspaceSku
     retentionInDays: ocpControlPlaneEmbargoAcrLogAnalyticsWorkspaceRetentionInDays
   }
@@ -459,7 +466,7 @@ module ocpControlPlaneEmbargoAcrOverviewDashboard '../modules/monitor/acr-dashbo
   name: '${ocpControlPlaneEmbargoAcrName}-overview-dashboard'
   params: {
     dashboardName: ocpControlPlaneEmbargoAcrOverviewDashboardName
-    location: location
+    location: acrHomeLocation
     dashboardTitle: 'ACR ${ocpControlPlaneEmbargoAcrName} Overview'
     logAnalyticsWorkspaceId: ocpControlPlaneEmbargoAcrLogAnalyticsWorkspace!.outputs.workspaceId
   }

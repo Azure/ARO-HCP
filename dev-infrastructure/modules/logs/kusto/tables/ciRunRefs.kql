@@ -1,0 +1,62 @@
+// Copyright 2026 Microsoft Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// The pull request commits that each presubmit and batch CI run tested, read
+// from spec.refs.pulls of the run's prowjob.json by the tenant-quota
+// collector's run-refs controller (tooling/tenant-quota/pkg/cirunrefs).
+//
+// A run with refsStatus "present" has one row per tested pull request; a batch
+// run has several. sha is the pull request head commit the run tested, not the
+// base commit and not GitHub's merge commit. Every other presubmit or batch run
+// has exactly one marker row with an empty org, repo and sha and prNumber 0 so it
+// is not read again: "none" means the artifact names no pull request,
+// "unavailable" means the artifact was missing or unreadable and the tested
+// commit is unknown. A run without any row has not been processed yet, or ran
+// before the controller existed and has aged out of its history sweep; treat
+// that as unknown, never as a superseded commit. Periodic and gating runs have
+// no rows.
+//
+// Retry copies are allowed; collapse with `distinct` or `arg_max(observedAt, *)`.
+// Join to ciJobOutcomes on buildId:
+//
+//     ciJobOutcomes
+//     | join kind=inner (ciRunRefs | where refsStatus == "present") on buildId
+//
+// Retention inherits the ServiceLogs database policy (90 days).
+.create-merge table ciRunRefs (
+    buildId: string,
+    refsStatus: string,
+    org: string,
+    repo: string,
+    prNumber: long,
+    sha: string,
+    observedAt: datetime
+)
+with (
+    docstring = "Pull request commits tested by each presubmit and batch CI run, written by the opstool tenant-quota collector",
+    folder = "CI"
+)
+
+.create-or-alter table ciRunRefs ingestion json mapping "ciRunRefsMapping"
+```
+[
+  {"column":"buildId","path":"$['buildId']","datatype":"string"},
+  {"column":"refsStatus","path":"$['refsStatus']","datatype":"string"},
+  {"column":"org","path":"$['org']","datatype":"string"},
+  {"column":"repo","path":"$['repo']","datatype":"string"},
+  {"column":"prNumber","path":"$['prNumber']","datatype":"long"},
+  {"column":"sha","path":"$['sha']","datatype":"string"},
+  {"column":"observedAt","path":"$['observedAt']","datatype":"datetime"}
+]
+```

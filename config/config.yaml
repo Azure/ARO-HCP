@@ -82,6 +82,10 @@ defaults:
       repository: billing
       subscriptionKey: "hcp-billng-{{ .ctx.environment }}"
     globalMSIName: global-ev2-identity
+    globalMSIFederatedCredential:
+      enabled: false
+      issuer: ""
+      subject: ""
     nsp:
       name: nsp-global
       accessMode: 'Learning'
@@ -99,6 +103,9 @@ defaults:
       displayName: "empty-sentinel"
   # ACR
   acr:
+    # Home region of the global ACRs. Empty uses global.region. An existing
+    # registry's home region cannot change, so an override needs new ACR names.
+    location: ""
     svc:
       name: 'arohcpsvc{{ .ctx.environment }}' # [globally-unique]
       zoneRedundantMode: Enabled
@@ -234,7 +241,7 @@ defaults:
       image:
         registry: mcr.microsoft.com
         repository: azure-watson/agent/azlinux3
-        digest: sha256:8e5ef3e76be33794cef7460712eb9ff0c73bce8b8e5ffc33c5c6bfe0762f5db0 # 1.24.128.0
+        digest: sha256:6df65cbe9451809392071671b69e17ba5018d619c96ea7a0b93297fe09538aed # 1.24.254.0
       securityContext:
         privileged: true
       resources:
@@ -488,7 +495,7 @@ defaults:
     image:
       registry: quay.io
       repository: redhat-services-prod/crt-redhat-acm-tenant/hypershift/hypershift-operator
-      digest: sha256:5a852c46e70bb952cc30e50413f3374f2c6678f1deb1bffa4133caf8f029a9e8 # cc65166cc8b9fad84fc94a295b9c7a87e3c596ec (2026-12-12 06:32)
+      digest: sha256:55389fe67cfa95b081fe62770329ebfccfa33ab4a1083014da7ded83b4e0c90e # 75a3750e15a9764a788c2dfe174673f6acbcbbee (2026-12-15 09:23)
     namespace: hypershift
     additionalInstallArg: '--enable-cpo-overrides --disable-capi-migration'
     # By default we set it to empty as this tag is only required for msft environments. We override
@@ -744,7 +751,7 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus
-          sha: 4713ab71e72b87c9decd9b002e4bfad6523c71f88e8e3bd960582095a76acecd # v3.17.0 (2026-12-11 11:12)
+          sha: 4fc1422e590a0ad214a59557b18d5f16ce50f655e96073612b9205b13ebee67a # v3.17.0 (2026-12-14 06:38)
         version: ""
         resources:
           requests:
@@ -883,7 +890,7 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus
-          sha: 4713ab71e72b87c9decd9b002e4bfad6523c71f88e8e3bd960582095a76acecd # v3.17.0 (2026-12-11 11:12)
+          sha: 4fc1422e590a0ad214a59557b18d5f16ce50f655e96073612b9205b13ebee67a # v3.17.0 (2026-12-14 06:38)
         resources:
           requests:
             cpu: NONE

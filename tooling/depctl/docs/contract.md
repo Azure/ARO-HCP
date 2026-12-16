@@ -12,9 +12,10 @@ explicit targets, isolated candidate preparation with native generation,
 baseline and candidate consumer validation, proposal packaging, and read-only
 maintenance investigation.
 
-General proposal publication and scheduling require an authorized execution
-integration. Explicit maintenance commands can post only fixed recovery comments
-after revalidating ownership, scope and complete current-head evidence.
+General proposal publication and broad scheduling require an authorized execution
+integration. Explicit maintenance commands can post only fixed recovery comments,
+the fixed `/pipeline required` dispatch and the fixed hold-release command after
+revalidating ownership, scope and complete current-head evidence.
 
 ## Preserved policy
 
@@ -34,6 +35,8 @@ change and not an implementation detail.
 | retry-exhaustion hold | `/hold\n\nRevision <sha> was retested N times: holding` from `openshift-merge-bot[bot]` | `internal/policy/maintenance.go` |
 | per-head recovery marker | `gh-aw-recompile:recovery:<sha>` | `internal/policy/maintenance.go` |
 | required checks for hold release | `ci/pipeline-gate`, `ci/prow/e2e-parallel` | `internal/policy/maintenance.go` |
+| pipeline dispatch readiness | `ci/pipeline-gate` green; at least one pending required second-stage check; no failure, missing required check, hold or prior dispatch for the head | `tooling/github/prow`, `dependabot-remediation.md`, `dependency-maintenance.md` |
+| pipeline dispatch trigger | `/pipeline required` | `tooling/depctl/cmd/maintenance/action.go` |
 | tool throughput | at most two eligible family attempts, one family prepared per run, one proposal per run, one open owned tool proposal on `main` | `tool-version-updates.md` |
 | security throughput | at most six groups, one proposal per manifest, 20 reconciles plus one repair, 24-hour retest cooldown | `dependabot-remediation.md`, `depctl dependabot guard` |
 | native throughput | one family and one lifecycle action per run | `dependency-maintenance.md` |
@@ -71,8 +74,9 @@ until that phase is reviewed.
 
 ## Deferred capabilities
 
-- General proposal publication and automated scheduling are not registered;
-  maintenance comment actions do not grant authority to publish or merge.
+- General proposal publication and open-ended scheduling are not registered;
+  maintenance comment and fixed pipeline-dispatch actions do not grant authority
+  to publish or merge.
 - Shared coordination across hosts is not implemented; the journal lock is
   single-host only.
 - Resume and restart recovery after an interrupted phase are not implemented. An

@@ -1,4 +1,5 @@
 acr:
+  location: ""
   ocp:
     diagnosticSettings:
       enabled: true
@@ -108,7 +109,7 @@ arobit:
       repository: geneva/distroless/mdsd
   watson:
     image:
-      digest: sha256:8e5ef3e76be33794cef7460712eb9ff0c73bce8b8e5ffc33c5c6bfe0762f5db0
+      digest: sha256:6df65cbe9451809392071671b69e17ba5018d619c96ea7a0b93297fe09538aed
       registry: mcr.microsoft.com
       repository: azure-watson/agent/azlinux3
     resources:
@@ -451,6 +452,10 @@ global:
     repository: billing
     rg: placeholder
     subscriptionKey: hcp-billng-dev
+  globalMSIFederatedCredential:
+    enabled: false
+    issuer: ""
+    subject: ""
   globalMSIName: global-rollout-identity
   groupQuota:
     displayName: empty-sentinel
@@ -509,7 +514,7 @@ hcpRecovery:
 hypershift:
   additionalInstallArg: --enable-cpo-overrides --disable-capi-migration
   image:
-    digest: sha256:5a852c46e70bb952cc30e50413f3374f2c6678f1deb1bffa4133caf8f029a9e8
+    digest: sha256:55389fe67cfa95b081fe62770329ebfccfa33ab4a1083014da7ded83b4e0c90e
     registry: quay.io
     repository: redhat-services-prod/crt-redhat-acm-tenant/hypershift/hypershift-operator
   limitClusterSizes: true
@@ -764,7 +769,7 @@ mgmt:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus
-        sha: 4713ab71e72b87c9decd9b002e4bfad6523c71f88e8e3bd960582095a76acecd
+        sha: 4fc1422e590a0ad214a59557b18d5f16ce50f655e96073612b9205b13ebee67a
       replicas: 2
       resources:
         limits:
@@ -1145,7 +1150,7 @@ svc:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus
-        sha: 4713ab71e72b87c9decd9b002e4bfad6523c71f88e8e3bd960582095a76acecd
+        sha: 4fc1422e590a0ad214a59557b18d5f16ce50f655e96073612b9205b13ebee67a
       replicas: 2
       resources:
         limits:

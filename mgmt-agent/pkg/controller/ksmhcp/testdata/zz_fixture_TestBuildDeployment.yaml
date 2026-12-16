@@ -26,7 +26,7 @@ spec:
         - --resources=nodes
         - --namespaces=openshift-ingress-operator
         - --kubeconfig=/opt/k8s/.kube/config
-        - --metric-allowlist=kube_node_status_condition,kube_node_info,ingresscontroller_info,kube_node_spec_unschedulable
+        - --metric-allowlist=kube_node_status_condition,kube_node_info,ingresscontroller_info,kube_node_spec_unschedulable,ingresscontroller_available,ingresscontroller_load_balancer_ready,ingresscontroller_dns_ready,ingresscontroller_deployment_available,ingresscontroller_degraded
         - --custom-resource-state-config-file=/etc/customresourcestate/config.yaml
         image: mcr.microsoft.com/oss/v2/kubernetes/kube-state-metrics@sha256:abc
         livenessProbe:

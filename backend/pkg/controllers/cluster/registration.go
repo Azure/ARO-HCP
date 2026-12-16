@@ -397,6 +397,7 @@ func registerOperationClusterDeleteController() controllerconfig.ControllerRegis
 
 func instantiateOperationClusterDeleteController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
 	activeOperationInformer, _ := controllerContext.BackendInformers.ActiveOperations()
+	_, billingLister := controllerContext.BackendInformers.BillingDocs()
 	_, unionReadDesireLister := controllerContext.UnionKubeApplierInformers.ReadDesires()
 	_, unionApplyDesireLister := controllerContext.UnionKubeApplierInformers.ApplyDesires()
 	return clusteroperations.NewOperationClusterDeleteController(
@@ -409,6 +410,7 @@ func instantiateOperationClusterDeleteController(controllerContext controllercon
 		controllerContext.ClustersServiceClient,
 		controllerContext.AsyncOperationNotificationClient,
 		activeOperationInformer,
+		billingLister,
 	), nil
 }
 
@@ -465,18 +467,8 @@ func registerTriggerControlPlaneUpgradeController() controllerconfig.ControllerR
 }
 
 func instantiateTriggerControlPlaneUpgradeController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
-	_, activeOperationLister := controllerContext.BackendInformers.ActiveOperations()
-	_, clusterLister := controllerContext.BackendInformers.Clusters()
-	_, serviceProviderClusterLister := controllerContext.BackendInformers.ServiceProviderClusters()
-	_, rolloutLister := controllerContext.FleetInformers.ControlPlaneVersionRollouts()
 	return clusterversion.NewTriggerControlPlaneUpgradeController(
-		controllerContext.Clock,
 		controllerContext.ResourcesDBClient,
-		clusterLister,
-		controllerContext.ClustersServiceClient,
-		activeOperationLister,
-		serviceProviderClusterLister,
-		rolloutLister,
 		controllerContext.BackendInformers,
 		controllerContext.UnionKubeApplierInformers,
 	), nil

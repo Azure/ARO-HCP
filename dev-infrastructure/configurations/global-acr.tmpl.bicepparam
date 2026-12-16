@@ -18,6 +18,7 @@ param ocpControlPlaneEmbargoAcrUntaggedImagesRetentionDays = {{ .acr.ocpControlP
 param globalMSIName = '{{ .global.globalMSIName }}'
 
 param location = '{{ .global.region }}'
+param acrLocation = '{{ .acr.location }}'
 
 param svcAcrZoneRedundantMode = '{{ .acr.svc.zoneRedundantMode }}'
 param ocpAcrZoneRedundantMode = '{{ .acr.ocp.zoneRedundantMode }}'

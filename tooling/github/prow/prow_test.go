@@ -1265,3 +1265,267 @@ func TestReleaseHoldRefusesUnprovenSupersession(t *testing.T) {
 		})
 	}
 }
+
+func pipelineConfig() prow.Config {
+	cfg := config()
+	cfg.BudgetNamespace = "dependency-maintenance"
+	cfg.JobTriggers = nil
+	cfg.RequiredChecks = []string{"ci/pipeline-gate", "ci/prow/e2e-parallel", "ci/prow/e2e-parallel-inplace-upgrade"}
+	cfg.PipelineRequiredChecks = []string{"ci/pipeline-gate"}
+	cfg.PipelineTrigger = "pipeline required"
+	cfg.Actors.Schedulers = []string{"merge[bot]"}
+	return cfg
+}
+
+func pipelineFixture() *source {
+	s := &source{snapshot: github.Snapshot{
+		Pull:    github.PullRequest{Number: 42, State: "open", HeadSHA: head, HeadRepo: "Azure/ARO-HCP", BaseRepo: "Azure/ARO-HCP", BaseRef: "main", Labels: []string{"agentic-dependabot"}},
+		Commits: []string{head},
+		Comments: []github.Comment{
+			{ID: 1, Author: "merge[bot]", Body: "Scheduling tests matching the `pipeline_run_if_changed` or not excluded by `pipeline_skip_if_only_changed` parameters:\n/test e2e-parallel\n/test e2e-parallel-inplace-upgrade\n", CreatedAt: stamp, UpdatedAt: stamp},
+		},
+		Statuses: []github.Status{
+			{ID: 1, Context: "ci/pipeline-gate", State: "success", CreatedAt: "2026-11-19T10:00:00Z", TargetURL: ""},
+			{ID: 2, Context: "ci/prow/e2e-parallel", State: "pending", CreatedAt: "2026-11-19T10:00:00Z", TargetURL: ""},
+			{ID: 3, Context: "ci/prow/e2e-parallel-inplace-upgrade", State: "pending", CreatedAt: "2026-11-19T10:00:00Z", TargetURL: ""},
+		},
+		CommitTime: time.Date(2026, 11, 19, 10, 30, 0, 0, time.UTC),
+	}}
+	return s
+}
+
+func pipelineClient(t *testing.T, s *source) *prow.Client {
+	t.Helper()
+	client, err := prow.New(s, pipelineConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+func pipelineRequestFn() prow.PipelineDispatchRequest {
+	return prow.PipelineDispatchRequest{Number: 42, ExpectedHead: head, Reason: "Trusted scheduler selected second-stage jobs and no run started for this head"}
+}
+
+func TestPipelineDispatchPostsFixedHandoff(t *testing.T) {
+	s := pipelineFixture()
+	result, err := pipelineClient(t, s).PipelineDispatch(context.Background(), pipelineRequestFn())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Receipt.Outcome != "requested" || s.writes != 1 {
+		t.Fatalf("unexpected dispatch result=%+v writes=%d", result, s.writes)
+	}
+	if !strings.HasPrefix(s.bodies[0], "/pipeline required\n\nReason: ") {
+		t.Fatalf("dispatch body=%q", s.bodies[0])
+	}
+	if s.keys[0] != "prow/dependency-maintenance/pipeline" {
+		t.Fatalf("dispatch operation key=%q", s.keys[0])
+	}
+}
+
+func TestPipelineDispatchRejectsOtherCommands(t *testing.T) {
+	for _, trigger := range []string{"approve", "lgtm", "override ci", "test e2e-parallel", "pipeline required\n/approve"} {
+		t.Run(trigger, func(t *testing.T) {
+			cfg := pipelineConfig()
+			cfg.PipelineTrigger = trigger
+			if _, err := prow.New(pipelineFixture(), cfg); err == nil {
+				t.Fatalf("unsafe pipeline trigger %q was accepted", trigger)
+			}
+		})
+	}
+}
+
+func TestPipelineDispatchIgnoresEditedSchedulerStatus(t *testing.T) {
+	s := pipelineFixture()
+	s.snapshot.Comments = append(s.snapshot.Comments, github.Comment{
+		ID: 2, Author: "merge[bot]", Body: "Unrelated historical CI status",
+		CreatedAt: "2026-11-18T12:00:00Z", UpdatedAt: stamp,
+	})
+	result, err := pipelineClient(t, s).PipelineDispatch(context.Background(), pipelineRequestFn())
+	if err != nil || result.Receipt.Outcome != "requested" || s.writes != 1 {
+		t.Fatalf("result=%+v err=%v writes=%d", result, err, s.writes)
+	}
+}
+
+func TestPipelineDispatchAuthorizesCheckRunEvidence(t *testing.T) {
+	ready := github.Check{ID: 1, Name: "ci/pipeline-gate", HeadSHA: head, Status: "completed", Conclusion: "success"}
+	tests := []struct {
+		name       string
+		change     func(*source)
+		wantErr    bool
+		wantWrites int
+	}{
+		{name: "check-run-only evidence", change: func(s *source) {
+			s.snapshot.Statuses = nil
+			s.snapshot.Checks = []github.Check{
+				ready,
+				{ID: 2, Name: "ci/prow/e2e-parallel", HeadSHA: head, Status: "queued"},
+				{ID: 3, Name: "ci/prow/e2e-parallel-inplace-upgrade", HeadSHA: head, Status: "queued"},
+			}
+		}, wantWrites: 1},
+		{name: "pending readiness check", change: func(s *source) {
+			s.snapshot.Checks = []github.Check{ready}
+			s.snapshot.Checks[0].Status, s.snapshot.Checks[0].Conclusion = "queued", ""
+		}, wantErr: true},
+		{name: "check failure overrides status success", change: func(s *source) {
+			s.snapshot.Checks = []github.Check{ready}
+			s.snapshot.Checks[0].Conclusion = "failure"
+		}, wantErr: true},
+		{name: "status failure overrides check success", change: func(s *source) {
+			s.snapshot.Checks = []github.Check{ready}
+			s.snapshot.Statuses[0].State = "failure"
+		}, wantErr: true},
+		{name: "missing required check-runs", change: func(s *source) {
+			s.snapshot.Statuses = nil
+			s.snapshot.Checks = []github.Check{ready}
+		}, wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			s := pipelineFixture()
+			test.change(s)
+			result, err := pipelineClient(t, s).PipelineDispatch(context.Background(), pipelineRequestFn())
+			if (err != nil) != test.wantErr || s.writes != test.wantWrites {
+				t.Fatalf("result=%+v err=%v writes=%d", result, err, s.writes)
+			}
+			if test.wantWrites == 1 && result.Receipt.Outcome != "requested" {
+				t.Fatalf("eligible checks did not request dispatch: %+v", result)
+			}
+		})
+	}
+}
+
+func TestPipelineDispatchRefusesWithoutPendingAnnouncedJobs(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(*source)
+	}{
+		{"second-stage already green", func(s *source) {
+			s.snapshot.Statuses[1].State = "success"
+			s.snapshot.Statuses[2].State = "success"
+		}},
+		{"one announced job succeeded while another awaits dispatch", func(s *source) {
+			s.snapshot.Statuses[1].State = "success"
+			s.snapshot.Statuses[1].TargetURL = "https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/Azure_ARO-HCP/42/pull-ci-Azure-ARO-HCP-main-e2e-parallel/2131409804252418048"
+		}},
+		{"second-stage failing", func(s *source) {
+			s.snapshot.Statuses[1].State = "failure"
+			s.snapshot.Statuses[1].TargetURL = failureURL
+		}},
+		{"readiness gate pending", func(s *source) { s.snapshot.Statuses[0].State = "pending" }},
+		{"readiness gate failing", func(s *source) { s.snapshot.Statuses[0].State = "failure" }},
+		{"second-stage missing", func(s *source) { s.snapshot.Statuses = s.snapshot.Statuses[:1] }},
+		{"readiness gate missing", func(s *source) { s.snapshot.Statuses = s.snapshot.Statuses[1:] }},
+		{"scheduling announcement missing", func(s *source) { s.snapshot.Comments = nil }},
+		{"announcement from untrusted author", func(s *source) { s.snapshot.Comments[0].Author = "alice" }},
+		{"edited announcement", func(s *source) { s.snapshot.Comments[0].UpdatedAt = "2026-11-19T12:01:00Z" }},
+		{"active human hold", func(s *source) {
+			s.snapshot.Comments = append(s.snapshot.Comments, github.Comment{ID: 2, Author: "alice", Body: "/hold for review", CreatedAt: stamp, UpdatedAt: stamp})
+		}},
+		{"active retry-exhaustion hold", func(s *source) {
+			s.snapshot.Comments = append(s.snapshot.Comments, github.Comment{ID: 2, Author: "merge[bot]", Body: "/hold\n\nRevision " + head + " was retested 3 times: holding", CreatedAt: stamp, UpdatedAt: stamp})
+		}},
+		{"head moved", func(s *source) { s.snapshot.Pull.HeadSHA = otherHead }},
+		{"announcement precedes the head transition", func(s *source) {
+			s.snapshot.HeadPushes = []github.HeadPush{{ID: 7, Actor: "orig-author[bot]", SHA: head, CreatedAt: "2026-11-19T12:30:00Z"}}
+		}},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			s := pipelineFixture()
+			test.change(s)
+			result, err := pipelineClient(t, s).PipelineDispatch(context.Background(), pipelineRequestFn())
+			switch test.name {
+			case "second-stage failing", "readiness gate pending", "readiness gate failing", "readiness gate missing", "second-stage missing", "edited announcement", "active human hold", "active retry-exhaustion hold", "head moved":
+				if err == nil || s.writes != 0 {
+					t.Fatalf("err=%v writes=%d", err, s.writes)
+				}
+				return
+			case "announcement precedes the head transition":
+				// A stale revision's announcement must not be considered, which is silent ineligibility, not an error.
+				if err != nil || s.writes != 0 {
+					t.Fatalf("err=%v writes=%d", err, s.writes)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("err=%v", err)
+			}
+			if result.Receipt.Outcome == "requested" || s.writes != 0 {
+				t.Fatalf("unexpected dispatch result=%+v writes=%d", result, s.writes)
+			}
+		})
+	}
+}
+
+func TestPipelineDispatchRefusesStartedAnnouncedJob(t *testing.T) {
+	tests := []struct {
+		name        string
+		repository  string
+		base        string
+		status      string
+		checkStatus string
+		runURL      string
+	}{
+		{name: "canonical status", repository: "Azure/ARO-HCP", base: "main",
+			runURL: "https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/Azure_ARO-HCP/42/pull-ci-Azure-ARO-HCP-main-e2e-parallel/2131409804252418048"},
+		{name: "other repository", repository: "openshift/release", base: "main",
+			runURL: "https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/openshift_release/42/pull-ci-openshift-release-main-e2e-parallel/2131409804252418048"},
+		{name: "other base", repository: "Azure/ARO-HCP", base: "release-1.0",
+			runURL: "https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/Azure_ARO-HCP/42/pull-ci-Azure-ARO-HCP-release-1.0-e2e-parallel/2131409804252418048"},
+		{name: "in progress without URL", repository: "Azure/ARO-HCP", base: "main", checkStatus: "in_progress"},
+		{name: "in progress with noncanonical URL", repository: "Azure/ARO-HCP", base: "main", checkStatus: "in_progress", runURL: "https://ci.example/runs/123"},
+		{name: "completed without URL", repository: "Azure/ARO-HCP", base: "main", checkStatus: "completed"},
+		{name: "successful status without URL", repository: "Azure/ARO-HCP", base: "main", status: "success"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			s := pipelineFixture()
+			s.snapshot.Pull.HeadRepo, s.snapshot.Pull.BaseRepo = test.repository, test.repository
+			s.snapshot.Pull.BaseRef = test.base
+			s.snapshot.Statuses[1].TargetURL = test.runURL
+			if test.status != "" {
+				s.snapshot.Statuses[1].State = test.status
+			}
+			if test.checkStatus != "" {
+				s.snapshot.Statuses[1].TargetURL = ""
+				check := github.Check{ID: 1, Name: "ci/prow/e2e-parallel", HeadSHA: head, Status: test.checkStatus, DetailsURL: test.runURL}
+				if test.checkStatus == "completed" {
+					check.Conclusion = "success"
+				}
+				s.snapshot.Checks = []github.Check{check}
+			}
+			cfg := pipelineConfig()
+			cfg.Repository = test.repository
+			c, err := prow.New(s, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := c.PipelineDispatch(context.Background(), pipelineRequestFn())
+			if err != nil || result.Receipt.Outcome == "requested" || s.writes != 0 {
+				t.Fatalf("started job was dispatched again: result=%+v err=%v writes=%d", result, err, s.writes)
+			}
+		})
+	}
+}
+
+func TestPipelineDispatchAndPriorShareBudget(t *testing.T) {
+	s := pipelineFixture()
+	c := pipelineClient(t, s)
+	first, err := c.PipelineDispatch(context.Background(), pipelineRequestFn())
+	if err != nil || first.Receipt.Outcome != "requested" {
+		t.Fatalf("first dispatch result=%+v err=%v", first, err)
+	}
+	s.snapshot.Statuses = []github.Status{
+		{ID: 1, Context: "ci/pipeline-gate", State: "success", CreatedAt: stamp},
+		{ID: 2, Context: "ci/prow/e2e-parallel", State: "pending", CreatedAt: stamp},
+	}
+	second, err := c.PipelineDispatch(context.Background(), pipelineRequestFn())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Receipt.Outcome != "duplicate" || s.writes != 1 {
+		t.Fatalf("duplicate dispatch result=%+v writes=%d", second, s.writes)
+	}
+}
