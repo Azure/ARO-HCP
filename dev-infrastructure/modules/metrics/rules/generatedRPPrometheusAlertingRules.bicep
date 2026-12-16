@@ -1213,7 +1213,7 @@ resource arohcpClusterDeletionSloWindowedErrorAlerts 'Microsoft.AlertsManagement
           slo: 'cluster-deletion-errors'
         }
         annotations: {
-          correlationId: 'userJourneyClusterDeletionErrors/{{ $labels.cluster }}'
+          correlationId: 'userJourneyClusterDeletionErrors1h5m/{{ $labels.cluster }}'
           description: 'More than 72% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last hour with at least 3 failures, a 14.4x burn of the 95% SLO budget.'
           info: 'More than 72% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last hour with at least 3 failures, a 14.4x burn of the 95% SLO budget.'
           runbook_url: 'https://aka.ms/cluster-deletion-tsg'
@@ -1244,7 +1244,7 @@ resource arohcpClusterDeletionSloWindowedErrorAlerts 'Microsoft.AlertsManagement
           slo: 'cluster-deletion-errors'
         }
         annotations: {
-          correlationId: 'userJourneyClusterDeletionErrors/{{ $labels.cluster }}'
+          correlationId: 'userJourneyClusterDeletionErrors6h30m/{{ $labels.cluster }}'
           description: 'More than 30% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last 6 hours (at least 5 completions), a 6x burn of the 95% SLO budget.'
           info: 'More than 30% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last 6 hours (at least 5 completions), a 6x burn of the 95% SLO budget.'
           runbook_url: 'https://aka.ms/cluster-deletion-tsg'
@@ -1274,7 +1274,7 @@ resource arohcpClusterDeletionSloWindowedErrorAlerts 'Microsoft.AlertsManagement
           slo: 'cluster-deletion-errors'
         }
         annotations: {
-          correlationId: 'userJourneyClusterDeletionErrors/{{ $labels.cluster }}'
+          correlationId: 'userJourneyClusterDeletionErrors3d/{{ $labels.cluster }}'
           description: 'More than 5% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last 3 days (at least 10 completions and 2 failures), a 1x burn that exhausts the 95% SLO error budget over the window.'
           info: 'More than 5% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last 3 days (at least 10 completions and 2 failures), a 1x burn that exhausts the 95% SLO error budget over the window.'
           runbook_url: 'https://aka.ms/cluster-deletion-tsg'
@@ -1304,7 +1304,7 @@ resource arohcpClusterDeletionSloWindowedErrorAlerts 'Microsoft.AlertsManagement
           slo: 'cluster-deletion-errors'
         }
         annotations: {
-          correlationId: 'userJourneyClusterDeletionErrors/{{ $labels.cluster }}'
+          correlationId: 'userJourneyClusterDeletionErrorsDegradation/{{ $labels.cluster }}'
           description: 'More than 15% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last 6 hours (at least 5 completions and 2 failures), an early warning of degradation before the burn-rate alerts fire.'
           info: 'More than 15% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last 6 hours (at least 5 completions and 2 failures), an early warning of degradation before the burn-rate alerts fire.'
           runbook_url: 'https://aka.ms/cluster-deletion-tsg'
@@ -1335,7 +1335,7 @@ resource arohcpClusterDeletionSloWindowedErrorAlerts 'Microsoft.AlertsManagement
           slo: 'cluster-deletion-latency'
         }
         annotations: {
-          correlationId: 'userJourneyClusterDeletionLatency/{{ $labels.cluster }}'
+          correlationId: 'userJourneyClusterDeletionLatency1h5m/{{ $labels.cluster }}'
           description: 'More than 72% of successful cluster deletes exceeded 30 minutes, sustained for 5 minutes. Fast burn rate (14.4x) against the 95% Latency SLO — on track to exhaust the budget in ~12 hours.'
           info: 'More than 72% of successful cluster deletes exceeded 30 minutes, sustained for 5 minutes. Fast burn rate (14.4x) against the 95% Latency SLO — on track to exhaust the budget in ~12 hours.'
           runbook_url: 'https://aka.ms/cluster-deletion-tsg'
@@ -1366,7 +1366,7 @@ resource arohcpClusterDeletionSloWindowedErrorAlerts 'Microsoft.AlertsManagement
           slo: 'cluster-deletion-latency'
         }
         annotations: {
-          correlationId: 'userJourneyClusterDeletionLatency/{{ $labels.cluster }}'
+          correlationId: 'userJourneyClusterDeletionLatency6h30m/{{ $labels.cluster }}'
           description: 'More than 30% of successful cluster deletes exceeded 30 minutes, sustained for 30 minutes. Medium burn rate (6x) against the 95% Latency SLO — on track to exhaust the budget in ~28 hours.'
           info: 'More than 30% of successful cluster deletes exceeded 30 minutes, sustained for 30 minutes. Medium burn rate (6x) against the 95% Latency SLO — on track to exhaust the budget in ~28 hours.'
           runbook_url: 'https://aka.ms/cluster-deletion-tsg'
@@ -1396,7 +1396,7 @@ resource arohcpClusterDeletionSloWindowedErrorAlerts 'Microsoft.AlertsManagement
           slo: 'cluster-deletion-latency'
         }
         annotations: {
-          correlationId: 'userJourneyClusterDeletionLatency/{{ $labels.cluster }}'
+          correlationId: 'userJourneyClusterDeletionLatency3d/{{ $labels.cluster }}'
           description: 'More than 5% of successful cluster deletes exceeded 30 minutes, sustained for 6 hours. Slow burn rate (1x) against the 95% Latency SLO — budget will be exhausted in ~7 days.'
           info: 'More than 5% of successful cluster deletes exceeded 30 minutes, sustained for 6 hours. Slow burn rate (1x) against the 95% Latency SLO — budget will be exhausted in ~7 days.'
           runbook_url: 'https://aka.ms/cluster-deletion-tsg'

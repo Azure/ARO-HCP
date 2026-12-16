@@ -90,7 +90,7 @@ tests:
         summary: "svc-1: Cluster delete operations failing fast (>72% over 1h)"
         description: "More than 72% of completed cluster delete operations on svc-1 failed or were canceled over the last hour with at least 3 failures, a 14.4x burn of the 95% SLO budget."
         runbook_url: "https://aka.ms/cluster-deletion-tsg"
-        correlationId: "userJourneyClusterDeletionErrors/svc-1"
+        correlationId: "userJourneyClusterDeletionErrors1h5m/svc-1"
 # Fast burn does NOT fire when error rate is below 72 %
 # Setup: 2 failed + 8 succeeded = 2/10 = 20 % < 72 %; also failed_1h = 2 < 3
 - name: fast_burn_no_fire_below_72pct
@@ -145,11 +145,11 @@ tests:
 # ─────────────────────────────────────────────────────────────────────────────
 # userJourneyClusterDeletionErrors6h30m
 # Medium burn: total_6h >= 5 AND error_rate_6h > 0.30, sustained for 30 min.
-# Setup: 4 failed + 9 succeeded = 4/13 = 30.8 % > 30 % threshold.
-# total_6h = 13 >= 5. last_transition_time = 400; at eval_time 35m, time() = 2100,
-# (2100 - 400) = 1700 < 21600 → inside 6h window, and 1700 < 1800 → inside 30m window.
+# Four failures and six successes put the 6h error rate at 40%. Both alerts fire
+# at 35m. At 39m the failures have aged out of the 30m window while the six
+# successes remain. Only medium burn clears, and Degradation keeps its own ID.
 # ─────────────────────────────────────────────────────────────────────────────
-- name: medium_burn_fires_above_30pct
+- name: medium_burn_recovers_independently_of_degradation
   interval: 1m
   input_series:
   # 4 failed operations
@@ -169,43 +169,31 @@ tests:
     values: "1+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="failed",resource_id="r4",subscription_id="sub1", cluster="svc-1"}'
     values: "400+0x40"
-  # 9 succeeded operations
+  # 6 succeeded operations
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s1",subscription_id="sub1", cluster="svc-1"}'
     values: "1+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s1",subscription_id="sub1", cluster="svc-1"}'
-    values: "400+0x40"
+    values: "600+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s2",subscription_id="sub1", cluster="svc-1"}'
     values: "1+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s2",subscription_id="sub1", cluster="svc-1"}'
-    values: "400+0x40"
+    values: "600+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s3",subscription_id="sub1", cluster="svc-1"}'
     values: "1+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s3",subscription_id="sub1", cluster="svc-1"}'
-    values: "400+0x40"
+    values: "600+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s4",subscription_id="sub1", cluster="svc-1"}'
     values: "1+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s4",subscription_id="sub1", cluster="svc-1"}'
-    values: "400+0x40"
+    values: "600+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s5",subscription_id="sub1", cluster="svc-1"}'
     values: "1+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s5",subscription_id="sub1", cluster="svc-1"}'
-    values: "400+0x40"
+    values: "600+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s6",subscription_id="sub1", cluster="svc-1"}'
     values: "1+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s6",subscription_id="sub1", cluster="svc-1"}'
-    values: "400+0x40"
-  - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s7",subscription_id="sub1", cluster="svc-1"}'
-    values: "1+0x40"
-  - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s7",subscription_id="sub1", cluster="svc-1"}'
-    values: "400+0x40"
-  - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s8",subscription_id="sub1", cluster="svc-1"}'
-    values: "1+0x40"
-  - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s8",subscription_id="sub1", cluster="svc-1"}'
-    values: "400+0x40"
-  - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s9",subscription_id="sub1", cluster="svc-1"}'
-    values: "1+0x40"
-  - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s9",subscription_id="sub1", cluster="svc-1"}'
-    values: "400+0x40"
+    values: "600+0x40"
   alert_rule_test:
   - eval_time: 35m
     alertname: userJourneyClusterDeletionErrors6h30m
@@ -222,7 +210,40 @@ tests:
         summary: "svc-1: Cluster delete operation error rate elevated (>30% over 6h)"
         description: "More than 30% of completed cluster delete operations on svc-1 failed or were canceled over the last 6 hours (at least 5 completions), a 6x burn of the 95% SLO budget."
         runbook_url: "https://aka.ms/cluster-deletion-tsg"
-        correlationId: "userJourneyClusterDeletionErrors/svc-1"
+        correlationId: "userJourneyClusterDeletionErrors6h30m/svc-1"
+  - eval_time: 35m
+    alertname: userJourneyClusterDeletionErrorsDegradation
+    exp_alerts:
+    - exp_labels:
+        cluster: svc-1
+        severity: "4"
+        slo: cluster-deletion-errors
+        component: slo
+        long_window: 6h
+      exp_annotations:
+        title: "svc-1: Cluster delete operation failure rate exceeds 15% over 6h"
+        summary: "svc-1: Cluster delete operation failure rate exceeds 15% over 6h"
+        description: "More than 15% of completed cluster delete operations on svc-1 failed or were canceled over the last 6 hours (at least 5 completions and 2 failures), an early warning of degradation before the burn-rate alerts fire."
+        runbook_url: "https://aka.ms/cluster-deletion-tsg"
+        correlationId: "userJourneyClusterDeletionErrorsDegradation/svc-1"
+  - eval_time: 39m
+    alertname: userJourneyClusterDeletionErrors6h30m
+    exp_alerts: []
+  - eval_time: 39m
+    alertname: userJourneyClusterDeletionErrorsDegradation
+    exp_alerts:
+    - exp_labels:
+        cluster: svc-1
+        severity: "4"
+        slo: cluster-deletion-errors
+        component: slo
+        long_window: 6h
+      exp_annotations:
+        title: "svc-1: Cluster delete operation failure rate exceeds 15% over 6h"
+        summary: "svc-1: Cluster delete operation failure rate exceeds 15% over 6h"
+        description: "More than 15% of completed cluster delete operations on svc-1 failed or were canceled over the last 6 hours (at least 5 completions and 2 failures), an early warning of degradation before the burn-rate alerts fire."
+        runbook_url: "https://aka.ms/cluster-deletion-tsg"
+        correlationId: "userJourneyClusterDeletionErrorsDegradation/svc-1"
 # Medium burn does NOT fire when error rate is below 30 %
 # Setup: 2 failed + 13 succeeded = 2/15 = 13.3 % < 30 %
 - name: medium_burn_no_fire_below_30pct
@@ -407,7 +428,7 @@ tests:
         summary: "svc-1: Cluster delete operation error budget burning (>5% over 3d)"
         description: "More than 5% of completed cluster delete operations on svc-1 failed or were canceled over the last 3 days (at least 10 completions and 2 failures), a 1x burn that exhausts the 95% SLO error budget over the window."
         runbook_url: "https://aka.ms/cluster-deletion-tsg"
-        correlationId: "userJourneyClusterDeletionErrors/svc-1"
+        correlationId: "userJourneyClusterDeletionErrors3d/svc-1"
 # Slow burn does NOT fire when error rate is at or below 5 %
 # Setup: 1 failed + 19 succeeded = 1/20 = 5 % — exactly at boundary, not above.
 # Also failed_3d = 1 < 2, so the failed_3d >= 2 guard also blocks.
@@ -504,8 +525,8 @@ tests:
 # userJourneyClusterDeletionErrorsDegradation
 # Early warning: total_6h >= 5 AND failed_6h >= 2 AND error_rate_6h > 0.15,
 # sustained for 30 minutes.
-# Setup: 2 failed + 11 succeeded = 2/13 = 15.4 % > 15 % threshold.
-# total_6h = 13 >= 5, failed_6h = 2 >= 2.
+# Two failures and eight successes on svc-1 give a 20% error rate.
+# Degradation fires on both clusters, with distinct IDs and no medium burn.
 # ─────────────────────────────────────────────────────────────────────────────
 - name: degradation_fires_above_15pct
   interval: 1m
@@ -514,55 +535,64 @@ tests:
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="failed",resource_id="r1",subscription_id="sub1", cluster="svc-1"}'
     values: "1+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="failed",resource_id="r1",subscription_id="sub1", cluster="svc-1"}'
-    values: "100+0x40"
+    values: "400+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="failed",resource_id="r2",subscription_id="sub1", cluster="svc-1"}'
     values: "1+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="failed",resource_id="r2",subscription_id="sub1", cluster="svc-1"}'
-    values: "100+0x40"
-  # 11 succeeded operations
+    values: "400+0x40"
+  # 8 succeeded operations
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s1",subscription_id="sub1", cluster="svc-1"}'
     values: "1+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s1",subscription_id="sub1", cluster="svc-1"}'
-    values: "100+0x40"
+    values: "400+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s2",subscription_id="sub1", cluster="svc-1"}'
     values: "1+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s2",subscription_id="sub1", cluster="svc-1"}'
-    values: "100+0x40"
+    values: "400+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s3",subscription_id="sub1", cluster="svc-1"}'
     values: "1+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s3",subscription_id="sub1", cluster="svc-1"}'
-    values: "100+0x40"
+    values: "400+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s4",subscription_id="sub1", cluster="svc-1"}'
     values: "1+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s4",subscription_id="sub1", cluster="svc-1"}'
-    values: "100+0x40"
+    values: "400+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s5",subscription_id="sub1", cluster="svc-1"}'
     values: "1+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s5",subscription_id="sub1", cluster="svc-1"}'
-    values: "100+0x40"
+    values: "400+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s6",subscription_id="sub1", cluster="svc-1"}'
     values: "1+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s6",subscription_id="sub1", cluster="svc-1"}'
-    values: "100+0x40"
+    values: "400+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s7",subscription_id="sub1", cluster="svc-1"}'
     values: "1+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s7",subscription_id="sub1", cluster="svc-1"}'
-    values: "100+0x40"
+    values: "400+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s8",subscription_id="sub1", cluster="svc-1"}'
     values: "1+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s8",subscription_id="sub1", cluster="svc-1"}'
-    values: "100+0x40"
-  - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s9",subscription_id="sub1", cluster="svc-1"}'
+    values: "400+0x40"
+  # A second cluster has two failures and three successes outside the short window.
+  - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="failed",resource_id="r1",subscription_id="sub1", cluster="svc-2"}'
     values: "1+0x40"
-  - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s9",subscription_id="sub1", cluster="svc-1"}'
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="failed",resource_id="r1",subscription_id="sub1", cluster="svc-2"}'
     values: "100+0x40"
-  - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s10",subscription_id="sub1", cluster="svc-1"}'
+  - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="failed",resource_id="r2",subscription_id="sub1", cluster="svc-2"}'
     values: "1+0x40"
-  - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s10",subscription_id="sub1", cluster="svc-1"}'
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="failed",resource_id="r2",subscription_id="sub1", cluster="svc-2"}'
     values: "100+0x40"
-  - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s11",subscription_id="sub1", cluster="svc-1"}'
+  - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s1",subscription_id="sub1", cluster="svc-2"}'
     values: "1+0x40"
-  - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s11",subscription_id="sub1", cluster="svc-1"}'
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s1",subscription_id="sub1", cluster="svc-2"}'
+    values: "100+0x40"
+  - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s2",subscription_id="sub1", cluster="svc-2"}'
+    values: "1+0x40"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s2",subscription_id="sub1", cluster="svc-2"}'
+    values: "100+0x40"
+  - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s3",subscription_id="sub1", cluster="svc-2"}'
+    values: "1+0x40"
+  - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="s3",subscription_id="sub1", cluster="svc-2"}'
     values: "100+0x40"
   alert_rule_test:
   - eval_time: 35m
@@ -579,7 +609,22 @@ tests:
         summary: "svc-1: Cluster delete operation failure rate exceeds 15% over 6h"
         description: "More than 15% of completed cluster delete operations on svc-1 failed or were canceled over the last 6 hours (at least 5 completions and 2 failures), an early warning of degradation before the burn-rate alerts fire."
         runbook_url: "https://aka.ms/cluster-deletion-tsg"
-        correlationId: "userJourneyClusterDeletionErrors/svc-1"
+        correlationId: "userJourneyClusterDeletionErrorsDegradation/svc-1"
+    - exp_labels:
+        cluster: svc-2
+        severity: "4"
+        slo: cluster-deletion-errors
+        component: slo
+        long_window: 6h
+      exp_annotations:
+        title: "svc-2: Cluster delete operation failure rate exceeds 15% over 6h"
+        summary: "svc-2: Cluster delete operation failure rate exceeds 15% over 6h"
+        description: "More than 15% of completed cluster delete operations on svc-2 failed or were canceled over the last 6 hours (at least 5 completions and 2 failures), an early warning of degradation before the burn-rate alerts fire."
+        runbook_url: "https://aka.ms/cluster-deletion-tsg"
+        correlationId: "userJourneyClusterDeletionErrorsDegradation/svc-2"
+  - eval_time: 35m
+    alertname: userJourneyClusterDeletionErrors6h30m
+    exp_alerts: []
 # Degradation does NOT fire when error rate is healthy (below 15 %)
 # Setup: 0 failed + 5 succeeded = 0 %
 - name: degradation_no_fire_healthy
@@ -612,75 +657,75 @@ tests:
 # ─────────────────────────────────────────────────────────────────────────────
 # userJourneyClusterDeletionLatency1h5m
 # Latency fast burn: latency_error_rate > 0.72 sustained for 5 minutes.
-# Setup: 8 slow ops + 2 fast ops = 8/10 = 80% > 72% threshold.
+# Eight slow deletes keep fast and medium burn firing together with distinct IDs.
 # ─────────────────────────────────────────────────────────────────────────────
-- name: latency_fast_burn_fires
+- name: latency_fast_and_medium_burn_fire_together
   interval: 1m
   input_series:
   # 8 slow operations: duration = 1900s > 1800s (30 min threshold)
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow1",subscription_id="sub1", cluster="svc-1"}'
-    values: "1+0x20"
+    values: "1+0x40"
   - series: 'backend_resource_operation_start_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow1",subscription_id="sub1", cluster="svc-1"}'
-    values: "0+0x20"
+    values: "0+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow1",subscription_id="sub1", cluster="svc-1"}'
-    values: "1900+0x20"
+    values: "1900+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow2",subscription_id="sub1", cluster="svc-1"}'
-    values: "1+0x20"
+    values: "1+0x40"
   - series: 'backend_resource_operation_start_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow2",subscription_id="sub1", cluster="svc-1"}'
-    values: "0+0x20"
+    values: "0+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow2",subscription_id="sub1", cluster="svc-1"}'
-    values: "1900+0x20"
+    values: "1900+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow3",subscription_id="sub1", cluster="svc-1"}'
-    values: "1+0x20"
+    values: "1+0x40"
   - series: 'backend_resource_operation_start_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow3",subscription_id="sub1", cluster="svc-1"}'
-    values: "0+0x20"
+    values: "0+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow3",subscription_id="sub1", cluster="svc-1"}'
-    values: "1900+0x20"
+    values: "1900+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow4",subscription_id="sub1", cluster="svc-1"}'
-    values: "1+0x20"
+    values: "1+0x40"
   - series: 'backend_resource_operation_start_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow4",subscription_id="sub1", cluster="svc-1"}'
-    values: "0+0x20"
+    values: "0+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow4",subscription_id="sub1", cluster="svc-1"}'
-    values: "1900+0x20"
+    values: "1900+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow5",subscription_id="sub1", cluster="svc-1"}'
-    values: "1+0x20"
+    values: "1+0x40"
   - series: 'backend_resource_operation_start_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow5",subscription_id="sub1", cluster="svc-1"}'
-    values: "0+0x20"
+    values: "0+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow5",subscription_id="sub1", cluster="svc-1"}'
-    values: "1900+0x20"
+    values: "1900+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow6",subscription_id="sub1", cluster="svc-1"}'
-    values: "1+0x20"
+    values: "1+0x40"
   - series: 'backend_resource_operation_start_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow6",subscription_id="sub1", cluster="svc-1"}'
-    values: "0+0x20"
+    values: "0+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow6",subscription_id="sub1", cluster="svc-1"}'
-    values: "1900+0x20"
+    values: "1900+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow7",subscription_id="sub1", cluster="svc-1"}'
-    values: "1+0x20"
+    values: "1+0x40"
   - series: 'backend_resource_operation_start_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow7",subscription_id="sub1", cluster="svc-1"}'
-    values: "0+0x20"
+    values: "0+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow7",subscription_id="sub1", cluster="svc-1"}'
-    values: "1900+0x20"
+    values: "1900+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow8",subscription_id="sub1", cluster="svc-1"}'
-    values: "1+0x20"
+    values: "1+0x40"
   - series: 'backend_resource_operation_start_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow8",subscription_id="sub1", cluster="svc-1"}'
-    values: "0+0x20"
+    values: "0+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="slow8",subscription_id="sub1", cluster="svc-1"}'
-    values: "1900+0x20"
+    values: "1900+0x40"
   # 2 fast operations: duration = 600s < 1800s
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="fast1",subscription_id="sub1", cluster="svc-1"}'
-    values: "1+0x20"
+    values: "1+0x40"
   - series: 'backend_resource_operation_start_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="fast1",subscription_id="sub1", cluster="svc-1"}'
-    values: "0+0x20"
+    values: "0+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="fast1",subscription_id="sub1", cluster="svc-1"}'
-    values: "600+0x20"
+    values: "600+0x40"
   - series: 'backend_resource_operation_phase_info{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="fast2",subscription_id="sub1", cluster="svc-1"}'
-    values: "1+0x20"
+    values: "1+0x40"
   - series: 'backend_resource_operation_start_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="fast2",subscription_id="sub1", cluster="svc-1"}'
-    values: "0+0x20"
+    values: "0+0x40"
   - series: 'backend_resource_operation_last_transition_time_seconds{resource_type="microsoft.redhatopenshift/hcpopenshiftclusters",operation_type="delete",phase="succeeded",resource_id="fast2",subscription_id="sub1", cluster="svc-1"}'
-    values: "600+0x20"
+    values: "600+0x40"
   alert_rule_test:
-  - eval_time: 10m
+  - eval_time: 35m
     alertname: userJourneyClusterDeletionLatency1h5m
     exp_alerts:
     - exp_labels:
@@ -695,7 +740,23 @@ tests:
         summary: "Cluster deletion Latency SLO fast burn (>72% slow for 5m)"
         description: "More than 72% of successful cluster deletes exceeded 30 minutes, sustained for 5 minutes. Fast burn rate (14.4x) against the 95% Latency SLO — on track to exhaust the budget in ~12 hours."
         runbook_url: "https://aka.ms/cluster-deletion-tsg"
-        correlationId: "userJourneyClusterDeletionLatency/svc-1"
+        correlationId: "userJourneyClusterDeletionLatency1h5m/svc-1"
+  - eval_time: 35m
+    alertname: userJourneyClusterDeletionLatency6h30m
+    exp_alerts:
+    - exp_labels:
+        cluster: svc-1
+        severity: "3"
+        slo: cluster-deletion-latency
+        component: slo
+        long_window: 6h
+        short_window: 30m
+      exp_annotations:
+        title: "Cluster deletion Latency SLO medium burn (>30% slow for 30m)"
+        summary: "Cluster deletion Latency SLO medium burn (>30% slow for 30m)"
+        description: "More than 30% of successful cluster deletes exceeded 30 minutes, sustained for 30 minutes. Medium burn rate (6x) against the 95% Latency SLO — on track to exhaust the budget in ~28 hours."
+        runbook_url: "https://aka.ms/cluster-deletion-tsg"
+        correlationId: "userJourneyClusterDeletionLatency6h30m/svc-1"
 # ─────────────────────────────────────────────────────────────────────────────
 # userJourneyClusterDeletionLatency6h30m
 # Latency medium burn: latency_error_rate > 0.30 sustained for 30 minutes.
@@ -753,7 +814,7 @@ tests:
         summary: "Cluster deletion Latency SLO medium burn (>30% slow for 30m)"
         description: "More than 30% of successful cluster deletes exceeded 30 minutes, sustained for 30 minutes. Medium burn rate (6x) against the 95% Latency SLO — on track to exhaust the budget in ~28 hours."
         runbook_url: "https://aka.ms/cluster-deletion-tsg"
-        correlationId: "userJourneyClusterDeletionLatency/svc-1"
+        correlationId: "userJourneyClusterDeletionLatency6h30m/svc-1"
 # ─────────────────────────────────────────────────────────────────────────────
 # userJourneyClusterDeletionLatency3d
 # Latency slow burn: latency_error_rate > 0.05 sustained for 6 hours (for: 6h).
@@ -810,7 +871,7 @@ tests:
         summary: "Cluster deletion Latency SLO slow burn (>5% slow for 6h)"
         description: "More than 5% of successful cluster deletes exceeded 30 minutes, sustained for 6 hours. Slow burn rate (1x) against the 95% Latency SLO — budget will be exhausted in ~7 days."
         runbook_url: "https://aka.ms/cluster-deletion-tsg"
-        correlationId: "userJourneyClusterDeletionLatency/svc-1"
+        correlationId: "userJourneyClusterDeletionLatency3d/svc-1"
 # Latency does NOT fire when all operations are fast (all <30 min)
 - name: latency_no_fire_all_fast
   interval: 1m
