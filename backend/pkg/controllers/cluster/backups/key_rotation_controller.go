@@ -15,6 +15,7 @@ package backups
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -43,8 +44,6 @@ import (
 	unionkubeapplierinformers "github.com/Azure/ARO-HCP/internal/database/unioninformers/kubeapplier"
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
-
-const keyRotationBackupNameSeparator = "-keyrotation-"
 
 // rotationComplete returns true only when KMS key rotation has fully completed and the
 // cluster is safe to snapshot. The HostedClusterConfigOperator derives the rotation phase
@@ -193,7 +192,8 @@ func (c *keyRotationBackupSyncer) SyncOnce(ctx context.Context, key controllerut
 	hostedClusterNamespace := cachedServiceProviderCluster.Status.HostedClusterNamespace
 	controlPlaneNamespace := cachedServiceProviderCluster.Status.ControlPlaneNamespace
 
-	currentDesireName := keyRotationDesireName(keyRotationBackupName(hostedClusterNamespace, kmsKeyFingerprint))
+	backupName := keyRotationBackupName(hostedClusterNamespace, kmsKeyFingerprint)
+	currentDesireName := keyRotationDesireName(backupName)
 
 	// A completed or skipped rotation needs nothing further: fall through to cleanup.
 	alreadyHandled := cachedServiceProviderCluster.Status.KeyRotationBackupFingerprint == kmsKeyFingerprint
@@ -210,13 +210,21 @@ func (c *keyRotationBackupSyncer) SyncOnce(ctx context.Context, key controllerut
 			)
 		}
 
-		inFlight := false
-		if backupsPaused {
+		// Finish any rotation started before the naming change without creating
+		// a second Backup or treating the old ApplyDesire as superseded.
+		legacyDesireName := keyRotationDesireName(hostedClusterNamespace + "-keyrotation-" + kmsKeyFingerprint)
+		existingApplyDesire, err := applyDesireCRUD.Get(ctx, legacyDesireName)
+		if err != nil && !cosmosstorageutils.IsNotFoundError(err) {
+			return utils.TrackError(fmt.Errorf("failed to get legacy key rotation ApplyDesire: %w", err))
+		}
+		if existingApplyDesire != nil {
+			currentDesireName = legacyDesireName
+		} else if backupsPaused {
 			// Read Cosmos directly (not the informer lister) so a just-created ApplyDesire
 			// that hasn't reached the cache yet is never mistaken for "not started" and
 			// abandoned by the cleanup sweep below. Only needed while paused, to
 			// disambiguate "not started" from "in flight"; skip the extra read otherwise.
-			existingApplyDesire, err := applyDesireCRUD.Get(ctx, strings.ToLower(currentDesireName))
+			existingApplyDesire, err = applyDesireCRUD.Get(ctx, strings.ToLower(currentDesireName))
 			if err != nil && !cosmosstorageutils.IsNotFoundError(err) {
 				return utils.TrackError(fmt.Errorf("failed to get current on-demand backup ApplyDesire: %w", err))
 			}
@@ -232,6 +240,9 @@ func (c *keyRotationBackupSyncer) SyncOnce(ctx context.Context, key controllerut
 				return nil
 			}
 
+		}
+
+		if existingApplyDesire != nil {
 			// Already in flight: leave the existing ApplyDesire untouched, but still
 			// ensure its companion ReadDesire exists (e.g. crash recovery may have left
 			// the ApplyDesire without one) so the cleanup sweep below can observe the
@@ -243,17 +254,14 @@ func (c *keyRotationBackupSyncer) SyncOnce(ctx context.Context, key controllerut
 			if err := kubeapplierhelpers.EnsureReadDesire(ctx, readDesireCRUD, c.readDesireLister, desiredReadDesire); err != nil {
 				return err
 			}
-			inFlight = true
-		}
-
-		if !inFlight {
+		} else {
 			// On-demand backups use the first (shortest-lived) schedule's TTL, just long
 			// enough to survive until the next scheduled backup captures the post-rotation state.
 			if c.backupConfig == nil || len(c.backupConfig.Schedules()) == 0 {
 				return utils.TrackError(fmt.Errorf("no backup schedules configured to reuse TTL for on-demand backup (backupConfig=%v)", c.backupConfig))
 			}
 			ttl := c.backupConfig.Schedules()[0].TTL
-			veleroBackup := backup.NewBackup(keyRotationBackupName(hostedClusterNamespace, kmsKeyFingerprint), resourceID, kmsKeyFingerprint, hostedClusterNamespace, controlPlaneNamespace, ttl)
+			veleroBackup := backup.NewBackup(backupName, resourceID, kmsKeyFingerprint, hostedClusterNamespace, controlPlaneNamespace, ttl)
 
 			// No explicit in-flight check: Velero queues backups natively, ensuring
 			// on-demand backups run after scheduled backups and provide a valid backup
@@ -512,7 +520,10 @@ func (c *keyRotationBackupSyncer) deleteStaleOnDemandReadDesires(
 }
 
 func keyRotationBackupName(hostedClusterNamespace, kmsKeyFingerprint string) string {
-	return hostedClusterNamespace + keyRotationBackupNameSeparator + kmsKeyFingerprint
+	// Reserve 36 label bytes for Velero suffixes. Include the cluster because
+	// several clusters on one management cluster can share the same KMS key.
+	digest := sha256.Sum256([]byte(hostedClusterNamespace + "/" + kmsKeyFingerprint))
+	return fmt.Sprintf("kr-%x", digest[:12])
 }
 
 func keyRotationDesireName(backupName string) string {

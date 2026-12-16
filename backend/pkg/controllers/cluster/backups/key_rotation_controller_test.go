@@ -178,10 +178,15 @@ func TestRotationComplete(t *testing.T) {
 }
 
 func TestKeyRotationBackupName(t *testing.T) {
-	fp := backup.AzureKMSKeyFingerprint("vault1", "key1", "v1")
-	name := keyRotationBackupName("ocm-test-cluster", fp)
-	assert.Contains(t, name, keyRotationBackupNameSeparator)
-	assert.True(t, strings.HasPrefix(name, "ocm-test-cluster"+keyRotationBackupNameSeparator))
+	clusterID := strings.Repeat("a", 32)
+	fingerprint := backup.AzureKMSKeyFingerprint("vault1", "key1", "v1")
+	namespace := "ocm-arohcpprod-" + clusterID
+	name := keyRotationBackupName(namespace, fingerprint)
+	assert.Regexp(t, `^kr-[0-9a-f]{24}$`, name)
+	assert.LessOrEqual(t, len(name+"-20261202123456-abcde-info"), 63, "leave room for timestamp, generated-name suffix, and cleanup suffix together")
+	assert.Equal(t, name, keyRotationBackupName(namespace, fingerprint))
+	assert.NotEqual(t, name, keyRotationBackupName("ocm-arohcpprod-"+strings.Repeat("b", 32), fingerprint))
+	assert.NotEqual(t, name, keyRotationBackupName(namespace, backup.AzureKMSKeyFingerprint("vault1", "key1", "v2")))
 }
 
 func TestKeyRotationDesireName(t *testing.T) {
@@ -530,6 +535,24 @@ func TestKeyRotationBackupSyncer_SyncOnce(t *testing.T) {
 				require.NoError(t, err)
 				_, err = readDesireCRUD.Get(ctx, expectedDesireName)
 				assert.NoError(t, err, "on-demand backup ReadDesire should exist")
+			},
+		},
+		{
+			name:             "records a legacy rotation backup without starting a second backup",
+			clusterOpts:      []func(*coreapi.Cluster){withKMS},
+			hasPlacement:     true,
+			seedHCReadDesire: completedRotationHC,
+			seedKubeApplier: func(t *testing.T, ctx context.Context, client *kubeappliercosmosstoragetesting.MockKubeApplierDBClient) {
+				seedCompletedOnDemandDesire(t, ctx, client, hostedClusterNamespace+"-keyrotation-"+expectedFingerprint, expectedFingerprint)
+			},
+			verify: func(t *testing.T, ctx context.Context, mockDB *corecosmosstoragetesting.MockResourcesDBClient, client *kubeappliercosmosstoragetesting.MockKubeApplierDBClient) {
+				serviceProviderCluster, err := mockDB.ServiceProviderClusters(testKey.SubscriptionID, testKey.ResourceGroupName, testKey.HCPClusterName).Get(ctx, coreapi.ServiceProviderClusterResourceName)
+				require.NoError(t, err)
+				assert.Equal(t, expectedFingerprint, serviceProviderCluster.Status.KeyRotationBackupFingerprint)
+				applyDesires, err := client.ApplyDesiresForCluster(testKey.SubscriptionID, testKey.ResourceGroupName, testKey.HCPClusterName)
+				require.NoError(t, err)
+				_, err = applyDesires.Get(ctx, expectedDesireName)
+				assert.True(t, cosmosstorageutils.IsNotFoundError(err))
 			},
 		},
 		{

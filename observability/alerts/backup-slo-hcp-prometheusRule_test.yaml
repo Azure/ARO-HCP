@@ -6,9 +6,31 @@ rule_files:
 - backup-slo-hcp-prometheusRule.yaml
 evaluation_interval: 1m
 tests:
+- name: retained_backups_do_not_page_for_retired_schedules
+  interval: 5m
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt", namespace="ocm-int-abc"}'
+    values: '0x610'
+  - series: 'veleroSchedule_info{cluster="mgmt", namespace="ocm-int-abc", schedule="abc-6-hourly"}'
+    values: '1x170'
+  - series: 'velero_hcp_backup_last_successful_timestamp{cluster="mgmt", namespace="ocm-int-abc", schedule="abc-6-hourly"}'
+    values: '0+300x170'
+  - series: 'velero_hcp_backup_last_successful_timestamp{cluster="mgmt", namespace="ocm-int-abc", schedule="ocm-int-abc-6-hourly"}'
+    values: '0x170'
+  - series: 'velero_hcp_backup_last_status{cluster="mgmt", namespace="ocm-int-abc", schedule="ocm-int-abc-daily"}'
+    values: '0x610'
+  alert_rule_test:
+  - eval_time: 14h
+    alertname: userJourneyBackupAvailability6Hourly
+    exp_alerts: []
+  - eval_time: 50h
+    alertname: userJourneyBackupNeverSucceededDaily
+    exp_alerts: []
 - interval: 1m
   name: healthy_baseline
   input_series:
+  - series: 'veleroSchedule_info{cluster="mgmt-1", namespace="ns-hc1", schedule="ns-hc1-6-hourly"}'
+    values: '1x6000'
   - series: 'velero_hcp_backup_last_successful_timestamp{cluster="mgmt-1", namespace="ns-hc1", schedule="ns-hc1-6-hourly"}'
     values: "0+60x300"
   - series: 'velero_hcp_backup_attempt_total{cluster="mgmt-1", namespace="ns-hc1", schedule="ns-hc1-6-hourly"}'
@@ -56,6 +78,8 @@ tests:
 - interval: 5m
   name: availability_6hourly_stale
   input_series:
+  - series: 'veleroSchedule_info{cluster="mgmt-1", namespace="ns-hc-stuck", schedule="ns-hc-stuck-6-hourly"}'
+    values: '1x6000'
   - series: 'velero_hcp_backup_last_successful_timestamp{cluster="mgmt-1", namespace="ns-hc-stuck", schedule="ns-hc-stuck-6-hourly"}'
     values: "0+0x6000"
   - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ns-hc-stuck"}'
@@ -90,6 +114,8 @@ tests:
 - interval: 5m
   name: availability_6hourly_recovery_after_success
   input_series:
+  - series: 'veleroSchedule_info{cluster="mgmt-2", namespace="ns-hc-recovery", schedule="ns-hc-recovery-6-hourly"}'
+    values: '1x6000'
   # Timestamp stuck at 0 for the first part, then jumps to near-current
   # (simulates a new successful backup completing). After the jump the lag
   # drops well below 13h so the alert resolves.
@@ -131,6 +157,12 @@ tests:
 - interval: 5m
   name: availability_6hourly_one_of_three_namespaces_stuck_fires_once_per_cluster
   input_series:
+  - series: 'veleroSchedule_info{cluster="mgmt-3", namespace="ns-stuck", schedule="ns-stuck-6-hourly"}'
+    values: '1x6000'
+  - series: 'veleroSchedule_info{cluster="mgmt-3", namespace="ns-healthy-a", schedule="ns-healthy-a-6-hourly"}'
+    values: '1x6000'
+  - series: 'veleroSchedule_info{cluster="mgmt-3", namespace="ns-healthy-b", schedule="ns-healthy-b-6-hourly"}'
+    values: '1x6000'
   - series: 'velero_hcp_backup_last_successful_timestamp{cluster="mgmt-3", namespace="ns-stuck", schedule="ns-stuck-6-hourly"}'
     values: "0+0x6000"
   - series: 'velero_hcp_backup_last_successful_timestamp{cluster="mgmt-3", namespace="ns-healthy-a", schedule="ns-healthy-a-6-hourly"}'
@@ -169,6 +201,8 @@ tests:
 - interval: 5m
   name: availability_daily_stale
   input_series:
+  - series: 'veleroSchedule_info{cluster="mgmt-1", namespace="ns-hc-stuck", schedule="ns-hc-stuck-daily"}'
+    values: '1x6000'
   - series: 'velero_hcp_backup_last_successful_timestamp{cluster="mgmt-1", namespace="ns-hc-stuck", schedule="ns-hc-stuck-daily"}'
     values: "0+0x6000"
   - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ns-hc-stuck"}'
@@ -205,6 +239,8 @@ tests:
 - interval: 5m
   name: availability_weekly_stale
   input_series:
+  - series: 'veleroSchedule_info{cluster="mgmt-1", namespace="ns-hc-stuck", schedule="ns-hc-stuck-weekly"}'
+    values: '1x6000'
   - series: 'velero_hcp_backup_last_successful_timestamp{cluster="mgmt-1", namespace="ns-hc-stuck", schedule="ns-hc-stuck-weekly"}'
     values: "0+0x6000"
   - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ns-hc-stuck"}'
@@ -241,6 +277,10 @@ tests:
 - interval: 1m
   name: never_succeeded_6hourly_observed_status_grace_healthy_sibling_and_first_success
   input_series:
+  - series: 'veleroSchedule_info{cluster="never-success", namespace="ns-never", schedule="ns-never-6-hourly"}'
+    values: '1x6000'
+  - series: 'veleroSchedule_info{cluster="never-success", namespace="ns-healthy", schedule="ns-healthy-6-hourly"}'
+    values: '1x6000'
   - series: velero_hcp_backup_last_status{cluster="never-success", namespace="ns-never", schedule="ns-never-6-hourly"}
     values: '0x800'
   - series: velero_hcp_backup_attempt_total{cluster="never-success", namespace="ns-never", schedule="ns-never-6-hourly"}
@@ -302,6 +342,10 @@ tests:
 - name: never_succeeded_6hourly_two_namespaces_fires_once_per_cluster
   interval: 1m
   input_series:
+  - series: 'veleroSchedule_info{cluster="never-success-multi", namespace="ns-a", schedule="ns-a-6-hourly"}'
+    values: '1x6000'
+  - series: 'veleroSchedule_info{cluster="never-success-multi", namespace="ns-b", schedule="ns-b-6-hourly"}'
+    values: '1x6000'
   - series: velero_hcp_backup_last_status{cluster="never-success-multi", namespace="ns-a", schedule="ns-a-6-hourly"}
     values: '0x800'
   - series: velero_hcp_backup_last_status{cluster="never-success-multi", namespace="ns-b", schedule="ns-b-6-hourly"}
@@ -340,6 +384,10 @@ tests:
 - interval: 1m
   name: never_succeeded_6hourly_overlapping_schedules_do_not_share_grace_clock
   input_series:
+  - series: 'veleroSchedule_info{cluster="overlap-mc", namespace="ns-a", schedule="ns-a-6-hourly"}'
+    values: '1x6000'
+  - series: 'veleroSchedule_info{cluster="overlap-mc", namespace="ns-b", schedule="ns-b-6-hourly"}'
+    values: '1x6000'
   # Schedule A: status present throughout; breaches (no success) for the
   # first 8h (480m), then recovers (success timestamp appears from 480m).
   - series: velero_hcp_backup_last_status{cluster="overlap-mc", namespace="ns-a", schedule="ns-a-6-hourly"}
@@ -383,6 +431,8 @@ tests:
 - name: never_succeeded_daily_schedule_not_treated_as_production_six_hourly
   interval: 1m
   input_series:
+  - series: 'veleroSchedule_info{cluster="never-daily", namespace="ns-daily", schedule="ns-daily-daily"}'
+    values: '1x6000'
   - series: velero_hcp_backup_last_status{cluster="never-daily", namespace="ns-daily", schedule="ns-daily-daily"}
     values: '0x800'
   - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="never-daily", namespace="ns-daily"}'
@@ -398,6 +448,8 @@ tests:
 - name: never_succeeded_daily_fires_after_grace
   interval: 5m
   input_series:
+  - series: 'veleroSchedule_info{cluster="never-daily-mc", namespace="ns-never", schedule="ns-never-daily"}'
+    values: '1x6000'
   - series: velero_hcp_backup_last_status{cluster="never-daily-mc", namespace="ns-never", schedule="ns-never-daily"}
     values: '0+0x600'
   - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="never-daily-mc", namespace="ns-never"}'
@@ -429,6 +481,8 @@ tests:
 - name: never_succeeded_weekly_fires_after_grace
   interval: 5m
   input_series:
+  - series: 'veleroSchedule_info{cluster="never-weekly-mc", namespace="ns-never", schedule="ns-never-weekly"}'
+    values: '1x6000'
   - series: velero_hcp_backup_last_status{cluster="never-weekly-mc", namespace="ns-never", schedule="ns-never-weekly"}
     values: '0+0x6000'
   - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="never-weekly-mc", namespace="ns-never"}'
@@ -847,6 +901,8 @@ tests:
 - interval: 5m
   name: availability_6hourly_excludes_marked_for_deletion
   input_series:
+  - series: 'veleroSchedule_info{cluster="mgmt-avd", namespace="ns-del", schedule="ns-del-6-hourly"}'
+    values: '1x6000'
   - series: 'velero_hcp_backup_last_successful_timestamp{cluster="mgmt-avd", namespace="ns-del", schedule="ns-del-6-hourly"}'
     values: "0+0x160"
   - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-avd", namespace="ns-del"}'
@@ -866,6 +922,8 @@ tests:
 - interval: 5m
   name: availability_6hourly_excludes_deleted_cluster
   input_series:
+  - series: 'veleroSchedule_info{cluster="mgmt-avdel", namespace="ns-del", schedule="ns-del-6-hourly"}'
+    values: '1x6000'
   - series: 'velero_hcp_backup_last_successful_timestamp{cluster="mgmt-avdel", namespace="ns-del", schedule="ns-del-6-hourly"}'
     values: "0+0x160"
   # No hostedClusterAPI_deletion_timestamp_seconds for ns-del: the HostedCluster is gone.
@@ -883,6 +941,10 @@ tests:
 - interval: 1m
   name: never_succeeded_6hourly_excludes_deleting_and_deleted_cluster
   input_series:
+  - series: 'veleroSchedule_info{cluster="never-del", namespace="ns-del", schedule="ns-del-6-hourly"}'
+    values: '1x6000'
+  - series: 'veleroSchedule_info{cluster="never-del", namespace="ns-gone", schedule="ns-gone-6-hourly"}'
+    values: '1x6000'
   - series: velero_hcp_backup_last_status{cluster="never-del", namespace="ns-del", schedule="ns-del-6-hourly"}
     values: '0x800'
   - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="never-del", namespace="ns-del"}'

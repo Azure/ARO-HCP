@@ -73,7 +73,8 @@ spec:
     # SINGLE WORST (oldest) lag on the cluster for this cadence - if even
     # one HostedCluster namespace is stale, the whole cluster's alert fires;
     # `max by (cluster, schedule)` dedups HA replicas and resolves ties
-    # within a schedule in one step.
+    # within a schedule in one step. Velero can still report retained backups
+    # under a retired schedule name; only consider currently existing Schedules.
     # Use the Velero dashboard's (observability/grafana-dashboards/
     # velero/velero.json) "Hours Since Last Backup" and "Backup Schedule
     # Last Status" panels to find which specific schedule(s) are stale once
@@ -103,6 +104,7 @@ spec:
           min by (cluster) (
             max by (cluster, schedule) (
               velero_hcp_backup_last_successful_timestamp{schedule=~".+-6-hourly"}
+              and on (cluster, schedule) veleroSchedule_info
               and on (cluster, namespace) max by (cluster, namespace) (hostedClusterAPI_deletion_timestamp_seconds == 0)
             )
           )
@@ -126,6 +128,7 @@ spec:
           min by (cluster) (
             max by (cluster, schedule) (
               velero_hcp_backup_last_successful_timestamp{schedule=~".+-daily"}
+              and on (cluster, schedule) veleroSchedule_info
               and on (cluster, namespace) max by (cluster, namespace) (hostedClusterAPI_deletion_timestamp_seconds == 0)
             )
           )
@@ -149,6 +152,7 @@ spec:
           min by (cluster) (
             max by (cluster, schedule) (
               velero_hcp_backup_last_successful_timestamp{schedule=~".+-weekly"}
+              and on (cluster, schedule) veleroSchedule_info
               and on (cluster, namespace) max by (cluster, namespace) (hostedClusterAPI_deletion_timestamp_seconds == 0)
             )
           )
@@ -216,6 +220,7 @@ spec:
                 velero_hcp_backup_last_successful_timestamp{schedule=~".+-6-hourly"}
               )
             )
+            and on (cluster, schedule) veleroSchedule_info
             and on (cluster, namespace)
             max by (cluster, namespace) (hostedClusterAPI_deletion_timestamp_seconds == 0)
           )
@@ -256,6 +261,7 @@ spec:
                 velero_hcp_backup_last_successful_timestamp{schedule=~".+-daily"}
               )
             )
+            and on (cluster, schedule) veleroSchedule_info
             and on (cluster, namespace)
             max by (cluster, namespace) (hostedClusterAPI_deletion_timestamp_seconds == 0)
           )
@@ -296,6 +302,7 @@ spec:
                 velero_hcp_backup_last_successful_timestamp{schedule=~".+-weekly"}
               )
             )
+            and on (cluster, schedule) veleroSchedule_info
             and on (cluster, namespace)
             max by (cluster, namespace) (hostedClusterAPI_deletion_timestamp_seconds == 0)
           )

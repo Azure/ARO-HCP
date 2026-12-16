@@ -24,12 +24,12 @@ spec:
     - action: replace
       sourceLabels: [__name__, schedule]
       separator: ;
-      regex: 'velero_[^;]+;(ocm-[^-]+-[^-]+)-.+'
+      regex: 'velero_[^;]+;(ocm-{{ .Values.hostedClusterEnvironment }}-)?([a-z0-9]{32})-(6-hourly|daily|weekly|10min)'
       targetLabel: namespace
-      replacement: '${1}'
+      replacement: 'ocm-{{ .Values.hostedClusterEnvironment }}-${2}'
     - action: replace
       sourceLabels: [__name__, schedule]
       separator: ;
-      regex: 'velero_([^;]+);ocm-[^-]+-[^-]+-.+'
+      regex: 'velero_([^;]+);(ocm-{{ .Values.hostedClusterEnvironment }}-)?[a-z0-9]{32}-(6-hourly|daily|weekly|10min)'
       targetLabel: __name__
       replacement: 'velero_hcp_${1}'

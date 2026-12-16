@@ -46,7 +46,7 @@ export TS=$(date +%Y%m%d%H%M%S)
 The production cadence includes six-hourly, daily, and weekly backup schedules.
 ```bash
 # List backup schedules
-kubectl get schedules -n velero | grep "${HC_NS}"
+kubectl get schedules -n velero | grep -F "${HC_NS##*-}-"
 ```
 
 You can take an on-demand backup from a schedule with the velero cli.
@@ -103,15 +103,14 @@ Identifying the proper backup is a two step process.
 
 
 ```bash
-# List available backups for this cluster
-kubectl get backup -n velero | grep "${HC_NS}"
+# List this cluster's completed backups, including key-rotation backups,
+# oldest first. Use the backed-up namespace, not the backup name.
+kubectl get backups -n velero --sort-by=.metadata.creationTimestamp -o json |
+  jq -r --arg ns "$HC_NS" '.items[] | select(.status.phase == "Completed" and ((.spec.includedNamespaces // []) | index($ns) != null)) | [.metadata.creationTimestamp, .metadata.name] | @tsv'
 
 # Backups created from a schedule are named <schedule-name>-<YYYYMMDDHHMMSS>, where
-# <schedule-name> is ${HC_NS}-<6-hourly|daily|weekly>. For example:
-#   ocm-arohcppers-2sd1pej7kdkk1qvccoiqq534ae1knhh4-6-hourly-20260824180009
-
-# list backups by creationTimestamp
-kubectl get backup -n velero --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[?(@.status.phase=="Completed")].metadata.name}'
+# <schedule-name> is <cluster-id>-<6-hourly|daily|weekly>. For example:
+#   2sd1pej7kdkk1qvccoiqq534ae1knhh4-6-hourly-20260824180009
 
 # record the chosen backup for the rest of the procedure
 export BACKUP_NAME=<velero backup name>
@@ -212,13 +211,13 @@ curl -s "$BACKUP_SCHEDULES" \
 ...or, with management-cluster access, check the Velero Schedules directly and confirm the
 `PAUSED` column is `true` for every schedule:
 ```bash
-kubectl get schedules -n velero | grep "${HC_NS}"
+kubectl get schedules -n velero | grep -F "${HC_NS##*-}-"
 ```
 ```
-NAME                                                     STATUS    SCHEDULE      LASTBACKUP   AGE   PAUSED
-ocm-arohcppers-2sd1pej7kdkk1qvccoiqq534ae1knhh4-daily    Enabled   0 2 * * *                  36m   true
-ocm-arohcppers-2sd1pej7kdkk1qvccoiqq534ae1knhh4-6-hourly Enabled   0 */6 * * *                36m   true
-ocm-arohcppers-2sd1pej7kdkk1qvccoiqq534ae1knhh4-weekly   Enabled   0 3 * * 0                  36m   true
+NAME                                      STATUS    SCHEDULE      LASTBACKUP   AGE   PAUSED
+2sd1pej7kdkk1qvccoiqq534ae1knhh4-daily    Enabled   0 2 * * *                  36m   true
+2sd1pej7kdkk1qvccoiqq534ae1knhh4-6-hourly Enabled   0 */6 * * *                36m   true
+2sd1pej7kdkk1qvccoiqq534ae1knhh4-weekly   Enabled   0 3 * * 0                  36m   true
 ```
 
 ### MSFT environments (Geneva Action)
@@ -620,13 +619,13 @@ curl -s "$BACKUP_SCHEDULES" \
 ...or, with management-cluster access, confirm the `PAUSED` column is blank (empty) for
 every schedule:
 ```bash
-kubectl get schedules -n velero | grep "${HC_NS}"
+kubectl get schedules -n velero | grep -F "${HC_NS##*-}-"
 ```
 ```
-NAME                                                     STATUS    SCHEDULE      LASTBACKUP   AGE   PAUSED
-ocm-arohcppers-2sd1pej7kdkk1qvccoiqq534ae1knhh4-daily    Enabled   0 2 * * *                  36m
-ocm-arohcppers-2sd1pej7kdkk1qvccoiqq534ae1knhh4-6-hourly Enabled   0 */6 * * *                36m
-ocm-arohcppers-2sd1pej7kdkk1qvccoiqq534ae1knhh4-weekly   Enabled   0 3 * * 0                  36m
+NAME                                      STATUS    SCHEDULE      LASTBACKUP   AGE   PAUSED
+2sd1pej7kdkk1qvccoiqq534ae1knhh4-daily    Enabled   0 2 * * *                  36m
+2sd1pej7kdkk1qvccoiqq534ae1knhh4-6-hourly Enabled   0 */6 * * *                36m
+2sd1pej7kdkk1qvccoiqq534ae1knhh4-weekly   Enabled   0 3 * * 0                  36m
 ```
 
 ### MSFT environments (Geneva Action)

@@ -1,4 +1,7 @@
 monitoringApiGroup: "{{ .mgmt.monitoringApiGroup }}"
+# Cluster Service's --environment, which is what forms the ocm-<environment>-<cluster ID>
+# hosted cluster namespace the Velero metric relabeling reconstructs.
+hostedClusterEnvironment: "{{ .clustersService.environment }}"
 azureCloud: AzurePublicCloud
 tenantId: "__tenantId__"
 subscriptionId: "__subscriptionId__"

@@ -68550,12 +68550,14 @@ spec:
       send: false
     # Combined into a single rule because sequential keep rules are AND
     # (a metric must match all rules to survive), but we need OR — keep if
-    # either namespace or hostedcontrolplane matches ocm-*.
+    # either namespace or hostedcontrolplane matches ocm-*. Also keep Velero
+    # key-rotation deletion requests: spec.backupName identifies the backup
+    # type but not the owning HCP. Preserve their real "velero" namespace.
     # See https://github.com/prometheus/prometheus/issues/3996
     writeRelabelConfigs:
-      - sourceLabels: [namespace, hostedcontrolplane]
+      - sourceLabels: [namespace, hostedcontrolplane, __name__, backupName]
         separator: ;
-        regex: '(ocm-arohcpdev[^;]*;.*|.*;ocm-arohcpdev.*)'
+        regex: '(ocm-arohcpdev[^;]*;.*|[^;]*;ocm-arohcpdev[^;]*;.*|velero;;veleroDeleteBackupRequest_(phase|info);kr-[0-9a-f]{24})'
         action: keep
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/templates/prometheus/rules-1.14/alertmanager.rules.yaml

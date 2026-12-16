@@ -478,7 +478,7 @@ func TestBackupScheduleSyncer_SyncOnce(t *testing.T) {
 			applyDesireCRUD, err := mockKubeApplier.ApplyDesiresForCluster(testKey.SubscriptionID, testKey.ResourceGroupName, testKey.HCPClusterName)
 			require.NoError(t, err)
 			for _, scheduleConfig := range testBackupConfig.Schedules() {
-				desireName := backupApplyDesireName(scheduleConfig.Name)
+				desireName := backupApplyDesireName(testClusterID + "-" + scheduleConfig.Name)
 				applyDesire, err := applyDesireCRUD.Get(ctx, desireName)
 				require.NoError(t, err, "ApplyDesire %s should exist", desireName)
 				require.NotNil(t, applyDesire.Spec.ServerSideApply)
@@ -538,7 +538,7 @@ func TestBackupScheduleSyncer_SyncOnce(t *testing.T) {
 		applyDesires := make([]*kubeapplierapi.ApplyDesire, 0, len(configSchedules))
 		for _, scheduleConfig := range configSchedules {
 			schedule := NewScheduledBackup(testArmResourceIDStr, "", hostedClusterNamespace, controlPlaneNamespace, scheduleConfig, false)
-			applyDesire, err := buildApplyDesireFromSchedule(testKey.SubscriptionID, testKey.ResourceGroupName, testKey.HCPClusterName, backupApplyDesireName(scheduleConfig.Name), managementClusterResourceID, schedule)
+			applyDesire, err := buildApplyDesireFromSchedule(testKey.SubscriptionID, testKey.ResourceGroupName, testKey.HCPClusterName, backupApplyDesireName(testClusterID+"-"+scheduleConfig.Name), managementClusterResourceID, schedule)
 			require.NoError(t, err)
 			applyDesires = append(applyDesires, applyDesire)
 		}
@@ -643,7 +643,7 @@ func TestBackupScheduleSyncer_SyncOnce(t *testing.T) {
 				applyDesireCRUD, err := mockKubeApplier.ApplyDesiresForCluster(testKey.SubscriptionID, testKey.ResourceGroupName, testKey.HCPClusterName)
 				require.NoError(t, err)
 				for _, scheduleConfig := range testBackupConfig.Schedules() {
-					desireName := backupApplyDesireName(scheduleConfig.Name)
+					desireName := backupApplyDesireName(testClusterID + "-" + scheduleConfig.Name)
 					_, err := applyDesireCRUD.Get(ctx, desireName)
 					assert.True(t, cosmosstorageutils.IsNotFoundError(err), "desire %s should not exist when BillingDocumentCosmosID is empty", desireName)
 				}
@@ -665,7 +665,7 @@ func TestBackupScheduleSyncer_SyncOnce(t *testing.T) {
 				applyDesireCRUD, err := mockKubeApplier.ApplyDesiresForCluster(testKey.SubscriptionID, testKey.ResourceGroupName, testKey.HCPClusterName)
 				require.NoError(t, err)
 				for _, scheduleConfig := range testBackupConfig.Schedules() {
-					desireName := backupApplyDesireName(scheduleConfig.Name)
+					desireName := backupApplyDesireName(testClusterID + "-" + scheduleConfig.Name)
 					_, err := applyDesireCRUD.Get(ctx, desireName)
 					assert.True(t, cosmosstorageutils.IsNotFoundError(err), "desire %s should not exist for cluster targeted for deletion", desireName)
 				}
@@ -687,7 +687,7 @@ func TestBackupScheduleSyncer_SyncOnce(t *testing.T) {
 				readDesireCRUD, err := mockKubeApplier.ReadDesiresForCluster(testKey.SubscriptionID, testKey.ResourceGroupName, testKey.HCPClusterName)
 				require.NoError(t, err)
 				for _, scheduleConfig := range testBackupConfig.Schedules() {
-					desireName := backupApplyDesireName(scheduleConfig.Name)
+					desireName := backupApplyDesireName(testClusterID + "-" + scheduleConfig.Name)
 					applyDesire, err := applyDesireCRUD.Get(ctx, desireName)
 					require.NoError(t, err, "ApplyDesire %s should exist", desireName)
 					assert.Equal(t, kubeapplierapi.ApplyDesireTypeServerSideApply, applyDesire.Spec.Type)
@@ -696,6 +696,36 @@ func TestBackupScheduleSyncer_SyncOnce(t *testing.T) {
 					_, err = readDesireCRUD.Get(ctx, desireName)
 					assert.NoError(t, err, "ReadDesire %s should exist", desireName)
 				}
+			},
+		},
+		{
+			name:         "replaces namespace-prefixed schedule without orphaning it",
+			seedDB:       func(*testing.T, context.Context, *corecosmosstoragetesting.MockResourcesDBClient) {},
+			hasPlacement: true,
+			seedKubeApplier: func(t *testing.T, ctx context.Context, client *kubeappliercosmosstoragetesting.MockKubeApplierDBClient) ([]*kubeapplierapi.ApplyDesire, []*kubeapplierapi.ReadDesire) {
+				config := productionSchedules[0]
+				legacySchedule := NewScheduledBackup(testArmResourceIDStr, "", hostedClusterNamespace, hostedClusterNamespace+"-"+testDomainPrefix, config, false)
+				legacySchedule.Name = hostedClusterNamespace + "-" + config.Name
+				legacyDesire, err := buildApplyDesireFromSchedule(testKey.SubscriptionID, testKey.ResourceGroupName, testKey.HCPClusterName, backupApplyDesireName(config.Name), testMgmtClusterResourceID(), legacySchedule)
+				require.NoError(t, err)
+				applyDesires, err := client.ApplyDesiresForCluster(testKey.SubscriptionID, testKey.ResourceGroupName, testKey.HCPClusterName)
+				require.NoError(t, err)
+				_, err = applyDesires.Create(ctx, legacyDesire, nil)
+				require.NoError(t, err)
+				return nil, nil
+			},
+			verify: func(t *testing.T, ctx context.Context, _ *corecosmosstoragetesting.MockResourcesDBClient, client *kubeappliercosmosstoragetesting.MockKubeApplierDBClient) {
+				applyDesires, err := client.ApplyDesiresForCluster(testKey.SubscriptionID, testKey.ResourceGroupName, testKey.HCPClusterName)
+				require.NoError(t, err)
+				cadence := productionSchedules[0].Name
+				legacy, err := applyDesires.Get(ctx, backupApplyDesireName(cadence))
+				require.NoError(t, err)
+				assert.Equal(t, kubeapplierapi.ApplyDesireTypeDelete, legacy.Spec.Type)
+				assert.Equal(t, hostedClusterNamespace+"-"+cadence, legacy.Spec.TargetItem.Name)
+				current, err := applyDesires.Get(ctx, backupApplyDesireName(testClusterID+"-"+cadence))
+				require.NoError(t, err)
+				assert.Equal(t, kubeapplierapi.ApplyDesireTypeServerSideApply, current.Spec.Type)
+				assert.Equal(t, testClusterID+"-"+cadence, current.Spec.TargetItem.Name)
 			},
 		},
 		{
@@ -733,7 +763,7 @@ func TestBackupScheduleSyncer_SyncOnce(t *testing.T) {
 				require.NoError(t, err)
 
 				for _, schedule := range testingSchedules {
-					desireName := backupApplyDesireName(schedule.Name)
+					desireName := backupApplyDesireName(testClusterID + "-" + schedule.Name)
 					applyDesire, err := applyDesireCRUD.Get(ctx, desireName)
 					require.NoError(t, err, "testing ApplyDesire %s should exist", desireName)
 					assert.Equal(t, kubeapplierapi.ApplyDesireTypeServerSideApply, applyDesire.Spec.Type)
@@ -743,7 +773,7 @@ func TestBackupScheduleSyncer_SyncOnce(t *testing.T) {
 
 				for _, schedule := range testBackupConfig.Schedules() {
 					name := schedule.Name
-					desireName := backupApplyDesireName(name)
+					desireName := backupApplyDesireName(testClusterID + "-" + name)
 					applyDesire, err := applyDesireCRUD.Get(ctx, desireName)
 					require.NoError(t, err, "stale %s ApplyDesire should still exist with Delete type", name)
 					assert.Equal(t, kubeapplierapi.ApplyDesireTypeDelete, applyDesire.Spec.Type, "stale %s ApplyDesire should be Delete type", name)
@@ -784,7 +814,7 @@ func TestBackupScheduleSyncer_SyncOnce(t *testing.T) {
 				require.NoError(t, err)
 
 				for _, schedule := range productionSchedules {
-					desireName := backupApplyDesireName(schedule.Name)
+					desireName := backupApplyDesireName(testClusterID + "-" + schedule.Name)
 					assert.True(t, confirmedDeletions[desireName], "ApplyDesire %s must go through confirmed deletion before purge", desireName)
 					_, err := applyDesireCRUD.Get(ctx, desireName)
 					assert.True(t, cosmosstorageutils.IsNotFoundError(err), "ApplyDesire %s should be purged after full deletion lifecycle", desireName)
@@ -920,7 +950,7 @@ func TestBackupScheduleSyncer_SyncOnce(t *testing.T) {
 				applyDesireCRUD, err := mockKubeApplier.ApplyDesiresForCluster(testKey.SubscriptionID, testKey.ResourceGroupName, testKey.HCPClusterName)
 				require.NoError(t, err)
 				for _, scheduleConfig := range testBackupConfig.Schedules() {
-					desireName := backupApplyDesireName(scheduleConfig.Name)
+					desireName := backupApplyDesireName(testClusterID + "-" + scheduleConfig.Name)
 					_, err := applyDesireCRUD.Get(ctx, desireName)
 					assert.True(t, cosmosstorageutils.IsNotFoundError(err), "no desires should exist for cluster being deleted with no pre-existing desires")
 				}
@@ -948,7 +978,7 @@ func TestBackupScheduleSyncer_SyncOnce(t *testing.T) {
 				require.NoError(t, err)
 
 				for _, scheduleConfig := range productionSchedules {
-					desireName := backupApplyDesireName(scheduleConfig.Name)
+					desireName := backupApplyDesireName(testClusterID + "-" + scheduleConfig.Name)
 					applyDesire, err := applyDesireCRUD.Get(ctx, desireName)
 					require.NoError(t, err, "production ApplyDesire %s should exist", desireName)
 					assert.Equal(t, kubeapplierapi.ApplyDesireTypeServerSideApply, applyDesire.Spec.Type)
@@ -964,7 +994,7 @@ func TestBackupScheduleSyncer_SyncOnce(t *testing.T) {
 				}
 
 				for _, schedule := range testingSchedules {
-					desireName := backupApplyDesireName(schedule.Name)
+					desireName := backupApplyDesireName(testClusterID + "-" + schedule.Name)
 					applyDesire, err := applyDesireCRUD.Get(ctx, desireName)
 					require.NoError(t, err, "stale %s ApplyDesire should still exist with Delete type", schedule.Name)
 					assert.Equal(t, kubeapplierapi.ApplyDesireTypeDelete, applyDesire.Spec.Type, "stale %s ApplyDesire should be Delete type", schedule.Name)
@@ -1006,7 +1036,7 @@ func TestBackupScheduleSyncer_SyncOnce(t *testing.T) {
 				applyDesires := make([]*kubeapplierapi.ApplyDesire, 0, len(configSchedules))
 				for _, scheduleConfig := range configSchedules {
 					schedule := NewScheduledBackup(testArmResourceIDStr, oldFingerprint, hostedClusterNamespace, controlPlaneNamespace, scheduleConfig, false)
-					applyDesire, err := buildApplyDesireFromSchedule(testKey.SubscriptionID, testKey.ResourceGroupName, testKey.HCPClusterName, backupApplyDesireName(scheduleConfig.Name), managementClusterResourceID, schedule)
+					applyDesire, err := buildApplyDesireFromSchedule(testKey.SubscriptionID, testKey.ResourceGroupName, testKey.HCPClusterName, backupApplyDesireName(testClusterID+"-"+scheduleConfig.Name), managementClusterResourceID, schedule)
 					require.NoError(t, err)
 					applyDesires = append(applyDesires, applyDesire)
 				}
@@ -1052,7 +1082,7 @@ func TestBackupScheduleSyncer_SyncOnce(t *testing.T) {
 				require.NoError(t, err)
 
 				for _, scheduleConfig := range testBackupConfig.Schedules() {
-					desireName := backupApplyDesireName(scheduleConfig.Name)
+					desireName := backupApplyDesireName(testClusterID + "-" + scheduleConfig.Name)
 					applyDesire, err := applyDesireCRUD.Get(ctx, desireName)
 					require.NoError(t, err, "ApplyDesire %s should exist", desireName)
 					assert.Equal(t, kubeapplierapi.ApplyDesireTypeServerSideApply, applyDesire.Spec.Type)
@@ -1109,7 +1139,7 @@ func TestBackupScheduleSyncer_SyncOnce(t *testing.T) {
 
 				expectedFingerprint := backup.AzureKMSKeyFingerprint("vault1", "key1", "v1")
 				for _, scheduleConfig := range testBackupConfig.Schedules() {
-					desireName := backupApplyDesireName(scheduleConfig.Name)
+					desireName := backupApplyDesireName(testClusterID + "-" + scheduleConfig.Name)
 					applyDesire, err := applyDesireCRUD.Get(ctx, desireName)
 					require.NoError(t, err, "ApplyDesire %s should exist", desireName)
 					require.NotNil(t, applyDesire.Spec.ServerSideApply)
@@ -1146,7 +1176,7 @@ func TestBackupScheduleSyncer_SyncOnce(t *testing.T) {
 					oldSchedule := NewScheduledBackup(testArmResourceIDStr, "", hostedClusterNamespace, controlPlaneNamespace, schedule, false)
 					oldSchedule.Spec.Schedule = "0 0 * * *"
 					oldSchedule.Spec.Template.TTL = metav1.Duration{Duration: schedule.TTL / 2}
-					applyDesire, err := buildApplyDesireFromSchedule(testKey.SubscriptionID, testKey.ResourceGroupName, testKey.HCPClusterName, backupApplyDesireName(schedule.Name), managementClusterResourceID, oldSchedule)
+					applyDesire, err := buildApplyDesireFromSchedule(testKey.SubscriptionID, testKey.ResourceGroupName, testKey.HCPClusterName, backupApplyDesireName(testClusterID+"-"+schedule.Name), managementClusterResourceID, oldSchedule)
 					require.NoError(t, err)
 					applyDesires = append(applyDesires, applyDesire)
 				}
@@ -1187,7 +1217,7 @@ func TestBackupScheduleSyncer_SyncOnce(t *testing.T) {
 				require.NoError(t, err)
 
 				for _, scheduleConfig := range testBackupConfig.Schedules() {
-					desireName := backupApplyDesireName(scheduleConfig.Name)
+					desireName := backupApplyDesireName(testClusterID + "-" + scheduleConfig.Name)
 					applyDesire, err := applyDesireCRUD.Get(ctx, desireName)
 					require.NoError(t, err, "ApplyDesire %s should exist", desireName)
 					assert.Equal(t, kubeapplierapi.ApplyDesireTypeServerSideApply, applyDesire.Spec.Type)

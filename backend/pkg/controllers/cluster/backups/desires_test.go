@@ -49,15 +49,19 @@ func TestBuildApplyDesireFromSchedule(t *testing.T) {
 		BackupScheduleState:  coreapi.BackupScheduleStateEnabled,
 		BackupCadenceProfile: BackupCadenceProduction,
 	}
-	schedules := backupConfig.Schedules()
+	testingConfig := BackupConfig{BackupCadenceProfile: BackupCadenceTesting}
+	schedules := append(backupConfig.Schedules(), testingConfig.Schedules()...)
 
 	for _, scheduleConfig := range schedules {
 		schedule := NewScheduledBackup(clusterID, "", hostedClusterNamespace, controlPlaneNamespace, scheduleConfig, false)
-		desireName := backupApplyDesireName(scheduleConfig.Name)
+		assert.Equal(t, clusterID+"-"+scheduleConfig.Name, schedule.Name)
+		assert.LessOrEqual(t, len(schedule.Name+"-20261202123456"), 63)
+		assert.Equal(t, []string{hostedClusterNamespace, controlPlaneNamespace}, schedule.Spec.Template.IncludedNamespaces)
+		desireName := backupApplyDesireName(schedule.Name)
 		applyDesire, err := buildApplyDesireFromSchedule("test-sub", "test-rg", "test-cluster", desireName, managementClusterResourceID, schedule)
 		require.NoError(t, err)
 
-		assert.Equal(t, "backupschedule-"+scheduleConfig.Name, applyDesire.ResourceID.Name)
+		assert.Equal(t, "backupschedule-"+schedule.Name, applyDesire.ResourceID.Name)
 		wantResourceID := kubeapplierapihelpers.ToClusterScopedApplyDesireResourceIDString("test-sub", "test-rg", "test-cluster", desireName)
 		assert.True(t, strings.EqualFold(wantResourceID, applyDesire.ResourceID.String()), "ApplyDesire must use the cluster-scoped resource ID for %s", scheduleConfig.Name)
 		assert.Equal(t, backup.VeleroGroup, applyDesire.Spec.TargetItem.Group)

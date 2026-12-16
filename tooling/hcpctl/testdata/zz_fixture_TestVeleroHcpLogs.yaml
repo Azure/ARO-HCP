@@ -2,26 +2,26 @@ database: ServiceLogs
 kql: |
   // Velero component logs: server, node-agent, and data-mover pod logs from the `velero`
   // namespace on management clusters, for backup-failure debugging (ARO-28989). Scoped to the
-  // target HCP with NO Cluster Service dependency: the HCP's control-plane namespaces
-  // (ocm-<env>-<id>[-<suffix>]) are read from the watcher-captured Velero Backup CRs, matched by
-  // the Azure resource-id annotation, then grepped in the velero component logs. That namespace
-  // token appears in server, node-agent, and data-mover log bodies alike, so it correlates all
-  // three components to this HCP.
-  let hcpNamespaces = (
+  // target HCP via annotated Backup snapshots. Some messages identify only the Backup;
+  // volume-related messages may instead identify only an included namespace.
+  let hcpTerms = (
       kubernetesResourceSnapshots
       | where timestamp between (datetime(2025-01-01T00:00:00.0000000Z) .. datetime(2025-01-02T00:00:00.0000000Z))
       | where cluster has_any ('test-cluster')
       | where objectKind == "Backup"
       | where namespace == "velero"
       | where tostring(object.metadata.annotations["azure.microsoft.com/hcp-cluster-azure-resource-id"]) has '/subscriptions/test-sub/resourceGroups/test-rg'
-      | mv-expand ns = object.spec.includedNamespaces to typeof(string)
-      | distinct ns
+      | mv-expand term = array_concat(pack_array(name), coalesce(object.spec.includedNamespaces, dynamic([]))) to typeof(string)
+      | where isnotempty(term)
+      | distinct cluster, term
   );
   containerLogs
   | where timestamp between (datetime(2025-01-01T00:00:00.0000000Z) .. datetime(2025-01-02T00:00:00.0000000Z))
   | where cluster has_any ('test-cluster')
   | where namespace_name == "velero"
-  | where log has_any (hcpNamespaces)
+  | where log has_any ((hcpTerms | project term))
+  | lookup kind=inner (hcpTerms | summarize terms = make_set(term) by cluster) on cluster
+  | mv-apply term = terms to typeof(string) on (where log has term | take 1)
   // container/containerPod are renamed off the reserved container_name/pod_name columns so they
   // survive into the custom-logs output (known columns are consumed by the gatherer and dropped
   // from each row). `log` is left verbatim (time/level/msg/kv all in it) — the consumer is an AI
@@ -29,7 +29,7 @@ kql: |
   //   container = the emitting velero component: "velero" (server), "node-agent", or an operation
   //     UUID for a per-backup pod.
   //   containerPod = the pod name; disambiguates the UUID container case — for a per-backup pod it
-  //     is the backup name (ocm-<env>-<id>-<schedule>-<suffix>), so it tells you which backup emitted
+  //     is the backup name, so it tells you which backup emitted
   //     the line. Named to sort next to `container` in the output (the gatherer marshals each row
   //     from a Go map, so JSON keys come out alphabetically).
   | extend
