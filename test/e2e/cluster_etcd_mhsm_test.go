@@ -17,12 +17,15 @@ package e2e
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 )
 
 func TestMHSMCLIUsesCustomerSubscription(t *testing.T) {
@@ -136,6 +139,92 @@ func TestMHSMActivationCLIDeadline(t *testing.T) {
 			}
 			if elapsed := time.Since(start); elapsed > 5*time.Second {
 				t.Fatalf("CLI took %s to stop after a 200ms deadline", elapsed)
+			}
+		})
+	}
+}
+
+func TestIsRetryableMHSMDeploymentError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{
+			name: "nil error",
+			err:  nil,
+			want: false,
+		},
+		{
+			name: "context canceled",
+			err:  context.Canceled,
+			want: false,
+		},
+		{
+			name: "context deadline exceeded",
+			err:  context.DeadlineExceeded,
+			want: false,
+		},
+		{
+			name: "authorization failure",
+			err:  errors.New("DeploymentFailed: AuthorizationFailed on scope"),
+			want: false,
+		},
+		{
+			name: "quota exceeded",
+			err:  errors.New("DeploymentFailed: QuotaExceeded for managed HSMs"),
+			want: false,
+		},
+		{
+			name: "invalid template",
+			err:  errors.New("InvalidTemplate: template schema error"),
+			want: false,
+		},
+		{
+			name: "disallowed by policy",
+			err:  errors.New("DisallowedByPolicy: policy violation"),
+			want: false,
+		},
+		{
+			name: "resource deployment failure (transient AROSLSRE-2988)",
+			err:  errors.New("DeploymentFailed: At least one resource deployment operation failed. Detail: Conflict: ResourceDeploymentFailure: The resource write operation failed to complete successfully"),
+			want: true,
+		},
+		{
+			name: "conflict error",
+			err:  errors.New("status: Conflict, message: failed to provision resource"),
+			want: true,
+		},
+		{
+			name: "managedHsmUri output missing",
+			err:  errors.New("managedHsmUri was empty in deployment outputs"),
+			want: true,
+		},
+		{
+			name: "wrapped managedHsmUri output error (GetOutputValueString nil map)",
+			err:  fmt.Errorf("managedHsmUri output error: %w", errors.New("failed to cast deployment outputs to map[string]interface{}, was <nil>")),
+			want: true,
+		},
+		{
+			name: "azcore DeploymentFailed error",
+			err:  &azcore.ResponseError{ErrorCode: "DeploymentFailed", StatusCode: 400},
+			want: true,
+		},
+		{
+			name: "azcore 409 Conflict error",
+			err:  &azcore.ResponseError{StatusCode: 409},
+			want: true,
+		},
+		{
+			name: "wrapped retryable error",
+			err:  fmt.Errorf("failed waiting for deployment: %w", errors.New("ResourceDeploymentFailure")),
+			want: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := isRetryableMHSMDeploymentError(tc.err)
+			if got != tc.want {
+				t.Errorf("isRetryableMHSMDeploymentError() = %v, want %v", got, tc.want)
 			}
 		})
 	}

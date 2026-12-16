@@ -32,6 +32,7 @@ import (
 
 	utilrand "k8s.io/apimachinery/pkg/util/rand"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azkeys"
 
@@ -120,28 +121,104 @@ var _ = Describe("Cluster Etcd Managed HSM Encryption", func() {
 			}()
 
 			By("deploying an un-activated Managed HSM with the test principal as initial administrator")
-			hsmName := fmt.Sprintf("mhsm-%s", utilrand.String(12))
 			keyName := "etcd-cmk"
-			mhsmDeploymentName := fmt.Sprintf("mhsm-deploy-%s", customerClusterName)
 
-			mhsmDeploymentResult, err := tc.CreateBicepTemplateAndWait(ctx,
-				framework.WithTemplateFromFS(TestArtifactsFS, "test-artifacts/generated-test-artifacts/managed-hsm-bootstrap.json"),
-				framework.WithDeploymentName(mhsmDeploymentName),
-				framework.WithScope(framework.BicepDeploymentScopeResourceGroup),
-				framework.WithClusterResourceGroup(*resourceGroup.Name),
-				framework.WithParameters(map[string]interface{}{
-					"hsmName":                   hsmName,
-					"location":                  tc.Location(),
-					"adminObjectIds":            []interface{}{deployerIdentity.ObjectID},
-					"enablePurgeProtection":     false,
-					"softDeleteRetentionInDays": 7,
-				}),
-				framework.WithTimeout(45*time.Minute),
+			const maxMHSMDeployAttempts = 2
+			const mhsmDeploymentTimeout = 45 * time.Minute
+
+			deployCtx, cancelDeploy := context.WithTimeout(ctx, mhsmDeploymentTimeout)
+			defer cancelDeploy()
+
+			var (
+				hsmName       string
+				mhsmURL       string
+				lastDeployErr error
+				lastOutputErr error
 			)
-			Expect(err).NotTo(HaveOccurred(), "failed to deploy Managed HSM")
-			mhsmURL, err := framework.GetOutputValueString(mhsmDeploymentResult, "managedHsmUri")
-			Expect(err).NotTo(HaveOccurred(), "failed to read managedHsmUri from mHSM deployment outputs")
-			Expect(mhsmURL).NotTo(BeEmpty(), "managedHsmUri was empty")
+
+			for attempt := 1; attempt <= maxMHSMDeployAttempts; attempt++ {
+				hsmName = fmt.Sprintf("mhsm-%s", utilrand.String(12))
+				mhsmDeploymentName := fmt.Sprintf("mhsm-deploy-%s", customerClusterName)
+				if attempt > 1 {
+					mhsmDeploymentName = fmt.Sprintf("mhsm-deploy-%s-retry-%d", customerClusterName, attempt)
+				}
+
+				GinkgoLogr.Info("Deploying Managed HSM bootstrap template",
+					"attempt", attempt,
+					"maxAttempts", maxMHSMDeployAttempts,
+					"hsmName", hsmName,
+					"deploymentName", mhsmDeploymentName,
+				)
+
+				deployStart := time.Now()
+				mhsmDeploymentResult, deployErr := tc.CreateBicepTemplateAndWait(deployCtx,
+					framework.WithTemplateFromFS(TestArtifactsFS, "test-artifacts/generated-test-artifacts/managed-hsm-bootstrap.json"),
+					framework.WithDeploymentName(mhsmDeploymentName),
+					framework.WithScope(framework.BicepDeploymentScopeResourceGroup),
+					framework.WithClusterResourceGroup(*resourceGroup.Name),
+					framework.WithParameters(map[string]interface{}{
+						"hsmName":                   hsmName,
+						"location":                  tc.Location(),
+						"adminObjectIds":            []interface{}{deployerIdentity.ObjectID},
+						"enablePurgeProtection":     false,
+						"softDeleteRetentionInDays": 7,
+					}),
+					framework.WithTimeout(mhsmDeploymentTimeout),
+				)
+				deployDuration := time.Since(deployStart)
+				lastDeployErr = deployErr
+
+				if deployErr == nil {
+					mhsmURL, lastOutputErr = framework.GetOutputValueString(mhsmDeploymentResult, "managedHsmUri")
+					if lastOutputErr != nil {
+						lastOutputErr = fmt.Errorf("managedHsmUri output error: %w", lastOutputErr)
+					}
+				} else {
+					mhsmURL = ""
+					lastOutputErr = nil
+				}
+
+				if deployErr == nil && lastOutputErr == nil && mhsmURL != "" {
+					GinkgoLogr.Info("Managed HSM bootstrap deployment succeeded",
+						"attempt", attempt,
+						"hsmName", hsmName,
+						"duration", deployDuration,
+						"mhsmURL", mhsmURL,
+					)
+					break
+				}
+
+				combinedErr := deployErr
+				if combinedErr == nil {
+					combinedErr = lastOutputErr
+				}
+				if combinedErr == nil && mhsmURL == "" {
+					combinedErr = errors.New("managedHsmUri was empty in deployment outputs")
+				}
+
+				if attempt < maxMHSMDeployAttempts && deployCtx.Err() == nil && isRetryableMHSMDeploymentError(combinedErr) {
+					GinkgoLogr.Info("Managed HSM bootstrap deployment failed with retryable error, retrying with a fresh HSM (AROSLSRE-2988)",
+						"attempt", attempt,
+						"hsmName", hsmName,
+						"duration", deployDuration,
+						"error", combinedErr,
+					)
+					// Short backoff before retrying
+					select {
+					case <-deployCtx.Done():
+						break
+					case <-time.After(15 * time.Second):
+					}
+					continue
+				}
+
+				// Not retryable or attempts exhausted
+				break
+			}
+
+			Expect(lastDeployErr).NotTo(HaveOccurred(), "failed to deploy Managed HSM after %d attempt(s)", maxMHSMDeployAttempts)
+			Expect(lastOutputErr).NotTo(HaveOccurred(), "failed to read managedHsmUri from mHSM deployment outputs")
+			Expect(mhsmURL).NotTo(BeEmpty(), "managedHsmUri was empty after Managed HSM deployment")
 
 			// Activation runs from the test process rather than an ARM deploymentScript, whose
 			// Azure Container Instance intermittently never starts (AROSLSRE-2510). The download
@@ -447,4 +524,41 @@ func generateMHSMSecurityDomainCertificates(certDir string) ([]string, error) {
 	}
 
 	return certPaths, nil
+}
+
+// isRetryableMHSMDeploymentError returns true if the deployment error represents the transient
+// KeyVault / ARM provisioning failure (DeploymentFailed / Conflict / ResourceDeploymentFailure)
+// or incomplete output, and false for non-retryable errors (cancellation, quota, auth).
+func isRetryableMHSMDeploymentError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	errStr := err.Error()
+	for _, nonRetryable := range []string{
+		"AuthorizationFailed",
+		"QuotaExceeded",
+		"InvalidTemplate",
+		"DisallowedByPolicy",
+	} {
+		if strings.Contains(errStr, nonRetryable) {
+			return false
+		}
+	}
+	var respErr *azcore.ResponseError
+	if errors.As(err, &respErr) {
+		if respErr.ErrorCode == "DeploymentFailed" || respErr.StatusCode == 409 {
+			return true
+		}
+	}
+	for _, retryable := range []string{
+		"ResourceDeploymentFailure",
+		"Conflict",
+		"DeploymentFailed",
+		"managedHsmUri",
+	} {
+		if strings.Contains(errStr, retryable) {
+			return true
+		}
+	}
+	return false
 }
