@@ -88,7 +88,7 @@ armHelperTenantId: 64dc69e4-d083-49fc-9569-ebece1dd1408
 arobit:
   forwarder:
     image:
-      digest: sha256:1fe76a756f6441f37232103ce320c9afe3ded590c30d8761563d8244fb3c6bb0
+      digest: sha256:ef0bba97653c8bd7262d6f9fc4fcbe026e3f29135c4dd7f8f9206efbc60858b3
       registry: mcr.microsoft.com
       repository: oss/v2/fluent/fluent-bit
     resources:
@@ -758,7 +758,7 @@ mgmt:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus-config-reloader
-        sha: 9180d7b0a419e2dc461a6c343017736829c2276613cc6cc51a7ea1a154c69700
+        sha: db505882b6d53b1f8332aaee79eb09aa6fee447376c2b9fedc9bbf9d5308ec30
     prometheusOperator:
       image:
         registry: mcr.microsoft.com/oss/v2
@@ -1139,7 +1139,7 @@ svc:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus-config-reloader
-        sha: 9180d7b0a419e2dc461a6c343017736829c2276613cc6cc51a7ea1a154c69700
+        sha: db505882b6d53b1f8332aaee79eb09aa6fee447376c2b9fedc9bbf9d5308ec30
     prometheusOperator:
       image:
         registry: mcr.microsoft.com/oss/v2
