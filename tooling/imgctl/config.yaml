@@ -36,11 +36,9 @@ images:
     targets:
     - jsonPath: defaults.hypershift.sharedIngressImage.digest
       filePath: ../../config/config.yaml
-  # HyperShift shared ingress HAProxy image, data plane. Clusters Service passes
-  # it to the hosted clusters as --data-plane-ha-proxy-image and pulls it from
-  # the OCP ACR, so a fix can land here without touching the control plane
-  # digest and rolling worker nodes. Pinned separately so each side moves on its
-  # own review.
+  # HyperShift shared ingress HAProxy image, data plane. Clusters Service
+  # passes it as --data-plane-ha-proxy-image, so a fix here avoids the worker
+  # node rollout of the control plane digest but still rolls Clusters Service.
   hypershift-shared-ingress-dataplane:
     group: hypershift-stack
     source:
