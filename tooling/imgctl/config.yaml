@@ -24,7 +24,10 @@ images:
     targets:
     - jsonPath: defaults.hypershift.image.digest
       filePath: ../../config/config.yaml
-  # HyperShift shared ingress HAProxy image
+  # HyperShift shared ingress HAProxy image, control plane. Reaches the operator
+  # as IMAGE_SHARED_INGRESS_HAPROXY, the worker NodePool fallback that Clusters
+  # Service overrides per NodePool, so a bump here does not roll worker nodes.
+  # Pinned to an immutable commit so the bumper never moves it on its own.
   hypershift-shared-ingress:
     group: hypershift-stack
     source:
@@ -33,6 +36,19 @@ images:
       multiArch: true
     targets:
     - jsonPath: defaults.hypershift.sharedIngressImage.digest
+      filePath: ../../config/config.yaml
+  # HyperShift shared ingress HAProxy image, data plane. Clusters Service passes
+  # it as --data-plane-ha-proxy-image and HyperShift records it on each NodePool,
+  # so any digest change rolls worker nodes. Pinned to an immutable commit:
+  # move it only with an explicit, coordinated rollout.
+  hypershift-shared-ingress-dataplane:
+    group: hypershift-stack
+    source:
+      image: quay.io/redhat-user-workloads/crt-redhat-acm-tenant/hypershift-shared-ingress-main
+      tag: "0903f6b78a608541892ecbe8005899a91bda9ad5"
+      multiArch: true
+    targets:
+    - jsonPath: defaults.clustersService.dataPlaneHAProxyImage.digest
       filePath: ../../config/config.yaml
   # Clusters Service image
   clusters-service:
