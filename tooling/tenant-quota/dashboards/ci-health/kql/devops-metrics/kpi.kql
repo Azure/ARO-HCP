@@ -3,7 +3,7 @@
 // Merged-commit and flake figures come from the required DEV presubmit jobs (_pgRuns); timeouts and duration follow the shared filters.
 let pg = materialize(_pgRuns | summarize N = count(), S = countif(not(runFailed)), Failed = countif(runFailed), PGN = countif(postGood), PGF = countif(postGood and runFailed), FlakePG = countif(flakePG));
 // Denominator: every failed run of the selected population, including failures without an e2e/provision/upgrade test result.
-let R = toscalar(_runs | where runFailed | summarize dcount(buildId));
+let R = toscalar(_runs | where runFailed | distinct buildId | count);
 let tr = materialize(_timeoutFails | summarize t = countif(isTimeout) by buildId | summarize RT = countif(t > 0));
 let du = materialize(_jobDurPool | where not(runFailed) | summarize n = count(), p50 = percentile(durM, 50));
 union
