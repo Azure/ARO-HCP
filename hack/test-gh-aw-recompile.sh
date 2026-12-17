@@ -13,6 +13,12 @@ case "$1 $2" in
   'api repos/Azure/ARO-HCP/pulls/7184') printf '%s\n' "$MOCK_PR_DETAIL" ;;
   'aw version') printf '%s\n' "${MOCK_GH_AW_VERSION:-gh aw version v0.89.21}" >&2; exit "${MOCK_GH_AW_EXIT:-0}" ;;
   'api repos/github/gh-aw/commits/v0.89.21') echo 'c35393777e5604a63721d09512263b1383301d4f' ;;
+  'api --method')
+    if [[ ${3:-} == GET && ${4:-} == 'repos/actions/download-artifact/tags?per_page=100&page=1' ]]; then
+      printf '%s\n' "$MOCK_ARTIFACT_TAGS"
+    else
+      echo "Unexpected gh invocation: $*" >&2; exit 1
+    fi ;;
   *) echo "Unexpected gh invocation: $*" >&2; exit 1 ;;
 esac
 EOF
@@ -91,7 +97,9 @@ git -C "$tmp/noop" config user.name Test
 git -C "$tmp/noop" config user.email test@example.com
 git -C "$tmp/noop" remote add origin "$tmp/noop-origin.git"
 mkdir -p "$tmp/noop/.github/workflows"
-printf '%s\n' '# gh-aw-metadata: {"compiler_version":"v0.89.21"}' \
+artifact=9000827ccba6bdab643e8b6fd33ac0654aef8333
+export MOCK_ARTIFACT_TAGS='[{"name":"v8.0.2","commit":{"sha":"'"$artifact"'"}}]'
+printf '%s\n' '# gh-aw-metadata: {"compiler_version":"v0.89.21"}' "        uses: actions/download-artifact@$artifact # v8.0.2" \
   > "$tmp/noop/.github/workflows/gh-aw-recompile.lock.yml"
 git -C "$tmp/noop" add .
 git -C "$tmp/noop" commit -qm 'Current compiler'
