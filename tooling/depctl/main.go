@@ -32,6 +32,7 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
 
+	"github.com/Azure/ARO-HCP/tooling/depctl/cmd/actions"
 	"github.com/Azure/ARO-HCP/tooling/depctl/cmd/apply"
 	"github.com/Azure/ARO-HCP/tooling/depctl/cmd/dependabot"
 	"github.com/Azure/ARO-HCP/tooling/depctl/cmd/evidence"
@@ -111,6 +112,7 @@ reachable from this binary.`,
 		maintenance.NewCommand,
 		evidence.NewCommand,
 		toolchain.NewCommand,
+		actions.NewCommand,
 	}
 	for _, newCommand := range mainCommands {
 		command, err := newCommand(mainGroupID)

@@ -392,6 +392,43 @@ credentials or Git access.
 Run `make verify-agentic-maintenance` from the repository root for Go publication
 and validation checks, including a Darwin/arm64 build.
 
+### actions upgrade
+
+```bash
+depctl actions upgrade --repository OWNER/REPO --repo PATH \
+  --work-dir DIR --compiler PATH [--family FAMILY]... [--exclude FAMILY]... \
+  --output PREPARED_REPORT
+depctl actions upgrade --repository OWNER/REPO --dry-run [--output FILE]
+depctl actions upgrade --repository OWNER/REPO --publish \
+  --input PREPARED_REPORT [--output FILE]
+```
+
+Resolves the latest stable tag of every editable Actions family in
+`.github/workflows/*.yml`, `*.yaml` and agentic `*.md` sources against the upstream
+repository's tags. The report compares the oldest pin in each family with the
+latest release. A pin with no official stable tag is reported as `unverifiable`.
+
+Without `--dry-run` it prepares one isolated candidate per outdated family: it
+rewrites the pin and its `# vX.Y.Z` comment, regenerates the compiled consumers
+with the pinned workflow compiler (`compile <stem> --strict`), runs `yamllint`,
+and proves scope, pin transitions, consumer coverage and official identity before
+committing. It leaves compiler-injected pins in unrelated generated workflows
+for the compiler upgrade workflow. The source checkout is never written.
+
+The **Deps & Tools: Update GitHub Actions** workflow prepares candidates with a
+read-only token and mints the App token for publication. `--publish` reads a
+trusted preparation report from the same workspace without running the compiler.
+It records each publication result, even if a later PR fails. It opens one
+ready pull request per outdated family, unless one is already open or the base
+has moved. Candidate branches include the base revision so an abandoned
+branch cannot block a later sweep. A retry can reuse a branch with the exact
+candidate tree and parent. The command does not force-push, approve or merge.
+
+```bash
+depctl actions upgrade --repository Azure/ARO-HCP --repo . \
+  --work-dir /tmp/actions-upgrade --compiler .git/native-gh-aw --dry-run
+```
+
 ### maintenance inventory
 
 ```bash

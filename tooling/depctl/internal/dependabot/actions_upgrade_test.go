@@ -148,8 +148,8 @@ func (f *actionsUpgradeFixture) compileCheckout(directory string) error {
 	return nil
 }
 
-func (f *actionsUpgradeFixture) options(dryRun bool) NativeActionsUpgradeOptions {
-	return NativeActionsUpgradeOptions{
+func (f *actionsUpgradeFixture) options(dryRun bool) ActionsUpgradeOptions {
+	return ActionsUpgradeOptions{
 		Repository: "Azure/ARO-HCP",
 		Root:       f.root,
 		WorkDir:    f.t.TempDir(),
@@ -160,9 +160,9 @@ func (f *actionsUpgradeFixture) options(dryRun bool) NativeActionsUpgradeOptions
 	}
 }
 
-func TestNativeActionsUpgradePreparesValidatedCandidate(t *testing.T) {
+func TestActionsUpgradePreparesValidatedCandidate(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
-	records, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(false))
+	records, err := UpgradeActions(context.Background(), f.readTags, f.options(false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestNativeActionsUpgradePreparesValidatedCandidate(t *testing.T) {
 	}
 }
 
-func TestNativeActionsUpgradeConvergesMixedOfficialPins(t *testing.T) {
+func TestActionsUpgradeConvergesMixedOfficialPins(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	const currentWorkflow = ".github/workflows/current.yml"
 	workflow := "name: Current\non: push\njobs:\n  run:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@" + actionsNewCheckout + " # v1.1.0\n"
@@ -207,7 +207,7 @@ func TestNativeActionsUpgradeConvergesMixedOfficialPins(t *testing.T) {
 	f.git(f.root, "add", currentWorkflow)
 	f.git(f.root, "commit", "-m", "one consumer already on the latest release")
 
-	records, err := NativeActionsUpgrade(t.Context(), f.readTags, f.options(false))
+	records, err := UpgradeActions(t.Context(), f.readTags, f.options(false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestNativeActionsUpgradeConvergesMixedOfficialPins(t *testing.T) {
 	}
 }
 
-func TestNativeActionsUpgradeResolvesRelativeCompiler(t *testing.T) {
+func TestActionsUpgradeResolvesRelativeCompiler(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	options := f.options(false)
 	options.Compiler = "./bin/gh-aw"
@@ -234,7 +234,7 @@ func TestNativeActionsUpgradeResolvesRelativeCompiler(t *testing.T) {
 		}
 		return command(ctx, directory, argv...)
 	}
-	if _, err := NativeActionsUpgrade(context.Background(), f.readTags, options); err != nil {
+	if _, err := UpgradeActions(context.Background(), f.readTags, options); err != nil {
 		t.Fatal(err)
 	}
 	if !filepath.IsAbs(seen) || filepath.Base(seen) != "gh-aw" {
@@ -242,7 +242,7 @@ func TestNativeActionsUpgradeResolvesRelativeCompiler(t *testing.T) {
 	}
 }
 
-func TestNativeActionsUpgradeRejectsStaleFamilyMember(t *testing.T) {
+func TestActionsUpgradeRejectsStaleFamilyMember(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	pins := func(main string) string {
 		return "name: agent\non: push\njobs:\n  run:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@" + main + "\n      - uses: actions/checkout/sub@" + actionsOldCheckout + "\n"
@@ -256,19 +256,19 @@ func TestNativeActionsUpgradeRejectsStaleFamilyMember(t *testing.T) {
 		f.writeAbs(filepath.Join(directory, ".github/aw/actions-lock.json"), fixtureActionLockJSON(actionsNewCheckout, "v1.1.0"))
 		return nil
 	}
-	if _, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(false)); err == nil || !strings.Contains(err.Error(), "another member of the family") {
+	if _, err := UpgradeActions(context.Background(), f.readTags, f.options(false)); err == nil || !strings.Contains(err.Error(), "another member of the family") {
 		t.Fatalf("stale family member accepted: %v", err)
 	}
 }
 
-func TestNativeActionsUpgradeAllowsCommentsNamingOldRelease(t *testing.T) {
+func TestActionsUpgradeAllowsCommentsNamingOldRelease(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	workflow := "name: CI\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      # previously used: uses: actions/checkout@" + actionsOldCheckout + "  # v1.0.0\n      - uses: actions/checkout@" + actionsOldCheckout + "  # v1.0.0\n"
 	f.write(".github/workflows/ci.yml", workflow)
 	f.git(f.root, "add", "-A")
 	f.git(f.root, "commit", "-m", "comment history")
 	f.base = strings.TrimSpace(f.git(f.root, "rev-parse", "HEAD"))
-	records, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(false))
+	records, err := UpgradeActions(context.Background(), f.readTags, f.options(false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,13 +281,13 @@ func TestNativeActionsUpgradeAllowsCommentsNamingOldRelease(t *testing.T) {
 	}
 }
 
-func TestNativeActionsUpgradePreservesExtraCommentText(t *testing.T) {
+func TestActionsUpgradePreservesExtraCommentText(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	f.write(".github/workflows/ci.yml", "name: CI\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@"+actionsOldCheckout+"  # v1.0.0 pin: keep the rationale\n")
 	f.git(f.root, "add", "-A")
 	f.git(f.root, "commit", "-m", "comment")
 	f.base = strings.TrimSpace(f.git(f.root, "rev-parse", "HEAD"))
-	records, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(false))
+	records, err := UpgradeActions(context.Background(), f.readTags, f.options(false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +297,7 @@ func TestNativeActionsUpgradePreservesExtraCommentText(t *testing.T) {
 	}
 }
 
-func TestNativeActionsUpgradeLeavesUnrelatedCompiledConsumersAlone(t *testing.T) {
+func TestActionsUpgradeLeavesUnrelatedCompiledConsumersAlone(t *testing.T) {
 	for _, c := range []struct{ name, text string }{
 		{name: "comment", text: "      # Example: uses: actions/checkout@" + actionsOldCheckout + "\n      - run: echo example\n"},
 		{name: "compiler-injected pin", text: "      - uses: 'actions/checkout@" + actionsOldCheckout + "'\n"},
@@ -310,7 +310,7 @@ func TestNativeActionsUpgradeLeavesUnrelatedCompiledConsumersAlone(t *testing.T)
 			f.write(lock, content)
 			f.git(f.root, "add", "-A")
 			f.git(f.root, "commit", "-m", "unrelated compiled workflow")
-			records, err := NativeActionsUpgrade(t.Context(), f.readTags, f.options(false))
+			records, err := UpgradeActions(t.Context(), f.readTags, f.options(false))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -324,7 +324,7 @@ func TestNativeActionsUpgradeLeavesUnrelatedCompiledConsumersAlone(t *testing.T)
 	}
 }
 
-func TestNativeActionsUpgradeCleansUpAfterLaterFailure(t *testing.T) {
+func TestActionsUpgradeCleansUpAfterLaterFailure(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	work := t.TempDir()
 	calls := 0
@@ -340,28 +340,28 @@ func TestNativeActionsUpgradeCleansUpAfterLaterFailure(t *testing.T) {
 	}
 	options := f.options(false)
 	options.WorkDir, options.Families = work, nil
-	if _, err := NativeActionsUpgrade(context.Background(), f.readTags, options); err == nil || !strings.Contains(err.Error(), "lint failed") {
+	if _, err := UpgradeActions(context.Background(), f.readTags, options); err == nil || !strings.Contains(err.Error(), "lint failed") {
 		t.Fatalf("expected the later family to fail: %v", err)
 	}
 	retry := f.options(false)
 	retry.WorkDir, retry.Families, retry.Command = work, nil, f.run
-	if _, err := NativeActionsUpgrade(context.Background(), f.readTags, retry); err != nil {
+	if _, err := UpgradeActions(context.Background(), f.readTags, retry); err != nil {
 		t.Fatalf("retry hit a leftover worktree: %v", err)
 	}
 }
 
-func TestNativeActionsUpgradeRejectsStaleCompiledCoverage(t *testing.T) {
+func TestActionsUpgradeRejectsStaleCompiledCoverage(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	f.mutate = func(directory string) error {
 		f.writeAbs(filepath.Join(directory, ".github/workflows/agent.lock.yml"), fixtureActionLock(actionsNewCheckout, "v1.1.0"))
 		return nil
 	}
-	if _, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(false)); err == nil || !strings.Contains(err.Error(), "compiler lock") {
+	if _, err := UpgradeActions(context.Background(), f.readTags, f.options(false)); err == nil || !strings.Contains(err.Error(), "compiler lock") {
 		t.Fatalf("stale compiler lock accepted: %v", err)
 	}
 }
 
-func TestNativeActionsUpgradeRejectsUnrelatedFamily(t *testing.T) {
+func TestActionsUpgradeRejectsUnrelatedFamily(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	f.mutate = func(directory string) error {
 		if err := f.compileCheckout(directory); err != nil {
@@ -375,7 +375,7 @@ func TestNativeActionsUpgradeRejectsUnrelatedFamily(t *testing.T) {
 		updated := strings.Replace(string(content), "@"+actionsOldSetupGo+"  # v2.0.0", "@"+actionsNewSetupGo+"  # v2.1.0", 1)
 		return os.WriteFile(name, []byte(updated), 0o644)
 	}
-	if _, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(false)); err == nil || !strings.Contains(err.Error(), "unrelated action family") {
+	if _, err := UpgradeActions(context.Background(), f.readTags, f.options(false)); err == nil || !strings.Contains(err.Error(), "unrelated action family") {
 		t.Fatalf("unrelated family accepted: %v", err)
 	}
 }
