@@ -392,6 +392,34 @@ credentials or Git access.
 Run `make verify-agentic-maintenance` from the repository root for Go publication
 and validation checks, including a Darwin/arm64 build.
 
+### dependabot native upgrade-actions
+
+```bash
+depctl dependabot native upgrade-actions --repository OWNER/REPO --repo PATH \
+  --work-dir DIR --compiler PATH [--family FAMILY]... [--exclude FAMILY]... \
+  --output PREPARED_REPORT
+depctl dependabot native upgrade-actions --repository OWNER/REPO --dry-run [--output FILE]
+```
+
+Resolves the latest stable tag of every editable Actions family in
+`.github/workflows/*.yml`, `*.yaml` and agentic `*.md` sources against the upstream
+repository's tags. The report compares the oldest pin in each family with the
+latest release. A pin with no official stable tag is reported as `unverifiable`.
+
+Without `--dry-run` it prepares one isolated candidate per outdated family: it
+rewrites the pin and its `# vX.Y.Z` comment, regenerates the compiled consumers
+with the pinned workflow compiler (`compile <stem> --strict`), runs `yamllint`,
+and proves scope, pin transitions, consumer coverage and official identity before
+committing. It leaves compiler-injected pins in unrelated generated workflows
+for the compiler upgrade workflow. The source checkout is never written.
+
+Use a read-only GitHub token to resolve upstream releases. The command does not
+push branches or open pull requests.
+
+```bash
+depctl dependabot native upgrade-actions --repository Azure/ARO-HCP --repo . --dry-run
+```
+
 ### maintenance inventory
 
 ```bash
