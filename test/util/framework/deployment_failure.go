@@ -16,6 +16,7 @@ package framework
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -138,13 +139,20 @@ func failedSubscriptionDeploymentOperations(ctx context.Context, client *armreso
 }
 
 // listDeploymentOperationsAtSubscriptionScope lists all operations of a
-// subscription-scoped deployment.
+// subscription-scoped deployment, time-boxed like ListAllOperations so a
+// hung listing cannot eat the caller's remaining deployment budget.
 func listDeploymentOperationsAtSubscriptionScope(ctx context.Context, client *armresources.DeploymentOperationsClient, deploymentName string) ([]*armresources.DeploymentOperation, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, listDeploymentOperationsTimeout, fmt.Errorf("timeout '%f' minutes exceeded during listDeploymentOperationsAtSubscriptionScope for deployment %s", listDeploymentOperationsTimeout.Minutes(), deploymentName))
+	defer cancel()
+
 	pager := client.NewListAtSubscriptionScopePager(deploymentName, nil)
 	var operations []*armresources.DeploymentOperation
 	for pager.More() {
 		page, err := pager.NextPage(ctx)
 		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return nil, fmt.Errorf("failed listing operations of deployment %q at subscription scope, caused by: %w, error: %w", deploymentName, context.Cause(ctx), err)
+			}
 			return nil, fmt.Errorf("failed listing operations of deployment %q at subscription scope: %w", deploymentName, err)
 		}
 		operations = append(operations, page.Value...)
