@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
@@ -34,7 +35,7 @@ type Proposal struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// Publish opens a ready PR for one prepared Actions upgrade.
+// Publish opens a ready PR or repairs its existing robot-owned branch.
 func Publish(ctx context.Context, client *githublib.Client, repositoryName string, record *Record) error {
 	if record.Status != "updated" {
 		return nil
@@ -52,12 +53,17 @@ func Publish(ctx context.Context, client *githublib.Client, repositoryName strin
 		Why:     "Keeps editable workflow pins on the latest stable upstream release.",
 		Testing: "depctl verifies the upstream release and validates the candidate patch before publication. The PR runs its normal CI checks.",
 	}).Markdown() + "\n\n" + marker
-	open, err := client.OpenProposals(ctx, eligibility.Robot, marker, "")
+	open, err := client.OpenPullRequests(ctx)
 	if err != nil {
 		return fmt.Errorf("read open Actions upgrade proposals: %w", err)
 	}
-	if len(open) != 0 {
-		record.Proposal = &Proposal{Status: "deferred", Reason: "an upgrade proposal for this family is already open", Number: open[0]}
+	prefix := upgradeBranch + strings.ReplaceAll(record.Family, "/", "-") + "-"
+	matches := slices.DeleteFunc(open, func(p githublib.PullRequest) bool {
+		return !slices.Contains(strings.Split(p.Body, "\n"), marker) &&
+			(p.HeadRepo != repositoryName || !strings.HasPrefix(p.HeadRef, prefix))
+	})
+	if len(matches) > 1 {
+		record.Proposal = &Proposal{Status: "deferred", Reason: "multiple proposals match the Actions family"}
 		return nil
 	}
 	git := repository.PublicationGit{Repo: &repository.Repo{Path: record.Candidate}, Remote: "https://github.com/" + repositoryName + ".git"}
@@ -68,6 +74,9 @@ func Publish(ctx context.Context, client *githublib.Client, repositoryName strin
 	if main != record.Base {
 		record.Proposal = &Proposal{Status: "deferred", Reason: "main moved; rebuild against the new base"}
 		return nil
+	}
+	if len(matches) == 1 {
+		return refreshProposal(ctx, client, git, repositoryName, marker, prefix, record, matches[0])
 	}
 	old, err := git.RemoteHead(ctx, record.Branch)
 	if err != nil {
