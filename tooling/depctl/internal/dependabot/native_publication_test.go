@@ -171,19 +171,19 @@ func TestNativePublisherRejectsInvalidLocalInputs(t *testing.T) {
 // TestNativePublicationGitConfigurationCannotExecute verifies inherited executable controls do not run during Git preparation.
 func TestNativePublicationGitConfigurationCannotExecute(t *testing.T) {
 	f := newNativeIntegrationFixture(t)
-	git := nativePublicationGit{repo: &repository.Repo{Path: f.root}}
+	git := repository.PublicationGit{Repo: &repository.Repo{Path: f.root}}
 	marker := filepath.Join(t.TempDir(), "executed")
 	script := filepath.Join(t.TempDir(), "malicious")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch '"+marker+"'\nexit 1\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	nativePublicationTestGit(t, git.repo.Path, "config", "core.fsmonitor", script)
-	nativePublicationTestGit(t, git.repo.Path, "config", "core.hooksPath", filepath.Dir(script))
+	nativePublicationTestGit(t, git.Repo.Path, "config", "core.fsmonitor", script)
+	nativePublicationTestGit(t, git.Repo.Path, "config", "core.hooksPath", filepath.Dir(script))
 	t.Setenv("GIT_CONFIG_COUNT", "1")
 	t.Setenv("GIT_CONFIG_KEY_0", "core.fsmonitor")
 	t.Setenv("GIT_CONFIG_VALUE_0", script)
 	t.Setenv("GIT_DIR", "/invalid/inherited/redirection")
-	if _, err := git.run(context.Background(), nil, "read-tree", f.base); err != nil {
+	if _, err := git.Run(context.Background(), nil, "read-tree", f.base); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {

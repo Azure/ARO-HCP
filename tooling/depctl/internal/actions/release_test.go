@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package dependabot
+package actions
 
 import (
 	"context"
@@ -98,7 +98,7 @@ func TestNativeVerifyOfficialRelease(t *testing.T) {
 				t.Fatalf("unexpected official read %q", endpoint)
 				return nil, nil
 			}
-			err := NativeVerifyOfficialRelease(context.Background(), read, repository, test.version, expected)
+			err := VerifyOfficialRelease(context.Background(), read, repository, test.version, expected)
 			if test.wantError == "" {
 				if err != nil {
 					t.Fatal(err)
@@ -118,7 +118,7 @@ func TestNativeVerifyOfficialReleaseBoundsAndReadErrors(t *testing.T) {
 	readError := errors.New("proxy denied tag metadata")
 	cases := []struct {
 		name string
-		read NativeReadFunc
+		read ReadFunc
 		want string
 	}{
 		{name: "missing reader", want: "identity"},
@@ -139,7 +139,7 @@ func TestNativeVerifyOfficialReleaseBoundsAndReadErrors(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			err := NativeVerifyOfficialRelease(context.Background(), test.read, "actions/checkout", "missing", sha)
+			err := VerifyOfficialRelease(context.Background(), test.read, "actions/checkout", "missing", sha)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("error = %v, want %q", err, test.want)
 			}
@@ -177,7 +177,7 @@ func TestNativeReadOfficialTagBoundary(t *testing.T) {
 				}
 				return json.RawMessage("[]"), nil
 			}
-			_, err := nativeRead(context.Background(), read, test.endpoint, test.pages, test.ci)
+			_, err := readTagPage(context.Background(), read, test.endpoint, test.pages, test.ci)
 			if (err == nil) != test.allowed {
 				t.Fatalf("error = %v, allowed = %t", err, test.allowed)
 			}

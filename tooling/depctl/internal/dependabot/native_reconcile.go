@@ -54,7 +54,7 @@ func ReadNativeActionRequest(path string) (*NativeActionRequest, error) {
 	if err := nativePublicationJSONUnicode([]byte(payload)); err != nil {
 		return nil, fmt.Errorf("validate native action Unicode: %w", err)
 	}
-	value, err := nativeDecode([]byte(payload))
+	value, err := policy.DecodeEvidence([]byte(payload))
 	if err != nil {
 		return nil, fmt.Errorf("decode native action request: %w", err)
 	}

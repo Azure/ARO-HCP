@@ -23,8 +23,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/actions"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/cli"
-	"github.com/Azure/ARO-HCP/tooling/depctl/internal/dependabot"
 )
 
 func TestActionsUpgradeValidate(t *testing.T) {
@@ -141,7 +141,7 @@ func TestActionsUpgradeReportsPartialPublication(t *testing.T) {
 	output := filepath.Join(root, "result.json")
 	report := actionsUpgradeReport{
 		SchemaVersion: "depctl/v1", Kind: actionsUpgradeKind, Repository: "Azure/ARO-HCP",
-		Records: []dependabot.ActionsUpgradeRecord{
+		Records: []actions.Record{
 			{Family: "actions/checkout", Status: "updated"},
 			{Family: "actions/setup-go", Status: "updated"},
 			{Family: "actions/setup-python", Status: "updated"},
@@ -162,10 +162,10 @@ func TestActionsUpgradeReportsPartialPublication(t *testing.T) {
 	}
 	publicationErr := errors.New("publication failed")
 	const url = "https://github.com/Azure/ARO-HCP/pull/42"
-	completed.publish = func(_ context.Context, record *dependabot.ActionsUpgradeRecord) error {
+	completed.publish = func(_ context.Context, record *actions.Record) error {
 		switch record.Family {
 		case "actions/checkout":
-			record.Proposal = &dependabot.ActionsUpgradeProposal{Status: "published", Number: 42, URL: url}
+			record.Proposal = &actions.Proposal{Status: "published", Number: 42, URL: url}
 			return nil
 		case "actions/setup-go":
 			return publicationErr
@@ -184,7 +184,7 @@ func TestActionsUpgradeReportsPartialPublication(t *testing.T) {
 	if len(result.Records) != 4 {
 		t.Fatalf("expected four recorded families, got %+v", result.Records)
 	}
-	for index, want := range []*dependabot.ActionsUpgradeProposal{
+	for index, want := range []*actions.Proposal{
 		{Status: "published", Number: 42, URL: url}, {Status: "error"}, {Status: "not_attempted"}, nil,
 	} {
 		got := result.Records[index].Proposal

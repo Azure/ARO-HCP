@@ -23,6 +23,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 )
 
 func TestNativeSDKMetadataConstraints(t *testing.T) {
@@ -39,27 +41,6 @@ func TestNativeSDKMetadataConstraints(t *testing.T) {
 		if err := nativeValidateSDKModule(filename, before, unsafe, "1.26.0"); err == nil {
 			t.Errorf("accepted unsafe SDK metadata %s", unsafe)
 		}
-	}
-}
-
-// TestNativeActionLockPreservesContainersAndOfficialIntent checks official tag evidence and lock boundaries.
-func TestNativeActionLockPreservesContainersAndOfficialIntent(t *testing.T) {
-	sha := strings.Repeat("a", 40)
-	before := `{"entries":{"actions/checkout@v1":{"repo":"actions/checkout","version":"v1","sha":"` + strings.Repeat("b", 40) + `"}},"containers":{"fixed":"unchanged"}}`
-	after := `{"entries":{"actions/checkout@v2":{"repo":"actions/checkout","version":"v2","sha":"` + sha + `"}},"containers":{"fixed":"unchanged"}}`
-	group := map[string]any{"family": "actions/checkout", "sources": []any{map[string]any{"intents": []any{map[string]any{"ecosystem": "actions", "package": "actions/checkout", "target": sha}}}}}
-	read := func(context.Context, string, bool, bool) (json.RawMessage, error) {
-		return json.RawMessage(`[{"name":"v2","commit":{"sha":"` + sha + `"}}]`), nil
-	}
-	if err := nativeActionLockChanges(context.Background(), read, before, after, group); err != nil {
-		t.Fatal(err)
-	}
-	if err := nativeActionLockChanges(context.Background(), read, before, strings.ReplaceAll(after, "unchanged", "changed"), group); err == nil {
-		t.Fatal("accepted changed containers")
-	}
-	sha = strings.Repeat("f", 40)
-	if err := nativeActionLockChanges(context.Background(), read, before, after, group); err == nil {
-		t.Fatal("accepted unofficial action release")
 	}
 }
 
@@ -189,7 +170,7 @@ func TestNativeTreeRejectsRevisionOptionsBeforeGitWrites(t *testing.T) {
 		{base[:12], base},
 	} {
 		err := NativeValidateTree(context.Background(), nil, root, revisions[0], revisions[1], []string{"go.mod"}, group, false)
-		if _, ok := err.(*NativePolicyError); !ok {
+		if _, ok := err.(*policy.EvidenceRejection); !ok {
 			t.Fatalf("expected ordinary policy rejection for %v, got %v", revisions, err)
 		}
 		if _, err := os.Stat(output); !os.IsNotExist(err) {
