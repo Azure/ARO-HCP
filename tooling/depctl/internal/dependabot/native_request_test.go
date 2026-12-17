@@ -197,8 +197,14 @@ func TestNativeRequestLocalPathAllowlist(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := nativeValidateReplacementPaths([]string{"go.work"}, group); err == nil {
-		t.Fatal("accepted protected path")
+	for _, paths := range [][]string{
+		{"go.work"},
+		{"api/package.json", "vendor/example/package.json"},
+		{candidateSDKFixture + "/models.go", "image-sync/oc-mirror/acrauth/vendor/example/models.go"},
+	} {
+		if err := nativeValidateReplacementPaths(paths, group); err == nil {
+			t.Errorf("accepted protected paths: %v", paths)
+		}
 	}
 	for _, patch := range []string{"", "diff --git a/go.mod b/go.mod\nold mode 100644\nnew mode 100755\n@@ -1 +1 @@\n-a\n+b\n", "diff --git a/go.mod b/go.mod\nnew file mode 120000\n@@ -0,0 +1 @@\n+target\n", "diff --git a/go.mod b/go.mod\nGIT binary patch\n"} {
 		if _, err := nativePatchPaths(patch); err == nil {

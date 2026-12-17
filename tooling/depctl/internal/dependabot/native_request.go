@@ -25,6 +25,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -238,6 +239,8 @@ var nativeSDKConsumer = regexp.MustCompile(`^test/sdk/v[0-9]+(?:preview)?/resour
 
 // NativeValidateReplacementPaths limits packaging to local dependency consumers.
 func nativeValidateReplacementPaths(paths []string, group nativeInventoryGroup) error {
+	typeSpec := group.Ecosystem == "npm" && group.Family == "typespec"
+	sdkChanged := typeSpec && slices.ContainsFunc(paths, nativeSDKConsumer.MatchString)
 	for _, filename := range paths {
 		name := path.Base(filename)
 		allowed := false
@@ -245,9 +248,15 @@ func nativeValidateReplacementPaths(paths []string, group nativeInventoryGroup) 
 		case "go":
 			allowed = name == "go.mod" || name == "go.sum" || name == "go.work.sum" || strings.HasPrefix(filename, "vendor/") || strings.HasPrefix(filename, "image-sync/oc-mirror/acrauth/vendor/")
 		case "npm":
+			if strings.HasPrefix(filename, nativeWorkspaceVendorPrefix) {
+				allowed = sdkChanged
+				break
+			}
 			allowed = name == "package.json" || name == "package-lock.json" || name == "npm-shrinkwrap.json"
-			if group.Family == "typespec" {
-				allowed = allowed || strings.HasPrefix(filename, "api/redhatopenshift/") && (strings.HasSuffix(filename, ".tsp") || strings.HasSuffix(filename, "/openapi.json")) || strings.HasPrefix(filename, "internal/azureapi/") && strings.Contains(filename, "/generated/") && strings.HasSuffix(filename, ".go") || nativeSDKConsumer.MatchString(filename) && (strings.HasSuffix(filename, ".go") || strings.HasSuffix(filename, "/testdata/_metadata.json") || name == "go.mod" || name == "go.sum" || name == "LICENSE" || name == "LICENSE.txt")
+			if typeSpec {
+				allowed = allowed || strings.HasPrefix(filename, "api/redhatopenshift/") && (strings.HasSuffix(filename, ".tsp") || strings.HasSuffix(filename, "/openapi.json")) ||
+					strings.HasPrefix(filename, "internal/azureapi/") && strings.Contains(filename, "/generated/") && strings.HasSuffix(filename, ".go") ||
+					nativeSDKConsumer.MatchString(filename) && (strings.HasSuffix(filename, ".go") || strings.HasSuffix(filename, "/testdata/_metadata.json") || name == "go.mod" || name == "go.sum" || name == "LICENSE" || name == "LICENSE.txt")
 			}
 		case "actions":
 			allowed = strings.HasPrefix(filename, ".github/workflows/") && (strings.HasSuffix(filename, ".md") || strings.HasSuffix(filename, ".yml") || strings.HasSuffix(filename, ".yaml")) || filename == ".github/aw/actions-lock.json"

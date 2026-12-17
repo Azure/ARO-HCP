@@ -938,6 +938,44 @@ func (f *nativeCandidateFixture) prepareSDK() {
 	f.candidateOutput = "package generated\nconst Model = 0\n"
 }
 
+func TestNativeCandidatePublishesRegeneratedSDKVendor(t *testing.T) {
+	f := newCandidateFixture(t)
+	f.prepareSDK()
+	root := f.options.Root
+	module := "github.com/Azure/ARO-HCP/" + candidateSDKFixture
+	candidateFixtureGit(t, root, "restore", "api/package.json", "api/package-lock.json")
+	candidateFixtureGit(t, root, "rm", "-r", "vendor/example")
+	candidateFixtureWrite(t, root, "internal/go.mod", fmt.Sprintf("module github.com/Azure/ARO-HCP/internal\n\ngo 1.26.0\n\nrequire %s v0.0.0\n\nreplace %s => ../%s\n", module, module, candidateSDKFixture))
+	candidateFixtureWrite(t, root, "internal/sdk.go", fmt.Sprintf("package internal\n\nimport _ %q\n", module))
+	candidateFixtureGit(t, root, "add", ".")
+	candidateFixtureGit(t, root, "commit", "-m", "Workspace consumes generated SDK")
+	f.base = candidateFixtureGit(t, root, "rev-parse", "HEAD")
+	f.npm(f.options.Target)
+	f.observe()
+	f.effect = func(root string, command nativeCandidateCommand) error {
+		switch command.name {
+		case "npm-api-testsdk":
+			candidateFixtureWrite(t, root, candidateSDKFixture+"/models.go", "package generated\nconst Model = 2\n")
+		case "npm-generated-vendor", "npm-generated-verify-vendor":
+			command.environment = []string{"GOWORK=auto"}
+			result := nativeCandidateRun(context.Background(), root, command, t.TempDir())
+			if result.Status != model.ConsumerPassed {
+				return fmt.Errorf("%s: %s", command.name, result.Reason)
+			}
+		}
+		return nil
+	}
+	if err := f.validate(); err != nil {
+		t.Fatal(err)
+	}
+	patch := f.request()["patch"].(string)
+	for _, filename := range []string{"vendor/" + module + "/models.go", "vendor/modules.txt"} {
+		if !strings.Contains(patch, "+++ b/"+filename+"\n") {
+			t.Errorf("replacement omits %s", filename)
+		}
+	}
+}
+
 func TestNativeCandidateSDKTestsAndRealVendorConsumerBlockPublication(t *testing.T) {
 	for _, failure := range []string{"sdk-test", "stale-source", "stale-license"} {
 		t.Run(failure, func(t *testing.T) {

@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -554,12 +555,10 @@ func (v *nativeCandidate) plan(ctx context.Context, base string, group map[strin
 	return plan, nil
 }
 
-var nativeCandidateSDK = regexp.MustCompile(`^test/sdk/v[0-9]+(?:preview)?/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/.+$`)
-
 // NativeCandidateGenerated identifies baseline-comparable generated API output.
 func nativeCandidateGenerated(name string) bool {
 	return strings.HasPrefix(name, "internal/azureapi/") && strings.Contains(name, "/generated/") && strings.HasSuffix(name, ".go") ||
-		nativeCandidateSDK.MatchString(name) ||
+		nativeSDKConsumer.MatchString(name) ||
 		strings.HasPrefix(name, "api/redhatopenshift/") && (strings.HasSuffix(name, ".tsp") || strings.HasSuffix(name, "/openapi.json"))
 }
 
@@ -684,7 +683,7 @@ func (v *nativeCandidate) generatedGo(ctx context.Context, changed []string, tre
 	var sdkGo []string
 	for _, name := range changed {
 		internal = internal || strings.HasPrefix(name, "internal/azureapi/") && strings.HasSuffix(name, ".go")
-		if nativeCandidateSDK.MatchString(name) {
+		if nativeSDKConsumer.MatchString(name) {
 			sdk = true
 			if strings.HasSuffix(name, ".go") || path.Base(name) == "go.mod" || path.Base(name) == "go.sum" {
 				sdkGo = append(sdkGo, name)
@@ -728,7 +727,7 @@ func (v *nativeCandidate) generatedGo(ctx context.Context, changed []string, tre
 		for directory != "." && !available[directory+"/go.mod"] {
 			directory = path.Dir(directory)
 		}
-		if !nativeCandidateSDK.MatchString(directory + "/go.mod") {
+		if !nativeSDKConsumer.MatchString(directory + "/go.mod") {
 			return fmt.Errorf("unsupported generated SDK consumer: no generated module boundary for %s", name)
 		}
 		modules[directory] = true
@@ -952,6 +951,18 @@ func (v *nativeCandidate) validate(ctx context.Context, options NativeCandidateO
 	if len(drift) > 0 {
 		if err = v.excludeBaseline(ctx, base, drift); err != nil {
 			return nil, err
+		}
+	}
+	if group["ecosystem"] == "npm" && group["family"] == "typespec" {
+		changed, err := v.paths(ctx, base)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(changed, nativeSDKConsumer.MatchString) {
+			// Commit the refreshed vendor tree with the generated SDK before testing either.
+			if _, err := v.run(ctx, nativeCandidateCommand{name: "npm-generated-vendor", argv: []string{"go", "work", "vendor"}, directory: "."}, ""); err != nil {
+				return nil, err
+			}
 		}
 	}
 	tree, changed, err := v.snapshot(ctx, base, group, true)
