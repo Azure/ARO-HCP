@@ -3,7 +3,7 @@ FROM registry.ci.openshift.org/ocp/builder:${BUILDER_IMAGE_TAG}
 
 # Tool versions - defaults here must be kept in sync with /versions.mk
 ARG PROMTOOL_VERSION=3.17.0
-ARG BICEP_VERSION=0.49.2
+ARG BICEP_VERSION=0.50.24
 
 USER root
 RUN cat /etc/dnf/dnf.conf || true
