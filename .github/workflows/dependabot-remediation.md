@@ -113,6 +113,26 @@ steps:
     run: |
       set -euo pipefail
       "$RUNNER_TEMP/gh-aw/bin/depctl" maintenance pipeline-required --repository "$EXPR_GITHUB_REPOSITORY" --kind dependency
+  - name: Mint App token to dismiss alerts with a missing manifest
+    id: dismiss-token
+    uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e  # v3.5.0
+    with:
+      client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
+      private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
+      owner: ${{ github.repository_owner }}
+      repositories: ${{ github.event.repository.name }}
+      permission-vulnerability-alerts: write
+
+  - name: Dismiss alerts whose manifest left the default branch
+    env:
+      GH_TOKEN: ${{ steps.dismiss-token.outputs.token }}
+      EXPR_GITHUB_REPOSITORY: ${{ github.repository }}
+      EXPR_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    run: |
+      set -euo pipefail
+      "$RUNNER_TEMP/gh-aw/bin/depctl" dependabot alerts dismiss-stale \
+        --repository "$EXPR_GITHUB_REPOSITORY" --ref "$EXPR_DEFAULT_BRANCH" --apply
+
   - name: Pre-fetch open Dependabot alerts and owned security PRs
     env:
       GH_TOKEN: ${{ steps.read-token.outputs.token }}
