@@ -23,7 +23,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -566,64 +565,6 @@ func (tc *perItOrDescribeTestContext) releaseEnvAssignedIdentities(ctx context.C
 	return nil
 }
 
-// cleanupLeasedIdentityContainerFICs deletes all federated identity credentials contained in the identity container
-// resource group.
-func (tc *perItOrDescribeTestContext) cleanupLeasedIdentityContainerFICs(
-	ctx context.Context,
-	ficsClient *armmsi.FederatedIdentityCredentialsClient,
-	resourceGroup string,
-) error {
-
-	identities := NewDefaultIdentities().ToSlice()
-
-	wg := sync.WaitGroup{}
-	errCh := make(chan error, len(identities))
-	for _, identityName := range identities {
-		wg.Add(1)
-		go func(ctx context.Context, identityName string) {
-			defer wg.Done()
-
-			var errs []error
-
-			pager := ficsClient.NewListPager(resourceGroup, identityName, nil)
-			for pager.More() {
-				page, err := pager.NextPage(ctx)
-				if err != nil {
-					errs = append(errs, fmt.Errorf("failed to list FICs for identity %q in resource group %q: %w", identityName, resourceGroup, err))
-					break
-				}
-
-				for _, fic := range page.Value {
-					_, err := ficsClient.Delete(ctx, resourceGroup, identityName, *fic.Name, nil)
-					if err != nil {
-						var respErr *azcore.ResponseError
-						if errors.As(err, &respErr) && respErr.StatusCode == http.StatusNotFound {
-							continue
-						}
-						errs = append(errs, fmt.Errorf("failed to delete FIC %q in resource group %q: %w", *fic.Name, resourceGroup, err))
-					}
-				}
-			}
-
-			if len(errs) > 0 {
-				errCh <- fmt.Errorf("failed to cleanup FICs for identity: %w", errors.Join(errs...))
-			}
-		}(ctx, identityName)
-	}
-
-	wg.Wait()
-	close(errCh)
-
-	var errs []error
-	for err := range errCh {
-		errs = append(errs, err)
-	}
-	if len(errs) > 0 {
-		return fmt.Errorf("failed cleanup operations: %w", errors.Join(errs...))
-	}
-	return nil
-}
-
 // trackRoleAssignment tracks a role assignment ID for cleanup.
 func (tc *perItOrDescribeTestContext) trackRoleAssignment(assignmentID string) {
 	tc.contextLock.Lock()
@@ -807,81 +748,6 @@ func (tc *perItOrDescribeTestContext) cleanupCustomE2ETestRolesAssignmentsForIde
 		return fmt.Errorf("failed to fully clean up E2E custom role assignments for identity %s: %w", principalID, errors.Join(errs...))
 	}
 
-	return nil
-}
-
-// cleanupLeasedIdentityContainerRoleAssignments cleans up the identity container by deleting all the role assignments
-// that were created within it.
-func (tc *perItOrDescribeTestContext) cleanupLeasedIdentityContainerRoleAssignments(ctx context.Context,
-	client *armauthorization.RoleAssignmentsClient, resourceGroup string) error {
-
-	subscriptionID, err := tc.SubscriptionID(ctx)
-	if err != nil {
-		return err
-	}
-
-	scope := fmt.Sprintf("/subscriptions/%s/resourceGroups/%s", subscriptionID, resourceGroup)
-
-	var toDelete []*armauthorization.RoleAssignment
-	pager := client.NewListForResourceGroupPager(resourceGroup, nil)
-	for pager.More() {
-		page, err := pager.NextPage(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to list role assignments for scope %s: %w", scope, err)
-		}
-		for _, ra := range page.Value {
-			if ra == nil || ra.Properties == nil || ra.Properties.Scope == nil || ra.Name == nil || ra.ID == nil {
-				continue
-			}
-			if !mipool.ScopeWithinResourceGroup(*ra.Properties.Scope, scope) {
-				continue
-			}
-			toDelete = append(toDelete, ra)
-		}
-	}
-
-	if len(toDelete) == 0 {
-		return nil
-	}
-
-	const raDeleteParallelism = 4
-
-	jobs := make(chan *armauthorization.RoleAssignment)
-	errCh := make(chan error, len(toDelete))
-
-	var wg sync.WaitGroup
-	wg.Add(raDeleteParallelism)
-	for range raDeleteParallelism {
-		go func() {
-			defer wg.Done()
-			for ra := range jobs {
-				_, err := client.Delete(ctx, *ra.Properties.Scope, *ra.Name, nil)
-				if err != nil {
-					var respErr *azcore.ResponseError
-					if errors.As(err, &respErr) && respErr.StatusCode == http.StatusNotFound {
-						continue
-					}
-					errCh <- fmt.Errorf("failed to delete role assignment %s: %w", *ra.ID, err)
-				}
-			}
-		}()
-	}
-
-	for _, ra := range toDelete {
-		jobs <- ra
-	}
-	close(jobs)
-
-	wg.Wait()
-	close(errCh)
-
-	var errs []error
-	for err := range errCh {
-		errs = append(errs, err)
-	}
-	if len(errs) > 0 {
-		return fmt.Errorf("failed cleanup operations: %w", errors.Join(errs...))
-	}
 	return nil
 }
 

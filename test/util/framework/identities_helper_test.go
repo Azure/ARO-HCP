@@ -17,11 +17,9 @@ package framework
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
@@ -334,62 +332,5 @@ func TestAssignIdentityContainersFailsWithoutParentAssignment(t *testing.T) {
 	}
 	if _, err := tc.getLeasedIdentities(); err == nil || !strings.Contains(err.Error(), "AssignIdentityContainers") {
 		t.Fatalf("getLeasedIdentities error = %v, want hint to call AssignIdentityContainers", err)
-	}
-}
-
-func TestParentManagedRunNeverUsesFilePool(t *testing.T) {
-	for _, tc := range []struct {
-		name          string
-		parentManaged string
-		wantFilePool  bool
-	}{
-		{name: "parent allocation failed", parentManaged: "true"},
-		{name: "parent pool disabled", parentManaged: "false", wantFilePool: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("ARTIFACT_DIR", t.TempDir())
-			t.Setenv(leaseenv.MSIContainers, "rg-a rg-b")
-			t.Setenv(mipool.ParentManagedMIContainersEnvvar, tc.parentManaged)
-			// The parent assigned nothing to this spec.
-			t.Setenv(mipool.AssignedMIContainersEnvvar, "")
-
-			spec := &perItOrDescribeTestContext{
-				perBinaryInvocationTestContext: &perBinaryInvocationTestContext{
-					pooledIdentities: true,
-					azureCredentials: failTokenCredential{},
-				},
-				subscriptionID: "00000000-0000-0000-0000-000000000000",
-			}
-			assignErr := spec.AssignIdentityContainers(context.Background(), 1, time.Millisecond)
-			_, statErr := os.Stat(msiPoolStateFilePath())
-			if tc.wantFilePool {
-				if assignErr != nil {
-					t.Fatalf("AssignIdentityContainers without a parent pool: %v", assignErr)
-				}
-				if statErr != nil {
-					t.Fatalf("file pool was not used without a parent pool: %v", statErr)
-				}
-				return
-			}
-
-			if assignErr == nil || !strings.Contains(assignErr.Error(), mipool.ParentManagedMIContainersEnvvar) {
-				t.Fatalf("AssignIdentityContainers error = %v, want a parent allocation failure", assignErr)
-			}
-			if _, err := spec.NextLeasedIdentityPool(); err == nil || !strings.Contains(err.Error(), mipool.ParentManagedMIContainersEnvvar) {
-				t.Fatalf("NextLeasedIdentityPool error = %v, want a parent allocation failure", err)
-			}
-			if leased, err := spec.leasedIdentityContainers(); err != nil || len(leased) != 0 {
-				t.Fatalf("leasedIdentityContainers = %v, %v; want none", leased, err)
-			}
-			if err := spec.releaseLeasedIdentities(context.Background()); err != nil {
-				t.Fatalf("releaseLeasedIdentities: %v", err)
-			}
-			if !os.IsNotExist(statErr) {
-				t.Fatalf("file pool state was touched in a parent-managed run: %v", statErr)
-			}
-			if _, err := os.Stat(msiPoolStateFilePath()); !os.IsNotExist(err) {
-				t.Fatalf("file pool state was created by lease, debug or release in a parent-managed run: %v", err)
-			}
-		})
 	}
 }
