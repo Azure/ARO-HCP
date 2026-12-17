@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package dependabot
+package actions
 
 import (
 	"context"
@@ -30,6 +30,7 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/cli"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/dependabot"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge/ghapi"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 )
 
 type rawActionsUpgradeOptions struct {
@@ -63,11 +64,24 @@ type actionsUpgradeReport struct {
 	Records       []dependabot.ActionsUpgradeRecord `json:"records"`
 }
 
-// Builds the deterministic Actions pin upgrade command.
-func newActionsUpgradeCommand() *cobra.Command {
+// NewCommand registers commands for maintaining GitHub Actions pins.
+func NewCommand(group string) (*cobra.Command, error) {
+	command := &cobra.Command{
+		Use:     "actions",
+		Short:   "Maintain GitHub Actions pins",
+		GroupID: group,
+		Args:    cli.NoArgs,
+		RunE:    func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	}
+	command.AddCommand(newUpgradeCommand())
+	return command, nil
+}
+
+// Builds the Actions pin upgrade command.
+func newUpgradeCommand() *cobra.Command {
 	var options rawActionsUpgradeOptions
 	command := &cobra.Command{
-		Use:   "upgrade-actions",
+		Use:   "upgrade",
 		Short: "Resolve, prepare and publish the latest stable Actions pins",
 		Args:  cli.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -97,16 +111,16 @@ func newActionsUpgradeCommand() *cobra.Command {
 
 // Validate rejects incomplete input before credentials, worktrees or consumers.
 func (o rawActionsUpgradeOptions) Validate() (*validatedActionsUpgradeOptions, error) {
-	if !nativeRequestRepositoryPattern.MatchString(o.repository) {
+	if err := policy.ValidateRepository(o.repository); err != nil {
 		return nil, cli.Invalid(errors.New("--repository OWNER/REPO is required"))
 	}
 	for _, family := range o.families {
-		if !nativeRequestRepositoryPattern.MatchString(family) {
+		if err := policy.ValidateRepository(family); err != nil {
 			return nil, cli.Invalid(fmt.Errorf("--family must be OWNER/REPO, got %q", family))
 		}
 	}
 	for _, family := range o.exclude {
-		if !nativeRequestRepositoryPattern.MatchString(family) {
+		if err := policy.ValidateRepository(family); err != nil {
 			return nil, cli.Invalid(fmt.Errorf("--exclude must be OWNER/REPO, got %q", family))
 		}
 	}

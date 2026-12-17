@@ -21,10 +21,18 @@ import (
 
 var repositoryPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
-// ValidateMaintenanceTarget rejects unsafe API paths and ambiguous revisions.
-func ValidateMaintenanceTarget(repository string, number int, head string) error {
+// ValidateRepository checks that a repository is an OWNER/REPO slug.
+func ValidateRepository(repository string) error {
 	if !repositoryPattern.MatchString(repository) {
 		return errors.New("repository must be OWNER/REPO")
+	}
+	return nil
+}
+
+// ValidateMaintenanceTarget rejects unsafe API paths and ambiguous revisions.
+func ValidateMaintenanceTarget(repository string, number int, head string) error {
+	if err := ValidateRepository(repository); err != nil {
+		return err
 	}
 	if number <= 0 {
 		return errors.New("pull request number must be a positive integer")

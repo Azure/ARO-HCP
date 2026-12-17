@@ -33,6 +33,6 @@ func newNativeCommand() *cobra.Command {
 	command.AddCommand(newNativeSelectCommand(), newNativePrepareCommand(), newNativeValidateCommand(), newNativeSandboxReadCommand())
 	command.AddCommand(newNativeCheckTreeCommand(), newNativeCheckCoverageCommand(), newNativeCheckAdmissionCommand())
 	command.AddCommand(newNativeInventoryCommand(), newNativePublishCommand(), newNativeStageDetectionCommand())
-	command.AddCommand(newNativeReconcileCommand(), newActionsUpgradeCommand())
+	command.AddCommand(newNativeReconcileCommand())
 	return command
 }

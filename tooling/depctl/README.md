@@ -392,14 +392,14 @@ credentials or Git access.
 Run `make verify-agentic-maintenance` from the repository root for Go publication
 and validation checks, including a Darwin/arm64 build.
 
-### dependabot native upgrade-actions
+### actions upgrade
 
 ```bash
-depctl dependabot native upgrade-actions --repository OWNER/REPO --repo PATH \
+depctl actions upgrade --repository OWNER/REPO --repo PATH \
   --work-dir DIR --compiler PATH [--family FAMILY]... [--exclude FAMILY]... \
   --output PREPARED_REPORT
-depctl dependabot native upgrade-actions --repository OWNER/REPO --dry-run [--output FILE]
-depctl dependabot native upgrade-actions --repository OWNER/REPO --publish \
+depctl actions upgrade --repository OWNER/REPO --dry-run [--output FILE]
+depctl actions upgrade --repository OWNER/REPO --publish \
   --input PREPARED_REPORT [--output FILE]
 ```
 
@@ -425,7 +425,7 @@ branch cannot block a later sweep. A retry can reuse a branch with the exact
 candidate tree and parent. The command does not force-push, approve or merge.
 
 ```bash
-depctl dependabot native upgrade-actions --repository Azure/ARO-HCP --repo . \
+depctl actions upgrade --repository Azure/ARO-HCP --repo . \
   --work-dir /tmp/actions-upgrade --compiler .git/native-gh-aw --dry-run
 ```
 
