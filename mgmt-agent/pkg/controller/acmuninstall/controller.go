@@ -17,7 +17,8 @@
 //
 // After ACM uninstall has been deployed to all production management clusters,
 // remove "open-cluster-management.io" from watchedGroupSuffixes in the resource
-// watcher and remove both the uninstall and ownership-cleanup controllers.
+// watcher and remove the uninstall, ownership-cleanup, and orphaned-klusterlet
+// namespace controllers.
 package acmuninstall
 
 import (
@@ -462,6 +463,7 @@ func (c *Controller) ensureOCMCRDsDeleted(ctx context.Context) (stepResult, erro
 
 	logger := utils.LoggerFromContext(ctx)
 	names := make([]string, 0, len(targets))
+	conditions := make(map[string]any, len(targets))
 	for i := range targets {
 		crd := &targets[i]
 		names = append(names, crd.GetName())
@@ -474,9 +476,16 @@ func (c *Controller) ensureOCMCRDsDeleted(ctx context.Context) (stepResult, erro
 			if err != nil {
 				return stepResult{}, fmt.Errorf("delete CRD %q: %w", crd.GetName(), err)
 			}
+			continue
 		}
+		rawConditions, _, err := unstructured.NestedSlice(crd.Object, "status", "conditions")
+		if err != nil {
+			logger.Error(err, "reading open-cluster-management CRD status conditions", "crd", crd.GetName())
+			continue
+		}
+		conditions[crd.GetName()] = rawConditions
 	}
-	return stepResult{done: false, reason: "open-cluster-management CRDs still present", values: []any{"remaining", len(names), "names", names}}, nil
+	return stepResult{done: false, reason: "open-cluster-management CRDs still present", values: []any{"remaining", len(names), "names", names, "conditions", conditions}}, nil
 }
 
 func apiGone(err error) bool {

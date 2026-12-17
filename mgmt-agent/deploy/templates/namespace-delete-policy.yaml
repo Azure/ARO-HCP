@@ -1,0 +1,24 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: mgmt-agent-namespace-delete
+  labels:
+    app.kubernetes.io/name: mgmt-agent
+spec:
+  failurePolicy: Fail
+  matchConditions:
+  - name: mgmt-agent-service-account
+    expression: "request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ .Values.serviceAccount.name }}'"
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["DELETE"]
+      resources: ["namespaces"]
+      scope: Cluster
+  validations:
+  # klusterlet- is 11 characters. The suffix is the 32-character lower-case
+  # ksuid from internal/ocm.NewCSClusterUID, whose alphabet is 0-9 and a-v.
+  - expression: "oldObject.metadata.name == 'multicluster-engine' || (oldObject.metadata.name.startsWith('klusterlet-') && oldObject.metadata.name.size() == 43 && oldObject.metadata.name.substring(11).matches('^[0-9a-v]{32}$'))"
+    message: mgmt-agent may delete only the multicluster-engine namespace and klusterlet-<csClusterID> namespaces
+    reason: Forbidden

@@ -664,6 +664,7 @@ rules:
   - watch
   - update
   - patch
+  - delete
 - apiGroups:
   - ""
   resources:
@@ -672,6 +673,12 @@ rules:
   - multicluster-engine
   verbs:
   - delete
+- apiGroups:
+  - policy.open-cluster-management.io
+  resources:
+  - configurationpolicies
+  verbs:
+  - update
 - apiGroups:
   - cluster.open-cluster-management.io
   resources:
@@ -1043,6 +1050,32 @@ spec:
       app.kubernetes.io/name: mgmt-agent
       port: metrics
 ---
+# Source: mgmt-agent/templates/namespace-delete-policy.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: mgmt-agent-namespace-delete
+  labels:
+    app.kubernetes.io/name: mgmt-agent
+spec:
+  failurePolicy: Fail
+  matchConditions:
+  - name: mgmt-agent-service-account
+    expression: "request.userInfo.username == 'system:serviceaccount:mgmt-agent:mgmt-agent'"
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["DELETE"]
+      resources: ["namespaces"]
+      scope: Cluster
+  validations:
+  # klusterlet- is 11 characters. The suffix is the 32-character lower-case
+  # ksuid from internal/ocm.NewCSClusterUID, whose alphabet is 0-9 and a-v.
+  - expression: "oldObject.metadata.name == 'multicluster-engine' || (oldObject.metadata.name.startsWith('klusterlet-') && oldObject.metadata.name.size() == 43 && oldObject.metadata.name.substring(11).matches('^[0-9a-v]{32}$'))"
+    message: mgmt-agent may delete only the multicluster-engine namespace and klusterlet-<csClusterID> namespaces
+    reason: Forbidden
+---
 # Source: mgmt-agent/templates/snapshot-pvc-finalizer-policy.yaml
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -1066,6 +1099,17 @@ spec:
   - expression: "has(oldObject.metadata.deletionTimestamp) && 'snapshot.storage.kubernetes.io/pvc-as-source-protection' in oldObject.metadata.?finalizers.orValue([]) && object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([]).filter(f, f != 'snapshot.storage.kubernetes.io/pvc-as-source-protection') && object.spec == oldObject.spec && object.status == oldObject.status && object.metadata.?labels == oldObject.metadata.?labels && object.metadata.?annotations == oldObject.metadata.?annotations && object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences && object.metadata.?deletionTimestamp == oldObject.metadata.?deletionTimestamp && object.metadata.?deletionGracePeriodSeconds == oldObject.metadata.?deletionGracePeriodSeconds"
     message: mgmt-agent may only remove the snapshot source-protection finalizer from a deleting PVC
     reason: Forbidden
+---
+# Source: mgmt-agent/templates/namespace-delete-policy-binding.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: mgmt-agent-namespace-delete
+  labels:
+    app.kubernetes.io/name: mgmt-agent
+spec:
+  policyName: mgmt-agent-namespace-delete
+  validationActions: [Deny]
 ---
 # Source: mgmt-agent/templates/snapshot-pvc-finalizer-policy-binding.yaml
 apiVersion: admissionregistration.k8s.io/v1
