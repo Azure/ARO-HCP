@@ -1,5 +1,5 @@
-// Wall time of successful runs in the selected environments, P50 and P95 per period (minutes). Failed runs stop early or time out and would hide the trend.
-_jobDurAll
+// Wall time of successful runs in the selected environments, families and jobs, P50 and P95 per period (minutes). Failed runs stop early or time out and would hide the trend.
+_jobDurPool
 | where not(runFailed)
 | summarize p50 = percentile(durM, 50), p95 = percentile(durM, 95), n = count() by bucket
 | extend Series = pack_array(pack("Series", "P50", "v", p50), pack("Series", "P95", "v", p95))

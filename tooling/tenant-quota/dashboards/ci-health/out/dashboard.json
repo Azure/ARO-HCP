@@ -2147,7 +2147,7 @@
         "kind": "inline"
       },
       "id": "b4ad52c7-0440-58ab-8d0a-1ceff3b5454a",
-      "text": "// Headline numbers. The multistat shows only the Metric (label) and Value columns and cuts long labels at the tile width: keep labels under ~22 characters\n// and explain them in the info panel.\n// Merged-commit and flake figures come from the required DEV presubmit jobs (_pgRuns); timeouts and duration follow the shared filters.\nlet pg = materialize(_pgRuns | summarize N = count(), S = countif(not(runFailed)), Failed = countif(runFailed), PGN = countif(postGood), PGF = countif(postGood and runFailed), FlakePG = countif(flakePG));\n// Denominator: every failed run of the selected population, including failures without an e2e/provision/upgrade test result.\nlet R = toscalar(_runs | where runFailed | summarize dcount(buildId));\nlet tr = materialize(_timeoutFails | summarize t = countif(isTimeout) by buildId | summarize RT = countif(t > 0));\nlet du = materialize(_jobDurAll | where not(runFailed) | summarize n = count(), p50 = percentile(durM, 50));\nunion\n  (pg | project Order = 1, Metric = \"Merged-commit success %\",\n       Value = iff(PGN > 0, round(100.0 * (PGN - PGF) / PGN, 1), real(null))),\n  (pg | project Order = 2, Metric = \"Confirmed flake runs\", Value = todouble(FlakePG)),\n  (tr | project Order = 3, Metric = \"Runs with a timeout %\", Value = iff(R > 0, round(100.0 * RT / R, 1), real(null))),\n  (du | project Order = 4, Metric = \"Success run P50 (min)\", Value = round(p50, 0))\n| order by Order asc\n| project Metric, Value",
+      "text": "// Headline numbers. The multistat shows only the Metric (label) and Value columns and cuts long labels at the tile width: keep labels under ~22 characters\n// and explain them in the info panel.\n// Merged-commit and flake figures come from the required DEV presubmit jobs (_pgRuns); timeouts and duration follow the shared filters.\nlet pg = materialize(_pgRuns | summarize N = count(), S = countif(not(runFailed)), Failed = countif(runFailed), PGN = countif(postGood), PGF = countif(postGood and runFailed), FlakePG = countif(flakePG));\n// Denominator: every failed run of the selected population, including failures without an e2e/provision/upgrade test result.\nlet R = toscalar(_runs | where runFailed | summarize dcount(buildId));\nlet tr = materialize(_timeoutFails | summarize t = countif(isTimeout) by buildId | summarize RT = countif(t > 0));\nlet du = materialize(_jobDurPool | where not(runFailed) | summarize n = count(), p50 = percentile(durM, 50));\nunion\n  (pg | project Order = 1, Metric = \"Merged-commit success %\",\n       Value = iff(PGN > 0, round(100.0 * (PGN - PGF) / PGN, 1), real(null))),\n  (pg | project Order = 2, Metric = \"Confirmed flake runs\", Value = todouble(FlakePG)),\n  (tr | project Order = 3, Metric = \"Runs with a timeout %\", Value = iff(R > 0, round(100.0 * RT / R, 1), real(null))),\n  (du | project Order = 4, Metric = \"Success run P50 (min)\", Value = round(p50, 0))\n| order by Order asc\n| project Metric, Value",
       "usedVariables": [
         "_endTime",
         "_env",
@@ -2156,6 +2156,7 @@
         "_granularity",
         "_job",
         "_jobDurAll",
+        "_jobDurPool",
         "_pgRuns",
         "_prRunsAll",
         "_runs",
@@ -2340,14 +2341,16 @@
         "kind": "inline"
       },
       "id": "50382dfa-57df-507e-9449-0aa3f5ef9443",
-      "text": "// Wall time of successful runs in the selected environments, P50 and P95 per period (minutes). Failed runs stop early or time out and would hide the trend.\n_jobDurAll\n| where not(runFailed)\n| summarize p50 = percentile(durM, 50), p95 = percentile(durM, 95), n = count() by bucket\n| extend Series = pack_array(pack(\"Series\", \"P50\", \"v\", p50), pack(\"Series\", \"P95\", \"v\", p95))\n| mv-expand Series\n| project [\"Date (UTC)\"] = bucket, Statistic = tostring(Series.Series), [\"Duration (min)\"] = round(todouble(Series.v), 1)\n| order by Statistic asc, [\"Date (UTC)\"] asc",
+      "text": "// Wall time of successful runs in the selected environments, families and jobs, P50 and P95 per period (minutes). Failed runs stop early or time out and would hide the trend.\n_jobDurPool\n| where not(runFailed)\n| summarize p50 = percentile(durM, 50), p95 = percentile(durM, 95), n = count() by bucket\n| extend Series = pack_array(pack(\"Series\", \"P50\", \"v\", p50), pack(\"Series\", \"P95\", \"v\", p95))\n| mv-expand Series\n| project [\"Date (UTC)\"] = bucket, Statistic = tostring(Series.Series), [\"Duration (min)\"] = round(todouble(Series.v), 1)\n| order by Statistic asc, [\"Date (UTC)\"] asc",
       "usedVariables": [
         "_endTime",
         "_env",
         "_envMap",
         "_family",
         "_granularity",
+        "_job",
         "_jobDurAll",
+        "_jobDurPool",
         "_runsPool",
         "_startTime"
       ]

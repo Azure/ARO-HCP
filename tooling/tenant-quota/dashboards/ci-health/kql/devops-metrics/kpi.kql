@@ -5,7 +5,7 @@ let pg = materialize(_pgRuns | summarize N = count(), S = countif(not(runFailed)
 // Denominator: every failed run of the selected population, including failures without an e2e/provision/upgrade test result.
 let R = toscalar(_runs | where runFailed | summarize dcount(buildId));
 let tr = materialize(_timeoutFails | summarize t = countif(isTimeout) by buildId | summarize RT = countif(t > 0));
-let du = materialize(_jobDurAll | where not(runFailed) | summarize n = count(), p50 = percentile(durM, 50));
+let du = materialize(_jobDurPool | where not(runFailed) | summarize n = count(), p50 = percentile(durM, 50));
 union
   (pg | project Order = 1, Metric = "Merged-commit success %",
        Value = iff(PGN > 0, round(100.0 * (PGN - PGF) / PGN, 1), real(null))),
