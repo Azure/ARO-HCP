@@ -399,6 +399,8 @@ depctl dependabot native upgrade-actions --repository OWNER/REPO --repo PATH \
   --work-dir DIR --compiler PATH [--family FAMILY]... [--exclude FAMILY]... \
   --output PREPARED_REPORT
 depctl dependabot native upgrade-actions --repository OWNER/REPO --dry-run [--output FILE]
+depctl dependabot native upgrade-actions --repository OWNER/REPO --publish \
+  --input PREPARED_REPORT [--output FILE]
 ```
 
 Resolves the latest stable tag of every editable Actions family in
@@ -413,11 +415,18 @@ and proves scope, pin transitions, consumer coverage and official identity befor
 committing. It leaves compiler-injected pins in unrelated generated workflows
 for the compiler upgrade workflow. The source checkout is never written.
 
-Use a read-only GitHub token to resolve upstream releases. The command does not
-push branches or open pull requests.
+The **Deps & Tools: Update GitHub Actions** workflow prepares candidates with a
+read-only token and mints the App token for publication. `--publish` reads a
+trusted preparation report from the same workspace without running the compiler.
+It records each publication result, even if a later PR fails. It opens one
+ready pull request per outdated family, unless one is already open or the base
+has moved. Candidate branches include the base revision so an abandoned
+branch cannot block a later sweep. A retry can reuse a branch with the exact
+candidate tree and parent. The command does not force-push, approve or merge.
 
 ```bash
-depctl dependabot native upgrade-actions --repository Azure/ARO-HCP --repo . --dry-run
+depctl dependabot native upgrade-actions --repository Azure/ARO-HCP --repo . \
+  --work-dir /tmp/actions-upgrade --compiler .git/native-gh-aw --dry-run
 ```
 
 ### maintenance inventory

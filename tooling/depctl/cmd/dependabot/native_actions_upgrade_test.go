@@ -15,10 +15,16 @@
 package dependabot
 
 import (
+	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/cli"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/dependabot"
 )
 
 func TestNativeActionsUpgradeValidate(t *testing.T) {
@@ -41,6 +47,30 @@ func TestNativeActionsUpgradeValidate(t *testing.T) {
 			name:    "family must be a repository",
 			options: rawNativeActionsUpgradeOptions{repository: "Azure/ARO-HCP", families: []string{"checkout"}},
 			want:    "--family",
+		},
+		{
+			name:    "dry run rejects publication",
+			options: rawNativeActionsUpgradeOptions{repository: "Azure/ARO-HCP", dryRun: true, publish: true},
+			want:    "--publish",
+		},
+		{
+			name:    "publication requires a prepared report",
+			options: rawNativeActionsUpgradeOptions{repository: "Azure/ARO-HCP", publish: true},
+			want:    "--input",
+		},
+		{
+			name:    "prepared report requires publication",
+			options: rawNativeActionsUpgradeOptions{repository: "Azure/ARO-HCP", input: "prepared.json"},
+			want:    "--publish",
+		},
+		{
+			name:    "publication rejects compiler options",
+			options: rawNativeActionsUpgradeOptions{repository: "Azure/ARO-HCP", publish: true, input: "prepared.json", compiler: compiler},
+			want:    "preparation options",
+		},
+		{
+			name:    "publication accepts a report without preparation tools",
+			options: rawNativeActionsUpgradeOptions{repository: "Azure/ARO-HCP", publish: true, input: "prepared.json"},
 		},
 		{
 			name:    "upgrade requires a work directory",
@@ -75,5 +105,66 @@ func TestNativeActionsUpgradeValidate(t *testing.T) {
 				t.Fatalf("wanted %q, got %v", test.want, err)
 			}
 		})
+	}
+}
+
+// TestNativeActionsUpgradeReportsPartialPublication checks the persisted report and returned error.
+func TestNativeActionsUpgradeReportsPartialPublication(t *testing.T) {
+	t.Setenv("GH_TOKEN", "test-token")
+	root := t.TempDir()
+	input := filepath.Join(root, "prepared.json")
+	output := filepath.Join(root, "result.json")
+	report := actionsUpgradeReport{
+		SchemaVersion: "depctl/v1", Kind: actionsUpgradeKind, Repository: "Azure/ARO-HCP",
+		Records: []dependabot.NativeActionsUpgradeRecord{
+			{Family: "actions/checkout", Status: "updated"},
+			{Family: "actions/setup-go", Status: "updated"},
+			{Family: "actions/setup-python", Status: "updated"},
+			{Family: "actions/cache", Status: "current"},
+		},
+	}
+	if err := cli.EmitRecord(io.Discard, input, report); err != nil {
+		t.Fatal(err)
+	}
+	raw := rawNativeActionsUpgradeOptions{repository: report.Repository, publish: true, input: input, output: output}
+	validated, err := raw.Validate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed, err := validated.Complete(io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicationErr := errors.New("publication failed")
+	const url = "https://github.com/Azure/ARO-HCP/pull/42"
+	completed.publish = func(_ context.Context, record *dependabot.NativeActionsUpgradeRecord) error {
+		switch record.Family {
+		case "actions/checkout":
+			record.Proposal = &dependabot.NativeActionsUpgradeProposal{Status: "published", Number: 42, URL: url}
+			return nil
+		case "actions/setup-go":
+			return publicationErr
+		default:
+			t.Fatalf("unexpected publication for %s", record.Family)
+			return nil
+		}
+	}
+	if err := completed.Run(t.Context()); !errors.Is(err, publicationErr) || !strings.Contains(err.Error(), "actions/setup-go") {
+		t.Fatalf("expected the failed family's publication error, got %v", err)
+	}
+	var result actionsUpgradeReport
+	if err := cli.ReadRecord(output, actionsUpgradeKind, &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Records) != 4 {
+		t.Fatalf("expected four recorded families, got %+v", result.Records)
+	}
+	for index, want := range []*dependabot.NativeActionsUpgradeProposal{
+		{Status: "published", Number: 42, URL: url}, {Status: "error"}, {Status: "not_attempted"}, nil,
+	} {
+		got := result.Records[index].Proposal
+		if (got == nil) != (want == nil) || (got != nil && *got != *want) {
+			t.Errorf("%s: got %+v, want %+v", result.Records[index].Family, got, want)
+		}
 	}
 }
