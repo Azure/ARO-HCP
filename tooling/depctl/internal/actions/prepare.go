@@ -159,7 +159,7 @@ func actionRewrite(text, filename string, pins []actionPin, latest actionRelease
 		if strings.Contains(line, "#") {
 			updated = actionReleaseComment(updated, latest.Tag)
 		} else if !strings.HasSuffix(filename, ".md") {
-			updated = strings.TrimRight(updated, " \t") + "  # " + latest.Tag
+			updated = strings.TrimRight(updated, " \t") + " # " + latest.Tag
 		}
 		lines[pin.Line] = updated
 	}
@@ -170,18 +170,18 @@ func actionRewrite(text, filename string, pins []actionPin, latest actionRelease
 	return updated, nil
 }
 
-// Action version comments replace only the release annotation and keep the rest.
+// Replaces only the release tag, preserving the comment's spacing and rationale.
 func actionReleaseComment(line, tag string) string {
 	head, comment, _ := strings.Cut(line, "#")
-	token, tail, _ := strings.Cut(strings.TrimSpace(comment), " ")
-	if !isStableTag(token) {
+	text := strings.TrimLeft(comment, " \t")
+	end := strings.IndexAny(text, " \t\r")
+	if end == -1 {
+		end = len(text)
+	}
+	if !isStableTag(text[:end]) {
 		return line
 	}
-	updated := strings.TrimRight(head, " \t") + "  # " + tag
-	if tail != "" {
-		updated += " " + tail
-	}
-	return updated
+	return head + "#" + comment[:len(comment)-len(text)] + tag + text[end:]
 }
 
 // Action compiler resolves the trusted compiler outside any candidate worktree.
@@ -196,7 +196,7 @@ func actionsCompiler(value string) (string, error) {
 	return absolute, nil
 }
 
-// Action generation regenerates compiled consumers and lints every changed workflow.
+// Regenerates compiled consumers and checks lint and formatting for changed workflows.
 func actionsGenerate(ctx context.Context, candidate *workspace.Candidate, base string, sources []string, options Options) ([]string, error) {
 	stems := []string{}
 	for _, name := range sources {
@@ -229,6 +229,10 @@ func actionsGenerate(ctx context.Context, candidate *workspace.Candidate, base s
 	argv := append([]string{"yamllint", "-c", ".yamllint.yml"}, yaml...)
 	if err := options.Command(ctx, candidate.Path(), argv...); err != nil {
 		return nil, err
+	}
+	argv = append([]string{"yamlfmt", "-conf", ".yamlfmt.yaml", "-lint"}, yaml...)
+	if err := options.Command(ctx, candidate.Path(), argv...); err != nil {
+		return nil, fmt.Errorf("check candidate workflow formatting: %w", err)
 	}
 	return changed, nil
 }

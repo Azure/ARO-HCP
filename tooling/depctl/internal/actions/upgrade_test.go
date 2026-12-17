@@ -51,7 +51,7 @@ func newActionsUpgradeFixture(t *testing.T) *actionsUpgradeFixture {
 			"repos/actions/setup-go/tags?per_page=100&page=1": `[{"name":"v2.0.0","commit":{"sha":"` + actionsOldSetupGo + `"}},{"name":"v2.1.0","commit":{"sha":"` + actionsNewSetupGo + `"}}]`,
 		},
 	}
-	f.write(".github/workflows/ci.yml", "name: CI\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@"+actionsOldCheckout+"  # v1.0.0\n      - uses: actions/setup-go@"+actionsOldSetupGo+"  # v2.0.0\n")
+	f.write(".github/workflows/ci.yml", "name: CI\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@"+actionsOldCheckout+" # v1.0.0\n      - uses: actions/setup-go@"+actionsOldSetupGo+"  # v2.0.0\n")
 	f.write(".github/workflows/agent.md", "# agent\n\nuses: actions/checkout@v1.0.0\n\n      - uses: actions/checkout@"+actionsOldCheckout+"  # v1.0.0\n")
 	f.write(".github/workflows/agent.lock.yml", fixtureActionLock(actionsOldCheckout, "v1.0.0"))
 	f.write(".github/aw/actions-lock.json", fixtureActionLockJSON(actionsOldCheckout, "v1.0.0"))
@@ -135,7 +135,7 @@ func (f *actionsUpgradeFixture) run(_ context.Context, directory string, argv ..
 	if len(argv) >= 2 && argv[1] == "compile" {
 		return f.mutate(directory)
 	}
-	if filepath.Base(argv[0]) == "yamllint" {
+	if argv[0] == "yamllint" || argv[0] == "yamlfmt" {
 		return nil
 	}
 	return &testingFailure{"unexpected consumer command"}
@@ -175,7 +175,7 @@ func TestActionsUpgradePreparesValidatedCandidate(t *testing.T) {
 		t.Fatalf("unexpected files: %v", record.Files)
 	}
 	workflow := f.read(record.Candidate, ".github/workflows/ci.yml")
-	if !strings.Contains(workflow, "actions/checkout@"+actionsNewCheckout+"  # v1.1.0") {
+	if !strings.Contains(workflow, "actions/checkout@"+actionsNewCheckout+" # v1.1.0\n") {
 		t.Fatalf("workflow pin or comment not updated: %s", workflow)
 	}
 	if !strings.Contains(workflow, "actions/setup-go@"+actionsOldSetupGo+"  # v2.0.0") {
@@ -281,6 +281,24 @@ func TestActionsUpgradeAllowsCommentsNamingOldRelease(t *testing.T) {
 	}
 }
 
+func TestActionRewritePreservesCommentSpacing(t *testing.T) {
+	for _, tc := range []struct{ name, suffix, want string }{
+		{name: "CodeQL spacing", suffix: " # v1.0.0", want: " # v1.1.0"},
+		{name: "rationale spacing", suffix: "  #  v1.0.0   keep the rationale  ", want: "  #  v1.1.0   keep the rationale  "},
+		{name: "new annotation", want: " # v1.1.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const prefix = "    - uses: actions/checkout@"
+			const filename = ".github/workflows/ci.yml"
+			pin := actionPin{Manifest: filename, Package: "actions/checkout", Pin: actionsOldCheckout}
+			got, err := actionRewrite(prefix+actionsOldCheckout+tc.suffix+"\n", filename, []actionPin{pin}, actionRelease{Tag: "v1.1.0", SHA: actionsNewCheckout})
+			if want := prefix + actionsNewCheckout + tc.want + "\n"; err != nil || got != want {
+				t.Fatalf("rewrite = %q, %v; want %q", got, err, want)
+			}
+		})
+	}
+}
+
 func TestActionsUpgradePreservesExtraCommentText(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	f.write(".github/workflows/ci.yml", "name: CI\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@"+actionsOldCheckout+"  # v1.0.0 pin: keep the rationale\n")
@@ -329,19 +347,20 @@ func TestActionsUpgradeCleansUpAfterLaterFailure(t *testing.T) {
 	work := t.TempDir()
 	calls := 0
 	f.command = func(ctx context.Context, directory string, argv ...string) error {
-		if argv[0] != "yamllint" {
+		if argv[0] != "yamlfmt" {
 			return f.run(ctx, directory, argv...)
 		}
 		calls++
 		if calls == 2 {
-			return &testingFailure{"lint failed"}
+			return &testingFailure{"formatting failed"}
 		}
 		return nil
 	}
 	options := f.options(false)
 	options.WorkDir, options.Families = work, nil
-	if _, err := Upgrade(context.Background(), f.readTags, options); err == nil || !strings.Contains(err.Error(), "lint failed") {
-		t.Fatalf("expected the later family to fail: %v", err)
+	records, err := Upgrade(t.Context(), f.readTags, options)
+	if err == nil || !strings.Contains(err.Error(), "check candidate workflow formatting: formatting failed") || len(records) != 0 {
+		t.Fatalf("expected no publishable records after the formatting failure, got %v: %v", records, err)
 	}
 	retry := f.options(false)
 	retry.WorkDir, retry.Families, retry.Command = work, nil, f.run
