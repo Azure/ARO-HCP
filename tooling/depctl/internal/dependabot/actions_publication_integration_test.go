@@ -19,10 +19,120 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/actions"
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
+
+// TestPublishActionsFormattingRepair exercises the existing PR against a real disposable Git remote.
+func TestPublishActionsFormattingRepair(t *testing.T) {
+	const (
+		family = "actions/checkout"
+		latest = "v4.0.0"
+		marker = "<!-- actions-upgrade:" + family + " -->"
+		file   = ".github/workflows/ci.yml"
+		body   = "Keep this description.\n\n" + marker
+		title  = "chore(actions): bump actions/checkout to v4.0.0"
+	)
+	for _, tc := range []struct {
+		name, extraLabel, holdActor        string
+		unrelatedEdit, humanReview, repair bool
+	}{
+		{name: "repair a retry-held PR", holdActor: "openshift-merge-bot[bot]", repair: true},
+		{name: "preserve human hold", holdActor: "maintainer"},
+		{name: "preserve Prow review label", extraLabel: "lgtm"},
+		{name: "preserve a human review without labels", humanReview: true},
+		{name: "preserve unexplained hold", extraLabel: "do-not-merge/hold"},
+		{name: "preserve edits outside release comments", unrelatedEdit: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newNativeIntegrationFixture(t)
+			workflow := "name: CI\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@"
+			f.write(file, workflow+strings.Repeat("1", 40)+" # v3.0.0\n")
+			f.commit("workflow on main")
+			base := f.git("rev-parse", "HEAD")
+			oldBranch := "agentic-actions-upgrade-actions-checkout-" + latest + "-" + base[:12]
+			oldBody := workflow + strings.Repeat("2", 40) + "  # " + latest + "\n"
+			if tc.unrelatedEdit {
+				oldBody = strings.Replace(oldBody, "name: CI", "name: Other", 1)
+			}
+			f.write(file, oldBody)
+			f.commit("old upgrade proposal")
+			oldHead := f.git("rev-parse", "HEAD")
+			f.git("push", f.remote, "HEAD:refs/heads/"+oldBranch)
+			f.git("checkout", "--detach", base)
+			f.write("unrelated.txt", "new on main\n")
+			f.commit("main advances")
+			f.base = f.git("rev-parse", "HEAD")
+			f.git("push", f.remote, "HEAD:refs/heads/main")
+			newBody := workflow + strings.Repeat("2", 40) + " # " + latest + "\n"
+			f.write(file, newBody)
+			f.commit("validated candidate")
+			record := actions.Record{
+				Family: family, Status: "updated", Latest: latest, Base: f.base,
+				Branch:    "agentic-actions-upgrade-actions-checkout-" + latest + "-" + f.base[:12],
+				Candidate: f.root, Head: f.git("rev-parse", "HEAD"), Title: title, Body: "Bump checkout.\n\n" + marker, Files: []string{file},
+			}
+			const number = 42
+			pull := f.pull(number, nativePublicationRobot, oldBranch, oldHead, title, body)
+			f.pulls[number] = pull
+			f.comments[number], f.events[number] = []any{}, []any{}
+			reviews := []any{map[string]any{"id": 1, "state": "COMMENTED", "user": map[string]any{"login": "reviewer[bot]", "type": "Bot"}}}
+			if tc.humanReview {
+				reviews = append(reviews, map[string]any{"id": 2, "state": "CHANGES_REQUESTED", "user": map[string]any{"login": "maintainer", "type": "User"}})
+			}
+			f.overrides["pulls/42/reviews"] = reviews
+			// The repair succeeds even if the CI payloads are unavailable.
+			f.overrides["commits/"+oldHead+"/statuses"] = map[string]any{"error": "CI unavailable"}
+			f.overrides["commits/"+oldHead+"/check-runs"] = map[string]any{"error": "CI unavailable"}
+			label := tc.extraLabel
+			if tc.holdActor != "" {
+				label = "do-not-merge/hold"
+				holdTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+				f.comments[number] = []any{map[string]any{
+					"id": 1, "body": "/hold\n\nRevision " + oldHead + " was retested 3 times: holding",
+					"user": map[string]any{"login": tc.holdActor}, "created_at": holdTime, "updated_at": holdTime,
+				}}
+				f.events[number] = []any{map[string]any{
+					"id": 1, "event": "labeled", "label": map[string]any{"name": label},
+					"actor": map[string]any{"login": "openshift-ci[bot]"}, "created_at": time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+				}}
+			}
+			if label != "" {
+				pull["labels"] = []any{map[string]any{"name": label}}
+			}
+			if err := actions.Publish(t.Context(), f.publisher.shared, "owner/repo", &record); err != nil {
+				t.Fatal(err)
+			}
+			branch := "refs/heads/" + oldBranch
+			got := f.remoteGit("rev-parse", branch)
+			if !tc.repair {
+				if got != oldHead || record.Proposal == nil || record.Proposal.Status != "deferred" {
+					t.Fatalf("expected an unchanged proposal, got %s %+v", got, record.Proposal)
+				}
+			} else {
+				if got == oldHead || record.Proposal == nil || record.Proposal.Status != "refreshed" || record.Proposal.Number != number || record.Proposal.Head != got {
+					t.Fatalf("expected refreshed PR %d, got %s %+v", number, got, record.Proposal)
+				}
+				f.remoteGit("merge-base", "--is-ancestor", oldHead, got)
+				f.remoteGit("merge-base", "--is-ancestor", f.base, got)
+				if want := strings.TrimSuffix(newBody, "\n"); f.remoteGit("show", got+":"+file) != want {
+					t.Fatal("refreshed branch did not contain the validated workflow")
+				}
+				if err := actions.Publish(t.Context(), f.publisher.shared, "owner/repo", &record); err != nil {
+					t.Fatal(err)
+				}
+				if f.remoteGit("rev-parse", branch) != got || record.Proposal.Status != "deferred" {
+					t.Fatal("a second run did not leave the repaired branch unchanged")
+				}
+			}
+			if len(f.writes) != 0 || pull["body"] != body || f.remoteGit("for-each-ref", "--format=%(refname)", "refs/heads/"+record.Branch) != "" {
+				t.Fatalf("repair changed PR metadata or opened a replacement: %v", f.writes)
+			}
+		})
+	}
+}
 
 // TestPublishActionsUpgradeRecordsOutcome verifies the observed head and an ambiguous push.
 func TestPublishActionsUpgradeRecordsOutcome(t *testing.T) {
