@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package dependabot
+package actions
 
 import (
 	"context"
@@ -23,12 +23,13 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/semver"
 )
 
-// ActionsUpgradeOptions identifies one bounded Actions pin upgrade sweep.
-type ActionsUpgradeOptions struct {
+// Options identifies one bounded Actions pin upgrade sweep.
+type Options struct {
 	Repository string
 	Root       string
 	WorkDir    string
@@ -39,23 +40,23 @@ type ActionsUpgradeOptions struct {
 	Command    func(context.Context, string, ...string) error
 }
 
-// ActionsUpgradeRecord is the deterministic outcome for one action family.
-type ActionsUpgradeRecord struct {
-	Family     string                  `json:"family"`
-	Status     string                  `json:"status"`
-	Reason     string                  `json:"reason,omitempty"`
-	Current    string                  `json:"current,omitempty"`
-	CurrentSHA string                  `json:"current_sha,omitempty"`
-	Latest     string                  `json:"latest,omitempty"`
-	Files      []string                `json:"files"`
-	Base       string                  `json:"base,omitempty"`
-	Head       string                  `json:"head,omitempty"`
-	Patch      string                  `json:"patch_sha256,omitempty"`
-	Branch     string                  `json:"branch,omitempty"`
-	Title      string                  `json:"title,omitempty"`
-	Body       string                  `json:"body,omitempty"`
-	Candidate  string                  `json:"candidate,omitempty"`
-	Proposal   *ActionsUpgradeProposal `json:"proposal,omitempty"`
+// Record is the deterministic outcome for one action family.
+type Record struct {
+	Family     string    `json:"family"`
+	Status     string    `json:"status"`
+	Reason     string    `json:"reason,omitempty"`
+	Current    string    `json:"current,omitempty"`
+	CurrentSHA string    `json:"current_sha,omitempty"`
+	Latest     string    `json:"latest,omitempty"`
+	Files      []string  `json:"files"`
+	Base       string    `json:"base,omitempty"`
+	Head       string    `json:"head,omitempty"`
+	Patch      string    `json:"patch_sha256,omitempty"`
+	Branch     string    `json:"branch,omitempty"`
+	Title      string    `json:"title,omitempty"`
+	Body       string    `json:"body,omitempty"`
+	Candidate  string    `json:"candidate,omitempty"`
+	Proposal   *Proposal `json:"proposal,omitempty"`
 }
 
 // actionPin is one editable uses: pin in a workflow consumer.
@@ -73,9 +74,9 @@ type actionRelease struct {
 	SHA string
 }
 
-// UpgradeActions resolves the latest stable release per family and prepares one isolated candidate.
-func UpgradeActions(ctx context.Context, read NativeReadFunc, options ActionsUpgradeOptions) ([]ActionsUpgradeRecord, error) {
-	if !nativePublicationRepository.MatchString(options.Repository) {
+// Upgrade resolves the latest stable release per family and prepares one isolated candidate.
+func Upgrade(ctx context.Context, read ReadFunc, options Options) ([]Record, error) {
+	if policy.ValidateRepository(options.Repository) != nil {
 		return nil, errors.New("actions upgrade requires OWNER/REPO")
 	}
 	if read == nil {
@@ -121,7 +122,7 @@ func UpgradeActions(ctx context.Context, read NativeReadFunc, options ActionsUpg
 		families = append(families, family)
 	}
 	sort.Strings(families)
-	records := make([]ActionsUpgradeRecord, 0, len(families))
+	records := make([]Record, 0, len(families))
 	for _, family := range families {
 		pins := byFamily[family]
 		record, latest, err := actionsResolveFamily(ctx, read, family, pins)
@@ -159,15 +160,15 @@ func actionPins(ctx context.Context, repo *repository.Repo, base string) ([]acti
 	return pins, nil
 }
 
-// Native action blocks start a literal scalar whose lines are data, not structure.
+// Action blocks start a literal scalar whose lines are data, not structure.
 var actionBlock = regexp.MustCompile(`^\s*(?:-\s*)?[A-Za-z0-9_.-]+:\s*[|>](?:[1-9][+-]?|[+-][1-9]?)?\s*(?:#.*)?$`)
 
-// Native action pins are executable references, never fenced examples or literal block text.
+// Action pins are executable references, never fenced examples or literal block text.
 func actionPinsInText(name, text string) []actionPin {
 	pins := []actionPin{}
 	fenced := false
 	block := -1
-	for index, line := range nativeLines(text) {
+	for index, line := range linesOf(text) {
 		trimmed := strings.TrimSpace(line)
 		if block >= 0 {
 			if trimmed == "" || actionIndent(line) > block {
@@ -186,21 +187,21 @@ func actionPinsInText(name, text string) []actionPin {
 			block = actionIndent(line)
 			continue
 		}
-		match := nativeActionLine.FindStringSubmatch(line)
+		match := usesLine.FindStringSubmatch(line)
 		if match == nil {
 			continue
 		}
-		pins = append(pins, actionPin{Manifest: name, Package: match[2], Family: nativeUpgradeFamily("actions", match[2]), Pin: match[3], Line: index})
+		pins = append(pins, actionPin{Manifest: name, Package: match[2], Family: Family(match[2]), Pin: match[3], Line: index})
 	}
 	return pins
 }
 
-// Native action indent counts leading whitespace in a workflow line.
+// Action indent counts leading whitespace in a workflow line.
 func actionIndent(line string) int {
 	return len(line) - len(strings.TrimLeft(line, " \t"))
 }
 
-// Native action sources are editable workflow files, never compiled locks.
+// Action sources are editable workflow files, never compiled locks.
 func actionSource(name string) bool {
 	if !strings.HasPrefix(name, ".github/workflows/") || strings.HasSuffix(name, ".lock.yml") {
 		return false
@@ -208,7 +209,7 @@ func actionSource(name string) bool {
 	return strings.HasSuffix(name, ".md") || strings.HasSuffix(name, ".yml") || strings.HasSuffix(name, ".yaml")
 }
 
-// Native action families group pins by repository and honor selection and exclusion.
+// Action families group pins by repository and honor selection and exclusion.
 func actionFamilyPins(pins []actionPin, requested, excluded []string) (map[string][]actionPin, error) {
 	byFamily := map[string][]actionPin{}
 	for _, pin := range pins {
@@ -235,12 +236,12 @@ func actionFamilyPins(pins []actionPin, requested, excluded []string) (map[strin
 }
 
 // Resolves a family and reports whether any editable pin is outdated.
-func actionsResolveFamily(ctx context.Context, read NativeReadFunc, family string, pins []actionPin) (ActionsUpgradeRecord, actionRelease, error) {
-	record := ActionsUpgradeRecord{Family: family, Files: actionFiles(pins)}
+func actionsResolveFamily(ctx context.Context, read ReadFunc, family string, pins []actionPin) (Record, actionRelease, error) {
+	record := Record{Family: family, Files: actionFiles(pins)}
 	current, latest, err := actionResolve(ctx, read, family, pins)
 	if err != nil {
-		var policy *NativePolicyError
-		if errors.As(err, &policy) {
+		var rejection *policy.EvidenceRejection
+		if errors.As(err, &rejection) {
 			record.Status, record.Reason = "unverifiable", err.Error()
 			return record, latest, nil
 		}
@@ -261,7 +262,7 @@ func actionsResolveFamily(ctx context.Context, read NativeReadFunc, family strin
 }
 
 // Resolves the oldest pinned release and the latest available stable release.
-func actionResolve(ctx context.Context, read NativeReadFunc, family string, pins []actionPin) (actionRelease, actionRelease, error) {
+func actionResolve(ctx context.Context, read ReadFunc, family string, pins []actionPin) (actionRelease, actionRelease, error) {
 	tags, err := actionTags(ctx, read, family)
 	if err != nil {
 		return actionRelease{}, actionRelease{}, err
@@ -277,32 +278,32 @@ func actionResolve(ctx context.Context, read NativeReadFunc, family string, pins
 	return current, latest, nil
 }
 
-// Native action tags are read once per family with the bounded official tag contract.
-func actionTags(ctx context.Context, read NativeReadFunc, family string) (map[string]string, error) {
+// Action tags are read once per family with the bounded official tag contract.
+func actionTags(ctx context.Context, read ReadFunc, family string) (map[string]string, error) {
 	tags := map[string]string{}
 	for page := 1; page <= 100; page++ {
 		endpoint := fmt.Sprintf("repos/%s/tags?per_page=100&page=%d", family, page)
-		value, err := nativeRead(ctx, read, endpoint, false, false)
+		value, err := readTagPage(ctx, read, endpoint, false, false)
 		if err != nil {
 			return nil, fmt.Errorf("read official tags for %s: %w", family, err)
 		}
 		list, ok := value.([]any)
 		if !ok || len(list) > 100 {
-			return nil, nativeReject("missing or malformed official repository tags")
+			return nil, policy.RejectEvidence("missing or malformed official repository tags")
 		}
 		for _, raw := range list {
-			tag, err := nativeObject(raw)
+			tag, err := policy.EvidenceObject(raw)
 			if err != nil {
 				return nil, err
 			}
 			name, nameOK := tag["name"].(string)
 			commit, commitOK := tag["commit"].(map[string]any)
 			sha, shaOK := commit["sha"].(string)
-			if !nameOK || name == "" || strings.ContainsAny(name, " \t\r\n\x00") || !commitOK || !shaOK || !nativeSHA.MatchString(sha) {
-				return nil, nativeReject("malformed official repository tag")
+			if !nameOK || name == "" || strings.ContainsAny(name, " \t\r\n\x00") || !commitOK || !shaOK || !shaPattern.MatchString(sha) {
+				return nil, policy.RejectEvidence("malformed official repository tag")
 			}
 			if _, exists := tags[name]; exists {
-				return nil, nativeReject("duplicate official repository tag")
+				return nil, policy.RejectEvidence("duplicate official repository tag")
 			}
 			tags[name] = sha
 		}
@@ -313,19 +314,19 @@ func actionTags(ctx context.Context, read NativeReadFunc, family string) (map[st
 			return tags, nil
 		}
 	}
-	return nil, nativeReject("official release tag search exceeds 100 pages")
+	return nil, policy.RejectEvidence("official release tag search exceeds 100 pages")
 }
 
-// Native action tags with one semantic version must name one commit.
+// Action tags with one semantic version must name one commit.
 func actionAmbiguousTags(tags map[string]string) error {
 	proofs := map[string]string{}
 	for name, sha := range tags {
-		if !nativeActionTag(name) {
+		if !isStableTag(name) {
 			continue
 		}
 		version := strings.TrimPrefix(name, "v")
 		if previous, exists := proofs[version]; exists && previous != sha {
-			return nativeReject("ambiguous official release tag: " + name)
+			return policy.RejectEvidence("ambiguous official release tag: " + name)
 		}
 		proofs[version] = sha
 	}
@@ -337,7 +338,7 @@ func actionCurrent(tags map[string]string, pins []actionPin) (actionRelease, err
 	release := actionRelease{}
 	for _, pin := range pins {
 		tag := pin.Pin
-		if nativeSHA.MatchString(pin.Pin) {
+		if shaPattern.MatchString(pin.Pin) {
 			var err error
 			tag, err = actionTagForSHA(tags, pin.Pin)
 			if err != nil {
@@ -345,8 +346,8 @@ func actionCurrent(tags map[string]string, pins []actionPin) (actionRelease, err
 			}
 		}
 		sha, ok := tags[tag]
-		if !ok || !nativeActionTag(tag) {
-			return actionRelease{}, nativeReject("current Actions pin is not an official stable release: " + pin.Pin)
+		if !ok || !isStableTag(tag) {
+			return actionRelease{}, policy.RejectEvidence("current Actions pin is not an official stable release: " + pin.Pin)
 		}
 		if release.Tag == "" {
 			release = actionRelease{Tag: tag, SHA: sha}
@@ -363,11 +364,11 @@ func actionCurrent(tags map[string]string, pins []actionPin) (actionRelease, err
 	return release, nil
 }
 
-// Native action tag identity resolves one pinned commit to its highest stable tag.
+// Action tag identity resolves one pinned commit to its highest stable tag.
 func actionTagForSHA(tags map[string]string, sha string) (string, error) {
 	result := ""
 	for name, candidate := range tags {
-		if candidate != sha || !nativeActionTag(name) {
+		if candidate != sha || !isStableTag(name) {
 			continue
 		}
 		if result == "" {
@@ -380,16 +381,16 @@ func actionTagForSHA(tags map[string]string, sha string) (string, error) {
 		}
 	}
 	if result == "" {
-		return "", nativeReject("current Actions pin has no official release tag: " + sha)
+		return "", policy.RejectEvidence("current Actions pin has no official release tag: " + sha)
 	}
 	return result, nil
 }
 
-// Native action latest release is the highest stable official tag.
+// Action latest release is the highest stable official tag.
 func actionLatest(tags map[string]string) (actionRelease, error) {
 	latest := ""
 	for name := range tags {
-		if !nativeActionTag(name) {
+		if !isStableTag(name) {
 			continue
 		}
 		if latest == "" {
@@ -402,12 +403,12 @@ func actionLatest(tags map[string]string) (actionRelease, error) {
 		}
 	}
 	if latest == "" {
-		return actionRelease{}, nativeReject("no stable official release tag")
+		return actionRelease{}, policy.RejectEvidence("no stable official release tag")
 	}
 	return actionRelease{Tag: latest, SHA: tags[latest]}, nil
 }
 
-// Native action files are the sorted unique editable consumers of one family.
+// Action files are the sorted unique editable consumers of one family.
 func actionFiles(pins []actionPin) []string {
 	set := map[string]bool{}
 	for _, pin := range pins {

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package dependabot
+package actions
 
 import (
 	"context"
@@ -22,7 +22,7 @@ import (
 
 func TestActionsUpgradeReportsOutdatedFamilies(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
-	records, err := UpgradeActions(context.Background(), f.readTags, f.options(true))
+	records, err := Upgrade(context.Background(), f.readTags, f.options(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestActionsUpgradeReportsBranchReferences(t *testing.T) {
 			f.git(f.root, "add", "-A")
 			f.git(f.root, "commit", "-m", "legacy")
 			f.base = strings.TrimSpace(f.git(f.root, "rev-parse", "HEAD"))
-			records, err := UpgradeActions(context.Background(), f.readTags, f.options(true))
+			records, err := Upgrade(context.Background(), f.readTags, f.options(true))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -67,7 +67,7 @@ func TestActionsUpgradeHonorsExclusion(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	options := f.options(true)
 	options.Exclude = []string{"actions/checkout"}
-	records, err := UpgradeActions(context.Background(), f.readTags, options)
+	records, err := Upgrade(context.Background(), f.readTags, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestActionsUpgradeIgnoresExamplesAndLiteralBlocks(t *testing.T) {
 	f.git(f.root, "add", "-A")
 	f.git(f.root, "commit", "-m", "examples")
 	f.base = strings.TrimSpace(f.git(f.root, "rev-parse", "HEAD"))
-	records, err := UpgradeActions(context.Background(), f.readTags, f.options(true))
+	records, err := Upgrade(context.Background(), f.readTags, f.options(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestActionsUpgradeIgnoresExamplesAndLiteralBlocks(t *testing.T) {
 	if records[0].Status != "outdated" {
 		t.Fatalf("unexpected record: %+v", records[0])
 	}
-	prepared, err := UpgradeActions(context.Background(), f.readTags, f.options(false))
+	prepared, err := Upgrade(context.Background(), f.readTags, f.options(false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestActionsUpgradeIgnoresExamplesAndLiteralBlocks(t *testing.T) {
 func TestActionsUpgradeReportsAmbiguousTags(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	f.tags["repos/actions/checkout/tags?per_page=100&page=1"] = `[{"name":"v1.0.0","commit":{"sha":"` + actionsOldCheckout + `"}},{"name":"1.0.0","commit":{"sha":"` + actionsNewCheckout + `"}},{"name":"v1.1.0","commit":{"sha":"` + actionsNewCheckout + `"}}]`
-	records, err := UpgradeActions(context.Background(), f.readTags, f.options(true))
+	records, err := Upgrade(context.Background(), f.readTags, f.options(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestActionsUpgradeReportsAmbiguousTags(t *testing.T) {
 func TestActionsUpgradeRejectsDuplicateTagEntries(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	f.tags["repos/actions/checkout/tags?per_page=100&page=1"] = `[{"name":"v1.0.0","commit":{"sha":"` + actionsOldCheckout + `"}},{"name":"v1.0.0","commit":{"sha":"` + actionsOldCheckout + `"}},{"name":"v1.1.0","commit":{"sha":"` + actionsNewCheckout + `"}}]`
-	records, err := UpgradeActions(context.Background(), f.readTags, f.options(true))
+	records, err := Upgrade(context.Background(), f.readTags, f.options(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestActionsUpgradeRejectsDuplicateTagEntries(t *testing.T) {
 func TestActionsUpgradeReportsUnverifiablePin(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	f.tags["repos/actions/checkout/tags?per_page=100&page=1"] = `[{"name":"v9.0.0","commit":{"sha":"9999999999999999999999999999999999999999"}}]`
-	records, err := UpgradeActions(context.Background(), f.readTags, f.options(true))
+	records, err := Upgrade(context.Background(), f.readTags, f.options(true))
 	if err != nil {
 		t.Fatal(err)
 	}

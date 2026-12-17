@@ -31,6 +31,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 )
 
@@ -117,7 +118,7 @@ func nativePatchPaths(patch string) ([]string, error) {
 	seen := map[string]bool{}
 	paths := make([]string, 0, len(headers))
 	for _, header := range headers {
-		if header[1] != header[2] || !safeNativePath(header[1]) || seen[header[1]] {
+		if header[1] != header[2] || !policy.SafeRepositoryPath(header[1]) || seen[header[1]] {
 			return nil, fmt.Errorf("renamed, duplicate or unsafe patch path")
 		}
 		seen[header[1]] = true

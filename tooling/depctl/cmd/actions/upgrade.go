@@ -27,10 +27,12 @@ import (
 	gh "github.com/google/go-github/v69/github"
 	"github.com/spf13/cobra"
 
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/actions"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/cli"
-	"github.com/Azure/ARO-HCP/tooling/depctl/internal/dependabot"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge/ghapi"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
+	"github.com/Azure/ARO-HCP/tooling/github/eligibility"
 )
 
 type rawActionsUpgradeOptions struct {
@@ -46,9 +48,9 @@ type validatedActionsUpgradeOptions struct {
 }
 
 type actionsUpgradeOptions struct {
-	config     dependabot.ActionsUpgradeOptions
-	read       dependabot.NativeReadFunc
-	publish    func(context.Context, *dependabot.ActionsUpgradeRecord) error
+	config     actions.Options
+	read       actions.ReadFunc
+	publish    func(context.Context, *actions.Record) error
 	report     actionsUpgradeReport
 	outputPath string
 	output     io.Writer
@@ -57,11 +59,11 @@ type actionsUpgradeOptions struct {
 const actionsUpgradeKind = "actions-upgrade"
 
 type actionsUpgradeReport struct {
-	SchemaVersion string                            `json:"schemaVersion"`
-	Kind          string                            `json:"kind"`
-	Repository    string                            `json:"repository"`
-	Base          string                            `json:"base"`
-	Records       []dependabot.ActionsUpgradeRecord `json:"records"`
+	SchemaVersion string           `json:"schemaVersion"`
+	Kind          string           `json:"kind"`
+	Repository    string           `json:"repository"`
+	Base          string           `json:"base"`
+	Records       []actions.Record `json:"records"`
 }
 
 // NewCommand registers commands for maintaining GitHub Actions pins.
@@ -166,7 +168,7 @@ func (o rawActionsUpgradeOptions) Validate() (*validatedActionsUpgradeOptions, e
 // Complete supplies the official read and, only when publishing, the writer clients.
 func (o *validatedActionsUpgradeOptions) Complete(output io.Writer) (*actionsUpgradeOptions, error) {
 	completed := &actionsUpgradeOptions{
-		config: dependabot.ActionsUpgradeOptions{
+		config: actions.Options{
 			Repository: o.repository, Root: o.root, WorkDir: o.workDir,
 			Compiler: o.compiler, Families: o.families, Exclude: o.exclude, DryRun: o.dryRun,
 		},
@@ -197,12 +199,16 @@ func (o *validatedActionsUpgradeOptions) Complete(output io.Writer) (*actionsUpg
 		return nil, errors.New("publishing Actions upgrades requires GH_TOKEN or GITHUB_TOKEN")
 	}
 	client := gh.NewClient(&http.Client{Timeout: 2 * time.Minute}).WithAuthToken(token)
-	publisher, err := dependabot.NewNativePublisher(o.repository, dependabot.WithNativePublicationClients(client, client, client))
+	publisher, err := githublib.NewClient(o.repository, client)
 	if err != nil {
 		return nil, fmt.Errorf("complete Actions upgrade publisher: %w", err)
 	}
-	completed.publish = func(ctx context.Context, record *dependabot.ActionsUpgradeRecord) error {
-		return dependabot.PublishActionsUpgrade(ctx, publisher, record)
+	publisher, err = publisher.WithActor(eligibility.Robot)
+	if err != nil {
+		return nil, fmt.Errorf("bind Actions publication actor: %w", err)
+	}
+	completed.publish = func(ctx context.Context, record *actions.Record) error {
+		return actions.Publish(ctx, publisher, o.repository, record)
 	}
 	return completed, nil
 }
@@ -213,7 +219,7 @@ func (o *actionsUpgradeOptions) Run(ctx context.Context) error {
 		publishErr := publishActionsUpgrades(ctx, o.report.Records, o.publish)
 		return errors.Join(publishErr, cli.EmitRecord(o.output, o.outputPath, o.report))
 	}
-	records, err := dependabot.UpgradeActions(ctx, o.read, o.config)
+	records, err := actions.Upgrade(ctx, o.read, o.config)
 	if err != nil {
 		return err
 	}
@@ -222,7 +228,7 @@ func (o *actionsUpgradeOptions) Run(ctx context.Context) error {
 }
 
 // Publishes in order and records which candidates were not attempted after an error.
-func publishActionsUpgrades(ctx context.Context, records []dependabot.ActionsUpgradeRecord, publish func(context.Context, *dependabot.ActionsUpgradeRecord) error) error {
+func publishActionsUpgrades(ctx context.Context, records []actions.Record, publish func(context.Context, *actions.Record) error) error {
 	var publishErr error
 	for index := range records {
 		record := &records[index]
@@ -230,12 +236,12 @@ func publishActionsUpgrades(ctx context.Context, records []dependabot.ActionsUpg
 			continue
 		}
 		if publishErr != nil {
-			record.Proposal = &dependabot.ActionsUpgradeProposal{Status: "not_attempted"}
+			record.Proposal = &actions.Proposal{Status: "not_attempted"}
 			continue
 		}
 		if err := publish(ctx, record); err != nil {
 			if record.Proposal == nil {
-				record.Proposal = &dependabot.ActionsUpgradeProposal{Status: "error"}
+				record.Proposal = &actions.Proposal{Status: "error"}
 			}
 			publishErr = fmt.Errorf("publish %s upgrade: %w", record.Family, err)
 		}
@@ -244,7 +250,7 @@ func publishActionsUpgrades(ctx context.Context, records []dependabot.ActionsUpg
 }
 
 // baseOf reports the single base revision of the sweep.
-func baseOf(records []dependabot.ActionsUpgradeRecord) string {
+func baseOf(records []actions.Record) string {
 	for _, record := range records {
 		if record.Base != "" {
 			return record.Base

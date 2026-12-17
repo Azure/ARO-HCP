@@ -16,11 +16,12 @@ package dependabot
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 )
 
 func TestNativeChangesRejectsManifestBehaviorChanges(t *testing.T) {
@@ -47,7 +48,7 @@ func TestNativeChangesRejectsManifestBehaviorChanges(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.filename, func(t *testing.T) {
-			_, err := nativeChanges(context.Background(), nil, test.filename, test.before, test.after, false)
+			_, err := nativeChanges(context.Background(), nil, test.filename, test.before, test.after)
 			if err == nil {
 				t.Fatal("accepted behavioral change")
 			}
@@ -57,7 +58,7 @@ func TestNativeChangesRejectsManifestBehaviorChanges(t *testing.T) {
 
 func TestNativePolicyJSONRejectsAmbiguity(t *testing.T) {
 	for _, document := range []string{`{"a":1,"a":2}`, `{"a":{"b":1,"b":2}}`, `{} {}`, `null {}`} {
-		if _, err := nativeDecode([]byte(document)); err == nil {
+		if _, err := policy.DecodeEvidence([]byte(document)); err == nil {
 			t.Fatalf("accepted %s", document)
 		}
 	}
@@ -109,7 +110,7 @@ func TestNativeCompilerHeadersPreserveExecutableProvenance(t *testing.T) {
 	metadata := `# gh-aw-metadata: {"frontmatter_hash":"` + hash + `","body_hash":"` + hash + `","secrets":["SAFE"]}`
 	source := metadata + "\nsteps:\n  - uses: actions/checkout@" + pin + "\n"
 	changed := strings.ReplaceAll(source, hash, strings.Repeat("c", 64))
-	if _, err := nativeChanges(context.Background(), nil, ".github/workflows/check.lock.yml", source, changed, false); err != nil {
+	if _, err := nativeChanges(context.Background(), nil, ".github/workflows/check.lock.yml", source, changed); err != nil {
 		t.Fatal(err)
 	}
 	for _, unsafe := range []string{
@@ -117,7 +118,7 @@ func TestNativeCompilerHeadersPreserveExecutableProvenance(t *testing.T) {
 		strings.ReplaceAll(changed, strings.Repeat("c", 64), "partial"),
 		changed + metadata + "\n",
 	} {
-		if _, err := nativeChanges(context.Background(), nil, ".github/workflows/check.lock.yml", source, unsafe, false); err == nil {
+		if _, err := nativeChanges(context.Background(), nil, ".github/workflows/check.lock.yml", source, unsafe); err == nil {
 			t.Fatal("accepted altered compiler provenance")
 		}
 	}
@@ -138,52 +139,14 @@ func TestNativeNestedSelfOverrideRetainsPackageIdentity(t *testing.T) {
 func TestNativeChangesPreservesArbitraryUnchangedNPMMetadata(t *testing.T) {
 	before := `{"name":"fixture","config":{"Target":"browser","Repository":"custom","number":9007199254740993},"devDependencies":{"prettier":"3.9.9"}}`
 	after := strings.Replace(before, "3.9.9", "3.9.10", 1)
-	changes, err := nativeChanges(context.Background(), nil, "api/package.json", before, after, false)
+	changes, err := nativeChanges(context.Background(), nil, "api/package.json", before, after)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(changes) != 1 || changes[0]["package"] != "prettier" || changes[0]["old"] != "3.9.9" || changes[0]["target"] != "3.9.10" {
 		t.Fatalf("incorrect dependency intent: %#v", changes)
 	}
-	if _, err := nativeChanges(context.Background(), nil, "api/package.json", before, strings.Replace(after, `"browser"`, `"server"`, 1), false); err == nil {
+	if _, err := nativeChanges(context.Background(), nil, "api/package.json", before, strings.Replace(after, `"browser"`, `"server"`, 1)); err == nil {
 		t.Fatal("accepted unrelated metadata mutation")
-	}
-}
-
-// TestNativeCompilerActionsRequiresOfficialTags checks every changed inventory pin, including raw SHA versions.
-func TestNativeCompilerActionsRequiresOfficialTags(t *testing.T) {
-	sha := strings.Repeat("a", 40)
-	other := strings.Repeat("b", 40)
-	cases := []struct {
-		name     string
-		previous string
-		version  string
-		tags     string
-		reject   bool
-	}{
-		{name: "release tag", previous: "v1", version: "v2", tags: `[{"name":"v2","commit":{"sha":"` + sha + `"}}]`},
-		{name: "stale unchanged version", previous: "v2", version: "v2", tags: `[{"name":"v2","commit":{"sha":"` + other + `"}}]`, reject: true},
-		{name: "raw SHA with tag", previous: "v1", version: sha, tags: `[{"name":"v2","commit":{"sha":"` + sha + `"}}]`},
-		{name: "raw SHA without tag", previous: "v1", version: sha, tags: `[]`, reject: true},
-		{name: "different raw SHA", previous: "v1", version: other, tags: `[{"name":"v2","commit":{"sha":"` + sha + `"}}]`, reject: true},
-		{name: "unchanged raw SHA with tag", previous: sha, version: sha, tags: `[{"name":"v2","commit":{"sha":"` + sha + `"}}]`},
-		{name: "unchanged raw SHA without tag", previous: sha, version: sha, tags: `[]`, reject: true},
-	}
-	for _, test := range cases {
-		t.Run(test.name, func(t *testing.T) {
-			left := map[string]any{"actions": []any{map[string]any{"repo": "actions/checkout", "sha": other, "version": test.previous}}}
-			right := map[string]any{"actions": []any{map[string]any{"repo": "actions/checkout", "sha": sha, "version": test.version}}}
-			pins := nativeVersionSet{"pin": {Package: "actions/checkout", Version: sha}}
-			read := func(_ context.Context, endpoint string, pages, ci bool) (json.RawMessage, error) {
-				if endpoint != "repos/actions/checkout/tags?per_page=100&page=1" || pages || ci {
-					t.Fatalf("unsupported official read %q", endpoint)
-				}
-				return json.RawMessage(test.tags), nil
-			}
-			err := nativeCompilerActions(context.Background(), read, left, right, pins)
-			if (err != nil) != test.reject {
-				t.Fatalf("error = %v, reject = %t", err, test.reject)
-			}
-		})
 	}
 }

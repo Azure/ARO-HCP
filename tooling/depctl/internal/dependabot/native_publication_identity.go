@@ -26,6 +26,7 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/model"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
@@ -64,11 +65,11 @@ func nativePublicationMetadata(body string) (map[string]any, error) {
 	if len(matches) != 1 {
 		return nil, nativeReject("replacement must have exactly one ownership marker")
 	}
-	value, err := nativeDecode([]byte(matches[0][1]))
+	value, err := policy.DecodeEvidence([]byte(matches[0][1]))
 	if err != nil {
 		return nil, fmt.Errorf("decode replacement ownership: %w", err)
 	}
-	meta, err := nativeObject(value)
+	meta, err := policy.EvidenceObject(value)
 	if err != nil {
 		return nil, fmt.Errorf("read replacement ownership: %w", err)
 	}
@@ -282,7 +283,7 @@ func (p *NativePublisher) nativePublicationSnapshot(ctx context.Context, number 
 			return result, nativeReject("missing changed-file page")
 		}
 		for _, file := range files {
-			if file == nil || !safeNativePath(file.GetFilename()) || seen[file.GetFilename()] {
+			if file == nil || !policy.SafeRepositoryPath(file.GetFilename()) || seen[file.GetFilename()] {
 				return result, nativeReject("missing or duplicate changed-file identity")
 			}
 			seen[file.GetFilename()] = true
@@ -421,7 +422,7 @@ func (p *NativePublisher) authorize(ctx context.Context, request nativePublicati
 		return result, err
 	}
 	if base != request.ExpectedBaseSHA {
-		return result, errNativePublicationBaseMoved
+		return result, repository.ErrPublicationBaseMoved
 	}
 	result.group, err = p.sourceGroup(ctx, request.SourcePRs)
 	if err != nil {

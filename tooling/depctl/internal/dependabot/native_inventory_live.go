@@ -148,7 +148,7 @@ func (p *NativePublisher) nativeInventorySource(ctx context.Context, pull *githu
 	evidence := nativeInventorySourceEvidence{number: number}
 	snapshot, err := p.nativePublicationSnapshot(ctx, number, head, nativePublicationBot)
 	if err != nil {
-		var policyErr *NativePolicyError
+		var policyErr *policy.EvidenceRejection
 		if !errors.As(err, &policyErr) && !errors.Is(err, githublib.ErrConflict) && !errors.Is(err, githublib.ErrEvidenceIncomplete) {
 			return nil, evidence, fmt.Errorf("read source snapshot: %w", err)
 		}
@@ -158,7 +158,7 @@ func (p *NativePublisher) nativeInventorySource(ctx context.Context, pull *githu
 	evidence.files = snapshot.files
 	intent, err := p.nativePublicationSourceIntent(ctx, snapshot)
 	if err != nil {
-		var policyErr *NativePolicyError
+		var policyErr *policy.EvidenceRejection
 		if !errors.As(err, &policyErr) {
 			return nil, evidence, fmt.Errorf("derive native source intent: %w", err)
 		}

@@ -24,6 +24,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/actions"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 )
 
@@ -53,7 +55,7 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 		return err
 	}
 	for _, filename := range paths {
-		if !safeNativePath(filename) {
+		if !policy.SafeRepositoryPath(filename) {
 			return nativeReject("unsafe replacement path")
 		}
 	}
@@ -107,7 +109,12 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 			if err != nil {
 				return err
 			}
-			if err := nativeActionLockChanges(ctx, read, before, after, group); err != nil {
+			intents, err := actionLockIntents(group)
+			if err != nil {
+				return err
+			}
+			family, _ := group["family"].(string)
+			if err := actions.ValidateLockChanges(ctx, read, before, after, family, intents); err != nil {
 				return err
 			}
 		} else if ecosystem == "npm" && family == "typespec" && nativeSDKConsumer.MatchString(filename) && name == "go.mod" {
@@ -155,7 +162,7 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 			if err != nil {
 				return err
 			}
-			entries, err := nativeChanges(ctx, read, filename, before, after, false)
+			entries, err := nativeChanges(ctx, read, filename, before, after)
 			if err != nil {
 				return err
 			}
@@ -427,88 +434,19 @@ func nativeGoConsumerCoverage(group map[string]any, available, baseFiles map[str
 	return nil
 }
 
-// Native compiler lock changes preserve every unrelated entry and metadata field.
-func nativeActionLockChanges(ctx context.Context, read NativeReadFunc, before, after string, group map[string]any) error {
-	leftValue, err := nativeDecode([]byte(before))
-	if err != nil {
-		return err
-	}
-	rightValue, err := nativeDecode([]byte(after))
-	if err != nil {
-		return err
-	}
-	left, err := nativeObject(leftValue)
-	if err != nil {
-		return err
-	}
-	right, err := nativeObject(rightValue)
-	if err != nil {
-		return err
-	}
-	old, ok := left["entries"].(map[string]any)
-	if !ok {
-		return nativeReject("invalid compiler actions lock")
-	}
-	current, ok := right["entries"].(map[string]any)
-	if !ok {
-		return nativeReject("invalid compiler actions lock")
-	}
-	delete(left, "entries")
-	delete(right, "entries")
-	if !reflect.DeepEqual(left, right) {
-		return nativeReject("compiler containers or non-action lock fields changed")
-	}
-	allowed := map[string]bool{}
+// Collects the per-source intents that can authorize action lock changes.
+func actionLockIntents(group map[string]any) ([]map[string]any, error) {
 	sources, err := nativeRowsValue(group["sources"])
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var intended []map[string]any
 	for _, source := range sources {
 		intents, err := nativeRowsValue(source["intents"])
 		if err != nil {
-			return err
+			return nil, err
 		}
-		for _, item := range intents {
-			if item["ecosystem"] == "actions" {
-				allowed[nativeKey([]any{item["package"], item["target"]})] = true
-			}
-		}
+		intended = append(intended, intents...)
 	}
-	keys := map[string]bool{}
-	for key := range old {
-		keys[key] = true
-	}
-	for key := range current {
-		keys[key] = true
-	}
-	for key := range keys {
-		if reflect.DeepEqual(old[key], current[key]) {
-			continue
-		}
-		for _, raw := range []any{old[key], current[key]} {
-			if raw == nil {
-				continue
-			}
-			entry, ok := raw.(map[string]any)
-			if !ok || len(entry) != 3 {
-				return nativeReject("unrelated or malformed action lock entry")
-			}
-			pkg, pok := entry["repo"].(string)
-			version, vok := entry["version"].(string)
-			if !pok || !vok || key != pkg+"@"+version || nativeUpgradeFamily("actions", pkg) != group["family"] {
-				return nativeReject("unrelated or malformed action lock entry")
-			}
-		}
-		if raw, exists := current[key]; exists {
-			entry := raw.(map[string]any)
-			sha, shaOK := entry["sha"].(string)
-			if !shaOK || !allowed[nativeKey([]any{entry["repo"], sha})] {
-				return nativeReject("lock pin is not the native intended upgrade")
-			}
-			if err := NativeVerifyOfficialRelease(ctx, read, nativeUpgradeFamily("actions", entry["repo"].(string)), entry["version"].(string), sha); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return intended, nil
 }
