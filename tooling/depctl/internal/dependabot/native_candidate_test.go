@@ -947,18 +947,33 @@ func TestNativeCandidatePublishesRegeneratedSDKVendor(t *testing.T) {
 	candidateFixtureGit(t, root, "rm", "-r", "vendor/example")
 	candidateFixtureWrite(t, root, "internal/go.mod", fmt.Sprintf("module github.com/Azure/ARO-HCP/internal\n\ngo 1.26.0\n\nrequire %s v0.0.0\n\nreplace %s => ../%s\n", module, module, candidateSDKFixture))
 	candidateFixtureWrite(t, root, "internal/sdk.go", fmt.Sprintf("package internal\n\nimport _ %q\n", module))
+	candidateFixtureWrite(t, root, "Makefile", `verify-yamlfmt:
+	true
+verify-vendor:
+	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; go work vendor -o "$$tmp/vendor" && diff -qr vendor "$$tmp/vendor"
+`)
+	logs := t.TempDir()
+	baseVendor := nativeCandidateRun(t.Context(), root, nativeCandidateCommand{
+		name: "fixture-vendor", argv: []string{"go", "work", "vendor"}, directory: ".", environment: []string{"GOWORK=" + filepath.Join(root, "go.work")},
+	}, logs)
+	if baseVendor.Status != model.ConsumerPassed {
+		t.Fatal(baseVendor.Reason)
+	}
 	candidateFixtureGit(t, root, "add", ".")
 	candidateFixtureGit(t, root, "commit", "-m", "Workspace consumes generated SDK")
 	f.base = candidateFixtureGit(t, root, "rev-parse", "HEAD")
 	f.npm(f.options.Target)
 	f.observe()
+	other := t.TempDir()
+	candidateFixtureWrite(t, other, "go.work", "go 1.26.0\nuse .\n")
+	candidateFixtureWrite(t, other, "go.mod", "module example.com/other\n\ngo 1.26.0\n")
+	t.Setenv("GOWORK", filepath.Join(other, "go.work"))
 	f.effect = func(root string, command nativeCandidateCommand) error {
 		switch command.name {
 		case "npm-api-testsdk":
 			candidateFixtureWrite(t, root, candidateSDKFixture+"/models.go", "package generated\nconst Model = 2\n")
-		case "npm-generated-vendor", "npm-generated-verify-vendor":
-			command.environment = []string{"GOWORK=auto"}
-			result := nativeCandidateRun(context.Background(), root, command, t.TempDir())
+		case "npm-generated-workspace", "npm-generated-vendor", "npm-generated-verify-vendor":
+			result := nativeCandidateRun(t.Context(), root, command, logs)
 			if result.Status != model.ConsumerPassed {
 				return fmt.Errorf("%s: %s", command.name, result.Reason)
 			}
@@ -969,10 +984,18 @@ func TestNativeCandidatePublishesRegeneratedSDKVendor(t *testing.T) {
 		t.Fatal(err)
 	}
 	patch := f.request()["patch"].(string)
-	for _, filename := range []string{"vendor/" + module + "/models.go", "vendor/modules.txt"} {
-		if !strings.Contains(patch, "+++ b/"+filename+"\n") {
-			t.Errorf("replacement omits %s", filename)
+	var vendorPaths []string
+	for line := range strings.SplitSeq(patch, "\n") {
+		if filename, ok := strings.CutPrefix(line, "diff --git a/vendor/"); ok {
+			name, _, _ := strings.Cut(filename, " b/")
+			vendorPaths = append(vendorPaths, name)
 		}
+	}
+	if want := []string{module + "/models.go"}; !reflect.DeepEqual(vendorPaths, want) {
+		t.Fatalf("vendored patch paths = %v, want %v", vendorPaths, want)
+	}
+	if _, err := os.Stat(filepath.Join(other, "vendor")); !os.IsNotExist(err) {
+		t.Fatalf("unrelated workspace vendor directory changed: %v", err)
 	}
 }
 
