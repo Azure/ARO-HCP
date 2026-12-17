@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -50,23 +51,26 @@ const (
 
 // testDesireRef identifies one seeded desire.
 type testDesireRef struct {
-	subscriptionID, cluster, name string
+	subscriptionID, resourceGroup, cluster, name string
 }
 
 func (r testDesireRef) resourceID() string {
-	return metadataapi.Must(azureresourcesapihelpers.ToClusterScopedDeploymentStackDesireResourceID(r.subscriptionID, testResourceGroup, r.cluster, r.name)).String()
+	return metadataapi.Must(azureresourcesapihelpers.ToClusterScopedDeploymentStackDesireResourceID(r.subscriptionID, r.resourceGroup, r.cluster, r.name)).String()
 }
 
 var (
-	desireA     = testDesireRef{subscriptionID: "00000000-0000-0000-0000-00000000000a", cluster: "cluster-a", name: testDesireName}
-	desireB     = testDesireRef{subscriptionID: "00000000-0000-0000-0000-00000000000b", cluster: "cluster-b", name: testDesireName}
-	otherDesire = testDesireRef{subscriptionID: "00000000-0000-0000-0000-00000000000a", cluster: "cluster-a", name: otherDesireName}
+	desireA     = testDesireRef{subscriptionID: "00000000-0000-0000-0000-00000000000a", resourceGroup: testResourceGroup, cluster: "cluster-a", name: testDesireName}
+	desireB     = testDesireRef{subscriptionID: "00000000-0000-0000-0000-00000000000b", resourceGroup: testResourceGroup, cluster: "cluster-b", name: testDesireName}
+	otherDesire = testDesireRef{subscriptionID: "00000000-0000-0000-0000-00000000000a", resourceGroup: testResourceGroup, cluster: "cluster-a", name: otherDesireName}
+	// desireC shares desireA's subscription but lives in another resource group. It is only
+	// seeded by the AncestorTypeAndName tests.
+	desireC = testDesireRef{subscriptionID: "00000000-0000-0000-0000-00000000000a", resourceGroup: "other-rg", cluster: "cluster-c", name: testDesireName}
 )
 
 func newTestDesire(ref testDesireRef) *azureresourcesapi.DeploymentStackDesire {
 	return &azureresourcesapi.DeploymentStackDesire{
 		CosmosMetadata: coreapi.CosmosMetadata{
-			ResourceID:   metadataapi.Must(azureresourcesapihelpers.ToClusterScopedDeploymentStackDesireResourceID(ref.subscriptionID, testResourceGroup, ref.cluster, ref.name)),
+			ResourceID:   metadataapi.Must(azureresourcesapihelpers.ToClusterScopedDeploymentStackDesireResourceID(ref.subscriptionID, ref.resourceGroup, ref.cluster, ref.name)),
 			PartitionKey: strings.ToLower(ref.subscriptionID),
 		},
 		Spec: azureresourcesapi.DeploymentStackDesireSpec{
@@ -78,11 +82,15 @@ func newTestDesire(ref testDesireRef) *azureresourcesapi.DeploymentStackDesire {
 
 // newTestDB seeds desireA, desireB and otherDesire. desireA starts with a bypass override so
 // tests can check that the reconcile behavior endpoint leaves it alone.
-func newTestDB(t *testing.T) *azureresourcescosmosstoragetesting.MockAzureResourcesDBClient {
+func newTestDB(t *testing.T, extra ...testDesireRef) *azureresourcescosmosstoragetesting.MockAzureResourcesDBClient {
 	t.Helper()
 	a := newTestDesire(desireA)
 	a.Spec.AdminOverrides.ByPassOutOfSyncError = ptr.To(true)
-	db, err := azureresourcescosmosstoragetesting.NewMockAzureResourcesDBClientWithResources(testContext(t), []any{a, newTestDesire(desireB), newTestDesire(otherDesire)})
+	resources := []any{a, newTestDesire(desireB), newTestDesire(otherDesire)}
+	for _, ref := range extra {
+		resources = append(resources, newTestDesire(ref))
+	}
+	db, err := azureresourcescosmosstoragetesting.NewMockAzureResourcesDBClientWithResources(testContext(t), resources)
 	require.NoError(t, err, "failed to seed the desires")
 	return db
 }
@@ -93,7 +101,7 @@ func testContext(t *testing.T) context.Context {
 
 func getDesire(t *testing.T, db *azureresourcescosmosstoragetesting.MockAzureResourcesDBClient, ref testDesireRef) *azureresourcesapi.DeploymentStackDesire {
 	t.Helper()
-	crud, err := db.DeploymentStackDesiresForCluster(ref.subscriptionID, testResourceGroup, ref.cluster)
+	crud, err := db.DeploymentStackDesiresForCluster(ref.subscriptionID, ref.resourceGroup, ref.cluster)
 	require.NoError(t, err, "failed to get the desire CRUD")
 	desire, err := crud.Get(testContext(t), ref.name)
 	require.NoError(t, err, "failed to read desire %s", ref.resourceID())
@@ -227,7 +235,7 @@ func TestOverrideSelectorMatches(t *testing.T) {
 	db := newTestDB(t)
 	handler := NewBypassStackOutOfSyncErrorOverrideHandler(db)
 
-	missing := testDesireRef{subscriptionID: desireA.subscriptionID, cluster: desireA.cluster, name: "missing"}
+	missing := testDesireRef{subscriptionID: desireA.subscriptionID, resourceGroup: desireA.resourceGroup, cluster: desireA.cluster, name: "missing"}
 	_, err := serve(t, handler, "", resourceIDBody(missing, "bypassStackOutOfSyncError", `true`))
 	requireCloudError(t, err, http.StatusNotFound, "not found")
 
@@ -346,4 +354,67 @@ func TestOverrideSelectorIsCaseInsensitive(t *testing.T) {
 	response := decodeResponse[bool](t, recorder)
 	require.Equal(t, 2, response.MatchedCount, "both desires with that name must match regardless of case")
 	require.Equal(t, 2, response.ChangedCount, "both desires must change")
+}
+
+// ancestorSelectorJSON returns an AncestorTypeAndName selector.
+func ancestorSelectorJSON(ancestorID, name string) string {
+	return fmt.Sprintf(`{"type":"AncestorTypeAndName","ancestorTypeAndName":{"ancestorID":%q,"resourceType":%q,"name":%q}}`,
+		ancestorID, azureresourcesapi.ClusterScopedDeploymentStackDesireResourceType.String(), name)
+}
+
+func TestOverrideByAncestorTypeAndName(t *testing.T) {
+	subscriptionA := "/subscriptions/" + desireA.subscriptionID
+	for _, test := range []struct {
+		name       string
+		ancestorID string
+		desire     string
+		want       []testDesireRef
+	}{
+		{name: "subscription ancestor matches every cluster of the subscription", ancestorID: subscriptionA, desire: testDesireName, want: []testDesireRef{desireA, desireC}},
+		{name: "resource group ancestor matches only its clusters", ancestorID: subscriptionA + "/resourceGroups/" + desireA.resourceGroup, desire: testDesireName, want: []testDesireRef{desireA}},
+		{name: "ancestor ID is case-insensitive", ancestorID: strings.ToUpper(subscriptionA + "/resourceGroups/" + desireA.resourceGroup), desire: strings.ToUpper(testDesireName), want: []testDesireRef{desireA}},
+		{name: "other names are not matched", ancestorID: subscriptionA, desire: otherDesireName, want: []testDesireRef{otherDesire}},
+		{name: "matching nothing is not an error", ancestorID: subscriptionA, desire: "missing", want: nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db := newTestDB(t, desireC)
+			recorder, err := serve(t, NewReconcileBehaviorOverrideHandler(db), "", setBody(ancestorSelectorJSON(test.ancestorID, test.desire), "reconcileBehavior", `"Suspended"`))
+			require.NoError(t, err, "ancestor request failed")
+			response := decodeResponse[azureresourcesapi.DeploymentStackDesireReconcileBehavior](t, recorder)
+			var gotIDs, wantIDs []string
+			for _, result := range response.Results {
+				gotIDs = append(gotIDs, strings.ToLower(result.ResourceID))
+			}
+			for _, ref := range test.want {
+				wantIDs = append(wantIDs, strings.ToLower(ref.resourceID()))
+			}
+			require.ElementsMatch(t, wantIDs, gotIDs, "unexpected matched desires")
+			for _, ref := range []testDesireRef{desireA, desireB, desireC, otherDesire} {
+				override := getDesire(t, db, ref).Spec.AdminOverrides.ReconcileBehavior
+				if slices.Contains(test.want, ref) {
+					require.Equal(t, ptr.To(azureresourcesapi.DeploymentStackDesireReconcileBehaviorSuspended), override, "matched desire %s must be updated", ref.resourceID())
+				} else {
+					require.Nil(t, override, "desire %s outside the selection must not change", ref.resourceID())
+				}
+			}
+		})
+	}
+}
+
+func TestOverrideAncestorValidation(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		ancestorID  string
+		wantMessage string
+	}{
+		{name: "direct parent", ancestorID: "/subscriptions/" + desireA.subscriptionID + "/resourceGroups/rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", wantMessage: `use the "ResourceID" selector`},
+		{name: "resource of another provider", ancestorID: "/subscriptions/" + desireA.subscriptionID + "/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm", wantMessage: "is not an ancestor"},
+		{name: "invalid ancestor ID", ancestorID: "not-an-id", wantMessage: "not a valid resource ID"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db := newTestDB(t)
+			_, err := serve(t, NewReconcileBehaviorOverrideHandler(db), "", setBody(ancestorSelectorJSON(test.ancestorID, testDesireName), "reconcileBehavior", `"Suspended"`))
+			requireCloudError(t, err, http.StatusBadRequest, test.wantMessage)
+		})
+	}
 }

@@ -220,6 +220,40 @@ POST /admin/v1/deploymentstackdesires/reconcilebehavioroverride
 |---------------|---------|
 | `ResourceID` | Exactly one desire. HTTP 404 if it does not exist. |
 | `ResourceTypeAndName` | Every existing desire with that type and name in this region, for example the desire with that name under every cluster. Desires created after the request are not covered. Matching nothing returns HTTP 200 with zero counts. |
+| `AncestorTypeAndName` | Every existing desire with that type and name anywhere below `ancestorID`, for example the desire with that name under every cluster of a subscription or resource group. See *Choosing the ancestor* below. Reads only that subscription's partition. Desires created after the request are not covered. Matching nothing returns HTTP 200 with zero counts. |
+
+```json
+"selector": {
+  "type": "AncestorTypeAndName",
+  "ancestorTypeAndName": {
+    "ancestorID": "/subscriptions/<subscription>/resourceGroups/<resource-group>",
+    "resourceType": "Microsoft.RedHatOpenShift/hcpOpenShiftClusters/azureDeploymentStackDesires",
+    "name": "deny-assignments-over-mrg"
+  }
+}
+```
+
+**Choosing the ancestor.**
+
+`ancestorID` can be **any number of levels above** the desires' direct parent; it does not have
+to be the parent's own parent. Every desire below it, at any depth, is considered, and those with
+the exact `resourceType` and `name` are selected. Only the direct parent itself is rejected,
+because it holds at most one desire per name: use `ResourceID` for that.
+
+For cluster-scoped desires (`.../hcpOpenShiftClusters/<cluster>/azureDeploymentStackDesires/<name>`),
+whose direct parent is the cluster:
+
+| `ancestorID` | Levels above the direct parent | Selects |
+|--------------|--------------------------------|---------|
+| `/subscriptions/<sub>` | 2 | the desire under every cluster in the subscription |
+| `/subscriptions/<sub>/resourceGroups/<rg>` | 1 | the desire under every cluster in the resource group |
+| `.../hcpOpenShiftClusters/<cluster>` | 0 (direct parent) | rejected: use `ResourceID` |
+| a resource of another provider, or not in the desires' path | n/a | rejected |
+
+Accepted ancestors are subscriptions, resource groups, and resources of the desires' own provider
+whose type is a strict prefix of the direct parent's type, at any depth. For desires nested under
+node pools (direct parent: the node pool), that adds the cluster (one level above), and the
+resource group and subscription are then two and three levels above.
 
 `?dryRun=true` reports what would change without writing. Run it first for
 `ResourceTypeAndName` selectors.

@@ -16,8 +16,10 @@ package deploymentstackdesire
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
@@ -39,6 +41,10 @@ const (
 	// resource type and name in the region, for example the desire with that name under every
 	// cluster.
 	selectorTypeResourceTypeAndName selectorType = "ResourceTypeAndName"
+	// selectorTypeAncestorTypeAndName selects every existing DeploymentStackDesire with a given
+	// resource type and name below an ancestor, for example the desire with that name under every
+	// cluster of a subscription or resource group.
+	selectorTypeAncestorTypeAndName selectorType = "AncestorTypeAndName"
 )
 
 // deploymentStackDesireSelector selects the DeploymentStackDesires a request applies to. It is a
@@ -47,6 +53,7 @@ type deploymentStackDesireSelector struct {
 	Type                selectorType                 `json:"type"`
 	ResourceID          *resourceIDSelector          `json:"resourceID,omitempty"`
 	ResourceTypeAndName *resourceTypeAndNameSelector `json:"resourceTypeAndName,omitempty"`
+	AncestorTypeAndName *ancestorTypeAndNameSelector `json:"ancestorTypeAndName,omitempty"`
 }
 
 // resourceIDSelector is the ResourceID member of deploymentStackDesireSelector.
@@ -59,6 +66,20 @@ type resourceIDSelector struct {
 type resourceTypeAndNameSelector struct {
 	// ResourceType is the DeploymentStackDesire resource type, which encodes its scope, for
 	// example Microsoft.RedHatOpenShift/hcpOpenShiftClusters/azureDeploymentStackDesires.
+	ResourceType string `json:"resourceType"`
+	// Name is the DeploymentStackDesire name.
+	Name string `json:"name"`
+}
+
+// ancestorTypeAndNameSelector is the AncestorTypeAndName member of deploymentStackDesireSelector.
+type ancestorTypeAndNameSelector struct {
+	// AncestorID is a resource any number of levels above the desires' direct parent: a
+	// subscription or resource group, or a resource of the desires' provider higher in their path
+	// (for example a cluster, for desires nested under node pools). Every desire below it, at any
+	// depth, is considered. Only the direct parent itself is rejected, because it holds at most
+	// one desire per name; use the ResourceID selector for that.
+	AncestorID string `json:"ancestorID"`
+	// ResourceType is the DeploymentStackDesire resource type, which encodes its scope.
 	ResourceType string `json:"resourceType"`
 	// Name is the DeploymentStackDesire name.
 	Name string `json:"name"`
@@ -81,8 +102,15 @@ type resourceTypeAndNameMatcher struct {
 	name         string
 }
 
+type ancestorTypeAndNameMatcher struct {
+	ancestorID   *azcorearm.ResourceID
+	resourceType azcorearm.ResourceType
+	name         string
+}
+
 func (resourceIDMatcher) isDesireMatcher()          {}
 func (resourceTypeAndNameMatcher) isDesireMatcher() {}
+func (ancestorTypeAndNameMatcher) isDesireMatcher() {}
 
 // supportedDesireResourceType reports whether resourceType is a DeploymentStackDesire resource
 // type the Admin API can address. Only cluster-scoped desires exist today.
@@ -104,6 +132,9 @@ func (s *deploymentStackDesireSelector) toMatcher() (desireMatcher, error) {
 		members++
 	}
 	if s.ResourceTypeAndName != nil {
+		members++
+	}
+	if s.AncestorTypeAndName != nil {
 		members++
 	}
 	if members != 1 {
@@ -140,9 +171,56 @@ func (s *deploymentStackDesireSelector) toMatcher() (desireMatcher, error) {
 		}
 		return resourceTypeAndNameMatcher{resourceType: resourceType, name: s.ResourceTypeAndName.Name}, nil
 
+	case selectorTypeAncestorTypeAndName:
+		if s.AncestorTypeAndName == nil {
+			return nil, invalidSelector("selector type %q requires the ancestorTypeAndName member", s.Type)
+		}
+		ancestorID, err := azcorearm.ParseResourceID(s.AncestorTypeAndName.AncestorID)
+		if err != nil {
+			return nil, invalidSelector("selector ancestorTypeAndName.ancestorID %q is not a valid resource ID: %v", s.AncestorTypeAndName.AncestorID, err)
+		}
+		resourceType, err := azcorearm.ParseResourceType(s.AncestorTypeAndName.ResourceType)
+		if err != nil {
+			return nil, invalidSelector("selector ancestorTypeAndName.resourceType %q is not a valid resource type: %v", s.AncestorTypeAndName.ResourceType, err)
+		}
+		if !supportedDesireResourceType(resourceType) {
+			return nil, invalidSelector("selector ancestorTypeAndName.resourceType must be %s, got %q", azureresourcesapi.ClusterScopedDeploymentStackDesireResourceType, resourceType)
+		}
+		if strings.TrimSpace(s.AncestorTypeAndName.Name) == "" {
+			return nil, invalidSelector("selector ancestorTypeAndName.name is required")
+		}
+		if err := validateAncestor(ancestorID, resourceType); err != nil {
+			return nil, err
+		}
+		return ancestorTypeAndNameMatcher{ancestorID: ancestorID, resourceType: resourceType, name: s.AncestorTypeAndName.Name}, nil
+
 	default:
-		return nil, invalidSelector("unknown selector type %q, expected %q or %q", s.Type, selectorTypeResourceID, selectorTypeResourceTypeAndName)
+		return nil, invalidSelector("unknown selector type %q, expected %q, %q or %q", s.Type, selectorTypeResourceID, selectorTypeResourceTypeAndName, selectorTypeAncestorTypeAndName)
 	}
+}
+
+// validateAncestor checks that ancestorID is strictly above the direct parent of desires of
+// desireType, at any depth: it need not be the parent's own parent. Subscriptions and resource
+// groups always qualify, and so does a resource of the desires' provider whose type is any strict
+// prefix of the direct parent's type (for example a cluster for desires nested under node pools).
+// The direct parent itself is rejected, because it identifies a single desire per name, which is
+// what the ResourceID selector is for.
+func validateAncestor(ancestorID *azcorearm.ResourceID, desireType azcorearm.ResourceType) error {
+	ancestorType := ancestorID.ResourceType
+	if metadataapi.ResourceTypeEqual(ancestorType, azcorearm.SubscriptionResourceType) || metadataapi.ResourceTypeEqual(ancestorType, azcorearm.ResourceGroupResourceType) {
+		return nil
+	}
+	// The direct parent's type is the desire type without its last segment, for example
+	// ["hcpOpenShiftClusters"] for ["hcpOpenShiftClusters", "azureDeploymentStackDesires"].
+	parentTypes := desireType.Types[:len(desireType.Types)-1]
+	if strings.EqualFold(ancestorType.Namespace, desireType.Namespace) && len(ancestorType.Types) <= len(parentTypes) &&
+		slices.EqualFunc(ancestorType.Types, parentTypes[:len(ancestorType.Types)], strings.EqualFold) {
+		if len(ancestorType.Types) == len(parentTypes) {
+			return invalidSelector("selector ancestorTypeAndName.ancestorID %s is the direct parent of %s desires, so it selects at most one desire per name; use the %q selector instead", ancestorID, desireType, selectorTypeResourceID)
+		}
+		return nil
+	}
+	return invalidSelector("selector ancestorTypeAndName.ancestorID %s is not an ancestor of %s desires; expected a subscription, a resource group, or a %s resource above their parent", ancestorID, desireType, desireType.Namespace)
 }
 
 // matchingDesires returns the one desire with the selected resource ID. The desire must exist:
@@ -182,6 +260,47 @@ func (m resourceTypeAndNameMatcher) matchingDesires(ctx context.Context, db azur
 	}
 	if err := iterator.GetError(); err != nil {
 		return nil, fmt.Errorf("failed to iterate DeploymentStackDesires: %w", err)
+	}
+	return desires, nil
+}
+
+// matchingDesires returns every existing desire below the selected ancestor, at any depth, with
+// the selected resource type and name. It recursively lists the documents below the ancestor in
+// their partition, keeps
+// the matching resource IDs, and then reads each matching desire, so that the desires carry the
+// ETags their writes are guarded by. Matching no desire is not an error.
+func (m ancestorTypeAndNameMatcher) matchingDesires(ctx context.Context, db azureresourcescosmosstorage.AzureResourcesDBClient) ([]*azureresourcesapi.DeploymentStackDesire, error) {
+	untyped, err := db.UntypedCRUD(*m.ancestorID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get the documents below %s: %w", m.ancestorID, err)
+	}
+	iterator, err := untyped.ListRecursive(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list the documents below %s: %w", m.ancestorID, err)
+	}
+	var matchingIDs []*azcorearm.ResourceID
+	for _, document := range iterator.Items(ctx) {
+		if document.ResourceID == nil || !metadataapi.ResourceTypeEqual(document.ResourceID.ResourceType, m.resourceType) || !strings.EqualFold(document.ResourceID.Name, m.name) {
+			continue
+		}
+		matchingIDs = append(matchingIDs, document.ResourceID)
+	}
+	if err := iterator.GetError(); err != nil {
+		return nil, fmt.Errorf("failed to iterate the documents below %s: %w", m.ancestorID, err)
+	}
+
+	desires := make([]*azureresourcesapi.DeploymentStackDesire, 0, len(matchingIDs))
+	for _, id := range matchingIDs {
+		desire, err := resourceIDMatcher{id: id}.matchingDesires(ctx, db)
+		var cloudErr *coreapi.CloudError
+		if errors.As(err, &cloudErr) && cloudErr.StatusCode == http.StatusNotFound {
+			// Deleted after it was listed: nothing to override.
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		desires = append(desires, desire...)
 	}
 	return desires, nil
 }
