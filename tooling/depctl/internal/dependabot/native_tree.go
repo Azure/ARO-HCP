@@ -32,7 +32,13 @@ import (
 var nativeSDKGo = regexp.MustCompile(`^1\.[0-9]+(?:\.[0-9]+)?$`)
 var nativeSDKChecksum = regexp.MustCompile(`^\S+ v[0-9]\S* h1:[A-Za-z0-9+/]+=*$`)
 var nativeVendorVersion = regexp.MustCompile(`(?m)^# (\S+) (v[0-9]\S*)(?: => .*)?$`)
-var nativeVendors = []string{"vendor/", "image-sync/oc-mirror/acrauth/vendor/"}
+
+const nativeWorkspaceVendorPrefix = "vendor/"
+
+// NativeAcrauthModule is the independently vendored module beside the workspace.
+const nativeAcrauthModule = "image-sync/oc-mirror/acrauth"
+
+var nativeVendors = []string{nativeWorkspaceVendorPrefix, nativeAcrauthModule + "/vendor/"}
 
 // Native vendor paths match only the established generated consumers.
 func nativeVendorPath(filename string) bool {
@@ -95,9 +101,13 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 				modes[i] = strings.SplitN(listing, " ", 2)[0]
 			}
 		}
-		generated := ecosystem == "go" && nativeVendorPath(filename) || ecosystem == "npm" && family == "typespec" && (strings.HasPrefix(filename, "internal/azureapi/") && strings.Contains(filename, "/generated/") || nativeSDKConsumer.MatchString(filename))
+		typeSpecVendor := ecosystem == "npm" && family == "typespec" && nativeVendorPath(filename)
+		generated := typeSpecVendor || ecosystem == "go" && nativeVendorPath(filename) || ecosystem == "npm" && family == "typespec" && (strings.HasPrefix(filename, "internal/azureapi/") && strings.Contains(filename, "/generated/") || nativeSDKConsumer.MatchString(filename))
 		if (modes[0] != "" && modes[0] != "100644") || (modes[1] != "" && modes[1] != "100644") || modes[0] == "" && modes[1] == "" || !generated && (modes[0] == "" || modes[1] == "") {
 			return nativeReject("only regular files; additions/removals limited to generated consumers")
+		}
+		if typeSpecVendor {
+			continue
 		}
 		name := path.Base(filename)
 		if filename == ".github/aw/actions-lock.json" {
@@ -196,6 +206,9 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 			roots[path.Dir(item["manifest"].(string))] = true
 		}
 		for _, filename := range paths {
+			if nativeVendorPath(filename) {
+				continue
+			}
 			if (path.Base(filename) == "package.json" || nativeLockPath(filename)) && !roots[path.Dir(filename)] {
 				return nativeReject("npm patch changes unrelated consumer roots")
 			}

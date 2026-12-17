@@ -32,6 +32,21 @@ import (
 const candidateGeneratedFixture = "internal/azureapi/v20261001/generated/models.go"
 const candidateSDKFixture = "test/sdk/v20990101preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 
+const candidateVerifyVendorRecipe = `verify-yamlfmt:
+	true
+vendor:
+	go work vendor
+	if [ -d image-sync/oc-mirror/acrauth ]; then cd image-sync/oc-mirror/acrauth && GOWORK=off go mod vendor; fi
+.PHONY: vendor
+verify-vendor:
+	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; go work vendor -o "$$tmp/vendor" && diff -qr vendor "$$tmp/vendor"
+`
+
+// candidateCandidateVendorCommand vendors the fixture root with its own workspace selected.
+func candidateCandidateVendorCommand(root string) nativeCandidateCommand {
+	return nativeCandidateCommand{name: "fixture-vendor", argv: []string{"make", "vendor"}, directory: ".", environment: []string{"GOWORK=" + filepath.Join(root, "go.work")}}
+}
+
 type nativeCandidateFixture struct {
 	t                               *testing.T
 	v                               *nativeCandidate
@@ -936,6 +951,115 @@ func (f *nativeCandidateFixture) prepareSDK() {
 	f.npm(f.options.Target)
 	f.observe()
 	f.candidateOutput = "package generated\nconst Model = 0\n"
+}
+
+func TestNativeCandidatePublishesRegeneratedSDKVendor(t *testing.T) {
+	f := newCandidateFixture(t)
+	f.prepareSDK()
+	root := f.options.Root
+	module := "github.com/Azure/ARO-HCP/" + candidateSDKFixture
+	candidateFixtureGit(t, root, "restore", "api/package.json", "api/package-lock.json")
+	candidateFixtureGit(t, root, "rm", "-r", "vendor/example")
+	candidateFixtureWrite(t, root, "internal/go.mod", fmt.Sprintf("module github.com/Azure/ARO-HCP/internal\n\ngo 1.26.0\n\nrequire %s v0.0.0\n\nreplace %s => ../%s\n", module, module, candidateSDKFixture))
+	candidateFixtureWrite(t, root, "internal/sdk.go", fmt.Sprintf("package internal\n\nimport _ %q\n", module))
+	candidateFixtureWrite(t, root, "Makefile", candidateVerifyVendorRecipe)
+	logs := t.TempDir()
+	baseVendor := nativeCandidateRun(t.Context(), root, nativeCandidateCommand{
+		name: "fixture-vendor", argv: []string{"go", "work", "vendor"}, directory: ".", environment: []string{"GOWORK=" + filepath.Join(root, "go.work")},
+	}, logs)
+	if baseVendor.Status != model.ConsumerPassed {
+		t.Fatal(baseVendor.Reason)
+	}
+	candidateFixtureGit(t, root, "add", ".")
+	candidateFixtureGit(t, root, "commit", "-m", "Workspace consumes generated SDK")
+	f.base = candidateFixtureGit(t, root, "rev-parse", "HEAD")
+	f.npm(f.options.Target)
+	f.observe()
+	other := t.TempDir()
+	candidateFixtureWrite(t, other, "go.work", "go 1.26.0\nuse .\n")
+	candidateFixtureWrite(t, other, "go.mod", "module example.com/other\n\ngo 1.26.0\n")
+	t.Setenv("GOWORK", filepath.Join(other, "go.work"))
+	f.effect = func(root string, command nativeCandidateCommand) error {
+		switch command.name {
+		case "npm-api-testsdk":
+			candidateFixtureWrite(t, root, candidateSDKFixture+"/models.go", "package generated\nconst Model = 2\n")
+		case "npm-generated-workspace", "npm-generated-vendor", "npm-generated-verify-vendor":
+			result := nativeCandidateRun(t.Context(), root, command, logs)
+			if result.Status != model.ConsumerPassed {
+				return fmt.Errorf("%s: %s", command.name, result.Reason)
+			}
+		}
+		return nil
+	}
+	if err := f.validate(); err != nil {
+		t.Fatal(err)
+	}
+	patch := f.request()["patch"].(string)
+	var vendorPaths []string
+	for line := range strings.SplitSeq(patch, "\n") {
+		if filename, ok := strings.CutPrefix(line, "diff --git a/vendor/"); ok {
+			name, _, _ := strings.Cut(filename, " b/")
+			vendorPaths = append(vendorPaths, name)
+		}
+	}
+	if want := []string{module + "/models.go"}; !reflect.DeepEqual(vendorPaths, want) {
+		t.Fatalf("vendored patch paths = %v, want %v", vendorPaths, want)
+	}
+	if _, err := os.Stat(filepath.Join(other, "vendor")); !os.IsNotExist(err) {
+		t.Fatalf("unrelated workspace vendor directory changed: %v", err)
+	}
+}
+
+func TestNativeCandidateRepairsStaleBaseVendor(t *testing.T) {
+	f := newCandidateFixture(t)
+	f.prepareSDK()
+	root := f.options.Root
+	module := "github.com/Azure/ARO-HCP/" + candidateSDKFixture
+	candidateFixtureGit(t, root, "restore", "api/package.json", "api/package-lock.json")
+	candidateFixtureGit(t, root, "rm", "-r", "vendor/example")
+	candidateFixtureWrite(t, root, "internal/go.mod", fmt.Sprintf("module github.com/Azure/ARO-HCP/internal\n\ngo 1.26.0\n\nrequire %s v0.0.0\n\nreplace %s => ../%s\n", module, module, candidateSDKFixture))
+	candidateFixtureWrite(t, root, "internal/sdk.go", fmt.Sprintf("package internal\n\nimport _ %q\n", module))
+	candidateFixtureWrite(t, root, nativeAcrauthModule+"/go.mod", fmt.Sprintf("module example.com/acrauth\n\ngo 1.26.0\n\nrequire %s v0.0.0\n\nreplace %s => ../../../%s\n", module, module, candidateSDKFixture))
+	candidateFixtureWrite(t, root, nativeAcrauthModule+"/acrauth.go", fmt.Sprintf("package acrauth\n\nimport _ %q\n", module))
+	candidateFixtureWrite(t, root, "Makefile", candidateVerifyVendorRecipe)
+	logs := t.TempDir()
+	consistent := nativeCandidateRun(t.Context(), root, candidateCandidateVendorCommand(root), logs)
+	if consistent.Status != model.ConsumerPassed {
+		t.Fatal(consistent.Reason)
+	}
+	candidateFixtureGit(t, root, "add", ".")
+	candidateFixtureGit(t, root, "commit", "-m", "Consistent vendor trees")
+	candidateFixtureWrite(t, root, "vendor/"+module+"/models.go", "package generated\nconst Model = 9\n")
+	candidateFixtureWrite(t, root, nativeAcrauthModule+"/vendor/modules.txt", "# stale\n")
+	candidateFixtureGit(t, root, "add", ".")
+	candidateFixtureGit(t, root, "commit", "-m", "Stale vendored trees at base")
+	f.base = candidateFixtureGit(t, root, "rev-parse", "HEAD")
+	f.npm(f.options.Target)
+	f.observe()
+	verified := false
+	f.effect = func(root string, command nativeCandidateCommand) error {
+		switch command.name {
+		case "npm-generated-workspace", "npm-generated-vendor", "npm-generated-verify-vendor":
+			result := nativeCandidateRun(t.Context(), root, command, logs)
+			if result.Status != model.ConsumerPassed {
+				return fmt.Errorf("%s: %s", command.name, result.Reason)
+			}
+			verified = verified || command.name == "npm-generated-verify-vendor"
+		}
+		return nil
+	}
+	if err := f.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !verified {
+		t.Fatal("stale base vendor tree was not verified after regeneration")
+	}
+	patch := f.request()["patch"].(string)
+	for _, name := range []string{"vendor/" + module + "/models.go", nativeAcrauthModule + "/vendor/modules.txt"} {
+		if !strings.Contains(patch, "+++ b/"+name+"\n") {
+			t.Errorf("replacement does not repair %s", name)
+		}
+	}
 }
 
 func TestNativeCandidateSDKTestsAndRealVendorConsumerBlockPublication(t *testing.T) {

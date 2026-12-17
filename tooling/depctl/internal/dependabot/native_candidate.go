@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -554,12 +555,10 @@ func (v *nativeCandidate) plan(ctx context.Context, base string, group map[strin
 	return plan, nil
 }
 
-var nativeCandidateSDK = regexp.MustCompile(`^test/sdk/v[0-9]+(?:preview)?/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/.+$`)
-
 // NativeCandidateGenerated identifies baseline-comparable generated API output.
 func nativeCandidateGenerated(name string) bool {
 	return strings.HasPrefix(name, "internal/azureapi/") && strings.Contains(name, "/generated/") && strings.HasSuffix(name, ".go") ||
-		nativeCandidateSDK.MatchString(name) ||
+		nativeSDKConsumer.MatchString(name) ||
 		strings.HasPrefix(name, "api/redhatopenshift/") && (strings.HasSuffix(name, ".tsp") || strings.HasSuffix(name, "/openapi.json"))
 }
 
@@ -648,7 +647,7 @@ func (v *nativeCandidate) excludeBaseline(ctx context.Context, base string, drif
 
 // Workspace discovers modules through Go's parser and validates relative paths.
 func (v *nativeCandidate) workspace(ctx context.Context, name string) ([]string, error) {
-	log, err := v.run(ctx, nativeCandidateCommand{name: name, argv: []string{"go", "work", "edit", "-json"}, directory: "."}, "")
+	log, err := v.run(ctx, nativeCandidateCommand{name: name, argv: []string{"go", "work", "edit", "-json", filepath.Join(v.root, "go.work")}, directory: "."}, "")
 	if err != nil {
 		return nil, err
 	}
@@ -684,16 +683,18 @@ func (v *nativeCandidate) generatedGo(ctx context.Context, changed []string, tre
 	var sdkGo []string
 	for _, name := range changed {
 		internal = internal || strings.HasPrefix(name, "internal/azureapi/") && strings.HasSuffix(name, ".go")
-		if nativeCandidateSDK.MatchString(name) {
+		if nativeSDKConsumer.MatchString(name) {
 			sdk = true
 			if strings.HasSuffix(name, ".go") || path.Base(name) == "go.mod" || path.Base(name) == "go.sum" {
 				sdkGo = append(sdkGo, name)
 			}
 		}
 	}
-	if !internal && !sdk {
+	vendored := slices.ContainsFunc(changed, nativeVendorPath)
+	if !internal && !sdk && !vendored {
 		return nil
 	}
+	workspaceEnv := []string{"GOWORK=" + filepath.Join(v.root, "go.work")}
 	workspace := map[string]bool{}
 	if internal || len(sdkGo) > 0 {
 		modules, err := v.workspace(ctx, "npm-generated-workspace")
@@ -708,7 +709,7 @@ func (v *nativeCandidate) generatedGo(ctx context.Context, changed []string, tre
 		if !workspace["internal"] {
 			return errors.New("unsupported generated API consumer: internal is outside the workspace")
 		}
-		if _, err := v.run(ctx, nativeCandidateCommand{name: "npm-generated-internal-test", argv: []string{"go", "test", "-timeout", "1200s", "./internal/azureapi/..."}, directory: "."}, ""); err != nil {
+		if _, err := v.run(ctx, nativeCandidateCommand{name: "npm-generated-internal-test", argv: []string{"go", "test", "-timeout", "1200s", "./internal/azureapi/..."}, directory: ".", environment: workspaceEnv}, ""); err != nil {
 			return err
 		}
 		if err := v.clean(ctx); err != nil {
@@ -728,13 +729,13 @@ func (v *nativeCandidate) generatedGo(ctx context.Context, changed []string, tre
 		for directory != "." && !available[directory+"/go.mod"] {
 			directory = path.Dir(directory)
 		}
-		if !nativeCandidateSDK.MatchString(directory + "/go.mod") {
+		if !nativeSDKConsumer.MatchString(directory + "/go.mod") {
 			return fmt.Errorf("unsupported generated SDK consumer: no generated module boundary for %s", name)
 		}
 		modules[directory] = true
 	}
 	for index, directory := range nativeCandidateSorted(modules) {
-		command := nativeCandidateCommand{name: fmt.Sprintf("npm-generated-sdk-test-%d", index+1), argv: []string{"go", "test", "-mod=readonly", "-timeout", "1200s", "./..."}, directory: directory}
+		command := nativeCandidateCommand{name: fmt.Sprintf("npm-generated-sdk-test-%d", index+1), argv: []string{"go", "test", "-mod=readonly", "-timeout", "1200s", "./..."}, directory: directory, environment: workspaceEnv}
 		if !workspace[directory] {
 			command.environment = []string{"GOWORK=off"}
 		}
@@ -745,8 +746,8 @@ func (v *nativeCandidate) generatedGo(ctx context.Context, changed []string, tre
 			return err
 		}
 	}
-	if sdk {
-		if _, err := v.run(ctx, nativeCandidateCommand{name: "npm-generated-verify-vendor", argv: []string{"make", "verify-vendor"}, directory: "."}, ""); err != nil {
+	if sdk || vendored {
+		if _, err := v.run(ctx, nativeCandidateCommand{name: "npm-generated-verify-vendor", argv: []string{"make", "verify-vendor"}, directory: ".", environment: workspaceEnv}, ""); err != nil {
 			return err
 		}
 		return v.clean(ctx)
@@ -951,6 +952,12 @@ func (v *nativeCandidate) validate(ctx context.Context, options NativeCandidateO
 	}
 	if len(drift) > 0 {
 		if err = v.excludeBaseline(ctx, base, drift); err != nil {
+			return nil, err
+		}
+	}
+	if group["ecosystem"] == "npm" && group["family"] == "typespec" {
+		// Regenerate both vendored trees so the generated SDK and any stale base file reach the replacement together.
+		if _, err := v.run(ctx, nativeCandidateCommand{name: "npm-generated-vendor", argv: []string{"make", "vendor"}, directory: ".", environment: []string{"GOWORK=" + filepath.Join(v.root, "go.work")}}, ""); err != nil {
 			return nil, err
 		}
 	}
