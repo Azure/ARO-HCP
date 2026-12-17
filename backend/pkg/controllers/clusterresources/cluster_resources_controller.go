@@ -310,6 +310,13 @@ func (c *clusterResourcesController) processClusterResources(ctx context.Context
 			continue
 		}
 
+		// The external-auth controllers apply these. Stale cluster-scoped
+		// documents are removed by deleteStaleApplyDesires without deleting
+		// the Kubernetes objects.
+		if managedByExternalAuthK8sResources(classified.desireName) {
+			continue
+		}
+
 		// HyperShift now manages the ingress certificate directly, so stop writing ACM-path ingress certificate wiring desires; stale owned desires are removed by deleteStaleApplyDesires.
 		if legacyACMBasedIngressCertificateWiringDesireName(classified.desireName) {
 			continue
@@ -331,13 +338,19 @@ func (c *clusterResourcesController) processClusterResources(ctx context.Context
 			np, npErr := c.nodePoolLister.Get(ctx, key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName, classified.nodePoolName)
 			if npErr != nil && !cosmosstorageutils.IsNotFoundError(npErr) {
 				errs = append(errs, utils.TrackError(fmt.Errorf("failed to get nodepool %s: %w", classified.nodePoolName, npErr)))
+				// Cluster Service still wants this NodePool. The lookup failed,
+				// so we cannot produce a correct ApplyDesire yet. Mark it as
+				// desired so deleteStaleApplyDesires does not reap the existing
+				// ApplyDesire, but skip the update.
+				desiredResourceIDs[kubeapplierapihelpers.ToNodePoolScopedApplyDesireResourceIDString(
+					key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName, classified.nodePoolName, classified.desireName,
+				)] = true
 				continue
 			}
-			// Skipping here drops the desire out of desiredResourceIDs, so
-			// deleteStaleApplyDesires reaps it below. This is the single-node-pool
-			// path only; when the whole cluster is deleting, SyncOnce never gets
-			// here and nodePoolRemovalStep does the same job from the teardown
-			// chain.
+			// A missing or deleting NodePool is left out of desiredResourceIDs so
+			// deleteStaleApplyDesires reaps it. This is the single-node-pool path
+			// only; when the whole cluster is deleting, SyncOnce never gets here
+			// and nodePoolRemovalStep does the same job from the teardown chain.
 			//
 			// While Cluster Service still owns the NodePool it is also still
 			// reporting it here, and its ManifestWork keeps the CR materialized
@@ -351,6 +364,14 @@ func (c *clusterResourcesController) processClusterResources(ctx context.Context
 			if np == nil || np.ServiceProviderProperties.DeletionTimestamp != nil {
 				continue
 			}
+
+			// Cluster Service still wants this NodePool. A later failure means we
+			// cannot produce a correct ApplyDesire yet. Mark it as desired so
+			// deleteStaleApplyDesires does not reap the existing ApplyDesire,
+			// but skip the update.
+			desiredResourceIDs[kubeapplierapihelpers.ToNodePoolScopedApplyDesireResourceIDString(
+				key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName, classified.nodePoolName, classified.desireName,
+			)] = true
 
 			crud, err = kubeApplierDBClient.ApplyDesiresForNodePool(
 				key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName, classified.nodePoolName,
@@ -366,29 +387,30 @@ func (c *clusterResourcesController) processClusterResources(ctx context.Context
 				managementCluster, target, &unstructuredObj, tags,
 			)
 		default:
+			// Cluster Service still wants this resource. A later failure means we
+			// cannot produce a correct ApplyDesire yet. Mark it as desired so
+			// deleteStaleApplyDesires does not reap the existing ApplyDesire,
+			// but skip the update.
+			desiredResourceIDs[kubeapplierapihelpers.ToClusterScopedApplyDesireResourceIDString(
+				key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName, classified.desireName,
+			)] = true
 			crud = applyDesireCRUD
 
 			if classified.desireName == DesireNameBoundServiceAccountSigningKeySecretSync {
-				// Does not skip the resource on error. A continue here would drop the
-				// desire from desiredResourceIDs, so deleteStaleApplyDesires would reap
-				// the ApplyDesire, kube-applier would delete the SecretSync, and the
-				// signing key Secret would be garbage collected with it via its
-				// ownerReference. A failed rewrite only leaves rotation as broken as it
-				// already is, so fall through with the unmodified manifest.
+				// A failed rewrite leaves rotation as broken as it already is.
+				// Apply the Cluster Service manifest unmodified. Skipping the
+				// ApplyDesire would let kube-applier delete the SecretSync, and
+				// the signing key Secret would be garbage collected with it.
 				if err := ensureBoundServiceAccountSigningKeySecretSync(&unstructuredObj); err != nil {
 					logger.Error(err, "failed to correct bound SA signing key SecretSync targetKey, applying Cluster Service manifest unmodified",
 						"resource", resourceKey)
 				}
 			}
 
-			// Ensure backend-managed settings on HostedCluster before creating ApplyDesire
+			// Ensure backend-managed settings on HostedCluster before creating ApplyDesire.
 			if classified.desireName == DesireNameHostedCluster {
 				if err := ensureHostedClusterAnnotations(&unstructuredObj); err != nil {
 					errs = append(errs, utils.TrackError(fmt.Errorf("failed to reconcile HostedCluster annotations for %s: %w", resourceKey, err)))
-					continue
-				}
-				if err := removeNullUsernamePrefixes(&unstructuredObj); err != nil {
-					errs = append(errs, utils.TrackError(fmt.Errorf("failed to normalize HostedCluster authentication for %s: %w", resourceKey, err)))
 					continue
 				}
 				if err := unstructured.SetNestedField(unstructuredObj.Object, controllerutils.ServiceProviderDefaultIngressWildcardServingCertName,
@@ -407,15 +429,22 @@ func (c *clusterResourcesController) processClusterResources(ctx context.Context
 				}
 				if !ready {
 					logger.Info("HostedCluster not ready for overlay because of missing ServiceProviderCluster DesiredHostedCluster prerequisites, skipping HostedCluster ApplyDesire createOrUpdate")
-					// DesiredHostedCluster not yet populated with the needed requiremens to overlay the HostedCluster version.
-					// CS still wants this HostedCluster, we just can't produce
-					// a correct ApplyDesire yet. Mark it as desired so
-					// deleteStaleApplyDesires does not reap the existing
-					// ApplyDesire, but skip the update.
-					pendingID := kubeapplierapihelpers.ToClusterScopedApplyDesireResourceIDString(
-						key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName, classified.desireName,
-					)
-					desiredResourceIDs[strings.ToLower(pendingID)] = true
+					continue
+				}
+				ready, err = overlayDesiredHostedClusterAuthentication(ctx, &unstructuredObj, spc)
+				if err != nil {
+					errs = append(errs, utils.TrackError(fmt.Errorf("failed to overlay desired HostedCluster external auth for %s: %w", resourceKey, err)))
+					continue
+				}
+				if !ready {
+					logger.Info("HostedCluster not ready for overlay because of missing ServiceProviderCluster DesiredHostedCluster authentication, skipping HostedCluster ApplyDesire createOrUpdate")
+					continue
+				}
+				// JSON encoding of an unset username prefix is null. The overlay
+				// rewrites oidcProviders, and a Clusters Service manifest that is
+				// left in place still carries the same null, so strip it once here.
+				if err := removeNullUsernamePrefixes(&unstructuredObj); err != nil {
+					errs = append(errs, utils.TrackError(fmt.Errorf("failed to normalize HostedCluster authentication for %s: %w", resourceKey, err)))
 					continue
 				}
 			}
@@ -541,6 +570,35 @@ func (c *clusterResourcesController) overlayDesiredHostedClusterVersion(ctx cont
 	}
 
 	hostedCluster.SetAnnotations(annotations)
+	return true, nil
+}
+
+// overlayDesiredHostedClusterAuthentication copies OIDC providers from
+// ServiceProviderCluster.Spec.DesiredHostedCluster onto the HostedCluster manifest.
+// It returns ready=false when authentication has not yet been written. This is
+// because we shouldn't apply whatever Clusters Service tells us until we can
+// apply the overlay correctly, for which we require the desired authentication spec.
+func overlayDesiredHostedClusterAuthentication(ctx context.Context, hostedCluster *unstructured.Unstructured, spc *coreapi.ServiceProviderCluster) (bool, error) {
+	logger := utils.LoggerFromContext(ctx)
+	desiredHostedCluster := spc.Spec.DesiredHostedCluster
+	if desiredHostedCluster == nil || desiredHostedCluster.Spec.Configuration == nil || desiredHostedCluster.Spec.Configuration.Authentication == nil {
+		logger.Info("ServiceProviderCluster DesiredHostedCluster authentication is nil, skipping HostedCluster overlay")
+		return false, nil
+	}
+	raw, err := json.Marshal(desiredHostedCluster.Spec.Configuration.Authentication.OIDCProviders)
+	if err != nil {
+		return false, utils.TrackError(fmt.Errorf("marshal desired OIDC providers: %w", err))
+	}
+	var encoded []any
+	if err := json.Unmarshal(raw, &encoded); err != nil {
+		return false, utils.TrackError(fmt.Errorf("unmarshal desired OIDC providers: %w", err))
+	}
+	if encoded == nil {
+		encoded = []any{}
+	}
+	if err := unstructured.SetNestedSlice(hostedCluster.Object, encoded, "spec", "configuration", "authentication", "oidcProviders"); err != nil {
+		return false, utils.TrackError(fmt.Errorf("set HostedCluster OIDC providers: %w", err))
+	}
 	return true, nil
 }
 
@@ -677,8 +735,8 @@ type classifiedResource struct {
 //	hypershift.openshift.io    HostedCluster          → HostedCluster
 //	hypershift.openshift.io    NodePool               → NodePool                 (nodePoolName set, scoped under nodepool)
 //	core/v1                    Namespace              → HostedClusterNamespace | ControlPlaneNamespace
-//	core/v1                    ConfigMap              → DefaultIngressConfigMap | ExternalAuthCAConfigMap
-//	core/v1                    Secret                 → OCPPullSecret | ExternalAuthClientSecret
+//	core/v1                    ConfigMap              → DefaultIngressConfigMap | ExternalAuthCAConfigMap (handed off)
+//	core/v1                    Secret                 → OCPPullSecret | ExternalAuthClientSecret (handed off)
 //	multitenancy.acn.azure.com PodNetwork             → PodNetwork
 //	multitenancy.acn.azure.com PodNetworkInstance      → PodNetworkInstance
 //	secret-sync.x-k8s.io      SecretSync             → {BoundServiceAccountSigningKey,DefaultIngressWildcardCert,KubeAPIServerServingCert}SecretSync
@@ -959,6 +1017,18 @@ func (c *clusterResourcesController) deleteStaleApplyDesires(
 		if err != nil {
 			return utils.TrackError(fmt.Errorf("get CRUD for ApplyDesire %s: %w", desire.ResourceID.Name, err))
 		}
+
+		// The dedicated external-auth controllers create these objects under the
+		// external-auth scope. Purge the leftover cluster-scoped document instead
+		// of setting Type=Delete, which would remove the object the new desire owns.
+		if managedByExternalAuthK8sResources(desire.ResourceID.Name) {
+			if err := kubeapplierhelpers.PurgeApplyDesire(ctx, desire.ResourceID.Name, applyDesireCRUD); err != nil {
+				return utils.TrackError(err)
+			}
+			logger.Info("purged stale cluster-scoped ApplyDesire", "desireName", desire.ResourceID.Name)
+			continue
+		}
+
 		removed, err := kubeapplierhelpers.EnsureApplyDesireRemoved(ctx, desire.ResourceID.Name, applyDesireCRUD)
 		if err != nil {
 			return err

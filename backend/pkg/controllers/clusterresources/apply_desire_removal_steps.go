@@ -101,6 +101,8 @@ var (
 // their finalizers; dropping an ApplyDesire alone does not confirm their removal.
 var cascadeCoveredDesireNames = newDesireNameSet(
 	DesireNameOCPPullSecret,
+	// Leftover cluster-scoped documents. The external-auth controllers own the
+	// objects; dropping these documents does not delete them.
 	DesireNameExternalAuthClientSecret,
 	DesireNameExternalAuthCAConfigMap,
 	DesireNameBoundServiceAccountSigningKeySecretSync,
