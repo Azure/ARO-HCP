@@ -68,6 +68,7 @@ type ServiceProviderCluster struct {
 
 	LoadBalancerResourceID *azcorearm.ResourceID `json:"loadBalancerResourceID,omitempty"`
 
+	// Written by: AcceptControlPlaneMinorVersion, Admin API FleetControlPlaneVersionPinHandler (set/clear), Admin API HCPDesiredControlPlaneSizeHandler (set/clear), Admin API HCPPatchBackupScheduleHandler, Admin API HCPVersionPinHandler (set/clear), ClusterDNSAllocation, DataPlaneWorkloadIdentityOIDCFederationController, EnsureManagedResourceGroup, FetchDataPlaneOperatorsManagedIdentitiesInfo, FetchMSIIdentitiesInfo, FetchManagedIdentitiesInfo, ForcedClusterDesiredVersion, HostedClusterReleaseImagesManagement, IdentityRoleAssignments, IngressServingCertificateK8sResources, InitialNormalClusterDesiredVersion, KubeAPIServerServingCertificateK8sResources, MinorUpgradeNormalClusterDesiredVersion, Placement, ZStreamProgressiveDesiredVersionRollout
 	Spec ServiceProviderClusterSpec `json:"spec"`
 
 	// Status contains the observed state of the cluster.
@@ -89,6 +90,7 @@ type ServiceProviderClusterSpec struct {
 	//     "desired_version": "4.19.2"
 	//   }
 	// }
+	// Written by: AcceptControlPlaneMinorVersion, ForcedClusterDesiredVersion, InitialNormalClusterDesiredVersion, MinorUpgradeNormalClusterDesiredVersion, ZStreamProgressiveDesiredVersionRollout
 	ControlPlaneVersion ServiceProviderClusterSpecVersion `json:"control_plane_version,omitempty"`
 
 	// DesiredHostedCluster is the HostedCluster that we want to exist on the management cluster.
