@@ -956,15 +956,8 @@ func (v *nativeCandidate) validate(ctx context.Context, options NativeCandidateO
 		}
 	}
 	if group["ecosystem"] == "npm" && group["family"] == "typespec" {
-		// Regenerate every vendored tree so the generated SDK and any stale base file reach the replacement together.
-		if _, err := v.run(ctx, nativeCandidateCommand{name: "npm-generated-vendor", argv: []string{"go", "work", "vendor"}, directory: ".", environment: []string{"GOWORK=" + filepath.Join(v.root, "go.work")}}, ""); err != nil {
-			return nil, err
-		}
-		if _, err := os.Stat(filepath.Join(v.root, nativeAcrauthModule, "go.mod")); err == nil {
-			if _, err := v.run(ctx, nativeCandidateCommand{name: "npm-generated-acrauth-vendor", argv: []string{"go", "mod", "vendor"}, directory: nativeAcrauthModule, environment: []string{"GOWORK=off"}}, ""); err != nil {
-				return nil, err
-			}
-		} else if !os.IsNotExist(err) {
+		// Regenerate both vendored trees so the generated SDK and any stale base file reach the replacement together.
+		if _, err := v.run(ctx, nativeCandidateCommand{name: "npm-generated-vendor", argv: []string{"make", "vendor"}, directory: ".", environment: []string{"GOWORK=" + filepath.Join(v.root, "go.work")}}, ""); err != nil {
 			return nil, err
 		}
 	}

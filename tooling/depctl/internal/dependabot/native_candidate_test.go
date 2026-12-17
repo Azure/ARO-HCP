@@ -34,13 +34,17 @@ const candidateSDKFixture = "test/sdk/v20990101preview/resourcemanager/redhatope
 
 const candidateVerifyVendorRecipe = `verify-yamlfmt:
 	true
+vendor:
+	go work vendor
+	if [ -d image-sync/oc-mirror/acrauth ]; then cd image-sync/oc-mirror/acrauth && GOWORK=off go mod vendor; fi
+.PHONY: vendor
 verify-vendor:
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; go work vendor -o "$$tmp/vendor" && diff -qr vendor "$$tmp/vendor"
 `
 
 // candidateCandidateVendorCommand vendors the fixture root with its own workspace selected.
 func candidateCandidateVendorCommand(root string) nativeCandidateCommand {
-	return nativeCandidateCommand{name: "fixture-vendor", argv: []string{"go", "work", "vendor"}, directory: ".", environment: []string{"GOWORK=" + filepath.Join(root, "go.work")}}
+	return nativeCandidateCommand{name: "fixture-vendor", argv: []string{"make", "vendor"}, directory: ".", environment: []string{"GOWORK=" + filepath.Join(root, "go.work")}}
 }
 
 type nativeCandidateFixture struct {
@@ -1023,10 +1027,6 @@ func TestNativeCandidateRepairsStaleBaseVendor(t *testing.T) {
 	if consistent.Status != model.ConsumerPassed {
 		t.Fatal(consistent.Reason)
 	}
-	acrauth := nativeCandidateRun(t.Context(), root, nativeCandidateCommand{name: "fixture-acrauth-vendor", argv: []string{"go", "mod", "vendor"}, directory: nativeAcrauthModule, environment: []string{"GOWORK=off"}}, logs)
-	if acrauth.Status != model.ConsumerPassed {
-		t.Fatal(acrauth.Reason)
-	}
 	candidateFixtureGit(t, root, "add", ".")
 	candidateFixtureGit(t, root, "commit", "-m", "Consistent vendor trees")
 	candidateFixtureWrite(t, root, "vendor/"+module+"/models.go", "package generated\nconst Model = 9\n")
@@ -1039,7 +1039,7 @@ func TestNativeCandidateRepairsStaleBaseVendor(t *testing.T) {
 	verified := false
 	f.effect = func(root string, command nativeCandidateCommand) error {
 		switch command.name {
-		case "npm-generated-workspace", "npm-generated-vendor", "npm-generated-acrauth-vendor", "npm-generated-verify-vendor":
+		case "npm-generated-workspace", "npm-generated-vendor", "npm-generated-verify-vendor":
 			result := nativeCandidateRun(t.Context(), root, command, logs)
 			if result.Status != model.ConsumerPassed {
 				return fmt.Errorf("%s: %s", command.name, result.Reason)

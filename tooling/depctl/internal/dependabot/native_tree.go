@@ -38,7 +38,7 @@ const nativeWorkspaceVendorPrefix = "vendor/"
 // NativeAcrauthModule is the independently vendored module beside the workspace.
 const nativeAcrauthModule = "image-sync/oc-mirror/acrauth"
 
-var nativeVendors = []string{nativeWorkspaceVendorPrefix, "image-sync/oc-mirror/acrauth/vendor/"}
+var nativeVendors = []string{nativeWorkspaceVendorPrefix, nativeAcrauthModule + "/vendor/"}
 
 // Native vendor paths match only the established generated consumers.
 func nativeVendorPath(filename string) bool {
