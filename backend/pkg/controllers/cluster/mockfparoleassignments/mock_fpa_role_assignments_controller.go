@@ -300,7 +300,8 @@ func (s *mockFPARoleAssignmentsSyncer) desiredDeploymentStackDesireSpec(
 		Authentication: azureresourcesapi.DeploymentStackDesireAuthentication{
 			Type: azureresourcesapi.DeploymentStackDesireAuthenticationTypeInsecureARMPermissionsManager,
 		},
-		Action: azureresourcesapi.DeploymentStackDesireActionTypeApply,
+		Action:            azureresourcesapi.DeploymentStackDesireActionTypeApply,
+		ReconcileBehavior: azureresourcesapi.DeploymentStackDesireReconcileBehaviorUnrestricted,
 		Stack: &armdeploymentstacks.DeploymentStack{
 			Properties: &armdeploymentstacks.DeploymentStackProperties{
 				Template: map[string]any{

@@ -91,12 +91,42 @@ type DeploymentStackDesireSpec struct {
 	// the stack to Azure; Delete uses Properties.ActionOnUnmanage and
 	// Properties.BypassStackOutOfSyncError as its deletion policy.
 	// Written by: MockFPARoleAssignments
-	Stack *armdeploymentstacks.DeploymentStack `json:"stack"`
+	ReconcileBehavior DeploymentStackDesireReconcileBehavior `json:"reconcileBehavior"`
+	Stack             *armdeploymentstacks.DeploymentStack   `json:"stack"`
 	// ReconcileInterval is the cooldown before reconciling unchanged intent again
 	// after success or an invalid-intent outcome. Non-positive values select the
 	// controller's six-hour default; pending operations and transient failures use
 	// separate polling and retry delays.
 	ReconcileInterval metav1.Duration `json:"reconcileInterval,omitempty"`
+	// AdminOverrides are overrides of the deployment stack desire behavior by the Admin API.
+	AdminOverrides DeploymentStackDesireAdminOverrides `json:"adminOverrides,omitempty"`
+}
+
+// DeploymentStackDesireReconcileBehavior is the behavior of the reconciliation of the stack by the
+// AzureDeploymentStackDesires controller.
+type DeploymentStackDesireReconcileBehavior string
+
+const (
+	// DeploymentStackDesireReconcileBehaviorUnrestricted will reconcile the stack with the desired state with full reconciliation logic. Observe, Delete, Apply
+	DeploymentStackDesireReconcileBehaviorUnrestricted DeploymentStackDesireReconcileBehavior = "Unrestricted"
+	// DeploymentStackDesireReconcileBehaviorApplyBlocked will observe the stack and also support deletion when set to DeploymentStackDesireActionTypeDelete action. Apply action reconciliation is disabled.
+	DeploymentStackDesireReconcileBehaviorApplyBlocked DeploymentStackDesireReconcileBehavior = "ApplyBlocked"
+	// DeploymentStackDesireReconcileBehaviorObserveOnly will only observe the stack. Apply and Delete actions are disabled.
+	DeploymentStackDesireReconcileBehaviorObserveOnly DeploymentStackDesireReconcileBehavior = "ObserveOnly"
+	// DeploymentStackDesireReconcileBehaviorSuspended will suspend all reconciliation of the stack. Apply and Delete actions are disabled.
+	DeploymentStackDesireReconcileBehaviorSuspended DeploymentStackDesireReconcileBehavior = "Suspended"
+)
+
+type DeploymentStackDesireAdminOverrides struct {
+	// ReconcileBehavior is the behavior of the reconciliation of the stack by the
+	// AzureDeploymentStackDesires controller. When set, it overrides the behavior of
+	// DeploymentStackDesireSpec.ReconcileBehavior.
+	ReconcileBehavior *DeploymentStackDesireReconcileBehavior `json:"reconcileBehavior,omitempty"`
+	// ByPassOutOfSyncError is a flag to control the deployment stacks' bypass out of sync error behavior. When set,
+	// it overrides the behavior of DeploymentStackDesireSpec.Stack.Properties.BypassStackOutOfSyncError.
+	// out of sync.
+	// Written by: Admin API
+	ByPassOutOfSyncError *bool `json:"byPassOutOfSyncError,omitempty"`
 }
 
 type DeploymentStackDesireAuthentication struct {
@@ -146,6 +176,10 @@ type DeploymentStackDesireStatus struct {
 	// ObservedSpecHash to their intent.
 	// Written by: AzureDeploymentStackDesires
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+	// ReconcileBehavior is the effective behavior of the reconciliation of the stack by the
+	// AzureDeploymentStackDesires controller.
+	// Written by: AzureDeploymentStackDesires
+	ReconcileBehavior *DeploymentStackDesireReconcileBehavior `json:"reconcileBehavior,omitempty"`
 }
 
 // DeepCopyInto copies the spec, including arbitrary JSON in the Azure SDK stack.

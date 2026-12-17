@@ -408,6 +408,7 @@ func decideDeploymentStackDesire(ctx context.Context, desire *azureresourcesapi.
 		desiredConditionType, mutation = azureresourcesapi.DeploymentStackDesireConditionTypeSuccessfullyDeleted, decisionKindDeleteStack
 	}
 	var validationErrs []error
+
 	target := desire.Spec.TargetResourceID
 	if target == nil || target.Parent == nil {
 		validationErrs = append(validationErrs, errors.New("stack target and scope are required"))
@@ -421,9 +422,15 @@ func decideDeploymentStackDesire(ctx context.Context, desire *azureresourcesapi.
 			validationErrs = append(validationErrs, fmt.Errorf("unsupported stack scope %q", target.Parent.ResourceType))
 		}
 	}
+
 	if desire.Spec.Action != azureresourcesapi.DeploymentStackDesireActionTypeApply && desire.Spec.Action != azureresourcesapi.DeploymentStackDesireActionTypeDelete {
 		validationErrs = append(validationErrs, fmt.Errorf("unsupported stack action %q", desire.Spec.Action))
 	}
+
+	if desire.Spec.ReconcileBehavior != azureresourcesapi.DeploymentStackDesireReconcileBehaviorUnrestricted && desire.Spec.ReconcileBehavior != azureresourcesapi.DeploymentStackDesireReconcileBehaviorApplyBlocked && desire.Spec.ReconcileBehavior != azureresourcesapi.DeploymentStackDesireReconcileBehaviorObserveOnly && desire.Spec.ReconcileBehavior != azureresourcesapi.DeploymentStackDesireReconcileBehaviorSuspended {
+		validationErrs = append(validationErrs, fmt.Errorf("unsupported stack reconcile behavior %q", desire.Spec.ReconcileBehavior))
+	}
+
 	switch desire.Spec.Authentication.Type {
 	case azureresourcesapi.DeploymentStackDesireAuthenticationTypeSMI:
 		if desire.Spec.Authentication.ServiceManagedIdentity == nil {
@@ -451,6 +458,14 @@ func decideDeploymentStackDesire(ctx context.Context, desire *azureresourcesapi.
 	default:
 		validationErrs = append(validationErrs, fmt.Errorf("unsupported stack authentication %q", desire.Spec.Authentication.Type))
 	}
+
+	if desire.Spec.AdminOverrides.ReconcileBehavior != nil && *desire.Spec.AdminOverrides.ReconcileBehavior != azureresourcesapi.DeploymentStackDesireReconcileBehaviorUnrestricted && *desire.Spec.AdminOverrides.ReconcileBehavior != azureresourcesapi.DeploymentStackDesireReconcileBehaviorApplyBlocked && *desire.Spec.AdminOverrides.ReconcileBehavior != azureresourcesapi.DeploymentStackDesireReconcileBehaviorObserveOnly && *desire.Spec.AdminOverrides.ReconcileBehavior != azureresourcesapi.DeploymentStackDesireReconcileBehaviorSuspended {
+		validationErrs = append(validationErrs, fmt.Errorf("unsupported stack reconcile behavior %q", *desire.Spec.AdminOverrides.ReconcileBehavior))
+	}
+	if desire.Spec.AdminOverrides.ByPassOutOfSyncError != nil && *desire.Spec.AdminOverrides.ByPassOutOfSyncError != true && *desire.Spec.AdminOverrides.ByPassOutOfSyncError != false {
+		validationErrs = append(validationErrs, errors.New("byPassOutOfSyncError must be a boolean"))
+	}
+
 	hash, hashErr := azureresourcesapihelpers.DeploymentStackDesireSpecHash(desire.Spec)
 	if hashErr != nil {
 		validationErrs = append(validationErrs, hashErr)
