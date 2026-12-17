@@ -184,3 +184,51 @@ func TestNativeReadOfficialTagBoundary(t *testing.T) {
 		})
 	}
 }
+
+// TestNewerRelease counts only newer stable release tags of the same major line.
+func TestNewerRelease(t *testing.T) {
+	older := strings.Repeat("a", 40)
+	newer := strings.Repeat("b", 40)
+	other := strings.Repeat("c", 40)
+	previous := strings.Repeat("d", 40)
+	pages := map[string]string{
+		"1": `[{"name":"v4.36.0","commit":{"sha":"` + older + `"}},{"name":"v4.39.3","commit":{"sha":"` + newer + `"}},{"name":"v4","commit":{"sha":"` + newer + `"}},{"name":"v3.30.1","commit":{"sha":"` + previous + `"}}]`,
+	}
+	read := func(_ context.Context, endpoint string, _ bool, _ bool) (json.RawMessage, error) {
+		return json.RawMessage(pages[endpoint[len(endpoint)-1:]]), nil
+	}
+	cases := []struct {
+		name     string
+		live     string
+		target   string
+		expected bool
+	}{
+		{name: "live newer", live: newer, target: older, expected: true},
+		{name: "live older", live: older, target: newer},
+		{name: "same release", live: newer, target: newer},
+		{name: "unknown release", live: newer, target: other},
+		{name: "unversioned tag only", live: other, target: older},
+		{name: "different major line", live: newer, target: previous},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			newer, err := NewerRelease(context.Background(), read, "github/codeql-action", test.live, test.target)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if newer != test.expected {
+				t.Fatalf("newer = %t, want %t", newer, test.expected)
+			}
+		})
+	}
+}
+
+// TestNewerReleaseReadError surfaces tag read failures.
+func TestNewerReleaseReadError(t *testing.T) {
+	read := func(context.Context, string, bool, bool) (json.RawMessage, error) {
+		return nil, errors.New("proxy denied tag metadata")
+	}
+	if _, err := NewerRelease(context.Background(), read, "github/codeql-action", strings.Repeat("a", 40), strings.Repeat("b", 40)); err == nil {
+		t.Fatal("expected tag read error")
+	}
+}
