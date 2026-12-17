@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1058,4 +1059,37 @@ func changedLines(t *testing.T, before, after []byte) int {
 		}
 	}
 	return changed
+}
+
+// TestHAProxyComponentsStayPinned guards the worker NodePool rollout boundary:
+// both shared ingress HAProxy components must resolve from an immutable commit,
+// so a bumper run cannot change a digest that HyperShift records on NodePools.
+func TestHAProxyComponentsStayPinned(t *testing.T) {
+	cfg, err := config.Load(repoUpdaterConfigPath)
+	if err != nil {
+		t.Fatalf("load updater config: %v", err)
+	}
+
+	commitSHA := regexp.MustCompile(`^[0-9a-f]{40}$`)
+	wantedTargets := map[string]string{
+		"hypershift-shared-ingress":           "defaults.hypershift.sharedIngressImage.digest",
+		"hypershift-shared-ingress-dataplane": dataPlaneHAProxyImagePath,
+	}
+
+	for component, wantTarget := range wantedTargets {
+		image, ok := cfg.Images[component]
+		if !ok {
+			t.Errorf("component %s missing from the updater config", component)
+			continue
+		}
+		if len(image.Targets) != 1 || image.Targets[0].JsonPath != wantTarget {
+			t.Errorf("component %s targets %v, want exactly [%s]", component, image.Targets, wantTarget)
+		}
+		if image.Source.TagPattern != "" {
+			t.Errorf("component %s uses tagPattern %q, which lets the bumper move the digest", component, image.Source.TagPattern)
+		}
+		if !commitSHA.MatchString(image.Source.Tag) {
+			t.Errorf("component %s tag %q is not an immutable commit SHA", component, image.Source.Tag)
+		}
+	}
 }
