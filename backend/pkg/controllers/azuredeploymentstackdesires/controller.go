@@ -228,6 +228,10 @@ func (c *controller) SyncOnce(ctx context.Context, key Key) error {
 	if err != nil {
 		return fmt.Errorf("failed to get deployment stacks client getter: %w", err)
 	}
+	// The effective reconcile behavior is recorded on every status this sync writes. The
+	// decision itself ignores Status.ReconcileBehavior (see changedObservationStatus), so
+	// it is reconciled here, separately from the Azure observation.
+	reconcileBehavior := azureresourcesapihelpers.EffectiveReconcileBehavior(desire.Spec)
 	result := decideDeploymentStackDesire(ctx, desire, c.clock.Now(), c.newLazyAzureDeploymentStackGet(ctx, desire, getDeploymentStacksClient))
 	result.validate()
 	status, executionErr := result.status, result.err
@@ -273,9 +277,18 @@ func (c *controller) SyncOnce(ctx context.Context, key Key) error {
 		if result.requeue > 0 {
 			c.queue.AddAfter(key, result.requeue)
 		}
-		return result.err
+		if !reconcileBehaviorChanged(desire.Status, reconcileBehavior) {
+			return result.err
+		}
+		// Nothing about the Azure observation changed, but the recorded effective
+		// reconcile behavior is stale: persist the current status with the new behavior.
+		status = desire.Status.DeepCopy()
 	}
 	if status != nil {
+		if reconcileBehaviorChanged(desire.Status, reconcileBehavior) {
+			logger.Info("Recording the effective reconcile behavior", "reconcileBehavior", reconcileBehavior, "previousReconcileBehavior", ptr.Deref(desire.Status.ReconcileBehavior, ""))
+		}
+		status.ReconcileBehavior = ptr.To(reconcileBehavior)
 		updated := desire.DeepCopy()
 		updated.Status = *status
 		crud, err := key.CRUD(c.crudByParent)
@@ -586,11 +599,19 @@ func decideDeploymentStackDesire(ctx context.Context, desire *azureresourcesapi.
 	return decision{kind: mutation, submissionMessage: submissionMessage}
 }
 
+// reconcileBehaviorChanged reports whether status does not record effective as its
+// reconcile behavior.
+func reconcileBehaviorChanged(status azureresourcesapi.DeploymentStackDesireStatus, effective azureresourcesapi.DeploymentStackDesireReconcileBehavior) bool {
+	return status.ReconcileBehavior == nil || *status.ReconcileBehavior != effective
+}
+
 // Unchanged observations do not write; completed-operation metadata and
-// diagnostics updates do not renew the cooldown.
+// diagnostics updates do not renew the cooldown. ReconcileBehavior is not part of
+// the observation: SyncOnce records it on every write and writes it on its own
+// when only it is stale.
 func changedObservationStatus(previous, status azureresourcesapi.DeploymentStackDesireStatus, now time.Time) *azureresourcesapi.DeploymentStackDesireStatus {
 	if cmp.Equal(previous, status,
-		cmpopts.IgnoreFields(azureresourcesapi.DeploymentStackDesireStatus{}, "ObservedAt"),
+		cmpopts.IgnoreFields(azureresourcesapi.DeploymentStackDesireStatus{}, "ObservedAt", "ReconcileBehavior"),
 		cmpopts.IgnoreFields(metav1.Condition{}, "LastTransitionTime")) {
 		return nil
 	}
