@@ -133,7 +133,8 @@ func (b *serviceManagedIdentityClientBuilder) UserAssignedIdentitiesClient(ctx c
 	if err != nil {
 		return nil, utils.TrackError(fmt.Errorf("failed to get credentials for service managed identity: %w", err))
 	}
-	return armmsi.NewUserAssignedIdentitiesClient(subscriptionID, creds, b.azCoreARMClientOptions)
+	return armmsi.NewUserAssignedIdentitiesClient(subscriptionID, creds,
+		identityClientOptionsWithCappedRetries(b.azCoreARMClientOptions))
 }
 
 func (b *serviceManagedIdentityClientBuilder) SubnetsClient(ctx context.Context, clusterIdentityURL string, smiResourceID *azcorearm.ResourceID, subscriptionID string) (SubnetsClient, error) {
@@ -160,7 +161,8 @@ func (b *serviceManagedIdentityClientBuilder) FederatedIdentityCredentialsClient
 	if err != nil {
 		return nil, utils.TrackError(fmt.Errorf("failed to get credentials for service managed identity: %w", err))
 	}
-	return armmsi.NewFederatedIdentityCredentialsClient(subscriptionID, creds, b.azCoreARMClientOptions)
+	return armmsi.NewFederatedIdentityCredentialsClient(subscriptionID, creds,
+		identityClientOptionsWithCappedRetries(b.azCoreARMClientOptions))
 }
 
 func (b *serviceManagedIdentityClientBuilder) DiskEncryptionSetsClient(ctx context.Context, clusterIdentityURL string, smiResourceID *azcorearm.ResourceID, subscriptionID string) (DiskEncryptionSetsClient, error) {
