@@ -64,7 +64,7 @@ func nativeLockPath(filename string) bool {
 
 var nativeGoEntry = regexp.MustCompile(`^(?:require\s+)?([A-Za-z0-9._~+/-]+)\s+(v[0-9][A-Za-z0-9.+_-]*)$`)
 var nativeGoBlock = regexp.MustCompile(`^(require|replace|exclude|retract|godebug)\s*\($`)
-var nativeActionLine = regexp.MustCompile(`^(\s*(?:-\s*)?uses:\s*['"]?)([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@([A-Za-z0-9_.-]+)(['"]?\s*(?:#.*)?)$`)
+var nativeActionLine = regexp.MustCompile(`^(\s*(?:-\s*)?uses:\s*['"]?)([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@([A-Za-z0-9_./-]+)(['"]?\s*(?:#.*)?)$`)
 var nativeGoRequireBlock = regexp.MustCompile(`^require\s*\($`)
 var nativeGoMaskedEntry = regexp.MustCompile(`^(?:require\s+)?[A-Za-z0-9._~+/-]+\s+v[0-9][A-Za-z0-9.+_-]*(?:\s*//.*)?$`)
 var nativeCompilerHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -457,6 +457,11 @@ func nativeActionChanges(ctx context.Context, read NativeReadFunc, filename, bef
 	if len(left) != len(right) {
 		return nativeReject("action source layout changed")
 	}
+	compiled := strings.HasSuffix(filename, ".lock.yml")
+	var originalLeft, originalRight []string
+	if compiled {
+		originalLeft, originalRight = append([]string{}, left...), append([]string{}, right...)
+	}
 	proofs := map[string]error{}
 	for _, key := range ordered {
 		previous, next := old[key], current[key]
@@ -469,15 +474,70 @@ func nativeActionChanges(ctx context.Context, read NativeReadFunc, filename, bef
 		left[index] = strings.TrimRight(strings.SplitN(left[index], "#", 2)[0], " \t")
 		right[index] = strings.TrimRight(strings.SplitN(right[index], "#", 2)[0], " \t")
 	}
-	if strings.HasSuffix(filename, ".lock.yml") {
+	if compiled {
 		if err := nativeCompilerHeaders(ctx, read, left, right, current); err != nil {
 			return err
 		}
+		if _, err := nativeActionSummary(originalLeft); err != nil {
+			return err
+		}
+		if _, err := nativeActionSummary(originalRight); err != nil {
+			return err
+		}
+		left, right = nativeWithoutActionSummary(left), nativeWithoutActionSummary(right)
 	}
 	if !reflect.DeepEqual(left, right) {
 		return nativeReject("non-pin Actions source change")
 	}
 	return nil
+}
+
+// Native compiler action summary entries list one pinned action per line.
+var nativeActionSummaryLine = regexp.MustCompile(`^#\s+- (\S+@[0-9a-f]{40})(?:\s+#.*)?$`)
+
+// Native action summary entries must equal pins the same compiled consumer uses.
+func nativeActionSummary(lines []string) ([]string, error) {
+	entries := []string{}
+	for index, line := range lines {
+		if strings.TrimSpace(line) != "# Custom actions used:" {
+			continue
+		}
+		for _, candidate := range lines[index+1:] {
+			match := nativeActionSummaryLine.FindStringSubmatch(candidate)
+			if match == nil {
+				break
+			}
+			entries = append(entries, match[1])
+		}
+	}
+	pins := map[string]bool{}
+	for _, line := range lines {
+		if match := nativeActionLine.FindStringSubmatch(line); match != nil {
+			pins[match[2]+"@"+match[3]] = true
+		}
+	}
+	for _, entry := range entries {
+		if !pins[entry] {
+			return nil, nativeReject("compiler action summary references an unpinned action: " + entry)
+		}
+	}
+	return entries, nil
+}
+
+// Native action summaries are derived from validated pins, so their block masks out of the comparison.
+func nativeWithoutActionSummary(lines []string) []string {
+	masked := make([]string, 0, len(lines))
+	for index := 0; index < len(lines); index++ {
+		line := lines[index]
+		masked = append(masked, line)
+		if strings.TrimSpace(line) != "# Custom actions used:" {
+			continue
+		}
+		for index+1 < len(lines) && nativeActionSummaryLine.MatchString(lines[index+1]) {
+			index++
+		}
+	}
+	return masked
 }
 
 // Native action pins stay immutable SHAs except in editable agentic sources.
@@ -523,7 +583,7 @@ func nativeActionVersionComment(ctx context.Context, read NativeReadFunc, family
 	if !found {
 		return nil
 	}
-	tag := strings.TrimSpace(comment)
+	tag, _, _ := strings.Cut(strings.TrimSpace(comment), " ")
 	if !nativeActionTag(tag) {
 		return nativeReject("Actions pin comment is not a stable official release tag")
 	}

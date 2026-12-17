@@ -105,6 +105,43 @@ func TestNativeGitPrivateIndexDisablesExecutableConfiguration(t *testing.T) {
 	}
 }
 
+func TestRepoStatusAndWorktreeRejectExecutableConfiguration(t *testing.T) {
+	root := t.TempDir()
+	requestGit(t, root, "init", "-b", "main")
+	requestGit(t, root, "config", "user.name", "Fixture")
+	requestGit(t, root, "config", "user.email", "fixture@example.test")
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	requestGit(t, root, "add", ".")
+	requestGit(t, root, "commit", "-m", "baseline")
+	repo := &Repo{Path: root}
+	trap := "touch " + filepath.Join(root, "EXECUTED")
+	requestGit(t, root, "config", "core.fsmonitor", trap)
+	hooks := t.TempDir()
+	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte("#!/bin/sh\n"+trap+"\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	requestGit(t, root, "config", "core.hooksPath", hooks)
+	ctx := context.Background()
+	if dirty, err := repo.DirtyPaths(ctx); err != nil || len(dirty) != 0 {
+		t.Fatalf("dirty paths: %v %v", dirty, err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("candidate\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if dirty, err := repo.DirtyPaths(ctx); err != nil || strings.Join(dirty, ",") != "go.mod" {
+		t.Fatalf("dirty paths after edit: %v %v", dirty, err)
+	}
+	head := requestGit(t, root, "rev-parse", "HEAD")
+	if err := repo.AddWorktree(ctx, filepath.Join(t.TempDir(), "candidate"), head); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "EXECUTED")); err == nil {
+		t.Fatal("configured command ran during status or worktree creation")
+	}
+}
+
 func TestNativeGitInputAndReplacementObjectsAreIsolated(t *testing.T) {
 	root := t.TempDir()
 	requestGit(t, root, "init", "-q")

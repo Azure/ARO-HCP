@@ -28,6 +28,7 @@ import (
 func (r *Repo) NativeGit(ctx context.Context, input []byte, index string, args ...string) ([]byte, error) {
 	settings := []string{
 		"-c", "core.fsmonitor=false",
+		"-c", "core.hooksPath=/dev/null",
 		"-c", "core.quotePath=false",
 		"-c", "credential.helper=",
 		"-c", "commit.gpgSign=false",

@@ -29,6 +29,46 @@ const (
 	guardNewSHA = "2222222222222222222222222222222222222222"
 )
 
+func TestNativeActionSummaryRequiresMemberPins(t *testing.T) {
+	read := func(_ context.Context, endpoint string, pages, ci bool) (json.RawMessage, error) {
+		if pages || ci || endpoint != "repos/actions/checkout/tags?per_page=100&page=1" {
+			return nil, errors.New("unexpected official read")
+		}
+		return json.RawMessage(`[{"name":"v1.0.0","commit":{"sha":"` + guardOldSHA + `"}},{"name":"v1.1.0","commit":{"sha":"` + guardNewSHA + `"}}]`), nil
+	}
+	summary := func(lock, sha, version string) string {
+		return lock + "# Custom actions used:\n#   - actions/checkout@" + sha + " # " + version + "\n"
+	}
+	before := summary(fixtureActionLock(actionsOldCheckout, "v1.0.0"), actionsOldCheckout, "v1.0.0")
+	after := summary(fixtureActionLock(actionsNewCheckout, "v1.1.0"), actionsNewCheckout, "v1.1.0")
+	if _, err := nativeChanges(context.Background(), read, ".github/workflows/agent.lock.yml", before, after, false); err != nil {
+		t.Fatalf("derived summary change rejected: %v", err)
+	}
+	unpinned := summary(fixtureActionLock(actionsNewCheckout, "v1.1.0"), guardOldSHA, "v1.0.0")
+	if _, err := nativeChanges(context.Background(), read, ".github/workflows/agent.lock.yml", before, unpinned, false); err == nil || !strings.Contains(err.Error(), "unpinned action") {
+		t.Fatalf("summary entry without a pin accepted: %v", err)
+	}
+}
+
+func TestNativeActionSummaryMasksOnlyCompiledConsumers(t *testing.T) {
+	markdown := func(instructions, version string) string {
+		return "# agent\n\n# Custom actions used:\n#   - actions/checkout@" + guardNewSHA + " # " + version + "\n" + instructions + "\n"
+	}
+	if _, err := nativeChanges(context.Background(), nil, ".github/workflows/agent.lock.yml", markdown("a", "v1.1.0"), markdown("a", "v1.1.0"), false); err == nil {
+		t.Fatalf("compiled consumer without official tags accepted")
+	}
+	changed := markdown("b", "v1.1.0")
+	if _, err := nativeChanges(context.Background(), nil, ".github/workflows/agent.md", markdown("a", "v1.1.0"), changed, true); err == nil || !strings.Contains(err.Error(), "non-pin Actions source change") {
+		t.Fatalf("Markdown instructions changed underneath a summary heading: %v", err)
+	}
+	stray := func(trailing string) string {
+		return "name: agent\non: push\njobs:\n  run:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@" + guardNewSHA + "\n#   - actions/checkout@" + guardNewSHA + " # " + trailing + "\n"
+	}
+	if _, err := nativeChanges(context.Background(), nil, ".github/workflows/agent.lock.yml", stray("v1.1.0"), stray("v1.1.1"), false); err == nil || !strings.Contains(err.Error(), "non-pin Actions source change") {
+		t.Fatalf("summary entry outside the summary block was masked: %v", err)
+	}
+}
+
 func TestActionPinChangeRequiresImmutableConsumersAndExactComments(t *testing.T) {
 	read := func(_ context.Context, endpoint string, pages, ci bool) (json.RawMessage, error) {
 		if pages || ci || endpoint != "repos/actions/checkout/tags?per_page=100&page=1" {
