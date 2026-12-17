@@ -20,6 +20,8 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"k8s.io/utils/ptr"
+
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/azureresourcesapi"
 )
 
@@ -65,6 +67,22 @@ func EffectiveReconcileBehavior(spec azureresourcesapi.DeploymentStackDesireSpec
 		}
 	}
 	return effective
+}
+
+// EffectiveBypassStackOutOfSyncError returns the BypassStackOutOfSyncError value the
+// AzureDeploymentStackDesires controller submits to Azure for spec, on both Apply and Delete:
+// the Admin API's spec.AdminOverrides.ByPassOutOfSyncError when set, and otherwise the
+// producer's spec.Stack.Properties.BypassStackOutOfSyncError. Unlike the reconcile behavior,
+// the admin value replaces the producer's in both directions. Nil means neither sets it, so
+// Azure applies its default (false). The returned pointer is never shared with spec.
+func EffectiveBypassStackOutOfSyncError(spec azureresourcesapi.DeploymentStackDesireSpec) *bool {
+	if spec.AdminOverrides.ByPassOutOfSyncError != nil {
+		return ptr.To(*spec.AdminOverrides.ByPassOutOfSyncError)
+	}
+	if spec.Stack != nil && spec.Stack.Properties != nil && spec.Stack.Properties.BypassStackOutOfSyncError != nil {
+		return ptr.To(*spec.Stack.Properties.BypassStackOutOfSyncError)
+	}
+	return nil
 }
 
 // knownReconcileBehaviorOrSuspended returns behavior if it is a known reconcile behavior, and

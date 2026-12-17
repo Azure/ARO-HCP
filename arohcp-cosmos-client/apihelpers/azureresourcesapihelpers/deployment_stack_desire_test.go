@@ -145,3 +145,40 @@ func TestEffectiveReconcileBehavior(t *testing.T) {
 		})
 	}
 }
+
+func TestEffectiveBypassStackOutOfSyncError(t *testing.T) {
+	withProducer := func(value *bool) *armdeploymentstacks.DeploymentStack {
+		return &armdeploymentstacks.DeploymentStack{Properties: &armdeploymentstacks.DeploymentStackProperties{BypassStackOutOfSyncError: value}}
+	}
+	for _, test := range []struct {
+		name  string
+		stack *armdeploymentstacks.DeploymentStack
+		admin *bool
+		want  *bool
+	}{
+		{name: "neither set", stack: withProducer(nil), want: nil},
+		{name: "no stack and no admin override", stack: nil, want: nil},
+		{name: "stack without properties and no admin override", stack: &armdeploymentstacks.DeploymentStack{}, want: nil},
+		{name: "producer true", stack: withProducer(ptr.To(true)), want: ptr.To(true)},
+		{name: "producer false", stack: withProducer(ptr.To(false)), want: ptr.To(false)},
+		{name: "admin true over unset producer", stack: withProducer(nil), admin: ptr.To(true), want: ptr.To(true)},
+		{name: "admin true without a stack", stack: nil, admin: ptr.To(true), want: ptr.To(true)},
+		{name: "admin false over producer true", stack: withProducer(ptr.To(true)), admin: ptr.To(false), want: ptr.To(false)},
+		{name: "admin true over producer false", stack: withProducer(ptr.To(false)), admin: ptr.To(true), want: ptr.To(true)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			spec := azureresourcesapi.DeploymentStackDesireSpec{
+				Stack:          test.stack,
+				AdminOverrides: azureresourcesapi.DeploymentStackDesireAdminOverrides{ByPassOutOfSyncError: test.admin},
+			}
+			got := EffectiveBypassStackOutOfSyncError(spec)
+			require.Equal(t, test.want, got, "unexpected effective BypassStackOutOfSyncError")
+			if got != nil {
+				require.NotSame(t, test.admin, got, "the result must not alias the admin override")
+				if test.stack != nil && test.stack.Properties != nil {
+					require.NotSame(t, test.stack.Properties.BypassStackOutOfSyncError, got, "the result must not alias the producer value")
+				}
+			}
+		})
+	}
+}

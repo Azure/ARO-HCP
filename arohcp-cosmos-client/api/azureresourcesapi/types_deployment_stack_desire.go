@@ -180,7 +180,11 @@ type DeploymentStackDesireStatus struct {
 	// Conditions summarize this outcome: SuccessfullyApplied means Apply completed,
 	// SuccessfullyDeleted means Delete confirmed absence, and Degraded reports an
 	// execution failure. Invalid intent is not degraded. Consumers must also match
-	// ObservedSpecHash to their intent.
+	// ObservedSpecHash to their intent. When the effective reconcile behavior does not
+	// allow the desired action, the desired condition is False with reason
+	// BlockedByReconcileBehavior (the stack is still observed and recorded in Stack), or
+	// ReconcileSuspended when the behavior is Suspended (Azure is not called). Neither is
+	// degraded.
 	// Written by: AzureDeploymentStackDesires
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 	// ReconcileBehavior is the effective behavior of the reconciliation of the stack by the
@@ -190,6 +194,14 @@ type DeploymentStackDesireStatus struct {
 	// Nil means it has not been recorded yet.
 	// Written by: AzureDeploymentStackDesires
 	ReconcileBehavior *DeploymentStackDesireReconcileBehavior `json:"reconcileBehavior,omitempty"`
+	// SubmittedBypassStackOutOfSyncError is the BypassStackOutOfSyncError value sent to Azure on
+	// the latest Apply or Delete submission: Spec.AdminOverrides.ByPassOutOfSyncError when set,
+	// and otherwise Spec.Stack.Properties.BypassStackOutOfSyncError. Nil means that submission
+	// sent no value, so Azure applied its default, or that no submission has been recorded.
+	// It is kept until the next submission. Azure does not return this flag in the stack it
+	// reports, so Stack does not carry it.
+	// Written by: AzureDeploymentStackDesires
+	SubmittedBypassStackOutOfSyncError *bool `json:"submittedBypassStackOutOfSyncError,omitempty"`
 }
 
 // DeepCopyInto copies the spec, including arbitrary JSON in the Azure SDK stack.
@@ -233,6 +245,10 @@ func (in *DeploymentStackDesireStatus) DeepCopyInto(out *DeploymentStackDesireSt
 	if in.ReconcileBehavior != nil {
 		out.ReconcileBehavior = new(DeploymentStackDesireReconcileBehavior)
 		*out.ReconcileBehavior = *in.ReconcileBehavior
+	}
+	if in.SubmittedBypassStackOutOfSyncError != nil {
+		out.SubmittedBypassStackOutOfSyncError = new(bool)
+		*out.SubmittedBypassStackOutOfSyncError = *in.SubmittedBypassStackOutOfSyncError
 	}
 }
 
