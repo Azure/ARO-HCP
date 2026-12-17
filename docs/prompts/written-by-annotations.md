@@ -36,6 +36,10 @@ git diff --find-renames "$base" "$head"
    field that gained or lost a writer, even when its declaration did not change.
    Scope field annotations to JSON-tagged fields under `arohcp-cosmos-client/api/`,
    excluding embedded structs that serve purely as containers.
+   Exclude fields declared on `coreapi.CosmosMetadata`, `coreapi.Controller`,
+   and `coreapi.ControllerStatus`. Nearly every writer touches these fields
+   for persistence or controller bookkeeping, so listing those writers gives
+   little information about field ownership.
 3. Trace each candidate from its registered controller or handler to the field
    assignment and the Cosmos create, replace, patch or executed transaction.
    Follow shared syncers, desire builders and conditional paths. To drop a
