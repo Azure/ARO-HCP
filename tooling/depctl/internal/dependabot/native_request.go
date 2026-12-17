@@ -246,7 +246,7 @@ func nativeValidateReplacementPaths(paths []string, group nativeInventoryGroup) 
 		case "go":
 			allowed = name == "go.mod" || name == "go.sum" || name == "go.work.sum" || strings.HasPrefix(filename, "vendor/") || strings.HasPrefix(filename, "image-sync/oc-mirror/acrauth/vendor/")
 		case "npm":
-			if strings.HasPrefix(filename, nativeWorkspaceVendorPrefix) {
+			if nativeVendorPath(filename) {
 				allowed = typeSpec
 				break
 			}

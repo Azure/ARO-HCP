@@ -1015,24 +1015,31 @@ func TestNativeCandidateRepairsStaleBaseVendor(t *testing.T) {
 	candidateFixtureGit(t, root, "rm", "-r", "vendor/example")
 	candidateFixtureWrite(t, root, "internal/go.mod", fmt.Sprintf("module github.com/Azure/ARO-HCP/internal\n\ngo 1.26.0\n\nrequire %s v0.0.0\n\nreplace %s => ../%s\n", module, module, candidateSDKFixture))
 	candidateFixtureWrite(t, root, "internal/sdk.go", fmt.Sprintf("package internal\n\nimport _ %q\n", module))
+	candidateFixtureWrite(t, root, nativeAcrauthModule+"/go.mod", fmt.Sprintf("module example.com/acrauth\n\ngo 1.26.0\n\nrequire %s v0.0.0\n\nreplace %s => ../../../%s\n", module, module, candidateSDKFixture))
+	candidateFixtureWrite(t, root, nativeAcrauthModule+"/acrauth.go", fmt.Sprintf("package acrauth\n\nimport _ %q\n", module))
 	candidateFixtureWrite(t, root, "Makefile", candidateVerifyVendorRecipe)
 	logs := t.TempDir()
 	consistent := nativeCandidateRun(t.Context(), root, candidateCandidateVendorCommand(root), logs)
 	if consistent.Status != model.ConsumerPassed {
 		t.Fatal(consistent.Reason)
 	}
+	acrauth := nativeCandidateRun(t.Context(), root, nativeCandidateCommand{name: "fixture-acrauth-vendor", argv: []string{"go", "mod", "vendor"}, directory: nativeAcrauthModule, environment: []string{"GOWORK=off"}}, logs)
+	if acrauth.Status != model.ConsumerPassed {
+		t.Fatal(acrauth.Reason)
+	}
 	candidateFixtureGit(t, root, "add", ".")
-	candidateFixtureGit(t, root, "commit", "-m", "Consistent vendor tree")
+	candidateFixtureGit(t, root, "commit", "-m", "Consistent vendor trees")
 	candidateFixtureWrite(t, root, "vendor/"+module+"/models.go", "package generated\nconst Model = 9\n")
+	candidateFixtureWrite(t, root, nativeAcrauthModule+"/vendor/modules.txt", "# stale\n")
 	candidateFixtureGit(t, root, "add", ".")
-	candidateFixtureGit(t, root, "commit", "-m", "Stale vendored SDK at base")
+	candidateFixtureGit(t, root, "commit", "-m", "Stale vendored trees at base")
 	f.base = candidateFixtureGit(t, root, "rev-parse", "HEAD")
 	f.npm(f.options.Target)
 	f.observe()
 	verified := false
 	f.effect = func(root string, command nativeCandidateCommand) error {
 		switch command.name {
-		case "npm-generated-workspace", "npm-generated-vendor", "npm-generated-verify-vendor":
+		case "npm-generated-workspace", "npm-generated-vendor", "npm-generated-acrauth-vendor", "npm-generated-verify-vendor":
 			result := nativeCandidateRun(t.Context(), root, command, logs)
 			if result.Status != model.ConsumerPassed {
 				return fmt.Errorf("%s: %s", command.name, result.Reason)
@@ -1048,8 +1055,10 @@ func TestNativeCandidateRepairsStaleBaseVendor(t *testing.T) {
 		t.Fatal("stale base vendor tree was not verified after regeneration")
 	}
 	patch := f.request()["patch"].(string)
-	if !strings.Contains(patch, "+++ b/vendor/"+module+"/models.go\n") {
-		t.Fatalf("replacement does not repair %s", module)
+	for _, name := range []string{"vendor/" + module + "/models.go", nativeAcrauthModule + "/vendor/modules.txt"} {
+		if !strings.Contains(patch, "+++ b/"+name+"\n") {
+			t.Errorf("replacement does not repair %s", name)
+		}
 	}
 }
 
