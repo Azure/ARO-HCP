@@ -375,11 +375,6 @@ var _ = Describe("Customer", func() {
 	DescribeTable("should upgrade a nodepool skipping one minor version (+2)",
 		labels.MIContainers(1),
 		func(ctx context.Context, nodePoolMinor string, targetMinor string) {
-			timeBombDeadline := time.Date(2026, time.December, 23, 0, 0, 0, 0, time.UTC)
-			if time.Now().Before(timeBombDeadline) {
-				Skip(fmt.Sprintf("AROSLSRE-3031: replacement nodes fail to join during the 4.20-to-4.22 upgrade; skipping until %s", timeBombDeadline.Format(time.RFC3339)))
-			}
-
 			channelGroup := framework.DefaultOpenshiftChannelGroup()
 			normalOffset := clusterversion.GetZStreamOffset(channelGroup)
 
@@ -403,6 +398,11 @@ var _ = Describe("Customer", func() {
 			}
 
 			nodePoolDesiredVersion := clusterInstallVersion
+
+			switch nodePoolDesiredVersion {
+			case "4.22.26", "4.22.27":
+				Skip(fmt.Sprintf("AROSLSRE-3031: replacement nodes fail to join when upgrading nodepool from %s to known-broken version %s", nodePoolInstallVersion, nodePoolDesiredVersion))
+			}
 
 			tc := framework.NewTestContext()
 
