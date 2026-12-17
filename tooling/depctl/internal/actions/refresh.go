@@ -91,7 +91,7 @@ func refreshProposal(ctx context.Context, client *githublib.Client, git reposito
 	if err != nil {
 		return fmt.Errorf("prepare Actions proposal repair commit: %w", err)
 	}
-	snapshot, err := client.Snapshot(ctx, prior.Number, prior.HeadSHA)
+	snapshot, err := client.ProposalHistory(ctx, prior.Number, prior.HeadSHA)
 	if err != nil {
 		return fmt.Errorf("recheck Actions proposal before refresh: %w", err)
 	}
@@ -105,6 +105,14 @@ func refreshProposal(ctx context.Context, client *githublib.Client, git reposito
 	}
 	if !allowed {
 		proposal.Reason = "open proposal has a human or unexplained hold"
+		return nil
+	}
+	reviewed, err := client.HasHumanReview(ctx, prior.Number)
+	if err != nil {
+		return fmt.Errorf("check human reviews before refreshing Actions proposal: %w", err)
+	}
+	if reviewed {
+		proposal.Reason = "open proposal has a submitted human review"
 		return nil
 	}
 	if err := git.Push(ctx, record.Base, prior.HeadRef, prior.HeadSHA, head, false); err != nil {

@@ -36,12 +36,13 @@ func TestPublishActionsFormattingRepair(t *testing.T) {
 		title  = "chore(actions): bump actions/checkout to v4.0.0"
 	)
 	for _, tc := range []struct {
-		name, extraLabel, holdActor string
-		unrelatedEdit, repair       bool
+		name, extraLabel, holdActor        string
+		unrelatedEdit, humanReview, repair bool
 	}{
 		{name: "repair a retry-held PR", holdActor: "openshift-merge-bot[bot]", repair: true},
 		{name: "preserve human hold", holdActor: "maintainer"},
-		{name: "preserve human review", extraLabel: "lgtm"},
+		{name: "preserve Prow review label", extraLabel: "lgtm"},
+		{name: "preserve a human review without labels", humanReview: true},
 		{name: "preserve unexplained hold", extraLabel: "do-not-merge/hold"},
 		{name: "preserve edits outside release comments", unrelatedEdit: true},
 	} {
@@ -77,6 +78,14 @@ func TestPublishActionsFormattingRepair(t *testing.T) {
 			pull := f.pull(number, nativePublicationRobot, oldBranch, oldHead, title, body)
 			f.pulls[number] = pull
 			f.comments[number], f.events[number] = []any{}, []any{}
+			reviews := []any{map[string]any{"id": 1, "state": "COMMENTED", "user": map[string]any{"login": "reviewer[bot]", "type": "Bot"}}}
+			if tc.humanReview {
+				reviews = append(reviews, map[string]any{"id": 2, "state": "CHANGES_REQUESTED", "user": map[string]any{"login": "maintainer", "type": "User"}})
+			}
+			f.overrides["pulls/42/reviews"] = reviews
+			// The repair succeeds even if the CI payloads are unavailable.
+			f.overrides["commits/"+oldHead+"/statuses"] = map[string]any{"error": "CI unavailable"}
+			f.overrides["commits/"+oldHead+"/check-runs"] = map[string]any{"error": "CI unavailable"}
 			label := tc.extraLabel
 			if tc.holdActor != "" {
 				label = "do-not-merge/hold"
