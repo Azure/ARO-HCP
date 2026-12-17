@@ -1,0 +1,88 @@
+// Copyright 2026 Microsoft Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package ghapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+
+	gh "github.com/google/go-github/v69/github"
+)
+
+// Alerts reads and dismisses Dependabot alerts for one repository.
+type Alerts struct {
+	client *gh.Client
+	owner  string
+	repo   string
+}
+
+// NewAlerts returns an alert client authenticated with an explicit token.
+func NewAlerts(repository, token string) (*Alerts, error) {
+	owner, repo, err := splitRepository(repository)
+	if err != nil {
+		return nil, err
+	}
+	if token == "" {
+		return nil, fmt.Errorf("dependabot alerts require a token")
+	}
+	client := gh.NewClient(&http.Client{}).WithAuthToken(token)
+	return &Alerts{client: client, owner: owner, repo: repo}, nil
+}
+
+// OpenAlerts maps each open alert number to the manifest it was raised against.
+func (a *Alerts) OpenAlerts(ctx context.Context) (map[int]string, error) {
+	options := &gh.ListAlertsOptions{State: gh.Ptr("open"), ListOptions: gh.ListOptions{PerPage: 100}}
+	alerts, _, err := a.client.Dependabot.ListRepoAlerts(ctx, a.owner, a.repo, options)
+	if err != nil {
+		return nil, fmt.Errorf("listing dependabot alerts: %w", err)
+	}
+	result := make(map[int]string, len(alerts))
+	for _, alert := range alerts {
+		if alert == nil || alert.GetNumber() == 0 {
+			continue
+		}
+		result[alert.GetNumber()] = alert.GetDependency().GetManifestPath()
+	}
+	return result, nil
+}
+
+// ManifestPresent reports whether path exists at ref. A missing repository or
+// path is reported as absent; every other failure is returned.
+func (a *Alerts) ManifestPresent(ctx context.Context, path, ref string) (bool, error) {
+	_, _, _, err := a.client.Repositories.GetContents(ctx, a.owner, a.repo, path, &gh.RepositoryContentGetOptions{Ref: ref})
+	if err == nil {
+		return true, nil
+	}
+	var failure *gh.ErrorResponse
+	if errors.As(err, &failure) && failure.Response != nil && failure.Response.StatusCode == http.StatusNotFound {
+		return false, nil
+	}
+	return false, fmt.Errorf("reading %s at %s: %w", path, ref, err)
+}
+
+// Dismiss marks an alert as not used with the stale-manifest explanation.
+func (a *Alerts) Dismiss(ctx context.Context, number int) error {
+	state := &gh.DependabotAlertState{
+		State:            "dismissed",
+		DismissedReason:  gh.Ptr("not_used"),
+		DismissedComment: gh.Ptr("The alert's manifest is not present on the default branch."),
+	}
+	if _, _, err := a.client.Dependabot.UpdateAlert(ctx, a.owner, a.repo, number, state); err != nil {
+		return fmt.Errorf("dismissing dependabot alert %d: %w", number, err)
+	}
+	return nil
+}

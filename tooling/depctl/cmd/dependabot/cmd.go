@@ -44,6 +44,7 @@ func NewCommand(group string) (*cobra.Command, error) {
 	command.AddCommand(newValidateCommand())
 	command.AddCommand(newRetestCommand())
 	command.AddCommand(newNativeCommand())
+	command.AddCommand(newAlertsCommand())
 	return command, nil
 }
 
