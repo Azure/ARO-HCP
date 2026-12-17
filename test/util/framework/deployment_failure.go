@@ -40,6 +40,13 @@ var terminalFailureResubmitDelay = 30 * time.Second
 // listDeploymentOperationsTimeout caps each operations listing.
 const listDeploymentOperationsTimeout = 5 * time.Minute
 
+// maxNestedDeploymentDepth bounds how deep resolveFailedLeafOperations
+// expands failed nested deployments, so a malformed or self-referential
+// deployment tree cannot drive unbounded recursion. Real nesting is shallow
+// (ARO-HCP bicep modules nest at most twice), so 64 is far beyond anything
+// real.
+const maxNestedDeploymentDepth = 64
+
 // submitDeploymentWithRetry waits for a deployment and, when
 // resubmitOnAzureInternalError is set, re-submits a terminally Failed
 // deployment whose failed operations are all Azure-internal errors
@@ -76,7 +83,7 @@ func submitDeploymentWithRetry[T any](
 		// the wait error and avoid a DeploymentActive collision.
 		state, stateErr := getProvisioningState(ctx)
 		if stateErr != nil {
-			return zero, fmt.Errorf("%w; getting the deployment's provisioning state to classify the failure failed: %v", waitErr, stateErr)
+			return zero, fmt.Errorf("%w; getting the deployment's provisioning state to classify the failure failed: %w", waitErr, stateErr)
 		}
 		if state != string(armresources.ProvisioningStateFailed) {
 			return zero, fmt.Errorf("%w (deployment provisioning state is %q)", waitErr, state)
@@ -84,7 +91,7 @@ func submitDeploymentWithRetry[T any](
 
 		failedOperations, listErr := listFailedOperations(ctx)
 		if listErr != nil {
-			return zero, fmt.Errorf("%w; listing the failed operations of the deployment to classify the failure failed: %v", waitErr, listErr)
+			return zero, fmt.Errorf("%w; listing the failed operations of the deployment to classify the failure failed: %w", waitErr, listErr)
 		}
 		if len(failedOperations) == 0 {
 			return zero, waitErr
@@ -117,7 +124,7 @@ func failedResourceGroupDeploymentOperations(ctx context.Context, client *armres
 	if err != nil {
 		return nil, err
 	}
-	return resolveFailedLeafOperations(ctx, client, subscriptionID, failedOperations(operations))
+	return resolveFailedLeafOperations(ctx, client, subscriptionID, failedOperations(operations), 0)
 }
 
 // failedSubscriptionDeploymentOperations is the subscription-scoped counterpart
@@ -127,7 +134,7 @@ func failedSubscriptionDeploymentOperations(ctx context.Context, client *armreso
 	if err != nil {
 		return nil, err
 	}
-	return resolveFailedLeafOperations(ctx, client, subscriptionID, failedOperations(operations))
+	return resolveFailedLeafOperations(ctx, client, subscriptionID, failedOperations(operations), 0)
 }
 
 // listDeploymentOperationsAtSubscriptionScope lists all operations of a
@@ -173,13 +180,18 @@ func nestedDeploymentOf(subscriptionID string, operation *armresources.Deploymen
 // resolveFailedLeafOperations expands failed nested deployments into their
 // leaf operations. A failed module only carries a generic wrapper error; the
 // actual resource and whether it is Azure-internal is in its own operations.
-// Empty nested deployments are kept as-is; foreign-subscription ones stay
-// unexpanded and are non-retryable.
-func resolveFailedLeafOperations(ctx context.Context, client *armresources.DeploymentOperationsClient, subscriptionID string, failed []*armresources.DeploymentOperation) ([]*armresources.DeploymentOperation, error) {
+// Nested deployments that cannot be expanded — empty ones, foreign-subscription
+// ones, and ones at maxNestedDeploymentDepth — are kept as-is, which leaves
+// the generic wrapper in play and makes the failure non-retryable.
+func resolveFailedLeafOperations(ctx context.Context, client *armresources.DeploymentOperationsClient, subscriptionID string, failed []*armresources.DeploymentOperation, depth int) ([]*armresources.DeploymentOperation, error) {
 	leaves := make([]*armresources.DeploymentOperation, 0, len(failed))
 	for _, operation := range failed {
 		nested, ok := nestedDeploymentOf(subscriptionID, operation)
 		if !ok {
+			leaves = append(leaves, operation)
+			continue
+		}
+		if depth >= maxNestedDeploymentDepth {
 			leaves = append(leaves, operation)
 			continue
 		}
@@ -198,7 +210,7 @@ func resolveFailedLeafOperations(ctx context.Context, client *armresources.Deplo
 			leaves = append(leaves, operation)
 			continue
 		}
-		resolved, err := resolveFailedLeafOperations(ctx, client, subscriptionID, nestedFailed)
+		resolved, err := resolveFailedLeafOperations(ctx, client, subscriptionID, nestedFailed, depth+1)
 		if err != nil {
 			return nil, err
 		}
@@ -293,12 +305,13 @@ func describeFailedOperation(operation *armresources.DeploymentOperation) string
 	return summary
 }
 
-// truncateForError keeps error text single-line and bounded at 200 chars.
+// truncateForError keeps error text single-line and bounded at 200 runes,
+// truncating on a rune boundary so a multi-byte character is never split.
 func truncateForError(s string) string {
 	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
 	const maxLength = 200
-	if len(s) > maxLength {
-		return s[:maxLength] + "..."
+	if runes := []rune(s); len(runes) > maxLength {
+		return string(runes[:maxLength]) + "..."
 	}
 	return s
 }

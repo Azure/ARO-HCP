@@ -16,11 +16,13 @@ package framework
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"k8s.io/utils/ptr"
 
@@ -759,5 +761,141 @@ func TestResolveFailedLeafOperationsKeepsUnexplainedNestedDeploymentFailure(t *t
 	}
 	if allAzureInternalErrorOperations(leaves) {
 		t.Error("allAzureInternalErrorOperations() = true, want false (an unexplained nested deployment failure is not an Azure-internal error)")
+	}
+}
+
+// TestResolveFailedLeafOperationsBoundsSelfReferentialDeployment checks the
+// recursion bound: a deployment whose failed operations point back at itself
+// must not be expanded forever. At maxNestedDeploymentDepth the generic
+// wrapper is kept as a leaf, so the failure stays visible and non-retryable.
+func TestResolveFailedLeafOperationsBoundsSelfReferentialDeployment(t *testing.T) {
+	listCalls := 0
+	_, operationsClient := newFakeDeploymentClients(t,
+		nil,
+		func() armresources.ProvisioningState { return armresources.ProvisioningStateFailed },
+		func(resourceGroupName, deploymentName string) []*armresources.DeploymentOperation {
+			listCalls++
+			// Every listing, the deployment's own included, reports one
+			// failed operation that targets the same deployment again.
+			return []*armresources.DeploymentOperation{
+				failedNestedDeploymentOperation("/subscriptions/"+fakeSubscriptionID+"/resourceGroups/rg/providers/Microsoft.Resources/deployments/dep", "dep"),
+			}
+		},
+	)
+
+	leaves, err := failedResourceGroupDeploymentOperations(context.Background(), operationsClient, fakeSubscriptionID, "rg", "dep")
+	if err != nil {
+		t.Fatalf("failedResourceGroupDeploymentOperations() unexpected error: %v", err)
+	}
+	if len(leaves) != 1 {
+		t.Fatalf("failedResourceGroupDeploymentOperations() = %d leaves, want 1 (the unexpandable wrapper)", len(leaves))
+	}
+	if allAzureInternalErrorOperations(leaves) {
+		t.Error("allAzureInternalErrorOperations() = true, want false (a wrapper kept at the depth bound is not an Azure-internal error)")
+	}
+	if want := maxNestedDeploymentDepth + 1; listCalls != want {
+		t.Errorf("operations listed %d times, want %d (the initial listing plus one per level down to maxNestedDeploymentDepth)", listCalls, want)
+	}
+}
+
+// TestSubmitDeploymentWithRetryKeepsClassificationErrorsUnwrapgable checks
+// that when classifying a wait failure fails — reading the deployment's
+// provisioning state or listing its failed operations — both the wait error
+// and the classification error are wrapped with %w, so errors.Is can reach
+// either through the returned chain. Nothing is resubmitted, so a
+// classification failure cannot mask the wait failure.
+func TestSubmitDeploymentWithRetryKeepsClassificationErrorsUnwrapgable(t *testing.T) {
+	errStateRead := errors.New("the deployments client is unavailable")
+	errListing := errors.New("the operations client is unavailable")
+
+	for name, tc := range map[string]struct {
+		getProvisioningState func(context.Context) (string, error)
+		listFailedOperations func(context.Context) ([]*armresources.DeploymentOperation, error)
+		wantErr              error
+	}{
+		"reading the provisioning state fails": {
+			getProvisioningState: func(context.Context) (string, error) { return "", errStateRead },
+			listFailedOperations: func(context.Context) ([]*armresources.DeploymentOperation, error) {
+				t.Error("failed operations listed, want classification to stop at the failed state read")
+				return nil, nil
+			},
+			wantErr: errStateRead,
+		},
+		"listing the failed operations fails": {
+			getProvisioningState: func(context.Context) (string, error) {
+				return string(armresources.ProvisioningStateFailed), nil
+			},
+			listFailedOperations: func(context.Context) ([]*armresources.DeploymentOperation, error) { return nil, errListing },
+			wantErr:              errListing,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			beginCalls := 0
+			deploymentsClient, _ := newFakeDeploymentClients(t,
+				func(ctx context.Context, resourceGroupName string, deploymentName string, parameters armresources.Deployment, options *armresources.DeploymentsClientBeginCreateOrUpdateOptions) (resp azfake.PollerResponder[armresources.DeploymentsClientCreateOrUpdateResponse], errResp azfake.ErrorResponder) {
+					beginCalls++
+					resp.AddNonTerminalResponse(http.StatusOK, nil)
+					resp.SetTerminalError(http.StatusOK, "DeploymentFailed")
+					return
+				},
+				func() armresources.ProvisioningState { return armresources.ProvisioningStateFailed },
+				func(resourceGroupName, deploymentName string) []*armresources.DeploymentOperation { return nil },
+			)
+
+			attempt := 0
+			_, err := submitDeploymentWithRetry(context.Background(), `"dep" in resourcegroup="rg"`, true,
+				func(ctx context.Context) (*runtime.Poller[armresources.DeploymentsClientCreateOrUpdateResponse], error) {
+					attempt++
+					return deploymentsClient.BeginCreateOrUpdate(ctx, "rg", fmt.Sprintf("dep-%d", attempt), armresources.Deployment{}, nil)
+				},
+				tc.getProvisioningState,
+				tc.listFailedOperations,
+			)
+			if err == nil {
+				t.Fatal("submitDeploymentWithRetry() = nil error, want the wait failure")
+			}
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("errors.Is() = false for the classification error, want it unwrappable from %q", err)
+			}
+			if want := `failed waiting for deployment "dep" in resourcegroup="rg" to finish`; !strings.Contains(err.Error(), want) {
+				t.Errorf("submitDeploymentWithRetry() error = %q, want it to keep the wait error %q", err.Error(), want)
+			}
+			if beginCalls != 1 {
+				t.Errorf("deployment submitted %d times, want 1 (a classification failure must not be resubmitted past)", beginCalls)
+			}
+		})
+	}
+}
+
+// TestTruncateForError covers the truncation contract: error text stays
+// single-line, bounded, and valid UTF-8, with the cut on a rune boundary so
+// a multi-byte character is never split.
+func TestTruncateForError(t *testing.T) {
+	for name, tc := range map[string]struct {
+		message string
+		want    string
+	}{
+		"short message is unchanged":          {"An error occurred.", "An error occurred."},
+		"newlines collapse to a single line":  {"line one\nline two", "line one line two"},
+		"message at the limit is kept":        {strings.Repeat("a", 200), strings.Repeat("a", 200)},
+		"ASCII message past the limit is cut": {strings.Repeat("a", 201), strings.Repeat("a", 200) + "..."},
+		"multi-byte message is cut on a rune boundary": {
+			strings.Repeat("€", 201),
+			strings.Repeat("€", 200) + "...",
+		},
+		"multi-byte tail is never split": {
+			strings.Repeat("a", 199) + "éé",
+			strings.Repeat("a", 199) + "é" + "...",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := truncateForError(tc.message)
+			if got != tc.want {
+				t.Errorf("truncateForError() = %q, want %q", got, tc.want)
+			}
+			if !utf8.ValidString(got) {
+				t.Errorf("truncateForError() = %q, want valid UTF-8 (a cut must never split a rune)", got)
+			}
+		})
 	}
 }
