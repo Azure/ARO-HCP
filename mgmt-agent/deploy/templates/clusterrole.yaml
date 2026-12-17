@@ -53,6 +53,7 @@ rules:
   - get
   - list
   - watch
+  - patch
 - apiGroups:
   - apps
   resources:
@@ -169,6 +170,12 @@ rules:
   - update
   - patch
   - delete
+- apiGroups:
+  - ""
+  resources:
+  - namespaces/finalize
+  verbs:
+  - update
 - apiGroups:
   - ""
   resources:
