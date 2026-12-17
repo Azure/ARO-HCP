@@ -52,6 +52,11 @@ func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeT
 		return empty, fmt.Errorf("open publication checkout: %w", err)
 	}
 	marker := "<!-- depctl-go-toolchain:" + plan.Target + " -->"
+	body := (githublib.PRDescription{
+		What:    "Bumps the Go compiler pins to `" + plan.Target + "`.",
+		Why:     "Keeps builds and CI on the same Go release.",
+		Testing: "depctl verifies the prepared upgrade candidate and its base before publication. Prow checks the bump before merge.",
+	}).Markdown() + "\n\n" + marker
 	checkedBases := map[string]bool{base: true}
 	receipt, err := publishPushedCandidate(ctx, repo, "https://github.com/"+plan.Repo+".git", api, client.Publish, githublib.PublicationRequest{
 		HeadRepository: plan.Repo, HeadRef: branch, ExpectedHead: head, BaseRef: "main", ExpectedBase: plan.BaseSHA,
@@ -66,9 +71,9 @@ func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeT
 			checkedBases[base] = true
 			return nil
 		},
-		ReadyForReview: true,
-		Actor:          goUpgradeActor, Marker: marker, Title: "fix(toolchain): bump Go to " + plan.Target,
-		Body:          "### What\n\nBumps the Go compiler pins to " + plan.Target + ".\n\n### Testing\n\nProw checks the bump before merge.\n\n" + marker,
+		ReadyForReview: true, RecordWorkflowRun: true,
+		Actor: goUpgradeActor, Marker: marker, Title: "fix(toolchain): bump Go to " + plan.Target,
+		Body:          body,
 		ExpectedFiles: paths,
 	})
 	if err != nil {

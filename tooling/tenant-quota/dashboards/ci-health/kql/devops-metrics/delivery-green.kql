@@ -1,0 +1,11 @@
+// How long the final commit of those PRs took to get green: first run on the final commit until every required job that ran on it had one passing
+// run (includes every flake retry). PRs where a job never passed (merged by override) are left out of the durations. See _mergedPrs.
+// The multistat shows only the Metric and Value columns and cuts long labels: keep them under ~22 characters.
+let s = _mergedPrs | summarize greenP50 = percentile(toGreen, 50), greenP90 = percentile(toGreen, 90), failedMean = avg(todouble(failedRuns)), PRs = count(), FirstTry = countif(failedRuns == 0);
+union
+  (s | project Order = 1, Metric = "To green P50 (h)", Value = round(greenP50, 1)),
+  (s | project Order = 2, Metric = "To green P90 (h)", Value = round(greenP90, 1)),
+  (s | project Order = 3, Metric = "Failed runs per PR", Value = round(failedMean, 2)),
+  (s | project Order = 4, Metric = "Green first try (%)", Value = iff(PRs > 0, round(100.0 * FirstTry / PRs, 1), real(null)))
+| order by Order asc
+| project Metric, Value

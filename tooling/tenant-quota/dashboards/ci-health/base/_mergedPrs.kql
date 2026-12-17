@@ -1,0 +1,10 @@
+// One row per PR merged in the time range (floor {{DATA_FLOOR}}) that had a run of a required DEV job on its final commit.
+// toMerge = hours from the PR's creation to its merge. toGreen = hours from the first run on the final commit to the moment every required job
+// that ran on it had passed once (null when one of them never passed, e.g. the PR merged by override). failedRuns = failed runs on the final commit.
+_prRunsAll
+| where postGood
+| summarize firstStart = min(startedAt), firstGreenEnd = minif(finishedAt, not(runFailed)), failedRuns = countif(runFailed), created = take_any(prCreatedAt), mergedAt = take_any(mergedAt) by org, repo, prNumber, jobName
+| summarize firstRun = min(firstStart), jobsNeverGreen = countif(isnull(firstGreenEnd)), greenAt = max(firstGreenEnd), failedRuns = sum(failedRuns), created = take_any(created), mergedAt = take_any(mergedAt) by org, repo, prNumber
+| where mergedAt >= max_of(_startTime, datetime({{DATA_FLOOR}})) and mergedAt < _endTime
+| extend toMerge = (mergedAt - created) / 1h, toGreen = iff(jobsNeverGreen == 0, (greenAt - firstRun) / 1h, real(null))
+| extend bucket = iff(_granularity == "weekly", bin_at(startofday(mergedAt), 7d, datetime(2026-11-02)), startofday(mergedAt))

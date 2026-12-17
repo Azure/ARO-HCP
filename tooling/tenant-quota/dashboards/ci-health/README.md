@@ -1,7 +1,7 @@
 # CI Health dashboard (Azure Data Explorer)
 
 Definition of the CI Health dashboard over the `ServiceLogs` database
-(`ciJobOutcomes`, `ciTestResults`, `ciTestNames`, `ciFailurePatterns`). The
+(`ciJobOutcomes`, `ciTestResults`, `ciTestNames`, `ciFailurePatterns`, `ciRunRefs`, `ciPullRequests`). The
 `tenant-quota-collector dashboards` command renders it into an ADX dashboard
 document (schema 52) and updates an existing dashboard with it.
 

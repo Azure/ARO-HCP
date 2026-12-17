@@ -23,9 +23,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/actions"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 )
 
@@ -142,60 +142,17 @@ func SelectNativeInventoryGroup(input io.Reader, repository, groupID, target str
 
 // ValidateNativeJSON rejects duplicate fields at every depth before typed decoding.
 func validateNativeJSON(decoder *json.Decoder, depth int) error {
-	return validateNativeJSONValue(decoder, depth, true)
-}
-
-// ValidateNativeJSONValue checks JSON structure independently of inventory key rules.
-func validateNativeJSONValue(decoder *json.Decoder, depth int, inventory bool) error {
-	if depth > 256 {
-		return errors.New("inventory nesting is too deep")
-	}
-	token, err := decoder.Token()
-	if err != nil {
-		return err
-	}
-	delim, ok := token.(json.Delim)
-	if !ok {
+	return policy.ValidateJSONValue(decoder, depth, func(name string) error {
+		switch canonical := strings.ToLower(name); canonical {
+		case "repository", "base_sha", "groups", "group", "target", "ecosystem", "family",
+			"next_action", "action", "blockers", "sources", "number", "head_sha", "intents",
+			"package", "manifest", "lock_manifests":
+			if name != canonical {
+				return errors.New("noncanonical inventory field")
+			}
+		}
 		return nil
-	}
-	switch delim {
-	case '{':
-		seen := map[string]bool{}
-		for decoder.More() {
-			key, err := decoder.Token()
-			if err != nil {
-				return err
-			}
-			name, ok := key.(string)
-			if !ok || seen[name] {
-				return errors.New("duplicate or invalid JSON field")
-			}
-			if inventory {
-				switch canonical := strings.ToLower(name); canonical {
-				case "repository", "base_sha", "groups", "group", "target", "ecosystem", "family",
-					"next_action", "action", "blockers", "sources", "number", "head_sha", "intents",
-					"package", "manifest", "lock_manifests":
-					if name != canonical {
-						return errors.New("noncanonical inventory field")
-					}
-				}
-			}
-			seen[name] = true
-			if err := validateNativeJSONValue(decoder, depth+1, inventory); err != nil {
-				return err
-			}
-		}
-	case '[':
-		for decoder.More() {
-			if err := validateNativeJSONValue(decoder, depth+1, inventory); err != nil {
-				return err
-			}
-		}
-	default:
-		return errors.New("unexpected JSON delimiter")
-	}
-	_, err = decoder.Token()
-	return err
+	})
 }
 
 // ValidateNativeGroup checks source identity and intent before exposing consumers.
@@ -229,7 +186,7 @@ func validateNativeGroup(group nativeInventoryGroup) ([]string, error) {
 			if intent.Ecosystem != group.Ecosystem || intent.Package == "" {
 				return nil, errors.New("source intent does not belong to selected ecosystem")
 			}
-			if !safeNativePath(intent.Manifest) {
+			if !policy.SafeRepositoryPath(intent.Manifest) {
 				return nil, errors.New("unsafe source manifest path")
 			}
 			manifests[intent.Manifest] = true
@@ -239,7 +196,7 @@ func validateNativeGroup(group nativeInventoryGroup) ([]string, error) {
 					return nil, errors.New("invalid source lock manifests")
 				}
 				for _, lock := range locks {
-					if !safeNativePath(lock) {
+					if !policy.SafeRepositoryPath(lock) {
 						return nil, errors.New("unsafe source lock manifest path")
 					}
 					manifests[lock] = true
@@ -262,11 +219,7 @@ func validateNativeGroup(group nativeInventoryGroup) ([]string, error) {
 // NativeUpgradeFamily preserves the native publisher's case-sensitive family identity.
 func nativeUpgradeFamily(ecosystem, pkg string) string {
 	if ecosystem == "actions" {
-		owner, rest, found := strings.Cut(pkg, "/")
-		if found {
-			repository, _, _ := strings.Cut(rest, "/")
-			return owner + "/" + repository
-		}
+		return actions.Family(pkg)
 	}
 	if ecosystem == "npm" && (strings.HasPrefix(pkg, "@typespec/") || strings.HasPrefix(pkg, "@azure-tools/typespec-")) {
 		return "typespec"
@@ -275,18 +228,4 @@ func nativeUpgradeFamily(ecosystem, pkg string) string {
 		return "github.com/Azure/azure-sdk-for-go"
 	}
 	return pkg
-}
-
-// SafeNativePath rejects absolute, traversal, control, whitespace and Git metadata paths.
-func safeNativePath(path string) bool {
-	if path == "" || strings.HasPrefix(path, "/") || strings.Contains(path, "\\") ||
-		(len(path) >= 2 && path[1] == ':') {
-		return false
-	}
-	for _, part := range strings.Split(path, "/") {
-		if part == "" || part == "." || part == ".." || strings.EqualFold(part, ".git") {
-			return false
-		}
-	}
-	return !strings.ContainsFunc(path, func(r rune) bool { return r < 32 || unicode.IsSpace(r) })
 }

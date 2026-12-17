@@ -185,7 +185,7 @@ func instantiateExternalAuthChildResourcesCleanupController(controllerContext co
 func registerExternalAuthDeletionController() controllerconfig.ControllerRegistration {
 	return controllerconfig.ControllerRegistration{
 		Workers:     20,
-		Instantiate: controllerconfig.WithCacheSyncs(instantiateExternalAuthDeletionController, false),
+		Instantiate: controllerconfig.WithCacheSyncs(instantiateExternalAuthDeletionController, true),
 	}
 }
 
@@ -193,6 +193,8 @@ func instantiateExternalAuthDeletionController(controllerContext controllerconfi
 	return externalauthdeletion.NewExternalAuthDeletionController(
 		controllerContext.ResourcesDBClient,
 		controllerContext.BackendInformers,
+		controllerContext.UnionKubeApplierInformers,
+		controllerContext.KubeApplierDBClients,
 	), nil
 }
 

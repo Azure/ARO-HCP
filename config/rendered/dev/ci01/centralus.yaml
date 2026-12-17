@@ -1221,15 +1221,15 @@ toolbox:
     repository: toolbox
 velero:
   azurePlugin:
-    digest: sha256:1a9f659700d5d2ecef1838d166a7f275ef3098229a09fd1c19cabc909e41fe5a
+    digest: sha256:aed5f913bc1a864144e7b678895e0c36662f5aa25476fed369f18645c31345e1
     registry: registry.stage.redhat.io
     repository: oadp/oadp-velero-plugin-for-microsoft-azure-rhel9
   enableInstantAccess: false
   hypershiftPlugin:
-    digest: sha256:7fadad19be045eab18a2b1fa9970ed45cbc2cf3deb1adaa1f281c3e5c88f26dc
+    digest: sha256:2048cb1dc01924d31400ec58b912a9b1a87ad1efbe3d77eb1b390688edd38e4f
     registry: registry.stage.redhat.io
     repository: oadp/oadp-hypershift-velero-plugin-rhel9
   server:
-    digest: sha256:4030526b57f5e426db06988805d501f52072a55d52542a25c2c355b791110037
+    digest: sha256:135a1e04df6d6b93af48463ceba344388a2f04832e7381c974c91911c6aa0406
     registry: registry.stage.redhat.io
     repository: oadp/oadp-velero-rhel9

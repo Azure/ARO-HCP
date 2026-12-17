@@ -12,6 +12,8 @@ import (
 	"reflect"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 )
 
 const nativeDetectionOutput = "agent_output.json"
@@ -44,7 +46,7 @@ func StageNativeDetection(outputFile, detectionDir string) (map[string]any, erro
 	if info.Dev == snapshot.original.Dev && info.Ino == snapshot.original.Ino {
 		return nil, fmt.Errorf("detector output must be a separate copy of original agent output")
 	}
-	copyEnvelope, err := nativeDecode(prepared)
+	copyEnvelope, err := policy.DecodeEvidence(prepared)
 	if err != nil {
 		return nil, fmt.Errorf("decode prepared detector output: %w", err)
 	}

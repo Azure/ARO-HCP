@@ -1,0 +1,25 @@
+// Tests/steps that failed in confirmed flake runs (failed post-good runs), ranked by flake runs. Exact test identity, no pattern grouping.
+// A run's every failed test/step counts: the run is a flake, and each failing item in it failed on a commit that merged.
+_pgRuns
+| where flakePG
+| join kind=inner (
+    ciTestResults | where failed and source in ("e2e", "rp-provision", "rp-upgrade") | project buildId, source, testId
+  ) on buildId
+| lookup (ciTestNames | summarize name = take_any(name) by testId | extend name = replace_regex(name, @"^Run pipeline step Microsoft\.Azure\.ARO\.HCP\.", "")) on testId
+| distinct buildId, prNumber, startedAt, prowUrl, shaPasses, source, testId, name
+| extend testKey = tostring(hash(strcat(source, "|", testId), 1000000000))
+| summarize FlakeRuns = count(), PRs = count_distinct(prNumber), PassedSame = countif(shaPasses > 0), arg_max(startedAt, buildId, prowUrl) by testKey, source, testId, name
+| order by FlakeRuns desc, PRs desc, name asc, testKey asc
+| take 50
+| project
+    Select = testKey,
+    ["Test / step"] = iff(isempty(name), testId, name),
+    ["Failed at"] = source,
+    ["Flake runs"] = FlakeRuns,
+    PRs,
+    ["Runs whose commit also passed"] = PassedSame,
+    ["Last flake (UTC)"] = startedAt,
+    ["Latest run"] = buildId,
+    prowUrl,
+    Environment = "dev",
+    ["Job family"] = "presubmit"

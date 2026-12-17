@@ -21,8 +21,6 @@ import (
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
-var errNativePublicationBaseMoved = errors.New("main moved; rebuild and validate against the new base")
-
 // NativePublisher publishes authorized native dependency replacements with explicit credentials.
 type NativePublisher struct {
 	repository, owner, repo string
@@ -58,12 +56,12 @@ func WithNativeInventoryClients(api, ci *gh.Client) NativePublisherOption {
 var nativePublicationRepository = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
 // NewNativePublisher binds one repository to caller-supplied SDK clients without authentication side effects.
-func NewNativePublisher(repository string, options ...NativePublisherOption) (*NativePublisher, error) {
-	if !nativePublicationRepository.MatchString(repository) {
+func NewNativePublisher(slug string, options ...NativePublisherOption) (*NativePublisher, error) {
+	if !nativePublicationRepository.MatchString(slug) {
 		return nil, fmt.Errorf("repository must be OWNER/REPO")
 	}
-	parts := strings.Split(repository, "/")
-	p := &NativePublisher{repository: repository, owner: parts[0], repo: parts[1]}
+	parts := strings.Split(slug, "/")
+	p := &NativePublisher{repository: slug, owner: parts[0], repo: parts[1]}
 	for _, option := range options {
 		if option == nil {
 			return nil, fmt.Errorf("nil native publisher option")
@@ -75,7 +73,7 @@ func NewNativePublisher(repository string, options ...NativePublisherOption) (*N
 	if p.api == nil || p.ci == nil {
 		return nil, fmt.Errorf("native maintenance requires injected API and CI clients")
 	}
-	shared, err := githublib.NewClient(repository, p.api)
+	shared, err := githublib.NewClient(slug, p.api)
 	if err != nil {
 		return nil, fmt.Errorf("construct publication reader: %w", err)
 	}
@@ -98,19 +96,19 @@ func NewNativePublisher(repository string, options ...NativePublisherOption) (*N
 }
 
 // PublicationBranch selects the authorized replacement head, or a base-scoped branch beside an abandoned one.
-func (p *NativePublisher) publicationBranch(ctx context.Context, git nativePublicationGit, request nativePublicationRequest, authorization nativePublicationAuthorization) (string, error) {
+func (p *NativePublisher) publicationBranch(ctx context.Context, git repository.PublicationGit, request nativePublicationRequest, authorization nativePublicationAuthorization) (string, error) {
 	branch := "native-dependabot-" + authorization.group["group"].(string)
 	if authorization.existing != nil {
 		return authorization.existing.GetHead().GetRef(), nil
 	}
-	old, err := git.remoteHead(ctx, branch)
+	old, err := git.RemoteHead(ctx, branch)
 	if err != nil || old == "" {
 		return branch, err
 	}
-	if err := git.fetch(ctx, branch); err != nil {
+	if err := git.Fetch(ctx, branch); err != nil {
 		return "", err
 	}
-	message, err := git.run(ctx, nil, "show", "-s", "--format=%B", old)
+	message, err := git.Run(ctx, nil, "show", "-s", "--format=%B", old)
 	if err != nil {
 		return "", fmt.Errorf("read publication branch message: %w", err)
 	}
@@ -118,7 +116,7 @@ func (p *NativePublisher) publicationBranch(ctx context.Context, git nativePubli
 	if err != nil || meta["group"] != authorization.group["group"] {
 		return branch, nil
 	}
-	parents, err := git.run(ctx, nil, "show", "-s", "--format=%P", old)
+	parents, err := git.Run(ctx, nil, "show", "-s", "--format=%P", old)
 	if err != nil {
 		return "", fmt.Errorf("read publication branch parents: %w", err)
 	}
@@ -169,7 +167,7 @@ type NativePublishOptions struct {
 // Publish prepares an isolated Git tree, defers stale candidates before pushing, and publishes through the shared PR library.
 func (p *NativePublisher) Publish(ctx context.Context, options NativePublishOptions) (result map[string]any, err error) {
 	defer func() {
-		if errors.Is(err, errNativePublicationBaseMoved) && !errors.Is(err, githublib.ErrIndeterminate) {
+		if errors.Is(err, repository.ErrPublicationBaseMoved) && !errors.Is(err, githublib.ErrIndeterminate) {
 			result = map[string]any{"status": "deferred", "reason": err.Error()}
 			err = nil
 		}
@@ -201,8 +199,14 @@ func (p *NativePublisher) Publish(ctx context.Context, options NativePublishOpti
 		return nil, err
 	}
 	title, _ := nativeSafeText(request.Title, true)
-	body, _ := nativeSafeText(request.Body, false)
-	body += "\n\n" + marker
+	summary, _ := nativeSafeText(request.Body, false)
+	// Quote supplied Markdown so its headings stay inside What.
+	quoteLines := strings.NewReplacer("\r\n", "\n> ", "\r", "\n> ", "\n", "\n> ")
+	body := (githublib.PRDescription{
+		What:    "> " + quoteLines.Replace(strings.TrimSpace(summary)),
+		Why:     "Consolidates related Dependabot updates so affected consumers are checked together.",
+		Testing: "depctl revalidates source PR heads, dependency coverage, and the candidate patch. The PR runs its normal CI checks.",
+	}).Markdown() + "\n\n" + marker
 	source := &repository.Repo{Path: root}
 	origin, err := source.NativeGit(ctx, nil, "", "config", "--get", "remote.origin.url")
 	if err != nil {
@@ -217,8 +221,8 @@ func (p *NativePublisher) Publish(ctx context.Context, options NativePublishOpti
 		return nil, fmt.Errorf("create isolated publication repository: %w", err)
 	}
 	defer os.RemoveAll(directory)
-	git := nativePublicationGit{repo: &repository.Repo{Path: directory}, remote: "https://github.com/" + p.repository + ".git"}
-	if _, err := git.run(ctx, nil, "init", "--quiet", "--template="); err != nil {
+	git := repository.PublicationGit{Repo: &repository.Repo{Path: directory}, Remote: "https://github.com/" + p.repository + ".git"}
+	if _, err := git.Run(ctx, nil, "init", "--quiet", "--template="); err != nil {
 		return nil, fmt.Errorf("initialize publication repository: %w", err)
 	}
 	branch, err := p.publicationBranch(ctx, git, request, authorization)
@@ -235,7 +239,7 @@ func (p *NativePublisher) Publish(ctx context.Context, options NativePublishOpti
 	if err := p.recheckPublication(ctx, request, authorization, old, previous); err != nil {
 		return nil, err
 	}
-	if err := git.publish(ctx, request.ExpectedBaseSHA, branch, old, head, unchanged); err != nil {
+	if err := git.Push(ctx, request.ExpectedBaseSHA, branch, old, head, unchanged); err != nil {
 		return nil, err
 	}
 	if err := p.recheckPublication(ctx, request, authorization, head, previous); err != nil {
@@ -255,7 +259,7 @@ func (p *NativePublisher) Publish(ctx context.Context, options NativePublishOpti
 		HeadRepository: p.repository, HeadRef: branch, ExpectedHead: head,
 		BaseRef: "main", ExpectedBase: request.ExpectedBaseSHA,
 		Actor: nativePublicationRobot, Marker: marker, PreviousMarker: previousMarker,
-		Title: title, Body: body, ExpectedFiles: paths, ReadyForReview: true,
+		Title: title, Body: body, ExpectedFiles: paths, ReadyForReview: true, RecordWorkflowRun: true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("publish replacement PR: %w", err)
@@ -271,7 +275,7 @@ func (p *NativePublisher) Publish(ctx context.Context, options NativePublishOpti
 	}
 	metadata, err := p.validateReplacement(final, false, false)
 	expected, decodeErr := nativePublicationMetadata(marker)
-	if err != nil || decodeErr != nil || final.GetHead().GetSHA() != head || final.GetTitle() != title || final.GetBody() != body || !reflect.DeepEqual(metadata, expected) {
+	if err != nil || decodeErr != nil || final.GetHead().GetSHA() != head || final.GetTitle() != title || final.GetBody() != receipt.ObservedBody || !reflect.DeepEqual(metadata, expected) {
 		return nil, fmt.Errorf("published replacement verification failed: %w", githublib.ErrIndeterminate)
 	}
 	return map[string]any{"number": receipt.Number, "head_sha": head, "group": authorization.group["group"], "reused": authorization.existing != nil, "unchanged": unchanged}, nil

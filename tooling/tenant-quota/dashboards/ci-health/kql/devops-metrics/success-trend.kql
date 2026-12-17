@@ -1,0 +1,11 @@
+// Merged-commit success vs raw success of DEV presubmit runs per period. A null rate (no runs) leaves a gap, never 0%.
+// The newest days are provisional: a run only becomes post-good when its PR merges (median 3 h after the last run, p90 19 h).
+_pgRuns
+| summarize N = count(), S = countif(not(runFailed)), PGN = countif(postGood), PGS = countif(postGood and not(runFailed)) by bucket
+| extend Series = pack_array(
+    pack("Series", "Merged-commit success", "k", PGS, "n", PGN),
+    pack("Series", "Raw success (DEV presubmit)", "k", S, "n", N))
+| mv-expand Series
+| extend SeriesName = tostring(Series.Series), k = todouble(Series.k), n = todouble(Series.n)
+| project ["Period start (UTC)"] = bucket, Series = SeriesName, ["Success rate (%)"] = iff(n > 0, round(100.0 * k / n, 2), real(null))
+| order by Series asc, ["Period start (UTC)"] asc

@@ -410,8 +410,9 @@ latest release. A pin with no official stable tag is reported as `unverifiable`.
 
 Without `--dry-run` it prepares one isolated candidate per outdated family: it
 rewrites the pin and its `# vX.Y.Z` comment, regenerates the compiled consumers
-with the pinned workflow compiler (`compile <stem> --strict`), runs `yamllint`,
-and proves scope, pin transitions, consumer coverage and official identity before
+with the pinned workflow compiler (`compile <stem> --strict`), and checks changed
+workflow YAML with `yamllint` and the repository-pinned `yamlfmt` on `PATH`. It
+proves scope, pin transitions, consumer coverage and official identity before
 committing. It leaves compiler-injected pins in unrelated generated workflows
 for the compiler upgrade workflow. The source checkout is never written.
 

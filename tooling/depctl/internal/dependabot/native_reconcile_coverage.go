@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/google/go-github/v69/github"
+
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 )
 
 // NativeActionAdmission proves immutable consumers before invoking shared admission policy.
@@ -137,7 +139,7 @@ func (p *NativePublisher) nativeActionClosure(ctx context.Context, request *Nati
 func (p *NativePublisher) nativeActionTreePaths(ctx context.Context, head string, wanted map[string]bool, cache map[string]map[string]*github.TreeEntry) (map[string]bool, error) {
 	found := make(map[string]bool, len(wanted))
 	for path := range wanted {
-		if !safeNativePath(path) {
+		if !policy.SafeRepositoryPath(path) {
 			return nil, nativeReject("unsafe immutable coverage path")
 		}
 		parts := strings.Split(path, "/")

@@ -34,6 +34,7 @@ import (
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/consumers"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/model"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 )
 
@@ -221,7 +222,7 @@ func (v *nativeCandidate) paths(ctx context.Context, base string) ([]string, err
 	}
 	set := map[string]bool{}
 	for _, name := range append(nativeCandidateNames(changed), untracked...) {
-		if !safeNativePath(name) {
+		if !policy.SafeRepositoryPath(name) {
 			return nil, fmt.Errorf("unsafe candidate path: %s", name)
 		}
 		set[name] = true
@@ -384,7 +385,7 @@ func (v *nativeCandidate) snapshot(ctx context.Context, base string, group map[s
 	}
 	changed := nativeCandidateNames(names)
 	for _, name := range changed {
-		if !safeNativePath(name) {
+		if !policy.SafeRepositoryPath(name) {
 			return "", nil, fmt.Errorf("unsafe candidate path: %s", name)
 		}
 	}
@@ -664,7 +665,7 @@ func (v *nativeCandidate) workspace(ctx context.Context, name string) ([]string,
 	}
 	var modules []string
 	for _, entry := range document.Use {
-		if !strings.HasPrefix(entry.DiskPath, "./") || !safeNativePath(strings.TrimPrefix(entry.DiskPath, "./")) {
+		if !strings.HasPrefix(entry.DiskPath, "./") || !policy.SafeRepositoryPath(strings.TrimPrefix(entry.DiskPath, "./")) {
 			return nil, errors.New("unsupported Go workspace module path")
 		}
 		directory := strings.TrimPrefix(entry.DiskPath, "./")
