@@ -36,6 +36,15 @@ Report it rather than investigating it, and let the security team decide.
 
 - File contents. An approved file can contain anything; a `command` key
   anywhere outside a configuration location reaches review unflagged.
+- Agent instruction prose: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and
+  `.github/copilot-instructions.md` at any path (this repository tracks
+  ~13, plus more in `vendor/`). These are a prompt-injection surface, not an
+  execution one, and they are first-class project documents that maintainers
+  edit routinely. The check covers *discovery surfaces* — locations where a
+  new committed file is the exception and agents load what they find — and
+  gating heavily-edited prose would add allowlist noise without verifying
+  anything (an entry records a path, not prose). Reviewer guidance, not this
+  gate, covers prose an agent reads and follows.
 - Most of `.github/` (CI configuration), `Makefile`, `pipeline.yaml`,
   `Dockerfile` — these are covered by human review guidance, not this check.
 - Approving a file is an assertion, not a proof: an allowlist entry records
