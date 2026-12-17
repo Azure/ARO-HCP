@@ -38,11 +38,14 @@ jobs:
         go-version-file: go.work
         check-latest: true
         cache: false
-    - name: Build depctl
+    - name: Build depctl and install the pinned YAML formatter
       run: |
-        mkdir -p "$RUNNER_TEMP/gh-aw/bin"
-        make -C tooling/depctl build BINARY="$RUNNER_TEMP/gh-aw/bin/depctl"
-        printf 'DEPCTL_BINARY=%s/gh-aw/bin/depctl\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+        bin="$RUNNER_TEMP/gh-aw/bin"
+        mkdir -p "$bin"
+        make -C tooling/depctl build BINARY="$bin/depctl"
+        make GOBIN="$bin" "$bin/yamlfmt"
+        printf '%s\n' "$bin" >> "$GITHUB_PATH"
+        printf 'DEPCTL_BINARY=%s/depctl\n' "$bin" >> "$GITHUB_ENV"
     - name: Install the repository-pinned workflow compiler
       env:
         GH_TOKEN: ${{ github.token }}
