@@ -79,7 +79,6 @@ func (b *Backend) newControllerContext(ctx context.Context) ControllerContext {
 		Clock:                                               b.clock,
 		AsyncOperationNotificationClient:                    http.DefaultClient,
 		OrphanedMRGCleanupConfig:                            b.options.OrphanedMRGCleanupConfig,
-		OperationMetricsConfig:                              b.options.OperationMetricsConfig,
 		BackendInformers:                                    backendInformers,
 		FleetInformers:                                      fleetInformers,
 		AzureResourcesInformers:                             azureResourcesInformers,

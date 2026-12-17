@@ -28,6 +28,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 )
 
@@ -54,7 +55,7 @@ func (s *stubSubscriptionLister) Get(_ context.Context, subscriptionID string) (
 }
 
 const (
-	testInternalAFEC = "Microsoft.Foo/Internal"
+	testInternalAFEC = metadataapi.FeatureExperimentalReleaseFeatures
 	testOtherAFEC    = "Microsoft.Foo/Other"
 )
 
@@ -75,11 +76,16 @@ var (
 	afterLeader     = testLeaderStart.Add(time.Minute)
 )
 
-func newTestLifecycleHandler(t *testing.T, subscriptions map[string]*coreapi.Subscription, afecFlags []string) (*operationLifecycleMetricsHandler, *prometheus.Registry) {
+// newTestLifecycleHandler defaults a nil subscriptions map to a cached customer
+// sub-1. Pass an empty map to test a subscription missing from the cache.
+func newTestLifecycleHandler(t *testing.T, subscriptions map[string]*coreapi.Subscription) (*operationLifecycleMetricsHandler, *prometheus.Registry) {
 	t.Helper()
 
+	if subscriptions == nil {
+		subscriptions = map[string]*coreapi.Subscription{"sub-1": subscriptionWithFeatures()}
+	}
 	reg := prometheus.NewRegistry()
-	handler, ok := NewOperationLifecycleMetricsHandler(reg, &stubSubscriptionLister{subscriptions: subscriptions}, afecFlags).(*operationLifecycleMetricsHandler)
+	handler, ok := NewOperationLifecycleMetricsHandler(reg, &stubSubscriptionLister{subscriptions: subscriptions}).(*operationLifecycleMetricsHandler)
 	require.True(t, ok)
 	handler.RecordRunStart(testLeaderStart)
 	return handler, reg
@@ -121,7 +127,7 @@ func durationSampleCount(t *testing.T, reg *prometheus.Registry, operationType, 
 }
 
 func TestOperationLifecycleMetricsHandler_ZeroInitializedSeries(t *testing.T) {
-	handler, _ := newTestLifecycleHandler(t, nil, nil)
+	handler, _ := newTestLifecycleHandler(t, nil)
 
 	// 11 known operations (cluster 5, nodepool 3, externalauth 3) times 2
 	// subscription types gives 22 started series, and times 3 terminal
@@ -145,7 +151,7 @@ func TestOperationLifecycleMetricsHandler_TerminalPhases(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.phase, func(t *testing.T) {
-			handler, reg := newTestLifecycleHandler(t, nil, nil)
+			handler, reg := newTestLifecycleHandler(t, nil)
 			op := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, tt.status, testClusterExternalID, afterLeader, afterLeader.Add(25*time.Minute))
 
 			handler.Sync(context.Background(), op)
@@ -162,7 +168,7 @@ func TestOperationLifecycleMetricsHandler_TerminalPhases(t *testing.T) {
 }
 
 func TestOperationLifecycleMetricsHandler_NonTerminalOnlyCountsStarted(t *testing.T) {
-	handler, reg := newTestLifecycleHandler(t, nil, nil)
+	handler, reg := newTestLifecycleHandler(t, nil)
 	op := newTestOperation(t, "op-1", coreapi.OperationRequestDelete, coreapi.ProvisioningStateDeleting, testClusterExternalID, afterLeader, afterLeader)
 
 	handler.Sync(context.Background(), op)
@@ -176,7 +182,7 @@ func TestOperationLifecycleMetricsHandler_NonTerminalOnlyCountsStarted(t *testin
 }
 
 func TestOperationLifecycleMetricsHandler_CountsOncePerOperation(t *testing.T) {
-	handler, reg := newTestLifecycleHandler(t, nil, nil)
+	handler, reg := newTestLifecycleHandler(t, nil)
 	op := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateProvisioning, testClusterExternalID, afterLeader, afterLeader)
 
 	handler.Sync(context.Background(), op)
@@ -193,7 +199,7 @@ func TestOperationLifecycleMetricsHandler_CountsOncePerOperation(t *testing.T) {
 }
 
 func TestOperationLifecycleMetricsHandler_SkipsWorkFromPreviousLeader(t *testing.T) {
-	handler, _ := newTestLifecycleHandler(t, nil, nil)
+	handler, _ := newTestLifecycleHandler(t, nil)
 	beforeLeader := testLeaderStart.Add(-time.Hour)
 
 	finishedEarlier := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateSucceeded, testClusterExternalID, beforeLeader, beforeLeader.Add(30*time.Minute))
@@ -209,7 +215,7 @@ func TestOperationLifecycleMetricsHandler_SkipsWorkFromPreviousLeader(t *testing
 }
 
 func TestOperationLifecycleMetricsHandler_SkipsMissingIDs(t *testing.T) {
-	handler, _ := newTestLifecycleHandler(t, nil, nil)
+	handler, _ := newTestLifecycleHandler(t, nil)
 
 	noExternalID := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateSucceeded, "", afterLeader, afterLeader)
 	handler.Sync(context.Background(), noExternalID)
@@ -231,7 +237,7 @@ func TestOperationLifecycleMetricsHandler_SkipsMissingIDs(t *testing.T) {
 }
 
 func TestOperationLifecycleMetricsHandler_ZeroStartTimeSkipsHistogram(t *testing.T) {
-	handler, reg := newTestLifecycleHandler(t, nil, nil)
+	handler, reg := newTestLifecycleHandler(t, nil)
 	op := newTestOperation(t, "op-1", coreapi.OperationRequestUpdate, coreapi.ProvisioningStateSucceeded, testClusterExternalID, time.Time{}, afterLeader)
 
 	handler.Sync(context.Background(), op)
@@ -244,34 +250,30 @@ func TestOperationLifecycleMetricsHandler_ZeroStartTimeSkipsHistogram(t *testing
 
 func TestOperationLifecycleMetricsHandler_SubscriptionType(t *testing.T) {
 	subscriptions := map[string]*coreapi.Subscription{
-		"sub-lowercase":    subscriptionWithFeatures(feature("microsoft.foo/internal", "Registered")),
-		"sub-second-flag":  subscriptionWithFeatures(feature("Microsoft.Bar/Test", "Registered")),
+		"sub-internal":     internalSubscription(),
+		"sub-mixedcase":    subscriptionWithFeatures(feature("Microsoft.RedHatOpenShift/ExperimentalReleaseFeatures", "Registered")),
 		"sub-other-afec":   subscriptionWithFeatures(feature(testOtherAFEC, "Registered")),
 		"sub-unregistered": subscriptionWithFeatures(feature(testInternalAFEC, "Unregistered")),
 		"sub-nofeatures":   subscriptionWithFeatures(),
 		"sub-nilprops":     {},
 	}
-	afecFlags := []string{"Microsoft.Bar/Test", " " + testInternalAFEC + " ", ""}
 
 	tests := []struct {
 		subscriptionID string
-		afecFlags      []string
 		expected       string
 		expectedKnown  bool
 	}{
-		{"sub-lowercase", afecFlags, "internal", true},
-		{"sub-second-flag", afecFlags, "internal", true},
-		{"sub-other-afec", afecFlags, "customer", true},
-		{"sub-unregistered", afecFlags, "customer", true},
-		{"sub-nofeatures", afecFlags, "customer", true},
-		{"sub-nilprops", afecFlags, "customer", true},
-		{"sub-missing", afecFlags, "customer", false},
-		{"sub-lowercase", nil, "customer", true},
-		{"sub-missing", nil, "customer", true},
+		{"sub-internal", "internal", true},
+		{"sub-mixedcase", "internal", true},
+		{"sub-other-afec", "customer", true},
+		{"sub-unregistered", "customer", true},
+		{"sub-nofeatures", "customer", true},
+		{"sub-nilprops", "customer", true},
+		{"sub-missing", "customer", false},
 	}
 	for _, tt := range tests {
-		t.Run(tt.subscriptionID+"/"+tt.expected, func(t *testing.T) {
-			handler, _ := newTestLifecycleHandler(t, subscriptions, tt.afecFlags)
+		t.Run(tt.subscriptionID, func(t *testing.T) {
+			handler, _ := newTestLifecycleHandler(t, subscriptions)
 			label, known := handler.subscriptionTypeMetricLabel(context.Background(), tt.subscriptionID)
 			require.Equal(t, tt.expected, label)
 			require.Equal(t, tt.expectedKnown, known)
@@ -281,7 +283,7 @@ func TestOperationLifecycleMetricsHandler_SubscriptionType(t *testing.T) {
 
 func TestOperationLifecycleMetricsHandler_DefersUntilSubscriptionCached(t *testing.T) {
 	subscriptions := map[string]*coreapi.Subscription{}
-	handler, _ := newTestLifecycleHandler(t, subscriptions, []string{testInternalAFEC})
+	handler, _ := newTestLifecycleHandler(t, subscriptions)
 
 	accepted := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateAccepted, testClusterExternalID, afterLeader, afterLeader)
 	handler.Sync(context.Background(), accepted)
@@ -295,7 +297,7 @@ func TestOperationLifecycleMetricsHandler_DefersUntilSubscriptionCached(t *testi
 }
 
 func TestOperationLifecycleMetricsHandler_TerminalFallsBackWhenSubscriptionMissing(t *testing.T) {
-	handler, _ := newTestLifecycleHandler(t, nil, []string{testInternalAFEC})
+	handler, _ := newTestLifecycleHandler(t, map[string]*coreapi.Subscription{})
 	op := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateFailed, testClusterExternalID, afterLeader, afterLeader.Add(time.Minute))
 
 	handler.Sync(context.Background(), op)
@@ -327,7 +329,7 @@ func TestOperationLifecycleMetricsHandler_SubscriptionTypeFixedAtStart(t *testin
 			subscriptions := map[string]*coreapi.Subscription{
 				"sub-1": internalSubscription(),
 			}
-			handler, reg := newTestLifecycleHandler(t, subscriptions, []string{testInternalAFEC})
+			handler, reg := newTestLifecycleHandler(t, subscriptions)
 
 			accepted := newTestOperation(t, "op-1", coreapi.OperationRequestCreate, coreapi.ProvisioningStateAccepted, testClusterExternalID, afterLeader, afterLeader)
 			handler.Sync(context.Background(), accepted)
@@ -349,7 +351,7 @@ func TestOperationLifecycleMetricsHandler_SubscriptionTypeFixedAtStart(t *testin
 func TestOperationLifecycleMetricsHandler_LabelsAreLowercase(t *testing.T) {
 	handler, reg := newTestLifecycleHandler(t, map[string]*coreapi.Subscription{
 		"SUB-1": internalSubscription(),
-	}, []string{testInternalAFEC})
+	})
 	op := newTestOperation(t, "op-1", coreapi.OperationRequestSystemAdminCredentialRevocation, coreapi.ProvisioningStateSucceeded,
 		"/subscriptions/SUB-1/resourceGroups/RG/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/Cluster-1", afterLeader, afterLeader.Add(time.Minute))
 
@@ -373,7 +375,7 @@ func TestOperationLifecycleControllerSyncResource_DeleteClearsKeys(t *testing.T)
 	indexer := cache.NewIndexer(resourceIDStoreKeyForObject, cache.Indexers{})
 	require.NoError(t, indexer.Add(op))
 
-	handler, _ := newTestLifecycleHandler(t, nil, nil)
+	handler, _ := newTestLifecycleHandler(t, nil)
 	controller := &Controller[*coreapi.Operation]{
 		name:    OperationLifecycleMetricsControllerName,
 		indexer: indexer,
@@ -395,7 +397,7 @@ func TestOperationLifecycleControllerSyncResource_DeleteClearsKeys(t *testing.T)
 }
 
 func TestController_RunRecordsRunStartBeforeWorkers(t *testing.T) {
-	handler, _ := newTestLifecycleHandler(t, nil, nil)
+	handler, _ := newTestLifecycleHandler(t, nil)
 	handler.runStart = time.Time{}
 	c := &Controller[*coreapi.Operation]{
 		name:    OperationLifecycleMetricsControllerName,
@@ -411,7 +413,7 @@ func TestController_RunRecordsRunStartBeforeWorkers(t *testing.T) {
 }
 
 func TestOperationLifecycleMetricsHandler_CountsTerminalWithCutoffBeforeLeader(t *testing.T) {
-	handler, _ := newTestLifecycleHandler(t, nil, nil)
+	handler, _ := newTestLifecycleHandler(t, nil)
 	cutoff := testLeaderStart.Add(-time.Minute)
 
 	op := newTestOperation(t, "op-1", coreapi.OperationRequestDelete, coreapi.ProvisioningStateSucceeded, testClusterExternalID, afterLeader, cutoff)

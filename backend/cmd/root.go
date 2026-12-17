@@ -78,7 +78,6 @@ type BackendRootCmdFlags struct {
 	OrphanedMRGCleanupTargetSubscriptionAFECFlags                                                 string
 	OrphanedMRGCleanupExcludedSubscriptionAFECFlags                                               []string
 	OrphanedMRGCleanupRunningMode                                                                 string
-	InternalSubscriptionAFECFlags                                                                 []string
 }
 
 func (f *BackendRootCmdFlags) AddFlags(cmd *cobra.Command) {
@@ -257,9 +256,6 @@ func (f *BackendRootCmdFlags) AddFlags(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.OrphanedMRGCleanupRunningMode, "orphaned-mrg-cleanup-running-mode", f.OrphanedMRGCleanupRunningMode,
 		"Running mode for orphaned MRG cleanup: 'delete' to actually delete, 'dry-run' for read-only mode.")
 	cmd.MarkFlagsMutuallyExclusive("orphaned-mrg-cleanup-target-subscription-afec-flags", "orphaned-mrg-cleanup-excluded-subscription-afec-flags")
-
-	cmd.Flags().StringSliceVar(&f.InternalSubscriptionAFECFlags, "internal-subscription-afec-flags", f.InternalSubscriptionAFECFlags,
-		"AFEC flags that mark a subscription as internal for operation metrics when any is Registered, matched case-insensitively (comma-separated or repeated)")
 
 }
 
@@ -566,9 +562,6 @@ func (f *BackendRootCmdFlags) ToBackendOptions(ctx context.Context, cmd *cobra.C
 		ExcludedSubscriptionAFECFlags: f.OrphanedMRGCleanupExcludedSubscriptionAFECFlags,
 		RunningMode:                   f.OrphanedMRGCleanupRunningMode,
 	}
-	operationMetricsConfig := &controllerconfig.OperationMetricsConfig{
-		InternalSubscriptionAFECFlags: f.InternalSubscriptionAFECFlags,
-	}
 	storageControllerContext := app.ControllerContext{
 		HasRealFPA:               !f.InsecureIgnoreUserAzureManagedIdentitiesThatNeedManagedIdentitiesDataplaneAvailableAndUseMock,
 		OrphanedMRGCleanupConfig: orphanedMRGCleanupConfig,
@@ -639,7 +632,6 @@ func (f *BackendRootCmdFlags) ToBackendOptions(ctx context.Context, cmd *cobra.C
 		MetricsRegisterer:                          legacyregistry.Registerer(),
 		MetricsGatherer:                            legacyregistry.DefaultGatherer,
 		OrphanedMRGCleanupConfig:                   orphanedMRGCleanupConfig,
-		OperationMetricsConfig:                     operationMetricsConfig,
 		ClusterOIDCIssuerBaseURL:                   azureConfig.AzureRuntimeConfig.DataPlaneIdentitiesOIDCConfiguration.OIDCIssuerBaseURL,
 		OCPImagesACRHostname:                       azureConfig.AzureRuntimeConfig.OCPImagesACR.Hostname,
 		InsecureARMPermissionsManagerClientBuilder: insecureARMPermissionsManagerClientBuilder,

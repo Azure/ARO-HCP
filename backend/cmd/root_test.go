@@ -252,25 +252,6 @@ func TestExcludedSubscriptionAFECFlagsParseAtCLI(t *testing.T) {
 	}
 }
 
-func TestInternalSubscriptionAFECFlagsParseAtCLI(t *testing.T) {
-	f := validBaseFlags()
-	cmd := &cobra.Command{}
-	f.AddFlags(cmd)
-
-	err := cmd.Flags().Set("internal-subscription-afec-flags", "Microsoft.Foo/Internal,Microsoft.Bar/Test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.validate(); err != nil {
-		t.Fatal(err)
-	}
-
-	want := []string{"Microsoft.Foo/Internal", "Microsoft.Bar/Test"}
-	if !slices.Equal(f.InternalSubscriptionAFECFlags, want) {
-		t.Fatalf("internal subscription AFEC flags = %v, want %v", f.InternalSubscriptionAFECFlags, want)
-	}
-}
-
 func TestValidateOrphanedMRGCleanupRunningMode(t *testing.T) {
 	// Valid modes
 	for _, mode := range []string{"delete", "dry-run"} {

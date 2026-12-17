@@ -84,7 +84,6 @@ type ControllerContext struct {
 	AsyncOperationNotificationClient                    *http.Client
 
 	OrphanedMRGCleanupConfig *OrphanedMRGCleanupConfig
-	OperationMetricsConfig   *OperationMetricsConfig
 	OCPImagesACRHostname     string
 
 	BackendInformers                                 coreinformers.BackendInformers

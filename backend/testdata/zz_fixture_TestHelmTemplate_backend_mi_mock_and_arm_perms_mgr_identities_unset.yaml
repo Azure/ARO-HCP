@@ -185,8 +185,6 @@ spec:
         - "--exit-on-panic=true"
         - "--log-verbosity=4"
         - "--orphaned-mrg-cleanup-running-mode=dry-run"
-        - "--internal-subscription-afec-flags"
-        - "Microsoft.RedHatOpenShift/ExperimentalReleaseFeatures"
         - "--azure-cluster-scoped-identities-role-set-name"
         - "dev"
         env:

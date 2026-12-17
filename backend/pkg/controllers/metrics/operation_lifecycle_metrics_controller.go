@@ -21,6 +21,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
@@ -103,8 +104,7 @@ type operationLifecycleMetricsHandler struct {
 	// clock with the frontend's StartTime and the writer's LastTransitionTime,
 	// so an operation within the clock skew of a leader handoff can be skipped
 	// or counted by both leaders.
-	runStart                      time.Time
-	internalSubscriptionAFECFlags []string
+	runStart time.Time
 
 	// Keyed by cosmos doc key, the same key Delete receives. Not guarded by
 	// a mutex because Sync and Delete both run on the controller's single
@@ -122,20 +122,7 @@ type operationLifecycleMetricsHandler struct {
 func NewOperationLifecycleMetricsHandler(
 	r prometheus.Registerer,
 	subscriptionLister corelisters.SubscriptionLister,
-	internalSubscriptionAFECFlags []string,
 ) Handler[*coreapi.Operation] {
-	afecFlags := make([]string, 0, len(internalSubscriptionAFECFlags))
-	for _, flag := range internalSubscriptionAFECFlags {
-		flag = strings.TrimSpace(flag)
-		if len(flag) > 0 {
-			afecFlags = append(afecFlags, flag)
-		}
-	}
-	utils.DefaultLogger().Info("configured internal subscription AFEC flags for operation metrics",
-		"controller_name", OperationLifecycleMetricsControllerName,
-		"internal_subscription_afec_flags", afecFlags,
-		"dropped_empty_afec_flags", len(internalSubscriptionAFECFlags)-len(afecFlags))
-
 	h := &operationLifecycleMetricsHandler{
 		total: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "backend_resource_operation_total",
@@ -150,10 +137,9 @@ func NewOperationLifecycleMetricsHandler(
 			Name: "backend_resource_operation_started_total",
 			Help: "Number of operations started, counted by the current leader for operations that started after it took over. Operations in flight across a leadership change appear in the terminal counters without a matching start.",
 		}, operationLifecycleStartedLabelNames),
-		subscriptionLister:            subscriptionLister,
-		internalSubscriptionAFECFlags: afecFlags,
-		countedKeys:                   make(map[string]struct{}, 2000),
-		startedKeys:                   make(map[string]string, 2000),
+		subscriptionLister: subscriptionLister,
+		countedKeys:        make(map[string]struct{}, 2000),
+		startedKeys:        make(map[string]string, 2000),
 	}
 
 	for resourceType, requests := range operationLifecycleKnownOperations {
@@ -265,22 +251,21 @@ func (h *operationLifecycleMetricsHandler) Delete(key string) {
 	delete(h.startedKeys, key)
 }
 
-// subscriptionTypeMetricLabel returns internal when the subscription has any of
-// the configured AFEC flags in the Registered state, and customer otherwise.
+// subscriptionTypeMetricLabel returns internal when the subscription has the
+// ExperimentalReleaseFeatures AFEC in the Registered state, and customer
+// otherwise.
 // The second return value is false when the subscription is not in the cache,
 // in which case the label falls back to customer.
 func (h *operationLifecycleMetricsHandler) subscriptionTypeMetricLabel(ctx context.Context, subscriptionID string) (string, bool) {
-	if len(h.internalSubscriptionAFECFlags) == 0 || h.subscriptionLister == nil {
+	if h.subscriptionLister == nil {
 		return subscriptionTypeCustomer, true
 	}
 	subscription, err := h.subscriptionLister.Get(ctx, subscriptionID)
 	if err != nil || subscription == nil {
 		return subscriptionTypeCustomer, false
 	}
-	for _, flag := range h.internalSubscriptionAFECFlags {
-		if subscription.HasRegisteredFeature(flag) {
-			return subscriptionTypeInternal, true
-		}
+	if subscription.HasRegisteredFeature(metadataapi.FeatureExperimentalReleaseFeatures) {
+		return subscriptionTypeInternal, true
 	}
 	return subscriptionTypeCustomer, true
 }

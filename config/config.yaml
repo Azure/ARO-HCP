@@ -948,7 +948,6 @@ defaults:
     logVerbosity: 4
     orphanedMRGCleanupTargetSubscriptionAFECFlags: ""
     orphanedMRGCleanupExcludedSubscriptionAFECFlags: ""
-    internalSubscriptionAFECFlags: "Microsoft.RedHatOpenShift/ExperimentalReleaseFeatures"
     clusterScopedIdentitiesConfig:
       roleSetName: "public"
   # Fleet

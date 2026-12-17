@@ -41,14 +41,10 @@ func registerOperationLifecycleMetricsController() controllerconfig.ControllerRe
 
 func instantiateOperationLifecycleMetricsController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
 	_, subscriptionLister := controllerContext.BackendInformers.Subscriptions()
-	var internalSubscriptionAFECFlags []string
-	if controllerContext.OperationMetricsConfig != nil {
-		internalSubscriptionAFECFlags = controllerContext.OperationMetricsConfig.InternalSubscriptionAFECFlags
-	}
 	return NewController(
 		OperationLifecycleMetricsControllerName,
 		controllerContext.BackendInformers.AllOperations(),
-		NewOperationLifecycleMetricsHandler(controllerContext.MetricsRegisterer, subscriptionLister, internalSubscriptionAFECFlags)), nil
+		NewOperationLifecycleMetricsHandler(controllerContext.MetricsRegisterer, subscriptionLister)), nil
 }
 
 func registerClusterMetricsController() controllerconfig.ControllerRegistration {
