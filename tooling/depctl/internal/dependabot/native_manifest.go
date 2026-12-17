@@ -64,7 +64,7 @@ func nativeLockPath(filename string) bool {
 
 var nativeGoEntry = regexp.MustCompile(`^(?:require\s+)?([A-Za-z0-9._~+/-]+)\s+(v[0-9][A-Za-z0-9.+_-]*)$`)
 var nativeGoBlock = regexp.MustCompile(`^(require|replace|exclude|retract|godebug)\s*\($`)
-var nativeActionLine = regexp.MustCompile(`^(\s*(?:-\s*)?uses:\s*['"]?)([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@([A-Za-z0-9_.-]+)(['"]?\s*(?:#.*)?)$`)
+var nativeActionLine = regexp.MustCompile(`^(\s*(?:-\s*)?uses:\s*['"]?)([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@([A-Za-z0-9_./-]+)(['"]?\s*(?:#.*)?)$`)
 var nativeGoRequireBlock = regexp.MustCompile(`^require\s*\($`)
 var nativeGoMaskedEntry = regexp.MustCompile(`^(?:require\s+)?[A-Za-z0-9._~+/-]+\s+v[0-9][A-Za-z0-9.+_-]*(?:\s*//.*)?$`)
 var nativeCompilerHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
