@@ -32,22 +32,22 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge/ghapi"
 )
 
-type rawNativeActionsUpgradeOptions struct {
+type rawActionsUpgradeOptions struct {
 	repository, root, workDir, compiler, input, output string
 	families, exclude                                  []string
 	dryRun, publish                                    bool
 }
 
-type validatedNativeActionsUpgradeOptions struct {
+type validatedActionsUpgradeOptions struct {
 	repository, root, workDir, compiler, input, output string
 	families, exclude                                  []string
 	dryRun, publish                                    bool
 }
 
-type nativeActionsUpgradeOptions struct {
-	config     dependabot.NativeActionsUpgradeOptions
+type actionsUpgradeOptions struct {
+	config     dependabot.ActionsUpgradeOptions
 	read       dependabot.NativeReadFunc
-	publish    func(context.Context, *dependabot.NativeActionsUpgradeRecord) error
+	publish    func(context.Context, *dependabot.ActionsUpgradeRecord) error
 	report     actionsUpgradeReport
 	outputPath string
 	output     io.Writer
@@ -56,16 +56,16 @@ type nativeActionsUpgradeOptions struct {
 const actionsUpgradeKind = "actions-upgrade"
 
 type actionsUpgradeReport struct {
-	SchemaVersion string                                  `json:"schemaVersion"`
-	Kind          string                                  `json:"kind"`
-	Repository    string                                  `json:"repository"`
-	Base          string                                  `json:"base"`
-	Records       []dependabot.NativeActionsUpgradeRecord `json:"records"`
+	SchemaVersion string                            `json:"schemaVersion"`
+	Kind          string                            `json:"kind"`
+	Repository    string                            `json:"repository"`
+	Base          string                            `json:"base"`
+	Records       []dependabot.ActionsUpgradeRecord `json:"records"`
 }
 
 // Builds the deterministic Actions pin upgrade command.
-func newNativeActionsUpgradeCommand() *cobra.Command {
-	var options rawNativeActionsUpgradeOptions
+func newActionsUpgradeCommand() *cobra.Command {
+	var options rawActionsUpgradeOptions
 	command := &cobra.Command{
 		Use:   "upgrade-actions",
 		Short: "Resolve, prepare and publish the latest stable Actions pins",
@@ -96,7 +96,7 @@ func newNativeActionsUpgradeCommand() *cobra.Command {
 }
 
 // Validate rejects incomplete input before credentials, worktrees or consumers.
-func (o rawNativeActionsUpgradeOptions) Validate() (*validatedNativeActionsUpgradeOptions, error) {
+func (o rawActionsUpgradeOptions) Validate() (*validatedActionsUpgradeOptions, error) {
 	if !nativeRequestRepositoryPattern.MatchString(o.repository) {
 		return nil, cli.Invalid(errors.New("--repository OWNER/REPO is required"))
 	}
@@ -117,7 +117,7 @@ func (o rawNativeActionsUpgradeOptions) Validate() (*validatedNativeActionsUpgra
 		if o.input == "" {
 			return nil, cli.Invalid(errors.New("--publish requires --input"))
 		}
-		return &validatedNativeActionsUpgradeOptions{repository: o.repository, input: o.input, output: o.output, publish: true}, nil
+		return &validatedActionsUpgradeOptions{repository: o.repository, input: o.input, output: o.output, publish: true}, nil
 	}
 	if o.input != "" {
 		return nil, cli.Invalid(errors.New("--input requires --publish"))
@@ -126,7 +126,7 @@ func (o rawNativeActionsUpgradeOptions) Validate() (*validatedNativeActionsUpgra
 	if err != nil {
 		return nil, cli.Invalid(fmt.Errorf("resolve repository root: %w", err))
 	}
-	validated := &validatedNativeActionsUpgradeOptions{repository: o.repository, root: root, output: o.output, families: o.families, exclude: o.exclude, dryRun: o.dryRun}
+	validated := &validatedActionsUpgradeOptions{repository: o.repository, root: root, output: o.output, families: o.families, exclude: o.exclude, dryRun: o.dryRun}
 	if o.dryRun {
 		return validated, nil
 	}
@@ -150,9 +150,9 @@ func (o rawNativeActionsUpgradeOptions) Validate() (*validatedNativeActionsUpgra
 }
 
 // Complete supplies the official read and, only when publishing, the writer clients.
-func (o *validatedNativeActionsUpgradeOptions) Complete(output io.Writer) (*nativeActionsUpgradeOptions, error) {
-	completed := &nativeActionsUpgradeOptions{
-		config: dependabot.NativeActionsUpgradeOptions{
+func (o *validatedActionsUpgradeOptions) Complete(output io.Writer) (*actionsUpgradeOptions, error) {
+	completed := &actionsUpgradeOptions{
+		config: dependabot.ActionsUpgradeOptions{
 			Repository: o.repository, Root: o.root, WorkDir: o.workDir,
 			Compiler: o.compiler, Families: o.families, Exclude: o.exclude, DryRun: o.dryRun,
 		},
@@ -184,19 +184,19 @@ func (o *validatedNativeActionsUpgradeOptions) Complete(output io.Writer) (*nati
 	if err != nil {
 		return nil, fmt.Errorf("complete Actions upgrade publisher: %w", err)
 	}
-	completed.publish = func(ctx context.Context, record *dependabot.NativeActionsUpgradeRecord) error {
-		return dependabot.NativePublishActionsUpgrade(ctx, publisher, record)
+	completed.publish = func(ctx context.Context, record *dependabot.ActionsUpgradeRecord) error {
+		return dependabot.PublishActionsUpgrade(ctx, publisher, record)
 	}
 	return completed, nil
 }
 
 // Run prepares candidates or publishes a prepared report, never both in one invocation.
-func (o *nativeActionsUpgradeOptions) Run(ctx context.Context) error {
+func (o *actionsUpgradeOptions) Run(ctx context.Context) error {
 	if o.publish != nil {
 		publishErr := publishActionsUpgrades(ctx, o.report.Records, o.publish)
 		return errors.Join(publishErr, cli.EmitRecord(o.output, o.outputPath, o.report))
 	}
-	records, err := dependabot.NativeActionsUpgrade(ctx, o.read, o.config)
+	records, err := dependabot.UpgradeActions(ctx, o.read, o.config)
 	if err != nil {
 		return err
 	}
@@ -205,7 +205,7 @@ func (o *nativeActionsUpgradeOptions) Run(ctx context.Context) error {
 }
 
 // Publishes in order and records which candidates were not attempted after an error.
-func publishActionsUpgrades(ctx context.Context, records []dependabot.NativeActionsUpgradeRecord, publish func(context.Context, *dependabot.NativeActionsUpgradeRecord) error) error {
+func publishActionsUpgrades(ctx context.Context, records []dependabot.ActionsUpgradeRecord, publish func(context.Context, *dependabot.ActionsUpgradeRecord) error) error {
 	var publishErr error
 	for index := range records {
 		record := &records[index]
@@ -213,12 +213,12 @@ func publishActionsUpgrades(ctx context.Context, records []dependabot.NativeActi
 			continue
 		}
 		if publishErr != nil {
-			record.Proposal = &dependabot.NativeActionsUpgradeProposal{Status: "not_attempted"}
+			record.Proposal = &dependabot.ActionsUpgradeProposal{Status: "not_attempted"}
 			continue
 		}
 		if err := publish(ctx, record); err != nil {
 			if record.Proposal == nil {
-				record.Proposal = &dependabot.NativeActionsUpgradeProposal{Status: "error"}
+				record.Proposal = &dependabot.ActionsUpgradeProposal{Status: "error"}
 			}
 			publishErr = fmt.Errorf("publish %s upgrade: %w", record.Family, err)
 		}
@@ -227,7 +227,7 @@ func publishActionsUpgrades(ctx context.Context, records []dependabot.NativeActi
 }
 
 // baseOf reports the single base revision of the sweep.
-func baseOf(records []dependabot.NativeActionsUpgradeRecord) string {
+func baseOf(records []dependabot.ActionsUpgradeRecord) string {
 	for _, record := range records {
 		if record.Base != "" {
 			return record.Base

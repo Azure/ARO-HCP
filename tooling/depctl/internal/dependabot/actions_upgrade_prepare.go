@@ -31,14 +31,14 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/workspace"
 )
 
-// NativeActionsUpgradeMarker names the marker that owns one family upgrade proposal.
-const NativeActionsUpgradeMarker = "actions-upgrade"
+// ActionsUpgradeMarker names the marker that owns one family upgrade proposal.
+const ActionsUpgradeMarker = "actions-upgrade"
 
-// NativeActionsUpgradeBranch prefixes branches created for upgrade proposals.
-const NativeActionsUpgradeBranch = "agentic-actions-upgrade-"
+// ActionsUpgradeBranch prefixes branches created for upgrade proposals.
+const ActionsUpgradeBranch = "agentic-actions-upgrade-"
 
 // Prepares a candidate worktree for an outdated family and proves its update before committing.
-func nativeActionsPrepare(ctx context.Context, read NativeReadFunc, repo *repository.Repo, base string, record NativeActionsUpgradeRecord, pins []nativeActionPin, latest nativeActionRelease, options NativeActionsUpgradeOptions) (NativeActionsUpgradeRecord, error) {
+func actionsPrepare(ctx context.Context, read NativeReadFunc, repo *repository.Repo, base string, record ActionsUpgradeRecord, pins []actionPin, latest actionRelease, options ActionsUpgradeOptions) (ActionsUpgradeRecord, error) {
 	family := record.Family
 	candidate, err := workspace.Prepare(ctx, repo, filepath.Join(options.WorkDir, strings.ReplaceAll(family, "/", "-")), base)
 	if err != nil {
@@ -50,18 +50,18 @@ func nativeActionsPrepare(ctx context.Context, read NativeReadFunc, repo *reposi
 			_ = candidate.Close(context.WithoutCancel(ctx), repo)
 		}
 	}()
-	sources, err := nativeActionWrite(candidate.Path(), pins, latest)
+	sources, err := actionWrite(candidate.Path(), pins, latest)
 	if err != nil {
 		return record, err
 	}
-	changed, err := nativeActionsGenerate(ctx, candidate, base, sources, options)
+	changed, err := actionsGenerate(ctx, candidate, base, sources, options)
 	if err != nil {
 		return record, err
 	}
-	if err := nativeActionsValidate(ctx, read, candidate, base, family, latest, changed); err != nil {
+	if err := actionsValidate(ctx, read, candidate, base, family, latest, changed); err != nil {
 		return record, err
 	}
-	if err := nativeActionsCommit(ctx, candidate.Root, family, latest, changed); err != nil {
+	if err := actionsCommit(ctx, candidate.Root, family, latest, changed); err != nil {
 		return record, err
 	}
 	head, err := candidate.Root.Head(ctx)
@@ -78,15 +78,15 @@ func nativeActionsPrepare(ctx context.Context, read NativeReadFunc, repo *reposi
 	record.Base = base
 	record.Head = head
 	record.Patch = fmt.Sprintf("%x", sha256.Sum256(patch))
-	record.Branch = NativeActionsUpgradeBranch + strings.ReplaceAll(family, "/", "-") + "-" + latest.Tag + "-" + base[:12]
+	record.Branch = ActionsUpgradeBranch + strings.ReplaceAll(family, "/", "-") + "-" + latest.Tag + "-" + base[:12]
 	record.Title = "chore(actions): bump " + family + " to " + latest.Tag
-	record.Body = nativeActionsUpgradeBody(family, nativeActionRelease{Tag: record.Current, SHA: record.CurrentSHA}, latest) + "\n\n" + nativeActionsUpgradeMarkerLine(family)
+	record.Body = actionsUpgradeBody(family, actionRelease{Tag: record.Current, SHA: record.CurrentSHA}, latest) + "\n\n" + actionsUpgradeMarkerLine(family)
 	record.Candidate = candidate.Path()
 	return record, nil
 }
 
 // Native action abandonment removes candidates prepared before a later family failed.
-func nativeActionsAbandon(ctx context.Context, repo *repository.Repo, records []NativeActionsUpgradeRecord) error {
+func actionsAbandon(ctx context.Context, repo *repository.Repo, records []ActionsUpgradeRecord) error {
 	failures := []string{}
 	for _, record := range records {
 		if record.Candidate == "" {
@@ -106,8 +106,8 @@ func nativeActionsAbandon(ctx context.Context, repo *repository.Repo, records []
 }
 
 // Native action rewrite pins every consumer of one family to the selected release.
-func nativeActionWrite(root string, pins []nativeActionPin, latest nativeActionRelease) ([]string, error) {
-	byManifest := map[string][]nativeActionPin{}
+func actionWrite(root string, pins []actionPin, latest actionRelease) ([]string, error) {
+	byManifest := map[string][]actionPin{}
 	for _, pin := range pins {
 		byManifest[pin.Manifest] = append(byManifest[pin.Manifest], pin)
 	}
@@ -125,7 +125,7 @@ func nativeActionWrite(root string, pins []nativeActionPin, latest nativeActionR
 		if err != nil {
 			return nil, err
 		}
-		updated, err := nativeActionRewrite(string(content), name, byManifest[name], latest)
+		updated, err := actionRewrite(string(content), name, byManifest[name], latest)
 		if err != nil {
 			return nil, err
 		}
@@ -137,7 +137,7 @@ func nativeActionWrite(root string, pins []nativeActionPin, latest nativeActionR
 }
 
 // Native action rewrite changes only the pin and its descriptive version comment.
-func nativeActionRewrite(text, filename string, pins []nativeActionPin, latest nativeActionRelease) (string, error) {
+func actionRewrite(text, filename string, pins []actionPin, latest actionRelease) (string, error) {
 	lines := nativeLines(text)
 	for _, pin := range pins {
 		if pin.Line < 0 || pin.Line >= len(lines) {
@@ -157,7 +157,7 @@ func nativeActionRewrite(text, filename string, pins []nativeActionPin, latest n
 		}
 		updated := strings.Replace(line, "@"+pin.Pin, "@"+next, 1)
 		if strings.Contains(line, "#") {
-			updated = nativeActionReleaseComment(updated, latest.Tag)
+			updated = actionReleaseComment(updated, latest.Tag)
 		} else if !strings.HasSuffix(filename, ".md") {
 			updated = strings.TrimRight(updated, " \t") + "  # " + latest.Tag
 		}
@@ -171,7 +171,7 @@ func nativeActionRewrite(text, filename string, pins []nativeActionPin, latest n
 }
 
 // Native action version comments replace only the release annotation and keep the rest.
-func nativeActionReleaseComment(line, tag string) string {
+func actionReleaseComment(line, tag string) string {
 	head, comment, _ := strings.Cut(line, "#")
 	token, tail, _ := strings.Cut(strings.TrimSpace(comment), " ")
 	if !nativePublicationReleaseTag.MatchString(token) || !semver.IsStable(token) {
@@ -185,7 +185,7 @@ func nativeActionReleaseComment(line, tag string) string {
 }
 
 // Native action compiler resolves the trusted compiler outside any candidate worktree.
-func nativeActionsCompiler(value string) (string, error) {
+func actionsCompiler(value string) (string, error) {
 	if value == "" {
 		return "", nil
 	}
@@ -197,7 +197,7 @@ func nativeActionsCompiler(value string) (string, error) {
 }
 
 // Native action generation regenerates compiled consumers and lints every changed workflow.
-func nativeActionsGenerate(ctx context.Context, candidate *workspace.Candidate, base string, sources []string, options NativeActionsUpgradeOptions) ([]string, error) {
+func actionsGenerate(ctx context.Context, candidate *workspace.Candidate, base string, sources []string, options ActionsUpgradeOptions) ([]string, error) {
 	stems := []string{}
 	for _, name := range sources {
 		if strings.HasSuffix(name, ".md") {
@@ -234,7 +234,7 @@ func nativeActionsGenerate(ctx context.Context, candidate *workspace.Candidate, 
 }
 
 // Native action commit records the validated candidate revision.
-func nativeActionsCommit(ctx context.Context, repo *repository.Repo, family string, latest nativeActionRelease, changed []string) error {
+func actionsCommit(ctx context.Context, repo *repository.Repo, family string, latest actionRelease, changed []string) error {
 	if _, err := repo.NativeGit(ctx, nil, "", append([]string{"add", "-A", "--"}, changed...)...); err != nil {
 		return err
 	}
@@ -245,8 +245,8 @@ func nativeActionsCommit(ctx context.Context, repo *repository.Repo, family stri
 }
 
 // Native action validation proves scope, pin transitions, coverage and official identity.
-func nativeActionsValidate(ctx context.Context, read NativeReadFunc, candidate *workspace.Candidate, base, family string, latest nativeActionRelease, changed []string) error {
-	if err := nativeActionsScope(changed); err != nil {
+func actionsValidate(ctx context.Context, read NativeReadFunc, candidate *workspace.Candidate, base, family string, latest actionRelease, changed []string) error {
+	if err := actionsScope(changed); err != nil {
 		return err
 	}
 	intents := []map[string]any{}
@@ -298,7 +298,7 @@ func nativeActionsValidate(ctx context.Context, read NativeReadFunc, candidate *
 			return err
 		}
 	}
-	available, err := nativeActionAvailable(ctx, candidate.Root)
+	available, err := actionAvailable(ctx, candidate.Root)
 	if err != nil {
 		return err
 	}
@@ -310,7 +310,7 @@ func nativeActionsValidate(ctx context.Context, read NativeReadFunc, candidate *
 		return err
 	}
 	for _, name := range changed {
-		if err := nativeActionsSameRelease(reader, name, family, latest); err != nil {
+		if err := actionsSameRelease(reader, name, family, latest); err != nil {
 			return err
 		}
 	}
@@ -318,12 +318,12 @@ func nativeActionsValidate(ctx context.Context, read NativeReadFunc, candidate *
 }
 
 // Native action consumers must move every member of the family to the selected release.
-func nativeActionsSameRelease(reader func(string) (string, error), name, family string, latest nativeActionRelease) error {
+func actionsSameRelease(reader func(string) (string, error), name, family string, latest actionRelease) error {
 	text, err := reader(name)
 	if err != nil {
 		return err
 	}
-	for _, pin := range nativeActionPinsInText(name, text) {
+	for _, pin := range actionPinsInText(name, text) {
 		if pin.Family != family {
 			continue
 		}
@@ -336,7 +336,7 @@ func nativeActionsSameRelease(reader func(string) (string, error), name, family 
 }
 
 // Native action scope allows only editable workflows and the compiler actions lock.
-func nativeActionsScope(paths []string) error {
+func actionsScope(paths []string) error {
 	for _, name := range paths {
 		if name == ".github/aw/actions-lock.json" {
 			continue
@@ -350,7 +350,7 @@ func nativeActionsScope(paths []string) error {
 }
 
 // Native action availability set is the complete consumer tree of the candidate.
-func nativeActionAvailable(ctx context.Context, repo *repository.Repo) (map[string]bool, error) {
+func actionAvailable(ctx context.Context, repo *repository.Repo) (map[string]bool, error) {
 	listing, err := repo.NativeGit(ctx, nil, "", "ls-tree", "-r", "--name-only", "HEAD")
 	if err != nil {
 		return nil, err
@@ -365,18 +365,18 @@ func nativeActionAvailable(ctx context.Context, repo *repository.Repo) (map[stri
 }
 
 // Native action body describes the owned upgrade before its marker.
-func nativeActionsUpgradeBody(family string, current, latest nativeActionRelease) string {
+func actionsUpgradeBody(family string, current, latest actionRelease) string {
 	return "Bumps `" + family + "` to `" + latest.Tag + "` (`" + latest.SHA + "`).\n\n" +
 		"The oldest pin in this family is `" + current.Tag + "` (`" + current.SHA + "`)."
 }
 
 // Native action marker owns one family upgrade proposal.
-func nativeActionsUpgradeMarkerLine(family string) string {
-	return "<!-- " + NativeActionsUpgradeMarker + ":" + family + " -->"
+func actionsUpgradeMarkerLine(family string) string {
+	return "<!-- " + ActionsUpgradeMarker + ":" + family + " -->"
 }
 
 // Native actions command runs one fixed consumer outside the candidate code path.
-func nativeActionsCommand(ctx context.Context, directory string, argv ...string) error {
+func actionsCommand(ctx context.Context, directory string, argv ...string) error {
 	if len(argv) == 0 || argv[0] == "" {
 		return errors.New("empty Actions consumer command")
 	}

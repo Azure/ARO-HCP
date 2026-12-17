@@ -27,7 +27,7 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/dependabot"
 )
 
-func TestNativeActionsUpgradeValidate(t *testing.T) {
+func TestActionsUpgradeValidate(t *testing.T) {
 	root := t.TempDir()
 	compiler := filepath.Join(root, "compiler")
 	if err := os.WriteFile(compiler, []byte("#!/bin/sh\n"), 0o755); err != nil {
@@ -35,65 +35,65 @@ func TestNativeActionsUpgradeValidate(t *testing.T) {
 	}
 	for _, test := range []struct {
 		name    string
-		options rawNativeActionsUpgradeOptions
+		options rawActionsUpgradeOptions
 		want    string
 	}{
 		{
 			name:    "repository is required",
-			options: rawNativeActionsUpgradeOptions{},
+			options: rawActionsUpgradeOptions{},
 			want:    "--repository",
 		},
 		{
 			name:    "family must be a repository",
-			options: rawNativeActionsUpgradeOptions{repository: "Azure/ARO-HCP", families: []string{"checkout"}},
+			options: rawActionsUpgradeOptions{repository: "Azure/ARO-HCP", families: []string{"checkout"}},
 			want:    "--family",
 		},
 		{
 			name:    "dry run rejects publication",
-			options: rawNativeActionsUpgradeOptions{repository: "Azure/ARO-HCP", dryRun: true, publish: true},
+			options: rawActionsUpgradeOptions{repository: "Azure/ARO-HCP", dryRun: true, publish: true},
 			want:    "--publish",
 		},
 		{
 			name:    "publication requires a prepared report",
-			options: rawNativeActionsUpgradeOptions{repository: "Azure/ARO-HCP", publish: true},
+			options: rawActionsUpgradeOptions{repository: "Azure/ARO-HCP", publish: true},
 			want:    "--input",
 		},
 		{
 			name:    "prepared report requires publication",
-			options: rawNativeActionsUpgradeOptions{repository: "Azure/ARO-HCP", input: "prepared.json"},
+			options: rawActionsUpgradeOptions{repository: "Azure/ARO-HCP", input: "prepared.json"},
 			want:    "--publish",
 		},
 		{
 			name:    "publication rejects compiler options",
-			options: rawNativeActionsUpgradeOptions{repository: "Azure/ARO-HCP", publish: true, input: "prepared.json", compiler: compiler},
+			options: rawActionsUpgradeOptions{repository: "Azure/ARO-HCP", publish: true, input: "prepared.json", compiler: compiler},
 			want:    "preparation options",
 		},
 		{
 			name:    "publication accepts a report without preparation tools",
-			options: rawNativeActionsUpgradeOptions{repository: "Azure/ARO-HCP", publish: true, input: "prepared.json"},
+			options: rawActionsUpgradeOptions{repository: "Azure/ARO-HCP", publish: true, input: "prepared.json"},
 		},
 		{
 			name:    "upgrade requires a work directory",
-			options: rawNativeActionsUpgradeOptions{repository: "Azure/ARO-HCP", compiler: compiler},
+			options: rawActionsUpgradeOptions{repository: "Azure/ARO-HCP", compiler: compiler},
 			want:    "--work-dir",
 		},
 		{
 			name:    "upgrade requires a compiler",
-			options: rawNativeActionsUpgradeOptions{repository: "Azure/ARO-HCP", workDir: root},
+			options: rawActionsUpgradeOptions{repository: "Azure/ARO-HCP", workDir: root},
 			want:    "--compiler",
 		},
 		{
 			name:    "compiler must be executable",
-			options: rawNativeActionsUpgradeOptions{repository: "Azure/ARO-HCP", workDir: root, compiler: filepath.Join(root, "missing")},
+			options: rawActionsUpgradeOptions{repository: "Azure/ARO-HCP", workDir: root, compiler: filepath.Join(root, "missing")},
 			want:    "executable",
 		},
 		{
 			name:    "dry run resolves without consumers",
-			options: rawNativeActionsUpgradeOptions{repository: "Azure/ARO-HCP", root: root, dryRun: true},
+			options: rawActionsUpgradeOptions{repository: "Azure/ARO-HCP", root: root, dryRun: true},
 		},
 		{
 			name:    "upgrade accepts executable consumers",
-			options: rawNativeActionsUpgradeOptions{repository: "Azure/ARO-HCP", root: root, workDir: root, compiler: compiler},
+			options: rawActionsUpgradeOptions{repository: "Azure/ARO-HCP", root: root, workDir: root, compiler: compiler},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -108,15 +108,15 @@ func TestNativeActionsUpgradeValidate(t *testing.T) {
 	}
 }
 
-// TestNativeActionsUpgradeReportsPartialPublication checks the persisted report and returned error.
-func TestNativeActionsUpgradeReportsPartialPublication(t *testing.T) {
+// TestActionsUpgradeReportsPartialPublication checks the persisted report and returned error.
+func TestActionsUpgradeReportsPartialPublication(t *testing.T) {
 	t.Setenv("GH_TOKEN", "test-token")
 	root := t.TempDir()
 	input := filepath.Join(root, "prepared.json")
 	output := filepath.Join(root, "result.json")
 	report := actionsUpgradeReport{
 		SchemaVersion: "depctl/v1", Kind: actionsUpgradeKind, Repository: "Azure/ARO-HCP",
-		Records: []dependabot.NativeActionsUpgradeRecord{
+		Records: []dependabot.ActionsUpgradeRecord{
 			{Family: "actions/checkout", Status: "updated"},
 			{Family: "actions/setup-go", Status: "updated"},
 			{Family: "actions/setup-python", Status: "updated"},
@@ -126,7 +126,7 @@ func TestNativeActionsUpgradeReportsPartialPublication(t *testing.T) {
 	if err := cli.EmitRecord(io.Discard, input, report); err != nil {
 		t.Fatal(err)
 	}
-	raw := rawNativeActionsUpgradeOptions{repository: report.Repository, publish: true, input: input, output: output}
+	raw := rawActionsUpgradeOptions{repository: report.Repository, publish: true, input: input, output: output}
 	validated, err := raw.Validate()
 	if err != nil {
 		t.Fatal(err)
@@ -137,10 +137,10 @@ func TestNativeActionsUpgradeReportsPartialPublication(t *testing.T) {
 	}
 	publicationErr := errors.New("publication failed")
 	const url = "https://github.com/Azure/ARO-HCP/pull/42"
-	completed.publish = func(_ context.Context, record *dependabot.NativeActionsUpgradeRecord) error {
+	completed.publish = func(_ context.Context, record *dependabot.ActionsUpgradeRecord) error {
 		switch record.Family {
 		case "actions/checkout":
-			record.Proposal = &dependabot.NativeActionsUpgradeProposal{Status: "published", Number: 42, URL: url}
+			record.Proposal = &dependabot.ActionsUpgradeProposal{Status: "published", Number: 42, URL: url}
 			return nil
 		case "actions/setup-go":
 			return publicationErr
@@ -159,7 +159,7 @@ func TestNativeActionsUpgradeReportsPartialPublication(t *testing.T) {
 	if len(result.Records) != 4 {
 		t.Fatalf("expected four recorded families, got %+v", result.Records)
 	}
-	for index, want := range []*dependabot.NativeActionsUpgradeProposal{
+	for index, want := range []*dependabot.ActionsUpgradeProposal{
 		{Status: "published", Number: 42, URL: url}, {Status: "error"}, {Status: "not_attempted"}, nil,
 	} {
 		got := result.Records[index].Proposal

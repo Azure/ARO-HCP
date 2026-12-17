@@ -21,7 +21,7 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 )
 
-func TestNativeActionsSameCandidate(t *testing.T) {
+func TestActionsSameCandidate(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	f.write(".github/workflows/ci.yml", "name: candidate\n")
 	f.git(f.root, "add", ".github/workflows/ci.yml")
@@ -49,7 +49,7 @@ func TestNativeActionsSameCandidate(t *testing.T) {
 		{name: "same base with different files", remote: wrongFiles},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got, err := nativeActionsSameCandidate(t.Context(), git, test.remote, candidate)
+			got, err := actionsSameCandidate(t.Context(), git, test.remote, candidate)
 			if err != nil || got != test.want {
 				t.Fatalf("same candidate = %v, want %v, error = %v", got, test.want, err)
 			}

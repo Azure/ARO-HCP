@@ -24,29 +24,29 @@ import (
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
-// NativeActionsUpgradeProposal records one publication attempt.
-type NativeActionsUpgradeProposal struct {
+// ActionsUpgradeProposal records one publication attempt.
+type ActionsUpgradeProposal struct {
 	Number int    `json:"number,omitempty"`
 	URL    string `json:"url,omitempty"`
 	Status string `json:"status"`
 	Reason string `json:"reason,omitempty"`
 }
 
-// NativePublishActionsUpgrade publishes one prepared family upgrade through the shared proposal library.
-func NativePublishActionsUpgrade(ctx context.Context, publisher *NativePublisher, record *NativeActionsUpgradeRecord) error {
+// PublishActionsUpgrade publishes one prepared family upgrade through the shared proposal library.
+func PublishActionsUpgrade(ctx context.Context, publisher *NativePublisher, record *ActionsUpgradeRecord) error {
 	if record.Status != "updated" {
 		return nil
 	}
 	if publisher == nil || publisher.writer == nil || publisher.shared == nil {
 		return errors.New("actions upgrade publication requires an injected writer client")
 	}
-	marker := nativeActionsUpgradeMarkerLine(record.Family)
+	marker := actionsUpgradeMarkerLine(record.Family)
 	open, err := publisher.shared.OpenProposals(ctx, nativePublicationRobot, marker, "")
 	if err != nil {
 		return fmt.Errorf("read open Actions upgrade proposals: %w", err)
 	}
 	if len(open) != 0 {
-		record.Proposal = &NativeActionsUpgradeProposal{Status: "deferred", Reason: "an upgrade proposal for this family is already open", Number: open[0]}
+		record.Proposal = &ActionsUpgradeProposal{Status: "deferred", Reason: "an upgrade proposal for this family is already open", Number: open[0]}
 		return nil
 	}
 	git := nativePublicationGit{repo: &repository.Repo{Path: record.Candidate}, remote: "https://github.com/" + publisher.repository + ".git"}
@@ -55,7 +55,7 @@ func NativePublishActionsUpgrade(ctx context.Context, publisher *NativePublisher
 		return err
 	}
 	if main != record.Base {
-		record.Proposal = &NativeActionsUpgradeProposal{Status: "deferred", Reason: "main moved; rebuild against the new base"}
+		record.Proposal = &ActionsUpgradeProposal{Status: "deferred", Reason: "main moved; rebuild against the new base"}
 		return nil
 	}
 	old, err := git.remoteHead(ctx, record.Branch)
@@ -67,12 +67,12 @@ func NativePublishActionsUpgrade(ctx context.Context, publisher *NativePublisher
 		if err := git.fetch(ctx, record.Branch); err != nil {
 			return err
 		}
-		matches, err := nativeActionsSameCandidate(ctx, git, old, head)
+		matches, err := actionsSameCandidate(ctx, git, old, head)
 		if err != nil {
 			return err
 		}
 		if !matches {
-			record.Proposal = &NativeActionsUpgradeProposal{Status: "deferred", Reason: "upgrade branch exists with another candidate"}
+			record.Proposal = &ActionsUpgradeProposal{Status: "deferred", Reason: "upgrade branch exists with another candidate"}
 			return nil
 		}
 		head = old
@@ -80,7 +80,7 @@ func NativePublishActionsUpgrade(ctx context.Context, publisher *NativePublisher
 	if old == "" {
 		if err := git.publish(ctx, record.Base, record.Branch, "", record.Head, false); err != nil {
 			if errors.Is(err, errNativePublicationBaseMoved) {
-				record.Proposal = &NativeActionsUpgradeProposal{Status: "deferred", Reason: "main moved; rebuild against the new base"}
+				record.Proposal = &ActionsUpgradeProposal{Status: "deferred", Reason: "main moved; rebuild against the new base"}
 				return nil
 			}
 			return err
@@ -92,19 +92,19 @@ func NativePublishActionsUpgrade(ctx context.Context, publisher *NativePublisher
 		Marker: marker, Title: record.Title, Body: record.Body, ExpectedFiles: record.Files, ReadyForReview: true,
 	})
 	if err != nil {
-		record.Proposal = &NativeActionsUpgradeProposal{Status: "indeterminate"}
+		record.Proposal = &ActionsUpgradeProposal{Status: "indeterminate"}
 		return fmt.Errorf("publish Actions upgrade proposal: %w", err)
 	}
 	if receipt.Outcome != "observed" || receipt.Number == 0 {
-		record.Proposal = &NativeActionsUpgradeProposal{Status: "indeterminate"}
+		record.Proposal = &ActionsUpgradeProposal{Status: "indeterminate"}
 		return fmt.Errorf("actions upgrade proposal was not observed: %s", receipt.Outcome)
 	}
-	record.Proposal = &NativeActionsUpgradeProposal{Status: "published", Number: receipt.Number, URL: receipt.URL}
+	record.Proposal = &ActionsUpgradeProposal{Status: "published", Number: receipt.Number, URL: receipt.URL}
 	return nil
 }
 
 // Checks that a fetched upgrade branch contains the same tree and parent as the candidate.
-func nativeActionsSameCandidate(ctx context.Context, git nativePublicationGit, remote, head string) (bool, error) {
+func actionsSameCandidate(ctx context.Context, git nativePublicationGit, remote, head string) (bool, error) {
 	if remote == head {
 		return true, nil
 	}
