@@ -112,7 +112,7 @@ arobit:
       repository: geneva/distroless/mdsd
   watson:
     image:
-      digest: sha256:6df65cbe9451809392071671b69e17ba5018d619c96ea7a0b93297fe09538aed
+      digest: sha256:812628226608a277e1baded24119a3bd3848e9ad979aeabf9f4a0c8c83be70e3
       registry: mcr.microsoft.com
       repository: azure-watson/agent/azlinux3
     resources:
