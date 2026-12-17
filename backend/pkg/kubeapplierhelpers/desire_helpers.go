@@ -65,6 +65,14 @@ func NodePoolDesireParent(nodePoolName string) DesireParent {
 	}}
 }
 
+// ExternalAuthDesireParent returns a DesireParent that nests desires under the
+// named external auth.
+func ExternalAuthDesireParent(externalAuthName string) DesireParent {
+	return DesireParent{toParentResourceIDString: func(subscriptionID, resourceGroupName, clusterName string) string {
+		return coreapihelpers.ToExternalAuthResourceIDString(subscriptionID, resourceGroupName, clusterName, externalAuthName)
+	}}
+}
+
 // CredentialRequestDesireParent returns a DesireParent that nests desires under
 // the named SystemAdminCredentialRequest.
 func CredentialRequestDesireParent(credentialRequestName string) DesireParent {
@@ -88,7 +96,7 @@ func RevocationDesireParent(revocationName string) DesireParent {
 // DesireParent constructors.
 func (p DesireParent) parentResourceIDString(subscriptionID, resourceGroupName, clusterName string) (string, error) {
 	if p.toParentResourceIDString == nil {
-		return "", utils.TrackError(fmt.Errorf("uninitialized DesireParent: build it with one of the DesireParent constructors (ClusterDesireParent, NodePoolDesireParent, CredentialRequestDesireParent, RevocationDesireParent)"))
+		return "", utils.TrackError(fmt.Errorf("uninitialized DesireParent: build it with one of the DesireParent constructors (ClusterDesireParent, NodePoolDesireParent, ExternalAuthDesireParent, CredentialRequestDesireParent, RevocationDesireParent)"))
 	}
 	return p.toParentResourceIDString(subscriptionID, resourceGroupName, clusterName), nil
 }

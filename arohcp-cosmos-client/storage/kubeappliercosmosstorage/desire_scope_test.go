@@ -57,6 +57,12 @@ func TestParseDesireScope(t *testing.T) {
 			wantBuilderType: cosmosstorageutils.ClusterNestedResourceIDBuilder{},
 		},
 		{
+			name:            "external auth parent",
+			id:              mustParseResourceID("/subscriptions/sub/resourceGroups/rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster/externalAuths/ea"),
+			wantAncestry:    ClusterAncestry,
+			wantBuilderType: cosmosstorageutils.ClusterNestedResourceIDBuilder{},
+		},
+		{
 			name:            "credential request parent",
 			id:              mustParseResourceID("/subscriptions/sub/resourceGroups/rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster/systemAdminCredentialRequests/req"),
 			wantAncestry:    ClusterAncestry,
@@ -122,6 +128,12 @@ func TestDesireScopeConstructors(t *testing.T) {
 			name:         "NodePoolScope",
 			constructor:  func() (DesireScope, error) { return NodePoolScope("sub", "rg", "cluster", "np") },
 			wantType:     coreapi.NodePoolResourceType,
+			wantAncestry: ClusterAncestry,
+		},
+		{
+			name:         "ExternalAuthScope",
+			constructor:  func() (DesireScope, error) { return ExternalAuthScope("sub", "rg", "cluster", "ea") },
+			wantType:     coreapi.ExternalAuthResourceType,
 			wantAncestry: ClusterAncestry,
 		},
 		{
