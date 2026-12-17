@@ -100,6 +100,16 @@ func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target st
 			if pin == target {
 				continue
 			}
+			if allowNewerRelease(manifest, filename) {
+				newer, err := NewerRelease(ctx, read, Family(pkg), pin, target)
+				if err != nil {
+					return err
+				}
+				if newer {
+					references[pin] = true
+					continue
+				}
+			}
 			entry, ok := entries[pkg+"@"+pin].(map[string]any)
 			if !strings.HasSuffix(filename, ".md") || shaPattern.MatchString(pin) || !ok || len(entry) != 3 || entry["repo"] != pkg || entry["version"] != pin || entry["sha"] != target {
 				return policy.RejectEvidence("live Actions source tag lacks intended compiler lock resolution: " + filename)
@@ -165,4 +175,14 @@ func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target st
 		}
 	}
 	return nil
+}
+
+// allowNewerRelease limits the newer-pin rule to a single ordinary workflow file.
+// A compiler-managed source or compiled workflow repeats one pin across its
+// source, lock and executable forms, so accepting a different commit in one of
+// them would let the three disagree.
+func allowNewerRelease(manifest, filename string) bool {
+	return !strings.HasSuffix(manifest, ".md") &&
+		!strings.HasSuffix(manifest, ".lock.yml") &&
+		!strings.HasSuffix(filename, ".lock.yml")
 }

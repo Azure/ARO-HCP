@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/semver"
 )
 
 var releaseSHAVersion = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
@@ -96,3 +97,40 @@ func readTagPage(ctx context.Context, read ReadFunc, endpoint string, pages, ci 
 
 // IsReleaseTagsEndpoint reports whether the path is a bounded repository tag-list request.
 func IsReleaseTagsEndpoint(endpoint string) bool { return releaseEndpoint.MatchString(endpoint) }
+
+// NewerRelease reports whether live is a stable official release strictly newer
+// than target, both named by commit SHA. A different major line proves nothing,
+// because a backport published for an older major can carry a fix the newer line
+// lacks. An unknown commit proves nothing either.
+func NewerRelease(ctx context.Context, read ReadFunc, family, live, target string) (bool, error) {
+	if read == nil || !shaPattern.MatchString(live) || !shaPattern.MatchString(target) {
+		return false, nil
+	}
+	tags, err := actionTags(ctx, read, family)
+	if err != nil {
+		return false, err
+	}
+	liveTag, err := actionTagForSHA(tags, live)
+	if err != nil {
+		return false, nil
+	}
+	targetTag, err := actionTagForSHA(tags, target)
+	if err != nil {
+		return false, nil
+	}
+	if releaseMajor(liveTag) != releaseMajor(targetTag) {
+		return false, nil
+	}
+	order, err := semver.CompareStrings(targetTag, liveTag)
+	if err != nil {
+		return false, nil
+	}
+	return order < 0, nil
+}
+
+// releaseMajor returns the numeric major component of a release version.
+func releaseMajor(version string) string {
+	trimmed := strings.TrimPrefix(version, "v")
+	major, _, _ := strings.Cut(trimmed, ".")
+	return major
+}
