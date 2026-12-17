@@ -15,6 +15,7 @@
 package actions
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -70,12 +71,38 @@ func TestPrepareCompilerArtifact(t *testing.T) {
 			if prepared.Entries[artifactAction+"@v8.0.2"]["sha"] != latest || prepared.Entries["actions/checkout@v1.0.0"]["sha"] != "keep" || !prepared.Containers["keep"]["opaque"] {
 				t.Fatalf("wrong artifact SHA or unrelated data lost: %s", cache)
 			}
-			if err := VerifyCompilerArtifact(t.Context(), repo, latest); err == nil {
-				t.Fatal("verification accepted a stale generated pin")
+			verify := func() error { return VerifyCompilerArtifact(t.Context(), repo, latest, cache) }
+			var compacted bytes.Buffer
+			if err := json.Compact(&compacted, cache); err != nil {
+				t.Fatal(err)
+			}
+			f.write(cachePath, compacted.String())
+			f.git(f.root, "add", cachePath)
+			if err := verify(); err == nil || !strings.Contains(err.Error(), "compiler emitted download-artifact pin") {
+				t.Fatalf("want stale pin rejection, got %v", err)
 			}
 			f.write(manifest, "      - uses: actions/download-artifact@"+latest+"\n")
-			if err := VerifyCompilerArtifact(t.Context(), repo, latest); err != nil {
-				t.Fatalf("verification rejected the regenerated pin: %v", err)
+			f.git(f.root, "add", manifest)
+			if err := verify(); err != nil {
+				t.Fatalf("verification rejected an equivalent cache and current pin: %v", err)
+			}
+			const newLock = ".github/workflows/new.lock.yml"
+			f.write(newLock, "      - uses: actions/download-artifact@"+old+"\n")
+			f.git(f.root, "add", newLock)
+			f.write(newLock, "      - uses: actions/download-artifact@"+latest+"\n")
+			if err := verify(); err == nil || !strings.Contains(err.Error(), "compiler emitted download-artifact pin") {
+				t.Fatalf("want rejection of the newly staged stale lock, got %v", err)
+			}
+			f.git(f.root, "add", newLock)
+			delete(prepared.Entries, "actions/checkout@v1.0.0")
+			pruned, err := json.Marshal(map[string]any{"entries": prepared.Entries, "containers": prepared.Containers})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.write(cachePath, string(pruned))
+			f.git(f.root, "add", cachePath)
+			if err := verify(); err == nil || !strings.Contains(err.Error(), "staged compiler cache differs") {
+				t.Fatalf("want rejection of an unrelated cache entry removal, got %v", err)
 			}
 		})
 	}

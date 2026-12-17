@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"reflect"
 	"strings"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
@@ -27,6 +28,7 @@ import (
 )
 
 const artifactAction = "actions/download-artifact"
+const compilerCachePath = ".github/aw/actions-lock.json"
 
 // PrepareCompilerArtifact returns an updated compiler cache and its target SHA only when the generated pin is outdated.
 func PrepareCompilerArtifact(ctx context.Context, read ReadFunc, repo *repository.Repo, ref string) ([]byte, string, error) {
@@ -45,8 +47,7 @@ func PrepareCompilerArtifact(ctx context.Context, read ReadFunc, repo *repositor
 	if current {
 		return nil, "", nil
 	}
-	const cachePath = ".github/aw/actions-lock.json"
-	data, err := repo.NativeGit(ctx, nil, "", "show", ref+":"+cachePath)
+	data, err := repo.NativeGit(ctx, nil, "", "show", ref+":"+compilerCachePath)
 	if err != nil {
 		return nil, "", fmt.Errorf("read compiler cache: %w", err)
 	}
@@ -75,8 +76,23 @@ func PrepareCompilerArtifact(ctx context.Context, read ReadFunc, repo *repositor
 	return append(data, '\n'), latest.SHA, nil
 }
 
-// VerifyCompilerArtifact checks that every compiled artifact reference uses the prepared commit.
-func VerifyCompilerArtifact(ctx context.Context, repo *repository.Repo, sha string) error {
+// VerifyCompilerArtifact checks the staged compiler cache and every staged artifact pin.
+func VerifyCompilerArtifact(ctx context.Context, repo *repository.Repo, sha string, prepared []byte) error {
+	want, err := policy.DecodeEvidence(prepared)
+	if err != nil {
+		return fmt.Errorf("decode prepared compiler cache: %w", err)
+	}
+	data, err := repo.NativeGit(ctx, nil, "", "show", ":"+compilerCachePath)
+	if err != nil {
+		return fmt.Errorf("read staged compiler cache: %w", err)
+	}
+	got, err := policy.DecodeEvidence(data)
+	if err != nil {
+		return fmt.Errorf("decode staged compiler cache: %w", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		return errors.New("staged compiler cache differs from the prepared cache")
+	}
 	pins, err := compilerArtifactPins(ctx, repo, "")
 	if err != nil {
 		return err
@@ -92,9 +108,13 @@ func VerifyCompilerArtifact(ctx context.Context, repo *repository.Repo, sha stri
 	return nil
 }
 
-// Reads artifact uses lines from generated workflows in a commit or the working tree.
+// Reads artifact uses lines from generated workflows in a commit or the index.
 func compilerArtifactPins(ctx context.Context, repo *repository.Repo, ref string) ([]actionPin, error) {
-	args := []string{"grep", "-h", "-E", `^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*['"]?actions/download-artifact@`}
+	args := []string{"grep", "-h"}
+	if ref == "" {
+		args = append(args, "--cached")
+	}
+	args = append(args, "-E", `^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*['"]?actions/download-artifact@`)
 	if ref != "" {
 		args = append(args, ref)
 	}

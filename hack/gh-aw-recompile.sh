@@ -161,7 +161,6 @@ else
   fi
   cp "$state/actions-lock.json" "$cache"
   GH_TOKEN="${CI_TOKEN:-}" gh aw compile --strict
-  "$trusted_guard" actions compiler-artifact --verify-sha "$artifact_sha"
 fi
 
 make yamlfmt
@@ -170,6 +169,9 @@ check_upgrade_scope
 if [[ -n $artifact_sha ]] && git diff --cached --name-only | grep -Ev '^\.github/(aw/actions-lock\.json|workflows/.*\.lock\.yml)$'; then
   echo 'Artifact refresh changed files outside the compiler cache and generated workflows.' >&2
   exit 1
+fi
+if [[ -n $artifact_sha ]]; then
+  "$trusted_guard" actions compiler-artifact --verify-sha "$artifact_sha" --expected-cache "$state/actions-lock.json"
 fi
 if git diff --cached --quiet; then
   echo "No upgrade changes."
