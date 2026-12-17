@@ -192,19 +192,21 @@ func TestNativeRequestDestinationSafety(t *testing.T) {
 
 func TestNativeRequestLocalPathAllowlist(t *testing.T) {
 	group := nativeInventoryGroup{Ecosystem: "npm", Family: "typespec"}
-	for _, path := range []string{"api/redhatopenshift/resource.tsp", "internal/azureapi/v1/generated/types.go", "test/sdk/v20261101preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/go.mod", "test/sdk/v20261101/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/testdata/_metadata.json"} {
+	for _, path := range []string{"api/redhatopenshift/resource.tsp", "internal/azureapi/v1/generated/types.go", "test/sdk/v20261101preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/go.mod", "test/sdk/v20261101/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/testdata/_metadata.json", "vendor/github.com/Azure/ARO-HCP/test/sdk/v20261101/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/models.go"} {
 		if err := nativeValidateReplacementPaths([]string{path}, group); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, paths := range [][]string{
 		{"go.work"},
-		{"api/package.json", "vendor/example/package.json"},
 		{candidateSDKFixture + "/models.go", "image-sync/oc-mirror/acrauth/vendor/example/models.go"},
 	} {
 		if err := nativeValidateReplacementPaths(paths, group); err == nil {
 			t.Errorf("accepted protected paths: %v", paths)
 		}
+	}
+	if err := nativeValidateReplacementPaths([]string{"vendor/example/package.json"}, nativeInventoryGroup{Ecosystem: "npm", Family: "prettier"}); err == nil {
+		t.Error("accepted workspace vendor for an ungenerated family")
 	}
 	for _, patch := range []string{"", "diff --git a/go.mod b/go.mod\nold mode 100644\nnew mode 100755\n@@ -1 +1 @@\n-a\n+b\n", "diff --git a/go.mod b/go.mod\nnew file mode 120000\n@@ -0,0 +1 @@\n+target\n", "diff --git a/go.mod b/go.mod\nGIT binary patch\n"} {
 		if _, err := nativePatchPaths(patch); err == nil {

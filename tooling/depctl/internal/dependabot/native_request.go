@@ -25,7 +25,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -240,7 +239,6 @@ var nativeSDKConsumer = regexp.MustCompile(`^test/sdk/v[0-9]+(?:preview)?/resour
 // NativeValidateReplacementPaths limits packaging to local dependency consumers.
 func nativeValidateReplacementPaths(paths []string, group nativeInventoryGroup) error {
 	typeSpec := group.Ecosystem == "npm" && group.Family == "typespec"
-	sdkChanged := typeSpec && slices.ContainsFunc(paths, nativeSDKConsumer.MatchString)
 	for _, filename := range paths {
 		name := path.Base(filename)
 		allowed := false
@@ -249,7 +247,7 @@ func nativeValidateReplacementPaths(paths []string, group nativeInventoryGroup) 
 			allowed = name == "go.mod" || name == "go.sum" || name == "go.work.sum" || strings.HasPrefix(filename, "vendor/") || strings.HasPrefix(filename, "image-sync/oc-mirror/acrauth/vendor/")
 		case "npm":
 			if strings.HasPrefix(filename, nativeWorkspaceVendorPrefix) {
-				allowed = sdkChanged
+				allowed = typeSpec
 				break
 			}
 			allowed = name == "package.json" || name == "package-lock.json" || name == "npm-shrinkwrap.json"

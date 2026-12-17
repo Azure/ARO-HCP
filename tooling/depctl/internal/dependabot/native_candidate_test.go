@@ -32,6 +32,17 @@ import (
 const candidateGeneratedFixture = "internal/azureapi/v20261001/generated/models.go"
 const candidateSDKFixture = "test/sdk/v20990101preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 
+const candidateVerifyVendorRecipe = `verify-yamlfmt:
+	true
+verify-vendor:
+	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; go work vendor -o "$$tmp/vendor" && diff -qr vendor "$$tmp/vendor"
+`
+
+// candidateCandidateVendorCommand vendors the fixture root with its own workspace selected.
+func candidateCandidateVendorCommand(root string) nativeCandidateCommand {
+	return nativeCandidateCommand{name: "fixture-vendor", argv: []string{"go", "work", "vendor"}, directory: ".", environment: []string{"GOWORK=" + filepath.Join(root, "go.work")}}
+}
+
 type nativeCandidateFixture struct {
 	t                               *testing.T
 	v                               *nativeCandidate
@@ -947,11 +958,7 @@ func TestNativeCandidatePublishesRegeneratedSDKVendor(t *testing.T) {
 	candidateFixtureGit(t, root, "rm", "-r", "vendor/example")
 	candidateFixtureWrite(t, root, "internal/go.mod", fmt.Sprintf("module github.com/Azure/ARO-HCP/internal\n\ngo 1.26.0\n\nrequire %s v0.0.0\n\nreplace %s => ../%s\n", module, module, candidateSDKFixture))
 	candidateFixtureWrite(t, root, "internal/sdk.go", fmt.Sprintf("package internal\n\nimport _ %q\n", module))
-	candidateFixtureWrite(t, root, "Makefile", `verify-yamlfmt:
-	true
-verify-vendor:
-	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; go work vendor -o "$$tmp/vendor" && diff -qr vendor "$$tmp/vendor"
-`)
+	candidateFixtureWrite(t, root, "Makefile", candidateVerifyVendorRecipe)
 	logs := t.TempDir()
 	baseVendor := nativeCandidateRun(t.Context(), root, nativeCandidateCommand{
 		name: "fixture-vendor", argv: []string{"go", "work", "vendor"}, directory: ".", environment: []string{"GOWORK=" + filepath.Join(root, "go.work")},
@@ -996,6 +1003,53 @@ verify-vendor:
 	}
 	if _, err := os.Stat(filepath.Join(other, "vendor")); !os.IsNotExist(err) {
 		t.Fatalf("unrelated workspace vendor directory changed: %v", err)
+	}
+}
+
+func TestNativeCandidateRepairsStaleBaseVendor(t *testing.T) {
+	f := newCandidateFixture(t)
+	f.prepareSDK()
+	root := f.options.Root
+	module := "github.com/Azure/ARO-HCP/" + candidateSDKFixture
+	candidateFixtureGit(t, root, "restore", "api/package.json", "api/package-lock.json")
+	candidateFixtureGit(t, root, "rm", "-r", "vendor/example")
+	candidateFixtureWrite(t, root, "internal/go.mod", fmt.Sprintf("module github.com/Azure/ARO-HCP/internal\n\ngo 1.26.0\n\nrequire %s v0.0.0\n\nreplace %s => ../%s\n", module, module, candidateSDKFixture))
+	candidateFixtureWrite(t, root, "internal/sdk.go", fmt.Sprintf("package internal\n\nimport _ %q\n", module))
+	candidateFixtureWrite(t, root, "Makefile", candidateVerifyVendorRecipe)
+	logs := t.TempDir()
+	consistent := nativeCandidateRun(t.Context(), root, candidateCandidateVendorCommand(root), logs)
+	if consistent.Status != model.ConsumerPassed {
+		t.Fatal(consistent.Reason)
+	}
+	candidateFixtureGit(t, root, "add", ".")
+	candidateFixtureGit(t, root, "commit", "-m", "Consistent vendor tree")
+	candidateFixtureWrite(t, root, "vendor/"+module+"/models.go", "package generated\nconst Model = 9\n")
+	candidateFixtureGit(t, root, "add", ".")
+	candidateFixtureGit(t, root, "commit", "-m", "Stale vendored SDK at base")
+	f.base = candidateFixtureGit(t, root, "rev-parse", "HEAD")
+	f.npm(f.options.Target)
+	f.observe()
+	verified := false
+	f.effect = func(root string, command nativeCandidateCommand) error {
+		switch command.name {
+		case "npm-generated-workspace", "npm-generated-vendor", "npm-generated-verify-vendor":
+			result := nativeCandidateRun(t.Context(), root, command, logs)
+			if result.Status != model.ConsumerPassed {
+				return fmt.Errorf("%s: %s", command.name, result.Reason)
+			}
+			verified = verified || command.name == "npm-generated-verify-vendor"
+		}
+		return nil
+	}
+	if err := f.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !verified {
+		t.Fatal("stale base vendor tree was not verified after regeneration")
+	}
+	patch := f.request()["patch"].(string)
+	if !strings.Contains(patch, "+++ b/vendor/"+module+"/models.go\n") {
+		t.Fatalf("replacement does not repair %s", module)
 	}
 }
 

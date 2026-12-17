@@ -690,7 +690,8 @@ func (v *nativeCandidate) generatedGo(ctx context.Context, changed []string, tre
 			}
 		}
 	}
-	if !internal && !sdk {
+	vendored := slices.ContainsFunc(changed, func(name string) bool { return strings.HasPrefix(name, nativeWorkspaceVendorPrefix) })
+	if !internal && !sdk && !vendored {
 		return nil
 	}
 	workspaceEnv := []string{"GOWORK=" + filepath.Join(v.root, "go.work")}
@@ -745,7 +746,7 @@ func (v *nativeCandidate) generatedGo(ctx context.Context, changed []string, tre
 			return err
 		}
 	}
-	if sdk {
+	if sdk || vendored {
 		if _, err := v.run(ctx, nativeCandidateCommand{name: "npm-generated-verify-vendor", argv: []string{"make", "verify-vendor"}, directory: ".", environment: workspaceEnv}, ""); err != nil {
 			return err
 		}
@@ -955,15 +956,9 @@ func (v *nativeCandidate) validate(ctx context.Context, options NativeCandidateO
 		}
 	}
 	if group["ecosystem"] == "npm" && group["family"] == "typespec" {
-		changed, err := v.paths(ctx, base)
-		if err != nil {
+		// Regenerate the whole workspace tree so the generated SDK and any stale base file reach the replacement together.
+		if _, err := v.run(ctx, nativeCandidateCommand{name: "npm-generated-vendor", argv: []string{"go", "work", "vendor"}, directory: ".", environment: []string{"GOWORK=" + filepath.Join(v.root, "go.work")}}, ""); err != nil {
 			return nil, err
-		}
-		if slices.ContainsFunc(changed, nativeSDKConsumer.MatchString) {
-			// Commit the refreshed vendor tree with the generated SDK before testing either.
-			if _, err := v.run(ctx, nativeCandidateCommand{name: "npm-generated-vendor", argv: []string{"go", "work", "vendor"}, directory: ".", environment: []string{"GOWORK=" + filepath.Join(v.root, "go.work")}}, ""); err != nil {
-				return nil, err
-			}
 		}
 	}
 	tree, changed, err := v.snapshot(ctx, base, group, true)
