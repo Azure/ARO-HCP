@@ -95,6 +95,67 @@ func usesSemanticVersionOrdering(tags []Tag, tagPattern string) bool {
 	return true
 }
 
+// usesNumericVersionOrdering reports whether every tag is a four-part dotted
+// numeric version, which semver cannot parse and which must be compared
+// component by component instead of by image creation time.
+func usesNumericVersionOrdering(tags []Tag) bool {
+	for _, tag := range tags {
+		fields := strings.Split(tag.Name, ".")
+		if len(fields) != 4 {
+			return false
+		}
+		for _, field := range fields {
+			if field == "" || strings.TrimLeft(field, "0123456789") != "" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// compareNumericTagNames compares two dotted numeric tag names component by
+// component, so 1.24.10.0 sorts above 1.24.9.0.
+func compareNumericTagNames(left, right string) int {
+	leftParts := strings.Split(left, ".")
+	rightParts := strings.Split(right, ".")
+	for index := 0; index < len(leftParts) && index < len(rightParts); index++ {
+		if order := compareNumericComponent(leftParts[index], rightParts[index]); order != 0 {
+			return order
+		}
+	}
+	return cmp.Compare(len(leftParts), len(rightParts))
+}
+
+// normalizeNumericTag renders a dot-delimited numeric tag with leading zeros
+// removed, so tags that differ only in padding produce the same key.
+func normalizeNumericTag(name string) string {
+	parts := strings.Split(name, ".")
+	normalized := make([]string, 0, len(parts))
+	for _, part := range parts {
+		digits := strings.TrimLeft(part, "0")
+		if digits == "" {
+			digits = "0"
+		}
+		normalized = append(normalized, digits)
+	}
+	return strings.Join(normalized, ".")
+}
+
+// compareNumericComponent compares one dot-delimited component by its numeric
+// value without converting it to a fixed-width integer, so components larger
+// than any Go integer still order correctly.
+func compareNumericComponent(left, right string) int {
+	leftDigits := strings.TrimLeft(left, "0")
+	rightDigits := strings.TrimLeft(right, "0")
+	if len(leftDigits) != len(rightDigits) {
+		if len(leftDigits) < len(rightDigits) {
+			return -1
+		}
+		return 1
+	}
+	return cmp.Compare(leftDigits, rightDigits)
+}
+
 func hasEquivalentSemanticVersions(tags []Tag) bool {
 	versions := make([]string, len(tags))
 	for i, tag := range tags {
@@ -142,12 +203,19 @@ func PrepareTagsForArchValidation(tags []Tag, repository string, tagPattern stri
 	}
 
 	useSemverSort := usesSemanticVersionOrdering(tags, tagPattern)
+	useNumericSort := !useSemverSort && usesNumericVersionOrdering(tags)
 
 	// Sort tags based on the tag pattern and type
 	slices.SortFunc(tags, func(left, right Tag) int {
 		if useSemverSort {
 			// For semver tags, sort by version (descending)
 			if order := semver.Compare(canonicalizeVersion(left.Name), canonicalizeVersion(right.Name)); order != 0 {
+				return -order
+			}
+		}
+		if useNumericSort {
+			// For four-part numeric tags, sort by version (descending)
+			if order := compareNumericTagNames(left.Name, right.Name); order != 0 {
 				return -order
 			}
 		}
