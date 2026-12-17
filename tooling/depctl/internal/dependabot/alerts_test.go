@@ -23,11 +23,12 @@ import (
 )
 
 type fakeAlertForge struct {
-	alerts    map[int]string
-	present   map[string]bool
-	probeErr  error
-	dismissed []int
-	openErr   error
+	alerts     map[int]string
+	paths      map[string]bool
+	openErr    error
+	treeErr    error
+	dismissErr int
+	dismissed  []int
 }
 
 func (f *fakeAlertForge) OpenAlerts(context.Context) (map[int]string, error) {
@@ -37,14 +38,17 @@ func (f *fakeAlertForge) OpenAlerts(context.Context) (map[int]string, error) {
 	return f.alerts, nil
 }
 
-func (f *fakeAlertForge) ManifestPresent(_ context.Context, path, _ string) (bool, error) {
-	if f.probeErr != nil {
-		return false, f.probeErr
+func (f *fakeAlertForge) TreePaths(context.Context, string) (map[string]bool, error) {
+	if f.treeErr != nil {
+		return nil, f.treeErr
 	}
-	return f.present[path], nil
+	return f.paths, nil
 }
 
 func (f *fakeAlertForge) Dismiss(_ context.Context, number int) error {
+	if number == f.dismissErr {
+		return fmt.Errorf("cannot dismiss %d", number)
+	}
 	f.dismissed = append(f.dismissed, number)
 	return nil
 }
@@ -60,32 +64,33 @@ func TestDismissStaleManifestAlerts(t *testing.T) {
 		fails     bool
 	}{
 		{
-			name:      "dismisses an alert whose manifest left",
-			forge:     &fakeAlertForge{alerts: map[int]string{800: "tooling/image-updater/go.mod"}},
+			name:      "dismisses an alert whose manifest left a readable tree",
+			forge:     &fakeAlertForge{alerts: map[int]string{800: "tooling/image-updater/go.mod"}, paths: map[string]bool{"go.mod": true}},
 			apply:     true,
 			expected:  []int{800},
 			dismissed: []int{800},
 		},
 		{
 			name:     "reports without dismissing when not applying",
-			forge:    &fakeAlertForge{alerts: map[int]string{800: "tooling/image-updater/go.mod"}},
+			forge:    &fakeAlertForge{alerts: map[int]string{800: "tooling/image-updater/go.mod"}, paths: map[string]bool{}},
 			expected: []int{800},
 		},
 		{
 			name:     "keeps an alert whose manifest exists",
-			forge:    &fakeAlertForge{alerts: map[int]string{792: "tooling/imgctl/go.mod"}, present: map[string]bool{"tooling/imgctl/go.mod": true}},
+			forge:    &fakeAlertForge{alerts: map[int]string{792: "tooling/imgctl/go.mod"}, paths: map[string]bool{"tooling/imgctl/go.mod": true}},
 			apply:    true,
 			expected: []int{},
 		},
 		{
 			name:     "skips an alert without a manifest",
-			forge:    &fakeAlertForge{alerts: map[int]string{801: ""}},
+			forge:    &fakeAlertForge{alerts: map[int]string{801: ""}, paths: map[string]bool{}},
 			apply:    true,
 			expected: []int{},
 		},
 		{
-			name:  "refuses a probe failure",
-			forge: &fakeAlertForge{alerts: map[int]string{800: "tooling/image-updater/go.mod"}, probeErr: errors.New("probe denied")},
+			name:  "refuses an unreadable ref instead of dismissing",
+			forge: &fakeAlertForge{alerts: map[int]string{800: "tooling/image-updater/go.mod"}, treeErr: errors.New("ref does not resolve")},
+			apply: true,
 			fails: true,
 		},
 		{
@@ -95,10 +100,18 @@ func TestDismissStaleManifestAlerts(t *testing.T) {
 		},
 		{
 			name:      "returns stale alerts in number order",
-			forge:     &fakeAlertForge{alerts: map[int]string{802: "gone/a/go.mod", 800: "gone/b/go.mod", 801: "gone/c/go.mod"}},
+			forge:     &fakeAlertForge{alerts: map[int]string{802: "gone/a/go.mod", 800: "gone/b/go.mod", 801: "gone/c/go.mod"}, paths: map[string]bool{}},
 			apply:     true,
 			expected:  []int{800, 801, 802},
 			dismissed: []int{800, 801, 802},
+		},
+		{
+			name:      "returns completed dismissals when a later one fails",
+			forge:     &fakeAlertForge{alerts: map[int]string{800: "gone/a/go.mod", 801: "gone/b/go.mod"}, paths: map[string]bool{}, dismissErr: 801},
+			apply:     true,
+			expected:  []int{800},
+			dismissed: []int{800},
+			fails:     true,
 		},
 	}
 	for _, test := range cases {
@@ -107,7 +120,10 @@ func TestDismissStaleManifestAlerts(t *testing.T) {
 			if (err != nil) != test.fails {
 				t.Fatalf("error = %v, fails = %t", err, test.fails)
 			}
-			if test.fails {
+			if test.fails && test.expected == nil {
+				if len(test.forge.dismissed) != 0 {
+					t.Fatalf("dismissed = %v, want none", test.forge.dismissed)
+				}
 				return
 			}
 			if !reflect.DeepEqual(stale, test.expected) {
@@ -118,26 +134,4 @@ func TestDismissStaleManifestAlerts(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestDismissStaleManifestAlertsStopsAtTheFirstFailure keeps a failed dismissal fatal.
-func TestDismissStaleManifestAlertsStopsAtTheFirstFailure(t *testing.T) {
-	forge := &failingDismissForge{alerts: map[int]string{800: "gone/go.mod", 801: "gone/other/go.mod"}}
-	if _, err := DismissStaleManifestAlerts(context.Background(), forge, "main", true); err == nil {
-		t.Fatal("expected a dismissal failure")
-	}
-}
-
-type failingDismissForge struct{ alerts map[int]string }
-
-func (f *failingDismissForge) OpenAlerts(context.Context) (map[int]string, error) {
-	return f.alerts, nil
-}
-
-func (f *failingDismissForge) ManifestPresent(context.Context, string, string) (bool, error) {
-	return false, nil
-}
-
-func (f *failingDismissForge) Dismiss(_ context.Context, number int) error {
-	return fmt.Errorf("cannot dismiss %d", number)
 }
