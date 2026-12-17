@@ -16,7 +16,6 @@ package ghapi
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 
@@ -44,34 +43,55 @@ func NewAlerts(repository, token string) (*Alerts, error) {
 }
 
 // OpenAlerts maps each open alert number to the manifest it was raised against.
+// Every page is read before the result is returned, so a caller never acts on a
+// partial listing.
 func (a *Alerts) OpenAlerts(ctx context.Context) (map[int]string, error) {
-	options := &gh.ListAlertsOptions{State: gh.Ptr("open"), ListOptions: gh.ListOptions{PerPage: 100}}
-	alerts, _, err := a.client.Dependabot.ListRepoAlerts(ctx, a.owner, a.repo, options)
-	if err != nil {
-		return nil, fmt.Errorf("listing dependabot alerts: %w", err)
-	}
-	result := make(map[int]string, len(alerts))
-	for _, alert := range alerts {
-		if alert == nil || alert.GetNumber() == 0 {
-			continue
+	result := map[int]string{}
+	for page := 1; ; page++ {
+		options := &gh.ListAlertsOptions{State: gh.Ptr("open"), ListOptions: gh.ListOptions{PerPage: 100, Page: page}}
+		alerts, response, err := a.client.Dependabot.ListRepoAlerts(ctx, a.owner, a.repo, options)
+		if err != nil {
+			return nil, fmt.Errorf("listing dependabot alerts: %w", err)
 		}
-		result[alert.GetNumber()] = alert.GetDependency().GetManifestPath()
+		for _, alert := range alerts {
+			if alert == nil || alert.GetNumber() == 0 {
+				continue
+			}
+			result[alert.GetNumber()] = alert.GetDependency().GetManifestPath()
+		}
+		if response == nil || response.NextPage == 0 {
+			return result, nil
+		}
 	}
-	return result, nil
 }
 
-// ManifestPresent reports whether path exists at ref. A missing repository or
-// path is reported as absent; every other failure is returned.
-func (a *Alerts) ManifestPresent(ctx context.Context, path, ref string) (bool, error) {
-	_, _, _, err := a.client.Repositories.GetContents(ctx, a.owner, a.repo, path, &gh.RepositoryContentGetOptions{Ref: ref})
-	if err == nil {
-		return true, nil
+// TreePaths returns every file path at ref. The ref is resolved to a commit and
+// that commit's tree is read completely, so an unreadable ref, an unreadable
+// tree and a truncated tree are all errors rather than an empty result. A caller
+// can therefore tell an absent file from a failed read.
+func (a *Alerts) TreePaths(ctx context.Context, ref string) (map[string]bool, error) {
+	commit, _, err := a.client.Repositories.GetCommit(ctx, a.owner, a.repo, ref, nil)
+	if err != nil {
+		return nil, fmt.Errorf("resolving %s: %w", ref, err)
 	}
-	var failure *gh.ErrorResponse
-	if errors.As(err, &failure) && failure.Response != nil && failure.Response.StatusCode == http.StatusNotFound {
-		return false, nil
+	treeSHA := commit.GetCommit().GetTree().GetSHA()
+	if treeSHA == "" {
+		return nil, fmt.Errorf("commit %s has no tree", commit.GetSHA())
 	}
-	return false, fmt.Errorf("reading %s at %s: %w", path, ref, err)
+	tree, _, err := a.client.Git.GetTree(ctx, a.owner, a.repo, treeSHA, true)
+	if err != nil {
+		return nil, fmt.Errorf("reading tree %s: %w", treeSHA, err)
+	}
+	if tree.GetTruncated() {
+		return nil, fmt.Errorf("tree %s is truncated, so its paths are incomplete", treeSHA)
+	}
+	paths := make(map[string]bool, len(tree.Entries))
+	for _, entry := range tree.Entries {
+		if entry.GetType() == "blob" {
+			paths[entry.GetPath()] = true
+		}
+	}
+	return paths, nil
 }
 
 // Dismiss marks an alert as not used with the stale-manifest explanation.

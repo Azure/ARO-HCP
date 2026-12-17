@@ -21,17 +21,20 @@ import (
 )
 
 // AlertForge is the GitHub surface the stale-manifest sweep needs. OpenAlerts
-// maps each open alert number to the manifest path it was raised against.
+// maps each open alert number to the manifest path it was raised against, and
+// TreePaths returns every file path at a ref.
 type AlertForge interface {
 	OpenAlerts(ctx context.Context) (map[int]string, error)
-	ManifestPresent(ctx context.Context, path, ref string) (bool, error)
+	TreePaths(ctx context.Context, ref string) (map[string]bool, error)
 	Dismiss(ctx context.Context, number int) error
 }
 
 // DismissStaleManifestAlerts dismisses open alerts whose manifest no longer
 // exists on ref, and returns the alert numbers it dismissed or would dismiss.
-// A manifest probe that fails is fatal, so a broken credential can never cause
-// a sweep. Alerts without a manifest path are left alone.
+// The listing and the tree are both read completely before any dismissal, so a
+// partial listing, an unreadable ref or a truncated tree never dismisses
+// anything. The returned numbers are exactly the alerts already dismissed or
+// eligible, so a failure reports what happened rather than erasing it.
 func DismissStaleManifestAlerts(ctx context.Context, forge AlertForge, ref string, apply bool) ([]int, error) {
 	alerts, err := forge.OpenAlerts(ctx)
 	if err != nil {
@@ -42,26 +45,22 @@ func DismissStaleManifestAlerts(ctx context.Context, forge AlertForge, ref strin
 		numbers = append(numbers, number)
 	}
 	sort.Ints(numbers)
+	paths, err := forge.TreePaths(ctx, ref)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", ref, err)
+	}
 	stale := []int{}
 	for _, number := range numbers {
 		path := alerts[number]
-		if path == "" {
+		if path == "" || paths[path] {
 			continue
 		}
-		present, err := forge.ManifestPresent(ctx, path, ref)
-		if err != nil {
-			return nil, fmt.Errorf("checking manifest %s for alert %d: %w", path, number, err)
-		}
-		if present {
-			continue
+		if apply {
+			if err := forge.Dismiss(ctx, number); err != nil {
+				return stale, fmt.Errorf("dismissing alert %d: %w", number, err)
+			}
 		}
 		stale = append(stale, number)
-		if !apply {
-			continue
-		}
-		if err := forge.Dismiss(ctx, number); err != nil {
-			return stale, fmt.Errorf("dismissing alert %d: %w", number, err)
-		}
 	}
 	return stale, nil
 }
