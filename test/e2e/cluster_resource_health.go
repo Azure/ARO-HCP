@@ -58,6 +58,7 @@ var _ = Describe("Customer", func() {
 		labels.Medium,
 		labels.Positive,
 		labels.StageAndProdOnly,
+		labels.RolloutExcluded,
 		labels.Slow,
 		labels.MIContainers(1),
 		labels.StartPriority(90),
