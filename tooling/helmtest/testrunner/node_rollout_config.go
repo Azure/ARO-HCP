@@ -284,66 +284,6 @@ func lookupString(cfg map[string]any, path string) (string, bool) {
 	return value, ok
 }
 
-// splitManifestDocuments decodes every YAML document in a rendered manifest so
-// each one can be inspected without a typed schema.
-func splitManifestDocuments(manifest string) []map[string]any {
-	var documents []map[string]any
-	for _, document := range strings.Split(manifest, "\n---") {
-		if strings.TrimSpace(document) == "" {
-			continue
-		}
-		var decoded map[string]any
-		if err := sigsyaml.Unmarshal([]byte(document), &decoded); err != nil {
-			continue
-		}
-		if decoded != nil {
-			documents = append(documents, decoded)
-		}
-	}
-	return documents
-}
-
-// deploymentArgs returns the container arguments of a rendered Deployment
-// document, tolerating fields this test does not consume.
-func deploymentArgs(document map[string]any) []string {
-	spec, ok := document["spec"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	template, ok := spec["template"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	podSpec, ok := template["spec"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	containers, ok := podSpec["containers"].([]any)
-	if !ok {
-		return nil
-	}
-
-	var args []string
-	for _, container := range containers {
-		containerMap, ok := container.(map[string]any)
-		if !ok {
-			continue
-		}
-		for _, key := range []string{"command", "args"} {
-			containerArgs, ok := containerMap[key].([]any)
-			if !ok {
-				continue
-			}
-			for _, arg := range containerArgs {
-				if value, ok := arg.(string); ok {
-					args = append(args, value)
-				}
-			}
-		}
-	}
-	return args
-}
-
 func extractFlag(script, flagName string) (string, bool) {
 	re := regexp.MustCompile(`--` + regexp.QuoteMeta(flagName) + `\s+"([^"]+)"`)
 	if m := re.FindStringSubmatch(script); m != nil {
@@ -355,15 +295,6 @@ func extractFlag(script, flagName string) (string, bool) {
 		return val, true
 	}
 	return "", false
-}
-
-func extractEnvVar(script, envVarName string) string {
-	re := regexp.MustCompile(regexp.QuoteMeta(envVarName) + `=(\S+)`)
-	if m := re.FindStringSubmatch(script); m != nil {
-		val := strings.TrimRight(m[1], `\`)
-		return val
-	}
-	return ""
 }
 
 func collectUnknownFlags(script string) []string {
