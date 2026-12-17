@@ -140,5 +140,7 @@ type Receipt struct {
 	CommentID     int64
 	RequestedHead string
 	ObservedHead  string
-	Outcome       string
+	// ObservedBody is the verified PR body for callers that perform additional read-back checks.
+	ObservedBody string `json:"-"`
+	Outcome      string
 }

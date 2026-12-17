@@ -43,6 +43,15 @@ func Publish(ctx context.Context, client *githublib.Client, repositoryName strin
 		return errors.New("actions upgrade publication requires an injected writer client")
 	}
 	marker := actionsUpgradeMarkerLine(record.Family)
+	summary, found := strings.CutSuffix(strings.TrimRight(record.Body, "\n"), "\n\n"+marker)
+	if !found {
+		return errors.New("prepared Actions upgrade body must end with its ownership marker")
+	}
+	body := (githublib.PRDescription{
+		What:    summary,
+		Why:     "Keeps editable workflow pins on the latest stable upstream release.",
+		Testing: "depctl verifies the upstream release and validates the candidate patch before publication. The PR runs its normal CI checks.",
+	}).Markdown() + "\n\n" + marker
 	open, err := client.OpenProposals(ctx, eligibility.Robot, marker, "")
 	if err != nil {
 		return fmt.Errorf("read open Actions upgrade proposals: %w", err)
@@ -94,7 +103,8 @@ func Publish(ctx context.Context, client *githublib.Client, repositoryName strin
 	receipt, err := client.Publish(ctx, githublib.PublicationRequest{
 		HeadRepository: repositoryName, HeadRef: record.Branch, ExpectedHead: head,
 		BaseRef: "main", ExpectedBase: record.Base, Actor: eligibility.Robot,
-		Marker: marker, Title: record.Title, Body: record.Body, ExpectedFiles: record.Files, ReadyForReview: true,
+		Marker: marker, Title: record.Title, Body: body, ExpectedFiles: record.Files, ReadyForReview: true,
+		RecordWorkflowRun: true,
 	})
 	if err != nil {
 		record.Proposal = &Proposal{Status: "indeterminate"}
