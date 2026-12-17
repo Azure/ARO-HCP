@@ -170,18 +170,21 @@ func (o *validatedActionsUpgradeOptions) Complete(output io.Writer) (*actionsUpg
 			Repository: o.repository, Root: o.root, WorkDir: o.workDir,
 			Compiler: o.compiler, Families: o.families, Exclude: o.exclude, DryRun: o.dryRun,
 		},
-		read: ghapi.NativeCLIRead,
-		report: actionsUpgradeReport{
-			SchemaVersion: "depctl/v1", Kind: actionsUpgradeKind, Repository: o.repository,
-		},
+		read:       ghapi.NativeCLIRead,
 		outputPath: o.output,
 		output:     output,
 	}
 	if !o.publish {
+		completed.report = actionsUpgradeReport{
+			SchemaVersion: "depctl/v1", Kind: actionsUpgradeKind, Repository: o.repository,
+		}
 		return completed, nil
 	}
 	if err := cli.ReadRecord(o.input, actionsUpgradeKind, &completed.report); err != nil {
 		return nil, cli.Invalid(fmt.Errorf("read Actions preparation report: %w", err))
+	}
+	if completed.report.Repository == "" {
+		return nil, cli.Invalid(errors.New("preparation report must name a repository"))
 	}
 	if completed.report.Repository != o.repository {
 		return nil, cli.Invalid(fmt.Errorf("preparation report is for %q, not %q", completed.report.Repository, o.repository))

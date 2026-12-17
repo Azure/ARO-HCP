@@ -108,6 +108,31 @@ func TestActionsUpgradeValidate(t *testing.T) {
 	}
 }
 
+// TestActionsUpgradeRejectsWrongReportRepository checks the destination before credentials are needed.
+func TestActionsUpgradeRejectsWrongReportRepository(t *testing.T) {
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
+	for _, test := range []struct{ name, field, want string }{
+		{name: "missing repository", want: "preparation report must name a repository"},
+		{name: "wrong repository", field: `,"repository":"elsewhere/repo"`, want: `preparation report is for "elsewhere/repo", not "Azure/ARO-HCP"`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "prepared.json")
+			data := `{"schemaVersion":"depctl/v1","kind":"actions-upgrade","records":[]` + test.field + `}`
+			if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			command := newUpgradeCommand()
+			command.SetArgs([]string{"--repository", "Azure/ARO-HCP", "--publish", "--input", path})
+			command.SetOut(io.Discard)
+			command.SetErr(io.Discard)
+			if err := command.ExecuteContext(t.Context()); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("wanted %q, got %v", test.want, err)
+			}
+		})
+	}
+}
+
 // TestActionsUpgradeReportsPartialPublication checks the persisted report and returned error.
 func TestActionsUpgradeReportsPartialPublication(t *testing.T) {
 	t.Setenv("GH_TOKEN", "test-token")

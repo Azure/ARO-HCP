@@ -28,6 +28,7 @@ import (
 type ActionsUpgradeProposal struct {
 	Number int    `json:"number,omitempty"`
 	URL    string `json:"url,omitempty"`
+	Head   string `json:"head,omitempty"`
 	Status string `json:"status"`
 	Reason string `json:"reason,omitempty"`
 }
@@ -83,6 +84,9 @@ func PublishActionsUpgrade(ctx context.Context, publisher *NativePublisher, reco
 				record.Proposal = &ActionsUpgradeProposal{Status: "deferred", Reason: "main moved; rebuild against the new base"}
 				return nil
 			}
+			if errors.Is(err, githublib.ErrIndeterminate) {
+				record.Proposal = &ActionsUpgradeProposal{Status: "indeterminate"}
+			}
 			return err
 		}
 	}
@@ -99,7 +103,7 @@ func PublishActionsUpgrade(ctx context.Context, publisher *NativePublisher, reco
 		record.Proposal = &ActionsUpgradeProposal{Status: "indeterminate"}
 		return fmt.Errorf("actions upgrade proposal was not observed: %s", receipt.Outcome)
 	}
-	record.Proposal = &ActionsUpgradeProposal{Status: "published", Number: receipt.Number, URL: receipt.URL}
+	record.Proposal = &ActionsUpgradeProposal{Status: "published", Number: receipt.Number, URL: receipt.URL, Head: receipt.ObservedHead}
 	return nil
 }
 
