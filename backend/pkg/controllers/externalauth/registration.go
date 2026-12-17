@@ -22,6 +22,7 @@ import (
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/controllerconfig"
 	externalauthcreation "github.com/Azure/ARO-HCP/backend/pkg/controllers/externalauth/creation"
 	externalauthdeletion "github.com/Azure/ARO-HCP/backend/pkg/controllers/externalauth/deletion"
+	externalk8sresources "github.com/Azure/ARO-HCP/backend/pkg/controllers/externalauth/k8sresources"
 	externalauthoperations "github.com/Azure/ARO-HCP/backend/pkg/controllers/externalauth/operations"
 	externalauthstatus "github.com/Azure/ARO-HCP/backend/pkg/controllers/externalauth/status"
 	externalauthupdate "github.com/Azure/ARO-HCP/backend/pkg/controllers/externalauth/update"
@@ -45,16 +46,18 @@ func instantiateExternalAuthClusterServiceCreateController(controllerContext con
 func registerOperationExternalAuthCreateController() controllerconfig.ControllerRegistration {
 	return controllerconfig.ControllerRegistration{
 		Workers:     20,
-		Instantiate: controllerconfig.WithCacheSyncs(instantiateOperationExternalAuthCreateController, false),
+		Instantiate: controllerconfig.WithCacheSyncs(instantiateOperationExternalAuthCreateController, true),
 	}
 }
 
 func instantiateOperationExternalAuthCreateController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
 	activeOperationInformer, _ := controllerContext.BackendInformers.ActiveOperations()
+	_, unionApplyDesireLister := controllerContext.UnionKubeApplierInformers.ApplyDesires()
 	return externalauthoperations.NewOperationExternalAuthCreateController(
 		controllerContext.Clock,
 		controllerContext.ResourcesDBClient,
 		controllerContext.ClustersServiceClient,
+		unionApplyDesireLister,
 		controllerContext.AsyncOperationNotificationClient,
 		activeOperationInformer,
 		controllerContext.BackendInformers,
@@ -71,11 +74,13 @@ func registerOperationExternalAuthUpdateController() controllerconfig.Controller
 func instantiateOperationExternalAuthUpdateController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
 	activeOperationInformer, _ := controllerContext.BackendInformers.ActiveOperations()
 	_, unionReadDesireLister := controllerContext.UnionKubeApplierInformers.ReadDesires()
+	_, unionApplyDesireLister := controllerContext.UnionKubeApplierInformers.ApplyDesires()
 	return externalauthoperations.NewOperationExternalAuthUpdateController(
 		controllerContext.Clock,
 		controllerContext.ResourcesDBClient,
 		controllerContext.ClustersServiceClient,
 		unionReadDesireLister,
+		unionApplyDesireLister,
 		controllerContext.AsyncOperationNotificationClient,
 		activeOperationInformer,
 		controllerContext.BackendInformers,
@@ -215,6 +220,52 @@ func instantiateExternalAuthClusterServiceUpdateDispatchController(controllerCon
 	), nil
 }
 
+func registerExternalAuthDesiredHostedClusterController() controllerconfig.ControllerRegistration {
+	return controllerconfig.ControllerRegistration{
+		Workers:     20,
+		Instantiate: controllerconfig.WithCacheSyncs(instantiateExternalAuthDesiredHostedClusterController, false),
+	}
+}
+
+func instantiateExternalAuthDesiredHostedClusterController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
+	return externalk8sresources.NewExternalAuthDesiredHostedClusterController(
+		controllerContext.ResourcesDBClient,
+		controllerContext.BackendInformers,
+	), nil
+}
+
+func registerExternalAuthIssuerCertificateAuthorityConfigMapController() controllerconfig.ControllerRegistration {
+	return controllerconfig.ControllerRegistration{
+		Workers:     20,
+		Instantiate: controllerconfig.WithCacheSyncs(instantiateExternalAuthIssuerCertificateAuthorityConfigMapController, true),
+	}
+}
+
+func instantiateExternalAuthIssuerCertificateAuthorityConfigMapController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
+	return externalk8sresources.NewExternalAuthIssuerCertificateAuthorityConfigMapController(
+		controllerContext.ResourcesDBClient,
+		controllerContext.KubeApplierDBClients,
+		controllerContext.BackendInformers,
+		controllerContext.UnionKubeApplierInformers,
+	), nil
+}
+
+func registerExternalAuthConfidentialClientSecretController() controllerconfig.ControllerRegistration {
+	return controllerconfig.ControllerRegistration{
+		Workers:     20,
+		Instantiate: controllerconfig.WithCacheSyncs(instantiateExternalAuthConfidentialClientSecretController, true),
+	}
+}
+
+func instantiateExternalAuthConfidentialClientSecretController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
+	return externalk8sresources.NewExternalAuthConfidentialClientSecretController(
+		controllerContext.ResourcesDBClient,
+		controllerContext.KubeApplierDBClients,
+		controllerContext.BackendInformers,
+		controllerContext.UnionKubeApplierInformers,
+	), nil
+}
+
 func registerCreateServiceProviderExternalAuthController() controllerconfig.ControllerRegistration {
 	return controllerconfig.ControllerRegistration{
 		Workers:     20,
@@ -286,4 +337,7 @@ func Register(registry map[string]controllerconfig.ControllerRegistration) {
 	registry[strings.ToLower(externalauthdeletion.ExternalAuthChildResourcesCleanupControllerControllerName)] = registerExternalAuthChildResourcesCleanupController()
 	registry[strings.ToLower(externalauthdeletion.ExternalAuthDeletionControllerControllerName)] = registerExternalAuthDeletionController()
 	registry[strings.ToLower(externalauthupdate.ExternalAuthClusterServiceUpdateDispatchControllerName)] = registerExternalAuthClusterServiceUpdateDispatchController()
+	registry[strings.ToLower(externalk8sresources.ExternalAuthDesiredHostedClusterControllerName)] = registerExternalAuthDesiredHostedClusterController()
+	registry[strings.ToLower(externalk8sresources.ExternalAuthIssuerCertificateAuthorityConfigMapControllerName)] = registerExternalAuthIssuerCertificateAuthorityConfigMapController()
+	registry[strings.ToLower(externalk8sresources.ExternalAuthConfidentialClientSecretControllerName)] = registerExternalAuthConfidentialClientSecretController()
 }

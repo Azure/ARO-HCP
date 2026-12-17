@@ -57,7 +57,7 @@ func (c *externalAuthUpdateClusterServiceSpecCheck) CalculateOperationStatus(ctx
 
 	matches, message, err := c.clusterServiceExternalAuthSpecMatchesDesired(externalAuth, csExternalAuth)
 	if err != nil {
-		return nil, err
+		return nil, utils.TrackError(err)
 	}
 	if !matches {
 		return operationbase.NewOperationState(coreapi.ProvisioningStateUpdating, message), nil
