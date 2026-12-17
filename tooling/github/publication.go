@@ -364,7 +364,7 @@ func (c *Client) Publish(ctx context.Context, r PublicationRequest) (Receipt, er
 		}
 	}
 	if r.RecordWorkflowRun {
-		r.Body = publicationBodyWithRun(r.Body, c.owner+"/"+c.repo, prior)
+		r.Body = publicationBodyWithRun(r, c.owner+"/"+c.repo, prior)
 	}
 	receipt.Outcome = "requested"
 	if prior == nil {

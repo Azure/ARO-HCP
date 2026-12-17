@@ -29,7 +29,6 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/workspace"
-	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
 // upgradeMarker names the marker that owns one family upgrade proposal.
@@ -368,11 +367,8 @@ func actionAvailable(ctx context.Context, repo *repository.Repo) (map[string]boo
 
 // Action body describes the owned upgrade before its marker.
 func actionsUpgradeBody(family string, current, latest actionRelease) string {
-	return (githublib.PRDescription{
-		What:    fmt.Sprintf("Bumps `%s` to `%s` (`%s`). The oldest pin is `%s` (`%s`).", family, latest.Tag, latest.SHA, current.Tag, current.SHA),
-		Why:     "Keeps editable workflow pins on the latest stable upstream release.",
-		Testing: "depctl verifies the upstream release and validates the candidate patch before publication. The PR runs its normal CI checks.",
-	}).Markdown()
+	return "Bumps `" + family + "` to `" + latest.Tag + "` (`" + latest.SHA + "`).\n\n" +
+		"The oldest pin in this family is `" + current.Tag + "` (`" + current.SHA + "`)."
 }
 
 // Action marker owns one family upgrade proposal.
