@@ -11,6 +11,7 @@ acr:
     overviewDashboard:
       enabled: true
       name: arohcpocpdev-overview
+    previousName: ""
     replicationState: true
     untaggedImagesRetention:
       days: 90
@@ -27,6 +28,7 @@ acr:
     overviewDashboard:
       enabled: true
       name: arohcpocpcontrolplaneembargodev-overview
+    previousName: ""
     replicationState: true
     untaggedImagesRetention:
       days: 90
@@ -34,6 +36,7 @@ acr:
     zoneRedundantMode: Disabled
   svc:
     name: arohcpsvcdev
+    previousName: ""
     replicationState: true
     untaggedImagesRetention:
       days: 90

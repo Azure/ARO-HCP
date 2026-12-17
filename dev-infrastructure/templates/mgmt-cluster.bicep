@@ -13,11 +13,20 @@ param vnetId string
 @description('The resource ID of the OCP ACR')
 param ocpAcrResourceId string
 
+@description('Name of the registry that the OCP ACR replaces during a rename, in the same resource group. The cluster keeps pull access to it while set.')
+param previousOcpAcrName string = ''
+
 @description('The resource ID of the SVC ACR')
 param svcAcrResourceId string
 
+@description('Name of the registry that the SVC ACR replaces during a rename, in the same resource group. The cluster keeps pull access to it while set.')
+param previousSvcAcrName string = ''
+
 @description('The resource ID of the OCP control plane embargo ACR')
 param ocpControlPlaneEmbargoAcrResourceId string
+
+@description('Name of the registry that the OCP control plane embargo ACR replaces during a rename, in the same resource group. The cluster keeps pull access to it while set.')
+param previousOcpControlPlaneEmbargoAcrName string = ''
 
 @description('The Azure resource ID of the eventgrid namespace for Maestro.')
 param maestroEventGridNamespaceId string
@@ -120,6 +129,7 @@ var identityScope = resourceGroup(useLeasedInfrastructureIdentities
   : resourceGroup().name)
 
 import * as mi from '../modules/managed-identities.bicep'
+import * as res from '../modules/resource.bicep'
 
 // The ManagedCluster resource + its node pools are created by the aks-cluster-create Go
 // tool (dev-infrastructure/scripts/aks-cluster-create), which runs as its own pipeline
@@ -191,7 +201,12 @@ module aksPostConfig '../modules/aks-cluster-post.bicep' = {
     aksClusterName: aksClusterName
     location: location
     deploymentMsiId: globalMSIId
-    pullAcrResourceIds: [ocpAcrResourceId, svcAcrResourceId, ocpControlPlaneEmbargoAcrResourceId]
+    pullAcrResourceIds: concat(
+      [ocpAcrResourceId, svcAcrResourceId, ocpControlPlaneEmbargoAcrResourceId],
+      res.previousAcrResourceIds(ocpAcrResourceId, previousOcpAcrName),
+      res.previousAcrResourceIds(svcAcrResourceId, previousSvcAcrName),
+      res.previousAcrResourceIds(ocpControlPlaneEmbargoAcrResourceId, previousOcpControlPlaneEmbargoAcrName)
+    )
     workloadIdentities: workloadIdentities
     useLeasedInfrastructureIdentities: useLeasedInfrastructureIdentities
     infrastructureIdentityResourceGroup: infrastructureIdentityResourceGroup
