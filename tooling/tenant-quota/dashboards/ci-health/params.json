@@ -68,7 +68,8 @@
       "failure-patterns",
       "run-log",
       "durations",
-      "job-durations"
+      "job-durations",
+      "devops-metrics"
     ],
     "values": [
       "gating",
@@ -87,7 +88,8 @@
       "test-detail",
       "failure-patterns",
       "durations",
-      "job-durations"
+      "job-durations",
+      "devops-metrics"
     ],
     "query": "_runsPool | summarize runs = count() by jobName | order by jobName asc | project jobName, label = replace_regex(jobName, @\"^(pull|branch|periodic)-ci-Azure-ARO-HCP-\", \"\")",
     "column": "jobName",

@@ -20,4 +20,6 @@ _pgRuns
     ["Runs whose commit also passed"] = PassedSame,
     ["Last flake (UTC)"] = startedAt,
     ["Latest run"] = buildId,
-    prowUrl
+    prowUrl,
+    Environment = "dev",
+    ["Job family"] = "presubmit"

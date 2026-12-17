@@ -183,6 +183,14 @@
             {
               "column": "Select",
               "parameter": "_failTest"
+            },
+            {
+              "column": "Environment",
+              "parameter": "_env"
+            },
+            {
+              "column": "Job family",
+              "parameter": "_family"
             }
           ]
         }

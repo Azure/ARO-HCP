@@ -1,5 +1,7 @@
 // Runs of the DEV presubmit jobs that must pass before a PR merges (Tide batch runs and ABORTED excluded) since {{DATA_FLOOR}},
 // one row per run, with the pull request commit the run tested (ciRunRefs) and the pull request's newest snapshot (ciPullRequests).
+// Runs whose refs are pending or unavailable are kept (their outcome is known, so the raw success rate counts them) with an empty sha; they never
+// match another run for same-commit evidence (flakeSame requires a sha).
 // Only the required jobs are used: the other DEV e2e presubmits (e2e-parallel-slow, e2e-parallel-ocp-nightly) are optional (openshift/release
 // ci-operator/jobs/Azure/ARO-HCP/Azure-ARO-HCP-main-presubmits.yaml), so a failure of one on a merged commit does not prove a flake.
 // Update the list when a required DEV job is added or removed there.
@@ -7,11 +9,11 @@
 //   postGood  = the run tested the final head commit of a pull request that merged (merged-commit population)
 //   flakePG   = a failed post-good run: the commit later merged, so the failure is a flake (headline definition)
 //   flakeSame = a failed run whose PR commit also has a passing run of the same job (shaPasses > 0), merged or not
-// Open pull requests, closed-unmerged pull requests and runs without ciRunRefs rows are never post-good (unknown, not failures).
+// Open pull requests, closed-unmerged pull requests and runs without a sha are never post-good (unknown, not failures).
 ciJobOutcomes
 | where startedAt >= datetime({{DATA_FLOOR}}) and overallResult != "ABORTED" and jobName startswith "pull-ci-" and prowUrl !has "/pull/batch/"
 | where jobName in ("pull-ci-Azure-ARO-HCP-main-e2e-parallel", "pull-ci-Azure-ARO-HCP-main-e2e-parallel-inplace-upgrade")
-| join kind=inner (ciRunRefs | where refsStatus == "present" | distinct buildId, org, repo, prNumber, sha) on buildId
+| join kind=leftouter (ciRunRefs | where refsStatus == "present" | distinct buildId, org, repo, prNumber, sha) on buildId
 | project buildId, jobName, startedAt, finishedAt, runFailed = failed, prowUrl, org, repo, prNumber, sha
 | as prRuns
 | lookup (prRuns | summarize shaPasses = countif(not(runFailed)), shaFails = countif(runFailed) by org, repo, prNumber, sha, jobName) on org, repo, prNumber, sha, jobName
@@ -21,6 +23,6 @@ ciJobOutcomes
     | project org, repo, prNumber, headSha, prState = state, prCreatedAt = createdAt, mergedAt
   ) on org, repo, prNumber
 | extend postGood = isnotnull(mergedAt) and sha == headSha
-| extend flakePG = runFailed and postGood, flakeSame = runFailed and shaPasses > 0
+| extend flakePG = runFailed and postGood, flakeSame = runFailed and isnotempty(sha) and shaPasses > 0
 | extend evidence = case(flakePG and flakeSame, "merged commit; also passed on same commit", flakePG, "merged commit", flakeSame, "passed on same commit", "")
 | extend bucket = iff(_granularity == "weekly", bin_at(startofday(startedAt), 7d, datetime(2026-11-02)), startofday(startedAt))
