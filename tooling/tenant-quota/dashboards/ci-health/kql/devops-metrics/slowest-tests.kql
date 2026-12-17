@@ -1,0 +1,7 @@
+// Slowest passed tests/steps by P90 duration (finishedAt - startedAt; e2e includes setup and cleanup). At least 20 samples so a single slow run does not rank.
+_durPool
+| where not(failed)
+| summarize Samples = count(), P50 = percentile(durS, 50), P90 = percentile(durS, 90) by testKey, source, name
+| where Samples >= 20
+| top 10 by P90 desc
+| project ["Test / step"] = name, ["Failed at"] = source, Samples, ["P50 (min)"] = round(P50 / 60.0, 1), ["P90 (min)"] = round(P90 / 60.0, 1)

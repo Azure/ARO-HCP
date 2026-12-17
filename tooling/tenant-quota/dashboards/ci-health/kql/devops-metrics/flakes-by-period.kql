@@ -1,0 +1,6 @@
+// Failed runs that are known flakes, per period. "Failed on a merged commit" is the headline (post-good failed). The second series adds failed runs
+// whose commit also has a passing run but is not (yet) a merged final commit: older commits of merged PRs and PRs still open or closed unmerged.
+_pgRuns
+| summarize A = countif(flakePG), B = countif(flakeSame and not(flakePG)) by bucket
+| project ["Period start (UTC)"] = bucket, ["Failed on a merged commit"] = A, ["Failed, same commit also passed (other commits)"] = B
+| order by ["Period start (UTC)"] asc

@@ -1,0 +1,6 @@
+// Per run: failed runs (with at least one failed e2e/rp-provision/rp-upgrade test or step) by timeout involvement.
+_timeoutFails
+| summarize items = count(), t = countif(isTimeout) by buildId, bucket
+| summarize ["Timeouts only"] = countif(t == items), ["Timeouts and other failures"] = countif(t > 0 and t < items), ["No timeout"] = countif(t == 0) by bucket
+| project ["Period start (UTC)"] = bucket, ["Timeouts only"], ["Timeouts and other failures"], ["No timeout"]
+| order by ["Period start (UTC)"] asc

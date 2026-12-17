@@ -37,7 +37,7 @@ func TestCIHealthRendersValidDocument(t *testing.T) {
 	doc, err := loadCIHealth(t).Document()
 	require.NoError(t, err)
 	// The dashboard was ported with these sizes; a change here is deliberate or a lost tile.
-	for key, want := range map[string]int{"pages": 6, "tiles": 48, "queries": 62, "parameters": 22, "baseQueries": 16} {
+	for key, want := range map[string]int{"pages": 7, "tiles": 66, "queries": 79, "parameters": 22, "baseQueries": 20} {
 		require.Len(t, doc[key], want, key)
 	}
 }

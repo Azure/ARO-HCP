@@ -1,0 +1,14 @@
+// Headline numbers. The multistat shows only the Metric (label) and Value columns and cuts long labels at the tile width: keep labels under ~22 characters
+// and explain them in the info panel.
+// Merged-commit and flake figures come from the required DEV presubmit jobs (_pgRuns); timeouts and duration follow the shared filters.
+let pg = materialize(_pgRuns | summarize N = count(), S = countif(not(runFailed)), Failed = countif(runFailed), PGN = countif(postGood), PGF = countif(postGood and runFailed), FlakePG = countif(flakePG));
+let tr = materialize(_timeoutFails | summarize items = count(), t = countif(isTimeout) by buildId | summarize R = count(), RT = countif(t > 0));
+let du = materialize(_jobDurAll | where not(runFailed) | summarize n = count(), p50 = percentile(durM, 50));
+union
+  (pg | project Order = 1, Metric = "Merged-commit success %",
+       Value = iff(PGN > 0, round(100.0 * (PGN - PGF) / PGN, 1), real(null))),
+  (pg | project Order = 2, Metric = "Confirmed flake runs", Value = todouble(FlakePG)),
+  (tr | project Order = 3, Metric = "Runs with a timeout %", Value = iff(R > 0, round(100.0 * RT / R, 1), real(null))),
+  (du | project Order = 4, Metric = "Success run P50 (min)", Value = round(p50, 0))
+| order by Order asc
+| project Metric, Value

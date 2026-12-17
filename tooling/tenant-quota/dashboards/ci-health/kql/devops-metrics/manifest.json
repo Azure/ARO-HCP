@@ -1,0 +1,331 @@
+{
+  "tiles": [
+    {
+      "id": "kpi",
+      "title": "Headline numbers",
+      "visualType": "multistat",
+      "visualOptions": {
+        "multiStat__labelColumn": "Metric",
+        "multiStat__valueColumn": "Value",
+        "multiStat__displayOrientation": "horizontal",
+        "multiStat__textSize": "auto",
+        "multiStat__slot": {
+          "width": 4,
+          "height": 1
+        }
+      },
+      "layout": {
+        "x": 12,
+        "y": 0,
+        "width": 12,
+        "height": 6
+      }
+    },
+    {
+      "id": "h-delivery",
+      "title": "1. Delivery flow: how long PRs take to merge (the sections below explain why)",
+      "hideTitle": true,
+      "visualType": "markdownCard",
+      "layout": {
+        "x": 0,
+        "y": 6,
+        "width": 24,
+        "height": 3
+      },
+      "visualOptions": {},
+      "markdownText": "### 1. Delivery flow: how long PRs take to merge (the sections below explain why)\n*PRs merged in the time range that ran a required DEV job. **To green** = first run on the final commit until every required job that ran on it passed once. **Failed runs per PR** = mean failed runs on the final commit. **Green first try** = share with no failed run on the final commit.*"
+    },
+    {
+      "id": "delivery-merge",
+      "title": "PRs merged in the time range: opening to merge",
+      "visualType": "multistat",
+      "visualOptions": {
+        "multiStat__labelColumn": "Metric",
+        "multiStat__valueColumn": "Value",
+        "multiStat__displayOrientation": "horizontal",
+        "multiStat__textSize": "auto",
+        "multiStat__slot": {
+          "width": 4,
+          "height": 1
+        }
+      },
+      "layout": {
+        "x": 0,
+        "y": 9,
+        "width": 12,
+        "height": 6
+      }
+    },
+    {
+      "id": "delivery-green",
+      "title": "Final commit of those PRs: time to green",
+      "visualType": "multistat",
+      "visualOptions": {
+        "multiStat__labelColumn": "Metric",
+        "multiStat__valueColumn": "Value",
+        "multiStat__displayOrientation": "horizontal",
+        "multiStat__textSize": "auto",
+        "multiStat__slot": {
+          "width": 4,
+          "height": 1
+        }
+      },
+      "layout": {
+        "x": 12,
+        "y": 9,
+        "width": 12,
+        "height": 6
+      }
+    },
+    {
+      "id": "pr-flow-trend",
+      "title": "Median hours per period: PR opened to merge, and final commit to green",
+      "visualType": "line",
+      "visualOptions": {
+        "xColumn": "Period start (UTC)",
+        "yColumns": [
+          "Hours"
+        ],
+        "seriesColumns": [
+          "Series"
+        ]
+      },
+      "layout": {
+        "x": 0,
+        "y": 15,
+        "width": 24,
+        "height": 10
+      }
+    },
+    {
+      "id": "h-reliability",
+      "title": "2. Reliability: success on merged commits",
+      "hideTitle": true,
+      "visualType": "markdownCard",
+      "layout": {
+        "x": 0,
+        "y": 25,
+        "width": 24,
+        "height": 2
+      },
+      "visualOptions": {},
+      "markdownText": "### 2. Reliability: success on merged commits"
+    },
+    {
+      "id": "success-trend",
+      "title": "Success rate: merged-commit vs raw, DEV presubmit (newest days are provisional)",
+      "visualType": "line",
+      "visualOptions": {
+        "xColumn": "Period start (UTC)",
+        "yColumns": [
+          "Success rate (%)"
+        ],
+        "seriesColumns": [
+          "Series"
+        ],
+        "yAxisMinimumValue": 0,
+        "yAxisMaximumValue": 100
+      },
+      "layout": {
+        "x": 0,
+        "y": 27,
+        "width": 12,
+        "height": 10
+      }
+    },
+    {
+      "id": "flakes-by-period",
+      "title": "Confirmed flake runs per period",
+      "visualType": "stackedcolumn",
+      "visualOptions": {
+        "xColumn": "Period start (UTC)",
+        "yColumns": [
+          "Failed on a merged commit",
+          "Failed, same commit also passed (other commits)"
+        ]
+      },
+      "layout": {
+        "x": 12,
+        "y": 27,
+        "width": 12,
+        "height": 10
+      }
+    },
+    {
+      "id": "h-flakes",
+      "title": "3. Flakes and timeouts",
+      "hideTitle": true,
+      "visualType": "markdownCard",
+      "layout": {
+        "x": 0,
+        "y": 37,
+        "width": 24,
+        "height": 2
+      },
+      "visualOptions": {},
+      "markdownText": "### 3. Flakes and timeouts"
+    },
+    {
+      "id": "flaky-tests",
+      "title": "Confirmed flaky tests/steps: failures in runs whose commit later merged. RIGHT-CLICK a Select cell > Drillthrough to open Test detail",
+      "visualType": "table",
+      "visualOptions": {},
+      "renderLinks": [
+        {
+          "urlColumn": "prowUrl",
+          "displayColumn": "Latest run"
+        }
+      ],
+      "drillthrough": [
+        {
+          "toPage": "test-detail",
+          "pairs": [
+            {
+              "column": "Select",
+              "parameter": "_failTest"
+            }
+          ]
+        }
+      ],
+      "layout": {
+        "x": 0,
+        "y": 39,
+        "width": 24,
+        "height": 12
+      }
+    },
+    {
+      "id": "timeouts-by-class",
+      "title": "Per test/step: failed results by class (timeout phrases vs other failures)",
+      "visualType": "stackedcolumn",
+      "visualOptions": {
+        "xColumn": "Period start (UTC)",
+        "yColumns": [
+          "Wait timeout",
+          "Operation timeout",
+          "Deadline / transport",
+          "Ginkgo node / condition",
+          "Other failure"
+        ]
+      },
+      "layout": {
+        "x": 0,
+        "y": 51,
+        "width": 12,
+        "height": 10
+      }
+    },
+    {
+      "id": "timeout-runs",
+      "title": "Per run: failed runs by timeout involvement",
+      "visualType": "stackedcolumn",
+      "visualOptions": {
+        "xColumn": "Period start (UTC)",
+        "yColumns": [
+          "Timeouts only",
+          "Timeouts and other failures",
+          "No timeout"
+        ]
+      },
+      "layout": {
+        "x": 12,
+        "y": 51,
+        "width": 12,
+        "height": 10
+      }
+    },
+    {
+      "id": "timeout-blast-radius",
+      "title": "Runs with a timeout, by number of timed-out tests",
+      "visualType": "column",
+      "visualOptions": {
+        "xColumn": "Timed-out tests per run",
+        "yColumns": [
+          "Runs"
+        ],
+        "hideLegend": true
+      },
+      "layout": {
+        "x": 0,
+        "y": 61,
+        "width": 8,
+        "height": 10
+      }
+    },
+    {
+      "id": "timeout-tests",
+      "title": "Tests/steps by timeout failures. RIGHT-CLICK a Select cell > Drillthrough to open Test detail",
+      "visualType": "table",
+      "visualOptions": {},
+      "renderLinks": [
+        {
+          "urlColumn": "prowUrl",
+          "displayColumn": "Latest run"
+        }
+      ],
+      "drillthrough": [
+        {
+          "toPage": "test-detail",
+          "pairs": [
+            {
+              "column": "Select",
+              "parameter": "_failTest"
+            }
+          ]
+        }
+      ],
+      "layout": {
+        "x": 8,
+        "y": 61,
+        "width": 16,
+        "height": 10
+      }
+    },
+    {
+      "id": "h-durations",
+      "title": "4. Durations (details on the Test durations and e2e job durations pages)",
+      "hideTitle": true,
+      "visualType": "markdownCard",
+      "layout": {
+        "x": 0,
+        "y": 71,
+        "width": 24,
+        "height": 2
+      },
+      "visualOptions": {},
+      "markdownText": "### 4. Durations (details on the Test durations and e2e job durations pages)"
+    },
+    {
+      "id": "job-duration-trend",
+      "title": "Successful run duration, P50 and P95 (minutes)",
+      "visualType": "line",
+      "visualOptions": {
+        "xColumn": "Date (UTC)",
+        "yColumns": [
+          "Duration (min)"
+        ],
+        "seriesColumns": [
+          "Statistic"
+        ]
+      },
+      "layout": {
+        "x": 0,
+        "y": 73,
+        "width": 12,
+        "height": 10
+      }
+    },
+    {
+      "id": "slowest-tests",
+      "title": "Slowest passed tests/steps by P90 (at least 20 samples)",
+      "visualType": "table",
+      "visualOptions": {},
+      "layout": {
+        "x": 12,
+        "y": 73,
+        "width": 12,
+        "height": 10
+      }
+    }
+  ]
+}
