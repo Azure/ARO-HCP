@@ -59,6 +59,8 @@ type PublicationRequest struct {
 	// ReadyForReview explicitly opts new PRs into the caller's ready-publication policy.
 	// It never changes an existing proposal's readiness.
 	ReadyForReview bool
+	// RecordWorkflowRun adds the creation run footer and preserves it on updates.
+	RecordWorkflowRun bool
 }
 
 // HasMarker matches an exact marker line, avoiding substring ownership claims.
@@ -361,6 +363,9 @@ func (c *Client) Publish(ctx context.Context, r PublicationRequest) (Receipt, er
 			return receipt, fmt.Errorf("validate base %s before creating proposal: %w", base, err)
 		}
 	}
+	if r.RecordWorkflowRun {
+		r.Body = publicationBodyWithRun(r.Body, c.owner+"/"+c.repo, prior)
+	}
 	receipt.Outcome = "requested"
 	if prior == nil {
 		number, err := c.createProposal(ctx, r)
@@ -423,6 +428,7 @@ func (c *Client) Publish(ctx context.Context, r PublicationRequest) (Receipt, er
 		return receipt, indeterminate("published proposal content or readiness differs", nil)
 	}
 	receipt.ObservedHead = p.HeadSHA
+	receipt.ObservedBody = latest.Body
 	receipt.HeadSHA = p.HeadSHA
 	receipt.HeadRepo = p.HeadRepo
 	receipt.Base = p.BaseRef

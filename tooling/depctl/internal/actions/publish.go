@@ -95,6 +95,7 @@ func Publish(ctx context.Context, client *githublib.Client, repositoryName strin
 		HeadRepository: repositoryName, HeadRef: record.Branch, ExpectedHead: head,
 		BaseRef: "main", ExpectedBase: record.Base, Actor: eligibility.Robot,
 		Marker: marker, Title: record.Title, Body: record.Body, ExpectedFiles: record.Files, ReadyForReview: true,
+		RecordWorkflowRun: true,
 	})
 	if err != nil {
 		record.Proposal = &Proposal{Status: "indeterminate"}

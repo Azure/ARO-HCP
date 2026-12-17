@@ -66,8 +66,8 @@ func PublishDraft(ctx context.Context, root string, plan Plan, readToken, writeT
 			checkedBases[base] = true
 			return nil
 		},
-		ReadyForReview: true,
-		Actor:          goUpgradeActor, Marker: marker, Title: "fix(toolchain): bump Go to " + plan.Target,
+		ReadyForReview: true, RecordWorkflowRun: true,
+		Actor: goUpgradeActor, Marker: marker, Title: "fix(toolchain): bump Go to " + plan.Target,
 		Body:          "### What\n\nBumps the Go compiler pins to " + plan.Target + ".\n\n### Testing\n\nProw checks the bump before merge.\n\n" + marker,
 		ExpectedFiles: paths,
 	})

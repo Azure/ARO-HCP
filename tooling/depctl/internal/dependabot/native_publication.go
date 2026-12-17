@@ -253,7 +253,7 @@ func (p *NativePublisher) Publish(ctx context.Context, options NativePublishOpti
 		HeadRepository: p.repository, HeadRef: branch, ExpectedHead: head,
 		BaseRef: "main", ExpectedBase: request.ExpectedBaseSHA,
 		Actor: nativePublicationRobot, Marker: marker, PreviousMarker: previousMarker,
-		Title: title, Body: body, ExpectedFiles: paths, ReadyForReview: true,
+		Title: title, Body: body, ExpectedFiles: paths, ReadyForReview: true, RecordWorkflowRun: true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("publish replacement PR: %w", err)
@@ -269,7 +269,7 @@ func (p *NativePublisher) Publish(ctx context.Context, options NativePublishOpti
 	}
 	metadata, err := p.validateReplacement(final, false, false)
 	expected, decodeErr := nativePublicationMetadata(marker)
-	if err != nil || decodeErr != nil || final.GetHead().GetSHA() != head || final.GetTitle() != title || final.GetBody() != body || !reflect.DeepEqual(metadata, expected) {
+	if err != nil || decodeErr != nil || final.GetHead().GetSHA() != head || final.GetTitle() != title || final.GetBody() != receipt.ObservedBody || !reflect.DeepEqual(metadata, expected) {
 		return nil, fmt.Errorf("published replacement verification failed: %w", githublib.ErrIndeterminate)
 	}
 	return map[string]any{"number": receipt.Number, "head_sha": head, "group": authorization.group["group"], "reused": authorization.existing != nil, "unchanged": unchanged}, nil
