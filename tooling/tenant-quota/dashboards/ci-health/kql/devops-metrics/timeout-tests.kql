@@ -1,0 +1,18 @@
+// Tests/steps ranked by timeout-type failures in the selected window, with their timeout share and the number of runs hit.
+_timeoutFails
+| summarize Failures = count(), Timeouts = countif(isTimeout), tRuns = make_set_if(buildId, isTimeout, 2000), classes = make_set_if(cls, isTimeout), arg_max(runStartedAt, buildId, prowUrl) by testKey, source, testId, name
+| where Timeouts > 0
+| order by Timeouts desc, Failures desc, name asc, testKey asc
+| take 30
+| project
+    Select = testKey,
+    ["Test / step"] = iff(isempty(name), testId, name),
+    ["Failed at"] = source,
+    Failures,
+    Timeouts,
+    ["Timeout share (%)"] = round(100.0 * Timeouts / Failures, 0),
+    ["Runs with a timeout"] = array_length(tRuns),
+    ["Timeout classes"] = strcat_array(array_sort_asc(classes), ", "),
+    ["Last failed (UTC)"] = runStartedAt,
+    ["Latest run"] = buildId,
+    prowUrl

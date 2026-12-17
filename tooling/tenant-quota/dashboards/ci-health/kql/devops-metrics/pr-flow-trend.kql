@@ -1,0 +1,7 @@
+// Median hours per period (by merge time) from PR opened to merge and from the final commit's first run to green.
+_mergedPrs
+| summarize mergeP50 = percentile(toMerge, 50), greenP50 = percentile(toGreen, 50) by bucket
+| extend Series = pack_array(pack("Series", "PR opened to merge (P50)", "v", mergeP50), pack("Series", "Final commit to green (P50)", "v", greenP50))
+| mv-expand Series
+| project ["Period start (UTC)"] = bucket, Series = tostring(Series.Series), ["Hours"] = round(todouble(Series.v), 1)
+| order by Series asc, ["Period start (UTC)"] asc

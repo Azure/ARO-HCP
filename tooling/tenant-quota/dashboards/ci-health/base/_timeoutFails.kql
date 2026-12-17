@@ -1,0 +1,20 @@
+// One row per failed e2e / rp-provision / rp-upgrade test result of the runs in _runs (time range, environment, family and job filters applied),
+// classified by its failure text. A timeout is how the failure surfaced, not its cause. Only specific phrases count: a bare "timeout" also
+// appears in URLs (?timeout=10s) and flags. "context canceled" is deliberately not a timeout: it is the usual symptom of a sibling's failure.
+_runs
+| project buildId, runStartedAt = startedAt, env, jobName, prowUrl
+| join kind=inner (
+    ciTestResults
+    | where failed and source in ("e2e", "rp-provision", "rp-upgrade")
+    | extend cls = case(
+        message matches regex @"Timed out after [0-9.]+s", "Wait timeout",
+        message matches regex @"timeout '[0-9.]+' minutes|did not complete before the deadline|timed out after [0-9ms.]+", "Operation timeout",
+        message matches regex @"context deadline exceeded|DeadlineExceeded|GatewayTimeout|RequestTimeout|did not resolve within|due to timeout", "Deadline / transport",
+        message has_any ("A node timeout occurred", "A spec timeout occurred", "timed out waiting for the condition"), "Ginkgo node / condition",
+        "Other failure")
+    | project buildId, source, testId, cls
+  ) on buildId
+| lookup (ciTestNames | summarize name = take_any(name) by testId | extend name = replace_regex(name, @"^Run pipeline step Microsoft\.Azure\.ARO\.HCP\.", "")) on testId
+| extend isTimeout = cls != "Other failure"
+| extend testKey = tostring(hash(strcat(source, "|", testId), 1000000000))
+| extend bucket = iff(_granularity == "weekly", bin_at(startofday(runStartedAt), 7d, datetime(2026-11-02)), startofday(runStartedAt))

@@ -1,0 +1,10 @@
+// How long PRs merged in the time range (with a run of a required DEV job) took from opening to merge: mergedAt - createdAt. See _mergedPrs.
+// The multistat shows only the Metric and Value columns and cuts long labels: keep them under ~22 characters.
+let s = _mergedPrs | summarize PRs = count(), mergeP50 = percentile(toMerge, 50), mergeP90 = percentile(toMerge, 90), Fast = countif(toMerge <= 24);
+union
+  (s | project Order = 1, Metric = "PRs merged", Value = todouble(PRs)),
+  (s | project Order = 2, Metric = "Open to merge P50 (h)", Value = round(mergeP50, 1)),
+  (s | project Order = 3, Metric = "Open to merge P90 (h)", Value = round(mergeP90, 1)),
+  (s | project Order = 4, Metric = "Merged in 24 h (%)", Value = iff(PRs > 0, round(100.0 * Fast / PRs, 1), real(null)))
+| order by Order asc
+| project Metric, Value
