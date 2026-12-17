@@ -31,8 +31,12 @@ import (
 type NativeActionsUpgradeOptions struct {
 	Repository string
 	Root       string
+	WorkDir    string
+	Compiler   string
 	Families   []string
 	Exclude    []string
+	DryRun     bool
+	Command    func(context.Context, string, ...string) error
 }
 
 // NativeActionsUpgradeRecord is the deterministic outcome for one action family.
@@ -44,6 +48,13 @@ type NativeActionsUpgradeRecord struct {
 	CurrentSHA string   `json:"current_sha,omitempty"`
 	Latest     string   `json:"latest,omitempty"`
 	Files      []string `json:"files"`
+	Base       string   `json:"base,omitempty"`
+	Head       string   `json:"head,omitempty"`
+	Patch      string   `json:"patch_sha256,omitempty"`
+	Branch     string   `json:"branch,omitempty"`
+	Title      string   `json:"title,omitempty"`
+	Body       string   `json:"body,omitempty"`
+	Candidate  string   `json:"candidate,omitempty"`
 }
 
 // nativeActionPin is one editable uses: pin in a workflow consumer.
@@ -61,7 +72,7 @@ type nativeActionRelease struct {
 	SHA string
 }
 
-// NativeActionsUpgrade reports the newest official stable release for each selected family.
+// NativeActionsUpgrade resolves the latest stable release per family and prepares one isolated candidate.
 func NativeActionsUpgrade(ctx context.Context, read NativeReadFunc, options NativeActionsUpgradeOptions) ([]NativeActionsUpgradeRecord, error) {
 	if !nativePublicationRepository.MatchString(options.Repository) {
 		return nil, errors.New("actions upgrade requires OWNER/REPO")
@@ -69,10 +80,18 @@ func NativeActionsUpgrade(ctx context.Context, read NativeReadFunc, options Nati
 	if read == nil {
 		return nil, errors.New("actions upgrade requires an official tag reader")
 	}
+	if !options.DryRun && options.Command == nil {
+		options.Command = nativeActionsCommand
+	}
 	root, err := filepath.Abs(options.Root)
 	if err != nil {
 		return nil, fmt.Errorf("resolve repository root: %w", err)
 	}
+	compiler, err := nativeActionsCompiler(options.Compiler)
+	if err != nil {
+		return nil, err
+	}
+	options.Compiler = compiler
 	repo, err := repository.Open(root)
 	if err != nil {
 		return nil, err
@@ -103,8 +122,15 @@ func NativeActionsUpgrade(ctx context.Context, read NativeReadFunc, options Nati
 	sort.Strings(families)
 	records := make([]NativeActionsUpgradeRecord, 0, len(families))
 	for _, family := range families {
-		record, _, err := nativeActionsResolveFamily(ctx, read, family, byFamily[family])
+		pins := byFamily[family]
+		record, latest, err := nativeActionsResolveFamily(ctx, read, family, pins)
+		if err == nil && record.Status == "outdated" && !options.DryRun {
+			record, err = nativeActionsPrepare(ctx, read, repo, base, record, pins, latest, options)
+		}
 		if err != nil {
+			if cleanup := nativeActionsAbandon(context.WithoutCancel(ctx), repo, records); cleanup != nil {
+				return nil, fmt.Errorf("%s: %w (cleanup: %v)", family, err, cleanup)
+			}
 			return nil, fmt.Errorf("%s: %w", family, err)
 		}
 		records = append(records, record)

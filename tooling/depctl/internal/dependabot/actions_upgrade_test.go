@@ -32,10 +32,12 @@ const (
 )
 
 type actionsUpgradeFixture struct {
-	t    *testing.T
-	root string
-	base string
-	tags map[string]string
+	t       *testing.T
+	root    string
+	base    string
+	tags    map[string]string
+	mutate  func(string) error
+	command func(context.Context, string, ...string) error
 }
 
 // newActionsUpgradeFixture creates a committed workflow consumer tree with official tag evidence.
@@ -54,6 +56,8 @@ func newActionsUpgradeFixture(t *testing.T) *actionsUpgradeFixture {
 	f.write(".github/workflows/agent.lock.yml", fixtureActionLock(actionsOldCheckout, "v1.0.0"))
 	f.write(".github/aw/actions-lock.json", fixtureActionLockJSON(actionsOldCheckout, "v1.0.0"))
 	f.write(".yamllint.yml", "rules: {}\n")
+	f.mutate = f.compileCheckout
+	f.command = f.run
 	f.git(f.root, "init", "--quiet", "--template=")
 	f.git(f.root, "add", "-A")
 	f.git(f.root, "commit", "-m", "baseline")
@@ -126,10 +130,252 @@ type testingFailure struct{ reason string }
 
 func (e *testingFailure) Error() string { return e.reason }
 
-func (f *actionsUpgradeFixture) options() NativeActionsUpgradeOptions {
+// run records the fixed consumers without executing candidate code.
+func (f *actionsUpgradeFixture) run(_ context.Context, directory string, argv ...string) error {
+	if len(argv) >= 2 && argv[1] == "compile" {
+		return f.mutate(directory)
+	}
+	if filepath.Base(argv[0]) == "yamllint" {
+		return nil
+	}
+	return &testingFailure{"unexpected consumer command"}
+}
+
+// compileCheckout regenerates the compiled consumers for the checkout target.
+func (f *actionsUpgradeFixture) compileCheckout(directory string) error {
+	f.writeAbs(filepath.Join(directory, ".github/workflows/agent.lock.yml"), fixtureActionLock(actionsNewCheckout, "v1.1.0"))
+	f.writeAbs(filepath.Join(directory, ".github/aw/actions-lock.json"), fixtureActionLockJSON(actionsNewCheckout, "v1.1.0"))
+	return nil
+}
+
+func (f *actionsUpgradeFixture) options(dryRun bool) NativeActionsUpgradeOptions {
 	return NativeActionsUpgradeOptions{
 		Repository: "Azure/ARO-HCP",
 		Root:       f.root,
+		WorkDir:    f.t.TempDir(),
+		Compiler:   "compiler",
 		Families:   []string{"actions/checkout"},
+		DryRun:     dryRun,
+		Command:    f.command,
+	}
+}
+
+func TestNativeActionsUpgradePreparesValidatedCandidate(t *testing.T) {
+	f := newActionsUpgradeFixture(t)
+	records, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := records[0]
+	if record.Status != "updated" || record.Head == "" || record.Base != f.base || record.Patch == "" {
+		t.Fatalf("unexpected candidate: %+v", record)
+	}
+	want := []string{".github/aw/actions-lock.json", ".github/workflows/agent.lock.yml", ".github/workflows/agent.md", ".github/workflows/ci.yml"}
+	if strings.Join(record.Files, ",") != strings.Join(want, ",") {
+		t.Fatalf("unexpected files: %v", record.Files)
+	}
+	workflow := f.read(record.Candidate, ".github/workflows/ci.yml")
+	if !strings.Contains(workflow, "actions/checkout@"+actionsNewCheckout+"  # v1.1.0") {
+		t.Fatalf("workflow pin or comment not updated: %s", workflow)
+	}
+	if !strings.Contains(workflow, "actions/setup-go@"+actionsOldSetupGo+"  # v2.0.0") {
+		t.Fatalf("unrelated family changed: %s", workflow)
+	}
+	source := f.read(record.Candidate, ".github/workflows/agent.md")
+	if !strings.Contains(source, "actions/checkout@v1.1.0") {
+		t.Fatalf("agentic tag not updated: %s", source)
+	}
+	if !strings.Contains(source, "actions/checkout@"+actionsNewCheckout+"  # v1.1.0") {
+		t.Fatalf("agentic comment not refreshed: %s", source)
+	}
+	if lock := f.read(record.Candidate, ".github/aw/actions-lock.json"); strings.Contains(lock, "v1.0.0") || !strings.Contains(lock, actionsNewCheckout) {
+		t.Fatalf("compiler lock not regenerated: %s", lock)
+	}
+	if message := f.git(record.Candidate, "log", "-1", "--pretty=%s"); strings.TrimSpace(message) != "chore(actions): bump actions/checkout to v1.1.0" {
+		t.Fatalf("unexpected candidate message: %s", message)
+	}
+	if dirty := f.git(record.Candidate, "status", "--porcelain"); dirty != "" {
+		t.Fatalf("candidate left uncommitted output: %s", dirty)
+	}
+}
+
+func TestNativeActionsUpgradeConvergesMixedOfficialPins(t *testing.T) {
+	f := newActionsUpgradeFixture(t)
+	const currentWorkflow = ".github/workflows/current.yml"
+	workflow := "name: Current\non: push\njobs:\n  run:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@" + actionsNewCheckout + " # v1.1.0\n"
+	f.write(currentWorkflow, workflow)
+	f.git(f.root, "add", currentWorkflow)
+	f.git(f.root, "commit", "-m", "one consumer already on the latest release")
+
+	records, err := NativeActionsUpgrade(t.Context(), f.readTags, f.options(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].Status != "updated" || records[0].Current != "v1.0.0" {
+		t.Fatalf("expected a candidate from the oldest pin: %+v", records)
+	}
+	if got := f.read(records[0].Candidate, currentWorkflow); got != workflow {
+		t.Fatalf("already current workflow was rewritten: %s", got)
+	}
+	if got := f.read(records[0].Candidate, ".github/workflows/ci.yml"); !strings.Contains(got, "actions/checkout@"+actionsNewCheckout) {
+		t.Fatalf("older workflow pin was not upgraded: %s", got)
+	}
+}
+
+func TestNativeActionsUpgradeResolvesRelativeCompiler(t *testing.T) {
+	f := newActionsUpgradeFixture(t)
+	options := f.options(false)
+	options.Compiler = "./bin/gh-aw"
+	seen := ""
+	command := options.Command
+	options.Command = func(ctx context.Context, directory string, argv ...string) error {
+		if len(argv) >= 2 && argv[1] == "compile" {
+			seen = argv[0]
+		}
+		return command(ctx, directory, argv...)
+	}
+	if _, err := NativeActionsUpgrade(context.Background(), f.readTags, options); err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(seen) || filepath.Base(seen) != "gh-aw" {
+		t.Fatalf("compiler not resolved before candidate use: %q", seen)
+	}
+}
+
+func TestNativeActionsUpgradeRejectsStaleFamilyMember(t *testing.T) {
+	f := newActionsUpgradeFixture(t)
+	pins := func(main string) string {
+		return "name: agent\non: push\njobs:\n  run:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@" + main + "\n      - uses: actions/checkout/sub@" + actionsOldCheckout + "\n"
+	}
+	f.write(".github/workflows/agent.lock.yml", pins(actionsOldCheckout))
+	f.git(f.root, "add", "-A")
+	f.git(f.root, "commit", "-m", "family member")
+	f.base = strings.TrimSpace(f.git(f.root, "rev-parse", "HEAD"))
+	f.mutate = func(directory string) error {
+		f.writeAbs(filepath.Join(directory, ".github/workflows/agent.lock.yml"), pins(actionsNewCheckout))
+		f.writeAbs(filepath.Join(directory, ".github/aw/actions-lock.json"), fixtureActionLockJSON(actionsNewCheckout, "v1.1.0"))
+		return nil
+	}
+	if _, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(false)); err == nil || !strings.Contains(err.Error(), "another member of the family") {
+		t.Fatalf("stale family member accepted: %v", err)
+	}
+}
+
+func TestNativeActionsUpgradeAllowsCommentsNamingOldRelease(t *testing.T) {
+	f := newActionsUpgradeFixture(t)
+	workflow := "name: CI\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      # previously used: uses: actions/checkout@" + actionsOldCheckout + "  # v1.0.0\n      - uses: actions/checkout@" + actionsOldCheckout + "  # v1.0.0\n"
+	f.write(".github/workflows/ci.yml", workflow)
+	f.git(f.root, "add", "-A")
+	f.git(f.root, "commit", "-m", "comment history")
+	f.base = strings.TrimSpace(f.git(f.root, "rev-parse", "HEAD"))
+	records, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := f.read(records[0].Candidate, ".github/workflows/ci.yml")
+	if !strings.Contains(candidate, "# previously used: uses: actions/checkout@"+actionsOldCheckout) {
+		t.Fatalf("comment naming the old release was rewritten: %s", candidate)
+	}
+	if !strings.Contains(candidate, "- uses: actions/checkout@"+actionsNewCheckout+"  # v1.1.0") {
+		t.Fatalf("real step not upgraded: %s", candidate)
+	}
+}
+
+func TestNativeActionsUpgradePreservesExtraCommentText(t *testing.T) {
+	f := newActionsUpgradeFixture(t)
+	f.write(".github/workflows/ci.yml", "name: CI\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@"+actionsOldCheckout+"  # v1.0.0 pin: keep the rationale\n")
+	f.git(f.root, "add", "-A")
+	f.git(f.root, "commit", "-m", "comment")
+	f.base = strings.TrimSpace(f.git(f.root, "rev-parse", "HEAD"))
+	records, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflow := f.read(records[0].Candidate, ".github/workflows/ci.yml")
+	if !strings.Contains(workflow, "# v1.1.0 pin: keep the rationale") {
+		t.Fatalf("comment text not preserved: %s", workflow)
+	}
+}
+
+func TestNativeActionsUpgradeLeavesUnrelatedCompiledConsumersAlone(t *testing.T) {
+	for _, c := range []struct{ name, text string }{
+		{name: "comment", text: "      # Example: uses: actions/checkout@" + actionsOldCheckout + "\n      - run: echo example\n"},
+		{name: "compiler-injected pin", text: "      - uses: 'actions/checkout@" + actionsOldCheckout + "'\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newActionsUpgradeFixture(t)
+			const lock = ".github/workflows/other.lock.yml"
+			content := "name: other\non: push\njobs:\n  run:\n    runs-on: ubuntu-latest\n    steps:\n" + c.text
+			f.write(".github/workflows/other.md", "# Workflow with no checkout pin\n")
+			f.write(lock, content)
+			f.git(f.root, "add", "-A")
+			f.git(f.root, "commit", "-m", "unrelated compiled workflow")
+			records, err := NativeActionsUpgrade(t.Context(), f.readTags, f.options(false))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(records) != 1 || records[0].Status != "updated" {
+				t.Fatalf("unrelated compiled workflow blocked the upgrade: %+v", records)
+			}
+			if got := f.read(records[0].Candidate, lock); got != content {
+				t.Fatalf("unrelated compiled workflow was rewritten: %s", got)
+			}
+		})
+	}
+}
+
+func TestNativeActionsUpgradeCleansUpAfterLaterFailure(t *testing.T) {
+	f := newActionsUpgradeFixture(t)
+	work := t.TempDir()
+	calls := 0
+	f.command = func(ctx context.Context, directory string, argv ...string) error {
+		if argv[0] != "yamllint" {
+			return f.run(ctx, directory, argv...)
+		}
+		calls++
+		if calls == 2 {
+			return &testingFailure{"lint failed"}
+		}
+		return nil
+	}
+	options := f.options(false)
+	options.WorkDir, options.Families = work, nil
+	if _, err := NativeActionsUpgrade(context.Background(), f.readTags, options); err == nil || !strings.Contains(err.Error(), "lint failed") {
+		t.Fatalf("expected the later family to fail: %v", err)
+	}
+	retry := f.options(false)
+	retry.WorkDir, retry.Families, retry.Command = work, nil, f.run
+	if _, err := NativeActionsUpgrade(context.Background(), f.readTags, retry); err != nil {
+		t.Fatalf("retry hit a leftover worktree: %v", err)
+	}
+}
+
+func TestNativeActionsUpgradeRejectsStaleCompiledCoverage(t *testing.T) {
+	f := newActionsUpgradeFixture(t)
+	f.mutate = func(directory string) error {
+		f.writeAbs(filepath.Join(directory, ".github/workflows/agent.lock.yml"), fixtureActionLock(actionsNewCheckout, "v1.1.0"))
+		return nil
+	}
+	if _, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(false)); err == nil || !strings.Contains(err.Error(), "compiler lock") {
+		t.Fatalf("stale compiler lock accepted: %v", err)
+	}
+}
+
+func TestNativeActionsUpgradeRejectsUnrelatedFamily(t *testing.T) {
+	f := newActionsUpgradeFixture(t)
+	f.mutate = func(directory string) error {
+		if err := f.compileCheckout(directory); err != nil {
+			return err
+		}
+		name := filepath.Join(directory, ".github/workflows/ci.yml")
+		content, err := os.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		updated := strings.Replace(string(content), "@"+actionsOldSetupGo+"  # v2.0.0", "@"+actionsNewSetupGo+"  # v2.1.0", 1)
+		return os.WriteFile(name, []byte(updated), 0o644)
+	}
+	if _, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(false)); err == nil || !strings.Contains(err.Error(), "unrelated action family") {
+		t.Fatalf("unrelated family accepted: %v", err)
 	}
 }

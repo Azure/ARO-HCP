@@ -22,7 +22,7 @@ import (
 
 func TestNativeActionsUpgradeReportsOutdatedFamilies(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
-	records, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options())
+	records, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestNativeActionsUpgradeReportsBranchReferences(t *testing.T) {
 			f.git(f.root, "add", "-A")
 			f.git(f.root, "commit", "-m", "legacy")
 			f.base = strings.TrimSpace(f.git(f.root, "rev-parse", "HEAD"))
-			records, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options())
+			records, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(true))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -65,7 +65,7 @@ func TestNativeActionsUpgradeReportsBranchReferences(t *testing.T) {
 
 func TestNativeActionsUpgradeHonorsExclusion(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
-	options := f.options()
+	options := f.options(true)
 	options.Exclude = []string{"actions/checkout"}
 	records, err := NativeActionsUpgrade(context.Background(), f.readTags, options)
 	if err != nil {
@@ -83,7 +83,7 @@ func TestNativeActionsUpgradeIgnoresExamplesAndLiteralBlocks(t *testing.T) {
 	f.git(f.root, "add", "-A")
 	f.git(f.root, "commit", "-m", "examples")
 	f.base = strings.TrimSpace(f.git(f.root, "rev-parse", "HEAD"))
-	records, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options())
+	records, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,12 +93,22 @@ func TestNativeActionsUpgradeIgnoresExamplesAndLiteralBlocks(t *testing.T) {
 	if records[0].Status != "outdated" {
 		t.Fatalf("unexpected record: %+v", records[0])
 	}
+	prepared, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := f.read(prepared[0].Candidate, ".github/workflows/literal.yml")
+	for _, example := range []string{"uses: actions/setup-go@" + actionsOldSetupGo, "uses: actions/upload-artifact@" + actionsOldSetupGo} {
+		if !strings.Contains(candidate, example) {
+			t.Fatalf("literal block text rewritten: %s", candidate)
+		}
+	}
 }
 
 func TestNativeActionsUpgradeReportsAmbiguousTags(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	f.tags["repos/actions/checkout/tags?per_page=100&page=1"] = `[{"name":"v1.0.0","commit":{"sha":"` + actionsOldCheckout + `"}},{"name":"1.0.0","commit":{"sha":"` + actionsNewCheckout + `"}},{"name":"v1.1.0","commit":{"sha":"` + actionsNewCheckout + `"}}]`
-	records, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options())
+	records, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +120,7 @@ func TestNativeActionsUpgradeReportsAmbiguousTags(t *testing.T) {
 func TestNativeActionsUpgradeRejectsDuplicateTagEntries(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	f.tags["repos/actions/checkout/tags?per_page=100&page=1"] = `[{"name":"v1.0.0","commit":{"sha":"` + actionsOldCheckout + `"}},{"name":"v1.0.0","commit":{"sha":"` + actionsOldCheckout + `"}},{"name":"v1.1.0","commit":{"sha":"` + actionsNewCheckout + `"}}]`
-	records, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options())
+	records, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +132,7 @@ func TestNativeActionsUpgradeRejectsDuplicateTagEntries(t *testing.T) {
 func TestNativeActionsUpgradeReportsUnverifiablePin(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	f.tags["repos/actions/checkout/tags?per_page=100&page=1"] = `[{"name":"v9.0.0","commit":{"sha":"9999999999999999999999999999999999999999"}}]`
-	records, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options())
+	records, err := NativeActionsUpgrade(context.Background(), f.readTags, f.options(true))
 	if err != nil {
 		t.Fatal(err)
 	}
