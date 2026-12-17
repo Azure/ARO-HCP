@@ -169,8 +169,19 @@ resourceGroups:
         name: alertEventsEventHubId
   - name: maestroMqttDataConnection
     action: ARMStack
+    # An optional mapping preserves the pruning branch during placeholder rendering.
+    # {{ if .maestro.mqttStackDeletion }}
+    operation: delete
+    deploymentStackNameForDelete:
+      configRef: maestro.mqttStackDeletion.dataConnectionStackName
+    identityFrom:
+      resourceGroup: global
+      step: output
+      name: globalMSIId
+    # {{ else }}
     template: templates/maestro-mqtt-data-connection.bicep
     parameters: configurations/maestro-mqtt-data-connection.tmpl.bicepparam
+    # {{ end }}
     deploymentLevel: ResourceGroup
     actionOnUnmanage: delete
     dependsOn:
@@ -268,8 +279,18 @@ resourceGroups:
       step: maestroMqttDiagnostics
   - name: maestroMqttDiagnostics
     action: ARMStack
+    # {{ if .maestro.mqttStackDeletion }}
+    operation: delete
+    deploymentStackNameForDelete:
+      configRef: maestro.mqttStackDeletion.diagnosticsStackName
+    identityFrom:
+      resourceGroup: global
+      step: output
+      name: globalMSIId
+    # {{ else }}
     template: templates/maestro-mqtt-diagnostics.bicep
     parameters: configurations/maestro-mqtt-diagnostics.tmpl.bicepparam
+    # {{ end }}
     deploymentLevel: ResourceGroup
     actionOnUnmanage: delete
     dependsOn:

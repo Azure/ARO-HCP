@@ -15,11 +15,16 @@
 package pipeline
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"sigs.k8s.io/yaml"
+
+	"github.com/Azure/ARO-Tools/config"
 	configtypes "github.com/Azure/ARO-Tools/config/types"
 	"github.com/Azure/ARO-Tools/pipelines/types"
 	"github.com/Azure/ARO-Tools/tools/stackctl/cmd/deletestack"
@@ -135,6 +140,79 @@ func TestARMStackDeleteOptions(t *testing.T) {
 			require.Equal(t, tc.wantTimeout, opts.Timeout)
 			_, err = opts.Validate()
 			require.NoError(t, err, "options built from a valid step must pass the tool's own validation")
+		})
+	}
+}
+
+func TestMaestroStackDeletionRendering(t *testing.T) {
+	root := filepath.Join("..", "..", "..", "..")
+	data, err := os.ReadFile(filepath.Join(root, "config", "rendered", "dev", "dev", "westus3.yaml"))
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name    string
+		targets map[string]any
+	}{
+		{name: "unconfigured stacks retain pruning"},
+		{
+			name: "explicit targets delete dedicated stacks",
+			targets: map[string]any{
+				"dataConnectionStackName": "existing-data-connection-stack",
+				"diagnosticsStackName":    "existing-diagnostics-stack",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, mode := range []string{"resolved", "placeholders"} {
+				t.Run(mode, func(t *testing.T) {
+					var cfg configtypes.Configuration
+					require.NoError(t, yaml.Unmarshal(data, &cfg))
+					if tc.targets != nil {
+						maestro, ok := cfg["maestro"].(map[string]any)
+						require.True(t, ok)
+						maestro["mqttStackDeletion"] = tc.targets
+					}
+					if mode == "placeholders" {
+						_, cfg = config.EV2Mapping(cfg, config.NewDunderPlaceholders(), nil)
+					}
+					pipeline, err := types.NewPipelineFromFile(filepath.Join(root, "dev-infrastructure", "region-pipeline.yaml"), cfg)
+					require.NoError(t, err)
+
+					targets := map[string]string{
+						"kusto.maestroMqttDataConnection": "dataConnectionStackName",
+						"regional.maestroMqttDiagnostics": "diagnosticsStackName",
+					}
+					for _, group := range pipeline.ResourceGroups {
+						for _, raw := range group.Steps {
+							key := group.Name + "." + raw.StepName()
+							field, found := targets[key]
+							if !found {
+								continue
+							}
+							step, ok := raw.(*types.ARMStackStep)
+							require.True(t, ok, "%s must remain an ARMStack step", key)
+							require.Equal(t, tc.targets != nil, step.IsDelete(), "%s selected the wrong operation", key)
+							require.Equal(t, "delete", step.ActionOnUnmanage)
+							if tc.targets == nil {
+								require.Nil(t, step.DeploymentStackNameForDelete)
+								require.NotEmpty(t, step.Template)
+								require.NotEmpty(t, step.Parameters)
+							} else {
+								require.Empty(t, step.Template)
+								require.Empty(t, step.Parameters)
+								require.NotNil(t, step.DeploymentStackNameForDelete)
+								require.Equal(t, "maestro.mqttStackDeletion."+field, step.DeploymentStackNameForDelete.ConfigRef)
+								require.Equal(t, &types.Input{
+									StepDependency: types.StepDependency{ResourceGroup: "global", Step: "output"},
+									Name:           "globalMSIId",
+								}, step.IdentityFrom)
+							}
+							delete(targets, key)
+						}
+					}
+					require.Empty(t, targets, "both dedicated Maestro stack steps must be present")
+				})
+			}
 		})
 	}
 }

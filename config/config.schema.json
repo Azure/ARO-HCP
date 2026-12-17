@@ -3151,6 +3151,32 @@
         "certIssuer": {
           "$ref": "#/definitions/certificateIssuer"
         },
+        "mqttStackDeletion": {
+          "type": "object",
+          "description": "Explicit Maestro MQTT deployment stacks to delete. An empty object retains context-named stack pruning.",
+          "properties": {
+            "dataConnectionStackName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "diagnosticsStackName": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "maxProperties": 0
+            },
+            {
+              "required": [
+                "dataConnectionStackName",
+                "diagnosticsStackName"
+              ]
+            }
+          ]
+        },
         "server": {
           "type": "object",
           "properties": {
@@ -3280,6 +3306,7 @@
       "additionalProperties": false,
       "required": [
         "certIssuer",
+        "mqttStackDeletion",
         "agent",
         "server",
         "eventGrid",
