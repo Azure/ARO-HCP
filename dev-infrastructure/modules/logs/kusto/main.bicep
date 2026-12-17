@@ -101,6 +101,15 @@ var allServiceLogsTablesKQL = {
   maestroMqttConnections: loadTextContent('tables/maestroMqttConnections.kql')
 }
 
+// New CI tables in ServiceLogs. They are deployed together as a single ciTables
+// script because a Kusto cluster allows at most 50 script resources, so adding a
+// table here does not use another one. The older CI tables above keep their own
+// scripts until they are moved here along with a cleanup step that deletes their
+// old script resources.
+var ciTablesKQL = {
+  ciTestClassifications: loadTextContent('tables/ciTestClassifications.kql')
+}
+
 var allCustomerLogsTablesKQL = {
   containerlogs: loadTextContent('tables/containerLogs.kql')
   kubernetesEvents: loadTextContent('tables/kubernetesEvents.kql')
@@ -248,6 +257,20 @@ module serviceLogsTables 'script.bicep' = [
   }
 ]
 
+// 3a. New CI tables, bundled into a single script resource (see ciTablesKQL).
+module ciTables 'script.bicep' = {
+  name: 'serviceLogsCITablesScript'
+  params: {
+    kustoName: kustoName
+    databaseName: db.serviceLogs
+    scriptName: 'ciTables'
+    scriptContent: join(map(objectKeys(ciTablesKQL), tableName => ciTablesKQL[tableName]), '\n\n')
+    principalPermissionsAction: 'RetainPermissionOnScriptCompletion'
+    continueOnErrors: false
+  }
+  dependsOn: [serviceLogs]
+}
+
 module hostedControlPlaneLogsTables 'script.bicep' = [
   for tableName in objectKeys(allCustomerLogsTablesKQL): {
     name: 'customerLogsTablesScript-${tableName}'
@@ -390,6 +413,7 @@ module removePermission 'script.bicep' = [
     dependsOn: [
       databaseUserScripts
       serviceLogsTables
+      ciTables
       hostedControlPlaneLogsTables
       monitoringEventsTables
       routingFoundation
