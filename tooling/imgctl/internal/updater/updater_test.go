@@ -916,3 +916,146 @@ config:
 		}
 	})
 }
+
+// Paths to the real updater configuration and the target file it writes.
+const (
+	repoUpdaterConfigPath = "../../config.yaml"
+	repoConfigPath        = "../../../../config/config.yaml"
+
+	clustersServiceImagePath  = "defaults.clustersService.image.digest"
+	dataPlaneHAProxyImagePath = "defaults.clustersService.dataPlaneHAProxyImage.digest"
+)
+
+// TestClustersServiceImageDigestHasSingleWriter asserts that only the
+// clusters-service component writes the Clusters Service image digest, so
+// adding another component to the same file cannot move that image.
+func TestClustersServiceImageDigestHasSingleWriter(t *testing.T) {
+	cfg, err := config.Load(repoUpdaterConfigPath)
+	if err != nil {
+		t.Fatalf("load updater config: %v", err)
+	}
+
+	var writers []string
+	for name, image := range cfg.Images {
+		for _, target := range image.Targets {
+			if target.JsonPath == clustersServiceImagePath {
+				writers = append(writers, name)
+			}
+		}
+	}
+
+	if len(writers) != 1 || writers[0] != "clusters-service" {
+		t.Fatalf("components writing %s = %v, want exactly [clusters-service]", clustersServiceImagePath, writers)
+	}
+}
+
+// TestDataPlaneTargetUpdatesOnlyItsOwnDigest proves that bumping the data-plane
+// HAProxy image rewrites its own digest and nothing else in the configuration,
+// leaving the Clusters Service image untouched.
+func TestDataPlaneTargetUpdatesOnlyItsOwnDigest(t *testing.T) {
+	cfg, err := config.Load(repoUpdaterConfigPath)
+	if err != nil {
+		t.Fatalf("load updater config: %v", err)
+	}
+
+	const component = "hypershift-shared-ingress-dataplane"
+	image, ok := cfg.Images[component]
+	if !ok {
+		t.Fatalf("component %s missing from the updater config", component)
+	}
+	if len(image.Targets) != 1 {
+		t.Fatalf("component %s has %d targets, want 1", component, len(image.Targets))
+	}
+	if got := image.Targets[0].JsonPath; got != dataPlaneHAProxyImagePath {
+		t.Fatalf("component %s targets %s, want %s", component, got, dataPlaneHAProxyImagePath)
+	}
+
+	original, err := os.ReadFile(repoConfigPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", repoConfigPath, err)
+	}
+	targetFilePath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(targetFilePath, original, 0o600); err != nil {
+		t.Fatalf("write temp config: %v", err)
+	}
+
+	editor, err := yaml.NewEditor(targetFilePath)
+	if err != nil {
+		t.Fatalf("create editor: %v", err)
+	}
+	_, clustersServiceBefore, err := editor.GetUpdate(clustersServiceImagePath)
+	if err != nil {
+		t.Fatalf("read %s: %v", clustersServiceImagePath, err)
+	}
+	_, dataPlaneBefore, err := editor.GetUpdate(dataPlaneHAProxyImagePath)
+	if err != nil {
+		t.Fatalf("read %s: %v", dataPlaneHAProxyImagePath, err)
+	}
+
+	target := image.Targets[0]
+	target.FilePath = targetFilePath
+	sentinel := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if sentinel == dataPlaneBefore {
+		t.Fatal("test sentinel matches the committed digest, it would not exercise an update")
+	}
+
+	u := New(
+		&config.Config{Images: map[string]config.ImageConfig{component: {Source: image.Source, Targets: []config.Target{target}}}},
+		map[string]clients.RegistryClient{},
+		map[string]yaml.EditorInterface{targetFilePath: editor},
+	)
+	ctx := logr.NewContext(context.Background(), testLogger())
+	if err := u.ProcessImageUpdates(ctx, component, &clients.Tag{Digest: sentinel, Name: "test"}, target); err != nil {
+		t.Fatalf("process image update: %v", err)
+	}
+	if err := editor.ApplyUpdates(u.Updates[targetFilePath]); err != nil {
+		t.Fatalf("apply updates: %v", err)
+	}
+
+	updated, err := os.ReadFile(targetFilePath)
+	if err != nil {
+		t.Fatalf("read updated config: %v", err)
+	}
+	if changed := changedLines(t, original, updated); changed != 1 {
+		t.Fatalf("changed lines = %d, want 1", changed)
+	}
+
+	after, err := yaml.NewEditor(targetFilePath)
+	if err != nil {
+		t.Fatalf("create editor after update: %v", err)
+	}
+	_, dataPlaneAfter, err := after.GetUpdate(dataPlaneHAProxyImagePath)
+	if err != nil {
+		t.Fatalf("read %s after update: %v", dataPlaneHAProxyImagePath, err)
+	}
+	if dataPlaneAfter != sentinel {
+		t.Errorf("%s = %q, want %q", dataPlaneHAProxyImagePath, dataPlaneAfter, sentinel)
+	}
+	_, clustersServiceAfter, err := after.GetUpdate(clustersServiceImagePath)
+	if err != nil {
+		t.Fatalf("read %s after update: %v", clustersServiceImagePath, err)
+	}
+	if clustersServiceAfter != clustersServiceBefore {
+		t.Errorf("%s moved from %q to %q", clustersServiceImagePath, clustersServiceBefore, clustersServiceAfter)
+	}
+}
+
+// changedLines counts how many lines differ between two documents. It is used
+// to prove an update only rewrote its own line, so documents whose line counts
+// differ are reported as fully different.
+func changedLines(t *testing.T, before, after []byte) int {
+	t.Helper()
+	beforeLines := strings.Split(string(before), "\n")
+	afterLines := strings.Split(string(after), "\n")
+	if len(beforeLines) != len(afterLines) {
+		t.Fatalf("line counts differ: before %d, after %d", len(beforeLines), len(afterLines))
+	}
+
+	changed := 0
+	for i := range beforeLines {
+		if beforeLines[i] != afterLines[i] {
+			changed++
+		}
+	}
+	return changed
+}
