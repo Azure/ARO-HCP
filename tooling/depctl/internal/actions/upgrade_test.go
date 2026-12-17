@@ -170,6 +170,11 @@ func TestActionsUpgradePreparesValidatedCandidate(t *testing.T) {
 	if record.Status != "updated" || record.Head == "" || record.Base != f.base || record.Patch == "" {
 		t.Fatalf("unexpected candidate: %+v", record)
 	}
+	if !strings.HasPrefix(record.Body, "### What\n\nBumps `actions/checkout` to `v1.1.0`") ||
+		!strings.Contains(record.Body, "\n\n### Why\n\n") || !strings.Contains(record.Body, "\n\n### Testing\n\n") ||
+		!strings.HasSuffix(record.Body, "\n\n<!-- actions-upgrade:actions/checkout -->") {
+		t.Fatalf("candidate did not have the standard description and marker: %s", record.Body)
+	}
 	want := []string{".github/aw/actions-lock.json", ".github/workflows/agent.lock.yml", ".github/workflows/agent.md", ".github/workflows/ci.yml"}
 	if strings.Join(record.Files, ",") != strings.Join(want, ",") {
 		t.Fatalf("unexpected files: %v", record.Files)

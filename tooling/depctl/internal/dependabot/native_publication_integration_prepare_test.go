@@ -35,7 +35,7 @@ func TestNativePublicationIntegrationPreparedArtifact(t *testing.T) {
 	options := NativePrepareOptions{Repository: "owner/repo", Root: f.root, Inventory: filepath.Join(artifacts, "inventory.json"), Group: strings.TrimPrefix(f.branch, "native-dependabot-"), Target: "v1.1.0", TitleFile: filepath.Join(artifacts, "title"), BodyFile: filepath.Join(artifacts, "body"), Artifacts: filepath.Join(artifacts, "agent")}
 	nativeRequestWrite(t, options.Inventory, inventory)
 	nativeRequestWrite(t, options.TitleFile, []byte("chore(deps): upgrade example library"))
-	nativeRequestWrite(t, options.BodyFile, []byte("Committed, staged and unstaged consumers; café."))
+	nativeRequestWrite(t, options.BodyFile, []byte("### What\n\nCommitted, staged and unstaged consumers; café."))
 	f.write("backend/go.mod", strings.ReplaceAll(f.git("show", f.base+":backend/go.mod")+"\n", "v1.0.0", "v1.1.0"))
 	f.commit("candidate committed consumer")
 	f.writeGo("v1.1.0", "2")
@@ -103,7 +103,10 @@ func TestNativePublicationIntegrationPreparedArtifact(t *testing.T) {
 	if !strings.Contains(f.remoteGit("show", head+":"+generated), "generated consumer") {
 		t.Fatal("staged generated addition lost")
 	}
-	if f.pulls[100]["title"] != request.request.Title || !strings.HasPrefix(f.pulls[100]["body"].(string), request.request.Body+"\n\n") {
-		t.Fatal("prepared metadata did not reach ready publication")
+	body := f.pulls[100]["body"].(string)
+	if f.pulls[100]["title"] != request.request.Title ||
+		!strings.HasPrefix(body, "### What\n\n> ### What\n> \n> Committed, staged and unstaged consumers; café.\n\n### Why\n\n") ||
+		!strings.Contains(body, "\n\n### Testing\n\n") {
+		t.Fatalf("prepared metadata did not reach the standard publication description: %s", body)
 	}
 }

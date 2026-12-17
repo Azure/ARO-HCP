@@ -199,8 +199,14 @@ func (p *NativePublisher) Publish(ctx context.Context, options NativePublishOpti
 		return nil, err
 	}
 	title, _ := nativeSafeText(request.Title, true)
-	body, _ := nativeSafeText(request.Body, false)
-	body += "\n\n" + marker
+	summary, _ := nativeSafeText(request.Body, false)
+	// Quote supplied Markdown so its headings stay inside What.
+	quoteLines := strings.NewReplacer("\r\n", "\n> ", "\r", "\n> ", "\n", "\n> ")
+	body := (githublib.PRDescription{
+		What:    "> " + quoteLines.Replace(strings.TrimSpace(summary)),
+		Why:     "Consolidates related Dependabot updates so affected consumers are checked together.",
+		Testing: "depctl revalidates source PR heads, dependency coverage, and the candidate patch. The PR runs its normal CI checks.",
+	}).Markdown() + "\n\n" + marker
 	source := &repository.Repo{Path: root}
 	origin, err := source.NativeGit(ctx, nil, "", "config", "--get", "remote.origin.url")
 	if err != nil {
