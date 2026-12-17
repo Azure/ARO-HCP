@@ -3,6 +3,13 @@ prometheusRules:
   - alerts/kubernetesControlPlane-prometheusRule.yaml
   - ../frontend/alerts/frontend-path-latency-prometheusRule.yaml
   - alerts/serviceMemoryResources-prometheusRule.yaml
+  # Temporarily Kusto only while the repeat incidents they raise are fixed.
+  # Move back to alerts-rp-services.yaml once https://redhat.atlassian.net/browse/AROSLSRE-2477
+  # (stuck deletion cleanup) is deployed and confirmed.
+  - alerts/userJourneyClusterUpgradeMonitor-prometheusRule.yaml
+  - alerts/cluster-deletion-errors-slo-prometheusRule.yaml
+  testDependencies:
+  - recording-rules-services.yaml
   prometheusOperatorVersion: e02554298cb62b5533f3407c8eacc664e80bc74b
   outputBicep: ../dev-infrastructure/modules/metrics/rules/generatedKustoOnlyServicePrometheusAlertingRules.bicep
   groupNamePrefix: "svc-"
