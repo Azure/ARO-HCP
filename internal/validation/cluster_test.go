@@ -389,7 +389,7 @@ func TestClusterValidate(t *testing.T) {
 			}(),
 			expectErrors: []utils.ExpectedError{
 				{
-					Message:   "supported values: \"fast\", \"stable\"",
+					Message:   "supported values: \"eus\", \"fast\", \"stable\"",
 					FieldPath: "customerProperties.version.channelGroup",
 				},
 			},
@@ -466,6 +466,45 @@ func TestClusterValidate(t *testing.T) {
 			expectErrors: []utils.ExpectedError{},
 		},
 		{
+			name: "ChannelGroup eus is allowed without experimental flag",
+			resource: func() *coreapi.Cluster {
+				r := coreapitesting.MinimumValidClusterTestCase()
+				r.CustomerProperties.Version.ChannelGroup = "eus"
+				return r
+			}(),
+			expectErrors: []utils.ExpectedError{},
+		},
+		{
+			name: "ChannelGroup eus rejects an OCP 5.x version",
+			resource: func() *coreapi.Cluster {
+				r := coreapitesting.MinimumValidClusterTestCase()
+				r.CustomerProperties.Version.ChannelGroup = "eus"
+				r.CustomerProperties.Version.ID = "5.0"
+				return r
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{
+					Message:   "channel group \"eus\" supports only even-numbered 4.x minor versions (for example 4.20 or 4.22)",
+					FieldPath: "customerProperties.version.id",
+				},
+			},
+		},
+		{
+			name: "ChannelGroup eus rejects an odd 4.x minor version",
+			resource: func() *coreapi.Cluster {
+				r := coreapitesting.MinimumValidClusterTestCase()
+				r.CustomerProperties.Version.ChannelGroup = "eus"
+				r.CustomerProperties.Version.ID = "4.21"
+				return r
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{
+					Message:   "channel group \"eus\" supports only even-numbered 4.x minor versions (for example 4.20 or 4.22)",
+					FieldPath: "customerProperties.version.id",
+				},
+			},
+		},
+		{
 			name: "Version must be at least 4.20 without experimental flag",
 			resource: func() *coreapi.Cluster {
 				r := coreapitesting.MinimumValidClusterTestCase()
@@ -495,7 +534,7 @@ func TestClusterValidate(t *testing.T) {
 			}(),
 			expectErrors: []utils.ExpectedError{
 				{
-					Message:   "supported values: \"fast\", \"stable\"",
+					Message:   "supported values: \"eus\", \"fast\", \"stable\"",
 					FieldPath: "customerProperties.version.channelGroup",
 				},
 			},
@@ -588,7 +627,7 @@ func TestClusterValidate(t *testing.T) {
 			opOptions: testFeatureOptions(metadataapi.FeatureExperimentalReleaseFeatures),
 			expectErrors: []utils.ExpectedError{
 				{
-					Message:   "supported values: \"candidate\", \"fast\", \"nightly\", \"stable\"",
+					Message:   "supported values: \"candidate\", \"eus\", \"fast\", \"nightly\", \"stable\"",
 					FieldPath: "customerProperties.version.channelGroup",
 				},
 			},

@@ -244,6 +244,10 @@ func validateControlPlaneExactVersionPin(_ context.Context, op operation.Operati
 				requested.Major, requested.Minor, exact.Major, exact.Minor))}
 	}
 
+	// The eus two-minor-skip rejection for exact-version pins lives in admission
+	// (admitClusterControlPlaneExactVersionBridge), which compares the pin against the observed
+	// completed control plane so it also catches tag-only retries after a failed upgrade, where
+	// version.id already reads the target minor.
 	return nil
 }
 
@@ -575,7 +579,11 @@ func validateVersionProfile(ctx context.Context, op operation.Operation, fldPath
 		errs = append(errs, VersionMustBeAtLeastMajorMinor(ctx, op, fldPath.Child("id"), &newObj.ID, safe.Field(oldObj, toVersionID), "4.20")...)
 
 		errs = append(errs, VersionMayNotDecrease(ctx, op, fldPath.Child("id"), &newObj.ID, safe.Field(oldObj, toVersionID))...)
-		errs = append(errs, OpenshiftVersionAtMostOneMinorSkewWithField(ctx, op, fldPath.Child("id"), &newObj.ID, safe.Field(oldObj, toVersionID))...)
+		if newObj.ChannelGroup == metadataapi.ChannelGroupEus {
+			errs = append(errs, OpenshiftEUSVersionAtMostTwoMinorSkewWithField(ctx, op, fldPath.Child("id"), &newObj.ID, safe.Field(oldObj, toVersionID))...)
+		} else {
+			errs = append(errs, OpenshiftVersionAtMostOneMinorSkewWithField(ctx, op, fldPath.Child("id"), &newObj.ID, safe.Field(oldObj, toVersionID))...)
+		}
 	}
 	if experimentalFeaturesEnabled, _ := op.HasOption(metadataapi.FeatureExperimentalReleaseFeatures); !experimentalFeaturesEnabled {
 		// we never allow micro to any cluster that might live longer than a couple days.  We cannot allow it because it might install naughty things
@@ -600,6 +608,7 @@ func validateVersionProfile(ctx context.Context, op operation.Operation, fldPath
 		errs = append(errs, validate.Enum(ctx, op, fldPath.Child("channelGroup"), &newObj.ChannelGroup, nil, metadataapi.AllowedChannelGroupsWithExperimentalFlag, nil)...)
 	}
 	errs = append(errs, rejectUnsupportedChannelGroupUpdate(op, fldPath, newObj.ChannelGroup, safe.Field(oldObj, toVersionChannelGroup))...)
+	errs = append(errs, EUSVersionMustBeOCP4EvenMinor(ctx, op, fldPath.Child("id"), &newObj.ID, &newObj.ChannelGroup)...)
 
 	return errs
 }
