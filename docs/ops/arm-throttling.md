@@ -6,7 +6,6 @@ Here's an overview of the fields of the log event:
 
 | Field | Optional | Description | Source |
 |---|---|---|---|
-| `attempt` | no | One-based attempt number; each SDK page fetch or long-running operation poll is its own request. | [SDK pipeline](../../internal/azsdk/arm_throttling.go) |
 | `method` | no | HTTP method of the attempt. | Request |
 | `path` | no | Request URL path (no host, query, fragment, or userinfo). | Request URL |
 | `status_code` | no | HTTP status (always 429 for a logged event). | Response |

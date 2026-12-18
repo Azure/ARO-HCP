@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package apihelpers
+package azsdk
 
 import (
 	"strings"
@@ -22,7 +22,7 @@ import (
 
 // Same behavior as ParseResourceID from the azure-sdk-for-go sdk,
 // except that this implementation works for collection paths as well.
-func ParseResourceIDFromPath(path string) (*azcorearm.ResourceID, error) {
+func ParseResourceIDAllowCollection(path string) (*azcorearm.ResourceID, error) {
 	id, err := azcorearm.ParseResourceID(path)
 	if err != nil {
 		// Collection paths omit the trailing resource name, which leads to a parse error.

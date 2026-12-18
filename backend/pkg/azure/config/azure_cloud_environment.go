@@ -16,6 +16,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 
 	"go.opentelemetry.io/otel/trace"
 
@@ -140,9 +141,7 @@ func (a AzureCloudEnvironment) PolicyClientOptions() *policy.ClientOptions {
 // Token acquisition and data-plane traffic use separate pipelines.
 func (a AzureCloudEnvironment) ARMClientOptions() *azcorearm.ClientOptions {
 	options := &azcorearm.ClientOptions{ClientOptions: *a.clientOptions}
-	policies := options.PerRetryPolicies
-	// Force append to allocate so ARM options don't share policy storage with the base options.
-	options.PerRetryPolicies = append(policies[:len(policies):len(policies)], azsdk.ARMThrottlingPolicy{})
+	options.PerRetryPolicies = append(slices.Clone(options.PerRetryPolicies), azsdk.ARMThrottlingPolicy{})
 	return options
 }
 

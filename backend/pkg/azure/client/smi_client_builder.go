@@ -88,8 +88,10 @@ type ServiceManagedIdentityClientBuilder interface {
 
 type serviceManagedIdentityClientBuilder struct {
 	fpaMIdataplaneClientBuilder FPAMIDataplaneClientBuilder
-	azCoreARMClientOptions      *azcorearm.ClientOptions
-	credentialOptions           azcore.ClientOptions
+	// ARM clients and credential acquisition use separate client options because
+	// they run different HTTP pipelines and may carry different policies.
+	azCoreARMClientOptions *azcorearm.ClientOptions
+	credentialOptions      azcore.ClientOptions
 }
 
 var _ ServiceManagedIdentityClientBuilder = (*serviceManagedIdentityClientBuilder)(nil)

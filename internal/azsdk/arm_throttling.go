@@ -22,39 +22,25 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	azruntime "github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
-
-	"github.com/Azure/ARO-HCP/internal/utils/apihelpers"
 )
 
-// ARMThrottlingEventName is the stable log message identifying a single
+// aRMThrottlingEventName is the stable log message identifying a single
 // throttled ARM request attempt. Queries filter on this value instead of
 // parsing formatted controller errors.
-const ARMThrottlingEventName = "arm_request_throttled"
+const aRMThrottlingEventName = "arm_request_throttled"
 
 // ARMThrottlingPolicy logs each HTTP 429 response through the request's logger
 // when installed in PerRetryPolicies.
 type ARMThrottlingPolicy struct{}
 
-// attemptState counts attempts within a single SDK pipeline request. The
-// SDK carries operation values across retries of the same request, so this
-// distinguishes an initial attempt from a retry without identifying a request.
-type attemptState struct {
-	Attempt int
-}
-
 func (ARMThrottlingPolicy) Do(req *policy.Request) (*http.Response, error) {
-	var state attemptState
-	req.OperationValue(&state)
-	state.Attempt++
-	req.SetOperationValue(state)
-
 	resp, err := req.Next()
 	if resp == nil || resp.StatusCode != http.StatusTooManyRequests {
 		return resp, err
 	}
 
 	if logger, err := logr.FromContext(req.Raw().Context()); err == nil {
-		logThrottledAttempt(logger, req, resp, state.Attempt)
+		logThrottledAttempt(logger, req, resp)
 	}
 
 	// Diagnostics must never replace the SDK's own response or error, so the
@@ -62,7 +48,7 @@ func (ARMThrottlingPolicy) Do(req *policy.Request) (*http.Response, error) {
 	return resp, err
 }
 
-func logThrottledAttempt(logger logr.Logger, req *policy.Request, resp *http.Response, attempt int) {
+func logThrottledAttempt(logger logr.Logger, req *policy.Request, resp *http.Response) {
 	raw := req.Raw()
 
 	targetSubscriptionID, targetResourceType := subscriptionIDAndResourceTypeFrom(raw)
@@ -70,7 +56,6 @@ func logThrottledAttempt(logger logr.Logger, req *policy.Request, resp *http.Res
 	payload, _ := azruntime.Payload(resp)
 
 	fields := map[string]any{
-		"attempt":                attempt,
 		"method":                 raw.Method,
 		"path":                   raw.URL.Path,
 		"status_code":            resp.StatusCode,
@@ -78,14 +63,14 @@ func logThrottledAttempt(logger logr.Logger, req *policy.Request, resp *http.Res
 		"target_resource_type":   targetResourceType,
 		"response_payload":       string(payload),
 	}
-	logger.Info(ARMThrottlingEventName, "arm", fields)
+	logger.Info(aRMThrottlingEventName, "arm", fields)
 }
 
 func subscriptionIDAndResourceTypeFrom(raw *http.Request) (targetSubscriptionID string, targetResourceType string) {
 	if raw == nil || raw.URL == nil {
 		return "", ""
 	}
-	resourceID, err := apihelpers.ParseResourceIDFromPath(raw.URL.Path)
+	resourceID, err := ParseResourceIDAllowCollection(raw.URL.Path)
 	if err != nil || resourceID == nil {
 		return "", ""
 	}

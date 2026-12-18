@@ -69,11 +69,11 @@ func newThrottledAttempt(t *testing.T, method, rawURL, body string) (*policy.Req
 	return req, resp
 }
 
-func logAttemptJSON(t *testing.T, req *policy.Request, resp *http.Response, attempt int) (string, map[string]any) {
+func logAttemptJSON(t *testing.T, req *policy.Request, resp *http.Response) (string, map[string]any) {
 	t.Helper()
 	var logs bytes.Buffer
 	logger := logr.FromSlogHandler(slog.NewJSONHandler(&logs, nil))
-	logThrottledAttempt(logger, req, resp, attempt)
+	logThrottledAttempt(logger, req, resp)
 
 	var event map[string]any
 	require.NoError(t, json.Unmarshal(logs.Bytes(), &event))
@@ -86,11 +86,10 @@ func TestThrottledAttemptWithoutResponseDetails(t *testing.T) {
 	body := observedBody(t, "compute.txt")
 	req, resp := newThrottledAttempt(t, http.MethodGet, requestURL, body)
 
-	_, event := logAttemptJSON(t, req, resp, 1)
+	_, event := logAttemptJSON(t, req, resp)
 
-	require.Equal(t, ARMThrottlingEventName, event["msg"])
+	require.Equal(t, aRMThrottlingEventName, event["msg"])
 	require.Equal(t, map[string]any{
-		"attempt":                float64(1),
 		"method":                 http.MethodGet,
 		"path":                   "/",
 		"status_code":            float64(http.StatusTooManyRequests),
@@ -105,11 +104,10 @@ func TestThrottledAttemptReportsRequestAndResponse(t *testing.T) {
 	body := observedBody(t, "subscription-actor.json")
 	req, resp := newThrottledAttempt(t, http.MethodPatch, identityURL, body)
 
-	_, event := logAttemptJSON(t, req, resp, 2)
+	_, event := logAttemptJSON(t, req, resp)
 
-	require.Equal(t, ARMThrottlingEventName, event["msg"])
+	require.Equal(t, aRMThrottlingEventName, event["msg"])
 	require.Equal(t, map[string]any{
-		"attempt":                float64(2),
 		"method":                 http.MethodPatch,
 		"path":                   identityPath,
 		"status_code":            float64(http.StatusTooManyRequests),
@@ -127,9 +125,9 @@ func TestThrottledAttemptOmitsRequestSecrets(t *testing.T) {
 	req.Raw().Header.Set("Authorization", "Bearer secret-token")
 	req.Raw().URL.User = url.UserPassword("secret-user", "secret-password")
 
-	raw, event := logAttemptJSON(t, req, resp, 1)
+	raw, event := logAttemptJSON(t, req, resp)
 
-	require.Equal(t, ARMThrottlingEventName, event["msg"])
+	require.Equal(t, aRMThrottlingEventName, event["msg"])
 	arm := event["arm"].(map[string]any)
 	require.Equal(t, identityPath, arm["path"])
 	for _, secret := range []string{
@@ -206,7 +204,7 @@ func TestARMThrottlingPolicy(t *testing.T) {
 		return azruntime.NewPipeline("throttling-test", "v0.0.0", azruntime.PipelineOptions{}, &opts)
 	}
 
-	t.Run("logs only 429 retries with incrementing attempts and preserves logger context", func(t *testing.T) {
+	t.Run("logs only 429 responses and preserves logger context", func(t *testing.T) {
 		t.Parallel()
 		statuses := []int{http.StatusInternalServerError, http.StatusTooManyRequests, http.StatusTooManyRequests, http.StatusOK}
 		calls := 0
@@ -227,12 +225,11 @@ func TestARMThrottlingPolicy(t *testing.T) {
 		require.Equal(t, 4, calls)
 
 		dec := json.NewDecoder(&logs)
-		for _, wantAttempt := range []float64{2, 3} {
+		for range 2 {
 			var event map[string]any
 			require.NoError(t, dec.Decode(&event))
-			require.Equal(t, ARMThrottlingEventName, event["msg"])
+			require.Equal(t, aRMThrottlingEventName, event["msg"])
 			require.Equal(t, "cosmos_startup_discovery", event["arm_call_origin"])
-			require.Equal(t, wantAttempt, event["arm"].(map[string]any)["attempt"])
 		}
 		require.False(t, dec.More())
 	})
