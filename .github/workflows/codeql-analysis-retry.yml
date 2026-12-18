@@ -5,22 +5,110 @@ on:
     types:
     - completed
 jobs:
-  retry-on-failure:
+  retry:
     # run_attempt is 1 on the original run, 2 after the first retry, and so
     # on, so this fires again only while there are retries left to spend.
     # Total attempts = 1 original run + CODEQL_MAX_RETRIES retries. Set a
     # repository/org Actions variable named CODEQL_MAX_RETRIES to change how
     # many times it retries; defaults to 1 if unset.
-    # Covers cancelled/timed_out as well as failure, since a runner
-    # preemption or our own job timeout-minutes can surface as either.
     if: >-
-      contains(fromJSON('["failure", "cancelled", "timed_out"]'), github.event.workflow_run.conclusion) && github.event.workflow_run.run_attempt <= fromJSON(vars.CODEQL_MAX_RETRIES || '1')
+      github.event.workflow_run.run_attempt <= fromJSON(vars.CODEQL_MAX_RETRIES || '1')
     runs-on: ubuntu-latest
     permissions:
       actions: write
+      security-events: read
     steps:
-    - name: Re-run failed jobs
+    - name: Re-run failed jobs or errored analyses
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         GH_REPO: ${{ github.repository }}
-      run: gh run rerun ${{ github.event.workflow_run.id }} --failed
+        RUN_ID: ${{ github.event.workflow_run.id }}
+        RUN_STARTED_AT: ${{ github.event.workflow_run.run_started_at }}
+        CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        EVENT: ${{ github.event.workflow_run.event }}
+        WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+        HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+        PULL_REQUEST_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+      run: |
+        set -euo pipefail
+
+        # Concurrency cancels the run in flight whenever the branch moves, so a
+        # run with a successor is already superseded: re-running it would spend a
+        # full analysis on a commit nobody reports on. Runs are matched on branch
+        # and head repository only, because a push to main cancels a scheduled run
+        # and an older pull request branch name can be reused by another fork.
+        newer=$(
+          gh api "repos/$GH_REPO/actions/workflows/${WORKFLOW_ID}/runs?branch=${HEAD_BRANCH//\//%2F}&per_page=20" |
+            jq -r --argjson run_id "$RUN_ID" --arg head_repository "$HEAD_REPOSITORY" '
+              [.workflow_runs[]
+               | select(.id > $run_id and .head_repository.full_name == $head_repository)]
+              | length
+            '
+        )
+        if [ "$newer" -gt 0 ]; then
+          echo "A newer run of this workflow exists for $HEAD_BRANCH; nothing to retry."
+          exit 0
+        fi
+
+        # A cancelled run is never re-run: either the branch already moved on, or
+        # someone cancelled it on purpose. A runner preemption and our own job
+        # timeout-minutes surface as failure and timed_out instead.
+        case "$CONCLUSION" in
+          cancelled)
+            echo "Run was cancelled; nothing to retry."
+            exit 0
+            ;;
+          failure|timed_out)
+            echo "Run concluded $CONCLUSION; re-running failed jobs."
+            gh run rerun "$RUN_ID" --failed
+            exit 0
+            ;;
+          success) ;;
+          *)
+            echo "Run concluded $CONCLUSION; nothing to retry."
+            exit 0
+            ;;
+        esac
+
+        # A successful run can still upload analyses that GitHub records with an
+        # error, which leaves the ref with a code scanning configuration error and
+        # no results for that category. The workflow uploads one analysis per
+        # category, so only analyses created after this run started belong to it.
+        case "$EVENT" in
+          pull_request)
+            if [ -z "$PULL_REQUEST_NUMBER" ]; then
+              echo "Run has no associated pull request; nothing to check."
+              exit 0
+            fi
+            ref="refs/pull/$PULL_REQUEST_NUMBER/merge"
+            ;;
+          push)
+            ref="refs/heads/$HEAD_BRANCH"
+            ;;
+          *)
+            echo "Unsupported event $EVENT; nothing to check."
+            exit 0
+            ;;
+        esac
+
+        errored=$(
+          gh api "repos/$GH_REPO/code-scanning/analyses?ref=${ref//\//%2F}&per_page=100" |
+            jq -r --arg since "$RUN_STARTED_AT" '
+              map(select(.created_at >= $since))
+              | group_by(.category)
+              | map(max_by(.id))
+              | map(select(.error != null and .error != ""))
+              | .[]
+              | "\(.category): \(.error)"
+            '
+        )
+
+        if [ -z "$errored" ]; then
+          echo "Analyses for $ref completed without errors."
+          exit 0
+        fi
+
+        printf 'Analyses for %s recorded errors:\n%s\n' "$ref" "$errored"
+        # Every job succeeded, so only a full re-run uploads new analyses.
+        gh run rerun "$RUN_ID"
