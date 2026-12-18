@@ -26,7 +26,6 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -47,9 +46,7 @@ import (
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
-	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20251223preview "github.com/Azure/ARO-HCP/test/sdk/v20251223preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
-	hcpsdk20260630preview "github.com/Azure/ARO-HCP/test/sdk/v20260630preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20261001 "github.com/Azure/ARO-HCP/test/sdk/v20261001/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20270201 "github.com/Azure/ARO-HCP/test/sdk/v20270201/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
@@ -66,15 +63,9 @@ func checkOperationResult(expectModel, resultModel any) error {
 		// Note: I'm anticipating adding "Identity.UserAssignedIdentities" here once
 		// the RP takes over fetching client and principal IDs from the Managed Identity
 		// service. That would be a concrete example of asynchronously computed fields.
-		cmpopts.IgnoreFields(hcpsdk20240610preview.HcpOpenShiftCluster{}, "SystemData"),
-		cmpopts.IgnoreFields(hcpsdk20240610preview.NodePool{}, "SystemData"),
-		cmpopts.IgnoreFields(hcpsdk20240610preview.ExternalAuth{}, "SystemData"),
 		cmpopts.IgnoreFields(hcpsdk20251223preview.HcpOpenShiftCluster{}, "SystemData"),
 		cmpopts.IgnoreFields(hcpsdk20251223preview.NodePool{}, "SystemData"),
 		cmpopts.IgnoreFields(hcpsdk20251223preview.ExternalAuth{}, "SystemData"),
-		cmpopts.IgnoreFields(hcpsdk20260630preview.HcpOpenShiftCluster{}, "SystemData"),
-		cmpopts.IgnoreFields(hcpsdk20260630preview.NodePool{}, "SystemData"),
-		cmpopts.IgnoreFields(hcpsdk20260630preview.ExternalAuth{}, "SystemData"),
 		cmpopts.IgnoreFields(hcpsdk20260901preview.HcpOpenShiftCluster{}, "SystemData"),
 		cmpopts.IgnoreFields(hcpsdk20260901preview.NodePool{}, "SystemData"),
 		cmpopts.IgnoreFields(hcpsdk20260901preview.ExternalAuth{}, "SystemData"),
@@ -145,7 +136,7 @@ func isTransientUpdateError(err error) bool {
 
 // IsAPINotDeployedError returns true if the error indicates the API version
 // has not been rolled out to this region yet.
-// It matches HTTP 404 (generic not-found), the ARM "NoRegisteredProviderFound"
+// It matches HTTP 404 without an error code, the ARM "NoRegisteredProviderFound"
 // error code, and the frontend's HTTP 400 "InvalidResourceType" response for
 // unrecognized API versions.
 func IsAPINotDeployedError(err error) bool {
@@ -153,17 +144,17 @@ func IsAPINotDeployedError(err error) bool {
 	if !errors.As(err, &respErr) {
 		return false
 	}
-	if respErr.StatusCode == http.StatusNotFound {
+	switch respErr.ErrorCode {
+	case coreapi.CloudErrorCodeInvalidResourceType:
+		return respErr.StatusCode == http.StatusBadRequest
+	case "NoRegisteredProviderFound":
 		return true
+	case "":
+		// An undeployed route can return a bare 404 without an ARM error code.
+		return respErr.StatusCode == http.StatusNotFound
+	default:
+		return false
 	}
-	if strings.Contains(respErr.ErrorCode, "NoRegisteredProviderFound") {
-		return true
-	}
-	if respErr.StatusCode == http.StatusBadRequest &&
-		respErr.ErrorCode == coreapi.CloudErrorCodeInvalidResourceType {
-		return true
-	}
-	return false
 }
 
 type NonConformingClustersError struct {

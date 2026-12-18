@@ -30,24 +30,24 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 
 	graphutil "github.com/Azure/ARO-HCP/internal/graph/util"
-	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
+	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 )
 
-// ExternalAuthParams20240610 configures Entra claim mappings and the console and CLI clients.
+// ExternalAuthParams20260901 configures Entra claim mappings and the console and CLI clients.
 // Prefix and NoPrefix give the test a predictable RBAC subject.
-type ExternalAuthParams20240610 struct {
-	PrefixPolicy   hcpsdk20240610preview.UsernameClaimPrefixPolicy
+type ExternalAuthParams20260901 struct {
+	PrefixPolicy   hcpsdk20260901preview.UsernameClaimPrefixPolicy
 	SubjectPrefix  string
 	UsernameClaim  string
 	GroupsClaim    string
 	IncludeClients bool
 }
 
-// NewDefaultExternalAuthParams20240610 maps sub and groups with an explicit username prefix
+// NewDefaultExternalAuthParams20260901 maps sub and groups with an explicit username prefix
 // and configures both OpenShift clients.
-func NewDefaultExternalAuthParams20240610() ExternalAuthParams20240610 {
-	return ExternalAuthParams20240610{
-		PrefixPolicy:   hcpsdk20240610preview.UsernameClaimPrefixPolicyPrefix,
+func NewDefaultExternalAuthParams20260901() ExternalAuthParams20260901 {
+	return ExternalAuthParams20260901{
+		PrefixPolicy:   hcpsdk20260901preview.UsernameClaimPrefixPolicyPrefix,
 		SubjectPrefix:  "prefix-",
 		UsernameClaim:  "sub",
 		GroupsClaim:    "groups",
@@ -77,50 +77,51 @@ func (auth EntraExternalAuthContext) GoString() string { return auth.String() }
 // GomegaString keeps credentials out of Gomega assertion failures.
 func (auth EntraExternalAuthContext) GomegaString() string { return auth.String() }
 
-func buildEntraExternalAuth20240610(tenantID, appID string, params ExternalAuthParams20240610) hcpsdk20240610preview.ExternalAuth {
-	username := &hcpsdk20240610preview.UsernameClaimProfile{
+// BuildEntraExternalAuth20260901 builds the writable ExternalAuth payload for an Entra application.
+func BuildEntraExternalAuth20260901(tenantID, appID string, params ExternalAuthParams20260901) hcpsdk20260901preview.ExternalAuth {
+	username := &hcpsdk20260901preview.UsernameClaimProfile{
 		Claim:        to.Ptr(params.UsernameClaim),
 		PrefixPolicy: to.Ptr(params.PrefixPolicy),
 	}
-	if params.PrefixPolicy == hcpsdk20240610preview.UsernameClaimPrefixPolicyPrefix {
+	if params.PrefixPolicy == hcpsdk20260901preview.UsernameClaimPrefixPolicyPrefix {
 		username.Prefix = to.Ptr(params.SubjectPrefix)
 	}
-	props := &hcpsdk20240610preview.ExternalAuthProperties{
-		Issuer: &hcpsdk20240610preview.TokenIssuerProfile{
+	props := &hcpsdk20260901preview.ExternalAuthProperties{
+		Issuer: &hcpsdk20260901preview.TokenIssuerProfile{
 			URL:       to.Ptr(fmt.Sprintf("https://login.microsoftonline.com/%s/v2.0", tenantID)),
 			Audiences: []*string{to.Ptr(appID)},
 		},
-		Claim: &hcpsdk20240610preview.ExternalAuthClaimProfile{
-			Mappings: &hcpsdk20240610preview.TokenClaimMappingsProfile{
+		Claim: &hcpsdk20260901preview.ExternalAuthClaimProfile{
+			Mappings: &hcpsdk20260901preview.TokenClaimMappingsProfile{
 				Username: username,
-				Groups:   &hcpsdk20240610preview.GroupClaimProfile{Claim: to.Ptr(params.GroupsClaim)},
+				Groups:   &hcpsdk20260901preview.GroupClaimProfile{Claim: to.Ptr(params.GroupsClaim)},
 			},
 		},
 	}
 	if params.IncludeClients {
-		client := func(name string, clientType hcpsdk20240610preview.ExternalAuthClientType) *hcpsdk20240610preview.ExternalAuthClientProfile {
-			return &hcpsdk20240610preview.ExternalAuthClientProfile{
+		client := func(name string, clientType hcpsdk20260901preview.ExternalAuthClientType) *hcpsdk20260901preview.ExternalAuthClientProfile {
+			return &hcpsdk20260901preview.ExternalAuthClientProfile{
 				ClientID: to.Ptr(appID),
-				Component: &hcpsdk20240610preview.ExternalAuthClientComponentProfile{
+				Component: &hcpsdk20260901preview.ExternalAuthClientComponentProfile{
 					Name:                to.Ptr(name),
 					AuthClientNamespace: to.Ptr("openshift-console"),
 				},
 				Type: to.Ptr(clientType),
 			}
 		}
-		props.Clients = []*hcpsdk20240610preview.ExternalAuthClientProfile{
-			client("console", hcpsdk20240610preview.ExternalAuthClientTypeConfidential),
-			client("cli", hcpsdk20240610preview.ExternalAuthClientTypePublic),
+		props.Clients = []*hcpsdk20260901preview.ExternalAuthClientProfile{
+			client("console", hcpsdk20260901preview.ExternalAuthClientTypeConfidential),
+			client("cli", hcpsdk20260901preview.ExternalAuthClientTypePublic),
 		}
 	}
-	return hcpsdk20240610preview.ExternalAuth{Properties: props}
+	return hcpsdk20260901preview.ExternalAuth{Properties: props}
 }
 
-// SetupEntraExternalAuth20240610 registers a test-managed application and service principal
+// SetupEntraExternalAuth20260901 registers a test-managed application and service principal
 // and waits for their ExternalAuth resource to reach Succeeded. The username claim
 // should identify the service principal by its object ID when using the grant helpers.
-func (tc *perItOrDescribeTestContext) SetupEntraExternalAuth20240610(ctx context.Context, resourceGroup, cluster, authName string, params ExternalAuthParams20240610) (*EntraExternalAuthContext, error) {
-	if params.PrefixPolicy != hcpsdk20240610preview.UsernameClaimPrefixPolicyPrefix && params.PrefixPolicy != hcpsdk20240610preview.UsernameClaimPrefixPolicyNoPrefix {
+func (tc *perItOrDescribeTestContext) SetupEntraExternalAuth20260901(ctx context.Context, resourceGroup, cluster, authName string, params ExternalAuthParams20260901) (*EntraExternalAuthContext, error) {
+	if params.PrefixPolicy != hcpsdk20260901preview.UsernameClaimPrefixPolicyPrefix && params.PrefixPolicy != hcpsdk20260901preview.UsernameClaimPrefixPolicyNoPrefix {
 		return nil, fmt.Errorf("expected Prefix or NoPrefix to determine the Entra subject, got %q", params.PrefixPolicy)
 	}
 	tenantID := tc.TenantID()
@@ -145,23 +146,23 @@ func (tc *perItOrDescribeTestContext) SetupEntraExternalAuth20240610(ctx context
 	if err != nil {
 		return nil, fmt.Errorf("create credential for Entra application: %s", azureFailureError(err))
 	}
-	factory, err := tc.Get20240610ClientFactory(ctx)
+	factory, err := tc.Get20260901ClientFactory(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get ExternalAuth client factory: %s", azureFailureError(err))
 	}
-	externalAuth := buildEntraExternalAuth20240610(tenantID, app.AppID, params)
-	result, err := CreateOrUpdateExternalAuthAndWait20240610(ctx, factory.NewExternalAuthsClient(), resourceGroup, cluster, authName, externalAuth, ExternalAuthCreationTimeout)
+	externalAuth := BuildEntraExternalAuth20260901(tenantID, app.AppID, params)
+	result, err := CreateOrUpdateExternalAuthAndWait20260901(ctx, factory.NewExternalAuthsClient(), resourceGroup, cluster, authName, externalAuth, ExternalAuthCreationTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("provision external auth %q: %s", authName, azureFailureError(err))
 	}
 	if result == nil || result.Properties == nil || result.Properties.ProvisioningState == nil {
 		return nil, fmt.Errorf("external auth %q returned no provisioning state", authName)
 	}
-	if state := *result.Properties.ProvisioningState; state != hcpsdk20240610preview.ExternalAuthProvisioningStateSucceeded {
+	if state := *result.Properties.ProvisioningState; state != hcpsdk20260901preview.ExternalAuthProvisioningStateSucceeded {
 		return nil, fmt.Errorf("external auth %q provisioning state is %q, expected Succeeded", authName, state)
 	}
 	subject := sp.ID
-	if params.PrefixPolicy == hcpsdk20240610preview.UsernameClaimPrefixPolicyPrefix {
+	if params.PrefixPolicy == hcpsdk20260901preview.UsernameClaimPrefixPolicyPrefix {
 		subject = params.SubjectPrefix + sp.ID
 	}
 	return &EntraExternalAuthContext{
@@ -230,10 +231,10 @@ func (auth *EntraExternalAuthContext) GetRESTConfig(ctx context.Context, adminRE
 	}, nil
 }
 
-// SetupExternalAuthAccess20240610 provisions the default Entra provider, grants cluster-admin,
+// SetupExternalAuthAccess20260901 provisions the default Entra provider, grants cluster-admin,
 // and returns the identity and its bearer-token config.
-func (tc *perItOrDescribeTestContext) SetupExternalAuthAccess20240610(ctx context.Context, resourceGroup, cluster, authName string, adminRESTConfig *rest.Config) (*EntraExternalAuthContext, *rest.Config, error) {
-	auth, err := tc.SetupEntraExternalAuth20240610(ctx, resourceGroup, cluster, authName, NewDefaultExternalAuthParams20240610())
+func (tc *perItOrDescribeTestContext) SetupExternalAuthAccess20260901(ctx context.Context, resourceGroup, cluster, authName string, adminRESTConfig *rest.Config) (*EntraExternalAuthContext, *rest.Config, error) {
+	auth, err := tc.SetupEntraExternalAuth20260901(ctx, resourceGroup, cluster, authName, NewDefaultExternalAuthParams20260901())
 	if err != nil {
 		return nil, nil, err
 	}

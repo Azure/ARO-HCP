@@ -94,11 +94,11 @@ var _ = Describe("Engineering", func() {
 			Expect(err).NotTo(HaveOccurred(), "failed to create HCP cluster for kusto logs test")
 
 			By("creating two workers for SWIFT outbound controls")
-			nodePoolParams := framework.NewDefaultNodePoolParams20240610()
+			nodePoolParams := framework.NewDefaultNodePoolParams20260901()
 			nodePoolParams.ClusterName = engineeringClusterName
 			nodePoolParams.NodePoolName = "swift-workers"
 			nodePoolParams.Replicas = 2
-			err = tc.CreateNodePoolFromParam20240610(ctx, GinkgoLogr, *resourceGroup.Name,
+			err = tc.CreateNodePoolFromParam20260901(ctx, GinkgoLogr, *resourceGroup.Name,
 				managedResourceGroupName, engineeringClusterName, nodePoolParams, framework.NodePoolCreationTimeout)
 			Expect(err).NotTo(HaveOccurred(), "failed to create workers for SWIFT outbound controls")
 

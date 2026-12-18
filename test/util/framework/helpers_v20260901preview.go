@@ -25,17 +25,21 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/davecgh/go-spew/spew"
 	"github.com/go-logr/logr"
 	"github.com/onsi/ginkgo/v2"
+	"golang.org/x/sync/errgroup"
 
 	utilrand "k8s.io/apimachinery/pkg/util/rand"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
@@ -98,6 +102,10 @@ type NodePoolParams20260901 struct {
 	AutoRepair       bool
 	Tags             map[string]*string
 	EncryptionSetID  string
+	// Labels are Kubernetes labels propagated to NodePool nodes.
+	Labels []*hcpsdk20260901preview.Label
+	// Taints are Kubernetes taints applied to NodePool nodes.
+	Taints []*hcpsdk20260901preview.Taint
 }
 
 // --- Functions from deployment_params.go ---
@@ -525,6 +533,7 @@ func BuildHCPClusterFromParams20260901(
 				},
 			},
 			ImageDigestMirrors: imageDigestMirrors,
+			Autoscaling:        parameters.Autoscaling,
 		},
 	}, nil
 }
@@ -574,13 +583,14 @@ func CreateHCPClusterAndWait20260901(
 			}
 			return nil, fmt.Errorf("failed waiting for cluster=%q in resourcegroup=%q to finish creating: %w", hcpClusterName, resourceGroupName, err)
 		}
-		switch m := any(operationResult).(type) {
-		case hcpsdk20260901preview.HcpOpenShiftClustersClientCreateOrUpdateResponse:
-			return &m.HcpOpenShiftCluster, nil
-		default:
-			ginkgo.GinkgoLogr.Info("unexpected operation result", "type", fmt.Sprintf("%T", m), "content", spew.Sdump(m))
-			return nil, fmt.Errorf("unknown type %T", m)
+		current, err := GetHCPCluster20260901(ctx, hcpClient, resourceGroupName, hcpClusterName)
+		if err != nil {
+			return nil, err
 		}
+		if err := checkOperationResult(current, &operationResult.HcpOpenShiftCluster); err != nil {
+			return nil, err
+		}
+		return &operationResult.HcpOpenShiftCluster, nil
 	} else {
 		_, err := poller.Poll(ctx)
 		if err != nil {
@@ -653,6 +663,13 @@ func UpdateHCPCluster20260901(
 			return false, fmt.Errorf("failed waiting for hcpCluster=%q in resourcegroup=%q to finish updating: %w", hcpClusterName, resourceGroupName, err)
 		}
 
+		current, err := GetHCPCluster20260901(ctx, hcpClient, resourceGroupName, hcpClusterName)
+		if err != nil {
+			return false, err
+		}
+		if err := checkOperationResult(current, &operationResult.HcpOpenShiftCluster); err != nil {
+			return false, err
+		}
 		hcpOpenShiftCluster = &operationResult.HcpOpenShiftCluster
 		return true, nil
 	})
@@ -662,6 +679,14 @@ func UpdateHCPCluster20260901(
 	}
 
 	return hcpOpenShiftCluster, err
+}
+
+func GetHCPCluster20260901(ctx context.Context, hcpClient *hcpsdk20260901preview.HcpOpenShiftClustersClient, resourceGroupName, hcpClusterName string) (*hcpsdk20260901preview.HcpOpenShiftCluster, error) {
+	resp, err := hcpClient.Get(ctx, resourceGroupName, hcpClusterName, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get cluster %q in resource group %q: %w", hcpClusterName, resourceGroupName, err)
+	}
+	return &resp.HcpOpenShiftCluster, nil
 }
 
 func BuildNodePoolFromParams20260901(
@@ -688,6 +713,8 @@ func BuildNodePoolFromParams20260901(
 				AvailabilityZone: to.Ptr(parameters.AvailabilityZone),
 			},
 			AutoRepair: to.Ptr(parameters.AutoRepair),
+			Labels:     parameters.Labels,
+			Taints:     parameters.Taints,
 		},
 	}
 
@@ -803,30 +830,6 @@ func (tc *perItOrDescribeTestContext) get20260901ClientFactoryUnlocked(ctx conte
 	tc.clientFactory20260901 = clientFactory
 
 	return tc.clientFactory20260901, nil
-}
-
-// fallbackAdminRESTConfigTo20260901 re-requests admin credentials via the
-// CSR-based 2026-09-01-preview API version. Used when the legacy 20240610
-// admin credential path fails, so tests keep working once break-glass
-// issuance is no longer served for the stable 20240610 API version. Both the
-// originating 20240610 error and any 2026-09-01-preview error are wrapped so a
-// failure on either path stays diagnosable.
-func (tc *perItOrDescribeTestContext) fallbackAdminRESTConfigTo20260901(
-	ctx context.Context,
-	resourceGroupName string,
-	hcpClusterName string,
-	timeout time.Duration,
-	causeErr error,
-) (*rest.Config, error) {
-	fallbackFactory, fallbackErr := tc.Get20260901ClientFactory(ctx)
-	if fallbackErr != nil {
-		return nil, fmt.Errorf("20240610 credential request failed: %w; fallback client factory error: %w", causeErr, fallbackErr)
-	}
-	restConfig, fallbackErr := tc.GetAdminRESTConfigForHCPCluster20260901(ctx, fallbackFactory.NewHcpOpenShiftClustersClient(), resourceGroupName, hcpClusterName, timeout)
-	if fallbackErr != nil {
-		return nil, fmt.Errorf("20240610 credential request failed: %w; 2026-09-01-preview fallback failed: %w", causeErr, fallbackErr)
-	}
-	return restConfig, nil
 }
 
 func (tc *perItOrDescribeTestContext) GetAdminRESTConfigForHCPCluster20260901(
@@ -962,4 +965,568 @@ func resumeInFlightNodePoolCreate20260901(
 			}
 			return hcpsdk20260901preview.NodePoolsClientCreateOrUpdateResponse(resp), state, nil
 		})
+}
+
+// resumeInFlightExternalAuthCreate20260901 returns a poller for an external auth
+// create or update that is already in flight when the request was rejected
+// with 409 Conflict. See resumeInFlightCreate.
+func resumeInFlightExternalAuthCreate20260901(
+	ctx context.Context,
+	externalAuthClient *hcpsdk20260901preview.ExternalAuthsClient,
+	resourceGroupName string,
+	hcpClusterName string,
+	externalAuthName string,
+	attempts *requestAttemptTracker,
+	createErr error,
+) (*runtime.Poller[hcpsdk20260901preview.ExternalAuthsClientCreateOrUpdateResponse], error) {
+	return resumeInFlightCreate(ctx, createErr, attempts, fmt.Sprintf("external auth %q for cluster %q in resourcegroup=%q", externalAuthName, hcpClusterName, resourceGroupName),
+		func(ctx context.Context) (hcpsdk20260901preview.ExternalAuthsClientCreateOrUpdateResponse, string, error) {
+			resp, err := externalAuthClient.Get(ctx, resourceGroupName, hcpClusterName, externalAuthName, nil)
+			if err != nil {
+				return hcpsdk20260901preview.ExternalAuthsClientCreateOrUpdateResponse{}, "", err
+			}
+			var state string
+			if resp.Properties != nil {
+				state = provisioningStateString(resp.Properties.ProvisioningState)
+			}
+			return hcpsdk20260901preview.ExternalAuthsClientCreateOrUpdateResponse(resp), state, nil
+		})
+}
+
+func BeginCreateHCPCluster20260901(
+	ctx context.Context,
+	logger logr.Logger,
+	hcpClient *hcpsdk20260901preview.HcpOpenShiftClustersClient,
+	resourceGroupName string,
+	hcpClusterName string,
+	clusterParams ClusterParams20260901,
+	location string,
+) (*runtime.Poller[hcpsdk20260901preview.HcpOpenShiftClustersClientCreateOrUpdateResponse], error) {
+	cluster, err := BuildHCPClusterFromParams20260901(clusterParams, location, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build HCP cluster %q from params: %w", hcpClusterName, err)
+	}
+
+	logger.Info("Starting HCP cluster creation", "clusterName", hcpClusterName, "resourceGroup", resourceGroupName, "version", cluster.Properties.Version.ID, "channelGroup", cluster.Properties.Version.ChannelGroup)
+	createCtx, createAttempts := withRequestAttemptTracker(ctx)
+	poller, err := hcpClient.BeginCreateOrUpdate(createCtx, resourceGroupName, hcpClusterName, cluster, nil)
+	if err != nil {
+		poller, err = resumeInFlightHCPClusterCreate20260901(ctx, hcpClient, resourceGroupName, hcpClusterName, createAttempts, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed starting cluster creation %q in resourcegroup=%q: %w", hcpClusterName, resourceGroupName, err)
+	}
+
+	return poller, nil
+}
+
+// DeleteHCPCluster20260901 deletes an hcp cluster and waits for the operation to complete
+// Transient ConflictingConcurrentWriteNotAllowed (409) errors are retried automatically
+// with exponential backoff.
+func (tc *perItOrDescribeTestContext) DeleteHCPCluster20260901(
+	ctx context.Context,
+	hcpClient *hcpsdk20260901preview.HcpOpenShiftClustersClient,
+	resourceGroupName string,
+	hcpClusterName string,
+	timeout time.Duration,
+) (operationErr error) {
+	startTime := time.Now()
+	defer func() {
+		tc.RecordTestOperationID(timing.KindDeleteCluster, StepIDDeleteHCPCluster, fmt.Sprintf("Delete cluster %s/%s", resourceGroupName, hcpClusterName), startTime, time.Now(), operationErr)
+	}()
+
+	ctx, cancel := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("timeout '%f' minutes exceeded during DeleteHCPCluster for cluster %s in resource group %s", timeout.Minutes(), hcpClusterName, resourceGroupName))
+	defer cancel()
+
+	var attempt int
+	var lastTransientErr error
+	retryErr := wait.ExponentialBackoffWithContext(ctx, stateConflictBackoff, func(ctx context.Context) (bool, error) {
+		attempt++
+		err := deleteHCPClusterAttempt20260901(ctx, hcpClient, resourceGroupName, hcpClusterName)
+		if err == nil {
+			return true, nil
+		}
+		if isTransientDeleteError(err) {
+			lastTransientErr = err
+			ginkgo.GinkgoLogr.Info("transient conflict during cluster delete, retrying",
+				"cluster", hcpClusterName, "resourceGroup", resourceGroupName,
+				"attempt", attempt, "error", err.Error())
+			return false, nil
+		}
+		return false, err
+	})
+
+	if wait.Interrupted(retryErr) && lastTransientErr != nil {
+		return fmt.Errorf("delete interrupted for hcpCluster=%q in resourcegroup=%q after %d attempts, last transient error: %w, interrupt cause: %w", hcpClusterName, resourceGroupName, attempt, lastTransientErr, retryErr)
+	}
+
+	return retryErr
+}
+
+// deleteHCPClusterAttempt20260901 performs a single delete attempt for an HCP cluster.
+func deleteHCPClusterAttempt20260901(
+	ctx context.Context,
+	hcpClient *hcpsdk20260901preview.HcpOpenShiftClustersClient,
+	resourceGroupName string,
+	hcpClusterName string,
+) error {
+	poller, err := hcpClient.BeginDelete(ctx, resourceGroupName, hcpClusterName, nil)
+	if err != nil {
+		var respErr *azcore.ResponseError
+		if errors.As(err, &respErr) && respErr.StatusCode == http.StatusConflict {
+			resp, getErr := hcpClient.Get(ctx, resourceGroupName, hcpClusterName, nil)
+			if getErr == nil && resp.Properties != nil && resp.Properties.ProvisioningState != nil && *resp.Properties.ProvisioningState == hcpsdk20260901preview.ProvisioningStateDeleting {
+				ginkgo.GinkgoLogr.Info("cluster already deleting, waiting for completion",
+					"cluster", hcpClusterName, "resourceGroup", resourceGroupName)
+				return waitForHCPClusterDeletion20260901(ctx, hcpClient, resourceGroupName, hcpClusterName)
+			}
+		}
+		return err
+	}
+
+	operationResult, err := poller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{
+		Frequency: StandardPollInterval,
+	})
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("failed waiting for hcpCluster=%q in resourcegroup=%q to finish deleting, caused by: %w, error: %w", hcpClusterName, resourceGroupName, context.Cause(ctx), err)
+		}
+		return fmt.Errorf("failed waiting for hcpCluster=%q in resourcegroup=%q to finish deleting: %w", hcpClusterName, resourceGroupName, err)
+	}
+
+	switch m := any(operationResult).(type) {
+	case hcpsdk20260901preview.HcpOpenShiftClustersClientDeleteResponse:
+	default:
+		ginkgo.GinkgoLogr.Info("unexpected operation result", "type", fmt.Sprintf("%T", m), "content", spew.Sdump(m))
+		return fmt.Errorf("unknown type %T", m)
+	}
+
+	return nil
+}
+
+// waitForHCPClusterDeletion20260901 polls GET on the cluster until it returns 404 (deleted).
+func waitForHCPClusterDeletion20260901(
+	ctx context.Context,
+	hcpClient *hcpsdk20260901preview.HcpOpenShiftClustersClient,
+	resourceGroupName string,
+	hcpClusterName string,
+) error {
+	for {
+		_, err := hcpClient.Get(ctx, resourceGroupName, hcpClusterName, nil)
+		if err != nil {
+			var respErr *azcore.ResponseError
+			if errors.As(err, &respErr) && respErr.StatusCode == http.StatusNotFound {
+				ginkgo.GinkgoLogr.Info("cluster deletion completed",
+					"cluster", hcpClusterName, "resourceGroup", resourceGroupName)
+				return nil
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				return fmt.Errorf("timed out waiting for already-deleting hcpCluster=%q in resourcegroup=%q to be deleted, caused by: %w, error: %w", hcpClusterName, resourceGroupName, context.Cause(ctx), err)
+			}
+			return fmt.Errorf("failed polling for deletion of hcpCluster=%q in resourcegroup=%q: %w", hcpClusterName, resourceGroupName, err)
+		}
+
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("timed out waiting for already-deleting hcpCluster=%q in resourcegroup=%q, caused by: %w, error: %w", hcpClusterName, resourceGroupName, context.Cause(ctx), ctx.Err())
+		case <-time.After(StandardPollInterval):
+		}
+	}
+}
+
+// DeleteAllHCPClusters20260901 deletes all Clusters within a resource group and waits
+func (tc *perItOrDescribeTestContext) DeleteAllHCPClusters20260901(
+	ctx context.Context,
+	hcpClient *hcpsdk20260901preview.HcpOpenShiftClustersClient,
+	resourceGroupName string,
+	timeout time.Duration,
+) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("timeout '%f' minutes exceeded during DeleteAllHCPClusters for resource group %s", timeout.Minutes(), resourceGroupName))
+	defer cancel()
+
+	var hcpClustersWithoutSizeTag []string
+	hcpClusterNames := []string{}
+	hcpClusterPager := hcpClient.NewListByResourceGroupPager(resourceGroupName, nil)
+	for hcpClusterPager.More() {
+		page, err := hcpClusterPager.NextPage(ctx)
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return fmt.Errorf("failed listing hcp clusters in resourcegroup=%q, caused by: %w, error: %w", resourceGroupName, context.Cause(ctx), err)
+			}
+			return fmt.Errorf("failed listing hcp clusters in resourcegroup=%q: %w", resourceGroupName, err)
+		}
+		for _, cluster := range page.Value {
+			hcpClusterNames = append(hcpClusterNames, *cluster.Name)
+			if value, set := cluster.Tags[metadataapi.TagClusterSizeOverride]; !set || value == nil || *value != string(coreapi.MinimalControlPlanePodSizing) {
+				hcpClustersWithoutSizeTag = append(hcpClustersWithoutSizeTag, *cluster.Name)
+			}
+		}
+	}
+
+	// deletion takes a while, it's worth it to do this in parallel
+	waitGroup, ctx := errgroup.WithContext(ctx)
+	for _, hcpClusterName := range hcpClusterNames {
+		waitGroup.Go(func() error {
+			// prevent a stray panic from exiting the process. Don't do this generally because ginkgo/gomega rely on panics to function.
+			defer utilruntime.HandleCrashWithContext(ctx)
+
+			return tc.DeleteHCPCluster20260901(ctx, hcpClient, resourceGroupName, hcpClusterName, HCPClusterDeletionTimeout)
+		})
+	}
+	if err := waitGroup.Wait(); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("failed deleting hcp clusters in resourcegroup=%q, caused by: %w, error: %w", resourceGroupName, context.Cause(ctx), err)
+		}
+		// remember that Wait only shows the first error, not all the errors.
+		return fmt.Errorf("at least one hcp cluster failed to delete: %w", err)
+	}
+	if len(hcpClustersWithoutSizeTag) > 0 {
+		return &NonConformingClustersError{clusters: hcpClustersWithoutSizeTag}
+	}
+
+	return nil
+}
+
+// UpdateNodePoolAndWait20260901 sends a PATCH (BeginUpdate) request for a nodepool and waits for completion
+// within the provided timeout. It returns the final update response or an error.
+func UpdateNodePoolAndWait20260901(
+	ctx context.Context,
+	nodePoolsClient *hcpsdk20260901preview.NodePoolsClient,
+	resourceGroupName string,
+	hcpClusterName string,
+	nodePoolName string,
+	update hcpsdk20260901preview.NodePoolUpdate,
+	timeout time.Duration,
+) (nodePool *hcpsdk20260901preview.NodePool, operationErr error) {
+	recorder := beginOperation()
+	startTime := time.Now()
+	defer func() {
+		recorder.Record(timing.KindUpdateNodePool, fmt.Sprintf("Update node pool %s/%s", hcpClusterName, nodePoolName), startTime, time.Now(), operationErr)
+	}()
+	ctx, cancel := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("timeout '%f' minutes exceeded during UpdateNodePoolAndWait for nodepool %s in cluster %s in resource group %s", timeout.Minutes(), nodePoolName, hcpClusterName, resourceGroupName))
+	defer cancel()
+
+	// A nil tag map means preserve existing tags, even when adding our deadline.
+	if update.Tags == nil {
+		current, err := nodePoolsClient.Get(ctx, resourceGroupName, hcpClusterName, nodePoolName, nil)
+		if err != nil {
+			return nil, fmt.Errorf("failed reading tags before updating node pool %q in cluster %q resource group %q: %w", nodePoolName, hcpClusterName, resourceGroupName, err)
+		}
+		update.Tags = current.Tags
+	}
+	update.Tags = updateTimeoutTags(update.Tags, metadataapi.TagNodePoolMaxUpdateDuration, timeout)
+
+	poller, err := nodePoolsClient.BeginUpdate(ctx, resourceGroupName, hcpClusterName, nodePoolName, update, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to start nodepool %q update in cluster %q resourcegroup=%q: %w", nodePoolName, hcpClusterName, resourceGroupName, err)
+	}
+
+	operationResult, err := poller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{
+		Frequency: StandardPollInterval,
+	})
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("failed waiting for nodepool=%q in cluster=%q resourcegroup=%q to finish updating, caused by: %w, error: %w", nodePoolName, hcpClusterName, resourceGroupName, context.Cause(ctx), err)
+		}
+		return nil, fmt.Errorf("failed waiting for nodepool=%q in cluster=%q resourcegroup=%q to finish updating: %w", nodePoolName, hcpClusterName, resourceGroupName, err)
+	}
+
+	switch m := any(operationResult).(type) {
+	case hcpsdk20260901preview.NodePoolsClientUpdateResponse:
+		expect, err := GetNodePool20260901(ctx, nodePoolsClient, resourceGroupName, hcpClusterName, nodePoolName)
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return nil, fmt.Errorf("failed getting nodepool=%q in cluster=%q resourcegroup=%q, caused by: %w, error: %w", nodePoolName, hcpClusterName, resourceGroupName, context.Cause(ctx), err)
+			}
+			return nil, err
+		}
+		err = checkOperationResult(expect, &m.NodePool)
+		if err != nil {
+			return nil, err
+		}
+		return &m.NodePool, nil
+	default:
+		return nil, fmt.Errorf("unknown type %T", m)
+	}
+}
+
+// DeleteNodePool20260901 deletes a nodepool and waits for the operation to complete
+func DeleteNodePool20260901(
+	ctx context.Context,
+	nodePoolsClient *hcpsdk20260901preview.NodePoolsClient,
+	resourceGroupName string,
+	hcpClusterName string,
+	nodePoolName string,
+	timeout time.Duration,
+) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("timeout '%f' minutes exceeded during DeleteNodePool for nodepool %s in cluster %s in resource group %s", timeout.Minutes(), nodePoolName, hcpClusterName, resourceGroupName))
+	defer cancel()
+
+	poller, err := nodePoolsClient.BeginDelete(ctx, resourceGroupName, hcpClusterName, nodePoolName, nil)
+	if err != nil {
+		var respErr *azcore.ResponseError
+		if errors.As(err, &respErr) && respErr.StatusCode == http.StatusConflict {
+			resp, getErr := nodePoolsClient.Get(ctx, resourceGroupName, hcpClusterName, nodePoolName, nil)
+			if getErr == nil && resp.Properties != nil && resp.Properties.ProvisioningState != nil && *resp.Properties.ProvisioningState == hcpsdk20260901preview.ProvisioningStateDeleting {
+				ginkgo.GinkgoLogr.Info("nodepool already deleting, waiting for completion",
+					"nodePool", nodePoolName, "cluster", hcpClusterName, "resourceGroup", resourceGroupName)
+				return waitForNodePoolDeletion20260901(ctx, nodePoolsClient, resourceGroupName, hcpClusterName, nodePoolName)
+			}
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("failed starting nodepool deletion %q for cluster %q in resourcegroup=%q, caused by: %w, error: %w", nodePoolName, hcpClusterName, resourceGroupName, context.Cause(ctx), err)
+		}
+		return err
+	}
+
+	operationResult, err := poller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{
+		Frequency: StandardPollInterval,
+	})
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("failed waiting for nodepool=%q in cluster=%q resourcegroup=%q to finish deleting, caused by: %w, error: %w", nodePoolName, hcpClusterName, resourceGroupName, context.Cause(ctx), err)
+		}
+		return fmt.Errorf("failed waiting for nodepool=%q in cluster=%q resourcegroup=%q to finish deleting: %w", nodePoolName, hcpClusterName, resourceGroupName, err)
+	}
+
+	switch m := any(operationResult).(type) {
+	case hcpsdk20260901preview.NodePoolsClientDeleteResponse:
+	default:
+		ginkgo.GinkgoLogr.Info("unexpected operation result", "type", fmt.Sprintf("%T", m), "content", spew.Sdump(m))
+		return fmt.Errorf("unknown type %T", m)
+	}
+
+	return nil
+}
+
+func waitForNodePoolDeletion20260901(
+	ctx context.Context,
+	nodePoolsClient *hcpsdk20260901preview.NodePoolsClient,
+	resourceGroupName string,
+	hcpClusterName string,
+	nodePoolName string,
+) error {
+	for {
+		_, err := nodePoolsClient.Get(ctx, resourceGroupName, hcpClusterName, nodePoolName, nil)
+		if err != nil {
+			var respErr *azcore.ResponseError
+			if errors.As(err, &respErr) && respErr.StatusCode == http.StatusNotFound {
+				ginkgo.GinkgoLogr.Info("nodepool deletion completed",
+					"nodePool", nodePoolName, "cluster", hcpClusterName, "resourceGroup", resourceGroupName)
+				return nil
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				return fmt.Errorf("timed out waiting for already-deleting nodepool=%q in cluster=%q resourcegroup=%q to be deleted, caused by: %w, error: %w", nodePoolName, hcpClusterName, resourceGroupName, context.Cause(ctx), err)
+			}
+			return fmt.Errorf("failed polling for deletion of nodepool=%q in cluster=%q resourcegroup=%q: %w", nodePoolName, hcpClusterName, resourceGroupName, err)
+		}
+
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("timed out waiting for already-deleting nodepool=%q in cluster=%q resourcegroup=%q, caused by: %w, error: %w", nodePoolName, hcpClusterName, resourceGroupName, context.Cause(ctx), ctx.Err())
+		case <-time.After(StandardPollInterval):
+		}
+	}
+}
+
+func (tc *perItOrDescribeTestContext) RevokeCredentialsAndWait20260901(
+	ctx context.Context,
+	hcpClient *hcpsdk20260901preview.HcpOpenShiftClustersClient,
+	resourceGroupName string,
+	hcpClusterName string,
+	timeout time.Duration,
+) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("timeout '%f' minutes exceeded during RevokeCredentialsAndWait for cluster %s in resource group      %s", timeout.Minutes(), hcpClusterName, resourceGroupName))
+	defer cancel()
+
+	startTime := time.Now()
+	defer func() {
+		finishTime := time.Now()
+		tc.RecordTestStepID(StepIDRevokeAdminCredentials, "Collect revoke admin credentials for cluster", startTime, finishTime)
+	}()
+
+	poller, err := hcpClient.BeginRevokeCredentials(ctx, resourceGroupName, hcpClusterName, nil)
+	if err != nil {
+		return fmt.Errorf("failed to start credential revocation for hcpCluster=%q in resourcegroup=%q: %w", hcpClusterName, resourceGroupName, err)
+	}
+
+	operationResult, err := poller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{
+		Frequency: StandardPollInterval,
+	})
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("failed waiting for hcpCluster=%q in resourcegroup=%q to finish revoking creds, caused by: %w, error: %w", hcpClusterName, resourceGroupName, context.Cause(ctx), err)
+		}
+		return fmt.Errorf("failed waiting for hcpCluster=%q in resourcegroup=%q to finish revoking creds: %w", hcpClusterName, resourceGroupName, err)
+	}
+
+	switch m := any(operationResult).(type) {
+	case hcpsdk20260901preview.HcpOpenShiftClustersClientRevokeCredentialsResponse:
+		return nil
+	default:
+		return fmt.Errorf("unknown type %T", m)
+	}
+}
+
+// CreateOrUpdateExternalAuthAndWait20260901 creates or updates an external auth on an HCP cluster and waits
+func CreateOrUpdateExternalAuthAndWait20260901(
+	ctx context.Context,
+	externalAuthClient *hcpsdk20260901preview.ExternalAuthsClient,
+	resourceGroupName string,
+	hcpClusterName string,
+	externalAuthName string,
+	externalAuth hcpsdk20260901preview.ExternalAuth,
+	timeout time.Duration,
+) (*hcpsdk20260901preview.ExternalAuth, error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("timeout '%f' minutes exceeded during CreateOrUpdateExternalAuthAndWait for external auth %s in      cluster %s in resource group %s", timeout.Minutes(), externalAuthName, hcpClusterName, resourceGroupName))
+	defer cancel()
+
+	createCtx, createAttempts := withRequestAttemptTracker(ctx)
+	pollerResp, err := externalAuthClient.BeginCreateOrUpdate(
+		createCtx,
+		resourceGroupName,
+		hcpClusterName,
+		externalAuthName,
+		externalAuth,
+		nil,
+	)
+	if err != nil {
+		pollerResp, err = resumeInFlightExternalAuthCreate20260901(ctx, externalAuthClient, resourceGroupName, hcpClusterName, externalAuthName, createAttempts, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed creating external auth %q in resourcegroup=%q for cluster=%q: %w", externalAuthName, resourceGroupName, hcpClusterName, err)
+	}
+	operationResult, err := pollerResp.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{
+		Frequency: StandardPollInterval,
+	})
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("failed waiting for external auth %q in resourcegroup=%q for cluster=%q to finish creating or updating, caused by: %w, error: %w", externalAuthName, resourceGroupName, hcpClusterName, context.Cause(ctx), err)
+		}
+		return nil, fmt.Errorf("failed waiting for external auth %q in resourcegroup=%q for cluster=%q to finish creating or updating: %w", externalAuthName, resourceGroupName, hcpClusterName, err)
+	}
+
+	switch m := any(operationResult).(type) {
+	case hcpsdk20260901preview.ExternalAuthsClientCreateOrUpdateResponse:
+		// Verify the operationResult content matches the current external auth model.
+		// When an asynchronous operation completes successfully, the RP's result
+		// endpoint for the operation is supposed to respond as though the operation
+		// were completed synchronously. In production, ARM would call this endpoint
+		// automatically. In this context, the poller calls it automatically.
+		expect, err := externalAuthClient.Get(ctx, resourceGroupName, hcpClusterName, externalAuthName, nil)
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return nil, fmt.Errorf("failed getting external auth %q in resourcegroup=%q for cluster=%q, caused by: %w, error: %w", externalAuthName, resourceGroupName, hcpClusterName, context.Cause(ctx), err)
+			}
+			return nil, fmt.Errorf("failed getting external auth %q in resourcegroup=%q for cluster=%q: %w", externalAuthName, resourceGroupName, hcpClusterName, err)
+		}
+		err = checkOperationResult(&expect.ExternalAuth, &m.ExternalAuth)
+		if err != nil {
+			return nil, err
+		}
+		return &m.ExternalAuth, nil
+	default:
+		ginkgo.GinkgoLogr.Info("unexpected operation result", "type", fmt.Sprintf("%T", m), "content", spew.Sdump(m))
+		return nil, fmt.Errorf("unknown type %T", m)
+	}
+}
+
+// GetExternalAuth20260901 fetches an external auth resource
+func GetExternalAuth20260901(
+	ctx context.Context,
+	externalAuthClient *hcpsdk20260901preview.ExternalAuthsClient,
+	resourceGroupName string,
+	hcpClusterName string,
+	externalAuthName string,
+) (hcpsdk20260901preview.ExternalAuthsClientGetResponse, error) {
+	return externalAuthClient.Get(
+		ctx,
+		resourceGroupName,
+		hcpClusterName,
+		externalAuthName,
+		&hcpsdk20260901preview.ExternalAuthsClientGetOptions{},
+	)
+}
+
+// DeleteExternalAuthAndWait20260901 deletes an external auth on an HCP cluster and waits
+func DeleteExternalAuthAndWait20260901(
+	ctx context.Context,
+	externalAuthClient *hcpsdk20260901preview.ExternalAuthsClient,
+	resourceGroupName string,
+	hcpClusterName string,
+	externalAuthName string,
+	timeout time.Duration,
+) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("timeout '%f' minutes exceeded during DeleteExternalAuthAndWait for external auth %s in cluster %s in resource group %s", timeout.Minutes(), externalAuthName, hcpClusterName, resourceGroupName))
+	defer cancel()
+
+	pollerResp, err := externalAuthClient.BeginDelete(
+		ctx,
+		resourceGroupName,
+		hcpClusterName,
+		externalAuthName,
+		nil,
+	)
+	if err != nil {
+		return fmt.Errorf("failed deleting external auth %q in resourcegroup=%q for cluster=%q: %w", externalAuthName, resourceGroupName, hcpClusterName, err)
+	}
+	operationResult, err := pollerResp.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{
+		Frequency: StandardPollInterval,
+	})
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("failed waiting for external auth %q in resourcegroup=%q for cluster=%q to finish deleting, caused by: %w, error: %w", externalAuthName, resourceGroupName, hcpClusterName, context.Cause(ctx), err)
+		}
+		return fmt.Errorf("failed waiting for external auth %q in resourcegroup=%q for cluster=%q to finish deleting: %w", externalAuthName, resourceGroupName, hcpClusterName, err)
+	}
+
+	switch m := any(operationResult).(type) {
+	case hcpsdk20260901preview.ExternalAuthsClientDeleteResponse:
+		return nil
+	default:
+		ginkgo.GinkgoLogr.Info("unexpected operation result", "type", fmt.Sprintf("%T", m), "content", spew.Sdump(m))
+		return fmt.Errorf("unknown type %T", m)
+	}
+}
+
+// Verifies that a nodepool created using framework has DiskStorageAccountType set to the framework default "StandardSSD_LRS"
+func ValidateNodePoolDiskStorageAccountType20260901(
+	ctx context.Context,
+	nodePoolsClient *hcpsdk20260901preview.NodePoolsClient,
+	resourceGroupName string,
+	hcpClusterName string,
+	nodePoolName string,
+) error {
+	nodePool, err := GetNodePool20260901(ctx, nodePoolsClient, resourceGroupName, hcpClusterName, nodePoolName)
+	if err != nil {
+		return fmt.Errorf("failed to get nodepool %s: %w", nodePoolName, err)
+	}
+
+	// Verify the nodepool exists and has the expected structure
+	if nodePool.Properties == nil {
+		return fmt.Errorf("nodepool %s has no properties", nodePoolName)
+	}
+
+	if nodePool.Properties.Platform == nil {
+		return fmt.Errorf("nodepool %s has no platform configuration", nodePoolName)
+	}
+
+	if nodePool.Properties.Platform.OSDisk == nil {
+		return fmt.Errorf("nodepool %s has no OS disk configuration", nodePoolName)
+	}
+
+	if nodePool.Properties.Platform.OSDisk.DiskStorageAccountType == nil {
+		return fmt.Errorf("nodepool %s has no DiskStorageAccountType set", nodePoolName)
+	}
+
+	// Verify the framework default (StandardSSD_LRS) overrode the API default (Premium_LRS)
+	expectedDiskType := "StandardSSD_LRS"
+	actualDiskType := string(*nodePool.Properties.Platform.OSDisk.DiskStorageAccountType)
+
+	if actualDiskType != expectedDiskType {
+		return fmt.Errorf("nodepool %s has incorrect DiskStorageAccountType: expected %s (framework default), got %s",
+			nodePoolName, expectedDiskType, actualDiskType)
+	}
+
+	return nil
 }

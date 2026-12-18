@@ -212,7 +212,7 @@ E2E tests live in `test/e2e/` and use Ginkgo/Gomega. Key conventions:
 - E2E test files must **not** use the `_test.go` suffix (except `e2e_test.go` entry point) — the Ginkgo OpenShift extension excludes `_test.go` files during imports.
 - Every `It()` block must accept `context.Context` as its first parameter.
 - Every test must have labels: environment (`labels.RequireNothing` or `labels.RequireHappyPathInfra`), importance (`labels.Critical`/`High`/`Medium`/`Low`), and positivity (`labels.Positive`/`labels.Negative`).
-- Framework helpers use explicit API version suffixes: `CreateHCPClusterFromParam20240610`, `GetHCPCluster20251223`, etc.
+- Framework helpers use explicit API version suffixes: `CreateHCPClusterFromParam20260901`, `GetHCPCluster20251223`, etc.
 - See `test/AGENTS.md` for the full E2E design guide and code review standards.
 
 ### Integration Tests
