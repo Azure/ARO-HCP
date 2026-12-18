@@ -227,6 +227,37 @@ func TestAssignIdentityContainersRejectsUnleasedEnvName(t *testing.T) {
 	}
 }
 
+func TestParentManagedAssignmentUsesEnvContainers(t *testing.T) {
+	t.Setenv(mipool.ParentManagedMIContainersEnvvar, "true")
+	t.Setenv(mipool.AssignedMIContainersEnvvar, "rg-00")
+	t.Setenv(leaseenv.MSIContainers, "rg-00")
+
+	tc := &perItOrDescribeTestContext{}
+	if err := tc.assignIdentityContainers(1); err != nil {
+		t.Fatalf("assignIdentityContainers: %v", err)
+	}
+	pool, err := tc.NextLeasedIdentityPool()
+	if err != nil {
+		t.Fatalf("NextLeasedIdentityPool: %v", err)
+	}
+	if pool.ResourceGroupName != "rg-00" {
+		t.Fatalf("ResourceGroupName = %q, want rg-00", pool.ResourceGroupName)
+	}
+}
+
+func TestParentManagedAssignmentFailsWithoutEnvContainers(t *testing.T) {
+	t.Setenv(mipool.ParentManagedMIContainersEnvvar, "true")
+	t.Setenv(mipool.AssignedMIContainersEnvvar, "")
+
+	tc := &perItOrDescribeTestContext{}
+	if err := tc.assignIdentityContainers(1); err == nil || !strings.Contains(err.Error(), mipool.ParentManagedMIContainersEnvvar) {
+		t.Fatalf("assignIdentityContainers error = %v, want parent allocation failure", err)
+	}
+	if _, err := tc.NextLeasedIdentityPool(); err == nil || !strings.Contains(err.Error(), mipool.ParentManagedMIContainersEnvvar) {
+		t.Fatalf("NextLeasedIdentityPool error = %v, want parent allocation failure", err)
+	}
+}
+
 func TestMIContainersFromLabels(t *testing.T) {
 	if n, err := miContainersFromLabels([]string{"SLOW", "MIContainers:2"}); err != nil || n != 2 {
 		t.Fatalf("got (%d, %v), want (2, nil)", n, err)

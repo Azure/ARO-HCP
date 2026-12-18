@@ -307,11 +307,15 @@ func (tc *perItOrDescribeTestContext) assignIdentityContainers(count uint8) erro
 		tc.RecordTestStepID(StepIDAssignIdentities, fmt.Sprintf("Assign %d identity containers", count), startTime, finishTime)
 	}()
 
+	if containers := strings.Fields(os.Getenv(mipool.AssignedMIContainersEnvvar)); len(containers) > 0 {
+		return tc.assignFromEnv(containers, int(count))
+	}
+
 	if parentManagesMIContainers() {
 		return errParentAllocationFailed(int(count))
 	}
 
-	return tc.assignFromEnv(strings.Fields(os.Getenv(mipool.AssignedMIContainersEnvvar)), int(count))
+	return tc.assignFromEnv(nil, int(count))
 }
 
 // parentManagesMIContainers reports whether the run-suite parent allocates MI
@@ -393,14 +397,14 @@ func (tc *perItOrDescribeTestContext) getLeasedIdentities() (LeasedIdentityPool,
 	tc.contextLock.RLock()
 	assigned := tc.miEnvAssigned
 	tc.contextLock.RUnlock()
-	if !assigned {
-		return LeasedIdentityPool{}, fmt.Errorf("no identity containers assigned to this test: call AssignIdentityContainers first (the parent must provide %s)", mipool.AssignedMIContainersEnvvar)
+	if assigned {
+		return tc.leaseFromEnv()
 	}
 	if parentManagesMIContainers() {
 		return LeasedIdentityPool{}, errParentAllocationFailed(1)
 	}
 
-	return tc.leaseFromEnv()
+	return LeasedIdentityPool{}, fmt.Errorf("no identity containers assigned to this test: call AssignIdentityContainers first (the parent must provide %s)", mipool.AssignedMIContainersEnvvar)
 }
 
 func (tc *perItOrDescribeTestContext) leaseFromEnv() (LeasedIdentityPool, error) {
