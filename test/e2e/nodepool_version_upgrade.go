@@ -174,10 +174,10 @@ var _ = Describe("Customer", func() {
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to get admin REST config for cluster %s", clusterName)
 
-			By("capturing node release images before upgrade")
-			previousReleaseImages, err := framework.NodePoolReleaseImages(ctx, adminRESTConfig, customerNodePoolName)
-			Expect(err).NotTo(HaveOccurred(), "failed to capture node release images before upgrade")
-			Expect(previousReleaseImages).NotTo(BeEmpty(), "expected node pool nodes to report at least one release image ref before upgrade")
+			By("capturing node names before upgrade")
+			previousNodeNames, err := framework.NodePoolNodeNames(ctx, adminRESTConfig, customerNodePoolName)
+			Expect(err).NotTo(HaveOccurred(), "failed to capture node names before upgrade")
+			Expect(previousNodeNames).NotTo(BeEmpty(), "expected node pool to have at least one node before upgrade")
 
 			By(fmt.Sprintf("triggering nodepool upgrade to version %s and update replicas to 3", nodePoolDesiredVersion))
 			updateReplicas := 3
@@ -194,14 +194,16 @@ var _ = Describe("Customer", func() {
 			_, err = framework.UpdateNodePoolAndWait20240610(ctx, nodePoolsClient, *resourceGroup.Name, clusterName, customerNodePoolName, update, framework.NodePoolVersionUpgradeTimeout)
 			Expect(err).NotTo(HaveOccurred(), "failed to upgrade node pool %s to version %s", customerNodePoolName, nodePoolDesiredVersion)
 
-			By("verifying nodes are ready, updated to expected version, and release images differ from pre-upgrade")
-			// We have seen the backend take on the order of ~8 minutes to trigger the upgrade in CS; from there
-			// the upgrade proceeds on its usual ~15–20 minute course. A 30 minute window left the test on the
-			// edge of failing, so we use 45 minutes while investigating backend delay. Leads under discussion:
-			// - Increase backend memory: https://github.com/Azure/ARO-HCP/pull/4581 , https://github.com/Azure/ARO-HCP/pull/4641
-			// - Fire controllers sooner when Cosmos documents change: https://github.com/Azure/ARO-HCP/pull/4485 , https://github.com/Azure/ARO-HCP/pull/3913
+			By("verifying active versions show only the target version")
+			nodePoolsClient20261001 := tc.Get20261001ClientFactoryOrDie(ctx).NewNodePoolsClient()
 			Eventually(func() error {
-				return verifiers.VerifyNodePoolUpgrade(nodePoolDesiredVersion, customerNodePoolName, previousReleaseImages).Verify(ctx, adminRESTConfig)
+				return framework.CheckNodePoolActiveVersion(ctx, nodePoolsClient20261001, *resourceGroup.Name, clusterName, customerNodePoolName, nodePoolDesiredVersion)
+			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed(),
+				"node pool %s active versions did not converge to %s", customerNodePoolName, nodePoolDesiredVersion)
+
+			By("verifying nodes are ready, updated to expected version, and replaced")
+			Eventually(func() error {
+				return verifiers.VerifyNewNodesHaveRolledOut(nodePoolDesiredVersion, customerNodePoolName, previousNodeNames).Verify(ctx, adminRESTConfig)
 			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed())
 
 			By("verifying node pool GET still reflects the new version")
@@ -333,10 +335,10 @@ var _ = Describe("Customer", func() {
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to get admin REST config for cluster %s", clusterName)
 
-			By("capturing node release images before upgrade")
-			previousReleaseImages, err := framework.NodePoolReleaseImages(ctx, adminRESTConfig, customerNodePoolName)
-			Expect(err).NotTo(HaveOccurred(), "failed to capture node release images for nodepool %s", customerNodePoolName)
-			Expect(previousReleaseImages).NotTo(BeEmpty(), "expected node pool nodes to report at least one release image ref before upgrade")
+			By("capturing node names before upgrade")
+			previousNodeNames, err := framework.NodePoolNodeNames(ctx, adminRESTConfig, customerNodePoolName)
+			Expect(err).NotTo(HaveOccurred(), "failed to capture node names for nodepool %s", customerNodePoolName)
+			Expect(previousNodeNames).NotTo(BeEmpty(), "expected node pool to have at least one node before upgrade")
 
 			By(fmt.Sprintf("triggering nodepool upgrade from %s to %s", fromVersion, toVersion))
 			nodePoolsClient := tc.Get20240610ClientFactoryOrDie(ctx).NewNodePoolsClient()
@@ -351,9 +353,16 @@ var _ = Describe("Customer", func() {
 			_, err = framework.UpdateNodePoolAndWait20240610(ctx, nodePoolsClient, *resourceGroup.Name, clusterName, customerNodePoolName, update, framework.NodePoolVersionUpgradeTimeout)
 			Expect(err).NotTo(HaveOccurred(), "failed to upgrade nodepool %s from %s to %s", customerNodePoolName, fromVersion, toVersion)
 
+			By("verifying active versions show only the target version")
+			nodePoolsClient20261001 := tc.Get20261001ClientFactoryOrDie(ctx).NewNodePoolsClient()
+			Eventually(func() error {
+				return framework.CheckNodePoolActiveVersion(ctx, nodePoolsClient20261001, *resourceGroup.Name, clusterName, customerNodePoolName, toVersion)
+			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed(),
+				"node pool %s active versions did not converge to %s", customerNodePoolName, toVersion)
+
 			By("verifying nodes are recreated at the target version")
 			Eventually(func() error {
-				return verifiers.VerifyNodePoolUpgrade(toVersion, customerNodePoolName, previousReleaseImages).Verify(ctx, adminRESTConfig)
+				return verifiers.VerifyNewNodesHaveRolledOut(toVersion, customerNodePoolName, previousNodeNames).Verify(ctx, adminRESTConfig)
 			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed())
 
 			By("verifying node pool GET reflects the target version")
@@ -478,10 +487,10 @@ var _ = Describe("Customer", func() {
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to get admin REST config for cluster %s", clusterName)
 
-			By("capturing node release images before upgrade")
-			previousReleaseImages, err := framework.NodePoolReleaseImages(ctx, adminRESTConfig, customerNodePoolName)
-			Expect(err).NotTo(HaveOccurred(), "failed to capture node release images for nodepool %s", customerNodePoolName)
-			Expect(previousReleaseImages).NotTo(BeEmpty(), "expected node pool nodes to report at least one release image ref before upgrade")
+			By("capturing node names before upgrade")
+			previousNodeNames, err := framework.NodePoolNodeNames(ctx, adminRESTConfig, customerNodePoolName)
+			Expect(err).NotTo(HaveOccurred(), "failed to capture node names for nodepool %s", customerNodePoolName)
+			Expect(previousNodeNames).NotTo(BeEmpty(), "expected node pool to have at least one node before upgrade")
 
 			By(fmt.Sprintf("triggering nodepool +2 minor upgrade from %s to %s", nodePoolInstallVersion, nodePoolDesiredVersion))
 			nodePoolsClient := tc.Get20240610ClientFactoryOrDie(ctx).NewNodePoolsClient()
@@ -496,9 +505,16 @@ var _ = Describe("Customer", func() {
 			_, err = framework.UpdateNodePoolAndWait20240610(ctx, nodePoolsClient, *resourceGroup.Name, clusterName, customerNodePoolName, update, framework.NodePoolVersionUpgradeTimeout)
 			Expect(err).NotTo(HaveOccurred(), "failed to upgrade nodepool %s from %s to %s", customerNodePoolName, nodePoolInstallVersion, nodePoolDesiredVersion)
 
+			By("verifying active versions show only the target version")
+			nodePoolsClient20261001 := tc.Get20261001ClientFactoryOrDie(ctx).NewNodePoolsClient()
+			Eventually(func() error {
+				return framework.CheckNodePoolActiveVersion(ctx, nodePoolsClient20261001, *resourceGroup.Name, clusterName, customerNodePoolName, nodePoolDesiredVersion)
+			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed(),
+				"node pool %s active versions did not converge to %s", customerNodePoolName, nodePoolDesiredVersion)
+
 			By("verifying nodes are recreated at the target version")
 			Eventually(func() error {
-				return verifiers.VerifyNodePoolUpgrade(nodePoolDesiredVersion, customerNodePoolName, previousReleaseImages).Verify(ctx, adminRESTConfig)
+				return verifiers.VerifyNewNodesHaveRolledOut(nodePoolDesiredVersion, customerNodePoolName, previousNodeNames).Verify(ctx, adminRESTConfig)
 			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed())
 
 			By("verifying node pool GET reflects the target version")
@@ -617,10 +633,10 @@ var _ = Describe("Customer", func() {
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to get admin REST config")
 
-			By("capturing node release images before downgrade")
-			previousReleaseImages, err := framework.NodePoolReleaseImages(ctx, adminRESTConfig, customerNodePoolName)
-			Expect(err).NotTo(HaveOccurred(), "failed to get node release images before downgrade")
-			Expect(previousReleaseImages).NotTo(BeEmpty(), "expected node pool nodes to report at least one release image ref before downgrade")
+			By("capturing node names before downgrade")
+			previousNodeNames, err := framework.NodePoolNodeNames(ctx, adminRESTConfig, customerNodePoolName)
+			Expect(err).NotTo(HaveOccurred(), "failed to capture node names before downgrade")
+			Expect(previousNodeNames).NotTo(BeEmpty(), "expected node pool to have at least one node before downgrade")
 
 			By(fmt.Sprintf("triggering nodepool downgrade from %s to %s", nodePoolInstallVersion, nodePoolDowngradeTarget))
 			nodePoolsClient := tc.Get20240610ClientFactoryOrDie(ctx).NewNodePoolsClient()
@@ -635,9 +651,16 @@ var _ = Describe("Customer", func() {
 			_, err = framework.UpdateNodePoolAndWait20240610(ctx, nodePoolsClient, *resourceGroup.Name, clusterName, customerNodePoolName, update, framework.NodePoolVersionUpgradeTimeout)
 			Expect(err).NotTo(HaveOccurred(), "failed to update nodepool %s to downgrade target %s", customerNodePoolName, nodePoolDowngradeTarget)
 
+			By("verifying active versions show only the downgrade target version")
+			nodePoolsClient20261001 := tc.Get20261001ClientFactoryOrDie(ctx).NewNodePoolsClient()
+			Eventually(func() error {
+				return framework.CheckNodePoolActiveVersion(ctx, nodePoolsClient20261001, *resourceGroup.Name, clusterName, customerNodePoolName, nodePoolDowngradeTarget)
+			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed(),
+				"node pool %s active versions did not converge to %s", customerNodePoolName, nodePoolDowngradeTarget)
+
 			By("verifying nodes are recreated at the downgrade target version")
 			Eventually(func() error {
-				return verifiers.VerifyNodePoolUpgrade(nodePoolDowngradeTarget, customerNodePoolName, previousReleaseImages).Verify(ctx, adminRESTConfig)
+				return verifiers.VerifyNewNodesHaveRolledOut(nodePoolDowngradeTarget, customerNodePoolName, previousNodeNames).Verify(ctx, adminRESTConfig)
 			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed(), "node pool nodes were not recreated at downgrade target version %s", nodePoolDowngradeTarget)
 
 			By("verifying node pool GET reflects the downgrade target version")
@@ -757,10 +780,10 @@ var _ = Describe("Customer", func() {
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to get admin REST config")
 
-			By("capturing node release images before downgrade")
-			previousReleaseImages, err := framework.NodePoolReleaseImages(ctx, adminRESTConfig, customerNodePoolName)
-			Expect(err).NotTo(HaveOccurred(), "failed to get node release images before downgrade")
-			Expect(previousReleaseImages).NotTo(BeEmpty(), "expected node pool nodes to report at least one release image ref before downgrade")
+			By("capturing node names before downgrade")
+			previousNodeNames, err := framework.NodePoolNodeNames(ctx, adminRESTConfig, customerNodePoolName)
+			Expect(err).NotTo(HaveOccurred(), "failed to capture node names before downgrade")
+			Expect(previousNodeNames).NotTo(BeEmpty(), "expected node pool to have at least one node before downgrade")
 
 			By(fmt.Sprintf("triggering nodepool y-stream downgrade from %s to %s (-2 minors)", nodePoolInstallVersion, nodePoolDowngradeTarget))
 			nodePoolsClient := tc.Get20240610ClientFactoryOrDie(ctx).NewNodePoolsClient()
@@ -775,9 +798,16 @@ var _ = Describe("Customer", func() {
 			_, err = framework.UpdateNodePoolAndWait20240610(ctx, nodePoolsClient, *resourceGroup.Name, clusterName, customerNodePoolName, update, framework.NodePoolVersionUpgradeTimeout)
 			Expect(err).NotTo(HaveOccurred(), "failed to update nodepool %s to downgrade target %s", customerNodePoolName, nodePoolDowngradeTarget)
 
+			By("verifying active versions show only the downgrade target version")
+			nodePoolsClient20261001 := tc.Get20261001ClientFactoryOrDie(ctx).NewNodePoolsClient()
+			Eventually(func() error {
+				return framework.CheckNodePoolActiveVersion(ctx, nodePoolsClient20261001, *resourceGroup.Name, clusterName, customerNodePoolName, nodePoolDowngradeTarget)
+			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed(),
+				"node pool %s active versions did not converge to %s", customerNodePoolName, nodePoolDowngradeTarget)
+
 			By("verifying nodes are recreated at the downgrade target version")
 			Eventually(func() error {
-				return verifiers.VerifyNodePoolUpgrade(nodePoolDowngradeTarget, customerNodePoolName, previousReleaseImages).Verify(ctx, adminRESTConfig)
+				return verifiers.VerifyNewNodesHaveRolledOut(nodePoolDowngradeTarget, customerNodePoolName, previousNodeNames).Verify(ctx, adminRESTConfig)
 			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed(), "node pool nodes were not recreated at downgrade target version %s", nodePoolDowngradeTarget)
 
 			By("verifying node pool GET reflects the downgrade target version")
