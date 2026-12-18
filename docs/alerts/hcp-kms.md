@@ -90,9 +90,21 @@ Fires when, for at least 5 minutes, either of the following holds for the HCP:
 - **Stale Status:** the worst kube-apiserver replica has received no valid Status
   response for more than 180 seconds.
 
-The hold continues when the evidence switches from one branch to the other. While
-KMS calls fail, the kube-apiserver cannot write encrypted resources, and it cannot
-read them after a DEK cache miss or restart.
+The hold continues when the evidence switches from one branch to the other.
+
+The impact depends on which method fails and on the kube-apiserver's cache
+state. Confirm the failing method (step 1) and the API errors actually observed,
+for example in the kube-apiserver logs or in failing client requests, before
+describing the impact:
+
+- **Encrypt failures** can affect writes that need KMS encryption. This can
+  happen, for example, when the kube-apiserver has to generate a new data
+  encryption key (DEK) after a restart or a key change.
+- **Decrypt failures** can affect reads that need a KMS Decrypt call,
+  particularly after a DEK cache miss or a kube-apiserver restart. Reads may
+  continue to succeed while cached key material is still usable.
+- **Status failures or stale Status** alone do not establish that Encrypt or
+  Decrypt calls are failing.
 
 1. Find the failing branch and method in the HCP workspace. Replace `<cluster>`
    and `<hcp_namespace>` with the alert labels.
