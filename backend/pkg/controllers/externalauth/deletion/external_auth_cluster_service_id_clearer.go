@@ -21,25 +21,39 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/go-logr/logr"
+
+	utilsclock "k8s.io/utils/clock"
+
+	arohcpv1alpha1 "github.com/openshift-online/ocm-sdk-go/arohcp/v1alpha1"
 	ocmerrors "github.com/openshift-online/ocm-sdk-go/errors"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/corecosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
+	operationbase "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils"
 	"github.com/Azure/ARO-HCP/internal/database/informers/coreinformers"
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
 	"github.com/Azure/ARO-HCP/internal/ocm"
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
 
-// externalAuthClusterServiceIDClearer clears ClusterServiceID after the
-// cluster-service ExternalAuth itself has been confirmed gone. This runs
-// after the delete dispatch controller has already issued the delete
-// request (ClusterServiceDeletionTimestamp is set). We poll
-// cluster-service for the ExternalAuth and, on 404, zero out the stored
-// ClusterServiceID so downstream code knows the CS resource is fully gone.
+// readyExternalAuthDeletionGracePeriod is how long a Ready Cluster Service
+// ExternalAuth may remain after delete dispatch before that Ready is treated
+// as stuck (ARO-28935). Dispatch will not re-issue DELETE while
+// ClusterServiceDeletionTimestamp is set, so past this grace we clear that
+// stamp (so dispatch resends) and keep ClusterServiceID until CS returns 404.
+const readyExternalAuthDeletionGracePeriod = 2 * time.Minute
+
+// externalAuthClusterServiceIDClearer clears ClusterServiceID only on CS 404.
+// On Ready past grace (accepted / pre-field DELETE), it clears
+// ClusterServiceDeletionTimestamp so ExternalAuthClusterServiceDeleteDispatch
+// resends DELETE—until DeleteOperationCompletionDeadline, after which
+// redispatches stop and the operation controller fails the ARM delete.
+// Explicitly rejected DELETE (parent uninstall 400) waits for 404 only.
 type externalAuthClusterServiceIDClearer struct {
+	clock                utilsclock.PassiveClock
 	externalAuthLister   corelisters.ExternalAuthLister
 	resourcesDBClient    corecosmosstorage.ResourcesDBClient
 	clusterServiceClient ocm.ClusterServiceClientSpec
@@ -50,12 +64,14 @@ var _ controllerutils.ExternalAuthSyncer = (*externalAuthClusterServiceIDClearer
 const ExternalAuthDeletionClusterServiceIDClearerControllerName = "ExternalAuthDeletionClusterServiceIDClearer"
 
 func NewExternalAuthClusterServiceIDClearerController(
+	clock utilsclock.PassiveClock,
 	resourcesDBClient corecosmosstorage.ResourcesDBClient,
 	clusterServiceClient ocm.ClusterServiceClientSpec,
 	informers coreinformers.BackendInformers,
 ) controllerutils.Controller {
 	_, externalAuthLister := informers.ExternalAuths()
 	syncer := &externalAuthClusterServiceIDClearer{
+		clock:                clock,
 		externalAuthLister:   externalAuthLister,
 		resourcesDBClient:    resourcesDBClient,
 		clusterServiceClient: clusterServiceClient,
@@ -73,20 +89,12 @@ func NewExternalAuthClusterServiceIDClearerController(
 	return controller
 }
 
-// NeedsWork reports whether this controller has unfinished business for the
-// given ExternalAuth: deletion has been started (DeletionTimestamp), the deleter
-// has already issued the CS delete (ClusterServiceDeletionTimestamp), and a
-// ClusterServiceID is still recorded that needs verification before clearing.
 func (c *externalAuthClusterServiceIDClearer) NeedsWork(externalAuth *coreapi.ExternalAuth) bool {
 	return externalAuth.ServiceProviderProperties.DeletionTimestamp != nil &&
 		externalAuth.ServiceProviderProperties.ClusterServiceDeletionTimestamp != nil &&
 		externalAuth.ServiceProviderProperties.ClusterServiceID != nil && len(externalAuth.ServiceProviderProperties.ClusterServiceID.String()) > 0
 }
 
-// SyncOnce reads the ExternalAuth from cluster-service. If
-// cluster-service reports 404, the deletion has finished and we zero out
-// ClusterServiceID. Any other state means cluster-service is still
-// processing the deletion. We retry on the next sync.
 func (c *externalAuthClusterServiceIDClearer) SyncOnce(ctx context.Context, key controllerutils.HCPExternalAuthKey) error {
 	logger := utils.LoggerFromContext(ctx)
 
@@ -117,27 +125,94 @@ func (c *externalAuthClusterServiceIDClearer) SyncOnce(ctx context.Context, key 
 	csCtx, cancel := context.WithTimeout(ctx, controllerutils.CSReadTimeout)
 	defer cancel()
 
-	_, err = c.clusterServiceClient.GetExternalAuth(csCtx, *csID)
+	csExternalAuth, err := c.clusterServiceClient.GetExternalAuth(csCtx, *csID)
 	if err != nil {
 		var ocmError *ocmerrors.Error
 		if !errors.As(err, &ocmError) || ocmError.Status() != http.StatusNotFound {
 			return utils.TrackError(fmt.Errorf("failed to get cluster-service ExternalAuth: %w", err))
 		}
-		// 404 - cluster-service has finished deleting the ExternalAuth, clear the CS ID.
 		logger.Info("cluster-service ExternalAuth gone. Clearing ClusterServiceID", "clusterServiceID", csID.String())
-		replacement := externalAuth.DeepCopy()
-		replacement.ServiceProviderProperties.ClusterServiceID = nil
-		_, err = externalAuthCRUD.Replace(ctx, replacement, nil)
-		if cosmosstorageutils.IsPreconditionFailedError(err) {
-			// if we have a conflict error, then we're guaranteed that our informer will eventually see an update and trigger us again.
-			return nil
-		}
-		if err != nil {
-			return utils.TrackError(fmt.Errorf("failed to clear ClusterServiceID: %w", err))
-		}
-		return nil
+		return c.replaceExternalAuth(ctx, externalAuthCRUD, externalAuth, func(ea *coreapi.ExternalAuth) {
+			ea.ServiceProviderProperties.ClusterServiceID = nil
+		}, "failed to clear ClusterServiceID")
 	}
 
-	// ExternalAuth still exists in cluster-service. Nothing to do yet.
+	if !clusterServiceExternalAuthIsReady(csExternalAuth) {
+		// Still present in a non-Ready state (typically uninstalling).
+		return nil
+	}
+	return c.handleReadyExternalAuth(ctx, logger, externalAuthCRUD, externalAuth, csID.String())
+}
+
+func (c *externalAuthClusterServiceIDClearer) handleReadyExternalAuth(
+	ctx context.Context,
+	logger logr.Logger,
+	externalAuthCRUD corecosmosstorage.ExternalAuthsCRUD,
+	externalAuth *coreapi.ExternalAuth,
+	csID string,
+) error {
+	if clusterServiceExternalAuthDeleteExplicitlyRejected(externalAuth) {
+		logger.Info("cluster-service ExternalAuth still Ready, DELETE was not accepted. Waiting for 404",
+			"clusterServiceID", csID)
+		return nil
+	}
+	if !c.readyExternalAuthDeletionGraceElapsed(externalAuth) {
+		logger.Info("cluster-service ExternalAuth still Ready after delete dispatch. Waiting for async deletion to leave Ready",
+			"clusterServiceID", csID,
+			"clusterServiceDeletionTimestamp", externalAuth.ServiceProviderProperties.ClusterServiceDeletionTimestamp.Time)
+		return nil
+	}
+	if c.deleteOperationDeadlineElapsed(externalAuth) {
+		logger.Info("cluster-service ExternalAuth still Ready after delete deadline. Stopping DELETE redispatches",
+			"clusterServiceID", csID)
+		return nil
+	}
+	logger.Info("cluster-service ExternalAuth still Ready after delete grace. Clearing ClusterServiceDeletionTimestamp for DELETE redispatch",
+		"clusterServiceID", csID)
+	return c.replaceExternalAuth(ctx, externalAuthCRUD, externalAuth, func(ea *coreapi.ExternalAuth) {
+		ea.ServiceProviderProperties.ClusterServiceDeletionTimestamp = nil
+		ea.ServiceProviderProperties.ClusterServiceExternalAuthDeleteAccepted = nil
+	}, "failed to clear ClusterServiceDeletionTimestamp")
+}
+
+func (c *externalAuthClusterServiceIDClearer) replaceExternalAuth(
+	ctx context.Context,
+	externalAuthCRUD corecosmosstorage.ExternalAuthsCRUD,
+	externalAuth *coreapi.ExternalAuth,
+	mutate func(*coreapi.ExternalAuth),
+	errMsg string,
+) error {
+	replacement := externalAuth.DeepCopy()
+	mutate(replacement)
+	_, err := externalAuthCRUD.Replace(ctx, replacement, nil)
+	if cosmosstorageutils.IsPreconditionFailedError(err) {
+		return nil
+	}
+	if err != nil {
+		return utils.TrackError(fmt.Errorf("%s: %w", errMsg, err))
+	}
 	return nil
+}
+
+func clusterServiceExternalAuthIsReady(csExternalAuth *arohcpv1alpha1.ExternalAuth) bool {
+	return csExternalAuth != nil &&
+		csExternalAuth.Status().State().Value() == string(operationbase.ExternalAuthStateReady)
+}
+
+func (c *externalAuthClusterServiceIDClearer) readyExternalAuthDeletionGraceElapsed(externalAuth *coreapi.ExternalAuth) bool {
+	dispatchedAt := externalAuth.ServiceProviderProperties.ClusterServiceDeletionTimestamp
+	return dispatchedAt != nil && c.clock.Since(dispatchedAt.Time) >= readyExternalAuthDeletionGracePeriod
+}
+
+func (c *externalAuthClusterServiceIDClearer) deleteOperationDeadlineElapsed(externalAuth *coreapi.ExternalAuth) bool {
+	deadline := externalAuth.ServiceProviderProperties.DeleteOperationCompletionDeadline
+	return deadline != nil && !c.clock.Now().Before(deadline.Time)
+}
+
+// clusterServiceExternalAuthDeleteExplicitlyRejected is true only for explicit
+// false (parent-uninstall 400). nil is pre-field / cleared-for-redispatch and
+// uses the Ready-past-grace redispatch path.
+func clusterServiceExternalAuthDeleteExplicitlyRejected(externalAuth *coreapi.ExternalAuth) bool {
+	accepted := externalAuth.ServiceProviderProperties.ClusterServiceExternalAuthDeleteAccepted
+	return accepted != nil && !*accepted
 }
