@@ -58,6 +58,7 @@ import (
 	hypershiftinformers "github.com/openshift/hypershift/client/informers/externalversions"
 
 	sharedleaderelection "github.com/Azure/ARO-HCP/internal/leaderelection"
+	"github.com/Azure/ARO-HCP/internal/utils"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/acmuninstall"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/amanetpolicy"
@@ -66,6 +67,7 @@ import (
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/ksmhcp"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/monitortranslator"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/nodehealth"
+	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/orphanednamespacecleanup"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/repositorycleanup"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/repositorycleanup/storage"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/snapshotpvcfinalizercleanup"
@@ -84,17 +86,19 @@ type RawControllerOptions struct {
 	LogVerbosity  int
 	KSMImage      string
 
-	NodeHealthConfigMapName string
-	NodeHealthConfigKey     string
-	MonitoringAPIGroup      string
+	NodeHealthConfigMapName      string
+	NodeHealthConfigKey          string
+	MonitoringAPIGroup           string
+	OrphanedNamespaceDeletionAge time.Duration
 }
 
 func DefaultControllerOptions() *RawControllerOptions {
 	return &RawControllerOptions{
-		HealthAddress:           ":8080",
-		Workers:                 2,
-		NodeHealthConfigMapName: "mgmt-agent-node-health",
-		NodeHealthConfigKey:     "config.yaml",
+		HealthAddress:                ":8080",
+		Workers:                      2,
+		NodeHealthConfigMapName:      "mgmt-agent-node-health",
+		NodeHealthConfigKey:          "config.yaml",
+		OrphanedNamespaceDeletionAge: orphanednamespacecleanup.DefaultDeletionAge,
 	}
 }
 
@@ -113,6 +117,8 @@ func (o *RawControllerOptions) BindFlags(cmd *cobra.Command) error {
 		"Key within the node-health ConfigMap that holds the YAML configuration.")
 	cmd.Flags().StringVar(&o.MonitoringAPIGroup, "monitoring-api-group", o.MonitoringAPIGroup,
 		"API group for monitoring CRDs (e.g. azmonitoring.coreos.com). Enables AMA NetworkPolicy controller when set to azmonitoring.coreos.com.")
+	cmd.Flags().DurationVar(&o.OrphanedNamespaceDeletionAge, "orphaned-namespace-deletion-age", o.OrphanedNamespaceDeletionAge,
+		"Minimum time an ARO HCP namespace, HostedCluster, or HostedControlPlane must be deleting before finalizer cleanup.")
 
 	return nil
 }
@@ -138,6 +144,7 @@ type completedControllerOptions struct {
 	acmUninstall                *acmuninstall.Controller
 	acmOwnershipCleanup         *acmuninstall.OwnershipCleanupController
 	orphanedKlusterlet          *acmuninstall.OrphanedKlusterletNamespaceController
+	orphanedNamespaceCleanup    *orphanednamespacecleanup.Controller
 	veleroInformers             dynamicinformer.DynamicSharedInformerFactory
 	resourceWatcher             *controller.ResourceWatcher
 	podWatcher                  *controller.PodWatcher
@@ -171,6 +178,9 @@ func (o *RawControllerOptions) Validate(ctx context.Context) (*ValidatedControll
 	}
 	if o.LogVerbosity < 0 {
 		return nil, fmt.Errorf("--log-verbosity must be a value >= 0")
+	}
+	if o.OrphanedNamespaceDeletionAge <= 0 {
+		return nil, utils.TrackError(fmt.Errorf("--orphaned-namespace-deletion-age must be positive"))
 	}
 	return &ValidatedControllerOptions{
 		validatedControllerOptions: &validatedControllerOptions{
@@ -306,6 +316,17 @@ func (o *ValidatedControllerOptions) Complete(ctx context.Context) (*ControllerO
 		return nil, fmt.Errorf("failed to create hypershift clientset: %w", err)
 	}
 	hsInformers := hypershiftinformers.NewSharedInformerFactory(hsClient, 10*time.Minute)
+	orphanedNamespaceCleanup, err := orphanednamespacecleanup.NewController(
+		kubeClientset,
+		dynamicClient,
+		clusterWideKubeInformers.Core().V1().Namespaces().Informer(),
+		hsInformers.Hypershift().V1beta1().HostedClusters().Informer(),
+		hsInformers.Hypershift().V1beta1().HostedControlPlanes().Informer(),
+		o.OrphanedNamespaceDeletionAge,
+	)
+	if err != nil {
+		return nil, utils.TrackError(fmt.Errorf("failed to create orphaned namespace cleanup controller: %w", err))
+	}
 	veleroInformers := dynamicinformer.NewFilteredDynamicSharedInformerFactory(dynamicClient, 0, backupcleanup.Namespace, nil)
 	backupCleanup, err := backupcleanup.NewController(
 		dynamicClient,
@@ -474,6 +495,7 @@ func (o *ValidatedControllerOptions) Complete(ctx context.Context) (*ControllerO
 			acmUninstall:                acmUninstall,
 			acmOwnershipCleanup:         acmOwnershipCleanup,
 			orphanedKlusterlet:          orphanedKlusterlet,
+			orphanedNamespaceCleanup:    orphanedNamespaceCleanup,
 			veleroInformers:             veleroInformers,
 			resourceWatcher:             resourceWatcher,
 			podWatcher:                  podWatcher,
@@ -723,6 +745,13 @@ func (o *ControllerOptions) runControllersUnderLeaderElection(ctx context.Contex
 					defer utilruntime.HandleCrash()
 					if err := o.orphanedKlusterlet.Run(ctx); err != nil {
 						logger.Error(err, "orphaned klusterlet namespace cleanup controller failed")
+					}
+				}()
+
+				go func() {
+					defer utilruntime.HandleCrash()
+					if err := o.orphanedNamespaceCleanup.Run(ctx, o.workers); err != nil {
+						logger.Error(err, "orphaned namespace cleanup controller failed")
 					}
 				}()
 
