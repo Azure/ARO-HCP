@@ -54,7 +54,7 @@ func ReadNativeActionRequest(path string) (*NativeActionRequest, error) {
 	if err := nativePublicationJSONUnicode([]byte(payload)); err != nil {
 		return nil, fmt.Errorf("validate native action Unicode: %w", err)
 	}
-	value, err := nativeDecode([]byte(payload))
+	value, err := policy.DecodeEvidence([]byte(payload))
 	if err != nil {
 		return nil, fmt.Errorf("decode native action request: %w", err)
 	}
@@ -124,6 +124,9 @@ func (p *NativePublisher) Reconcile(ctx context.Context, request *NativeActionRe
 		if err != nil {
 			return nil, fmt.Errorf("authorize native %s on #%d: %w", request.action, request.number, err)
 		}
+		if status == "close-already-requested" && request.action == "close-superseded" {
+			return p.closeSuperseded(ctx, request)
+		}
 		if status != "" {
 			return map[string]any{"number": request.number, "status": status}, nil
 		}
@@ -135,7 +138,25 @@ func (p *NativePublisher) Reconcile(ctx context.Context, request *NativeActionRe
 	if comment.GetID() <= 0 || comment.GetBody() != body {
 		return nil, nativeReject("comment response incomplete; inspect before retry")
 	}
+	if request.action == "close-superseded" {
+		return p.closeSuperseded(ctx, request)
+	}
 	return map[string]any{"number": request.number, "comment_id": comment.GetID(), "action": request.action, "status": "requested"}, nil
+}
+
+// closeSuperseded records closure of the exact authorized native source through the App API.
+func (p *NativePublisher) closeSuperseded(ctx context.Context, request *NativeActionRequest) (map[string]any, error) {
+	pull, err := p.shared.PullRequest(ctx, request.number)
+	if err != nil {
+		return nil, fmt.Errorf("read superseded pull request: %w", err)
+	}
+	if pull.HeadSHA != request.head {
+		return nil, nativeReject("superseded head changed before close")
+	}
+	if err := p.shared.CloseSupersededPullRequest(ctx, pull); err != nil {
+		return nil, fmt.Errorf("close superseded pull request #%d: %w", request.number, err)
+	}
+	return map[string]any{"number": request.number, "comment_id": 0, "action": request.action, "status": "closed"}, nil
 }
 
 // NativeActionComment authorizes the exact command against a complete current snapshot.

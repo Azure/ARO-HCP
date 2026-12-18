@@ -234,6 +234,33 @@ func (c *Client) comments(ctx context.Context, number int) ([]*gh.IssueComment, 
 	return items, nil
 }
 
+// CloseSupersededPullRequest closes a bot-authored source pull request after
+// revalidating its immutable head and base. A source has no ownership marker,
+// so identity is the head commit and the target branch.
+func (c *Client) CloseSupersededPullRequest(ctx context.Context, expected PullRequest) error {
+	if expected.Number <= 0 || expected.HeadSHA == "" {
+		return fmt.Errorf("closing a superseded pull request requires a number and an exact head")
+	}
+	p, err := c.PullRequest(ctx, expected.Number)
+	if err != nil {
+		return err
+	}
+	if p.State == "closed" {
+		return nil
+	}
+	if p.HeadSHA != expected.HeadSHA || p.BaseRepo != expected.BaseRepo || p.BaseRef != expected.BaseRef {
+		return fmt.Errorf("superseded pull request identity changed: %w", ErrConflict)
+	}
+	if !strings.HasSuffix(p.Author, "[bot]") {
+		return fmt.Errorf("superseded pull request is not bot authored: %w", ErrConflict)
+	}
+	state := "closed"
+	if _, _, err := c.writer.PullRequests.Edit(ctx, c.owner, c.repo, expected.Number, &gh.PullRequest{State: &state}); err != nil {
+		return fmt.Errorf("close superseded pull request %d: %w", expected.Number, err)
+	}
+	return nil
+}
+
 // ClosePullRequest closes the selected proposal after revalidating its identity.
 func (c *Client) ClosePullRequest(ctx context.Context, expected PullRequest, marker string) error {
 	if expected.Number <= 0 {

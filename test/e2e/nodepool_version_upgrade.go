@@ -399,6 +399,11 @@ var _ = Describe("Customer", func() {
 
 			nodePoolDesiredVersion := clusterInstallVersion
 
+			switch nodePoolDesiredVersion {
+			case "4.22.26", "4.22.27":
+				Skip(fmt.Sprintf("AROSLSRE-3031: replacement nodes fail to join when upgrading nodepool from %s to known-broken version %s", nodePoolInstallVersion, nodePoolDesiredVersion))
+			}
+
 			tc := framework.NewTestContext()
 
 			if tc.UsePooledIdentities() {

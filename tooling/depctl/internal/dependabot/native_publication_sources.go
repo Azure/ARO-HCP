@@ -33,14 +33,16 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/go-github/v69/github"
+
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/actions"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 )
 
 var nativePublicationChecksum = regexp.MustCompile(`^\S+ v[0-9]\S* h1:[A-Za-z0-9+/]+=*$`)
-var nativePublicationReleaseTag = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9_.-]+)?$`)
 
 // NativePublicationRead adapts only the existing official release resolver to the injected App reader.
 func (p *NativePublisher) nativePublicationRead(ctx context.Context, endpoint string, pages, ci bool) (json.RawMessage, error) {
-	if pages || ci || !nativeReleaseEndpoint.MatchString(endpoint) {
+	if pages || ci || !actions.IsReleaseTagsEndpoint(endpoint) {
 		return nil, nativeReject("unsupported official release GET")
 	}
 	request, err := p.api.NewRequest("GET", endpoint, nil)
@@ -56,7 +58,7 @@ func (p *NativePublisher) nativePublicationRead(ctx context.Context, endpoint st
 
 // NativePublicationContent reads a regular immutable file and verifies complete Git blob bytes.
 func (p *NativePublisher) nativePublicationContent(ctx context.Context, sha, filename string) (string, error) {
-	if !nativeSHA.MatchString(sha) || !safeNativePath(filename) {
+	if !nativeSHA.MatchString(sha) || !policy.SafeRepositoryPath(filename) {
 		return "", nativeReject("invalid immutable content identity")
 	}
 	file, directory, _, err := p.api.Repositories.GetContents(ctx, p.owner, p.repo, filename, &github.RepositoryContentGetOptions{Ref: sha})
@@ -120,7 +122,7 @@ func (p *NativePublisher) nativePublicationOfficialPin(ctx context.Context, repo
 				return nativeReject("malformed or duplicate official action tag inventory")
 			}
 			seen[tag.GetName()] = true
-			found = found || tag.GetCommit().GetSHA() == pin && nativePublicationReleaseTag.MatchString(tag.GetName())
+			found = found || tag.GetCommit().GetSHA() == pin && actions.IsReleaseTag(tag.GetName())
 		}
 		if response.NextPage == 0 {
 			break
@@ -152,7 +154,7 @@ func (p *NativePublisher) nativePublicationSourceIntent(ctx context.Context, sna
 	documents := map[string][2]string{}
 	for _, file := range snapshot.files {
 		filename := file.GetFilename()
-		if !safeNativePath(filename) || file.GetStatus() != "modified" || file.GetPreviousFilename() != "" {
+		if !policy.SafeRepositoryPath(filename) || file.GetStatus() != "modified" || file.GetPreviousFilename() != "" {
 			return nil, nativeReject("native file additions/removals/renames need manual diagnosis")
 		}
 		if path.Base(filename) == "go.sum" || path.Base(filename) == "go.work.sum" {
@@ -322,11 +324,11 @@ func nativePublicationNPMConsumers(intents, primary []map[string]any, lockPaths 
 			return nil, nativeReject("native lock lacks immutable graph evidence")
 		}
 		for index, text := range lockTexts {
-			value, err := nativeDecode([]byte(text))
+			value, err := policy.DecodeEvidence([]byte(text))
 			if err != nil {
 				return nil, fmt.Errorf("decode native npm lock: %w", err)
 			}
-			document, err := nativeObject(value)
+			document, err := policy.EvidenceObject(value)
 			if err != nil {
 				return nil, fmt.Errorf("read native npm lock: %w", err)
 			}
@@ -458,7 +460,7 @@ func (p *NativePublisher) sourceGroup(ctx context.Context, sources []nativePubli
 
 // NativePublicationSiblingEcosystem recognizes only unchanged-path modified files as disjointness proof.
 func nativePublicationSiblingEcosystem(file *github.CommitFile) string {
-	if file == nil || !safeNativePath(file.GetFilename()) || file.GetStatus() != "modified" || file.GetPreviousFilename() != "" {
+	if file == nil || !policy.SafeRepositoryPath(file.GetFilename()) || file.GetStatus() != "modified" || file.GetPreviousFilename() != "" {
 		return ""
 	}
 	switch path.Base(file.GetFilename()) {

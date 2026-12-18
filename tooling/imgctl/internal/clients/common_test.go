@@ -207,6 +207,87 @@ func TestHasEquivalentSemanticVersions(t *testing.T) {
 	}
 }
 
+// TestCompareNumericTagNames covers component-wise comparison of four-part
+// versions.
+func TestCompareNumericTagNames(t *testing.T) {
+	tests := []struct {
+		left  string
+		right string
+		want  int
+	}{
+		{left: "1.24.10.0", right: "1.24.9.0", want: 1},
+		{left: "1.24.9.0", right: "1.24.10.0", want: -1},
+		{left: "1.24.261.0", right: "1.24.261.0", want: 0},
+		{left: "1.25.0.0", right: "1.24.261.0", want: 1},
+		{left: "1.24.10000000000000000000.0", right: "1.24.9.0", want: 1},
+		{left: "1.24.007.0", right: "1.24.7.0", want: 0},
+	}
+
+	for _, test := range tests {
+		t.Run(test.left+" vs "+test.right, func(t *testing.T) {
+			if got := compareNumericTagNames(test.left, test.right); got != test.want {
+				t.Fatalf("compareNumericTagNames(%q, %q) = %d, want %d", test.left, test.right, got, test.want)
+			}
+		})
+	}
+}
+
+func TestNormalizeNumericTag(t *testing.T) {
+	tests := []struct {
+		name string
+		tag  string
+		want string
+	}{
+		{name: "padded component", tag: "1.24.007.0", want: "1.24.7.0"},
+		{name: "unpadded component", tag: "1.24.7.0", want: "1.24.7.0"},
+		{name: "zero padding only", tag: "01.00.0.00", want: "1.0.0.0"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := normalizeNumericTag(test.tag); got != test.want {
+				t.Fatalf("normalizeNumericTag(%q) = %q, want %q", test.tag, got, test.want)
+			}
+		})
+	}
+}
+
+func TestNumericGroupEnd(t *testing.T) {
+	tests := []struct {
+		name       string
+		candidates []Tag
+		index      int
+		want       int
+	}{
+		{
+			name:       "newest version stands alone",
+			candidates: []Tag{{Name: "1.24.1000.0"}, {Name: "1.24.7.0"}, {Name: "1.24.007.0"}},
+			index:      0,
+			want:       1,
+		},
+		{
+			name:       "older pair is tied",
+			candidates: []Tag{{Name: "1.24.1000.0"}, {Name: "1.24.7.0"}, {Name: "1.24.007.0"}},
+			index:      1,
+			want:       3,
+		},
+		{
+			name:       "single candidate",
+			candidates: []Tag{{Name: "1.24.261.0"}},
+			index:      0,
+			want:       1,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := numericGroupEnd(test.candidates, test.index); got != test.want {
+				t.Fatalf("numericGroupEnd(%v, %d) = %d, want %d", test.candidates, test.index, got, test.want)
+			}
+		})
+	}
+}
+
 func TestPrepareTagsForArchValidation(t *testing.T) {
 	now := time.Now()
 	oneHourAgo := now.Add(-1 * time.Hour)
@@ -231,6 +312,41 @@ func TestPrepareTagsForArchValidation(t *testing.T) {
 			repository:   "test/repo",
 			tagPattern:   `^v\d+\.\d+\.\d+$`,
 			wantTagNames: []string{"v2.0.0", "v1.0.0"},
+			wantErr:      false,
+		},
+		{
+			name: "four part versions sort numerically",
+			tags: []Tag{
+				// The newer version carries the older creation time, so date
+				// ordering would propose a downgrade.
+				{Name: "1.24.254.0", Digest: "sha256:older", LastModified: now},
+				{Name: "1.24.261.0", Digest: "sha256:newer", LastModified: twoDaysAgo},
+			},
+			repository:   "test/repo",
+			tagPattern:   `^1\.\d+\.\d+\.\d+$`,
+			wantTagNames: []string{"1.24.261.0", "1.24.254.0"},
+			wantErr:      false,
+		},
+		{
+			name: "numerically equal tags order by creation time",
+			tags: []Tag{
+				{Name: "1.24.007.0", Digest: "sha256:newer", LastModified: now},
+				{Name: "1.24.7.0", Digest: "sha256:older", LastModified: twoDaysAgo},
+			},
+			repository:   "test/repo",
+			tagPattern:   `^1\.\d+\.\d+\.\d+$`,
+			wantTagNames: []string{"1.24.007.0", "1.24.7.0"},
+			wantErr:      false,
+		},
+		{
+			name: "numerically equal tags without timestamps order by name",
+			tags: []Tag{
+				{Name: "1.24.007.0", Digest: "sha256:a"},
+				{Name: "1.24.7.0", Digest: "sha256:b"},
+			},
+			repository:   "test/repo",
+			tagPattern:   `^1\.\d+\.\d+\.\d+$`,
+			wantTagNames: []string{"1.24.7.0", "1.24.007.0"},
 			wantErr:      false,
 		},
 		{

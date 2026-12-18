@@ -26,6 +26,7 @@ const (
 	testIDPrefix                        = "/subscriptions/00000000-0000-0000-0000-000000000001/resourcegroups/myrg"
 	testClusterIDPrefix                 = testIDPrefix + "/providers/microsoft.redhatopenshift/hcpopenshiftclusters/mycluster"
 	testNodePoolIDPrefix                = testClusterIDPrefix + "/nodepools/mynodepool"
+	testExternalAuthIDPrefix            = testClusterIDPrefix + "/externalauths/myexternalauth"
 	testCredentialRequestIDPrefix       = testClusterIDPrefix + "/systemadmincredentialrequests/mycred"
 	testRevocationIDPrefix              = testClusterIDPrefix + "/systemadmincredentialrevocations/myrevocation"
 	testManagementClusterDesireIDPrefix = "/providers/microsoft.redhatopenshift/stamps/mystamp/managementclusters/default"
@@ -37,6 +38,7 @@ func TestResourceIDStrings(t *testing.T) {
 		rg         = "myRG"
 		cluster    = "myCluster"
 		np         = "myNodePool"
+		ea         = "myExternalAuth"
 		cred       = "myCred"
 		revocation = "myRevocation"
 		stamp      = "myStamp"
@@ -58,6 +60,11 @@ func TestResourceIDStrings(t *testing.T) {
 			want: testNodePoolIDPrefix + "/applydesires/mydesire",
 		},
 		{
+			name: "ApplyDesire under external auth",
+			got:  ToExternalAuthScopedApplyDesireResourceIDString(sub, rg, cluster, ea, name),
+			want: testExternalAuthIDPrefix + "/applydesires/mydesire",
+		},
+		{
 			name: "ReadDesire under cluster",
 			got:  ToClusterScopedReadDesireResourceIDString(sub, rg, cluster, name),
 			want: testClusterIDPrefix + "/readdesires/mydesire",
@@ -66,6 +73,11 @@ func TestResourceIDStrings(t *testing.T) {
 			name: "ReadDesire under nodepool",
 			got:  ToNodePoolScopedReadDesireResourceIDString(sub, rg, cluster, np, name),
 			want: testNodePoolIDPrefix + "/readdesires/mydesire",
+		},
+		{
+			name: "ReadDesire under external auth",
+			got:  ToExternalAuthScopedReadDesireResourceIDString(sub, rg, cluster, ea, name),
+			want: testExternalAuthIDPrefix + "/readdesires/mydesire",
 		},
 		{
 			name: "ApplyDesire under credential request",
@@ -116,6 +128,7 @@ func TestResourceIDsParseToExpectedTypes(t *testing.T) {
 		rg         = "myRG"
 		cluster    = "myCluster"
 		np         = "myNodePool"
+		ea         = "myExternalAuth"
 		cred       = "myCred"
 		revocation = "myRevocation"
 		stamp      = "myStamp"
@@ -137,6 +150,11 @@ func TestResourceIDsParseToExpectedTypes(t *testing.T) {
 			wantType: kubeapplierapi.NodePoolScopedApplyDesireResourceType.String(),
 		},
 		{
+			name:     "external-auth-scoped ApplyDesire",
+			idStr:    ToExternalAuthScopedApplyDesireResourceIDString(sub, rg, cluster, ea, name),
+			wantType: kubeapplierapi.ExternalAuthScopedApplyDesireResourceType.String(),
+		},
+		{
 			name:     "cluster-scoped ReadDesire",
 			idStr:    ToClusterScopedReadDesireResourceIDString(sub, rg, cluster, name),
 			wantType: kubeapplierapi.ClusterScopedReadDesireResourceType.String(),
@@ -145,6 +163,11 @@ func TestResourceIDsParseToExpectedTypes(t *testing.T) {
 			name:     "nodepool-scoped ReadDesire",
 			idStr:    ToNodePoolScopedReadDesireResourceIDString(sub, rg, cluster, np, name),
 			wantType: kubeapplierapi.NodePoolScopedReadDesireResourceType.String(),
+		},
+		{
+			name:     "external-auth-scoped ReadDesire",
+			idStr:    ToExternalAuthScopedReadDesireResourceIDString(sub, rg, cluster, ea, name),
+			wantType: kubeapplierapi.ExternalAuthScopedReadDesireResourceType.String(),
 		},
 		{
 			name:     "credential-request-scoped ApplyDesire",

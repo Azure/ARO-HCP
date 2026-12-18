@@ -210,8 +210,8 @@ waiting for an announced second-stage dispatch. It refuses an absent or not-gree
 `ci/pipeline-gate`, any failing or missing required check, any active hold (label or
 comment replay), an unannounced head, a head whose scheduling controller did not
 announce the still-pending jobs for this head after the head's last transition (force-push to this head if recorded, else
-its commit time), any announced job whose run already started, which blocks the non-job-scoped
-`/pipeline required`, and a head whose request was already recorded.
+its commit time), any announced job whose latest status or check shows its run already started, which blocks the
+non-job-scoped `/pipeline required`, and a head whose request was already recorded.
 A zero `--number` covers every open
 owned proposal in the requested kind scope. GH_TOKEN authorizes the comment;
 CI_TOKEN authorizes check and status reads.
@@ -370,7 +370,12 @@ Publishes the replacement prepared by `validate-candidate` and `prepare-request`
 It verifies the request artifact's digest before reading credentials, then checks
 the current base, exact source PRs, dependency changes and hold history. It applies
 the patch in a temporary Git repository and repeats the checks before pushing.
-It never runs candidate code and never force-pushes.
+It never runs candidate code and never force-pushes. A new publication targets
+`native-dependabot-<group>` by default. When that branch is an abandoned
+interrupted publication on an older base that no pull request references, the
+publisher leaves it alone and targets
+`native-dependabot-<group>-<base-prefix>` instead. A retry publishes on the head
+branch of its authorized pull request.
 Historical PR rechecks compare ownership, source mappings and merge identities,
 not repository activity timestamps or unrelated PR text.
 
@@ -386,6 +391,43 @@ credentials or Git access.
 
 Run `make verify-agentic-maintenance` from the repository root for Go publication
 and validation checks, including a Darwin/arm64 build.
+
+### actions upgrade
+
+```bash
+depctl actions upgrade --repository OWNER/REPO --repo PATH \
+  --work-dir DIR --compiler PATH [--family FAMILY]... [--exclude FAMILY]... \
+  --output PREPARED_REPORT
+depctl actions upgrade --repository OWNER/REPO --dry-run [--output FILE]
+depctl actions upgrade --repository OWNER/REPO --publish \
+  --input PREPARED_REPORT [--output FILE]
+```
+
+Resolves the latest stable tag of every editable Actions family in
+`.github/workflows/*.yml`, `*.yaml` and agentic `*.md` sources against the upstream
+repository's tags. The report compares the oldest pin in each family with the
+latest release. A pin with no official stable tag is reported as `unverifiable`.
+
+Without `--dry-run` it prepares one isolated candidate per outdated family: it
+rewrites the pin and its `# vX.Y.Z` comment, regenerates the compiled consumers
+with the pinned workflow compiler (`compile <stem> --strict`), runs `yamllint`,
+and proves scope, pin transitions, consumer coverage and official identity before
+committing. It leaves compiler-injected pins in unrelated generated workflows
+for the compiler upgrade workflow. The source checkout is never written.
+
+The **Deps & Tools: Update GitHub Actions** workflow prepares candidates with a
+read-only token and mints the App token for publication. `--publish` reads a
+trusted preparation report from the same workspace without running the compiler.
+It records each publication result, even if a later PR fails. It opens one
+ready pull request per outdated family, unless one is already open or the base
+has moved. Candidate branches include the base revision so an abandoned
+branch cannot block a later sweep. A retry can reuse a branch with the exact
+candidate tree and parent. The command does not force-push, approve or merge.
+
+```bash
+depctl actions upgrade --repository Azure/ARO-HCP --repo . \
+  --work-dir /tmp/actions-upgrade --compiler .git/native-gh-aw --dry-run
+```
 
 ### maintenance inventory
 

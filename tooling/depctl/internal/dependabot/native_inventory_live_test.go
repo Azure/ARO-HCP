@@ -421,7 +421,7 @@ func TestNativeInventoryObservesClosure(t *testing.T) {
 			f.addReplacement(100, true, first)
 			f.addReplacement(101, true, stale)
 		}},
-		{name: "deduplicate trusted requests while ignoring humans stale copied and non-final commands", action: "close_superseded", replacement: 100, sources: []nativePublicationSource{second}, setup: func(f *nativeInventoryTestFixture) {
+		{name: "deduplicate trusted requests while ignoring humans stale copied and non-final commands", action: "close_superseded", replacement: 100, sources: []nativePublicationSource{first, second}, setup: func(f *nativeInventoryTestFixture) {
 			f.addReplacement(100, true, first, second)
 			f.addComment(1, nativePublicationRobot, marker(first.HeadSHA, 100)+"verified\n/close\n")
 			f.addComment(1, nativePublicationRobot, marker(first.HeadSHA, 100)+"/close\t")
@@ -431,7 +431,7 @@ func TestNativeInventoryObservesClosure(t *testing.T) {
 			f.addComment(2, nativePublicationRobot, marker(second.HeadSHA, 100)+"/close\nnot final")
 			f.addComment(2, nativePublicationRobot, marker(second.HeadSHA, 999)+"/close")
 		}},
-		{name: "all verified current-head requests pending", action: "wait_for_closure", sources: []nativePublicationSource{first, second}, setup: func(f *nativeInventoryTestFixture) {
+		{name: "existing closure requests stay actionable", action: "close_superseded", replacement: 100, sources: []nativePublicationSource{first, second}, setup: func(f *nativeInventoryTestFixture) {
 			f.addReplacement(100, true, first, second)
 			f.addComment(2, nativePublicationRobot, marker(second.HeadSHA, 100)+"/close")
 			f.addComment(1, nativePublicationRobot, marker(first.HeadSHA, 100)+"/close")

@@ -40,11 +40,15 @@ var (
 	ClusterScopedApplyDesireResourceType = nestedResourceType(coreapi.ClusterResourceTypeName, ApplyDesireResourceTypeName)
 	// NodePoolScopedApplyDesireResourceType is applyDesires nested under a NodePool under a Cluster.
 	NodePoolScopedApplyDesireResourceType = nestedResourceType(coreapi.ClusterResourceTypeName, coreapi.NodePoolResourceTypeName, ApplyDesireResourceTypeName)
+	// ExternalAuthScopedApplyDesireResourceType is applyDesires nested under an ExternalAuth under a Cluster.
+	ExternalAuthScopedApplyDesireResourceType = nestedResourceType(coreapi.ClusterResourceTypeName, coreapi.ExternalAuthResourceTypeName, ApplyDesireResourceTypeName)
 
 	// ClusterScopedReadDesireResourceType is readDesires nested directly under a Cluster.
 	ClusterScopedReadDesireResourceType = nestedResourceType(coreapi.ClusterResourceTypeName, ReadDesireResourceTypeName)
 	// NodePoolScopedReadDesireResourceType is readDesires nested under a NodePool under a Cluster.
 	NodePoolScopedReadDesireResourceType = nestedResourceType(coreapi.ClusterResourceTypeName, coreapi.NodePoolResourceTypeName, ReadDesireResourceTypeName)
+	// ExternalAuthScopedReadDesireResourceType is readDesires nested under an ExternalAuth under a Cluster.
+	ExternalAuthScopedReadDesireResourceType = nestedResourceType(coreapi.ClusterResourceTypeName, coreapi.ExternalAuthResourceTypeName, ReadDesireResourceTypeName)
 
 	// SystemAdminCredentialRequestScopedApplyDesireResourceType is applyDesires nested under a SystemAdminCredentialRequest under a Cluster.
 	SystemAdminCredentialRequestScopedApplyDesireResourceType = nestedResourceType(coreapi.ClusterResourceTypeName, coreapi.SystemAdminCredentialRequestResourceTypeName, ApplyDesireResourceTypeName)

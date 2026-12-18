@@ -28,6 +28,9 @@ param hypershiftNamespace = '{{ .hypershift.namespace }}'
 param ocpAcrResourceId = '__ocpAcrResourceId__'
 param svcAcrResourceId = '__svcAcrResourceId__'
 param ocpControlPlaneEmbargoAcrResourceId = '__ocpControlPlaneEmbargoAcrResourceId__'
+param previousOcpAcrName = '{{ .acr.ocp.previousName }}'
+param previousSvcAcrName = '{{ .acr.svc.previousName }}'
+param previousOcpControlPlaneEmbargoAcrName = '{{ .acr.ocpControlPlaneEmbargo.previousName }}'
 
 // CX KV
 param cxKeyVaultName = '{{ .cxKeyVault.name }}'

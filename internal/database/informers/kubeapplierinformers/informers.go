@@ -59,6 +59,7 @@ func NewApplyDesireInformerWithRelistDuration(
 		[]azcorearm.ResourceType{
 			kubeapplierapi.ClusterScopedApplyDesireResourceType,
 			kubeapplierapi.NodePoolScopedApplyDesireResourceType,
+			kubeapplierapi.ExternalAuthScopedApplyDesireResourceType,
 			kubeapplierapi.SystemAdminCredentialRequestScopedApplyDesireResourceType,
 			kubeapplierapi.SystemAdminCredentialRevocationScopedApplyDesireResourceType,
 		},
@@ -94,6 +95,7 @@ func NewReadDesireInformerWithRelistDuration(
 		[]azcorearm.ResourceType{
 			kubeapplierapi.ClusterScopedReadDesireResourceType,
 			kubeapplierapi.NodePoolScopedReadDesireResourceType,
+			kubeapplierapi.ExternalAuthScopedReadDesireResourceType,
 			kubeapplierapi.SystemAdminCredentialRequestScopedReadDesireResourceType,
 			kubeapplierapi.SystemAdminCredentialRevocationScopedReadDesireResourceType,
 			kubeapplierapi.ManagementClusterScopedReadDesireResourceType,

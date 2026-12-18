@@ -26,6 +26,7 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/model"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
@@ -64,11 +65,11 @@ func nativePublicationMetadata(body string) (map[string]any, error) {
 	if len(matches) != 1 {
 		return nil, nativeReject("replacement must have exactly one ownership marker")
 	}
-	value, err := nativeDecode([]byte(matches[0][1]))
+	value, err := policy.DecodeEvidence([]byte(matches[0][1]))
 	if err != nil {
 		return nil, fmt.Errorf("decode replacement ownership: %w", err)
 	}
-	meta, err := nativeObject(value)
+	meta, err := policy.EvidenceObject(value)
 	if err != nil {
 		return nil, fmt.Errorf("read replacement ownership: %w", err)
 	}
@@ -171,7 +172,7 @@ func (p *NativePublisher) validateReplacement(pull *github.PullRequest, merged, 
 	if err != nil {
 		return nil, fmt.Errorf("validate replacement marker: %w", err)
 	}
-	if (!publicationWindow && !nativePublicationHasLabel(pull, nativePublicationLabel)) || !strings.HasPrefix(pull.GetTitle(), "chore(deps): ") || pull.GetHead().GetRef() != "native-dependabot-"+meta["group"].(string) {
+	if (!publicationWindow && !nativePublicationHasLabel(pull, nativePublicationLabel)) || !strings.HasPrefix(pull.GetTitle(), "chore(deps): ") || !nativePublicationOnBranch(pull, meta["group"].(string)) {
 		return nil, nativeReject("unverified replacement identity")
 	}
 	return meta, nil
@@ -282,7 +283,7 @@ func (p *NativePublisher) nativePublicationSnapshot(ctx context.Context, number 
 			return result, nativeReject("missing changed-file page")
 		}
 		for _, file := range files {
-			if file == nil || !safeNativePath(file.GetFilename()) || seen[file.GetFilename()] {
+			if file == nil || !policy.SafeRepositoryPath(file.GetFilename()) || seen[file.GetFilename()] {
 				return result, nativeReject("missing or duplicate changed-file identity")
 			}
 			seen[file.GetFilename()] = true
@@ -343,6 +344,13 @@ func (p *NativePublisher) nativePublicationInventory(ctx context.Context, author
 		return result, nil
 	}
 	return p.nativeCreatorInventory(ctx, author)
+}
+
+// NativePublicationOnBranch reports whether the pull request head is the canonical or a base-scoped branch for the group.
+func nativePublicationOnBranch(pull *github.PullRequest, group string) bool {
+	branch := "native-dependabot-" + group
+	ref := pull.GetHead().GetRef()
+	return ref == branch || strings.HasPrefix(ref, branch+"-")
 }
 
 // NativeCreatorInventory verifies every creator-filtered issue and resolves relevant pull details.
@@ -414,7 +422,7 @@ func (p *NativePublisher) authorize(ctx context.Context, request nativePublicati
 		return result, err
 	}
 	if base != request.ExpectedBaseSHA {
-		return result, errNativePublicationBaseMoved
+		return result, repository.ErrPublicationBaseMoved
 	}
 	result.group, err = p.sourceGroup(ctx, request.SourcePRs)
 	if err != nil {
@@ -430,7 +438,7 @@ func (p *NativePublisher) authorize(ctx context.Context, request nativePublicati
 			continue
 		}
 		if pull.GetState() == "closed" && pull.Merged != nil && !pull.GetMerged() {
-			if pull.GetHead().GetRef() == branch {
+			if pull.GetHead().GetRef() == branch || strings.HasPrefix(pull.GetHead().GetRef(), branch+"-") {
 				result.closed = append(result.closed, pull)
 			}
 			continue

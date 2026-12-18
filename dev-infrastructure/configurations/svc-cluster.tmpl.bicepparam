@@ -64,6 +64,8 @@ param fleetServiceAccountName = '{{ .fleet.k8s.serviceAccountName }}'
 // ACR Resource IDs
 param ocpAcrResourceId = '__ocpAcrResourceId__'
 param svcAcrResourceId = '__svcAcrResourceId__'
+param previousOcpAcrName = '{{ .acr.ocp.previousName }}'
+param previousSvcAcrName = '{{ .acr.svc.previousName }}'
 
 // OIDC
 param oidcStorageAccountName = '{{ .oidc.storageAccount.name }}'

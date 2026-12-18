@@ -35,6 +35,12 @@ param ocpAcrResourceId string
 @description('The resource ID of the SVC ACR')
 param svcAcrResourceId string
 
+@description('Name of the registry that the OCP ACR replaces during a rename, in the same resource group. Cluster Service and the backend keep token management on it while set.')
+param previousOcpAcrName string = ''
+
+@description('Name of the registry that the SVC ACR replaces during a rename, in the same resource group. The cluster keeps pull access to it while set.')
+param previousSvcAcrName string = ''
+
 @description('The name of the keyvault for AKS.')
 @maxLength(24)
 param aksKeyVaultName string
@@ -374,7 +380,7 @@ module svcCluster '../modules/aks-cluster-post.bicep' = {
     aksClusterName: aksClusterName
     location: location
     deploymentMsiId: globalMSIId
-    pullAcrResourceIds: [svcAcrResourceId]
+    pullAcrResourceIds: concat([svcAcrResourceId], res.previousAcrResourceIds(svcAcrResourceId, previousSvcAcrName))
     workloadIdentities: workloadIdentities
     useLeasedInfrastructureIdentities: useLeasedInfrastructureIdentities
     infrastructureIdentityResourceGroup: infrastructureIdentityResourceGroup
@@ -532,6 +538,19 @@ module acrManageTokenRole '../modules/acr/acr-permissions.bicep' = {
     principalIds: [csManagedIdentityPrincipalId, backendMI.uamiPrincipalID]
     grantManageTokenAccess: true
     acrName: ocpAcrRef.name
+  }
+}
+
+// Keep token management on the previous OCP ACR during a rename, so components that
+// still use it keep working until they move to the new registry.
+var previousOcpAcrResourceIds = res.previousAcrResourceIds(ocpAcrResourceId, previousOcpAcrName)
+module acrManageTokenRolePrevious '../modules/acr/acr-permissions.bicep' = if (!empty(previousOcpAcrResourceIds)) {
+  name: 'ocp-acr-manage-tokens-previous-${uniqueString(resourceGroup().name)}'
+  scope: resourceGroup(ocpAcrRef.resourceGroup.subscriptionId, ocpAcrRef.resourceGroup.name)
+  params: {
+    principalIds: [csManagedIdentityPrincipalId, backendMI.uamiPrincipalID]
+    grantManageTokenAccess: true
+    acrName: previousOcpAcrName
   }
 }
 

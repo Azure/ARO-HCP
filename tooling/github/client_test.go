@@ -714,3 +714,80 @@ func TestClosePullRequest(t *testing.T) {
 		})
 	}
 }
+
+// TestCloseSupersededPullRequest covers closing a bot source without an ownership marker.
+func TestCloseSupersededPullRequest(t *testing.T) {
+	cases := []struct {
+		name         string
+		state        string
+		author       string
+		mutate       func(*gh.PullRequest)
+		expected     PullRequest
+		patch        int
+		wantErr      bool
+		wantConflict bool
+		wantWrites   int
+	}{
+		{name: "closes bot source at the expected head", state: "open", author: "dependabot[bot]", patch: http.StatusOK, wantWrites: 1},
+		{name: "is idempotent when already closed", state: "closed", author: "dependabot[bot]", patch: http.StatusOK},
+		{name: "requires an exact head", state: "open", author: "dependabot[bot]", patch: http.StatusOK, expected: PullRequest{Number: 7}, wantErr: true},
+		{name: "rejects a human source", state: "open", author: "someone", patch: http.StatusOK, wantErr: true, wantConflict: true},
+		{name: "rejects a moved head", state: "open", author: "dependabot[bot]", mutate: func(p *gh.PullRequest) { p.Head.SHA = gh.Ptr(testBase) }, patch: http.StatusOK, wantErr: true, wantConflict: true},
+		{name: "rejects a retargeted base", state: "open", author: "dependabot[bot]", mutate: func(p *gh.PullRequest) { p.Base.Ref = gh.Ptr("release") }, patch: http.StatusOK, wantErr: true, wantConflict: true},
+		{name: "propagates a failed close", state: "open", author: "dependabot[bot]", patch: http.StatusInternalServerError, wantErr: true, wantWrites: 1},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			writes := 0
+			pull := testPull()
+			pull.User.Login = gh.Ptr(test.author)
+			pull.State = gh.Ptr(test.state)
+			if test.mutate != nil {
+				test.mutate(pull)
+			}
+			client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/repos/owner/repo/pulls/7" {
+					t.Errorf("unexpected %s %s", r.Method, r.URL)
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				switch r.Method {
+				case http.MethodGet:
+					respond(t, w, pull)
+				case http.MethodPatch:
+					writes++
+					var fields map[string]json.RawMessage
+					if err := json.NewDecoder(r.Body).Decode(&fields); err != nil {
+						t.Error(err)
+					}
+					if string(fields["state"]) != `"closed"` || len(fields) != 1 {
+						t.Errorf("unexpected close fields %v", fields)
+					}
+					if test.patch != http.StatusOK {
+						w.WriteHeader(test.patch)
+						return
+					}
+					pull.State = gh.Ptr("closed")
+					respond(t, w, pull)
+				default:
+					t.Errorf("unexpected method %s", r.Method)
+					w.WriteHeader(http.StatusMethodNotAllowed)
+				}
+			})
+			expected := PullRequest{Number: 7, HeadRepo: "owner/repo", HeadRef: "update", HeadSHA: testHead, BaseRepo: "owner/repo", BaseRef: "main"}
+			if test.expected.Number == 7 {
+				expected = test.expected
+			}
+			err := client.CloseSupersededPullRequest(context.Background(), expected)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("error = %v, wantErr %t", err, test.wantErr)
+			}
+			if test.wantConflict && !errors.Is(err, ErrConflict) {
+				t.Fatalf("error = %v, want ErrConflict", err)
+			}
+			if writes != test.wantWrites {
+				t.Fatalf("writes=%d, want %d", writes, test.wantWrites)
+			}
+		})
+	}
+}

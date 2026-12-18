@@ -1,0 +1,72 @@
+// Copyright 2026 Microsoft Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package dependabot
+
+import (
+	"errors"
+	"os"
+	"testing"
+
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/actions"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
+)
+
+// TestPublishActionsUpgradeRecordsOutcome verifies the observed head and an ambiguous push.
+func TestPublishActionsUpgradeRecordsOutcome(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		race bool
+	}{
+		{name: "retry reports the existing branch commit"},
+		{name: "failed push reports indeterminate", race: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newNativeIntegrationFixture(t)
+			const family = "actions/checkout"
+			const branch = "agentic-actions-upgrade-actions-checkout-v4.0.0"
+			const file = ".github/workflows/ci.yml"
+			f.write(file, "name: upgrade candidate\n")
+			f.commit("original candidate")
+			remote := f.git("rev-parse", "HEAD")
+			if test.race {
+				f.git("push", f.remote, "HEAD:refs/heads/competing-candidate")
+				if err := os.WriteFile(f.raceFile, []byte("refs/heads/"+branch+" "+remote+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				f.git("push", f.remote, "HEAD:refs/heads/"+branch)
+			}
+			f.git("commit", "--amend", "-m", "freshly prepared candidate")
+			local := f.git("rev-parse", "HEAD")
+			record := actions.Record{
+				Family: family, Status: "updated", Base: f.base, Branch: branch,
+				Candidate: f.root, Head: local, Title: "Update checkout", Body: "<!-- actions-upgrade:" + family + " -->", Files: []string{file},
+			}
+			err := actions.Publish(t.Context(), f.publisher.shared, "owner/repo", &record)
+			if test.race {
+				if !errors.Is(err, githublib.ErrIndeterminate) || record.Proposal == nil || record.Proposal.Status != "indeterminate" {
+					t.Fatalf("want indeterminate publication, got %+v, %v", record.Proposal, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if record.Head != local || record.Proposal == nil || record.Proposal.Status != "published" || record.Proposal.Head != remote || record.Proposal.Head == record.Head {
+				t.Fatalf("want the prepared SHA %s and observed PR head %s, got head %s and proposal %+v", local, remote, record.Head, record.Proposal)
+			}
+		})
+	}
+}

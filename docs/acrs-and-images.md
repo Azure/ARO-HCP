@@ -31,6 +31,8 @@ Image mirroring ensures ARO HCP environments maintain current OpenShift releases
 ACR Cache copies images from a connected registry over upon requesting the image the first time. It is configured for OCP Images in the corresponding bicep: [global-acr.bicep](../dev-infrastructure/templates/global-acr.bicep)
 We rely on `quay.io/openshift-release-dev/*` images in all environments. 
 
+Removing a cache rule from `global-acr.bicep` does not delete it, because the ACR deployment is incremental. Add the rule name to `RETIRED_ACR_CACHE_RULES` on the `housekeeping` step in [global-pipeline.yaml](../dev-infrastructure/global-pipeline.yaml); housekeeping deletes the rule and its credential set on the SVC ACR. The credential set's Key Vault role assignment is left orphaned and is removed by cleanup-sweeper's `shared-leftovers` workflow, see [CI Cleanup](ci/cleanup.md#shared-leftovers).
+
 ### On-demand Sync
 
 In contrast to the continuous mirroring of OCP images, the on-demand image sync handles service component images during rollouts via the deployment pipeline. The on-demand sync uses [ORAS](https://oras.land/) within an [EV2 shell steps](pipeline-concept.md#shell-step) to copy images from the source registry to the environment-specific service ACR. In case of a failure, the mirror task can be retried via EV2's retry mechanisms.

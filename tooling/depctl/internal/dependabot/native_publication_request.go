@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
@@ -92,7 +93,7 @@ func nativeReadOutputEnvelope(directory int, name string) (map[string]any, unix.
 	if err != nil {
 		return nil, original, fmt.Errorf("read native output: %w", err)
 	}
-	value, err := nativeDecode(output)
+	value, err := policy.DecodeEvidence(output)
 	if err != nil {
 		return nil, original, fmt.Errorf("decode native output: %w", err)
 	}
@@ -185,7 +186,7 @@ func nativeReadPublicationArtifact(outputDirectory int, digest string) (*NativeP
 	if hex.EncodeToString(sum[:]) != digest {
 		return nil, fmt.Errorf("replacement request artifact digest mismatch")
 	}
-	value, err := nativeDecode(payload)
+	value, err := policy.DecodeEvidence(payload)
 	if err != nil {
 		return nil, fmt.Errorf("decode native request: %w", err)
 	}

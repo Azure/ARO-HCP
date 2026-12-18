@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 )
 
 // TestStageNativeDetection expands both receipt formats without changing any original artifact or unrelated output.
@@ -41,7 +43,7 @@ func TestStageNativeDetection(t *testing.T) {
 				t.Fatalf("stage detection: got %v, err %v", result, err)
 			}
 			staged := readNativeDetectionTestFile(t, fixture.prepared)
-			wantValue, err := nativeDecode(original)
+			wantValue, err := policy.DecodeEvidence(original)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -51,7 +53,7 @@ func TestStageNativeDetection(t *testing.T) {
 			item["body"] = "<p>Upgrade ＠scope/library. Unicode: 🦉.</p>\n"
 			item["source_prs"] = []any{map[string]any{"number": json.Number("7"), "head_sha": request.SourcePRs[0].HeadSHA}}
 			item["expected_base_sha"] = request.ExpectedBaseSHA
-			got, err := nativeDecode(staged)
+			got, err := policy.DecodeEvidence(staged)
 			if err != nil || !reflect.DeepEqual(got, want) || !bytes.Contains(staged, []byte("<p>Upgrade ＠scope/library")) {
 				t.Fatalf("expanded detector output differs: %s (err %v)", staged, err)
 			}

@@ -11,116 +11,14 @@ metadata:
 spec:
   groups:
   # ========================================
-  # Cluster Deletion SLO Alerts: Windowed Errors (burn-rate, volume-aware)
+  # Cluster Deletion SLO Alerts: Latency and stuck operations
   # ========================================
-  # These read the windowed recording rules
-  # (errors:backend_cluster_deletion_operation:{failed,total,error_rate}_{1h,6h,3d}),
-  # which count only cluster delete operations whose terminal transition landed
-  # inside the window, so each tier evaluates a real event window instead of the
-  # trailing 7-day gauge ratio. Stateless and level-driven: no new metric and no
-  # backend change.
-  #
-  # Burn rate thresholds calculated from 95% SLO (5% error budget):
-  #   Fast (14.4x):  14.4 * 0.05 = 0.72 → 72% error rate
-  #   Medium (6x):   6   * 0.05 = 0.30 → 30% error rate
-  #   Slow (1x):     1   * 0.05 = 0.05 →  5% error rate
-  #
-  # Volume guard: each tier requires an absolute floor of completions/failures
-  # in the window so a single failure on a quiet window cannot page.
+  # The windowed error alerts live in cluster-deletion-errors-slo-prometheusRule.yaml.
+  # The group keeps its original name so the deployed rule group is updated in place.
   - name: arohcp_cluster_deletion_slo_windowed_error_alerts
     labels:
       component: slo
     rules:
-    # ----------------------------------------
-    # Fast Burn Alert (Sev 3)
-    # ----------------------------------------
-    # 14.4x burn rate → >72% failures over 1h, >=3 failures
-    - alert: userJourneyClusterDeletionErrors1h5m
-      expr: |
-        errors:backend_cluster_deletion_operation:failed_1h >= 3
-        and
-        errors:backend_cluster_deletion_operation:error_rate_1h > 0.72
-        and
-        errors:backend_cluster_deletion_operation:error_rate_5m > 0.72
-      for: 5m
-      labels:
-        severity: "3"
-        slo: cluster-deletion-errors
-        long_window: 1h
-        short_window: 5m
-      annotations:
-        title: "{{ $labels.cluster }}: Cluster delete operations failing fast (>72% over 1h)"
-        summary: "{{ $labels.cluster }}: Cluster delete operations failing fast (>72% over 1h)"
-        description: "More than 72% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last hour with at least 3 failures, a 14.4x burn of the 95% SLO budget."
-        runbook_url: "https://aka.ms/cluster-deletion-tsg"
-        correlationId: "userJourneyClusterDeletionErrors/{{ $labels.cluster }}"
-    # ----------------------------------------
-    # Medium Burn Alert (Sev 3)
-    # ----------------------------------------
-    # 6x burn rate → >30% failures over 6h, >=5 completions
-    - alert: userJourneyClusterDeletionErrors6h30m
-      expr: |
-        errors:backend_cluster_deletion_operation:total_6h >= 5
-        and
-        errors:backend_cluster_deletion_operation:error_rate_6h > 0.30
-        and
-        errors:backend_cluster_deletion_operation:error_rate_30m > 0.30
-      for: 30m
-      labels:
-        severity: "3"
-        slo: cluster-deletion-errors
-        long_window: 6h
-        short_window: 30m
-      annotations:
-        title: "{{ $labels.cluster }}: Cluster delete operation error rate elevated (>30% over 6h)"
-        summary: "{{ $labels.cluster }}: Cluster delete operation error rate elevated (>30% over 6h)"
-        description: "More than 30% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last 6 hours (at least 5 completions), a 6x burn of the 95% SLO budget."
-        runbook_url: "https://aka.ms/cluster-deletion-tsg"
-        correlationId: "userJourneyClusterDeletionErrors/{{ $labels.cluster }}"
-    # ----------------------------------------
-    # Slow Burn Alert (Sev 4)
-    # ----------------------------------------
-    # 1x burn rate → >5% failures over 3d, >=10 completions, >=2 failures
-    - alert: userJourneyClusterDeletionErrors3d
-      expr: |
-        errors:backend_cluster_deletion_operation:total_3d >= 10
-        and
-        errors:backend_cluster_deletion_operation:failed_3d >= 2
-        and
-        errors:backend_cluster_deletion_operation:error_rate_3d > 0.05
-      for: 6h
-      labels:
-        severity: "4"
-        slo: cluster-deletion-errors
-        long_window: 3d
-      annotations:
-        title: "{{ $labels.cluster }}: Cluster delete operation error budget burning (>5% over 3d)"
-        summary: "{{ $labels.cluster }}: Cluster delete operation error budget burning (>5% over 3d)"
-        description: "More than 5% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last 3 days (at least 10 completions and 2 failures), a 1x burn that exhausts the 95% SLO error budget over the window."
-        runbook_url: "https://aka.ms/cluster-deletion-tsg"
-        correlationId: "userJourneyClusterDeletionErrors/{{ $labels.cluster }}"
-    # ----------------------------------------
-    # Degradation Alert (Sev 4)
-    # ----------------------------------------
-    # Early warning: >15% failures over 6h before the burn-rate alerts fire
-    - alert: userJourneyClusterDeletionErrorsDegradation
-      expr: |
-        errors:backend_cluster_deletion_operation:total_6h >= 5
-        and
-        errors:backend_cluster_deletion_operation:failed_6h >= 2
-        and
-        errors:backend_cluster_deletion_operation:error_rate_6h > 0.15
-      for: 30m
-      labels:
-        severity: "4"
-        slo: cluster-deletion-errors
-        long_window: 6h
-      annotations:
-        title: "{{ $labels.cluster }}: Cluster delete operation failure rate exceeds 15% over 6h"
-        summary: "{{ $labels.cluster }}: Cluster delete operation failure rate exceeds 15% over 6h"
-        description: "More than 15% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last 6 hours (at least 5 completions and 2 failures), an early warning of degradation before the burn-rate alerts fire."
-        runbook_url: "https://aka.ms/cluster-deletion-tsg"
-        correlationId: "userJourneyClusterDeletionErrors/{{ $labels.cluster }}"
     # ----------------------------------------
     # Latency SLO — Fast Burn (Sev 3)
     # ----------------------------------------

@@ -100,7 +100,7 @@ services:
 # Kusto Infra pipeline
 - serviceGroup: Microsoft.Azure.ARO.HCP.Kusto.Delete
   pipelinePath: dev-infrastructure/cleanup/delete.kusto.instance.pipeline.yaml
-  purpose: Delete the kusto instance.
+  purpose: Delete a region's Kusto instance and its resource group.
 - serviceGroup: Microsoft.Azure.ARO.HCP.Service.Kubeconfig
   pipelinePath: dev-infrastructure/svc-kubeconfig.yaml
   purpose: Grant access to AKS SVC AKS Clusters, mainly intended for E2E test setup.

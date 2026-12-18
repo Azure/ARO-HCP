@@ -8,7 +8,7 @@ This guide describes how to create, test, and deploy Prometheus alerting rules f
 
 ## How alerts work
 
-Alerts are authored as standard Prometheus `PrometheusRule` CRDs in YAML. A code generator (`tooling/prometheus-rules/`) converts them into Azure Bicep resources (`Microsoft.AlertsManagement/prometheusRuleGroups`), which get deployed to Azure Monitor Workspaces. When an alert fires, Azure Monitor routes it through an IcM action group to create an incident.
+Alerts are authored as standard Prometheus `PrometheusRule` CRDs in YAML. A code generator (`tooling/prometheus-rules/`) converts them into Azure Bicep resources (`Microsoft.AlertsManagement/prometheusRuleGroups`), which get deployed to Azure Monitor Workspaces. When an alert fires, Azure Monitor routes it through an IcM action group to create an incident. Alerts in the Kusto-only lane are evaluated in the same workspace but only delivered to Event Hub, so they are visible in Kusto without creating an incident.
 
 ```Text
 PrometheusRule YAML
@@ -16,6 +16,7 @@ PrometheusRule YAML
   --> generator produces Bicep
   --> Bicep deployed to Azure Monitor Workspace
   --> alert fires --> IcM action group --> incident
+                  --> Event Hub --> Kusto (Kusto-only lane, no incident)
 ```
 
 ## File layout
@@ -250,8 +251,10 @@ Add your rule file to the appropriate configuration in `observability/`:
 | `observability/alerts-msft-services.yaml` | MSFT-filtered alerts (MSFT queue) | Subset of alerts for MSFT environments (uses `includedAlertsByGroup`) |
 | `observability/alerts-dev-services.yaml` | Service alerts (DEV queue) | Alerts routed to the shared DEV queue |
 | `observability/alerts-dev-hcps.yaml` | HCP namespace alerts (DEV queue) | HCP alerts routed to the shared DEV queue |
+| `observability/alerts-kusto-services.yaml` | Service alerts (Kusto only, no IcM) | Alerts that should be visible in Kusto but not create incidents |
+| `observability/alerts-kusto-hcps.yaml` | HCP namespace alerts (Kusto only, no IcM) | HCP alerts that should be visible in Kusto but not create incidents |
 
-Alerts in the queues above can create IcM tickets when the target environment has an IcM action group configured and `monitoring.icm.<lane>.enabled` is true. Whether an incident pages on-call SREs depends on the queue's escalation policy and the alert's severity. The Kusto-only configurations (`observability/alerts-kusto-services.yaml` and `observability/alerts-kusto-hcps.yaml`) forward to Event Hub when configured.
+Alerts in the IcM queues above can create IcM tickets when the target environment has an IcM action group configured and `monitoring.icm.<lane>.enabled` is true. Whether an incident pages on-call SREs depends on the queue's escalation policy and the alert's severity. The Kusto-only configurations are evaluated in the same Azure Monitor Workspace but only forward to Event Hub when configured, so they never create IcM incidents.
 
 Edit the relevant YAML file and add your rule file path to `rulesFolders`:
 

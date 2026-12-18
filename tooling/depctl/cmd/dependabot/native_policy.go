@@ -28,6 +28,7 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/cli"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/dependabot"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge/ghapi"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 )
 
 type nativePolicyInput struct {
@@ -90,11 +91,11 @@ func (o *nativePolicyRawOptions) Validate(reader io.Reader) (*nativePolicyValida
 		if !filepath.IsAbs(input.Root) || filepath.Clean(input.Root) != input.Root ||
 			len(input.Base) != 40 || strings.Trim(input.Base, "0123456789abcdef") != "" ||
 			len(input.Tree) != 40 || strings.Trim(input.Tree, "0123456789abcdef") != "" {
-			return nil, &dependabot.NativePolicyError{Reason: "tree validation requires a repository root and full lowercase base/tree SHAs"}
+			return nil, &policy.EvidenceRejection{Reason: "tree validation requires a repository root and full lowercase base/tree SHAs"}
 		}
 	case nativePolicyCoverage:
 		if !o.pathsOnly && len(input.Intents) == 0 {
-			return nil, &dependabot.NativePolicyError{Reason: "missing coverage intent"}
+			return nil, &policy.EvidenceRejection{Reason: "missing coverage intent"}
 		}
 	}
 	return &nativePolicyValidatedOptions{operation: o.operation, pathsOnly: o.pathsOnly, input: input}, nil

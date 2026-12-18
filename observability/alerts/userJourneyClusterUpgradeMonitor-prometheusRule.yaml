@@ -23,7 +23,7 @@ spec:
   # missing console component in external auth prevents CVO from marking the upgrade
   # complete. The complete alert may therefore fire for 4.19 clusters due to missing
   # data plane configuration rather than control plane failure.
-  - name: rp-user-journey-cluster-upgrade-monitor-rules
+  - name: user-journey-cluster-upgrade-monitor-rules
     rules:
     - alert: userJourneyClusterUpgradeStuckInDesired
       expr: |

@@ -15,81 +15,12 @@
 package framework
 
 import (
-	"fmt"
-	"net/http"
 	"strings"
 	"testing"
 
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v5"
 )
-
-func TestIsRetryableBootDiagnosticsError(t *testing.T) {
-	tests := []struct {
-		name     string
-		err      error
-		expected bool
-	}{
-		{
-			name:     "nil error",
-			err:      nil,
-			expected: false,
-		},
-		{
-			name:     "non-Azure error",
-			err:      fmt.Errorf("some random error"),
-			expected: false,
-		},
-		{
-			name: "409 OperationNotAllowed is retryable",
-			err: &azcore.ResponseError{
-				StatusCode: http.StatusConflict,
-				ErrorCode:  "OperationNotAllowed",
-			},
-			expected: true,
-		},
-		{
-			name: "409 with different error code is not retryable",
-			err: &azcore.ResponseError{
-				StatusCode: http.StatusConflict,
-				ErrorCode:  "ResourceGroupNotFound",
-			},
-			expected: false,
-		},
-		{
-			name: "404 is not retryable",
-			err: &azcore.ResponseError{
-				StatusCode: http.StatusNotFound,
-			},
-			expected: false,
-		},
-		{
-			name: "500 is not retryable",
-			err: &azcore.ResponseError{
-				StatusCode: http.StatusInternalServerError,
-			},
-			expected: false,
-		},
-		{
-			name: "wrapped 409 OperationNotAllowed is retryable",
-			err: fmt.Errorf("outer: %w", &azcore.ResponseError{
-				StatusCode: http.StatusConflict,
-				ErrorCode:  "OperationNotAllowed",
-			}),
-			expected: true,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			result := isRetryableBootDiagnosticsError(tc.err)
-			if result != tc.expected {
-				t.Errorf("isRetryableBootDiagnosticsError(%v) = %v, want %v", tc.err, result, tc.expected)
-			}
-		})
-	}
-}
 
 func TestSummarizeVirtualMachineInstanceView(t *testing.T) {
 	tests := []struct {

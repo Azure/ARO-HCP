@@ -171,6 +171,16 @@ func (m *MockKubeApplierDBClient) ApplyDesiresForNodePool(
 	return m.ApplyDesiresFor(parent)
 }
 
+func (m *MockKubeApplierDBClient) ApplyDesiresForExternalAuth(
+	subscriptionID, resourceGroupName, clusterName, externalAuthName string,
+) (cosmosstorageutils.ResourceCRUD[kubeapplierapi.ApplyDesire, *kubeapplierapi.ApplyDesire], error) {
+	parent, err := kubeappliercosmosstorage.ExternalAuthScope(subscriptionID, resourceGroupName, clusterName, externalAuthName)
+	if err != nil {
+		return nil, err
+	}
+	return m.ApplyDesiresFor(parent)
+}
+
 func (m *MockKubeApplierDBClient) ApplyDesiresForSystemAdminCredentialRequest(
 	subscriptionID, resourceGroupName, clusterName, credentialRequestName string,
 ) (cosmosstorageutils.ResourceCRUD[kubeapplierapi.ApplyDesire, *kubeapplierapi.ApplyDesire], error) {
@@ -205,6 +215,16 @@ func (m *MockKubeApplierDBClient) ReadDesiresForNodePool(
 	subscriptionID, resourceGroupName, clusterName, nodePoolName string,
 ) (cosmosstorageutils.ResourceCRUD[kubeapplierapi.ReadDesire, *kubeapplierapi.ReadDesire], error) {
 	parent, err := kubeappliercosmosstorage.NodePoolScope(subscriptionID, resourceGroupName, clusterName, nodePoolName)
+	if err != nil {
+		return nil, err
+	}
+	return m.ReadDesiresFor(parent)
+}
+
+func (m *MockKubeApplierDBClient) ReadDesiresForExternalAuth(
+	subscriptionID, resourceGroupName, clusterName, externalAuthName string,
+) (cosmosstorageutils.ResourceCRUD[kubeapplierapi.ReadDesire, *kubeapplierapi.ReadDesire], error) {
+	parent, err := kubeappliercosmosstorage.ExternalAuthScope(subscriptionID, resourceGroupName, clusterName, externalAuthName)
 	if err != nil {
 		return nil, err
 	}
@@ -332,6 +352,7 @@ func (g *mockKubeApplierListers) ApplyDesires() cosmosstorageutils.GlobalLister[
 		[]azcorearm.ResourceType{
 			kubeapplierapi.ClusterScopedApplyDesireResourceType,
 			kubeapplierapi.NodePoolScopedApplyDesireResourceType,
+			kubeapplierapi.ExternalAuthScopedApplyDesireResourceType,
 			kubeapplierapi.SystemAdminCredentialRequestScopedApplyDesireResourceType,
 			kubeapplierapi.SystemAdminCredentialRevocationScopedApplyDesireResourceType,
 			kubeapplierapi.ManagementClusterScopedApplyDesireResourceType,
@@ -345,6 +366,7 @@ func (g *mockKubeApplierListers) ReadDesires() cosmosstorageutils.GlobalLister[k
 		[]azcorearm.ResourceType{
 			kubeapplierapi.ClusterScopedReadDesireResourceType,
 			kubeapplierapi.NodePoolScopedReadDesireResourceType,
+			kubeapplierapi.ExternalAuthScopedReadDesireResourceType,
 			kubeapplierapi.SystemAdminCredentialRequestScopedReadDesireResourceType,
 			kubeapplierapi.SystemAdminCredentialRevocationScopedReadDesireResourceType,
 			kubeapplierapi.ManagementClusterScopedReadDesireResourceType,

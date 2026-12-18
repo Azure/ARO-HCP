@@ -137,6 +137,7 @@ type completedControllerOptions struct {
 	snapshotPVCFinalizerCleanup *snapshotpvcfinalizercleanup.SnapshotPVCFinalizerCleanupController
 	acmUninstall                *acmuninstall.Controller
 	acmOwnershipCleanup         *acmuninstall.OwnershipCleanupController
+	orphanedKlusterlet          *acmuninstall.OrphanedKlusterletNamespaceController
 	veleroInformers             dynamicinformer.DynamicSharedInformerFactory
 	resourceWatcher             *controller.ResourceWatcher
 	podWatcher                  *controller.PodWatcher
@@ -351,6 +352,10 @@ func (o *ValidatedControllerOptions) Complete(ctx context.Context) (*ControllerO
 	if err != nil {
 		return nil, fmt.Errorf("failed to create ACM ownership cleanup controller: %w", err)
 	}
+	orphanedKlusterlet, err := acmuninstall.NewOrphanedKlusterletNamespaceController(kubeClientset, dynamicClient, clusterWideKubeInformers.Core().V1().Namespaces())
+	if err != nil {
+		return nil, fmt.Errorf("failed to create orphaned klusterlet namespace cleanup controller: %w", err)
+	}
 
 	metricsClient, err := metricsclientset.NewForConfig(kubeConfig)
 	if err != nil {
@@ -468,6 +473,7 @@ func (o *ValidatedControllerOptions) Complete(ctx context.Context) (*ControllerO
 			snapshotPVCFinalizerCleanup: snapshotPVCFinalizerCleanup,
 			acmUninstall:                acmUninstall,
 			acmOwnershipCleanup:         acmOwnershipCleanup,
+			orphanedKlusterlet:          orphanedKlusterlet,
 			veleroInformers:             veleroInformers,
 			resourceWatcher:             resourceWatcher,
 			podWatcher:                  podWatcher,
@@ -710,6 +716,13 @@ func (o *ControllerOptions) runControllersUnderLeaderElection(ctx context.Contex
 					defer utilruntime.HandleCrash()
 					if err := o.acmOwnershipCleanup.Run(ctx); err != nil {
 						logger.Error(err, "ACM ownership cleanup controller failed")
+					}
+				}()
+
+				go func() {
+					defer utilruntime.HandleCrash()
+					if err := o.orphanedKlusterlet.Run(ctx); err != nil {
+						logger.Error(err, "orphaned klusterlet namespace cleanup controller failed")
 					}
 				}()
 
