@@ -208,9 +208,9 @@ func TestNativeRequestLocalPathAllowlist(t *testing.T) {
 	if err := nativeValidateReplacementPaths([]string{candidateSDKFixture + "/models.go", "unrelated/file.go"}, group); err == nil {
 		t.Error("accepted unrelated path")
 	}
-	for _, name := range []string{"vendor/example/package.json", nativeAcrauthModule + "/vendor/example/models.go"} {
+	for _, name := range []string{"internal/go.mod", "vendor/example/package.json", nativeAcrauthModule + "/vendor/example/models.go"} {
 		if err := nativeValidateReplacementPaths([]string{name}, nativeInventoryGroup{Ecosystem: "npm", Family: "prettier"}); err == nil {
-			t.Errorf("accepted vendored path for an ungenerated family: %s", name)
+			t.Errorf("accepted Go output for an ungenerated family: %s", name)
 		}
 	}
 	for _, patch := range []string{"", "diff --git a/go.mod b/go.mod\nold mode 100644\nnew mode 100755\n@@ -1 +1 @@\n-a\n+b\n", "diff --git a/go.mod b/go.mod\nnew file mode 120000\n@@ -0,0 +1 @@\n+target\n", "diff --git a/go.mod b/go.mod\nGIT binary patch\n"} {

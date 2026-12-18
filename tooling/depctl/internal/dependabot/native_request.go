@@ -252,7 +252,8 @@ func nativeValidateReplacementPaths(paths []string, group nativeInventoryGroup) 
 			}
 			allowed = name == "package.json" || name == "package-lock.json" || name == "npm-shrinkwrap.json"
 			if typeSpec {
-				allowed = allowed || strings.HasPrefix(filename, "api/redhatopenshift/") && (strings.HasSuffix(filename, ".tsp") || strings.HasSuffix(filename, "/openapi.json")) ||
+				allowed = allowed || name == "go.mod" || name == "go.sum" ||
+					strings.HasPrefix(filename, "api/redhatopenshift/") && (strings.HasSuffix(filename, ".tsp") || strings.HasSuffix(filename, "/openapi.json")) ||
 					strings.HasPrefix(filename, "internal/azureapi/") && strings.Contains(filename, "/generated/") && strings.HasSuffix(filename, ".go") ||
 					nativeSDKConsumer.MatchString(filename) && (strings.HasSuffix(filename, ".go") || strings.HasSuffix(filename, "/testdata/_metadata.json") || name == "go.mod" || name == "go.sum" || name == "LICENSE" || name == "LICENSE.txt")
 			}

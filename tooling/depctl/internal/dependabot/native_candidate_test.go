@@ -1038,6 +1038,14 @@ func TestNativeCandidateRepairsStaleBaseVendor(t *testing.T) {
 	f.observe()
 	verified := false
 	f.effect = func(root string, command nativeCandidateCommand) error {
+		if command.name == "npm-generated-vendor" {
+			manifest := filepath.Join(root, "internal/go.mod")
+			before, err := os.ReadFile(manifest)
+			if err != nil {
+				return err
+			}
+			candidateFixtureWrite(t, root, "internal/go.mod", strings.Replace(string(before), "v0.0.0", "v0.0.1", 1))
+		}
 		switch command.name {
 		case "npm-generated-workspace", "npm-generated-vendor", "npm-generated-verify-vendor":
 			result := nativeCandidateRun(t.Context(), root, command, logs)
@@ -1055,9 +1063,9 @@ func TestNativeCandidateRepairsStaleBaseVendor(t *testing.T) {
 		t.Fatal("stale base vendor tree was not verified after regeneration")
 	}
 	patch := f.request()["patch"].(string)
-	for _, name := range []string{"vendor/" + module + "/models.go", nativeAcrauthModule + "/vendor/modules.txt"} {
+	for _, name := range []string{"internal/go.mod", "vendor/" + module + "/models.go", nativeAcrauthModule + "/vendor/modules.txt"} {
 		if !strings.Contains(patch, "+++ b/"+name+"\n") {
-			t.Errorf("replacement does not repair %s", name)
+			t.Errorf("replacement omits %s", name)
 		}
 	}
 }

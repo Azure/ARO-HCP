@@ -27,6 +27,7 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/actions"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
+	"golang.org/x/mod/modfile"
 )
 
 var nativeSDKGo = regexp.MustCompile(`^1\.[0-9]+(?:\.[0-9]+)?$`)
@@ -90,6 +91,8 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 	reader := func(filename string) (string, error) { return git("show", tree+":"+filename) }
 	baseReader := func(filename string) (string, error) { return git("show", base+":"+filename) }
 	manifests := []map[string]any{}
+	var tidyModules map[string]bool
+	typeSpec := ecosystem == "npm" && family == "typespec"
 	for _, filename := range paths {
 		var modes [2]string
 		for i, ref := range []string{base, tree} {
@@ -101,15 +104,53 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 				modes[i] = strings.SplitN(listing, " ", 2)[0]
 			}
 		}
-		typeSpecVendor := ecosystem == "npm" && family == "typespec" && nativeVendorPath(filename)
-		generated := typeSpecVendor || ecosystem == "go" && nativeVendorPath(filename) || ecosystem == "npm" && family == "typespec" && (strings.HasPrefix(filename, "internal/azureapi/") && strings.Contains(filename, "/generated/") || nativeSDKConsumer.MatchString(filename))
+		name := path.Base(filename)
+		typeSpecVendor := typeSpec && nativeVendorPath(filename)
+		typeSpecTidy := typeSpec && !typeSpecVendor && !nativeSDKConsumer.MatchString(filename) && (name == "go.mod" || name == "go.sum")
+		generated := typeSpecVendor || typeSpecTidy && name == "go.sum" || ecosystem == "go" && nativeVendorPath(filename) || typeSpec && (strings.HasPrefix(filename, "internal/azureapi/") && strings.Contains(filename, "/generated/") || nativeSDKConsumer.MatchString(filename))
 		if (modes[0] != "" && modes[0] != "100644") || (modes[1] != "" && modes[1] != "100644") || modes[0] == "" && modes[1] == "" || !generated && (modes[0] == "" || modes[1] == "") {
 			return nativeReject("only regular files; additions/removals limited to generated consumers")
 		}
 		if typeSpecVendor {
 			continue
 		}
-		name := path.Base(filename)
+		if typeSpecTidy {
+			// Only the finished candidate may carry the Go changes produced by tidy.
+			if !complete {
+				return nativeReject("TypeSpec input changes Go module metadata: " + filename)
+			}
+			if tidyModules == nil {
+				work, err := baseReader("go.work")
+				if err != nil {
+					return err
+				}
+				workspace, err := modfile.ParseWork("go.work", []byte(work), nil)
+				if err != nil {
+					return nativeReject("invalid base Go workspace: " + err.Error())
+				}
+				tidyModules = map[string]bool{nativeAcrauthModule: true}
+				for _, use := range workspace.Use {
+					tidyModules[path.Clean(use.Path)] = true
+				}
+			}
+			if !tidyModules[path.Dir(filename)] {
+				return nativeReject("TypeSpec tidy changes a module outside its workspace: " + filename)
+			}
+			if name == "go.mod" {
+				before, err := baseReader(filename)
+				if err != nil {
+					return err
+				}
+				after, err := reader(filename)
+				if err != nil {
+					return err
+				}
+				if _, err := nativeChanges(ctx, read, filename, before, after); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if filename == ".github/aw/actions-lock.json" {
 			before, err := baseReader(filename)
 			if err != nil {
