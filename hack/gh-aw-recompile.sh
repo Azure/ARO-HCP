@@ -4,7 +4,6 @@ set -euo pipefail
 
 base=${GITHUB_BASE_REF:-main}
 repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}
-bot='aro-hcp-robot[bot]'
 title='chore(gh-aw): [auto] upgrade agentic workflows (AROSLSRE-2267)'
 
 repair_generated_agent() {
@@ -70,50 +69,34 @@ if [[ ${1:-} == --repair-only ]]; then
   exit 0
 fi
 
-prs=$(gh pr list --repo "$repo" --state open --author app/aro-hcp-robot \
-  --limit 500 --json number,headRefName,author)
-matches=$(jq -c '[.[] | select(
-  (.author.login == "app/aro-hcp-robot" or .author.login == "aro-hcp-robot[bot]") and
-  (.headRefName | test("^upgrade-agentic-workflows-[a-zA-Z0-9_-]+$"))
-)]' <<<"$prs")
-count=$(jq 'length' <<<"$matches")
-if [[ -n ${EXPECTED_UPGRADE_PR:-} ]] &&
-  { (( count != 1 )) || [[ $(jq -r '.[0].number' <<<"$matches") != "$EXPECTED_UPGRADE_PR" ]]; }; then
-  echo "The requested upgrade PR is no longer the unique open target." >&2
-  exit 1
-fi
-if (( count > 1 )); then
-  echo "More than one open upgrade PR matches; refusing to choose a branch." >&2
-  exit 1
-fi
-
-if (( count == 1 )); then
-  number=$(jq -r '.[0].number' <<<"$matches")
-  branch=$(jq -r '.[0].headRefName' <<<"$matches")
-  pr=$(gh api "repos/$repo/pulls/$number")
-  jq -e --arg bot "$bot" --arg repo "$repo" --arg base "$base" --arg branch "$branch" --arg title "$title" \
-    '.state == "open" and .title == $title and .user.login == $bot and .head.repo.full_name == $repo and .head.ref == $branch and .base.ref == $base' <<<"$pr" >/dev/null ||
-    { echo "Upgrade PR identity, repository, title, or base does not match." >&2; exit 1; }
-  expected_head=${EXPECTED_UPGRADE_HEAD:-$(jq -r '.head.sha' <<<"$pr")}
-  if [[ ${1:-} == --select-only ]]; then
-    printf '%s %s\n' "$number" "$branch"
-    exit 0
-  fi
-else
-  number=''
-  branch="upgrade-agentic-workflows-${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}"
-  if [[ ${1:-} == --select-only ]]; then
-    printf 'new %s\n' "$branch"
-    exit 0
-  fi
-fi
-
 # Preserve the trusted default-branch binary across an untrusted PR checkout.
 state=$(mktemp -d)
 trap 'rm -rf "$state"' EXIT
 trusted_guard="$state/depctl"
 cp "$(command -v "${DEPCTL_BINARY:-depctl}")" "$trusted_guard"
 chmod 0700 "$trusted_guard"
+
+# The selection rules live in the trusted binary so a checkout cannot change them.
+expect_args=()
+if [[ -n ${EXPECTED_UPGRADE_PR:-} ]]; then
+  expect_args=(--expect-pr "$EXPECTED_UPGRADE_PR")
+fi
+selection=$("$trusted_guard" maintenance recompile-target \
+  --repository "$repo" --base "$base" --run-id "${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}" \
+  ${expect_args[@]+"${expect_args[@]}"}) || exit 1
+read -r target_number branch expected_head <<<"$selection"
+[[ -n $branch ]] || { echo "Cannot select an upgrade proposal." >&2; exit 1; }
+number=''
+if (( target_number > 0 )); then
+  number=$target_number
+  expected_head=${EXPECTED_UPGRADE_HEAD:-$expected_head}
+else
+  expected_head=${EXPECTED_UPGRADE_HEAD:-}
+fi
+if [[ ${1:-} == --select-only ]]; then
+  printf '%s %s\n' "${number:-new}" "$branch"
+  exit 0
+fi
 target_version=${TARGET_GH_AW_VERSION:-}
 if [[ -z $target_version ]]; then
   version_output=$(gh aw version 2>&1)
