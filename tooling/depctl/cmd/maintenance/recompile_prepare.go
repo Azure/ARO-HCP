@@ -28,7 +28,7 @@ type recompilePreparation struct {
 	log             io.Writer
 }
 
-// Prepares and verifies a commit for the shell publisher, or reports a no-op.
+// Prepares and verifies a commit for publication, or reports a no-op.
 func (p recompilePreparation) run(ctx context.Context, params orchestration.RecompileParams, target orchestration.RecompileTarget, version string) (string, bool, error) {
 	if target.Existing {
 		if err := checkRecompilePaths(ctx, "--cached"); err != nil {
@@ -161,7 +161,7 @@ func (p recompilePreparation) verifyCandidate(ctx context.Context, base, cache, 
 	if err := checkRecompilePaths(ctx, base+"...HEAD"); err != nil {
 		return false, err
 	}
-	paths, err := recompileChangedPaths(ctx, "--cached")
+	paths, err := recompileChangedPaths(ctx, "--no-renames", "--cached")
 	if err != nil {
 		return false, err
 	}
@@ -211,7 +211,7 @@ func (p recompilePreparation) verifyCandidate(ctx context.Context, base, cache, 
 
 // Rejects a commit range or staged changes that touch files outside .github.
 func checkRecompilePaths(ctx context.Context, revision string) error {
-	paths, err := recompileChangedPaths(ctx, revision)
+	paths, err := recompileChangedPaths(ctx, "--no-renames", revision)
 	if err != nil {
 		return err
 	}
@@ -223,9 +223,9 @@ func checkRecompilePaths(ctx context.Context, revision string) error {
 	return nil
 }
 
-// Reads NUL-separated paths without disguising renames across scope boundaries.
-func recompileChangedPaths(ctx context.Context, revision string) ([]string, error) {
-	out, err := runPreparationCommand(ctx, nil, "git", "diff", "--name-only", "--no-renames", "-z", revision, "--")
+// Reads NUL-separated paths from a commit range or the index.
+func recompileChangedPaths(ctx context.Context, renames, revision string) ([]string, error) {
+	out, err := runPreparationCommand(ctx, nil, "git", "diff", "--name-only", renames, "-z", revision, "--")
 	if err != nil || len(out) == 0 {
 		return nil, err
 	}
@@ -237,7 +237,7 @@ func (p recompilePreparation) readTokenEnv() []string {
 	return append(os.Environ(), "GH_TOKEN="+p.ciToken, "GITHUB_TOKEN="+p.ciToken)
 }
 
-// Sends command output to the workflow log, not the result stream.
+// Sends command output to the workflow log, not the publication result stream.
 func (p recompilePreparation) step(ctx context.Context, env []string, name string, args ...string) error {
 	command := exec.CommandContext(ctx, name, args...)
 	command.Env, command.Stdout, command.Stderr = env, p.log, p.log

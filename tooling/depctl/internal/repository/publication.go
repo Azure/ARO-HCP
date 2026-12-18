@@ -18,8 +18,9 @@ var ErrPublicationBaseMoved = errors.New("main moved; rebuild and validate again
 
 // PublicationGit uses only a private repository and a caller-validated remote.
 type PublicationGit struct {
-	Repo   *Repo
-	Remote string
+	Repo    *Repo
+	Remote  string
+	BaseRef string // Defaults to main.
 }
 
 // Run preserves NativeGit's config, hook, filter and environment safeguards; only the fixed compiled helper sees inherited GH_TOKEN.
@@ -49,16 +50,23 @@ func (g PublicationGit) Fetch(ctx context.Context, ref string) error {
 	return nil
 }
 
-// Push uses a normal fast-forward push only after exact main and branch advertisements are reread.
+// Push uses a normal fast-forward push only after exact base and branch advertisements are reread.
 func (g PublicationGit) Push(ctx context.Context, base, branch, old, head string, unchanged bool) error {
-	main, err := g.RemoteHead(ctx, "main")
+	baseRef := g.BaseRef
+	if baseRef == "" {
+		baseRef = "main"
+	}
+	tip, err := g.RemoteHead(ctx, baseRef)
 	if err != nil {
-		return fmt.Errorf("read remote main before publication: %w", err)
+		return fmt.Errorf("read remote base %s before publication: %w", baseRef, err)
 	}
-	if main == "" {
-		return fmt.Errorf("remote main is missing before publication")
+	if tip == "" {
+		if baseRef == "main" {
+			return errors.New("remote main is missing before publication")
+		}
+		return fmt.Errorf("remote base %s is missing before publication", baseRef)
 	}
-	if main != base {
+	if tip != base {
 		return ErrPublicationBaseMoved
 	}
 	current, err := g.RemoteHead(ctx, branch)
