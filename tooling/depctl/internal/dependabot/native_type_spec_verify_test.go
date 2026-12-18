@@ -4,6 +4,7 @@
 package dependabot
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,61 @@ import (
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 )
+
+func TestTypeSpecReplayForLockOnlyUpdates(t *testing.T) {
+	for _, tc := range []struct {
+		pkg, old, updated string
+		wantMismatch      bool
+	}{
+		{pkg: "prettier", old: "3.9.9", updated: "3.9.10"},
+		{pkg: "@typespec/compiler", old: "1.19.0", updated: "1.19.1", wantMismatch: true},
+	} {
+		t.Run(tc.pkg, func(t *testing.T) {
+			f := newCandidateFixture(t)
+			root := f.options.Root
+			const lock = "api/package-lock.json"
+			const oldLock = `{"lockfileVersion":3,"packages":{"node_modules/prettier":{"version":"3.9.9"},"node_modules/@typespec/compiler":{"version":"1.19.0"}}}`
+			candidateFixtureGit(t, root, "restore", "api/package.json")
+			candidateFixtureWrite(t, root, lock, oldLock+"\n")
+			candidateFixtureGit(t, root, "add", "--", lock)
+			candidateFixtureGit(t, root, "commit", "-m", "Record lockfile with both families")
+			base := candidateFixtureGit(t, root, "rev-parse", "HEAD")
+			versionChange := fmt.Sprintf(`"node_modules/%s":{"version":"`, tc.pkg)
+			candidateFixtureWrite(t, root, lock, strings.Replace(oldLock, versionChange+tc.old, versionChange+tc.updated, 1)+"\n")
+			patch := candidateFixtureGit(t, root, "diff", "--", lock) + "\n"
+			checkout, cleanup, err := f.v.worktree(t.Context(), "lock-verifier", base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := cleanup(); err != nil {
+					t.Error(err)
+				}
+			}()
+			verifier, err := newNativeCandidate(checkout.root, t.TempDir(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			verifier.execute = f.consume
+			f.effect = func(root string, command nativeCandidateCommand) error {
+				if command.name == "npm-generated-vendor" {
+					candidateFixtureWrite(t, root, "internal/go.sum", "example.com/module v1.2.3 h1:Yg==\n")
+				}
+				return nil
+			}
+			err = verifier.verifyTypeSpecMetadata(t.Context(), nativePublicationRequest{ExpectedBaseSHA: base, Patch: patch}, []string{lock}, []string{lock})
+			if tc.wantMismatch {
+				if err == nil || !strings.Contains(err.Error(), "TypeSpec Go metadata differs from regenerated output: internal/go.sum") {
+					t.Fatalf("expected a missing Go checksum to block TypeSpec publication, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unrelated Go metadata blocked the npm-only update: %v", err)
+			}
+		})
+	}
+}
 
 func TestCompareTypeSpecMetadata(t *testing.T) {
 	for _, tc := range []struct {

@@ -72,20 +72,24 @@ func (v *nativeCandidate) verifyTypeSpecMetadata(ctx context.Context, request na
 	if err != nil {
 		return err
 	}
-	// A lock-only API update may be TypeSpec too. Manifest changes must preserve scripts and configuration.
-	typeSpec := len(inputs) > 0 && inputs[0] != "api/package.json"
-	if !typeSpec {
-		before, err := v.git(ctx, "", "show", base+":api/package.json")
+	// Direct manifest intent takes precedence over lockfile solver changes.
+	intentFiles := inputs
+	if inputs[0] == "api/package.json" {
+		intentFiles = inputs[:1]
+	}
+	typeSpec := false
+	for _, name := range intentFiles {
+		before, err := v.git(ctx, "", "show", base+":"+name)
 		if err != nil {
 			return err
 		}
-		after, err := v.git(ctx, "", "show", submitted+":api/package.json")
+		after, err := v.git(ctx, "", "show", submitted+":"+name)
 		if err != nil {
 			return err
 		}
-		changes, err := nativeChanges(ctx, nil, "api/package.json", before, after)
+		changes, err := nativeChanges(ctx, nil, name, before, after)
 		if err != nil {
-			return err
+			return fmt.Errorf("read npm intent in %s: %w", name, err)
 		}
 		for _, change := range changes {
 			typeSpec = typeSpec || nativeUpgradeFamily("npm", change["package"].(string)) == "typespec"
