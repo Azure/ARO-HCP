@@ -8198,6 +8198,58 @@
             value: 0
         unsupported: ""
 - source: dev-infrastructure/modules/metrics/rules/generatedRPHCPPrometheusAlertingRules.bicep
+  group: hcp-kms-envelope-encryption-alerts
+  alert: HCPKMSConfigurationInvalid
+  occurrence: 1
+  input: label_join((max by (cluster, namespace, name, _id, resource_id, region) (hostedClusterAPI_deletion_timestamp_seconds) == 0) and on (cluster, namespace, name, _id) (max by (cluster, namespace, name, _id, region) (last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)) == 0), "hcp_namespace", "-", "namespace", "name") and on (cluster, namespace, name, _id) max by (cluster, namespace, name, _id, region) (hostedClusterAPI_valid_azure_kms_config{status=~"(?i)false"} == 1)
+  uses:
+    - hostedClusterAPI_deletion_timestamp_seconds
+    - hostedClusterAPI_valid_azure_kms_config
+  plan:
+    expression: label_join((max by (cluster, namespace, name, _id, resource_id, region) (hostedClusterAPI_deletion_timestamp_seconds) == 0) and on (cluster, namespace, name, _id) (max by (cluster, namespace, name, _id, region) (last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)) == 0), "hcp_namespace", "-", "namespace", "name") and on (cluster, namespace, name, _id) max by (cluster, namespace, name, _id, region) (hostedClusterAPI_valid_azure_kms_config{status=~"(?i)false"} == 1)
+    conditions:
+      - expression: label_join((max by (cluster, namespace, name, _id, resource_id, region) (hostedClusterAPI_deletion_timestamp_seconds) == 0) and on (cluster, namespace, name, _id) (max by (cluster, namespace, name, _id, region) (last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)) == 0), "hcp_namespace", "-", "namespace", "name")
+        path: root/and:left
+        queries:
+          - expression: label_join((max by (cluster, namespace, name, _id, resource_id, region) (hostedClusterAPI_deletion_timestamp_seconds) == 0) and on (cluster, namespace, name, _id) (max by (cluster, namespace, name, _id, region) (last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)) == 0), "hcp_namespace", "-", "namespace", "name")
+            role: signal
+        thresholds: []
+        unsupported: ""
+      - expression: max by (cluster, namespace, name, _id, region) (hostedClusterAPI_valid_azure_kms_config{status=~"(?i)false"} == 1)
+        path: root/and:right
+        queries:
+          - expression: max by (cluster, namespace, name, _id, region) (hostedClusterAPI_valid_azure_kms_config{status=~"(?i)false"} == 1)
+            role: signal
+        thresholds: []
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedRPHCPPrometheusAlertingRules.bicep
+  group: hcp-kms-envelope-encryption-alerts
+  alert: HCPKMSRuntimeFailure
+  occurrence: 1
+  input: label_join((max by (cluster, namespace, name, _id, resource_id, region) (hostedClusterAPI_deletion_timestamp_seconds) == 0) and on (cluster, namespace, name, _id) (max by (cluster, namespace, name, _id, region) (last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)) == 0), "hcp_namespace", "-", "namespace", "name") and on (cluster, hcp_namespace) label_replace(max by (cluster, namespace, region) ((kas:kms_operations_errors:rate5m / kas:kms_operations_total:rate5m > 0.05) and (kas:kms_operations_total:rate5m * 300 >= 10)) or max by (cluster, namespace, region) (kas:kms_status_check_age:max > 180), "hcp_namespace", "$1", "namespace", "(.+)")
+  uses:
+    - hostedClusterAPI_deletion_timestamp_seconds
+    - kas:kms_operations_errors:rate5m
+    - kas:kms_operations_total:rate5m
+    - kas:kms_status_check_age:max
+  plan:
+    expression: label_join((max by (cluster, namespace, name, _id, resource_id, region) (hostedClusterAPI_deletion_timestamp_seconds) == 0) and on (cluster, namespace, name, _id) (max by (cluster, namespace, name, _id, region) (last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)) == 0), "hcp_namespace", "-", "namespace", "name") and on (cluster, hcp_namespace) label_replace(max by (cluster, namespace, region) ((kas:kms_operations_errors:rate5m / kas:kms_operations_total:rate5m > 0.05) and (kas:kms_operations_total:rate5m * 300 >= 10)) or max by (cluster, namespace, region) (kas:kms_status_check_age:max > 180), "hcp_namespace", "$1", "namespace", "(.+)")
+    conditions:
+      - expression: label_join((max by (cluster, namespace, name, _id, resource_id, region) (hostedClusterAPI_deletion_timestamp_seconds) == 0) and on (cluster, namespace, name, _id) (max by (cluster, namespace, name, _id, region) (last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)) == 0), "hcp_namespace", "-", "namespace", "name")
+        path: root/and:left
+        queries:
+          - expression: label_join((max by (cluster, namespace, name, _id, resource_id, region) (hostedClusterAPI_deletion_timestamp_seconds) == 0) and on (cluster, namespace, name, _id) (max by (cluster, namespace, name, _id, region) (last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)) == 0), "hcp_namespace", "-", "namespace", "name")
+            role: signal
+        thresholds: []
+        unsupported: ""
+      - expression: label_replace(max by (cluster, namespace, region) ((kas:kms_operations_errors:rate5m / kas:kms_operations_total:rate5m > 0.05) and (kas:kms_operations_total:rate5m * 300 >= 10)) or max by (cluster, namespace, region) (kas:kms_status_check_age:max > 180), "hcp_namespace", "$1", "namespace", "(.+)")
+        path: root/and:right
+        queries:
+          - expression: label_replace(max by (cluster, namespace, region) ((kas:kms_operations_errors:rate5m / kas:kms_operations_total:rate5m > 0.05) and (kas:kms_operations_total:rate5m * 300 >= 10)) or max by (cluster, namespace, region) (kas:kms_status_check_age:max > 180), "hcp_namespace", "$1", "namespace", "(.+)")
+            role: signal
+        thresholds: []
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedRPHCPPrometheusAlertingRules.bicep
   group: hypershift-cpo-monitor-rules
   alert: hypershiftCPODown
   occurrence: 1
@@ -11970,6 +12022,107 @@
   input: sum by (namespace, cluster) (rate(apiserver_request_terminations_total{namespace=~"ocm-.*"}[5m]))
   uses:
     - apiserver_request_terminations_total
+- source: observability/alerts/HCPkms-prometheusRule.yaml
+  group: hcp-kms-envelope-encryption-alerts
+  alert: HCPKMSConfigurationInvalid
+  occurrence: 1
+  input: |
+    label_join(
+      (
+        max by (cluster, namespace, name, _id, resource_id) (
+          hostedClusterAPI_deletion_timestamp_seconds
+        ) == 0
+      )
+      and on (cluster, namespace, name, _id)
+      (
+        max by (cluster, namespace, name, _id) (
+          last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)
+        ) == 0
+      ),
+      "hcp_namespace", "-", "namespace", "name"
+    )
+    and on (cluster, namespace, name, _id)
+    max by (cluster, namespace, name, _id) (
+      hostedClusterAPI_valid_azure_kms_config{status=~"(?i)false"} == 1
+    )
+  uses:
+    - hostedClusterAPI_deletion_timestamp_seconds
+    - hostedClusterAPI_valid_azure_kms_config
+  plan:
+    expression: label_join((max by (cluster, namespace, name, _id, resource_id) (hostedClusterAPI_deletion_timestamp_seconds) == 0) and on (cluster, namespace, name, _id) (max by (cluster, namespace, name, _id) (last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)) == 0), "hcp_namespace", "-", "namespace", "name") and on (cluster, namespace, name, _id) max by (cluster, namespace, name, _id) (hostedClusterAPI_valid_azure_kms_config{status=~"(?i)false"} == 1)
+    conditions:
+      - expression: label_join((max by (cluster, namespace, name, _id, resource_id) (hostedClusterAPI_deletion_timestamp_seconds) == 0) and on (cluster, namespace, name, _id) (max by (cluster, namespace, name, _id) (last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)) == 0), "hcp_namespace", "-", "namespace", "name")
+        path: root/and:left
+        queries:
+          - expression: label_join((max by (cluster, namespace, name, _id, resource_id) (hostedClusterAPI_deletion_timestamp_seconds) == 0) and on (cluster, namespace, name, _id) (max by (cluster, namespace, name, _id) (last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)) == 0), "hcp_namespace", "-", "namespace", "name")
+            role: signal
+        thresholds: []
+        unsupported: ""
+      - expression: max by (cluster, namespace, name, _id) (hostedClusterAPI_valid_azure_kms_config{status=~"(?i)false"} == 1)
+        path: root/and:right
+        queries:
+          - expression: max by (cluster, namespace, name, _id) (hostedClusterAPI_valid_azure_kms_config{status=~"(?i)false"} == 1)
+            role: signal
+        thresholds: []
+        unsupported: ""
+- source: observability/alerts/HCPkms-prometheusRule.yaml
+  group: hcp-kms-envelope-encryption-alerts
+  alert: HCPKMSRuntimeFailure
+  occurrence: 1
+  input: |
+    label_join(
+      (
+        max by (cluster, namespace, name, _id, resource_id) (
+          hostedClusterAPI_deletion_timestamp_seconds
+        ) == 0
+      )
+      and on (cluster, namespace, name, _id)
+      (
+        max by (cluster, namespace, name, _id) (
+          last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)
+        ) == 0
+      ),
+      "hcp_namespace", "-", "namespace", "name"
+    )
+    and on (cluster, hcp_namespace)
+    label_replace(
+      max by (cluster, namespace) (
+        (
+          kas:kms_operations_errors:rate5m / kas:kms_operations_total:rate5m > 0.05
+        )
+        and
+        (
+          kas:kms_operations_total:rate5m * 300 >= 10
+        )
+      )
+      or
+      max by (cluster, namespace) (
+        kas:kms_status_check_age:max > 180
+      ),
+      "hcp_namespace", "$1", "namespace", "(.+)"
+    )
+  uses:
+    - hostedClusterAPI_deletion_timestamp_seconds
+    - kas:kms_operations_errors:rate5m
+    - kas:kms_operations_total:rate5m
+    - kas:kms_status_check_age:max
+  plan:
+    expression: label_join((max by (cluster, namespace, name, _id, resource_id) (hostedClusterAPI_deletion_timestamp_seconds) == 0) and on (cluster, namespace, name, _id) (max by (cluster, namespace, name, _id) (last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)) == 0), "hcp_namespace", "-", "namespace", "name") and on (cluster, hcp_namespace) label_replace(max by (cluster, namespace) ((kas:kms_operations_errors:rate5m / kas:kms_operations_total:rate5m > 0.05) and (kas:kms_operations_total:rate5m * 300 >= 10)) or max by (cluster, namespace) (kas:kms_status_check_age:max > 180), "hcp_namespace", "$1", "namespace", "(.+)")
+    conditions:
+      - expression: label_join((max by (cluster, namespace, name, _id, resource_id) (hostedClusterAPI_deletion_timestamp_seconds) == 0) and on (cluster, namespace, name, _id) (max by (cluster, namespace, name, _id) (last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)) == 0), "hcp_namespace", "-", "namespace", "name")
+        path: root/and:left
+        queries:
+          - expression: label_join((max by (cluster, namespace, name, _id, resource_id) (hostedClusterAPI_deletion_timestamp_seconds) == 0) and on (cluster, namespace, name, _id) (max by (cluster, namespace, name, _id) (last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)) == 0), "hcp_namespace", "-", "namespace", "name")
+            role: signal
+        thresholds: []
+        unsupported: ""
+      - expression: label_replace(max by (cluster, namespace) ((kas:kms_operations_errors:rate5m / kas:kms_operations_total:rate5m > 0.05) and (kas:kms_operations_total:rate5m * 300 >= 10)) or max by (cluster, namespace) (kas:kms_status_check_age:max > 180), "hcp_namespace", "$1", "namespace", "(.+)")
+        path: root/and:right
+        queries:
+          - expression: label_replace(max by (cluster, namespace) ((kas:kms_operations_errors:rate5m / kas:kms_operations_total:rate5m > 0.05) and (kas:kms_operations_total:rate5m * 300 >= 10)) or max by (cluster, namespace) (kas:kms_status_check_age:max > 180), "hcp_namespace", "$1", "namespace", "(.+)")
+            role: signal
+        thresholds: []
+        unsupported: ""
 - source: observability/alerts/UserJourneyEtcdLatencyRecord-prometheusRule.yaml
   group: hcp-etcd-grpc-latency-recording-rules
   record: etcd:grpc_server_handling:read_latency_p95:rate5m

@@ -1,0 +1,157 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: hcp-kms-envelope-encryption-alerts
+  namespace: prometheus
+spec:
+  groups:
+  # KMS etcd-encryption alerts for hosted control planes (ARO-31322). Both
+  # rules read only HCP Azure Monitor Workspace series: the kube-state-metrics
+  # HostedCluster inventory (hostedClusterAPI_*, observability/prometheus/values-mgmt.yaml)
+  # and the kube-apiserver envelope-encryption recordings in
+  # HCPkasRecord-prometheusRule-kms-envelope.yaml.
+  #
+  # The runtime alert reads those recordings rather than the raw
+  # apiserver_envelope_encryption_* series on purpose: they already collapse
+  # the HA prometheus_replica copies, zero-fill the per-method error series
+  # and compute the worst per-pod Status age, and the runbook queries the
+  # same series, so alert and diagnosis cannot drift apart.
+  #
+  # The thresholds, holds and the 15m provisioning gate are starting values
+  # from ARO-31322. Validate and tune them with alert-tester
+  # (docs/alert-verification.md) against production history.
+  #
+  # Shared HostedCluster gate (inlined in both rules):
+  # - Deletion timestamp == 0 now. The max over all copies is compared, so
+  #   one copy reporting deletion closes the gate even while a lingering copy
+  #   still reports 0. Deleting HostedClusters (> 0) and deleted or
+  #   unreported ones (no series) never alert.
+  # - The same HostedCluster (cluster, namespace, name, _id) had a
+  #   non-deleting inventory sample at least 15m ago: suppresses provisioning
+  #   noise, so a cluster becomes eligible 15m after its first inventory
+  #   sample. last_over_time(...[1h] offset 15m) takes the newest sample at or
+  #   before 15m ago, so an inventory gap shorter than about 1h resolves an
+  #   alert only once, when the current sample is missing, and not a second
+  #   time 15m later.
+  # - max by collapses the HA prometheus_replica copies and kube-state-metrics
+  #   pod/instance labels, so each HostedCluster yields one series.
+  # - label_join builds the control plane namespace HyperShift uses,
+  #   "<HostedCluster namespace>-<HostedCluster name>". ARO cluster names are
+  #   RFC 1035 labels without dots, so no character replacement is needed.
+  #   The KAS recordings carry that control plane namespace in their namespace
+  #   label.
+  # Each alert keeps the gate's labels (cluster, namespace, name, _id,
+  # resource_id, hcp_namespace), so both alerts share one identity per HCP
+  # and at most one instance of each alert exists per HCP.
+  #
+  # correlationId: the default <AlertName>/<cluster> would merge every HCP on
+  # a management cluster into one incident, so both rules key on the HCP.
+  # ARO-31322 asks for one correlation ID shared by both KMS alerts of an HCP,
+  # so a configuration warning and a runtime failure of the same HCP group
+  # together while keeping independent timers.
+  - name: hcp-kms-envelope-encryption-alerts
+    interval: 1m
+    labels:
+      component: kubernetes-infrastructure
+    rules:
+    # Configuration warning, not an outage. Only the status="False" state of
+    # the ValidAzureKMSConfig StateSet counts; status="True" == 0 is not used
+    # because it would also match Unknown. Unknown, True and a missing
+    # condition never fire. kube-state-metrics emits the state name verbatim
+    # ("False"); the case-insensitive match is the selector ARO-31322
+    # specifies. No runtime corroboration: older control planes can report
+    # False for healthy private Key Vaults (OCPBUGS-97705), which is why this
+    # stays at severity 4.
+    - alert: HCPKMSConfigurationInvalid
+      expr: |
+        label_join(
+          (
+            max by (cluster, namespace, name, _id, resource_id) (
+              hostedClusterAPI_deletion_timestamp_seconds
+            ) == 0
+          )
+          and on (cluster, namespace, name, _id)
+          (
+            max by (cluster, namespace, name, _id) (
+              last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)
+            ) == 0
+          ),
+          "hcp_namespace", "-", "namespace", "name"
+        )
+        and on (cluster, namespace, name, _id)
+        max by (cluster, namespace, name, _id) (
+          hostedClusterAPI_valid_azure_kms_config{status=~"(?i)false"} == 1
+        )
+      for: 15m
+      labels:
+        severity: "4"
+      annotations:
+        summary: "HostedCluster reports an invalid Azure KMS configuration"
+        description: |
+          Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+          Resource ID: {{ $labels.resource_id }}
+          Management Cluster: {{ $labels.cluster }}
+          HostedCluster: {{ $labels.namespace }}/{{ $labels.name }}
+          Control Plane Namespace: {{ $labels.hcp_namespace }}
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsconfigurationinvalid
+        correlationId: "HCPKMS/{{ $labels.cluster }}/{{ $labels.hcp_namespace }}"
+    # Runtime KMS failure seen by the hosted kube-apiserver. Two evidence
+    # branches, reduced to the control plane namespace before their union:
+    # - Error branch: for each method (Status, Encrypt, Decrypt) separately,
+    #   more than 5% of calls fail and the method made at least 10 calls in
+    #   5 minutes. The ratio and the call floor are compared per method_name
+    #   before methods are collapsed, so frequent successful Status calls
+    #   cannot hide a failing Encrypt or Decrypt. An idle method gives 0/0 =
+    #   NaN, which never compares true.
+    # - Age branch: the worst replica has not received a valid Status
+    #   response for more than 180 seconds (several missed checks). A missing
+    #   age series alone does not fire.
+    # The union has one label set per HCP and the alert takes its labels from
+    # the gate, so switching between branches without a healthy evaluation
+    # keeps the same alert and does not reset the 5m hold.
+    - alert: HCPKMSRuntimeFailure
+      expr: |
+        label_join(
+          (
+            max by (cluster, namespace, name, _id, resource_id) (
+              hostedClusterAPI_deletion_timestamp_seconds
+            ) == 0
+          )
+          and on (cluster, namespace, name, _id)
+          (
+            max by (cluster, namespace, name, _id) (
+              last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)
+            ) == 0
+          ),
+          "hcp_namespace", "-", "namespace", "name"
+        )
+        and on (cluster, hcp_namespace)
+        label_replace(
+          max by (cluster, namespace) (
+            (
+              kas:kms_operations_errors:rate5m / kas:kms_operations_total:rate5m > 0.05
+            )
+            and
+            (
+              kas:kms_operations_total:rate5m * 300 >= 10
+            )
+          )
+          or
+          max by (cluster, namespace) (
+            kas:kms_status_check_age:max > 180
+          ),
+          "hcp_namespace", "$1", "namespace", "(.+)"
+        )
+      for: 5m
+      labels:
+        severity: "3"
+      annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: {{ $labels.resource_id }}
+          Management Cluster: {{ $labels.cluster }}
+          HostedCluster: {{ $labels.namespace }}/{{ $labels.name }}
+          Control Plane Namespace: {{ $labels.hcp_namespace }}
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/{{ $labels.cluster }}/{{ $labels.hcp_namespace }}"
