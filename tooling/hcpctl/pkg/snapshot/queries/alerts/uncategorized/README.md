@@ -2,7 +2,7 @@
 
 ## Summary
 
-Lists fired or active Prometheus/metric alerts during the time window that do not belong to a known service namespace or a per-cluster namespace (hosted control plane, klusterlet).
+Lists fired or active Prometheus/metric alerts during the time window that do not belong to a known service namespace or a hosted control plane namespace.
 
 **Be aware that alerts in here may only pertain to *other clusters* that happened to be running at this time. Proceed with caution.**
 

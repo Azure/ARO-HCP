@@ -552,7 +552,7 @@ func getServiceLogLinks(tw timing.TimeWindow, svcClusterName, mgmtClusterName st
 		displayName string
 	}{
 		{"containerLogs", "Hypershift Logs"},
-		{"containerLogs", "ACM Logs"},
+		{"kubeApplierLogs", "Kube-applier Logs"},
 	}
 	for _, mt := range mgmtTables {
 		mgmtTemplateData := kusto.NewTemplateDataFromOptions(mgmtOpts, kusto.WithTable(mt.table))

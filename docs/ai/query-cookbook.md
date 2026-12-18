@@ -24,8 +24,8 @@ Customer → ARM → Frontend → Backend (async) → Clusters Service → KubeA
 
 - **Frontend** validates the ARM request and creates an async operation.
 - **Backend** picks up the async op and translates it into Clusters Service API calls.
-- **Clusters Service (CS)** runs its own state machine and produces Maestro resource bundles.
-- **KubeApplier** applied Desire manifests from CosmosDB to the management cluster.
+- **Clusters Service (CS)** runs its own state machine and provides the manifests that the backend ClusterResources controller writes as ApplyDesires.
+- **KubeApplier** applies Desire manifests from CosmosDB to the management cluster.
 - **HyperShift** reconciles HostedCluster/NodePool CRs into actual control plane pods.
 
 Hosted cluster namespace convention: `ocm-arohcp<env>-<cid>-<id>`, where
@@ -148,8 +148,6 @@ live in
 - `cluster-installation-azure-disk-failure.md`
 - `cluster-cleanup-unknown-failure.md`
 - `kubernetes-events.md` — `ServiceLogs.kubernetesEvents` and ad-hoc filtering beyond snapshot `controlPlaneEvents`
-- `mgmt-agent-event-logs.md` — ad-hoc KQL for mgmt-agent `resource event` / `pod event` timelines
-- `cluster-deletion-timeout-because-managedcluster-cr-deletion-stuck.md` — cluster deletion stuck at ManagedCluster destructor due to addon pod eviction (MemoryPressure)
 
 Read these when you need a concrete template for what a thorough RCA looks
 like in this stack.

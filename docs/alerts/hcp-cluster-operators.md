@@ -54,10 +54,7 @@ topology choice, not a platform incident, so alerting on it would be pure noise.
 This gate has one known limitation: it keys on the *presence* of a non-zero
 `node_collector_zone_size` series. If that metric stops being scraped on a
 cluster that genuinely has workers, absence is read as "no workers" and a real
-problem is suppressed (a false negative). There is a corroborating worker signal
-in a different datasource (ACM's managed-cluster worker count), but a single
-PrometheusRule evaluates against one datasource and cannot join across them, so
-it cannot be used to harden the gate in-alert.
+problem is suppressed (a false negative).
 
 The version alert deliberately does **not** carry this gate; see its section
 below for why it is unnecessary there.
