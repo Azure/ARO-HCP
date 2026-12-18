@@ -73,6 +73,9 @@ func refreshProposal(ctx context.Context, client *githublib.Client, git reposito
 	}
 	if !changed {
 		proposal.Reason = "open proposal already matches the validated candidate"
+		if slices.Contains(prior.Labels, eligibility.HoldLabel) {
+			return releaseMatchingProposalHold(ctx, client, repoName, prior, proposal)
+		}
 		return nil
 	}
 	actor, err := client.Actor(ctx)

@@ -38,8 +38,14 @@ func TestPublishActionsFormattingRepair(t *testing.T) {
 	for _, tc := range []struct {
 		name, extraLabel, holdActor        string
 		unrelatedEdit, humanReview, repair bool
+		verifyState, unrelatedCI           string
+		lateHumanHold                      bool
 	}{
-		{name: "repair a retry-held PR", holdActor: "openshift-merge-bot[bot]", repair: true},
+		{name: "release a repaired PR after green CI", holdActor: "openshift-merge-bot[bot]", repair: true, verifyState: "success"},
+		{name: "keep the hold while verify is pending", holdActor: "openshift-merge-bot[bot]", repair: true, verifyState: "pending"},
+		{name: "keep the hold without verify evidence", holdActor: "openshift-merge-bot[bot]", repair: true},
+		{name: "keep the hold when a human adds a hold", holdActor: "openshift-merge-bot[bot]", repair: true, verifyState: "success", lateHumanHold: true},
+		{name: "keep the hold when lint fails", holdActor: "openshift-merge-bot[bot]", repair: true, verifyState: "success", unrelatedCI: "failure"},
 		{name: "preserve human hold", holdActor: "maintainer"},
 		{name: "preserve Prow review label", extraLabel: "lgtm"},
 		{name: "preserve a human review without labels", humanReview: true},
@@ -120,14 +126,44 @@ func TestPublishActionsFormattingRepair(t *testing.T) {
 				if want := strings.TrimSuffix(newBody, "\n"); f.remoteGit("show", got+":"+file) != want {
 					t.Fatal("refreshed branch did not contain the validated workflow")
 				}
-				if err := actions.Publish(t.Context(), f.publisher.shared, "owner/repo", &record); err != nil {
-					t.Fatal(err)
+				f.overrides["pulls/42/commits"] = []any{map[string]any{"sha": oldHead}, map[string]any{"sha": got}}
+				stamp := time.Date(2026, 1, 1, 0, 5, 0, 0, time.UTC)
+				statuses := []any{
+					map[string]any{"id": 1, "context": "ci/pipeline-gate", "state": "success", "created_at": stamp},
+					map[string]any{"id": 2, "context": "tide", "state": "pending", "created_at": stamp},
 				}
-				if f.remoteGit("rev-parse", branch) != got || record.Proposal.Status != "deferred" {
-					t.Fatal("a second run did not leave the repaired branch unchanged")
+				if tc.verifyState != "" {
+					statuses = append(statuses, map[string]any{"id": 3, "context": "ci/prow/verify", "state": tc.verifyState, "created_at": stamp})
+				}
+				if tc.unrelatedCI != "" {
+					statuses = append(statuses, map[string]any{"id": 4, "context": "ci/prow/lint", "state": tc.unrelatedCI, "created_at": stamp})
+				}
+				if tc.lateHumanHold {
+					f.comments[number] = append(f.comments[number], map[string]any{
+						"id": 2, "body": "/hold", "user": map[string]any{"login": "maintainer"}, "created_at": stamp, "updated_at": stamp,
+					})
+				}
+				f.overrides["commits/"+got+"/statuses"] = statuses
+				for range 2 {
+					if err := actions.Publish(t.Context(), f.publisher.shared, "owner/repo", &record); err != nil {
+						t.Fatal(err)
+					}
+					if f.remoteGit("rev-parse", branch) != got {
+						t.Fatal("a second run changed the repaired branch")
+					}
 				}
 			}
-			if len(f.writes) != 0 || pull["body"] != body || f.remoteGit("for-each-ref", "--format=%(refname)", "refs/heads/"+record.Branch) != "" {
+			if tc.verifyState == "success" && !tc.lateHumanHold && tc.unrelatedCI == "" {
+				if len(f.writes) != 1 || f.writes[0] != "POST issues/42/comments" || record.Proposal.Status != "hold_release_requested" {
+					t.Fatalf("expected exactly one hold release request, got %v and %+v", f.writes, record.Proposal)
+				}
+				if posted := f.comments[number][1].(map[string]any)["body"].(string); !strings.HasPrefix(posted, "/hold cancel\n") || strings.Contains(posted, "/retest") {
+					t.Fatalf("unexpected release comment: %s", posted)
+				}
+			} else if len(f.writes) != 0 || record.Proposal.Status != "deferred" {
+				t.Fatalf("expected no release, got %v and %+v", f.writes, record.Proposal)
+			}
+			if pull["body"] != body || f.remoteGit("for-each-ref", "--format=%(refname)", "refs/heads/"+record.Branch) != "" {
 				t.Fatalf("repair changed PR metadata or opened a replacement: %v", f.writes)
 			}
 		})
