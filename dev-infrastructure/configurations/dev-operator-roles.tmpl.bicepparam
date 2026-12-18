@@ -200,6 +200,43 @@ param roles = [
     ]
     notDataActions: []
   }
+  {
+    roleName: 'Azure Red Hat OpenShift Data Plane Disk Storage Operator - Dev'
+    roleDescription: 'Minimum data-plane permissions for the Azure Disk CSI driver'
+    actions: [
+      'Microsoft.Compute/virtualMachines/read'
+      'Microsoft.Compute/virtualMachineScaleSets/virtualMachines/read'
+    ]
+    notActions: []
+    dataActions: []
+    notDataActions: []
+  }
+  {
+    roleName: 'Azure Red Hat OpenShift Data Plane File Storage Operator - Dev'
+    roleDescription: 'Minimum data-plane permissions for the Azure File CSI driver'
+    actions: [
+      'Microsoft.Storage/storageAccounts/listKeys/action'
+    ]
+    notActions: []
+    dataActions: []
+    notDataActions: []
+  }
+  {
+    roleName: 'Azure Red Hat OpenShift Data Plane Image Registry Operator - Dev'
+    roleDescription: 'Minimum data-plane permissions for the image registry operator'
+    actions: [
+      'Microsoft.Storage/storageAccounts/blobServices/generateUserDelegationKey/action'
+    ]
+    notActions: []
+    dataActions: [
+      'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read'
+      'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write'
+      'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action'
+      'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/move/action'
+      'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/delete'
+    ]
+    notDataActions: []
+  }
 ]
 
 param e2eTestSubscriptions = empty('{{ .ci.dev.e2eSubscriptions }}') ? [] : map(split('{{ .ci.dev.e2eSubscriptions }}', ','), pair => split(pair, '=')[0])
