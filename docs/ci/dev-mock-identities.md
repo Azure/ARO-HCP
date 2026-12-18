@@ -40,6 +40,10 @@ Its custom role, `dev-msi-mock`, is therefore the union of what those operators 
 
 The operator-equivalent permissions used to be custom roles because the matching built-in roles were not yet available in every tenant. Where a built-in role now exists, the setup uses it, which is why the ARM helper and the KMS grant use built-ins. `dev-first-party-mock` and `dev-msi-mock` remain custom because they bundle a set of actions that no single built-in role covers.
 
+### Adding A DEV Custom Role For An Operator Identity
+
+To test a new permission set for an operator identity, add it as a custom role in `dev-infrastructure/configurations/dev-operator-roles.tmpl.bicepparam`. Each role there is created once and is assignable in the home subscription and the DEV E2E subscriptions listed in `.ci.dev.e2eSubscriptions`, using the same role definition ID across those scopes. Externally owned subscriptions, such as HyperShift's, are not in that inventory and are not covered by this template. Creating a custom role needs `Microsoft.Authorization/roleDefinitions/write` on every assignable scope, and no pipeline deploys this file, so ask a member of the Entra group `aro-hcp-owners` to apply it.
+
 ## Slot Mock Identities
 
 A slot-managed DEV job gets its own MSI mock and two ARM helpers through the `mock_identities` [slot asset](slot-assets.md#mock-identities). They are named `aro-hcp-slot-<UUID>-{msi,backend,cs}`, where the UUID is derived from the customer subscription and the slot name, so they survive a change of region but not a rename of the slot.
@@ -114,6 +118,7 @@ For a shared identity, take the three values from its entry in `config/config-de
 - `config/config-dev-ci.yaml`: `.ci.<env>.mockIdentities` application definitions, the owner list, and the E2E subscription inventory
 - `dev-infrastructure/templates/mock-identity-apps.bicep`, `mock-identity-rbac.bicep` and `e2e-subscription-rbac-assignment-subscription.bicep`: the shared identities and the roles
 - `dev-infrastructure/dev-ci/e2e-subscription-rbac-grants/pipeline.yaml`: the privileged pipeline that deploys them and pins their certificates
+- `dev-infrastructure/configurations/dev-operator-roles.tmpl.bicepparam`: DEV custom roles for operator identities, deployed by members of `aro-hcp-owners`
 - `test/cmd/aro-hcp-tests/slot-manager/assets/mockidentities/`: the slot asset implementation
 - `backend/pkg/azure/client/hardcoded_identity_mi_dataplane_client.go`: the mocked data plane
 - `internal/azure/cluster_scoped_identities_config.go`: the product's own operator-role mapping
