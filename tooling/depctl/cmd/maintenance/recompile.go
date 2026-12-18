@@ -144,11 +144,11 @@ func (o *recompileTargetOptions) Run(ctx context.Context) error {
 		return err
 	}
 	if o.selectOnly {
-		label := "new"
 		if target.Existing {
-			label = fmt.Sprint(target.Number)
+			_, err := fmt.Fprintln(o.out, target.Number, target.Branch, target.Head)
+			return err
 		}
-		_, err := fmt.Fprintln(o.out, label, target.Branch)
+		_, err := fmt.Fprintln(o.out, "new", target.Branch)
 		return err
 	}
 	if target.Existing && o.expectHead != "" {

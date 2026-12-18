@@ -78,6 +78,11 @@ func TestSelectRecompileTarget(t *testing.T) {
 			want:   exist,
 		},
 		{
+			name:    "reject an abbreviated proposal head",
+			source:  recompileSource{open: []githublib.PullRequest{listed()}, details: map[int]githublib.PullRequest{7184: proposal(func(p *githublib.PullRequest) { p.HeadSHA = head[:7] })}},
+			wantErr: "must have a full head SHA",
+		},
+		{
 			name:   "create a branch when nothing is open",
 			source: recompileSource{details: map[int]githublib.PullRequest{}},
 			want:   fresh,

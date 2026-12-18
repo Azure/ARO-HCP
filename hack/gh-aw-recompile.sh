@@ -34,6 +34,10 @@ args=(--repository "$repo" --base "$base" --run-id "${GITHUB_RUN_ID:-0}"
 if [[ -n ${EXPECTED_UPGRADE_PR:-} ]]; then
   args+=(--expect-pr "$EXPECTED_UPGRADE_PR")
 fi
+if [[ ${1:-} == --select-only ]]; then
+  "$trusted_guard" maintenance recompile-prepare "${args[@]}" "$@" | cut -d ' ' -f 1,2
+  exit 0
+fi
 if (( $# )); then
   "$trusted_guard" maintenance recompile-prepare "${args[@]}" "$@"
   exit 0

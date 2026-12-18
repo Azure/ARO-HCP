@@ -476,8 +476,9 @@ ancestry and compiler-owned file scope.
 `maintenance recompile-prepare` selects the owned upgrade proposal, checks
 compiler and artifact-pin versions, and prepares a verified commit in the
 workflow checkout. It does not publish. A current checkout emits no candidate.
-`--select-only` reports the proposal without changing the checkout. A new branch
-requires `--run-id`; `--expect-pr`, if supplied, must be a positive PR number.
+`--select-only` does not change the checkout. It prints `number branch head`
+for an existing proposal or `new branch` when a new branch is needed. A new
+branch requires `--run-id`; `--expect-pr`, if supplied, must be a positive PR number.
 
 `maintenance snapshot-evidence` reads a complete hold/CI snapshot on stdin and
 returns the shared policy assessment without network access or mutation. Native

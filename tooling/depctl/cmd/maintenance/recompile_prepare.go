@@ -16,7 +16,6 @@ import (
 	"strings"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/orchestration"
-	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 )
 
 const compilerCache = ".github/aw/actions-lock.json"
@@ -41,9 +40,6 @@ func (p recompilePreparation) run(ctx context.Context, params orchestration.Reco
 	base := "origin/" + params.Base
 	ref := base
 	if target.Existing {
-		if !repository.IsCommit(target.Head) {
-			return "", false, errors.New("existing proposal must have a full commit SHA")
-		}
 		remote := "refs/remotes/origin/" + target.Branch
 		if err := p.step(ctx, nil, "git", "fetch", "origin", "refs/heads/"+target.Branch+":"+remote); err != nil {
 			return "", false, err

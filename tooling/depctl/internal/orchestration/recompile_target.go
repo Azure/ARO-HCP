@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"strconv"
 
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
@@ -117,6 +118,8 @@ func verifyRecompileProposal(proposal, listed githublib.PullRequest, params Reco
 		return errors.New("agentic workflow proposal branch does not match")
 	case proposal.BaseRef != params.Base:
 		return fmt.Errorf("agentic workflow proposal base is %q, want %q", proposal.BaseRef, params.Base)
+	case !repository.IsCommit(proposal.HeadSHA):
+		return fmt.Errorf("agentic workflow proposal #%d must have a full head SHA", proposal.Number)
 	}
 	return nil
 }

@@ -29,7 +29,10 @@ esac
 EOF
 chmod +x "$tmp/gh"
 export PATH="$tmp:$PATH" GITHUB_REPOSITORY=Azure/ARO-HCP GITHUB_RUN_ID=42 GITHUB_BASE_REF=main
-export MOCK_PR_DETAIL='{"state":"open","title":"chore(gh-aw): [auto] upgrade agentic workflows (AROSLSRE-2267)","user":{"login":"aro-hcp-robot[bot]"},"head":{"repo":{"full_name":"Azure/ARO-HCP"},"ref":"upgrade-agentic-workflows-1971"},"base":{"ref":"main"}}'
+proposal_head=c35393777e5604a63721d09512263b1383301d4f
+missing_head_detail='{"state":"open","title":"chore(gh-aw): [auto] upgrade agentic workflows (AROSLSRE-2267)","user":{"login":"aro-hcp-robot[bot]"},"head":{"repo":{"full_name":"Azure/ARO-HCP"},"ref":"upgrade-agentic-workflows-1971"},"base":{"ref":"main"}}'
+proposal_detail=$(jq -c --arg sha "$proposal_head" '.head.sha = $sha' <<< "$missing_head_detail")
+export MOCK_PR_DETAIL="$proposal_detail"
 export MOCK_PR_LIST='[{"number":7184,"headRefName":"upgrade-agentic-workflows-1971","author":{"login":"app/aro-hcp-robot"}}]'
 script="$root/hack/gh-aw-recompile.sh"
 
@@ -43,6 +46,14 @@ export MOCK_PR_BODY_JSON='{"body":"Legacy body without a run footer."}'
 [[ -z $(bash "$script" --footer-only 7184) ]]
 unset MOCK_PR_BODY_JSON
 
+select_proposal=("$DEPCTL_BINARY" maintenance recompile-prepare --repository "$GITHUB_REPOSITORY" --select-only)
+[[ $("${select_proposal[@]}") == "7184 upgrade-agentic-workflows-1971 $proposal_head" ]]
+if MOCK_PR_DETAIL="$missing_head_detail" "${select_proposal[@]}" > "$tmp/select.out" 2> "$tmp/select.log"; then
+  echo 'A proposal with no head SHA must be rejected.' >&2
+  exit 1
+fi
+[[ ! -s $tmp/select.out ]]
+grep -q -- 'must have a full head SHA' "$tmp/select.log"
 [[ $(bash "$script" --select-only) == '7184 upgrade-agentic-workflows-1971' ]]
 [[ $(env -u GITHUB_RUN_ID bash "$script" --select-only) == '7184 upgrade-agentic-workflows-1971' ]]
 release_pr_detail=${MOCK_PR_DETAIL/"main"/"release\/stable"}
@@ -87,15 +98,14 @@ if bash "$script" --select-only > /dev/null 2>&1; then
 fi
 
 MOCK_PR_LIST='[{"number":7184,"headRefName":"upgrade-agentic-workflows-1971","author":{"login":"app/aro-hcp-robot"}}]'
-MOCK_PR_DETAIL='{"state":"open","title":"chore(gh-aw): [auto] upgrade agentic workflows (AROSLSRE-2267)","user":{"login":"aro-hcp-robot[bot]"},"head":{"repo":{"full_name":"someone-else/ARO-HCP"},"ref":"upgrade-agentic-workflows-1971"},"base":{"ref":"main"}}'
+MOCK_PR_DETAIL=${proposal_detail/Azure\/ARO-HCP/someone-else\/ARO-HCP}
 export MOCK_PR_LIST MOCK_PR_DETAIL
 if bash "$script" --select-only > /dev/null 2>&1; then
   echo "A fork PR must be rejected." >&2
   exit 1
 fi
 
-MOCK_PR_DETAIL='{"state":"open","title":"chore(gh-aw): [auto] upgrade agentic workflows (AROSLSRE-2267)","user":{"login":"aro-hcp-robot[bot]"},"head":{"repo":{"full_name":"Azure/ARO-HCP"},"ref":"upgrade-agentic-workflows-1971"},"base":{"ref":"main"}}'
-export MOCK_PR_DETAIL
+unset EXPECTED_UPGRADE_HEAD
 git init -q --bare "$tmp/origin.git"
 git init -q -b main "$tmp/reuse"
 git -C "$tmp/reuse" config user.name 'Test'
@@ -112,8 +122,8 @@ git -C "$tmp/reuse" commit -qm 'Out-of-scope bot change'
 git -C "$tmp/reuse" push -q origin upgrade-agentic-workflows-1971
 git -C "$tmp/reuse" switch -q main
 git -C "$tmp/reuse" branch -D upgrade-agentic-workflows-1971 > /dev/null
-export EXPECTED_UPGRADE_HEAD
-EXPECTED_UPGRADE_HEAD=$(git -C "$tmp/reuse" rev-parse origin/upgrade-agentic-workflows-1971)
+actual_head=$(git -C "$tmp/reuse" rev-parse origin/upgrade-agentic-workflows-1971)
+MOCK_PR_DETAIL=${proposal_detail/"$proposal_head"/"$actual_head"}
 if (cd "$tmp/reuse" && bash "$script") > "$tmp/reuse.log" 2>&1; then
   echo "Existing bot PR changes outside .github must be rejected." >&2
   exit 1
@@ -149,8 +159,8 @@ git -C "$tmp/noop" push -q origin main
   git switch -q main
   git branch -D upgrade-agentic-workflows-1971 > /dev/null
   export MOCK_PR_LIST='[{"number":7184,"headRefName":"upgrade-agentic-workflows-1971","author":{"login":"app/aro-hcp-robot"}}]'
-  export EXPECTED_UPGRADE_HEAD
-  EXPECTED_UPGRADE_HEAD=$(git rev-parse origin/upgrade-agentic-workflows-1971)
+  actual_head=$(git rev-parse origin/upgrade-agentic-workflows-1971)
+  MOCK_PR_DETAIL=${proposal_detail/"$proposal_head"/"$actual_head"}
   bash "$script"
   [[ $(git branch --show-current) == main ]]
 )
