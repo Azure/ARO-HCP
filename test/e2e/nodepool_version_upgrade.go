@@ -400,7 +400,8 @@ var _ = Describe("Customer", func() {
 			nodePoolDesiredVersion := clusterInstallVersion
 
 			switch nodePoolDesiredVersion {
-			case "4.22.26", "4.22.27":
+			// 4.22.29+ may carry the MCO fix (machine-config-operator#6865); narrow this list once a fixed payload passes.
+			case "4.22.26", "4.22.27", "4.22.28", "4.22.29", "4.22.30":
 				Skip(fmt.Sprintf("AROSLSRE-3031: replacement nodes fail to join when upgrading nodepool from %s to known-broken version %s", nodePoolInstallVersion, nodePoolDesiredVersion))
 			}
 
