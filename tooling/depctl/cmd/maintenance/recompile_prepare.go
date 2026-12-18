@@ -30,6 +30,11 @@ type recompilePreparation struct {
 
 // Prepares and verifies a commit for the shell publisher, or reports a no-op.
 func (p recompilePreparation) run(ctx context.Context, params orchestration.RecompileParams, target orchestration.RecompileTarget, version string) (string, bool, error) {
+	if target.Existing {
+		if err := checkRecompilePaths(ctx, "--cached"); err != nil {
+			return "", false, fmt.Errorf("check staged files before reusing proposal: %w", err)
+		}
+	}
 	var err error
 	if version == "" {
 		version, err = installedCompiler(ctx)
@@ -204,7 +209,7 @@ func (p recompilePreparation) verifyCandidate(ctx context.Context, base, cache, 
 	return true, nil
 }
 
-// Rejects a proposal before checkout if it changes anything outside .github.
+// Rejects a commit range or staged changes that touch files outside .github.
 func checkRecompilePaths(ctx context.Context, revision string) error {
 	paths, err := recompileChangedPaths(ctx, revision)
 	if err != nil {

@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -88,7 +87,20 @@ func newRecompileTargetCommand() *cobra.Command {
 	return command
 }
 
-var recompileBasePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$`)
+// Checks Git's branch-name rules for a literal branch, without resolving checkout aliases.
+func validRecompileBase(name string) bool {
+	if name == "HEAD" || strings.HasPrefix(name, "-") || strings.HasSuffix(name, ".") ||
+		strings.Contains(name, "..") || strings.Contains(name, "@{") || strings.ContainsAny(name, "~^:?*[\\") ||
+		strings.IndexFunc(name, func(r rune) bool { return r <= ' ' || r == 0x7f }) >= 0 {
+		return false
+	}
+	for part := range strings.SplitSeq(name, "/") {
+		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return true
+}
 
 // Validate rejects unusable input before any client is built or API read.
 func (o rawRecompileTargetOptions) Validate() (*validatedRecompileTargetOptions, error) {
@@ -111,7 +123,7 @@ func (o rawRecompileTargetOptions) Validate() (*validatedRecompileTargetOptions,
 		if err := policy.ValidateRepository(o.repository); err != nil {
 			return nil, cli.Invalid(err)
 		}
-		if !recompileBasePattern.MatchString(o.base) || strings.HasPrefix(o.base, "-") || strings.Contains(o.base, "..") {
+		if !validRecompileBase(o.base) {
 			return nil, cli.Invalid(errors.New("--base must name a branch"))
 		}
 	}
