@@ -286,3 +286,20 @@ resourceGroups:
     dependsOn:
     - resourceGroup: kusto-infra
       step: deploy
+  - name: clean-permissions
+    action: KustoCleanPermissions
+    execute: '{{ .kusto.cleanPermissionsExecute }}'
+    includeTypes:
+    - User
+    timeout: "30m"
+    identityFrom:
+      resourceGroup: global
+      step: output
+      name: globalMSIId
+    dependsOn:
+    - resourceGroup: kusto-infra
+      step: entity-groups
+    - resourceGroup: kusto-infra
+      step: kusto-cost-reporter-access
+    - resourceGroup: kusto-infra
+      step: kusto-monitoring

@@ -2306,6 +2306,10 @@
         "manageInstance": {
           "type": "boolean"
         },
+        "cleanPermissionsExecute": {
+          "type": "boolean",
+          "description": "Apply matching Kusto user permission removals when true; false reports matches without changing permissions. Defaults to false."
+        },
         "sku": {
           "type": "string"
         },
@@ -2392,6 +2396,7 @@
       "additionalProperties": false,
       "required": [
         "manageInstance",
+        "cleanPermissionsExecute",
         "sku",
         "tier",
         "serviceLogsDatabase",
