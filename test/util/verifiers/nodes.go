@@ -284,7 +284,7 @@ func VerifyNodePoolReadyAndSchedulableNodeCount(nodePoolName string, expected in
 	}
 }
 
-type verifyNodePoolUpgrade struct {
+type verifyNewNodesHaveRolledOut struct {
 	expectedVersion   string
 	nodePoolName      string
 	previousNodeNames set.Set[string]
@@ -315,11 +315,11 @@ func summarizeNodes(nodes []corev1.Node) []nodeSummary {
 	return summaries
 }
 
-func (v verifyNodePoolUpgrade) Name() string {
-	return fmt.Sprintf("VerifyNodePoolUpgrade(expected=%s, nodePool=%s)", v.expectedVersion, v.nodePoolName)
+func (v verifyNewNodesHaveRolledOut) Name() string {
+	return fmt.Sprintf("VerifyNewNodesHaveRolledOut(expected=%s, nodePool=%s)", v.expectedVersion, v.nodePoolName)
 }
 
-func (v verifyNodePoolUpgrade) Verify(ctx context.Context, adminRESTConfig *rest.Config) error {
+func (v verifyNewNodesHaveRolledOut) Verify(ctx context.Context, adminRESTConfig *rest.Config) error {
 	expectedSemver, err := semver.ParseTolerant(v.expectedVersion)
 	if err != nil {
 		return fmt.Errorf("parse expected version %q: %w", v.expectedVersion, err)
@@ -368,14 +368,14 @@ func (v verifyNodePoolUpgrade) Verify(ctx context.Context, adminRESTConfig *rest
 	return fmt.Errorf("%s; nodes=%s", msg, string(nodeSummariesJSON))
 }
 
-// VerifyNodePoolUpgrade verifies after a node pool upgrade (y-stream or z-stream) for nodes in the
-// given node pool only: (1) all those nodes are ready, (2) they report a kubelet version in the
-// expected Kubernetes minor for expectedVersion's OCP major.minor, and (3) every node name differs
-// from previousNodeNames (HCP uses Replace strategy, so nodes are recreated with new names).
+// VerifyNewNodesHaveRolledOut verifies that a node pool's nodes have been replaced after an upgrade or
+// downgrade: (1) all nodes are ready, (2) they report a kubelet version in the expected Kubernetes
+// minor for expectedVersion's OCP major.minor, and (3) every node name differs from
+// previousNodeNames (HCP uses Replace strategy, so nodes are recreated with new names).
 // nodePoolName must be non-empty. Nodes are selected with
 // framework.SelectNodesBelongingToNodePool (hypershift nodePool label ends with -<nodePoolName>; shortest label wins).
-func VerifyNodePoolUpgrade(expectedVersion string, nodePoolName string, previousNodeNames set.Set[string]) HostedClusterVerifier {
-	return verifyNodePoolUpgrade{
+func VerifyNewNodesHaveRolledOut(expectedVersion string, nodePoolName string, previousNodeNames set.Set[string]) HostedClusterVerifier {
+	return verifyNewNodesHaveRolledOut{
 		expectedVersion:   expectedVersion,
 		nodePoolName:      nodePoolName,
 		previousNodeNames: previousNodeNames,
@@ -504,7 +504,7 @@ var ocpToK8sMinor = map[string]uint64{
 // nodeVersionInMinor returns a non-empty reason if the node's KubeletVersion minor does not match
 // the expected Kubernetes minor for the given OCP version. It parses KubeletVersion (e.g. "v1.35.6+abc")
 // and checks that its minor equals the value in ocpToK8sMinor for expectedSemver's major.minor.
-func (v verifyNodePoolUpgrade) nodeVersionInMinor(node *corev1.Node, expectedSemver semver.Version) string {
+func (v verifyNewNodesHaveRolledOut) nodeVersionInMinor(node *corev1.Node, expectedSemver semver.Version) string {
 	kubeletVer := node.Status.NodeInfo.KubeletVersion
 	kv, err := semver.ParseTolerant(kubeletVer)
 	if err != nil {
@@ -531,7 +531,7 @@ func (v verifyNodePoolUpgrade) nodeVersionInMinor(node *corev1.Node, expectedSem
 	return ""
 }
 
-func (v verifyNodePoolUpgrade) nodeReplaced(node *corev1.Node) string {
+func (v verifyNewNodesHaveRolledOut) nodeReplaced(node *corev1.Node) string {
 	if v.previousNodeNames.Has(node.Name) {
 		return fmt.Sprintf("%s (node was not replaced: name matches a pre-upgrade node)", node.Name)
 	}

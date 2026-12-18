@@ -194,14 +194,16 @@ var _ = Describe("Customer", func() {
 			_, err = framework.UpdateNodePoolAndWait20240610(ctx, nodePoolsClient, *resourceGroup.Name, clusterName, customerNodePoolName, update, framework.NodePoolVersionUpgradeTimeout)
 			Expect(err).NotTo(HaveOccurred(), "failed to upgrade node pool %s to version %s", customerNodePoolName, nodePoolDesiredVersion)
 
-			By("verifying nodes are ready, updated to expected version, and replaced")
-			// We have seen the backend take on the order of ~8 minutes to trigger the upgrade in CS; from there
-			// the upgrade proceeds on its usual ~15–20 minute course. A 30 minute window left the test on the
-			// edge of failing, so we use 45 minutes while investigating backend delay. Leads under discussion:
-			// - Increase backend memory: https://github.com/Azure/ARO-HCP/pull/4581 , https://github.com/Azure/ARO-HCP/pull/4641
-			// - Fire controllers sooner when Cosmos documents change: https://github.com/Azure/ARO-HCP/pull/4485 , https://github.com/Azure/ARO-HCP/pull/3913
+			By("verifying active versions show only the target version")
+			nodePoolsClient20261001 := tc.Get20261001ClientFactoryOrDie(ctx).NewNodePoolsClient()
 			Eventually(func() error {
-				return verifiers.VerifyNodePoolUpgrade(nodePoolDesiredVersion, customerNodePoolName, previousNodeNames).Verify(ctx, adminRESTConfig)
+				return framework.CheckNodePoolActiveVersion(ctx, nodePoolsClient20261001, *resourceGroup.Name, clusterName, customerNodePoolName, nodePoolDesiredVersion)
+			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed(),
+				"node pool %s active versions did not converge to %s", customerNodePoolName, nodePoolDesiredVersion)
+
+			By("verifying nodes are ready, updated to expected version, and replaced")
+			Eventually(func() error {
+				return verifiers.VerifyNewNodesHaveRolledOut(nodePoolDesiredVersion, customerNodePoolName, previousNodeNames).Verify(ctx, adminRESTConfig)
 			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed())
 
 			By("verifying node pool GET still reflects the new version")
@@ -351,9 +353,16 @@ var _ = Describe("Customer", func() {
 			_, err = framework.UpdateNodePoolAndWait20240610(ctx, nodePoolsClient, *resourceGroup.Name, clusterName, customerNodePoolName, update, framework.NodePoolVersionUpgradeTimeout)
 			Expect(err).NotTo(HaveOccurred(), "failed to upgrade nodepool %s from %s to %s", customerNodePoolName, fromVersion, toVersion)
 
+			By("verifying active versions show only the target version")
+			nodePoolsClient20261001 := tc.Get20261001ClientFactoryOrDie(ctx).NewNodePoolsClient()
+			Eventually(func() error {
+				return framework.CheckNodePoolActiveVersion(ctx, nodePoolsClient20261001, *resourceGroup.Name, clusterName, customerNodePoolName, toVersion)
+			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed(),
+				"node pool %s active versions did not converge to %s", customerNodePoolName, toVersion)
+
 			By("verifying nodes are recreated at the target version")
 			Eventually(func() error {
-				return verifiers.VerifyNodePoolUpgrade(toVersion, customerNodePoolName, previousNodeNames).Verify(ctx, adminRESTConfig)
+				return verifiers.VerifyNewNodesHaveRolledOut(toVersion, customerNodePoolName, previousNodeNames).Verify(ctx, adminRESTConfig)
 			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed())
 
 			By("verifying node pool GET reflects the target version")
@@ -491,9 +500,16 @@ var _ = Describe("Customer", func() {
 			_, err = framework.UpdateNodePoolAndWait20240610(ctx, nodePoolsClient, *resourceGroup.Name, clusterName, customerNodePoolName, update, framework.NodePoolVersionUpgradeTimeout)
 			Expect(err).NotTo(HaveOccurred(), "failed to upgrade nodepool %s from %s to %s", customerNodePoolName, nodePoolInstallVersion, nodePoolDesiredVersion)
 
+			By("verifying active versions show only the target version")
+			nodePoolsClient20261001 := tc.Get20261001ClientFactoryOrDie(ctx).NewNodePoolsClient()
+			Eventually(func() error {
+				return framework.CheckNodePoolActiveVersion(ctx, nodePoolsClient20261001, *resourceGroup.Name, clusterName, customerNodePoolName, nodePoolDesiredVersion)
+			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed(),
+				"node pool %s active versions did not converge to %s", customerNodePoolName, nodePoolDesiredVersion)
+
 			By("verifying nodes are recreated at the target version")
 			Eventually(func() error {
-				return verifiers.VerifyNodePoolUpgrade(nodePoolDesiredVersion, customerNodePoolName, previousNodeNames).Verify(ctx, adminRESTConfig)
+				return verifiers.VerifyNewNodesHaveRolledOut(nodePoolDesiredVersion, customerNodePoolName, previousNodeNames).Verify(ctx, adminRESTConfig)
 			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed())
 
 			By("verifying node pool GET reflects the target version")
@@ -630,9 +646,16 @@ var _ = Describe("Customer", func() {
 			_, err = framework.UpdateNodePoolAndWait20240610(ctx, nodePoolsClient, *resourceGroup.Name, clusterName, customerNodePoolName, update, framework.NodePoolVersionUpgradeTimeout)
 			Expect(err).NotTo(HaveOccurred(), "failed to update nodepool %s to downgrade target %s", customerNodePoolName, nodePoolDowngradeTarget)
 
+			By("verifying active versions show only the downgrade target version")
+			nodePoolsClient20261001 := tc.Get20261001ClientFactoryOrDie(ctx).NewNodePoolsClient()
+			Eventually(func() error {
+				return framework.CheckNodePoolActiveVersion(ctx, nodePoolsClient20261001, *resourceGroup.Name, clusterName, customerNodePoolName, nodePoolDowngradeTarget)
+			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed(),
+				"node pool %s active versions did not converge to %s", customerNodePoolName, nodePoolDowngradeTarget)
+
 			By("verifying nodes are recreated at the downgrade target version")
 			Eventually(func() error {
-				return verifiers.VerifyNodePoolUpgrade(nodePoolDowngradeTarget, customerNodePoolName, previousNodeNames).Verify(ctx, adminRESTConfig)
+				return verifiers.VerifyNewNodesHaveRolledOut(nodePoolDowngradeTarget, customerNodePoolName, previousNodeNames).Verify(ctx, adminRESTConfig)
 			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed(), "node pool nodes were not recreated at downgrade target version %s", nodePoolDowngradeTarget)
 
 			By("verifying node pool GET reflects the downgrade target version")
@@ -770,9 +793,16 @@ var _ = Describe("Customer", func() {
 			_, err = framework.UpdateNodePoolAndWait20240610(ctx, nodePoolsClient, *resourceGroup.Name, clusterName, customerNodePoolName, update, framework.NodePoolVersionUpgradeTimeout)
 			Expect(err).NotTo(HaveOccurred(), "failed to update nodepool %s to downgrade target %s", customerNodePoolName, nodePoolDowngradeTarget)
 
+			By("verifying active versions show only the downgrade target version")
+			nodePoolsClient20261001 := tc.Get20261001ClientFactoryOrDie(ctx).NewNodePoolsClient()
+			Eventually(func() error {
+				return framework.CheckNodePoolActiveVersion(ctx, nodePoolsClient20261001, *resourceGroup.Name, clusterName, customerNodePoolName, nodePoolDowngradeTarget)
+			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed(),
+				"node pool %s active versions did not converge to %s", customerNodePoolName, nodePoolDowngradeTarget)
+
 			By("verifying nodes are recreated at the downgrade target version")
 			Eventually(func() error {
-				return verifiers.VerifyNodePoolUpgrade(nodePoolDowngradeTarget, customerNodePoolName, previousNodeNames).Verify(ctx, adminRESTConfig)
+				return verifiers.VerifyNewNodesHaveRolledOut(nodePoolDowngradeTarget, customerNodePoolName, previousNodeNames).Verify(ctx, adminRESTConfig)
 			}, framework.NodePoolVersionUpgradeTimeout, 2*time.Minute).Should(Succeed(), "node pool nodes were not recreated at downgrade target version %s", nodePoolDowngradeTarget)
 
 			By("verifying node pool GET reflects the downgrade target version")

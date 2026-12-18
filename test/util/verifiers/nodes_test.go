@@ -130,7 +130,7 @@ func TestNodeVersionInMinor(t *testing.T) {
 				t.Fatalf("failed to parse expectedVersion %q: %v", tt.expectedVersion, err)
 			}
 
-			v := verifyNodePoolUpgrade{
+			v := verifyNewNodesHaveRolledOut{
 				expectedVersion: tt.expectedVersion,
 			}
 
@@ -190,7 +190,7 @@ func TestOcpToK8sMinor(t *testing.T) {
 
 func TestNodeReplaced(t *testing.T) {
 	previous := set.New[string]("old-node-1", "old-node-2")
-	v := verifyNodePoolUpgrade{previousNodeNames: previous}
+	v := verifyNewNodesHaveRolledOut{previousNodeNames: previous}
 
 	t.Run("node with same name as pre-upgrade returns reason", func(t *testing.T) {
 		node := &corev1.Node{
