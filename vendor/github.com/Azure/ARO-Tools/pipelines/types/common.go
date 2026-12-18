@@ -963,3 +963,41 @@ func (s *KustoScriptCleanupStep) Description() string {
 func (s *KustoScriptCleanupStep) RequiredInputs() []StepDependency {
 	return []StepDependency{s.IdentityFrom.StepDependency}
 }
+
+const StepActionKustoCleanPermissions = "KustoCleanPermissions"
+
+// KustoCleanPermissionsStep cleans matching Kusto permissions across the subscription
+// inherited from the enclosing resource group, not just within that resource group.
+// The AME preset applies only when all identity selectors are omitted.
+type KustoCleanPermissionsStep struct {
+	StepMeta `json:",inline"`
+
+	// Execute is a string so it can be populated from templated boolean configuration.
+	// It defaults to false (dry-run); true removes matching permissions.
+	Execute string `json:"execute,omitempty"`
+
+	// IncludeTypes selects principal types (User, Group or App), defaulting to User.
+	IncludeTypes []string `json:"includeTypes,omitempty"`
+
+	// EmailDomain matches the email domain; omitted selectors are inactive when any selector is set.
+	EmailDomain string `json:"emailDomain,omitempty"`
+
+	// TenantID matches the tenant ID or the tenant suffix in a principal's FQN.
+	TenantID string `json:"tenantId,omitempty"`
+
+	// TenantName matches the tenant display name.
+	TenantName string `json:"tenantName,omitempty"`
+
+	Timeout string `json:"timeout,omitempty"`
+
+	// IdentityFrom specifies the managed identity with which this deployment will run in Ev2.
+	IdentityFrom Input `json:"identityFrom"`
+}
+
+func (s *KustoCleanPermissionsStep) Description() string {
+	return fmt.Sprintf("Step %s\n  Kind: %s\n", s.Name, s.Action)
+}
+
+func (s *KustoCleanPermissionsStep) RequiredInputs() []StepDependency {
+	return []StepDependency{s.IdentityFrom.StepDependency}
+}

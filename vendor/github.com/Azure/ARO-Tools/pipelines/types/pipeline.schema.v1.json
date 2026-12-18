@@ -1828,6 +1828,65 @@
         }
       ]
     },
+    "kustoCleanPermissionsStep": {
+      "description": "Clean matching Kusto permissions subscription-wide using the subscription inherited from the enclosing resource group. Defaults to dry-run. The AME preset applies only when emailDomain, tenantId, and tenantName are all omitted; otherwise only supplied selectors match.",
+      "unevaluatedProperties": false,
+      "allOf": [
+        {
+          "$ref": "#/definitions/stepMeta"
+        },
+        {
+          "properties": {
+            "action": {
+              "const": "KustoCleanPermissions"
+            },
+            "execute": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Templatable boolean string. Defaults to false (dry-run); true removes matching permissions."
+            },
+            "includeTypes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "User",
+                  "Group",
+                  "App"
+                ]
+              },
+              "minItems": 1,
+              "uniqueItems": true,
+              "description": "Principal types to include. Defaults to User."
+            },
+            "emailDomain": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Email domain selector. Setting any selector disables the AME preset."
+            },
+            "tenantId": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Tenant ID or FQN tenant-suffix selector. Setting any selector disables the AME preset."
+            },
+            "tenantName": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Tenant display-name selector. Setting any selector disables the AME preset."
+            },
+            "timeout": {
+              "$ref": "#/definitions/durationString"
+            },
+            "identityFrom": {
+              "$ref": "#/definitions/input"
+            }
+          },
+          "required": [
+            "identityFrom"
+          ]
+        }
+      ]
+    },
     "kustoEntityGroupsStep": {
       "unevaluatedProperties": false,
       "allOf": [
@@ -2379,6 +2438,22 @@
                   },
                   "then": {
                     "$ref": "#/definitions/kustoScriptCleanupStep"
+                  }
+                },
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "KustoCleanPermissions"
+                      }
+                    },
+                    "required": [
+                      "action"
+                    ]
+                  },
+                  "then": {
+                    "$ref": "#/definitions/kustoCleanPermissionsStep"
                   }
                 }
               ],
