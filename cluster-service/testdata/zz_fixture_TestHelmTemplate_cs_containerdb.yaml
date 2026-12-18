@@ -7962,6 +7962,7 @@ spec:
         - mountPath: /var/lib/pgsql/data
           name: 'ocm-cs-db-data'
       dnsPolicy: ClusterFirst
+      priorityClassName: service-lifecycle-critical
       restartPolicy: Always
       volumes:
       - name: 'ocm-cs-db-data'
