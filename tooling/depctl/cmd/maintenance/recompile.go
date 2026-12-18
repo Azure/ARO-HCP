@@ -32,36 +32,37 @@ import (
 
 // rawRecompileTargetOptions binds just the inputs to candidate preparation.
 type rawRecompileTargetOptions struct {
-	repository             string
-	base                   string
-	runID                  int64
-	expectPR               int
-	expectPRSet            bool
-	expectHead, version    string
-	selectOnly, repairOnly bool
+	repository          string
+	base                string
+	runID               int64
+	expectPR            int
+	expectPRSet         bool
+	expectHead, version string
+	selectOnly, publish bool
 }
 
 // validatedRecompileTargetOptions carries selection rules already proven.
 type validatedRecompileTargetOptions struct {
-	params                 orchestration.RecompileParams
-	expectHead, version    string
-	selectOnly, repairOnly bool
+	params              orchestration.RecompileParams
+	expectHead, version string
+	selectOnly, publish bool
 }
 
 // recompileTargetOptions holds the reader the selection consumes.
 type recompileTargetOptions struct {
 	validatedRecompileTargetOptions
-	source  orchestration.ProposalSource
-	prepare recompilePreparation
-	out     io.Writer
+	source    orchestration.ProposalSource
+	prepare   recompilePreparation
+	publisher *recompilePublisher
+	out       io.Writer
 }
 
-// newRecompileTargetCommand prepares a compiler or Actions pin upgrade without publishing it.
+// newRecompileTargetCommand prepares a compiler or artifact pin upgrade and can publish it.
 func newRecompileTargetCommand() *cobra.Command {
 	var raw rawRecompileTargetOptions
 	command := &cobra.Command{
 		Use:   "recompile-prepare",
-		Short: "Prepare a validated agentic workflow upgrade without publishing it",
+		Short: "Prepare and optionally publish a validated agentic workflow upgrade",
 		Args:  cli.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			raw.expectPRSet = cmd.Flags().Changed("expect-pr")
@@ -81,9 +82,9 @@ func newRecompileTargetCommand() *cobra.Command {
 	command.Flags().Int64Var(&raw.runID, "run-id", 0, "workflow run that names a new branch")
 	command.Flags().IntVar(&raw.expectPR, "expect-pr", 0, "require this proposal to remain the only target")
 	command.Flags().StringVar(&raw.expectHead, "expect-head", "", "require the existing proposal to be at this full commit SHA")
-	command.Flags().StringVar(&raw.version, "target-version", "", "installed compiler release; defaults to gh aw version")
+	command.Flags().StringVar(&raw.version, "target-version", "", "compiler release; defaults to upstream latest for publication or the installed version for local preparation")
 	command.Flags().BoolVar(&raw.selectOnly, "select-only", false, "report the proposal or branch without preparing changes")
-	command.Flags().BoolVar(&raw.repairOnly, "repair-only", false, "pin generated dispatcher prompt references without preparing an upgrade")
+	command.Flags().BoolVar(&raw.publish, "publish", false, "install the compiler and publish the verified upgrade as the repository robot")
 	return command
 }
 
@@ -116,41 +117,47 @@ func (o rawRecompileTargetOptions) Validate() (*validatedRecompileTargetOptions,
 	if o.version != "" && !recompileVersion.MatchString(o.version) {
 		return nil, cli.Invalid(errors.New("invalid target compiler release"))
 	}
-	if o.repairOnly && o.selectOnly {
-		return nil, cli.Invalid(errors.New("--repair-only and --select-only cannot be combined"))
+	if o.publish && o.selectOnly {
+		return nil, cli.Invalid(errors.New("--publish and --select-only cannot be combined"))
 	}
-	if !o.repairOnly {
-		if err := policy.ValidateRepository(o.repository); err != nil {
-			return nil, cli.Invalid(err)
-		}
-		if !validRecompileBase(o.base) {
-			return nil, cli.Invalid(errors.New("--base must name a branch"))
-		}
+	if o.publish && o.base != "main" {
+		return nil, cli.Invalid(errors.New("--publish requires base main"))
+	}
+	if err := policy.ValidateRepository(o.repository); err != nil {
+		return nil, cli.Invalid(err)
+	}
+	if !validRecompileBase(o.base) {
+		return nil, cli.Invalid(errors.New("--base must name a branch"))
 	}
 	return &validatedRecompileTargetOptions{
 		params:     orchestration.RecompileParams{Repository: o.repository, Base: o.base, RunID: o.runID, ExpectPR: o.expectPR},
-		expectHead: o.expectHead, version: o.version, selectOnly: o.selectOnly, repairOnly: o.repairOnly,
+		expectHead: o.expectHead, version: o.version, selectOnly: o.selectOnly, publish: o.publish,
 	}, nil
 }
 
-// Complete supplies the trusted binary, GitHub reader, and local command runner.
+// Complete supplies the trusted binary, GitHub reader and optional publisher.
 func (o *validatedRecompileTargetOptions) Complete(out, log io.Writer) (*recompileTargetOptions, error) {
 	binary, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("locate the trusted depctl executable: %w", err)
 	}
-	return &recompileTargetOptions{
+	completed := &recompileTargetOptions{
 		validatedRecompileTargetOptions: *o,
 		source:                          orchestration.ProposalCLI{Repository: o.params.Repository, Run: orchestration.RunGH},
 		prepare:                         recompilePreparation{binary: binary, ciToken: os.Getenv("CI_TOKEN"), log: log}, out: out,
-	}, nil
+	}
+	if o.publish {
+		publisher, err := completeRecompilePublisher(o.params)
+		if err != nil {
+			return nil, err
+		}
+		completed.publisher = publisher
+	}
+	return completed, nil
 }
 
-// Run selects the target and prepares it. An empty result means there is nothing to publish.
+// Run selects and prepares the target, publishing only a verified candidate when requested.
 func (o *recompileTargetOptions) Run(ctx context.Context) error {
-	if o.repairOnly {
-		return o.prepare.repairAgent(ctx)
-	}
 	target, err := orchestration.SelectRecompileTarget(ctx, o.source, o.params)
 	if err != nil {
 		return err
@@ -163,11 +170,31 @@ func (o *recompileTargetOptions) Run(ctx context.Context) error {
 		_, err := fmt.Fprintln(o.out, "new", target.Branch)
 		return err
 	}
-	if target.Existing && o.expectHead != "" {
-		target.Head = o.expectHead
+	if o.expectHead != "" {
+		if !target.Existing {
+			return errors.New("the expected upgrade proposal is no longer open")
+		}
+		if target.Head != o.expectHead {
+			return errors.New("upgrade proposal no longer matches the expected head")
+		}
 	}
-	artifact, ready, err := o.prepare.run(ctx, o.params, target, o.version)
+	version := o.version
+	if o.publish {
+		version, err = o.prepare.bootstrap(ctx, version)
+		if err != nil {
+			return err
+		}
+	}
+	artifact, ready, err := o.prepare.run(ctx, o.params, target, version)
 	if err != nil || !ready {
+		return err
+	}
+	if o.publish {
+		url, err := o.publisher.publish(ctx, target, artifact != "")
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(o.out, url)
 		return err
 	}
 	head := "-"

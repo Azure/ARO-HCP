@@ -4,6 +4,7 @@
 package maintenance
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"os/exec"
@@ -13,6 +14,32 @@ import (
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/orchestration"
 )
+
+// Rejects publication against any base the maintenance policy cannot verify.
+func TestRecompilePublishBaseValidation(t *testing.T) {
+	raw := rawRecompileTargetOptions{repository: "Azure/ARO-HCP", base: "release/1.2+hotfix", publish: true}
+	validated, err := raw.Validate()
+	if err == nil || !strings.Contains(err.Error(), "--publish requires base main") {
+		t.Fatalf("expected publication to require base main, got %+v, %v", validated, err)
+	}
+}
+
+// Rejects an expectation that no longer matches any open proposal.
+func TestRecompileExpectHeadRequiresExistingProposal(t *testing.T) {
+	compilerFixtureCLI(t)
+	t.Setenv("DEPCTL_FIXTURE_PRS", "[]")
+	t.Setenv("GH_TOKEN", "fixture-token")
+	t.Setenv("CI_TOKEN", "fixture-token")
+	compilerFixtureRepoInit(t, "v1.4.8")
+	cmd := newRecompileTargetCommand()
+	var out bytes.Buffer
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"--publish", "--expect-head", compilerFixtureSHA, "--repository", compilerFixtureRepo, "--base", "main", "--run-id", "42"})
+	if err := cmd.ExecuteContext(t.Context()); err == nil || !strings.Contains(out.String(), "the expected upgrade proposal is no longer open") {
+		t.Fatalf("expected a missing-proposal error, got %q, %v", out.String(), err)
+	}
+}
 
 func TestRecompileBaseValidation(t *testing.T) {
 	for _, tc := range []struct {
