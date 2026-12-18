@@ -168,7 +168,7 @@ and source/handler readiness are standard across all generic watch APIs.
 | [ExternalAuthClusterServiceDeleteDispatch](../backend/pkg/controllers/externalauth/deletion/external_auth_cluster_service_delete_dispatch_controller.go) | `ExternalAuth(*)` | Cluster Service deletion and elapsed-time gate. |
 | [ExternalAuthDeletionClusterServiceIDClearer](../backend/pkg/controllers/externalauth/deletion/external_auth_cluster_service_id_clearer.go) | `ExternalAuth(*)` | Polls Cluster Service external auth disappearance. |
 | [ExternalAuthDeletionController](../backend/pkg/controllers/externalauth/deletion/external_auth_deletion_controller.go) | `ExternalAuth(*)` | Polls untyped remaining children, excluding controller status; no typed non-controller children exist. |
-| [ExternalAuthDegradedAggregator](../backend/pkg/controllers/externalauth/status/externalauth_degraded_aggregator.go) | `ExternalAuth(*)`, `ExternalAuthController(*)` | Lists all external-auth controller conditions, including runtime-configured controllers. |
+| [ExternalAuthDegradedAggregator](../backend/pkg/controllers/externalauth/status/externalauth_degraded_aggregator.go) | `ExternalAuth(*)`, `ExternalAuthController(*)`, `ExternalAuthScopedApplyDesire(*)`, `ExternalAuthScopedReadDesire(*)` | Lists all external-auth controller conditions, including runtime-configured controllers, and every direct external-auth-scoped desire condition; desire names are runtime-defined. |
 | [ExternalAuthClusterServiceUpdateDispatch](../backend/pkg/controllers/externalauth/update/external_auth_cluster_service_update_dispatch_controller.go) | `ExternalAuth(*)` | Polls Cluster Service external auth to dispatch pending intent. |
 
 ## Other watching controllers

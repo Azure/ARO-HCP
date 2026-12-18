@@ -32,4 +32,8 @@ const (
 	// ID of their containing NodePool. Cluster-scoped desires are not in this
 	// index.
 	ByNodePool = "byNodePool"
+	// ByExternalAuth groups external-auth-scoped *Desires by the lower-cased
+	// resource ID of their containing ExternalAuth. Cluster- and
+	// node-pool-scoped desires are not in this index.
+	ByExternalAuth = "byExternalAuth"
 )
