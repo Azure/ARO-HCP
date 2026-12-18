@@ -78,6 +78,9 @@ func SelectRecompileTarget(ctx context.Context, source ProposalSource, params Re
 		return RecompileTarget{}, errors.New("more than one open agentic workflow proposal matches; refusing to choose a branch")
 	}
 	if len(matches) == 0 {
+		if params.RunID <= 0 {
+			return RecompileTarget{}, errors.New("--run-id is required to name a new proposal branch")
+		}
 		return RecompileTarget{Branch: RecompileBranchPrefix + strconv.FormatInt(params.RunID, 10)}, nil
 	}
 	proposal, err := source.PullRequest(ctx, matches[0].Number)

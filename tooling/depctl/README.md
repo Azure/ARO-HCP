@@ -464,7 +464,7 @@ depctl maintenance verify-upgrade --repository OWNER/REPO --number N --head SHA
 depctl maintenance release-regenerated --repository OWNER/REPO --number N \
   --head SHA --previous-head SHA
 depctl maintenance compiler-versions --ref HEAD
-depctl maintenance recompile-target --repository OWNER/REPO --run-id N [--base main] [--expect-pr N]
+depctl maintenance recompile-prepare --repository OWNER/REPO [--run-id N] [--base main] [--expect-pr N]
 ```
 
 Recovery re-fetches complete evidence immediately before the fixed comment.
@@ -473,11 +473,11 @@ markers must still authorize the action. Human and unexplained holds are never
 cancelled. Compiler regeneration also requires compiler provenance changes,
 ancestry and compiler-owned file scope.
 
-`maintenance recompile-target` selects the agentic workflow upgrade proposal a
-recompiler run may refresh, or names the branch to create. It reports
-`number branch head` for a reused proposal and `0 branch` when nothing is open,
-and rejects an ambiguous, retitled, forked, closed or differently based proposal
-instead of choosing one. Read-only: it never mutates the proposal.
+`maintenance recompile-prepare` selects the owned upgrade proposal, checks
+compiler and artifact-pin versions, and prepares a verified commit in the
+workflow checkout. It does not publish. A current checkout emits no candidate.
+`--select-only` reports the proposal without changing the checkout. A new branch
+requires `--run-id`; `--expect-pr`, if supplied, must be a positive PR number.
 
 `maintenance snapshot-evidence` reads a complete hold/CI snapshot on stdin and
 returns the shared policy assessment without network access or mutation. Native

@@ -13,6 +13,10 @@ case "$1 $2" in
   'pr view') printf '%s\n' "${MOCK_PR_BODY_JSON:-{\}}" ;;
   'api repos/Azure/ARO-HCP/pulls/7184') printf '%s\n' "$MOCK_PR_DETAIL" ;;
   'aw version') printf '%s\n' "${MOCK_GH_AW_VERSION:-gh aw version v0.89.21}" >&2; exit "${MOCK_GH_AW_EXIT:-0}" ;;
+  'aw upgrade') test "$3" = --yes ;;
+  'aw compile')
+    test "$3" = --strict || exit 1
+    printf '%s\n' '# gh-aw-metadata: {"compiler_version":"v0.89.21"}' > .github/workflows/fixture.lock.yml ;;
   'api repos/github/gh-aw/commits/v0.89.21') echo 'c35393777e5604a63721d09512263b1383301d4f' ;;
   'api --method')
     if [[ ${3:-} == GET && ${4:-} == 'repos/actions/download-artifact/tags?per_page=100&page=1' ]]; then
@@ -40,6 +44,14 @@ export MOCK_PR_BODY_JSON='{"body":"Legacy body without a run footer."}'
 unset MOCK_PR_BODY_JSON
 
 [[ $(bash "$script" --select-only) == '7184 upgrade-agentic-workflows-1971' ]]
+[[ $(env -u GITHUB_RUN_ID bash "$script" --select-only) == '7184 upgrade-agentic-workflows-1971' ]]
+release_pr_detail=${MOCK_PR_DETAIL/"main"/"release\/stable"}
+[[ $(MOCK_PR_DETAIL="$release_pr_detail" GITHUB_BASE_REF=release/stable bash "$script" --select-only) == '7184 upgrade-agentic-workflows-1971' ]]
+if EXPECTED_UPGRADE_PR=0 bash "$script" --select-only > "$tmp/select.log" 2>&1; then
+  echo 'An explicitly requested PR zero must not allow reuse.' >&2
+  exit 1
+fi
+grep -q -- '--expect-pr must be a positive PR number' "$tmp/select.log"
 if EXPECTED_UPGRADE_PR=7185 bash "$script" --select-only >/dev/null 2>&1; then
   echo "A different requested upgrade PR must not be selected." >&2
   exit 1
@@ -47,6 +59,17 @@ fi
 MOCK_PR_LIST='[]'
 export MOCK_PR_LIST
 [[ $(bash "$script" --select-only) == 'new upgrade-agentic-workflows-42' ]]
+[[ $(GITHUB_BASE_REF=release/stable bash "$script" --select-only) == 'new upgrade-agentic-workflows-42' ]]
+if EXPECTED_UPGRADE_PR=0 bash "$script" --select-only > "$tmp/select.log" 2>&1; then
+  echo 'An explicitly requested PR zero must not allow branch creation.' >&2
+  exit 1
+fi
+grep -q -- '--expect-pr must be a positive PR number' "$tmp/select.log"
+if env -u GITHUB_RUN_ID bash "$script" --select-only > "$tmp/select.log" 2>&1; then
+  echo 'A new proposal needs a run identifier.' >&2
+  exit 1
+fi
+grep -q -- '--run-id is required to name a new proposal branch' "$tmp/select.log"
 if EXPECTED_UPGRADE_PR=7184 bash "$script" --select-only >/dev/null 2>&1; then
   echo "A missing requested upgrade PR must not be replaced." >&2
   exit 1
@@ -95,7 +118,7 @@ if (cd "$tmp/reuse" && bash "$script") > "$tmp/reuse.log" 2>&1; then
   echo "Existing bot PR changes outside .github must be rejected." >&2
   exit 1
 fi
-if ! grep -q 'Upgrade changed files outside .github' "$tmp/reuse.log"; then
+if ! grep -q 'upgrade changed files outside .github' "$tmp/reuse.log"; then
   cat "$tmp/reuse.log" >&2
   exit 1
 fi
@@ -144,7 +167,7 @@ printf '%s\n' \
     echo "An unparseable gh-aw version must be rejected." >&2
     exit 1
   fi
-  grep -q 'Cannot determine installed gh-aw version.' "$tmp/version.log"
+  grep -q 'cannot determine installed gh-aw version' "$tmp/version.log"
   if MOCK_GH_AW_VERSION='not available' MOCK_GH_AW_EXIT=1 \
     bash "$script" --repair-only > "$tmp/version.log" 2>&1; then
     echo "A failing gh-aw version command must be rejected." >&2
@@ -166,5 +189,26 @@ printf '%s\n' \
     echo "Missing agent must be rejected." >&2
     exit 1
   fi
+)
+# Prepare a real local commit without publishing it to origin.
+(
+  cd "$tmp/noop"
+  unset EXPECTED_UPGRADE_HEAD
+  export MOCK_PR_LIST='[]'
+  mkdir -p .github/agents config
+  printf '%s\n' 'https://raw.githubusercontent.com/github/gh-aw/main/.github/aw/create-agentic-workflow.md' \
+    > .github/agents/agentic-workflows.agent.md
+  printf '%s\n' '# gh-aw-metadata: {"compiler_version":"v0.88.0"}' > .github/workflows/fixture.lock.yml
+  printf 'yamlfmt verify-yamlfmt:\n\t@true\n' > Makefile
+  printf 'detect-change:\n\t@true\n' > config/Makefile
+  git add .
+  git commit -qm 'Older compiler fixture'
+  git push -q origin main
+  [[ $("$DEPCTL_BINARY" maintenance recompile-prepare --repository "$GITHUB_REPOSITORY" --run-id 42) == '0 upgrade-agentic-workflows-42 - -' ]]
+  [[ $(git branch --show-current) == upgrade-agentic-workflows-42 ]]
+  [[ $(git diff --name-only origin/main HEAD) == $'.github/agents/agentic-workflows.agent.md\n.github/workflows/fixture.lock.yml' ]]
+  git show HEAD:.github/workflows/fixture.lock.yml | grep -q '"compiler_version":"v0.89.21"'
+  git show HEAD:.github/agents/agentic-workflows.agent.md | grep -q 'github/gh-aw/c35393777e5604a63721d09512263b1383301d4f/'
+  [[ -z $(git ls-remote --heads origin upgrade-agentic-workflows-42) ]]
 )
 echo "gh-aw recompile tests passed"
