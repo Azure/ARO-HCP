@@ -39,6 +39,13 @@ type Handler[T coreapi.CosmosPersistable] interface {
 	Delete(key string)
 }
 
+// runStartRecorder is implemented by handlers that need to know when this
+// controller started running. Controllers start when this replica takes the
+// leader lease.
+type runStartRecorder interface {
+	RecordRunStart(t time.Time)
+}
+
 // Controller watches a SharedIndexInformer and keeps metrics level-driven from
 // the current cache contents.
 type Controller[T coreapi.CosmosPersistable] struct {
@@ -50,6 +57,8 @@ type Controller[T coreapi.CosmosPersistable] struct {
 }
 
 const OperationPhaseMetricsControllerName = "OperationPhaseMetrics"
+
+const OperationLifecycleMetricsControllerName = "OperationLifecycleMetrics"
 
 const ClusterMetricsControllerName = "ClusterMetrics"
 
@@ -106,6 +115,10 @@ func (c *Controller[T]) enqueue(obj interface{}) {
 func (c *Controller[T]) Run(ctx context.Context, threadiness int) {
 	defer utilruntime.HandleCrash()
 	defer c.queue.ShutDown()
+
+	if recorder, ok := any(c.handler).(runStartRecorder); ok {
+		recorder.RecordRunStart(time.Now())
+	}
 
 	if !c.WaitForCacheSync(ctx) {
 		return
