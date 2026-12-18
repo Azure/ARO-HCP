@@ -38,6 +38,8 @@ type Config struct {
 	Bundles   map[string][]string    `yaml:"bundles,omitempty"`
 	Images    map[string]ImageConfig `yaml:"images"`
 	Unmanaged []UnmanagedImage       `yaml:"unmanaged,omitempty"`
+	// OverlayBases maps a target overlay to its base file for coverage classification.
+	OverlayBases map[string]string `yaml:"overlayBases,omitempty"`
 }
 
 // UnmanagedImage declares an image digest in a target file that no component

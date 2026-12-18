@@ -43,6 +43,7 @@ func TestCheck(t *testing.T) {
 		name        string
 		config      string
 		values      string
+		base        string
 		wantLoadErr string
 		wantErr     string
 		wantReport  Report
@@ -574,7 +575,154 @@ app.blue:
   repository: test/extra
   digest: sha256:def
 `,
-			wantErr: "image app.blue has digest sha256:def but no component targets it",
+			wantErr: `image ["app.blue"] has digest sha256:def but no component targets it`,
+		},
+		{
+			name: "null reset of an ancestor exposes an unmanaged image",
+			config: `images:
+  app:
+    group: apps
+    source:
+      image: quay.io/test/app
+    targets:
+    - jsonPath: defaults.app.digest
+      filePath: values.yaml
+`,
+			values: `defaults:
+  app:
+    repository: test/app
+    digest: sha256:abc
+  service:
+    artifact:
+      owner: billing
+      digest: metadata
+clouds:
+  dev:
+    defaults:
+      service: null
+    environments:
+      ci:
+        defaults:
+          service:
+            artifact:
+              registry: quay.io
+              repository: test/new
+              digest: sha256:def
+`,
+			wantErr: "image clouds.dev.environments.ci.defaults.service.artifact has digest sha256:def",
+		},
+		{
+			name: "allowlist distinguishes indices literal keys and nested keys",
+			config: `images:
+  app:
+    group: apps
+    source:
+      image: quay.io/test/app
+    targets:
+    - jsonPath: operator.blue.digest
+      filePath: values.yaml
+unmanaged:
+- file: values.yaml
+  path: images[0]
+  reason: selected by release
+- file: values.yaml
+  path: '["operator.blue"]'
+  reason: selected by release
+- file: values.yaml
+  path: '["images[0]"]'
+  reason: selected by release
+`,
+			values: `operator:
+  blue:
+    repository: test/nested
+    digest: sha256:abc
+operator.blue:
+  repository: test/literal
+  digest: sha256:def
+images:
+- repository: test/sequence
+  digest: sha256:123
+images[0]:
+  repository: test/literal-index
+  digest: sha256:456
+`,
+			wantReport: Report{Files: 1, Digests: 4, Managed: 1, Unmanaged: 3},
+		},
+		{
+			name: "billing override inherits its shape from the base file",
+			config: `overlayBases:
+  values.yaml: base.yaml
+images:
+  hypershift:
+    group: apps
+    source:
+      image: quay.io/test/hypershift
+    targets:
+    - jsonPath: clouds.public.environments.stage.defaults.hypershift.image.digest
+      filePath: values.yaml
+`,
+			base: `defaults:
+  global:
+    billing:
+      rg: billing-rg
+      repository: billing
+      digest: placeholder
+  hypershift:
+    image:
+      registry: quay.io
+      repository: test/hypershift
+      digest: sha256:base
+`,
+			values: `clouds:
+  public:
+    environments:
+      stage:
+        defaults:
+          global:
+            billing:
+              digest: billing-data
+          hypershift:
+            image:
+              digest: sha256:stage
+`,
+			wantReport: Report{Files: 1, Digests: 1, Managed: 1},
+		},
+		{
+			name: "an overlay null resets inherited metadata before the environment image",
+			config: `overlayBases:
+  values.yaml: base.yaml
+images:
+  app:
+    group: apps
+    source:
+      image: quay.io/test/app
+    targets:
+    - jsonPath: clouds.dev.environments.ci.defaults.app.digest
+      filePath: values.yaml
+`,
+			base: `clouds:
+  dev:
+    defaults:
+      artifact:
+        owner: billing
+        digest: metadata
+`,
+			values: `clouds:
+  dev:
+    defaults:
+      artifact: null
+    environments:
+      ci:
+        defaults:
+          app:
+            repository: test/app
+            digest: sha256:abc
+          artifact:
+            registry: quay.io
+            repository: test/new
+            digest: sha256:def
+`,
+			wantErr: "image clouds.dev.environments.ci.defaults.artifact has digest sha256:def",
 		},
 		{
 			name: "every field target of the same image is validated",
@@ -605,6 +753,9 @@ app.blue:
 			writeTestFile(t, dir, "imgctl.yaml", test.config)
 			if test.values != "" {
 				writeTestFile(t, dir, "values.yaml", test.values)
+			}
+			if test.base != "" {
+				writeTestFile(t, dir, "base.yaml", test.base)
 			}
 
 			cfg, err := config.LoadStrict(filepath.Join(dir, "imgctl.yaml"))

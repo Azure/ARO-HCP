@@ -50,7 +50,7 @@ func Check(cfg *config.Config) (Report, error) {
 		return Report{}, err
 	}
 
-	images, err := loadImages(files)
+	images, err := loadImages(files, cfg.OverlayBases)
 	if err != nil {
 		return Report{}, err
 	}
@@ -172,46 +172,83 @@ func splitTargetPath(jsonPath string) (imagePath, field string, ok bool) {
 	return jsonPath[:index], field, field == "digest" || field == "sha"
 }
 
-// loadImages parses each target file once for both discovery and path resolution.
-func loadImages(files []string) (map[string]imageFile, error) {
-	images := make(map[string]imageFile, len(files))
-	for _, file := range files {
-		data, err := os.ReadFile(file)
-		if err != nil {
-			return nil, fmt.Errorf("read target file %s: %w", file, err)
+// loadImages parses files once and classifies overlay values against their base.
+func loadImages(files []string, overlayBases map[string]string) (map[string]imageFile, error) {
+	bases := make(map[string]string, len(overlayBases))
+	for overlay, base := range overlayBases {
+		if strings.TrimSpace(overlay) == "" || strings.TrimSpace(base) == "" {
+			return nil, fmt.Errorf("overlay and base file paths must be nonempty")
 		}
-
-		var document yaml.Node
-		if err := yaml.Unmarshal(data, &document); err != nil {
-			return nil, fmt.Errorf("parse target file %s: %w", file, err)
+		overlay, base = filepath.Clean(overlay), filepath.Clean(base)
+		if _, duplicate := bases[overlay]; duplicate || overlay == base {
+			return nil, fmt.Errorf("overlay %s must have one distinct base file", overlay)
 		}
-
-		fileImages := imageFile{root: &document, paths: map[*yaml.Node]string{}}
-		walkImages(&fileImages, &document, nil)
-		images[file] = fileImages
+		bases[overlay] = base
 	}
 
+	documents := map[string]*yaml.Node{}
+	images := make(map[string]imageFile, len(files))
+	for _, file := range files {
+		document, err := loadDocument(documents, file)
+		if err != nil {
+			return nil, err
+		}
+		root := appendLayer(nil, document)
+		if base, ok := bases[file]; ok {
+			if _, nested := bases[base]; nested {
+				return nil, fmt.Errorf("base file %s for overlay %s must not itself be an overlay", base, file)
+			}
+			baseDocument, err := loadDocument(documents, base)
+			if err != nil {
+				return nil, fmt.Errorf("overlay %s: %w", file, err)
+			}
+			root = appendLayer(appendLayer(nil, baseDocument), document)
+		}
+		fileImages := imageFile{root: document, paths: map[*yaml.Node]string{}}
+		walkImages(&fileImages, root, document, nil)
+		images[file] = fileImages
+	}
 	return images, nil
 }
 
-// walkImages records image mappings without flattening literal keys for lookup.
-func walkImages(file *imageFile, node *yaml.Node, path []string) {
+// loadDocument reads and caches the root node without converting template values.
+func loadDocument(documents map[string]*yaml.Node, file string) (*yaml.Node, error) {
+	if node, ok := documents[file]; ok {
+		return node, nil
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("read target file %s: %w", file, err)
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		return nil, fmt.Errorf("parse target file %s: %w", file, err)
+	}
+	var root *yaml.Node
+	if len(document.Content) != 0 {
+		root = document.Content[0]
+	}
+	documents[file] = root
+	return root, nil
+}
+
+// walkImages records physical image mappings with unambiguous allowlist paths.
+func walkImages(file *imageFile, root nodeView, node *yaml.Node, path []pathStep) {
+	if node == nil {
+		return
+	}
 	switch node.Kind {
-	case yaml.DocumentNode:
-		for _, child := range node.Content {
-			walkImages(file, child, path)
-		}
 	case yaml.MappingNode:
-		if isImageNode(node) && inheritsImageShape(file.root, path) {
-			file.paths[node] = strings.Join(path, ".")
+		if isImageNode(node) && inheritsImageShape(root, path) {
+			file.paths[node] = formatImagePath(path)
 			return
 		}
 		for index := 0; index+1 < len(node.Content); index += 2 {
-			walkImages(file, node.Content[index+1], append(path, node.Content[index].Value))
+			walkImages(file, root, node.Content[index+1], append(path, pathStep{key: node.Content[index].Value}))
 		}
 	case yaml.SequenceNode:
 		for index, child := range node.Content {
-			walkImages(file, child, append(path, fmt.Sprintf("[%d]", index)))
+			walkImages(file, root, child, append(path, pathStep{index: index, sequence: true}))
 		}
 	}
 }
@@ -236,35 +273,6 @@ func hasOnlyImageKeys(node *yaml.Node) bool {
 		}
 	}
 	return true
-}
-
-// inheritsImageShape rejects overrides of non-image mappings: inherited keys
-// survive the layer merge even if an override only sets digest or sha.
-func inheritsImageShape(root *yaml.Node, path []string) bool {
-	if len(path) < 4 || path[0] != "clouds" {
-		return true
-	}
-
-	var start int
-	switch {
-	case path[2] == "defaults":
-		start = 3
-	case len(path) > 5 && path[2] == "environments" && path[4] == "defaults":
-		start = 5
-	case len(path) > 6 && path[2] == "environments" && path[4] == "regions":
-		start = 6
-	default:
-		return true
-	}
-
-	suffix := path[start:]
-	if !hasOnlyImageKeys(imageyaml.FindPath(imageyaml.FindPath(root, "defaults"), suffix...)) {
-		return false
-	}
-	if start >= 5 && !hasOnlyImageKeys(imageyaml.FindPath(imageyaml.FindPath(root, "clouds", path[1], "defaults"), suffix...)) {
-		return false
-	}
-	return start != 6 || hasOnlyImageKeys(imageyaml.FindPath(imageyaml.FindPath(root, "clouds", path[1], "environments", path[3], "defaults"), suffix...))
 }
 
 // committedValue returns the text of a populated scalar digest or sha field.
@@ -313,8 +321,7 @@ func checkUnmanaged(entries []config.UnmanagedImage, managed map[*yaml.Node]bool
 		seen[key] = true
 
 		index := images[file]
-		parent := imageyaml.FindPath(index.root, strings.Split(entry.Path, ".")...)
-		_, isImage := index.paths[parent]
+		parent := index.imageAt(entry.Path)
 		digest := imageyaml.FindPath(parent, "digest")
 		sha := imageyaml.FindPath(parent, "sha")
 		switch {
@@ -324,7 +331,7 @@ func checkUnmanaged(entries []config.UnmanagedImage, managed map[*yaml.Node]bool
 			issues = append(issues, fmt.Errorf("unmanaged entry %s has no path", entry.File))
 		case strings.TrimSpace(entry.Reason) == "":
 			issues = append(issues, fmt.Errorf("unmanaged entry %s has no reason", key))
-		case !isImage:
+		case parent == nil:
 			issues = append(issues, fmt.Errorf("unmanaged entry %s does not point at an image object", key))
 		case managed[digest] || managed[sha]:
 			issues = append(issues, fmt.Errorf("unmanaged entry %s is also targeted by a component", key))
@@ -335,6 +342,21 @@ func checkUnmanaged(entries []config.UnmanagedImage, managed map[*yaml.Node]bool
 		}
 	}
 	return unmanaged, issues
+}
+
+// imageAt finds the discovered image with the canonical allowlist path.
+func (f imageFile) imageAt(path string) *yaml.Node {
+	var found *yaml.Node
+	for node, candidate := range f.paths {
+		if candidate != path {
+			continue
+		}
+		if found != nil {
+			return nil
+		}
+		found = node
+	}
+	return found
 }
 
 // sortedComponentNames returns the component names in a stable order.
