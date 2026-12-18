@@ -3025,7 +3025,7 @@
       "type": "object",
       "properties": {
         "image": {
-          "$ref": "#/definitions/containerImage"
+          "$ref": "#/definitions/containerImageOptionalDigest"
         },
         "managedIdentityName": {
           "type": "string",

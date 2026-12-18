@@ -280,8 +280,5 @@ overlayBases:
 # Exception paths use dots for nested keys, [0] for an index and ["a.b"] for a literal key.
 unmanaged:
 - file: ../../config/config.yaml
-  path: defaults.customExporter.image
-  reason: "digest is owned by the sdp-pipelines release flow (AROSLSRE-1173)"
-- file: ../../config/config.yaml
   path: defaults.imageSync.ocMirror.image
   reason: "digest is owned by the sdp-pipelines release flow (AROSLSRE-1829)"
