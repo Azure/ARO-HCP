@@ -39,7 +39,6 @@ type ServiceProviderNodePool struct {
 	Spec ServiceProviderNodePoolSpec `json:"spec,omitempty"`
 
 	// Status contains the observed state of the nodepool
-	// Written by: NodePoolActiveVersions, NodePoolValidationAzureNodePoolAvailabilityZoneValidation, NodePoolValidationAzureNodePoolDiskEncryptionSetPermissionsValidation, NodePoolValidationAzureNodePoolDiskEncryptionSetValidation, NodePoolValidationAzureNodePoolEncryptionAtHostValidation, NodePoolValidationAzureNodePoolNSGBasedRequiredConnectivityValidation, NodePoolValidationAzureNodePoolPremiumOSDiskValidation, NodePoolValidationAzureNodePoolVMQuotaValidation, NodePoolValidationAzureVMSizeSupportsEphemeralOSDiskValidation
 	Status ServiceProviderNodePoolStatus `json:"status,omitempty"`
 }
 

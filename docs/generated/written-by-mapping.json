@@ -592,30 +592,6 @@
         "MockFPARoleAssignments"
       ]
     },
-    "ServiceProviderCluster": {
-      "Spec": [
-        "AcceptControlPlaneMinorVersion",
-        "Admin API FleetControlPlaneVersionPinHandler (set/clear)",
-        "Admin API HCPDesiredControlPlaneSizeHandler (set/clear)",
-        "Admin API HCPPatchBackupScheduleHandler",
-        "Admin API HCPVersionPinHandler (set/clear)",
-        "ClusterDNSAllocation",
-        "DataPlaneWorkloadIdentityOIDCFederationController",
-        "EnsureManagedResourceGroup",
-        "FetchDataPlaneOperatorsManagedIdentitiesInfo",
-        "FetchMSIIdentitiesInfo",
-        "FetchManagedIdentitiesInfo",
-        "ForcedClusterDesiredVersion",
-        "HostedClusterReleaseImagesManagement",
-        "IdentityRoleAssignments",
-        "IngressServingCertificateK8sResources",
-        "InitialNormalClusterDesiredVersion",
-        "KubeAPIServerServingCertificateK8sResources",
-        "MinorUpgradeNormalClusterDesiredVersion",
-        "Placement",
-        "ZStreamProgressiveDesiredVersionRollout"
-      ]
-    },
     "ServiceProviderClusterActiveVersion": {
       "LastTransitionTime": [
         "ControlPlaneActiveVersions"
@@ -672,13 +648,6 @@
       ]
     },
     "ServiceProviderClusterSpec": {
-      "ControlPlaneVersion": [
-        "AcceptControlPlaneMinorVersion",
-        "ForcedClusterDesiredVersion",
-        "InitialNormalClusterDesiredVersion",
-        "MinorUpgradeNormalClusterDesiredVersion",
-        "ZStreamProgressiveDesiredVersionRollout"
-      ],
       "DesiredDNSBaseDomain": [
         "ClusterDNSAllocation"
       ],
@@ -781,19 +750,6 @@
     }
   },
   "coreapi/types_serviceprovider_nodepool.go": {
-    "ServiceProviderNodePool": {
-      "Status": [
-        "NodePoolActiveVersions",
-        "NodePoolValidationAzureNodePoolAvailabilityZoneValidation",
-        "NodePoolValidationAzureNodePoolDiskEncryptionSetPermissionsValidation",
-        "NodePoolValidationAzureNodePoolDiskEncryptionSetValidation",
-        "NodePoolValidationAzureNodePoolEncryptionAtHostValidation",
-        "NodePoolValidationAzureNodePoolNSGBasedRequiredConnectivityValidation",
-        "NodePoolValidationAzureNodePoolPremiumOSDiskValidation",
-        "NodePoolValidationAzureNodePoolVMQuotaValidation",
-        "NodePoolValidationAzureVMSizeSupportsEphemeralOSDiskValidation"
-      ]
-    },
     "ServiceProviderNodePoolActiveVersion": {
       "Version": [
         "NodePoolActiveVersions"

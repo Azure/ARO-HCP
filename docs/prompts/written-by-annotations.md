@@ -34,8 +34,12 @@ git diff --find-renames "$base" "$head"
    and their helpers. Check Go and JSON paths through nested and embedded types
    for moves or renames. Include every new persisted field and every existing
    field that gained or lost a writer, even when its declaration did not change.
-   Scope field annotations to JSON-tagged fields under `arohcp-cosmos-client/api/`,
-   excluding embedded structs that serve purely as containers.
+   Follow the [field-level writer annotations](../../CLAUDE.md#field-level-writer-annotations)
+   rule for JSON-tagged fields under `arohcp-cosmos-client/api/`. Attribute a
+   nested write only to the persisted leaf the actor sets or clears. Replacing
+   the Cosmos document does not make the actor a writer of the enclosing structs.
+   For example, setting `Spec.ControlPlaneVersion.AcceptedMinorVersion` records
+   a writer only on `AcceptedMinorVersion`.
    Exclude fields declared on `coreapi.CosmosMetadata`, `coreapi.Controller`,
    and `coreapi.ControllerStatus`. Nearly every writer touches these fields
    for persistence or controller bookkeeping, so listing those writers gives
@@ -131,21 +135,10 @@ Example:
 
 ```json
 {
-  "coreapi/types_cluster.go": {
-    "Cluster": {
-      "CustomerProperties": [
-        "ClusterBaseDomainPrefixSync",
-        "ClusterDNSAllocation",
-        "Frontend PUT/PATCH Cluster"
-      ],
-      "Identity": [
-        "ClusterIdentitySync",
-        "Frontend PUT/PATCH Cluster (Create/Update)"
-      ]
-    },
-    "ClusterCustomerProperties": {
-      "Version": [
-        "Frontend PUT/PATCH Cluster"
+  "coreapi/types_serviceprovider_cluster.go": {
+    "ServiceProviderClusterSpecVersion": {
+      "AcceptedMinorVersion": [
+        "AcceptControlPlaneMinorVersion"
       ]
     }
   }
