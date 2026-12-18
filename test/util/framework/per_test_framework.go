@@ -52,6 +52,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v5"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/keyvault/armkeyvault/v2"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v6"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armdeploymentstacks/v2"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armsubscriptions"
 
@@ -81,22 +82,23 @@ type perItOrDescribeTestContext struct {
 	// miEnvAssignedContainers.
 	miEnvAssignedIdx int
 
-	contextLock                   sync.RWMutex
-	knownResourceGroups           []string
-	knownAppRegistrations         []graphutil.ApplicationCleanupTarget
-	createdRoleAssignmentIDs      []string
-	subscriptionID                string
-	clientFactory20240610         *hcpsdk20240610preview.ClientFactory
-	clientFactory20251223         *hcpsdk20251223preview.ClientFactory
-	clientFactory20260630         *hcpsdk20260630preview.ClientFactory
-	clientFactory20260901         *hcpsdk20260901preview.ClientFactory
-	clientFactory20261001         *hcpsdk20261001.ClientFactory
-	clientFactory20270201         *hcpsdk20270201.ClientFactory
-	armComputeClientFactory       *armcompute.ClientFactory
-	armResourcesClientFactory     *armresources.ClientFactory
-	armSubscriptionsClientFactory *armsubscriptions.ClientFactory
-	armNetworkClientFactory       *armnetwork.ClientFactory
-	graphClient                   *graphutil.Client
+	contextLock                      sync.RWMutex
+	knownResourceGroups              []string
+	knownAppRegistrations            []graphutil.ApplicationCleanupTarget
+	createdRoleAssignmentIDs         []string
+	subscriptionID                   string
+	clientFactory20240610            *hcpsdk20240610preview.ClientFactory
+	clientFactory20251223            *hcpsdk20251223preview.ClientFactory
+	clientFactory20260630            *hcpsdk20260630preview.ClientFactory
+	clientFactory20260901            *hcpsdk20260901preview.ClientFactory
+	clientFactory20261001            *hcpsdk20261001.ClientFactory
+	clientFactory20270201            *hcpsdk20270201.ClientFactory
+	armComputeClientFactory          *armcompute.ClientFactory
+	armResourcesClientFactory        *armresources.ClientFactory
+	armSubscriptionsClientFactory    *armsubscriptions.ClientFactory
+	armNetworkClientFactory          *armnetwork.ClientFactory
+	armDeploymentStacksClientFactory *armdeploymentstacks.ClientFactory
+	graphClient                      *graphutil.Client
 
 	LogDirPath     string
 	azureLogFile   *os.File
@@ -1418,6 +1420,48 @@ func (tc *perItOrDescribeTestContext) getARMNetworkClientFactoryUnlocked(ctx con
 	}
 	tc.armNetworkClientFactory = clientFactory
 	return tc.armNetworkClientFactory, nil
+}
+
+// GetARMDeploymentStacksClientFactory returns an Azure Deployment Stacks client factory
+// built with the same hardened client options as the other ARM client factories (retry
+// policy, LRO-poll retry, cloud/endpoint config). Call NewClient() on it for the stacks
+// client.
+func (tc *perItOrDescribeTestContext) GetARMDeploymentStacksClientFactory(ctx context.Context) (*armdeploymentstacks.ClientFactory, error) {
+	tc.contextLock.RLock()
+	if tc.armDeploymentStacksClientFactory != nil {
+		defer tc.contextLock.RUnlock()
+		return tc.armDeploymentStacksClientFactory, nil
+	}
+	tc.contextLock.RUnlock()
+
+	tc.contextLock.Lock()
+	defer tc.contextLock.Unlock()
+
+	return tc.getARMDeploymentStacksClientFactoryUnlocked(ctx)
+}
+
+func (tc *perItOrDescribeTestContext) getARMDeploymentStacksClientFactoryUnlocked(ctx context.Context) (*armdeploymentstacks.ClientFactory, error) {
+	if tc.armDeploymentStacksClientFactory != nil {
+		return tc.armDeploymentStacksClientFactory, nil
+	}
+
+	creds, err := tc.perBinaryInvocationTestContext.getAzureCredentials()
+	if err != nil {
+		return nil, err
+	}
+
+	// We already hold the lock, so we call the unlocked version
+	subscriptionID, err := tc.getSubscriptionIDUnlocked(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	clientFactory, err := armdeploymentstacks.NewClientFactory(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
+	if err != nil {
+		return nil, err
+	}
+	tc.armDeploymentStacksClientFactory = clientFactory
+	return tc.armDeploymentStacksClientFactory, nil
 }
 
 func (tc *perItOrDescribeTestContext) GetARMResourcesClientFactory(ctx context.Context) (*armresources.ClientFactory, error) {
