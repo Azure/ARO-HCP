@@ -33,7 +33,7 @@ import (
 )
 
 type rawNativePublishOptions struct {
-	repository, root, outputFile string
+	repository, root, outputFile, verifiedDigest string
 }
 
 type validatedNativePublishOptions struct {
@@ -70,6 +70,7 @@ func newNativePublishCommand() *cobra.Command {
 	command.Flags().StringVar(&options.repository, "repository", "", "OWNER/REPO")
 	command.Flags().StringVar(&options.root, "repo", ".", "trusted publication checkout")
 	command.Flags().StringVar(&options.outputFile, "output-file", "", "agent safe-output JSON beside its agent artifact directory")
+	command.Flags().StringVar(&options.verifiedDigest, "verified-request-sha256", "", "digest returned by the isolated replacement verifier")
 	return command
 }
 
@@ -85,6 +86,9 @@ func (o rawNativePublishOptions) Validate() (*validatedNativePublishOptions, err
 	request, err := dependabot.ReadNativePublicationRequest(o.outputFile)
 	if err != nil {
 		return nil, cli.Invalid(fmt.Errorf("validate native publication request: %w", err))
+	}
+	if request != nil && !request.MatchesVerification(o.verifiedDigest) {
+		return nil, cli.Invalid(errors.New("native publication did not receive verification for this request"))
 	}
 	return &validatedNativePublishOptions{repository: o.repository, root: root, request: request}, nil
 }

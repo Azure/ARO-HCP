@@ -562,22 +562,27 @@ func nativeCandidateGenerated(name string) bool {
 		strings.HasPrefix(name, "api/redhatopenshift/") && (strings.HasSuffix(name, ".tsp") || strings.HasSuffix(name, "/openapi.json"))
 }
 
+// Worktree opens an isolated checkout and returns its cleanup function.
+func (v *nativeCandidate) worktree(ctx context.Context, name, base string) (*nativeCandidate, func() error, error) {
+	checkout := filepath.Join(v.attempt, name)
+	if _, err := v.git(ctx, "", "worktree", "add", "--detach", checkout, base); err != nil {
+		return nil, nil, err
+	}
+	repo := v.repo
+	return &nativeCandidate{root: checkout, repo: &repository.Repo{Path: checkout}}, func() error {
+		_, err := repo.NativeGit(context.WithoutCancel(ctx), nil, "", "worktree", "remove", "--force", checkout)
+		return err
+	}, nil
+}
+
 // Baseline measures generated drift in an isolated inventory-base checkout.
 func (v *nativeCandidate) baseline(ctx context.Context, base string, initial map[string]*nativeCandidateFile, manifests []string) (drift map[string]*nativeCandidateFile, err error) {
-	directory, err := os.MkdirTemp(v.attempt, "native-base-")
+	baseline, cleanup, err := v.worktree(ctx, "native-base", base)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { err = errors.Join(err, os.RemoveAll(directory)) }()
-	checkout := filepath.Join(directory, "checkout")
-	if _, err = v.git(ctx, "", "worktree", "add", "--detach", checkout, base); err != nil {
-		return nil, err
-	}
-	defer func() {
-		_, cleanupErr := v.git(context.WithoutCancel(ctx), "", "worktree", "remove", "--force", checkout)
-		err = errors.Join(err, cleanupErr)
-	}()
-	baseline := &nativeCandidate{root: checkout, repo: &repository.Repo{Path: checkout}}
+	defer func() { err = errors.Join(err, cleanup()) }()
+	checkout := baseline.root
 	before, err := baseline.state(ctx)
 	if err != nil {
 		return nil, err
@@ -903,8 +908,26 @@ func (v *nativeCandidate) validate(ctx context.Context, options NativeCandidateO
 	if err != nil {
 		return nil, err
 	}
-	if _, _, err = v.snapshot(ctx, base, group, false); err != nil {
+	inputTree, _, err := v.snapshot(ctx, base, group, false)
+	if err != nil {
 		return nil, err
+	}
+	typeSpec := group["ecosystem"] == "npm" && group["family"] == "typespec"
+	if typeSpec {
+		candidate, cleanup, openErr := v.worktree(ctx, "native-typespec", base)
+		if openErr != nil {
+			return nil, openErr
+		}
+		originalRoot, originalRepo := v.root, v.repo
+		defer func() {
+			v.root, v.repo = originalRoot, originalRepo
+			// Any failure to remove the scratch checkout is reported with validation.
+			err = errors.Join(err, cleanup())
+		}()
+		if _, err := candidate.git(ctx, "", "read-tree", "--reset", "-u", inputTree); err != nil {
+			return nil, err
+		}
+		v.root, v.repo = candidate.root, candidate.repo
 	}
 	plan, err := v.plan(ctx, base, group, selected.Manifests, options.Compiler)
 	if err != nil {
@@ -955,7 +978,7 @@ func (v *nativeCandidate) validate(ctx context.Context, options NativeCandidateO
 			return nil, err
 		}
 	}
-	if group["ecosystem"] == "npm" && group["family"] == "typespec" {
+	if typeSpec {
 		// Regenerate both vendored trees so the generated SDK and any stale base file reach the replacement together.
 		if _, err := v.run(ctx, nativeCandidateCommand{name: "npm-generated-vendor", argv: []string{"make", "vendor"}, directory: ".", environment: []string{"GOWORK=" + filepath.Join(v.root, "go.work")}}, ""); err != nil {
 			return nil, err
