@@ -982,3 +982,92 @@ resource arohcpBackupSloOverloadAlerts 'Microsoft.AlertsManagement/prometheusRul
     ]
   }
 }
+
+resource hcpKmsEnvelopeEncryptionAlerts 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
+  name: 'hcp-kms-envelope-encryption-alerts'
+  location: location
+  properties: {
+    interval: 'PT1M'
+    rules: [
+      {
+        actions: [
+          for g in actionGroups: {
+            actionGroupId: g
+            actionProperties: {
+              'IcM.Title': '[HCPKMSConfigurationInvalid] #$.labels.cluster#: #$.annotations.title#'
+              'IcM.CorrelationId': '#$.annotations.correlationId#'
+            }
+          }
+        ]
+        alert: 'HCPKMSConfigurationInvalid'
+        enabled: true
+        labels: {
+          component: 'kubernetes-infrastructure'
+          severity: '4'
+        }
+        annotations: {
+          correlationId: 'HCPKMS/{{ $labels.cluster }}/{{ $labels.hcp_namespace }}'
+          description: '''Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+Resource ID: {{ $labels.resource_id }}
+Management Cluster: {{ $labels.cluster }}
+HostedCluster: {{ $labels.namespace }}/{{ $labels.name }}
+Control Plane Namespace: {{ $labels.hcp_namespace }}
+'''
+          info: '''Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+Resource ID: {{ $labels.resource_id }}
+Management Cluster: {{ $labels.cluster }}
+HostedCluster: {{ $labels.namespace }}/{{ $labels.name }}
+Control Plane Namespace: {{ $labels.hcp_namespace }}
+'''
+          runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsconfigurationinvalid'
+          summary: 'HostedCluster reports an invalid Azure KMS configuration'
+          title: 'HostedCluster reports an invalid Azure KMS configuration'
+        }
+        expression: 'label_join((max by (cluster, namespace, name, _id, resource_id, region) (hostedClusterAPI_deletion_timestamp_seconds) == 0) and on (cluster, namespace, name, _id) (max by (cluster, namespace, name, _id, region) (last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)) == 0), "hcp_namespace", "-", "namespace", "name") and on (cluster, namespace, name, _id) max by (cluster, namespace, name, _id, region) (hostedClusterAPI_valid_azure_kms_config{status=~"(?i)false"} == 1)'
+        for: 'PT15M'
+        severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
+      }
+      {
+        actions: [
+          for g in actionGroups: {
+            actionGroupId: g
+            actionProperties: {
+              'IcM.Title': '[HCPKMSRuntimeFailure] #$.labels.cluster#: #$.annotations.title#'
+              'IcM.CorrelationId': '#$.annotations.correlationId#'
+            }
+          }
+        ]
+        alert: 'HCPKMSRuntimeFailure'
+        enabled: true
+        labels: {
+          component: 'kubernetes-infrastructure'
+          severity: '3'
+        }
+        annotations: {
+          correlationId: 'HCPKMS/{{ $labels.cluster }}/{{ $labels.hcp_namespace }}'
+          description: '''For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+Resource ID: {{ $labels.resource_id }}
+Management Cluster: {{ $labels.cluster }}
+HostedCluster: {{ $labels.namespace }}/{{ $labels.name }}
+Control Plane Namespace: {{ $labels.hcp_namespace }}
+'''
+          info: '''For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+Resource ID: {{ $labels.resource_id }}
+Management Cluster: {{ $labels.cluster }}
+HostedCluster: {{ $labels.namespace }}/{{ $labels.name }}
+Control Plane Namespace: {{ $labels.hcp_namespace }}
+'''
+          runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure'
+          summary: 'Hosted kube-apiserver KMS operations are failing'
+          title: 'Hosted kube-apiserver KMS operations are failing'
+        }
+        expression: 'label_join((max by (cluster, namespace, name, _id, resource_id, region) (hostedClusterAPI_deletion_timestamp_seconds) == 0) and on (cluster, namespace, name, _id) (max by (cluster, namespace, name, _id, region) (last_over_time(hostedClusterAPI_deletion_timestamp_seconds[1h] offset 15m)) == 0), "hcp_namespace", "-", "namespace", "name") and on (cluster, hcp_namespace) label_replace(max by (cluster, namespace, region) ((kas:kms_operations_errors:rate5m / kas:kms_operations_total:rate5m > 0.05) and (kas:kms_operations_total:rate5m * 300 >= 10)) or max by (cluster, namespace, region) (kas:kms_status_check_age:max > 180), "hcp_namespace", "$1", "namespace", "(.+)")'
+        for: 'PT5M'
+        severity: severityCeiling > 0 ? max(3, severityCeiling) : 3
+      }
+    ]
+    scopes: [
+      azureMonitoring
+    ]
+  }
+}
