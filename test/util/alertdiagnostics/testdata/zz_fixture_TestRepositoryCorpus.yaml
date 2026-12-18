@@ -3232,6 +3232,39 @@
             value: 0.8
         unsupported: ""
 - source: dev-infrastructure/modules/metrics/rules/generatedHCPRecordingRules.bicep
+  group: arohcp_backup_slo_recording_rules
+  record: errors:velero_hcp_backup:failed_outcomes:rate5m
+  occurrence: 1
+  input: (sum by (cluster, region) (max without (prometheus_replica) (rate(velero_hcp_backup_failure_total{schedule=~".+-(6-hourly|daily|weekly)"}[5m]))) or 0 * sum by (cluster, region) (max without (prometheus_replica) (rate(velero_hcp_backup_attempt_total{schedule=~".+-(6-hourly|daily|weekly)"}[5m])))) + (sum by (cluster, region) (max without (prometheus_replica) (rate(velero_hcp_backup_partial_failure_total{schedule=~".+-(6-hourly|daily|weekly)"}[5m]))) or 0 * sum by (cluster, region) (max without (prometheus_replica) (rate(velero_hcp_backup_attempt_total{schedule=~".+-(6-hourly|daily|weekly)"}[5m])))) + (sum by (cluster, region) (max without (prometheus_replica) (rate(velero_hcp_backup_validation_failure_total{schedule=~".+-(6-hourly|daily|weekly)"}[5m]))) or 0 * sum by (cluster, region) (max without (prometheus_replica) (rate(velero_hcp_backup_attempt_total{schedule=~".+-(6-hourly|daily|weekly)"}[5m]))))
+  uses:
+    - velero_hcp_backup_attempt_total
+    - velero_hcp_backup_failure_total
+    - velero_hcp_backup_partial_failure_total
+    - velero_hcp_backup_validation_failure_total
+- source: dev-infrastructure/modules/metrics/rules/generatedHCPRecordingRules.bicep
+  group: arohcp_backup_slo_recording_rules
+  record: errors:velero_hcp_backup:failed_outcomes:sum30d
+  occurrence: 1
+  input: sum_over_time((max without (prometheus_replica) (errors:velero_hcp_backup:failed_outcomes:rate5m))[30d:1m])
+  uses:
+    - errors:velero_hcp_backup:failed_outcomes:rate5m
+- source: dev-infrastructure/modules/metrics/rules/generatedHCPRecordingRules.bicep
+  group: arohcp_backup_slo_recording_rules
+  record: sli:velero_hcp_backup:completed_outcomes:rate5m
+  occurrence: 1
+  input: (sum by (cluster, region) (max without (prometheus_replica) (rate(velero_hcp_backup_success_total{schedule=~".+-(6-hourly|daily|weekly)"}[5m]))) or 0 * sum by (cluster, region) (max without (prometheus_replica) (rate(velero_hcp_backup_attempt_total{schedule=~".+-(6-hourly|daily|weekly)"}[5m])))) + errors:velero_hcp_backup:failed_outcomes:rate5m
+  uses:
+    - errors:velero_hcp_backup:failed_outcomes:rate5m
+    - velero_hcp_backup_attempt_total
+    - velero_hcp_backup_success_total
+- source: dev-infrastructure/modules/metrics/rules/generatedHCPRecordingRules.bicep
+  group: arohcp_backup_slo_recording_rules
+  record: sli:velero_hcp_backup:completed_outcomes:sum30d
+  occurrence: 1
+  input: sum_over_time((max without (prometheus_replica) (sli:velero_hcp_backup:completed_outcomes:rate5m))[30d:1m])
+  uses:
+    - sli:velero_hcp_backup:completed_outcomes:rate5m
+- source: dev-infrastructure/modules/metrics/rules/generatedHCPRecordingRules.bicep
   group: arohcp_ingress_availability_slo_recording_rules
   record: availability:ingress_canary:ratio
   occurrence: 1
@@ -20244,6 +20277,109 @@
     - backend_resource_operation_last_transition_time_seconds
     - backend_resource_operation_phase_info
     - internal_subscription:info
+- source: observability/recording-rules/backup-slo-recordingRule.yaml
+  group: arohcp_backup_slo_recording_rules
+  record: errors:velero_hcp_backup:failed_outcomes:rate5m
+  occurrence: 1
+  input: |
+    (
+      sum by (cluster) (
+        max without (prometheus_replica) (
+          rate(velero_hcp_backup_failure_total{schedule=~".+-(6-hourly|daily|weekly)"}[5m])
+        )
+      )
+      or
+      0 * sum by (cluster) (
+        max without (prometheus_replica) (
+          rate(velero_hcp_backup_attempt_total{schedule=~".+-(6-hourly|daily|weekly)"}[5m])
+        )
+      )
+    )
+    +
+    (
+      sum by (cluster) (
+        max without (prometheus_replica) (
+          rate(velero_hcp_backup_partial_failure_total{schedule=~".+-(6-hourly|daily|weekly)"}[5m])
+        )
+      )
+      or
+      0 * sum by (cluster) (
+        max without (prometheus_replica) (
+          rate(velero_hcp_backup_attempt_total{schedule=~".+-(6-hourly|daily|weekly)"}[5m])
+        )
+      )
+    )
+    +
+    (
+      sum by (cluster) (
+        max without (prometheus_replica) (
+          rate(velero_hcp_backup_validation_failure_total{schedule=~".+-(6-hourly|daily|weekly)"}[5m])
+        )
+      )
+      or
+      0 * sum by (cluster) (
+        max without (prometheus_replica) (
+          rate(velero_hcp_backup_attempt_total{schedule=~".+-(6-hourly|daily|weekly)"}[5m])
+        )
+      )
+    )
+  uses:
+    - velero_hcp_backup_attempt_total
+    - velero_hcp_backup_failure_total
+    - velero_hcp_backup_partial_failure_total
+    - velero_hcp_backup_validation_failure_total
+- source: observability/recording-rules/backup-slo-recordingRule.yaml
+  group: arohcp_backup_slo_recording_rules
+  record: errors:velero_hcp_backup:failed_outcomes:sum30d
+  occurrence: 1
+  input: |
+    sum_over_time(
+      (
+        max without (prometheus_replica) (
+          errors:velero_hcp_backup:failed_outcomes:rate5m
+        )
+      )[30d:1m]
+    )
+  uses:
+    - errors:velero_hcp_backup:failed_outcomes:rate5m
+- source: observability/recording-rules/backup-slo-recordingRule.yaml
+  group: arohcp_backup_slo_recording_rules
+  record: sli:velero_hcp_backup:completed_outcomes:rate5m
+  occurrence: 1
+  input: |
+    (
+      sum by (cluster) (
+        max without (prometheus_replica) (
+          rate(velero_hcp_backup_success_total{schedule=~".+-(6-hourly|daily|weekly)"}[5m])
+        )
+      )
+      or
+      0 * sum by (cluster) (
+        max without (prometheus_replica) (
+          rate(velero_hcp_backup_attempt_total{schedule=~".+-(6-hourly|daily|weekly)"}[5m])
+        )
+      )
+    )
+    +
+    errors:velero_hcp_backup:failed_outcomes:rate5m
+  uses:
+    - errors:velero_hcp_backup:failed_outcomes:rate5m
+    - velero_hcp_backup_attempt_total
+    - velero_hcp_backup_success_total
+- source: observability/recording-rules/backup-slo-recordingRule.yaml
+  group: arohcp_backup_slo_recording_rules
+  record: sli:velero_hcp_backup:completed_outcomes:sum30d
+  occurrence: 1
+  input: |
+    sum_over_time(
+      (
+        max without (prometheus_replica) (
+          sli:velero_hcp_backup:completed_outcomes:rate5m
+        )
+      )[30d:1m]
+    )
+  uses:
+    - sli:velero_hcp_backup:completed_outcomes:rate5m
 - source: observability/recording-rules/certificate-rotation-slo-recordingRule.yaml
   group: arohcp_certificate_rotation_slo_recording_rules
   record: certificate:keyvault_certificate:collector_fresh
