@@ -34,7 +34,7 @@ func registerOrphanedBillingCleanupController() controllerconfig.ControllerRegis
 
 func instantiateOrphanedBillingCleanupController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
 	_, clusterLister := controllerContext.BackendInformers.Clusters()
-	_, billingLister := controllerContext.BackendInformers.BillingDocs()
+	_, billingLister := controllerContext.BackendInformers.BillingRecords()
 	return NewOrphanedBillingCleanupController(controllerContext.Clock, controllerContext.BillingDBClient, clusterLister, billingLister), nil
 }
 
@@ -47,7 +47,7 @@ func registerCreateBillingDocController() controllerconfig.ControllerRegistratio
 
 func instantiateCreateBillingDocController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
 	_, clusterLister := controllerContext.BackendInformers.Clusters()
-	_, billingLister := controllerContext.BackendInformers.BillingDocs()
+	_, billingLister := controllerContext.BackendInformers.BillingRecords()
 	controller := controllerutils.NewClusterWatchingController(
 		CreateBillingDocControllerName, controllerContext.ResourcesDBClient, controllerContext.BackendInformers, controllerContext.UnionKubeApplierInformers, 60*time.Second,
 		NewCreateBillingDocController(controllerContext.Clock, controllerContext.AzureLocation, controllerContext.ResourcesDBClient, controllerContext.BillingDBClient, clusterLister, billingLister))
@@ -66,7 +66,7 @@ func registerReconcileBillingManagedResourceGroupController() controllerconfig.C
 
 func instantiateReconcileBillingManagedResourceGroupController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
 	_, clusterLister := controllerContext.BackendInformers.Clusters()
-	billingInformer, billingLister := controllerContext.BackendInformers.BillingDocs()
+	billingInformer, billingLister := controllerContext.BackendInformers.BillingRecords()
 	controller := controllerutils.NewClusterWatchingController(
 		ReconcileBillingManagedResourceGroupControllerName, controllerContext.ResourcesDBClient, controllerContext.BackendInformers, nil, time.Hour,
 		newReconcileBillingManagedResourceGroupSyncer(controllerContext.BillingDBClient, clusterLister, billingLister))

@@ -26,6 +26,7 @@ import (
 
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/coreapihelpers"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/billingcosmosstorage"
@@ -58,8 +59,8 @@ type billingResourceEnqueuer interface {
 }
 
 func watchBillingManagedResourceGroup(queue billingResourceEnqueuer, billingInformer controllerutils.Notifier) error {
-	// Billing documents carry the owning cluster's ARM ID rather than implementing
-	// CosmosPersistable, which the generic Cosmos event handler requires.
+	// The generic Cosmos event handler enqueues an object's own resource ID, but
+	// a billing record must enqueue the cluster it bills: its ClusterResourceID.
 	logger := utils.DefaultLogger().WithValues(utils.LogValues{}.AddControllerName(ReconcileBillingManagedResourceGroupControllerName)...)
 	_, err := billingInformer.AddEventHandlerWithOptions(cache.ResourceEventHandlerFuncs{
 		AddFunc: func(obj any) {
@@ -76,8 +77,8 @@ func watchBillingManagedResourceGroup(queue billingResourceEnqueuer, billingInfo
 }
 
 func enqueueBillingManagedResourceGroup(queue billingResourceEnqueuer, obj any) {
-	doc := obj.(*billingcosmosstorage.BillingDocument)
-	queue.EnqueueResourceIDAddWithMaxDepth(doc.ResourceID, true, 0)
+	record := obj.(*billingapi.BillingRecord)
+	queue.EnqueueResourceIDAddWithMaxDepth(record.ClusterResourceID, true, 0)
 }
 
 func (c *reconcileBillingManagedResourceGroup) needsWork(cluster *coreapi.Cluster) bool {
@@ -111,7 +112,7 @@ func (c *reconcileBillingManagedResourceGroup) SyncOnce(ctx context.Context, key
 			"event", "billing_metadata_inconsistency", "reason", "ClusterIdentityMismatch")
 		return nil
 	}
-	doc, err := c.billingLister.GetByID(ctx, billingDocumentID)
+	record, err := c.billingLister.GetByID(ctx, billingDocumentID)
 	if cosmosstorageutils.IsNotFoundError(err) {
 		// The billing informer will enqueue the cluster when the linked record appears.
 		return nil
@@ -119,11 +120,11 @@ func (c *reconcileBillingManagedResourceGroup) SyncOnce(ctx context.Context, key
 	if err != nil {
 		return utils.TrackError(err)
 	}
-	if doc.DeletionTime != nil {
+	if record.DeletionTime != nil {
 		return nil
 	}
-	clusterResourceIDMatches := doc.ResourceID != nil &&
-		strings.EqualFold(doc.ResourceID.String(), cluster.ID.String())
+	clusterResourceIDMatches := record.ClusterResourceID != nil &&
+		strings.EqualFold(record.ClusterResourceID.String(), cluster.ID.String())
 	if !clusterResourceIDMatches {
 		logger.Info("billing document does not match cluster resource",
 			"event", "billing_metadata_inconsistency",
@@ -140,17 +141,18 @@ func (c *reconcileBillingManagedResourceGroup) SyncOnce(ctx context.Context, key
 		logger.Error(configurationErr,
 			"Billing service will not be able to bill this cluster with an empty managed resource group until the cluster configuration is corrected",
 			"event", "billing_metadata_inconsistency", "reason", "MissingManagedResourceGroup",
-			"managedResourceGroup", doc.ManagedResourceGroup)
+			"managedResourceGroup", record.ManagedResourceGroup)
 	}
 	// Compare the stored representation so noncanonical values are repaired too.
-	if doc.ManagedResourceGroup == desired {
+	if record.ManagedResourceGroup == desired {
 		return configurationErr
 	}
-	patch := billingcosmosstorage.NewActiveBillingManagedResourceGroupPatch(desired)
-	previous := doc.ManagedResourceGroup
+	var patch billingcosmosstorage.BillingRecordPatch
+	patch.SetManagedResourceGroup(desired)
+	previous := record.ManagedResourceGroup
 	// The configured managed RG is immutable for this cluster UID. Updating only
 	// that field preserves billing watermarks; the condition rejects closed records.
-	patchErr := c.billingDBClient.BillingDocs(cluster.ID.SubscriptionID).PatchByID(ctx, doc.ID, patch)
+	patchErr := c.billingDBClient.BillingRecords(cluster.ID.SubscriptionID).Patch(ctx, record.ResourceID.Name, patch)
 	if cosmosstorageutils.IsNotFoundError(patchErr) {
 		return configurationErr
 	}

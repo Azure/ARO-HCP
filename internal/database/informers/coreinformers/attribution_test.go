@@ -26,8 +26,8 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/data/azcosmos"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
-	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/billingcosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/internal/database/informers/informerutils"
 	"github.com/Azure/ARO-HCP/internal/utils"
@@ -136,7 +136,7 @@ func TestOperationInformerAttribution(t *testing.T) {
 func TestNonChangeFeedInformerAttribution(t *testing.T) {
 	t.Run("BillingDocs", func(t *testing.T) {
 		t.Parallel()
-		checkInformerWiresAttribution(t, "BillingDocs", func(lister cosmosstorageutils.GlobalLister[billingcosmosstorage.BillingDocument], _ cosmosstorageutils.ChangeFeedClient) cache.SharedIndexInformer {
+		checkInformerWiresAttribution(t, "BillingDocs", func(lister cosmosstorageutils.GlobalLister[billingapi.BillingRecord], _ cosmosstorageutils.ChangeFeedClient) cache.SharedIndexInformer {
 			return NewBillingInformerWithRelistDuration(lister, time.Hour)
 		})
 	})
