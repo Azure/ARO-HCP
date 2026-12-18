@@ -29,13 +29,12 @@ Red Hat tenant bots that run the E2E and cleanup jobs for their environment, and
 [E2E Subscription Onboarding](e2e-subscription-onboarding.md) covers the
 subscription fields added to each one. The `aro-hcp-red-hat-tenant` group backs
 the expired app-registration cleanup and authenticates as the same application
-as `aro-hcp-dev`. The two groups below are the exception worth naming, because
-they hold the same application in the Microsoft Test Test tenant:
+as `aro-hcp-dev`. The group below is the exception worth naming, because it
+holds the application in the Microsoft Test Test tenant:
 
 | Group | Fields | Used by |
 | :---- | :----- | :------ |
-| `aro-hcp-prod` | `client-id`, `client-secret`, `tenant`, `customer-shard0-subscription-id`, `customer-shard0-subscription-name`, plus the transitional `subscription-id` and `subscription-name` | Jobs with `VAULT_SECRET_PROFILE=prod`: the PROD E2E and CAPZ jobs and the PROD cleanup periodics |
-| `aro-hcp-msft-test-tenant` | `client-id`, `client-secret`, `tenant` | The expired app-registration cleanup in the Test Test tenant. It holds the same application as `aro-hcp-prod`; once that cleanup reads `aro-hcp-prod` the group is deleted |
+| `aro-hcp-prod` | `client-id`, `client-secret`, `tenant`, `customer-shard0-subscription-id`, `customer-shard0-subscription-name` | Jobs with `VAULT_SECRET_PROFILE=prod`: the PROD E2E and CAPZ jobs and the PROD cleanup periodics |
 
 The secret store cannot be read back: `sm describe` shows a secret's metadata
 only, never its value. See
@@ -110,18 +109,6 @@ acquisition fails otherwise.
   the `infra-*-subscription-id` and `customer-*-subscription-id` patterns. CI
   cleanup does this deliberately; other steps should name their scope.
 
-The following fields are transitional and are not part of the supported
-contract. Do not add consumers for them, and do not recreate them:
-
-- `subscription-id`
-- `subscription-name`
-- `infra-subscription-id`
-- `kusto-subscription-name`
-
-Their remaining readers are the `openshift/release` steps that have not been
-migrated yet; the migration is tracked under ARO-27235. Once those steps read
-purpose-qualified fields, the transitional fields are deleted from the profiles.
-
 ## Rotation
 
 Rotation replaces the **value** of `client-secret` and nothing else. It must not
@@ -141,13 +128,11 @@ interchangeable:
 | `prod-rh` | Red Hat tenant | OpenShift Release Bot - Prod | [Rotate CI bot credentials](../sops/rotate-ci-bot-credentials.md) |
 | `red-hat-tenant` | Red Hat tenant | OpenShift Release Bot (the same application as `dev`) | [Rotate CI bot credentials](../sops/rotate-ci-bot-credentials.md), published to both groups |
 | `prod` | Microsoft Test Test tenant | OpenShift Release Bot MSFT Test | [Rotating the CI Client Secret](../sops/test-test-tenant-access.md#rotating-the-ci-client-secret) |
-| `msft-test-tenant` | Microsoft Test Test tenant | OpenShift Release Bot MSFT Test (the same application as `prod`) | [Rotating the CI Client Secret](../sops/test-test-tenant-access.md#rotating-the-ci-client-secret), published to both groups |
 
-Two application names appear twice because one application backs two profiles:
-the Red Hat tenant bot behind `dev` also backs `red-hat-tenant`, and the Test
-Test tenant app behind `prod` also backs `msft-test-tenant`. Rotating one of
-those applications means publishing the new value to both of its groups in the
-same operation, so the application keeps a single live credential.
+One application backs two profiles: the Red Hat tenant bot behind `dev` also
+backs `red-hat-tenant`. Rotating it means publishing the new value to both of
+its groups in the same operation, so the application keeps a single live
+credential.
 
 In both cases the new value reaches CI through the secret store, not through the
 step definitions: a rotated secret is published into the group's `client-secret`
@@ -161,4 +146,4 @@ Follow [E2E Subscription Onboarding](e2e-subscription-onboarding.md) for an
 ARO-HCP-managed subscription, and
 [External Subscription Management](external-subscription-management.md) for a
 subscription owned by another team. Both procedures add the shard pair to the
-profile; neither involves adding a transitional field.
+profile.

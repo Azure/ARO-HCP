@@ -33,8 +33,7 @@ VAULT_URL="https://${VAULT_NAME}.vault.azure.net"
 
 Not covered here:
 
-- The Microsoft **Test Test tenant** identity behind the `prod` and
-  `msft-test-tenant` profiles. That application belongs to a tenant this
+- The Microsoft **Test Test tenant** identity behind the `prod` profile. That application belongs to a tenant this
   repository has no pipeline for; follow
   [Rotating the CI Client Secret](test-test-tenant-access.md#rotating-the-ci-client-secret).
 - Mock identity **certificates** (shared and per-slot), which follow

@@ -125,13 +125,11 @@ up expired app registrations in this tenant.
 | GSM group | `VAULT_SECRET_PROFILE` | Used by |
 |-----------|------------------------|---------|
 | `aro-hcp-prod` | `prod` | `prod-e2e-parallel`, `production` (CAPZ), `delete-expired-prod-resource-groups` (hourly) |
-| `aro-hcp-msft-test-tenant` | `msft-test-tenant` | `delete-expired-msft-test-tenant-app-registrations` (hourly) |
 
 Other profiles (`dev`, `int-rh`, `stg-rh`, `prod-rh`, `red-hat-tenant`) use the
 Red Hat tenant bots and are not covered by this SOP; their rotation is
 [Rotating CI Bot Credentials](rotate-ci-bot-credentials.md). The full
-profile-to-application mapping, including the two profiles that share an
-application, is in the
+profile-to-application mapping is in the
 [cluster profile secret contract](../ci/cluster-profile-secret-contract.md#rotation).
 GSM values cannot be read back; `sm describe` shows a secret's metadata only.
 
@@ -143,10 +141,10 @@ machine with the access it needs: **Azure** = `az` logged in to this tenant
 [Secret Manager CLI](https://docs.ci.openshift.org/architecture/cli-secret-manager/) after `sm login`, with access to the
 `hcm-aro` collection. Rotate before the current secret expires; check its expiry with step 2.
 
-1. **GSM**: confirm you can update both groups. Stop here if a line is missing, before any secret is created:
+1. **GSM**: confirm you can update the group. Stop here if the line is missing, before any secret is created:
 
    ```bash
-   sm list -c hcm-aro | grep -E '^(aro-hcp-prod|aro-hcp-msft-test-tenant)/client-secret'
+   sm list -c hcm-aro | grep -E '^aro-hcp-prod/client-secret'
    ```
 
 2. **Azure**: note the current secrets (their key IDs are deleted in step 6):
@@ -176,17 +174,15 @@ machine with the access it needs: **Azure** = `az` logged in to this tenant
    # only if the hash matches step 3:
    F=$(mktemp "${HOME}/.release-bot-secret.XXXXXX") && printf '%s' "${S}" > "${F}" && unset S \
      && sm update -c hcm-aro aro-hcp-prod/client-secret --from-file="${F}" \
-     && sm update -c hcm-aro aro-hcp-msft-test-tenant/client-secret --from-file="${F}" \
-     && echo "PUBLISHED to both groups"
+     && echo "PUBLISHED"
    rm -f "${F}"
    ```
 
-   Continue only if `PUBLISHED to both groups` is printed. Otherwise fix the error and run step 4 again with the same
-   secret; do not go on to step 6 while a group may still hold the old secret.
+   Continue only if `PUBLISHED` is printed. Otherwise fix the error and run step 4 again with the same
+   secret; do not go on to step 6 while the group may still hold the old secret.
 
 5. **Verify**: new CI jobs use the new secret immediately. Before step 6, wait for a run that started after step 4
-   to pass for each group: `delete-expired-msft-test-tenant-app-registrations` (hourly, `aro-hcp-msft-test-tenant`)
-   and one job with the `prod` profile, for example `delete-expired-prod-resource-groups` (hourly, `aro-hcp-prod`).
+   to pass: one job with the `prod` profile, for example `delete-expired-prod-resource-groups` (hourly, `aro-hcp-prod`).
 
 6. **Azure**: wait until every CI run that started before step 4 has finished (for example 24 hours), because a
    running job keeps requesting tokens with the secret it loaded at start. Then delete the previous secrets noted in
@@ -227,9 +223,9 @@ az ad app permission admin-consent --id "${APP_ID}"
 ```
 
 Then follow [Rotating the CI Client Secret](#rotating-the-ci-client-secret). The app ID is new, so in step 4 also
-update the `client-id` and `tenant` fields of both groups:
-`sm update -c hcm-aro <group>/client-id --from-literal=<app-id>` and
-`sm update -c hcm-aro <group>/tenant --from-literal=93b21e64-4824-439a-b893-46c9b2a51082`.
+update the `client-id` and `tenant` fields of the group:
+`sm update -c hcm-aro aro-hcp-prod/client-id --from-literal=<app-id>` and
+`sm update -c hcm-aro aro-hcp-prod/tenant --from-literal=93b21e64-4824-439a-b893-46c9b2a51082`.
 
 
 ## Common Tasks
