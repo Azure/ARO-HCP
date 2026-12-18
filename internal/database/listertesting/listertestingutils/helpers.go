@@ -70,6 +70,32 @@ func UnderNodePool(
 	return false
 }
 
+// UnderExternalAuth reports whether desireID is nested under the given ExternalAuth.
+// Desires without an ExternalAuth ancestor (cluster- or node-pool-scoped) return false.
+func UnderExternalAuth(
+	desireID *azcorearm.ResourceID,
+	subscriptionID, resourceGroupName, clusterName, externalAuthName string,
+) bool {
+	if desireID == nil {
+		return false
+	}
+	for cur := desireID; cur != nil; cur = cur.Parent {
+		if !strings.EqualFold(cur.ResourceType.Namespace, coreapi.ProviderNamespace) ||
+			!strings.EqualFold(cur.ResourceType.Type, coreapi.ExternalAuthResourceType.Type) {
+			continue
+		}
+		// cur is the ExternalAuth ancestor; cur.Parent should be the cluster.
+		if cur.Parent == nil {
+			return false
+		}
+		return strings.EqualFold(cur.SubscriptionID, subscriptionID) &&
+			strings.EqualFold(cur.ResourceGroupName, resourceGroupName) &&
+			strings.EqualFold(cur.Parent.Name, clusterName) &&
+			strings.EqualFold(cur.Name, externalAuthName)
+	}
+	return false
+}
+
 // ResourceIDOf returns the ResourceID of a *Desire-shaped object via its embedded
 // coreapi.CosmosMetadata. Used by the slice-backed listers.
 func ResourceIDOf(desire any) *azcorearm.ResourceID {

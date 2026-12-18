@@ -92,3 +92,9 @@ func ClusterIndexKey(subscriptionID, resourceGroupName, clusterName string) stri
 func NodePoolIndexKey(subscriptionID, resourceGroupName, clusterName, nodePoolName string) string {
 	return strings.ToLower(coreapihelpers.ToNodePoolResourceIDString(subscriptionID, resourceGroupName, clusterName, nodePoolName))
 }
+
+// ExternalAuthIndexKey returns the canonical (lower-cased) ByExternalAuth index
+// key for an ExternalAuth identified by its containing cluster plus its own name.
+func ExternalAuthIndexKey(subscriptionID, resourceGroupName, clusterName, externalAuthName string) string {
+	return strings.ToLower(coreapihelpers.ToExternalAuthResourceIDString(subscriptionID, resourceGroupName, clusterName, externalAuthName))
+}

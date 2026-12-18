@@ -103,7 +103,7 @@ func instantiateOperationExternalAuthDeleteController(controllerContext controll
 func registerExternalAuthDegradedAggregatorController() controllerconfig.ControllerRegistration {
 	return controllerconfig.ControllerRegistration{
 		Workers:     20,
-		Instantiate: controllerconfig.WithCacheSyncs(instantiateExternalAuthDegradedAggregatorController, false),
+		Instantiate: controllerconfig.WithCacheSyncs(instantiateExternalAuthDegradedAggregatorController, true),
 	}
 }
 
@@ -115,6 +115,7 @@ func instantiateExternalAuthDegradedAggregatorController(controllerContext contr
 		externalAuthLister,
 		controllerLister,
 		controllerContext.BackendInformers,
+		controllerContext.UnionKubeApplierInformers,
 		controllerContext.Clock,
 	), nil
 }

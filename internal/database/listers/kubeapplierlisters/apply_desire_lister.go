@@ -69,6 +69,9 @@ type ApplyDesireLister interface {
 
 	// ListForNodePool returns every node-pool-scoped ApplyDesire under the given NodePool.
 	ListForNodePool(ctx context.Context, subscriptionID, resourceGroupName, clusterName, nodePoolName string) ([]*kubeapplierapi.ApplyDesire, error)
+
+	// ListForExternalAuth returns every external-auth-scoped ApplyDesire under the given ExternalAuth.
+	ListForExternalAuth(ctx context.Context, subscriptionID, resourceGroupName, clusterName, externalAuthName string) ([]*kubeapplierapi.ApplyDesire, error)
 }
 
 // applyDesireLister implements ApplyDesireLister backed by a SharedIndexInformer's indexer.
@@ -154,5 +157,13 @@ func (l *applyDesireLister) ListForNodePool(
 ) ([]*kubeapplierapi.ApplyDesire, error) {
 	return listerutils.ListFromIndex[kubeapplierapi.ApplyDesire](
 		l.indexer, ByNodePool, listerutils.NodePoolIndexKey(subscriptionID, resourceGroupName, clusterName, nodePoolName),
+	)
+}
+
+func (l *applyDesireLister) ListForExternalAuth(
+	ctx context.Context, subscriptionID, resourceGroupName, clusterName, externalAuthName string,
+) ([]*kubeapplierapi.ApplyDesire, error) {
+	return listerutils.ListFromIndex[kubeapplierapi.ApplyDesire](
+		l.indexer, ByExternalAuth, listerutils.ExternalAuthIndexKey(subscriptionID, resourceGroupName, clusterName, externalAuthName),
 	)
 }
