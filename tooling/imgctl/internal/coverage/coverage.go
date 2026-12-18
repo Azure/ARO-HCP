@@ -27,24 +27,23 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/config"
+	imageyaml "github.com/Azure/ARO-HCP/tooling/imgctl/internal/yaml"
 )
 
 // Report summarizes the image fields found in the target files.
 type Report struct {
 	// Files is the number of distinct target files that were checked.
 	Files int
-	// Digests is the number of image objects with a digest or sha value.
+	// Digests is the number of nonempty digest and sha fields in image objects.
 	Digests int
 	// Managed is the number of digests written by a component.
 	Managed int
-	// Unmanaged is the number of digests declared in the unmanaged list.
+	// Unmanaged is the number of digest and sha fields covered by the allowlist.
 	Unmanaged int
 }
 
-// Check loads every file referenced by a component target and verifies that
-// each image object with a committed digest or sha value is either written by a
-// target or listed in the unmanaged allowlist. Relative target paths resolve
-// from baseDir, the directory that holds the image-updater configuration.
+// Check checks the coverage of each committed digest or sha in the updater's
+// target files. Like the updater, it resolves relative files from the working directory.
 func Check(cfg *config.Config) (Report, error) {
 	targets, files, err := collectTargets(cfg)
 	if err != nil {
@@ -56,23 +55,28 @@ func Check(cfg *config.Config) (Report, error) {
 		return Report{}, err
 	}
 
-	issues := checkTargets(targets, images)
-	issues = append(issues, checkUnmanaged(cfg.Unmanaged, targets, images)...)
+	managed, issues := checkTargets(targets, images)
+	unmanaged, unmanagedIssues := checkUnmanaged(cfg.Unmanaged, managed, images)
+	issues = append(issues, unmanagedIssues...)
 
 	report := Report{Files: len(files)}
 	for _, file := range files {
-		for _, image := range images[file] {
-			if image.Digest == "" {
-				continue
-			}
-			report.Digests++
-			switch {
-			case targets.hasImage(file, image.Path):
-				report.Managed++
-			case unmanagedContains(cfg.Unmanaged, file, image.Path):
-				report.Unmanaged++
-			default:
-				issues = append(issues, fmt.Errorf("%s: image %s has digest %s but no component targets it and it is not listed as unmanaged", file, image.Path, image.Digest))
+		for node, path := range images[file].paths {
+			for _, field := range digestFields {
+				value := imageyaml.FindPath(node, field)
+				digest := committedValue(value)
+				if digest == "" {
+					continue
+				}
+				report.Digests++
+				switch {
+				case managed[value]:
+					report.Managed++
+				case unmanaged[node]:
+					report.Unmanaged++
+				default:
+					issues = append(issues, fmt.Errorf("%s: image %s has %s %s but no component targets it (field %s.%s) and it is not listed as unmanaged", file, path, field, digest, path, field))
+				}
 			}
 		}
 	}
@@ -80,67 +84,30 @@ func Check(cfg *config.Config) (Report, error) {
 	if len(issues) > 0 {
 		return Report{}, errors.Join(issues...)
 	}
-
 	return report, nil
 }
 
-// image is one registry/repository object found in a target file.
-type image struct {
-	File       string
-	Path       string
-	Digest     string
-	HasDigest  bool
-	DigestText bool
-	HasSHA     bool
-	SHAText    bool
+// imageFile indexes image mappings by node identity so literal keys containing
+// dots cannot collide with nested keys.
+type imageFile struct {
+	root  *yaml.Node
+	paths map[*yaml.Node]string
 }
 
 // target is one file and jsonPath pair a component writes.
 type target struct {
-	File     string
-	JsonPath string
-	Image    string
-	Field    string
+	file      string
+	component string
+	path      string
+	imagePath string
+	field     string
 }
 
-// targetSet indexes targets by file and full jsonPath, plus a separate
-// image-level index used for coverage.
-type targetSet struct {
-	byPath  map[string]map[string]target
-	byImage map[string]map[string]struct{}
-}
+var digestFields = [...]string{"digest", "sha"}
 
-// hasImage reports whether a component writes any field of the image.
-func (t targetSet) hasImage(file, imagePath string) bool {
-	byImage, ok := t.byImage[file]
-	if !ok {
-		return false
-	}
-	_, ok = byImage[imagePath]
-	return ok
-}
-
-// add records a target under its file and full jsonPath, and its image path.
-func (t targetSet) add(file, imagePath string, entry target) {
-	byPath, ok := t.byPath[file]
-	if !ok {
-		byPath = map[string]target{}
-		t.byPath[file] = byPath
-	}
-	byPath[entry.JsonPath] = entry
-
-	byImage, ok := t.byImage[file]
-	if !ok {
-		byImage = map[string]struct{}{}
-		t.byImage[file] = byImage
-	}
-	byImage[imagePath] = struct{}{}
-}
-
-// collectTargets validates the component targets and returns them indexed by
-// file, together with the distinct files that must be loaded.
-func collectTargets(cfg *config.Config) (targetSet, []string, error) {
-	targets := targetSet{byPath: map[string]map[string]target{}, byImage: map[string]map[string]struct{}{}}
+// collectTargets validates the configured paths and collects their distinct files.
+func collectTargets(cfg *config.Config) ([]target, []string, error) {
+	var targets []target
 	fileSet := map[string]struct{}{}
 
 	var issues []error
@@ -163,7 +130,7 @@ func collectTargets(cfg *config.Config) (targetSet, []string, error) {
 
 			file := filepath.Clean(entry.FilePath)
 			fileSet[file] = struct{}{}
-			targets.add(file, imagePath, target{File: file, JsonPath: entry.JsonPath, Image: name, Field: field})
+			targets = append(targets, target{file: file, component: name, path: entry.JsonPath, imagePath: imagePath, field: field})
 		}
 	}
 
@@ -182,7 +149,7 @@ func collectTargets(cfg *config.Config) (targetSet, []string, error) {
 func checkTargetFiles(files map[string]struct{}) []error {
 	var issues []error
 	for file := range files {
-		info, err := os.Stat(resolveFile(file))
+		info, err := os.Stat(file)
 		if err != nil {
 			issues = append(issues, fmt.Errorf("target file %s: %w", file, err))
 			continue
@@ -194,35 +161,22 @@ func checkTargetFiles(files map[string]struct{}) []error {
 	return issues
 }
 
-// resolveFile resolves a target file next to baseDir, preserving absolute paths.
-// resolveFile returns the path the updater opens: absolute paths as-is and
-// relative paths against the working directory.
-func resolveFile(file string) string {
-	return file
-}
-
 // splitTargetPath splits a jsonPath into the image object path and the field it
 // writes.
 func splitTargetPath(jsonPath string) (imagePath, field string, ok bool) {
-	for _, suffix := range []string{".digest", ".sha"} {
-		if !strings.HasSuffix(jsonPath, suffix) {
-			continue
-		}
-		imagePath = strings.TrimSuffix(jsonPath, suffix)
-		if imagePath == "" {
-			return "", "", false
-		}
-		return imagePath, strings.TrimPrefix(suffix, "."), true
+	index := strings.LastIndexByte(jsonPath, '.')
+	if index <= 0 {
+		return "", "", false
 	}
-	return "", "", false
+	field = jsonPath[index+1:]
+	return jsonPath[:index], field, field == "digest" || field == "sha"
 }
 
-// loadImages parses every target file and returns its image objects indexed by
-// file and dotted path.
-func loadImages(files []string) (map[string]map[string]image, error) {
-	images := make(map[string]map[string]image, len(files))
+// loadImages parses each target file once for both discovery and path resolution.
+func loadImages(files []string) (map[string]imageFile, error) {
+	images := make(map[string]imageFile, len(files))
 	for _, file := range files {
-		data, err := os.ReadFile(resolveFile(file))
+		data, err := os.ReadFile(file)
 		if err != nil {
 			return nil, fmt.Errorf("read target file %s: %w", file, err)
 		}
@@ -232,156 +186,137 @@ func loadImages(files []string) (map[string]map[string]image, error) {
 			return nil, fmt.Errorf("parse target file %s: %w", file, err)
 		}
 
-		fileImages := map[string]image{}
-		walkImages(&document, "", file, fileImages)
+		fileImages := imageFile{root: &document, paths: map[*yaml.Node]string{}}
+		walkImages(&fileImages, &document, nil)
 		images[file] = fileImages
 	}
 
 	return images, nil
 }
 
-// walkImages records every mapping that carries a registry and a repository.
-func walkImages(node *yaml.Node, path, file string, images map[string]image) {
+// walkImages records image mappings without flattening literal keys for lookup.
+func walkImages(file *imageFile, node *yaml.Node, path []string) {
 	switch node.Kind {
 	case yaml.DocumentNode:
 		for _, child := range node.Content {
-			walkImages(child, path, file, images)
+			walkImages(file, child, path)
 		}
 	case yaml.MappingNode:
-		if isImageNode(node) {
-			digest, digestText, hasDigest := scalarValue(node, "digest")
-			sha, shaText, hasSHA := scalarValue(node, "sha")
-			if digest == "" {
-				digest = sha
-			}
-			images[path] = image{
-				File:       file,
-				Path:       path,
-				Digest:     digest,
-				HasDigest:  hasDigest,
-				DigestText: digestText,
-				HasSHA:     hasSHA,
-				SHAText:    shaText,
-			}
+		if isImageNode(node) && inheritsImageShape(file.root, path) {
+			file.paths[node] = strings.Join(path, ".")
 			return
 		}
 		for index := 0; index+1 < len(node.Content); index += 2 {
-			walkImages(node.Content[index+1], joinPath(path, node.Content[index].Value), file, images)
+			walkImages(file, node.Content[index+1], append(path, node.Content[index].Value))
 		}
 	case yaml.SequenceNode:
 		for index, child := range node.Content {
-			walkImages(child, fmt.Sprintf("%s[%d]", path, index), file, images)
+			walkImages(file, child, append(path, fmt.Sprintf("[%d]", index)))
 		}
 	}
 }
 
-// imageKeys are the only keys a container image mapping carries.
-var imageKeys = map[string]struct{}{
-	"registry":   {},
-	"repository": {},
-	"digest":     {},
-	"sha":        {},
-	"tag":        {},
+// isImageNode recognizes full image references and partial image overrides.
+func isImageNode(node *yaml.Node) bool {
+	return hasOnlyImageKeys(node) && (imageyaml.FindPath(node, "repository") != nil ||
+		imageyaml.FindPath(node, "digest") != nil || imageyaml.FindPath(node, "sha") != nil)
 }
 
-// isImageNode reports whether a mapping is an image reference. A full image
-// carries a repository with a digest or sha, and every image shape in the
-// schema is limited to the image keys. A partial override carries only a digest
-// or sha, inheriting the rest from a broader layer.
-func isImageNode(node *yaml.Node) bool {
-	hasReference := false
+// hasOnlyImageKeys reports whether a mapping contains only image properties.
+// A missing or non-mapping layer contributes no properties to the image mapping.
+func hasOnlyImageKeys(node *yaml.Node) bool {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return true
+	}
 	for index := 0; index+1 < len(node.Content); index += 2 {
-		key := node.Content[index].Value
-		if _, ok := imageKeys[key]; !ok {
+		switch node.Content[index].Value {
+		case "registry", "repository", "digest", "sha", "tag":
+		default:
 			return false
 		}
-		if key == "repository" || key == "digest" || key == "sha" {
-			hasReference = true
-		}
 	}
-	return hasReference
+	return true
 }
 
-// scalarValue returns a field's text when it is a non-empty scalar, and whether
-// the field exists and is scalar.
-func scalarValue(node *yaml.Node, key string) (value string, text, exists bool) {
-	found, ok := mappingValue(node, key)
-	if !ok {
-		return "", false, false
+// inheritsImageShape rejects overrides of non-image mappings: inherited keys
+// survive the layer merge even if an override only sets digest or sha.
+func inheritsImageShape(root *yaml.Node, path []string) bool {
+	if len(path) < 4 || path[0] != "clouds" {
+		return true
 	}
-	if found.Kind != yaml.ScalarNode {
-		return "", false, true
-	}
-	trimmed := strings.TrimSpace(found.Value)
-	if trimmed == "" {
-		return "", true, true
-	}
-	return trimmed, true, true
-}
 
-// mappingValue returns the value stored under a mapping key.
-func mappingValue(node *yaml.Node, key string) (*yaml.Node, bool) {
-	for index := 0; index+1 < len(node.Content); index += 2 {
-		if node.Content[index].Value == key {
-			return node.Content[index+1], true
-		}
-	}
-	return nil, false
-}
-
-// joinPath appends a mapping key to a dotted path.
-func joinPath(parent, key string) string {
-	if parent == "" {
-		return key
-	}
-	return parent + "." + key
-}
-
-// checkTargets verifies that each target points at an existing, scalar digest
-// or sha field of an image object.
-func checkTargets(targets targetSet, images map[string]map[string]image) []error {
-	var issues []error
-	for file, byPath := range targets.byPath {
-		for _, entry := range byPath {
-			imagePath, _, _ := splitTargetPath(entry.JsonPath)
-			found, ok := images[file][imagePath]
-			if !ok {
-				issues = append(issues, fmt.Errorf("component %q: target %s:%s does not point at an image object", entry.Image, file, imagePath))
-				continue
-			}
-			if !found.hasText(entry.Field) {
-				issues = append(issues, fmt.Errorf("component %q: target %s must be a scalar %s field", entry.Image, entry.JsonPath, entry.Field))
-			}
-		}
-	}
-	return issues
-}
-
-// hasText reports whether the image carries a scalar digest or sha field.
-func (i image) hasText(field string) bool {
-	switch field {
-	case "digest":
-		return i.HasDigest && i.DigestText
-	case "sha":
-		return i.HasSHA && i.SHAText
+	var start int
+	switch {
+	case path[2] == "defaults":
+		start = 3
+	case len(path) > 5 && path[2] == "environments" && path[4] == "defaults":
+		start = 5
+	case len(path) > 6 && path[2] == "environments" && path[4] == "regions":
+		start = 6
 	default:
+		return true
+	}
+
+	suffix := path[start:]
+	if !hasOnlyImageKeys(imageyaml.FindPath(imageyaml.FindPath(root, "defaults"), suffix...)) {
 		return false
 	}
+	if start >= 5 && !hasOnlyImageKeys(imageyaml.FindPath(imageyaml.FindPath(root, "clouds", path[1], "defaults"), suffix...)) {
+		return false
+	}
+	return start != 6 || hasOnlyImageKeys(imageyaml.FindPath(imageyaml.FindPath(root, "clouds", path[1], "environments", path[3], "defaults"), suffix...))
 }
 
-// checkUnmanaged validates the unmanaged allowlist entries.
-func checkUnmanaged(entries []config.UnmanagedImage, targets targetSet, images map[string]map[string]image) []error {
+// committedValue returns the text of a populated scalar digest or sha field.
+func committedValue(node *yaml.Node) string {
+	if node == nil || node.Kind != yaml.ScalarNode || node.Tag == "!!null" {
+		return ""
+	}
+	return strings.TrimSpace(node.Value)
+}
+
+// checkTargets resolves each target exactly as the editor does and records the
+// specific scalar that the updater writes.
+func checkTargets(targets []target, images map[string]imageFile) (map[*yaml.Node]bool, []error) {
+	managed := map[*yaml.Node]bool{}
 	var issues []error
-	seen := map[string]struct{}{}
+	for _, entry := range targets {
+		file := images[entry.file]
+		parent := imageyaml.FindPath(file.root, strings.Split(entry.imagePath, ".")...)
+		if _, ok := file.paths[parent]; !ok {
+			issues = append(issues, fmt.Errorf("component %q: target %s:%s does not point at an image object", entry.component, entry.file, entry.imagePath))
+			continue
+		}
+		field := imageyaml.FindPath(parent, entry.field)
+		if field == nil || field.Kind != yaml.ScalarNode {
+			issues = append(issues, fmt.Errorf("component %q: target %s must be a scalar %s field", entry.component, entry.path, entry.field))
+			continue
+		}
+		managed[field] = true
+	}
+	return managed, issues
+}
+
+// checkUnmanaged verifies that each exception names an image with populated
+// fields and does not overlap a component target.
+func checkUnmanaged(entries []config.UnmanagedImage, managed map[*yaml.Node]bool, images map[string]imageFile) (map[*yaml.Node]bool, []error) {
+	var issues []error
+	seen := map[string]bool{}
+	unmanaged := map[*yaml.Node]bool{}
 	for _, entry := range entries {
 		file := filepath.Clean(entry.File)
 		key := file + ":" + entry.Path
-		if _, duplicate := seen[key]; duplicate {
+		if seen[key] {
 			issues = append(issues, fmt.Errorf("unmanaged entry %s is listed more than once", key))
 			continue
 		}
-		seen[key] = struct{}{}
+		seen[key] = true
 
+		index := images[file]
+		parent := imageyaml.FindPath(index.root, strings.Split(entry.Path, ".")...)
+		_, isImage := index.paths[parent]
+		digest := imageyaml.FindPath(parent, "digest")
+		sha := imageyaml.FindPath(parent, "sha")
 		switch {
 		case entry.File == "":
 			issues = append(issues, fmt.Errorf("unmanaged entry %s has no file", entry.Path))
@@ -389,23 +324,17 @@ func checkUnmanaged(entries []config.UnmanagedImage, targets targetSet, images m
 			issues = append(issues, fmt.Errorf("unmanaged entry %s has no path", entry.File))
 		case strings.TrimSpace(entry.Reason) == "":
 			issues = append(issues, fmt.Errorf("unmanaged entry %s has no reason", key))
-		case targets.hasImage(file, entry.Path):
-			issues = append(issues, fmt.Errorf("unmanaged entry %s is also targeted by a component", key))
-		case images[file][entry.Path].File == "":
+		case !isImage:
 			issues = append(issues, fmt.Errorf("unmanaged entry %s does not point at an image object", key))
+		case managed[digest] || managed[sha]:
+			issues = append(issues, fmt.Errorf("unmanaged entry %s is also targeted by a component", key))
+		case committedValue(digest) == "" && committedValue(sha) == "":
+			issues = append(issues, fmt.Errorf("unmanaged entry %s has no populated digest or sha", key))
+		default:
+			unmanaged[parent] = true
 		}
 	}
-	return issues
-}
-
-// unmanagedContains reports whether the allowlist covers the image.
-func unmanagedContains(entries []config.UnmanagedImage, file, path string) bool {
-	for _, entry := range entries {
-		if filepath.Clean(entry.File) == file && entry.Path == path {
-			return true
-		}
-	}
-	return false
+	return unmanaged, issues
 }
 
 // sortedComponentNames returns the component names in a stable order.

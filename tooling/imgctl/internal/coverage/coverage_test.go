@@ -102,6 +102,46 @@ func TestCheck(t *testing.T) {
 			wantReport: Report{Files: 1, Digests: 1, Managed: 1},
 		},
 		{
+			name: "sha writer does not cover a populated digest",
+			config: `images:
+  app:
+    group: apps
+    source:
+      image: quay.io/test/app
+    targets:
+    - jsonPath: image.sha
+      filePath: values.yaml
+`,
+			values: `image:
+  registry: quay.io
+  repository: test/app
+  digest: sha256:abc
+  sha: ""
+`,
+			wantErr: "image image has digest sha256:abc but no component targets it",
+		},
+		{
+			name: "both populated fields are counted",
+			config: `images:
+  app:
+    group: apps
+    source:
+      image: quay.io/test/app
+    targets:
+    - jsonPath: image.digest
+      filePath: values.yaml
+    - jsonPath: image.sha
+      filePath: values.yaml
+`,
+			values: `image:
+  registry: quay.io
+  repository: test/app
+  digest: sha256:abc
+  sha: abc123
+`,
+			wantReport: Report{Files: 1, Digests: 2, Managed: 2},
+		},
+		{
 			name: "nested cloud path is covered",
 			config: `images:
   app:
@@ -172,6 +212,33 @@ extra:
   digest: sha256:def
 `,
 			wantReport: Report{Files: 1, Digests: 2, Managed: 1, Unmanaged: 1},
+		},
+		{
+			name: "unmanaged entry for empty digest and sha fails",
+			config: `images:
+  app:
+    group: apps
+    source:
+      image: quay.io/test/app
+    targets:
+    - jsonPath: image.digest
+      filePath: values.yaml
+unmanaged:
+- file: values.yaml
+  path: toolbox
+  reason: "owned by the release flow"
+`,
+			values: `image:
+  registry: quay.io
+  repository: test/app
+  digest: sha256:abc
+toolbox:
+  registry: quay.io
+  repository: test/toolbox
+  digest: ""
+  sha: ""
+`,
+			wantErr: "unmanaged entry values.yaml:toolbox has no populated digest or sha",
 		},
 		{
 			name: "unmanaged entry for a targeted image fails",
@@ -433,6 +500,81 @@ billing:
   digest: placeholder
 `,
 			wantReport: Report{Files: 1, Digests: 1, Managed: 1},
+		},
+		{
+			name: "billing override inherits non-image properties",
+			config: `images:
+  app:
+    group: apps
+    source:
+      image: quay.io/test/app
+    targets:
+    - jsonPath: clouds.dev.defaults.mise.imageV2.digest
+      filePath: values.yaml
+`,
+			values: `defaults:
+  global:
+    billing:
+      rg: billing-rg
+      repository: billing
+      digest: placeholder
+  mise:
+    imageV2:
+      registry: quay.io
+      repository: test/mise
+      digest: ""
+clouds:
+  dev:
+    defaults:
+      global:
+        billing:
+          digest: billing-data
+      mise:
+        imageV2:
+          digest: sha256:abc
+`,
+			wantReport: Report{Files: 1, Digests: 1, Managed: 1},
+		},
+		{
+			name: "literal YAML key cannot satisfy a nested target",
+			config: `images:
+  app:
+    group: apps
+    source:
+      image: quay.io/test/app
+    targets:
+    - jsonPath: app.blue.digest
+      filePath: values.yaml
+`,
+			values: `app.blue:
+  registry: quay.io
+  repository: test/app
+  digest: sha256:abc
+`,
+			wantErr: "target values.yaml:app.blue does not point at an image object",
+		},
+		{
+			name: "nested target does not cover a literal dotted key",
+			config: `images:
+  app:
+    group: apps
+    source:
+      image: quay.io/test/app
+    targets:
+    - jsonPath: app.blue.digest
+      filePath: values.yaml
+`,
+			values: `app:
+  blue:
+    registry: quay.io
+    repository: test/app
+    digest: sha256:abc
+app.blue:
+  registry: quay.io
+  repository: test/extra
+  digest: sha256:def
+`,
+			wantErr: "image app.blue has digest sha256:def but no component targets it",
 		},
 		{
 			name: "every field target of the same image is validated",
