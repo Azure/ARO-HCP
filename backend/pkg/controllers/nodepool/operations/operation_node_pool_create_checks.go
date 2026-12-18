@@ -124,7 +124,6 @@ func (c *nodePoolCreateHypershiftCheck) CalculateOperationStatus(ctx context.Con
 type nodePoolCreateValidationCheck struct {
 	clock                         utilsclock.PassiveClock
 	nodePoolLister                corelisters.NodePoolLister
-	subscriptionLister            corelisters.SubscriptionLister
 	serviceProviderNodePoolLister corelisters.ServiceProviderNodePoolLister
 }
 
@@ -166,11 +165,5 @@ func (c *nodePoolCreateValidationCheck) diskEncryptionSetValidationApplies(ctx c
 	if err != nil {
 		return false, fmt.Errorf("failed to get node pool from cache: %w", err)
 	}
-	subscription, err := c.subscriptionLister.Get(ctx, operation.ExternalID.SubscriptionID)
-	if cosmosstorageutils.IsNotFoundError(err) {
-		subscription = nil
-	} else if err != nil {
-		return false, fmt.Errorf("failed to get subscription from cache: %w", err)
-	}
-	return validationutils.AzureNodePoolDiskEncryptionSetPermissionsValidationApplies(subscription, nodePool), nil
+	return validationutils.AzureNodePoolDiskEncryptionSetPermissionsValidationApplies(nodePool), nil
 }
