@@ -63,6 +63,20 @@ const (
 	CCMLoadBalancerVerifyTimeout    = 10 * time.Minute
 )
 
+// AutoNode (Karpenter) timeouts, shared by the AutoNode specs through their
+// provisioning helpers.
+const (
+	KarpenterCRDsInstalledTimeout  = 5 * time.Minute
+	KarpenterNodeClassReadyTimeout = 5 * time.Minute
+	// KarpenterNodeProvisioningTimeout covers VM creation, initialization,
+	// and registration of a Karpenter-provisioned Azure node.
+	KarpenterNodeProvisioningTimeout = 25 * time.Minute
+	// KarpenterWorkloadRunningTimeout is the per-replica budget for the
+	// workload pods to run on the provisioned nodes.
+	KarpenterWorkloadRunningTimeout = 5 * time.Minute
+	KarpenterDeprovisioningTimeout  = 10 * time.Minute
+)
+
 // API version deployment deadlines (timebombs)
 var V20270201DeploymentDeadline = Must(time.Parse(time.RFC3339, "2027-03-01T00:00:00Z"))
 

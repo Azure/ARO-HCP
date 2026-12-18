@@ -1,0 +1,91 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/name: kube-state-metrics-hcp-cluster
+  name: kube-state-metrics-hcp-cluster
+  namespace: ocm-arohcppers-abc123-xyz
+  ownerReferences:
+  - apiVersion: hypershift.openshift.io/v1beta1
+    kind: HostedControlPlane
+    name: test-hcp
+    uid: uid-123
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kube-state-metrics-hcp-cluster
+  template:
+    metadata:
+      annotations:
+        aro-hcp.azure.com/crs-config-hash: 505301e7a91e41b6d9e85480e5757d8e0d5c7ab142263152802d646c125978fa
+      labels:
+        app.kubernetes.io/name: kube-state-metrics-hcp-cluster
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - args:
+        - --kubeconfig=/opt/k8s/.kube/config
+        - --metric-allowlist=karpenter_nodeclaim_status_condition_transition_time_seconds,karpenter_nodepool_status_condition_transition_time_seconds,karpenter_nodepool_status_nodes,karpenter_openshiftazurenodeclass_status_condition_transition_time_seconds
+        - --custom-resource-state-config-file=/etc/customresourcestate/config.yaml
+        - --custom-resource-state-only
+        image: mcr.microsoft.com/oss/v2/kubernetes/kube-state-metrics@sha256:abc
+        livenessProbe:
+          httpGet:
+            path: /livez
+            port: http-metrics
+          initialDelaySeconds: 5
+          timeoutSeconds: 5
+        name: kube-state-metrics
+        ports:
+        - containerPort: 8080
+          name: http-metrics
+          protocol: TCP
+        - containerPort: 8081
+          name: telemetry
+          protocol: TCP
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: telemetry
+          initialDelaySeconds: 5
+          timeoutSeconds: 5
+        resources:
+          limits:
+            memory: 256Mi
+          requests:
+            cpu: 10m
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+        - mountPath: /opt/k8s/.kube
+          name: kubeconfig
+          readOnly: true
+        - mountPath: /etc/customresourcestate
+          name: crs-config
+          readOnly: true
+      securityContext:
+        fsGroup: 65534
+        runAsGroup: 65534
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+      - name: kubeconfig
+        secret:
+          items:
+          - key: kubeconfig
+            path: config
+          secretName: service-network-admin-kubeconfig
+      - configMap:
+          name: kube-state-metrics-hcp-cluster-crs-config
+        name: crs-config
