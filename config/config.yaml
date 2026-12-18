@@ -1489,8 +1489,14 @@ clouds:
         k8s:
           resources:
             requests:
-              cpu: 260m
+              cpu: 400m
               memory: 224Mi
+      # Kube Events
+      kubeEvents:
+        k8s:
+          resources:
+            requests:
+              cpu: 300m
       # Management Agent
       mgmtAgent:
         k8s:
