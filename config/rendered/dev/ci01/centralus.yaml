@@ -567,7 +567,7 @@ kubeApplier:
       limits:
         memory: unlimited
       requests:
-        cpu: 260m
+        cpu: 400m
         memory: 224Mi
     serviceAccountName: kube-applier
   managedIdentityName: kube-applier
@@ -584,7 +584,7 @@ kubeEvents:
       limits:
         memory: unlimited
       requests:
-        cpu: 200m
+        cpu: 300m
         memory: 512Mi
     serviceAccountName: ke-serviceaccount
 kusto:

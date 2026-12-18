@@ -356,7 +356,7 @@ spec:
             type: RuntimeDefault
         resources:
           requests:
-            cpu: 260m
+            cpu: 400m
             memory: 224Mi
       restartPolicy: Always
       terminationGracePeriodSeconds: 30
