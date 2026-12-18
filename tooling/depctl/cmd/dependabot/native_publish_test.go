@@ -15,8 +15,10 @@
 package dependabot
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,6 +57,43 @@ func TestNativePublishRejectsUnsafeInputsBeforeCredentials(t *testing.T) {
 				t.Fatalf("unsafe request must fail before authentication: output=%q error=%v", output, err)
 			}
 		})
+	}
+}
+
+func TestNativePublishRequiresVerificationOfExactRequest(t *testing.T) {
+	root := t.TempDir()
+	artifact := filepath.Join(root, "agent")
+	if err := os.Mkdir(artifact, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(map[string]any{
+		"source_prs":        []map[string]any{{"number": 42, "head_sha": strings.Repeat("a", 40)}},
+		"expected_base_sha": strings.Repeat("b", 40),
+		"title":             "chore(deps): update TypeSpec",
+		"body":              "Update the TypeSpec SDK.",
+		"patch":             "diff --git a/api/package.json b/api/package.json\n--- a/api/package.json\n+++ b/api/package.json\n@@ -1 +1 @@\n-old\n+new\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(artifact, "native-replacement-request.json"), payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(payload))
+	output := filepath.Join(root, "agent_output.json")
+	envelope := fmt.Sprintf(`{"items":[{"type":"native_replacement","request_sha256":%q}]}`, digest)
+	if err := os.WriteFile(output, []byte(envelope), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, mismatch := range []string{"", strings.Repeat("0", 64)} {
+		options := rawNativePublishOptions{repository: "Azure/ARO-HCP", root: root, outputFile: output, verifiedDigest: mismatch}
+		if _, err := options.Validate(); err == nil || !strings.Contains(err.Error(), "verification for this request") {
+			t.Fatalf("unverified request reached publication: %v", err)
+		}
+	}
+	options := rawNativePublishOptions{repository: "Azure/ARO-HCP", root: root, outputFile: output, verifiedDigest: digest}
+	if _, err := options.Validate(); err != nil {
+		t.Fatalf("verified request rejected: %v", err)
 	}
 }
 

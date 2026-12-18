@@ -24,10 +24,11 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/mod/modfile"
+
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/actions"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
-	"golang.org/x/mod/modfile"
 )
 
 var nativeSDKGo = regexp.MustCompile(`^1\.[0-9]+(?:\.[0-9]+)?$`)

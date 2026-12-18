@@ -269,6 +269,34 @@ safe-outputs:
             mkdir -p "$RUNNER_TEMP/gh-aw/bin"
             make -C tooling/depctl build BINARY="$RUNNER_TEMP/gh-aw/bin/depctl"
             printf 'DEPCTL_BINARY=%s/gh-aw/bin/depctl\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+        - name: Set up Node for the isolated TypeSpec replay
+          uses: actions/setup-node@v7.2.0
+          with:
+            node-version: '24.24.0'
+            package-manager-cache: false
+        - name: Verify the exact replacement request without write credentials
+          id: verify-request
+          run: |
+            set -euo pipefail
+            tools="$RUNNER_TEMP/gh-aw/bin"
+            (cd .bingo && GOWORK=off CGO_ENABLED=0 go build -mod=mod -modfile=gojq.mod -o "$tools/jq" github.com/itchyny/gojq/cmd/gojq)
+            node_root=$(dirname "$(dirname "$(realpath "$(command -v node)")")")
+            log="$RUNNER_TEMP/native-request-verifier.log"
+            if ! digest=$(docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+              --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/repo,readonly" \
+              --mount "type=bind,src=$(dirname "$GH_AW_AGENT_OUTPUT"),dst=/request,readonly" \
+              --mount "type=bind,src=$tools,dst=/tools,readonly" \
+              --mount "type=bind,src=$(go env GOROOT),dst=/go-toolchain,readonly" \
+              --mount "type=bind,src=$node_root,dst=/node,readonly" \
+              --env HOME=/tmp --env GOTOOLCHAIN=local --env GOBIN=/tmp/bin \
+              --env PATH=/tools:/go-toolchain/bin:/node/bin:/usr/bin:/bin \
+              buildpack-deps:noble@sha256:a0d10ee2f90330d0edd3cd4031828cae6c68b40b1b735b015e99481dcf91a2bb \
+              /tools/depctl dependabot native verify-request --repo /repo --output-file /request/agent_output.json 2> "$log"); then
+              sed 's/^/verifier: /' "$log"
+              exit 1
+            fi
+            [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+            printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
         - name: Mint scoped replacement publication token
           id: write-token
           uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
@@ -286,7 +314,8 @@ safe-outputs:
             GH_TOKEN: ${{ steps.write-token.outputs.token }}
             CI_TOKEN: ${{ github.token }}
             REPO: ${{ github.repository }}
-          run: '"$DEPCTL_BINARY" dependabot native publish --repository "$REPO" --repo . --output-file "$GH_AW_AGENT_OUTPUT"'
+            VERIFIED_REQUEST_SHA256: ${{ steps.verify-request.outputs.digest }}
+          run: '"$DEPCTL_BINARY" dependabot native publish --repository "$REPO" --repo . --output-file "$GH_AW_AGENT_OUTPUT" --verified-request-sha256 "$VERIFIED_REQUEST_SHA256"'
     native-action:
       description: Apply one verified native admission, bounded recovery, green release or merged-coverage cleanup
       max: 1
@@ -402,7 +431,7 @@ The checksum-verified pinned compiler is available inside the original checkout 
 - **Go:** discover workspace modules with `go work edit -json`, plus the independently vendored `image-sync/oc-mirror/acrauth` module. Apply the target to all affected module manifests, respecting existing higher requirements and coherent module-family constraints; do not downgrade main or upgrade Go implicitly. The runner owns tidying, synchronization, vendoring, builds, unit tests and repository verification. Do not hand-edit vendor contents or substitute manifest-only validation.
 - **npm:** discover actual consumers from current `package.json`, lockfiles and their Makefiles. Apply only the selected package/target, preserve existing overrides and regenerate each affected lock with `npm install --package-lock-only`. The runner owns installation, formatting, generation and actual consumer checks, not an invented root npm script. Keep required generated spec, model and SDK changes. If a real generated consumer is outside allowed publication scope, leave the family explicitly blocked; never suppress a necessary generated result to pass the guard. The runner excludes generation drift only when the candidate produces exactly the same bytes as an independently generated clean-main baseline.
   For a coordinated TypeSpec family, inspect official `npm view <package>@<target> peerDependencies --json` metadata and align required compiler, HTTP and OpenAPI peers within the same family. A broad range with an old locked peer is not proof of a coherent upgrade. Resolve the peer graph normally and rerun the validator; never use `--force`, `--legacy-peer-deps` or relaxed checks to hide a dependency conflict.
-  Keep validation recipes unchanged. Candidate `api/Makefile` edits require separate manual maintenance and are not permitted in automated dependency replacements. The runner uses `make vendor` to tidy Go modules and regenerate both vendor trees. The finished TypeSpec replacement keeps Go dependency metadata produced by tidy and must pass `verify-vendor`.
+  Keep validation recipes unchanged. Candidate `api/Makefile` edits require separate manual maintenance and are not permitted in automated dependency replacements. TypeSpec attempts run in disposable checkouts. The runner uses `make vendor` to tidy Go modules and regenerate both vendor trees. Before publication, an isolated verifier replays the npm inputs on the pinned base and checks that the request's Go dependency metadata matches the generated files.
 - **GitHub Actions:** resolve the intended official action release to its full immutable commit SHA, preserving all still-live references in that family. Change current workflow sources, not only generated locks. When a source PR references obsolete deleted `.github/workflows/gh-aw-recompile.yml`, find its current `.md` source; never restore the obsolete YAML. The runner regenerates affected workflows with the pinned compiler and checks their YAML consumers. Keep the compiler pinned; its release reconciliation belongs to the separate `gh-aw-recompile` workflow. Preserve action inputs, triggers, permissions and unrelated source.
 
 Inspect the **complete** candidate diff and exclude inventory, scratch files, binaries, logs and other groups. Run the trusted validation runner below instead of assembling validation shell commands. It runs the ecosystem consumers, commits the sandbox candidate before clean-tree checks, runs `make verify-yamlfmt` and `make -C config detect-change`, and constructs a publication request only after every gate passes. Full logs and exit statuses are retained outside the checkout. Nonzero exits, timeouts, unexpected changes and unsupported consumers block request creation. Do not pipe consumers through `head` or `tail`, substitute a green baseline for candidate validation, or emit publication after failed or incomplete checks.

@@ -363,12 +363,15 @@ dependency consumers nor authorizes publication.
 
 ```bash
 depctl dependabot native publish --repository OWNER/REPO --repo PATH \
-  --output-file agent_output.json
+  --output-file agent_output.json --verified-request-sha256 SHA256
 ```
 
 Publishes the replacement prepared by `validate-candidate` and `prepare-request`.
-It verifies the request artifact's digest before reading credentials, then checks
-the current base, exact source PRs, dependency changes and hold history. It applies
+The workflow obtains the digest from `verify-request` in a separate container
+before minting a write credential. The verifier rebuilds TypeSpec Go metadata
+from the pinned base and npm inputs. The publisher checks that digest before
+reading credentials, then checks the current base, exact source PRs, dependency
+changes and hold history. It applies
 the patch in a temporary Git repository and repeats the checks before pushing.
 It never runs candidate code and never force-pushes. A new publication targets
 `native-dependabot-<group>` by default. When that branch is an abandoned
