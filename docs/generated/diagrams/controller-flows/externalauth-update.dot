@@ -10,7 +10,9 @@ digraph externalauth_update {
   failed [label="ARM Update Failed\nexpired pending/error: DeadlineExceeded", fillcolor="#fbe4e4", color="#9b4d4d"];
   op -> failed [label="pending or observation error\nstrictly past persisted deadline"];
   done [label="ARM Update Operation Succeeded", fillcolor="#e4f2e5", color="#4c8053"];
-  external [label="ClusterResources / ApplyDesireController\nparent HostedCluster configuration", fillcolor="#fff0da", color="#b27624"];
+  external [label="ClusterResources publishes ApplyDesire\nApplyDesireController applies manifest"];
+  reads [label="CreateClusterScopedReadDesires\nnondeleting parent + nonnil CS ID\nDNS prefix + observed placement + client"];
+  target [label="Management-cluster HostedCluster", fillcolor="#fff0da", color="#b27624"];
   mirror [label="ReadDesireKubernetesController\nexisting parent HostedCluster read", fillcolor="#e6f0fa", color="#35648a"];
   api -> dispatch [label="desired external-auth configuration"];
   child -> dispatch [label="cached AND live: nondeleting + nonempty ID\nbefore CS GET"];
@@ -22,7 +24,9 @@ digraph externalauth_update {
   op -> done [label="both configurations match,\neven after deadline"];
   manifests [label="Cluster Service parent cluster\nresource manifest endpoint", fillcolor="#fff0da", color="#b27624"];
   manifests -> external [label="parent CS ID + observed placement\nHostedCluster overlay: desired version + base image"];
-  external -> mirror [label="observed HostedCluster spec"];
+  external -> target [label="apply manifest"];
+  reads -> mirror [label="cluster-scoped ReadDesire\nselects watch target"];
+  target -> mirror [label="observe HostedCluster", style=dashed, color="#857456"];
   mirror -> op [label="issuer / clients / claims /\nrules match"];
   op -> op [label="pending: observe again", style=dashed, color="#857456", constraint=false];
 }

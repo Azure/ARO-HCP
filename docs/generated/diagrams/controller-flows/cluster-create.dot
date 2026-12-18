@@ -26,7 +26,7 @@ digraph cluster_create {
   id -> federation [label="pending ID permits credential naming"];
   put -> federation [label="desired operator identities"];
   federation -> create [label="required before adoption / POST\nAND other prerequisites"];
-  ver -> create [label="desired exact version"];
+  ver -> create [label="assigned exact version\nadoption / POST can precede minor acceptance"];
   place -> create [label="Spec.ManagementClusterResourceID"];
   azure -> create [label="mode-specific grant readiness\nAND other common prerequisites"];
   allocation [label="ClusterDNSAllocation\nnondeleting; nil confirmed ID; empty base domain\nexisting CS cluster: defer to adoption", fillcolor="#e6f0fa", color="#35648a"];
@@ -41,7 +41,7 @@ digraph cluster_create {
   sub [label="Cached subscription\nProperties.TenantId present", fillcolor="#e4f2e5", color="#4c8053"];
   sub -> allocation [label="tenant ID for existing-cluster lookup"];
   sub -> create [label="tenant ID for adoption lookup"];
-  monitor [label="OperationClusterCreate\nSee convergence panel for all ten checks"];
+  monitor [label="OperationClusterCreate\ncached nondeleting cluster owns active Create\nSee convergence panel for all ten checks"];
   result [label="ARM operation: Succeeded or Failed", fillcolor="#e4f2e5", color="#4c8053"];
   put -> monitor [label="active create operation + deadline"];
   confirmed [label="Cluster document\nClusterServiceID set, pending ID cleared", fillcolor="#e4f2e5", color="#4c8053"];

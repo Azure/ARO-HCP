@@ -16,7 +16,7 @@ digraph fleet_placement {
   deferred [label="No fit: CapacityAvailable\nUnknown if any eligibility unknown\nFalse otherwise", fillcolor="#e4f2e5", color="#4c8053"];
   create [label="ClusterClusterServiceCreate"];
   operation [label="OperationClusterCreate\nchecks placement before CS ID exists"];
-  failed [label="Placement check at/after deadline: Failed\nFalse → AROHCPCapacityHeavyUse\notherwise → InternalServerError", fillcolor="#e4f2e5", color="#4c8053"];
+  failed [label="Placement check at/after deadline: Failed\nFalse → AROHCPCapacityHeavyUse\notherwise → InternalServerError", fillcolor="#fbe4e4", color="#9b4d4d"];
   ensure -> mirror [label="sharedingress ReadDesire"];
   service -> mirror [label="observed Service content"];
   mirror -> ingress [label="KubeContent"];
@@ -30,7 +30,7 @@ digraph fleet_placement {
   selected -> create [label="selected MC ID; new POST resolves shard"];
   selected -> operation [label="placement check satisfied;\nother checks still required"];
   deferred -> operation [label="unresolved placement"];
-  operation -> failed [label="cached Cluster at/after deadline"];
+  operation -> failed [label="placement unresolved + Cluster cached\n+ persisted deadline reached"];
   deferred -> placement [label="enqueue after 29s", style=dashed, color="#857456", constraint=false];
-  operation -> operation [label="Cluster absent from cache,\nno deadline or before deadline: wait", style=dashed, color="#857456", constraint=false];
+  operation -> operation [label="placement unresolved: wait if Cluster uncached,\ndeadline unset or deadline in future", style=dashed, color="#857456", constraint=false];
 }
