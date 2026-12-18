@@ -180,6 +180,60 @@ func isARMThrottlingError(err error) bool {
 	return errors.As(err, &respErr) && respErr.StatusCode == http.StatusTooManyRequests
 }
 
+// isACRImportSourceUnauthorizedError matches the import LRO failing because the source registry
+// answered ACR's server-side blob copy with 401. The source is anonymous and public, so this is a
+// transient upstream fault (seen in CI in prod/eastasia and int/westus3), not an auth problem on
+// our side. ACR reports it as a 401 on the operation result with "Error copying blobs" in the body.
+func isACRImportSourceUnauthorizedError(err error) bool {
+	var respErr *azcore.ResponseError
+	return errors.As(err, &respErr) &&
+		respErr.StatusCode == http.StatusUnauthorized &&
+		strings.Contains(err.Error(), "Error copying blobs")
+}
+
+// importImageWithRetry re-runs the whole import when the source registry transiently rejects the
+// blob copy. Force mode makes a repeated import safe. Any other error stops the retry immediately.
+// ARM throttling is left to the SDK: its poller keeps polling the same operation on a 429, so
+// throttling cannot start a second import alongside one that is still running.
+func importImageWithRetry(
+	ctx context.Context,
+	client *armcontainerregistry.RegistriesClient,
+	resourceGroupName, acrName string,
+	params armcontainerregistry.ImportImageParameters,
+	timeout, retryInterval time.Duration,
+) {
+	// The deadline must reach the SDK calls: Eventually only checks its own timeout between attempts.
+	importCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	attempt := 0
+	Eventually(func(ctx context.Context) error {
+		attempt++
+		poller, err := client.BeginImportImage(ctx, resourceGroupName, acrName, params, nil)
+		if err != nil {
+			return StopTrying(fmt.Sprintf("failed to start image import into ACR %s", acrName)).Wrap(err)
+		}
+		_, err = poller.PollUntilDone(ctx, nil)
+		if err == nil {
+			if attempt > 1 {
+				GinkgoLogr.Info("ACR image import succeeded after retrying", "acr", acrName, "attempts", attempt)
+			}
+			return nil
+		}
+		if ctx.Err() != nil {
+			return err
+		}
+		if !isACRImportSourceUnauthorizedError(err) {
+			return StopTrying(fmt.Sprintf("image import into ACR %s failed with a non-retryable error", acrName)).Wrap(err)
+		}
+		if attempt == 1 {
+			GinkgoLogr.Info("source registry rejected the ACR import blob copy with 401; retrying", "acr", acrName, "error", err.Error())
+		}
+		return err
+	}).WithContext(importCtx).WithTimeout(timeout).WithPolling(retryInterval).Should(Succeed(),
+		"failed to import image into ACR %s within %s", acrName, timeout)
+}
+
 // grantBuiltInRoleWithRetry retries while the principal is still propagating to the Authorization
 // RP (PrincipalNotFound) or ARM is throttling; any other error stops the retry immediately.
 func grantBuiltInRoleWithRetry(
@@ -454,6 +508,8 @@ var _ = Describe("Customer", func() {
 				// could not see. Generous because waiting here is far cheaper than a ~15m cluster
 				// create that fails on replication lag.
 				roleAssignmentVisibilityTimeout = 5 * time.Minute
+				// observed ~11s (int); generous so a transient source-registry 401 can be retried a few times.
+				acrImportTimeout = 5 * time.Minute
 
 				day1PullNamespace    = "acr-pull-test-day1"
 				day2PullNamespace    = "acr-pull-test-day2"
@@ -529,17 +585,14 @@ var _ = Describe("Customer", func() {
 			GinkgoLogr.Info("created acr", "name", acrName, "login", acrLoginServer)
 
 			By("importing a test image into the ACR")
-			importPoller, err := registriesClient.BeginImportImage(ctx, *resourceGroup.Name, acrName, armcontainerregistry.ImportImageParameters{
+			importImageWithRetry(ctx, registriesClient, *resourceGroup.Name, acrName, armcontainerregistry.ImportImageParameters{
 				Source: &armcontainerregistry.ImportSource{
 					RegistryURI: to.Ptr(acrPullSourceRegistry),
 					SourceImage: to.Ptr(acrPullSourceImage),
 				},
 				TargetTags: []*string{to.Ptr(acrPullTestImageTag)},
 				Mode:       to.Ptr(armcontainerregistry.ImportModeForce),
-			}, nil)
-			Expect(err).NotTo(HaveOccurred(), "failed to start image import into ACR")
-			_, err = importPoller.PollUntilDone(ctx, nil)
-			Expect(err).NotTo(HaveOccurred(), "failed to import image into ACR %s", acrName)
+			}, acrImportTimeout, 30*time.Second)
 			GinkgoLogr.Info("imported source registry image to acr", "source", acrPullSourceRegistry, "image", acrPullSourceImage, "login", acrLoginServer)
 
 			msiClient, err := armmsi.NewUserAssignedIdentitiesClient(subscriptionID, cred, nil)
