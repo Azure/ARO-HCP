@@ -13,7 +13,9 @@ resourceGroups:
     deploymentLevel: ResourceGroup
     outputOnly: true
 - name: kusto
-  resourceGroup: '{{ .kusto.rg }}'
+  # The step's container runs in this resource group, and the script deletes the Kusto
+  # resource group (RESOURCE_GROUP), so run it from the global resource group instead.
+  resourceGroup: '{{ .global.rg }}'
   subscription: '{{ .global.subscription.key }}'
   executionConstraints:
   - clouds:
