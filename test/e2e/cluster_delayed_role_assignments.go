@@ -88,6 +88,9 @@ var _ = Describe("ARO HCP Service", func() {
 					"clusterName":            customerClusterName,
 				}),
 				framework.WithTimeout(10*time.Minute),
+				// Customer infra (NSG, VNet, Key Vault): a transient Azure-internal
+				// error must not fail the spec (ARO-31078).
+				framework.WithResubmitOnAzureInternalError(true),
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to deploy customer infrastructure")
 
@@ -125,6 +128,9 @@ var _ = Describe("ARO HCP Service", func() {
 						"identities": identities,
 					}),
 					framework.WithTimeout(10*time.Minute),
+					// Managed identity deployment: resubmission stays off pending
+					// review of whether retrying it can mask real failures.
+					framework.WithResubmitOnAzureInternalError(false),
 				)
 				Expect(err).NotTo(HaveOccurred(), "failed to deploy identity-only bicep template")
 			}

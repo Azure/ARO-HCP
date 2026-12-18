@@ -270,6 +270,9 @@ func (tc *perItOrDescribeTestContext) DeployManagedIdentities(
 		WithLocation(invocationContext().Location()),
 		WithParameters(parameters),
 		WithTimeout(cfg.timeout),
+		// Managed identity deployment: resubmission stays off pending review
+		// of whether retrying it can mask real failures.
+		WithResubmitOnAzureInternalError(false),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create managed identities: %w", err)
