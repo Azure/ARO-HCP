@@ -38,6 +38,51 @@ The tool will be available on SAW devices similar to how the `oc` utility is acc
 - `hcpctl hcp list` - List available HCP clusters
 - `hcpctl hcp breakglass <cluster-service-id|azure-resource-id>` - Emergency access to HCP cluster
 
+### Diagnostic Snapshots (`snapshot`)
+
+- `hcpctl snapshot from-resource` - Gather a snapshot for a cluster, named by cluster resource ID or by resource group
+- `hcpctl snapshot from-prow-job` - Gather a snapshot for a Prow job run
+- `hcpctl snapshot analyze` - Run LLM-driven root cause analysis over a gathered snapshot
+
+`from-resource` writes a directory of per-resource query results indexed by `manifest.json`. Name the
+cluster either directly or by its resource group:
+
+```bash
+hcpctl snapshot from-resource \
+  --kusto hcp-dev-us-2 --region eastus2 \
+  --cluster-resource-id /subscriptions/<guid>/resourceGroups/<rg>/providers/Microsoft.RedHatOpenshift/hcpOpenShiftClusters/<name> \
+  --start-time 2026-09-24T11:00:00Z --end-time 2026-09-24T14:30:00Z
+
+hcpctl snapshot from-resource \
+  --kusto hcp-dev-us-2 --region eastus2 \
+  --resource-group <rg> \
+  --start-time 2026-09-24T11:00:00Z --end-time 2026-09-24T14:30:00Z
+```
+
+`--subscription <guid>` narrows the resource-group lookup; it is only needed when the same resource
+group name exists in more than one subscription. The two forms are mutually exclusive: a cluster
+resource ID already carries its subscription and resource group.
+
+`--seed` selects how discovery is bootstrapped, and `manifest.json` records which mode ran in
+`seed_mode`:
+
+- `identity` (default) resolves the cluster from Cosmos resource snapshots and gathers its state
+  directly. `cosmosResourceSnapshots` is a change feed, so the resolution and inventory queries scan
+  history up to the window end rather than within the window, collapsing each resource to its latest
+  non-deleted snapshot. An **idle** cluster — one created earlier with no PUT/GET/PATCH in the window
+  — is therefore snapshotted normally. The run is not request-anchored, so the frontend request list
+  and the per-request traces are omitted.
+- `request` queries all ARM requests in the resource group during the window and traces each mutating
+  request through the full system stack. Use it when the request-scoped sections are what you are
+  after. It returns an empty snapshot for a cluster with no ARM control-plane traffic in the window,
+  which is why it is no longer the default.
+
+With `--seed=request`, a `--cluster-resource-id` only supplies the subscription and resource group to
+query; request tracing itself is still resource-group-wide, as it has always been.
+
+Gathered state and log data stay window-scoped in both modes; only the identity resolution and the
+queries that derive prerequisites from the change feed look further back.
+
 ### CI Failure Patterns (`ci failure-patterns`)
 
 Extract CI failure patterns from Kusto and save the inputs for later analysis:
