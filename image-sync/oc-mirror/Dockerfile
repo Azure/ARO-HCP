@@ -40,7 +40,7 @@ RUN --mount=type=cache,target=/go/cache \
     cd acrauth && GOCACHE=/go/cache go build -mod=vendor -o /out/acrauth .
 
 # azurelinux3.0 from Apr 1st 2025
-FROM --platform=linux/amd64 mcr.microsoft.com/azure-cli@sha256:18ec5cf02ba6b46e9858ddff1125baaa1f14ba919f77ebc67c918c891f8df4a2
+FROM --platform=linux/amd64 mcr.microsoft.com/azure-cli@sha256:32a819682322c5479caff119b47bf5d74ee2c745f779220b719046560c37903a
 
 RUN mkdir --mode=777 /workspace; \
     mkdir --mode=777 /config; \
