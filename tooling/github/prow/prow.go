@@ -89,6 +89,10 @@ type HoldRequest struct {
 	Number       int
 	ExpectedHead string
 	Reason       string
+	// ExpectedProposal binds release to an already validated proposal identity and body.
+	ExpectedProposal *github.PullRequest
+	// RequireAllCIGreen also blocks on failed or pending non-required CI, except Tide.
+	RequireAllCIGreen bool
 }
 
 // PipelineDispatchRequest identifies the owned proposal whose second-stage
@@ -234,8 +238,9 @@ func (c *Client) PipelineDispatch(ctx context.Context, request PipelineDispatchR
 }
 
 // ReleaseHold requests cancellation only for proven bot retry-exhaustion holds
-// with trusted label provenance and positive, complete required CI. One fresh
-// snapshot gates the request; publication guards are not compare-and-swap.
+// with trusted label provenance and positive, complete required CI. It validates
+// any additional proposal and CI requirements against the same fresh snapshot.
+// Publication guards are not compare-and-swap.
 func (c *Client) ReleaseHold(ctx context.Context, request HoldRequest) (Result, error) {
 	if err := validateRequest(request.Number, request.ExpectedHead, request.Reason); err != nil {
 		return Result{}, err
@@ -244,13 +249,17 @@ func (c *Client) ReleaseHold(ctx context.Context, request HoldRequest) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
+	if expected := request.ExpectedProposal; expected != nil &&
+		(!samePull(*expected, snapshot.Pull) || expected.Body != snapshot.Pull.Body) {
+		return Result{}, fmt.Errorf("proposal identity or description changed: %w", ErrNotEligible)
+	}
 	if prior, found, err := c.prior(snapshot, "release", request.ExpectedHead); err != nil || found {
 		return prior, err
 	}
 	if !hasHold(snapshot) {
 		return c.noAction(request.Number, request.ExpectedHead, "hold label is absent"), nil
 	}
-	pending, err := c.releaseEligible(snapshot)
+	pending, err := c.releaseEligible(snapshot, request.RequireAllCIGreen)
 	if err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrNotEligible, err)
 	}
