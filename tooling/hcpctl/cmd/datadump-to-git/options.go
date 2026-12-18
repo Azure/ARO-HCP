@@ -208,7 +208,7 @@ func findBackendLogs(dir string) ([]string, error) {
 	return logFiles, err
 }
 
-// extractTarGz extracts a tar.gz file to a directory
+// extractTarGz extracts the backend log files from a tar.gz archive into destDir
 func extractTarGz(tarGzPath, destDir string) error {
 	file, err := os.Open(tarGzPath)
 	if err != nil {
@@ -223,6 +223,14 @@ func extractTarGz(tarGzPath, destDir string) error {
 	defer gzReader.Close()
 
 	tarReader := tar.NewReader(gzReader)
+
+	// Writes go through a root that refuses any name resolving outside destDir,
+	// including through symlinks, so extraction cannot escape the directory.
+	root, err := os.OpenRoot(destDir)
+	if err != nil {
+		return fmt.Errorf("failed to open extraction directory: %w", err)
+	}
+	defer root.Close()
 
 	for {
 		header, err := tarReader.Next()
@@ -247,29 +255,31 @@ func extractTarGz(tarGzPath, destDir string) error {
 			continue
 		}
 
-		// Create target path, sanitizing against path traversal (Zip Slip)
+		// Entry names are joined under the extraction directory, so an absolute
+		// or drive-relative name still lands inside it. A name that resolves
+		// above the directory is a Zip Slip attempt.
 		targetPath := filepath.Join(destDir, filepath.Clean(header.Name))
 		rel, err := filepath.Rel(destDir, targetPath)
-		if err != nil || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".." {
+		if err != nil || !filepath.IsLocal(rel) {
 			return fmt.Errorf("illegal file path in archive: %s", header.Name)
 		}
 
-		// Create parent directories
-		if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
-			return fmt.Errorf("failed to create directory: %w", err)
+		if err := root.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
+			return fmt.Errorf("failed to create directory for %s: %w", header.Name, err)
 		}
 
-		// Create file
-		outFile, err := os.Create(targetPath)
+		outFile, err := root.Create(rel)
 		if err != nil {
-			return fmt.Errorf("failed to create file: %w", err)
+			return fmt.Errorf("failed to create %s: %w", header.Name, err)
 		}
 
 		if _, err := io.Copy(outFile, tarReader); err != nil {
 			outFile.Close()
-			return fmt.Errorf("failed to extract file: %w", err)
+			return fmt.Errorf("failed to extract %s: %w", header.Name, err)
 		}
-		outFile.Close()
+		if err := outFile.Close(); err != nil {
+			return fmt.Errorf("failed to close %s: %w", header.Name, err)
+		}
 	}
 
 	return nil
