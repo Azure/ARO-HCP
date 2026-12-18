@@ -574,11 +574,14 @@ func (f *BackendRootCmdFlags) ToBackendOptions(ctx context.Context, cmd *cobra.C
 	if err != nil {
 		return nil, utils.TrackError(err)
 	}
-	discoveredAccount, err := cosmosAccountDiscoverer.Discover(ctx)
+	cosmosDiscoveryCtx := utils.ContextWithLogger(ctx,
+		utils.LoggerFromContext(ctx).WithValues("arm_call_origin", "cosmos_startup_discovery"),
+	)
+	discoveredAccount, err := cosmosAccountDiscoverer.Discover(cosmosDiscoveryCtx)
 	if err != nil {
 		return nil, utils.TrackError(err)
 	}
-	storageOptions, err := discoverStorageFactoryOptions(ctx, discoveredAccount, storageControllerContext)
+	storageOptions, err := discoverStorageFactoryOptions(cosmosDiscoveryCtx, discoveredAccount, storageControllerContext)
 	if err != nil {
 		return nil, utils.TrackError(err)
 	}
