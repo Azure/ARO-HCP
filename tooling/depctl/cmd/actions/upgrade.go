@@ -198,10 +198,17 @@ func (o *validatedActionsUpgradeOptions) Complete(output io.Writer) (*actionsUpg
 	if token == "" {
 		return nil, errors.New("publishing Actions upgrades requires GH_TOKEN or GITHUB_TOKEN")
 	}
-	client := gh.NewClient(&http.Client{Timeout: 2 * time.Minute}).WithAuthToken(token)
+	httpClient := &http.Client{Timeout: 2 * time.Minute}
+	client := gh.NewClient(httpClient).WithAuthToken(token)
 	publisher, err := githublib.NewClient(o.repository, client)
 	if err != nil {
 		return nil, fmt.Errorf("complete Actions upgrade publisher: %w", err)
+	}
+	if ciToken := os.Getenv("CI_TOKEN"); ciToken != "" {
+		publisher, err = publisher.WithCIReader(gh.NewClient(httpClient).WithAuthToken(ciToken))
+		if err != nil {
+			return nil, fmt.Errorf("bind Actions publication CI reader: %w", err)
+		}
 	}
 	publisher, err = publisher.WithActor(eligibility.Robot)
 	if err != nil {

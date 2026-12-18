@@ -200,6 +200,50 @@ func TestReleaseHoldOwnershipAndProvenance(t *testing.T) {
 	}
 }
 
+func TestReleaseHoldWithValidatedProposal(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		change    func(*source)
+		allow     bool
+		defaultCI bool
+	}{
+		{name: "Tide pending and optional check skipped", allow: true, change: func(s *source) {
+			s.snapshot.Statuses = append(s.snapshot.Statuses, github.Status{ID: 2, Context: "tide", State: "pending", CreatedAt: stamp})
+			s.snapshot.Checks = []github.Check{{ID: 1, Name: "optional", HeadSHA: head, Status: "completed", Conclusion: "skipped"}}
+		}},
+		{name: "optional status failed", change: func(s *source) {
+			s.snapshot.Statuses = append(s.snapshot.Statuses, github.Status{ID: 2, Context: "optional", State: "failure", CreatedAt: stamp})
+		}},
+		{name: "optional check pending", change: func(s *source) {
+			s.snapshot.Checks = []github.Check{{ID: 1, Name: "optional", HeadSHA: head, Status: "in_progress"}}
+		}},
+		{name: "existing callers require only configured checks", allow: true, defaultCI: true, change: func(s *source) {
+			s.snapshot.Checks = []github.Check{{ID: 1, Name: "optional", HeadSHA: head, Status: "in_progress"}}
+		}},
+		{name: "proposal description changed", change: func(s *source) { s.snapshot.Pull.Body = "changed" }},
+		{name: "proposal branch changed", change: func(s *source) { s.snapshot.Pull.HeadRef = "other" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := fixture()
+			proposal := s.snapshot.Pull
+			request := holdRequest()
+			request.ExpectedProposal = &proposal
+			request.RequireAllCIGreen = !tc.defaultCI
+			tc.change(s)
+			result, err := client(t, s).ReleaseHold(t.Context(), request)
+			if !tc.allow {
+				if !errors.Is(err, prow.ErrNotEligible) || s.writes != 0 {
+					t.Fatalf("expected no hold cancellation, got %v and %d writes", err, s.writes)
+				}
+				return
+			}
+			if err != nil || result.Receipt.Outcome != "requested" || s.writes != 1 {
+				t.Fatalf("expected one cancellation request, got %+v, %v, %d writes", result, err, s.writes)
+			}
+		})
+	}
+}
+
 func TestReleaseRequestIsNotObservation(t *testing.T) {
 	for _, revision := range []string{head, otherHead} {
 		t.Run(revision, func(t *testing.T) {
