@@ -35,11 +35,13 @@ import (
 
 	"github.com/Azure/ARO-HCP/admin/server/handlers/alertmanagement"
 	"github.com/Azure/ARO-HCP/admin/server/handlers/cosmosdump"
+	deploymentstackdesirehandlers "github.com/Azure/ARO-HCP/admin/server/handlers/deploymentstackdesire"
 	"github.com/Azure/ARO-HCP/admin/server/handlers/hcp"
 	breakglasshandlers "github.com/Azure/ARO-HCP/admin/server/handlers/hcp/breakglass"
 	hcpresourcerequirementshandlers "github.com/Azure/ARO-HCP/admin/server/handlers/hcpresourcerequirements"
 	stamphandlers "github.com/Azure/ARO-HCP/admin/server/handlers/stamp"
 	"github.com/Azure/ARO-HCP/admin/server/middleware"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/azureresourcescosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/billingcosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/corecosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/fleetcosmosstorage"
@@ -76,6 +78,7 @@ func NewAdminAPI(
 	resourcesDBClient corecosmosstorage.ResourcesDBClient,
 	billingDBClient billingcosmosstorage.BillingDBClient,
 	fleetDBClient fleetcosmosstorage.FleetDBClient,
+	azureResourcesDBClient azureresourcescosmosstorage.AzureResourcesDBClient,
 	clustersServiceClient ocm.ClusterServiceClientSpec,
 	kustoClient *kusto.Client,
 	fpaCredentialRetriever fpa.FirstPartyApplicationTokenCredentialRetriever,
@@ -160,6 +163,14 @@ func NewAdminAPI(
 	// channel right away when progressive rollout is not enough.
 	middlewareMux.Handle("POST /admin/v1/versionrollouts/{channel}/controlplaneversionpin",
 		errorutils.ReportError(hcp.NewFleetControlPlaneVersionPinHandler(resourcesDBClient).ServeHTTP))
+
+	// DeploymentStackDesire admin overrides. Each endpoint sets or clears one
+	// Spec.AdminOverrides field on the desires selected by the request body, either one
+	// desire by resource ID or every desire with a given type and name in the region.
+	middlewareMux.Handle("POST /admin/v1/deploymentstackdesires/reconcilebehavioroverride",
+		errorutils.ReportError(deploymentstackdesirehandlers.NewReconcileBehaviorOverrideHandler(azureResourcesDBClient).ServeHTTP))
+	middlewareMux.Handle("POST /admin/v1/deploymentstackdesires/bypassstackoutofsyncerroroverride",
+		errorutils.ReportError(deploymentstackdesirehandlers.NewBypassStackOutOfSyncErrorOverrideHandler(azureResourcesDBClient).ServeHTTP))
 
 	// Stamp management routes
 	middlewareMux.Handle("GET /admin/v1/stamps",

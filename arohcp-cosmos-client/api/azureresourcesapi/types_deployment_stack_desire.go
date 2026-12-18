@@ -87,6 +87,11 @@ type DeploymentStackDesireSpec struct {
 	// Action selects Apply to create or update the stack, or Delete to remove it.
 	// Written by: MockFPARoleAssignments
 	Action DeploymentStackDesireActionType `json:"action"`
+	// ReconcileBehavior is the producer's reconcile behavior for the stack. The
+	// effective behavior also takes AdminOverrides.ReconcileBehavior into account
+	// and is recorded in Status.ReconcileBehavior.
+	// Written by: MockFPARoleAssignments
+	ReconcileBehavior DeploymentStackDesireReconcileBehavior `json:"reconcileBehavior"`
 	// Stack describes the deployment stack for both Apply and Delete. Apply sends
 	// the stack to Azure; Delete uses Properties.ActionOnUnmanage and
 	// Properties.BypassStackOutOfSyncError as its deletion policy.
@@ -97,6 +102,38 @@ type DeploymentStackDesireSpec struct {
 	// controller's six-hour default; pending operations and transient failures use
 	// separate polling and retry delays.
 	ReconcileInterval metav1.Duration `json:"reconcileInterval,omitempty"`
+	// AdminOverrides are overrides of the deployment stack desire behavior by the Admin API.
+	// Written by: Admin API
+	AdminOverrides DeploymentStackDesireAdminOverrides `json:"adminOverrides,omitempty"`
+}
+
+// DeploymentStackDesireReconcileBehavior is the behavior of the reconciliation of the stack by the
+// AzureDeploymentStackDesires controller.
+type DeploymentStackDesireReconcileBehavior string
+
+const (
+	// DeploymentStackDesireReconcileBehaviorUnrestricted will reconcile the stack with the desired state with full reconciliation logic. Observe, Delete, Apply
+	DeploymentStackDesireReconcileBehaviorUnrestricted DeploymentStackDesireReconcileBehavior = "Unrestricted"
+	// DeploymentStackDesireReconcileBehaviorApplyBlocked will observe the stack and also support deletion when set to DeploymentStackDesireActionTypeDelete action. Apply action reconciliation is disabled.
+	DeploymentStackDesireReconcileBehaviorApplyBlocked DeploymentStackDesireReconcileBehavior = "ApplyBlocked"
+	// DeploymentStackDesireReconcileBehaviorObserveOnly will only observe the stack. Apply and Delete actions are disabled.
+	DeploymentStackDesireReconcileBehaviorObserveOnly DeploymentStackDesireReconcileBehavior = "ObserveOnly"
+	// DeploymentStackDesireReconcileBehaviorSuspended will suspend all reconciliation of the stack. Apply and Delete actions are disabled.
+	DeploymentStackDesireReconcileBehaviorSuspended DeploymentStackDesireReconcileBehavior = "Suspended"
+)
+
+type DeploymentStackDesireAdminOverrides struct {
+	// ReconcileBehavior is the behavior of the reconciliation of the stack by the
+	// AzureDeploymentStackDesires controller. When set, the stricter of it and
+	// DeploymentStackDesireSpec.ReconcileBehavior applies: an admin override can
+	// restrict the producer's behavior further but never loosen it.
+	// Written by: Admin API
+	ReconcileBehavior *DeploymentStackDesireReconcileBehavior `json:"reconcileBehavior,omitempty"`
+	// ByPassOutOfSyncError is a flag to control the deployment stacks' bypass out of sync error behavior. When set,
+	// it overrides the behavior of DeploymentStackDesireSpec.Stack.Properties.BypassStackOutOfSyncError.
+	// out of sync.
+	// Written by: Admin API
+	ByPassOutOfSyncError *bool `json:"byPassOutOfSyncError,omitempty"`
 }
 
 type DeploymentStackDesireAuthentication struct {
@@ -143,9 +180,28 @@ type DeploymentStackDesireStatus struct {
 	// Conditions summarize this outcome: SuccessfullyApplied means Apply completed,
 	// SuccessfullyDeleted means Delete confirmed absence, and Degraded reports an
 	// execution failure. Invalid intent is not degraded. Consumers must also match
-	// ObservedSpecHash to their intent.
+	// ObservedSpecHash to their intent. When the effective reconcile behavior does not
+	// allow the desired action, the desired condition is False with reason
+	// BlockedByReconcileBehavior (the stack is still observed and recorded in Stack), or
+	// ReconcileSuspended when the behavior is Suspended (Azure is not called). Neither is
+	// degraded.
 	// Written by: AzureDeploymentStackDesires
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+	// ReconcileBehavior is the effective behavior of the reconciliation of the stack by the
+	// AzureDeploymentStackDesires controller: the stricter of Spec.ReconcileBehavior and
+	// Spec.AdminOverrides.ReconcileBehavior. Values that fail validation are reported as
+	// Suspended, because the controller does not process a desire whose intent is invalid.
+	// Nil means it has not been recorded yet.
+	// Written by: AzureDeploymentStackDesires
+	ReconcileBehavior *DeploymentStackDesireReconcileBehavior `json:"reconcileBehavior,omitempty"`
+	// SubmittedBypassStackOutOfSyncError is the BypassStackOutOfSyncError value sent to Azure on
+	// the latest Apply or Delete submission: Spec.AdminOverrides.ByPassOutOfSyncError when set,
+	// and otherwise Spec.Stack.Properties.BypassStackOutOfSyncError. Nil means that submission
+	// sent no value, so Azure applied its default, or that no submission has been recorded.
+	// It is kept until the next submission. Azure does not return this flag in the stack it
+	// reports, so Stack does not carry it.
+	// Written by: AzureDeploymentStackDesires
+	SubmittedBypassStackOutOfSyncError *bool `json:"submittedBypassStackOutOfSyncError,omitempty"`
 }
 
 // DeepCopyInto copies the spec, including arbitrary JSON in the Azure SDK stack.
@@ -155,6 +211,21 @@ func (in *DeploymentStackDesireSpec) DeepCopyInto(out *DeploymentStackDesireSpec
 	out.TargetResourceID = coreapi.DeepCopyResourceID(in.TargetResourceID)
 	in.Authentication.DeepCopyInto(&out.Authentication)
 	out.Stack = deepCopyDeploymentStackDesireSDKValue(in.Stack)
+	in.AdminOverrides.DeepCopyInto(&out.AdminOverrides)
+}
+
+// DeepCopyInto copies the admin overrides without aliasing their optional values.
+// The receiver must be non-nil.
+func (in *DeploymentStackDesireAdminOverrides) DeepCopyInto(out *DeploymentStackDesireAdminOverrides) {
+	*out = *in
+	if in.ReconcileBehavior != nil {
+		out.ReconcileBehavior = new(DeploymentStackDesireReconcileBehavior)
+		*out.ReconcileBehavior = *in.ReconcileBehavior
+	}
+	if in.ByPassOutOfSyncError != nil {
+		out.ByPassOutOfSyncError = new(bool)
+		*out.ByPassOutOfSyncError = *in.ByPassOutOfSyncError
+	}
 }
 
 // DeepCopyInto copies the status, including arbitrary JSON in Azure SDK outcomes.
@@ -170,6 +241,14 @@ func (in *DeploymentStackDesireStatus) DeepCopyInto(out *DeploymentStackDesireSt
 		for i := range in.Conditions {
 			in.Conditions[i].DeepCopyInto(&out.Conditions[i])
 		}
+	}
+	if in.ReconcileBehavior != nil {
+		out.ReconcileBehavior = new(DeploymentStackDesireReconcileBehavior)
+		*out.ReconcileBehavior = *in.ReconcileBehavior
+	}
+	if in.SubmittedBypassStackOutOfSyncError != nil {
+		out.SubmittedBypassStackOutOfSyncError = new(bool)
+		*out.SubmittedBypassStackOutOfSyncError = *in.SubmittedBypassStackOutOfSyncError
 	}
 }
 

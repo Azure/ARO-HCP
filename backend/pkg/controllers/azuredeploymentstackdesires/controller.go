@@ -228,11 +228,24 @@ func (c *controller) SyncOnce(ctx context.Context, key Key) error {
 	if err != nil {
 		return fmt.Errorf("failed to get deployment stacks client getter: %w", err)
 	}
+	// The effective reconcile behavior is recorded on every status this sync writes. The
+	// decision itself ignores Status.ReconcileBehavior (see changedObservationStatus), so
+	// it is reconciled here, separately from the Azure observation.
+	reconcileBehavior := azureresourcesapihelpers.EffectiveReconcileBehavior(desire.Spec)
+	// Status.SubmittedBypassStackOutOfSyncError describes the latest submission. Writes that
+	// do not submit anything keep the recorded value; a submission replaces it below. Like
+	// ReconcileBehavior, the decision ignores it (see changedObservationStatus).
+	submittedBypass := copyBool(desire.Status.SubmittedBypassStackOutOfSyncError)
 	result := decideDeploymentStackDesire(ctx, desire, c.clock.Now(), c.newLazyAzureDeploymentStackGet(ctx, desire, getDeploymentStacksClient))
 	result.validate()
 	status, executionErr := result.status, result.err
 	switch result.kind {
 	case decisionKindApplyStack, decisionKindDeleteStack:
+		// The decision never submits an action the effective reconcile behavior does not
+		// allow; this second check makes sure a mistake there cannot reach Azure.
+		if !reconcileBehaviorAllowsAction(reconcileBehavior, desire.Spec.Action) {
+			return fmt.Errorf("refusing to submit the %s action: it is not allowed by the %s reconcile behavior", desire.Spec.Action, reconcileBehavior)
+		}
 		client, err := getDeploymentStacksClient()
 		if err != nil {
 			return err
@@ -241,9 +254,14 @@ func (c *controller) SyncOnce(ctx context.Context, key Key) error {
 		if err != nil {
 			return err
 		}
-		logger.Info(result.submissionMessage, "action", result.kind, "desiredSpecHash", hash)
+		// Submit a copy with the admin overrides applied. desire.Spec, and therefore hash,
+		// stays the stored spec, which already includes the overrides.
+		submitted := submissionSpec(desire.Spec)
+		submittedBypass = azureresourcesapihelpers.EffectiveBypassStackOutOfSyncError(desire.Spec)
+		logger.Info(result.submissionMessage, "action", result.kind, "desiredSpecHash", hash,
+			"bypassStackOutOfSyncError", bypassStackOutOfSyncErrorLogValue(submitted), "bypassStackOutOfSyncErrorSource", bypassStackOutOfSyncErrorSource(desire.Spec))
 		if result.kind == decisionKindApplyStack {
-			stack, err := submitApply(ctx, client, desire.Spec)
+			stack, err := submitApply(ctx, client, submitted)
 			if err != nil {
 				status, executionErr = deploymentStackDesireStatusForRejectedSubmission(hash, azureresourcesapi.DeploymentStackDesireConditionTypeSuccessfullyApplied, err)
 			} else {
@@ -252,7 +270,7 @@ func (c *controller) SyncOnce(ctx context.Context, key Key) error {
 				logger.Info("Azure returned an Apply outcome", "state", ptr.Deref(properties.ProvisioningState, ""), "observedSpecHash", hash, "reason", status.Conditions[0].Reason)
 			}
 		} else {
-			err := submitDelete(ctx, client, desire.Spec)
+			err := submitDelete(ctx, client, submitted)
 			if err == nil {
 				logger.Info("Azure accepted stack deletion; waiting for GET to confirm absence", "observedSpecHash", hash)
 			}
@@ -273,9 +291,19 @@ func (c *controller) SyncOnce(ctx context.Context, key Key) error {
 		if result.requeue > 0 {
 			c.queue.AddAfter(key, result.requeue)
 		}
-		return result.err
+		if !reconcileBehaviorChanged(desire.Status, reconcileBehavior) {
+			return result.err
+		}
+		// Nothing about the Azure observation changed, but the recorded effective
+		// reconcile behavior is stale: persist the current status with the new behavior.
+		status = desire.Status.DeepCopy()
 	}
 	if status != nil {
+		if reconcileBehaviorChanged(desire.Status, reconcileBehavior) {
+			logger.Info("Recording the effective reconcile behavior", "reconcileBehavior", reconcileBehavior, "previousReconcileBehavior", ptr.Deref(desire.Status.ReconcileBehavior, ""))
+		}
+		status.ReconcileBehavior = ptr.To(reconcileBehavior)
+		status.SubmittedBypassStackOutOfSyncError = submittedBypass
 		updated := desire.DeepCopy()
 		updated.Status = *status
 		crud, err := key.CRUD(c.crudByParent)
@@ -408,6 +436,7 @@ func decideDeploymentStackDesire(ctx context.Context, desire *azureresourcesapi.
 		desiredConditionType, mutation = azureresourcesapi.DeploymentStackDesireConditionTypeSuccessfullyDeleted, decisionKindDeleteStack
 	}
 	var validationErrs []error
+
 	target := desire.Spec.TargetResourceID
 	if target == nil || target.Parent == nil {
 		validationErrs = append(validationErrs, errors.New("stack target and scope are required"))
@@ -421,9 +450,15 @@ func decideDeploymentStackDesire(ctx context.Context, desire *azureresourcesapi.
 			validationErrs = append(validationErrs, fmt.Errorf("unsupported stack scope %q", target.Parent.ResourceType))
 		}
 	}
+
 	if desire.Spec.Action != azureresourcesapi.DeploymentStackDesireActionTypeApply && desire.Spec.Action != azureresourcesapi.DeploymentStackDesireActionTypeDelete {
 		validationErrs = append(validationErrs, fmt.Errorf("unsupported stack action %q", desire.Spec.Action))
 	}
+
+	if desire.Spec.ReconcileBehavior != azureresourcesapi.DeploymentStackDesireReconcileBehaviorUnrestricted && desire.Spec.ReconcileBehavior != azureresourcesapi.DeploymentStackDesireReconcileBehaviorApplyBlocked && desire.Spec.ReconcileBehavior != azureresourcesapi.DeploymentStackDesireReconcileBehaviorObserveOnly && desire.Spec.ReconcileBehavior != azureresourcesapi.DeploymentStackDesireReconcileBehaviorSuspended {
+		validationErrs = append(validationErrs, fmt.Errorf("unsupported stack reconcile behavior %q", desire.Spec.ReconcileBehavior))
+	}
+
 	switch desire.Spec.Authentication.Type {
 	case azureresourcesapi.DeploymentStackDesireAuthenticationTypeSMI:
 		if desire.Spec.Authentication.ServiceManagedIdentity == nil {
@@ -451,6 +486,13 @@ func decideDeploymentStackDesire(ctx context.Context, desire *azureresourcesapi.
 	default:
 		validationErrs = append(validationErrs, fmt.Errorf("unsupported stack authentication %q", desire.Spec.Authentication.Type))
 	}
+
+	if desire.Spec.AdminOverrides.ReconcileBehavior != nil && *desire.Spec.AdminOverrides.ReconcileBehavior != azureresourcesapi.DeploymentStackDesireReconcileBehaviorUnrestricted && *desire.Spec.AdminOverrides.ReconcileBehavior != azureresourcesapi.DeploymentStackDesireReconcileBehaviorApplyBlocked && *desire.Spec.AdminOverrides.ReconcileBehavior != azureresourcesapi.DeploymentStackDesireReconcileBehaviorObserveOnly && *desire.Spec.AdminOverrides.ReconcileBehavior != azureresourcesapi.DeploymentStackDesireReconcileBehaviorSuspended {
+		validationErrs = append(validationErrs, fmt.Errorf("unsupported stack reconcile behavior %q", *desire.Spec.AdminOverrides.ReconcileBehavior))
+	}
+	// AdminOverrides.ByPassOutOfSyncError needs no validation: any non-nil *bool is a valid
+	// override, and JSON decoding already rejects non-boolean values.
+
 	hash, hashErr := azureresourcesapihelpers.DeploymentStackDesireSpecHash(desire.Spec)
 	if hashErr != nil {
 		validationErrs = append(validationErrs, hashErr)
@@ -474,15 +516,32 @@ func decideDeploymentStackDesire(ctx context.Context, desire *azureresourcesapi.
 		}
 		return decision{kind: decisionKindNoOp}
 	}
-	// Bound repeated repair of unchanged successful or invalid intent without
-	// delaying new intent, in-flight observations, or retryable execution failures.
+	// The effective reconcile behavior bounds what this decision may do: Suspended does not
+	// call Azure at all, and behaviors that do not allow the desired action only observe.
+	// The behavior is part of the spec, so changing it changes hash, which keeps outcomes
+	// recorded under one behavior from satisfying the cooldown or association under another.
+	behavior := azureresourcesapihelpers.EffectiveReconcileBehavior(desire.Spec)
+	if behavior == azureresourcesapi.DeploymentStackDesireReconcileBehaviorSuspended {
+		status := deploymentStackDesireStatusForSuspension(hash, desiredConditionType)
+		status.ObservedAt = ptr.To(metav1.NewTime(now))
+		if normalized := changedObservationStatus(desire.Status, status, now); normalized != nil {
+			logger.Info("Reconciliation is suspended by the reconcile behavior; not calling Azure", "desiredConditionType", desiredConditionType, "desiredSpecHash", hash)
+			return decision{kind: decisionKindUpdateDesireStatus, status: normalized}
+		}
+		return decision{kind: decisionKindNoOp}
+	}
+	actionAllowed := reconcileBehaviorAllowsAction(behavior, desire.Spec.Action)
+	// Bound repeated repair of unchanged successful or invalid intent, and repeated
+	// observation of a settled stack whose operation is blocked, without delaying new
+	// intent, in-flight observations, or retryable execution failures.
 	interval := desire.Spec.ReconcileInterval.Duration
 	if interval <= 0 {
 		interval = defaultInterval
 	}
 	condition := meta.FindStatusCondition(desire.Status.Conditions, desiredConditionType)
 	if desire.Status.ObservedSpecHash == hash && desire.Status.ObservedAt != nil && condition != nil &&
-		(condition.Status == metav1.ConditionTrue || condition.Reason == "InvalidIntent") && now.Before(desire.Status.ObservedAt.Add(interval)) {
+		(condition.Status == metav1.ConditionTrue || condition.Reason == "InvalidIntent" || blockedObservationSettled(desire.Status, condition)) &&
+		now.Before(desire.Status.ObservedAt.Add(interval)) {
 		return decision{kind: decisionKindNoOp}
 	}
 	deploymentStack, err := lazyGET()
@@ -505,14 +564,14 @@ func decideDeploymentStackDesire(ctx context.Context, desire *azureresourcesapi.
 		}
 		return decision{kind: decisionKindNoOp, err: err}
 	}
+	if !actionAllowed {
+		return decideBlockedAction(ctx, desire, hash, desiredConditionType, behavior, deploymentStack, now)
+	}
 	if deploymentStack == nil {
 		if mutation == decisionKindApplyStack {
 			return decision{kind: decisionKindApplyStack, submissionMessage: "Attempting to create the deployment stack because it is absent"}
 		}
-		status := azureresourcesapi.DeploymentStackDesireStatus{ObservedSpecHash: hash, ObservedAt: ptr.To(metav1.NewTime(now)), Conditions: []metav1.Condition{
-			{Type: azureresourcesapi.DeploymentStackDesireConditionTypeSuccessfullyDeleted, Status: metav1.ConditionTrue, Reason: "StackAbsent", Message: "The deployment stack is absent"},
-			{Type: azureresourcesapi.DeploymentStackDesireConditionTypeDegraded, Status: metav1.ConditionFalse, Reason: "AsExpected", Message: "No stack execution error"},
-		}}
+		status := deploymentStackDesireStatusForStackAbsent(hash, metav1.NewTime(now))
 		if normalized := changedObservationStatus(desire.Status, status, now); normalized != nil {
 			logger.Info("Confirmed deployment stack deletion", "desiredSpecHash", hash)
 			return decision{kind: decisionKindUpdateDesireStatus, status: normalized}
@@ -525,9 +584,11 @@ func decideDeploymentStackDesire(ctx context.Context, desire *azureresourcesapi.
 	previousStack := ptr.Deref(desire.Status.Stack, armdeploymentstacks.DeploymentStack{})
 	previousProperties := ptr.Deref(previousStack.Properties, armdeploymentstacks.DeploymentStackProperties{})
 	previousCorrelation := ptr.Deref(previousProperties.CorrelationID, "")
-	associatedWithRecordedApply := correlation != "" && correlation == previousCorrelation && desire.Status.ObservedSpecHash != ""
-	terminal := state == armdeploymentstacks.DeploymentStackProvisioningStateSucceeded ||
-		state == armdeploymentstacks.DeploymentStackProvisioningStateFailed || state == armdeploymentstacks.DeploymentStackProvisioningStateCanceled
+	// A status recorded under a restricted reconcile behavior observed someone else's
+	// operation, never a submission of ours, so it cannot be associated with a recorded Apply.
+	associatedWithRecordedApply := correlation != "" && correlation == previousCorrelation && desire.Status.ObservedSpecHash != "" &&
+		!recordedOutcomeRestricted(desire.Status)
+	terminal := isTerminalProvisioningState(state)
 	if terminal && !associatedWithRecordedApply {
 		return decision{kind: mutation, submissionMessage: "Attempting the desired stack operation because the completed Azure operation is not associated with the recorded Apply"}
 	}
@@ -571,11 +632,28 @@ func decideDeploymentStackDesire(ctx context.Context, desire *azureresourcesapi.
 	return decision{kind: mutation, submissionMessage: submissionMessage}
 }
 
+// copyBool returns a copy of value that does not alias it, or nil.
+func copyBool(value *bool) *bool {
+	if value == nil {
+		return nil
+	}
+	return ptr.To(*value)
+}
+
+// reconcileBehaviorChanged reports whether status does not record effective as its
+// reconcile behavior.
+func reconcileBehaviorChanged(status azureresourcesapi.DeploymentStackDesireStatus, effective azureresourcesapi.DeploymentStackDesireReconcileBehavior) bool {
+	return status.ReconcileBehavior == nil || *status.ReconcileBehavior != effective
+}
+
 // Unchanged observations do not write; completed-operation metadata and
-// diagnostics updates do not renew the cooldown.
+// diagnostics updates do not renew the cooldown. ReconcileBehavior and
+// SubmittedBypassStackOutOfSyncError are not part of the observation: SyncOnce
+// records them on every write, and writes ReconcileBehavior on its own when only it
+// is stale.
 func changedObservationStatus(previous, status azureresourcesapi.DeploymentStackDesireStatus, now time.Time) *azureresourcesapi.DeploymentStackDesireStatus {
 	if cmp.Equal(previous, status,
-		cmpopts.IgnoreFields(azureresourcesapi.DeploymentStackDesireStatus{}, "ObservedAt"),
+		cmpopts.IgnoreFields(azureresourcesapi.DeploymentStackDesireStatus{}, "ObservedAt", "ReconcileBehavior", "SubmittedBypassStackOutOfSyncError"),
 		cmpopts.IgnoreFields(metav1.Condition{}, "LastTransitionTime")) {
 		return nil
 	}
@@ -732,6 +810,47 @@ func submitApply(ctx context.Context, client azureclient.DeploymentStacksClient,
 		return nil, err
 	}
 	return &initialStack, nil
+}
+
+// submissionSpec returns the spec to submit to Azure for spec: a deep copy with the admin
+// overrides applied. Today that is the effective BypassStackOutOfSyncError, which submitApply
+// sends in the stack body and submitDelete sends as the delete option. spec is not modified.
+func submissionSpec(spec azureresourcesapi.DeploymentStackDesireSpec) azureresourcesapi.DeploymentStackDesireSpec {
+	submitted := *spec.DeepCopy()
+	bypass := azureresourcesapihelpers.EffectiveBypassStackOutOfSyncError(spec)
+	if bypass == nil {
+		return submitted
+	}
+	if submitted.Stack == nil {
+		submitted.Stack = &armdeploymentstacks.DeploymentStack{}
+	}
+	if submitted.Stack.Properties == nil {
+		submitted.Stack.Properties = &armdeploymentstacks.DeploymentStackProperties{}
+	}
+	submitted.Stack.Properties.BypassStackOutOfSyncError = bypass
+	return submitted
+}
+
+// bypassStackOutOfSyncErrorLogValue returns the BypassStackOutOfSyncError value of a submitted
+// spec for logging, or "unset" when Azure's default applies.
+func bypassStackOutOfSyncErrorLogValue(submitted azureresourcesapi.DeploymentStackDesireSpec) string {
+	if submitted.Stack == nil || submitted.Stack.Properties == nil || submitted.Stack.Properties.BypassStackOutOfSyncError == nil {
+		return "unset"
+	}
+	return fmt.Sprint(*submitted.Stack.Properties.BypassStackOutOfSyncError)
+}
+
+// bypassStackOutOfSyncErrorSource reports who set the submitted BypassStackOutOfSyncError value,
+// for logging: the Admin API override, the producer, or nobody (Azure's default).
+func bypassStackOutOfSyncErrorSource(spec azureresourcesapi.DeploymentStackDesireSpec) string {
+	switch {
+	case spec.AdminOverrides.ByPassOutOfSyncError != nil:
+		return "AdminOverride"
+	case spec.Stack != nil && spec.Stack.Properties != nil && spec.Stack.Properties.BypassStackOutOfSyncError != nil:
+		return "Producer"
+	default:
+		return "AzureDefault"
+	}
 }
 
 func submitDelete(ctx context.Context, client azureclient.DeploymentStacksClient, spec azureresourcesapi.DeploymentStackDesireSpec) error {

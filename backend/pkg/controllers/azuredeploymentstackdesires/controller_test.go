@@ -69,8 +69,9 @@ func newDesire() *azureresourcesapi.DeploymentStackDesire {
 				Type:                  azureresourcesapi.DeploymentStackDesireAuthenticationTypeFPA,
 				FirstPartyApplication: &azureresourcesapi.DeploymentStackDesireAuthenticationFirstPartyApplication{TenantID: "tenant"},
 			},
-			Action: azureresourcesapi.DeploymentStackDesireActionTypeApply,
-			Stack:  &armdeploymentstacks.DeploymentStack{Properties: &armdeploymentstacks.DeploymentStackProperties{Template: map[string]any{"unknown": float64(123)}}},
+			Action:            azureresourcesapi.DeploymentStackDesireActionTypeApply,
+			ReconcileBehavior: azureresourcesapi.DeploymentStackDesireReconcileBehaviorUnrestricted,
+			Stack:             &armdeploymentstacks.DeploymentStack{Properties: &armdeploymentstacks.DeploymentStackProperties{Template: map[string]any{"unknown": float64(123)}}},
 		}}
 }
 

@@ -108,3 +108,77 @@ func TestDeploymentStackDesireSpecHash(t *testing.T) {
 	_, err = DeploymentStackDesireSpecHash(spec)
 	require.Error(t, err, "non-JSON SDK data must fail hashing")
 }
+
+func TestEffectiveReconcileBehavior(t *testing.T) {
+	const (
+		unrestricted = azureresourcesapi.DeploymentStackDesireReconcileBehaviorUnrestricted
+		applyBlocked = azureresourcesapi.DeploymentStackDesireReconcileBehaviorApplyBlocked
+		observeOnly  = azureresourcesapi.DeploymentStackDesireReconcileBehaviorObserveOnly
+		suspended    = azureresourcesapi.DeploymentStackDesireReconcileBehaviorSuspended
+	)
+	for _, test := range []struct {
+		name     string
+		producer azureresourcesapi.DeploymentStackDesireReconcileBehavior
+		admin    *azureresourcesapi.DeploymentStackDesireReconcileBehavior
+		want     azureresourcesapi.DeploymentStackDesireReconcileBehavior
+	}{
+		{name: "producer unrestricted without admin override", producer: unrestricted, want: unrestricted},
+		{name: "producer applyblocked without admin override", producer: applyBlocked, want: applyBlocked},
+		{name: "producer observeonly without admin override", producer: observeOnly, want: observeOnly},
+		{name: "producer suspended without admin override", producer: suspended, want: suspended},
+		{name: "admin restricts unrestricted producer to applyblocked", producer: unrestricted, admin: ptr.To(applyBlocked), want: applyBlocked},
+		{name: "admin restricts unrestricted producer to observeonly", producer: unrestricted, admin: ptr.To(observeOnly), want: observeOnly},
+		{name: "admin restricts applyblocked producer to suspended", producer: applyBlocked, admin: ptr.To(suspended), want: suspended},
+		{name: "admin cannot loosen observeonly producer to unrestricted", producer: observeOnly, admin: ptr.To(unrestricted), want: observeOnly},
+		{name: "admin cannot loosen suspended producer to applyblocked", producer: suspended, admin: ptr.To(applyBlocked), want: suspended},
+		{name: "equal producer and admin behaviors", producer: observeOnly, admin: ptr.To(observeOnly), want: observeOnly},
+		{name: "empty producer behavior is treated as suspended", producer: "", want: suspended},
+		{name: "unknown producer behavior is treated as suspended", producer: "Unknown", want: suspended},
+		{name: "unknown admin behavior is treated as suspended", producer: unrestricted, admin: ptr.To(azureresourcesapi.DeploymentStackDesireReconcileBehavior("Unknown")), want: suspended},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			spec := azureresourcesapi.DeploymentStackDesireSpec{
+				ReconcileBehavior: test.producer,
+				AdminOverrides:    azureresourcesapi.DeploymentStackDesireAdminOverrides{ReconcileBehavior: test.admin},
+			}
+			require.Equal(t, test.want, EffectiveReconcileBehavior(spec), "unexpected effective reconcile behavior")
+		})
+	}
+}
+
+func TestEffectiveBypassStackOutOfSyncError(t *testing.T) {
+	withProducer := func(value *bool) *armdeploymentstacks.DeploymentStack {
+		return &armdeploymentstacks.DeploymentStack{Properties: &armdeploymentstacks.DeploymentStackProperties{BypassStackOutOfSyncError: value}}
+	}
+	for _, test := range []struct {
+		name  string
+		stack *armdeploymentstacks.DeploymentStack
+		admin *bool
+		want  *bool
+	}{
+		{name: "neither set", stack: withProducer(nil), want: nil},
+		{name: "no stack and no admin override", stack: nil, want: nil},
+		{name: "stack without properties and no admin override", stack: &armdeploymentstacks.DeploymentStack{}, want: nil},
+		{name: "producer true", stack: withProducer(ptr.To(true)), want: ptr.To(true)},
+		{name: "producer false", stack: withProducer(ptr.To(false)), want: ptr.To(false)},
+		{name: "admin true over unset producer", stack: withProducer(nil), admin: ptr.To(true), want: ptr.To(true)},
+		{name: "admin true without a stack", stack: nil, admin: ptr.To(true), want: ptr.To(true)},
+		{name: "admin false over producer true", stack: withProducer(ptr.To(true)), admin: ptr.To(false), want: ptr.To(false)},
+		{name: "admin true over producer false", stack: withProducer(ptr.To(false)), admin: ptr.To(true), want: ptr.To(true)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			spec := azureresourcesapi.DeploymentStackDesireSpec{
+				Stack:          test.stack,
+				AdminOverrides: azureresourcesapi.DeploymentStackDesireAdminOverrides{ByPassOutOfSyncError: test.admin},
+			}
+			got := EffectiveBypassStackOutOfSyncError(spec)
+			require.Equal(t, test.want, got, "unexpected effective BypassStackOutOfSyncError")
+			if got != nil {
+				require.NotSame(t, test.admin, got, "the result must not alias the admin override")
+				if test.stack != nil && test.stack.Properties != nil {
+					require.NotSame(t, test.stack.Properties.BypassStackOutOfSyncError, got, "the result must not alias the producer value")
+				}
+			}
+		})
+	}
+}
