@@ -48,15 +48,31 @@ report `Unknown` for that case instead.
    kubectl get hostedcluster -n <namespace> <name> \
      -o jsonpath='{.status.conditions[?(@.type=="ValidAzureKMSConfig")]}'
    ```
-2. Check whether the kube-apiserver is still completing KMS calls. A silent
-   `HCPKMSRuntimeFailure` is not enough, because missing KMS series never fire it.
-   Run the [runtime queries](#hcpkmsruntimefailure) and confirm all of the following:
-   - `kas:kms_status_check_age:max` exists and is at most 180.
-   - The Status call rate is non-zero.
-   - The Status error ratio is close to 0.
+2. Check whether KMS really works before you dismiss the warning.
+   - A silent `HCPKMSRuntimeFailure` is not enough, because missing KMS series
+     never fire it.
+   - Fresh or successful Status calls are not enough either. Status timestamps
+     can stay fresh while the KMS plugin is unhealthy, and Status calls can
+     succeed while Encrypt or Decrypt calls fail.
 
-   If all three hold on an older release with a private Key Vault, this is the
-   known false positive above.
+   Confirm all of the following:
+   - The [runtime queries](#hcpkmsruntimefailure) return series for this HCP,
+     `kas:kms_status_check_age:max` is at most 180, and the Status call rate is
+     non-zero.
+   - Every KMS method that has calls (Status, Encrypt and Decrypt) has an error
+     ratio close to 0. Check the per-method, per-code query too, because a method
+     with too few calls to fire the alert can still be failing.
+   - The KMS plugin containers in the kube-apiserver pods are running, are not
+     restarting repeatedly, and their logs show no Key Vault authorization,
+     network or key-state errors (see step 2 of
+     [HCPKMSRuntimeFailure](#hcpkmsruntimefailure)).
+   - The condition reason and message from step 1 name no cause other than the
+     private Key Vault behaviour.
+
+   Only when all of these checks agree, on an older release with a private Key
+   Vault, is this likely the known false positive above. Even then, treat that
+   classification as provisional. If any check disagrees, handle the warning as
+   a real configuration problem (step 3).
 3. Otherwise the message usually names a cause on the customer side:
    - the KMS identity lacks the **Key Vault Crypto User** role (see
      [KMS plugin identity](../operator-identities/kms.md));
