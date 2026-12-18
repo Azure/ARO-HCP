@@ -6939,17 +6939,17 @@
   group: svc-user-journey-cluster-upgrade-monitor-rules
   alert: userJourneyClusterUpgradeStuckInDesired
   occurrence: 1
-  input: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
+  input: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (hosted_control_plane_upgrade:cluster_deleting:info == 1)
   uses:
-    - backend_cluster_provision_state
+    - hosted_control_plane_upgrade:cluster_deleting:info
     - hosted_control_plane_upgrade:duration_in_desired:seconds
   plan:
-    expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
+    expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (hosted_control_plane_upgrade:cluster_deleting:info == 1)
     conditions:
-      - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
+      - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) ((hosted_control_plane_upgrade:cluster_deleting:info == 1))
         path: root/unless:left
         queries:
-          - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
+          - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds) unless on (cluster, resource_id) ((hosted_control_plane_upgrade:cluster_deleting:info == 1))
             role: signal
         thresholds:
           - operator: '>'
@@ -6959,17 +6959,17 @@
   group: svc-user-journey-cluster-upgrade-monitor-rules
   alert: userJourneyClusterUpgradeStuckInProgress
   occurrence: 1
-  input: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
+  input: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (hosted_control_plane_upgrade:cluster_deleting:info == 1)
   uses:
-    - backend_cluster_provision_state
+    - hosted_control_plane_upgrade:cluster_deleting:info
     - hosted_control_plane_upgrade:duration_in_progress:seconds
   plan:
-    expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
+    expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (hosted_control_plane_upgrade:cluster_deleting:info == 1)
     conditions:
-      - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
+      - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) ((hosted_control_plane_upgrade:cluster_deleting:info == 1))
         path: root/unless:left
         queries:
-          - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
+          - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds) unless on (cluster, resource_id) ((hosted_control_plane_upgrade:cluster_deleting:info == 1))
             role: signal
         thresholds:
           - operator: '>'
@@ -10864,6 +10864,15 @@
   input: histogram_quantile(0.99, sum by (cluster, le, region) (max without (prometheus_replica) (rate(ip_assignment_latency_seconds_bucket{cluster=~".*-mgmt(-[0-9]+)?$"}[5m]))))
   uses:
     - ip_assignment_latency_seconds_bucket
+- source: dev-infrastructure/modules/metrics/rules/generatedRecordingRules.bicep
+  group: arohcp_user_journey_cluster_upgrade_recording_rules
+  record: hosted_control_plane_upgrade:cluster_deleting:info
+  occurrence: 1
+  input: max by (cluster, resource_id, region) (backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) (max by (cluster, resource_id, region) (backend_resource_operation_start_time_seconds{operation_type="delete",phase=~"accepted|deleting|failed"}) >= on (cluster, resource_id) max by (cluster, resource_id, region) (backend_cluster_created_time_seconds))))
+  uses:
+    - backend_cluster_created_time_seconds
+    - backend_cluster_provision_state
+    - backend_resource_operation_start_time_seconds
 - source: dev-infrastructure/modules/metrics/rules/generatedRecordingRules.bicep
   group: arohcp_user_journey_cluster_upgrade_recording_rules
   record: hosted_control_plane_upgrade:duration_in_desired:seconds
@@ -19192,18 +19201,18 @@
       hosted_control_plane_upgrade:duration_in_desired:seconds > 1200
     )
     unless on (cluster, resource_id) (
-      backend_cluster_provision_state{phase="deleting"} == 1
+      hosted_control_plane_upgrade:cluster_deleting:info == 1
     )
   uses:
-    - backend_cluster_provision_state
+    - hosted_control_plane_upgrade:cluster_deleting:info
     - hosted_control_plane_upgrade:duration_in_desired:seconds
   plan:
-    expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
+    expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) (hosted_control_plane_upgrade:cluster_deleting:info == 1)
     conditions:
-      - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
+      - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds > 1200) unless on (cluster, resource_id) ((hosted_control_plane_upgrade:cluster_deleting:info == 1))
         path: root/unless:left
         queries:
-          - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
+          - expression: (hosted_control_plane_upgrade:duration_in_desired:seconds) unless on (cluster, resource_id) ((hosted_control_plane_upgrade:cluster_deleting:info == 1))
             role: signal
         thresholds:
           - operator: '>'
@@ -19218,18 +19227,18 @@
       hosted_control_plane_upgrade:duration_in_progress:seconds > 1800
     )
     unless on (cluster, resource_id) (
-      backend_cluster_provision_state{phase="deleting"} == 1
+      hosted_control_plane_upgrade:cluster_deleting:info == 1
     )
   uses:
-    - backend_cluster_provision_state
+    - hosted_control_plane_upgrade:cluster_deleting:info
     - hosted_control_plane_upgrade:duration_in_progress:seconds
   plan:
-    expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (backend_cluster_provision_state{phase="deleting"} == 1)
+    expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) (hosted_control_plane_upgrade:cluster_deleting:info == 1)
     conditions:
-      - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
+      - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds > 1800) unless on (cluster, resource_id) ((hosted_control_plane_upgrade:cluster_deleting:info == 1))
         path: root/unless:left
         queries:
-          - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds) unless on (cluster, resource_id) ((backend_cluster_provision_state{phase="deleting"} == 1))
+          - expression: (hosted_control_plane_upgrade:duration_in_progress:seconds) unless on (cluster, resource_id) ((hosted_control_plane_upgrade:cluster_deleting:info == 1))
             role: signal
         thresholds:
           - operator: '>'
@@ -22403,6 +22412,28 @@
     )
   uses:
     - ip_assignment_latency_seconds_bucket
+- source: observability/recording-rules/userJourneyClusterUpgrade-recordingRule.yaml
+  group: arohcp_user_journey_cluster_upgrade_recording_rules
+  record: hosted_control_plane_upgrade:cluster_deleting:info
+  occurrence: 1
+  input: |
+    max by (cluster, resource_id) (
+      backend_cluster_provision_state{phase="deleting"} == 1
+      or
+      (
+        backend_cluster_provision_state{phase="failed"} == 1
+        and on (cluster, resource_id)
+        (
+          max by (cluster, resource_id) (backend_resource_operation_start_time_seconds{operation_type="delete", phase=~"accepted|deleting|failed"})
+          >= on (cluster, resource_id)
+          max by (cluster, resource_id) (backend_cluster_created_time_seconds)
+        )
+      )
+    )
+  uses:
+    - backend_cluster_created_time_seconds
+    - backend_cluster_provision_state
+    - backend_resource_operation_start_time_seconds
 - source: observability/recording-rules/userJourneyClusterUpgrade-recordingRule.yaml
   group: arohcp_user_journey_cluster_upgrade_recording_rules
   record: hosted_control_plane_upgrade:duration_in_desired:seconds
