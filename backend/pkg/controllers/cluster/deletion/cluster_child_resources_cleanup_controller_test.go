@@ -571,6 +571,47 @@ func TestClusterChildResourcesCleanupController_SyncOnce(t *testing.T) {
 			},
 		},
 		{
+			name:            "untagged recovery *Desires are skipped by the general sweep",
+			existingCluster: newTestCluster(t, readyToDeleteClusterOptsFunc),
+			childResources: []any{
+				newTestSPCWithManagementCluster(managementClusterResourceID),
+			},
+			kubeApplierDesires: []any{
+				newTestClusterScopedApplyDesire(backup.RecoveryDesireName(1)),
+				newTestClusterScopedReadDesire(backup.RecoveryDesireName(1)),
+			},
+			verifyDB: func(t *testing.T, ctx context.Context, db *corecosmosstoragetesting.MockResourcesDBClient, kubeApplierDBClients *kubeappliercosmosstoragetesting.MockKubeApplierDBClients) {
+				assertClusterScopedKubeApplierResourceExists(t, ctx, kubeApplierDBClients, newTestClusterScopedApplyDesire(backup.RecoveryDesireName(1)).ResourceID.String())
+				assertClusterScopedKubeApplierResourceExists(t, ctx, kubeApplierDBClients, newTestClusterScopedReadDesire(backup.RecoveryDesireName(1)).ResourceID.String())
+				serviceProviderClusters := db.ServiceProviderClusters(testSubscriptionID, testResourceGroupName, testClusterName)
+				_, err := serviceProviderClusters.Get(ctx, coreapi.ServiceProviderClusterResourceName)
+				require.NoError(t, err, "retain placement until the recovery owner removes its desires")
+			},
+		},
+		{
+			name:            "recovery observer without delivery is retained for owner teardown",
+			existingCluster: newTestCluster(t, readyToDeleteClusterOptsFunc),
+			childResources: []any{
+				newTestSPCWithManagementCluster(managementClusterResourceID),
+			},
+			kubeApplierDesires: []any{
+				newTestClusterScopedReadDesire(backup.RecoveryDesireName(1)),
+				newTestClusterScopedReadDesire("unowned-observer"),
+			},
+			verifyDB: func(t *testing.T, ctx context.Context, db *corecosmosstoragetesting.MockResourcesDBClient, kubeApplierDBClients *kubeappliercosmosstoragetesting.MockKubeApplierDBClients) {
+				assertClusterScopedKubeApplierResourceExists(t, ctx, kubeApplierDBClients, newTestClusterScopedReadDesire(backup.RecoveryDesireName(1)).ResourceID.String())
+				client, err := kubeApplierDBClients.For(ctx, managementClusterResourceID)
+				require.NoError(t, err)
+				readDesires, err := client.ReadDesiresForCluster(testSubscriptionID, testResourceGroupName, testClusterName)
+				require.NoError(t, err)
+				_, err = readDesires.Get(ctx, "unowned-observer")
+				require.True(t, cosmosstorageutils.IsNotFoundError(err), "unowned observers must still be swept")
+				serviceProviderClusters := db.ServiceProviderClusters(testSubscriptionID, testResourceGroupName, testClusterName)
+				_, err = serviceProviderClusters.Get(ctx, coreapi.ServiceProviderClusterResourceName)
+				require.NoError(t, err, "retain placement until the recovery owner removes its observer")
+			},
+		},
+		{
 			name:            "non-backup ApplyDesires are still swept normally",
 			existingCluster: newTestCluster(t, readyToDeleteClusterOptsFunc),
 			childResources: []any{

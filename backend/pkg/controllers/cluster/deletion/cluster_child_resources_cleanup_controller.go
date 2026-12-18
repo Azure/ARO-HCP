@@ -417,18 +417,18 @@ func (c *clusterChildResourcesCleanupController) ensureClusterScopedKubeApplierR
 		return nil
 	}
 
-	// Backup schedule desires are managed by the BackupSchedule controller's
-	// deletion path and must not be swept here while that graceful teardown is
-	// in progress.
-	skipBackupDesires := func(_ context.Context, resourceID *azcorearm.ResourceID) (bool, error) {
-		if strings.HasPrefix(resourceID.Name, backup.BackupScheduleDesireNamePrefix) {
+	// Backup schedule and recovery desires have their own deletion paths and
+	// must not be swept here while their graceful teardown is in progress.
+	skipBackupAndRecoveryDesires := func(_ context.Context, resourceID *azcorearm.ResourceID) (bool, error) {
+		if strings.HasPrefix(resourceID.Name, backup.BackupScheduleDesireNamePrefix) ||
+			strings.HasPrefix(resourceID.Name, backup.RecoveryDesireNamePrefix) {
 			return false, nil
 		}
 		return true, nil
 	}
 
 	// Combined gate for ClusterScopedApplyDesire: first check ownership (owned desires
-	// must be torn down by their controller), then check if it's a backup desire.
+	// must be torn down by their controller), then check for backup or recovery desires.
 	applyDesireGate := func(ctx context.Context, resourceID *azcorearm.ResourceID) (bool, error) {
 		// Check ownership first
 		shouldDeleteBasedOnOwnership, err := c.extraDeleteGateShouldDeleteApplyDesire(kaClient, clusterResourceID)(ctx, resourceID)
@@ -438,12 +438,11 @@ func (c *clusterChildResourcesCleanupController) ensureClusterScopedKubeApplierR
 		if !shouldDeleteBasedOnOwnership {
 			return false, nil
 		}
-		// Then check if it's a backup desire
-		return skipBackupDesires(ctx, resourceID)
+		return skipBackupAndRecoveryDesires(ctx, resourceID)
 	}
 
 	// Combined gate for ClusterScopedReadDesire: first check ownership (owned ReadDesires
-	// must be torn down by their controller), then check if it's a backup desire.
+	// must be torn down by their controller), then check for backup or recovery desires.
 	readDesireGate := func(ctx context.Context, resourceID *azcorearm.ResourceID) (bool, error) {
 		// Check ownership first
 		shouldDeleteBasedOnOwnership, err := c.extraDeleteGateShouldDeleteReadDesire(kaClient, clusterResourceID)(ctx, resourceID)
@@ -453,8 +452,7 @@ func (c *clusterChildResourcesCleanupController) ensureClusterScopedKubeApplierR
 		if !shouldDeleteBasedOnOwnership {
 			return false, nil
 		}
-		// Then check if it's a backup desire
-		return skipBackupDesires(ctx, resourceID)
+		return skipBackupAndRecoveryDesires(ctx, resourceID)
 	}
 
 	// extraDeleteGates uses lowercased kubeapplier.*DesireResourceTypeName keys. Types not
@@ -621,12 +619,10 @@ func (c *clusterChildResourcesCleanupController) extraDeleteGateShouldDeleteAppl
 // extraDeleteGateShouldDeleteReadDesire reports whether a cluster-scoped
 // ReadDesire document may be removed here.
 //
-// ReadDesires owned by ClusterResourcesController have their own cleanup path
-// (paired with ApplyDesire removal), so we skip them here. All other ReadDesires
-// are deleted here, including those from controllers like CreateClusterScopedReadDesires
-// that don't implement their own cleanup.
-//
-// Untagged desires have no owner left to reap them, so they are deleted here.
+// ClusterResources owns its observers' teardown, so we skip them here. Other
+// ReadDesires may be deleted, including untagged desires and observers from
+// controllers without cleanup paths. The caller separately protects backup
+// schedule and recovery desires by name prefix.
 func (c *clusterChildResourcesCleanupController) extraDeleteGateShouldDeleteReadDesire(
 	kaClient kubeappliercosmosstorage.KubeApplierDBClient,
 	clusterResourceID *azcorearm.ResourceID,
@@ -652,10 +648,6 @@ func (c *clusterChildResourcesCleanupController) extraDeleteGateShouldDeleteRead
 			return false, utils.TrackError(fmt.Errorf("failed to get ReadDesire %q: %w", readDesireResourceID.String(), err))
 		}
 
-		// Only skip ReadDesires owned by ClusterResourcesController, which has its own
-		// cleanup path (paired with ApplyDesire removal). All other ReadDesires,
-		// including those from CreateClusterScopedReadDesires, are cleaned up here
-		// since those controllers don't implement their own deletion logic.
 		if owningController := readDesire.Tags[kubeapplierapi.TagControllerName]; owningController == clusterresources.ClusterResourcesControllerName {
 			logger.Info("waiting for ClusterResources controller to tear down cluster-scoped ReadDesire",
 				"readDesireResourceID", readDesireResourceID.String())

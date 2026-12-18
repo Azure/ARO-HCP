@@ -105,3 +105,8 @@
   queryType: custom-logs
   includeInMustGather: true
   templatePath: templates/custom/velero_server_logs.kql.gotmpl
+- name: hcpRecoveryLogs
+  database: ServiceLogs
+  queryType: custom-logs
+  includeInMustGather: true
+  templatePath: templates/custom/hcp_recovery_logs.kql.gotmpl

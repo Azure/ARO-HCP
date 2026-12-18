@@ -20,7 +20,6 @@ import (
 
 	velerov1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
@@ -81,42 +80,4 @@ func buildApplyDesireFromSchedule(
 			kubeapplierapi.TagControllerName: BackupScheduleControllerName,
 		},
 	}, nil
-}
-
-// buildReadDesireFromApplyDesire builds the cluster-scoped ReadDesire that
-// observes the same management-cluster object a backup ApplyDesire lands. It
-// reuses the ApplyDesire's name, target, management cluster, partition key, and
-// tags so the apply/read pair stays in lockstep.
-func buildReadDesireFromApplyDesire(
-	subscriptionID, resourceGroupName, clusterName string,
-	applyDesire *kubeapplierapi.ApplyDesire,
-) (*kubeapplierapi.ReadDesire, error) {
-	desireName := applyDesire.ResourceID.Name
-	resourceIDStr := kubeapplierapihelpers.ToClusterScopedReadDesireResourceIDString(
-		subscriptionID, resourceGroupName, clusterName, desireName,
-	)
-	resourceID, err := azcorearm.ParseResourceID(resourceIDStr)
-	if err != nil {
-		return nil, utils.TrackError(fmt.Errorf("failed to parse ReadDesire resource ID for %s: %w", desireName, err))
-	}
-
-	return &kubeapplierapi.ReadDesire{
-		CosmosMetadata: coreapi.CosmosMetadata{ResourceID: resourceID, PartitionKey: applyDesire.PartitionKey},
-		Spec: kubeapplierapi.ReadDesireSpec{
-			ManagementCluster: applyDesire.Spec.ManagementCluster,
-			TargetItem:        applyDesire.Spec.TargetItem,
-		},
-		Tags: applyDesire.Tags,
-	}, nil
-}
-
-// isDesireSuccessful reports whether the given desire conditions include a
-// successful reconciliation.
-func isDesireSuccessful(conditions []metav1.Condition) bool {
-	for _, condition := range conditions {
-		if condition.Type == kubeapplierapi.ConditionTypeSuccessful && condition.Status == metav1.ConditionTrue {
-			return true
-		}
-	}
-	return false
 }

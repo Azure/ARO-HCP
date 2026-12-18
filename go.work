@@ -17,6 +17,7 @@ use (
 	./hack/verify-mi-containers
 	./hack/verify-schema-additional-properties
 	./hack/writtenby
+	./hcp-recovery
 	./internal
 	./kube-applier
 	./mgmt-agent
