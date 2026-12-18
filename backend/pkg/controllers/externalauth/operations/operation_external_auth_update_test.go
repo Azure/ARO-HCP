@@ -16,6 +16,7 @@ package operations
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -25,8 +26,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	utilsclock "k8s.io/utils/clock"
+
+	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 
 	arohcpv1alpha1 "github.com/openshift-online/ocm-sdk-go/arohcp/v1alpha1"
 	configv1 "github.com/openshift/api/config/v1"
@@ -34,7 +39,11 @@ import (
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/kubeapplierapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/kubeapplierapihelpers"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
+	externalk8sresources "github.com/Azure/ARO-HCP/backend/pkg/controllers/externalauth/k8sresources"
+	"github.com/Azure/ARO-HCP/backend/pkg/kubeapplierhelpers"
 	operationtesting "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils/operationtesting"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
@@ -88,6 +97,12 @@ func TestOperationExternalAuthUpdate_SynchronizeOperation(t *testing.T) {
 		return operationtesting.NewExternalAuthUpdateTestExternalAuth(mutate...)
 	}
 
+	passingCAApplyDesires := func() []*kubeapplierapi.ApplyDesire {
+		return []*kubeapplierapi.ApplyDesire{
+			successfullyAppliedExternalAuthApplyDesire(newPassingExternalAuth(), kubeapplierhelpers.ExternalAuthIssuerCertificateAuthorityConfigMapDesireName),
+		}
+	}
+
 	verifyOperationAndExternalAuthUpdating := func(t *testing.T, ctx context.Context, db *corecosmosstoragetesting.MockResourcesDBClient) {
 		t.Helper()
 		op, err := db.Operations(operationtesting.TestSubscriptionID).Get(ctx, operationtesting.TestOperationName)
@@ -108,6 +123,7 @@ func TestOperationExternalAuthUpdate_SynchronizeOperation(t *testing.T) {
 		externalAuthLister            corelisters.ExternalAuthLister
 		activeOperationsLister        corelisters.ActiveOperationLister
 		cachedHostedClusterReadDesire *kubeapplierapi.ReadDesire
+		applyDesires                  []*kubeapplierapi.ApplyDesire
 		setupMockCSClient             func(*ocm.MockClusterServiceClientSpec)
 		wantErr                       bool
 		verifyDB                      func(t *testing.T, ctx context.Context, db *corecosmosstoragetesting.MockResourcesDBClient)
@@ -117,6 +133,7 @@ func TestOperationExternalAuthUpdate_SynchronizeOperation(t *testing.T) {
 			existingExternalAuth:          newPassingExternalAuth(),
 			existingOperation:             newOperationAccepted(),
 			cachedHostedClusterReadDesire: newPassingCachedHostedClusterReadDesire(),
+			applyDesires:                  passingCAApplyDesires(),
 			setupMockCSClient: func(mock *ocm.MockClusterServiceClientSpec) {
 				passingExternalAuth := newPassingExternalAuth()
 				mock.EXPECT().
@@ -139,6 +156,7 @@ func TestOperationExternalAuthUpdate_SynchronizeOperation(t *testing.T) {
 			existingExternalAuth:          newPassingExternalAuth(),
 			existingOperation:             newOperationAccepted(),
 			cachedHostedClusterReadDesire: newPassingCachedHostedClusterReadDesire(),
+			applyDesires:                  passingCAApplyDesires(),
 			setupMockCSClient: func(mock *ocm.MockClusterServiceClientSpec) {
 				staleCSExternalAuth := newPassingCSExternalAuth(t, newPassingExternalAuth(func(ea *coreapi.ExternalAuth) {
 					ea.Properties.Issuer.URL = "https://stale.example.com"
@@ -153,6 +171,7 @@ func TestOperationExternalAuthUpdate_SynchronizeOperation(t *testing.T) {
 			name:                 "hypershift not observed keeps operation updating",
 			existingExternalAuth: newPassingExternalAuth(),
 			existingOperation:    newOperationAccepted(),
+			applyDesires:         passingCAApplyDesires(),
 			setupMockCSClient: func(mock *ocm.MockClusterServiceClientSpec) {
 				passingExternalAuth := newPassingExternalAuth()
 				mock.EXPECT().
@@ -174,6 +193,7 @@ func TestOperationExternalAuthUpdate_SynchronizeOperation(t *testing.T) {
 					return spec
 				}(),
 			}),
+			applyDesires: passingCAApplyDesires(),
 			setupMockCSClient: func(mock *ocm.MockClusterServiceClientSpec) {
 				passingExternalAuth := newPassingExternalAuth()
 				mock.EXPECT().
@@ -251,6 +271,7 @@ func TestOperationExternalAuthUpdate_SynchronizeOperation(t *testing.T) {
 			existingExternalAuth:          newPassingExternalAuth(),
 			existingOperation:             preconditionExistingOperation,
 			cachedHostedClusterReadDesire: newPassingCachedHostedClusterReadDesire(),
+			applyDesires:                  passingCAApplyDesires(),
 			activeOperationsLister: &corelistertesting.SliceActiveOperationLister{
 				Operations: []*coreapi.Operation{preconditionListerOperation},
 			},
@@ -311,6 +332,7 @@ func TestOperationExternalAuthUpdate_SynchronizeOperation(t *testing.T) {
 				clusterServiceClient:   mockCSClient,
 				externalAuthLister:     externalAuthLister,
 				readDesireLister:       &readDesireLister,
+				applyDesireLister:      &kubeapplierlistertesting.SliceApplyDesireLister{Desires: tc.applyDesires},
 				activeOperationsLister: activeOperationsLister,
 				notificationClient:     nil,
 			}
@@ -329,4 +351,40 @@ func TestOperationExternalAuthUpdate_SynchronizeOperation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func successfullyAppliedExternalAuthApplyDesire(externalAuth *coreapi.ExternalAuth, desireName string) *kubeapplierapi.ApplyDesire {
+	resourceID := metadataapi.Must(azcorearm.ParseResourceID(kubeapplierapihelpers.ToExternalAuthScopedApplyDesireResourceIDString(
+		externalAuth.ID.SubscriptionID,
+		externalAuth.ID.ResourceGroupName,
+		externalAuth.ID.Parent.Name,
+		externalAuth.ID.Name,
+		desireName,
+	)))
+	desire := &kubeapplierapi.ApplyDesire{
+		CosmosMetadata: coreapi.CosmosMetadata{ResourceID: resourceID},
+		Spec: kubeapplierapi.ApplyDesireSpec{
+			Type: kubeapplierapi.ApplyDesireTypeServerSideApply,
+		},
+		Status: kubeapplierapi.ApplyDesireStatus{
+			Conditions: []metav1.Condition{{
+				Type:   kubeapplierapi.ConditionTypeSuccessfullyApplied,
+				Status: metav1.ConditionTrue,
+			}},
+		},
+	}
+	if desireName == kubeapplierhelpers.ExternalAuthIssuerCertificateAuthorityConfigMapDesireName {
+		content, err := json.Marshal(&corev1.ConfigMap{
+			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
+			ObjectMeta: metav1.ObjectMeta{Name: externalk8sresources.IssuerCAConfigMapObjectName(externalAuth.Name)},
+			Data:       map[string]string{"ca-bundle.crt": externalAuth.Properties.Issuer.CA},
+		})
+		if err != nil {
+			panic(err)
+		}
+		desire.Spec.ServerSideApply = &kubeapplierapi.ServerSideApplyConfig{
+			KubeContent: &runtime.RawExtension{Raw: content},
+		}
+	}
+	return desire
 }

@@ -34,6 +34,7 @@ import (
 	operationbase "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils"
 	"github.com/Azure/ARO-HCP/internal/database/informers/coreinformers"
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
+	"github.com/Azure/ARO-HCP/internal/database/listers/kubeapplierlisters"
 	"github.com/Azure/ARO-HCP/internal/ocm"
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
@@ -43,6 +44,7 @@ type operationExternalAuthCreate struct {
 	resourcesDBClient      corecosmosstorage.ResourcesDBClient
 	activeOperationsLister corelisters.ActiveOperationLister
 	externalAuthLister     corelisters.ExternalAuthLister
+	applyDesireLister      kubeapplierlisters.ApplyDesireLister
 	clusterServiceClient   ocm.ClusterServiceClientSpec
 	notificationClient     *http.Client
 	statusCalculators      operationbase.OperationStatusCalculators[*externalAuthOperationCreateStatusInput]
@@ -68,6 +70,7 @@ func NewOperationExternalAuthCreateController(
 	clock utilsclock.PassiveClock,
 	resourcesDBClient corecosmosstorage.ResourcesDBClient,
 	clusterServiceClient ocm.ClusterServiceClientSpec,
+	applyDesireLister kubeapplierlisters.ApplyDesireLister,
 	notificationClient *http.Client,
 	activeOperationInformer cache.SharedIndexInformer,
 	backendInformers coreinformers.BackendInformers,
@@ -79,6 +82,7 @@ func NewOperationExternalAuthCreateController(
 		clock:                  clock,
 		resourcesDBClient:      resourcesDBClient,
 		externalAuthLister:     externalAuthLister,
+		applyDesireLister:      applyDesireLister,
 		activeOperationsLister: activeOperationsLister,
 		clusterServiceClient:   clusterServiceClient,
 		notificationClient:     notificationClient,
@@ -105,6 +109,8 @@ func NewOperationExternalAuthCreateController(
 func (c *operationExternalAuthCreate) newStatusCalculators() (operationbase.OperationStatusCalculators[*externalAuthOperationCreateStatusInput], error) {
 	return operationbase.NewOperationStatusCalculators[*externalAuthOperationCreateStatusInput](
 		&externalAuthCreateClusterServiceCreateCheck{externalAuthLister: c.externalAuthLister},
+		newExternalAuthIssuerCertificateAuthorityConfigMapCheck[*externalAuthOperationCreateStatusInput](c.externalAuthLister, c.applyDesireLister, coreapi.ProvisioningStateProvisioning),
+		newExternalAuthConfidentialClientSecretCheck[*externalAuthOperationCreateStatusInput](c.externalAuthLister, c.applyDesireLister, coreapi.ProvisioningStateProvisioning),
 	)
 }
 

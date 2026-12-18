@@ -35,6 +35,7 @@ import (
 	operationtesting "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils/operationtesting"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listertesting/corelistertesting"
+	"github.com/Azure/ARO-HCP/internal/database/listertesting/kubeapplierlistertesting"
 	"github.com/Azure/ARO-HCP/internal/ocm"
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
@@ -180,6 +181,7 @@ func TestOperationExternalAuthCreate_SynchronizeOperation(t *testing.T) {
 				resourcesDBClient:      mockResourcesDBClient,
 				activeOperationsLister: &corelistertesting.DBActiveOperationLister{ResourcesDBClient: mockResourcesDBClient},
 				externalAuthLister:     &corelistertesting.DBExternalAuthLister{ResourcesDBClient: mockResourcesDBClient},
+				applyDesireLister:      &kubeapplierlistertesting.SliceApplyDesireLister{},
 				clusterServiceClient:   mockCSClient,
 				notificationClient:     nil,
 			}
