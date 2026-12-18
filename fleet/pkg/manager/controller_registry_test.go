@@ -26,6 +26,7 @@ import (
 
 func TestControllerRegistry(t *testing.T) {
 	wantWorkers := map[string]int{
+		"alertsuppressioncontroller":                       1,
 		"amwingestionscaling":                              1,
 		"capacityreportingcontroller":                      1,
 		"clustersserviceregistrationcontroller":            4,

@@ -62,6 +62,7 @@ func NewMockFleetDBClient() *MockFleetDBClient {
 //   - *fleetapi.ManagementClusterScheduling
 //   - *fleetapi.HCPResourceRequirements
 //   - *fleetapi.ControlPlaneVersionRollout
+//   - *fleetapi.AlertRuleCatalogEntry
 func NewMockFleetDBClientWithResources(ctx context.Context, resources []any) (*MockFleetDBClient, error) {
 	mock := NewMockFleetDBClient()
 	for i, r := range resources {
@@ -87,6 +88,8 @@ func (m *MockFleetDBClient) addResource(ctx context.Context, resource any) error
 		return m.addHCPResourceRequirements(ctx, r)
 	case *fleetapi.ControlPlaneVersionRollout:
 		return m.addControlPlaneVersionRollout(ctx, r)
+	case *fleetapi.AlertRuleCatalogEntry:
+		return m.addAlertRuleCatalogEntry(ctx, r)
 	default:
 		return fmt.Errorf("unsupported resource type for MockFleetDBClient: %T", resource)
 	}
@@ -138,6 +141,15 @@ func (m *MockFleetDBClient) addControlPlaneVersionRollout(ctx context.Context, r
 	return err
 }
 
+func (m *MockFleetDBClient) addAlertRuleCatalogEntry(ctx context.Context, entry *fleetapi.AlertRuleCatalogEntry) error {
+	if entry.Status.Scope == "" {
+		return fmt.Errorf("alert rule catalog entry has empty scope")
+	}
+	crud := m.AlertRuleCatalogEntries(entry.Status.Scope)
+	_, err := crud.Create(ctx, entry, nil)
+	return err
+}
+
 // --- corecosmosstoragetesting.MockDocumentStore implementation ---
 
 func (m *MockFleetDBClient) GetDocument(cosmosID string) (json.RawMessage, bool) {
@@ -182,6 +194,9 @@ func (m *MockFleetDBClient) DeleteDocument(cosmosID string) {
 	delete(m.documents, strings.ToLower(cosmosID))
 }
 
+// ListDocuments mirrors the production list query: only documents with a
+// resourceID, matching the resource type and path prefix, that are not
+// soft-deleted.
 func (m *MockFleetDBClient) ListDocuments(resourceType *azcorearm.ResourceType, prefix string) []json.RawMessage {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -194,6 +209,10 @@ func (m *MockFleetDBClient) ListDocuments(resourceType *azcorearm.ResourceType, 
 		// Mirror the production query, which requires IS_DEFINED(c.resourceID);
 		// documents without a resourceID are never returned by list.
 		if td.ResourceID == nil {
+			continue
+		}
+		// Mirror the production query, which excludes soft-deleted documents.
+		if td.DeletionTimestamp != nil {
 			continue
 		}
 		if resourceType != nil && !strings.EqualFold(td.ResourceType, resourceType.String()) {
@@ -239,11 +258,17 @@ func newMockFleetResourceCRUD[InternalAPIType any, InternalAPITypePointer coreap
 		return azcorearm.ParseResourceID(strings.ToLower(base))
 	}
 	m.GetListPrefix = func() (string, error) {
-		rid, err := m.MakeResourceIDPath("")
-		if err != nil {
-			return "", err
+		if parentResourceID != nil {
+			rid, err := m.MakeResourceIDPath("")
+			if err != nil {
+				return "", err
+			}
+			return rid.String() + "/", nil
 		}
-		return rid.String() + "/", nil
+		// Top-level fleet resources list with no path prefix — only the
+		// resource type filter — mirroring NestedCosmosResourceCRUD.List,
+		// which passes prefix=nil for parentless CRUD scopes.
+		return "", nil
 	}
 	return m
 }
@@ -281,6 +306,16 @@ func (m *MockFleetDBClient) ControlPlaneVersionRollouts() cosmosstorageutils.Val
 	return cosmosstorageutils.NewValidatingCRUD(inner,
 		validation.ValidateControlPlaneVersionRolloutCreate,
 		validation.ValidateControlPlaneVersionRolloutUpdate,
+	)
+}
+
+func (m *MockFleetDBClient) AlertRuleCatalogEntries(scope string) cosmosstorageutils.ResourceCRUD[fleetapi.AlertRuleCatalogEntry, *fleetapi.AlertRuleCatalogEntry] {
+	parentResourceID, err := fleetapihelpers.ToAlertScopeResourceID(scope)
+	if err != nil {
+		panic(fmt.Sprintf("invalid alert scope %q: %v", scope, err))
+	}
+	return newMockFleetResourceCRUD[fleetapi.AlertRuleCatalogEntry, *fleetapi.AlertRuleCatalogEntry, cosmosstorageutils.GenericDocument[fleetapi.AlertRuleCatalogEntry]](
+		m, parentResourceID, fleetapi.AlertRuleCatalogEntryResourceType,
 	)
 }
 
@@ -385,5 +420,12 @@ func (g *mockFleetGlobalListers) HCPResourceRequirements() cosmosstorageutils.Gl
 	return corecosmosstoragetesting.NewMockGlobalLister[fleetapi.HCPResourceRequirements, cosmosstorageutils.GenericDocument[fleetapi.HCPResourceRequirements]](
 		g.client,
 		[]azcorearm.ResourceType{fleetapi.HCPResourceRequirementsResourceType},
+	)
+}
+
+func (g *mockFleetGlobalListers) AlertRuleCatalogEntries() cosmosstorageutils.GlobalLister[fleetapi.AlertRuleCatalogEntry] {
+	return corecosmosstoragetesting.NewMockGlobalLister[fleetapi.AlertRuleCatalogEntry, cosmosstorageutils.GenericDocument[fleetapi.AlertRuleCatalogEntry]](
+		g.client,
+		[]azcorearm.ResourceType{fleetapi.AlertRuleCatalogEntryResourceType},
 	)
 }

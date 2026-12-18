@@ -42,6 +42,12 @@ type ControllerContext struct {
 	AMWWorkspaceResourceIDs []string
 	AMWScalingPollInterval  time.Duration
 
+	AlertSupPollInterval    time.Duration
+	AlertSupRetireAfter     time.Duration
+	AlertSupScopes          map[string]string
+	AlertSupPromRuleGroupRG string
+	AlertSupAprRG           string
+
 	FleetInformers                      fleetinformers.FleetInformers
 	UnionKubeApplierInformers           *unionkubeapplierinformers.UnionKubeApplierInformers
 	UnionKubeApplierInformersController *unionkubeapplierinformers.UnionKubeApplierInformersController
