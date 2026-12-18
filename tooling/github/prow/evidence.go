@@ -15,6 +15,7 @@
 package prow
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -78,7 +79,7 @@ func orderedComments(comments []github.Comment) ([]github.Comment, error) {
 // Replays hold ownership and validates the latest controller label transition.
 // Hold classification lives in tooling/github/eligibility; this guard adds the
 // prow-specific command-line and CI checks.
-func (c *Client) releaseEligible(snapshot github.Snapshot, requireAllCI bool) (bool, error) {
+func (c *Client) releaseEligible(ctx context.Context, snapshot github.Snapshot, request HoldRequest) (bool, error) {
 	ordered, err := orderedComments(snapshot.Comments)
 	if err != nil {
 		return false, err
@@ -129,7 +130,7 @@ func (c *Client) releaseEligible(snapshot github.Snapshot, requireAllCI bool) (b
 	if !trusted {
 		return false, errors.New("hold label was not applied by a trusted controller")
 	}
-	states, err := c.ci(snapshot, requireAllCI)
+	states, err := c.ci(snapshot, request.RequireAllCIGreen)
 	if err != nil {
 		return false, err
 	}
@@ -141,6 +142,16 @@ func (c *Client) releaseEligible(snapshot github.Snapshot, requireAllCI bool) (b
 	for _, state := range states.checks {
 		if state.state != "success" {
 			return false, errors.New("hold release requires positive, complete current-head CI")
+		}
+	}
+	if verify := request.VerifySupersededRevision; verify != nil {
+		for _, hold := range active {
+			if hold.SHA == request.ExpectedHead {
+				return false, errors.New("retry hold names the current head")
+			}
+			if err := verify(ctx, hold.SHA); err != nil {
+				return false, fmt.Errorf("verify repair of held revision %s: %w", hold.SHA, err)
+			}
 		}
 	}
 	return false, nil

@@ -14,7 +14,7 @@ import (
 )
 
 // Releases a proven retry hold on a matching candidate after its own CI passes.
-func releaseMatchingProposalHold(ctx context.Context, client *githublib.Client, repoName string, prior githublib.PullRequest, proposal *Proposal) error {
+func releaseMatchingProposalHold(ctx context.Context, client *githublib.Client, repoName string, prior githublib.PullRequest, proposal *Proposal, verify func(context.Context, string) error) error {
 	guard, err := prow.New(client, prow.Config{
 		Repository: repoName,
 		Actors: prow.Actors{
@@ -28,11 +28,12 @@ func releaseMatchingProposalHold(ctx context.Context, client *githublib.Client, 
 		return fmt.Errorf("configure Actions hold release: %w", err)
 	}
 	result, err := guard.ReleaseHold(ctx, prow.HoldRequest{
-		Number:            prior.Number,
-		ExpectedHead:      prior.HeadSHA,
-		ExpectedProposal:  &prior,
-		RequireAllCIGreen: true,
-		Reason:            "The open Actions upgrade matches the validated candidate and current-head CI passed.",
+		Number:                   prior.Number,
+		ExpectedHead:             prior.HeadSHA,
+		ExpectedProposal:         &prior,
+		RequireAllCIGreen:        true,
+		VerifySupersededRevision: verify,
+		Reason:                   "The held revision was superseded by the validated Actions formatting repair and current-head CI passed.",
 	})
 	if errors.Is(err, prow.ErrNotEligible) {
 		proposal.Reason = err.Error()

@@ -35,46 +35,29 @@ func refreshProposal(ctx context.Context, client *githublib.Client, git reposito
 	}
 	// Both diffs must be restricted to the same regular workflow file modifications.
 	for _, pair := range [][2]string{{base, prior.HeadSHA}, {record.Base, record.Head}} {
-		paths, err := git.Run(ctx, nil, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", pair[0], pair[1], "--")
+		match, err := proposalFilesMatch(ctx, git, pair[0], pair[1], record.Files)
 		if err != nil {
-			return fmt.Errorf("read Actions proposal files: %w", err)
+			return err
 		}
-		summary, err := git.Run(ctx, nil, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--summary", pair[0], pair[1], "--")
-		if err != nil {
-			return fmt.Errorf("check Actions proposal file modes: %w", err)
-		}
-		if summary != "" || !slices.Equal(strings.Split(strings.TrimSuffix(paths, "\x00"), "\x00"), record.Files) {
+		if !match {
 			proposal.Reason = "open proposal changes a different set of files or file modes"
 			return nil
 		}
 	}
-	changed := false
-	for _, path := range record.Files {
-		if !policy.SafeRepositoryPath(path) || !actionSource(path) || strings.HasSuffix(path, ".md") {
-			proposal.Reason = "formatting refresh only supports editable workflow YAML"
-			return nil
-		}
-		old, err := git.Repo.NativeGit(ctx, nil, "", "show", prior.HeadSHA+":"+path)
-		if err != nil {
-			return fmt.Errorf("read existing workflow %s: %w", path, err)
-		}
-		candidate, err := git.Repo.NativeGit(ctx, nil, "", "show", record.Head+":"+path)
-		if err != nil {
-			return fmt.Errorf("read prepared workflow %s: %w", path, err)
-		}
-		if bytes.Equal(old, candidate) {
-			continue
-		}
-		if normalizeReleaseSpacing(path, string(old), record.Family, record.Latest) != string(candidate) {
-			proposal.Reason = "prepared and open proposals differ beyond release-comment spacing"
-			return nil
-		}
-		changed = true
+	changed, err := compareReleaseSpacing(ctx, git, prior.HeadSHA, record)
+	if errors.Is(err, errNotSpacingRepair) {
+		proposal.Reason = err.Error()
+		return nil
+	}
+	if err != nil {
+		return err
 	}
 	if !changed {
 		proposal.Reason = "open proposal already matches the validated candidate"
 		if slices.Contains(prior.Labels, eligibility.HoldLabel) {
-			return releaseMatchingProposalHold(ctx, client, repoName, prior, proposal)
+			return releaseMatchingProposalHold(ctx, client, repoName, prior, proposal, func(ctx context.Context, held string) error {
+				return verifyHeldRepair(ctx, git, record, held, prior.HeadSHA)
+			})
 		}
 		return nil
 	}
@@ -134,6 +117,73 @@ func refreshProposal(ctx context.Context, client *githublib.Client, git reposito
 		return fmt.Errorf("verify refreshed Actions proposal: %w", errors.Join(githublib.ErrIndeterminate, err))
 	}
 	proposal.Status, proposal.Reason, proposal.Head = "refreshed", "", head
+	return nil
+}
+
+var errNotSpacingRepair = errors.New("prepared and open proposals differ beyond release-comment spacing in editable workflow YAML")
+
+// Reports whether the commits differ only by regular modifications to the expected files.
+func proposalFilesMatch(ctx context.Context, git repository.PublicationGit, base, head string, files []string) (bool, error) {
+	paths, err := git.Run(ctx, nil, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", base, head, "--")
+	if err != nil {
+		return false, fmt.Errorf("read Actions proposal files: %w", err)
+	}
+	summary, err := git.Run(ctx, nil, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--summary", base, head, "--")
+	if err != nil {
+		return false, fmt.Errorf("check Actions proposal file modes: %w", err)
+	}
+	return summary == "" && slices.Equal(strings.Split(strings.TrimSuffix(paths, "\x00"), "\x00"), files), nil
+}
+
+// Proves that each changed workflow is identical or differs only in the family's release-comment spacing.
+func compareReleaseSpacing(ctx context.Context, git repository.PublicationGit, oldHead string, record *Record) (bool, error) {
+	changed := false
+	for _, path := range record.Files {
+		if !policy.SafeRepositoryPath(path) || !actionSource(path) || strings.HasSuffix(path, ".md") {
+			return false, errNotSpacingRepair
+		}
+		old, err := git.Repo.NativeGit(ctx, nil, "", "show", oldHead+":"+path)
+		if err != nil {
+			return false, fmt.Errorf("read existing workflow %s: %w", path, err)
+		}
+		candidate, err := git.Repo.NativeGit(ctx, nil, "", "show", record.Head+":"+path)
+		if err != nil {
+			return false, fmt.Errorf("read prepared workflow %s: %w", path, err)
+		}
+		if bytes.Equal(old, candidate) {
+			continue
+		}
+		if normalizeReleaseSpacing(path, string(old), record.Family, record.Latest) != string(candidate) {
+			return false, errNotSpacingRepair
+		}
+		changed = true
+	}
+	return changed, nil
+}
+
+// Proves that the cited ancestor carried the same upgrade before the spacing repair.
+func verifyHeldRepair(ctx context.Context, git repository.PublicationGit, record *Record, held, current string) error {
+	if _, err := git.Run(ctx, nil, "merge-base", "--is-ancestor", held, current); err != nil {
+		return fmt.Errorf("check held revision ancestry: %w", err)
+	}
+	base, err := git.Run(ctx, nil, "merge-base", record.Base, held)
+	if err != nil {
+		return fmt.Errorf("find the held proposal base: %w", err)
+	}
+	match, err := proposalFilesMatch(ctx, git, base, held, record.Files)
+	if err != nil {
+		return err
+	}
+	if !match {
+		return errors.New("held proposal changes different files or file modes")
+	}
+	changed, err := compareReleaseSpacing(ctx, git, held, record)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return errors.New("held revision already contains the validated workflow pins")
+	}
 	return nil
 }
 

@@ -38,10 +38,12 @@ func TestPublishActionsFormattingRepair(t *testing.T) {
 	for _, tc := range []struct {
 		name, extraLabel, holdActor        string
 		unrelatedEdit, humanReview, repair bool
-		verifyState, unrelatedCI           string
+		verifyState, unrelatedCI, heldRef  string
 		lateHumanHold                      bool
 	}{
 		{name: "release a repaired PR after green CI", holdActor: "openshift-merge-bot[bot]", repair: true, verifyState: "success"},
+		{name: "keep a retry hold that names the green current head", holdActor: "openshift-merge-bot[bot]", repair: true, verifyState: "success", heldRef: "current"},
+		{name: "keep a retry hold that names an ancestor without the upgrade", holdActor: "openshift-merge-bot[bot]", repair: true, verifyState: "success", heldRef: "base"},
 		{name: "keep the hold while verify is pending", holdActor: "openshift-merge-bot[bot]", repair: true, verifyState: "pending"},
 		{name: "keep the hold without verify evidence", holdActor: "openshift-merge-bot[bot]", repair: true},
 		{name: "keep the hold when a human adds a hold", holdActor: "openshift-merge-bot[bot]", repair: true, verifyState: "success", lateHumanHold: true},
@@ -126,7 +128,15 @@ func TestPublishActionsFormattingRepair(t *testing.T) {
 				if want := strings.TrimSuffix(newBody, "\n"); f.remoteGit("show", got+":"+file) != want {
 					t.Fatal("refreshed branch did not contain the validated workflow")
 				}
-				f.overrides["pulls/42/commits"] = []any{map[string]any{"sha": oldHead}, map[string]any{"sha": got}}
+				f.overrides["pulls/42/commits"] = []any{map[string]any{"sha": base}, map[string]any{"sha": oldHead}, map[string]any{"sha": got}}
+				if tc.heldRef != "" {
+					held := base
+					if tc.heldRef == "current" {
+						held = got
+					}
+					comment := f.comments[number][0].(map[string]any)
+					comment["body"] = "/hold\n\nRevision " + held + " was retested 3 times: holding"
+				}
 				stamp := time.Date(2026, 1, 1, 0, 5, 0, 0, time.UTC)
 				statuses := []any{
 					map[string]any{"id": 1, "context": "ci/pipeline-gate", "state": "success", "created_at": stamp},
@@ -153,7 +163,7 @@ func TestPublishActionsFormattingRepair(t *testing.T) {
 					}
 				}
 			}
-			if tc.verifyState == "success" && !tc.lateHumanHold && tc.unrelatedCI == "" {
+			if tc.verifyState == "success" && !tc.lateHumanHold && tc.unrelatedCI == "" && tc.heldRef == "" {
 				if len(f.writes) != 1 || f.writes[0] != "POST issues/42/comments" || record.Proposal.Status != "hold_release_requested" {
 					t.Fatalf("expected exactly one hold release request, got %v and %+v", f.writes, record.Proposal)
 				}

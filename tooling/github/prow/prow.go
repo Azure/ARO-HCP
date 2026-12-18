@@ -93,6 +93,9 @@ type HoldRequest struct {
 	ExpectedProposal *github.PullRequest
 	// RequireAllCIGreen also blocks on failed or pending non-required CI, except Tide.
 	RequireAllCIGreen bool
+	// VerifySupersededRevision requires each retry hold to name a different head
+	// and verifies that the named revision was superseded by the requested repair.
+	VerifySupersededRevision func(ctx context.Context, heldHead string) error
 }
 
 // PipelineDispatchRequest identifies the owned proposal whose second-stage
@@ -259,7 +262,7 @@ func (c *Client) ReleaseHold(ctx context.Context, request HoldRequest) (Result, 
 	if !hasHold(snapshot) {
 		return c.noAction(request.Number, request.ExpectedHead, "hold label is absent"), nil
 	}
-	pending, err := c.releaseEligible(snapshot, request.RequireAllCIGreen)
+	pending, err := c.releaseEligible(ctx, snapshot, request)
 	if err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrNotEligible, err)
 	}
