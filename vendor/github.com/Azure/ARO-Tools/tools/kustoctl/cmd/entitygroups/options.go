@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
@@ -30,6 +31,7 @@ import (
 	"github.com/Azure/ARO-Tools/tools/cmdutils"
 	kustoazure "github.com/Azure/ARO-Tools/tools/kustoctl/internal/azure"
 	"github.com/Azure/azure-kusto-go/azkustodata"
+	kustoerrors "github.com/Azure/azure-kusto-go/azkustodata/errors"
 	"github.com/Azure/azure-kusto-go/azkustodata/kql"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
@@ -365,10 +367,6 @@ func (o *CompletedSyncOptions) execute(ctx context.Context) error {
 
 	// Build all KQL once per entity group (the statement is the same for every
 	// target cluster since the entity group includes all clusters).
-	type builtGroup struct {
-		eg      entityGroup
-		kqlStmt string
-	}
 	var built []builtGroup
 	for _, eg := range o.entityGroups {
 		stmt, err := buildEntityGroupKQL(eg.name, eg.database, clusters)
@@ -385,6 +383,7 @@ func (o *CompletedSyncOptions) execute(ctx context.Context) error {
 	const perClusterTimeout = 30 * time.Second
 	var succeeded []string
 	var errs []error
+	skipped := map[string][]string{}
 	for _, cluster := range clusters {
 		clusterCtx, cancel := context.WithTimeout(ctx, perClusterTimeout)
 
@@ -395,31 +394,91 @@ func (o *CompletedSyncOptions) execute(ctx context.Context) error {
 			continue
 		}
 
-		clusterFailed := false
-		for _, bg := range built {
-			logger.Info("syncing", "cluster", cluster.Name, "entityGroup", bg.eg.name, "database", bg.eg.database)
-			if err := executeKQL(clusterCtx, client, bg.eg.database, bg.kqlStmt); err != nil {
-				errs = append(errs, fmt.Errorf("%s/%s on %s: %w", bg.eg.name, bg.eg.database, cluster.Name, err))
-				clusterFailed = true
-				break
-			}
+		skippedGroups, err := syncCluster(logger, cluster.Name, built, func(database, stmt string) error {
+			return executeKQL(clusterCtx, client, database, stmt)
+		})
+		for _, name := range skippedGroups {
+			skipped[name] = append(skipped[name], cluster.Name)
 		}
 
 		_ = client.Close()
 		cancel()
 
-		if !clusterFailed {
-			succeeded = append(succeeded, cluster.Name)
-			logger.Info("cluster sync complete", "cluster", cluster.Name, "entityGroups", len(built))
+		if err != nil {
+			errs = append(errs, err)
+			continue
 		}
+		succeeded = append(succeeded, cluster.Name)
+		logger.Info("cluster sync complete", "cluster", cluster.Name, "entityGroups", len(built)-len(skippedGroups), "skipped", skippedGroups)
 	}
+	errs = append(errs, missingDatabases(built, skipped, len(clusters))...)
 
-	logger.Info("entity group sync finished", "clusters", len(clusters), "succeeded", len(succeeded), "failed", len(errs))
+	logger.Info("entity group sync finished", "clusters", len(clusters), "succeeded", len(succeeded), "failed", len(errs), "skipped", skipped)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("sync completed with %d error(s) (succeeded: %v):\n%w", len(errs), succeeded, errors.Join(errs...))
 	}
 	return nil
+}
+
+// builtGroup is an entity group with the KQL that creates or alters it.
+type builtGroup struct {
+	eg      entityGroup
+	kqlStmt string
+}
+
+// syncCluster writes the entity groups to one cluster through run and returns
+// the names of the groups it skipped. A group whose database the cluster does
+// not have yet is skipped rather than failed: a new database is deployed region
+// by region, and the cluster gets the group from the first sync after its
+// region deploys the database. Any other error stops the cluster's sync.
+func syncCluster(logger logr.Logger, cluster string, built []builtGroup, run func(database, stmt string) error) ([]string, error) {
+	var skipped []string
+	for _, bg := range built {
+		logger.Info("syncing", "cluster", cluster, "entityGroup", bg.eg.name, "database", bg.eg.database)
+		err := run(bg.eg.database, bg.kqlStmt)
+		switch {
+		case err == nil:
+		case isDatabaseNotFound(err, bg.eg.database):
+			logger.Info("skipping entity group: database not deployed on this cluster yet", "cluster", cluster, "entityGroup", bg.eg.name, "database", bg.eg.database)
+			skipped = append(skipped, bg.eg.name)
+		default:
+			return skipped, fmt.Errorf("%s/%s on %s: %w", bg.eg.name, bg.eg.database, cluster, err)
+		}
+	}
+	return skipped, nil
+}
+
+// missingDatabases returns an error for each entity group whose database no
+// cluster has, which is a misconfiguration rather than a rollout in progress.
+func missingDatabases(built []builtGroup, skipped map[string][]string, clusters int) []error {
+	var errs []error
+	for _, bg := range built {
+		if clusters > 0 && len(skipped[bg.eg.name]) == clusters {
+			errs = append(errs, fmt.Errorf("%s/%s: database %q does not exist on any of the %d clusters", bg.eg.name, bg.eg.database, bg.eg.database, clusters))
+		}
+	}
+	return errs
+}
+
+// isDatabaseNotFound reports whether a management command failed because the
+// database it runs in does not exist on the cluster. Kusto reports this as a
+// BadRequest_EntityNotFound error such as "Entity ID '[DB AllAroHcpLogs v?.?]'
+// of kind 'Database' was not found."
+func isDatabaseNotFound(err error, database string) bool {
+	var httpErr *kustoerrors.HttpError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusBadRequest {
+		return false
+	}
+	body, ok := httpErr.UnmarshalREST()["error"].(map[string]any)
+	if !ok {
+		return false
+	}
+	code, _ := body["code"].(string)
+	message, _ := body["@message"].(string)
+	return code == "BadRequest_EntityNotFound" &&
+		strings.Contains(message, "of kind 'Database'") &&
+		(strings.Contains(message, "[DB "+database+" ") || strings.Contains(message, "[DB "+database+"]"))
 }
 
 func buildEntityGroupKQL(entityGroupName, database string, clusters []kustoazure.KustoCluster) (string, error) {
