@@ -9741,6 +9741,45 @@
             value: 0
         unsupported: ""
 - source: dev-infrastructure/modules/metrics/rules/generatedRPPrometheusAlertingRules.bicep
+  group: backend-post-upgrade
+  alert: BackendHCPAlertRefreshStale
+  occurrence: 1
+  input: time() - max by (cluster, region) (backend_hcp_alerts_last_refresh_time_seconds{namespace="aro-hcp"}) > 900
+  uses:
+    - backend_hcp_alerts_last_refresh_time_seconds
+  plan:
+    expression: time() - max by (cluster, region) (backend_hcp_alerts_last_refresh_time_seconds{namespace="aro-hcp"}) > 900
+    conditions:
+      - expression: time() - max by (cluster, region) (backend_hcp_alerts_last_refresh_time_seconds{namespace="aro-hcp"}) > 900
+        path: root
+        queries:
+          - expression: time() - max by (cluster, region) (backend_hcp_alerts_last_refresh_time_seconds{namespace="aro-hcp"})
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 900
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedRPPrometheusAlertingRules.bicep
+  group: backend-post-upgrade
+  alert: HCPPostUpgradeNewAlert
+  occurrence: 1
+  input: (max by (cluster, resource_id, version, region, management_cluster_resource_id) (max_over_time(backend_cluster_upgrade_new_alert_info{namespace="aro-hcp"}[10m])) == 1) unless on (cluster, resource_id) (max_over_time(backend_cluster_provision_state{phase="deleting"}[15m]) == 1)
+  uses:
+    - backend_cluster_provision_state
+    - backend_cluster_upgrade_new_alert_info
+  plan:
+    expression: (max by (cluster, resource_id, version, region, management_cluster_resource_id) (max_over_time(backend_cluster_upgrade_new_alert_info{namespace="aro-hcp"}[10m])) == 1) unless on (cluster, resource_id) (max_over_time(backend_cluster_provision_state{phase="deleting"}[15m]) == 1)
+    conditions:
+      - expression: (max by (cluster, resource_id, version, region, management_cluster_resource_id) (max_over_time(backend_cluster_upgrade_new_alert_info{namespace="aro-hcp"}[10m])) == 1) unless on (cluster, resource_id) ((max_over_time(backend_cluster_provision_state{phase="deleting"}[15m]) == 1))
+        path: root/unless:left
+        queries:
+          - expression: (max by (cluster, resource_id, version, region, management_cluster_resource_id) (max_over_time(backend_cluster_upgrade_new_alert_info{namespace="aro-hcp"}[10m]))) unless on (cluster, resource_id) ((max_over_time(backend_cluster_provision_state{phase="deleting"}[15m]) == 1))
+            role: signal
+        thresholds:
+          - operator: ==
+            value: 1
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedRPPrometheusAlertingRules.bicep
   group: hypershift-operator-monitor-rules
   alert: hypershiftOperatorIdle
   occurrence: 1
@@ -12766,6 +12805,56 @@
         thresholds:
           - operator: '>'
             value: 0
+        unsupported: ""
+- source: observability/alerts/backend-post-upgrade-prometheusRule.yaml
+  group: backend-post-upgrade
+  alert: BackendHCPAlertRefreshStale
+  occurrence: 1
+  input: |
+    time() - max by (cluster) (
+      backend_hcp_alerts_last_refresh_time_seconds{namespace="aro-hcp"}
+    ) > 900
+  uses:
+    - backend_hcp_alerts_last_refresh_time_seconds
+  plan:
+    expression: time() - max by (cluster) (backend_hcp_alerts_last_refresh_time_seconds{namespace="aro-hcp"}) > 900
+    conditions:
+      - expression: time() - max by (cluster) (backend_hcp_alerts_last_refresh_time_seconds{namespace="aro-hcp"}) > 900
+        path: root
+        queries:
+          - expression: time() - max by (cluster) (backend_hcp_alerts_last_refresh_time_seconds{namespace="aro-hcp"})
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 900
+        unsupported: ""
+- source: observability/alerts/backend-post-upgrade-prometheusRule.yaml
+  group: backend-post-upgrade
+  alert: HCPPostUpgradeNewAlert
+  occurrence: 1
+  input: |
+    (
+      max by (cluster, resource_id, version, region, management_cluster_resource_id) (
+        max_over_time(backend_cluster_upgrade_new_alert_info{namespace="aro-hcp"}[10m])
+      ) == 1
+    )
+    unless on (cluster, resource_id) (
+      max_over_time(backend_cluster_provision_state{phase="deleting"}[15m]) == 1
+    )
+  uses:
+    - backend_cluster_provision_state
+    - backend_cluster_upgrade_new_alert_info
+  plan:
+    expression: (max by (cluster, resource_id, version, region, management_cluster_resource_id) (max_over_time(backend_cluster_upgrade_new_alert_info{namespace="aro-hcp"}[10m])) == 1) unless on (cluster, resource_id) (max_over_time(backend_cluster_provision_state{phase="deleting"}[15m]) == 1)
+    conditions:
+      - expression: (max by (cluster, resource_id, version, region, management_cluster_resource_id) (max_over_time(backend_cluster_upgrade_new_alert_info{namespace="aro-hcp"}[10m])) == 1) unless on (cluster, resource_id) ((max_over_time(backend_cluster_provision_state{phase="deleting"}[15m]) == 1))
+        path: root/unless:left
+        queries:
+          - expression: (max by (cluster, resource_id, version, region, management_cluster_resource_id) (max_over_time(backend_cluster_upgrade_new_alert_info{namespace="aro-hcp"}[10m]))) unless on (cluster, resource_id) ((max_over_time(backend_cluster_provision_state{phase="deleting"}[15m]) == 1))
+            role: signal
+        thresholds:
+          - operator: ==
+            value: 1
         unsupported: ""
 - source: observability/alerts/backup-slo-hcp-prometheusRule.yaml
   group: arohcp_backup_slo_availability_alerts

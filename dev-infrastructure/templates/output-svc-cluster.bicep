@@ -12,6 +12,9 @@ param logsMSI string
 @description('The name of the Admin API managed identity')
 param adminApiMIName string
 
+@description('The name of the Backend managed identity')
+param backendMIName string
+
 param useLeasedInfrastructureIdentities bool = false
 param infrastructureIdentityResourceGroup string = ''
 var identityScope = resourceGroup(useLeasedInfrastructureIdentities
@@ -45,6 +48,12 @@ resource adminApiUAMI 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-
   scope: identityScope
 }
 
+resource backendUAMI 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' existing = {
+  name: backendMIName
+  scope: identityScope
+}
+
+output backendPrincipalId string = backendUAMI.properties.principalId
 output dcrRemoteWriteUrl string = '${dce.properties.metricsIngestion.endpoint}/dataCollectionRules/${dcr.properties.immutableId}/streams/Microsoft-PrometheusMetrics/api/v1/write?api-version=2023-04-24'
 output hcpDcrRemoteWriteUrl string = 'NONE'
 output prometheusUAMIClientId string = prometheusUAMI.properties.clientId

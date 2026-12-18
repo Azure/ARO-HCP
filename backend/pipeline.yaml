@@ -80,6 +80,14 @@ resourceGroups:
     kustoDatabase: '{{ .kusto.serviceLogsDatabase }}'
     kustoTable: 'backendLogs'
     inputVariables:
+      hcpAzureMonitorWorkspaceId:
+        resourceGroup: service
+        step: output
+        name: hcpAzureMonitorWorkspaceId
+      kustoUri:
+        resourceGroup: kusto
+        step: kusto-lookup
+        name: kustoUri
       tenantId:
         resourceGroup: service
         step: output

@@ -17,6 +17,7 @@ package metrics
 import (
 	"strings"
 
+	"github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/alertepisodes"
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/controllerconfig"
 )
 
@@ -98,6 +99,27 @@ func instantiateClusterInfoMetricsController(controllerContext controllerconfig.
 		ClusterInfoMetricsControllerName, serviceProviderClusterInformer, NewClusterInfoMetricsHandler(controllerContext.MetricsRegisterer)), nil
 }
 
+func registerClusterUpgradeNewAlertMetricsController() controllerconfig.ControllerRegistration {
+	return controllerconfig.ControllerRegistration{
+		Workers:     1,
+		Instantiate: controllerconfig.WithCacheSyncs(instantiateClusterUpgradeNewAlertMetricsController, false),
+		Enabled: func(controllerContext controllerconfig.ControllerContext) bool {
+			return controllerContext.AlertEpisodesCachedReader != nil
+		},
+	}
+}
+
+func instantiateClusterUpgradeNewAlertMetricsController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
+	serviceProviderClusterInformer, _ := controllerContext.BackendInformers.ServiceProviderClusters()
+	// The alert episodes change without a ServiceProviderCluster event, so the resync picks up each new snapshot.
+	controller := NewControllerWithResync(
+		ClusterUpgradeNewAlertMetricsControllerName, serviceProviderClusterInformer,
+		NewClusterUpgradeNewAlertMetricsHandler(controllerContext.MetricsRegisterer, controllerContext.AlertEpisodesCachedReader),
+		alertepisodes.RefreshInterval)
+	controller.AddCacheSyncs(controllerContext.AlertEpisodesCachedReader.HasSynced)
+	return controller, nil
+}
+
 func Register(registry map[string]controllerconfig.ControllerRegistration) {
 	registry[strings.ToLower(OperationPhaseMetricsControllerName)] = registerOperationPhaseMetricsController()
 	registry[strings.ToLower(ClusterMetricsControllerName)] = registerClusterMetricsController()
@@ -105,4 +127,5 @@ func Register(registry map[string]controllerconfig.ControllerRegistration) {
 	registry[strings.ToLower(NodePoolMetricsControllerName)] = registerNodePoolMetricsController()
 	registry[strings.ToLower(ExternalAuthMetricsControllerName)] = registerExternalAuthMetricsController()
 	registry[strings.ToLower(ClusterInfoMetricsControllerName)] = registerClusterInfoMetricsController()
+	registry[strings.ToLower(ClusterUpgradeNewAlertMetricsControllerName)] = registerClusterUpgradeNewAlertMetricsController()
 }

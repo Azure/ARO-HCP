@@ -60,12 +60,35 @@ const NodePoolMetricsControllerName = "NodePoolMetrics"
 const ExternalAuthMetricsControllerName = "ExternalAuthMetrics"
 
 const ClusterInfoMetricsControllerName = "ClusterInfoMetrics"
+const ClusterUpgradeNewAlertMetricsControllerName = "ClusterUpgradeNewAlertMetrics"
 
 // NewController creates a metrics controller for the given informer/handler pair.
+// The handler runs again for every resource at the informer's default resync period.
 func NewController[T coreapi.CosmosPersistable](
 	name string,
 	informer cache.SharedIndexInformer,
 	handler Handler[T],
+) *Controller[T] {
+	return newController(name, informer, handler, cache.HandlerOptions{})
+}
+
+// NewControllerWithResync creates a metrics controller whose handler runs again for
+// every resource at resyncPeriod. Use it when the metric also depends on a source that
+// changes without an informer event.
+func NewControllerWithResync[T coreapi.CosmosPersistable](
+	name string,
+	informer cache.SharedIndexInformer,
+	handler Handler[T],
+	resyncPeriod time.Duration,
+) *Controller[T] {
+	return newController(name, informer, handler, cache.HandlerOptions{ResyncPeriod: &resyncPeriod})
+}
+
+func newController[T coreapi.CosmosPersistable](
+	name string,
+	informer cache.SharedIndexInformer,
+	handler Handler[T],
+	options cache.HandlerOptions,
 ) *Controller[T] {
 	c := &Controller[T]{
 		name:    name,
@@ -79,11 +102,11 @@ func NewController[T coreapi.CosmosPersistable](
 		),
 	}
 
-	_, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+	_, err := informer.AddEventHandlerWithOptions(cache.ResourceEventHandlerFuncs{
 		AddFunc:    c.enqueue,
 		UpdateFunc: func(_, newObj interface{}) { c.enqueue(newObj) },
 		DeleteFunc: c.enqueue,
-	})
+	}, options)
 	if err != nil {
 		panic(err)
 	}

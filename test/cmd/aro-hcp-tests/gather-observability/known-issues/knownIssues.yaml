@@ -43,3 +43,7 @@ knownIssues:
     pod: "hypershift-addon-agent-.*"
   reason: "ACM/MCE removal work is in progress. OCM agent log requirements removed in https://github.com/Azure/ARO-HCP/pull/7816; suppressing the corresponding alerts here as well. Tracked in https://issues.redhat.com/browse/AROSLSRE-2645."
   expiresAfter: "2027-01-31"
+- name: "HCPPostUpgradeNewAlert"
+  labels:
+    resource_id: "(?i).*/hcpopenshiftclusters/upgrade-alert"
+  reason: "The E2E test 'should report alerts that are new since a control plane upgrade' injects an alert for its own HCP after an upgrade, so this alert fires for that HCP on purpose in every run. Findings on any other HCP still fail the run."

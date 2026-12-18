@@ -21,6 +21,7 @@ import (
 	utilsclock "k8s.io/utils/clock"
 
 	azureclient "github.com/Azure/ARO-HCP/backend/pkg/azure/client"
+	"github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/alertepisodes"
 	clusterazureresources "github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/azureresources"
 	clusterbackups "github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/backups"
 	clustercreation "github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/creation"
@@ -1394,6 +1395,18 @@ func instantiateDNSBackfillController(ctx controllerconfig.ControllerContext) (c
 	return clusterdns.NewBackfillController(ctx.ResourcesDBClient, ctx.FleetDBClient, ctx.BackendInformers, ctx.FleetInformers, ctx.UnionKubeApplierInformers, ctx.Clock), nil
 }
 
+func registerHCPAlertEpisodesCachedReader() controllerconfig.ControllerRegistration {
+	return controllerconfig.ControllerRegistration{
+		Workers: 1,
+		Instantiate: func(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
+			return controllerContext.AlertEpisodesCachedReader, nil
+		},
+		Enabled: func(controllerContext controllerconfig.ControllerContext) bool {
+			return controllerContext.AlertEpisodesCachedReader != nil
+		},
+	}
+}
+
 func Register(registry map[string]controllerconfig.ControllerRegistration) {
 	registry[strings.ToLower(clusterhostedcluster.HostedClusterReleaseImagesManagementControllerName)] = registerHostedClusterReleaseImagesManagementController()
 	registry[strings.ToLower(clusterdns.DNSAllocationControllerName)] = registerDNSAllocationController()
@@ -1477,4 +1490,5 @@ func Register(registry map[string]controllerconfig.ControllerRegistration) {
 	registry[strings.ToLower(mockfparoleassignments.MockFPARoleAssignmentsIntentControllerName)] = registerMockFPARoleAssignmentIntentController()
 	registry[strings.ToLower(mockfparoleassignments.MockFPARoleAssignmentsControllerName)] = registerMockFPARoleAssignmentsController()
 	registry[strings.ToLower(clusterbackups.KeyRotationBackupControllerName)] = registerKeyRotationBackupController()
+	registry[strings.ToLower(alertepisodes.HCPAlertEpisodesCachedReaderControllerName)] = registerHCPAlertEpisodesCachedReader()
 }
