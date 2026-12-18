@@ -70,16 +70,11 @@ func NewEditor(filePath string) (*Editor, error) {
 	}, nil
 }
 
-// GetUpdate retrieves the update(line + text) required at the specified path
+// GetUpdate retrieves the line and text of the scalar at the specified path.
 func (e *Editor) GetUpdate(path string) (int, string, error) {
-	parts := strings.Split(path, ".")
-	node := e.root
-
-	for _, part := range parts {
-		node = e.findChild(node, part)
-		if node == nil {
-			return 0, "", fmt.Errorf("path %s not found", path)
-		}
+	node := FindPath(e.root, strings.Split(path, ".")...)
+	if node == nil {
+		return 0, "", fmt.Errorf("path %s not found", path)
 	}
 
 	if node.Kind != yaml.ScalarNode {
@@ -154,13 +149,24 @@ func ParseVersionComment(lineContent string) (string, string) {
 	return tag, date
 }
 
-// findChild finds a child node with the specified key
-func (e *Editor) findChild(parent *yaml.Node, key string) *yaml.Node {
-	if parent.Kind == yaml.DocumentNode && len(parent.Content) > 0 {
+// FindPath follows literal mapping keys from root and returns nil if a key is missing.
+func FindPath(root *yaml.Node, keys ...string) *yaml.Node {
+	for _, key := range keys {
+		root = findChild(root, key)
+		if root == nil {
+			return nil
+		}
+	}
+	return root
+}
+
+// findChild finds a child node with the specified key.
+func findChild(parent *yaml.Node, key string) *yaml.Node {
+	if parent != nil && parent.Kind == yaml.DocumentNode && len(parent.Content) > 0 {
 		parent = parent.Content[0]
 	}
 
-	if parent.Kind != yaml.MappingNode {
+	if parent == nil || parent.Kind != yaml.MappingNode {
 		return nil
 	}
 

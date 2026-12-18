@@ -25,6 +25,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/config"
+	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/coverage"
 )
 
 // RawValidateOptions holds the validate command input.
@@ -64,7 +65,8 @@ func (o *RawValidateOptions) Validate(_ context.Context) (*ValidatedValidateOpti
 
 // completedValidateOptions is a private wrapper that enforces a call of Complete() before a report can be printed.
 type completedValidateOptions struct {
-	Config *config.Config
+	Config   *config.Config
+	Coverage coverage.Report
 }
 
 // CompletedValidateOptions contains a loaded and validated configuration
@@ -82,7 +84,12 @@ func (v *ValidatedValidateOptions) Complete(_ context.Context) (*CompletedValida
 		return nil, fmt.Errorf("invalid bundles: %w", err)
 	}
 
-	return &CompletedValidateOptions{completedValidateOptions: &completedValidateOptions{Config: cfg}}, nil
+	report, err := coverage.Check(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("image coverage: %w", err)
+	}
+
+	return &CompletedValidateOptions{completedValidateOptions: &completedValidateOptions{Config: cfg, Coverage: report}}, nil
 }
 
 // PrintReport writes the validated bundle partition to out.
@@ -112,6 +119,12 @@ func (c *CompletedValidateOptions) PrintReport(out io.Writer) error {
 		len(c.Config.Images), len(c.Config.Groups()), len(bundleNames))
 	if err != nil {
 		return fmt.Errorf("failed to write summary: %w", err)
+	}
+
+	_, err = fmt.Fprintf(out, "coverage: %d image digests in %d files, %d managed, %d unmanaged\n",
+		c.Coverage.Digests, c.Coverage.Files, c.Coverage.Managed, c.Coverage.Unmanaged)
+	if err != nil {
+		return fmt.Errorf("failed to write coverage summary: %w", err)
 	}
 
 	return nil
