@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blang/semver/v4"
 	"github.com/go-logr/logr/testr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -117,6 +118,10 @@ func TestNodePoolOperationDeadlines(t *testing.T) {
 					fixture := operationtesting.NewNodePoolTestFixture()
 					nodePool := fixture.NewNodePool()
 					nodePool.Properties.ProvisioningState = coreapi.ProvisioningStateAccepted
+					nodePool.Properties.Version = coreapi.NodePoolVersionProfile{
+						ID:           "4.20.8",
+						ChannelGroup: "stable",
+					}
 					nodePool.ServiceProviderProperties.ClusterServiceID = nil
 					if tc.owner != nil {
 						nodePool.ServiceProviderProperties.ActiveOperationID = *tc.owner
@@ -134,6 +139,19 @@ func TestNodePoolOperationDeadlines(t *testing.T) {
 					resources := []any{operation}
 					if !tc.resourceAbsent {
 						resources = append(resources, nodePool)
+					}
+					// Add ServiceProviderNodePool and Controller for CREATE operations only
+					// (needed for version validation in CREATE controller)
+					var serviceProviderNodePools []*coreapi.ServiceProviderNodePool
+					if !tc.resourceAbsent && request == cosmosstorageutils.OperationRequestCreate {
+						spnp := fixture.NewServiceProviderNodePool()
+						if nodePool.Properties.Version.ID != "" {
+							version := semver.MustParse(nodePool.Properties.Version.ID)
+							spnp.Spec.NodePoolVersion.DesiredVersion = &version
+						}
+						serviceProviderNodePools = append(serviceProviderNodePools, spnp)
+						resources = append(resources, spnp)
+						resources = append(resources, fixture.NewNodePoolVersionController([]metav1.Condition{}))
 					}
 					db, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, resources)
 					require.NoError(t, err)
@@ -176,7 +194,7 @@ func TestNodePoolOperationDeadlines(t *testing.T) {
 					operations := &corelistertesting.SliceActiveOperationLister{Operations: []*coreapi.Operation{cachedOperation}}
 					switch request {
 					case cosmosstorageutils.OperationRequestCreate:
-						controller := &operationNodePoolCreate{clock: clock, resourcesDBClient: db, activeOperationsLister: operations, nodePoolLister: nodePools, subscriptionLister: &corelistertesting.SliceSubscriptionLister{}, serviceProviderNodePoolLister: &corelistertesting.SliceServiceProviderNodePoolLister{}, readDesireLister: reads, clusterServiceClient: cs}
+						controller := &operationNodePoolCreate{clock: clock, resourcesDBClient: db, activeOperationsLister: operations, nodePoolLister: nodePools, subscriptionLister: &corelistertesting.SliceSubscriptionLister{}, serviceProviderNodePoolLister: &corelistertesting.SliceServiceProviderNodePoolLister{ServiceProviderNodePools: serviceProviderNodePools}, readDesireLister: reads, clusterServiceClient: cs}
 						controller.statusCalculators, err = controller.newStatusCalculators()
 						require.NoError(t, err)
 						err = controller.SynchronizeOperation(ctx, fixture.OperationKey())
