@@ -53,6 +53,7 @@ var _ = Describe("Customer", func() {
 		labels.High,
 		labels.Positive,
 		labels.AroRpApiCompatible,
+		labels.HypershiftPresubmit,
 		labels.MIContainers(1),
 		labels.StartPriority(30),
 		func(ctx context.Context) {

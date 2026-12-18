@@ -1035,6 +1035,79 @@ func TestExpectFailureSuiteSelection(t *testing.T) {
 	})
 }
 
+func TestHypershiftPresubmitSuiteSelection(t *testing.T) {
+	normalSuites := []string{
+		"integration/parallel",
+		"stage/parallel",
+		"prod/parallel",
+		"dev/parallel",
+		"dev-cd-check/parallel",
+		"rp-api-compat-all/parallel",
+	}
+
+	t.Run("When HypershiftPresubmitOnly is added to a shared spec, only normal suites should exclude it", func(t *testing.T) {
+		t.Setenv("AROHCP_ENV", "")
+		t.Setenv("ARO_HCP_SUITE_PARALLELISM", "")
+		suites := listSuites(t)
+		presubmitSuite, ok := suites["hypershift-presubmit/parallel"]
+		if !ok {
+			t.Fatal("hypershift-presubmit/parallel suite is not registered")
+		}
+
+		sharedLabels := []string{
+			labels.RequireNothing[0],
+			labels.Critical[0],
+			labels.Positive[0],
+			labels.AroRpApiCompatible[0],
+			labels.HypershiftPresubmit[0],
+		}
+		sharedSpec := specWithLabels("shared RP scenario", sharedLabels...)
+		presubmitOnlySpec := specWithLabels("dedicated HyperShift presubmit scenario", append(append([]string{}, sharedLabels...), labels.HypershiftPresubmitOnly[0])...)
+
+		if !selectedBy(t, presubmitSuite, sharedSpec) {
+			t.Fatal("shared spec with HypershiftPresubmit should be selected by hypershift-presubmit/parallel")
+		}
+		if !selectedBy(t, presubmitSuite, presubmitOnlySpec) {
+			t.Fatal("spec with HypershiftPresubmit + HypershiftPresubmitOnly should remain selected by hypershift-presubmit/parallel")
+		}
+
+		for _, name := range normalSuites {
+			suite, ok := suites[name]
+			if !ok {
+				t.Fatalf("expected suite %q to be registered", name)
+			}
+			if !selectedBy(t, suite, sharedSpec) {
+				t.Fatalf("shared spec without HypershiftPresubmitOnly should be selected by %s", name)
+			}
+			if selectedBy(t, suite, presubmitOnlySpec) {
+				t.Fatalf("spec with HypershiftPresubmitOnly must be excluded from %s", name)
+			}
+		}
+	})
+
+	t.Run("When AROHCP_ENV=development, HypershiftPresubmitOnly should still exclude DevelopmentOnly specs from dev suites", func(t *testing.T) {
+		t.Setenv("AROHCP_ENV", "development")
+		t.Setenv("ARO_HCP_SUITE_PARALLELISM", "")
+		suites := listSuites(t)
+
+		devOnlyBase := specWithLabels("dev-only shared", labels.DevelopmentOnly[0], labels.HypershiftPresubmit[0])
+		devOnlyPresubmitOnly := specWithLabels("dev-only presubmit-only", labels.DevelopmentOnly[0], labels.HypershiftPresubmit[0], labels.HypershiftPresubmitOnly[0])
+
+		for _, name := range []string{"dev/parallel", "rp-api-compat-all/parallel"} {
+			suite, ok := suites[name]
+			if !ok {
+				t.Fatalf("expected suite %q to be registered", name)
+			}
+			if !selectedBy(t, suite, devOnlyBase) {
+				t.Fatalf("in development, DevelopmentOnly spec without HypershiftPresubmitOnly should be selected by %s", name)
+			}
+			if selectedBy(t, suite, devOnlyPresubmitOnly) {
+				t.Fatalf("in development, DevelopmentOnly spec with HypershiftPresubmitOnly must be excluded from %s", name)
+			}
+		}
+	})
+}
+
 // listSpecs returns every registered spec, as the list command renders them.
 func listSpecs(t *testing.T) []et.ExtensionTestSpec {
 	t.Helper()
