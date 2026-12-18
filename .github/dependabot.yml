@@ -17,14 +17,12 @@ updates:
     interval: 'weekly'
 - package-ecosystem: gomod
   directories:
-  - '/frontend'
-  - '/admin'
-  - '/backend'
-  - '/internal'
-  - '/arohcp-cosmos-client'
-  - '/tooling/mcerepkg'
-  - '/tooling/prometheus-rules'
-  - '/tooling/templatize'
+  - '/*'
+  - '/admin/*'
+  - '/dev-infrastructure/scripts/*'
+  - '/hack/*'
+  - '/image-sync/oc-mirror/*'
+  - '/tooling/*'
   schedule:
     interval: 'weekly'
   groups:
@@ -38,8 +36,9 @@ updates:
   open-pull-requests-limit: 3
 - package-ecosystem: docker
   directories:
-  - '/frontend'
-  - '/backend'
-  - '/admin'
+  - '/*'
+  - '/dev-infrastructure/openshift-ci'
+  - '/image-sync/oc-mirror'
+  - '/tooling/*'
   schedule:
     interval: 'weekly'
