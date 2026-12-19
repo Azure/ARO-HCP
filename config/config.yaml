@@ -179,33 +179,6 @@ defaults:
       overviewDashboard:
         enabled: false
         name: 'arohcpocpcontrolplaneembargo{{ .ctx.environment }}-overview'
-  # TRANSIENT — STG-global "V2" migration scaffolding. Every pipeline (including
-  # the stg-only V2 copies) is preprocessed by helmtest against the dev render
-  # and by EV2 manifest generation for all public envs, and the renderer uses
-  # missingkey=error — so stgGlobalV2 must resolve in every cloud/env. Only stg
-  # supplies real values (config.msft.clouds-overlay.yaml); everything else stays
-  # empty-sentinel and is never consumed (V2 pipelines are stg/uksouth-only).
-  # Removed at decommission.
-  stgGlobalV2:
-    acrSvcName: "empty-sentinel"
-    acrOcpName: "empty-sentinel"
-    globalKeyVaultName: "empty-sentinel"
-    genevaKeyVaultName: "empty-sentinel"
-    frontDoorName: "empty-sentinel"
-    frontDoorKeyVaultName: "empty-sentinel"
-    oidcStorageAccountName: "empty-sentinel"
-    svcParentZoneName: "empty-sentinel"
-    cxParentZoneName: "empty-sentinel"
-    kustoName: "empty-sentinel"
-    grafanaName: "empty-sentinel"
-    # Space-separated "principalId/principalType/role" list scoped to the
-    # transient arohcp-stg2 Grafana. Defaults to empty (no assignments); the
-    # real value is set in the cloud overlay for stg. Kept separate from
-    # monitoring.grafanaRoles so assigning a role on arohcp-stg2 never touches
-    # the shared arohcp-stg (which already holds the grant manually).
-    grafanaRoles: ""
-    billingKustoName: "empty-sentinel"
-    billingKustoSku: "empty-sentinel"
   # Image Registry Policy
   # Temporary quay.io exceptions until upstream HyperShift fixes land:
   #   - crt-redhat-acm-tenant: CPO override images (OCPBUGS-128660)
