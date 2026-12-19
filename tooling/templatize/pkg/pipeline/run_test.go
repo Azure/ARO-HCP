@@ -1518,9 +1518,12 @@ func TestStepNotRetriedIsLogged(t *testing.T) {
 }
 
 // A retry rule is author-supplied text that may quote an error containing a subscription ID, so
-// the rules reported alongside a terminal failure must be redacted like the error itself.
+// the rules reported alongside a terminal failure must be redacted like the error itself. The
+// rule quotes the ID bare: a labeled form ("subscription <id>") is caught by the generic
+// subscription patterns even when the step's own ID never reaches the known list, and only
+// the known list redacts the bare form.
 func TestStepNotRetriedRedactsRetryRules(t *testing.T) {
-	const rulePrefix = "quota exceeded in subscription "
+	const rulePrefix = "quota exceeded for "
 	var logs lockedBuffer
 	ctx := logr.NewContext(t.Context(), testr.NewWithInterface(&bufferT{T: t, out: &logs}, testr.Options{}))
 	step := &types.ShellStep{StepMeta: types.StepMeta{
