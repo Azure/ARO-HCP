@@ -123,6 +123,8 @@ metadata:
 spec:
   groups:
   - name: <service>
+    labels:
+      component: <component>
     rules:
     - alert: MyAlertName
       expr: |
@@ -143,10 +145,22 @@ spec:
 | `alert` | Alert name in PascalCase (e.g. `BackendControllerPanic`) |
 | `expr` | PromQL expression that evaluates to true when the alert should fire |
 | `labels.severity` | One of `2`, `2.5`, `3`, `4` (canonical, the IcM Sev number); `critical`, `warning`, `info` accepted but deprecated |
+| `labels.component` | Component that owns the alert (e.g. `backend`, `frontend`). The [merge gate](#merge-gate) uses it to match production alerts to the components a PR touches. Usually set once for the whole group under the group's `labels`. |
 | `annotations.summary` | Short title -- becomes the IcM incident title |
 | `annotations.description` | Detailed explanation, can use `{{ $labels.X }}` and `{{ $value }}` |
-| `annotations.runbook_url` | Link to the troubleshooting guide for this alert |
+| `annotations.runbook_url` | Link to the troubleshooting guide for this alert. Must be a real link, not a placeholder such as `TBD`. |
 | `for` | (Optional) How long the condition must hold before firing (e.g. `5m`, `10m`). Defaults to the group's evaluation interval. |
+
+The generator enforces these fields. `make -C observability/ alerts` fails, listing each
+offending alert with its file, group and the field to fix, when an alerting rule:
+
+- has no `severity` or `component` label, or an empty one. Labels can be set on the rule or on its group.
+- has a `severity` value that [Severity mapping](#severity-mapping) does not accept.
+- has no `summary`, `description` or `runbook_url` annotation, or one that is empty or only whitespace.
+- has a placeholder `runbook_url`: `TBD`, `TODO`, `FIXME`, `N/A`, `none` or `-`. The check ignores case and trailing slashes.
+
+A `runbook_url` that is not an `https://aka.ms/` short link is accepted, but the generator logs a
+warning for it. Only generated alerts are checked: alerts excluded by `includedAlertsByGroup` are skipped.
 
 #### Severity mapping
 
@@ -219,7 +233,8 @@ tests:
     alertname: MyAlertName
     exp_alerts:
     - exp_labels:
-        severity: warning
+        severity: "3"
+        component: <component>
       exp_annotations:
         summary: 'Short title for the alert'
         description: 'Detailed description. Can reference labels:  and value: ...'
