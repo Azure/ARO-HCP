@@ -100,6 +100,22 @@ func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target st
 			if pin == target {
 				continue
 			}
+			if strings.HasSuffix(filename, ".lock.yml") {
+				// A compiled consumer keeps the compiler's bundled revision of
+				// the family until a newer compiler release replaces it, so an
+				// older official pin is expected; a newer pin is never valid.
+				newer, err := NewerRelease(ctx, read, Family(pkg), pin, target)
+				if err != nil {
+					return err
+				}
+				if newer {
+					return policy.RejectEvidence("compiled consumer pins a newer release than the upgrade target: " + filename)
+				}
+				if err := VerifyOfficialRelease(ctx, read, Family(pkg), pin, pin); err != nil {
+					return err
+				}
+				continue
+			}
 			if allowNewerRelease(manifest, filename) {
 				newer, err := NewerRelease(ctx, read, Family(pkg), pin, target)
 				if err != nil {
@@ -147,9 +163,13 @@ func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target st
 						}
 						if entry["repo"] == pkg {
 							found = true
-							version, ok := entry["version"].(string)
-							if !ok || version == "" || len(entry) != 3 || entry["sha"] != target {
-								return policy.RejectEvidence("compiler action inventory does not cover target")
+							version, _ := entry["version"].(string)
+							sha, _ := entry["sha"].(string)
+							// The inventory lists the compiler's bundled
+							// revision alongside the upgraded pins; only the
+							// upgraded entries must resolve to the target.
+							if version == "" || len(entry) != 3 || sha != target {
+								continue
 							}
 							references[version] = true
 						}
@@ -177,12 +197,11 @@ func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target st
 	return nil
 }
 
-// allowNewerRelease limits the newer-pin rule to a single ordinary workflow file.
-// A compiler-managed source or compiled workflow repeats one pin across its
-// source, lock and executable forms, so accepting a different commit in one of
-// them would let the three disagree.
+// allowNewerRelease limits the newer-pin rule to ordinary workflow files.
+// A compiled consumer also permits an older same-family pin, because the
+// compiler injects its own bundled revision until a newer compiler release
+// replaces it; the source, lock and executable forms still agree on every
+// source-backed pin.
 func allowNewerRelease(manifest, filename string) bool {
-	return !strings.HasSuffix(manifest, ".md") &&
-		!strings.HasSuffix(manifest, ".lock.yml") &&
-		!strings.HasSuffix(filename, ".lock.yml")
+	return !strings.HasSuffix(manifest, ".md") && !strings.HasSuffix(manifest, ".lock.yml")
 }
