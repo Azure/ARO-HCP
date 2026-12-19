@@ -86,7 +86,7 @@ Namespace: {{ $labels.namespace }}
           summary: 'KAS availability burn (6h/30m)'
           title: 'KAS availability burn (6h/30m)'
         }
-        expression: '(1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_30m / hostedClusterAPI_kubeapiserver_available:sli_count_30m) > (6 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) hostedClusterAPI_kubeapiserver_available:sli_count_30m > 27) and on (name, namespace, _id, resource_id, cluster) (1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_6h / hostedClusterAPI_kubeapiserver_available:sli_count_6h) > (6 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) hostedClusterAPI_kubeapiserver_available:sli_count_6h > 64)'
+        expression: '(1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_30m / hostedClusterAPI_kubeapiserver_available:sli_count_30m) > (6 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) hostedClusterAPI_kubeapiserver_available:sli_count_30m > 27) and on (name, namespace, _id, resource_id, cluster) (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_6h[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m])) > (6 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m]) > 64)'
         for: 'PT30M'
         severity: severityCeiling > 0 ? max(2, severityCeiling) : 2
       }
@@ -123,7 +123,7 @@ Namespace: {{ $labels.namespace }}
           summary: 'KAS availability burn (3d/6h)'
           title: 'KAS availability burn (3d/6h)'
         }
-        expression: '(1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_6h / hostedClusterAPI_kubeapiserver_available:sli_count_6h) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) hostedClusterAPI_kubeapiserver_available:sli_count_6h > 64) and on (name, namespace, _id, resource_id, cluster) (1 - (hostedClusterAPI_kubeapiserver_available:sli_sum_3d / hostedClusterAPI_kubeapiserver_available:sli_count_3d) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) hostedClusterAPI_kubeapiserver_available:sli_count_3d > 130)'
+        expression: '((1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_6h[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m])) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_6h[30m]) > 64) and on (name, namespace, _id, resource_id, cluster) (1 - (last_over_time(hostedClusterAPI_kubeapiserver_available:sli_sum_3d[30m]) / last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m])) > (1 * (1 - 0.9995)) and on (name, namespace, _id, resource_id, cluster) last_over_time(hostedClusterAPI_kubeapiserver_available:sli_count_3d[30m]) > 130) and on (name, namespace, _id, resource_id, cluster) count by (name, namespace, _id, resource_id, cluster, region) (hostedClusterAPI_kubeapiserver_available)) unless on (name, namespace, _id, resource_id, cluster) (hostedClusterAPI_deletion_timestamp_seconds > 0)'
         for: 'PT3H'
         severity: severityCeiling > 0 ? max(3, severityCeiling) : 3
       }
@@ -849,6 +849,131 @@ resource rpHostedClusterDeletionStuck 'Microsoft.AlertsManagement/prometheusRule
         }
         expression: 'time() - max by (name, namespace, _id, subscription_id, resource_id, cluster, region, environment) (hostedClusterAPI_deletion_timestamp_seconds > 0) > 172800'
         for: 'PT15M'
+        severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
+      }
+    ]
+    scopes: [
+      azureMonitoring
+    ]
+  }
+}
+
+resource arohcpBackupSloOverloadAlerts 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
+  name: 'arohcp_backup_slo_overload_alerts'
+  location: location
+  properties: {
+    interval: 'PT1M'
+    rules: [
+      {
+        actions: [
+          for g in actionGroups: {
+            actionGroupId: g
+            actionProperties: {
+              'IcM.Title': '[userJourneyBackupQueueBacklog] #$.labels.cluster#: #$.annotations.title#'
+              'IcM.CorrelationId': '#$.annotations.correlationId#'
+            }
+          }
+        ]
+        alert: 'userJourneyBackupQueueBacklog'
+        enabled: true
+        labels: {
+          component: 'slo'
+          severity: '4'
+        }
+        annotations: {
+          correlationId: 'userJourneyBackupQueueBacklog/{{ $labels.cluster }}'
+          description: 'Management cluster {{ $labels.cluster }} has more than 300 Backup CRs still enqueued (no status.phase, or phase New/Queued/ReadyToStart — not yet past the queued states), sustained for 30m. Velero processes a limited number of backups concurrently (default 4), so a sustained backlog this large indicates Velero is stuck or multiple schedule cycles have piled up without draining - check the Velero server logs/pod health and the Backup Schedule Controller before assuming individual HostedClusters are at fault.'
+          info: 'Management cluster {{ $labels.cluster }} has more than 300 Backup CRs still enqueued (no status.phase, or phase New/Queued/ReadyToStart — not yet past the queued states), sustained for 30m. Velero processes a limited number of backups concurrently (default 4), so a sustained backlog this large indicates Velero is stuck or multiple schedule cycles have piled up without draining - check the Velero server logs/pod health and the Backup Schedule Controller before assuming individual HostedClusters are at fault.'
+          runbook_url: 'https://aka.ms/arohcp-runbook-backup'
+          summary: 'more than 300 Backup CRs are enqueued (not yet started)'
+          title: 'more than 300 Backup CRs are enqueued (not yet started)'
+        }
+        expression: 'count by (cluster, region) (group by (cluster, name, namespace, region) (veleroBackup_info) unless on (cluster, name, namespace) group by (cluster, name, namespace, region) (veleroBackup_phase{phase!~"New|Queued|ReadyToStart"} == 1)) > 300'
+        for: 'PT30M'
+        severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
+      }
+      {
+        actions: [
+          for g in actionGroups: {
+            actionGroupId: g
+            actionProperties: {
+              'IcM.Title': '[userJourneyBackupDeletionQueueBacklog] #$.labels.cluster#: #$.annotations.title#'
+              'IcM.CorrelationId': '#$.annotations.correlationId#'
+            }
+          }
+        ]
+        alert: 'userJourneyBackupDeletionQueueBacklog'
+        enabled: true
+        labels: {
+          component: 'slo'
+          severity: '4'
+        }
+        annotations: {
+          correlationId: 'userJourneyBackupDeletionQueueBacklog/{{ $labels.cluster }}'
+          description: 'Management cluster {{ $labels.cluster }} has more than 300 DeleteBackupRequest CRs still enqueued (no status.phase, or phase New — not yet InProgress/Processed), sustained for 30m. Velero processes a limited number of deletions concurrently (default 4), so a sustained backlog this large indicates Velero is stuck or deletion requests are accumulating faster than they can drain - check the Velero server logs/pod health before assuming individual HostedClusters are at fault.'
+          info: 'Management cluster {{ $labels.cluster }} has more than 300 DeleteBackupRequest CRs still enqueued (no status.phase, or phase New — not yet InProgress/Processed), sustained for 30m. Velero processes a limited number of deletions concurrently (default 4), so a sustained backlog this large indicates Velero is stuck or deletion requests are accumulating faster than they can drain - check the Velero server logs/pod health before assuming individual HostedClusters are at fault.'
+          runbook_url: 'https://aka.ms/arohcp-runbook-backup'
+          summary: 'more than 300 DeleteBackupRequest CRs are enqueued (not yet started)'
+          title: 'more than 300 DeleteBackupRequest CRs are enqueued (not yet started)'
+        }
+        expression: 'count by (cluster, region) (group by (cluster, name, namespace, region) (veleroDeleteBackupRequest_info) unless on (cluster, name, namespace) group by (cluster, name, namespace, region) (veleroDeleteBackupRequest_phase{phase!="New"} == 1)) > 300'
+        for: 'PT30M'
+        severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
+      }
+      {
+        actions: [
+          for g in actionGroups: {
+            actionGroupId: g
+            actionProperties: {
+              'IcM.Title': '[userJourneyBackupDeletionStuckInProgress] #$.labels.cluster#: #$.annotations.title#'
+              'IcM.CorrelationId': '#$.annotations.correlationId#'
+            }
+          }
+        ]
+        alert: 'userJourneyBackupDeletionStuckInProgress'
+        enabled: true
+        labels: {
+          component: 'slo'
+          severity: '4'
+        }
+        annotations: {
+          correlationId: 'userJourneyBackupDeletionStuckInProgress/{{ $labels.cluster }}/{{ $labels.namespace }}/{{ $labels.name }}'
+          description: 'DeleteBackupRequest {{ $labels.name }} on management cluster {{ $labels.cluster }} has been InProgress for 1h. On the management cluster, check Velero pod health (`kubectl -n velero get pods`) and the wedged request (`kubectl get deletebackuprequest {{ $labels.name }} -n velero -o yaml`), then inspect Velero server logs for that deletion.'
+          info: 'DeleteBackupRequest {{ $labels.name }} on management cluster {{ $labels.cluster }} has been InProgress for 1h. On the management cluster, check Velero pod health (`kubectl -n velero get pods`) and the wedged request (`kubectl get deletebackuprequest {{ $labels.name }} -n velero -o yaml`), then inspect Velero server logs for that deletion.'
+          runbook_url: 'https://aka.ms/arohcp-runbook-backup'
+          summary: 'DeleteBackupRequest {{ $labels.name }} stuck InProgress for 1h'
+          title: 'DeleteBackupRequest {{ $labels.name }} stuck InProgress for 1h'
+        }
+        expression: 'max by (cluster, name, namespace, region) (veleroDeleteBackupRequest_phase{phase="InProgress"} == 1)'
+        for: 'PT1H'
+        severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
+      }
+      {
+        actions: [
+          for g in actionGroups: {
+            actionGroupId: g
+            actionProperties: {
+              'IcM.Title': '[userJourneyBackupNonTerminalBacklog] #$.labels.cluster#: #$.annotations.title#'
+              'IcM.CorrelationId': '#$.annotations.correlationId#'
+            }
+          }
+        ]
+        alert: 'userJourneyBackupNonTerminalBacklog'
+        enabled: true
+        labels: {
+          component: 'slo'
+          severity: '4'
+        }
+        annotations: {
+          correlationId: 'userJourneyBackupNonTerminalBacklog/{{ $labels.cluster }}'
+          description: 'Management cluster {{ $labels.cluster }} has more than 100 Backup CRs stuck mid-processing (e.g. Finalizing, WaitingForPluginOperations, or Deleting), sustained for 1h. Terminal phases (Failed/PartiallyFailed/FailedValidation) are excluded — they await TTL cleanup and are covered by userJourneyBackupErrors. Check `kubectl get backups -A` phase distribution on the management cluster.'
+          info: 'Management cluster {{ $labels.cluster }} has more than 100 Backup CRs stuck mid-processing (e.g. Finalizing, WaitingForPluginOperations, or Deleting), sustained for 1h. Terminal phases (Failed/PartiallyFailed/FailedValidation) are excluded — they await TTL cleanup and are covered by userJourneyBackupErrors. Check `kubectl get backups -A` phase distribution on the management cluster.'
+          runbook_url: 'https://aka.ms/arohcp-runbook-backup'
+          summary: 'more than 100 Backup CRs are stuck mid-processing'
+          title: 'more than 100 Backup CRs are stuck mid-processing'
+        }
+        expression: 'count by (cluster, region) (group by (cluster, name, namespace, region) (veleroBackup_phase) unless on (cluster, name, namespace) group by (cluster, name, namespace, region) (veleroBackup_phase{phase=~"Completed|InProgress|New|Queued|ReadyToStart|Failed|PartiallyFailed|FailedValidation"} == 1)) > 100'
+        for: 'PT1H'
         severity: severityCeiling > 0 ? max(4, severityCeiling) : 4
       }
     ]

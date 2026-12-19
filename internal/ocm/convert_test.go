@@ -382,6 +382,7 @@ func getBaseCSNodePoolBuilder() *arohcpv1alpha1.NodePoolBuilder {
 			ID("").
 			ChannelGroup(""),
 		).
+		Labels(map[string]string{}).
 		Replicas(0).
 		AutoRepair(false)
 }
@@ -626,6 +627,24 @@ func TestBuildCSNodePoolMarketplaceImage(t *testing.T) {
 		require.NoError(t, err)
 		assert.Nil(t, built.AzureNodePool())
 	})
+}
+
+func TestBuildCSNodePoolSendsEmptyLabels(t *testing.T) {
+	nodePool := getHCPNodePoolResource()
+	nodePool.Properties.Labels = nil // Empty labels are omitted when the node pool is stored in Cosmos.
+
+	for _, updating := range []bool{false, true} {
+		builder, err := BuildCSNodePool(context.Background(), nodePool, updating)
+		require.NoError(t, err)
+		csNodePool, err := builder.Build()
+		require.NoError(t, err)
+
+		var body bytes.Buffer
+		require.NoError(t, arohcpv1alpha1.MarshalNodePool(csNodePool, &body))
+		var payload map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(body.Bytes(), &payload))
+		assert.JSONEq(t, `{}`, string(payload["labels"]))
+	}
 }
 
 func externalAuthResource(opts ...func(*coreapi.ExternalAuth)) *coreapi.ExternalAuth {

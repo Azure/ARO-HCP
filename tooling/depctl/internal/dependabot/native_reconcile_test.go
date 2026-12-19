@@ -28,6 +28,7 @@ const nativeReconcileEvidence = "Resolved transient infrastructure issue shown b
 type nativeReconcileFixture struct {
 	*nativeInventoryTestFixture
 	writes         []string
+	closes         []string
 	ciReads        int
 	beforeCI       func(*nativeReconcileFixture)
 	duringCoverage func(map[string]any)
@@ -63,6 +64,27 @@ func (f *nativeReconcileFixture) publisher() *NativePublisher {
 		f.serve(w, r, true)
 	})
 	writer := client(func(w http.ResponseWriter, r *http.Request) {
+		if pullNumber, found := strings.CutPrefix(r.URL.Path, "/repos/"+nativeInventoryTestRepository+"/pulls/"); found && r.Method == http.MethodPatch && !strings.Contains(pullNumber, "/") {
+			var fields map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&fields); err != nil || len(fields) != 1 || fields["state"] != "closed" {
+				f.t.Errorf("unexpected close payload: %v (%v)", fields, err)
+				http.Error(w, "malformed close", http.StatusBadRequest)
+				return
+			}
+			number, err := strconv.Atoi(pullNumber)
+			if err != nil {
+				f.t.Errorf("unexpected close target: %s", pullNumber)
+				http.NotFound(w, r)
+				return
+			}
+			f.closes = append(f.closes, pullNumber)
+			if pull, ok := f.api["pulls/"+strconv.Itoa(number)]; ok {
+				pull.body.(map[string]any)["state"] = "closed"
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(f.api["pulls/"+strconv.Itoa(number)].body)
+			return
+		}
 		const prefix = "/repos/" + nativeInventoryTestRepository + "/issues/"
 		rawNumber, prefixOK := strings.CutPrefix(r.URL.Path, prefix)
 		rawNumber, suffixOK := strings.CutSuffix(rawNumber, "/comments")
@@ -286,6 +308,14 @@ func TestNativeActionRequest(t *testing.T) {
 	}
 }
 
+// ExpectedResult gives the exact receipt for one authorized action.
+func expectedResult(number int, action string) map[string]any {
+	if action == "close-superseded" {
+		return map[string]any{"status": "closed", "number": number, "action": action, "comment_id": 0}
+	}
+	return map[string]any{"status": "requested", "number": number, "action": action, "comment_id": int64(100)}
+}
+
 // TestNativeReconcile exercises fixed writes, idempotency, and fail-closed evidence against real SDK HTTP clients.
 func TestNativeReconcile(t *testing.T) {
 	head := nativeInventoryTestSHA(1)
@@ -359,7 +389,11 @@ func TestNativeReconcile(t *testing.T) {
 		{name: "unmerged cannot close source", action: "close-superseded", replacement: 100, reject: "state", setup: func(f *nativeReconcileFixture) {
 			f.addReplacement(100, false, nativePublicationSource{Number: 1, HeadSHA: head})
 		}},
-		{name: "merged closure only via Prow and idempotent", action: "close-superseded", replacement: 100, body: closeBody, repeated: "close-already-requested", setup: (*nativeReconcileFixture).mergedReplacement},
+		{name: "merged closure through the App API", action: "close-superseded", replacement: 100, body: closeBody, setup: (*nativeReconcileFixture).mergedReplacement},
+		{name: "audit comment already posted retries the App close", action: "close-superseded", replacement: 100, setup: func(f *nativeReconcileFixture) {
+			f.mergedReplacement()
+			f.addComment(1, nativePublicationRobot, closeBody)
+		}},
 		{name: "human-copied closure marker does not consume request", action: "close-superseded", replacement: 100, body: closeBody, setup: func(f *nativeReconcileFixture) {
 			f.mergedReplacement()
 			f.addComment(1, "human", closeBody)
@@ -432,7 +466,7 @@ func TestNativeReconcile(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), test.reject) {
 					t.Fatalf("expected %q error, got %v (%v)", test.reject, result, err)
 				}
-			} else if err != nil || !reflect.DeepEqual(result, map[string]any{"status": "requested", "number": number, "action": test.action, "comment_id": int64(100)}) {
+			} else if err != nil || !reflect.DeepEqual(result, expectedResult(number, test.action)) {
 				t.Fatalf("unexpected result %v, error %v", result, err)
 			}
 			if test.repeated != "" {
@@ -447,6 +481,9 @@ func TestNativeReconcile(t *testing.T) {
 			}
 			if test.body == "" && len(f.writes) != 0 || test.body != "" && !reflect.DeepEqual(f.writes, []string{test.body}) {
 				t.Fatalf("writes = %q, want at most the exact comment %q", f.writes, test.body)
+			}
+			if test.action == "close-superseded" && test.reject == "" && len(f.closes) != 1 {
+				t.Fatalf("closes = %v, want exactly one App close", f.closes)
 			}
 		})
 	}

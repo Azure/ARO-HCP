@@ -14,93 +14,24 @@ import (
 
 	gh "github.com/google/go-github/v69/github"
 
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
-	githublib "github.com/Azure/ARO-HCP/tooling/github"
-	"github.com/Azure/ARO-HCP/tooling/github/gitops"
 )
 
-// Native publication Git uses only a private repository and a caller-validated remote.
-type nativePublicationGit struct {
-	repo   *repository.Repo
-	remote string
-}
-
-// Run preserves NativeGit's config, hook, filter and environment safeguards; only the fixed compiled helper sees inherited GH_TOKEN.
-func (g nativePublicationGit) run(ctx context.Context, input []byte, args ...string) (string, error) {
-	fixed := []string{"-c", "credential.https://github.com.helper=!gh auth git-credential", "-c", "protocol.ext.allow=never", "-c", "protocol.file.allow=never", "-c", "fetch.fsckObjects=true", "-c", "transfer.fsckObjects=true"}
-	output, err := g.repo.NativeGit(ctx, input, "", append(fixed, args...)...)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimRight(string(output), "\n"), nil
-}
-
-// RemoteHead rejects missing, duplicate, malformed or mismatched advertised refs without displaying remote diagnostics.
-func (g nativePublicationGit) remoteHead(ctx context.Context, branch string) (string, error) {
-	run := gitops.Runner(func(ctx context.Context, input []byte, args ...string) (string, error) {
-		return g.run(ctx, input, args...)
-	})
-	tip, err := gitops.RemoteTip(ctx, run, g.remote, branch)
-	if err != nil {
-		return "", fmt.Errorf("read remote publication branch failed")
-	}
-	return tip, nil
-}
-
-// Fetch downloads exact refs into the private object database without hooks or local configuration.
-func (g nativePublicationGit) fetch(ctx context.Context, ref string) error {
-	if _, err := g.run(ctx, nil, "fetch", "--no-tags", "--no-recurse-submodules", g.remote, "refs/heads/"+ref); err != nil {
-		return fmt.Errorf("fetch authorized publication branch failed")
-	}
-	return nil
-}
-
-// Publish uses a normal fast-forward push only after exact main and branch advertisements are reread.
-func (g nativePublicationGit) publish(ctx context.Context, base, branch, old, head string, unchanged bool) error {
-	main, err := g.remoteHead(ctx, "main")
-	if err != nil {
-		return fmt.Errorf("read remote main before publication: %w", err)
-	}
-	if main == "" {
-		return fmt.Errorf("remote main is missing before publication")
-	}
-	if main != base {
-		return errNativePublicationBaseMoved
-	}
-	current, err := g.remoteHead(ctx, branch)
-	if err != nil {
-		return err
-	}
-	if current != old {
-		return fmt.Errorf("remote replacement branch moved before publication")
-	}
-	if unchanged {
-		return nil
-	}
-	if _, err := g.run(ctx, nil, "push", "--porcelain", g.remote, head+":refs/heads/"+branch); err != nil {
-		return fmt.Errorf("push replacement failed; inspect remote before retry: %w", githublib.ErrIndeterminate)
-	}
-	current, err = g.remoteHead(ctx, branch)
-	if err != nil || current != head {
-		return fmt.Errorf("pushed branch could not be verified: %w", githublib.ErrIndeterminate)
-	}
-	return nil
-}
-
 // PreparePublication applies the safe patch and proves every predecessor/orphan before constructing a commit.
-func (p *NativePublisher) preparePublication(ctx context.Context, git nativePublicationGit, request nativePublicationRequest, authorization nativePublicationAuthorization, paths []string, marker, title, branch string) (string, string, *gh.PullRequest, bool, error) {
+func (p *NativePublisher) preparePublication(ctx context.Context, git repository.PublicationGit, request nativePublicationRequest, authorization nativePublicationAuthorization, paths []string, marker, title, branch string) (string, string, *gh.PullRequest, bool, error) {
 	base := request.ExpectedBaseSHA
-	if err := git.fetch(ctx, "main"); err != nil {
+	if err := git.Fetch(ctx, "main"); err != nil {
 		return "", "", nil, false, err
 	}
-	fetched, err := git.run(ctx, nil, "rev-parse", "FETCH_HEAD")
+	fetched, err := git.Run(ctx, nil, "rev-parse", "FETCH_HEAD")
 	if err != nil {
 		return "", "", nil, false, fmt.Errorf("resolve fetched publication base: %w", err)
 	}
 	if fetched != base {
-		return "", "", nil, false, errNativePublicationBaseMoved
+		return "", "", nil, false, repository.ErrPublicationBaseMoved
 	}
-	old, err := git.remoteHead(ctx, branch)
+	old, err := git.RemoteHead(ctx, branch)
 	if err != nil {
 		return "", "", nil, false, err
 	}
@@ -108,28 +39,28 @@ func (p *NativePublisher) preparePublication(ctx context.Context, git nativePubl
 		return "", "", nil, false, fmt.Errorf("verified replacement branch missing or moved")
 	}
 	if old != "" {
-		if err := git.fetch(ctx, branch); err != nil {
+		if err := git.Fetch(ctx, branch); err != nil {
 			return "", "", nil, false, err
 		}
-		fetched, err := git.run(ctx, nil, "rev-parse", "FETCH_HEAD")
+		fetched, err := git.Run(ctx, nil, "rev-parse", "FETCH_HEAD")
 		if err != nil || fetched != old {
 			return "", "", nil, false, fmt.Errorf("replacement branch moved during fetch")
 		}
 	}
-	if _, err := git.run(ctx, nil, "read-tree", base); err != nil {
+	if _, err := git.Run(ctx, nil, "read-tree", base); err != nil {
 		return "", "", nil, false, fmt.Errorf("read publication base tree: %w", err)
 	}
-	if _, err := git.run(ctx, nil, "checkout-index", "--all", "--index"); err != nil {
+	if _, err := git.Run(ctx, nil, "checkout-index", "--all", "--index"); err != nil {
 		return "", "", nil, false, fmt.Errorf("materialize publication base: %w", err)
 	}
-	if _, err := git.run(ctx, []byte(request.Patch), "apply", "--index", "--whitespace=error", "-"); err != nil {
+	if _, err := git.Run(ctx, []byte(request.Patch), "apply", "--index", "--whitespace=error", "-"); err != nil {
 		return "", "", nil, false, fmt.Errorf("apply publication patch: %w", err)
 	}
-	tree, err := git.run(ctx, nil, "write-tree")
+	tree, err := git.Run(ctx, nil, "write-tree")
 	if err != nil {
 		return "", "", nil, false, fmt.Errorf("write publication tree: %w", err)
 	}
-	if err := NativeValidateTree(ctx, p.nativePublicationRead, git.repo.Path, base, tree, paths, authorization.group, true); err != nil {
+	if err := NativeValidateTree(ctx, p.nativePublicationRead, git.Repo.Path, base, tree, paths, authorization.group, true); err != nil {
 		return "", "", nil, false, fmt.Errorf("validate publication tree: %w", err)
 	}
 	var previous *gh.PullRequest
@@ -145,17 +76,15 @@ func (p *NativePublisher) preparePublication(ctx context.Context, git nativePubl
 			}
 		}
 	}
-	if previous != nil {
-		covered, err := p.publicationAlreadyCovered(ctx, git, base, authorization.group)
-		if err != nil {
-			return "", "", nil, false, err
-		}
-		if covered {
-			return "", "", nil, false, fmt.Errorf("merged replacement already covers current native intent; do not create another PR")
-		}
+	covered, err := p.publicationAlreadyCovered(ctx, git, base, authorization.group)
+	if err != nil {
+		return "", "", nil, false, err
+	}
+	if covered {
+		return "", "", nil, false, fmt.Errorf("current main already covers native intent; do not create another PR")
 	}
 	if old != "" {
-		oldTree, err := git.run(ctx, nil, "rev-parse", old+"^{tree}")
+		oldTree, err := git.Run(ctx, nil, "rev-parse", old+"^{tree}")
 		if err != nil {
 			return "", "", nil, false, fmt.Errorf("read previous publication tree: %w", err)
 		}
@@ -177,7 +106,7 @@ func (p *NativePublisher) preparePublication(ctx context.Context, git nativePubl
 	if old != base {
 		parents = append(parents, base)
 	}
-	head, err := git.commit(ctx, tree, parents, bot.GetID(), title+"\n\n"+marker+"\nnative-dependabot-base: "+base+"\n")
+	head, err := commitPublication(ctx, git, tree, parents, bot.GetID(), title+"\n\n"+marker+"\nnative-dependabot-base: "+base+"\n")
 	if err != nil {
 		return "", "", nil, false, err
 	}
@@ -186,7 +115,7 @@ func (p *NativePublisher) preparePublication(ctx context.Context, git nativePubl
 
 // Commit writes an ordinary unsigned Git commit with the verified App identity, independent of inherited author variables.
 // NativeGit intentionally fixes author environment variables, so hash-object supplies the exact verified commit object instead.
-func (g nativePublicationGit) commit(ctx context.Context, tree string, parents []string, botID int64, message string) (string, error) {
+func commitPublication(ctx context.Context, g repository.PublicationGit, tree string, parents []string, botID int64, message string) (string, error) {
 	var object strings.Builder
 	fmt.Fprintf(&object, "tree %s\n", tree)
 	for _, parent := range parents {
@@ -194,7 +123,7 @@ func (g nativePublicationGit) commit(ctx context.Context, tree string, parents [
 	}
 	identity := nativePublicationRobot + " <" + strconv.FormatInt(botID, 10) + "+" + nativePublicationRobot + "@users.noreply.github.com> " + strconv.FormatInt(time.Now().Unix(), 10) + " +0000"
 	fmt.Fprintf(&object, "author %s\ncommitter %s\n\n%s", identity, identity, message)
-	head, err := g.run(ctx, []byte(object.String()), "hash-object", "-t", "commit", "-w", "--stdin")
+	head, err := g.Run(ctx, []byte(object.String()), "hash-object", "-t", "commit", "-w", "--stdin")
 	if err != nil {
 		return "", fmt.Errorf("write verified App publication commit: %w", err)
 	}
@@ -242,7 +171,7 @@ func (p *NativePublisher) publicationPredecessor(ctx context.Context, head, base
 }
 
 // VerifyPublicationOrphan recovers only an exact robot-attributed interrupted publication, never an arbitrary branch.
-func (p *NativePublisher) verifyPublicationOrphan(ctx context.Context, git nativePublicationGit, old, base, tree, marker string, authorization nativePublicationAuthorization) (*gh.PullRequest, error) {
+func (p *NativePublisher) verifyPublicationOrphan(ctx context.Context, git repository.PublicationGit, old, base, tree, marker string, authorization nativePublicationAuthorization) (*gh.PullRequest, error) {
 	detail, _, err := p.api.Repositories.GetCommit(ctx, p.owner, p.repo, old, nil)
 	if err != nil {
 		return nil, fmt.Errorf("read orphan publication identity: %w", err)
@@ -250,7 +179,7 @@ func (p *NativePublisher) verifyPublicationOrphan(ctx context.Context, git nativ
 	if detail == nil || detail.GetSHA() != old || detail.GetAuthor().GetLogin() != nativePublicationRobot || detail.GetAuthor().GetType() != "Bot" {
 		return nil, fmt.Errorf("orphan publication commit is not attributed to the robot")
 	}
-	message, err := git.run(ctx, nil, "show", "-s", "--format=%B", old)
+	message, err := git.Run(ctx, nil, "show", "-s", "--format=%B", old)
 	if err != nil {
 		return nil, fmt.Errorf("read orphan publication message: %w", err)
 	}
@@ -262,7 +191,7 @@ func (p *NativePublisher) verifyPublicationOrphan(ctx context.Context, git nativ
 	if err != nil {
 		return nil, fmt.Errorf("read requested ownership marker: %w", err)
 	}
-	parentsText, err := git.run(ctx, nil, "show", "-s", "--format=%P", old)
+	parentsText, err := git.Run(ctx, nil, "show", "-s", "--format=%P", old)
 	if err != nil {
 		return nil, fmt.Errorf("read orphan publication parents: %w", err)
 	}
@@ -275,7 +204,7 @@ func (p *NativePublisher) verifyPublicationOrphan(ctx context.Context, git nativ
 		}
 	}
 	validParents := len(parents) == 1 && parents[0] == base || len(parents) == 2 && parents[1] == base && previous != nil
-	actualTree, err := git.run(ctx, nil, "rev-parse", old+"^{tree}")
+	actualTree, err := git.Run(ctx, nil, "rev-parse", old+"^{tree}")
 	if err != nil {
 		return nil, fmt.Errorf("read orphan publication tree: %w", err)
 	}
@@ -292,13 +221,13 @@ func (p *NativePublisher) verifyPublicationOrphan(ctx context.Context, git nativ
 }
 
 // PublicationAlreadyCovered checks every selected intent against current main before reusing a merged predecessor.
-func (p *NativePublisher) publicationAlreadyCovered(ctx context.Context, git nativePublicationGit, base string, group map[string]any) (bool, error) {
-	listing, err := git.run(ctx, nil, "ls-tree", "-r", "--name-only", base)
+func (p *NativePublisher) publicationAlreadyCovered(ctx context.Context, git repository.PublicationGit, base string, group map[string]any) (bool, error) {
+	listing, err := git.Run(ctx, nil, "ls-tree", "-r", "--name-only", base)
 	if err != nil {
 		return false, fmt.Errorf("read main coverage paths: %w", err)
 	}
 	available := nativePathSet(listing)
-	reader := func(path string) (string, error) { return git.run(ctx, nil, "show", base+":"+path) }
+	reader := func(path string) (string, error) { return git.Run(ctx, nil, "show", base+":"+path) }
 	for _, raw := range group["sources"].([]any) {
 		source := raw.(map[string]any)
 		intents := []map[string]any{}
@@ -306,7 +235,7 @@ func (p *NativePublisher) publicationAlreadyCovered(ctx context.Context, git nat
 			intents = append(intents, rawIntent.(map[string]any))
 		}
 		if err := NativeVerifyCoverage(ctx, p.nativePublicationRead, intents, reader, available); err != nil {
-			var rejection *NativePolicyError
+			var rejection *policy.EvidenceRejection
 			if errors.As(err, &rejection) {
 				return false, nil
 			}

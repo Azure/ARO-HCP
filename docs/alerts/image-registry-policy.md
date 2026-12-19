@@ -98,6 +98,9 @@ sum by (cluster, enforcement_action) (
   `cd config && make materialize`, and let the pipelines roll the
   `image-registry-policy` release out. The deny message lists the exact
   registries currently allowed.
+- **Pods still reference a renamed ACR** — set `acr.*.previousName` instead
+  of adding the old registry to `extraAllowedRegistries` (see
+  [Renaming a Global ACR](../configuration.md#renaming-a-global-acr)).
 - **An unexpected image is running (audit hit)** — identify the deploying
   workload and fix it at the source before the policy enforces. Audit hits in
   a brand-new environment are expected until its overlay sets

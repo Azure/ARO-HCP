@@ -22,6 +22,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/actions"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/cli"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/dependabot"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge/ghapi"
@@ -62,7 +63,7 @@ func (o *validatedNativeSandboxOptions) Complete(output io.Writer) *nativeSandbo
 
 // Run verifies the official release identity before writing its JSON receipt.
 func (o *nativeSandboxOptions) Run(ctx context.Context) error {
-	if err := dependabot.NativeVerifyOfficialRelease(ctx, o.read, o.repository, o.version, o.pin); err != nil {
+	if err := actions.VerifyOfficialRelease(ctx, o.read, o.repository, o.version, o.pin); err != nil {
 		return fmt.Errorf("verify sandbox official release: %w", err)
 	}
 	if err := json.NewEncoder(o.output).Encode(map[string]string{"status": "verified"}); err != nil {

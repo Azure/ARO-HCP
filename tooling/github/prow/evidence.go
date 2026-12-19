@@ -15,6 +15,7 @@
 package prow
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -78,7 +79,7 @@ func orderedComments(comments []github.Comment) ([]github.Comment, error) {
 // Replays hold ownership and validates the latest controller label transition.
 // Hold classification lives in tooling/github/eligibility; this guard adds the
 // prow-specific command-line and CI checks.
-func (c *Client) releaseEligible(snapshot github.Snapshot) (bool, error) {
+func (c *Client) releaseEligible(ctx context.Context, snapshot github.Snapshot, request HoldRequest) (bool, error) {
 	ordered, err := orderedComments(snapshot.Comments)
 	if err != nil {
 		return false, err
@@ -129,7 +130,7 @@ func (c *Client) releaseEligible(snapshot github.Snapshot) (bool, error) {
 	if !trusted {
 		return false, errors.New("hold label was not applied by a trusted controller")
 	}
-	states, err := c.ci(snapshot)
+	states, err := c.ci(snapshot, request.RequireAllCIGreen)
 	if err != nil {
 		return false, err
 	}
@@ -141,6 +142,16 @@ func (c *Client) releaseEligible(snapshot github.Snapshot) (bool, error) {
 	for _, state := range states.checks {
 		if state.state != "success" {
 			return false, errors.New("hold release requires positive, complete current-head CI")
+		}
+	}
+	if verify := request.VerifySupersededRevision; verify != nil {
+		for _, hold := range active {
+			if hold.SHA == request.ExpectedHead {
+				return false, errors.New("retry hold names the current head")
+			}
+			if err := verify(ctx, hold.SHA); err != nil {
+				return false, fmt.Errorf("verify repair of held revision %s: %w", hold.SHA, err)
+			}
 		}
 	}
 	return false, nil
@@ -181,8 +192,8 @@ type ciStates struct {
 	statuses map[string]ciState
 }
 
-// Classifies only required CI; missing, pending and nonpositive required evidence fail closed.
-func (c *Client) ci(snapshot github.Snapshot) (ciStates, error) {
+// Classifies required CI and optionally rejects non-green optional checks without counting them as required evidence.
+func (c *Client) ci(snapshot github.Snapshot, requireAllCI bool) (ciStates, error) {
 	latest, err := latestStatuses(snapshot)
 	if err != nil {
 		return ciStates{}, err
@@ -190,6 +201,9 @@ func (c *Client) ci(snapshot github.Snapshot) (ciStates, error) {
 	result := ciStates{checks: map[string]ciState{}, statuses: map[string]ciState{}}
 	for _, status := range latest {
 		if !containsFold(c.config.RequiredChecks, status.Context) {
+			if requireAllCI && !strings.EqualFold(status.Context, "tide") && status.State != "success" {
+				return ciStates{}, fmt.Errorf("status %s is %s", status.Context, status.State)
+			}
 			continue
 		}
 		state, err := terminal(status.State)
@@ -211,6 +225,10 @@ func (c *Client) ci(snapshot github.Snapshot) (ciStates, error) {
 		}
 		seenChecks[check.ID] = check
 		if !contains(c.config.RequiredChecks, check.Name) {
+			if requireAllCI && !strings.EqualFold(check.Name, "tide") &&
+				(check.Status != "completed" || (check.Conclusion != "success" && check.Conclusion != "neutral" && check.Conclusion != "skipped")) {
+				return ciStates{}, fmt.Errorf("check %s is not green", check.Name)
+			}
 			continue
 		}
 		if check.Status != "completed" {
@@ -250,7 +268,7 @@ func terminal(state string) (string, error) {
 
 // Validates diagnosis links and retains exact current context, bucket and job targets.
 func (c *Client) retestEligible(snapshot github.Snapshot, request RetestRequest) (map[string]bool, error) {
-	states, err := c.ci(snapshot)
+	states, err := c.ci(snapshot, false)
 	if err != nil {
 		return nil, err
 	}

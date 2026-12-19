@@ -71,6 +71,18 @@
       "vars": {
         "RUNS": "_runsDay"
       }
+    },
+    {
+      "name": "_prRunsAll"
+    },
+    {
+      "name": "_pgRuns"
+    },
+    {
+      "name": "_timeoutFails"
+    },
+    {
+      "name": "_mergedPrs"
     }
   ],
   "pages": [
@@ -97,6 +109,10 @@
     {
       "id": "job-durations",
       "title": "e2e job durations"
+    },
+    {
+      "id": "devops-metrics",
+      "title": "DevOps metrics"
     }
   ]
 }

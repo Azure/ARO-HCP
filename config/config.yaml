@@ -105,9 +105,14 @@ defaults:
   acr:
     # Home region of the global ACRs. Empty uses global.region. An existing
     # registry's home region cannot change, so an override needs new ACR names.
+    # When renaming a registry, set its previousName to the old name so the
+    # service and management clusters can still pull from the old registry, and
+    # their image registry policy still allows it, until nothing uses it
+    # (see docs/configuration.md).
     location: ""
     svc:
       name: 'arohcpsvc{{ .ctx.environment }}' # [globally-unique]
+      previousName: ""
       zoneRedundantMode: Enabled
       untaggedImagesRetention:
         enabled: true
@@ -118,6 +123,7 @@ defaults:
       replicationState: true
     ocp:
       name: 'arohcpocp{{ .ctx.environment }}' # [globally-unique]
+      previousName: ""
       zoneRedundantMode: Enabled
       untaggedImagesRetention:
         enabled: true
@@ -151,6 +157,7 @@ defaults:
     # quay pull secret (quay-priv-username/quay-priv-password in the global KV).
     ocpControlPlaneEmbargo:
       name: 'arohcpocpcontrolplaneembargo{{ .ctx.environment }}' # [globally-unique]
+      previousName: ""
       zoneRedundantMode: Enabled
       untaggedImagesRetention:
         enabled: true
@@ -230,7 +237,7 @@ defaults:
       image:
         registry: mcr.microsoft.com
         repository: oss/v2/fluent/fluent-bit
-        digest: sha256:1fe76a756f6441f37232103ce320c9afe3ded590c30d8761563d8244fb3c6bb0 # v5.2.1 (2026-12-11 06:01)
+        digest: sha256:ef0bba97653c8bd7262d6f9fc4fcbe026e3f29135c4dd7f8f9206efbc60858b3 # v5.2.2 (2026-12-15 13:13)
       resources:
         requests:
           cpu: 250m
@@ -241,7 +248,7 @@ defaults:
       image:
         registry: mcr.microsoft.com
         repository: azure-watson/agent/azlinux3
-        digest: sha256:6df65cbe9451809392071671b69e17ba5018d619c96ea7a0b93297fe09538aed # 1.24.254.0
+        digest: sha256:812628226608a277e1baded24119a3bd3848e9ad979aeabf9f4a0c8c83be70e3 # 1.24.261.0 (2026-12-11 18:19)
       securityContext:
         privileged: true
       resources:
@@ -269,7 +276,7 @@ defaults:
     image:
       registry: kubernetesshared.azurecr.io
       repository: shared/kube-events
-      digest: sha256:829bca3a3fb2f3a81070b0a33570cee8f10cefdc0cb0b4c03977aebcff76cdd3 # 20261213.1 (2026-12-13 03:25)
+      digest: sha256:eb73518e5cee874e91ae00f757c866c2bc30fbb2126604b27c5e1a73391dc8bb # 20261216.1 (2026-12-16 10:20)
     k8s:
       namespace: monitoring
       serviceAccountName: ke-serviceaccount
@@ -495,7 +502,7 @@ defaults:
     image:
       registry: quay.io
       repository: redhat-services-prod/crt-redhat-acm-tenant/hypershift/hypershift-operator
-      digest: sha256:55389fe67cfa95b081fe62770329ebfccfa33ab4a1083014da7ded83b4e0c90e # 75a3750e15a9764a788c2dfe174673f6acbcbbee (2026-12-15 09:23)
+      digest: sha256:07f17afc9c6c77ff61980c002b8b9afb4a91998c5604692f223eeb4c0af49e00 # a8506477914e3733e67bf7a34f70b53f3d72e3c9 (2026-12-16 13:48)
     namespace: hypershift
     additionalInstallArg: '--enable-cpo-overrides --disable-capi-migration'
     # By default we set it to empty as this tag is only required for msft environments. We override
@@ -504,10 +511,11 @@ defaults:
     sharedIngressImage:
       registry: quay.io
       repository: redhat-user-workloads/crt-redhat-acm-tenant/hypershift-shared-ingress-main
-      # This image is rendered into dataplane worker HAProxy static pods through
-      # IMAGE_SHARED_INGRESS_HAPROXY. Keep it manually pinned: digest bumps change
-      # the NodePool MachineConfig hash and roll workers.
-      digest: sha256:5e22710fe440869655329ecc0ef57b4ae15f4ef96e74a8904b1e6fafc0d87678 # pinned, see AROSLSRE-978
+      # Reaches the HyperShift operator as IMAGE_SHARED_INGRESS_HAPROXY, the
+      # fallback for worker NodePool HAProxy. Clusters Service overrides the image
+      # per NodePool from clustersService.dataPlaneHAProxyImage, which is the value
+      # that changes worker node configuration.
+      digest: sha256:5e22710fe440869655329ecc0ef57b4ae15f4ef96e74a8904b1e6fafc0d87678 # pinned: the bumper must not move it
     limitClusterSizes: false
     metricsSet:
       performanceMetrics: false
@@ -629,15 +637,15 @@ defaults:
     server:
       registry: registry.stage.redhat.io
       repository: oadp/oadp-velero-rhel9
-      digest: sha256:4030526b57f5e426db06988805d501f52072a55d52542a25c2c355b791110037 # 1.6.3 (2026-12-15 12:01)
+      digest: sha256:135a1e04df6d6b93af48463ceba344388a2f04832e7381c974c91911c6aa0406 # 1.6.3 (2026-12-16 18:23)
     azurePlugin:
       registry: registry.stage.redhat.io
       repository: oadp/oadp-velero-plugin-for-microsoft-azure-rhel9
-      digest: sha256:1a9f659700d5d2ecef1838d166a7f275ef3098229a09fd1c19cabc909e41fe5a # 1.6.3 (2026-12-15 12:00)
+      digest: sha256:aed5f913bc1a864144e7b678895e0c36662f5aa25476fed369f18645c31345e1 # 1.6.3 (2026-12-16 20:57)
     hypershiftPlugin:
       registry: registry.stage.redhat.io
       repository: oadp/oadp-hypershift-velero-plugin-rhel9
-      digest: sha256:7fadad19be045eab18a2b1fa9970ed45cbc2cf3deb1adaa1f281c3e5c88f26dc # 1.6.3 (2026-12-15 11:57)
+      digest: sha256:2048cb1dc01924d31400ec58b912a9b1a87ad1efbe3d77eb1b390688edd38e4f # 1.6.3 (2026-12-16 18:26)
   # SVC cluster specifics
   svc:
     subscription:
@@ -765,7 +773,7 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus-config-reloader
-          sha: 9180d7b0a419e2dc461a6c343017736829c2276613cc6cc51a7ea1a154c69700 # v0.95.2 (2026-12-02 14:18)
+          sha: db505882b6d53b1f8332aaee79eb09aa6fee447376c2b9fedc9bbf9d5308ec30 # v0.96.0 (2026-12-15 11:50)
       kubeStateMetrics:
         image:
           registry: mcr.microsoft.com/oss/v2
@@ -903,7 +911,7 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus-config-reloader
-          sha: 9180d7b0a419e2dc461a6c343017736829c2276613cc6cc51a7ea1a154c69700 # v0.95.2 (2026-12-02 14:18)
+          sha: db505882b6d53b1f8332aaee79eb09aa6fee447376c2b9fedc9bbf9d5308ec30 # v0.96.0 (2026-12-15 11:50)
       kubeStateMetrics:
         image:
           registry: mcr.microsoft.com/oss/v2
@@ -1165,11 +1173,6 @@ defaults:
         replicas: 1
         namespace: maestro
         serviceAccountName: maestro
-      sidecar:
-        image:
-          registry: mcr.microsoft.com
-          repository: azurelinux/base/nginx
-          digest: sha256:b4370ca13055da173a30720a96ea333c2a7f07955dbc9eef3a0dcf50c3d98846 # 1.30.6-1-azl3.0.20261105 (2026-11-05 09:55)
     eventGrid:
       name: "arohcp-{{ .ctx.environment }}-maestro-{{ .ctx.regionShort }}" # [globally-unique]
       maxClientSessionsPerAuthName: 6
@@ -1192,10 +1195,6 @@ defaults:
         image: ""
         pvcCapacity: ""
     restrictIstioIngress: true
-    image:
-      registry: quay.io
-      repository: redhat-user-workloads/maestro-rhtap-tenant/maestro/maestro
-      digest: sha256:114feec47cb0b9de574721967057066beda55750a3c994e59b52606703696fc4 # d407e7603cd2e5ea691c88a02ab82c249dfdc544 (2026-11-03 21:30)
   # Cluster Service
   clustersService:
     image:
@@ -1490,8 +1489,14 @@ clouds:
         k8s:
           resources:
             requests:
-              cpu: 260m
+              cpu: 400m
               memory: 224Mi
+      # Kube Events
+      kubeEvents:
+        k8s:
+          resources:
+            requests:
+              cpu: 300m
       # Management Agent
       mgmtAgent:
         k8s:

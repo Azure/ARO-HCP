@@ -352,6 +352,11 @@
           "pattern": "^[a-z0-9]+$",
           "description": "Resource names may contain alpha numeric characters only and must be between 5 and 50 characters. We limited the length to 44 characters so we have a future option to use NSP: https://learn.microsoft.com/en-us/azure/private-link/network-security-perimeter-concepts"
         },
+        "previousName": {
+          "type": "string",
+          "pattern": "^([a-z0-9]{5,50})?$",
+          "description": "Name of the registry that this one replaces, in the same resource group. While set, the service and management clusters keep their access to the previous registry, so a rename is safe under incremental rollouts. Empty when no rename is in progress. Clear it before deleting the previous registry."
+        },
         "zoneRedundantMode": {
           "$ref": "#/definitions/zoneRedundantMode"
         },
@@ -3208,15 +3213,6 @@
             },
             "k8s": {
               "$ref": "#/definitions/k8sDeployment"
-            },
-            "sidecar": {
-              "type:": "object",
-              "additionalProperties": false,
-              "properties": {
-                "image": {
-                  "$ref": "#/definitions/containerImage"
-                }
-              }
             }
           },
           "additionalProperties": false,
@@ -3225,7 +3221,6 @@
             "certSAN",
             "certCN",
             "loglevel",
-            "sidecar",
             "managedIdentityName",
             "k8s"
           ]
@@ -3267,9 +3262,6 @@
             "private"
           ]
         },
-        "image": {
-          "$ref": "#/definitions/containerImage"
-        },
         "postgres": {
           "$ref": "#/definitions/postgres"
         },
@@ -3283,7 +3275,6 @@
         "agent",
         "server",
         "eventGrid",
-        "image",
         "postgres",
         "restrictIstioIngress"
       ]

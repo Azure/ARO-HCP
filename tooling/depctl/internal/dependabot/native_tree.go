@@ -24,13 +24,23 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/mod/modfile"
+
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/actions"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 )
 
 var nativeSDKGo = regexp.MustCompile(`^1\.[0-9]+(?:\.[0-9]+)?$`)
 var nativeSDKChecksum = regexp.MustCompile(`^\S+ v[0-9]\S* h1:[A-Za-z0-9+/]+=*$`)
 var nativeVendorVersion = regexp.MustCompile(`(?m)^# (\S+) (v[0-9]\S*)(?: => .*)?$`)
-var nativeVendors = []string{"vendor/", "image-sync/oc-mirror/acrauth/vendor/"}
+
+const nativeWorkspaceVendorPrefix = "vendor/"
+
+// NativeAcrauthModule is the independently vendored module beside the workspace.
+const nativeAcrauthModule = "image-sync/oc-mirror/acrauth"
+
+var nativeVendors = []string{nativeWorkspaceVendorPrefix, nativeAcrauthModule + "/vendor/"}
 
 // Native vendor paths match only the established generated consumers.
 func nativeVendorPath(filename string) bool {
@@ -53,7 +63,7 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 		return err
 	}
 	for _, filename := range paths {
-		if !safeNativePath(filename) {
+		if !policy.SafeRepositoryPath(filename) {
 			return nativeReject("unsafe replacement path")
 		}
 	}
@@ -82,6 +92,8 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 	reader := func(filename string) (string, error) { return git("show", tree+":"+filename) }
 	baseReader := func(filename string) (string, error) { return git("show", base+":"+filename) }
 	manifests := []map[string]any{}
+	var tidyModules map[string]bool
+	typeSpec := ecosystem == "npm" && family == "typespec"
 	for _, filename := range paths {
 		var modes [2]string
 		for i, ref := range []string{base, tree} {
@@ -93,11 +105,53 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 				modes[i] = strings.SplitN(listing, " ", 2)[0]
 			}
 		}
-		generated := ecosystem == "go" && nativeVendorPath(filename) || ecosystem == "npm" && family == "typespec" && (strings.HasPrefix(filename, "internal/azureapi/") && strings.Contains(filename, "/generated/") || nativeSDKConsumer.MatchString(filename))
+		name := path.Base(filename)
+		typeSpecVendor := typeSpec && nativeVendorPath(filename)
+		typeSpecTidy := typeSpec && !typeSpecVendor && !nativeSDKConsumer.MatchString(filename) && (name == "go.mod" || name == "go.sum")
+		generated := typeSpecVendor || typeSpecTidy && name == "go.sum" || ecosystem == "go" && nativeVendorPath(filename) || typeSpec && (strings.HasPrefix(filename, "internal/azureapi/") && strings.Contains(filename, "/generated/") || nativeSDKConsumer.MatchString(filename))
 		if (modes[0] != "" && modes[0] != "100644") || (modes[1] != "" && modes[1] != "100644") || modes[0] == "" && modes[1] == "" || !generated && (modes[0] == "" || modes[1] == "") {
 			return nativeReject("only regular files; additions/removals limited to generated consumers")
 		}
-		name := path.Base(filename)
+		if typeSpecVendor {
+			continue
+		}
+		if typeSpecTidy {
+			// Only the finished candidate may carry the Go changes produced by tidy.
+			if !complete {
+				return nativeReject("TypeSpec input changes Go module metadata: " + filename)
+			}
+			if tidyModules == nil {
+				work, err := baseReader("go.work")
+				if err != nil {
+					return err
+				}
+				workspace, err := modfile.ParseWork("go.work", []byte(work), nil)
+				if err != nil {
+					return nativeReject("invalid base Go workspace: " + err.Error())
+				}
+				tidyModules = map[string]bool{nativeAcrauthModule: true}
+				for _, use := range workspace.Use {
+					tidyModules[path.Clean(use.Path)] = true
+				}
+			}
+			if !tidyModules[path.Dir(filename)] {
+				return nativeReject("TypeSpec tidy changes a module outside its workspace: " + filename)
+			}
+			if name == "go.mod" {
+				before, err := baseReader(filename)
+				if err != nil {
+					return err
+				}
+				after, err := reader(filename)
+				if err != nil {
+					return err
+				}
+				if _, err := nativeChanges(ctx, read, filename, before, after); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if filename == ".github/aw/actions-lock.json" {
 			before, err := baseReader(filename)
 			if err != nil {
@@ -107,7 +161,12 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 			if err != nil {
 				return err
 			}
-			if err := nativeActionLockChanges(ctx, read, before, after, group); err != nil {
+			intents, err := actionLockIntents(group)
+			if err != nil {
+				return err
+			}
+			family, _ := group["family"].(string)
+			if err := actions.ValidateLockChanges(ctx, read, before, after, family, intents); err != nil {
 				return err
 			}
 		} else if ecosystem == "npm" && family == "typespec" && nativeSDKConsumer.MatchString(filename) && name == "go.mod" {
@@ -189,6 +248,9 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 			roots[path.Dir(item["manifest"].(string))] = true
 		}
 		for _, filename := range paths {
+			if nativeVendorPath(filename) {
+				continue
+			}
 			if (path.Base(filename) == "package.json" || nativeLockPath(filename)) && !roots[path.Dir(filename)] {
 				return nativeReject("npm patch changes unrelated consumer roots")
 			}
@@ -427,88 +489,19 @@ func nativeGoConsumerCoverage(group map[string]any, available, baseFiles map[str
 	return nil
 }
 
-// Native compiler lock changes preserve every unrelated entry and metadata field.
-func nativeActionLockChanges(ctx context.Context, read NativeReadFunc, before, after string, group map[string]any) error {
-	leftValue, err := nativeDecode([]byte(before))
-	if err != nil {
-		return err
-	}
-	rightValue, err := nativeDecode([]byte(after))
-	if err != nil {
-		return err
-	}
-	left, err := nativeObject(leftValue)
-	if err != nil {
-		return err
-	}
-	right, err := nativeObject(rightValue)
-	if err != nil {
-		return err
-	}
-	old, ok := left["entries"].(map[string]any)
-	if !ok {
-		return nativeReject("invalid compiler actions lock")
-	}
-	current, ok := right["entries"].(map[string]any)
-	if !ok {
-		return nativeReject("invalid compiler actions lock")
-	}
-	delete(left, "entries")
-	delete(right, "entries")
-	if !reflect.DeepEqual(left, right) {
-		return nativeReject("compiler containers or non-action lock fields changed")
-	}
-	allowed := map[string]bool{}
+// Collects the per-source intents that can authorize action lock changes.
+func actionLockIntents(group map[string]any) ([]map[string]any, error) {
 	sources, err := nativeRowsValue(group["sources"])
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var intended []map[string]any
 	for _, source := range sources {
 		intents, err := nativeRowsValue(source["intents"])
 		if err != nil {
-			return err
+			return nil, err
 		}
-		for _, item := range intents {
-			if item["ecosystem"] == "actions" {
-				allowed[nativeKey([]any{item["package"], item["target"]})] = true
-			}
-		}
+		intended = append(intended, intents...)
 	}
-	keys := map[string]bool{}
-	for key := range old {
-		keys[key] = true
-	}
-	for key := range current {
-		keys[key] = true
-	}
-	for key := range keys {
-		if reflect.DeepEqual(old[key], current[key]) {
-			continue
-		}
-		for _, raw := range []any{old[key], current[key]} {
-			if raw == nil {
-				continue
-			}
-			entry, ok := raw.(map[string]any)
-			if !ok || len(entry) != 3 {
-				return nativeReject("unrelated or malformed action lock entry")
-			}
-			pkg, pok := entry["repo"].(string)
-			version, vok := entry["version"].(string)
-			if !pok || !vok || key != pkg+"@"+version || nativeUpgradeFamily("actions", pkg) != group["family"] {
-				return nativeReject("unrelated or malformed action lock entry")
-			}
-		}
-		if raw, exists := current[key]; exists {
-			entry := raw.(map[string]any)
-			sha, shaOK := entry["sha"].(string)
-			if !shaOK || !allowed[nativeKey([]any{entry["repo"], sha})] {
-				return nativeReject("lock pin is not the native intended upgrade")
-			}
-			if err := NativeVerifyOfficialRelease(ctx, read, nativeUpgradeFamily("actions", entry["repo"].(string)), entry["version"].(string), sha); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return intended, nil
 }

@@ -28,6 +28,7 @@ network:
     - defaults
     - go
     - node
+    - github.com
     - release-assets.githubusercontent.com
     - objects.githubusercontent.com
     - prow.ci.openshift.org
@@ -268,6 +269,34 @@ safe-outputs:
             mkdir -p "$RUNNER_TEMP/gh-aw/bin"
             make -C tooling/depctl build BINARY="$RUNNER_TEMP/gh-aw/bin/depctl"
             printf 'DEPCTL_BINARY=%s/gh-aw/bin/depctl\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+        - name: Set up Node for the isolated TypeSpec replay
+          uses: actions/setup-node@v7.2.0
+          with:
+            node-version: '24.24.0'
+            package-manager-cache: false
+        - name: Verify the exact replacement request without write credentials
+          id: verify-request
+          run: |
+            set -euo pipefail
+            tools="$RUNNER_TEMP/gh-aw/bin"
+            (cd .bingo && GOWORK=off CGO_ENABLED=0 go build -mod=mod -modfile=gojq.mod -o "$tools/jq" github.com/itchyny/gojq/cmd/gojq)
+            node_root=$(dirname "$(dirname "$(realpath "$(command -v node)")")")
+            log="$RUNNER_TEMP/native-request-verifier.log"
+            if ! digest=$(docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+              --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/repo,readonly" \
+              --mount "type=bind,src=$(dirname "$GH_AW_AGENT_OUTPUT"),dst=/request,readonly" \
+              --mount "type=bind,src=$tools,dst=/tools,readonly" \
+              --mount "type=bind,src=$(go env GOROOT),dst=/go-toolchain,readonly" \
+              --mount "type=bind,src=$node_root,dst=/node,readonly" \
+              --env HOME=/tmp --env GOTOOLCHAIN=local --env GOBIN=/tmp/bin \
+              --env PATH=/tools:/go-toolchain/bin:/node/bin:/usr/bin:/bin \
+              buildpack-deps:noble@sha256:a0d10ee2f90330d0edd3cd4031828cae6c68b40b1b735b015e99481dcf91a2bb \
+              /tools/depctl dependabot native verify-request --repo /repo --output-file /request/agent_output.json 2> "$log"); then
+              sed 's/^/verifier: /' "$log"
+              exit 1
+            fi
+            [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+            printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
         - name: Mint scoped replacement publication token
           id: write-token
           uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
@@ -285,7 +314,8 @@ safe-outputs:
             GH_TOKEN: ${{ steps.write-token.outputs.token }}
             CI_TOKEN: ${{ github.token }}
             REPO: ${{ github.repository }}
-          run: '"$DEPCTL_BINARY" dependabot native publish --repository "$REPO" --repo . --output-file "$GH_AW_AGENT_OUTPUT"'
+            VERIFIED_REQUEST_SHA256: ${{ steps.verify-request.outputs.digest }}
+          run: '"$DEPCTL_BINARY" dependabot native publish --repository "$REPO" --repo . --output-file "$GH_AW_AGENT_OUTPUT" --verified-request-sha256 "$VERIFIED_REQUEST_SHA256"'
     native-action:
       description: Apply one verified native admission, bounded recovery, green release or merged-coverage cleanup
       max: 1
@@ -366,7 +396,7 @@ A single unchanged-head recovery consumes its budget permanently, even if Prow e
 
 ## Native Dependabot lifecycle: inventory and selection
 
-Native Dependabot remains the discovery mechanism; validated robot replacements are the primary delivery path. The native helper inventories only exact `dependabot[bot]` bot-authored, same-repository PRs against `main` and verified same-repository robot replacements. Its inventory contains `repository`, immutable `base_sha`, `groups` with stable `group`, `ecosystem`, `family`, `target`, `sources` (including `number`, `head_sha` and trusted current-head `closure_requests`), `blockers` and `next_action`, plus `replacements`. Consume each group's `next_action` dictionary: `action` is `prepare_replacement`, `maintain_replacement`, `close_superseded`, `wait_for_closure` or `blocked`, with a concrete `reason` and, when applicable, `replacement_pr`. Read the full immutable dependency changes and hold/identity evidence before acting. An incomplete API response, unsupported change, unresolved identity, uncertain overlap or unclassified source is a blocker, never evidence that the dependency is already current.
+Native Dependabot remains the discovery mechanism; validated robot replacements are the primary delivery path. The native helper inventories only exact `dependabot[bot]` bot-authored, same-repository PRs against `main` and verified same-repository robot replacements. Its inventory contains `repository`, immutable `base_sha`, `groups` with stable `group`, `ecosystem`, `family`, `target`, `sources` (including `number`, `head_sha` and trusted current-head `closure_requests`), `blockers` and `next_action`, plus `replacements`. Consume each group's `next_action` dictionary: `action` is `prepare_replacement`, `maintain_replacement`, `close_superseded` or `blocked`, with a concrete `reason` and, when applicable, `replacement_pr`. Read the full immutable dependency changes and hold/identity evidence before acting. An incomplete API response, unsupported change, unresolved identity, uncertain overlap or unclassified source is a blocker, never evidence that the dependency is already current.
 
 Select inventory entries by the exact `(group, target)` pair, never by family `group` alone: a merged older target awaiting source cleanup and a new candidate target can coexist. Pass the selected entry's exact target string unchanged, including any JSON package-target map. Published ownership markers and reusable branches remain family-scoped; only exact source PR numbers and immutable heads authorize cleanup.
 
@@ -383,7 +413,7 @@ Follow `next_action`, not native source CI readiness:
 - **`prepare_replacement`:** prepare and validate the complete family on current main. Native source placeholder/`needs-ok-to-test` checks, waiting, queued, running or failed CI are evidence about that source, not a prerequisite for preparing its robot replacement. Never infer coverage on main from source CI or use native `admit` as the default or a prerequisite.
 - **`maintain_replacement`:** use the exact verified `replacement_pr`; never prepare a competing replacement. Pending, queued or running CI on that actual replacement means wait on that PR, not wait for the native sources or reopen the family elsewhere. Diagnose its actual failures and use only guarded repair/recovery where justified. Preserve human/unknown holds and normal CI/review protections.
 - **`close_superseded`:** select a closure target only from `next_action.source_prs`, the explicit `{number, head_sha}` subset currently mapped by `next_action.replacement_pr`. Never nominate an unmapped source from the complete group for this cleanup; the fresh coverage guard below still authorizes each closure. A newly added or rebased sibling does not prevent cleanup of the exact mapped subset. After cleanup, refresh inventory and assess unmapped sources independently, including any existing open replacement, without treating the merged marker as coverage for them. Keep the group's complete `sources` for replacement publication; the cleanup subset does not redefine the publication group.
-- **`wait_for_closure`:** trusted closure commands already cover the listed current heads. Observe Prow closing them; do not spend a native output repeating `/close` or prepare another replacement for those waiting heads. Continue assessing independent eligible families. Pending requests are excluded from actionable cleanup, so another mapped source can still close in this run.
+- **Closed sources are silent:** a source pull request that is already closed drops out of the inventory. A trusted closure marker never suppresses a pending close, because the guard closes through the App API and an earlier marker only means the close has to be retried on the same head.
 - **`blocked`:** retain the concrete reason without weakening identity, overlap, hold or coverage checks. Ambiguous open replacements are blocked, not permission to select one arbitrarily.
 
 When no verified replacement exists, select an eligible Prettier family as the initial canary. If Prettier is blocked or absent, record why and continue another eligible family. If preparing it produces no applicable diff on current main, prove package/version coverage for every still-live source consumer and immutable source head, record that evidence, and continue to another eligible family in this run. A zero diff is not a global no-op or permission to close an unmapped source. Likewise, waiting or blocked work in one family must not starve independent eligible groups. Assess all eligible groups before declaring `noop`, recording each group's concrete waiting, blocked, proven-covered or validation-failure reason; never convert uncertainty into coverage.
@@ -401,7 +431,7 @@ The checksum-verified pinned compiler is available inside the original checkout 
 - **Go:** discover workspace modules with `go work edit -json`, plus the independently vendored `image-sync/oc-mirror/acrauth` module. Apply the target to all affected module manifests, respecting existing higher requirements and coherent module-family constraints; do not downgrade main or upgrade Go implicitly. The runner owns tidying, synchronization, vendoring, builds, unit tests and repository verification. Do not hand-edit vendor contents or substitute manifest-only validation.
 - **npm:** discover actual consumers from current `package.json`, lockfiles and their Makefiles. Apply only the selected package/target, preserve existing overrides and regenerate each affected lock with `npm install --package-lock-only`. The runner owns installation, formatting, generation and actual consumer checks, not an invented root npm script. Keep required generated spec, model and SDK changes. If a real generated consumer is outside allowed publication scope, leave the family explicitly blocked; never suppress a necessary generated result to pass the guard. The runner excludes generation drift only when the candidate produces exactly the same bytes as an independently generated clean-main baseline.
   For a coordinated TypeSpec family, inspect official `npm view <package>@<target> peerDependencies --json` metadata and align required compiler, HTTP and OpenAPI peers within the same family. A broad range with an old locked peer is not proof of a coherent upgrade. Resolve the peer graph normally and rerun the validator; never use `--force`, `--legacy-peer-deps` or relaxed checks to hide a dependency conflict.
-  Keep validation recipes unchanged. Candidate `api/Makefile` edits require separate manual maintenance and are not permitted in automated dependency replacements. Generated SDK changes must also pass vendor verification; a required vendor update outside npm publication scope blocks the family.
+  Keep validation recipes unchanged. Candidate `api/Makefile` edits require separate manual maintenance and are not permitted in automated dependency replacements. TypeSpec attempts run in disposable checkouts. The runner uses `make vendor` to tidy Go modules and regenerate both vendor trees. Before publication, an isolated verifier replays the npm inputs on the pinned base and checks that the request's Go dependency metadata matches the generated files.
 - **GitHub Actions:** resolve the intended official action release to its full immutable commit SHA, preserving all still-live references in that family. Change current workflow sources, not only generated locks. When a source PR references obsolete deleted `.github/workflows/gh-aw-recompile.yml`, find its current `.md` source; never restore the obsolete YAML. The runner regenerates affected workflows with the pinned compiler and checks their YAML consumers. Keep the compiler pinned; its release reconciliation belongs to the separate `gh-aw-recompile` workflow. Preserve action inputs, triggers, permissions and unrelated source.
 
 Inspect the **complete** candidate diff and exclude inventory, scratch files, binaries, logs and other groups. Run the trusted validation runner below instead of assembling validation shell commands. It runs the ecosystem consumers, commits the sandbox candidate before clean-tree checks, runs `make verify-yamlfmt` and `make -C config detect-change`, and constructs a publication request only after every gate passes. Full logs and exit statuses are retained outside the checkout. Nonzero exits, timeouts, unexpected changes and unsupported consumers block request creation. Do not pipe consumers through `head` or `tail`, substitute a green baseline for candidate validation, or emit publication after failed or incomplete checks.
@@ -451,7 +481,7 @@ Threat detection verifies the same request digest and inspects the exact patch p
 
 Ensure each native head and the main base remain unchanged immediately before emission. If stale, rebuild/revalidate against fresh inventory rather than weakening the guards. The UTF-8 patch retains the 16 MiB bound; report an oversized family as blocked rather than truncating its patch or dropping required generated files.
 
-In the PR description, list every original as `Supersedes: <source PR URL>` with its immutable head and explain the complete family coverage. Do not use auto-close keywords such as `Closes`, `Fixes` or `Resolves` with source PR references. Description links never authorize closure: only after the replacement is observed merged may the post-merge guard refresh coverage and post `/close` on each original source PR.
+In the PR description, list every original as `Supersedes: <source PR URL>` with its immutable head and explain the complete family coverage. Do not use auto-close keywords such as `Closes`, `Fixes` or `Resolves` with source PR references. Description links never authorize closure: only after the replacement is observed merged may the post-merge guard refresh coverage, record the closure marker and close each original source PR through the App API.
 
 The trusted `publish REPO OUTPUT_FILE` path refreshes identities, group membership, current main/native heads and overlap evidence. It derives the stable group and machine marker itself, rejects unsafe/unsupported paths, and reuses a verified replacement rather than churning PRs. Publication does not close any native PR, imply CI success, request human review or bypass normal Prow/Tide policy. Do not emit a replacement when current validated intent is already present or an unchanged matching replacement is simply waiting for review/CI.
 
@@ -462,7 +492,7 @@ Use `native_action` for at most **one** eligible lifecycle action per run. Its o
 1. **`admit`:** the helper supports a separately requested, guarded `/ok-to-test` for a complete native diff. This workflow selects validated robot replacements instead; native admission is neither its default nor a prerequisite for making placeholder/`needs-ok-to-test` source CI progress.
 2. **`recover-retry`:** first diagnose a documented transient/resolved cause using the current failing job's logs and a trusted comparison passing run. Supply concise `evidence` (40–4000 characters, no slash commands), identifying the cause and linking the actual current failure plus comparison run. An unchanged unexplained failure, elapsed time, main advancing or a new exhaustion hold cannot justify a retry. The helper rechecks failure/run evidence, no running CI, complete holds and durable per-head retry history, then posts only its fixed allowed recovery sequence. Never reset retry allowance or preserve a loop with new daily markers.
 3. **`release-hold`:** only when the fresh assessment proves all required current-head non-Tide CI green and every active hold is a recognized merge-bot retry-exhaustion hold with complete provenance. It only cancels the obsolete qualifying hold; it does not declare mergeability. Preserve every human, unknown or ambiguous hold, even with green CI.
-4. **`close-superseded`:** set `replacement_pr` to the verified merged robot replacement. The helper must establish that replacement's immutable machine marker/source mapping, merged state and deterministic package/version/action evidence on current main cover **all** still-live intended upgrades of the exact native source head. Shared files, similar titles, an open/approved replacement, an unrelated newer version or disappearance of only one obsolete source path are insufficient. The guard posts the merged replacement link and `/close`; never use PR-state APIs, `gh pr close`, auto-close keywords or direct label deletion.
+4. **`close-superseded`:** set `replacement_pr` to the verified merged robot replacement. The helper must establish that replacement's immutable machine marker/source mapping, merged state and deterministic package/version/action evidence on current main cover **all** still-live intended upgrades of the exact native source head. Shared files, similar titles, an open/approved replacement, an unrelated newer version or disappearance of only one obsolete source path are insufficient. The guard posts the merged replacement link, keeps the `/close` marker for audit and closes the source through the App API, because Prow refuses `/close` from an App bot. Never use `gh pr close`, auto-close keywords or direct label deletion.
 
 Never manufacture evidence, convert blockers to “already current”, cancel human/unknown holds, retry reproducible failures blindly, or close native sources before verified merged coverage. Actions cannot supply free-form comment bodies or shell. The helper is the final authorization boundary; an agent's assertion cannot override its fresh snapshot, provenance, coverage or per-head budget checks. Reinspect actual closure, head/labels and CI on subsequent scheduled runs instead of treating an emitted request as observed completion.
 

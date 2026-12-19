@@ -11,6 +11,7 @@ acr:
     overviewDashboard:
       enabled: true
       name: arohcpocpdev-overview
+    previousName: ""
     replicationState: true
     untaggedImagesRetention:
       days: 90
@@ -27,6 +28,7 @@ acr:
     overviewDashboard:
       enabled: true
       name: arohcpocpcontrolplaneembargodev-overview
+    previousName: ""
     replicationState: true
     untaggedImagesRetention:
       days: 90
@@ -34,6 +36,7 @@ acr:
     zoneRedundantMode: Disabled
   svc:
     name: arohcpsvcdev
+    previousName: ""
     replicationState: true
     untaggedImagesRetention:
       days: 90
@@ -88,7 +91,7 @@ armHelperTenantId: 64dc69e4-d083-49fc-9569-ebece1dd1408
 arobit:
   forwarder:
     image:
-      digest: sha256:1fe76a756f6441f37232103ce320c9afe3ded590c30d8761563d8244fb3c6bb0
+      digest: sha256:ef0bba97653c8bd7262d6f9fc4fcbe026e3f29135c4dd7f8f9206efbc60858b3
       registry: mcr.microsoft.com
       repository: oss/v2/fluent/fluent-bit
     resources:
@@ -109,7 +112,7 @@ arobit:
       repository: geneva/distroless/mdsd
   watson:
     image:
-      digest: sha256:6df65cbe9451809392071671b69e17ba5018d619c96ea7a0b93297fe09538aed
+      digest: sha256:812628226608a277e1baded24119a3bd3848e9ad979aeabf9f4a0c8c83be70e3
       registry: mcr.microsoft.com
       repository: azure-watson/agent/azlinux3
     resources:
@@ -514,7 +517,7 @@ hcpRecovery:
 hypershift:
   additionalInstallArg: --enable-cpo-overrides --disable-capi-migration
   image:
-    digest: sha256:55389fe67cfa95b081fe62770329ebfccfa33ab4a1083014da7ded83b4e0c90e
+    digest: sha256:07f17afc9c6c77ff61980c002b8b9afb4a91998c5604692f223eeb4c0af49e00
     registry: quay.io
     repository: redhat-services-prod/crt-redhat-acm-tenant/hypershift/hypershift-operator
   limitClusterSizes: true
@@ -564,7 +567,7 @@ kubeApplier:
       limits:
         memory: unlimited
       requests:
-        cpu: 260m
+        cpu: 400m
         memory: 224Mi
     serviceAccountName: kube-applier
   managedIdentityName: kube-applier
@@ -572,7 +575,7 @@ kubeApplier:
 kubeEvents:
   enabled: true
   image:
-    digest: sha256:829bca3a3fb2f3a81070b0a33570cee8f10cefdc0cb0b4c03977aebcff76cdd3
+    digest: sha256:eb73518e5cee874e91ae00f757c866c2bc30fbb2126604b27c5e1a73391dc8bb
     registry: kubernetesshared.azurecr.io
     repository: shared/kube-events
   k8s:
@@ -581,7 +584,7 @@ kubeEvents:
       limits:
         memory: unlimited
       requests:
-        cpu: 200m
+        cpu: 300m
         memory: 512Mi
     serviceAccountName: ke-serviceaccount
 kusto:
@@ -627,20 +630,11 @@ maestro:
       serviceAccountName: maestro
     loglevel: 2
     managedIdentityName: maestro-consumer
-    sidecar:
-      image:
-        digest: sha256:b4370ca13055da173a30720a96ea333c2a7f07955dbc9eef3a0dcf50c3d98846
-        registry: mcr.microsoft.com
-        repository: azurelinux/base/nginx
   certIssuer: Self
   eventGrid:
     maxClientSessionsPerAuthName: 6
     name: arohcp-ci01-maestro-j7654321
     private: false
-  image:
-    digest: sha256:114feec47cb0b9de574721967057066beda55750a3c994e59b52606703696fc4
-    registry: quay.io
-    repository: redhat-user-workloads/maestro-rhtap-tenant/maestro/maestro
   postgres:
     backupRetentionDays: 7
     containerizedDb:
@@ -758,7 +752,7 @@ mgmt:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus-config-reloader
-        sha: 9180d7b0a419e2dc461a6c343017736829c2276613cc6cc51a7ea1a154c69700
+        sha: db505882b6d53b1f8332aaee79eb09aa6fee447376c2b9fedc9bbf9d5308ec30
     prometheusOperator:
       image:
         registry: mcr.microsoft.com/oss/v2
@@ -1139,7 +1133,7 @@ svc:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus-config-reloader
-        sha: 9180d7b0a419e2dc461a6c343017736829c2276613cc6cc51a7ea1a154c69700
+        sha: db505882b6d53b1f8332aaee79eb09aa6fee447376c2b9fedc9bbf9d5308ec30
     prometheusOperator:
       image:
         registry: mcr.microsoft.com/oss/v2
@@ -1227,15 +1221,15 @@ toolbox:
     repository: toolbox
 velero:
   azurePlugin:
-    digest: sha256:1a9f659700d5d2ecef1838d166a7f275ef3098229a09fd1c19cabc909e41fe5a
+    digest: sha256:aed5f913bc1a864144e7b678895e0c36662f5aa25476fed369f18645c31345e1
     registry: registry.stage.redhat.io
     repository: oadp/oadp-velero-plugin-for-microsoft-azure-rhel9
   enableInstantAccess: false
   hypershiftPlugin:
-    digest: sha256:7fadad19be045eab18a2b1fa9970ed45cbc2cf3deb1adaa1f281c3e5c88f26dc
+    digest: sha256:2048cb1dc01924d31400ec58b912a9b1a87ad1efbe3d77eb1b390688edd38e4f
     registry: registry.stage.redhat.io
     repository: oadp/oadp-hypershift-velero-plugin-rhel9
   server:
-    digest: sha256:4030526b57f5e426db06988805d501f52072a55d52542a25c2c355b791110037
+    digest: sha256:135a1e04df6d6b93af48463ceba344388a2f04832e7381c974c91911c6aa0406
     registry: registry.stage.redhat.io
     repository: oadp/oadp-velero-rhel9

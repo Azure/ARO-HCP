@@ -1,0 +1,8 @@
+// Runs that had a timeout, by how many tests/steps timed out in the run. One run with dozens of timeouts is an environment problem, not dozens of flaky tests.
+_timeoutFails
+| summarize t = countif(isTimeout) by buildId
+| where t > 0
+| extend Order = case(t == 1, 1, t <= 3, 2, t <= 7, 3, 4), ["Timed-out tests per run"] = case(t == 1, "1", t <= 3, "2-3", t <= 7, "4-7", "8 or more")
+| summarize Runs = count() by Order, ["Timed-out tests per run"]
+| order by Order asc
+| project ["Timed-out tests per run"], Runs

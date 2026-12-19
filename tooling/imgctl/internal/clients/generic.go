@@ -15,11 +15,13 @@
 package clients
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -54,6 +56,138 @@ type fetchedTagMetadata struct {
 	// context (the errgroup's fetchCtx) has already been canceled by
 	// group.Wait() returning.
 	configFile *v1.ConfigFile
+}
+
+// fetchTagMetadata resolves the descriptor, digest, creation timestamp and
+// version label for a single tag.
+func (c *GenericRegistryClient) fetchTagMetadata(ctx context.Context, repository string, candidate Tag, versionLabel string) (fetchedTagMetadata, error) {
+	ref, err := name.ParseReference(fmt.Sprintf("%s/%s:%s", c.registryURL, repository, candidate.Name))
+	if err != nil {
+		return fetchedTagMetadata{}, fmt.Errorf("failed to parse reference for tag %s: %w", candidate.Name, err)
+	}
+	desc, err := remote.Get(ref, append(GetRemoteOptions(c.useAuth), remote.WithContext(ctx))...)
+	if err != nil {
+		return fetchedTagMetadata{}, fmt.Errorf("failed to fetch image descriptor for tag %s: %w", candidate.Name, err)
+	}
+
+	tag := candidate
+	var configFile *v1.ConfigFile
+	if desc.MediaType.IsIndex() {
+		tag.LastModified, tag.Version, err = extractMetadataFromMultiArchManifest(desc, tag.Name, tag.LastModified, versionLabel)
+	} else {
+		var img v1.Image
+		img, err = desc.Image()
+		if err == nil {
+			configFile, err = img.ConfigFile()
+			if err == nil {
+				tag.LastModified, err = resolveCreationTimestamp(tag.Name, configFile.Created.Time)
+				tag.Version = extractVersionFromConfigLabels(configFile.Config.Labels, versionLabel)
+			}
+		}
+	}
+	if err != nil {
+		return fetchedTagMetadata{}, fmt.Errorf("failed to enrich metadata for tag %s: %w", tag.Name, err)
+	}
+	tag.Digest = desc.Digest.String()
+	return fetchedTagMetadata{tag: tag, descriptor: desc, configFile: configFile}, nil
+}
+
+// numericGroupEnd returns the end of the run of candidates that share the
+// normalized four-part version starting at index, so selection can tell a tied
+// version group from a single-candidate one.
+func numericGroupEnd(candidates []Tag, index int) int {
+	key := normalizeNumericTag(candidates[index].Name)
+	end := index + 1
+	for end < len(candidates) && normalizeNumericTag(candidates[end].Name) == key {
+		end++
+	}
+	return end
+}
+
+// orderReachedTieGroup resolves timestamps for the version group that selection
+// is about to consider and puts its newest build first, so numerically equal
+// tags never fall back to tag spelling. Groups selection never reaches stay
+// unenriched.
+func (c *GenericRegistryClient) orderReachedTieGroup(ctx context.Context, repository string, candidates []Tag, index int, versionLabel string, descriptorCache map[string]*remote.Descriptor, configFileCache map[string]*v1.ConfigFile) error {
+	groupEnd := numericGroupEnd(candidates, index)
+	if groupEnd-index < 2 || !candidates[index].LastModified.IsZero() {
+		return nil
+	}
+
+	enriched, metadata, err := c.enrichTiedNumericGroups(ctx, repository, candidates[index:groupEnd], versionLabel)
+	if err != nil {
+		return err
+	}
+	for _, result := range metadata {
+		descriptorCache[result.tag.Name] = result.descriptor
+		if result.configFile != nil {
+			configFileCache[result.tag.Name] = result.configFile
+		}
+	}
+
+	slices.SortFunc(enriched, func(left, right Tag) int {
+		if !left.LastModified.Equal(right.LastModified) {
+			if left.LastModified.After(right.LastModified) {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(right.Name, left.Name)
+	})
+	copy(candidates[index:groupEnd], enriched)
+	return nil
+}
+
+// enrichTiedNumericGroups resolves creation timestamps for tags that share a
+// four-part numeric version, so numerically equal tags are ordered by creation
+// time rather than by tag spelling. Versions with a single tag need no metadata
+// and stay unenriched, so selection only pays for the groups it could need.
+func (c *GenericRegistryClient) enrichTiedNumericGroups(ctx context.Context, repository string, tags []Tag, versionLabel string) ([]Tag, []fetchedTagMetadata, error) {
+	groups := make(map[string][]Tag, len(tags))
+	keys := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		if tag.Digest != "" {
+			continue
+		}
+		key := normalizeNumericTag(tag.Name)
+		if _, ok := groups[key]; !ok {
+			keys = append(keys, key)
+		}
+		groups[key] = append(groups[key], tag)
+	}
+
+	var tied []Tag
+	for _, key := range keys {
+		if len(groups[key]) < 2 {
+			continue
+		}
+		tied = append(tied, groups[key]...)
+	}
+	if len(tied) == 0 {
+		return tags, nil, nil
+	}
+
+	metadata, err := fetchTagMetadataConcurrently(ctx, tied, func(fetchCtx context.Context, candidate Tag) (fetchedTagMetadata, error) {
+		return c.fetchTagMetadata(fetchCtx, repository, candidate, versionLabel)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	enriched := make(map[string]Tag, len(metadata))
+	for _, result := range metadata {
+		enriched[result.tag.Name] = result.tag
+	}
+	updated := make([]Tag, len(tags))
+	for i, tag := range tags {
+		enrichedTag, ok := enriched[tag.Name]
+		if !ok {
+			updated[i] = tag
+			continue
+		}
+		updated[i] = enrichedTag
+	}
+	return updated, metadata, nil
 }
 
 func runMetadataWorker(label string, worker func() error) (err error) {
@@ -491,37 +625,16 @@ func (c *GenericRegistryClient) GetArchSpecificDigest(ctx context.Context, repos
 	descriptorCache := make(map[string]*remote.Descriptor, len(allTags))
 	configFileCache := make(map[string]*v1.ConfigFile, len(allTags))
 	enrichedTags := allTags
-	if !usesSemanticVersionOrdering(allTags, tagPattern) || hasEquivalentSemanticVersions(allTags) || versionLabel != "" {
-		metadata, err := fetchTagMetadataConcurrently(ctx, allTags, func(fetchCtx context.Context, candidate Tag) (fetchedTagMetadata, error) {
-			ref, err := name.ParseReference(fmt.Sprintf("%s/%s:%s", c.registryURL, repository, candidate.Name))
-			if err != nil {
-				return fetchedTagMetadata{}, fmt.Errorf("failed to parse reference for tag %s: %w", candidate.Name, err)
-			}
-			desc, err := remote.Get(ref, append(GetRemoteOptions(c.useAuth), remote.WithContext(fetchCtx))...)
-			if err != nil {
-				return fetchedTagMetadata{}, fmt.Errorf("failed to fetch image descriptor for tag %s: %w", candidate.Name, err)
-			}
+	// Four-part numeric versions order without creation timestamps, so selection
+	// resolves timestamps for a tied version group only when it reaches that
+	// group and never for the versions below the selected one.
+	semverOrdering := usesSemanticVersionOrdering(allTags, tagPattern)
+	numericOrdering := !semverOrdering && usesNumericVersionOrdering(allTags)
+	needsEagerMetadata := versionLabel != "" || (!numericOrdering && (!semverOrdering || hasEquivalentSemanticVersions(allTags)))
 
-			tag := candidate
-			var configFile *v1.ConfigFile
-			if desc.MediaType.IsIndex() {
-				tag.LastModified, tag.Version, err = extractMetadataFromMultiArchManifest(desc, tag.Name, tag.LastModified, versionLabel)
-			} else {
-				var img v1.Image
-				img, err = desc.Image()
-				if err == nil {
-					configFile, err = img.ConfigFile()
-					if err == nil {
-						tag.LastModified, err = resolveCreationTimestamp(tag.Name, configFile.Created.Time)
-						tag.Version = extractVersionFromConfigLabels(configFile.Config.Labels, versionLabel)
-					}
-				}
-			}
-			if err != nil {
-				return fetchedTagMetadata{}, fmt.Errorf("failed to enrich metadata for tag %s: %w", tag.Name, err)
-			}
-			tag.Digest = desc.Digest.String()
-			return fetchedTagMetadata{tag: tag, descriptor: desc, configFile: configFile}, nil
+	if needsEagerMetadata {
+		metadata, err := fetchTagMetadataConcurrently(ctx, allTags, func(fetchCtx context.Context, candidate Tag) (fetchedTagMetadata, error) {
+			return c.fetchTagMetadata(fetchCtx, repository, candidate, versionLabel)
 		})
 		if err != nil {
 			return nil, fmt.Errorf("failed to enrich tag metadata: %w", err)
@@ -549,7 +662,17 @@ func (c *GenericRegistryClient) GetArchSpecificDigest(ctx context.Context, repos
 
 	selectionRemoteOpts := append(GetRemoteOptions(c.useAuth), remote.WithContext(ctx))
 
-	for _, tag := range tags {
+	candidates := tags
+	lazyTieBreak := numericOrdering && versionLabel == ""
+	for index := 0; index < len(candidates); index++ {
+		if lazyTieBreak {
+			err := c.orderReachedTieGroup(ctx, repository, candidates, index, versionLabel, descriptorCache, configFileCache)
+			if err != nil {
+				return nil, fmt.Errorf("failed to order tied tags: %w", err)
+			}
+		}
+		tag := candidates[index]
+
 		// Check if context is cancelled before processing each tag
 		select {
 		case <-ctx.Done():

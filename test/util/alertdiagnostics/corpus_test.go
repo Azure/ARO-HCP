@@ -32,19 +32,29 @@ import (
 )
 
 type corpusEntry struct {
-	Source     string `yaml:"source"`
-	Group      string `yaml:"group"`
-	Alert      string `yaml:"alert"`
-	Occurrence int    `yaml:"occurrence"`
-	Input      string `yaml:"input"`
-	Plan       *Plan  `yaml:"plan,omitempty"`
-	Error      string `yaml:"error,omitempty"`
+	Source     string   `yaml:"source"`
+	Group      string   `yaml:"group"`
+	Alert      string   `yaml:"alert,omitempty"`
+	Record     string   `yaml:"record,omitempty"`
+	Occurrence int      `yaml:"occurrence"`
+	Input      string   `yaml:"input"`
+	Uses       []string `yaml:"uses"`
+	Open       bool     `yaml:"open,omitempty"`
+	Plan       *Plan    `yaml:"plan,omitempty"`
+	Error      string   `yaml:"error,omitempty"`
+}
+
+func (e corpusEntry) name() string {
+	if e.Record != "" {
+		return e.Record
+	}
+	return e.Alert
 }
 
 // Bicep declarations use the restricted literal syntax checked below. YAML
 // discovery is structural, including quoted keys and flow-style mappings.
-var alertDeclaration = regexp.MustCompile(`(?m)^\s*(?:-\s*)?alert\s*:`)
-var templateAlertDeclaration = regexp.MustCompile(`(?:^|[\s{,])['"]?alert['"]?\s*:`)
+var ruleDeclaration = regexp.MustCompile(`(?m)^\s*(?:-\s*)?(?:alert|record)\s*:`)
+var templateRuleDeclaration = regexp.MustCompile(`(?:^|[\s{,])['"]?(?:alert|record)['"]?\s*:`)
 
 func TestRepositoryCorpus(t *testing.T) {
 	root := filepath.Clean("../../..")
@@ -76,14 +86,14 @@ func TestRepositoryCorpus(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if ext == ".bicep" && !alertDeclaration.Match(data) {
+		if ext == ".bicep" && !ruleDeclaration.Match(data) {
 			return nil
 		}
 		// Helm templates are not YAML documents until rendered. The corpus
 		// covers authored rule YAML and deployed Bicep, not chart rendering.
 		if (strings.Contains(filepath.ToSlash(path), "/templates/") || strings.Contains(filepath.ToSlash(path), "/charts/") || name == "values.yaml") && bytes.Contains(data, []byte("{{")) {
-			if templateAlertDeclaration.Match(data) {
-				return fmt.Errorf("%s: alert in Helm template requires explicit corpus rendering support", path)
+			if templateRuleDeclaration.Match(data) {
+				return fmt.Errorf("%s: rule in Helm template requires explicit corpus rendering support", path)
 			}
 			return nil
 		}
@@ -93,20 +103,17 @@ func TestRepositoryCorpus(t *testing.T) {
 		}
 		var discovered []corpusEntry
 		if ext == ".bicep" {
-			discovered, err = bicepAlerts(string(data))
+			discovered, err = bicepRules(string(data))
 		} else {
-			discovered, err = yamlAlerts(data)
+			discovered, err = yamlRules(data)
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", source, err)
 		}
-		if ext == ".bicep" && len(discovered) != len(alertDeclaration.FindAll(data, -1)) {
-			return fmt.Errorf("%s: discovered %d alerts but found %d declarations; update discovery for new syntax", source, len(discovered), len(alertDeclaration.FindAll(data, -1)))
-		}
-		occurrences := map[string]int{}
+		occurrences := map[[3]string]int{}
 		for _, entry := range discovered {
 			entry.Source = filepath.ToSlash(source)
-			key := entry.Group + "/" + entry.Alert
+			key := [3]string{entry.Group, entry.Alert, entry.Record}
 			occurrences[key]++
 			entry.Occurrence = occurrences[key]
 			entries = append(entries, entry)
@@ -133,12 +140,21 @@ func TestRepositoryCorpus(t *testing.T) {
 		if a.Alert != b.Alert {
 			return a.Alert < b.Alert
 		}
+		if a.Record != b.Record {
+			return a.Record < b.Record
+		}
 		return a.Occurrence < b.Occurrence
 	})
 	reasons := map[string]int{}
 	errors, conditions, queries, authoredYAML, bicep, unless, injected := 0, 0, 0, 0, 0, 0, 0
 	for i := range entries {
 		entry := &entries[i]
+		if err := entry.analyze(); err != nil {
+			t.Fatal(err)
+		}
+		if entry.Record != "" {
+			continue
+		}
 		if strings.HasSuffix(entry.Source, ".bicep") {
 			bicep++
 		} else {
@@ -150,15 +166,12 @@ func TestRepositoryCorpus(t *testing.T) {
 		if strings.HasSuffix(entry.Source, ".bicep") && strings.Contains(entry.Input, "unless on (subscription_id) internal_subscription:info") {
 			injected++
 		}
-		plan, err := Extract(entry.Input)
-		if err != nil {
-			entry.Error = err.Error()
+		if entry.Error != "" {
 			errors++
 			continue
 		}
-		entry.Plan = &plan
-		validatePlan(t, plan)
-		for _, condition := range plan.Conditions {
+		validatePlan(t, *entry.Plan)
+		for _, condition := range entry.Plan.Conditions {
 			conditions++
 			queries += len(condition.Queries)
 			if condition.Unsupported != "" {
@@ -167,11 +180,11 @@ func TestRepositoryCorpus(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("sources=%d alerts=%d authored-YAML=%d Bicep=%d inputs-with-unless=%d injected-subscription-exclusions=%d conditions=%d queries=%d errors=%d unsupported=%v", len(sources), len(entries), authoredYAML, bicep, unless, injected, conditions, queries, errors, reasons)
-	compareCorpus(t, entries)
+	t.Logf("sources=%d alerts=%d records=%d authored-YAML=%d Bicep=%d inputs-with-unless=%d injected-subscription-exclusions=%d conditions=%d queries=%d errors=%d unsupported=%v", len(sources), authoredYAML+bicep, len(entries)-authoredYAML-bicep, authoredYAML, bicep, unless, injected, conditions, queries, errors, reasons)
+	compareFixture(t, "zz_fixture_TestRepositoryCorpus.yaml", entries)
 }
 
-func yamlAlerts(data []byte) ([]corpusEntry, error) {
+func yamlRules(data []byte) ([]corpusEntry, error) {
 	var entries []corpusEntry
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	for {
@@ -198,8 +211,9 @@ func yamlAlerts(data []byte) ([]corpusEntry, error) {
 				Groups []struct {
 					Name  string `yaml:"name"`
 					Rules []struct {
-						Alert *string `yaml:"alert"`
-						Expr  string  `yaml:"expr"`
+						Alert  *string `yaml:"alert"`
+						Record *string `yaml:"record"`
+						Expr   string  `yaml:"expr"`
 					} `yaml:"rules"`
 				} `yaml:"groups"`
 			} `yaml:"spec"`
@@ -209,12 +223,19 @@ func yamlAlerts(data []byte) ([]corpusEntry, error) {
 		}
 		for _, group := range document.Spec.Groups {
 			for _, rule := range group.Rules {
-				if rule.Alert != nil {
-					if *rule.Alert == "" || rule.Expr == "" {
-						return nil, fmt.Errorf("group %s: alert requires nonempty name and expression", group.Name)
-					}
-					entries = append(entries, corpusEntry{Group: group.Name, Alert: *rule.Alert, Input: rule.Expr})
+				entry := corpusEntry{Group: group.Name, Input: rule.Expr}
+				switch {
+				case rule.Alert != nil && rule.Record == nil:
+					entry.Alert = *rule.Alert
+				case rule.Record != nil && rule.Alert == nil:
+					entry.Record = *rule.Record
+				default:
+					return nil, fmt.Errorf("group %s: rule requires exactly one alert or record", group.Name)
 				}
+				if entry.name() == "" || entry.Input == "" {
+					return nil, fmt.Errorf("group %s: rule requires nonempty name and expression", group.Name)
+				}
+				entries = append(entries, entry)
 			}
 		}
 	}
@@ -223,9 +244,9 @@ func yamlAlerts(data []byte) ([]corpusEntry, error) {
 // Only the repository's literal, single-line Bicep expression subset is
 // supported. Unknown escapes, interpolation, or declaration syntax fail loudly
 // instead of silently reducing corpus coverage. Multiline annotations are not
-// expressions and are ignored. Alert must precede expression in the same
-// conventionally indented object; a closing boundary rejects a pending alert.
-func bicepAlerts(data string) ([]corpusEntry, error) {
+// expressions and are ignored. The rule name must precede its expression in the same
+// conventionally indented object; a closing boundary rejects a pending rule.
+func bicepRules(data string) ([]corpusEntry, error) {
 	literal := `'((?:\\.|[^'\\])*)'`
 	variables := regexp.MustCompile(`(?m)^var\s+(\w+)\s*=\s*(?:` + literal + `|([0-9]+))\s*(?://[^\n]*)?$`)
 	values := map[string]string{}
@@ -239,20 +260,26 @@ func bicepAlerts(data string) ([]corpusEntry, error) {
 		}
 		values[match[1]] = value
 	}
-	fields := regexp.MustCompile(`(?m)^(  name|[ \t]+alert|[ \t]+expression):[ \t]*` + literal + `[ \t]*$|^([ \t]*)\}[^\n]*$`)
+	fields := regexp.MustCompile(`(?m)^(  name|[ \t]+(?:alert|record|expression)):[ \t]*` + literal + `[ \t]*$|^([ \t]*)\}[^\n]*$`)
 	var entries []corpusEntry
-	group, alert := "", ""
-	alertIndent := 0
+	group := ""
+	var pending *corpusEntry
+	ruleIndent := 0
 	for _, match := range fields.FindAllStringSubmatch(data, -1) {
 		if match[1] == "" {
-			if alert != "" && len(match[3]) < alertIndent {
-				return nil, fmt.Errorf("missing expression after alert %s before object boundary; expression must follow alert in the same object", alert)
+			if pending != nil && len(match[3]) < ruleIndent {
+				return nil, fmt.Errorf("missing expression for %s before object boundary", pending.name())
 			}
 			continue
 		}
 		value, err := decodeBicep(match[2])
 		if err != nil {
 			return nil, err
+		}
+		// The group identifies this source declaration and may contain deployment parameters.
+		if match[1] == "  name" {
+			group = value
+			continue
 		}
 		for strings.Contains(value, "${") {
 			start := strings.Index(value, "${")
@@ -267,30 +294,40 @@ func bicepAlerts(data string) ([]corpusEntry, error) {
 			}
 			value = value[:start] + replacement + value[start+end+1:]
 		}
-		switch strings.TrimSpace(match[1]) {
-		case "name":
-			group = value
-		case "alert":
-			if alert != "" {
-				return nil, fmt.Errorf("missing expression for %s", alert)
+		switch field := strings.TrimSpace(match[1]); field {
+		case "alert", "record":
+			if pending != nil {
+				return nil, fmt.Errorf("missing expression for %s", pending.name())
 			}
-			alert = value
-			alertIndent = len(match[1]) - len(strings.TrimLeft(match[1], " \t"))
+			if value == "" {
+				return nil, fmt.Errorf("empty %s name", field)
+			}
+			pending = &corpusEntry{Group: group}
+			if field == "alert" {
+				pending.Alert = value
+			} else {
+				pending.Record = value
+			}
+			ruleIndent = len(match[1]) - len(strings.TrimLeft(match[1], " \t"))
 		case "expression":
-			if alert != "" {
-				if len(match[1])-len(strings.TrimLeft(match[1], " \t")) != alertIndent {
-					return nil, fmt.Errorf("expression for %s is not at the same object depth", alert)
+			if pending != nil {
+				if len(match[1])-len(strings.TrimLeft(match[1], " \t")) != ruleIndent {
+					return nil, fmt.Errorf("expression for %s is not at the same object depth", pending.name())
 				}
 				if group == "" {
-					return nil, fmt.Errorf("missing group for %s", alert)
+					return nil, fmt.Errorf("missing group for %s", pending.name())
 				}
-				entries = append(entries, corpusEntry{Group: group, Alert: alert, Input: value})
-				alert = ""
+				pending.Input = value
+				entries = append(entries, *pending)
+				pending = nil
 			}
 		}
 	}
-	if alert != "" {
-		return nil, fmt.Errorf("missing expression for %s", alert)
+	if pending != nil {
+		return nil, fmt.Errorf("missing expression for %s", pending.name())
+	}
+	if count := len(ruleDeclaration.FindAllStringIndex(data, -1)); count != len(entries) {
+		return nil, fmt.Errorf("discovered %d rules but found %d declarations", len(entries), count)
 	}
 	return entries, nil
 }
@@ -322,7 +359,7 @@ func decodeBicep(value string) (string, error) {
 	return out.String(), nil
 }
 
-func compareCorpus(t *testing.T, entries []corpusEntry) {
+func compareFixture(t *testing.T, name string, entries any) {
 	t.Helper()
 	var buffer bytes.Buffer
 	encoder := yaml.NewEncoder(&buffer)
@@ -333,7 +370,7 @@ func compareCorpus(t *testing.T, entries []corpusEntry) {
 	if err := encoder.Close(); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join("testdata", "zz_fixture_TestRepositoryCorpus.yaml")
+	path := filepath.Join("testdata", name)
 	if os.Getenv("UPDATE") != "" {
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			t.Fatal(err)
@@ -365,7 +402,7 @@ resource rules 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
         expression: '(a > 1 and b > 2) unless on(subscription_id) internal_subscription:info'
       }
 }`
-	entries, err := bicepAlerts(input)
+	entries, err := bicepRules(input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,14 +441,14 @@ resource rules 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
         expression: 'b > 2'
       }`,
 	} {
-		if _, err := bicepAlerts(bad); err == nil {
+		if _, err := bicepRules(bad); err == nil {
 			t.Errorf("expected unrecognized Bicep to fail: %s", bad)
 		}
 	}
 }
 
 func TestYAMLDiscovery(t *testing.T) {
-	entries, err := yamlAlerts([]byte(`kind: PrometheusRule
+	entries, err := yamlRules([]byte(`kind: PrometheusRule
 spec:
   groups:
   - name: first
@@ -453,6 +490,7 @@ tests:
 		t.Fatal(err)
 	}
 	want := []corpusEntry{
+		{Group: "first", Record: "recording_rule", Input: "sum(a)"},
 		{Group: "first", Alert: "Repeated", Input: "a > 1"},
 		{Group: "first", Alert: "Repeated", Input: "a > 2"},
 		{Group: "second", Alert: "Other", Input: "a > 3 and b > 4\n"},
@@ -461,5 +499,19 @@ tests:
 	}
 	if diff := cmp.Diff(want, entries); diff != "" {
 		t.Fatalf("YAML discovery (-want +got): %s", diff)
+	}
+}
+
+func TestRecordingOnlyBicep(t *testing.T) {
+	const input = "  name: 'example-${clusterName}'\n    record: 'recorded'\n    expression: 'sum(raw)'"
+	entries, err := bicepRules(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]corpusEntry{{Group: "example-${clusterName}", Record: "recorded", Input: "sum(raw)"}}, entries); diff != "" {
+		t.Fatal(diff)
+	}
+	if _, err := bicepRules(input + "\n    record: dynamicName"); err == nil {
+		t.Fatal("expected unrecognized recording rule declaration to fail")
 	}
 }

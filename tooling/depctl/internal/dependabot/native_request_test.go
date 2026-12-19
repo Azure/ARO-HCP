@@ -192,13 +192,26 @@ func TestNativeRequestDestinationSafety(t *testing.T) {
 
 func TestNativeRequestLocalPathAllowlist(t *testing.T) {
 	group := nativeInventoryGroup{Ecosystem: "npm", Family: "typespec"}
-	for _, path := range []string{"api/redhatopenshift/resource.tsp", "internal/azureapi/v1/generated/types.go", "test/sdk/v20261101preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/go.mod", "test/sdk/v20261101/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/testdata/_metadata.json"} {
+	for _, path := range []string{"api/redhatopenshift/resource.tsp", "internal/azureapi/v1/generated/types.go", "test/sdk/v20261101preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/go.mod", "test/sdk/v20261101/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/testdata/_metadata.json", "vendor/github.com/Azure/ARO-HCP/test/sdk/v20261101/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/models.go"} {
+		if err := nativeValidateReplacementPaths([]string{path}, group); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{"vendor/github.com/Azure/ARO-HCP/test/sdk/v20261101/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/models.go", nativeAcrauthModule + "/vendor/modules.txt"} {
 		if err := nativeValidateReplacementPaths([]string{path}, group); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := nativeValidateReplacementPaths([]string{"go.work"}, group); err == nil {
-		t.Fatal("accepted protected path")
+		t.Error("accepted go.work")
+	}
+	if err := nativeValidateReplacementPaths([]string{candidateSDKFixture + "/models.go", "unrelated/file.go"}, group); err == nil {
+		t.Error("accepted unrelated path")
+	}
+	for _, name := range []string{"internal/go.mod", "vendor/example/package.json", nativeAcrauthModule + "/vendor/example/models.go"} {
+		if err := nativeValidateReplacementPaths([]string{name}, nativeInventoryGroup{Ecosystem: "npm", Family: "prettier"}); err == nil {
+			t.Errorf("accepted Go output for an ungenerated family: %s", name)
+		}
 	}
 	for _, patch := range []string{"", "diff --git a/go.mod b/go.mod\nold mode 100644\nnew mode 100755\n@@ -1 +1 @@\n-a\n+b\n", "diff --git a/go.mod b/go.mod\nnew file mode 120000\n@@ -0,0 +1 @@\n+target\n", "diff --git a/go.mod b/go.mod\nGIT binary patch\n"} {
 		if _, err := nativePatchPaths(patch); err == nil {

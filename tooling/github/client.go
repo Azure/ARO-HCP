@@ -234,6 +234,33 @@ func (c *Client) comments(ctx context.Context, number int) ([]*gh.IssueComment, 
 	return items, nil
 }
 
+// CloseSupersededPullRequest closes a bot-authored source pull request after
+// revalidating its immutable head and base. A source has no ownership marker,
+// so identity is the head commit and the target branch.
+func (c *Client) CloseSupersededPullRequest(ctx context.Context, expected PullRequest) error {
+	if expected.Number <= 0 || expected.HeadSHA == "" {
+		return fmt.Errorf("closing a superseded pull request requires a number and an exact head")
+	}
+	p, err := c.PullRequest(ctx, expected.Number)
+	if err != nil {
+		return err
+	}
+	if p.State == "closed" {
+		return nil
+	}
+	if p.HeadSHA != expected.HeadSHA || p.BaseRepo != expected.BaseRepo || p.BaseRef != expected.BaseRef {
+		return fmt.Errorf("superseded pull request identity changed: %w", ErrConflict)
+	}
+	if !strings.HasSuffix(p.Author, "[bot]") {
+		return fmt.Errorf("superseded pull request is not bot authored: %w", ErrConflict)
+	}
+	state := "closed"
+	if _, _, err := c.writer.PullRequests.Edit(ctx, c.owner, c.repo, expected.Number, &gh.PullRequest{State: &state}); err != nil {
+		return fmt.Errorf("close superseded pull request %d: %w", expected.Number, err)
+	}
+	return nil
+}
+
 // ClosePullRequest closes the selected proposal after revalidating its identity.
 func (c *Client) ClosePullRequest(ctx context.Context, expected PullRequest, marker string) error {
 	if expected.Number <= 0 {
@@ -267,8 +294,48 @@ func (c *Client) ClosePullRequest(ctx context.Context, expected PullRequest, mar
 	return nil
 }
 
-// Snapshot collects every evidence page, retains commit attribution and rechecks identity after collection.
+// HasHumanReview reports whether a human has submitted a review that has not been dismissed.
+func (c *Client) HasHumanReview(ctx context.Context, number int) (bool, error) {
+	if number <= 0 {
+		return false, fmt.Errorf("pull request number must be positive")
+	}
+	reviews, err := paginate(func(o *gh.ListOptions) ([]*gh.PullRequestReview, *gh.Response, error) {
+		return c.api.PullRequests.ListReviews(ctx, c.owner, c.repo, number, o)
+	})
+	if err != nil {
+		return false, fmt.Errorf("list reviews for pull request %d: %w", number, err)
+	}
+	for _, review := range reviews {
+		switch review.GetState() {
+		case "PENDING", "DISMISSED":
+			continue
+		case "APPROVED", "CHANGES_REQUESTED", "COMMENTED":
+			user := review.GetUser()
+			if user.GetLogin() == "" || user.GetType() == "" {
+				return false, ErrEvidenceIncomplete
+			}
+			if user.GetType() != "Bot" {
+				return true, nil
+			}
+		default:
+			return false, fmt.Errorf("unknown pull request review state: %w", ErrEvidenceIncomplete)
+		}
+	}
+	return false, nil
+}
+
+// Snapshot collects proposal history and CI, then rechecks the proposal identity.
 func (c *Client) Snapshot(ctx context.Context, number int, expectedHead string) (Snapshot, error) {
+	return c.snapshot(ctx, number, expectedHead, true)
+}
+
+// ProposalHistory collects commits, comments, and hold events without reading CI.
+func (c *Client) ProposalHistory(ctx context.Context, number int, expectedHead string) (Snapshot, error) {
+	return c.snapshot(ctx, number, expectedHead, false)
+}
+
+// Collects head-bound evidence and rechecks identity once all requested reads finish.
+func (c *Client) snapshot(ctx context.Context, number int, expectedHead string, includeCI bool) (Snapshot, error) {
 	p, err := c.boundPull(ctx, number, expectedHead)
 	if err != nil {
 		return Snapshot{}, err
@@ -340,11 +407,13 @@ func (c *Client) Snapshot(ctx context.Context, number int, expectedHead string) 
 		}
 		s.HoldEvents = append(s.HoldEvents, HoldEvent{ID: v.GetID(), Event: v.GetEvent(), Actor: v.GetActor().GetLogin(), CreatedAt: timestamp(v.CreatedAt)})
 	}
-	ci, err := c.CI(ctx, expectedHead)
-	if err != nil {
-		return Snapshot{}, err
+	if includeCI {
+		ci, err := c.CI(ctx, expectedHead)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		s.Statuses, s.Checks = ci.Statuses, ci.Checks
 	}
-	s.Statuses, s.Checks = ci.Statuses, ci.Checks
 	latest, err := c.boundPull(ctx, number, expectedHead)
 	if err != nil {
 		return Snapshot{}, err

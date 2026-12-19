@@ -89,8 +89,10 @@ var envVarCategories = map[string]flagEffect{
 	// Safe: only affect operator-level behavior, no node impact
 	"SHARED_INGRESS_AZURE_PIP_IP_TAGS": flagSafe,
 
-	// Node-affecting: tracked in dedicated NodeRolloutConfig fields
-	"IMAGE_SHARED_INGRESS_HAPROXY": flagNodeAffecting,
+	// Safe: this is only the operator default for worker NodePool HAProxy.
+	// HyperShift prefers the NodePool annotation hypershift.openshift.io/haproxy-image,
+	// which Clusters Service sets from clustersService.dataPlaneHAProxyImage.
+	"IMAGE_SHARED_INGRESS_HAPROXY": flagSafe,
 }
 
 // nodeAffectingDigestPaths lists dotted config paths whose digest values affect
@@ -98,13 +100,13 @@ var envVarCategories = map[string]flagEffect{
 // replacement during helm rendering so the golden fixture contains the real
 // digest and any change surfaces as a diff requiring explicit review.
 var nodeAffectingDigestPaths = []string{
-	"hypershift.sharedIngressImage.digest",
+	"clustersService.dataPlaneHAProxyImage.digest",
 }
 
 type NodeRolloutConfig struct {
-	RegistryOverrides         []string `json:"registryOverrides" yaml:"registryOverrides"`
-	SharedIngressHAProxyImage string   `json:"sharedIngressHAProxyImage,omitempty" yaml:"sharedIngressHAProxyImage,omitempty"`
-	AdditionalInstallArgs     []string `json:"additionalInstallArgs,omitempty" yaml:"additionalInstallArgs,omitempty"`
+	RegistryOverrides      []string `json:"registryOverrides" yaml:"registryOverrides"`
+	DataPlaneHAProxyDigest string   `json:"dataPlaneHAProxyDigest,omitempty" yaml:"dataPlaneHAProxyDigest,omitempty"`
+	AdditionalInstallArgs  []string `json:"additionalInstallArgs,omitempty" yaml:"additionalInstallArgs,omitempty"`
 }
 
 const nodeRolloutWarningHeader = `# WARNING: Changes to this file indicate HyperShift operator install flag
@@ -130,10 +132,23 @@ func RunTestNodeRolloutConfig(t *testing.T, settingsPath string) {
 	assert.NoError(t, err)
 	assert.NotNil(t, settings)
 
-	helmSteps, err := internal.FindHelmStepsByReleaseName(settings.TopologyDir, settings.ConfigPath, "hypershift")
+	runRolloutConfigTest(t, settings, "hypershift", extractNodeRolloutConfig, true)
+	runRolloutConfigTest(t, settings, "cluster-service", extractDataPlaneHAProxyImage, false)
+}
+
+// runRolloutConfigTest renders every helm step for releaseName and records the
+// worker node configuration inputs it exposes. missingIsFailure decides whether
+// finding no step is an error, which keeps the HyperShift operator required
+// while allowing topologies that do not deploy Clusters Service.
+func runRolloutConfigTest(t *testing.T, settings *internal.Settings, releaseName string, extract func(string, map[string]any) (*NodeRolloutConfig, error), missingIsFailure bool) {
+	helmSteps, err := internal.FindHelmStepsByReleaseName(settings.TopologyDir, settings.ConfigPath, releaseName)
 	assert.NoError(t, err)
 	if len(helmSteps) == 0 {
-		t.Fatal("no HyperShift operator helm steps found; if the service was renamed or moved, update the release name filter in this test")
+		if missingIsFailure {
+			t.Fatalf("no %s helm steps found; if the service was renamed or moved, update the release name filter in this test", releaseName)
+		}
+		t.Logf("no %s helm steps found in this topology, skipping", releaseName)
+		return
 	}
 
 	for _, helmStep := range helmSteps {
@@ -151,7 +166,13 @@ func RunTestNodeRolloutConfig(t *testing.T, settingsPath string) {
 			manifest, err := runTest(t.Context(), settings, testCase, withDigestSkipPaths(nodeAffectingDigestPaths))
 			assert.NoError(t, err)
 
-			config, err := extractNodeRolloutConfig(manifest)
+			cfg, err := internal.LoadConfigAndMerge(settings.ConfigPath, testCase.TestData)
+			if err != nil {
+				t.Fatalf("failed to load configuration: %v", err)
+			}
+			cfg = internal.ReplaceImageDigestExcluding(cfg, nodeAffectingDigestPaths)
+
+			config, err := extract(manifest, cfg)
 			if err != nil {
 				t.Fatalf("failed to extract node rollout config: %v", err)
 			}
@@ -175,7 +196,7 @@ func RunTestNodeRolloutConfig(t *testing.T, settingsPath string) {
 	}
 }
 
-func extractNodeRolloutConfig(manifest string) (*NodeRolloutConfig, error) {
+func extractNodeRolloutConfig(manifest string, _ map[string]any) (*NodeRolloutConfig, error) {
 	script, err := extractInstallScript(manifest)
 	if err != nil {
 		return nil, err
@@ -187,10 +208,6 @@ func extractNodeRolloutConfig(manifest string) (*NodeRolloutConfig, error) {
 		entries := strings.Split(overrides, ",")
 		sort.Strings(entries)
 		config.RegistryOverrides = entries
-	}
-
-	if haproxy := extractEnvVar(script, "IMAGE_SHARED_INGRESS_HAPROXY"); haproxy != "" {
-		config.SharedIngressHAProxyImage = haproxy
 	}
 
 	additional := collectUnknownFlags(script)
@@ -227,6 +244,46 @@ func extractInstallScript(manifest string) (string, error) {
 	return "", fmt.Errorf("install-hypershift Job not found in rendered manifest")
 }
 
+// extractDataPlaneHAProxyImage records the worker HAProxy digest Clusters
+// Service passes to hosted clusters, which HyperShift applies as the NodePool
+// annotation that decides worker node configuration. The rendered argument
+// carries the placeholder digest, so the real value comes from the
+// configuration the chart was rendered with.
+func extractDataPlaneHAProxyImage(manifest string, cfg map[string]any) (*NodeRolloutConfig, error) {
+	const (
+		argPrefix = "--data-plane-ha-proxy-image="
+		digestKey = "clustersService.dataPlaneHAProxyImage.digest"
+	)
+
+	if !strings.Contains(manifest, argPrefix) {
+		return nil, fmt.Errorf("no container argument %s found in the rendered manifest", argPrefix)
+	}
+
+	digest, ok := lookupString(cfg, digestKey)
+	if !ok || digest == "" {
+		return nil, fmt.Errorf("configuration has no %s", digestKey)
+	}
+
+	return &NodeRolloutConfig{DataPlaneHAProxyDigest: digest}, nil
+}
+
+// lookupString reads a dotted configuration path, reporting whether it exists.
+func lookupString(cfg map[string]any, path string) (string, bool) {
+	var current any = cfg
+	for _, key := range strings.Split(path, ".") {
+		nested, ok := current.(map[string]any)
+		if !ok {
+			return "", false
+		}
+		current, ok = nested[key]
+		if !ok {
+			return "", false
+		}
+	}
+	value, ok := current.(string)
+	return value, ok
+}
+
 func extractFlag(script, flagName string) (string, bool) {
 	re := regexp.MustCompile(`--` + regexp.QuoteMeta(flagName) + `\s+"([^"]+)"`)
 	if m := re.FindStringSubmatch(script); m != nil {
@@ -238,15 +295,6 @@ func extractFlag(script, flagName string) (string, bool) {
 		return val, true
 	}
 	return "", false
-}
-
-func extractEnvVar(script, envVarName string) string {
-	re := regexp.MustCompile(regexp.QuoteMeta(envVarName) + `=(\S+)`)
-	if m := re.FindStringSubmatch(script); m != nil {
-		val := strings.TrimRight(m[1], `\`)
-		return val
-	}
-	return ""
 }
 
 func collectUnknownFlags(script string) []string {

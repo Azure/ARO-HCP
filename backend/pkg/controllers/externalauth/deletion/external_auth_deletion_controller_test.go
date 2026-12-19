@@ -16,6 +16,7 @@ package deletion
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,10 +26,17 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
+
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/kubeapplierapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/coreapihelpers"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/kubeapplierapihelpers"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
+	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/kubeappliercosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listertesting/corelistertesting"
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
@@ -55,12 +63,54 @@ func TestExternalAuthDeletionController_SyncOnce(t *testing.T) {
 		assert.True(t, cosmosstorageutils.IsNotFoundError(err), "expected external auth to be deleted from Cosmos")
 	}
 
+	managementClusterResourceID := metadataapi.Must(azcorearm.ParseResourceID(
+		"/providers/microsoft.redhatopenshift/stamps/1/managementclusters/default"))
+	newTestSPCWithManagementCluster := func(mcResourceID *azcorearm.ResourceID) *coreapi.ServiceProviderCluster {
+		spcResourceID := metadataapi.Must(azcorearm.ParseResourceID(
+			coreapihelpers.ToServiceProviderClusterResourceIDString(testSubscriptionID, testResourceGroupName, testClusterName)))
+		return &coreapi.ServiceProviderCluster{
+			CosmosMetadata: coreapi.CosmosMetadata{
+				ResourceID:   spcResourceID,
+				PartitionKey: strings.ToLower(spcResourceID.SubscriptionID),
+			},
+			Status: coreapi.ServiceProviderClusterStatus{
+				ManagementClusterResourceID: mcResourceID,
+			},
+		}
+	}
+	newTestExternalAuthScopedDesire := func(apply bool, name string) any {
+		if apply {
+			resourceID := metadataapi.Must(azcorearm.ParseResourceID(
+				kubeapplierapihelpers.ToExternalAuthScopedApplyDesireResourceIDString(
+					testSubscriptionID, testResourceGroupName, testClusterName, testExternalAuthName, name)))
+			return &kubeapplierapi.ApplyDesire{
+				CosmosMetadata: coreapi.CosmosMetadata{
+					ResourceID:   resourceID,
+					PartitionKey: strings.ToLower(managementClusterResourceID.String()),
+				},
+				Spec: kubeapplierapi.ApplyDesireSpec{ManagementCluster: managementClusterResourceID},
+			}
+		}
+		resourceID := metadataapi.Must(azcorearm.ParseResourceID(
+			kubeapplierapihelpers.ToExternalAuthScopedReadDesireResourceIDString(
+				testSubscriptionID, testResourceGroupName, testClusterName, testExternalAuthName, name)))
+		return &kubeapplierapi.ReadDesire{
+			CosmosMetadata: coreapi.CosmosMetadata{
+				ResourceID:   resourceID,
+				PartitionKey: strings.ToLower(managementClusterResourceID.String()),
+			},
+			Spec: kubeapplierapi.ReadDesireSpec{ManagementCluster: managementClusterResourceID},
+		}
+	}
+
 	testCases := []struct {
-		name                 string
-		existingExternalAuth *coreapi.ExternalAuth
-		childResources       []any
-		wantErr              bool
-		verifyDB             func(t *testing.T, ctx context.Context, db *corecosmosstoragetesting.MockResourcesDBClient)
+		name                    string
+		existingExternalAuth    *coreapi.ExternalAuth
+		childResources          []any
+		serviceProviderClusters []*coreapi.ServiceProviderCluster
+		kubeApplierDesires      []any
+		wantErr                 bool
+		verifyDB                func(t *testing.T, ctx context.Context, db *corecosmosstoragetesting.MockResourcesDBClient)
 	}{
 		{
 			name:                 "no DeletionTimestamp -- no-op",
@@ -97,6 +147,40 @@ func TestExternalAuthDeletionController_SyncOnce(t *testing.T) {
 			name:                 "external auth not found -- no-op",
 			existingExternalAuth: nil,
 		},
+		{
+			name:                    "external-auth-scoped apply and read desires remain -- external auth is kept",
+			existingExternalAuth:    newTestExternalAuth(t, readyToDeleteExternalAuthOptsFunc),
+			serviceProviderClusters: []*coreapi.ServiceProviderCluster{newTestSPCWithManagementCluster(managementClusterResourceID)},
+			kubeApplierDesires: []any{
+				newTestExternalAuthScopedDesire(true, "apply-external-auth"),
+				newTestExternalAuthScopedDesire(false, "read-external-auth"),
+			},
+			verifyDB: verifyExternalAuthStillExists,
+		},
+		{
+			name:                    "only an external-auth-scoped apply desire remains -- external auth is kept",
+			existingExternalAuth:    newTestExternalAuth(t, readyToDeleteExternalAuthOptsFunc),
+			serviceProviderClusters: []*coreapi.ServiceProviderCluster{newTestSPCWithManagementCluster(managementClusterResourceID)},
+			kubeApplierDesires: []any{
+				newTestExternalAuthScopedDesire(true, "apply-external-auth"),
+			},
+			verifyDB: verifyExternalAuthStillExists,
+		},
+		{
+			name:                    "only an external-auth-scoped read desire remains -- external auth is kept",
+			existingExternalAuth:    newTestExternalAuth(t, readyToDeleteExternalAuthOptsFunc),
+			serviceProviderClusters: []*coreapi.ServiceProviderCluster{newTestSPCWithManagementCluster(managementClusterResourceID)},
+			kubeApplierDesires: []any{
+				newTestExternalAuthScopedDesire(false, "read-external-auth"),
+			},
+			verifyDB: verifyExternalAuthStillExists,
+		},
+		{
+			name:                    "service provider cluster is placed and no external-auth-scoped desires remain -- deletes external auth",
+			existingExternalAuth:    newTestExternalAuth(t, readyToDeleteExternalAuthOptsFunc),
+			serviceProviderClusters: []*coreapi.ServiceProviderCluster{newTestSPCWithManagementCluster(managementClusterResourceID)},
+			verifyDB:                verifyExternalAuthDeleted,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -116,9 +200,16 @@ func TestExternalAuthDeletionController_SyncOnce(t *testing.T) {
 				externalAuthsForLister = append(externalAuthsForLister, tc.existingExternalAuth)
 			}
 
+			mockKubeApplierDBClients := kubeappliercosmosstoragetesting.NewMockKubeApplierDBClients()
+			mockKubeApplierClient, err := kubeappliercosmosstoragetesting.NewMockKubeApplierDBClientWithResources(ctx, tc.kubeApplierDesires)
+			require.NoError(t, err)
+			mockKubeApplierDBClients.Register(managementClusterResourceID, mockKubeApplierClient)
+
 			syncer := &externalAuthDeletionController{
-				externalAuthLister: &corelistertesting.SliceExternalAuthLister{ExternalAuths: externalAuthsForLister},
-				resourcesDBClient:  mockResourcesDBClient,
+				externalAuthLister:           &corelistertesting.SliceExternalAuthLister{ExternalAuths: externalAuthsForLister},
+				serviceProviderClusterLister: &corelistertesting.SliceServiceProviderClusterLister{ServiceProviderClusters: tc.serviceProviderClusters},
+				resourcesDBClient:            mockResourcesDBClient,
+				kubeApplierDBClients:         mockKubeApplierDBClients,
 			}
 
 			key := controllerutils.HCPExternalAuthKey{

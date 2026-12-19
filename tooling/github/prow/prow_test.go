@@ -200,6 +200,50 @@ func TestReleaseHoldOwnershipAndProvenance(t *testing.T) {
 	}
 }
 
+func TestReleaseHoldWithValidatedProposal(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		change    func(*source)
+		allow     bool
+		defaultCI bool
+	}{
+		{name: "Tide pending and optional check skipped", allow: true, change: func(s *source) {
+			s.snapshot.Statuses = append(s.snapshot.Statuses, github.Status{ID: 2, Context: "tide", State: "pending", CreatedAt: stamp})
+			s.snapshot.Checks = []github.Check{{ID: 1, Name: "optional", HeadSHA: head, Status: "completed", Conclusion: "skipped"}}
+		}},
+		{name: "optional status failed", change: func(s *source) {
+			s.snapshot.Statuses = append(s.snapshot.Statuses, github.Status{ID: 2, Context: "optional", State: "failure", CreatedAt: stamp})
+		}},
+		{name: "optional check pending", change: func(s *source) {
+			s.snapshot.Checks = []github.Check{{ID: 1, Name: "optional", HeadSHA: head, Status: "in_progress"}}
+		}},
+		{name: "existing callers require only configured checks", allow: true, defaultCI: true, change: func(s *source) {
+			s.snapshot.Checks = []github.Check{{ID: 1, Name: "optional", HeadSHA: head, Status: "in_progress"}}
+		}},
+		{name: "proposal description changed", change: func(s *source) { s.snapshot.Pull.Body = "changed" }},
+		{name: "proposal branch changed", change: func(s *source) { s.snapshot.Pull.HeadRef = "other" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := fixture()
+			proposal := s.snapshot.Pull
+			request := holdRequest()
+			request.ExpectedProposal = &proposal
+			request.RequireAllCIGreen = !tc.defaultCI
+			tc.change(s)
+			result, err := client(t, s).ReleaseHold(t.Context(), request)
+			if !tc.allow {
+				if !errors.Is(err, prow.ErrNotEligible) || s.writes != 0 {
+					t.Fatalf("expected no hold cancellation, got %v and %d writes", err, s.writes)
+				}
+				return
+			}
+			if err != nil || result.Receipt.Outcome != "requested" || s.writes != 1 {
+				t.Fatalf("expected one cancellation request, got %+v, %v, %d writes", result, err, s.writes)
+			}
+		})
+	}
+}
+
 func TestReleaseRequestIsNotObservation(t *testing.T) {
 	for _, revision := range []string{head, otherHead} {
 		t.Run(revision, func(t *testing.T) {
@@ -1507,6 +1551,53 @@ func TestPipelineDispatchRefusesStartedAnnouncedJob(t *testing.T) {
 				t.Fatalf("started job was dispatched again: result=%+v err=%v writes=%d", result, err, s.writes)
 			}
 		})
+	}
+}
+
+// TestPipelineDispatchRefusesCanonicalRunUnderAnotherContext keeps current run evidence when the
+// announced context is a URL-less placeholder but another context links to the announced job.
+func TestPipelineDispatchRefusesCanonicalRunUnderAnotherContext(t *testing.T) {
+	s := pipelineFixture()
+	s.snapshot.Statuses = append(s.snapshot.Statuses, github.Status{
+		ID: 4, Context: "ci/prow/legacy-e2e-parallel", State: "pending", CreatedAt: stamp,
+		TargetURL: "https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/Azure_ARO-HCP/42/pull-ci-Azure-ARO-HCP-main-e2e-parallel/2131409804252418048",
+	})
+	result, err := pipelineClient(t, s).PipelineDispatch(context.Background(), pipelineRequestFn())
+	if err != nil || result.Receipt.Outcome == "requested" || s.writes != 0 {
+		t.Fatalf("canonical run under another context was ignored: result=%+v err=%v writes=%d", result, err, s.writes)
+	}
+}
+
+// TestPipelineDispatchIgnoresSupersededRunUnderAnotherContext covers the companion case where the
+// alternate context itself supersedes its canonical run URL with a URL-less pending placeholder.
+func TestPipelineDispatchIgnoresSupersededRunUnderAnotherContext(t *testing.T) {
+	s := pipelineFixture()
+	s.snapshot.Statuses = append(s.snapshot.Statuses,
+		github.Status{ID: 4, Context: "ci/prow/legacy-e2e-parallel", State: "pending", CreatedAt: "2026-11-19T11:00:00Z",
+			TargetURL: "https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/Azure_ARO-HCP/42/pull-ci-Azure-ARO-HCP-main-e2e-parallel/2131409804252418048"},
+		github.Status{ID: 5, Context: "ci/prow/legacy-e2e-parallel", State: "pending", CreatedAt: stamp},
+	)
+	result, err := pipelineClient(t, s).PipelineDispatch(context.Background(), pipelineRequestFn())
+	if err != nil || result.Receipt.Outcome != "requested" || s.writes != 1 {
+		t.Fatalf("superseded alternate-context run blocked dispatch: result=%+v err=%v writes=%d", result, err, s.writes)
+	}
+}
+
+// TestPipelineDispatchUsesLatestStatusPerContext covers a started run that the scheduler later reset to
+// a URL-less pending placeholder, as happens when a run ends without posting a terminal status.
+func TestPipelineDispatchUsesLatestStatusPerContext(t *testing.T) {
+	s := pipelineFixture()
+	s.snapshot.Statuses = append(s.snapshot.Statuses,
+		github.Status{ID: 4, Context: "ci/prow/e2e-parallel", State: "pending", CreatedAt: "2026-11-19T11:00:00Z",
+			TargetURL: "https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/Azure_ARO-HCP/42/pull-ci-Azure-ARO-HCP-main-e2e-parallel/2131409804252418048"},
+		github.Status{ID: 5, Context: "ci/prow/e2e-parallel-inplace-upgrade", State: "pending", CreatedAt: "2026-11-19T11:00:00Z",
+			TargetURL: "https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/Azure_ARO-HCP/42/pull-ci-Azure-ARO-HCP-main-e2e-parallel-inplace-upgrade/2131409804252418049"},
+		github.Status{ID: 6, Context: "ci/prow/e2e-parallel", State: "pending", CreatedAt: stamp},
+		github.Status{ID: 7, Context: "ci/prow/e2e-parallel-inplace-upgrade", State: "pending", CreatedAt: stamp},
+	)
+	result, err := pipelineClient(t, s).PipelineDispatch(context.Background(), pipelineRequestFn())
+	if err != nil || result.Receipt.Outcome != "requested" || s.writes != 1 {
+		t.Fatalf("superseded run evidence blocked dispatch: result=%+v err=%v writes=%d", result, err, s.writes)
 	}
 }
 

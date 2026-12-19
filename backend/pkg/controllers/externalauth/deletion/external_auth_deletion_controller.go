@@ -17,25 +17,32 @@ package deletion
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/kubeapplierapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/corecosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/kubeappliercosmosstorage"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
 	"github.com/Azure/ARO-HCP/internal/database/informers/coreinformers"
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
+	unionkubeapplierinformers "github.com/Azure/ARO-HCP/internal/database/unioninformers/kubeapplier"
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
 
 // externalAuthDeletionController issues a Cosmos external auth delete
 // for ExternalAuths that have their DeletionTimestamp and
 // ClusterServiceDeletionTimestamp set and their ClusterServiceID
-// cleared, once all child resources have been cleaned up.
+// cleared, once external-auth-scoped apply and read desires and all
+// child resources have been cleaned up.
 type externalAuthDeletionController struct {
-	externalAuthLister corelisters.ExternalAuthLister
-	resourcesDBClient  corecosmosstorage.ResourcesDBClient
+	externalAuthLister           corelisters.ExternalAuthLister
+	serviceProviderClusterLister corelisters.ServiceProviderClusterLister
+	resourcesDBClient            corecosmosstorage.ResourcesDBClient
+	kubeApplierDBClients         kubeappliercosmosstorage.KubeApplierDBClients
 }
 
 var _ controllerutils.ExternalAuthSyncer = (*externalAuthDeletionController)(nil)
@@ -45,11 +52,16 @@ const ExternalAuthDeletionControllerControllerName = "ExternalAuthDeletionContro
 func NewExternalAuthDeletionController(
 	resourcesDBClient corecosmosstorage.ResourcesDBClient,
 	informers coreinformers.BackendInformers,
+	kubeApplierInformers *unionkubeapplierinformers.UnionKubeApplierInformers,
+	kubeApplierDBClients kubeappliercosmosstorage.KubeApplierDBClients,
 ) controllerutils.Controller {
 	_, externalAuthLister := informers.ExternalAuths()
+	_, serviceProviderClusterLister := informers.ServiceProviderClusters()
 	syncer := &externalAuthDeletionController{
-		externalAuthLister: externalAuthLister,
-		resourcesDBClient:  resourcesDBClient,
+		externalAuthLister:           externalAuthLister,
+		serviceProviderClusterLister: serviceProviderClusterLister,
+		resourcesDBClient:            resourcesDBClient,
+		kubeApplierDBClients:         kubeApplierDBClients,
 	}
 
 	controller := controllerutils.NewExternalAuthWatchingController(
@@ -60,6 +72,19 @@ func NewExternalAuthDeletionController(
 		syncer,
 	)
 	controller.AddInterestingResource(coreapi.ExternalAuthResourceType, "*")
+	controller.AddInterestingResource(kubeapplierapi.ExternalAuthScopedApplyDesireResourceType, "*")
+	controller.AddInterestingResource(kubeapplierapi.ExternalAuthScopedReadDesireResourceType, "*")
+
+	// External-auth-scoped desires sit directly under the external auth, so the
+	// parent walk resolves them to this controller's key. Desire removal has to
+	// wake the controller or the ExternalAuth stays until the next resync.
+	if kubeApplierInformers != nil {
+		readDesireInformer, _ := kubeApplierInformers.ReadDesires()
+		applyDesireInformer, _ := kubeApplierInformers.ApplyDesires()
+		if err := controller.QueueForInformers(0, readDesireInformer, applyDesireInformer); err != nil {
+			panic(err) // coding error
+		}
+	}
 
 	return controller
 }
@@ -76,7 +101,9 @@ func (c *externalAuthDeletionController) NeedsWork(externalAuth *coreapi.Externa
 }
 
 // SyncOnce calls Cosmos to delete the ExternalAuth when the NeedsWork
-// condition is met and all the delete preconditions are met.
+// condition is met and all the delete preconditions are met:
+//  1. All external-auth-scoped apply and read desires are gone.
+//  2. All other Cosmos child resources are deleted.
 func (c *externalAuthDeletionController) SyncOnce(ctx context.Context, key controllerutils.HCPExternalAuthKey) error {
 	logger := utils.LoggerFromContext(ctx)
 
@@ -103,7 +130,15 @@ func (c *externalAuthDeletionController) SyncOnce(ctx context.Context, key contr
 		return nil
 	}
 
-	preconditionMet, err := c.deletePreconditionCosmosChildResourcesDeleted(ctx, key)
+	preconditionMet, err := c.deletePreconditionExternalAuthScopedDesiresGone(ctx, key)
+	if err != nil {
+		return utils.TrackError(fmt.Errorf("failed to check external-auth-scoped desire precondition: %w", err))
+	}
+	if !preconditionMet {
+		return nil
+	}
+
+	preconditionMet, err = c.deletePreconditionCosmosChildResourcesDeleted(ctx, key)
 	if err != nil {
 		return utils.TrackError(fmt.Errorf("failed to check precondition: %w", err))
 	}
@@ -151,4 +186,97 @@ func (c *externalAuthDeletionController) deletePreconditionCosmosChildResourcesD
 	}
 
 	return true, nil
+}
+
+// deletePreconditionExternalAuthScopedDesiresGone reports whether every
+// external-auth-scoped apply and read desire has been removed. The ExternalAuth
+// document stays until they are gone. The management cluster that holds those
+// documents is recorded on the cluster's ServiceProviderCluster.
+func (c *externalAuthDeletionController) deletePreconditionExternalAuthScopedDesiresGone(ctx context.Context, key controllerutils.HCPExternalAuthKey) (bool, error) {
+	logger := utils.LoggerFromContext(ctx)
+
+	serviceProviderCluster, err := c.serviceProviderClusterLister.Get(ctx, key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName)
+	if cosmosstorageutils.IsNotFoundError(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, utils.TrackError(fmt.Errorf("failed to get ServiceProviderCluster from cache: %w", err))
+	}
+	if serviceProviderCluster.Status.ManagementClusterResourceID == nil {
+		return true, nil
+	}
+
+	managementClusterID := serviceProviderCluster.Status.ManagementClusterResourceID
+	kubeApplierDBClient, err := c.kubeApplierDBClients.For(ctx, managementClusterID)
+	if err != nil {
+		return false, err
+	}
+	if kubeApplierDBClient == nil {
+		logger.Info("waiting for kube-applier DB client to be available for external auth desire precondition", "managementCluster", managementClusterID.String())
+		return false, nil
+	}
+
+	applyDesireCRUD, err := kubeApplierDBClient.ApplyDesiresForExternalAuth(key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName, key.HCPExternalAuthName)
+	if err != nil {
+		return false, fmt.Errorf("failed to get kube-applier CRUD for ApplyDesire precondition: %w", err)
+	}
+	applyDesireIterator, err := applyDesireCRUD.List(ctx, &cosmosstorageutils.DBClientListResourceDocsOptions{})
+	if err != nil {
+		return false, fmt.Errorf("failed to list ApplyDesire documents for precondition check: %w", err)
+	}
+	applyCounts := map[string]int{}
+	for _, desire := range applyDesireIterator.Items(ctx) {
+		applyCounts[desireControllerName(desire.Tags)]++
+	}
+	if err := applyDesireIterator.GetError(); err != nil {
+		return false, fmt.Errorf("error iterating ApplyDesires for precondition check: %w", err)
+	}
+
+	readDesireCRUD, err := kubeApplierDBClient.ReadDesiresForExternalAuth(key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName, key.HCPExternalAuthName)
+	if err != nil {
+		return false, fmt.Errorf("failed to get kube-applier CRUD for ReadDesire precondition: %w", err)
+	}
+	readDesireIterator, err := readDesireCRUD.List(ctx, &cosmosstorageutils.DBClientListResourceDocsOptions{})
+	if err != nil {
+		return false, fmt.Errorf("failed to list ReadDesire documents for precondition check: %w", err)
+	}
+	readCounts := map[string]int{}
+	for _, desire := range readDesireIterator.Items(ctx) {
+		readCounts[desireControllerName(desire.Tags)]++
+	}
+	if err := readDesireIterator.GetError(); err != nil {
+		return false, fmt.Errorf("error iterating ReadDesires for precondition check: %w", err)
+	}
+
+	if len(applyCounts) == 0 && len(readCounts) == 0 {
+		return true, nil
+	}
+
+	logger.Info("waiting for external-auth-scoped apply and read desires to be deleted",
+		"applyDesires", formatDesireCounts(applyCounts),
+		"readDesires", formatDesireCounts(readCounts))
+	return false, nil
+}
+
+func desireControllerName(tags map[string]string) string {
+	if len(tags) == 0 {
+		return "unknown"
+	}
+	name := tags[kubeapplierapi.TagControllerName]
+	if len(name) == 0 {
+		return "unknown"
+	}
+	return name
+}
+
+func formatDesireCounts(counts map[string]int) string {
+	if len(counts) == 0 {
+		return "0"
+	}
+	parts := make([]string, 0, len(counts))
+	for controller, count := range counts {
+		parts = append(parts, fmt.Sprintf("%d from %s", count, controller))
+	}
+	slices.Sort(parts)
+	return strings.Join(parts, ", ")
 }

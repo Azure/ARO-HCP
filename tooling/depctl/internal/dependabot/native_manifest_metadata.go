@@ -14,6 +14,8 @@
 
 package dependabot
 
+import "github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
+
 // NativeValidateTreeMetadata rejects partial policy inputs before Git or API access.
 func nativeValidateTreeMetadata(group map[string]any) error {
 	ecosystem, _ := group["ecosystem"].(string)
@@ -26,7 +28,7 @@ func nativeValidateTreeMetadata(group map[string]any) error {
 		return nativeReject("missing source evidence")
 	}
 	for _, raw := range sources {
-		source, err := nativeObject(raw)
+		source, err := policy.EvidenceObject(raw)
 		if err != nil {
 			return err
 		}
@@ -55,7 +57,7 @@ func nativeValidateCoverageIntent(intent map[string]any) error {
 	pkg, _ := intent["package"].(string)
 	manifest, _ := intent["manifest"].(string)
 	target, targetOK := intent["target"].(string)
-	if pkg == "" || !safeNativePath(manifest) || nativeEcosystem(manifest) != ecosystem {
+	if pkg == "" || !policy.SafeRepositoryPath(manifest) || nativeEcosystem(manifest) != ecosystem {
 		return nativeReject("invalid coverage identity")
 	}
 	_, targetPresent := intent["target"]
@@ -99,7 +101,7 @@ func nativeValidateCoverageIntent(intent map[string]any) error {
 			return nativeReject("invalid lock coverage metadata")
 		}
 		for _, name := range locks {
-			if !safeNativePath(name) || !nativeLockPath(name) {
+			if !policy.SafeRepositoryPath(name) || !nativeLockPath(name) {
 				return nativeReject("invalid lock coverage path")
 			}
 		}

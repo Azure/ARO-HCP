@@ -1,0 +1,107 @@
+name: "Deps & Tools: Update GitHub Actions"
+# Keeps every editable uses: pin on its latest stable official release and
+# publishes one guarded proposal per outdated action family.
+on:
+  workflow_dispatch:
+  schedule:
+  - cron: '17 4 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: depctl-actions-upgrade
+  cancel-in-progress: false
+jobs:
+  upgrade:
+    name: Resolve, validate and publish Actions upgrades
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    steps:
+    - name: Checkout trusted default branch
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ github.event.repository.default_branch }}
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Setup Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.12'
+    - name: Install sandbox workflow validation
+      run: python3 -m pip install --disable-pip-version-check yamllint==1.38.0
+    - name: Set up Go from go.work
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.work
+        check-latest: true
+        cache: false
+    - name: Build depctl and install the pinned YAML formatter
+      run: |
+        bin="$RUNNER_TEMP/gh-aw/bin"
+        mkdir -p "$bin"
+        make -C tooling/depctl build BINARY="$bin/depctl"
+        make GOBIN="$bin" "$bin/yamlfmt"
+        printf '%s\n' "$bin" >> "$GITHUB_PATH"
+        printf 'DEPCTL_BINARY=%s/depctl\n' "$bin" >> "$GITHUB_ENV"
+    - name: Install the repository-pinned workflow compiler
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        version=$("$DEPCTL_BINARY" maintenance compiler-versions --ref HEAD | jq -er 'select(length == 1) | .[0]')
+        [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+        directory="$RUNNER_TEMP/native-gh-aw"
+        mkdir -p "$directory"
+        gh release download "$version" --repo github/gh-aw --pattern linux-amd64 --dir "$directory"
+        digest=$(gh api "repos/github/gh-aw/releases/tags/$version" --jq '.assets[] | select(.name == "linux-amd64") | .digest')
+        [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+        printf '%s  %s\n' "${digest#sha256:}" "$directory/linux-amd64" | sha256sum -c -
+        install -m 0755 "$directory/linux-amd64" "$(git rev-parse --git-path native-gh-aw)"
+    - name: Prepare Actions upgrades
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        compiler="$(realpath "$(git rev-parse --git-path native-gh-aw)")"
+        # github/gh-aw-actions pins the CLI it installs through its own
+        # with.version input, which compiler provenance owns.
+        "$DEPCTL_BINARY" actions upgrade \
+          --repository "$REPO" \
+          --repo . \
+          --work-dir "$RUNNER_TEMP/actions-upgrade" \
+          --compiler "$compiler" \
+          --exclude github/gh-aw-actions \
+          --output "$RUNNER_TEMP/actions-prepared.json"
+    - name: Mint publication token
+      id: token
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      with:
+        client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
+        private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
+        owner: ${{ github.repository_owner }}
+        repositories: ${{ github.event.repository.name }}
+        permission-contents: write
+        permission-pull-requests: write
+        permission-workflows: write
+    - name: Publish prepared upgrades
+      env:
+        GH_TOKEN: ${{ steps.token.outputs.token }}
+        CI_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+      run: |
+        "$DEPCTL_BINARY" actions upgrade \
+          --repository "$REPO" \
+          --publish --input "$RUNNER_TEMP/actions-prepared.json" \
+          --output "$RUNNER_TEMP/actions-upgrade.json"
+    - name: Show Actions upgrade report
+      if: always()
+      run: |
+        if [[ -f "$RUNNER_TEMP/actions-upgrade.json" ]]; then
+          cat "$RUNNER_TEMP/actions-upgrade.json"
+        fi

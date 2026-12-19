@@ -56,11 +56,8 @@ jobs:
         with:
           go-version-file: go.work
           cache: false
-      - name: Build trusted maintenance guard
-        run: |
-          mkdir -p "$RUNNER_TEMP/gh-aw/bin"
-          make -C tooling/depctl build BINARY="$RUNNER_TEMP/gh-aw/bin/depctl"
-          printf 'DEPCTL_BINARY=%s/gh-aw/bin/depctl\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Build trusted compiler reconciler
+        run: make -C tooling/depctl build BINARY="${{ runner.temp }}/depctl-recompile"
       - name: Mint scoped compiler refresh token
         id: write-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
@@ -76,19 +73,10 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.write-token.outputs.token }}
           CI_TOKEN: ${{ github.token }}
-          GITHUB_BASE_REF: ${{ github.event.repository.default_branch }}
-        run: |
-          set -euo pipefail
-          version=$(gh api repos/github/gh-aw/releases/latest --jq .tag_name)
-          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          export TARGET_GH_AW_VERSION="$version"
-          gh extension install github/gh-aw --pin "$version"
-          bot='aro-hcp-robot[bot]'
-          bot_id=$(gh api "users/$bot" --jq .id)
-          git config --global user.name "$bot"
-          git config --global user.email "$bot_id+$bot@users.noreply.github.com"
-          gh auth setup-git
-          bash hack/gh-aw-recompile.sh
+          RECOMPILE_BASE: ${{ github.event.repository.default_branch }}
+        run: >-
+          "$RUNNER_TEMP/depctl-recompile" maintenance recompile-prepare --publish
+          --repository "$GITHUB_REPOSITORY" --base "$RECOMPILE_BASE" --run-id "$GITHUB_RUN_ID"
 steps:
   - name: Checkout trusted recovery guard
     uses: actions/checkout@v7.0.1
@@ -218,7 +206,7 @@ This repository-hosted agentic workflow owns the existing `gh-aw-recompile` iden
 
 ## Version-aware bootstrap
 
-The bootstrap installs the latest official tagged compiler and checks compiler metadata on the unique same-repository robot upgrade PR, or on main when none exists. An already-current release exits without merging main, regenerating content, pushing, creating a PR or commenting. A new compiler release regenerates and strictly compiles workflows, repairs pinned dispatcher prompts and validates generated content. It reuses the exact owned bot PR and its branch; ambiguous, human, forked or unexpected PRs fail closed. Conflict repair retains PR ancestry and regenerates from trusted main. Push is fast-forward only; no force push or replacement PR is necessary.
+The bootstrap installs the latest official tagged compiler and checks compiler metadata on the unique same-repository robot upgrade PR, or on main when none exists. With the compiler already current, it checks the compiler-owned `actions/download-artifact` pin and recompiles only for a newer official stable tag. If both are current, it exits without merging main, regenerating content, pushing, creating a PR or commenting. A new compiler release regenerates and strictly compiles workflows, repairs pinned dispatcher prompts and validates generated content. It reuses the exact owned bot PR and its branch; ambiguous, human, forked or unexpected PRs fail closed. Compiler release conflict repair retains PR ancestry and regenerates from trusted main. Push is fast-forward only; no force push or replacement PR is necessary.
 
 A validated genuinely new compiler head may cancel only a proven automatic retry hold before CI is green, allowing fresh CI to run. Human and unknown holds are never cancelled. Source scope, original head, author and label provenance are checked before publication and checked again before cancellation. Missing evidence is a failure, not permission to unhold. Required CI, review and normal merge protection still apply.
 

@@ -148,7 +148,7 @@ func (p *NativePublisher) nativeInventorySource(ctx context.Context, pull *githu
 	evidence := nativeInventorySourceEvidence{number: number}
 	snapshot, err := p.nativePublicationSnapshot(ctx, number, head, nativePublicationBot)
 	if err != nil {
-		var policyErr *NativePolicyError
+		var policyErr *policy.EvidenceRejection
 		if !errors.As(err, &policyErr) && !errors.Is(err, githublib.ErrConflict) && !errors.Is(err, githublib.ErrEvidenceIncomplete) {
 			return nil, evidence, fmt.Errorf("read source snapshot: %w", err)
 		}
@@ -158,7 +158,7 @@ func (p *NativePublisher) nativeInventorySource(ctx context.Context, pull *githu
 	evidence.files = snapshot.files
 	intent, err := p.nativePublicationSourceIntent(ctx, snapshot)
 	if err != nil {
-		var policyErr *NativePolicyError
+		var policyErr *policy.EvidenceRejection
 		if !errors.As(err, &policyErr) {
 			return nil, evidence, fmt.Errorf("derive native source intent: %w", err)
 		}
@@ -334,24 +334,13 @@ func nativeInventoryNextAction(group *nativeInventoryGroupRecord, replacements [
 	for _, row := range group.Sources {
 		sources[nativePublicationSource{Number: row["number"].(int), HeadSHA: row["head_sha"].(string)}] = row["closure_requests"].([]int)
 	}
-	pending := make(map[nativePublicationSource]bool)
-	for _, replacement := range replacements {
-		if !replacement.Merged {
-			continue
-		}
-		for _, source := range replacement.Sources {
-			if _, found := slices.BinarySearch(sources[source], replacement.Number); found {
-				pending[source] = true
-			}
-		}
-	}
 	for _, replacement := range slices.Backward(replacements) {
 		if !replacement.Merged {
 			continue
 		}
 		var mapped []nativePublicationSource
 		for _, source := range replacement.Sources {
-			if _, current := sources[source]; current && !pending[source] {
+			if _, current := sources[source]; current {
 				mapped = append(mapped, source)
 			}
 		}
@@ -360,17 +349,6 @@ func nativeInventoryNextAction(group *nativeInventoryGroupRecord, replacements [
 				Action: "close_superseded", Reason: "merged replacement maps exact source heads; closure guard must verify coverage",
 				ReplacementPR: replacement.Number, SourcePRs: mapped,
 			}
-		}
-	}
-	if len(pending) != 0 && len(pending) == len(sources) {
-		identities := make([]nativePublicationSource, 0, len(pending))
-		for source := range pending {
-			identities = append(identities, source)
-		}
-		slices.SortFunc(identities, func(a, b nativePublicationSource) int { return cmp.Compare(a.Number, b.Number) })
-		return nativeInventoryDecision{
-			Action: "wait_for_closure", Reason: "trusted current-head closure commands already requested; wait for observed Prow closure",
-			SourcePRs: identities,
 		}
 	}
 	if open != nil {

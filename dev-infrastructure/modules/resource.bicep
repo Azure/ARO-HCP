@@ -40,6 +40,14 @@ func acrRefFromId(acrResourceId string) acrRef => {
   name: last(split(acrResourceId, '/'))
 }
 
+// The registry that acrResourceId replaces during a rename, as a list so it can be
+// appended to a list of ACR resource IDs. Empty when no rename is in progress.
+@export()
+func previousAcrResourceIds(acrResourceId string, previousAcrName string) string[] =>
+  empty(previousAcrName) || previousAcrName == acrRefFromId(acrResourceId).name
+    ? []
+    : ['${substring(acrResourceId, 0, lastIndexOf(acrResourceId, '/'))}/${previousAcrName}']
+
 @export()
 type dnsZoneRef = {
   resourceGroup: resourceGroupReference

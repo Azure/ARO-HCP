@@ -1,0 +1,12 @@
+// Per test/step: failed results per period by failure class. A spec that creates its own HCP counts once per timeout, so this shows how many
+// independent specs/clusters timed out (the per-run view is next to it). Other failure = everything that is not a timeout phrase.
+_timeoutFails
+| summarize
+    ["Wait timeout"] = countif(cls == "Wait timeout"),
+    ["Operation timeout"] = countif(cls == "Operation timeout"),
+    ["Deadline / transport"] = countif(cls == "Deadline / transport"),
+    ["Ginkgo node / condition"] = countif(cls == "Ginkgo node / condition"),
+    ["Other failure"] = countif(cls == "Other failure")
+    by bucket
+| project ["Period start (UTC)"] = bucket, ["Wait timeout"], ["Operation timeout"], ["Deadline / transport"], ["Ginkgo node / condition"], ["Other failure"]
+| order by ["Period start (UTC)"] asc

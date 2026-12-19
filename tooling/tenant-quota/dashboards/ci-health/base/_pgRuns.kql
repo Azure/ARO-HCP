@@ -1,0 +1,3 @@
+// _prRunsAll restricted to the time range (floor {{DATA_FLOOR}}). Environment and family filters do not apply: these are DEV presubmit runs by definition.
+_prRunsAll
+| where startedAt >= max_of(_startTime, datetime({{DATA_FLOOR}})) and startedAt < _endTime

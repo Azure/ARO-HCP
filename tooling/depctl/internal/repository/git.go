@@ -140,10 +140,11 @@ func (r *Repo) Resolve(ctx context.Context, revision string) (string, error) {
 
 // DirtyPaths returns tracked modifications in the working tree.
 func (r *Repo) DirtyPaths(ctx context.Context) ([]string, error) {
-	value, err := r.output(ctx, "status", "--porcelain=v1", "--untracked-files=no")
+	status, err := r.NativeGit(ctx, nil, "", "status", "--porcelain=v1", "--untracked-files=no")
 	if err != nil {
 		return nil, err
 	}
+	value := string(status)
 	var paths []string
 	for _, line := range strings.Split(value, "\n") {
 		if len(line) < 4 {
@@ -231,14 +232,14 @@ func (r *Repo) AddWorktree(ctx context.Context, path, ref string) error {
 	if _, err := os.Stat(path); err == nil {
 		return fmt.Errorf("worktree path already exists: %s", path)
 	}
-	if _, err := r.output(ctx, "worktree", "add", "--detach", path, ref); err != nil {
+	if _, err := r.NativeGit(ctx, nil, "", "worktree", "add", "--detach", path, ref); err != nil {
 		// A directory removed outside Git leaves a stale administrative entry
 		// that blocks a new worktree at the same path. Pruning only removes
 		// registrations whose directory is gone.
-		if _, pruneErr := r.output(ctx, "worktree", "prune"); pruneErr != nil {
+		if _, pruneErr := r.NativeGit(ctx, nil, "", "worktree", "prune"); pruneErr != nil {
 			return err
 		}
-		_, err = r.output(ctx, "worktree", "add", "--detach", path, ref)
+		_, err = r.NativeGit(ctx, nil, "", "worktree", "add", "--detach", path, ref)
 		return err
 	}
 	return nil

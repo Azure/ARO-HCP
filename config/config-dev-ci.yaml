@@ -97,22 +97,22 @@ clouds:
             image:
               registry: "mcr.microsoft.com/oss/v2"
               repository: "kubernetes/kube-state-metrics"
-              digest: "sha256:4893b3f6e4d9b2d960a6afbce18ba025d47955d10d400587bf5450d5a3f9c5bc"
+              digest: sha256:077280d04bdd3b31cbdde08f17734c4dd0a23e006a6bea9787466267ad3858c3 # v2.21.0 (2026-12-10 10:45)
           prometheusOperator:
             image:
               registry: "mcr.microsoft.com/oss/v2"
               repository: "prometheus/prometheus-operator"
-              sha: "024d81f047c4b57adf38bc1ed2893ec06d468caa090ac248984e5808f37e117e"
+              sha: 57540e37e65498050afc5e3eaeaffd9e91a3502fe85643e1810e2f62312d9332 # v0.95.2 (2026-12-02 14:26)
           prometheusConfigReloader:
             image:
               registry: "mcr.microsoft.com/oss/v2"
               repository: "prometheus/prometheus-config-reloader"
-              sha: "d3787bb11a5dcce60a843d50e1b2ed6a6d79a8078884f87d07cbbb93c21f6a63"
+              sha: db505882b6d53b1f8332aaee79eb09aa6fee447376c2b9fedc9bbf9d5308ec30 # v0.96.0 (2026-12-15 11:50)
           prometheusSpec:
             image:
               registry: "mcr.microsoft.com/oss/v2"
               repository: "prometheus/prometheus"
-              sha: "70296b2f2cc69c88d070fe8b627d347bd070e084c14babbc93e91583e03eca06"
+              sha: 4fc1422e590a0ad214a59557b18d5f16ce50f655e96073612b9205b13ebee67a # v3.17.0 (2026-12-14 06:38)
         keyVault:
           name: "opstool-kv-{{ .ctx.regionShort }}"
         gateway:
@@ -174,7 +174,7 @@ clouds:
           image:
             registry: "arohcpsvcdev.azurecr.io"
             repository: "tenant-quota-collector"
-            digest: sha256:ad9958cf7581aeacaca5bf07c585dc139003b55728f3186d7ab8238c8b9fe534 # 0edfc9f98df0b57853ac5de342e14cfd5e2a7cf4 (2026-12-14 16:11)
+            digest: sha256:f41a1f317a65b8fec9e126c281a4cdbfa3aef92014603f37693481243eee57e9 # 658bd3e988a892c69109e252c9494cd0dedfa47d (2026-12-16 23:48)
           ciJobOutcomes:
             # Records the outcome of each CI job run so the alerts and logs in
             # the dev Kusto can be attributed to the run that produced them.
@@ -263,6 +263,7 @@ clouds:
             excludeJobs: ""
             # These jobs run every day (add-ons only once); tracking keeps each
             # job's latest run exported after it leaves the retention window.
+            # The ProwCITrackedJob* rules in tooling/tenant-quota/alerting.bicep hardcode these job names.
             trackedJobs: "periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-add-ons,periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-control-plane,periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-observability"
             gcsBucket: "test-platform-results-public"
           # Tenants are keyed by name. redHat0 monitors every ci.<env>

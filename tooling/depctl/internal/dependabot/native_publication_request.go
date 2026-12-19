@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
@@ -33,7 +34,15 @@ type nativePublicationRequest struct {
 }
 
 // NativePublicationRequest is an opaque, digest-verified publication request.
-type NativePublicationRequest struct{ request nativePublicationRequest }
+type NativePublicationRequest struct {
+	request nativePublicationRequest
+	digest  string
+}
+
+// MatchesVerification reports whether a trusted replay checked this exact artifact.
+func (r *NativePublicationRequest) MatchesVerification(digest string) bool {
+	return r != nil && r.digest != "" && r.digest == digest
+}
 
 // Native publication snapshots retain the envelope and file identity used to validate the request.
 type nativePublicationArtifact struct {
@@ -92,7 +101,7 @@ func nativeReadOutputEnvelope(directory int, name string) (map[string]any, unix.
 	if err != nil {
 		return nil, original, fmt.Errorf("read native output: %w", err)
 	}
-	value, err := nativeDecode(output)
+	value, err := policy.DecodeEvidence(output)
 	if err != nil {
 		return nil, original, fmt.Errorf("decode native output: %w", err)
 	}
@@ -185,7 +194,7 @@ func nativeReadPublicationArtifact(outputDirectory int, digest string) (*NativeP
 	if hex.EncodeToString(sum[:]) != digest {
 		return nil, fmt.Errorf("replacement request artifact digest mismatch")
 	}
-	value, err := nativeDecode(payload)
+	value, err := policy.DecodeEvidence(payload)
 	if err != nil {
 		return nil, fmt.Errorf("decode native request: %w", err)
 	}
@@ -229,7 +238,7 @@ func nativeReadPublicationArtifact(outputDirectory int, digest string) (*NativeP
 	if _, err := nativeValidatePublicationRequest(request); err != nil {
 		return nil, err
 	}
-	return &NativePublicationRequest{request: request}, nil
+	return &NativePublicationRequest{request: request, digest: digest}, nil
 }
 
 // Native publication file opens never follow the named entry or block on a FIFO.

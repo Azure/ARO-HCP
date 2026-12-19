@@ -34,6 +34,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/fleetapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/kubeapplierapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/coreapihelpers"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/kubeapplierapihelpers"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/kubeappliercosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listertesting/fleetlistertesting"
@@ -426,12 +427,13 @@ func newTestReadDesire(t *testing.T, resourceIDStr string, target kubeapplierapi
 // nonsensical.
 func TestDesireParentScope(t *testing.T) {
 	const (
-		sub        = "00000000-0000-0000-0000-000000000000"
-		rg         = "test-rg"
-		cluster    = "test-cluster"
-		nodePool   = "test-nodepool"
-		credReq    = "test-cred"
-		revocation = "test-rev"
+		sub          = "00000000-0000-0000-0000-000000000000"
+		rg           = "test-rg"
+		cluster      = "test-cluster"
+		nodePool     = "test-nodepool"
+		externalAuth = "test-external-auth"
+		credReq      = "test-cred"
+		revocation   = "test-rev"
 	)
 
 	t.Run("zero value errors", func(t *testing.T) {
@@ -440,19 +442,23 @@ func TestDesireParentScope(t *testing.T) {
 	})
 
 	cases := []struct {
-		name   string
-		parent DesireParent
+		name         string
+		parent       DesireParent
+		wantParentID string
 	}{
-		{name: "cluster", parent: ClusterDesireParent()},
-		{name: "nodepool", parent: NodePoolDesireParent(nodePool)},
-		{name: "credentialRequest", parent: CredentialRequestDesireParent(credReq)},
-		{name: "revocation", parent: RevocationDesireParent(revocation)},
+		{name: "cluster", parent: ClusterDesireParent(), wantParentID: coreapihelpers.ToClusterResourceIDString(sub, rg, cluster)},
+		{name: "nodepool", parent: NodePoolDesireParent(nodePool), wantParentID: coreapihelpers.ToNodePoolResourceIDString(sub, rg, cluster, nodePool)},
+		{name: "externalAuth", parent: ExternalAuthDesireParent(externalAuth), wantParentID: coreapihelpers.ToExternalAuthResourceIDString(sub, rg, cluster, externalAuth)},
+		{name: "credentialRequest", parent: CredentialRequestDesireParent(credReq), wantParentID: coreapihelpers.ToSystemAdminCredentialRequestResourceIDString(sub, rg, cluster, credReq)},
+		{name: "revocation", parent: RevocationDesireParent(revocation), wantParentID: coreapihelpers.ToSystemAdminCredentialRevocationResourceIDString(sub, rg, cluster, revocation)},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := tc.parent.desireScope(sub, rg, cluster)
+			scope, err := tc.parent.desireScope(sub, rg, cluster)
 			require.NoError(t, err, "a constructor-built DesireParent must resolve to a valid scope")
+			require.NotNil(t, scope.ResourceID(), "resolved scope must carry the parent resource ID")
+			assert.Equal(t, tc.wantParentID, strings.ToLower(scope.ResourceID().String()), "parent resource ID must match the named scope, including the child name")
 		})
 	}
 }

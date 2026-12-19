@@ -73,7 +73,7 @@ type Operation struct {
 	// BillingDocumentID retains the cluster's explicit billing link when DELETE
 	// is accepted, so completion can read its cutoff after the cluster is gone.
 	// An absent link remains absent; completion then uses the current time.
-	// Written by: Frontend DELETE Cluster
+	// Written by: Frontend DELETE Cluster, Frontend PUT Subscription (Deleted state cascade)
 	BillingDocumentID string `json:"billingDocumentId,omitempty"`
 	// Status is the current operation status, using the same set of values
 	// as the resource's provisioning state

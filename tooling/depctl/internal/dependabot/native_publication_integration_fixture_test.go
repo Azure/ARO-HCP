@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	gh "github.com/google/go-github/v69/github"
 )
@@ -217,6 +218,18 @@ func (f *nativeIntegrationFixture) serve(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		switch {
+		case r.Method == http.MethodPost && path == "issues/42/comments":
+			var input gh.IssueComment
+			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+				f.t.Error(err)
+				http.Error(w, "invalid comment", http.StatusBadRequest)
+				return
+			}
+			stamp := time.Date(2026, 1, 1, 0, 10, 0, 0, time.UTC)
+			comment := map[string]any{"id": 1001, "body": input.GetBody(), "user": map[string]any{"login": nativePublicationRobot}, "created_at": stamp, "updated_at": stamp}
+			f.comments[42] = append(f.comments[42], comment)
+			f.overrides["issues/comments/1001"] = comment
+			f.respond(w, comment)
 		case r.Method == http.MethodPost && path == "labels":
 			if f.remoteGit("for-each-ref", "--format=%(refname)", "refs/heads/native-dependabot-") != "" {
 				f.t.Error("label created after branch publication")
@@ -290,6 +303,17 @@ func (f *nativeIntegrationFixture) serve(w http.ResponseWriter, r *http.Request)
 			numbers = append(numbers, number)
 		}
 		sort.Ints(numbers)
+		if head := r.URL.Query().Get("head"); path == "pulls" && head != "" {
+			ref := strings.TrimPrefix(head, "owner:")
+			for _, number := range numbers {
+				pull := f.detail(number)
+				if pull["head"].(map[string]any)["ref"] == ref {
+					rows = append(rows, pull)
+				}
+			}
+			f.respond(w, rows)
+			return
+		}
 		for _, number := range numbers {
 			pull := f.detail(number)
 			if path == "pulls" {

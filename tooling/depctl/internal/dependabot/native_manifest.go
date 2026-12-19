@@ -22,6 +22,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/actions"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 )
 
 // Native versions retain the structural occurrence key and package identity.
@@ -62,7 +65,6 @@ func nativeLockPath(filename string) bool {
 
 var nativeGoEntry = regexp.MustCompile(`^(?:require\s+)?([A-Za-z0-9._~+/-]+)\s+(v[0-9][A-Za-z0-9.+_-]*)$`)
 var nativeGoBlock = regexp.MustCompile(`^(require|replace|exclude|retract|godebug)\s*\($`)
-var nativeActionLine = regexp.MustCompile(`^(\s*(?:-\s*)?uses:\s*['"]?)([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@([A-Za-z0-9_.-]+)(['"]?\s*(?:#.*)?)$`)
 var nativeGoRequireBlock = regexp.MustCompile(`^require\s*\($`)
 var nativeGoMaskedEntry = regexp.MustCompile(`^(?:require\s+)?[A-Za-z0-9._~+/-]+\s+v[0-9][A-Za-z0-9.+_-]*(?:\s*//.*)?$`)
 var nativeCompilerHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -82,28 +84,12 @@ func nativeManifestVersions(filename, text string) (nativeVersionSet, error) {
 	switch nativeEcosystem(filename) {
 	case "go":
 		return nativeGoVersions(text)
-	case "actions":
-		result := nativeVersionSet{}
-		for index, line := range nativeLines(text) {
-			match := nativeActionLine.FindStringSubmatch(line)
-			if match == nil {
-				continue
-			}
-			key := []any{index, match[2]}
-			result[nativeKey(key)] = nativeVersion{
-				Key:     key,
-				Package: match[2],
-				Version: match[3],
-				Direct:  true,
-			}
-		}
-		return result, nil
 	case "npm":
-		value, err := nativeDecode([]byte(text))
+		value, err := policy.DecodeEvidence([]byte(text))
 		if err != nil {
 			return nil, err
 		}
-		document, err := nativeObject(value)
+		document, err := policy.EvidenceObject(value)
 		if err != nil {
 			return nil, err
 		}
@@ -333,11 +319,11 @@ func nativeGoMask(text string) ([]string, error) {
 
 // Native npm masks replace changed leaves, retaining all non-dependency fields.
 func nativeMaskNPM(text string, changed []nativeVersion) (any, error) {
-	value, err := nativeDecode([]byte(text))
+	value, err := policy.DecodeEvidence([]byte(text))
 	if err != nil {
 		return nil, err
 	}
-	document, err := nativeObject(value)
+	document, err := policy.EvidenceObject(value)
 	if err != nil {
 		return nil, err
 	}
@@ -357,7 +343,13 @@ func nativeMaskNPM(text string, changed []nativeVersion) (any, error) {
 }
 
 // Native changes validate manifest-only edits and record dependency transitions.
+//
+// Agentic tag pins are accepted only for callers that prove compiled consumer
+// coverage for every changed source; the publisher tree keeps the commit rule.
 func nativeChanges(ctx context.Context, read NativeReadFunc, filename, before, after string) ([]map[string]any, error) {
+	if nativeEcosystem(filename) == "actions" {
+		return actions.Changes(ctx, read, filename, before, after, false)
+	}
 	old, err := nativeManifestVersions(filename, before)
 	if err != nil {
 		return nil, err
@@ -438,138 +430,6 @@ func nativeChanges(ctx context.Context, read NativeReadFunc, filename, before, a
 		if !reflect.DeepEqual(left, right) {
 			return nil, nativeReject("non-dependency npm manifest change")
 		}
-	case ecosystem == "actions":
-		if err := nativeActionChanges(ctx, read, filename, before, after, ordered, old, current); err != nil {
-			return nil, err
-		}
 	}
 	return result, nil
-}
-
-// Native action changes permit immutable pins and descriptive version comments only.
-func nativeActionChanges(ctx context.Context, read NativeReadFunc, filename, before, after string, ordered []string, old, current nativeVersionSet) error {
-	left, right := nativeLines(before), nativeLines(after)
-	if len(left) != len(right) {
-		return nativeReject("action source layout changed")
-	}
-	for _, key := range ordered {
-		previous, next := old[key], current[key]
-		if !nativeSHA.MatchString(next.Version) {
-			return nativeReject("Actions targets must be full immutable SHAs")
-		}
-		index := next.Key.([]any)[0].(int)
-		left[index] = strings.Replace(left[index], "@"+previous.Version, "@<PIN>", 1)
-		right[index] = strings.Replace(right[index], "@"+next.Version, "@<PIN>", 1)
-		left[index] = strings.TrimRight(strings.SplitN(left[index], "#", 2)[0], " \t")
-		right[index] = strings.TrimRight(strings.SplitN(right[index], "#", 2)[0], " \t")
-	}
-	if strings.HasSuffix(filename, ".lock.yml") {
-		if err := nativeCompilerHeaders(ctx, read, left, right, current); err != nil {
-			return err
-		}
-	}
-	if !reflect.DeepEqual(left, right) {
-		return nativeReject("non-pin Actions source change")
-	}
-	return nil
-}
-
-// Native compiler headers permit only hashes and official intended action descriptions.
-func nativeCompilerHeaders(ctx context.Context, read NativeReadFunc, leftLines, rightLines []string, pins nativeVersionSet) error {
-	for _, prefix := range []string{"# gh-aw-metadata: ", "# gh-aw-manifest: "} {
-		leftIndexes, rightIndexes := []int{}, []int{}
-		for index := range leftLines {
-			if strings.HasPrefix(leftLines[index], prefix) {
-				leftIndexes = append(leftIndexes, index)
-			}
-			if strings.HasPrefix(rightLines[index], prefix) {
-				rightIndexes = append(rightIndexes, index)
-			}
-		}
-		if len(leftIndexes) > 1 || !reflect.DeepEqual(leftIndexes, rightIndexes) {
-			return nativeReject("compiler header layout changed")
-		}
-		for _, index := range leftIndexes {
-			leftValue, err := nativeDecode([]byte(strings.TrimPrefix(leftLines[index], prefix)))
-			if err != nil {
-				return err
-			}
-			rightValue, err := nativeDecode([]byte(strings.TrimPrefix(rightLines[index], prefix)))
-			if err != nil {
-				return err
-			}
-			left, err := nativeObject(leftValue)
-			if err != nil {
-				return err
-			}
-			right, err := nativeObject(rightValue)
-			if err != nil {
-				return err
-			}
-			if prefix == "# gh-aw-metadata: " {
-				for _, key := range []string{"frontmatter_hash", "body_hash"} {
-					for _, document := range []map[string]any{left, right} {
-						hash, ok := document[key].(string)
-						if !ok || !nativeCompilerHash.MatchString(hash) {
-							return nativeReject("invalid compiler source hash")
-						}
-						document[key] = "<HASH>"
-					}
-				}
-			} else if err := nativeCompilerActions(ctx, read, left, right, pins); err != nil {
-				return err
-			}
-			if !reflect.DeepEqual(left, right) {
-				return nativeReject("compiler metadata changes executable provenance or secrets")
-			}
-			leftLines[index] = prefix + "<VALIDATED>"
-			rightLines[index] = leftLines[index]
-		}
-	}
-	return nil
-}
-
-// Native compiler action inventories may describe only the intended official pins.
-func nativeCompilerActions(ctx context.Context, read NativeReadFunc, left, right map[string]any, pins nativeVersionSet) error {
-	previous, previousOK := left["actions"].([]any)
-	current, currentOK := right["actions"].([]any)
-	if !previousOK || !currentOK || len(previous) != len(current) {
-		return nativeReject("compiler action inventory changed")
-	}
-	for index := range previous {
-		before, err := nativeObject(previous[index])
-		if err != nil {
-			return err
-		}
-		after, err := nativeObject(current[index])
-		if err != nil {
-			return err
-		}
-		if !reflect.DeepEqual(before["repo"], after["repo"]) {
-			return nativeReject("compiler action identity changed")
-		}
-		if reflect.DeepEqual(before, after) {
-			continue
-		}
-		repository, repoOK := after["repo"].(string)
-		sha, shaOK := after["sha"].(string)
-		version, versionOK := after["version"].(string)
-		if !repoOK || !shaOK || !versionOK || len(before) != 3 || len(after) != 3 ||
-			before["sha"] == nil || before["version"] == nil {
-			return nativeReject("unrelated compiler manifest pin")
-		}
-		allowed := false
-		for _, pin := range pins {
-			allowed = allowed || pin.Package == repository && pin.Version == sha
-		}
-		if !allowed {
-			return nativeReject("unrelated compiler manifest pin")
-		}
-		if err := NativeVerifyOfficialRelease(ctx, read, nativeUpgradeFamily("actions", repository), version, sha); err != nil {
-			return err
-		}
-		before["sha"] = sha
-		before["version"] = version
-	}
-	return nil
 }

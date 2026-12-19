@@ -261,7 +261,13 @@ resourceGroups:
       configRef: global.keyVault.name
     # secrets removed from data/encryptedsecrets.yaml whose vault copies housekeeping deletes (comma-separated, no spaces)
     - name: RETIRED_KEY_VAULT_SECRETS
-      value: quay-io-bearer
+      value: quay-io-bearer,acm-d-username,acm-d-password
+    # cache rules removed from global-acr.bicep whose ACR resources housekeeping deletes (comma-separated, no spaces);
+    # the credential sets' orphaned Key Vault role assignments are removed by the cleanup-sweeper shared-leftovers workflow
+    - name: RETIRED_ACR_CACHE_RULES
+      value: acm-d-multicluster-engine,governance-policy-propagator-acm-216
+    - name: SVC_ACR_NAME
+      configRef: acr.svc.name
     - name: JOB_NAME_PREFIX
       configRef: imageSync.ocMirror.jobNamePrefix
     shellIdentity:

@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 )
 
 var nativeOverrideSelector = regexp.MustCompile(`^(@[^/]+/[^@]+|[^@]+)(?:@(.+))?$`)
@@ -34,7 +36,7 @@ func nativeRowsValue(value any) ([]map[string]any, error) {
 	}
 	rows := make([]map[string]any, 0, len(values))
 	for _, value := range values {
-		row, err := nativeObject(value)
+		row, err := policy.EvidenceObject(value)
 		if err != nil {
 			return nil, err
 		}
