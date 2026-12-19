@@ -32,7 +32,9 @@ func NewEntityGroupsCommand() (*cobra.Command, error) {
 		Long: `Discovers all Kusto clusters with the configured discovery tag (aroHCPPurpose by default) via Azure Resource Graph,
 builds cross-cluster entity group KQL, and executes it on every discovered cluster. When --env-tag-value is set, discovery is
 scoped to that environment so the KQL runs only on the matching clusters, giving each environment an isolated entity group.
-This enables federated queries across all regional Kusto clusters.
+A cluster that does not have an entity group's database yet is skipped for that group, so a new database can be rolled out
+region by region; the sync fails if no cluster has the database. This enables federated queries across all regional Kusto
+clusters.
 
 Entity groups are specified as name:database pairs:
   --entity-group HCPServiceLogsEG:ServiceLogs

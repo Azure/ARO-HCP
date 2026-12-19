@@ -25,6 +25,7 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/spf13/cobra"
 
+	"github.com/Azure/ARO-Tools/tools/kustoctl/cmd/cleanpermissions"
 	"github.com/Azure/ARO-Tools/tools/kustoctl/cmd/entitygroups"
 
 	"github.com/Azure/ARO-HCP/tooling/kustoctl/cmd/validate"
@@ -72,6 +73,13 @@ Kusto-related operational tasks.`,
 		os.Exit(1)
 	}
 	cmd.AddCommand(entityGroupsCmd)
+
+	cleanPermissionsCmd, err := cleanpermissions.NewCleanPermissionsCommand()
+	if err != nil {
+		logger.Error(err, "failed to create clean-permissions command")
+		os.Exit(1)
+	}
+	cmd.AddCommand(cleanPermissionsCmd)
 
 	cmd.SetHelpCommand(&cobra.Command{Hidden: true})
 

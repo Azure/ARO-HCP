@@ -3,7 +3,7 @@ module github.com/Azure/ARO-HCP/tooling/kustoctl
 go 1.26.10
 
 require (
-	github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261208122720-0ede7e9dcbe5
+	github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261218200341-6dc87b5dcbe3
 	github.com/Azure/azure-kusto-go/azkustodata v1.2.3
 	github.com/dusted-go/logging v1.3.0
 	github.com/go-logr/logr v1.4.4
@@ -12,10 +12,12 @@ require (
 )
 
 require (
-	github.com/Azure/ARO-Tools/tools/cmdutils v0.0.0-20261208122720-0ede7e9dcbe5 // indirect
+	github.com/Azure/ARO-Tools/tools/cmdutils v0.0.0-20261218200341-6dc87b5dcbe3 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.23.3 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/internal v1.13.0 // indirect
+	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/internal/v3 v3.2.0 // indirect
+	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/kusto/armkusto/v2 v2.3.0 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resourcegraph/armresourcegraph v0.10.0 // indirect
 	github.com/AzureAD/microsoft-authentication-library-for-go v1.10.1 // indirect
 	github.com/golang-jwt/jwt/v5 v5.3.1 // indirect

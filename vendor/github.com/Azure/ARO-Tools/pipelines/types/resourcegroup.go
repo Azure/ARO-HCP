@@ -159,6 +159,8 @@ func (s *Steps) UnmarshalJSON(data []byte) error {
 			step = &KustoEntityGroupsStep{}
 		case StepActionKustoScriptCleanup:
 			step = &KustoScriptCleanupStep{}
+		case StepActionKustoCleanPermissions:
+			step = &KustoCleanPermissionsStep{}
 		case StepActionIstioUpgrade:
 			step = &IstioUpgradeStep{}
 		default:

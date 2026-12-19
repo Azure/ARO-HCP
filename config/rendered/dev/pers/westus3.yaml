@@ -592,6 +592,7 @@ kusto:
   allAroHcpLogsDatabase: AllAroHcpLogs
   autoScaleMax: 10
   autoScaleMin: 2
+  cleanPermissionsExecute: false
   costReporting:
     identityName: kusto-cost-reporter
   enableAutoScale: true

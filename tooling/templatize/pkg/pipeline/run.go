@@ -1218,6 +1218,11 @@ func RunStep(id graph.Identifier, s types.Step, ctx context.Context, executionTa
 			return nil, nil, fmt.Errorf("error running Kusto Script Cleanup Step: %w", err)
 		}
 		return nil, nil, nil
+	case *types.KustoCleanPermissionsStep:
+		if err := runKustoCleanPermissionsStep(step, ctx, executionTarget, options); err != nil {
+			return nil, nil, fmt.Errorf("error running Kusto Clean Permissions Step: %w", err)
+		}
+		return nil, nil, nil
 	case *types.ARMStep:
 		a, err := newArmClient(executionTarget.GetSubscriptionID(), executionTarget.GetRegion(), options.BicepClient)
 		if err != nil {

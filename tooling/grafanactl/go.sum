@@ -1,9 +1,9 @@
-github.com/Azure/ARO-Tools/testutil v0.0.0-20261208122720-0ede7e9dcbe5 h1:1/a9CFDpwkj5PgEJ+KKhoALqqyP03Iz7f+y6IwxPHBw=
-github.com/Azure/ARO-Tools/testutil v0.0.0-20261208122720-0ede7e9dcbe5/go.mod h1:3V54ocLMfucVYAQaEsmnctLTIZZrlcJYqJ1kIpWGvgI=
-github.com/Azure/ARO-Tools/tools/cmdutils v0.0.0-20261208122720-0ede7e9dcbe5 h1:ZfsRxf7RsCIfRQtCWVofvlX3wjCzVF0ONBFCQTOZwOk=
-github.com/Azure/ARO-Tools/tools/cmdutils v0.0.0-20261208122720-0ede7e9dcbe5/go.mod h1:0sAsLmwMYWCYtSU2sVMUsp4nWZq7ZDXxwZl5u74aj74=
-github.com/Azure/ARO-Tools/tools/grafanactl v0.0.0-20261208122720-0ede7e9dcbe5 h1:QT6+K4ZUcN649plW6jDCZBF17gfVxF356nfO3O5tvgs=
-github.com/Azure/ARO-Tools/tools/grafanactl v0.0.0-20261208122720-0ede7e9dcbe5/go.mod h1:UIkeuBd553++TX5b1miwLA+pgHrWX0rXqlvWUsRaAWg=
+github.com/Azure/ARO-Tools/testutil v0.0.0-20261218200341-6dc87b5dcbe3 h1:dgLJnN6GCfcPrsIZ8EvhRZf3a14a8tAEymMOhMnF5wE=
+github.com/Azure/ARO-Tools/testutil v0.0.0-20261218200341-6dc87b5dcbe3/go.mod h1:3V54ocLMfucVYAQaEsmnctLTIZZrlcJYqJ1kIpWGvgI=
+github.com/Azure/ARO-Tools/tools/cmdutils v0.0.0-20261218200341-6dc87b5dcbe3 h1:nZjsL4u1QgIYFbgJhOU/87EgFjMNTwQCbteJ2H3SngI=
+github.com/Azure/ARO-Tools/tools/cmdutils v0.0.0-20261218200341-6dc87b5dcbe3/go.mod h1:0sAsLmwMYWCYtSU2sVMUsp4nWZq7ZDXxwZl5u74aj74=
+github.com/Azure/ARO-Tools/tools/grafanactl v0.0.0-20261218200341-6dc87b5dcbe3 h1:5xFT+5HamUY+jmBsjVEm8wWfz8EyCUEwJcl0e+qc74M=
+github.com/Azure/ARO-Tools/tools/grafanactl v0.0.0-20261218200341-6dc87b5dcbe3/go.mod h1:ujzPXwVhj0FFYs+gMhIjIMvYzLTpbqusL2hY40l/vpM=
 github.com/Azure/azure-sdk-for-go/sdk/azcore v1.23.3 h1:qgnWTiWs1G7AqcKZegFvkJD1bmXJcaDU3uC0ELSgZ5U=
 github.com/Azure/azure-sdk-for-go/sdk/azcore v1.23.3/go.mod h1:XtxD48QPInqoj+GMlcRlXHEYsoOxFnP6w2JgIZ9rDS4=
 github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0 h1:w3gDUJlJ0BfBsHH02DCBDwbkmMSXJqBj6nBOCo9iocY=
