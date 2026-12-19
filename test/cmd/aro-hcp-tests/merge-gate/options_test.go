@@ -303,6 +303,87 @@ func testOptions(gateURL string, retries int) *Options {
 	return &Options{completedOptions: &completedOptions{validatedOptions: validated.validatedOptions, client: testClient()}}
 }
 
+// TestQueryHonorsRetryAfter locks in the fix for Chai's reports on #8682:
+// Retry-After must drive the actual wait between requests, and a transient
+// failure that is followed by a non-retryable response must surface the
+// non-retryable error, not the transient one.
+func TestQueryHonorsRetryAfter(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch calls.Add(1) {
+		case 1:
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+		case 2:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{"merge":true,"reason":"clean"}`)
+		}
+	}))
+	defer server.Close()
+
+	// Shrink every computed delay so the test only waits for the server's hint.
+	base, factor, jitter, cap := retryBaseDelay, retryFactor, retryJitter, retryCap
+	retryBaseDelay, retryFactor, retryJitter, retryCap = time.Millisecond, 1, 0, time.Millisecond
+	t.Cleanup(func() { retryBaseDelay, retryFactor, retryJitter, retryCap = base, factor, jitter, cap })
+
+	start := time.Now()
+	v, err := queryForTest(t, server.URL, 1)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !v.Merge {
+		t.Fatal("expected merge verdict on the second attempt")
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("expected 2 requests, got %d", got)
+	}
+	if elapsed < 500*time.Millisecond {
+		t.Fatalf("expected to honor Retry-After=1, but elapsed %s", elapsed)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("expected to wait only ~1s for the hint, but elapsed %s", elapsed)
+	}
+}
+
+// TestQueryReturnsNonRetryableErrorWhenTransientPrecedesIt pins the ordering
+// bug Chai flagged: 429 then 403 must report the 403, not the 429.
+func TestQueryReturnsNonRetryableErrorWhenTransientPrecedesIt(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch calls.Add(1) {
+		case 1:
+			w.WriteHeader(http.StatusTooManyRequests)
+		default:
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	defer server.Close()
+
+	base, factor, jitter, cap := retryBaseDelay, retryFactor, retryJitter, retryCap
+	retryBaseDelay, retryFactor, retryJitter, retryCap = time.Millisecond, 1, 0, time.Millisecond
+	t.Cleanup(func() { retryBaseDelay, retryFactor, retryJitter, retryCap = base, factor, jitter, cap })
+
+	_, err := queryForTest(t, server.URL, 3)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), "temporarily unavailable") {
+		t.Fatalf("reported the transient 429 instead of the terminal 403: %q", err)
+	}
+	if !strings.Contains(err.Error(), "unexpected status 403") {
+		t.Fatalf("expected the 403 status in the error, got %q", err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("expected 2 requests, got %d", got)
+	}
+}
+
+func queryForTest(t *testing.T, gateURL string, retries int) (verdict, error) {
+	t.Helper()
+	return testOptions(gateURL, retries).query(context.Background(), logr.Discard())
+}
+
 func runGate(t *testing.T, gateURL string, retries int) (verdict, error) {
 	t.Helper()
 	shrinkTestDelay(t)

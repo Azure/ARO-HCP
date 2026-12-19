@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"os"
@@ -34,8 +35,6 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
-
-	"k8s.io/apimachinery/pkg/util/wait"
 )
 
 const mergeGatePath = "/api/merge-gate"
@@ -260,45 +259,35 @@ See %s
 // backoff and jitter. Network failures, rate limits and 5xx responses are
 // retryable. A Retry-After hint takes precedence over the computed delay.
 func (o *Options) query(ctx context.Context, logger logr.Logger) (verdict, error) {
-	backoff := wait.Backoff{
-		Duration: retryBaseDelay,
-		Factor:   retryFactor,
-		Jitter:   retryJitter,
-		Cap:      retryCap,
-		Steps:    o.Retries + 1,
-	}
-
-	var (
-		v       verdict
-		lastErr error
-	)
+	steps := max(o.Retries+1, 1)
+	delay := retryBaseDelay
 	attempt := 0
-	err := wait.ExponentialBackoffWithContext(ctx, backoff, func(ctx context.Context) (bool, error) {
+	for {
 		attempt++
-		got, hint, attemptErr := o.attempt(ctx)
-		if attemptErr == nil {
-			v = got
-			return true, nil
+		v, hint, err := o.attempt(ctx)
+		if err == nil {
+			return v, nil
 		}
 		if !hint.retryable {
-			return false, attemptErr
+			return verdict{}, err
 		}
-		lastErr = attemptErr
-		logger.Error(attemptErr, "Transient merge-gate failure; will retry.", "attempt", attempt, "retryAfter", hint.after)
+		if attempt >= steps {
+			return verdict{}, fmt.Errorf("merge gate could not be checked after %d attempts: %w", attempt, err)
+		}
+		wait := delay
 		if hint.after > 0 {
-			backoff.Duration = hint.after
+			wait = hint.after
 		}
-		return false, nil
-	})
-	if err != nil {
-		// On retry exhaustion the last transient failure is more actionable
-		// than the timeout wait returns.
-		if lastErr != nil {
-			return verdict{}, lastErr
+		logger.Error(err, "Transient merge-gate failure; will retry.", "attempt", attempt, "delay", wait)
+		delay = min(time.Duration(float64(delay)*retryFactor*(1+retryJitter*(2*rand.Float64()-1))), retryCap)
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return verdict{}, fmt.Errorf("merge gate retry aborted after %d attempts: %w (last: %w)", attempt, ctx.Err(), err)
+		case <-timer.C:
 		}
-		return verdict{}, err
 	}
-	return v, nil
 }
 
 // retryHint carries the classification computed by attempt.
