@@ -314,20 +314,42 @@ func actionsValidate(ctx context.Context, read ReadFunc, candidate *workspace.Ca
 			return err
 		}
 	}
+	sourcePins := map[string]map[string]int{}
 	for _, name := range changed {
-		if err := actionsSameRelease(reader, name, family, latest); err != nil {
+		if !strings.HasSuffix(name, ".md") {
+			continue
+		}
+		text, err := reader(name)
+		if err != nil {
+			return err
+		}
+		counts := map[string]int{}
+		for _, pin := range actionPinsInText(name, text) {
+			if pin.Family == family {
+				counts[pin.Package]++
+			}
+		}
+		sourcePins[Stem(name)+".lock.yml"] = counts
+	}
+	for _, name := range changed {
+		if err := actionsSameRelease(reader, name, family, latest, sourcePins[name]); err != nil {
 			return err
 		}
 	}
 	return VerifyOfficialRelease(ctx, read, family, latest.Tag, latest.SHA)
 }
 
-// Action consumers must move every member of the family to the selected release.
-func actionsSameRelease(reader func(string) (string, error), name, family string, latest actionRelease) error {
+// Action consumers must move every source-backed member of the family to the
+// selected release. A compiled consumer may lag on a package only by its
+// compiler-injected surplus: pins beyond the count its live source carries,
+// which the compiler owns until a newer compiler release replaces them.
+func actionsSameRelease(reader func(string) (string, error), name, family string, latest actionRelease, sourceCounts map[string]int) error {
 	text, err := reader(name)
 	if err != nil {
 		return err
 	}
+	compiled := strings.HasSuffix(name, ".lock.yml")
+	lagging := map[string]int{}
 	for _, pin := range actionPinsInText(name, text) {
 		if pin.Family != family {
 			continue
@@ -335,7 +357,21 @@ func actionsSameRelease(reader func(string) (string, error), name, family string
 		if pin.Pin == latest.SHA || pin.Pin == latest.Tag {
 			continue
 		}
-		return policy.RejectEvidence("consumer keeps another member of the family on a different release: " + name)
+		if !compiled {
+			return policy.RejectEvidence("consumer keeps another member of the family on a different release: " + name)
+		}
+		lagging[pin.Package]++
+	}
+	for pkg, count := range lagging {
+		total := 0
+		for _, pin := range actionPinsInText(name, text) {
+			if pin.Package == pkg {
+				total++
+			}
+		}
+		if count > total-sourceCounts[pkg] {
+			return policy.RejectEvidence("consumer keeps another member of the family on a different release: " + name)
+		}
 	}
 	return nil
 }
