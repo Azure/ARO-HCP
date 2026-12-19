@@ -1039,21 +1039,6 @@ sessiongate:
         memory: 512Mi
     serviceAccountName: sessiongate
   managedIdentityName: sessiongate
-stgGlobalV2:
-  acrOcpName: empty-sentinel
-  acrSvcName: empty-sentinel
-  billingKustoName: empty-sentinel
-  billingKustoSku: empty-sentinel
-  cxParentZoneName: empty-sentinel
-  frontDoorKeyVaultName: empty-sentinel
-  frontDoorName: empty-sentinel
-  genevaKeyVaultName: empty-sentinel
-  globalKeyVaultName: empty-sentinel
-  grafanaName: empty-sentinel
-  grafanaRoles: ""
-  kustoName: empty-sentinel
-  oidcStorageAccountName: empty-sentinel
-  svcParentZoneName: empty-sentinel
 svc:
   aks:
     additionalIngressRules: ""
