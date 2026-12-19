@@ -224,7 +224,7 @@ defaults:
     image:
       registry: mcr.microsoft.com
       repository: aks/command/runtime
-      digest: sha256:72460703f197cfad623e59669fab1d6b0b3812f557236780ce54d21b3725715e # master.261202.4 (2026-12-02 00:00)
+      digest: sha256:ac492ad45edbfe5d1134c774984049ab746d081f3f368ad19ecbb6c763240bc0 # master.261217.4 (2026-12-17 00:00)
   # First-party kubectl/bash toolbox image replacing aks/command/runtime (AROSLSRE-2528)
   toolbox:
     image:
@@ -372,7 +372,7 @@ defaults:
     providerImage:
       registry: mcr.microsoft.com
       repository: oss/v2/azure/secrets-store/provider-azure
-      digest: sha256:cff25ef2f880f4fc4bde881498930e23200fdac998969819b2cad36105f3229d # v1.8.2 (2026-12-15 14:37)
+      digest: sha256:2c603bd54c7046bf9ee4c6562873c5b481f8b82cd8c0031a6f78f3519d54691c # v1.8.2 (2026-12-18 12:40)
     k8s:
       namespace: secret-sync-controller
       serviceAccountName: secrets-store-sync-controller-manager
@@ -637,7 +637,7 @@ defaults:
     server:
       registry: registry.stage.redhat.io
       repository: oadp/oadp-velero-rhel9
-      digest: sha256:135a1e04df6d6b93af48463ceba344388a2f04832e7381c974c91911c6aa0406 # 1.6.3 (2026-12-16 18:23)
+      digest: sha256:76ad1fdd89f573ad9b76043ac46725e082f0cca7f59c34701db01acfcaf17456 # 1.6.3 (2026-12-17 05:30)
     azurePlugin:
       registry: registry.stage.redhat.io
       repository: oadp/oadp-velero-plugin-for-microsoft-azure-rhel9
