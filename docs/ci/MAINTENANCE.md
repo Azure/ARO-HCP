@@ -33,6 +33,7 @@ The CI docs explain how the system fits together and how to operate it. They are
 | `operations.md` | Inspecting runs, observability artifacts, changing CI configuration, troubleshooting | the way maintainers work with CI changes |
 | `dev-ci-topology.md`, `opstool.md`, `dev-ci-monitoring.md`, `amw-platform-observability.md` | The standalone `dev-ci` rollout, its AKS platform, its alerts and the AMW report | service groups, ownership, alerts or the report change |
 | `system-pool-only.md` | The single-node-pool mode for CI service clusters | the mode or its schema rules change |
+| `taxonomy-reporting.md`, `taxonomy-auto-routing.md` | Where taxonomy classifications are stored and reported, the certainty and breakdown definitions, and how failure patterns become tickets that reach component teams | the classification table, the taxonomy functions, the report surfaces, the triage candidate function, the triage rules file or the triage task change |
 | `periodic-analysis-instructions.md` | Instructions read by the scheduled digest agent | the periodic job set or the digest process changes; keep the path stable |
 
 `operations.md` keeps the only job inventory, a small appendix. Do not reintroduce large per-job tables, schedule dumps or job-name lists in other pages, and do not recreate the old `prow.md` catalog.
