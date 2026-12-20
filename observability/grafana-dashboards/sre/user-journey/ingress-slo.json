@@ -26,7 +26,7 @@
       "id": 1,
       "options": {
         "code": { "language": "plaintext", "showLineNumbers": false, "showMiniMap": false },
-        "content": "### Ingress SLO Dashboard\n\nFleet-wide, per-region view of the Ingress user journey's synthetic canary SLIs. Pick a region's `Managed_Prometheus_hcps-*` datasource above; each region is a separate Prometheus instance.\n\n| SLI | Source | SLO |\n|-----|--------|-----|\n| **Availability** | `errors:ingress_canary:succeeded_Xm` / `total_Xm` (fleet-summed across HCPs) | ≥ 99.5% |\n| **Latency (published baseline)** | `latency:ingress_canary:ratio` (`le=\"200.0\"`, #6516/ARO-22170) | ≥ 99.5% of checks ≤ 200ms |\n| **Latency (percentiles)** | raw `histogram_quantile` over `ingress_canary_check_duration_bucket` | informational, no SLO target |\n\n**Errors, Traffic, and Saturation** (the ADR's other two baseline metrics) are not covered yet: this journey has no router/haproxy traffic or resource-utilization metrics wired into Managed Prometheus today, only the synthetic canary probe. Tracked as a follow-up under [ARO-22171](https://redhat.atlassian.net/browse/ARO-22171).\n\nAlerting (burn-rate MWMBR on availability, canary-absence liveness) lives in [ARO-25969](https://redhat.atlassian.net/browse/ARO-25969) / `observability/alerts/ingress-availability-slo-prometheusRule.yaml`. Latency alerting was tried and dropped (unactionable IcM, every TSG path ends in customer contact or escalation) -- the 200ms baseline stays here for dashboards only.\n\n**Runbook:** `aka.ms/arohcp-runbook-ingress`",
+        "content": "### Ingress SLO Dashboard\n\nFleet-wide, per-region view of the Ingress user journey's synthetic canary SLIs. Pick a region's `Managed_Prometheus_hcps-*` datasource above; each region is a separate Prometheus instance.\n\n| SLI | Source | SLO |\n|-----|--------|-----|\n| **Availability** | `errors:ingress_canary:succeeded_Xm` / `total_Xm` (fleet-summed across HCPs) | ≥ 99.5% |\n| **Latency (published baseline)** | `latency:ingress_canary:ratio` (`le=\"200.0\"`, #6516/ARO-22170) | ≥ 99.5% of checks ≤ 200ms |\n| **Latency (percentiles)** | raw `histogram_quantile` over `ingress_canary_check_duration_bucket` | informational, no SLO target |\n\n**Errors, Traffic, and Saturation** (the ADR's other two baseline metrics) are not covered yet: this journey has no router/haproxy traffic or resource-utilization metrics wired into Managed Prometheus today, only the synthetic canary probe. Tracked as a follow-up under [ARO-22171](https://redhat.atlassian.net/browse/ARO-22171).\n\nAlerting (burn-rate MWMBR on availability, canary-absence liveness) lives in [ARO-25969](https://redhat.atlassian.net/browse/ARO-25969) / `observability/alerts/ingress-availability-slo-prometheusRule.yaml`. Latency alerting was tried and dropped: no path through it ends in an SRE-actionable remediation step, so paging on it would add noise with nothing to do about it -- the 200ms baseline stays here for dashboards only.\n\n**Runbook:** [aka.ms/arohcp-runbook-ingress](https://aka.ms/arohcp-runbook-ingress)",
         "mode": "markdown"
       },
       "pluginVersion": "11.6.9",
@@ -75,7 +75,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "$datasource" },
           "editorMode": "code",
-          "expr": "(\n  sum(\n    errors:ingress_canary:succeeded_5m\n    * on (_id) group_left()\n    hostedClusterAPI_kubeapiserver_available:live\n  )\n  /\n  sum(\n    errors:ingress_canary:total_5m\n    * on (_id) group_left()\n    hostedClusterAPI_kubeapiserver_available:live\n  )\n) * 100",
+          "expr": "(\n  sum(\n    errors:ingress_canary:succeeded_5m\n    and on (_id)\n    hostedClusterAPI_kubeapiserver_available:live\n  )\n  /\n  sum(\n    errors:ingress_canary:total_5m\n    and on (_id)\n    hostedClusterAPI_kubeapiserver_available:live\n  )\n) * 100",
           "instant": true,
           "legendFormat": "Availability %",
           "refId": "A"
@@ -118,7 +118,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "$datasource" },
           "editorMode": "code",
-          "expr": "(\n  sum(\n    errors:ingress_canary:succeeded_3d\n    * on (_id) group_left()\n    hostedClusterAPI_kubeapiserver_available:live\n  )\n  /\n  sum(\n    errors:ingress_canary:total_3d\n    * on (_id) group_left()\n    hostedClusterAPI_kubeapiserver_available:live\n  )\n) * 100",
+          "expr": "(\n  sum(\n    errors:ingress_canary:succeeded_3d\n    and on (_id)\n    hostedClusterAPI_kubeapiserver_available:live\n  )\n  /\n  sum(\n    errors:ingress_canary:total_3d\n    and on (_id)\n    hostedClusterAPI_kubeapiserver_available:live\n  )\n) * 100",
           "instant": true,
           "legendFormat": "Availability 3d %",
           "refId": "A"
@@ -202,7 +202,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "$datasource" },
           "editorMode": "code",
-          "expr": "clamp_min((\n  (\n    sum(\n      errors:ingress_canary:succeeded_3d\n      * on (_id) group_left()\n      hostedClusterAPI_kubeapiserver_available:live\n    )\n    /\n    sum(\n      errors:ingress_canary:total_3d\n      * on (_id) group_left()\n      hostedClusterAPI_kubeapiserver_available:live\n    )\n  )\n  - 0.995\n) / (1 - 0.995) * 100, 0)",
+          "expr": "clamp_min((\n  (\n    sum(\n      errors:ingress_canary:succeeded_3d\n      and on (_id)\n      hostedClusterAPI_kubeapiserver_available:live\n    )\n    /\n    sum(\n      errors:ingress_canary:total_3d\n      and on (_id)\n      hostedClusterAPI_kubeapiserver_available:live\n    )\n  )\n  - 0.995\n) / (1 - 0.995) * 100, 0)",
           "instant": true,
           "legendFormat": "Budget remaining %",
           "refId": "A"
@@ -227,7 +227,7 @@
           },
           "decimals": 3,
           "max": 100,
-          "min": 95,
+          "min": 0,
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -250,7 +250,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "$datasource" },
           "editorMode": "code",
-          "expr": "(\n  sum(\n    errors:ingress_canary:succeeded_1h\n    * on (_id) group_left()\n    hostedClusterAPI_kubeapiserver_available:live\n  )\n  /\n  sum(\n    errors:ingress_canary:total_1h\n    * on (_id) group_left()\n    hostedClusterAPI_kubeapiserver_available:live\n  )\n) * 100",
+          "expr": "(\n  sum(\n    errors:ingress_canary:succeeded_1h\n    and on (_id)\n    hostedClusterAPI_kubeapiserver_available:live\n  )\n  /\n  sum(\n    errors:ingress_canary:total_1h\n    and on (_id)\n    hostedClusterAPI_kubeapiserver_available:live\n  )\n) * 100",
           "legendFormat": "Fleet availability",
           "refId": "A"
         }
@@ -299,7 +299,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "$datasource" },
           "editorMode": "code",
-          "expr": "bottomk(10,\n  availability:ingress_canary:ratio\n  * on (_id) group_left()\n  hostedClusterAPI_kubeapiserver_available:live\n) * 100",
+          "expr": "bottomk(10,\n  availability:ingress_canary:ratio\n  and on (_id)\n  hostedClusterAPI_kubeapiserver_available:live\n) * 100",
           "format": "table",
           "instant": true,
           "legendFormat": "__auto",
@@ -367,7 +367,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "$datasource" },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.95,\n  sum by (le) (\n    rate(ingress_canary_check_duration_bucket[$__rate_interval])\n    and ignoring (le) (\n      topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval])) without (prometheus_replica, le)\n    )\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n)",
+          "expr": "histogram_quantile(0.95,\n  sum by (le) (\n    rate(ingress_canary_check_duration_bucket[$__rate_interval] offset 5m)\n    and ignoring (le) (\n      topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval] offset 5m)) without (prometheus_replica, le)\n    )\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n)",
           "instant": true,
           "legendFormat": "p95",
           "refId": "A"
@@ -409,7 +409,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "$datasource" },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.99,\n  sum by (le) (\n    rate(ingress_canary_check_duration_bucket[$__rate_interval])\n    and ignoring (le) (\n      topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval])) without (prometheus_replica, le)\n    )\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n)",
+          "expr": "histogram_quantile(0.99,\n  sum by (le) (\n    rate(ingress_canary_check_duration_bucket[$__rate_interval] offset 5m)\n    and ignoring (le) (\n      topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval] offset 5m)) without (prometheus_replica, le)\n    )\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n)",
           "instant": true,
           "legendFormat": "p99",
           "refId": "A"
@@ -452,7 +452,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "$datasource" },
           "editorMode": "code",
-          "expr": "avg(\n  latency:ingress_canary:ratio\n  * on (_id) group_left()\n  hostedClusterAPI_kubeapiserver_available:live\n) * 100",
+          "expr": "avg(\n  (\n    latency:ingress_canary:ratio\n    and on (_id)\n    hostedClusterAPI_kubeapiserver_available:live\n  ) >= 0\n) * 100",
           "instant": true,
           "legendFormat": "SLI (200ms)",
           "refId": "A"
@@ -500,21 +500,21 @@
         {
           "datasource": { "type": "prometheus", "uid": "$datasource" },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.50,\n  sum by (le) (\n    rate(ingress_canary_check_duration_bucket[$__rate_interval])\n    and ignoring (le) (\n      topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval])) without (prometheus_replica, le)\n    )\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n)",
+          "expr": "histogram_quantile(0.50,\n  sum by (le) (\n    rate(ingress_canary_check_duration_bucket[$__rate_interval] offset 5m)\n    and ignoring (le) (\n      topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval] offset 5m)) without (prometheus_replica, le)\n    )\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n)",
           "legendFormat": "p50",
           "refId": "A"
         },
         {
           "datasource": { "type": "prometheus", "uid": "$datasource" },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.95,\n  sum by (le) (\n    rate(ingress_canary_check_duration_bucket[$__rate_interval])\n    and ignoring (le) (\n      topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval])) without (prometheus_replica, le)\n    )\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n)",
+          "expr": "histogram_quantile(0.95,\n  sum by (le) (\n    rate(ingress_canary_check_duration_bucket[$__rate_interval] offset 5m)\n    and ignoring (le) (\n      topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval] offset 5m)) without (prometheus_replica, le)\n    )\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n)",
           "legendFormat": "p95",
           "refId": "B"
         },
         {
           "datasource": { "type": "prometheus", "uid": "$datasource" },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.99,\n  sum by (le) (\n    rate(ingress_canary_check_duration_bucket[$__rate_interval])\n    and ignoring (le) (\n      topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval])) without (prometheus_replica, le)\n    )\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n)",
+          "expr": "histogram_quantile(0.99,\n  sum by (le) (\n    rate(ingress_canary_check_duration_bucket[$__rate_interval] offset 5m)\n    and ignoring (le) (\n      topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval] offset 5m)) without (prometheus_replica, le)\n    )\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n)",
           "legendFormat": "p99",
           "refId": "C"
         }
@@ -538,7 +538,7 @@
           },
           "decimals": 3,
           "max": 100,
-          "min": 95,
+          "min": 0,
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -561,7 +561,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "$datasource" },
           "editorMode": "code",
-          "expr": "avg(\n  latency:ingress_canary:ratio\n  * on (_id) group_left()\n  hostedClusterAPI_kubeapiserver_available:live\n) * 100",
+          "expr": "avg(\n  (\n    latency:ingress_canary:ratio\n    and on (_id)\n    hostedClusterAPI_kubeapiserver_available:live\n  ) >= 0\n) * 100",
           "legendFormat": "SLI (200ms)",
           "refId": "A"
         }
