@@ -304,7 +304,7 @@ defaults:
     image:
       registry: arohcpsvcdev.azurecr.io
       repository: arohcpmetrics
-      digest: sha256:335a5217890f8137c8bce97c212762dcf584ffb8d5c193499880dcbb4acd4673 # b559012 (2026-06-12 19:17)
+      digest: ""
   # Mgmt Agent Controller
   mgmtAgent:
     managedIdentityName: mgmt-agent
