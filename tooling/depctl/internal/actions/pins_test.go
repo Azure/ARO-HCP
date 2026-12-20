@@ -128,7 +128,7 @@ func TestNativeCompilerActionsRequiresOfficialTags(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			left := map[string]any{"actions": []any{map[string]any{"repo": "actions/checkout", "sha": other, "version": test.previous}}}
 			right := map[string]any{"actions": []any{map[string]any{"repo": "actions/checkout", "sha": sha, "version": test.version}}}
-			pins := map[string]manifestPin{"pin": {Package: "actions/checkout", Version: sha}}
+			pins := map[int]manifestPin{0: {Package: "actions/checkout", Version: sha}}
 			read := func(_ context.Context, endpoint string, pages, ci bool) (json.RawMessage, error) {
 				if endpoint != "repos/actions/checkout/tags?per_page=100&page=1" || pages || ci {
 					t.Fatalf("unsupported official read %q", endpoint)

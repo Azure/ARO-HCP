@@ -242,7 +242,26 @@ func TestActionsUpgradeResolvesRelativeCompiler(t *testing.T) {
 	}
 }
 
-func TestActionsUpgradeRejectsStaleFamilyMember(t *testing.T) {
+func TestActionsUpgradeRejectsStaleSourceBackedFamilyMember(t *testing.T) {
+	f := newActionsUpgradeFixture(t)
+	// The compiled consumer keeps a source-backed pin on the old release even
+	// though the source reaches the new one; only compiler-injected pins may lag.
+	f.write(".github/workflows/agent.md", "# agent\n\nuses: actions/checkout@v1.0.0\n\n      - uses: actions/checkout@"+actionsOldCheckout+"  # v1.0.0\n      - uses: actions/checkout@"+actionsOldCheckout+"  # v1.0.0\n")
+	f.write(".github/workflows/agent.lock.yml", "name: agent\non: push\njobs:\n  run:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@"+actionsOldCheckout+"\n      - uses: actions/checkout@"+actionsOldCheckout+"\n")
+	f.git(f.root, "add", "-A")
+	f.git(f.root, "commit", "-m", "family member")
+	f.base = strings.TrimSpace(f.git(f.root, "rev-parse", "HEAD"))
+	f.mutate = func(directory string) error {
+		f.writeAbs(filepath.Join(directory, ".github/workflows/agent.lock.yml"), "name: agent\non: push\njobs:\n  run:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@"+actionsNewCheckout+"\n      - uses: actions/checkout@"+actionsOldCheckout+"\n")
+		f.writeAbs(filepath.Join(directory, ".github/aw/actions-lock.json"), fixtureActionLockJSON(actionsNewCheckout, "v1.1.0"))
+		return nil
+	}
+	if _, err := Upgrade(context.Background(), f.readTags, f.options(false)); err == nil || !strings.Contains(err.Error(), "another member of the family") {
+		t.Fatalf("stale source-backed family member accepted: %v", err)
+	}
+}
+
+func TestActionsUpgradeAcceptsCompilerInjectedFamilyLag(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	pins := func(main string) string {
 		return "name: agent\non: push\njobs:\n  run:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@" + main + "\n      - uses: actions/checkout/sub@" + actionsOldCheckout + "\n"
@@ -256,8 +275,12 @@ func TestActionsUpgradeRejectsStaleFamilyMember(t *testing.T) {
 		f.writeAbs(filepath.Join(directory, ".github/aw/actions-lock.json"), fixtureActionLockJSON(actionsNewCheckout, "v1.1.0"))
 		return nil
 	}
-	if _, err := Upgrade(context.Background(), f.readTags, f.options(false)); err == nil || !strings.Contains(err.Error(), "another member of the family") {
-		t.Fatalf("stale family member accepted: %v", err)
+	records, err := Upgrade(context.Background(), f.readTags, f.options(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if records[0].Status != "updated" {
+		t.Fatalf("compiler-injected lag rejected: %+v", records[0])
 	}
 }
 
