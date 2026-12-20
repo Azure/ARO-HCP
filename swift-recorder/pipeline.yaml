@@ -39,6 +39,12 @@ resourceGroups:
       - "unauthorized: authentication required"
       - "RegistryErrorResponse"
       - "Please retry later"
+      # Network-level failure reaching the registry (no registry response to match).
+      - "connection refused"
+      - "i/o timeout"
+      # Zero-length HTTP status from a reset connection ('Connection aborted' / 'BadStatusLine').
+      - "Connection aborted"
+      - "BadStatusLine"
       maximumRetryCount: 5
       durationBetweenRetries: 1m
 - name: kusto
