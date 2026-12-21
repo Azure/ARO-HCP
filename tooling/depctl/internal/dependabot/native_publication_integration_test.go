@@ -200,6 +200,45 @@ func TestNativePublicationIntegrationSiblingMembership(t *testing.T) {
 	}
 }
 
+func TestNativePublicationIntegrationRejectedGoSibling(t *testing.T) {
+	for _, tc := range []struct {
+		name, goVersion, requirements, extra string
+		blocked                              bool
+	}{
+		{name: "unrelated toolchain bump", goVersion: "1.27.0", requirements: "example.com/library v1.0.0\n\texample.com/other v1.1.0"},
+		{name: "unrelated mixed families", goVersion: "1.26.0", requirements: "example.com/library v1.0.0\n\texample.com/other v1.1.0\n\texample.com/third v1.1.0"},
+		{name: "actual overlap", goVersion: "1.27.0", requirements: "example.com/library v1.1.0\n\texample.com/other v1.1.0", blocked: true},
+		{name: "unknown scope", goVersion: "1.26.0", requirements: "example.com/library v1.0.0\n\texample.com/other v1.1.0", extra: "replace example.com/library => ../library\n", blocked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newNativeIntegrationFixture(t)
+			f.addSource(2, "internal/go.mod", fmt.Sprintf("module example.test/internal\n\ngo %s\n\nrequire (\n\t%s\n)\n%s", tc.goVersion, tc.requirements, tc.extra))
+			inventory, err := f.publisher.Inventory(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			groups := inventory["groups"].([]*nativeInventoryGroupRecord)
+			if len(groups) != 2 || groups[1].NextAction.Action != "blocked" {
+				t.Fatalf("rejected sibling must stay blocked: %+v", groups)
+			}
+			request := f.request("v1.1.0", "2", 1)
+			if tc.blocked {
+				if groups[0].NextAction.Action != "blocked" || !strings.Contains(groups[0].NextAction.Reason, "PR #2") {
+					t.Fatalf("expected sibling #2 to block the candidate: %+v", groups[0])
+				}
+				if _, err := f.publish(request); err == nil || !strings.Contains(err.Error(), "PR #2 sibling intent") || len(f.writes) != 0 {
+					t.Fatalf("publication failed to preserve the block: err=%v writes=%v", err, f.writes)
+				}
+				return
+			}
+			if groups[0].NextAction.Action != "prepare_replacement" {
+				t.Fatalf("unrelated sibling blocked the candidate: %+v", groups[0])
+			}
+			f.published(request)
+		})
+	}
+}
+
 // SetHold installs complete current-head comment and label provenance, without granting native CI write authority.
 func (f *nativeIntegrationFixture) setHold(number int, mode string) {
 	head := f.detail(number)["head"].(map[string]any)["sha"].(string)

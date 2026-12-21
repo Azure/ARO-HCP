@@ -322,7 +322,8 @@ func (f *nativeIntegrationFixture) serve(w http.ResponseWriter, r *http.Request)
 				}
 				continue
 			}
-			if pull["user"].(map[string]any)["login"] != nativePublicationRobot {
+			if pull["user"].(map[string]any)["login"] != r.URL.Query().Get("creator") ||
+				r.URL.Query().Get("state") == "open" && pull["state"] != "open" {
 				continue
 			}
 			rows = append(rows, map[string]any{"number": number, "user": pull["user"], "state": pull["state"], "body": pull["body"], "labels": pull["labels"], "pull_request": map[string]any{"url": "https://github.com/owner/repo/pull/" + strconv.Itoa(number)}})

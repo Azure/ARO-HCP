@@ -21,6 +21,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"path"
@@ -138,16 +139,25 @@ func (p *NativePublisher) nativePublicationOfficialPin(ctx context.Context, repo
 	return nil
 }
 
-// NativePublicationSourceIntent derives dependency intent exclusively from immutable merge-base and head files.
-func (p *NativePublisher) nativePublicationSourceIntent(ctx context.Context, snapshot nativePublicationSnapshot) (map[string]any, error) {
-	pull := snapshot.pull
+// NativePublicationMergeBase resolves the immutable starting point of a source change.
+func (p *NativePublisher) nativePublicationMergeBase(ctx context.Context, pull *github.PullRequest) (string, error) {
 	comparison, _, err := p.api.Repositories.CompareCommits(ctx, p.owner, p.repo, pull.GetBase().GetSHA(), pull.GetHead().GetSHA(), nil)
 	if err != nil {
-		return nil, fmt.Errorf("read native immutable merge base: %w", err)
+		return "", fmt.Errorf("read native immutable merge base: %w", err)
 	}
 	base := comparison.GetMergeBaseCommit().GetSHA()
 	if !nativeSHA.MatchString(base) {
-		return nil, nativeReject("missing immutable merge base")
+		return "", nativeReject("missing immutable merge base")
+	}
+	return base, nil
+}
+
+// NativePublicationSourceIntent derives dependency intent exclusively from immutable merge-base and head files.
+func (p *NativePublisher) nativePublicationSourceIntent(ctx context.Context, snapshot nativePublicationSnapshot) (map[string]any, error) {
+	pull := snapshot.pull
+	base, err := p.nativePublicationMergeBase(ctx, pull)
+	if err != nil {
+		return nil, err
 	}
 	intents := make([]map[string]any, 0)
 	ancillary := make([]string, 0)
@@ -509,6 +519,11 @@ func (p *NativePublisher) nativePublicationSiblings(ctx context.Context, intents
 		}
 		candidate, err := p.nativePublicationSourceIntent(ctx, snapshot)
 		if err != nil {
+			var rejection *policy.EvidenceRejection
+			if first["ecosystem"] == "go" && errors.As(err, &rejection) &&
+				nativeGoSiblingDisjoint(p.nativeGoSiblingFamilies(ctx, snapshot), first["family"].(string)) {
+				continue
+			}
 			return fmt.Errorf("PR #%d sibling intent: %w", pull.GetNumber(), err)
 		}
 		if candidate["group"] == first["group"] && reflect.DeepEqual(candidate["target"], first["target"]) {
