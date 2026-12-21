@@ -29,7 +29,7 @@ type recompilePreparation struct {
 }
 
 // Prepares and verifies a commit for publication, or reports a no-op.
-func (p recompilePreparation) run(ctx context.Context, params orchestration.RecompileParams, target orchestration.RecompileTarget, version string) (string, bool, error) {
+func (p recompilePreparation) run(ctx context.Context, repo, base string, target orchestration.RecompileTarget, version string) (string, bool, error) {
 	if target.Existing {
 		if err := checkRecompilePaths(ctx, "--cached"); err != nil {
 			return "", false, fmt.Errorf("check staged files before reusing proposal: %w", err)
@@ -42,7 +42,6 @@ func (p recompilePreparation) run(ctx context.Context, params orchestration.Reco
 			return "", false, err
 		}
 	}
-	base := "origin/" + params.Base
 	ref := base
 	if target.Existing {
 		remote := "refs/remotes/origin/" + target.Branch
@@ -87,7 +86,7 @@ func (p recompilePreparation) run(ctx context.Context, params orchestration.Reco
 			return "", false, nil
 		}
 	}
-	if err := p.checkout(ctx, params.Repository, base, ref, target, artifact != ""); err != nil {
+	if err := p.checkout(ctx, repo, base, ref, target, artifact != ""); err != nil {
 		return "", false, err
 	}
 	if err := p.compile(ctx, ref, cache); err != nil {

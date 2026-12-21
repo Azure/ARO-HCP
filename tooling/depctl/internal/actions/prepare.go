@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -58,9 +59,11 @@ func actionsPrepare(ctx context.Context, read ReadFunc, repo *repository.Repo, b
 	if err != nil {
 		return record, err
 	}
-	if err := actionsValidate(ctx, read, candidate, base, family, latest, changed); err != nil {
+	lagging, err := actionsValidate(ctx, read, candidate, base, family, latest, changed)
+	if err != nil {
 		return record, err
 	}
+	record.CompilerLag = lagging
 	if err := actionsCommit(ctx, candidate.Root, family, latest, changed); err != nil {
 		return record, err
 	}
@@ -80,7 +83,11 @@ func actionsPrepare(ctx context.Context, read ReadFunc, repo *repository.Repo, b
 	record.Patch = fmt.Sprintf("%x", sha256.Sum256(patch))
 	record.Branch = upgradeBranch + strings.ReplaceAll(family, "/", "-") + "-" + latest.Tag + "-" + base[:12]
 	record.Title = "chore(actions): bump " + family + " to " + latest.Tag
-	record.Body = actionsUpgradeBody(family, actionRelease{Tag: record.Current, SHA: record.CurrentSHA}, latest) + "\n\n" + actionsUpgradeMarkerLine(family)
+	record.Body = actionsUpgradeBody(family, actionRelease{Tag: record.Current, SHA: record.CurrentSHA}, latest)
+	if lagging {
+		record.Body += "\n\nCompiler-injected pins stay at the revision emitted by the pinned gh-aw compiler. The compiler reconciliation workflow owns those pins."
+	}
+	record.Body += "\n\n" + actionsUpgradeMarkerLine(family)
 	record.Candidate = candidate.Path()
 	return record, nil
 }
@@ -249,20 +256,22 @@ func actionsCommit(ctx context.Context, repo *repository.Repo, family string, la
 }
 
 // Action validation proves scope, pin transitions, coverage and official identity.
-func actionsValidate(ctx context.Context, read ReadFunc, candidate *workspace.Candidate, base, family string, latest actionRelease, changed []string) error {
+// It reports whether compiled consumers kept same-family pins below the target release.
+func actionsValidate(ctx context.Context, read ReadFunc, candidate *workspace.Candidate, base, family string, latest actionRelease, changed []string) (bool, error) {
 	if err := actionsScope(changed); err != nil {
-		return err
+		return false, err
 	}
+	lagging := false
 	intents := []map[string]any{}
 	lockChanged := false
 	for _, name := range changed {
 		before, err := candidate.Root.NativeGit(ctx, nil, "", "show", base+":"+name)
 		if err != nil {
-			return fmt.Errorf("read base consumer %s: %w", name, err)
+			return false, fmt.Errorf("read base consumer %s: %w", name, err)
 		}
 		after, err := os.ReadFile(filepath.Join(candidate.Path(), name))
 		if err != nil {
-			return err
+			return false, err
 		}
 		if name == ".github/aw/actions-lock.json" {
 			lockChanged = true
@@ -270,14 +279,14 @@ func actionsValidate(ctx context.Context, read ReadFunc, candidate *workspace.Ca
 		}
 		entries, err := Changes(ctx, read, name, string(before), string(after), true)
 		if err != nil {
-			return err
+			return false, err
 		}
 		for _, entry := range entries {
 			if Family(entry["package"].(string)) != family {
-				return policy.RejectEvidence("replacement changes an unrelated action family: " + name)
+				return false, policy.RejectEvidence("replacement changes an unrelated action family: " + name)
 			}
 			if entry["target"] != latest.SHA && entry["target"] != latest.Tag {
-				return policy.RejectEvidence("replacement target does not match the selected release: " + name)
+				return false, policy.RejectEvidence("replacement target does not match the selected release: " + name)
 			}
 			intents = append(intents, map[string]any{
 				"ecosystem": "actions", "package": entry["package"], "old": entry["old"],
@@ -286,24 +295,24 @@ func actionsValidate(ctx context.Context, read ReadFunc, candidate *workspace.Ca
 		}
 	}
 	if len(intents) == 0 {
-		return errors.New("candidate has no Actions pin changes")
+		return false, errors.New("candidate has no Actions pin changes")
 	}
 	if lockChanged {
 		before, err := candidate.Root.NativeGit(ctx, nil, "", "show", base+":.github/aw/actions-lock.json")
 		if err != nil {
-			return fmt.Errorf("read base compiler actions lock: %w", err)
+			return false, fmt.Errorf("read base compiler actions lock: %w", err)
 		}
 		after, err := os.ReadFile(filepath.Join(candidate.Path(), ".github/aw/actions-lock.json"))
 		if err != nil {
-			return err
+			return false, err
 		}
 		if err := ValidateLockChanges(ctx, read, string(before), string(after), family, intents); err != nil {
-			return err
+			return false, err
 		}
 	}
 	available, err := actionAvailable(ctx, candidate.Root)
 	if err != nil {
-		return err
+		return false, err
 	}
 	reader := func(name string) (string, error) {
 		content, err := os.ReadFile(filepath.Join(candidate.Path(), name))
@@ -311,46 +320,44 @@ func actionsValidate(ctx context.Context, read ReadFunc, candidate *workspace.Ca
 	}
 	for _, intent := range intents {
 		if err := VerifyCoverage(ctx, read, intent["manifest"].(string), intent["package"].(string), latest.SHA, reader, available); err != nil {
-			return err
+			return false, err
 		}
 	}
-	sourcePins := map[string]map[string]int{}
-	for _, name := range changed {
-		if !strings.HasSuffix(name, ".md") {
-			continue
+	consumers := slices.Clone(changed)
+	for name := range available {
+		if strings.HasPrefix(name, ".github/workflows/") && strings.HasSuffix(name, ".lock.yml") &&
+			available[Stem(name)+".md"] && !slices.Contains(changed, name) {
+			consumers = append(consumers, name)
 		}
-		text, err := reader(name)
+	}
+	sort.Strings(consumers)
+	for _, name := range consumers {
+		lags, err := actionsSameRelease(reader, name, family, latest, available)
 		if err != nil {
-			return err
+			return false, err
 		}
-		counts := map[string]int{}
-		for _, pin := range actionPinsInText(name, text) {
-			if pin.Family == family {
-				counts[pin.Package]++
-			}
-		}
-		sourcePins[Stem(name)+".lock.yml"] = counts
+		lagging = lagging || lags
 	}
-	for _, name := range changed {
-		if err := actionsSameRelease(reader, name, family, latest, sourcePins[name]); err != nil {
-			return err
-		}
+	if err := VerifyOfficialRelease(ctx, read, family, latest.Tag, latest.SHA); err != nil {
+		return false, err
 	}
-	return VerifyOfficialRelease(ctx, read, family, latest.Tag, latest.SHA)
+	return lagging, nil
 }
 
 // Action consumers must move every source-backed member of the family to the
 // selected release. A compiled consumer may lag on a package only by its
 // compiler-injected surplus: pins beyond the count its live source carries,
 // which the compiler owns until a newer compiler release replaces them.
-func actionsSameRelease(reader func(string) (string, error), name, family string, latest actionRelease, sourceCounts map[string]int) error {
+// Reports whether any such pins remain.
+func actionsSameRelease(reader func(string) (string, error), name, family string, latest actionRelease, available map[string]bool) (bool, error) {
 	text, err := reader(name)
 	if err != nil {
-		return err
+		return false, err
 	}
 	compiled := strings.HasSuffix(name, ".lock.yml")
+	pins := actionPinsInText(name, text)
 	lagging := map[string]int{}
-	for _, pin := range actionPinsInText(name, text) {
+	for _, pin := range pins {
 		if pin.Family != family {
 			continue
 		}
@@ -358,22 +365,38 @@ func actionsSameRelease(reader func(string) (string, error), name, family string
 			continue
 		}
 		if !compiled {
-			return policy.RejectEvidence("consumer keeps another member of the family on a different release: " + name)
+			return false, policy.RejectEvidence("consumer keeps another member of the family on a different release: " + name)
 		}
 		lagging[pin.Package]++
 	}
+	if len(lagging) == 0 {
+		return false, nil
+	}
+	sourceCounts := map[string]int{}
+	source := Stem(name) + ".md"
+	if available[source] {
+		text, err := reader(source)
+		if err != nil {
+			return false, fmt.Errorf("read source for compiler pin inventory %s: %w", name, err)
+		}
+		for _, pin := range actionPinsInText(source, text) {
+			if pin.Family == family {
+				sourceCounts[pin.Package]++
+			}
+		}
+	}
 	for pkg, count := range lagging {
 		total := 0
-		for _, pin := range actionPinsInText(name, text) {
+		for _, pin := range pins {
 			if pin.Package == pkg {
 				total++
 			}
 		}
 		if count > total-sourceCounts[pkg] {
-			return policy.RejectEvidence("consumer keeps another member of the family on a different release: " + name)
+			return false, policy.RejectEvidence("consumer keeps another member of the family on a different release: " + name)
 		}
 	}
-	return nil
+	return true, nil
 }
 
 // Action scope allows only editable workflows and the compiler actions lock.

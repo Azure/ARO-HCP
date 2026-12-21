@@ -2,8 +2,14 @@
 name: "Deps & Tools: GitHub Agentic Workflows"
 on:
   workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Default-branch revision requested by the Actions sweep
+        required: false
+        type: string
   schedule: daily
   needs: [recompile]
+if: needs.recompile.outputs.recovery_ready == 'true'
 permissions:
   contents: read
   pull-requests: read
@@ -37,18 +43,20 @@ jobs:
   recompile:
     name: Bootstrap compiler release reconciliation
     needs: []
+    outputs:
+      recovery_ready: ${{ steps.reconcile.outputs.recovery_ready }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
       checks: read
       statuses: read
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (inputs.expected_sha == '' || inputs.expected_sha == github.sha)
     steps:
       - name: Checkout trusted compiler bootstrap
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ inputs.expected_sha && github.sha || github.event.repository.default_branch }}
           persist-credentials: false
           fetch-depth: 0
       - name: Set up repository Go toolchain
@@ -70,13 +78,23 @@ jobs:
           permission-pull-requests: write
           permission-workflows: write
       - name: Reconcile published compiler release
+        id: reconcile
         env:
           GH_TOKEN: ${{ steps.write-token.outputs.token }}
           CI_TOKEN: ${{ github.token }}
           RECOMPILE_BASE: ${{ github.event.repository.default_branch }}
-        run: >-
-          "$RUNNER_TEMP/depctl-recompile" maintenance recompile-prepare --publish
-          --repository "$GITHUB_REPOSITORY" --base "$RECOMPILE_BASE" --run-id "$GITHUB_RUN_ID"
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          result=$("$RUNNER_TEMP/depctl-recompile" maintenance recompile-prepare --publish \
+            --repository "$GITHUB_REPOSITORY" --base "$RECOMPILE_BASE" --run-id "$GITHUB_RUN_ID" \
+            --expect-base "$EXPECTED_SHA")
+          if [[ "$result" == stale ]]; then
+            echo 'Default branch advanced; leaving reconciliation to the daily run.'
+            exit 0
+          fi
+          printf '%s\n' "$result"
+          echo 'recovery_ready=true' >> "$GITHUB_OUTPUT"
 steps:
   - name: Checkout trusted recovery guard
     uses: actions/checkout@v7.0.1

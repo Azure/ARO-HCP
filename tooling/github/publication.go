@@ -103,7 +103,7 @@ func (c *Client) publicationHeads(ctx context.Context, r PublicationRequest) (st
 		return base, nil
 	}
 	if !r.AllowBaseAdvance {
-		return "", ErrConflict
+		return "", ErrPublicationBaseMoved
 	}
 	if err := c.BaseContains(ctx, base, r.ExpectedBase); err != nil {
 		return "", fmt.Errorf("check publication base ancestry: %w", err)

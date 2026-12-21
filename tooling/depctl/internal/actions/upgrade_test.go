@@ -167,7 +167,7 @@ func TestActionsUpgradePreparesValidatedCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	record := records[0]
-	if record.Status != "updated" || record.Head == "" || record.Base != f.base || record.Patch == "" {
+	if record.Status != "updated" || record.Head == "" || record.Base != f.base || record.Patch == "" || record.CompilerLag {
 		t.Fatalf("unexpected candidate: %+v", record)
 	}
 	want := []string{".github/aw/actions-lock.json", ".github/workflows/agent.lock.yml", ".github/workflows/agent.md", ".github/workflows/ci.yml"}
@@ -279,8 +279,11 @@ func TestActionsUpgradeAcceptsCompilerInjectedFamilyLag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if records[0].Status != "updated" {
-		t.Fatalf("compiler-injected lag rejected: %+v", records[0])
+	if records[0].Status != "updated" || !records[0].CompilerLag {
+		t.Fatalf("expected the update to report compiler lag: %+v", records[0])
+	}
+	if !strings.Contains(records[0].Body, "The compiler reconciliation workflow owns those pins.") {
+		t.Fatalf("expected the proposal to explain compiler pin ownership: %s", records[0].Body)
 	}
 }
 
@@ -339,9 +342,12 @@ func TestActionsUpgradePreservesExtraCommentText(t *testing.T) {
 }
 
 func TestActionsUpgradeLeavesUnrelatedCompiledConsumersAlone(t *testing.T) {
-	for _, c := range []struct{ name, text string }{
+	for _, c := range []struct {
+		name, text string
+		wantLag    bool
+	}{
 		{name: "comment", text: "      # Example: uses: actions/checkout@" + actionsOldCheckout + "\n      - run: echo example\n"},
-		{name: "compiler-injected pin", text: "      - uses: 'actions/checkout@" + actionsOldCheckout + "'\n"},
+		{name: "compiler-injected pin", text: "      - uses: 'actions/checkout@" + actionsOldCheckout + "'\n", wantLag: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newActionsUpgradeFixture(t)
@@ -357,6 +363,9 @@ func TestActionsUpgradeLeavesUnrelatedCompiledConsumersAlone(t *testing.T) {
 			}
 			if len(records) != 1 || records[0].Status != "updated" {
 				t.Fatalf("unrelated compiled workflow blocked the upgrade: %+v", records)
+			}
+			if records[0].CompilerLag != c.wantLag {
+				t.Fatalf("compiler lag = %t, want %t for unchanged lock", records[0].CompilerLag, c.wantLag)
 			}
 			if got := f.read(records[0].Candidate, lock); got != content {
 				t.Fatalf("unrelated compiled workflow was rewritten: %s", got)

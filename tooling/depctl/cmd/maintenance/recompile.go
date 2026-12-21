@@ -28,24 +28,25 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/orchestration"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
 // rawRecompileTargetOptions binds just the inputs to candidate preparation.
 type rawRecompileTargetOptions struct {
-	repository          string
-	base                string
-	runID               int64
-	expectPR            int
-	expectPRSet         bool
-	expectHead, version string
-	selectOnly, publish bool
+	repository                      string
+	base                            string
+	runID                           int64
+	expectPR                        int
+	expectPRSet                     bool
+	expectHead, expectBase, version string
+	selectOnly, publish             bool
 }
 
 // validatedRecompileTargetOptions carries selection rules already proven.
 type validatedRecompileTargetOptions struct {
-	params              orchestration.RecompileParams
-	expectHead, version string
-	selectOnly, publish bool
+	params                          orchestration.RecompileParams
+	expectHead, expectBase, version string
+	selectOnly, publish             bool
 }
 
 // recompileTargetOptions holds the reader the selection consumes.
@@ -82,6 +83,7 @@ func newRecompileTargetCommand() *cobra.Command {
 	command.Flags().Int64Var(&raw.runID, "run-id", 0, "workflow run that names a new branch")
 	command.Flags().IntVar(&raw.expectPR, "expect-pr", 0, "require this proposal to remain the only target")
 	command.Flags().StringVar(&raw.expectHead, "expect-head", "", "require the existing proposal to be at this full commit SHA")
+	command.Flags().StringVar(&raw.expectBase, "expect-base", "", "report stale if the publication base has moved from this commit")
 	command.Flags().StringVar(&raw.version, "target-version", "", "compiler release; defaults to upstream latest for publication or the installed version for local preparation")
 	command.Flags().BoolVar(&raw.selectOnly, "select-only", false, "report the proposal or branch without preparing changes")
 	command.Flags().BoolVar(&raw.publish, "publish", false, "install the compiler and publish the verified upgrade as the repository robot")
@@ -114,6 +116,9 @@ func (o rawRecompileTargetOptions) Validate() (*validatedRecompileTargetOptions,
 	if o.expectHead != "" && !repository.IsCommit(o.expectHead) {
 		return nil, cli.Invalid(errors.New("--expect-head must be a full commit SHA"))
 	}
+	if o.expectBase != "" && (!o.publish || !repository.IsCommit(o.expectBase)) {
+		return nil, cli.Invalid(errors.New("--expect-base requires --publish and a full commit SHA"))
+	}
 	if o.version != "" && !recompileVersion.MatchString(o.version) {
 		return nil, cli.Invalid(errors.New("invalid target compiler release"))
 	}
@@ -131,7 +136,7 @@ func (o rawRecompileTargetOptions) Validate() (*validatedRecompileTargetOptions,
 	}
 	return &validatedRecompileTargetOptions{
 		params:     orchestration.RecompileParams{Repository: o.repository, Base: o.base, RunID: o.runID, ExpectPR: o.expectPR},
-		expectHead: o.expectHead, version: o.version, selectOnly: o.selectOnly, publish: o.publish,
+		expectHead: o.expectHead, expectBase: o.expectBase, version: o.version, selectOnly: o.selectOnly, publish: o.publish,
 	}, nil
 }
 
@@ -157,7 +162,20 @@ func (o *validatedRecompileTargetOptions) Complete(out, log io.Writer) (*recompi
 }
 
 // Run selects and prepares the target, publishing only a verified candidate when requested.
-func (o *recompileTargetOptions) Run(ctx context.Context) error {
+func (o *recompileTargetOptions) Run(ctx context.Context) (err error) {
+	baseRef := "refs/remotes/origin/" + o.params.Base
+	if o.expectBase != "" {
+		baseRef = o.expectBase
+		defer func() {
+			if !errors.Is(err, githublib.ErrIndeterminate) &&
+				(errors.Is(err, repository.ErrPublicationBaseMoved) || errors.Is(err, githublib.ErrPublicationBaseMoved)) {
+				_, err = fmt.Fprintln(o.out, "stale")
+			}
+		}()
+		if err := o.publisher.checkBase(ctx, o.expectBase); err != nil {
+			return err
+		}
+	}
 	target, err := orchestration.SelectRecompileTarget(ctx, o.source, o.params)
 	if err != nil {
 		return err
@@ -185,12 +203,18 @@ func (o *recompileTargetOptions) Run(ctx context.Context) error {
 			return err
 		}
 	}
-	artifact, ready, err := o.prepare.run(ctx, o.params, target, version)
-	if err != nil || !ready {
+	artifact, ready, err := o.prepare.run(ctx, o.params.Repository, baseRef, target, version)
+	if err != nil {
 		return err
 	}
+	if !ready {
+		if o.expectBase != "" {
+			return o.publisher.checkBase(ctx, o.expectBase)
+		}
+		return nil
+	}
 	if o.publish {
-		url, err := o.publisher.publish(ctx, target, artifact != "")
+		url, err := o.publisher.publish(ctx, target, artifact != "", baseRef, o.expectBase != "")
 		if err != nil {
 			return err
 		}

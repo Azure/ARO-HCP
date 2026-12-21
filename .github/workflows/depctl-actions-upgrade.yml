@@ -21,6 +21,8 @@ jobs:
       checks: read
       statuses: read
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    outputs:
+      compiler-lag: ${{ steps.publish.outputs.compiler-lag }}
     steps:
     - name: Checkout trusted default branch
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -90,18 +92,56 @@ jobs:
         permission-pull-requests: write
         permission-workflows: write
     - name: Publish prepared upgrades
+      id: publish
       env:
         GH_TOKEN: ${{ steps.token.outputs.token }}
         CI_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
       run: |
+        set -euo pipefail
+        report="$RUNNER_TEMP/actions-upgrade.json"
         "$DEPCTL_BINARY" actions upgrade \
           --repository "$REPO" \
           --publish --input "$RUNNER_TEMP/actions-prepared.json" \
-          --output "$RUNNER_TEMP/actions-upgrade.json"
+          --output "$report"
+        lag=$(jq -er --arg base "$GITHUB_SHA" '
+          any((.records // [])[]; .base == $base and .compiler_lag == true and
+              .proposal.status == "published") | tostring' "$report")
+        echo "compiler-lag=$lag" >> "$GITHUB_OUTPUT"
     - name: Show Actions upgrade report
       if: always()
       run: |
         if [[ -f "$RUNNER_TEMP/actions-upgrade.json" ]]; then
           cat "$RUNNER_TEMP/actions-upgrade.json"
         fi
+  reconcile-compiler:
+    name: Reconcile compiler after an Actions upgrade
+    needs: upgrade
+    if: needs.upgrade.outputs.compiler-lag == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+    - name: Dispatch if this revision has not been reconciled
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        BASE: ${{ github.event.repository.default_branch }}
+      run: |
+        set -euo pipefail
+        workflow=gh-aw-recompile.lock.yml
+        head=$(gh api "repos/$REPO/git/ref/heads/$BASE" --jq .object.sha)
+        if [[ "$head" != "$GITHUB_SHA" ]]; then
+          echo "Default branch advanced; the scheduled compiler run will reconcile it."
+          exit 0
+        fi
+        runs=$(gh api --method GET "repos/$REPO/actions/workflows/$workflow/runs" \
+          -f branch="$BASE" -f head_sha="$head" -F per_page=1 --jq .total_count)
+        if [[ "$runs" != 0 ]]; then
+          echo "Compiler reconciliation already exists for $head."
+          exit 0
+        fi
+        gh api --method POST "repos/$REPO/actions/workflows/$workflow/dispatches" \
+          -f ref="$BASE" -f "inputs[expected_sha]=$head"

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -66,6 +67,13 @@ func compilerFixtureGH(args []string) int {
 	case slices.Equal(args, []string{"api", "repos/github/gh-aw/commits/v1.4.8", "--jq", ".sha"}):
 		fmt.Println(compilerFixtureSHA)
 	case slices.Equal(args, []string{"aw", "compile", "--strict"}):
+		if advance := os.Getenv("DEPCTL_FIXTURE_ADVANCE"); advance != "" {
+			cmd := exec.Command("git", "--git-dir", os.Getenv("DEPCTL_FIXTURE_REMOTE"), "update-ref", "refs/heads/main", advance)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				fmt.Fprintf(os.Stderr, "advance fixture remote: %v: %s\n", err, out)
+				return 1
+			}
+		}
 		if err := os.WriteFile(compilerFixtureLock, []byte(compilerFixtureMetadata("v1.4.8")), 0o600); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
@@ -183,7 +191,7 @@ func TestRecompilePreparationCommitsOnlyUpgrade(t *testing.T) {
 			if err != nil {
 				t.Fatalf("bootstrap compiler: %v", err)
 			}
-			_, ready, err := p.run(t.Context(), orchestration.RecompileParams{Base: "main"}, orchestration.RecompileTarget{Branch: compilerFixtureBranch}, version)
+			_, ready, err := p.run(t.Context(), compilerFixtureRepo, "refs/remotes/origin/main", orchestration.RecompileTarget{Branch: compilerFixtureBranch}, version)
 			if err != nil || ready != (tc.branch != "main") {
 				t.Fatalf("ready=%t, err=%v", ready, err)
 			}
@@ -206,10 +214,79 @@ func TestRecompilePreparationCommitsOnlyUpgrade(t *testing.T) {
 	}
 }
 
+func TestRecompileExpectedBase(t *testing.T) {
+	binary := compilerFixtureCLI(t)
+	t.Setenv("DEPCTL_FIXTURE_PRS", "[]")
+	for _, tc := range []struct {
+		name, version, want, wantError             string
+		pinned, advanceEarly, advanceLate, missing bool
+	}{
+		{name: "remote moved after checkout", version: "v1.4.7", pinned: true, advanceEarly: true, want: "stale\n"},
+		{name: "remote moved during compilation", version: "v1.4.7", pinned: true, advanceLate: true, want: "stale\n"},
+		{name: "still current", version: "v1.4.8", pinned: true},
+		{name: "scheduled or manual without expected base", version: "v1.4.8"},
+		{name: "missing remote base fails", version: "v1.4.7", pinned: true, missing: true, wantError: "is missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := compilerFixtureRepoInit(t, tc.version)
+			remote := filepath.Join(t.TempDir(), "origin.git")
+			compilerFixtureGit(t, "init", "--bare", "--quiet", remote)
+			compilerFixtureGit(t, "commit", "--allow-empty", "-qm", "New main")
+			advanced := compilerFixtureGit(t, "rev-parse", "HEAD")
+			compilerFixtureGit(t, "push", "--quiet", remote, "HEAD:refs/heads/main")
+			if !tc.advanceEarly {
+				compilerFixtureGit(t, "--git-dir", remote, "update-ref", "refs/heads/main", base)
+			}
+			compilerFixtureGit(t, "switch", "--quiet", "--detach", base)
+			if tc.advanceLate {
+				t.Setenv("DEPCTL_FIXTURE_ADVANCE", advanced)
+				t.Setenv("DEPCTL_FIXTURE_REMOTE", remote)
+			}
+			if tc.missing {
+				compilerFixtureGit(t, "--git-dir", remote, "update-ref", "-d", "refs/heads/main")
+			}
+			params := orchestration.RecompileParams{Repository: compilerFixtureRepo, Base: "main", RunID: 42}
+			var out bytes.Buffer
+			publisher := &recompilePublisher{params: params, remoteHead: func(_ context.Context, branch string) (string, error) {
+				line := compilerFixtureGit(t, "ls-remote", remote, "refs/heads/"+branch)
+				head, _, _ := strings.Cut(line, "\t")
+				return head, nil
+			}}
+			publisher.push = func(ctx context.Context, base, branch, _, _ string, _ bool) error {
+				if err := publisher.checkBase(ctx, base); err != nil {
+					return err
+				}
+				return fmt.Errorf("unexpected push of %s", branch)
+			}
+			options := recompileTargetOptions{
+				validatedRecompileTargetOptions: validatedRecompileTargetOptions{params: params, publish: true},
+				source:                          orchestration.ProposalCLI{Repository: compilerFixtureRepo, Run: orchestration.RunGH},
+				prepare:                         recompilePreparation{binary: binary, log: io.Discard}, publisher: publisher, out: &out,
+			}
+			if tc.pinned {
+				options.expectBase = base
+			}
+			err := options.Run(t.Context())
+			if tc.wantError == "" && err != nil || tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
+				t.Fatalf("recompile result: %v, want error %q", err, tc.wantError)
+			}
+			if out.String() != tc.want {
+				t.Fatalf("result = %q, want %q", out.String(), tc.want)
+			}
+			if got := compilerFixtureGit(t, "branch", "--show-current"); (tc.advanceLate && got != compilerFixtureBranch) || (!tc.advanceLate && got != "") {
+				t.Fatalf("unexpected preparation branch: %q", got)
+			}
+			if got := compilerFixtureGit(t, "ls-remote", remote, "refs/heads/"+compilerFixtureBranch); got != "" {
+				t.Fatalf("unexpected remote proposal: %s", got)
+			}
+		})
+	}
+}
+
 func TestRecompilePublication(t *testing.T) {
 	for _, tc := range []struct {
-		name                                              string
-		existing, artifactOnly, wrongHead, rename, resume bool
+		name                                                         string
+		existing, artifactOnly, wrongHead, rename, resume, movedBase bool
 	}{
 		{name: "opens ready with a run link"},
 		{name: "publishes a renamed workflow with a run link", rename: true},
@@ -217,6 +294,7 @@ func TestRecompilePublication(t *testing.T) {
 		{name: "artifact refresh keeps its hold", existing: true, artifactOnly: true},
 		{name: "unverified refreshed head does not release hold", existing: true, wrongHead: true},
 		{name: "a pushed branch without a PR resumes publication", resume: true},
+		{name: "base moved after pushing but before creating the PR", movedBase: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := compilerFixtureRepoInit(t, "v1.4.7")
@@ -257,6 +335,9 @@ func TestRecompilePublication(t *testing.T) {
 					switch {
 					case strings.HasSuffix(r.URL.Path, "/main"):
 						sha = base
+						if tc.movedBase {
+							sha = head
+						}
 					case strings.HasSuffix(r.URL.Path, "/"+compilerFixtureBranch) && remoteBranchHead != "":
 						sha = remoteBranchHead
 					}
@@ -267,7 +348,7 @@ func TestRecompilePublication(t *testing.T) {
 						list = append(list, pull())
 					}
 					result = list
-				case r.Method == http.MethodPost && r.URL.Path == endpoint+"/pulls" && !tc.existing:
+				case r.Method == http.MethodPost && r.URL.Path == endpoint+"/pulls" && !tc.existing && !tc.movedBase:
 					var req gh.NewPullRequest
 					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 						t.Error(err)
@@ -346,7 +427,13 @@ func TestRecompilePublication(t *testing.T) {
 				remoteBranchHead = head
 				target.Head = ""
 			}
-			got, err := p.publish(t.Context(), target, tc.artifactOnly)
+			got, err := p.publish(t.Context(), target, tc.artifactOnly, "refs/remotes/origin/main", false)
+			if tc.movedBase {
+				if got != "" || !errors.Is(err, githublib.ErrPublicationBaseMoved) || !errors.Is(err, githublib.ErrConflict) || errors.Is(err, githublib.ErrIndeterminate) {
+					t.Fatalf("wanted a proven base conflict before PR creation; got %q, %v", got, err)
+				}
+				return
+			}
 			if tc.wrongHead {
 				if err == nil || !strings.Contains(err.Error(), "verified branch and head") || releaseHead != "" {
 					t.Fatalf("unverified proposal: url=%q, error=%v, release=%q", got, err, releaseHead)
