@@ -49,9 +49,8 @@ const filesMarkerPrefix = "<!-- image-updater-files: "
 // exhausted its automatic retest, or may be held.
 var ErrUnchanged = errors.New("no publication needed")
 
-// ErrHeld reports a proposal left untouched because a do-not-merge label
-// protects it, so the branch may not carry the rendered updates.
-var ErrHeld = errors.New("the proposal is held and was left for a human")
+// ErrHeld reports a proposal kept on hold without pushing the rendered update.
+var ErrHeld = errors.New("the proposal is held and no new revision was published")
 
 // publishBackoff bounds publication retries while GitHub catches up with the pushed branch.
 // Steps bounds the loop, so no Cap is needed: with a Cap, the last delay can end the loop
@@ -333,23 +332,17 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base
 			}
 			fmt.Fprintf(o.log, "publish: %s merge is unknown, republishing to be safe\n", o.input.Branch)
 			return decision{sameFiles: true}, nil
-		} else if !clean {
+		}
+		if !clean {
 			if held {
-				fmt.Fprintf(o.log, "publish: %s is held but conflicts with %s, republishing to resolve the conflict\n", o.input.Branch, o.input.Base)
-			} else {
-				fmt.Fprintf(o.log, "publish: %s conflicts with %s, republishing to resolve the conflict\n", o.input.Branch, o.input.Base)
+				return o.recoverHeld(ctx, prior, true), nil
 			}
+			fmt.Fprintf(o.log, "publish: %s conflicts with %s, republishing to resolve the conflict\n", o.input.Branch, o.input.Base)
 			return decision{sameFiles: same}, nil
 		}
 	}
 	if held {
-		if !same {
-			fmt.Fprintf(o.log, "publish: %s is held and its changes differ from the new render, leaving it for a human\n", o.input.Branch)
-			return decision{skip: true, held: true}, nil
-		}
-		o.releaseHold(ctx, prior)
-		fmt.Fprintf(o.log, "publish: %s is held, leaving it for a human\n", o.input.Branch)
-		return decision{skip: true, held: true}, nil
+		return o.recoverHeld(ctx, prior, !same), nil
 	}
 	if !same {
 		return decision{}, nil

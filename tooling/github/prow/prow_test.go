@@ -351,6 +351,62 @@ func TestRetestEvidenceAndCI(t *testing.T) {
 	}
 }
 
+// TestRetryHeldLifecycle verifies a restart cannot spend the retry twice and
+// that successful CI, not the retry request, permits removal of the hold.
+func TestRetryHeldLifecycle(t *testing.T) {
+	s := failing()
+	s.snapshot.Pull.Author = config().Actors.Writer
+	expected := s.snapshot.Pull
+	c := client(t, s)
+	first, err := c.RetryHeld(context.Background(), expected)
+	if err != nil || first.Receipt.Outcome != "requested" || s.writes != 1 || !strings.HasPrefix(s.bodies[0], "/retest-required\n") {
+		t.Fatalf("retry = %+v, err = %v, comments = %q", first, err, s.bodies)
+	}
+	second, err := client(t, s).RetryHeld(context.Background(), expected)
+	if err != nil || second.Receipt.Outcome != "duplicate" || second.Receipt.CommentID != first.Receipt.CommentID || s.writes != 1 {
+		t.Fatalf("restarted retry = %+v, err = %v, comments = %q", second, err, s.bodies)
+	}
+	if _, err := c.ReleaseHold(context.Background(), holdRequest()); !errors.Is(err, prow.ErrNotEligible) || s.writes != 1 {
+		t.Fatalf("red head release err = %v, comments = %q", err, s.bodies)
+	}
+	s.snapshot.Statuses[0].State = "success"
+	s.snapshot.Statuses[0].TargetURL = newRunURL
+	result, err := c.ReleaseHold(context.Background(), holdRequest())
+	if err != nil || result.Receipt.Outcome != "requested" || s.writes != 2 || !strings.HasPrefix(s.bodies[1], "/hold cancel\n") {
+		t.Fatalf("green head release = %+v, err = %v, comments = %q", result, err, s.bodies)
+	}
+}
+
+// TestRetryHeldRefusesUnsafeEvidence checks that protected proposals do not emit commands.
+func TestRetryHeldRefusesUnsafeEvidence(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		change func(*source)
+	}{
+		{name: "human hold", change: func(s *source) { s.snapshot.Comments[0].Author = "maintainer" }},
+		{name: "additional human merge block", change: func(s *source) {
+			s.snapshot.Pull.Labels = append(s.snapshot.Pull.Labels, "do-not-merge/work-in-progress")
+		}},
+		{name: "untrusted label actor", change: func(s *source) { s.snapshot.HoldEvents[0].Actor = "someone" }},
+		{name: "same repo but unowned", change: func(s *source) { s.snapshot.Pull.Author = "someone" }},
+		{name: "another Prow job is pending", change: func(s *source) {
+			s.snapshot.Statuses = append(s.snapshot.Statuses, github.Status{ID: 2, CreatedAt: stamp, Context: "ci/prow/other", State: "pending", TargetURL: newRunURL})
+		}},
+		{name: "missing run identity", change: func(s *source) { s.snapshot.Statuses[0].TargetURL = "" }},
+		{name: "head is already green", change: func(s *source) { s.snapshot.Statuses[0].State = "success" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := failing()
+			s.snapshot.Pull.Author = config().Actors.Writer
+			test.change(s)
+			_, err := client(t, s).RetryHeld(context.Background(), s.snapshot.Pull)
+			if !errors.Is(err, prow.ErrNotEligible) || s.writes != 0 {
+				t.Fatalf("retry err = %v, comments = %q", err, s.bodies)
+			}
+		})
+	}
+}
+
 func TestRecoveryBudgetAndNamespaces(t *testing.T) {
 	s := failing()
 	c := client(t, s)

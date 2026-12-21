@@ -120,6 +120,13 @@ type RetestRequest struct {
 	Job           string
 }
 
+// RetryHoldState describes the verified hold and its current-head CI evidence.
+type RetryHoldState struct {
+	HasFailedCI      bool
+	HoldsCurrentHead bool
+	Reviewed         bool
+}
+
 // Result carries the request receipt and private observation baseline. Keep the
 // returned value intact for Observe, or call Retest again to resume from its comment.
 type Result struct {
@@ -270,6 +277,71 @@ func (c *Client) ReleaseHold(ctx context.Context, request HoldRequest) (Result, 
 		return c.noAction(request.Number, request.ExpectedHead, "hold cancellation is already pending"), nil
 	}
 	return c.post(ctx, request.Number, request.ExpectedHead, "release", "/hold cancel\n\nReason: "+request.Reason, snapshot, nil)
+}
+
+// InspectRetryHold verifies a bot retry hold before callers diagnose CI or refresh a proposal.
+func (c *Client) InspectRetryHold(ctx context.Context, expected github.PullRequest) (RetryHoldState, error) {
+	snapshot, err := c.snapshot(ctx, expected.Number, expected.HeadSHA)
+	if err != nil {
+		return RetryHoldState{}, err
+	}
+	state, _, err := c.inspectRetryHold(snapshot, expected)
+	return state, err
+}
+
+// Checks the proposal, active holds, and required CI against a single snapshot.
+func (c *Client) inspectRetryHold(snapshot github.Snapshot, expected github.PullRequest) (RetryHoldState, map[string]bool, error) {
+	if !samePull(expected, snapshot.Pull) || expected.Body != snapshot.Pull.Body || snapshot.Pull.Author != c.config.Actors.Writer {
+		return RetryHoldState{}, nil, fmt.Errorf("held proposal identity or description changed: %w", ErrNotEligible)
+	}
+	for _, label := range snapshot.Pull.Labels {
+		if label != github.HoldLabel && strings.HasPrefix(label, "do-not-merge/") {
+			return RetryHoldState{}, nil, fmt.Errorf("additional merge block %s: %w", label, ErrNotEligible)
+		}
+	}
+	holds, pending, err := c.retryHolds(snapshot)
+	if err != nil {
+		return RetryHoldState{}, nil, fmt.Errorf("verify retry hold: %w: %w", ErrNotEligible, err)
+	}
+	if pending {
+		return RetryHoldState{}, nil, fmt.Errorf("hold cancellation is pending: %w", ErrNotEligible)
+	}
+	if _, err := c.ci(snapshot, false); err != nil {
+		return RetryHoldState{}, nil, fmt.Errorf("verify current CI: %w: %w", ErrNotEligible, err)
+	}
+	targets, err := heldRetryTargets(snapshot)
+	if err != nil {
+		return RetryHoldState{}, nil, err
+	}
+	state := RetryHoldState{HasFailedCI: len(targets) > 0, Reviewed: contains(snapshot.Pull.Labels, "lgtm")}
+	for _, hold := range holds {
+		state.HoldsCurrentHead = state.HoldsCurrentHead || hold.SHA == expected.HeadSHA
+	}
+	return state, targets, nil
+}
+
+// RetryHeld requests one required-job rerun for a proven retry-exhaustion hold.
+// Prow selects the failed required jobs; the hold remains active while CI runs.
+func (c *Client) RetryHeld(ctx context.Context, expected github.PullRequest) (Result, error) {
+	const reason = "Retry failed required checks once for the current revision without removing its Prow retry hold."
+	if err := validateRequest(expected.Number, expected.HeadSHA, reason); err != nil {
+		return Result{}, err
+	}
+	snapshot, err := c.snapshot(ctx, expected.Number, expected.HeadSHA)
+	if err != nil {
+		return Result{}, err
+	}
+	_, targets, err := c.inspectRetryHold(snapshot, expected)
+	if err != nil {
+		return Result{}, err
+	}
+	if prior, found, err := c.prior(snapshot, "retest", expected.HeadSHA); err != nil || found {
+		return prior, err
+	}
+	if len(targets) == 0 {
+		return Result{}, fmt.Errorf("no failed current-head Prow runs: %w", ErrNotEligible)
+	}
+	return c.post(ctx, expected.Number, expected.HeadSHA, "retest", "/retest-required\n\nReason: "+reason, snapshot, targets)
 }
 
 // Retest requests one diagnosed recovery per namespace and head, never while any

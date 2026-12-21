@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	gh "github.com/google/go-github/v69/github"
 
@@ -26,9 +27,11 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/github/prow"
 )
 
-// HoldReleaser requests cancellation of a proven retry-exhaustion hold.
+// HoldReleaser reconciles a proven retry-exhaustion hold through Prow.
 type HoldReleaser interface {
-	ReleaseHold(ctx context.Context, request prow.HoldRequest) (prow.Result, error)
+	InspectRetryHold(context.Context, githublib.PullRequest) (prow.RetryHoldState, error)
+	ReleaseHold(context.Context, prow.HoldRequest) (prow.Result, error)
+	RetryHeld(context.Context, githublib.PullRequest) (prow.Result, error)
 }
 
 // imageUpdaterRequiredChecks are the gates an image digest proposal must pass
@@ -62,21 +65,49 @@ func newHoldReleaser(repository, token, actor string) (HoldReleaser, error) {
 	return releaser, nil
 }
 
-// releaseHold asks the shared guard to cancel a proven retry-exhaustion hold.
-// Human holds and failing required checks are refused by the guard.
-func (o *Options) releaseHold(ctx context.Context, prior *githublib.PullRequest) {
+// recoverHeld refreshes a superseded candidate or requests a bounded Prow retest.
+// The hold remains active until CI is green.
+func (o *Options) recoverHeld(ctx context.Context, prior *githublib.PullRequest, newCandidate bool) decision {
+	keep := decision{skip: true, held: true}
 	if o.holdsFor == nil {
-		return
+		fmt.Fprintf(o.log, "publish: %s is held and no recovery guard is available\n", o.input.Branch)
+		return keep
 	}
-	releaser, err := o.holdsFor(ctx)
+	guard, err := o.holdsFor(ctx)
 	if err != nil {
-		fmt.Fprintf(o.log, "publish: cannot prepare hold release: %v\n", err)
-		return
+		fmt.Fprintf(o.log, "publish: cannot prepare hold recovery: %v\n", err)
+		return keep
 	}
-	result, err := releaser.ReleaseHold(ctx, prow.HoldRequest{
-		Number:       prior.Number,
-		ExpectedHead: prior.HeadSHA,
-		Reason:       "required image gates are green and the retry hold targets an exhausted attempt",
+	state, err := guard.InspectRetryHold(ctx, *prior)
+	if err != nil {
+		fmt.Fprintf(o.log, "publish: %s hold recovery deferred: %v\n", o.input.Branch, err)
+		return keep
+	}
+	if newCandidate && state.HoldsCurrentHead && !state.Reviewed && !slices.Contains(prior.Labels, "lgtm") {
+		fmt.Fprintf(o.log, "publish: refreshing %s after retry exhaustion; keeping its hold for CI\n", o.input.Branch)
+		return decision{}
+	}
+	if !state.HasFailedCI {
+		o.releaseHold(ctx, guard, prior)
+		return keep
+	}
+	result, err := guard.RetryHeld(ctx, *prior)
+	if err != nil {
+		fmt.Fprintf(o.log, "publish: %s retest deferred: %v\n", o.input.Branch, err)
+		return keep
+	}
+	fmt.Fprintf(o.log, "publish: %s required retest: %s\n", o.input.Branch, result.Receipt.Outcome)
+	return keep
+}
+
+// releaseHold asks Prow to cancel a verified retry hold after current-head CI passes.
+func (o *Options) releaseHold(ctx context.Context, guard HoldReleaser, prior *githublib.PullRequest) {
+	result, err := guard.ReleaseHold(ctx, prow.HoldRequest{
+		Number:            prior.Number,
+		ExpectedHead:      prior.HeadSHA,
+		ExpectedProposal:  prior,
+		RequireAllCIGreen: true,
+		Reason:            "current image checks passed after retry exhaustion",
 	})
 	if err != nil {
 		if errors.Is(err, prow.ErrNotEligible) {

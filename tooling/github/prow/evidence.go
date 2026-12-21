@@ -76,59 +76,11 @@ func orderedComments(comments []github.Comment) ([]github.Comment, error) {
 	return ordered, nil
 }
 
-// Replays hold ownership and validates the latest controller label transition.
-// Hold classification lives in tooling/github/eligibility; this guard adds the
-// prow-specific command-line and CI checks.
+// Verifies hold provenance and the current CI required for cancellation.
 func (c *Client) releaseEligible(ctx context.Context, snapshot github.Snapshot, request HoldRequest) (bool, error) {
-	ordered, err := orderedComments(snapshot.Comments)
-	if err != nil {
-		return false, err
-	}
-	for _, comment := range ordered {
-		if _, ok := eligibility.CommandKind(comment.Body); !ok {
-			continue
-		}
-		holdCommands := 0
-		for _, line := range strings.Split(comment.Body, "\n") {
-			if _, ok := eligibility.CommandKind(line); ok {
-				holdCommands++
-			}
-		}
-		if comment.Author == "" || unedited(comment) != nil || holdCommands != 1 {
-			return false, errors.New("hold command metadata is edited, missing or ambiguous")
-		}
-	}
-	commits := make(map[string]bool, len(snapshot.Commits))
-	for _, sha := range snapshot.Commits {
-		commits[sha] = true
-	}
-	actors := eligibility.Actors{
-		Writer:      c.config.Actors.Writer,
-		RetryBots:   c.config.Actors.RetryBots,
-		Controllers: c.config.Actors.Controllers,
-		Strict:      true,
-	}
-	active, pending, err := eligibility.ActiveHoldsAfterPushes(ordered, commits, actors, snapshot.Pull.HeadSHA, snapshot.HeadPushes)
-	if err != nil {
-		return false, err
-	}
-	if len(active) == 0 && pending {
-		return true, nil
-	}
-	if len(active) == 0 {
-		return false, errors.New("hold label has no active command provenance")
-	}
-	for _, hold := range active {
-		if hold.Kind != "retry-exhaustion" {
-			return false, errors.New("human, unknown or unexplained hold cannot be released")
-		}
-	}
-	trusted, err := eligibility.TrustedHoldLabelWithActors(snapshot.HoldEvents, actors)
-	if err != nil {
-		return false, err
-	}
-	if !trusted {
-		return false, errors.New("hold label was not applied by a trusted controller")
+	active, pending, err := c.retryHolds(snapshot)
+	if err != nil || pending {
+		return pending, err
 	}
 	states, err := c.ci(snapshot, request.RequireAllCIGreen)
 	if err != nil {
@@ -155,6 +107,112 @@ func (c *Client) releaseEligible(ctx context.Context, snapshot github.Snapshot, 
 		}
 	}
 	return false, nil
+}
+
+// Replays Prow commands and proves that a trusted controller applied the retry hold.
+func (c *Client) retryHolds(snapshot github.Snapshot) ([]eligibility.ActiveHold, bool, error) {
+	if !hasHold(snapshot) {
+		return nil, false, errors.New("hold label is absent")
+	}
+	ordered, err := orderedComments(snapshot.Comments)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, comment := range ordered {
+		if _, ok := eligibility.CommandKind(comment.Body); !ok {
+			continue
+		}
+		holdCommands := 0
+		for _, line := range strings.Split(comment.Body, "\n") {
+			if _, ok := eligibility.CommandKind(line); ok {
+				holdCommands++
+			}
+		}
+		if comment.Author == "" || unedited(comment) != nil || holdCommands != 1 {
+			return nil, false, errors.New("hold command metadata is edited, missing or ambiguous")
+		}
+	}
+	commits := make(map[string]bool, len(snapshot.Commits))
+	for _, sha := range snapshot.Commits {
+		commits[sha] = true
+	}
+	actors := eligibility.Actors{
+		Writer:      c.config.Actors.Writer,
+		RetryBots:   c.config.Actors.RetryBots,
+		Controllers: c.config.Actors.Controllers,
+		Strict:      true,
+	}
+	active, pending, err := eligibility.ActiveHoldsAfterPushes(ordered, commits, actors, snapshot.Pull.HeadSHA, snapshot.HeadPushes)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(active) == 0 && pending {
+		return nil, true, nil
+	}
+	if len(active) == 0 {
+		return nil, false, errors.New("hold label has no active command provenance")
+	}
+	for _, hold := range active {
+		if hold.Kind != "retry-exhaustion" {
+			return nil, false, errors.New("human, unknown or unexplained hold cannot be recovered")
+		}
+	}
+	trusted, err := eligibility.TrustedHoldLabelWithActors(snapshot.HoldEvents, actors)
+	if err != nil {
+		return nil, false, err
+	}
+	if !trusted {
+		return nil, false, errors.New("hold label was not applied by a trusted controller")
+	}
+	return active, false, nil
+}
+
+// heldRetryTargets records the failed Prow runs that a required-set retest could replace.
+func heldRetryTargets(snapshot github.Snapshot) (map[string]bool, error) {
+	latest, err := latestStatuses(snapshot)
+	if err != nil {
+		return nil, err
+	}
+	targets := map[string]bool{}
+	for _, status := range latest {
+		if !strings.HasPrefix(strings.ToLower(status.Context), "ci/prow/") {
+			continue
+		}
+		if err := addHeldRetryTarget(targets, "status", strings.ToLower(status.Context), status.State, status.TargetURL); err != nil {
+			return nil, err
+		}
+	}
+	for _, check := range snapshot.Checks {
+		if !strings.HasPrefix(check.Name, "ci/prow/") {
+			continue
+		}
+		if check.Status != "completed" {
+			return nil, fmt.Errorf("check %s has not completed: %w", check.Name, ErrNotEligible)
+		}
+		if check.Conclusion == "skipped" || check.Conclusion == "neutral" {
+			continue
+		}
+		if err := addHeldRetryTarget(targets, "check", check.Name, check.Conclusion, check.DetailsURL); err != nil {
+			return nil, err
+		}
+	}
+	return targets, nil
+}
+
+// Adds one failed run to the observation baseline without choosing a Prow job.
+func addHeldRetryTarget(targets map[string]bool, kind, name, state, targetURL string) error {
+	state, err := terminal(state)
+	if err != nil {
+		return fmt.Errorf("CI %s is not settled: %w", name, ErrNotEligible)
+	}
+	if state != "failure" {
+		return nil
+	}
+	if run := prowRun.FindStringSubmatch(targetURL); run != nil {
+		targets[targetKey(kind, name, run[1]+"/"+run[3])] = true
+		return nil
+	}
+	return fmt.Errorf("failed Prow CI %s has no canonical run: %w", name, ErrNotEligible)
 }
 
 // ciState retains terminal evidence and its actual current failure URL.
