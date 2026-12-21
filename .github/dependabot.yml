@@ -6,6 +6,8 @@ updates:
     codeql-action:
       patterns:
       - 'github/codeql-action*'
+  ignore:
+  - dependency-name: 'github/gh-aw-actions/*'
   schedule:
     interval: 'daily'
   cooldown:
