@@ -87,7 +87,7 @@ steps:
       make -C tooling/depctl build BINARY="$RUNNER_TEMP/gh-aw/bin/depctl"
   - name: Mint App token to read alerts and PRs
     id: read-token
-    uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+    uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e  # v3.5.0
     with:
       client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
       private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
@@ -98,7 +98,7 @@ steps:
       permission-vulnerability-alerts: read
   - name: Mint App token to request pipeline dispatch for owned security PRs
     id: dispatch-token
-    uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+    uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e  # v3.5.0
     with:
       client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
       private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
@@ -311,7 +311,7 @@ safe-outputs:
       steps:
         - name: Mint App token to repair owned PRs
           id: write-token
-          uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+          uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e  # v3.5.0
           with:
             client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
             private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
@@ -493,7 +493,7 @@ safe-outputs:
       steps:
         - name: Mint App token to reconcile owned PRs
           id: write-token
-          uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+          uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e  # v3.5.0
           with:
             client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
             private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
