@@ -195,6 +195,7 @@ func (o *RawFromResourceOptions) validate() (*validatedFromResourceOptions, erro
 			return nil, fmt.Errorf("invalid --cluster-resource-id %q: must name a cluster inside a resource group", o.ClusterResourceID)
 		}
 		resourceGroup = parsed.ResourceGroupName
+		clusterResourceID = strings.ToLower(parsed.String())
 		resourceGroupSource = "--cluster-resource-id"
 		subscription = strings.ToLower(parsed.SubscriptionID)
 	case resourceGroup == "":

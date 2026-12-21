@@ -1,0 +1,9 @@
+{{- define "latestLiveCosmosSnapshot" -}}
+// Prefer source revision time. Older list snapshots lack _ts, so their log time
+// is the best available observation. Break same-second ties by log timestamp.
+// Do not order by instanceVersion across recreations: creates reset it to 1.
+| extend resourceID = tolower(resourceID), revisionTime = coalesce(unixtime_seconds_todatetime(tolong(content._ts)), bin(timestamp, 1s))
+| summarize arg_max(timestamp, *) by resourceID, revisionTime
+| summarize arg_max(revisionTime, *) by resourceID
+| where isempty(tostring(content.deletionTimestamp))
+{{- end }}

@@ -15,10 +15,93 @@
 package snapshot
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-logr/logr"
+
+	"github.com/Azure/azure-kusto-go/azkustodata"
 )
+
+func TestIdentityResourceDiscoveryWithoutRequests(t *testing.T) {
+	const clusterID = "/subscriptions/sub/resourcegroups/rg/providers/microsoft.redhatopenshift/hcpopenshiftclusters/cluster"
+	const clusterType = "microsoft.redhatopenshift/hcpopenshiftclusters"
+	for _, test := range []struct {
+		name    string
+		rows    [][]string
+		wantErr string
+	}{
+		{name: "cluster and node pool", rows: [][]string{{clusterID, clusterType}, {clusterID + "/nodepools/pool", clusterType + "/nodepools"}}},
+		{name: "failed query", wantErr: "cosmos resource discovery query failed"},
+		{name: "empty inventory", rows: [][]string{}, wantErr: "found no live snapshot"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/rest/auth/metadata" {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				var request struct{ CSL string }
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					t.Errorf("decode query request: %v", err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				rows := [][]string{}
+				if strings.Contains(request.CSL, "distinct resourceID=tolower(resourceID), resourceType=tolower(resourceType)") {
+					if test.rows == nil {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					rows = test.rows
+				}
+				w.Header().Set("Content-Type", "application/json")
+				rowJSON, err := json.Marshal(rows)
+				if err != nil {
+					t.Errorf("encode fixture rows: %v", err)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				fmt.Fprintf(w, `[{"FrameType":"DataSetHeader","IsProgressive":false,"Version":"v2.0","IsFragmented":true,"ErrorReportingPlacement":"EndOfTable"}
+,{"FrameType":"DataTable","TableId":0,"TableKind":"QueryProperties","TableName":"@ExtendedProperties","Columns":[{"ColumnName":"TableId","ColumnType":"int"},{"ColumnName":"Key","ColumnType":"string"},{"ColumnName":"Value","ColumnType":"dynamic"}],"Rows":[]}
+,{"FrameType":"TableHeader","TableId":1,"TableKind":"PrimaryResult","TableName":"PrimaryResult","Columns":[{"ColumnName":"resourceID","ColumnType":"string"},{"ColumnName":"resourceType","ColumnType":"string"}]}
+,{"FrameType":"TableFragment","TableFragmentType":"DataAppend","TableId":1,"Rows":%s}
+,{"FrameType":"TableCompletion","TableId":1,"RowCount":%d}
+,{"FrameType":"DataSetCompletion","HasErrors":false,"Cancelled":false}
+]`, rowJSON, len(rows))
+			}))
+			defer server.Close()
+			client, err := azkustodata.New(azkustodata.NewConnectionStringBuilder(server.URL), azkustodata.WithHttpClient(server.Client()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			g := NewGatherer(client)
+			pool := &queryPool{gatherer: g, input: GatherInput{QueryTimeout: 5 * time.Second, Concurrency: 1}}
+			seed := queryData{ClusterURI: server.URL, ServiceDatabase: "ServiceLogs", ResourceGroup: "rg", ClusterResourceID: clusterID, SubscriptionID: "sub", SeedFromIdentity: true}
+			_, resources, _, err := g.runDiscovery(t.Context(), pool, SeedModeIdentity, seed, nil, t.TempDir(), &VerificationReport{}, logr.Discard())
+			if test.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantErr) {
+					t.Fatalf("runDiscovery() error = %v, want %q", err, test.wantErr)
+				}
+				return
+			}
+			if err != nil || len(resources) != 2 {
+				t.Fatalf("runDiscovery() found %d resources, error = %v", len(resources), err)
+			}
+			for _, resource := range resources {
+				if resource.data.ClusterResourceName != "cluster" {
+					t.Errorf("%s: cluster name = %q, want cluster", resource.data.ResourceID, resource.data.ClusterResourceName)
+				}
+			}
+		})
+	}
+}
 
 func TestSeedModeSkipsRequestDiscovery(t *testing.T) {
 	for mode, want := range map[SeedMode]bool{
@@ -203,8 +286,9 @@ func TestIdentitySeededTemplatesScanHistory(t *testing.T) {
 			}
 			// The all-history scan sees superseded and soft-deleted revisions, so it
 			// must collapse to the latest snapshot and drop deleted resources.
-			if !strings.Contains(identitySeeded, "arg_max(tolong(content._ts)") ||
-				!strings.Contains(identitySeeded, "| where isempty(deletionTimestamp)") {
+			if !strings.Contains(identitySeeded, "coalesce(unixtime_seconds_todatetime(tolong(content._ts)), bin(timestamp, 1s))") ||
+				!strings.Contains(identitySeeded, "arg_max(timestamp, *) by resourceID, revisionTime") ||
+				!strings.Contains(identitySeeded, "arg_max(revisionTime, *) by resourceID\n| where isempty(tostring(content.deletionTimestamp))") {
 				t.Errorf("identity-seeded render must collapse to the latest non-deleted snapshot:\n%s", identitySeeded)
 			}
 		})
@@ -284,8 +368,8 @@ func TestClusterByResourceGroupReportsTheServiceCluster(t *testing.T) {
 	if !strings.Contains(rendered, "serviceCluster=tolower(cluster)") {
 		t.Errorf("lookup must project the service cluster:\n%s", rendered)
 	}
-	if !strings.Contains(rendered, "arg_max(tolong(content._ts), deletionTimestamp, subscriptionID, cluster)") {
-		t.Errorf("lookup must carry the service cluster through the collapse:\n%s", rendered)
+	if !strings.Contains(rendered, "| where cosmosContainer == 'resources'") {
+		t.Errorf("lookup must restrict selection to the resources container:\n%s", rendered)
 	}
 }
 

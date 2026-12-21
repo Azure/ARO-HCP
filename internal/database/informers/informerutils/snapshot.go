@@ -81,6 +81,9 @@ func LogCosmosListItem[T any](ctx context.Context, container string, obj *T) {
 		return
 	}
 	document.CosmosETag = metadata.GetEtag()
+	if persisted, ok := any(obj).(coreapi.CosmosPersistable); ok {
+		document.CosmosTimestamp = persisted.GetCosmosData().CosmosTimestamp
+	}
 	serialized, err := json.Marshal(document)
 	if err != nil {
 		logger.Error(err, "failed to serialize listed document for snapshot")

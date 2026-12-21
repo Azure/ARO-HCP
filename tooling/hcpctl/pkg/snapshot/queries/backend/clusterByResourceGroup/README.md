@@ -7,11 +7,12 @@ Resolves the HCP cluster that currently exists in a resource group, so identity-
 It is the Cosmos discovery filter minus the ARM-seed predicate: subscription (optional) and
 resource group in, one cluster ARM resource id and its subscription id out.
 
-`cosmosResourceSnapshots` is a change feed, so a row is written only when a document changes. An
-idle cluster created before the window has no in-window row, so this query scans history up to the
-window end (`timestamp <= FullEndTime`) instead of within the window. Because that scan sees every
-historical revision, each cluster is collapsed to its latest snapshot (`arg_max` on `content._ts`)
-and dropped when that snapshot is soft-deleted (`content.deletionTimestamp` set, mirroring the live
+`cosmosResourceSnapshots` contains change-feed and informer-list snapshots. An idle cluster created
+before the window might have no in-window row, so this query scans history up to the window end
+(`timestamp <= FullEndTime`). It filters to the `resources` container and selects the latest cluster
+revision using the Cosmos timestamp, falling back to log time for older list rows without `_ts`.
+Within the same revision second, the latest log observation wins. The selected cluster is dropped
+if its snapshot is soft-deleted (`content.deletionTimestamp` set, mirroring the live
 `NOT IS_DEFINED(c.deletionTimestamp)` storage filter). A resource group that once held a deleted
 cluster therefore does not resolve a stale id or report historical ids as ambiguous.
 

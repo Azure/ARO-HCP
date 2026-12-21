@@ -443,7 +443,10 @@ func (g *Gatherer) Gather(ctx context.Context, input GatherInput, outputDir stri
 	pool := &queryPool{gatherer: g, input: input}
 
 	// Run per-request and per-resource discovery.
-	trackedReqs, resources, resourceOrder := g.runDiscovery(ctx, pool, mode, seedData, requests, discoveryDir, report, logger)
+	trackedReqs, resources, resourceOrder, err := g.runDiscovery(ctx, pool, mode, seedData, requests, discoveryDir, report, logger)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	if ctx.Err() != nil {
 		return nil, nil, ctx.Err()
@@ -539,7 +542,7 @@ func (g *Gatherer) resolveSeedCluster(ctx context.Context, input GatherInput, se
 		if input.SeedSubscriptionID != "" && !strings.EqualFold(input.SeedSubscriptionID, parsed.SubscriptionID) {
 			return seedCluster{}, fmt.Errorf("SeedSubscriptionID %q does not match subscription %q in SeedClusterResourceID %q", input.SeedSubscriptionID, parsed.SubscriptionID, input.SeedClusterResourceID)
 		}
-		named.clusterResourceID = strings.ToLower(input.SeedClusterResourceID)
+		named.clusterResourceID = strings.ToLower(parsed.String())
 		named.subscriptionID = strings.ToLower(parsed.SubscriptionID)
 	}
 
@@ -628,7 +631,7 @@ func (g *Gatherer) runDiscovery(
 	discoveryDir string,
 	report *VerificationReport,
 	logger logr.Logger,
-) ([]trackedRequest, map[string]*resourceState, []string) {
+) ([]trackedRequest, map[string]*resourceState, []string, error) {
 	type trackedRequestWithMu struct {
 		trackedRequest
 		mu *sync.Mutex
@@ -712,6 +715,9 @@ func (g *Gatherer) runDiscovery(
 		if err == nil {
 			rows, queryErr := g.executeKQL(ctx, rendered, cosmosDiscoveryData.ServiceDatabase, pool.input.queryTimeout())
 			if queryErr != nil {
+				if mode == SeedModeIdentity {
+					return nil, nil, nil, fmt.Errorf("cosmos resource discovery query failed: %w", queryErr)
+				}
 				logger.Error(queryErr, "Cosmos resource discovery query failed, continuing without discovery")
 			} else {
 				for _, row := range rows {
@@ -740,8 +746,14 @@ func (g *Gatherer) runDiscovery(
 					"parentsWithChildren", len(cosmosChildTypes))
 			}
 		} else {
+			if mode == SeedModeIdentity {
+				return nil, nil, nil, fmt.Errorf("failed to render Cosmos resource discovery query: %w", err)
+			}
 			logger.Error(err, "Failed to render cosmos resource discovery query")
 		}
+	}
+	if mode == SeedModeIdentity && cosmosResources[strings.ToLower(seedData.ClusterResourceID)] == "" {
+		return nil, nil, nil, fmt.Errorf("cosmos resource discovery found no live snapshot of %q at or before the window end", seedData.ClusterResourceID)
 	}
 
 	// Deduplicate resources.
@@ -800,7 +812,7 @@ func (g *Gatherer) runDiscovery(
 				resData.ResourceType = resType
 				resData.ResourceName = parsed.Name
 				resData.ClusterResourceID = cosmosDiscoveryData.ClusterResourceID
-				if parsed.Parent != nil && parsed.Parent.ResourceType.Type != "" {
+				if isDirectChild {
 					resData.ClusterResourceName = parsed.Parent.Name
 				} else {
 					resData.ClusterResourceName = parsed.Name
@@ -895,7 +907,7 @@ func (g *Gatherer) runDiscovery(
 		flat[i] = trackedReqs[i].trackedRequest
 	}
 
-	return flat, resources, resourceOrder
+	return flat, resources, resourceOrder, nil
 }
 
 // gatherPhase runs all non-discovery queries for a single phase, writing output
@@ -1448,7 +1460,13 @@ func (g *Gatherer) executeKQLOnce(ctx context.Context, kqlStr, database string, 
 	}
 
 	var rows []resultRow
-	primaryResult := <-dataset.Tables()
+	primaryResult, ok := <-dataset.Tables()
+	if !ok {
+		if err := queryCtx.Err(); err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("query returned no primary result")
+	}
 	if err := primaryResult.Err(); err != nil {
 		return nil, fmt.Errorf("failed to get primary result: %w", err)
 	}
@@ -1460,6 +1478,9 @@ func (g *Gatherer) executeKQLOnce(ctx context.Context, kqlStr, database string, 
 	columnsSet := false
 
 	for rowResult := range primaryResult.Table().Rows() {
+		if err := rowResult.Err(); err != nil {
+			return nil, fmt.Errorf("failed to read query rows: %w", err)
+		}
 		row := rowResult.Row()
 		if row == nil {
 			continue
@@ -1472,6 +1493,9 @@ func (g *Gatherer) executeKQLOnce(ctx context.Context, kqlStr, database string, 
 		rows = append(rows, resultRow{columns: columns, values: values})
 	}
 
+	if err := queryCtx.Err(); err != nil {
+		return nil, err
+	}
 	return rows, nil
 }
 

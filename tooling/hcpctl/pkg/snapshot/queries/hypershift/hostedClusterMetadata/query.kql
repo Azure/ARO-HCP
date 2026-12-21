@@ -22,9 +22,7 @@ cluster('{{ .ClusterURI }}').database('{{ .ServiceDatabase }}').table('cosmosRes
 // doc to its latest snapshot and drop it if that snapshot is soft-deleted, so the
 // dependent hypershift/* queries key off the current namespace/name, not a stale one
 // (matching the cosmosResourceDiscovery latest-snapshot collapse).
-| extend deletionTimestamp=tostring(content.deletionTimestamp)
-| summarize arg_max(tolong(content._ts), content, deletionTimestamp) by resourceID
-| where isempty(deletionTimestamp)
+{{ template "latestLiveCosmosSnapshot" . }}
 {{- else }}
 | summarize content=take_any(content) by etag=tostring(content._etag)
 | sort by tolong(content._ts) asc

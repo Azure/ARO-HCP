@@ -6,15 +6,16 @@ Discovers all resource types that exist in Cosmos DB under the cluster's ARM res
 This drives which per-resource queries are applicable (e.g., controller conditions only fire when
 `hcpopenshiftcontrollers` child documents exist).
 
-`cosmosResourceSnapshots` is a change feed, so time scoping depends on the seed mode. Request-seeded
+`cosmosResourceSnapshots` contains change-feed and informer-list snapshots. Request-seeded
 runs (`--seed=request`) scope discovery to the snapshot window (`timestamp between FullStartTime ..
 FullEndTime`), matching the ARM-request activity that seeded them. Identity-seeded runs
 (`--seed=identity`, the `from-resource` default) instead scan all history up to the window end
 (`timestamp <= FullEndTime`), so an idle cluster whose resources last changed before the window is
 still discovered.
 
-Because the identity-seeded scan spans all history, it collapses each resource to its latest
-snapshot (`arg_max` on `content._ts`) and drops resources whose latest snapshot is soft-deleted
+The identity-seeded scan excludes billing rows and selects the latest snapshot per resource ID
+by Cosmos timestamp, using log time as a fallback for older list rows and as a same-second
+tie-breaker. It drops resources whose latest snapshot is soft-deleted
 (`content.deletionTimestamp` set). This keeps the inventory to what currently exists rather than
 everything that ever existed, so resources deleted or replaced before the window are not queried as
 if present. Request-seeded runs keep the window-scoped `distinct` unchanged.

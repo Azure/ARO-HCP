@@ -46,6 +46,9 @@ type CosmosMetadata struct {
 
 	CosmosETag azcore.ETag `json:"etag,omitempty"`
 
+	// CosmosTimestamp is the source document's _ts, retained on reads for snapshot logging.
+	CosmosTimestamp int `json:"-"`
+
 	// InstanceVersion is a field that auto-increments every time the resource is updated.  This gives us the ability to
 	// compare two instances of stored resources and determine which one is newer.  We will use this field to integrate
 	// changefeeds for controllers and decide which changes are newer than the level we have already observed so that we

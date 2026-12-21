@@ -19,8 +19,7 @@ cluster('{{ .ClusterURI }}').database('{{ .ServiceDatabase }}').table('cosmosRes
 // whose latest snapshot is soft-deleted (content.deletionTimestamp set, mirroring the
 // live "NOT IS_DEFINED(c.deletionTimestamp)" storage filter) so the inventory reflects
 // what currently exists, not what ever existed.
-| extend deletionTimestamp=tostring(content.deletionTimestamp)
-| summarize arg_max(tolong(content._ts), resourceType, deletionTimestamp) by resourceID
-| where isempty(deletionTimestamp)
+| where cosmosContainer !~ 'billing'
+{{ template "latestLiveCosmosSnapshot" . }}
 {{- end }}
 | distinct resourceID=tolower(resourceID), resourceType=tolower(resourceType)

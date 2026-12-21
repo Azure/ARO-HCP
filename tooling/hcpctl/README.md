@@ -67,14 +67,15 @@ resource ID already carries its subscription and resource group.
 `seed_mode`:
 
 - `identity` (default) resolves the cluster from Cosmos resource snapshots and gathers its state
-  directly. `cosmosResourceSnapshots` is a change feed, so the resolution and inventory queries scan
+  directly. `cosmosResourceSnapshots` contains change-feed and informer-list snapshots, so discovery scans
   history up to the window end rather than within the window, collapsing each resource to its latest
   non-deleted snapshot. An **idle** cluster — one created earlier with no PUT/GET/PATCH in the window
   — is therefore snapshotted normally. The run is not request-anchored, so the frontend request list
   and the per-request traces are omitted. The cluster lookup also finds which service cluster stores
   the cluster's snapshots. That service cluster and the hosting management cluster are used to
   filter alert and service-component event queries down to this cluster; without those filters the
-  queries would return alerts and events for the entire fleet.
+  queries would return alerts and events for the entire fleet. If inventory discovery fails or cannot
+  find the target cluster, the command returns an error.
 - `request` queries all ARM requests in the resource group during the window and traces each mutating
   request through the full system stack. Use it when the request-scoped sections are what you are
   after. It returns an empty snapshot for a cluster with no ARM control-plane traffic in the window,

@@ -49,7 +49,7 @@ func TestFromResourceDefaultsToIdentitySeed(t *testing.T) {
 func TestFromResourceClusterResourceIDSuppliesScope(t *testing.T) {
 	opts := testFromResourceOptions()
 	opts.ResourceGroup = ""
-	opts.ClusterResourceID = testClusterResourceID
+	opts.ClusterResourceID = strings.Replace(testClusterResourceID, "/providers/", "//providers/", 1) + "/"
 
 	validated, err := opts.validate()
 	if err != nil {
@@ -63,7 +63,7 @@ func TestFromResourceClusterResourceIDSuppliesScope(t *testing.T) {
 	}
 	// Cosmos filters on these values are case-sensitive, so the seed is lowercased.
 	if validated.clusterResourceID != strings.ToLower(testClusterResourceID) {
-		t.Errorf("clusterResourceID = %q, want it lowercased", validated.clusterResourceID)
+		t.Errorf("clusterResourceID = %q, want a canonical lowercase ID", validated.clusterResourceID)
 	}
 }
 

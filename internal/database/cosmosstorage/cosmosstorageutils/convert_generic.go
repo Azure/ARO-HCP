@@ -99,6 +99,7 @@ func CosmosGenericToInternal[InternalAPIType any](cosmosObj *GenericDocument[Int
 	}
 	cosmosData := ret.(coreapi.CosmosPersistable).GetCosmosData()
 	cosmosData.ExistingCosmosUID = cosmosObj.ID
+	cosmosData.CosmosTimestamp = cosmosObj.CosmosTimestamp
 	ret.SetEtag(cosmosObj.CosmosETag)
 	// Legacy documents predating the InstanceVersion field land here with
 	// the zero value. Treat that as "version 1" so a subsequent Get → modify

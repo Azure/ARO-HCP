@@ -14,16 +14,15 @@ cluster('{{ .ClusterURI }}').database('{{ .ServiceDatabase }}').table('cosmosRes
 | where subscriptionID == '{{ .SubscriptionID }}'
 | where resourceGroup =~ '{{ .ResourceGroup }}'
 | where resourceID =~ '{{ .ResourceID }}'
-| extend internalId=tostring(content.properties.serviceProviderProperties.clusterServiceID)
 {{- if .SeedFromIdentity }}
 // The all-history scan can span a delete+recreate under the same ARM resource id, which
 // leaves multiple non-empty historical clusterServiceIDs. Collapse to the latest snapshot
 // and drop it if that snapshot is soft-deleted, so downstream clustersService/* queries
 // get the current internal id, not a stale one (matching the cosmosResourceDiscovery
 // latest-snapshot collapse).
-| extend deletionTimestamp=tostring(content.deletionTimestamp)
-| summarize arg_max(tolong(content._ts), internalId, deletionTimestamp) by resourceID
-| where isempty(deletionTimestamp)
+| where cosmosContainer == 'resources'
+{{ template "latestLiveCosmosSnapshot" . }}
 {{- end }}
+| extend internalId=tostring(content.properties.serviceProviderProperties.clusterServiceID)
 | where internalId != ''
 | distinct internalId

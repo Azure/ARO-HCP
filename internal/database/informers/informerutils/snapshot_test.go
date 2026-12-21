@@ -93,6 +93,12 @@ func TestListAndWatchSnapshots(t *testing.T) {
 	cluster.PartitionKey = strings.ToLower(cluster.ResourceID.SubscriptionID)
 	cluster.InstanceVersion = 1
 	cluster.SystemData = &coreapi.SystemData{CreatedBy: "private-creator", LastModifiedBy: "private-modifier"}
+	const sourceTimestamp = 1788199837
+	storedCluster, err := cosmosstorageutils.InternalToCosmosGeneric(cluster)
+	require.NoError(t, err)
+	storedCluster.CosmosTimestamp = sourceTimestamp
+	cluster, err = cosmosstorageutils.CosmosGenericToInternal(storedCluster)
+	require.NoError(t, err)
 	other := cluster.DeepCopy()
 	other.ResourceID = mustParseResourceIDForTest(t, coreapitesting.TestClusterResourceID+"-other")
 	original := cluster.DeepCopy()
@@ -113,7 +119,15 @@ func TestListAndWatchSnapshots(t *testing.T) {
 		expectedID := []*azcorearm.ResourceID{cluster.ResourceID, other.ResourceID}[i%2]
 		require.Equal(t, "dumping resourceID "+expectedID.String(), entry["msg"])
 		assertSnapshotIdentity(t, entry, "resources", expectedID, expectedID)
-		properties := entry["content"].(map[string]any)["properties"].(map[string]any)
+		content := entry["content"].(map[string]any)
+		require.EqualValues(t, sourceTimestamp, content["_ts"])
+		properties, ok := content["properties"].(map[string]any)
+		if !ok {
+			// Some funcr versions log json.RawMessage as a JSON string.
+			raw, ok := content["properties"].(string)
+			require.True(t, ok, "unexpected properties type %T", content["properties"])
+			require.NoError(t, json.Unmarshal([]byte(raw), &properties))
+		}
 		systemData := properties["systemData"].(map[string]any)
 		require.Equal(t, cosmosstorageutils.RedactStr, systemData["createdBy"])
 		require.Equal(t, cosmosstorageutils.RedactStr, systemData["lastModifiedBy"])
