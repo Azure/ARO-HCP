@@ -1049,6 +1049,21 @@ func TestHoldReleaseFailureStillSkips(t *testing.T) {
 	}
 }
 
+// TestHeldProposalRetriesAfterDuplicateRelease verifies an old receipt does not
+// prevent the guarded retry for the same head.
+func TestHeldProposalRetriesAfterDuplicateRelease(t *testing.T) {
+	prior := ownedProposal()
+	prior.Labels = []string{"do-not-merge/hold"}
+	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
+	publisher := &fakePublisher{open: []githublib.PullRequest{prior}}
+	guard := &fakeHoldReleaser{outcome: "duplicate"}
+	options := newTestOptions(git, publisher, &bytes.Buffer{})
+	options.holdsFor = func(context.Context) (HoldReleaser, error) { return guard, nil }
+	if err := options.Run(context.Background()); !errors.Is(err, ErrHeld) || len(guard.retests) != 1 || guard.retests[0].HeadSHA != prior.HeadSHA || len(git.pushes) != 0 {
+		t.Fatalf("recovery: %v, retests=%+v, pushes=%v", err, guard.retests, git.pushes)
+	}
+}
+
 // TestNewOptionsInstallsHoldReleaser covers the constructor default.
 func TestNewOptionsInstallsHoldReleaser(t *testing.T) {
 	options, err := NewOptions(Input{

@@ -114,20 +114,46 @@ func verifyReleaseSuccess(name string, state ciState, requireRun bool, pull gith
 	if state.state != "success" {
 		return fmt.Errorf("hold release requires positive current-head CI for %s", name)
 	}
-	job, isProw := strings.CutPrefix(name, "ci/prow/")
-	if !requireRun || !isProw {
-		return nil
-	}
-	run := prowRun.FindStringSubmatch(state.url)
-	prefix := fmt.Sprintf("pr-logs/pull/%s/%d/", strings.ReplaceAll(pull.BaseRepo, "/", "_"), pull.Number)
-	expectedJob := "pull-ci-" + strings.ReplaceAll(pull.BaseRepo, "/", "-") + "-" + pull.BaseRef + "-" + job
-	if run == nil || !strings.HasPrefix(run[2], prefix) || run[3] != expectedJob {
+	if requireRun && strings.HasPrefix(name, "ci/prow/") && matchingPresubmitRun(pull, name, state.url) == nil {
 		return fmt.Errorf("hold release requires a passing Prow run for %s", name)
 	}
 	return nil
 }
 
-// Replays Prow commands and proves that a trusted controller applied the retry hold.
+// matchingPresubmitRun matches the run URL to the pull request and check context.
+func matchingPresubmitRun(pull github.PullRequest, name, url string) []string {
+	run := prowRun.FindStringSubmatch(url)
+	prefix := fmt.Sprintf("pr-logs/pull/%s/%d/", strings.ReplaceAll(pull.BaseRepo, "/", "_"), pull.Number)
+	job := "pull-ci-" + strings.ReplaceAll(pull.BaseRepo, "/", "-") + "-" + pull.BaseRef + "-" + strings.TrimPrefix(name, "ci/prow/")
+	if run == nil || !strings.HasPrefix(run[2], prefix) || run[3] != job {
+		return nil
+	}
+	return run
+}
+
+// Maps the configured Prow actors to strict hold replay rules.
+func (c *Client) holdActors() eligibility.Actors {
+	return eligibility.Actors{
+		Writer:      c.config.Actors.Writer,
+		RetryBots:   c.config.Actors.RetryBots,
+		Controllers: c.config.Actors.Controllers,
+		Strict:      true,
+	}
+}
+
+// holdLabelID verifies the current hold was applied by a trusted Prow controller.
+func (c *Client) holdLabelID(snapshot github.Snapshot) (int64, error) {
+	id, err := eligibility.TrustedHoldLabelID(snapshot.HoldEvents, c.holdActors())
+	if err != nil {
+		return 0, err
+	}
+	if id == 0 {
+		return 0, errors.New("hold label was not applied by a trusted controller")
+	}
+	return id, nil
+}
+
+// Replays Prow commands to identify the active retry-exhaustion holds.
 func (c *Client) retryHolds(snapshot github.Snapshot) ([]eligibility.ActiveHold, bool, error) {
 	if !hasHold(snapshot) {
 		return nil, false, errors.New("hold label is absent")
@@ -154,12 +180,7 @@ func (c *Client) retryHolds(snapshot github.Snapshot) ([]eligibility.ActiveHold,
 	for _, sha := range snapshot.Commits {
 		commits[sha] = true
 	}
-	actors := eligibility.Actors{
-		Writer:      c.config.Actors.Writer,
-		RetryBots:   c.config.Actors.RetryBots,
-		Controllers: c.config.Actors.Controllers,
-		Strict:      true,
-	}
+	actors := c.holdActors()
 	active, pending, err := eligibility.ActiveHoldsAfterPushes(ordered, commits, actors, snapshot.Pull.HeadSHA, snapshot.HeadPushes)
 	if err != nil {
 		return nil, false, err
@@ -174,13 +195,6 @@ func (c *Client) retryHolds(snapshot github.Snapshot) ([]eligibility.ActiveHold,
 		if hold.Kind != "retry-exhaustion" {
 			return nil, false, errors.New("human, unknown or unexplained hold cannot be recovered")
 		}
-	}
-	trusted, err := eligibility.TrustedHoldLabelWithActors(snapshot.HoldEvents, actors)
-	if err != nil {
-		return nil, false, err
-	}
-	if !trusted {
-		return nil, false, errors.New("hold label was not applied by a trusted controller")
 	}
 	return active, false, nil
 }
@@ -201,7 +215,7 @@ func (c *Client) heldRetryTargets(snapshot github.Snapshot) (map[string]bool, er
 		if status.State == "pending" && status.TargetURL == "" && status.Description == "Waiting for pipeline condition to trigger this job" {
 			continue
 		}
-		if err := addHeldRetryTarget(targets, "status", name, status.State, status.TargetURL); err != nil {
+		if err := addHeldRetryTarget(targets, snapshot.Pull, "status", name, status.State, status.TargetURL); err != nil {
 			return nil, err
 		}
 	}
@@ -215,7 +229,7 @@ func (c *Client) heldRetryTargets(snapshot github.Snapshot) (map[string]bool, er
 		if check.Conclusion == "skipped" || check.Conclusion == "neutral" {
 			continue
 		}
-		if err := addHeldRetryTarget(targets, "check", check.Name, check.Conclusion, check.DetailsURL); err != nil {
+		if err := addHeldRetryTarget(targets, snapshot.Pull, "check", check.Name, check.Conclusion, check.DetailsURL); err != nil {
 			return nil, err
 		}
 	}
@@ -223,7 +237,7 @@ func (c *Client) heldRetryTargets(snapshot github.Snapshot) (map[string]bool, er
 }
 
 // Adds one failed run to the observation baseline without choosing a Prow job.
-func addHeldRetryTarget(targets map[string]bool, kind, name, state, targetURL string) error {
+func addHeldRetryTarget(targets map[string]bool, pull github.PullRequest, kind, name, state, targetURL string) error {
 	state, err := terminal(state)
 	if err != nil {
 		return fmt.Errorf("CI %s is not settled: %w", name, ErrNotEligible)
@@ -231,7 +245,7 @@ func addHeldRetryTarget(targets map[string]bool, kind, name, state, targetURL st
 	if state != "failure" {
 		return nil
 	}
-	if run := prowRun.FindStringSubmatch(targetURL); run != nil {
+	if run := matchingPresubmitRun(pull, name, targetURL); run != nil {
 		targets[targetKey(kind, name, run[1]+"/"+run[3])] = true
 		return nil
 	}
@@ -523,6 +537,7 @@ func (c *Client) prior(snapshot github.Snapshot, action, head string) (Result, b
 	}
 	prefix := "<!-- aro-hcp-github:" + c.key(action) + ":"
 	marker := github.CommentMarker(c.key(action), head)
+	kind, _, _ := strings.Cut(action, "/")
 	var found *github.Comment
 	for _, comment := range ordered {
 		if comment.Author != c.config.Actors.Writer || !strings.Contains(comment.Body, prefix) {
@@ -541,7 +556,7 @@ func (c *Client) prior(snapshot github.Snapshot, action, head string) (Result, b
 			continue
 		}
 		commands := commandLine.FindAllString(comment.Body, -1)
-		valid := len(commands) == 1 && ((action == "release" && commands[0] == "/hold cancel") || (action == "retest" && (commands[0] == "/retest-required" || strings.HasPrefix(commands[0], "/test ") && namePattern.MatchString(strings.TrimPrefix(commands[0], "/test ")))) || (action == "pipeline" && c.config.PipelineTrigger != "" && commands[0] == "/"+c.config.PipelineTrigger))
+		valid := len(commands) == 1 && ((kind == "release" && commands[0] == "/hold cancel") || (action == "retest" && (commands[0] == "/retest-required" || strings.HasPrefix(commands[0], "/test ") && namePattern.MatchString(strings.TrimPrefix(commands[0], "/test ")))) || (action == "pipeline" && c.config.PipelineTrigger != "" && commands[0] == "/"+c.config.PipelineTrigger))
 		if !valid || !strings.HasSuffix(comment.Body, "\n\n"+marker) || found != nil {
 			return Result{}, false, errors.New("ambiguous or duplicate operation metadata")
 		}

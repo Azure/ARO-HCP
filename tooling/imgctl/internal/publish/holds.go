@@ -141,7 +141,7 @@ func (o *Options) recoverHeld(ctx context.Context, prior *githublib.PullRequest,
 	return keep
 }
 
-// releaseHold requests release on green CI and returns false only when ineligible.
+// releaseHold reports whether release makes a retry unnecessary on this pass.
 func (o *Options) releaseHold(ctx context.Context, ci HoldCI, prior *githublib.PullRequest) bool {
 	result, err := ci.ReleaseHold(ctx, prow.HoldRequest{
 		Number:           prior.Number,
@@ -155,8 +155,10 @@ func (o *Options) releaseHold(ctx context.Context, ci HoldCI, prior *githublib.P
 		return !errors.Is(err, prow.ErrNotEligible)
 	}
 	switch result.Receipt.Outcome {
-	case "requested", "duplicate":
+	case "requested":
 		fmt.Fprintf(o.log, "publish: requested hold release on %s\n", o.input.Branch)
+	case "duplicate":
+		return false
 	default:
 		fmt.Fprintf(o.log, "publish: hold release not applicable on %s: %s\n", o.input.Branch, result.Detail)
 	}

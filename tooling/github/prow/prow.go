@@ -265,11 +265,17 @@ func (c *Client) ReleaseHold(ctx context.Context, request HoldRequest) (Result, 
 		(!samePull(*expected, snapshot.Pull) || expected.Body != snapshot.Pull.Body) {
 		return Result{}, fmt.Errorf("proposal identity or description changed: %w", ErrNotEligible)
 	}
-	if prior, found, err := c.prior(snapshot, "release", request.ExpectedHead); err != nil || found {
-		return prior, err
-	}
 	if !hasHold(snapshot) {
 		return c.noAction(request.Number, request.ExpectedHead, "hold label is absent"), nil
+	}
+	labelID, err := c.holdLabelID(snapshot)
+	if err != nil {
+		return Result{}, fmt.Errorf("verify hold label: %w: %w", ErrNotEligible, err)
+	}
+	// A later application of the hold label needs its own release receipt.
+	action := fmt.Sprintf("release/%d", labelID)
+	if prior, found, err := c.prior(snapshot, action, request.ExpectedHead); err != nil || found {
+		return prior, err
 	}
 	pending, err := c.releaseEligible(ctx, snapshot, request)
 	if err != nil {
@@ -278,7 +284,7 @@ func (c *Client) ReleaseHold(ctx context.Context, request HoldRequest) (Result, 
 	if pending {
 		return c.noAction(request.Number, request.ExpectedHead, "hold cancellation is already pending"), nil
 	}
-	return c.post(ctx, request.Number, request.ExpectedHead, "release", "/hold cancel\n\nReason: "+request.Reason, snapshot, nil)
+	return c.post(ctx, request.Number, request.ExpectedHead, action, "/hold cancel\n\nReason: "+request.Reason, snapshot, nil)
 }
 
 // InspectRetryHold verifies a bot retry hold independently of the old head's CI.
@@ -299,6 +305,9 @@ func (c *Client) inspectRetryHold(snapshot github.Snapshot, expected github.Pull
 		if label != github.HoldLabel && strings.HasPrefix(label, "do-not-merge/") {
 			return RetryHoldState{}, fmt.Errorf("additional merge block %s: %w", label, ErrNotEligible)
 		}
+	}
+	if _, err := c.holdLabelID(snapshot); err != nil {
+		return RetryHoldState{}, fmt.Errorf("verify retry hold label: %w: %w", ErrNotEligible, err)
 	}
 	holds, pending, err := c.retryHolds(snapshot)
 	if err != nil {
@@ -506,7 +515,8 @@ func validateChecks(snapshot github.Snapshot) error {
 
 // Posts a fixed operation with durable exact-target observation metadata.
 func (c *Client) post(ctx context.Context, number int, head, action, body string, snapshot github.Snapshot, targets map[string]bool) (Result, error) {
-	result := Result{client: c, action: action}
+	kind, _, _ := strings.Cut(action, "/")
+	result := Result{client: c, action: kind}
 	if action == "retest" {
 		metadata := newRecoveryMetadata(head, snapshot, targets)
 		encoded, err := encodeRecoveryMetadata(metadata)
@@ -578,5 +588,6 @@ func contains(values []string, value string) bool {
 
 // Builds a receipt for an existing authenticated operation without posting again.
 func (c *Client) duplicate(snapshot github.Snapshot, comment github.Comment, action, head string) Result {
-	return Result{Receipt: github.Receipt{Number: snapshot.Pull.Number, URL: fmt.Sprintf("https://github.com/%s/pull/%d#issuecomment-%d", c.config.Repository, snapshot.Pull.Number, comment.ID), Author: comment.Author, CommentID: comment.ID, RequestedHead: head, ObservedHead: head, Outcome: "duplicate"}, client: c, action: action}
+	kind, _, _ := strings.Cut(action, "/")
+	return Result{Receipt: github.Receipt{Number: snapshot.Pull.Number, URL: fmt.Sprintf("https://github.com/%s/pull/%d#issuecomment-%d", c.config.Repository, snapshot.Pull.Number, comment.ID), Author: comment.Author, CommentID: comment.ID, RequestedHead: head, ObservedHead: head, Outcome: "duplicate"}, client: c, action: kind}
 }
