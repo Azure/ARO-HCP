@@ -420,7 +420,7 @@
     },
     {
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
-      "description": "Fleet average of the published #6516/ARO-22170 200ms baseline SLI (latency:ingress_canary:ratio). SLO target >= 99.5%. This averages per-HCP ratios (not volume-weighted), unlike the availability panels above. Filtered to hostedClusterAPI_kubeapiserver_available:live for consistency with the availability panels.",
+      "description": "Fleet-wide, volume-weighted version of the published #6516/ARO-22170 200ms baseline SLI: sum of fast checks across all live HCPs over sum of total checks, recomputed directly from the raw histogram (not an average of per-HCP ratios, which can mask a real fleet-wide breach when check volumes differ across HCPs). SLO target >= 99.5%. Same replica dedup, offset 5m, and hostedClusterAPI_kubeapiserver_available:live filtering as the percentile panels above.",
       "fieldConfig": {
         "defaults": {
           "color": { "mode": "thresholds" },
@@ -452,7 +452,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "$datasource" },
           "editorMode": "code",
-          "expr": "avg(\n  (\n    latency:ingress_canary:ratio\n    and on (_id)\n    hostedClusterAPI_kubeapiserver_available:live\n  ) >= 0\n) * 100",
+          "expr": "(\n  sum(\n    rate(ingress_canary_check_duration_bucket{le=\"200.0\"}[$__rate_interval] offset 5m)\n    and ignoring (le) (\n      topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval] offset 5m)) without (prometheus_replica, le)\n    )\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n  /\n  sum(\n    topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval] offset 5m)) without (prometheus_replica, le)\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n) * 100",
           "instant": true,
           "legendFormat": "SLI (200ms)",
           "refId": "A"
@@ -524,7 +524,7 @@
     },
     {
       "datasource": { "type": "datasource", "uid": "-- Mixed --" },
-      "description": "Fleet average of the published 200ms baseline SLI over time, filtered to hostedClusterAPI_kubeapiserver_available:live. SLO target >= 99.5%.",
+      "description": "Fleet-wide, volume-weighted version of the published 200ms baseline SLI over time (see the stat panel above for why this is sum-weighted rather than an average of per-HCP ratios). SLO target >= 99.5%.",
       "fieldConfig": {
         "defaults": {
           "color": { "mode": "palette-classic" },
@@ -561,7 +561,7 @@
         {
           "datasource": { "type": "prometheus", "uid": "$datasource" },
           "editorMode": "code",
-          "expr": "avg(\n  (\n    latency:ingress_canary:ratio\n    and on (_id)\n    hostedClusterAPI_kubeapiserver_available:live\n  ) >= 0\n) * 100",
+          "expr": "(\n  sum(\n    rate(ingress_canary_check_duration_bucket{le=\"200.0\"}[$__rate_interval] offset 5m)\n    and ignoring (le) (\n      topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval] offset 5m)) without (prometheus_replica, le)\n    )\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n  /\n  sum(\n    topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval] offset 5m)) without (prometheus_replica, le)\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n) * 100",
           "legendFormat": "SLI (200ms)",
           "refId": "A"
         }
