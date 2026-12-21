@@ -19,9 +19,12 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/actions"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/cli"
@@ -142,7 +145,7 @@ func TestActionsUpgradeReportsPartialPublication(t *testing.T) {
 	report := actionsUpgradeReport{
 		SchemaVersion: "depctl/v1", Kind: actionsUpgradeKind, Repository: "Azure/ARO-HCP",
 		Records: []actions.Record{
-			{Family: "actions/checkout", Status: "updated"},
+			{Family: "actions/checkout", Status: "updated", Base: "fixture-head", CompilerLag: true},
 			{Family: "actions/setup-go", Status: "updated"},
 			{Family: "actions/setup-python", Status: "updated"},
 			{Family: "actions/cache", Status: "current"},
@@ -191,5 +194,63 @@ func TestActionsUpgradeReportsPartialPublication(t *testing.T) {
 		if (got == nil) != (want == nil) || (got != nil && *got != *want) {
 			t.Errorf("%s: got %+v, want %+v", result.Records[index].Family, got, want)
 		}
+	}
+}
+
+func TestActionsUpgradeWorkflowSuppressesDispatchOnPartialPublication(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("workflow uses jq")
+	}
+	content, err := os.ReadFile("../../../../.github/workflows/depctl-actions-upgrade.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		Jobs map[string]struct{ Steps []struct{ ID, Run string } }
+	}
+	if err := yaml.Unmarshal(content, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	var publish string
+	for _, step := range workflow.Jobs["upgrade"].Steps {
+		if step.ID == "publish" {
+			publish = step.Run
+		}
+	}
+	if publish == "" {
+		t.Fatal("missing publication step")
+	}
+	for _, tc := range []struct {
+		name, exit, lastStatus, want string
+	}{
+		{name: "successful sweep requests reconciliation", exit: "0", lastStatus: "published", want: "compiler-lag=true\n"},
+		{name: "partial publication fails without requesting reconciliation", exit: "6", lastStatus: "error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			output := filepath.Join(dir, "output")
+			if err := os.WriteFile(output, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// A failed depctl publish can still emit a report with one published family.
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", `fixture_depctl() { printf '%s\n' "$REPORT" > "${@: -1}"; return "$PUBLISH_EXIT"; }`+"\n"+publish)
+			cmd.Env = append(os.Environ(), "DEPCTL_BINARY=fixture_depctl", "REPO=Azure/ARO-HCP", "RUNNER_TEMP="+dir,
+				"GITHUB_OUTPUT="+output, "GITHUB_SHA=fixture-head", "PUBLISH_EXIT="+tc.exit,
+				`REPORT={"records":[{"base":"fixture-head","compiler_lag":true,"proposal":{"status":"published"}},{"base":"fixture-head","proposal":{"status":"`+tc.lastStatus+`"}}]}`)
+			log, err := cmd.CombinedOutput()
+			if tc.exit == "0" && err != nil {
+				t.Fatalf("publication step: %v: %s", err, log)
+			}
+			if tc.exit == "6" {
+				var exitErr *exec.ExitError
+				if !errors.As(err, &exitErr) || exitErr.ExitCode() != 6 {
+					t.Fatalf("publication step did not fail with depctl's exit code: %v: %s", err, log)
+				}
+			}
+			got, err := os.ReadFile(output)
+			if err != nil || string(got) != tc.want {
+				t.Fatalf("workflow output %q, want %q: %v", got, tc.want, err)
+			}
+		})
 	}
 }

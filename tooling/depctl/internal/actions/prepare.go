@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -322,25 +323,16 @@ func actionsValidate(ctx context.Context, read ReadFunc, candidate *workspace.Ca
 			return false, err
 		}
 	}
-	sourcePins := map[string]map[string]int{}
-	for _, name := range changed {
-		if !strings.HasSuffix(name, ".md") {
-			continue
+	consumers := slices.Clone(changed)
+	for name := range available {
+		if strings.HasPrefix(name, ".github/workflows/") && strings.HasSuffix(name, ".lock.yml") &&
+			available[Stem(name)+".md"] && !slices.Contains(changed, name) {
+			consumers = append(consumers, name)
 		}
-		text, err := reader(name)
-		if err != nil {
-			return false, err
-		}
-		counts := map[string]int{}
-		for _, pin := range actionPinsInText(name, text) {
-			if pin.Family == family {
-				counts[pin.Package]++
-			}
-		}
-		sourcePins[Stem(name)+".lock.yml"] = counts
 	}
-	for _, name := range changed {
-		lags, err := actionsSameRelease(reader, name, family, latest, sourcePins[name])
+	sort.Strings(consumers)
+	for _, name := range consumers {
+		lags, err := actionsSameRelease(reader, name, family, latest, available)
 		if err != nil {
 			return false, err
 		}
@@ -357,7 +349,7 @@ func actionsValidate(ctx context.Context, read ReadFunc, candidate *workspace.Ca
 // compiler-injected surplus: pins beyond the count its live source carries,
 // which the compiler owns until a newer compiler release replaces them.
 // Reports whether any such pins remain.
-func actionsSameRelease(reader func(string) (string, error), name, family string, latest actionRelease, sourceCounts map[string]int) (bool, error) {
+func actionsSameRelease(reader func(string) (string, error), name, family string, latest actionRelease, available map[string]bool) (bool, error) {
 	text, err := reader(name)
 	if err != nil {
 		return false, err
@@ -377,6 +369,22 @@ func actionsSameRelease(reader func(string) (string, error), name, family string
 		}
 		lagging[pin.Package]++
 	}
+	if len(lagging) == 0 {
+		return false, nil
+	}
+	sourceCounts := map[string]int{}
+	source := Stem(name) + ".md"
+	if available[source] {
+		text, err := reader(source)
+		if err != nil {
+			return false, fmt.Errorf("read source for compiler pin inventory %s: %w", name, err)
+		}
+		for _, pin := range actionPinsInText(source, text) {
+			if pin.Family == family {
+				sourceCounts[pin.Package]++
+			}
+		}
+	}
 	for pkg, count := range lagging {
 		total := 0
 		for _, pin := range pins {
@@ -388,7 +396,7 @@ func actionsSameRelease(reader func(string) (string, error), name, family string
 			return false, policy.RejectEvidence("consumer keeps another member of the family on a different release: " + name)
 		}
 	}
-	return len(lagging) != 0, nil
+	return true, nil
 }
 
 // Action scope allows only editable workflows and the compiler actions lock.

@@ -143,4 +143,5 @@ jobs:
           echo "Compiler reconciliation already exists for $head."
           exit 0
         fi
-        gh api --method POST "repos/$REPO/actions/workflows/$workflow/dispatches" -f ref="$BASE"
+        gh api --method POST "repos/$REPO/actions/workflows/$workflow/dispatches" \
+          -f ref="$BASE" -f "inputs[expected_sha]=$head"

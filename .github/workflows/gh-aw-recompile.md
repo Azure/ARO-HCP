@@ -2,6 +2,11 @@
 name: "Deps & Tools: GitHub Agentic Workflows"
 on:
   workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Default-branch revision requested by the Actions sweep
+        required: false
+        type: string
   schedule: daily
   needs: [recompile]
 permissions:
@@ -43,12 +48,12 @@ jobs:
       pull-requests: read
       checks: read
       statuses: read
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (inputs.expected_sha == '' || inputs.expected_sha == github.sha)
     steps:
       - name: Checkout trusted compiler bootstrap
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ inputs.expected_sha && github.sha || github.event.repository.default_branch }}
           persist-credentials: false
           fetch-depth: 0
       - name: Set up repository Go toolchain
@@ -74,9 +79,15 @@ jobs:
           GH_TOKEN: ${{ steps.write-token.outputs.token }}
           CI_TOKEN: ${{ github.token }}
           RECOMPILE_BASE: ${{ github.event.repository.default_branch }}
-        run: >-
-          "$RUNNER_TEMP/depctl-recompile" maintenance recompile-prepare --publish
-          --repository "$GITHUB_REPOSITORY" --base "$RECOMPILE_BASE" --run-id "$GITHUB_RUN_ID"
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$EXPECTED_SHA" && "$(git rev-parse "refs/remotes/origin/$RECOMPILE_BASE")" != "$GITHUB_SHA" ]]; then
+            echo 'Default branch advanced; leaving reconciliation to the daily run.'
+            exit 0
+          fi
+          "$RUNNER_TEMP/depctl-recompile" maintenance recompile-prepare --publish \
+            --repository "$GITHUB_REPOSITORY" --base "$RECOMPILE_BASE" --run-id "$GITHUB_RUN_ID"
 steps:
   - name: Checkout trusted recovery guard
     uses: actions/checkout@v7.0.1

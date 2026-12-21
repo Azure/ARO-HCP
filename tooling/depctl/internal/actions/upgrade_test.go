@@ -342,9 +342,12 @@ func TestActionsUpgradePreservesExtraCommentText(t *testing.T) {
 }
 
 func TestActionsUpgradeLeavesUnrelatedCompiledConsumersAlone(t *testing.T) {
-	for _, c := range []struct{ name, text string }{
+	for _, c := range []struct {
+		name, text string
+		wantLag    bool
+	}{
 		{name: "comment", text: "      # Example: uses: actions/checkout@" + actionsOldCheckout + "\n      - run: echo example\n"},
-		{name: "compiler-injected pin", text: "      - uses: 'actions/checkout@" + actionsOldCheckout + "'\n"},
+		{name: "compiler-injected pin", text: "      - uses: 'actions/checkout@" + actionsOldCheckout + "'\n", wantLag: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newActionsUpgradeFixture(t)
@@ -360,6 +363,9 @@ func TestActionsUpgradeLeavesUnrelatedCompiledConsumersAlone(t *testing.T) {
 			}
 			if len(records) != 1 || records[0].Status != "updated" {
 				t.Fatalf("unrelated compiled workflow blocked the upgrade: %+v", records)
+			}
+			if records[0].CompilerLag != c.wantLag {
+				t.Fatalf("compiler lag = %t, want %t for unchanged lock", records[0].CompilerLag, c.wantLag)
 			}
 			if got := f.read(records[0].Candidate, lock); got != content {
 				t.Fatalf("unrelated compiled workflow was rewritten: %s", got)
