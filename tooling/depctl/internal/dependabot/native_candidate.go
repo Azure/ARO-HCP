@@ -483,7 +483,7 @@ func (v *nativeCandidate) plan(ctx context.Context, base string, group map[strin
 		if len(missing) > 0 {
 			return nil, fmt.Errorf("unsupported Go workspace: missing fixed Make consumers %s", strings.Join(nativeCandidateSorted(missing), ", "))
 		}
-		// Prow builds, tests, lints and verifies the workspace on the replacement PR.
+		// Prow runs workspace tests, lint and verification on the replacement PR.
 		plan = append(plan, nativeCandidateCommand{name: "go-verify-vendor", argv: []string{"make", "verify-vendor"}, directory: "."})
 	default:
 		if compiler == "" {
@@ -1024,6 +1024,19 @@ func (v *nativeCandidate) validate(ctx context.Context, options NativeCandidateO
 			if err = v.clean(ctx); err != nil {
 				return nil, err
 			}
+		}
+		// Prow's test binaries do not link every workspace command as an executable.
+		modules, err := v.workspace(ctx, "go-workspace")
+		if err != nil {
+			return nil, err
+		}
+		args := make([]string, 0, 4+len(modules))
+		args = append(args, "go", "build", "-o", os.DevNull)
+		for _, module := range modules {
+			args = append(args, "./"+module+"/...")
+		}
+		if _, err := v.run(ctx, nativeCandidateCommand{name: "go-build", argv: args, directory: ".", environment: []string{"GOWORK=" + filepath.Join(v.root, "go.work")}}, ""); err != nil {
+			return nil, err
 		}
 		// The standalone acrauth module is outside Prow's workspace unit suite.
 		// Discard the build output so it does not replace the checked-in binary.
