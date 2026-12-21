@@ -15,6 +15,7 @@
 package dependabot
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -420,11 +421,11 @@ func TestNativeCandidateFixedMakeTargetDiscovery(t *testing.T) {
 }
 
 func TestNativeCandidateGoPlanRequiresEveryFixedTarget(t *testing.T) {
-	for _, missing := range []string{"all-tidy", "vendor", "verify-vendor", "test-compile", "test-unit", "lint", "verify"} {
+	for _, missing := range []string{"all-tidy", "vendor", "verify-vendor"} {
 		t.Run(missing, func(t *testing.T) {
 			f := newCandidateFixture(t)
 			var makefile strings.Builder
-			for _, target := range []string{"all-tidy", "vendor", "verify-vendor", "test-compile", "test-unit", "lint", "verify"} {
+			for _, target := range []string{"all-tidy", "vendor", "verify-vendor"} {
 				if target != missing {
 					fmt.Fprintf(&makefile, "%s:\n\ttrue\n", target)
 				}
@@ -563,7 +564,7 @@ func (f *nativeCandidateFixture) prepareGo() {
 	root := f.options.Root
 	candidateFixtureGit(f.t, root, "restore", "api/package.json", "api/package-lock.json")
 	var makefile strings.Builder
-	for _, name := range []string{"all-tidy", "vendor", "verify-vendor", "test-compile", "test-unit", "lint", "verify", "verify-yamlfmt"} {
+	for _, name := range []string{"all-tidy", "vendor", "verify-vendor", "verify-yamlfmt"} {
 		fmt.Fprintf(&makefile, "%s:\n\ttrue\n", name)
 	}
 	candidateFixtureWrite(f.t, root, "Makefile", makefile.String())
@@ -607,8 +608,36 @@ func (f *nativeCandidateFixture) generateGo(root string, command nativeCandidate
 func TestNativeCandidateGoGenerationAndIndependentConsumers(t *testing.T) {
 	f := newCandidateFixture(t)
 	f.prepareGo()
+	root := f.options.Root
+	const binary = "image-sync/oc-mirror/acrauth/acrauth"
+	candidateFixtureWrite(t, root, "image-sync/oc-mirror/acrauth/main.go", "package main\nfunc main() {}\n")
+	build := t.TempDir()
+	candidateFixtureWrite(t, build, "main.go", "package main\nfunc main() { println(\"checked-in acrauth artifact\") }\n")
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(root, binary), "main.go")
+	cmd.Dir = build
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build tracked fixture executable: %v\n%s", err, output)
+	}
+	original, err := os.ReadFile(filepath.Join(root, binary))
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidateFixtureGit(t, root, "add", "--", binary, "image-sync/oc-mirror/acrauth/main.go")
+	candidateFixtureGit(t, root, "commit", "-m", "Record standalone executable and artifact")
+	f.base = candidateFixtureGit(t, root, "rev-parse", "HEAD")
+	f.saveInventory(f.group)
+	logs := t.TempDir()
 	f.effect = func(root string, command nativeCandidateCommand) error {
-		if command.name == "go-test-unit" {
+		switch command.name {
+		case "go-test-compile", "go-test-unit", "go-lint", "go-verify":
+			return fmt.Errorf("Prow check %q blocks candidate preparation", command.name)
+		case "go-build", "go-acrauth-build":
+			result := nativeCandidateRun(t.Context(), root, command, logs)
+			if result.Status != model.ConsumerPassed {
+				return fmt.Errorf("%s: %s", command.name, result.Reason)
+			}
+		case "go-acrauth-test":
 			if head := candidateFixtureGit(t, root, "rev-parse", "HEAD"); head == f.base {
 				t.Fatal("tests preceded local commit")
 			}
@@ -622,13 +651,16 @@ func TestNativeCandidateGoGenerationAndIndependentConsumers(t *testing.T) {
 	for _, command := range f.commands {
 		names[command.name] = command
 	}
-	for _, name := range []string{"go-all-tidy", "go-all-tidy-fixpoint", "go-vendor", "go-verify-vendor", "go-test-compile", "go-test-unit", "go-lint", "go-verify", "go-workspace", "go-build", "go-acrauth-build", "go-acrauth-test", "common-1", "common-2"} {
+	for _, name := range []string{"go-all-tidy", "go-all-tidy-fixpoint", "go-vendor", "go-verify-vendor", "go-build", "go-acrauth-build", "go-acrauth-test", "common-1", "common-2"} {
 		if names[name].name == "" {
 			t.Fatalf("missing %s", name)
 		}
 	}
 	if !reflect.DeepEqual(names["go-acrauth-test"].environment, []string{"GOWORK=off"}) {
 		t.Fatal("independent consumer inherited workspace")
+	}
+	if got, err := os.ReadFile(filepath.Join(root, binary)); err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("standalone build changed the checked-in artifact: %v", err)
 	}
 }
 
@@ -1286,19 +1318,19 @@ func TestNativeCandidateWrongAncestryRejectsBeforeConsumers(t *testing.T) {
 	}
 }
 
-func TestNativeCandidateGoUnitFailureRetainsCommitWithoutRequest(t *testing.T) {
+func TestNativeCandidateAcrauthFailureRetainsCommitWithoutRequest(t *testing.T) {
 	f := newCandidateFixture(t)
 	f.prepareGo()
 	f.effect = func(root string, command nativeCandidateCommand) error {
 		if err := f.generateGo(root, command); err != nil {
 			return err
 		}
-		if command.name == "go-test-unit" {
-			return fmt.Errorf("workspace unit tests failed")
+		if command.name == "go-acrauth-test" {
+			return fmt.Errorf("standalone acrauth tests failed")
 		}
 		return nil
 	}
-	if err := f.validate(); err == nil || !strings.Contains(err.Error(), "workspace unit tests failed") {
+	if err := f.validate(); err == nil || !strings.Contains(err.Error(), "standalone acrauth tests failed") {
 		t.Fatal(err)
 	}
 	f.noRequest()
