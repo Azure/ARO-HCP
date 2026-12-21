@@ -9,6 +9,7 @@ on:
         type: string
   schedule: daily
   needs: [recompile]
+if: needs.recompile.outputs.recovery_ready == 'true'
 permissions:
   contents: read
   pull-requests: read
@@ -42,6 +43,8 @@ jobs:
   recompile:
     name: Bootstrap compiler release reconciliation
     needs: []
+    outputs:
+      recovery_ready: ${{ steps.reconcile.outputs.recovery_ready }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -75,6 +78,7 @@ jobs:
           permission-pull-requests: write
           permission-workflows: write
       - name: Reconcile published compiler release
+        id: reconcile
         env:
           GH_TOKEN: ${{ steps.write-token.outputs.token }}
           CI_TOKEN: ${{ github.token }}
@@ -82,12 +86,15 @@ jobs:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           set -euo pipefail
-          if [[ -n "$EXPECTED_SHA" && "$(git rev-parse "refs/remotes/origin/$RECOMPILE_BASE")" != "$GITHUB_SHA" ]]; then
+          result=$("$RUNNER_TEMP/depctl-recompile" maintenance recompile-prepare --publish \
+            --repository "$GITHUB_REPOSITORY" --base "$RECOMPILE_BASE" --run-id "$GITHUB_RUN_ID" \
+            --expect-base "$EXPECTED_SHA")
+          if [[ "$result" == stale ]]; then
             echo 'Default branch advanced; leaving reconciliation to the daily run.'
             exit 0
           fi
-          "$RUNNER_TEMP/depctl-recompile" maintenance recompile-prepare --publish \
-            --repository "$GITHUB_REPOSITORY" --base "$RECOMPILE_BASE" --run-id "$GITHUB_RUN_ID"
+          printf '%s\n' "$result"
+          echo 'recovery_ready=true' >> "$GITHUB_OUTPUT"
 steps:
   - name: Checkout trusted recovery guard
     uses: actions/checkout@v7.0.1

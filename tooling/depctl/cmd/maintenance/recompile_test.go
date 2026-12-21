@@ -24,6 +24,25 @@ func TestRecompilePublishBaseValidation(t *testing.T) {
 	}
 }
 
+func TestRecompileExpectedBaseValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, base     string
+		publish, valid bool
+	}{
+		{name: "full revision for publication", base: compilerFixtureSHA, publish: true, valid: true},
+		{name: "abbreviated revision", base: compilerFixtureSHA[:8], publish: true},
+		{name: "without publication", base: compilerFixtureSHA},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := rawRecompileTargetOptions{repository: compilerFixtureRepo, base: "main", publish: tc.publish, expectBase: tc.base}
+			_, err := raw.Validate()
+			if tc.valid && err != nil || !tc.valid && (err == nil || !strings.Contains(err.Error(), "--expect-base")) {
+				t.Fatalf("expected base validation: %v", err)
+			}
+		})
+	}
+}
+
 // Rejects an expectation that no longer matches any open proposal.
 func TestRecompileExpectHeadRequiresExistingProposal(t *testing.T) {
 	compilerFixtureCLI(t)
@@ -112,9 +131,8 @@ func TestRecompileReuseRejectsStagedReadmeBeforeCompilerLookup(t *testing.T) {
 	git("add", "README.md")
 
 	prepare := recompilePreparation{log: io.Discard}
-	params := orchestration.RecompileParams{Repository: "Azure/ARO-HCP", Base: "main"}
 	target := orchestration.RecompileTarget{Existing: true, Branch: "upgrade-agentic-workflows-1", Head: strings.TrimSpace(git("rev-parse", "HEAD")), Number: 1}
-	if _, _, err := prepare.run(t.Context(), params, target, ""); err == nil || !strings.Contains(err.Error(), "check staged files before reusing proposal: upgrade changed files outside .github") {
+	if _, _, err := prepare.run(t.Context(), compilerFixtureRepo, "refs/remotes/origin/main", target, ""); err == nil || !strings.Contains(err.Error(), "check staged files before reusing proposal: upgrade changed files outside .github") {
 		t.Fatalf("expected an early scope error, got %v", err)
 	}
 	if got := git("symbolic-ref", "--short", "HEAD"); got != "main\n" {

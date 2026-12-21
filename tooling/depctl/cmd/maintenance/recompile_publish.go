@@ -92,9 +92,23 @@ func (p recompilePreparation) bootstrap(ctx context.Context, version string) (st
 	return version, nil
 }
 
+// Checks the live base before spending effort on, or releasing a hold for, a pinned request.
+func (p recompilePublisher) checkBase(ctx context.Context, expected string) error {
+	head, err := p.remoteHead(ctx, p.params.Base)
+	if err != nil {
+		return fmt.Errorf("read live compiler base: %w", err)
+	}
+	if head == "" {
+		return fmt.Errorf("compiler base %s is missing", p.params.Base)
+	}
+	if head != expected {
+		return repository.ErrPublicationBaseMoved
+	}
+	return nil
+}
+
 // Publishes the exact verified commit or refreshes the existing robot branch without rewriting its PR body.
-func (p recompilePublisher) publish(ctx context.Context, target orchestration.RecompileTarget, artifactOnly bool) (string, error) {
-	baseRef := "refs/remotes/origin/" + p.params.Base
+func (p recompilePublisher) publish(ctx context.Context, target orchestration.RecompileTarget, artifactOnly bool, baseRef string, pinned bool) (string, error) {
 	refs, err := runPreparationCommand(ctx, nil, "git", "rev-parse", baseRef, "HEAD")
 	if err != nil {
 		return "", err
@@ -146,6 +160,11 @@ func (p recompilePublisher) publish(ctx context.Context, target orchestration.Re
 		if observed.State != "open" || observed.Author != orchestration.RecompileActor || observed.HeadRepo != p.params.Repository ||
 			observed.HeadRef != target.Branch || observed.BaseRef != p.params.Base || observed.HeadSHA != head {
 			return "", errors.New("refreshed compiler proposal does not match the verified branch and head")
+		}
+		if pinned {
+			if err := p.checkBase(ctx, base); err != nil {
+				return "", err
+			}
 		}
 		if !artifactOnly {
 			action := orchestration.MaintenanceAction{Mode: "release-regenerated", Repository: p.params.Repository, Number: target.Number, Head: head, Kind: "upgrade", PreviousHead: old}

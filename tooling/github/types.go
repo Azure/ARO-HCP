@@ -28,6 +28,9 @@ var ErrEvidenceIncomplete = errors.New("remote evidence is incomplete")
 // ErrConflict reports a failed remote precondition.
 var ErrConflict = errors.New("remote state conflicts with expectation")
 
+// ErrPublicationBaseMoved identifies a base-tip conflict independently of head or ownership conflicts.
+var ErrPublicationBaseMoved = fmt.Errorf("publication base moved: %w", ErrConflict)
+
 // ErrIndeterminate reports a write whose result could not be verified; callers must reconcile, not blindly retry.
 var ErrIndeterminate = errors.New("remote write result is indeterminate")
 
