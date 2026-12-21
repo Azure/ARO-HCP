@@ -23,13 +23,12 @@ import (
 )
 
 // NativeGoSiblingFamilies identifies a rejected Go source's scope without authorizing it for publication.
-func (p *NativePublisher) nativeGoSiblingFamilies(ctx context.Context, snapshot nativePublicationSnapshot) map[string]bool {
-	var manifests []string
+func (p *NativePublisher) nativeGoSiblingFamilies(ctx context.Context, snapshot nativePublicationSnapshot) (map[string]bool, error) {
+	var manifests, checksums []string
 	modules := map[string]bool{}
-	var checksumDirs []string
 	for _, file := range snapshot.files {
 		if nativePublicationSiblingEcosystem(file) != "go" {
-			return nil
+			return nil, nil
 		}
 		filename := file.GetFilename()
 		switch path.Base(filename) {
@@ -37,35 +36,44 @@ func (p *NativePublisher) nativeGoSiblingFamilies(ctx context.Context, snapshot 
 			manifests = append(manifests, filename)
 			modules[path.Dir(filename)] = true
 		case "go.sum":
-			checksumDirs = append(checksumDirs, path.Dir(filename))
+			checksums = append(checksums, filename)
 		default:
-			return nil
+			return nil, nil
 		}
 	}
 	if len(manifests) == 0 {
-		return nil
+		return nil, nil
 	}
-	for _, dir := range checksumDirs {
-		if !modules[dir] {
-			return nil
+	for _, filename := range checksums {
+		if !modules[path.Dir(filename)] {
+			return nil, nil
 		}
 	}
 	base, err := p.nativePublicationMergeBase(ctx, snapshot.pull)
 	if err != nil {
-		return nil
+		return nil, err
 	}
+	head := snapshot.pull.GetHead().GetSHA()
 	families := map[string]bool{}
 	for _, filename := range manifests {
 		before, err := p.nativePublicationContent(ctx, base, filename)
 		if err != nil {
-			return nil
+			return nil, err
 		}
-		after, err := p.nativePublicationContent(ctx, snapshot.pull.GetHead().GetSHA(), filename)
-		if err != nil || !nativeGoManifestFamilies(families, filename, before, after) {
-			return nil
+		after, err := p.nativePublicationContent(ctx, head, filename)
+		if err != nil {
+			return nil, err
+		}
+		if !nativeGoManifestFamilies(families, filename, before, after) {
+			return nil, nil
 		}
 	}
-	return families
+	for _, filename := range checksums {
+		if err := p.nativePublicationValidateChecksums(ctx, filename, base, head); err != nil {
+			return nil, err
+		}
+	}
+	return families, nil
 }
 
 // NativeGoManifestFamilies records changed requirements only when other directives, except the Go minimum, match.

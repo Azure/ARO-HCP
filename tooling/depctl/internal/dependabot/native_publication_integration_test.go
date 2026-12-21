@@ -6,11 +6,14 @@ package dependabot
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	gh "github.com/google/go-github/v69/github"
 
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
@@ -235,6 +238,60 @@ func TestNativePublicationIntegrationRejectedGoSibling(t *testing.T) {
 				t.Fatalf("unrelated sibling blocked the candidate: %+v", groups[0])
 			}
 			f.published(request)
+		})
+	}
+}
+
+func TestNativePublicationIntegrationRejectedGoSiblingChecksums(t *testing.T) {
+	for _, tc := range []struct {
+		name, checksum      string
+		invalid, failedRead bool
+	}{
+		{name: "valid paired checksum", checksum: "example.com/other v1.1.0 h1:Yg==\n"},
+		{name: "malformed paired checksum", checksum: "not a checksum\n", invalid: true},
+		{name: "failed paired checksum read", checksum: "example.com/other v1.1.0 h1:Yg==\n", failedRead: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newNativeIntegrationFixture(t)
+			const sum = "internal/go.sum"
+			head := f.addSource(2, "internal/go.mod", "module example.test/internal\n\ngo 1.27.0\n\nrequire (\n\texample.com/library v1.0.0\n\texample.com/other v1.1.0\n)\n", [2]string{sum, tc.checksum})
+			if tc.failedRead {
+				f.failRead = "contents/" + sum + "?ref=" + head
+			}
+			inventory, inventoryErr := f.publisher.Inventory(t.Context())
+			_, publishErr := f.publish(f.request("v1.1.0", "2", 1))
+			switch {
+			case tc.failedRead:
+				for _, err := range []error{inventoryErr, publishErr} {
+					var response *gh.ErrorResponse
+					if !errors.As(err, &response) || response.Response.StatusCode != http.StatusServiceUnavailable || !strings.Contains(err.Error(), sum) {
+						t.Errorf("expected operational checksum read error, got %v", err)
+					}
+				}
+			case tc.invalid:
+				if inventoryErr != nil {
+					t.Fatal(inventoryErr)
+				}
+				groups := inventory["groups"].([]*nativeInventoryGroupRecord)
+				if groups[0].NextAction.Action != "blocked" || !strings.Contains(groups[0].NextAction.Reason, "malformed Go checksum evidence") {
+					t.Errorf("inventory did not block on malformed checksum: %+v", groups[0])
+				}
+				if publishErr == nil || !strings.Contains(publishErr.Error(), "malformed Go checksum evidence") {
+					t.Errorf("publication did not reject the malformed checksum: %v", publishErr)
+				}
+			default:
+				if inventoryErr != nil {
+					t.Fatal(inventoryErr)
+				}
+				groups := inventory["groups"].([]*nativeInventoryGroupRecord)
+				if groups[0].NextAction.Action != "prepare_replacement" || publishErr != nil {
+					t.Fatalf("valid unrelated source blocked the candidate: %+v; publish: %v", groups[0], publishErr)
+				}
+				return
+			}
+			if refs := f.remoteGit("for-each-ref", "--format=%(refname)", "refs/heads/native-dependabot-"); len(f.writes) != 0 || refs != "" {
+				t.Fatalf("blocked publication wrote %v; refs=%q", f.writes, refs)
+			}
 		})
 	}
 }

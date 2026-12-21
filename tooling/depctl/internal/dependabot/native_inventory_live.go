@@ -164,7 +164,14 @@ func (p *NativePublisher) nativeInventorySource(ctx context.Context, pull *githu
 			return nil, evidence, fmt.Errorf("derive native source intent: %w", err)
 		}
 		evidence.err = err
-		evidence.goFamilies = p.nativeGoSiblingFamilies(ctx, snapshot)
+		families, scopeErr := p.nativeGoSiblingFamilies(ctx, snapshot)
+		if scopeErr != nil {
+			if !errors.As(scopeErr, &policyErr) {
+				return nil, evidence, fmt.Errorf("derive rejected Go source scope: %w", scopeErr)
+			}
+			evidence.err = scopeErr
+		}
+		evidence.goFamilies = families
 		return row, evidence, nil
 	}
 	target, _ := intent["target"].(string)

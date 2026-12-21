@@ -202,19 +202,27 @@ func (p *NativePublisher) nativePublicationSourceIntent(ctx context.Context, sna
 		return nil, nativeReject("mixed dependency ecosystems")
 	}
 	for _, filename := range ancillary {
-		for _, sha := range []string{base, pull.GetHead().GetSHA()} {
-			text, err := p.nativePublicationContent(ctx, sha, filename)
-			if err != nil {
-				return nil, err
-			}
-			for _, line := range nativeLines(text) {
-				if !nativePublicationChecksum.MatchString(line) {
-					return nil, nativeReject("malformed Go checksum evidence")
-				}
-			}
+		if err := p.nativePublicationValidateChecksums(ctx, filename, base, pull.GetHead().GetSHA()); err != nil {
+			return nil, err
 		}
 	}
 	return p.nativePublicationGroupIntent(ctx, pull, ecosystem, intents, documents)
+}
+
+// Checks Go checksum syntax at both immutable revisions.
+func (p *NativePublisher) nativePublicationValidateChecksums(ctx context.Context, filename, base, head string) error {
+	for _, sha := range [2]string{base, head} {
+		text, err := p.nativePublicationContent(ctx, sha, filename)
+		if err != nil {
+			return err
+		}
+		for _, line := range nativeLines(text) {
+			if !nativePublicationChecksum.MatchString(line) {
+				return nativeReject("malformed Go checksum evidence: " + filename)
+			}
+		}
+	}
+	return nil
 }
 
 // NativePublicationGroupIntent preserves primary consumer floors and separates regenerated npm solver output.
@@ -520,9 +528,14 @@ func (p *NativePublisher) nativePublicationSiblings(ctx context.Context, intents
 		candidate, err := p.nativePublicationSourceIntent(ctx, snapshot)
 		if err != nil {
 			var rejection *policy.EvidenceRejection
-			if first["ecosystem"] == "go" && errors.As(err, &rejection) &&
-				nativeGoSiblingDisjoint(p.nativeGoSiblingFamilies(ctx, snapshot), first["family"].(string)) {
-				continue
+			if first["ecosystem"] == "go" && errors.As(err, &rejection) {
+				families, scopeErr := p.nativeGoSiblingFamilies(ctx, snapshot)
+				if scopeErr != nil {
+					return fmt.Errorf("PR #%d sibling scope: %w", pull.GetNumber(), scopeErr)
+				}
+				if nativeGoSiblingDisjoint(families, first["family"].(string)) {
+					continue
+				}
 			}
 			return fmt.Errorf("PR #%d sibling intent: %w", pull.GetNumber(), err)
 		}
