@@ -205,17 +205,31 @@ func TestNativePublicationIntegrationSiblingMembership(t *testing.T) {
 
 func TestNativePublicationIntegrationRejectedGoSibling(t *testing.T) {
 	for _, tc := range []struct {
-		name, goVersion, requirements, extra string
-		blocked                              bool
+		name, goVersion, requirements, baseExtra, extra string
+		blocked                                         bool
 	}{
 		{name: "unrelated toolchain bump", goVersion: "1.27.0", requirements: "example.com/library v1.0.0\n\texample.com/other v1.1.0"},
 		{name: "unrelated mixed families", goVersion: "1.26.0", requirements: "example.com/library v1.0.0\n\texample.com/other v1.1.0\n\texample.com/third v1.1.0"},
 		{name: "actual overlap", goVersion: "1.27.0", requirements: "example.com/library v1.1.0\n\texample.com/other v1.1.0", blocked: true},
 		{name: "unknown scope", goVersion: "1.26.0", requirements: "example.com/library v1.0.0\n\texample.com/other v1.1.0", extra: "replace example.com/library => ../library\n", blocked: true},
+		{
+			name: "changed earlier replace", goVersion: "1.27.0", requirements: "example.com/other v1.1.0",
+			baseExtra: "replace example.com/library => ../old\nreplace example.com/library => ../library\n",
+			extra:     "replace example.com/library => ../new\nreplace example.com/library => ../library\n",
+			blocked:   true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newNativeIntegrationFixture(t)
-			f.addSource(2, "internal/go.mod", fmt.Sprintf("module example.test/internal\n\ngo %s\n\nrequire (\n\t%s\n)\n%s", tc.goVersion, tc.requirements, tc.extra))
+			module, baseRequirement := "internal", "example.com/library v1.0.0"
+			if tc.baseExtra != "" {
+				module, baseRequirement = "sibling", "example.com/other v1.0.0"
+			}
+			manifest := module + "/go.mod"
+			moduleLine := "module example.test/" + module + "\n\n"
+			f := newNativeIntegrationFixture(t, func(f *nativeIntegrationFixture) {
+				f.write(manifest, moduleLine+"go 1.26.0\n\nrequire "+baseRequirement+"\n"+tc.baseExtra)
+			})
+			f.addSource(2, manifest, fmt.Sprintf("%sgo %s\n\nrequire (\n\t%s\n)\n%s", moduleLine, tc.goVersion, tc.requirements, tc.extra))
 			inventory, err := f.publisher.Inventory(t.Context())
 			if err != nil {
 				t.Fatal(err)
@@ -227,10 +241,13 @@ func TestNativePublicationIntegrationRejectedGoSibling(t *testing.T) {
 			request := f.request("v1.1.0", "2", 1)
 			if tc.blocked {
 				if groups[0].NextAction.Action != "blocked" || !strings.Contains(groups[0].NextAction.Reason, "PR #2") {
-					t.Fatalf("expected sibling #2 to block the candidate: %+v", groups[0])
+					t.Errorf("expected sibling #2 to block the candidate: %+v", groups[0])
 				}
-				if _, err := f.publish(request); err == nil || !strings.Contains(err.Error(), "PR #2 sibling intent") || len(f.writes) != 0 {
-					t.Fatalf("publication failed to preserve the block: err=%v writes=%v", err, f.writes)
+				if _, err := f.publish(request); err == nil || !strings.Contains(err.Error(), "PR #2 sibling intent") {
+					t.Errorf("publication failed to preserve the block: %v", err)
+				}
+				if refs := f.remoteGit("for-each-ref", "--format=%(refname)", "refs/heads/native-dependabot-*"); len(f.writes) != 0 || refs != "" {
+					t.Fatalf("blocked publication wrote %v; refs=%q", f.writes, refs)
 				}
 				return
 			}
@@ -289,7 +306,7 @@ func TestNativePublicationIntegrationRejectedGoSiblingChecksums(t *testing.T) {
 				}
 				return
 			}
-			if refs := f.remoteGit("for-each-ref", "--format=%(refname)", "refs/heads/native-dependabot-"); len(f.writes) != 0 || refs != "" {
+			if refs := f.remoteGit("for-each-ref", "--format=%(refname)", "refs/heads/native-dependabot-*"); len(f.writes) != 0 || refs != "" {
 				t.Fatalf("blocked publication wrote %v; refs=%q", f.writes, refs)
 			}
 		})

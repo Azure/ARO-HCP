@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"path"
+	"slices"
 
 	"golang.org/x/mod/modfile"
 )
@@ -109,10 +110,18 @@ func nativeGoManifestFamilies(families map[string]bool, filename, before, after 
 	for pkg := range old {
 		families[nativeUpgradeFamily("go", pkg)] = true
 	}
-	for _, file := range []*modfile.File{left, right} {
-		file.DropGoStmt()
-		file.SetRequire(nil)
-		file.Cleanup()
+	for _, file := range [2]*modfile.File{left, right} {
+		// Filter the syntax directly so modfile does not sort or deduplicate other directives.
+		file.Syntax.Stmt = slices.DeleteFunc(file.Syntax.Stmt, func(expr modfile.Expr) bool {
+			switch stmt := expr.(type) {
+			case *modfile.Line:
+				return stmt.Token[0] == "go" || stmt.Token[0] == "require"
+			case *modfile.LineBlock:
+				return stmt.Token[0] == "require"
+			default:
+				return false
+			}
+		})
 	}
 	return bytes.Equal(modfile.Format(left.Syntax), modfile.Format(right.Syntax))
 }

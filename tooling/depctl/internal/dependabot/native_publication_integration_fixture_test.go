@@ -41,7 +41,7 @@ type nativeIntegrationFixture struct {
 }
 
 // NewNativeIntegrationFixture isolates Git transport in PATH without weakening production URL validation.
-func newNativeIntegrationFixture(t *testing.T) *nativeIntegrationFixture {
+func newNativeIntegrationFixture(t *testing.T, setupBase ...func(*nativeIntegrationFixture)) *nativeIntegrationFixture {
 	t.Helper()
 	f := &nativeIntegrationFixture{t: t, root: t.TempDir(), remote: filepath.Join(t.TempDir(), "remote.git"), pulls: map[int]map[string]any{}, files: map[int][]any{}, comments: map[int][]any{}, events: map[int][]any{}, overrides: map[string]any{}, labelExists: true}
 	realGit, err := exec.LookPath("git")
@@ -55,6 +55,9 @@ func newNativeIntegrationFixture(t *testing.T) *nativeIntegrationFixture {
 	f.write("internal/go.sum", "example.com/other v1.0.0 h1:YQ==\n")
 	f.write("backend/Dockerfile", "FROM example.invalid/base:1.0\n")
 	f.write("api/Makefile", "models:\n\t@echo unchanged\n")
+	for _, setup := range setupBase {
+		setup(f)
+	}
 	f.commit("base")
 	f.base = f.git("rev-parse", "HEAD")
 	f.git("push", f.remote, "HEAD:refs/heads/main")
