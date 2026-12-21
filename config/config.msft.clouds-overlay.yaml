@@ -92,35 +92,6 @@ clouds:
           serviceKeyVault:
             subscription:
               displayName: "Azure Red Hat OpenShift HCP - {{ .ctx.environment }} - {{ .ev2.regionFriendlyName }} - SVC"
-          # This must be defined here, so our ci jobs can know this.
-          # This is the LIVE (V1) cluster in rg hcp-kusto-stg-uk of the
-          # `Azure Red Hat OpenShift v4.x - HCP Global` sub, which uksouth deploys
-          # into. Do NOT set it to hcp-stg-uk-3 — that is the transient V2 cluster
-          # under stgGlobalV2, in the separate hcp-stg-global sub. Both subs have an
-          # rg named hcp-kusto-stg-uk, and Kusto cluster names are globally unique.
-          kusto:
-            kustoName: "hcp-stg-uk-2"
-          # Transient STG-global "V2" names for the parallel infra in the dedicated
-          # hcp-stg-global sub during coexistence. Removed at decommission.
-          stgGlobalV2:
-            acrSvcName: "arohcpsvc{{ .ctx.environment }}2"
-            acrOcpName: "arohcpocp{{ .ctx.environment }}2"
-            globalKeyVaultName: "arohcp{{ .ctx.environment }}2-global"
-            genevaKeyVaultName: "arohcp{{ .ctx.environment }}2-geneva-kv"
-            frontDoorName: "arohcp{{ .ctx.environment }}2"
-            frontDoorKeyVaultName: "ah-{{ .ctx.environment }}2-afd"
-            oidcStorageAccountName: "arohcp{{ .ctx.environment }}2oidc{{ .ctx.regionShort }}"
-            # Dedicated stg parent zones (replace the shared aro-hcp.azure.com / aroapp-hcp.io).
-            svcParentZoneName: "aro-hcp-{{ .ctx.environment }}.azure.com"
-            cxParentZoneName: "aroapp-hcp-{{ .ctx.environment }}.azure.com"
-            # V2 stg Kusto cluster.
-            kustoName: "hcp-{{ .ctx.environment }}-uk-3"
-            # V2 Grafana workspace (globally unique, differs from the live name).
-            grafanaName: "arohcp-{{ .ctx.environment }}2"
-            # Dedicated stg billing Kusto in hcp-stg-global (E8a_v4; E8ads_v5 is not
-            # offered in uksouth). Consumed by the transient Billing.StgGlobal bicepparam.
-            billingKustoName: "arohcpHoBo{{ .ctx.environment }}"
-            billingKustoSku: "Standard_E8a_v4"
           # E2E
           e2e:
             regionTest:

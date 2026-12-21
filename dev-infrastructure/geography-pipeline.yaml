@@ -27,7 +27,6 @@ resourceGroups:
     environments:
     - stg
     regions:
-    - uksouth
     - westus3
   - clouds:
     - public
@@ -123,7 +122,6 @@ resourceGroups:
     environments:
     - stg
     regions:
-    - uksouth
     - westus3
   - clouds:
     - public

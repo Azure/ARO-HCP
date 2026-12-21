@@ -210,7 +210,6 @@ func TestKustoClusterIdentity(t *testing.T) {
 		{cloud: "public", environment: "prod", region: "canadacentral", kustoName: "hcp-prod-ca"},
 		{cloud: "public", environment: "prod", region: "centralindia", kustoName: "hcp-prod-in"},
 		{cloud: "public", environment: "prod", region: "switzerlandnorth", kustoName: "hcp-prod-ch-2"},
-		{cloud: "public", environment: "stg", region: "uksouth", kustoName: "hcp-stg-uk-2"},
 		{cloud: "public", environment: "stg", region: "westus3", kustoName: "hcp-stg-us-1"},
 		{cloud: "dev", environment: "pers", region: "westus3", kustoName: "hcp-dev-us-2"},
 	} {
