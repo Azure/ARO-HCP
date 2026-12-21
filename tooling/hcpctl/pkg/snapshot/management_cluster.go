@@ -43,7 +43,7 @@ func (g *Gatherer) resolveManagementCluster(
 	requests []frontendRequest,
 	discoveryDir string,
 ) ([]string, error) {
-	resolverData, err := managementClusterResolverData(seedData, requests)
+	resolverData, err := resolverDataForSeed(seedData, requests)
 	if err != nil {
 		return nil, err
 	}
@@ -56,6 +56,38 @@ func (g *Gatherer) resolveManagementCluster(
 		return nil, fmt.Errorf("failed to resolve management clusters: %w", err)
 	}
 	return managementClustersFromRows(rows, resolverData.ManagementClusterTargets)
+}
+
+// resolverDataForSeed picks where the placement targets come from. A
+// request-seeded run derives them from the ARM requests it observed; an
+// identity-seeded run has no requests and places the one cluster it was seeded
+// with.
+func resolverDataForSeed(seedData queryData, requests []frontendRequest) (queryData, error) {
+	if seedData.SeedFromIdentity {
+		return identityManagementClusterResolverData(seedData)
+	}
+	return managementClusterResolverData(seedData, requests)
+}
+
+// identityManagementClusterResolverData places the seed cluster itself. The
+// target is required: an identity-seeded run resolved the cluster from its own
+// Cosmos snapshots, so a missing placement means the query is wrong, not that
+// the cluster may never have existed.
+func identityManagementClusterResolverData(seedData queryData) (queryData, error) {
+	clusterResourceID := normalizeClusterResourceID(seedData.ClusterResourceID)
+	subscriptionID := strings.ToLower(strings.TrimSpace(seedData.SubscriptionID))
+	if clusterResourceID == "" || subscriptionID == "" {
+		return queryData{}, fmt.Errorf("cannot resolve management clusters: identity-seeded run has no cluster resource ID and subscription ID")
+	}
+
+	resolverData := seedData
+	resolverData.SubscriptionID = ""
+	resolverData.ClusterResourceID = ""
+	resolverData.ManagementClusterTargets = []managementClusterTarget{{
+		ClusterResourceID: clusterResourceID,
+		SubscriptionID:    subscriptionID,
+	}}
+	return resolverData, nil
 }
 
 func managementClusterResolverData(seedData queryData, requests []frontendRequest) (queryData, error) {

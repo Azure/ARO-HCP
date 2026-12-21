@@ -567,3 +567,53 @@ func TestFrontendRequestQueryFiltersOnlyServiceCluster(t *testing.T) {
 		t.Fatalf("frontend request query depends on management-cluster placement before it is resolved:\n%s", rendered)
 	}
 }
+
+func TestResolverDataForSeed(t *testing.T) {
+	// An identity-seeded run observes no ARM requests, so it places the cluster
+	// it was seeded with. Without a target, placement goes unresolved and the
+	// cluster filter drops out of every template.
+	t.Run("identity run places the seed cluster", func(t *testing.T) {
+		resolverData, err := resolverDataForSeed(queryData{
+			SeedFromIdentity:  true,
+			ClusterResourceID: "/Subscriptions/SUB/resourceGroups/rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/C1/",
+			SubscriptionID:    "SUB",
+		}, nil)
+		if err != nil {
+			t.Fatalf("unexpected error = %v", err)
+		}
+		want := []managementClusterTarget{{
+			ClusterResourceID: "/subscriptions/sub/resourcegroups/rg/providers/microsoft.redhatopenshift/hcpopenshiftclusters/c1",
+			SubscriptionID:    "sub",
+		}}
+		if !reflect.DeepEqual(want, resolverData.ManagementClusterTargets) {
+			t.Errorf("targets = %+v, want %+v", resolverData.ManagementClusterTargets, want)
+		}
+		// The targets carry the scope; leaving them set as well would filter the
+		// placement query down to a single resource id.
+		if resolverData.ClusterResourceID != "" || resolverData.SubscriptionID != "" {
+			t.Errorf("resolver data must clear the single-resource scope, got %+v", resolverData)
+		}
+	})
+
+	t.Run("identity run without a resolved seed", func(t *testing.T) {
+		_, err := resolverDataForSeed(queryData{SeedFromIdentity: true}, nil)
+		if err == nil {
+			t.Fatal("expected an error when the seed cluster is unknown")
+		}
+	})
+
+	t.Run("request run still derives targets from requests", func(t *testing.T) {
+		resolverData, err := resolverDataForSeed(queryData{}, []frontendRequest{{
+			Method:         http.MethodPut,
+			ResourceType:   hcpOpenShiftClusterResourceType,
+			ResourceID:     "/subscriptions/sub/resourcegroups/rg/providers/microsoft.redhatopenshift/hcpopenshiftclusters/c1",
+			SubscriptionID: "sub",
+		}})
+		if err != nil {
+			t.Fatalf("unexpected error = %v", err)
+		}
+		if len(resolverData.ManagementClusterTargets) != 1 {
+			t.Fatalf("got %d targets, want 1", len(resolverData.ManagementClusterTargets))
+		}
+	})
+}

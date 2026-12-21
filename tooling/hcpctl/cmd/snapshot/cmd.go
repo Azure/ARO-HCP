@@ -31,7 +31,7 @@ The output is a directory containing per-resource query results with a
 manifest.json index, suitable for automated analysis or manual review.
 
 Use one of the subcommands to specify the entrypoint:
-  from-resource    Start from a resource group and time window
+  from-resource    Start from a cluster or resource group and time window
   from-prow-job    Start from a Prow job URL (use --test to select a specific test)
   analyze          Run LLM-driven root cause analysis on gathered data`,
 		CompletionOptions: cobra.CompletionOptions{
