@@ -132,7 +132,7 @@ func TestRecompileReuseRejectsStagedReadmeBeforeCompilerLookup(t *testing.T) {
 
 	prepare := recompilePreparation{log: io.Discard}
 	target := orchestration.RecompileTarget{Existing: true, Branch: "upgrade-agentic-workflows-1", Head: strings.TrimSpace(git("rev-parse", "HEAD")), Number: 1}
-	if _, _, err := prepare.run(t.Context(), compilerFixtureRepo, "refs/remotes/origin/main", target, ""); err == nil || !strings.Contains(err.Error(), "check staged files before reusing proposal: upgrade changed files outside .github") {
+	if _, err := prepare.run(t.Context(), compilerFixtureRepo, "refs/remotes/origin/main", target, ""); err == nil || !strings.Contains(err.Error(), "check staged files before reusing proposal: upgrade changed files outside .github") {
 		t.Fatalf("expected an early scope error, got %v", err)
 	}
 	if got := git("symbolic-ref", "--short", "HEAD"); got != "main\n" {

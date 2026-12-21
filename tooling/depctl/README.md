@@ -476,9 +476,10 @@ markers must still authorize the action. Human and unexplained holds are never
 cancelled. Compiler regeneration also requires compiler provenance changes,
 ancestry and compiler-owned file scope.
 
-`maintenance recompile-prepare` selects the owned upgrade proposal, checks
-compiler and artifact-pin versions, and prepares a verified commit in the
-workflow checkout. A current checkout emits no candidate. `--publish` installs
+`maintenance recompile-prepare` selects the owned upgrade proposal and prepares
+one commit for a stable compiler upgrade, including the generated workflows and
+matching Copilot setup. An artifact-only refresh leaves Copilot setup unchanged.
+A current checkout emits no candidate only after these pins agree. `--publish` installs
 the selected compiler and publishes the verified candidate using the workflow's
 robot token. Existing PR descriptions and run links are retained.
 `--select-only` does not change the checkout. It prints `number branch head`

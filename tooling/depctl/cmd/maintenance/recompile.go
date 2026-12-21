@@ -203,18 +203,18 @@ func (o *recompileTargetOptions) Run(ctx context.Context) (err error) {
 			return err
 		}
 	}
-	artifact, ready, err := o.prepare.run(ctx, o.params.Repository, baseRef, target, version)
+	result, err := o.prepare.run(ctx, o.params.Repository, baseRef, target, version)
 	if err != nil {
 		return err
 	}
-	if !ready {
+	if !result.ready {
 		if o.expectBase != "" {
 			return o.publisher.checkBase(ctx, o.expectBase)
 		}
 		return nil
 	}
 	if o.publish {
-		url, err := o.publisher.publish(ctx, target, artifact != "", baseRef, o.expectBase != "")
+		url, err := o.publisher.publish(ctx, target, result.regenerated, baseRef, o.expectBase != "")
 		if err != nil {
 			return err
 		}
@@ -225,6 +225,7 @@ func (o *recompileTargetOptions) Run(ctx context.Context) (err error) {
 	if target.Existing {
 		head = target.Head
 	}
+	artifact := result.artifact
 	if artifact == "" {
 		artifact = "-"
 	}
