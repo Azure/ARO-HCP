@@ -2,3 +2,7 @@
 config/rendered/**        merge=ours
 
 .github/workflows/*.lock.yml linguist-generated=true
+
+# Keep generated Go vendor files byte-for-byte when applying dependency patches.
+/vendor/** -whitespace
+/image-sync/oc-mirror/acrauth/vendor/** -whitespace
