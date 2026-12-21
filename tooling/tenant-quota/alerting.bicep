@@ -624,7 +624,7 @@ resource prowCIAlerts 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-0
         }
         annotations: {
           summary: 'Tracked imgctl Prow job has not completed in over its stall threshold'
-          description: 'Last completed run of {{ $labels.job_name }} was {{ $value | humanizeDuration }} ago, past its stall threshold (longest scheduled gap plus 2h). While it stalls, the images it publishes drift from main. Query prow_ci_tracked_job_last_run_info for the build ID, result and failure reason of the last run, and check the job history on Prow.'
+          description: '{{ $labels.job_name }} last completed {{ $value | humanizeDuration }} ago, past its stall threshold. Check the job history on Prow.'
           runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ci/operations.md#image-refresh-job-alerts'
         }
         actions: [
@@ -648,7 +648,7 @@ resource prowCIAlerts 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-0
         }
         annotations: {
           summary: 'Tracked imgctl Prow job has no completed-run series'
-          description: 'No prow_ci_tracked_job_last_completion_timestamp_seconds series for {{ $labels.job_name }} while Prow collection succeeds and no run of the job is executing. The job has no completed run visible to Prow: it was renamed or removed, its history was garbage-collected, or its latest run is waiting for a pod. Check the job still exists in the image-updater Prow config and that its Prow job history is populated. A stall that passes about 24h also surfaces here: Prow drops the job series at about 24h, so Stalled resolves and this fires in its place.'
+          description: 'No completed-run series for {{ $labels.job_name }} and no run in flight. Check the job history on Prow and that the job still exists.'
           runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ci/operations.md#image-refresh-job-alerts'
         }
         actions: [
@@ -672,7 +672,7 @@ resource prowCIAlerts 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-0
         }
         annotations: {
           summary: 'Tracked imgctl Prow job run is stuck in flight'
-          description: 'A run of {{ $labels.job_name }} has been executing for {{ $value | humanizeDuration }}, past the 30-minute bound (recent runs take 6-10; the alert notifies 15 minutes after the bound is crossed). The run may be wedged; check the running build in the job history on Prow. Runs waiting for a pod are not counted.'
+          description: '{{ $labels.job_name }} run has been executing for {{ $value | humanizeDuration }} (bound 30m). Check the running build on Prow.'
           runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ci/operations.md#image-refresh-job-alerts'
         }
         actions: [
@@ -696,7 +696,7 @@ resource prowCIAlerts 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-0
         }
         annotations: {
           summary: 'Tracked imgctl Prow job failed several runs in a row'
-          description: '{{ $labels.job_name }} failed its last {{ $value }} completed runs; the images it publishes keep drifting from main. Check the run logs in the job history on Prow.'
+          description: '{{ $labels.job_name }} failed its last {{ $value }} completed runs. Check the first failing build on Prow.'
           runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ci/operations.md#image-refresh-job-alerts'
         }
         actions: [
