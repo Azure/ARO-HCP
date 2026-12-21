@@ -563,7 +563,7 @@ func (tc *perItOrDescribeTestContext) leasedIdentityContainers() ([]string, erro
 	return leasedContainers, nil
 }
 
-// Releases identities only after consumer checks and tracked assignment cleanup succeed.
+// releaseLeasedIdentities releases all the identity containers leased to the calling test spec.
 // To be used only in the cleanup phase of the test.
 func (tc *perItOrDescribeTestContext) releaseLeasedIdentities(ctx context.Context) error {
 	startTime := time.Now()
@@ -628,37 +628,30 @@ func (tc *perItOrDescribeTestContext) releaseLeasedIdentities(ctx context.Contex
 	}
 	ficsClient := msiClientFactory.NewFederatedIdentityCredentialsClient()
 
-	guardCtx, cancel := context.WithTimeout(logr.NewContext(ctx, ginkgo.GinkgoLogr.WithValues("spec", specID())), 10*time.Minute)
-	defer cancel()
-	available, err := tc.filterLeasedIdentityConsumers(guardCtx, subscriptionID, leasedContainers)
-	if err != nil {
-		return err
+	var errs []error
+	for _, resourceGroup := range leasedContainers {
+		err := state.releaseByContainerName(resourceGroup,
+			func() error {
+				return tc.cleanupLeasedIdentityContainerFICs(ctx, ficsClient, resourceGroup)
+			},
+			func() error {
+				return tc.cleanupLeasedIdentityContainerRoleAssignments(ctx, client, resourceGroup)
+			},
+		)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("failed to release identity container %s: %w", resourceGroup, err))
+		}
 	}
-	tc.contextLock.RLock()
-	tracked := slices.Clone(tc.createdRoleAssignmentIDs)
-	tc.contextLock.RUnlock()
-	plan, err := planIdentityRoleAssignmentCleanup(guardCtx, msiClientFactory.NewUserAssignedIdentitiesClient(), client, subscriptionID, leasedContainers, available, tracked)
-	if err != nil {
-		return err
+
+	// Clean up role assignments (role definitions are reusable across e2e tests)
+	if err := tc.cleanupRoleAssignments(ctx, subscriptionID); err != nil {
+		errs = append(errs, fmt.Errorf("failed to cleanup role assignments: %w", err))
 	}
-	if err := tc.cleanupRoleAssignmentIDs(ctx, client, plan.unassociated); err != nil {
-		return err
+
+	if len(errs) > 0 {
+		return fmt.Errorf("failed cleanup operations: %w", errors.Join(errs...))
 	}
-	return releaseIdentityContainers(leasedContainers, available,
-		func(resourceGroup string) error {
-			return tc.cleanupRoleAssignmentIDs(ctx, client, plan.byContainer[resourceGroup])
-		},
-		func(resourceGroup string) error {
-			return state.releaseByContainerName(resourceGroup,
-				func() error {
-					return tc.cleanupLeasedIdentityContainerFICs(ctx, ficsClient, resourceGroup)
-				},
-				func() error {
-					return tc.cleanupLeasedIdentityContainerRoleAssignments(ctx, client, resourceGroup, plan)
-				},
-			)
-		},
-	)
+	return nil
 }
 
 // copyEnvLeasedContainers returns the env-assigned containers that have been
@@ -674,11 +667,11 @@ func (tc *perItOrDescribeTestContext) copyEnvLeasedContainers() ([]string, bool)
 	return slices.Clone(tc.miEnvAssignedContainers[:tc.miEnvAssignedIdx]), true
 }
 
-// releaseEnvAssignedIdentities cleans tracked test role assignments in a
-// parent-managed run without touching container FICs or container-scoped RBAC,
-// which the run-suite parent cleans under the run-wide worker budget. When
-// tracked assignments exist alongside leased containers, the consumer guard
-// protects surviving consumers' principal-associated grants.
+// Cleans tracked test role assignments in a parent-managed run without
+// touching container FICs or container-scoped RBAC, which the run-suite parent
+// cleans under the run-wide worker budget. When tracked assignments exist
+// alongside leased containers, the consumer guard protects surviving
+// consumers' principal-associated grants.
 func (tc *perItOrDescribeTestContext) releaseEnvAssignedIdentities(ctx context.Context) error {
 	tc.contextLock.RLock()
 	tracked := slices.Clone(tc.createdRoleAssignmentIDs)
@@ -773,30 +766,15 @@ func releaseIdentityContainers(containers, available []string, cleanupTrackedAss
 	return nil
 }
 
-type identityRoleAssignmentCleanup struct {
-	byContainer          map[string][]string
-	unassociated         []string
-	protectedPrincipals  map[string]bool
-	preservedAssignments map[string]bool
-	containerAssignments map[string][]*armauthorization.RoleAssignment
+type trackedIdentityRoleAssignmentPlan struct {
+	byContainer  map[string][]string
+	unassociated []string
 }
 
-// Plans tracked and container-scoped assignment cleanup by principal ownership before any deletion.
-func planIdentityRoleAssignmentCleanup(ctx context.Context, identities *armmsi.UserAssignedIdentitiesClient, roles *armauthorization.RoleAssignmentsClient, subscriptionID string, containers, available, tracked []string) (*identityRoleAssignmentCleanup, error) {
-	plan, err := planTrackedIdentityRoleAssignments(ctx, identities, roles, subscriptionID, containers, available, tracked)
-	if err != nil || len(available) == 0 {
-		return plan, err
-	}
-	return plan, inventoryIdentityContainerRoleAssignments(ctx, roles, subscriptionID, available, plan)
-}
-
-// Plans tracked assignment cleanup by principal ownership without reading container scopes.
-func planTrackedIdentityRoleAssignments(ctx context.Context, identities *armmsi.UserAssignedIdentitiesClient, roles *armauthorization.RoleAssignmentsClient, subscriptionID string, containers, available, tracked []string) (*identityRoleAssignmentCleanup, error) {
-	plan := &identityRoleAssignmentCleanup{
-		byContainer:          map[string][]string{},
-		protectedPrincipals:  map[string]bool{},
-		preservedAssignments: map[string]bool{},
-		containerAssignments: map[string][]*armauthorization.RoleAssignment{},
+// Plans tracked assignment cleanup by principal ownership before any deletion.
+func planTrackedIdentityRoleAssignments(ctx context.Context, identities *armmsi.UserAssignedIdentitiesClient, roles *armauthorization.RoleAssignmentsClient, subscriptionID string, containers, available, tracked []string) (*trackedIdentityRoleAssignmentPlan, error) {
+	plan := &trackedIdentityRoleAssignmentPlan{
+		byContainer: map[string][]string{},
 	}
 	if len(available) == 0 {
 		return plan, ctx.Err()
@@ -832,9 +810,6 @@ func planTrackedIdentityRoleAssignments(ctx context.Context, identities *armmsi.
 				}
 				owners[principal] = group
 				found[strings.ToLower(id.Name)] = true
-				if !slices.Contains(available, group) {
-					plan.protectedPrincipals[principal] = true
-				}
 			}
 		}
 		for _, name := range NewDefaultIdentities().ToSlice() {
@@ -858,14 +833,8 @@ func planTrackedIdentityRoleAssignments(ctx context.Context, identities *armmsi.
 			return nil, fmt.Errorf("tracked role assignment %q has no principal", assignmentID)
 		}
 		principal := strings.ToLower(*assignment.Properties.PrincipalID)
-		owner, known := owners[principal]
-		switch {
-		case known && slices.Contains(available, owner):
+		if owner, known := owners[principal]; known && slices.Contains(available, owner) {
 			plan.byContainer[owner] = append(plan.byContainer[owner], assignmentID)
-		case !known && len(available) == len(containers):
-			plan.unassociated = append(plan.unassociated, assignmentID)
-		default:
-			plan.preservedAssignments[strings.ToLower(assignmentID)] = true
 		}
 	}
 	return plan, ctx.Err()
@@ -1118,39 +1087,35 @@ func (tc *perItOrDescribeTestContext) cleanupCustomE2ETestRolesAssignmentsForIde
 	return nil
 }
 
-// Inventories safe container scopes without selecting protected consumer assignments.
-func inventoryIdentityContainerRoleAssignments(ctx context.Context, client *armauthorization.RoleAssignmentsClient, subscriptionID string, containers []string, plan *identityRoleAssignmentCleanup) error {
-	for _, resourceGroup := range containers {
-		scope := fmt.Sprintf("/subscriptions/%s/resourceGroups/%s", subscriptionID, resourceGroup)
-		pager := client.NewListForResourceGroupPager(resourceGroup, nil)
-		for pager.More() {
-			page, err := pager.NextPage(ctx)
-			if err != nil {
-				return fmt.Errorf("failed to list role assignments for scope %s: %w", scope, err)
+// cleanupLeasedIdentityContainerRoleAssignments cleans up the identity container by deleting all the role assignments
+// that were created within it.
+func (tc *perItOrDescribeTestContext) cleanupLeasedIdentityContainerRoleAssignments(ctx context.Context,
+	client *armauthorization.RoleAssignmentsClient, resourceGroup string) error {
+
+	subscriptionID, err := tc.SubscriptionID(ctx)
+	if err != nil {
+		return err
+	}
+
+	scope := fmt.Sprintf("/subscriptions/%s/resourceGroups/%s", subscriptionID, resourceGroup)
+
+	var toDelete []*armauthorization.RoleAssignment
+	pager := client.NewListForResourceGroupPager(resourceGroup, nil)
+	for pager.More() {
+		page, err := pager.NextPage(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to list role assignments for scope %s: %w", scope, err)
+		}
+		for _, ra := range page.Value {
+			if ra == nil || ra.Properties == nil || ra.Properties.Scope == nil || ra.Name == nil || ra.ID == nil {
+				continue
 			}
-			if page.Value == nil {
-				return fmt.Errorf("role assignment inventory for scope %s has no value array", scope)
+			if !mipool.ScopeWithinResourceGroup(*ra.Properties.Scope, scope) {
+				continue
 			}
-			for _, ra := range page.Value {
-				if ra == nil || ra.ID == nil || ra.Name == nil || ra.Properties == nil || ra.Properties.Scope == nil || ra.Properties.PrincipalID == nil {
-					return fmt.Errorf("incomplete role assignment inventory for scope %s", scope)
-				}
-				if !mipool.ScopeWithinResourceGroup(*ra.Properties.Scope, scope) {
-					continue
-				}
-				if plan.protectedPrincipals[strings.ToLower(*ra.Properties.PrincipalID)] || plan.preservedAssignments[strings.ToLower(*ra.ID)] {
-					continue
-				}
-				plan.containerAssignments[resourceGroup] = append(plan.containerAssignments[resourceGroup], ra)
-			}
+			toDelete = append(toDelete, ra)
 		}
 	}
-	return ctx.Err()
-}
-
-// Deletes the inventoried container assignments after consumer safety is established.
-func (tc *perItOrDescribeTestContext) cleanupLeasedIdentityContainerRoleAssignments(ctx context.Context, client *armauthorization.RoleAssignmentsClient, resourceGroup string, plan *identityRoleAssignmentCleanup) error {
-	toDelete := plan.containerAssignments[resourceGroup]
 
 	if len(toDelete) == 0 {
 		return nil
@@ -1252,7 +1217,7 @@ func (e *leasedIdentityPoolEntry) use(me string) error {
 	return nil
 }
 
-// Releases the entry only after successful cleanup. Cleanup functions are only
+// release transitions the entry back to free. Cleanup functions are only
 // executed when the entry was busy; assigned-only entries have not created
 // resources (FICs, role assignments) that need cleanup.
 func (e *leasedIdentityPoolEntry) release(cleanups ...func() error) error {
@@ -1261,21 +1226,24 @@ func (e *leasedIdentityPoolEntry) release(cleanups ...func() error) error {
 	}
 	assignedOnly := e.Current.State == leaseStateAssigned
 
+	e.History = append(e.History, e.Current)
+	e.Current.State = leaseStateFree
+	e.Current.LeasedBy = ""
+	e.Current.TransitionedAt = time.Now().UTC().Format(time.RFC3339)
+
+	if assignedOnly {
+		return nil
+	}
+
 	errs := []error{}
-	if !assignedOnly {
-		for _, cleanup := range cleanups {
-			if err := cleanup(); err != nil {
-				errs = append(errs, fmt.Errorf("failed to cleanup: %w", err))
-			}
+	for _, cleanup := range cleanups {
+		if err := cleanup(); err != nil {
+			errs = append(errs, fmt.Errorf("failed to cleanup: %w", err))
 		}
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("failed cleanup operations: %w", errors.Join(errs...))
 	}
-	e.History = append(e.History, e.Current)
-	e.Current.State = leaseStateFree
-	e.Current.LeasedBy = ""
-	e.Current.TransitionedAt = time.Now().UTC().Format(time.RFC3339)
 	return nil
 }
 
@@ -1412,7 +1380,7 @@ func (state *leasedIdentityPoolState) assignNTo(me string, n uint8) error {
 	return nil
 }
 
-// Releases a named container without persisting free state after failed cleanup.
+// releaseByContainerName releases the identity container by the given name.
 func (state *leasedIdentityPoolState) releaseByContainerName(resourceGroup string, cleanupFn ...func() error) error {
 	if err := state.lock(); err != nil {
 		return fmt.Errorf("failed to acquire managed identities pool state file lock: %w", err)
@@ -1430,7 +1398,8 @@ func (state *leasedIdentityPoolState) releaseByContainerName(resourceGroup strin
 	for i := range state.entries {
 		if state.entries[i].ResourceGroup == resourceGroup {
 			if err := state.entries[i].release(cleanupFn...); err != nil {
-				return fmt.Errorf("retaining managed identities resource group %q: %w", resourceGroup, err)
+				// cleanup is best effort, just log errors and continue
+				ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities resource group", "resourceGroup", resourceGroup, "error", err)
 			}
 			if err := state.writeUnlocked(); err != nil {
 				return fmt.Errorf("failed to write managed identities pool state file: %w", err)

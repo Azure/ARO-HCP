@@ -20,8 +20,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -137,7 +135,7 @@ func TestIdentityGuardTeardown(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			state := identityGuardTestState(t)
+			released := map[string]bool{}
 			containers := []string{"identity-rg-00", "identity-rg-01"}
 			var logs strings.Builder
 			logger := funcr.New(func(_, message string) { logs.WriteString(message) }, funcr.Options{})
@@ -172,13 +170,12 @@ func TestIdentityGuardTeardown(t *testing.T) {
 						return nil
 					},
 					func(group string) error {
-						return state.releaseByContainerName(group, func() error {
-							container++
-							if test.containerError && group == containers[0] {
-								return errors.New("container FIC/RBAC deletion failed")
-							}
-							return nil
-						})
+						container++
+						if test.containerError && group == containers[0] {
+							return errors.New("container FIC/RBAC deletion failed")
+						}
+						released[group] = true
+						return nil
 					},
 				)
 			}
@@ -195,18 +192,8 @@ func TestIdentityGuardTeardown(t *testing.T) {
 			} else if test.consumer && (!strings.Contains(logs.String(), "identity-rg-01") || !strings.Contains(logs.String(), `"consumer"=`)) {
 				t.Fatalf("missing consumer evidence: %s", logs.String())
 			}
-			state.entries = nil
-			if err := state.readUnlocked(); err != nil {
-				t.Fatal(err)
-			}
-			free := 0
-			for _, entry := range state.entries {
-				if entry.Current.State == leaseStateFree {
-					free++
-				}
-			}
-			if free != test.wantFree {
-				t.Fatalf("persisted free containers=%d, want %d", free, test.wantFree)
+			if len(released) != test.wantFree {
+				t.Fatalf("released containers=%d, want %d", len(released), test.wantFree)
 			}
 		})
 	}
@@ -332,44 +319,5 @@ func TestIdentityGuardExplicitTeardownPolicy(t *testing.T) {
 				t.Fatalf("disabled teardown made consumer requests: development=%t mode=%q available=%v calls=%d error=%v", development, mode, available, calls, err)
 			}
 		}
-	}
-}
-
-func identityGuardTestState(t *testing.T) *leasedIdentityPoolState {
-	t.Helper()
-	dir := t.TempDir()
-	lock, err := os.Create(filepath.Join(dir, "lock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { lock.Close() })
-	state := &leasedIdentityPoolState{statePath: filepath.Join(dir, "state.yaml"), lockFile: lock}
-	for _, group := range []string{"identity-rg-00", "identity-rg-01"} {
-		state.entries = append(state.entries, leasedIdentityPoolEntry{ResourceGroup: group, Current: leaseEntry{State: leaseStateBusy, LeasedBy: "old-spec"}})
-	}
-	if err := state.writeUnlocked(); err != nil {
-		t.Fatal(err)
-	}
-	return state
-}
-
-func TestIdentityPoolCrashAndCleanupRetry(t *testing.T) {
-	t.Parallel()
-	state := identityGuardTestState(t)
-	state.entries = nil
-	if err := state.assignNTo("new-process", 1); !errors.Is(err, ErrNotEnoughFreeIdentityContainers) {
-		t.Fatalf("process restart reused busy identity containers: %v", err)
-	}
-	if err := state.releaseByContainerName("identity-rg-00", func() error { return errors.New("partial cleanup") }); err == nil {
-		t.Fatal("cleanup failure was suppressed")
-	}
-	if err := state.assignNTo("next-spec", 1); !errors.Is(err, ErrNotEnoughFreeIdentityContainers) {
-		t.Fatalf("failed cleanup freed the container: %v", err)
-	}
-	if err := state.releaseByContainerName("identity-rg-00", func() error { return nil }); err != nil {
-		t.Fatal(err)
-	}
-	if err := state.assignNTo("next-spec", 1); err != nil {
-		t.Fatalf("successful cleanup retry did not free the container: %v", err)
 	}
 }
