@@ -34,13 +34,14 @@ type nativeIntegrationFixture struct {
 	overrides                  map[string]any
 	writes                     []string
 	failWrite                  string
+	failRead                   string
 	labelExists                bool
 	boundary                   func(string)
 	raceFile                   string
 }
 
 // NewNativeIntegrationFixture isolates Git transport in PATH without weakening production URL validation.
-func newNativeIntegrationFixture(t *testing.T) *nativeIntegrationFixture {
+func newNativeIntegrationFixture(t *testing.T, setupBase ...func(*nativeIntegrationFixture)) *nativeIntegrationFixture {
 	t.Helper()
 	f := &nativeIntegrationFixture{t: t, root: t.TempDir(), remote: filepath.Join(t.TempDir(), "remote.git"), pulls: map[int]map[string]any{}, files: map[int][]any{}, comments: map[int][]any{}, events: map[int][]any{}, overrides: map[string]any{}, labelExists: true}
 	realGit, err := exec.LookPath("git")
@@ -51,8 +52,12 @@ func newNativeIntegrationFixture(t *testing.T) *nativeIntegrationFixture {
 	nativePublicationTestGit(t, f.root, "init", "--quiet", "--template=")
 	nativePublicationTestGit(t, f.root, "symbolic-ref", "HEAD", "refs/heads/main")
 	f.writeGo("v1.0.0", "1")
+	f.write("internal/go.sum", "example.com/other v1.0.0 h1:YQ==\n")
 	f.write("backend/Dockerfile", "FROM example.invalid/base:1.0\n")
 	f.write("api/Makefile", "models:\n\t@echo unchanged\n")
+	for _, setup := range setupBase {
+		setup(f)
+	}
 	f.commit("base")
 	f.base = f.git("rev-parse", "HEAD")
 	f.git("push", f.remote, "HEAD:refs/heads/main")
@@ -125,17 +130,24 @@ func (f *nativeIntegrationFixture) commit(message string) {
 }
 
 // AddSource creates immutable native-branch bytes and their complete GitHub snapshot metadata.
-func (f *nativeIntegrationFixture) addSource(number int, filename, content string) string {
+func (f *nativeIntegrationFixture) addSource(number int, filename, content string, extra ...[2]string) string {
 	f.t.Helper()
 	ref := "dependabot/" + strconv.Itoa(number)
 	f.git("checkout", "--quiet", "-B", ref, f.base)
 	f.write(filename, content)
+	for _, file := range extra {
+		f.write(file[0], file[1])
+	}
 	f.commit("native upgrade " + strconv.Itoa(number))
 	sha := f.git("rev-parse", "HEAD")
 	f.git("push", f.remote, "HEAD:refs/heads/"+ref)
 	f.git("checkout", "--quiet", "main")
 	f.pulls[number] = f.pull(number, nativePublicationBot, ref, sha, "native source", "")
 	f.files[number] = []any{map[string]any{"filename": filename, "status": "modified"}}
+	for _, file := range extra {
+		f.files[number] = append(f.files[number], map[string]any{"filename": file[0], "status": "modified"})
+	}
+	f.pulls[number]["changed_files"] = len(f.files[number])
 	f.comments[number], f.events[number] = []any{}, []any{}
 	return sha
 }
@@ -205,6 +217,10 @@ func (f *nativeIntegrationFixture) serve(w http.ResponseWriter, r *http.Request)
 	key := path
 	if ref := r.URL.Query().Get("ref"); ref != "" {
 		key += "?ref=" + ref
+	}
+	if r.Method == http.MethodGet && key == f.failRead {
+		http.Error(w, "evidence unavailable", http.StatusServiceUnavailable)
+		return
 	}
 	if value, exists := f.overrides[key]; exists {
 		f.respond(w, value)
@@ -322,7 +338,8 @@ func (f *nativeIntegrationFixture) serve(w http.ResponseWriter, r *http.Request)
 				}
 				continue
 			}
-			if pull["user"].(map[string]any)["login"] != nativePublicationRobot {
+			if pull["user"].(map[string]any)["login"] != r.URL.Query().Get("creator") ||
+				r.URL.Query().Get("state") == "open" && pull["state"] != "open" {
 				continue
 			}
 			rows = append(rows, map[string]any{"number": number, "user": pull["user"], "state": pull["state"], "body": pull["body"], "labels": pull["labels"], "pull_request": map[string]any{"url": "https://github.com/owner/repo/pull/" + strconv.Itoa(number)}})

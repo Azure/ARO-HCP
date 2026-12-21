@@ -67,10 +67,11 @@ type nativeInventoryReplacement struct {
 }
 
 type nativeInventorySourceEvidence struct {
-	number int
-	key    nativeInventoryKey
-	files  []*github.CommitFile
-	err    error
+	number     int
+	key        nativeInventoryKey
+	files      []*github.CommitFile
+	goFamilies map[string]bool
+	err        error
 }
 
 // Inventory observes native PR evidence without writes and pins the base for candidate preparation.
@@ -163,6 +164,14 @@ func (p *NativePublisher) nativeInventorySource(ctx context.Context, pull *githu
 			return nil, evidence, fmt.Errorf("derive native source intent: %w", err)
 		}
 		evidence.err = err
+		families, scopeErr := p.nativeGoSiblingFamilies(ctx, snapshot)
+		if scopeErr != nil {
+			if !errors.As(scopeErr, &policyErr) {
+				return nil, evidence, fmt.Errorf("derive rejected Go source scope: %w", scopeErr)
+			}
+			evidence.err = scopeErr
+		}
+		evidence.goFamilies = families
 		return row, evidence, nil
 	}
 	target, _ := intent["target"].(string)
@@ -303,6 +312,9 @@ func nativeInventoryCheckSiblings(group *nativeInventoryGroupRecord, evidence []
 			continue
 		}
 		if source.err != nil {
+			if group.Ecosystem == "go" && nativeGoSiblingDisjoint(source.goFamilies, group.Family) {
+				continue
+			}
 			return fmt.Errorf("PR #%d: %w", source.number, source.err)
 		}
 		if source.key == key {

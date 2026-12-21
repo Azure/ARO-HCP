@@ -21,6 +21,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"path"
@@ -138,16 +139,25 @@ func (p *NativePublisher) nativePublicationOfficialPin(ctx context.Context, repo
 	return nil
 }
 
-// NativePublicationSourceIntent derives dependency intent exclusively from immutable merge-base and head files.
-func (p *NativePublisher) nativePublicationSourceIntent(ctx context.Context, snapshot nativePublicationSnapshot) (map[string]any, error) {
-	pull := snapshot.pull
+// NativePublicationMergeBase resolves the immutable starting point of a source change.
+func (p *NativePublisher) nativePublicationMergeBase(ctx context.Context, pull *github.PullRequest) (string, error) {
 	comparison, _, err := p.api.Repositories.CompareCommits(ctx, p.owner, p.repo, pull.GetBase().GetSHA(), pull.GetHead().GetSHA(), nil)
 	if err != nil {
-		return nil, fmt.Errorf("read native immutable merge base: %w", err)
+		return "", fmt.Errorf("read native immutable merge base: %w", err)
 	}
 	base := comparison.GetMergeBaseCommit().GetSHA()
 	if !nativeSHA.MatchString(base) {
-		return nil, nativeReject("missing immutable merge base")
+		return "", nativeReject("missing immutable merge base")
+	}
+	return base, nil
+}
+
+// NativePublicationSourceIntent derives dependency intent exclusively from immutable merge-base and head files.
+func (p *NativePublisher) nativePublicationSourceIntent(ctx context.Context, snapshot nativePublicationSnapshot) (map[string]any, error) {
+	pull := snapshot.pull
+	base, err := p.nativePublicationMergeBase(ctx, pull)
+	if err != nil {
+		return nil, err
 	}
 	intents := make([]map[string]any, 0)
 	ancillary := make([]string, 0)
@@ -192,19 +202,27 @@ func (p *NativePublisher) nativePublicationSourceIntent(ctx context.Context, sna
 		return nil, nativeReject("mixed dependency ecosystems")
 	}
 	for _, filename := range ancillary {
-		for _, sha := range []string{base, pull.GetHead().GetSHA()} {
-			text, err := p.nativePublicationContent(ctx, sha, filename)
-			if err != nil {
-				return nil, err
-			}
-			for _, line := range nativeLines(text) {
-				if !nativePublicationChecksum.MatchString(line) {
-					return nil, nativeReject("malformed Go checksum evidence")
-				}
-			}
+		if err := p.nativePublicationValidateChecksums(ctx, filename, base, pull.GetHead().GetSHA()); err != nil {
+			return nil, err
 		}
 	}
 	return p.nativePublicationGroupIntent(ctx, pull, ecosystem, intents, documents)
+}
+
+// Checks Go checksum syntax at both immutable revisions.
+func (p *NativePublisher) nativePublicationValidateChecksums(ctx context.Context, filename, base, head string) error {
+	for _, sha := range [2]string{base, head} {
+		text, err := p.nativePublicationContent(ctx, sha, filename)
+		if err != nil {
+			return err
+		}
+		for _, line := range nativeLines(text) {
+			if !nativePublicationChecksum.MatchString(line) {
+				return nativeReject("malformed Go checksum evidence: " + filename)
+			}
+		}
+	}
+	return nil
 }
 
 // NativePublicationGroupIntent preserves primary consumer floors and separates regenerated npm solver output.
@@ -509,6 +527,16 @@ func (p *NativePublisher) nativePublicationSiblings(ctx context.Context, intents
 		}
 		candidate, err := p.nativePublicationSourceIntent(ctx, snapshot)
 		if err != nil {
+			var rejection *policy.EvidenceRejection
+			if first["ecosystem"] == "go" && errors.As(err, &rejection) {
+				families, scopeErr := p.nativeGoSiblingFamilies(ctx, snapshot)
+				if scopeErr != nil {
+					return fmt.Errorf("PR #%d sibling scope: %w", pull.GetNumber(), scopeErr)
+				}
+				if nativeGoSiblingDisjoint(families, first["family"].(string)) {
+					continue
+				}
+			}
 			return fmt.Errorf("PR #%d sibling intent: %w", pull.GetNumber(), err)
 		}
 		if candidate["group"] == first["group"] && reflect.DeepEqual(candidate["target"], first["target"]) {
