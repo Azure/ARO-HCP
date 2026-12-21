@@ -88,7 +88,10 @@ type ServiceManagedIdentityClientBuilder interface {
 
 type serviceManagedIdentityClientBuilder struct {
 	fpaMIdataplaneClientBuilder FPAMIDataplaneClientBuilder
-	azCoreARMClientOptions      *azcorearm.ClientOptions
+	// ARM clients and credential acquisition use separate client options because
+	// they run different HTTP pipelines and may carry different policies.
+	azCoreARMClientOptions *azcorearm.ClientOptions
+	credentialOptions      azcore.ClientOptions
 }
 
 var _ ServiceManagedIdentityClientBuilder = (*serviceManagedIdentityClientBuilder)(nil)
@@ -122,7 +125,7 @@ func (b *serviceManagedIdentityClientBuilder) credentialsForServiceManagedIdenti
 		return nil, utils.TrackError(fmt.Errorf("%w: %q", ErrSMIClientBuilderIdentityNotFound, smiResourceID.String()))
 	}
 
-	return dataplane.GetCredential(b.azCoreARMClientOptions.ClientOptions, identity)
+	return dataplane.GetCredential(b.credentialOptions, identity)
 }
 
 func (b *serviceManagedIdentityClientBuilder) UserAssignedIdentitiesClient(ctx context.Context, clusterIdentityURL string, smiResourceID *azcorearm.ResourceID, subscriptionID string) (UserAssignedIdentitiesClient, error) {
@@ -168,10 +171,11 @@ func (b *serviceManagedIdentityClientBuilder) DiskEncryptionSetsClient(ctx conte
 	return armcompute.NewDiskEncryptionSetsClient(subscriptionID, creds, b.azCoreARMClientOptions)
 }
 
-func NewServiceManagedIdentityClientBuilder(fpaMIdataplaneClientBuilder FPAMIDataplaneClientBuilder, options *azcorearm.ClientOptions) ServiceManagedIdentityClientBuilder {
+func NewServiceManagedIdentityClientBuilder(fpaMIdataplaneClientBuilder FPAMIDataplaneClientBuilder, options *azcorearm.ClientOptions, credentialOptions azcore.ClientOptions) ServiceManagedIdentityClientBuilder {
 	return &serviceManagedIdentityClientBuilder{
 		fpaMIdataplaneClientBuilder: fpaMIdataplaneClientBuilder,
 		azCoreARMClientOptions:      options,
+		credentialOptions:           credentialOptions,
 	}
 }
 

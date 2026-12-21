@@ -16,6 +16,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 
 	"go.opentelemetry.io/otel/trace"
 
@@ -136,12 +137,12 @@ func (a AzureCloudEnvironment) PolicyClientOptions() *policy.ClientOptions {
 	return a.clientOptions
 }
 
-// ArmClientOptions returns an arm.ClientOptions instance from the current
-// Azure Cloud environment.
+// ARMClientOptions adds throttling diagnostics only to ARM resource requests.
+// Token acquisition and data-plane traffic use separate pipelines.
 func (a AzureCloudEnvironment) ARMClientOptions() *azcorearm.ClientOptions {
-	return &azcorearm.ClientOptions{
-		ClientOptions: *a.clientOptions,
-	}
+	options := &azcorearm.ClientOptions{ClientOptions: *a.clientOptions}
+	options.PerRetryPolicies = append(slices.Clone(options.PerRetryPolicies), azsdk.ARMThrottlingPolicy{})
+	return options
 }
 
 func (a AzureCloudEnvironment) CloudConfiguration() *cloud.Configuration {
