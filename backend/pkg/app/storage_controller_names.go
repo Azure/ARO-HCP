@@ -20,6 +20,7 @@ import (
 
 	"github.com/Azure/ARO-HCP/backend/pkg/azure/cachedreader"
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/billing"
+	"github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/alertepisodes"
 	credentialrequestdeletion "github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/credentialrequest/deletion"
 	clusterplacement "github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/placement"
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/version/rollout"
@@ -39,6 +40,7 @@ func controllersWithoutStorage() map[string]ControllerRegistration {
 	registry := map[string]ControllerRegistration{}
 	metrics.Register(registry)
 	registry[strings.ToLower(cachedreader.FPAVirtualMachineResourceSKUsCachedReaderControllerName)] = ControllerRegistration{}
+	registry[strings.ToLower(alertepisodes.HCPAlertEpisodesCachedReaderControllerName)] = ControllerRegistration{}
 	return registry
 }
 

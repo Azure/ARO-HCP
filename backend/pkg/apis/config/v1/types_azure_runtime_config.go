@@ -42,6 +42,12 @@ type AzureRuntimeConfig struct {
 	// tenant, and permissions granted here are not scoped to any individual
 	// customer's HostedCluster or subscription.
 	ServiceTenantID string `json:"tenantID"`
+	// HCPAzureMonitorWorkspaceID scopes firing alert queries to the regional HCP workspace.
+	HCPAzureMonitorWorkspaceID *azcorearm.ResourceID `json:"hcpAzureMonitorWorkspaceID"`
+	// Kusto identifies the cluster that holds the alert events. This config is optional.
+	// Without an endpoint the Backend reads no alert episodes and reports no
+	// post-upgrade findings.
+	Kusto KustoConfig `json:"kusto"`
 	// Azure Container Registry containing OCP Images
 	OCPImagesACR AzureContainerRegistry `json:"ocpImagesACR"`
 	// Data plane identities OIDC configuration
@@ -67,6 +73,13 @@ func (c AzureRuntimeConfig) Validate(ctx context.Context, op operation.Operation
 	errs = append(errs, c.CloudEnvironmentName.Validate(ctx, op, field.NewPath("cloudEnvironment"))...)
 
 	errs = append(errs, validate.RequiredValue(ctx, op, field.NewPath("tenantID"), &c.ServiceTenantID, nil)...)
+
+	errs = append(errs, validate.RequiredPointer(ctx, op, field.NewPath("hcpAzureMonitorWorkspaceID"), c.HCPAzureMonitorWorkspaceID, nil)...)
+	if id := c.HCPAzureMonitorWorkspaceID; id != nil && !strings.EqualFold(id.ResourceType.String(), "Microsoft.Monitor/accounts") {
+		errs = append(errs, field.Invalid(field.NewPath("hcpAzureMonitorWorkspaceID"), id.String(), "expected an Azure Monitor workspace resource ID"))
+	}
+
+	errs = append(errs, c.Kusto.Validate(ctx, op, field.NewPath("kusto"))...)
 
 	errs = append(errs, c.OCPImagesACR.Validate(ctx, op, field.NewPath("ocpImagesACR"))...)
 
@@ -226,5 +239,25 @@ func (c DataPlaneIdentitiesOIDCConfiguration) validateOIDCIssuerBaseURL(ctx cont
 		errs = append(errs, validation.ValidateAzureServiceURL(ctx, op, fldPath, c.OIDCIssuerBaseURL)...)
 	}
 
+	return errs
+}
+
+// KustoConfig configures the backend's connection to Azure Data Explorer.
+type KustoConfig struct {
+	// Endpoint is the HTTPS query URL of the Kusto cluster. It is empty in an
+	// environment without a Kusto cluster.
+	Endpoint string `json:"endpoint"`
+}
+
+// Validate checks the Kusto cluster endpoint when one is configured.
+func (k KustoConfig) Validate(ctx context.Context, op operation.Operation, fldPath *field.Path) field.ErrorList {
+	errs := field.ErrorList{}
+	if len(k.Endpoint) == 0 {
+		return errs
+	}
+	endpoint, err := url.Parse(k.Endpoint)
+	if err != nil || endpoint.Scheme != "https" || len(endpoint.Hostname()) == 0 {
+		errs = append(errs, field.Invalid(fldPath.Child("endpoint"), k.Endpoint, "expected an HTTPS cluster endpoint"))
+	}
 	return errs
 }

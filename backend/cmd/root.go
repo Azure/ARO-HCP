@@ -607,6 +607,7 @@ func (f *BackendRootCmdFlags) ToBackendOptions(ctx context.Context, cmd *cobra.C
 	}
 
 	backendOptions := &app.BackendOptions{
+		HCPAzureMonitorWorkspaceID:         azureConfig.AzureRuntimeConfig.HCPAzureMonitorWorkspaceID.String(),
 		AppShortDescriptionName:            cmd.Short,
 		AppVersion:                         cmd.Version,
 		AzureLocation:                      f.AzureLocation,

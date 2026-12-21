@@ -22,6 +22,8 @@ param clusterType string
 @description('Principal IDs to grant access to')
 param clusterLogPrincipalId string = ''
 param adminApiPrincipalId string = ''
+param backendPrincipalId string = ''
+param monitoringEventsDatabaseName string = ''
 param exporterPrincipalId string = ''
 
 var hcpIngestors = clusterType == 'mgmt' ? [clusterLogPrincipalId] : []
@@ -63,6 +65,18 @@ module grantKustoAllAroHcpLogsDB '../modules/logs/kusto/grant-access.bicep' = if
     ingestAccessPrincipalIds: allAroHcpLogsIngestors
     readAccessPrincipalIds: readers
     databaseName: allAroHcpLogsDatabaseName
+    kustoName: kustoRef.name
+  }
+  scope: resourceGroup(kustoRef.resourceGroup.subscriptionId, kustoRef.resourceGroup.name)
+}
+
+// Viewer covers the whole MonitoringEvents database, which the regions of a geography share.
+// Kusto assigns principals per database, so a table added there becomes readable by Backend.
+module grantBackendMonitoringEvents '../modules/logs/kusto/grant-access.bicep' = if (clusterType == 'svc' && arobitKustoEnabled && kustoResourceId != '') {
+  name: 'grantKusto-events-${uniqueString(resourceGroup().name)}'
+  params: {
+    readAccessPrincipalIds: [backendPrincipalId]
+    databaseName: monitoringEventsDatabaseName
     kustoName: kustoRef.name
   }
   scope: resourceGroup(kustoRef.resourceGroup.subscriptionId, kustoRef.resourceGroup.name)
