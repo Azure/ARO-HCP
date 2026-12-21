@@ -117,7 +117,7 @@ func (p recompilePublisher) checkBase(ctx context.Context, expected string) erro
 }
 
 // Publishes the exact verified commit or refreshes the existing robot branch without rewriting its PR body.
-func (p recompilePublisher) publish(ctx context.Context, target orchestration.RecompileTarget, artifactOnly bool, baseRef string, pinned bool) (string, error) {
+func (p recompilePublisher) publish(ctx context.Context, target orchestration.RecompileTarget, regenerated bool, baseRef string, pinned bool) (string, error) {
 	refs, err := runPreparationCommand(ctx, nil, "git", "rev-parse", baseRef, "HEAD")
 	if err != nil {
 		return "", err
@@ -175,7 +175,7 @@ func (p recompilePublisher) publish(ctx context.Context, target orchestration.Re
 				return "", err
 			}
 		}
-		if !artifactOnly {
+		if regenerated {
 			action := orchestration.MaintenanceAction{Mode: "release-regenerated", Repository: p.params.Repository, Number: target.Number, Head: head, Kind: "upgrade", PreviousHead: old}
 			if err := p.maintain(ctx, action); err != nil {
 				return "", fmt.Errorf("release regenerated compiler proposal #%d: %w", target.Number, err)
@@ -184,9 +184,9 @@ func (p recompilePublisher) publish(ctx context.Context, target orchestration.Re
 		return observed.URL(p.params.Repository), nil
 	}
 	body := "[AROSLSRE-2267](https://redhat.atlassian.net/browse/AROSLSRE-2267)\n\n" + (githublib.PRDescription{
-		What:    "Refreshes the agentic workflow compiler or its download-artifact pin and regenerates the affected workflows.",
+		What:    "Reconciles the agentic workflow compiler, download-artifact pin, or Copilot compiler setup.",
 		Why:     "Keeps scheduled workflows on a supported gh-aw release and a current artifact download action.",
-		Testing: "Strict workflow compilation, YAML formatting and config checks pass before publication. Normal PR CI gates the merge.",
+		Testing: "YAML formatting and config checks pass before publication. Compiler and artifact updates also run strict workflow compilation. Normal PR CI gates the merge.",
 	}).Markdown() + "\n\n" + recompileMarker
 	receipt, err := p.client.Publish(ctx, githublib.PublicationRequest{
 		HeadRepository: p.params.Repository, HeadRef: target.Branch, ExpectedHead: head,

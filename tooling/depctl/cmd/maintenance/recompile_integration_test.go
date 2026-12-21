@@ -104,6 +104,10 @@ func compilerFixtureGH(args []string) int {
 	case slices.Equal(args, []string{"api", "repos/github/gh-aw/commits/v1.4.8", "--jq", ".sha"}):
 		fmt.Println(compilerFixtureSHA)
 	case slices.Equal(args, []string{"aw", "compile", "--strict"}):
+		if os.Getenv("DEPCTL_FIXTURE_NO_COMPILE") != "" {
+			fmt.Fprintln(os.Stderr, "compiler should not run for a comment-only repair")
+			return 1
+		}
 		if advance := os.Getenv("DEPCTL_FIXTURE_ADVANCE"); advance != "" {
 			cmd := exec.Command("git", "--git-dir", os.Getenv("DEPCTL_FIXTURE_REMOTE"), "update-ref", "refs/heads/main", advance)
 			if out, err := cmd.CombinedOutput(); err != nil {
@@ -253,20 +257,26 @@ func TestRecompilePreparationCommitsOnlyUpgrade(t *testing.T) {
 	for _, tc := range []struct{ version, branch string }{{"v1.4.8", "main"}, {"v1.4.7", compilerFixtureBranch}} {
 		t.Run(tc.version, func(t *testing.T) {
 			compilerFixtureRepoInit(t, tc.version)
+			if tc.branch != "main" {
+				copilot := compilerFixtureCopilot(tc.version, compilerFixtureSetupOld)
+				compilerFixtureWrite(t, copilotSetupWorkflow, strings.Replace(copilot, " # "+tc.version, " # v1.4.6", 1))
+				compilerFixtureGit(t, "commit", "-qam", "Stale Copilot release comment")
+				compilerFixtureGit(t, "update-ref", "refs/remotes/origin/main", "HEAD")
+			}
 			var log bytes.Buffer
 			p := recompilePreparation{binary: binary, log: &log}
 			version, err := p.bootstrap(t.Context(), "")
 			if err != nil {
 				t.Fatalf("bootstrap compiler: %v", err)
 			}
-			_, ready, err := p.run(t.Context(), compilerFixtureRepo, "refs/remotes/origin/main", orchestration.RecompileTarget{Branch: compilerFixtureBranch}, version)
-			if err != nil || ready != (tc.branch != "main") {
-				t.Fatalf("ready=%t, err=%v", ready, err)
+			result, err := p.run(t.Context(), compilerFixtureRepo, "refs/remotes/origin/main", orchestration.RecompileTarget{Branch: compilerFixtureBranch}, version)
+			if err != nil || result.ready != (tc.branch != "main") || result.regenerated != result.ready {
+				t.Fatalf("result=%+v, err=%v", result, err)
 			}
 			if got := compilerFixtureGit(t, "branch", "--show-current"); got != tc.branch {
 				t.Fatalf("checkout branch = %q, want %q", got, tc.branch)
 			}
-			if !ready {
+			if !result.ready {
 				if !strings.Contains(log.String(), copilotSetupAction+"@"+compilerFixtureSetupNew+" with version v1.4.8") {
 					t.Fatalf("current result didn't identify the verified pair: %s", &log)
 				}
@@ -287,8 +297,8 @@ func TestRecompilePreparationCommitsOnlyUpgrade(t *testing.T) {
 			}
 			head := compilerFixtureGit(t, "rev-parse", "HEAD")
 			log.Reset()
-			if _, ready, err := p.run(t.Context(), compilerFixtureRepo, head, orchestration.RecompileTarget{Branch: "unused"}, version); err != nil || ready {
-				t.Fatalf("second run emitted another candidate: ready=%t, err=%v\n%s", ready, err, &log)
+			if result, err := p.run(t.Context(), compilerFixtureRepo, head, orchestration.RecompileTarget{Branch: "unused"}, version); err != nil || result.ready {
+				t.Fatalf("second run emitted another candidate: result=%+v, err=%v\n%s", result, err, &log)
 			}
 		})
 	}
@@ -298,7 +308,11 @@ func TestRecompileArtifactLeavesCopilotUnchanged(t *testing.T) {
 	binary := compilerFixtureCLI(t)
 	t.Setenv("DEPCTL_FIXTURE_ARTIFACT", "1")
 	t.Setenv("DEPCTL_FIXTURE_PRS", "[]")
-	base := compilerFixtureRepoInit(t, "v1.4.8")
+	compilerFixtureRepoInit(t, "v1.4.8")
+	copilotWithOldComment := strings.Replace(compilerFixtureCopilot("v1.4.8", compilerFixtureSetupNew), " # v1.4.8", " # v1.4.7", 1)
+	compilerFixtureWrite(t, copilotSetupWorkflow, copilotWithOldComment)
+	compilerFixtureGit(t, "commit", "-qam", "Outdated Copilot comment")
+	base := compilerFixtureGit(t, "rev-parse", "HEAD")
 	remote := filepath.Join(t.TempDir(), "origin.git")
 	compilerFixtureGit(t, "init", "--bare", "--quiet", remote)
 	compilerFixtureGit(t, "remote", "add", "origin", remote)
@@ -319,11 +333,20 @@ func TestRecompileArtifactLeavesCopilotUnchanged(t *testing.T) {
 		t.Fatalf("artifact-only candidate changed unexpected files: %s", diff)
 	}
 	copilot, err := os.ReadFile(copilotSetupWorkflow)
-	if err != nil || string(copilot) != compilerFixtureCopilot("v1.4.8", compilerFixtureSetupNew) {
+	if err != nil || string(copilot) != copilotWithOldComment {
 		t.Fatalf("artifact refresh changed Copilot bytes: %v\n%s", err, copilot)
 	}
 	if got := compilerFixtureGit(t, "ls-remote", "--heads", "origin"); got != base+"\trefs/heads/main" {
 		t.Fatalf("preparation without --publish changed remote refs: %s", got)
+	}
+
+	// Use the artifact candidate as the next run's base, as after an artifact PR merges.
+	t.Setenv("DEPCTL_FIXTURE_ARTIFACT", "")
+	t.Setenv("DEPCTL_FIXTURE_NO_COMPILE", "1")
+	head := compilerFixtureGit(t, "rev-parse", "HEAD")
+	result, err := options.prepare.run(t.Context(), compilerFixtureRepo, head, orchestration.RecompileTarget{Branch: "repair-copilot-comment"}, "v1.4.8")
+	if err != nil || !result.ready || compilerFixtureGit(t, "diff", "--name-only", head, "HEAD") != copilotSetupWorkflow {
+		t.Fatalf("next run did not prepare a comment-only repair: result=%+v, err=%v", result, err)
 	}
 }
 
@@ -387,8 +410,8 @@ func TestRecompileRefusesInconsistentCompilerPins(t *testing.T) {
 				}
 				err = options.Run(t.Context())
 			} else {
-				_, ready, prepErr := p.run(t.Context(), compilerFixtureRepo, base, target, "v1.4.8")
-				if ready {
+				result, prepErr := p.run(t.Context(), compilerFixtureRepo, base, target, "v1.4.8")
+				if result.ready {
 					t.Fatal("invalid candidate is ready for publication")
 				}
 				err = prepErr
@@ -403,6 +426,41 @@ func TestRecompileRefusesInconsistentCompilerPins(t *testing.T) {
 				if got := compilerFixtureGit(t, "ls-remote", "--heads", "origin"); got != target.Head+"\trefs/heads/"+target.Branch {
 					t.Fatalf("invalid reused candidate changed the remote: %s", got)
 				}
+			}
+		})
+	}
+}
+
+func TestRecompileRepairsCopilotReleaseComment(t *testing.T) {
+	binary := compilerFixtureCLI(t)
+	t.Setenv("DEPCTL_FIXTURE_NO_COMPILE", "1")
+	for _, tc := range []struct{ name, comment string }{
+		{name: "missing"},
+		{name: "mismatched", comment: " # v1.4.7"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			compilerFixtureRepoInit(t, "v1.4.8")
+			copilot := compilerFixtureCopilot("v1.4.8", compilerFixtureSetupNew)
+			compilerFixtureWrite(t, copilotSetupWorkflow, strings.Replace(copilot, " # v1.4.8", tc.comment, 1))
+			compilerFixtureGit(t, "commit", "-qam", "Invalid Copilot release comment")
+			base := compilerFixtureGit(t, "rev-parse", "HEAD")
+			var log bytes.Buffer
+			p := recompilePreparation{binary: binary, log: &log}
+			result, err := p.run(t.Context(), compilerFixtureRepo, base, orchestration.RecompileTarget{Branch: compilerFixtureBranch}, "v1.4.8")
+			if err != nil || !result.ready || result.regenerated || result.artifact != "" || strings.Contains(log.String(), "are current") {
+				t.Fatalf("comment repair: result=%+v, err=%v, log=%s", result, err, &log)
+			}
+			if diff := compilerFixtureGit(t, "diff", "--name-only", base, "HEAD"); diff != copilotSetupWorkflow {
+				t.Fatalf("comment repair changed unexpected files: %s", diff)
+			}
+			got, err := os.ReadFile(copilotSetupWorkflow)
+			if err != nil || string(got) != copilot {
+				t.Fatalf("comment repair changed more than the tag: %v\n%s", err, got)
+			}
+			log.Reset()
+			head := compilerFixtureGit(t, "rev-parse", "HEAD")
+			if result, err := p.run(t.Context(), compilerFixtureRepo, head, orchestration.RecompileTarget{Branch: "unused"}, "v1.4.8"); err != nil || result.ready || !strings.Contains(log.String(), "are current") {
+				t.Fatalf("repeat repair should be current: result=%+v, err=%v, log=%s", result, err, &log)
 			}
 		})
 	}
@@ -487,13 +545,15 @@ func TestRecompileExpectedBase(t *testing.T) {
 
 func TestRecompilePublication(t *testing.T) {
 	for _, tc := range []struct {
-		name                                                         string
-		existing, artifactOnly, wrongHead, rename, resume, movedBase bool
+		name                                                                      string
+		existing, artifactOnly, commentOnly, wrongHead, rename, resume, movedBase bool
 	}{
 		{name: "opens ready with a run link"},
+		{name: "opens a ready PR for a comment repair", commentOnly: true},
 		{name: "publishes a renamed workflow with a run link", rename: true},
 		{name: "compiler refresh keeps existing PR body", existing: true},
 		{name: "artifact refresh keeps its hold", existing: true, artifactOnly: true},
+		{name: "comment repair keeps its hold", existing: true, commentOnly: true},
 		{name: "unverified refreshed head does not release hold", existing: true, wrongHead: true},
 		{name: "a pushed branch without a PR resumes publication", resume: true},
 		{name: "base moved after pushing but before creating the PR", movedBase: true},
@@ -501,7 +561,10 @@ func TestRecompilePublication(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			base := compilerFixtureRepoInit(t, "v1.4.7")
 			changedFile := compilerFixtureLock
-			if tc.rename {
+			if tc.commentOnly {
+				changedFile = copilotSetupWorkflow
+				compilerFixtureWrite(t, changedFile, compilerFixtureCopilot("v1.4.7", compilerFixtureSetupOld)+"# Fixture comment edit\n")
+			} else if tc.rename {
 				changedFile = ".github/workflows/renamed.lock.yml"
 				compilerFixtureGit(t, "mv", compilerFixtureLock, changedFile)
 			} else {
@@ -629,7 +692,8 @@ func TestRecompilePublication(t *testing.T) {
 				remoteBranchHead = head
 				target.Head = ""
 			}
-			got, err := p.publish(t.Context(), target, tc.artifactOnly, "refs/remotes/origin/main", false)
+			regenerated := !tc.artifactOnly && !tc.commentOnly
+			got, err := p.publish(t.Context(), target, regenerated, "refs/remotes/origin/main", false)
 			if tc.movedBase {
 				if got != "" || !errors.Is(err, githublib.ErrPublicationBaseMoved) || !errors.Is(err, githublib.ErrConflict) || errors.Is(err, githublib.ErrIndeterminate) {
 					t.Fatalf("wanted a proven base conflict before PR creation; got %q, %v", got, err)
@@ -645,8 +709,12 @@ func TestRecompilePublication(t *testing.T) {
 			if err != nil || got != "https://github.com/Azure/ARO-HCP/pull/7184" {
 				t.Fatalf("url=%q, error=%v", got, err)
 			}
-			if tc.existing && !tc.artifactOnly && releaseHead != head || tc.artifactOnly && releaseHead != "" {
-				t.Fatalf("unexpected hold release head: %q", releaseHead)
+			wantRelease := ""
+			if tc.existing && regenerated {
+				wantRelease = head
+			}
+			if releaseHead != wantRelease {
+				t.Fatalf("hold release head = %q, want %q", releaseHead, wantRelease)
 			}
 			if tc.resume && !strings.Contains(got, "/pull/7184") {
 				t.Fatalf("resumed publication did not reuse proposal 7184: %q", got)

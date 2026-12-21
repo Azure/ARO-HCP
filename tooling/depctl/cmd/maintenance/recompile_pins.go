@@ -74,7 +74,7 @@ func readCompilerPin(ctx context.Context, ref string) (compilerPin, error) {
 	return compilerPin{version: version, sha: sha}, nil
 }
 
-// Finds the single Copilot setup step, using YAML structure to bind the version to that step.
+// Finds the single Copilot setup step and its CLI version.
 func copilotSetupNodes(data []byte) (uses, version yaml.Node, err error) {
 	var workflow struct {
 		Jobs map[string]struct {
@@ -104,21 +104,26 @@ func copilotSetupNodes(data []byte) (uses, version yaml.Node, err error) {
 	return uses, version, nil
 }
 
-// Requires Copilot to use the setup action and CLI version from the verified compiler release.
-func verifyCopilotSetup(ctx context.Context, ref string, pin compilerPin) error {
+// Verifies the executable pins and reports whether the release comment needs repair.
+func verifyCopilotSetup(ctx context.Context, ref string, pin compilerPin) (bool, error) {
 	data, err := runPreparationCommand(ctx, nil, "git", "show", ref+":"+copilotSetupWorkflow)
 	if err != nil {
-		return fmt.Errorf("read %s at %s: %w", copilotSetupWorkflow, ref, err)
+		return false, fmt.Errorf("read %s at %s: %w", copilotSetupWorkflow, ref, err)
 	}
 	uses, version, err := copilotSetupNodes(data)
 	if err != nil {
-		return fmt.Errorf("%s at %s: %w", copilotSetupWorkflow, ref, err)
+		return false, fmt.Errorf("%s at %s: %w", copilotSetupWorkflow, ref, err)
 	}
 	want := copilotSetupAction + "@" + pin.sha
 	if uses.Value != want || version.Value != pin.version {
-		return fmt.Errorf("%s at %s: expected %s with version %s, got %s with version %s", copilotSetupWorkflow, ref, want, pin.version, uses.Value, version.Value)
+		return false, fmt.Errorf("%s at %s: expected %s with version %s, got %s with version %s", copilotSetupWorkflow, ref, want, pin.version, uses.Value, version.Value)
 	}
-	return nil
+	return copilotReleaseTag(uses) != pin.version, nil
+}
+
+// Reads the informational release tag beside the Copilot action pin.
+func copilotReleaseTag(uses yaml.Node) string {
+	return strings.TrimSpace(strings.TrimPrefix(uses.LineComment, "#"))
 }
 
 // Changes only the two scalars and the action's version comment, without re-encoding the workflow.
@@ -158,8 +163,8 @@ func rewriteCopilotSetup(data []byte, pin compilerPin) ([]byte, error) {
 		if !ok {
 			return nil, fmt.Errorf("cannot rewrite setup scalar at line %d without changing its layout", node.Line)
 		}
-		if node.Line == uses.Line && strings.TrimSpace(suffix) == "# "+version.Value {
-			suffix = strings.Replace(suffix, "# "+version.Value, "# "+pin.version, 1)
+		if node.Line == uses.Line && copilotReleaseTag(uses) != pin.version {
+			suffix = " # " + pin.version
 		}
 		lines[node.Line-1] = prefix + quote + next + quote + suffix
 	}

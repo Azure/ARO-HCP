@@ -19,6 +19,8 @@ func TestRecompileCopilotRewrite(t *testing.T) {
 		name, input, want string
 	}{
 		{name: "preserves unrelated YAML", input: old, want: next},
+		{name: "adds missing release comment", input: strings.Replace(old, " # v1.4.7", "", 1), want: next},
+		{name: "replaces mismatched release comment", input: strings.Replace(old, "# v1.4.7", "# v1.4.6", 1), want: next},
 		{name: "preserves quoting and nonversion comments", input: quote(old, "v1.4.7", compilerFixtureSetupOld), want: quote(next, "v1.4.8", compilerFixtureSetupNew)},
 		{name: "version belongs to a different step", input: strings.Replace(old, "      with:\n        version: v1.4.7", "    - run: echo unrelated\n      with:\n        version: v1.4.7", 1)},
 		{name: "two setup steps", input: old + "    - uses: " + copilotSetupAction + "@" + compilerFixtureSetupOld + "\n      with:\n        version: v1.4.7\n"},
@@ -27,7 +29,7 @@ func TestRecompileCopilotRewrite(t *testing.T) {
 			got, err := rewriteCopilotSetup([]byte(tc.input), compilerPin{version: "v1.4.8", sha: compilerFixtureSetupNew})
 			if tc.want == "" {
 				if err == nil || got != nil {
-					t.Fatalf("ambiguous setup produced a rewrite: %s, %v", got, err)
+					t.Fatalf("invalid setup produced a rewrite: %s, %v", got, err)
 				}
 				return
 			}
