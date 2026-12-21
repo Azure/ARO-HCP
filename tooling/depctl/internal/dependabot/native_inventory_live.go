@@ -212,7 +212,7 @@ func nativeInventoryCI(snapshot nativePublicationSnapshot) (map[string]any, erro
 func nativeSnapshotCI(snapshot nativePublicationSnapshot) (model.CIEvidence, error) {
 	statuses := make([]forge.Status, len(snapshot.ci.Statuses))
 	for i, status := range snapshot.ci.Statuses {
-		statuses[i] = forge.Status(status)
+		statuses[i] = forge.Status{ID: status.ID, Context: status.Context, State: status.State, CreatedAt: status.CreatedAt, TargetURL: status.TargetURL}
 	}
 	checks := make([]forge.Check, len(snapshot.ci.Checks))
 	for i, check := range snapshot.ci.Checks {

@@ -67,6 +67,10 @@ func (s *source) Snapshot(ctx context.Context, number int, expectedHead string) 
 	return s.snapshot, s.readErr
 }
 
+func (s *source) ProposalHistory(ctx context.Context, number int, expectedHead string) (github.Snapshot, error) {
+	return s.Snapshot(ctx, number, expectedHead)
+}
+
 func (s *source) PullRequest(ctx context.Context, number int) (github.PullRequest, error) {
 	if err := ctx.Err(); err != nil {
 		return github.PullRequest{}, err
@@ -348,6 +352,191 @@ func TestRetestEvidenceAndCI(t *testing.T) {
 				t.Fatalf("unsafe recovery err=%v writes=%d", err, s.writes)
 			}
 		})
+	}
+}
+
+// heldRetryFixture supplies a run URL for the exact required presubmit.
+func heldRetryFixture() *source {
+	s := failing()
+	s.snapshot.Pull.Author = config().Actors.Writer
+	s.snapshot.Pull.BaseRef = "main"
+	s.snapshot.Statuses[0].TargetURL = strings.Replace(failureURL, "/e2e/", "/pull-ci-Azure-ARO-HCP-main-e2e/", 1)
+	return s
+}
+
+// TestRenewedHoldOnSameHead verifies that a fresh hold can recover, but cannot
+// spend the same head's retry twice.
+func TestRenewedHoldOnSameHead(t *testing.T) {
+	s := heldRetryFixture()
+	status := &s.snapshot.Statuses[0]
+	status.State = "success"
+	ctx := context.Background()
+	c := client(t, s)
+	first, err := c.ReleaseHold(ctx, holdRequest())
+	if err != nil || first.Receipt.Outcome != "requested" {
+		t.Fatalf("initial release = %+v, %v", first, err)
+	}
+	newHold := s.snapshot.Comments[0]
+	newHold.ID = 200
+	s.snapshot.Comments = append(s.snapshot.Comments, newHold)
+	s.snapshot.HoldEvents = append(s.snapshot.HoldEvents,
+		github.HoldEvent{ID: 2, Event: "unlabeled", Actor: "prow[bot]", CreatedAt: stamp},
+		github.HoldEvent{ID: 3, Event: "labeled", Actor: "prow[bot]", CreatedAt: stamp})
+	status.State = "failure"
+	if _, err := c.ReleaseHold(ctx, holdRequest()); !errors.Is(err, prow.ErrNotEligible) {
+		t.Fatalf("release on new red hold: %v", err)
+	}
+	retry, err := c.RetryHeld(ctx, s.snapshot.Pull)
+	if err != nil || retry.Receipt.Outcome != "requested" {
+		t.Fatalf("retry on new hold = %+v, %v", retry, err)
+	}
+	again, err := client(t, s).RetryHeld(ctx, s.snapshot.Pull)
+	if err != nil || again.Receipt.Outcome != "duplicate" || again.Receipt.CommentID != retry.Receipt.CommentID {
+		t.Fatalf("second retry = %+v, %v", again, err)
+	}
+	status.State = "success"
+	status.TargetURL = strings.Replace(newRunURL, "/e2e/", "/pull-ci-Azure-ARO-HCP-main-e2e/", 1)
+	released, err := c.ReleaseHold(ctx, holdRequest())
+	if err != nil || released.Receipt.Outcome != "requested" || s.writes != 3 || s.keys[0] == s.keys[2] || !strings.HasPrefix(s.bodies[2], "/hold cancel\n") {
+		t.Fatalf("release on renewed green hold = %+v, %v; comments=%q keys=%v", released, err, s.bodies, s.keys)
+	}
+}
+
+// TestRetryHeldRequiresMatchingRun verifies a mismatched job or PR URL does not
+// spend retry budget and a corrected run can still be retried.
+func TestRetryHeldRequiresMatchingRun(t *testing.T) {
+	for _, test := range []struct{ name, from, to string }{
+		{"different job", "main-e2e/", "main-optional/"},
+		{"different pull", "/42/", "/43/"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := heldRetryFixture()
+			status := &s.snapshot.Statuses[0]
+			url := status.TargetURL
+			status.TargetURL = strings.Replace(url, test.from, test.to, 1)
+			c := client(t, s)
+			if _, err := c.RetryHeld(context.Background(), s.snapshot.Pull); !errors.Is(err, prow.ErrNotEligible) || s.writes != 0 {
+				t.Fatalf("mismatched run retry: %v, comments=%q", err, s.bodies)
+			}
+			status.TargetURL = url
+			result, err := c.RetryHeld(context.Background(), s.snapshot.Pull)
+			if err != nil || result.Receipt.Outcome != "requested" || s.writes != 1 {
+				t.Fatalf("corrected run retry = %+v, %v; comments=%q", result, err, s.bodies)
+			}
+		})
+	}
+}
+
+// TestRetryHeldLifecycle verifies a restart cannot spend the retry twice and
+// that successful CI, not the retry request, permits removal of the hold.
+func TestRetryHeldLifecycle(t *testing.T) {
+	s := heldRetryFixture()
+	expected := s.snapshot.Pull
+	c := client(t, s)
+	first, err := c.RetryHeld(context.Background(), expected)
+	if err != nil || first.Receipt.Outcome != "requested" || s.writes != 1 || !strings.HasPrefix(s.bodies[0], "/retest-required\n") {
+		t.Fatalf("retry = %+v, err = %v, comments = %q", first, err, s.bodies)
+	}
+	second, err := client(t, s).RetryHeld(context.Background(), expected)
+	if err != nil || second.Receipt.Outcome != "duplicate" || second.Receipt.CommentID != first.Receipt.CommentID || s.writes != 1 {
+		t.Fatalf("restarted retry = %+v, err = %v, comments = %q", second, err, s.bodies)
+	}
+	if _, err := c.ReleaseHold(context.Background(), holdRequest()); !errors.Is(err, prow.ErrNotEligible) || s.writes != 1 {
+		t.Fatalf("red head release err = %v, comments = %q", err, s.bodies)
+	}
+	s.snapshot.Statuses[0].State = "success"
+	s.snapshot.Statuses[0].TargetURL = newRunURL
+	result, err := c.ReleaseHold(context.Background(), holdRequest())
+	if err != nil || result.Receipt.Outcome != "requested" || s.writes != 2 || !strings.HasPrefix(s.bodies[1], "/hold cancel\n") {
+		t.Fatalf("green head release = %+v, err = %v, comments = %q", result, err, s.bodies)
+	}
+}
+
+// TestRetryHeldRefusesUnsafeEvidence checks that protected proposals do not emit commands.
+func TestRetryHeldRefusesUnsafeEvidence(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		change func(*source)
+	}{
+		{name: "human hold", change: func(s *source) { s.snapshot.Comments[0].Author = "maintainer" }},
+		{name: "additional human merge block", change: func(s *source) {
+			s.snapshot.Pull.Labels = append(s.snapshot.Pull.Labels, "do-not-merge/work-in-progress")
+		}},
+		{name: "untrusted label actor", change: func(s *source) { s.snapshot.HoldEvents[0].Actor = "someone" }},
+		{name: "same repo but unowned", change: func(s *source) { s.snapshot.Pull.Author = "someone" }},
+		{name: "missing run identity", change: func(s *source) { s.snapshot.Statuses[0].TargetURL = "" }},
+		{name: "head is already green", change: func(s *source) { s.snapshot.Statuses[0].State = "success" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := heldRetryFixture()
+			test.change(s)
+			_, err := client(t, s).RetryHeld(context.Background(), s.snapshot.Pull)
+			if !errors.Is(err, prow.ErrNotEligible) || s.writes != 0 {
+				t.Fatalf("retry err = %v, comments = %q", err, s.bodies)
+			}
+		})
+	}
+}
+
+// TestHeldRecoveryRequiredChecks verifies a gated placeholder permits recovery but not unholding.
+func TestHeldRecoveryRequiredChecks(t *testing.T) {
+	const downstream = "ci/prow/downstream"
+	for _, test := range []struct {
+		name            string
+		status          *github.Status
+		optionalFailure bool
+		wantRetest      bool
+	}{
+		{name: "an optional failure cannot spend the retry", optionalFailure: true},
+		{name: "non-running pipeline placeholder", status: &github.Status{State: "pending", Description: "Waiting for pipeline condition to trigger this job"}, wantRetest: true},
+		{name: "active required run", status: &github.Status{State: "pending", TargetURL: newRunURL}},
+		{name: "required result missing", wantRetest: true},
+		{name: "required result skipped", status: &github.Status{State: "skipped"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := heldRetryFixture()
+			cfg := config()
+			cfg.RequiredChecks = append(cfg.RequiredChecks, downstream)
+			if test.optionalFailure {
+				s.snapshot.Statuses[0].State = "success"
+				s.snapshot.Statuses = append(s.snapshot.Statuses, github.Status{ID: 3, Context: "ci/prow/optional", State: "failure", CreatedAt: stamp, TargetURL: failureURL})
+			}
+			if test.status != nil {
+				status := *test.status
+				status.ID, status.Context, status.CreatedAt = 2, downstream, stamp
+				s.snapshot.Statuses = append(s.snapshot.Statuses, status)
+			}
+			c, err := prow.New(s, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.ReleaseHold(context.Background(), holdRequest()); !errors.Is(err, prow.ErrNotEligible) || s.writes != 0 {
+				t.Fatalf("release on incomplete CI: %v, comments=%q", err, s.bodies)
+			}
+			_, err = c.RetryHeld(context.Background(), s.snapshot.Pull)
+			if test.wantRetest && (err != nil || s.writes != 1 || !strings.HasPrefix(s.bodies[0], "/retest-required\n")) ||
+				!test.wantRetest && (!errors.Is(err, prow.ErrNotEligible) || s.writes != 0) {
+				t.Fatalf("retry: %v, comments=%q", err, s.bodies)
+			}
+		})
+	}
+}
+
+// TestReleaseHeldImageRequiresRun rejects synthetic success for an applicable job.
+func TestReleaseHeldImageRequiresRun(t *testing.T) {
+	s := fixture()
+	s.snapshot.Pull.BaseRef = "main"
+	request := holdRequest()
+	request.RequireProwRuns = true
+	c := client(t, s)
+	s.snapshot.Statuses[0].TargetURL = ""
+	if _, err := c.ReleaseHold(context.Background(), request); !errors.Is(err, prow.ErrNotEligible) || s.writes != 0 {
+		t.Fatalf("release on synthetic success: %v, comments = %q", err, s.bodies)
+	}
+	s.snapshot.Statuses[0].TargetURL = "https://prow.ci.openshift.org/view/gs/test-platform-results/pr-logs/pull/Azure_ARO-HCP/42/pull-ci-Azure-ARO-HCP-main-e2e/101"
+	result, err := c.ReleaseHold(context.Background(), request)
+	if err != nil || result.Receipt.Outcome != "requested" || s.writes != 1 || !strings.HasPrefix(s.bodies[0], "/hold cancel\n") {
+		t.Fatalf("release on passing run: %+v, %v, comments = %q", result, err, s.bodies)
 	}
 }
 

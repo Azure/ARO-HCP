@@ -233,8 +233,14 @@ func TrustedHoldLabel(events []github.HoldEvent) (bool, error) {
 
 // TrustedHoldLabelWithActors reports a trusted controller label with an explicit roster.
 func TrustedHoldLabelWithActors(events []github.HoldEvent, actors Actors) (bool, error) {
+	id, err := TrustedHoldLabelID(events, actors)
+	return id != 0, err
+}
+
+// TrustedHoldLabelID returns the latest trusted application of the hold label.
+func TrustedHoldLabelID(events []github.HoldEvent, actors Actors) (int64, error) {
 	if len(events) == 0 {
-		return false, nil
+		return 0, nil
 	}
 	type recorded struct {
 		event github.HoldEvent
@@ -244,15 +250,15 @@ func TrustedHoldLabelWithActors(events []github.HoldEvent, actors Actors) (bool,
 	seen := map[int64]github.HoldEvent{}
 	for _, event := range events {
 		if previous, ok := seen[event.ID]; ok && previous != event {
-			return false, errors.New("conflicting hold label history")
+			return 0, errors.New("conflicting hold label history")
 		}
 		seen[event.ID] = event
 		if event.ID <= 0 || (event.Event != "labeled" && event.Event != "unlabeled") || event.Actor == "" {
-			return false, fmt.Errorf("%w: hold label provenance is missing", ErrEvidenceIncomplete)
+			return 0, fmt.Errorf("%w: hold label provenance is missing", ErrEvidenceIncomplete)
 		}
 		created, err := parseTime(event.CreatedAt)
 		if err != nil {
-			return false, err
+			return 0, err
 		}
 		entries = append(entries, recorded{event: event, time: created})
 	}
@@ -263,7 +269,10 @@ func TrustedHoldLabelWithActors(events []github.HoldEvent, actors Actors) (bool,
 		return entries[left].time.Before(entries[right].time)
 	})
 	last := entries[len(entries)-1].event
-	return last.Event == "labeled" && containsActor(actors.Controllers, last.Actor), nil
+	if last.Event != "labeled" || !containsActor(actors.Controllers, last.Actor) {
+		return 0, nil
+	}
+	return last.ID, nil
 }
 
 // LatestStatuses returns the newest status per context. Contexts are

@@ -451,7 +451,7 @@ func (c *Client) CI(ctx context.Context, head string) (CommitCI, error) {
 			return CommitCI{}, fmt.Errorf("invalid or duplicate commit status: %w", ErrEvidenceIncomplete)
 		}
 		seen[v.GetID()] = true
-		ci.Statuses = append(ci.Statuses, Status{ID: v.GetID(), Context: v.GetContext(), State: v.GetState(), CreatedAt: timestamp(v.CreatedAt), TargetURL: v.GetTargetURL()})
+		ci.Statuses = append(ci.Statuses, Status{ID: v.GetID(), Context: v.GetContext(), State: v.GetState(), CreatedAt: timestamp(v.CreatedAt), TargetURL: v.GetTargetURL(), Description: v.GetDescription()})
 	}
 	totalChecks := -1
 	checks, err := paginate(func(o *gh.ListOptions) ([]*gh.CheckRun, *gh.Response, error) {
