@@ -1069,7 +1069,9 @@ func shouldExecuteStep(step types.Step, runCount int) bool {
 // Server Error" in the service pipelines and the mgmt/svc deploy steps, "Internal server
 // error" in opstool, geography, svc and mgmt, with region's kusto and infra steps carrying
 // both spellings in one list), so case-sensitive matching silently dropped whichever casing
-// did not appear — the same inertness logStepNotRetried exists to surface.
+// did not appear — the same inertness logStepNotRetried exists to surface. Case-insensitivity
+// is by lowercasing both sides: ASCII-equivalent to the contract, but not Unicode case folding
+// (a rule quoting `Σ` does not match `ς`); every rule in this repo is an ASCII error signature.
 func shouldRetryError(step types.Step, err error) bool {
 	if step.AutomatedRetries() == nil || err == nil {
 		return false
