@@ -293,9 +293,11 @@ func handleService(logger logr.Logger, context string, group *errgroup.Group, t 
 			// Short constant message so the warning greps cleanly across a validate run that
 			// emits one per inert step; the reason is on inertAutomatedRetries above. Emitted
 			// as a real WARN through the slog handler the logger is backed by: prettylog
-			// colorizes levels, so the diagnostic stands out from the run's Info noise.
+			// colorizes levels, so the diagnostic stands out from the run's Info noise. The
+			// logger's cloud/environment/region name the validating run, not the scope — the
+			// defect is the step's config, so the pipeline path names where to fix it.
 			slog.New(logr.ToSlogHandler(logger)).Warn("Step configures automatedRetry without errorContainsAny; it cannot retry under templatize",
-				"serviceGroup", service.ServiceGroup, "step", step)
+				"serviceGroup", service.ServiceGroup, "step", step, "pipeline", service.PipelinePath)
 		}
 
 		type variableRef struct {
