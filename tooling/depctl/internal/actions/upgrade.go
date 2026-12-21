@@ -42,21 +42,22 @@ type Options struct {
 
 // Record is the deterministic outcome for one action family.
 type Record struct {
-	Family     string    `json:"family"`
-	Status     string    `json:"status"`
-	Reason     string    `json:"reason,omitempty"`
-	Current    string    `json:"current,omitempty"`
-	CurrentSHA string    `json:"current_sha,omitempty"`
-	Latest     string    `json:"latest,omitempty"`
-	Files      []string  `json:"files"`
-	Base       string    `json:"base,omitempty"`
-	Head       string    `json:"head,omitempty"`
-	Patch      string    `json:"patch_sha256,omitempty"`
-	Branch     string    `json:"branch,omitempty"`
-	Title      string    `json:"title,omitempty"`
-	Body       string    `json:"body,omitempty"`
-	Candidate  string    `json:"candidate,omitempty"`
-	Proposal   *Proposal `json:"proposal,omitempty"`
+	Family      string    `json:"family"`
+	Status      string    `json:"status"`
+	Reason      string    `json:"reason,omitempty"`
+	Current     string    `json:"current,omitempty"`
+	CurrentSHA  string    `json:"current_sha,omitempty"`
+	Latest      string    `json:"latest,omitempty"`
+	Files       []string  `json:"files"`
+	Base        string    `json:"base,omitempty"`
+	Head        string    `json:"head,omitempty"`
+	Patch       string    `json:"patch_sha256,omitempty"`
+	Branch      string    `json:"branch,omitempty"`
+	CompilerLag bool      `json:"compiler_lag,omitempty"`
+	Title       string    `json:"title,omitempty"`
+	Body        string    `json:"body,omitempty"`
+	Candidate   string    `json:"candidate,omitempty"`
+	Proposal    *Proposal `json:"proposal,omitempty"`
 }
 
 // actionPin is one editable uses: pin in a workflow consumer.
