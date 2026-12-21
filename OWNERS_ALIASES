@@ -29,3 +29,7 @@ aliases:
   - patriksuba
   - miquelsi
   - mbukatov
+  # Additional HyperShift core approvers can be added here once they are members
+  # or collaborators of the Azure GitHub organization (required by verify-owners).
+  hypershift-approvers:
+  - bryan-cox

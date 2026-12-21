@@ -18,6 +18,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
+	"net"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +45,7 @@ var _ = Describe("Authorized CIDRs", func() {
 			labels.Critical,
 			labels.Positive,
 			labels.AroRpApiCompatible,
+			labels.HypershiftPresubmit,
 			labels.MIContainers(1),
 			labels.StartPriority(70),
 			func(ctx context.Context) {
@@ -93,9 +98,8 @@ var _ = Describe("Authorized CIDRs", func() {
 				Expect(vmPublicIP).NotTo(BeEmpty(), "VM public IP should be in deployment outputs")
 
 				By("Creating a cluster with authorized CIDR containing VM IP")
-				clusterParams.AuthorizedCIDRs = []*string{
-					to.Ptr(fmt.Sprintf("%s/32", vmPublicIP)),
-				}
+				vmCIDR := fmt.Sprintf("%s/32", vmPublicIP)
+				clusterParams.AuthorizedCIDRs = []*string{to.Ptr(vmCIDR)}
 
 				err = tc.CreateHCPClusterFromParam20240610(
 					ctx,
@@ -122,23 +126,53 @@ var _ = Describe("Authorized CIDRs", func() {
 				By("verifying authorized CIDRs contains VM IP")
 				Expect(clusterResponse.Properties.API.AuthorizedCIDRs).ToNot(BeNil(), "cluster Properties.API.AuthorizedCIDRs was nil")
 				Expect(clusterResponse.Properties.API.AuthorizedCIDRs).To(HaveLen(1), "authorized CIDRs should contain exactly one entry")
-				Expect(*clusterResponse.Properties.API.AuthorizedCIDRs[0]).To(Equal(fmt.Sprintf("%s/32", vmPublicIP)), "authorized CIDR should match VM public IP %s/32", vmPublicIP)
+				Expect(*clusterResponse.Properties.API.AuthorizedCIDRs[0]).To(Equal(vmCIDR), "authorized CIDR should match VM public IP %s/32", vmPublicIP)
 
 				By("testing connectivity from authorized VM")
 
-				// Test connectivity using VM run command
-				connectivityTest := fmt.Sprintf("curl -k -s -o /dev/null -w '%%{http_code}' --connect-timeout 10 %s/healthz", apiURL)
+				// Test connectivity using VM run command, keeping HTTP status, TCP/TLS handshake
+				// completion, connected IP, and curl exit code separate so shared-ingress pre-TLS
+				// rejections (curl exit 35/56) and L3/L4 blocks (curl exit 7/28 before TCP connects)
+				// are distinguished from DNS timeouts and post-TLS API stalls.
+				const vmConnectivityPhaseTimeout = 5 * time.Minute
+				assertVMConnectivity := func(wantBlocked bool, pinnedIP, intent string) string {
+					probeCmd, err := buildCurlProbeCommand(apiURL, pinnedIP)
+					Expect(err).NotTo(HaveOccurred(), "failed to build VM connectivity probe command while %s", intent)
+					var previousObservation string
+					var resolvedIP string
+					phaseCtx, cancelPhase := context.WithTimeout(ctx, vmConnectivityPhaseTimeout)
+					defer cancelPhase()
+					Eventually(func(g Gomega) {
+						output, err := framework.RunVMCommand(phaseCtx, tc, *resourceGroup.Name, vmName, probeCmd, 2*time.Minute)
+						g.Expect(phaseCtx.Err()).NotTo(HaveOccurred(), "VM connectivity probe phase timed out while %s", intent)
+						g.Expect(err).NotTo(HaveOccurred(), "VM connectivity probe should run while %s", intent)
+						probe, err := parseCurlProbeOutput(output)
+						g.Expect(err).NotTo(HaveOccurred(), "VM connectivity probe output should be well-formed while %s", intent)
+						observation := probe.String()
+						if observation != previousObservation {
+							expected := "HTTP 1xx-5xx (tcpConnected=true, tlsConnected=true, curl exit 0)"
+							if wantBlocked {
+								expected = "HTTP 000 with pre-TLS CIDR denial (tcpConnected=true exit 35/56 or tcpConnected=false exit 7/28)"
+							}
+							GinkgoWriter.Printf("VM API probe while %s: observed %s (expected %s)\n", intent, observation, expected)
+							previousObservation = observation
+						}
+						if wantBlocked {
+							g.Expect(probe.isCIDRDenial()).To(BeTrue(), "API denial from the VM should fail before TLS completion with a CIDR block signal while %s (observed %s)", intent, observation)
+							return
+						}
+						g.Expect(probe.exitCode).To(Equal(0), "API access from the authorized VM should complete without curl errors while %s (observed %s)", intent, observation)
+						g.Expect(probe.tcpConnected).To(BeTrue(), "API access from the authorized VM should establish TCP while %s (observed %s)", intent, observation)
+						g.Expect(probe.tlsConnected).To(BeTrue(), "API access from the authorized VM should complete TLS while %s (observed %s)", intent, observation)
+						g.Expect(probe.status).To(MatchRegexp("^[1-5][0-9]{2}$"), "API access from the authorized VM should return a valid HTTP status while %s (observed %s)", intent, observation)
+						g.Expect(net.ParseIP(probe.remoteIP)).NotTo(BeNil(), "API access from the authorized VM should report the connected IP while %s (observed %s)", intent, observation)
+						resolvedIP = probe.remoteIP
+					}).WithContext(phaseCtx).WithTimeout(vmConnectivityPhaseTimeout).WithPolling(10*time.Second).Should(Succeed(), "VM API connectivity did not reach expected state while %s", intent)
+					return resolvedIP
+				}
 
 				// Wrap in Eventually for robustness - authorized CIDR rules may take time to propagate
-				var httpCode string
-				Eventually(func(g Gomega) {
-					output, err := framework.RunVMCommand(ctx, tc, *resourceGroup.Name, vmName, connectivityTest, 2*time.Minute)
-					g.Expect(err).NotTo(HaveOccurred(), "RunVMCommand for connectivity test failed (command: %s)", connectivityTest)
-
-					httpCode = strings.TrimSpace(output)
-					By(fmt.Sprintf("VM received HTTP status code: %s", httpCode))
-					g.Expect(httpCode).NotTo(Equal("000"), "Should receive HTTP response from authorized IP, got curl error code 000 (no response)")
-				}, 5*time.Minute, 10*time.Second).Should(Succeed())
+				resolvedAPIIP := assertVMConnectivity(false, "", "verifying initial authorized VM connectivity")
 
 				By("testing connectivity from current machine (should be blocked)")
 				// Try to connect from the test runner (which is not in authorized CIDRs)
@@ -293,56 +327,156 @@ var _ = Describe("Authorized CIDRs", func() {
 					g.Expect(unavailableOperators).To(BeEmpty(), "All ClusterOperators should report Available=True, but these are not available: %v", unavailableOperators)
 				}, 10*time.Minute, 20*time.Second).Should(Succeed())
 
+				client := tc.Get20240610ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient()
+				updateAuthorizedCIDRs := func(authorizedCIDRs []*string, intent string) {
+					currentCluster, err := framework.GetHCPCluster20240610(ctx, client, *resourceGroup.Name, clusterName)
+					Expect(err).NotTo(HaveOccurred(), "failed to get the current cluster before %s", intent)
+					Expect(currentCluster.Properties).NotTo(BeNil(), "cluster properties should be present before %s", intent)
+					Expect(currentCluster.Properties.API).NotTo(BeNil(), "cluster API properties should be present before %s", intent)
+					currentCluster.Properties.API.AuthorizedCIDRs = authorizedCIDRs
+
+					// ARM returns identity values that must be cleared before a full PUT.
+					framework.ClearUserAssignedIdentityValues20240610(currentCluster.Identity)
+					poller, err := client.BeginCreateOrUpdate(ctx, *resourceGroup.Name, clusterName, currentCluster.HcpOpenShiftCluster, nil)
+					Expect(err).NotTo(HaveOccurred(), "failed to begin %s", intent)
+
+					pollCtx, pollCancel := context.WithTimeout(ctx, framework.UpdateHCPClusterTimeout)
+					defer pollCancel()
+					_, err = poller.PollUntilDone(pollCtx, &runtime.PollUntilDoneOptions{
+						Frequency: framework.StandardPollInterval,
+					})
+					Expect(err).NotTo(HaveOccurred(), "failed to complete %s within %s", intent, framework.UpdateHCPClusterTimeout)
+				}
+
 				By("updating cluster to remove VM from authorized CIDRs")
-				// Get the current cluster state
-				currentCluster, err := framework.GetHCPCluster20240610(
-					ctx,
-					tc.Get20240610ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(),
-					*resourceGroup.Name,
-					clusterName,
-				)
-				Expect(err).NotTo(HaveOccurred(), "failed to get current cluster state before updating authorized CIDRs")
+				updateAuthorizedCIDRs([]*string{to.Ptr("192.0.2.0/24")}, "removing the VM from authorized CIDRs")
 
-				// Update the cluster's authorized CIDRs
-				currentCluster.Properties.API.AuthorizedCIDRs = []*string{
-					to.Ptr("192.0.2.0/24"), // Use TEST-NET-1 (reserved for documentation)
-				}
-				// The Get above returns a fully populated UserAssignedIdentities map
-				// (ClientID/PrincipalID set by ARM). Re-sending those populated values on
-				// this PUT is rejected by ARM with InvalidIdentityValues; existing
-				// identities must be echoed back as empty objects.
-				framework.ClearUserAssignedIdentityValues20240610(currentCluster.Identity)
+				By("verifying VM is blocked from API access after the RP update")
+				// Pin the API IP observed during the authorized probe so a transient DNS timeout
+				// cannot be misclassified as an L3/L4 CIDR drop while preserving TLS SNI.
+				assertVMConnectivity(true, resolvedAPIIP, "its CIDR is removed")
 
-				// Use CreateOrUpdate (PUT) to apply the change
-				poller, err := tc.Get20240610ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient().BeginCreateOrUpdate(
-					ctx,
-					*resourceGroup.Name,
-					clusterName,
-					currentCluster.HcpOpenShiftCluster,
-					nil,
-				)
-				Expect(err).NotTo(HaveOccurred(), "failed to begin updating cluster %q authorized CIDRs", clusterName)
+				By("restoring the VM as an authorized CIDR through the RP")
+				updateAuthorizedCIDRs([]*string{to.Ptr(vmCIDR)}, "restoring the VM authorized CIDR")
 
-				const pollTimeout = 10 * time.Minute
-				pollCtx, pollCancel := context.WithTimeout(ctx, pollTimeout)
-				defer pollCancel()
-				_, err = poller.PollUntilDone(pollCtx, &runtime.PollUntilDoneOptions{
-					Frequency: framework.StandardPollInterval,
-				})
-				Expect(err).NotTo(HaveOccurred(), "failed to poll cluster %q authorized CIDRs update to completion (timeout '%f' minutes)", clusterName, pollTimeout.Minutes())
+				By("verifying VM API access recovers after restoring the authorized CIDR")
+				assertVMConnectivity(false, resolvedAPIIP, "its CIDR is restored")
 
-				By("verifying VM is now blocked from API access")
-				output, err := framework.RunVMCommand(ctx, tc, *resourceGroup.Name, vmName, connectivityTest, 2*time.Minute)
-				if err != nil || strings.TrimSpace(output) == "000" || strings.TrimSpace(output) == "" {
-					By("Connection correctly blocked after removing VM from authorized CIDRs")
-				} else {
-					// May take time to propagate
-					By(fmt.Sprintf("Note: Connection still allowed (status: %s) - may need time to propagate", strings.TrimSpace(output)))
-				}
+				By("verifying authenticated VM API access recovers after restoring the authorized CIDR")
+				var previousKubectlState string
+				recoveryCtx, cancelRecovery := context.WithTimeout(ctx, vmConnectivityPhaseTimeout)
+				defer cancelRecovery()
+				Eventually(func(g Gomega) {
+					output, err := framework.RunVMCommand(recoveryCtx, tc, *resourceGroup.Name, vmName, kubectlTest, 2*time.Minute)
+					state := "empty output"
+					if err != nil {
+						state = fmt.Sprintf("error: %v", err)
+					} else if trimmed := strings.TrimSpace(output); trimmed != "" {
+						state = "non-empty output"
+					}
+					if state != previousKubectlState {
+						GinkgoWriter.Printf("VM authenticated kubectl probe after restoring CIDR: observed %s (expected non-empty output)\n", state)
+						previousKubectlState = state
+					}
+					g.Expect(recoveryCtx.Err()).NotTo(HaveOccurred(), "authenticated kubectl recovery phase timed out after restoring the VM CIDR")
+					g.Expect(err).NotTo(HaveOccurred(), "authenticated kubectl access should recover after restoring the VM CIDR")
+					g.Expect(strings.TrimSpace(output)).NotTo(BeEmpty(), "kubectl get nodes should return a response after restoring the VM CIDR")
+				}).WithContext(recoveryCtx).WithTimeout(vmConnectivityPhaseTimeout).WithPolling(10*time.Second).Should(Succeed(), "authenticated kubectl access from the authorized VM did not recover after restoring the VM CIDR")
 			},
 		)
 	})
 })
+
+const (
+	curlExitCouldntConnect   = 7
+	curlExitOperationTimeout = 28
+	curlExitSSLConnectError  = 35
+	curlExitRecvError        = 56
+)
+
+type curlProbeResult struct {
+	status       string
+	tcpConnected bool
+	tlsConnected bool
+	remoteIP     string
+	exitCode     int
+}
+
+func (r curlProbeResult) String() string {
+	return fmt.Sprintf("HTTP %q (tcpConnected=%t, tlsConnected=%t, remoteIP=%q, curl exit %d)", r.status, r.tcpConnected, r.tlsConnected, r.remoteIP, r.exitCode)
+}
+
+func (r curlProbeResult) isCIDRDenial() bool {
+	if r.status != "000" || r.tlsConnected {
+		return false
+	}
+	if r.tcpConnected {
+		// Shared ingress HAProxy accepts TCP, inspects SNI on the TLS ClientHello,
+		// and rejects unauthorized CIDRs via backend no-match before TLS completes.
+		return r.exitCode == curlExitSSLConnectError || r.exitCode == curlExitRecvError
+	}
+	// L3/L4 enforcement (NSG or LoadBalancer) refuses or drops TCP before connect completes.
+	return r.exitCode == curlExitCouldntConnect || r.exitCode == curlExitOperationTimeout
+}
+
+func buildCurlProbeCommand(apiURL, pinnedIP string) (string, error) {
+	parsedURL, err := url.Parse(apiURL)
+	if err != nil || parsedURL.Scheme == "" || parsedURL.Hostname() == "" {
+		return "", fmt.Errorf("invalid API URL %q for curl probe", apiURL)
+	}
+	resolveFlag := ""
+	if pinnedIP != "" {
+		ip := net.ParseIP(strings.TrimSpace(pinnedIP))
+		if ip == nil {
+			return "", fmt.Errorf("invalid pinned IP %q for curl probe", pinnedIP)
+		}
+		port := parsedURL.Port()
+		if port == "" {
+			if parsedURL.Scheme == "http" {
+				port = "80"
+			} else {
+				port = "443"
+			}
+		}
+		addr := ip.String()
+		if ip.To4() == nil {
+			addr = "[" + addr + "]"
+		}
+		resolveFlag = fmt.Sprintf("--resolve '%s:%s:%s' ", parsedURL.Hostname(), port, addr)
+	}
+	return fmt.Sprintf(
+		`rc=0; out=$(LC_ALL=C curl -k -s -o /dev/null %s-w '%%{http_code}|%%{time_connect}|%%{time_appconnect}|%%{remote_ip}' --connect-timeout 10 --max-time 15 '%s/healthz') || rc=$?; printf '%%s|%%s' "$out" "$rc"`,
+		resolveFlag,
+		strings.TrimRight(apiURL, "/"),
+	), nil
+}
+
+func parseCurlProbeOutput(output string) (curlProbeResult, error) {
+	trimmed := strings.TrimSpace(output)
+	parts := strings.Split(trimmed, "|")
+	if len(parts) != 5 {
+		return curlProbeResult{}, fmt.Errorf("unexpected curl probe output %q (expected <http_code>|<time_connect>|<time_appconnect>|<remote_ip>|<exit_code>)", trimmed)
+	}
+	timeConnect, err := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+	if err != nil || math.IsNaN(timeConnect) || math.IsInf(timeConnect, 0) || timeConnect < 0 {
+		return curlProbeResult{}, fmt.Errorf("invalid curl time_connect in %q", trimmed)
+	}
+	timeAppConnect, err := strconv.ParseFloat(strings.TrimSpace(parts[2]), 64)
+	if err != nil || math.IsNaN(timeAppConnect) || math.IsInf(timeAppConnect, 0) || timeAppConnect < 0 {
+		return curlProbeResult{}, fmt.Errorf("invalid curl time_appconnect in %q", trimmed)
+	}
+	exitCode, err := strconv.Atoi(strings.TrimSpace(parts[4]))
+	if err != nil {
+		return curlProbeResult{}, fmt.Errorf("invalid curl exit code in %q: %w", trimmed, err)
+	}
+	return curlProbeResult{
+		status:       strings.TrimSpace(parts[0]),
+		tcpConnected: timeConnect > 0,
+		tlsConnected: timeAppConnect > 0,
+		remoteIP:     strings.TrimSpace(parts[3]),
+		exitCode:     exitCode,
+	}, nil
+}
 
 func parseUnavailableResources(output string, skip ...string) []string {
 	skipSet := make(map[string]bool)
