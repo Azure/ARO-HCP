@@ -16,8 +16,8 @@ param useMsiPool bool = true
 ])
 param rbacScope string = 'resourceGroup'
 
-@description('If true, assign the data-plane file CSI and image registry identities their roles on the customer resources; forwarded to non-msi-scoped-assignments.bicep. Set false in DEV, where the RP assigns minimal custom roles on the managed resource group.')
-param assignDataPlaneCustomerScopedRoles bool = true
+@description('If true, assign the data-plane file CSI and image registry identities their roles on the customer resources; forwarded to non-msi-scoped-assignments.bicep.')
+param assignDataPlaneCustomerScopedRoles bool = false
 
 type ManagedIdentities = {
   clusterApiAzureMiName: string

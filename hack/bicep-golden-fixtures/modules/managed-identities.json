@@ -68,9 +68,9 @@
   },
   "parameters": {
     "assignDataPlaneCustomerScopedRoles": {
-      "defaultValue": true,
+      "defaultValue": false,
       "metadata": {
-        "description": "If true, assign the data-plane file CSI and image registry identities their roles on the customer resources; forwarded to non-msi-scoped-assignments.bicep. Set false in DEV, where the RP assigns minimal custom roles on the managed resource group."
+        "description": "If true, assign the data-plane file CSI and image registry identities their roles on the customer resources; forwarded to non-msi-scoped-assignments.bicep."
       },
       "type": "bool"
     },
@@ -909,9 +909,9 @@
           },
           "parameters": {
             "assignDataPlaneCustomerScopedRoles": {
-              "defaultValue": true,
+              "defaultValue": false,
               "metadata": {
-                "description": "If true, assign the data-plane file CSI and image registry identities their roles on the customer\nresources (resource group, VNet, NSG). Set false in DEV, where the data-plane operators use minimal custom roles\nthat the RP assigns on the managed resource group only."
+                "description": "If true, assign the data-plane file CSI and image registry identities their roles on the customer resources. Only needed when the cluster is created by an RP that still expects them."
               },
               "type": "bool"
             },
@@ -2132,9 +2132,9 @@
           },
           "parameters": {
             "assignDataPlaneCustomerScopedRoles": {
-              "defaultValue": true,
+              "defaultValue": false,
               "metadata": {
-                "description": "If true, assign the data-plane file CSI and image registry identities their roles on the customer\nresources (resource group, VNet, NSG). Set false in DEV, where the data-plane operators use minimal custom roles\nthat the RP assigns on the managed resource group only."
+                "description": "If true, assign the data-plane file CSI and image registry identities their roles on the customer resources. Only needed when the cluster is created by an RP that still expects them."
               },
               "type": "bool"
             },

@@ -250,20 +250,17 @@ func (tc *perItOrDescribeTestContext) DeployManagedIdentities(
 	}
 
 	parameters := map[string]interface{}{
-		"nsgName":                  cfg.parameters["nsgName"],
-		"vnetName":                 cfg.parameters["vnetName"],
-		"subnetName":               cfg.parameters["subnetName"],
-		"keyVaultName":             cfg.parameters["keyVaultName"],
-		"useMsiPool":               usePooled,
-		"clusterResourceGroupName": cfg.resourceGroup,
-		"msiResourceGroupName":     msiRGName,
-		"identities":               identities,
-		"rbacScope":                rbacScope,
-		"clusterName":              clusterName,
-		// In development environments the data-plane operators use minimal custom roles that the RP
-		// assigns on the managed resource group, so they get no roles on the customer resources,
-		// unless the caller explicitly asks for them.
-		"assignDataPlaneCustomerScopedRoles": !IsDevelopmentEnvironment() || cfg.parameters["assignDataPlaneCustomerScopedRoles"] == true,
+		"nsgName":                            cfg.parameters["nsgName"],
+		"vnetName":                           cfg.parameters["vnetName"],
+		"subnetName":                         cfg.parameters["subnetName"],
+		"keyVaultName":                       cfg.parameters["keyVaultName"],
+		"useMsiPool":                         usePooled,
+		"clusterResourceGroupName":           cfg.resourceGroup,
+		"msiResourceGroupName":               msiRGName,
+		"identities":                         identities,
+		"rbacScope":                          rbacScope,
+		"clusterName":                        clusterName,
+		"assignDataPlaneCustomerScopedRoles": cfg.parameters["assignDataPlaneCustomerScopedRoles"] == true,
 	}
 
 	deploymentResult, err := tc.CreateBicepTemplateAndWait(ctx,

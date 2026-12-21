@@ -75,8 +75,7 @@ type ClusterParams20240610 struct {
 	AuthorizedCIDRs               []*string
 	Autoscaling                   *hcpsdk20240610preview.ClusterAutoscalingProfile
 	Tags                          map[string]*string
-	// AssignDataPlaneCustomerScopedRoles forces the data-plane customer-scoped role assignments,
-	// even in development environments where they are skipped by default.
+	// AssignDataPlaneCustomerScopedRoles also grants the data-plane identities their roles on the customer resources.
 	AssignDataPlaneCustomerScopedRoles bool
 }
 

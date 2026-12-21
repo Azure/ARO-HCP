@@ -41,10 +41,8 @@ param keyVaultName string
 ])
 param rbacScope string = 'resourceGroup'
 
-@description('''If true, assign the data-plane file CSI and image registry identities their roles on the customer
-resources (resource group, VNet, NSG). Set false in DEV, where the data-plane operators use minimal custom roles
-that the RP assigns on the managed resource group only.''')
-param assignDataPlaneCustomerScopedRoles bool = true
+@description('If true, assign the data-plane file CSI and image registry identities their roles on the customer resources. Only needed when the cluster is created by an RP that still expects them.')
+param assignDataPlaneCustomerScopedRoles bool = false
 
 @description('If true, deploy the dp-autonode role assignments module and include the identity in dataPlaneOperators')
 param enableAutoNode bool = false
@@ -295,7 +293,7 @@ resource imageRegistryMi 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-
 }
 
 // Azure Red Hat OpenShift Image Registry Operator: Manage the OpenShift image registry's use of Azure Storage.
-// Used by the control plane image-registry identity, and by the data plane one when assignDataPlaneCustomerScopedRoles is true.
+// Shared by the control plane and data plane image-registry identities below.
 // https://www.azadvertizer.net/azrolesadvertizer/8b32b316-c2f5-4ddf-b05b-83dacd2d08b5.html
 var imageRegistryOperatorRoleId = subscriptionResourceId(
   'Microsoft.Authorization/roleDefinitions',
