@@ -35,7 +35,7 @@ import (
 )
 
 var _ = Describe("Customer", func() {
-	It("should verify Insights Operator becomes enabled after token injection (conformance)",
+	It("should verify Insights Operator becomes enabled after token injection (conformance)", labels.StartPriority(40),
 		labels.RequireNothing,
 		labels.High,
 		labels.Positive,
@@ -197,7 +197,7 @@ var _ = Describe("Customer", func() {
 			Expect(err).NotTo(HaveOccurred(), "Insights Operator did not become enabled after token injection")
 		})
 
-	It("should be able to see an HCP cluster registered with console.redhat.com via the Insights Operator",
+	It("should be able to see an HCP cluster registered with console.redhat.com via the Insights Operator", labels.StartPriority(40),
 		labels.RequireNothing,
 		labels.High,
 		labels.Positive,
