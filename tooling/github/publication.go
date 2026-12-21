@@ -284,17 +284,50 @@ func (c *Client) validatePublication(r PublicationRequest) error {
 	return nil
 }
 
-// VerifyFiles compares every paginated PR file with the caller's exact expected path set.
-func (c *Client) verifyFiles(ctx context.Context, number int, expected []string) error {
+// PullRequestFiles lists the changed paths on a specified open proposal head.
+func (c *Client) PullRequestFiles(ctx context.Context, number int, head string) ([]string, error) {
+	if _, err := c.boundPull(ctx, number, head); err != nil {
+		return nil, err
+	}
+	files, err := c.changedPaths(ctx, number)
+	if err != nil {
+		return nil, fmt.Errorf("list paths for pull request %d: %w", number, err)
+	}
+	if _, err := c.boundPull(ctx, number, head); err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+// changedPaths reads the full changed-file list and rejects incomplete evidence.
+func (c *Client) changedPaths(ctx context.Context, number int) ([]string, error) {
 	files, err := paginate(func(o *gh.ListOptions) ([]*gh.CommitFile, *gh.Response, error) {
 		return c.api.PullRequests.ListFiles(ctx, c.owner, c.repo, number, o)
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// GitHub caps this endpoint at 3000 files, so reaching that bound is not complete evidence.
 	if len(files) >= MaxPublicationFiles {
-		return ErrEvidenceIncomplete
+		return nil, ErrEvidenceIncomplete
+	}
+	paths := make([]string, 0, len(files))
+	seen := make(map[string]bool, len(files))
+	for _, f := range files {
+		if f == nil || f.GetFilename() == "" || seen[f.GetFilename()] {
+			return nil, ErrEvidenceIncomplete
+		}
+		seen[f.GetFilename()] = true
+		paths = append(paths, f.GetFilename())
+	}
+	return paths, nil
+}
+
+// VerifyFiles compares every paginated PR file with the caller's exact expected path set.
+func (c *Client) verifyFiles(ctx context.Context, number int, expected []string) error {
+	files, err := c.changedPaths(ctx, number)
+	if err != nil {
+		return err
 	}
 	want := make(map[string]bool, len(expected))
 	for _, path := range expected {
@@ -303,17 +336,12 @@ func (c *Client) verifyFiles(ctx context.Context, number int, expected []string)
 		}
 		want[path] = true
 	}
-	seen := map[string]bool{}
-	for _, f := range files {
-		if f == nil || f.GetFilename() == "" || seen[f.GetFilename()] {
-			return ErrEvidenceIncomplete
-		}
-		seen[f.GetFilename()] = true
-		if !want[f.GetFilename()] {
+	for _, file := range files {
+		if !want[file] {
 			return ErrConflict
 		}
 	}
-	if len(seen) != len(want) {
+	if len(files) != len(want) {
 		return ErrConflict
 	}
 	return nil

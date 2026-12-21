@@ -147,7 +147,7 @@ func CIEvidence(statuses []forge.Status, checks []forge.Check, expectedHead stri
 		if _, err := parseTime(status.CreatedAt); err != nil {
 			return model.CIEvidence{}, err
 		}
-		converted[index] = githublib.Status(status)
+		converted[index] = githublib.Status{ID: status.ID, Context: status.Context, State: status.State, CreatedAt: status.CreatedAt, TargetURL: status.TargetURL}
 	}
 	latest := eligibility.LatestStatuses(converted)
 	evidence := model.CIEvidence{}

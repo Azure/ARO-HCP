@@ -30,13 +30,22 @@ import (
 // HoldReleaser reconciles a proven retry-exhaustion hold through Prow.
 type HoldReleaser interface {
 	InspectRetryHold(context.Context, githublib.PullRequest) (prow.RetryHoldState, error)
+	HasHumanReview(context.Context, int) (bool, error)
+	RequiredCI(context.Context, githublib.PullRequest) (HoldCI, error)
+}
+
+// HoldCI controls retest and release for a proposal's applicable required jobs.
+type HoldCI interface {
 	ReleaseHold(context.Context, prow.HoldRequest) (prow.Result, error)
 	RetryHeld(context.Context, githublib.PullRequest) (prow.Result, error)
 }
 
-// imageUpdaterRequiredChecks are the gates an image digest proposal must pass
-// before a merge-bot retry hold can be released.
-var imageUpdaterRequiredChecks = []string{"ci/pipeline-gate", "ci/prow/e2e-parallel"}
+// holdRecovery binds hold provenance and current Prow policy to one proposal source.
+type holdRecovery struct {
+	*prow.Client
+	github *githublib.Client
+	config prow.Config
+}
 
 // newHoldReleaser binds the shared prow guards to the installation token.
 func newHoldReleaser(repository, token, actor string) (HoldReleaser, error) {
@@ -49,7 +58,7 @@ func newHoldReleaser(repository, token, actor string) (HoldReleaser, error) {
 	if err != nil {
 		return nil, fmt.Errorf("bind the hold-release actor: %w", err)
 	}
-	releaser, err := prow.New(bound, prow.Config{
+	config := prow.Config{
 		Repository: repository,
 		Actors: prow.Actors{
 			Writer:      actor,
@@ -57,12 +66,33 @@ func newHoldReleaser(repository, token, actor string) (HoldReleaser, error) {
 			Controllers: []string{"openshift-ci[bot]", "openshift-merge-bot[bot]"},
 		},
 		BudgetNamespace: "image-updater",
-		RequiredChecks:  imageUpdaterRequiredChecks,
-	})
+		RequiredChecks:  []string{pipelineGate},
+	}
+	releaser, err := prow.New(bound, config)
 	if err != nil {
 		return nil, fmt.Errorf("build the hold-release guard: %w", err)
 	}
-	return releaser, nil
+	return &holdRecovery{Client: releaser, github: bound, config: config}, nil
+}
+
+// HasHumanReview reports submitted reviews before the publisher replaces a head.
+func (h *holdRecovery) HasHumanReview(ctx context.Context, number int) (bool, error) {
+	return h.github.HasHumanReview(ctx, number)
+}
+
+// RequiredCI binds Prow's applicable job contexts to the guarded operations.
+func (h *holdRecovery) RequiredCI(ctx context.Context, pull githublib.PullRequest) (HoldCI, error) {
+	files, err := h.github.PullRequestFiles(ctx, pull.Number, pull.HeadSHA)
+	if err != nil {
+		return nil, err
+	}
+	checks, err := readRequiredChecks(ctx, pull.BaseRepo, pull.BaseRef, files)
+	if err != nil {
+		return nil, err
+	}
+	config := h.config
+	config.RequiredChecks = checks
+	return prow.New(h.github, config)
 }
 
 // recoverHeld refreshes a superseded candidate or requests a bounded Prow retest.
@@ -84,14 +114,25 @@ func (o *Options) recoverHeld(ctx context.Context, prior *githublib.PullRequest,
 		return keep
 	}
 	if newCandidate && state.HoldsCurrentHead && !state.Reviewed && !slices.Contains(prior.Labels, "lgtm") {
-		fmt.Fprintf(o.log, "publish: refreshing %s after retry exhaustion; keeping its hold for CI\n", o.input.Branch)
-		return decision{}
+		reviewed, err := guard.HasHumanReview(ctx, prior.Number)
+		if err != nil {
+			fmt.Fprintf(o.log, "publish: cannot verify human reviews on %s: %v\n", o.input.Branch, err)
+			return keep
+		}
+		if !reviewed {
+			fmt.Fprintf(o.log, "publish: refreshing %s after retry exhaustion; keeping its hold for CI\n", o.input.Branch)
+			return decision{}
+		}
 	}
-	if !state.HasFailedCI {
-		o.releaseHold(ctx, guard, prior)
+	ci, err := guard.RequiredCI(ctx, *prior)
+	if err != nil {
+		fmt.Fprintf(o.log, "publish: cannot verify required CI for %s: %v\n", o.input.Branch, err)
 		return keep
 	}
-	result, err := guard.RetryHeld(ctx, *prior)
+	if o.releaseHold(ctx, ci, prior) {
+		return keep
+	}
+	result, err := ci.RetryHeld(ctx, *prior)
 	if err != nil {
 		fmt.Fprintf(o.log, "publish: %s retest deferred: %v\n", o.input.Branch, err)
 		return keep
@@ -100,22 +141,18 @@ func (o *Options) recoverHeld(ctx context.Context, prior *githublib.PullRequest,
 	return keep
 }
 
-// releaseHold asks Prow to cancel a verified retry hold after current-head CI passes.
-func (o *Options) releaseHold(ctx context.Context, guard HoldReleaser, prior *githublib.PullRequest) {
-	result, err := guard.ReleaseHold(ctx, prow.HoldRequest{
-		Number:            prior.Number,
-		ExpectedHead:      prior.HeadSHA,
-		ExpectedProposal:  prior,
-		RequireAllCIGreen: true,
-		Reason:            "current image checks passed after retry exhaustion",
+// releaseHold requests release on green CI and returns false only when ineligible.
+func (o *Options) releaseHold(ctx context.Context, ci HoldCI, prior *githublib.PullRequest) bool {
+	result, err := ci.ReleaseHold(ctx, prow.HoldRequest{
+		Number:           prior.Number,
+		ExpectedHead:     prior.HeadSHA,
+		ExpectedProposal: prior,
+		RequireProwRuns:  true,
+		Reason:           "current required image checks passed after retry exhaustion",
 	})
 	if err != nil {
-		if errors.Is(err, prow.ErrNotEligible) {
-			fmt.Fprintf(o.log, "publish: %s hold is not releasable: %v\n", o.input.Branch, err)
-			return
-		}
-		fmt.Fprintf(o.log, "publish: %s hold release failed: %v\n", o.input.Branch, err)
-		return
+		fmt.Fprintf(o.log, "publish: %s hold was not released: %v\n", o.input.Branch, err)
+		return !errors.Is(err, prow.ErrNotEligible)
 	}
 	switch result.Receipt.Outcome {
 	case "requested", "duplicate":
@@ -123,4 +160,5 @@ func (o *Options) releaseHold(ctx context.Context, guard HoldReleaser, prior *gi
 	default:
 		fmt.Fprintf(o.log, "publish: hold release not applicable on %s: %s\n", o.input.Branch, result.Detail)
 	}
+	return true
 }

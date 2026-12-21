@@ -86,14 +86,14 @@ func (c *Client) releaseEligible(ctx context.Context, snapshot github.Snapshot, 
 	if err != nil {
 		return false, err
 	}
-	for _, state := range states.statuses {
-		if state.state != "success" {
-			return false, errors.New("hold release requires positive, complete current-head CI")
+	for name, state := range states.statuses {
+		if err := verifyReleaseSuccess(name, state, request.RequireProwRuns, snapshot.Pull); err != nil {
+			return false, err
 		}
 	}
-	for _, state := range states.checks {
-		if state.state != "success" {
-			return false, errors.New("hold release requires positive, complete current-head CI")
+	for name, state := range states.checks {
+		if err := verifyReleaseSuccess(name, state, request.RequireProwRuns, snapshot.Pull); err != nil {
+			return false, err
 		}
 	}
 	if verify := request.VerifySupersededRevision; verify != nil {
@@ -107,6 +107,24 @@ func (c *Client) releaseEligible(ctx context.Context, snapshot github.Snapshot, 
 		}
 	}
 	return false, nil
+}
+
+// Checks for positive current-head evidence and, when requested, an actual presubmit run.
+func verifyReleaseSuccess(name string, state ciState, requireRun bool, pull github.PullRequest) error {
+	if state.state != "success" {
+		return fmt.Errorf("hold release requires positive current-head CI for %s", name)
+	}
+	job, isProw := strings.CutPrefix(name, "ci/prow/")
+	if !requireRun || !isProw {
+		return nil
+	}
+	run := prowRun.FindStringSubmatch(state.url)
+	prefix := fmt.Sprintf("pr-logs/pull/%s/%d/", strings.ReplaceAll(pull.BaseRepo, "/", "_"), pull.Number)
+	expectedJob := "pull-ci-" + strings.ReplaceAll(pull.BaseRepo, "/", "-") + "-" + pull.BaseRef + "-" + job
+	if run == nil || !strings.HasPrefix(run[2], prefix) || run[3] != expectedJob {
+		return fmt.Errorf("hold release requires a passing Prow run for %s", name)
+	}
+	return nil
 }
 
 // Replays Prow commands and proves that a trusted controller applied the retry hold.
@@ -167,23 +185,28 @@ func (c *Client) retryHolds(snapshot github.Snapshot) ([]eligibility.ActiveHold,
 	return active, false, nil
 }
 
-// heldRetryTargets records the failed Prow runs that a required-set retest could replace.
-func heldRetryTargets(snapshot github.Snapshot) (map[string]bool, error) {
+// heldRetryTargets records failed required Prow runs without selecting a job.
+// A prereq placeholder with no run must not prevent retrying that prerequisite.
+func (c *Client) heldRetryTargets(snapshot github.Snapshot) (map[string]bool, error) {
 	latest, err := latestStatuses(snapshot)
 	if err != nil {
 		return nil, err
 	}
 	targets := map[string]bool{}
 	for _, status := range latest {
-		if !strings.HasPrefix(strings.ToLower(status.Context), "ci/prow/") {
+		name := strings.ToLower(status.Context)
+		if !strings.HasPrefix(name, "ci/prow/") || !containsFold(c.config.RequiredChecks, name) {
 			continue
 		}
-		if err := addHeldRetryTarget(targets, "status", strings.ToLower(status.Context), status.State, status.TargetURL); err != nil {
+		if status.State == "pending" && status.TargetURL == "" && status.Description == "Waiting for pipeline condition to trigger this job" {
+			continue
+		}
+		if err := addHeldRetryTarget(targets, "status", name, status.State, status.TargetURL); err != nil {
 			return nil, err
 		}
 	}
 	for _, check := range snapshot.Checks {
-		if !strings.HasPrefix(check.Name, "ci/prow/") {
+		if !strings.HasPrefix(check.Name, "ci/prow/") || !contains(c.config.RequiredChecks, check.Name) {
 			continue
 		}
 		if check.Status != "completed" {

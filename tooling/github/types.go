@@ -91,11 +91,12 @@ type HeadPush struct {
 
 // Status is one commit status.
 type Status struct {
-	ID        int64  `json:"id"`
-	Context   string `json:"context"`
-	State     string `json:"state"`
-	CreatedAt string `json:"createdAt"`
-	TargetURL string `json:"targetURL"`
+	ID          int64  `json:"id"`
+	Context     string `json:"context"`
+	State       string `json:"state"`
+	CreatedAt   string `json:"createdAt"`
+	TargetURL   string `json:"targetURL"`
+	Description string `json:"description,omitempty"`
 }
 
 // Check is one check run.

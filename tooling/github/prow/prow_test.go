@@ -67,6 +67,10 @@ func (s *source) Snapshot(ctx context.Context, number int, expectedHead string) 
 	return s.snapshot, s.readErr
 }
 
+func (s *source) ProposalHistory(ctx context.Context, number int, expectedHead string) (github.Snapshot, error) {
+	return s.Snapshot(ctx, number, expectedHead)
+}
+
 func (s *source) PullRequest(ctx context.Context, number int) (github.PullRequest, error) {
 	if err := ctx.Err(); err != nil {
 		return github.PullRequest{}, err
@@ -389,9 +393,6 @@ func TestRetryHeldRefusesUnsafeEvidence(t *testing.T) {
 		}},
 		{name: "untrusted label actor", change: func(s *source) { s.snapshot.HoldEvents[0].Actor = "someone" }},
 		{name: "same repo but unowned", change: func(s *source) { s.snapshot.Pull.Author = "someone" }},
-		{name: "another Prow job is pending", change: func(s *source) {
-			s.snapshot.Statuses = append(s.snapshot.Statuses, github.Status{ID: 2, CreatedAt: stamp, Context: "ci/prow/other", State: "pending", TargetURL: newRunURL})
-		}},
 		{name: "missing run identity", change: func(s *source) { s.snapshot.Statuses[0].TargetURL = "" }},
 		{name: "head is already green", change: func(s *source) { s.snapshot.Statuses[0].State = "success" }},
 	} {
@@ -404,6 +405,69 @@ func TestRetryHeldRefusesUnsafeEvidence(t *testing.T) {
 				t.Fatalf("retry err = %v, comments = %q", err, s.bodies)
 			}
 		})
+	}
+}
+
+// TestHeldRecoveryRequiredChecks verifies a gated placeholder permits recovery but not unholding.
+func TestHeldRecoveryRequiredChecks(t *testing.T) {
+	const downstream = "ci/prow/downstream"
+	for _, test := range []struct {
+		name            string
+		status          *github.Status
+		optionalFailure bool
+		wantRetest      bool
+	}{
+		{name: "an optional failure cannot spend the retry", optionalFailure: true},
+		{name: "non-running pipeline placeholder", status: &github.Status{State: "pending", Description: "Waiting for pipeline condition to trigger this job"}, wantRetest: true},
+		{name: "active required run", status: &github.Status{State: "pending", TargetURL: newRunURL}},
+		{name: "required result missing", wantRetest: true},
+		{name: "required result skipped", status: &github.Status{State: "skipped"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := failing()
+			cfg := config()
+			cfg.RequiredChecks = append(cfg.RequiredChecks, downstream)
+			s.snapshot.Pull.Author = cfg.Actors.Writer
+			if test.optionalFailure {
+				s.snapshot.Statuses[0].State = "success"
+				s.snapshot.Statuses = append(s.snapshot.Statuses, github.Status{ID: 3, Context: "ci/prow/optional", State: "failure", CreatedAt: stamp, TargetURL: failureURL})
+			}
+			if test.status != nil {
+				status := *test.status
+				status.ID, status.Context, status.CreatedAt = 2, downstream, stamp
+				s.snapshot.Statuses = append(s.snapshot.Statuses, status)
+			}
+			c, err := prow.New(s, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.ReleaseHold(context.Background(), holdRequest()); !errors.Is(err, prow.ErrNotEligible) || s.writes != 0 {
+				t.Fatalf("release on incomplete CI: %v, comments=%q", err, s.bodies)
+			}
+			_, err = c.RetryHeld(context.Background(), s.snapshot.Pull)
+			if test.wantRetest && (err != nil || s.writes != 1 || !strings.HasPrefix(s.bodies[0], "/retest-required\n")) ||
+				!test.wantRetest && (!errors.Is(err, prow.ErrNotEligible) || s.writes != 0) {
+				t.Fatalf("retry: %v, comments=%q", err, s.bodies)
+			}
+		})
+	}
+}
+
+// TestReleaseHeldImageRequiresRun rejects synthetic success for an applicable job.
+func TestReleaseHeldImageRequiresRun(t *testing.T) {
+	s := fixture()
+	s.snapshot.Pull.BaseRef = "main"
+	request := holdRequest()
+	request.RequireProwRuns = true
+	c := client(t, s)
+	s.snapshot.Statuses[0].TargetURL = ""
+	if _, err := c.ReleaseHold(context.Background(), request); !errors.Is(err, prow.ErrNotEligible) || s.writes != 0 {
+		t.Fatalf("release on synthetic success: %v, comments = %q", err, s.bodies)
+	}
+	s.snapshot.Statuses[0].TargetURL = "https://prow.ci.openshift.org/view/gs/test-platform-results/pr-logs/pull/Azure_ARO-HCP/42/pull-ci-Azure-ARO-HCP-main-e2e/101"
+	result, err := c.ReleaseHold(context.Background(), request)
+	if err != nil || result.Receipt.Outcome != "requested" || s.writes != 1 || !strings.HasPrefix(s.bodies[0], "/hold cancel\n") {
+		t.Fatalf("release on passing run: %+v, %v, comments = %q", result, err, s.bodies)
 	}
 }
 

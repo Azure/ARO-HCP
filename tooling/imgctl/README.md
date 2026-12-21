@@ -160,11 +160,13 @@ Defaults derive from the bundle: branch `bot/image-updater-<bundle>`, marker
 `chore: update <bundle> image digests`. Use `--token-file` instead of the App
 credentials, and `--dry-run` to commit locally without publishing.
 
-For a Prow retry-exhaustion hold, the publisher can request `/retest-required`
-once per PR head. Prow selects the jobs to rerun. The hold stays on the PR until
-CI passes. If the render differs or conflicts with the base, the publisher can
-refresh an unreviewed proposal once for the held revision and leave its hold in
-place while CI runs. It leaves human holds and unknown hold provenance alone.
+For a verified Prow retry-exhaustion hold, the publisher can request
+`/retest-required` once per PR head. It uses Prow's applicable required jobs for
+eligibility and leaves job selection to Prow. The hold stays until those jobs
+pass on the current head. A changed or conflicting proposal can be refreshed
+under the same hold if it has no submitted human review. Human holds and unknown
+hold provenance are left alone. Run one publisher at a time per bundle branch:
+Prow command receipts are checks against prior writes, not cross-run locks.
 
 ## Supported Registries
 
