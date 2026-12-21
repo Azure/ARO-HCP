@@ -104,41 +104,33 @@ func TestSelectCosmosDiscoveryData(t *testing.T) {
 	})
 }
 
-func TestResolvesManagementClusterPlacement(t *testing.T) {
-	for name, tc := range map[string]struct {
-		serviceCluster string
-		mode           SeedMode
-		want           bool
-	}{
-		"request mode with a service cluster":  {serviceCluster: "svc", mode: SeedModeRequest, want: true},
-		"default mode with a service cluster":  {serviceCluster: "svc", mode: "", want: true},
-		"identity mode has no request targets": {serviceCluster: "svc", mode: SeedModeIdentity, want: false},
-		"no service cluster to scope to":       {serviceCluster: "", mode: SeedModeRequest, want: false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			got := resolvesManagementClusterPlacement(GatherInput{ServiceClusterName: tc.serviceCluster}, tc.mode)
-			if got != tc.want {
-				t.Errorf("resolvesManagementClusterPlacement() = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestResolveClusterFromResourceGroup(t *testing.T) {
 	row := func(values ...string) resultRow { return resultRow{values: values} }
 
 	t.Run("single cluster", func(t *testing.T) {
-		id, sub, err := resolveClusterFromResourceGroup([]resultRow{row("/cluster", "sub")}, "", "rg")
+		got, err := resolveClusterFromResourceGroup([]resultRow{row("/cluster", "sub", "svc")}, "", "rg")
 		if err != nil {
 			t.Fatalf("unexpected error = %v", err)
 		}
-		if id != "/cluster" || sub != "sub" {
-			t.Errorf("got (%q, %q), want (\"/cluster\", \"sub\")", id, sub)
+		want := seedCluster{clusterResourceID: "/cluster", subscriptionID: "sub", serviceCluster: "svc"}
+		if got != want {
+			t.Errorf("got %+v, want %+v", got, want)
+		}
+	})
+
+	// Rows predating the serviceCluster column must not break the lookup.
+	t.Run("single cluster without a service cluster column", func(t *testing.T) {
+		got, err := resolveClusterFromResourceGroup([]resultRow{row("/cluster", "sub")}, "", "rg")
+		if err != nil {
+			t.Fatalf("unexpected error = %v", err)
+		}
+		if got.serviceCluster != "" || got.clusterResourceID != "/cluster" {
+			t.Errorf("got %+v, want the cluster with an empty service cluster", got)
 		}
 	})
 
 	t.Run("no cluster", func(t *testing.T) {
-		_, _, err := resolveClusterFromResourceGroup(nil, "sub", "rg")
+		_, err := resolveClusterFromResourceGroup(nil, "sub", "rg")
 		if err == nil {
 			t.Fatal("expected an error for zero rows")
 		}
@@ -148,7 +140,7 @@ func TestResolveClusterFromResourceGroup(t *testing.T) {
 	})
 
 	t.Run("ambiguous without a subscription suggests narrowing", func(t *testing.T) {
-		_, _, err := resolveClusterFromResourceGroup([]resultRow{row("/a", "sub-a"), row("/b", "sub-b")}, "", "rg")
+		_, err := resolveClusterFromResourceGroup([]resultRow{row("/a", "sub-a"), row("/b", "sub-b")}, "", "rg")
 		if err == nil {
 			t.Fatal("expected an error for multiple rows")
 		}
@@ -158,7 +150,7 @@ func TestResolveClusterFromResourceGroup(t *testing.T) {
 	})
 
 	t.Run("ambiguous with a subscription suggests the cluster id", func(t *testing.T) {
-		_, _, err := resolveClusterFromResourceGroup([]resultRow{row("/a", "sub"), row("/b", "sub")}, "sub", "rg")
+		_, err := resolveClusterFromResourceGroup([]resultRow{row("/a", "sub"), row("/b", "sub")}, "sub", "rg")
 		if err == nil {
 			t.Fatal("expected an error for multiple rows")
 		}
@@ -276,5 +268,75 @@ func TestClusterByResourceGroupSubscriptionFilterIsOptional(t *testing.T) {
 	}
 	if !strings.Contains(withSubscription, "| where subscriptionID == 'sub'") {
 		t.Errorf("lookup must narrow by the supplied subscription:\n%s", withSubscription)
+	}
+}
+
+func TestClusterByResourceGroupReportsTheServiceCluster(t *testing.T) {
+	// The service cluster is what scopes the alert and service-event queries,
+	// and an identity-seeded run has no other source for it.
+	rendered, err := renderQuery("queries/backend/clusterByResourceGroup/query.kql", queryData{
+		ResourceGroup: "rg",
+		FullEndTime:   time.Unix(60, 0).UTC(),
+	})
+	if err != nil {
+		t.Fatalf("renderQuery() error = %v", err)
+	}
+	if !strings.Contains(rendered, "serviceCluster=tolower(cluster)") {
+		t.Errorf("lookup must project the service cluster:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, "arg_max(tolong(content._ts), deletionTimestamp, subscriptionID, cluster)") {
+		t.Errorf("lookup must carry the service cluster through the collapse:\n%s", rendered)
+	}
+}
+
+func TestClusterByResourceGroupNarrowsToANamedCluster(t *testing.T) {
+	data := queryData{ResourceGroup: "rg", FullEndTime: time.Unix(60, 0).UTC()}
+
+	rendered, err := renderQuery("queries/backend/clusterByResourceGroup/query.kql", data)
+	if err != nil {
+		t.Fatalf("renderQuery() error = %v", err)
+	}
+	if strings.Contains(rendered, "| where resourceID =~") {
+		t.Errorf("resource-group lookup must not filter on an empty cluster id:\n%s", rendered)
+	}
+
+	data.ClusterResourceID = "/cluster"
+	rendered, err = renderQuery("queries/backend/clusterByResourceGroup/query.kql", data)
+	if err != nil {
+		t.Fatalf("renderQuery() error = %v", err)
+	}
+	if !strings.Contains(rendered, "| where resourceID =~ '/cluster'") {
+		t.Errorf("a named cluster must narrow the lookup:\n%s", rendered)
+	}
+}
+
+func TestAlertEventsSelectAlertsOverlappingTheWindow(t *testing.T) {
+	start := time.Unix(0, 0).UTC()
+	end := time.Unix(3600, 0).UTC()
+
+	for _, path := range []string{
+		"queries/alerts/service/query.kql",
+		"queries/alerts/cluster/query.kql",
+		"queries/alerts/acm/query.kql",
+		"queries/alerts/uncategorized/query.kql",
+	} {
+		t.Run(path, func(t *testing.T) {
+			rendered, err := renderQuery(path, queryData{FullStartTime: start, FullEndTime: end})
+			if err != nil {
+				t.Fatalf("renderQuery() error = %v", err)
+			}
+			// An unresolved alert must be bounded by the window end, or every alert
+			// still firing now joins the snapshot however long after the window it
+			// fired.
+			if !strings.Contains(rendered, "| where firedDateTime <= "+kqlDatetime(end)) {
+				t.Errorf("alert query must bound firedDateTime by the window end:\n%s", rendered)
+			}
+			if !strings.Contains(rendered, "resolvedDateTime >= "+kqlDatetime(start)) {
+				t.Errorf("alert query must keep alerts resolved after the window start:\n%s", rendered)
+			}
+			if strings.Contains(rendered, "| where firedDateTime > ") {
+				t.Errorf("alert query must not drop alerts already firing at the window start:\n%s", rendered)
+			}
+		})
 	}
 }

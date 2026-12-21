@@ -374,15 +374,25 @@ func (g *Gatherer) Gather(ctx context.Context, input GatherInput, outputDir stri
 	// traffic in the window.
 	mode := input.SeedMode.normalized()
 	if mode == SeedModeIdentity {
-		seedClusterID, seedSubscriptionID, err := g.resolveSeedCluster(ctx, input, seedData)
+		seed, err := g.resolveSeedCluster(ctx, input, seedData)
 		if err != nil {
 			return nil, nil, err
 		}
-		seedData.ClusterResourceID = seedClusterID
-		seedData.SubscriptionID = seedSubscriptionID
+		seedData.ClusterResourceID = seed.clusterResourceID
+		seedData.SubscriptionID = seed.subscriptionID
 		seedData.SeedFromIdentity = true
+		// The service cluster is what scopes the service-side queries; without it
+		// the ones filtered by namespace alone return the whole fleet. A caller
+		// that already knows it (an enriched Prow run) keeps its own value.
+		if input.ServiceClusterName == "" && seed.serviceCluster != "" {
+			input.ServiceClusterName = seed.serviceCluster
+			seedData.ServiceClusterName = seed.serviceCluster
+		}
 		logger.Info("Identity-seeded discovery; request-scoped sections are omitted (use --seed=request to include them)",
-			"clusterResourceID", seedClusterID)
+			"clusterResourceID", seed.clusterResourceID, "serviceCluster", input.ServiceClusterName)
+		if input.ServiceClusterName == "" {
+			logger.Info("Service cluster unknown; alert and service event queries cannot be scoped to this cluster's stamps")
+		}
 	}
 
 	var requests []frontendRequest
@@ -403,7 +413,12 @@ func (g *Gatherer) Gather(ctx context.Context, input GatherInput, outputDir stri
 		}
 	}
 
-	if resolvesManagementClusterPlacement(input, mode) {
+	// Placement needs the service cluster holding the Cosmos snapshots, plus
+	// something to place: request-seeded runs take targets from frontend
+	// requests; identity-seeded runs place the seed cluster itself. Skipping
+	// resolution drops the cluster filter from later query templates — alerts
+	// and service-component events then return the whole fleet's data.
+	if input.ServiceClusterName != "" && ((seedData.ClusterResourceID != "" && seedData.SubscriptionID != "") || !mode.skipsRequestDiscovery()) {
 		managementClusterNames, err := g.resolveManagementCluster(ctx, input, seedData, requests, discoveryDir)
 		if err != nil {
 			return nil, nil, err
@@ -494,65 +509,85 @@ func (g *Gatherer) Gather(ctx context.Context, input GatherInput, outputDir stri
 	return manifest, report, nil
 }
 
-// resolvesManagementClusterPlacement reports whether hosted-cluster placement
-// can be resolved for this run. Placement targets are derived from the frontend
-// requests, so an identity-seeded run has none: resolution would fail outright
-// rather than fall back. Leaving placement unresolved drops the cluster filter
-// from the query templates, which is broader than narrowing to the hosting
-// stamp but never narrows to the service cluster alone.
-func resolvesManagementClusterPlacement(input GatherInput, mode SeedMode) bool {
-	return input.ServiceClusterName != "" && !mode.skipsRequestDiscovery()
+// seedCluster is the cluster identity an identity-seeded run is pinned to,
+// together with the service cluster that holds its Cosmos snapshots.
+type seedCluster struct {
+	clusterResourceID string
+	subscriptionID    string
+	// serviceCluster scopes every later service-side query. It is empty when the
+	// lookup found no snapshot for an explicitly named cluster.
+	serviceCluster string
 }
 
-// resolveSeedCluster determines the cluster resource id (and its subscription
-// id) that identity-seeded discovery is pinned to.
+// resolveSeedCluster determines the cluster identity that identity-seeded
+// discovery is pinned to.
 //
-// An explicit SeedClusterResourceID is used directly, with its subscription
-// parsed from the ARM id. Otherwise the cluster is resolved from the resource
-// group via the backend/clusterByResourceGroup query, narrowed by
-// SeedSubscriptionID when one was supplied.
-func (g *Gatherer) resolveSeedCluster(ctx context.Context, input GatherInput, seedData queryData) (clusterResourceID, subscriptionID string, err error) {
+// An explicit SeedClusterResourceID fixes the cluster and its subscription
+// without a lookup; otherwise both are resolved from the resource group via the
+// backend/clusterByResourceGroup query, narrowed by SeedSubscriptionID when one
+// was supplied. Either way the query runs, because it also reports the service
+// cluster, which nothing else in an identity-seeded run can supply.
+func (g *Gatherer) resolveSeedCluster(ctx context.Context, input GatherInput, seedData queryData) (seedCluster, error) {
+	named := seedCluster{}
 	if input.SeedClusterResourceID != "" {
 		parsed, perr := common.ValidateAzureResourceID(input.SeedClusterResourceID)
 		if perr != nil {
-			return "", "", fmt.Errorf("invalid SeedClusterResourceID %q: %w", input.SeedClusterResourceID, perr)
+			return seedCluster{}, fmt.Errorf("invalid SeedClusterResourceID %q: %w", input.SeedClusterResourceID, perr)
 		}
 		// When a subscription is supplied alongside an explicit cluster id, it must
 		// agree with the id; a mismatch is a caller error, not a silent override.
 		if input.SeedSubscriptionID != "" && !strings.EqualFold(input.SeedSubscriptionID, parsed.SubscriptionID) {
-			return "", "", fmt.Errorf("SeedSubscriptionID %q does not match subscription %q in SeedClusterResourceID %q", input.SeedSubscriptionID, parsed.SubscriptionID, input.SeedClusterResourceID)
+			return seedCluster{}, fmt.Errorf("SeedSubscriptionID %q does not match subscription %q in SeedClusterResourceID %q", input.SeedSubscriptionID, parsed.SubscriptionID, input.SeedClusterResourceID)
 		}
-		return strings.ToLower(input.SeedClusterResourceID), strings.ToLower(parsed.SubscriptionID), nil
+		named.clusterResourceID = strings.ToLower(input.SeedClusterResourceID)
+		named.subscriptionID = strings.ToLower(parsed.SubscriptionID)
 	}
 
-	// Resolve the cluster from the resource group via Cosmos snapshots. The
-	// subscription filter is a case-sensitive '==' on a lowercased Cosmos column.
+	// Resolve from Cosmos snapshots. The subscription filter is a case-sensitive
+	// '==' on a lowercased Cosmos column.
 	d := seedData
 	d.SubscriptionID = strings.ToLower(input.SeedSubscriptionID)
+	d.ClusterResourceID = named.clusterResourceID
 	rendered, err := renderQuery("queries/backend/clusterByResourceGroup/query.kql", d)
 	if err != nil {
-		return "", "", fmt.Errorf("failed to render clusterByResourceGroup query: %w", err)
+		return seedCluster{}, fmt.Errorf("failed to render clusterByResourceGroup query: %w", err)
 	}
 	rows, err := g.executeKQL(ctx, rendered, seedData.ServiceDatabase, input.queryTimeout())
 	if err != nil {
-		return "", "", fmt.Errorf("clusterByResourceGroup query failed: %w", err)
+		return seedCluster{}, fmt.Errorf("clusterByResourceGroup query failed: %w", err)
 	}
-	return resolveClusterFromResourceGroup(rows, input.SeedSubscriptionID, input.ResourceGroup)
+
+	resolved, err := resolveClusterFromResourceGroup(rows, input.SeedSubscriptionID, input.ResourceGroup)
+	if named.clusterResourceID == "" {
+		return resolved, err
+	}
+	// An explicitly named cluster stands on its own: a lookup miss costs the
+	// service cluster filter, which widens later queries, but it is not a reason
+	// to refuse to snapshot a cluster the caller named.
+	if err != nil {
+		return named, nil
+	}
+	named.serviceCluster = resolved.serviceCluster
+	return named, nil
 }
 
 // resolveClusterFromResourceGroup picks the single cluster from the
 // clusterByResourceGroup query rows, returning a descriptive error for the
 // zero-row (wrong scope / created after the window end) and multi-row
-// (ambiguous) cases. Rows carry the cluster resource id and its subscription id,
-// so a resource-group-only lookup still yields the subscription to query with.
-func resolveClusterFromResourceGroup(rows []resultRow, subscriptionID, resourceGroup string) (clusterResourceID, resolvedSubscriptionID string, err error) {
-	type cluster struct{ id, subscription string }
-	var clusters []cluster
+// (ambiguous) cases. Rows carry the cluster resource id, its subscription id and
+// the service cluster holding its snapshots, so a resource-group-only lookup
+// yields everything an identity-seeded run needs to scope its queries.
+func resolveClusterFromResourceGroup(rows []resultRow, subscriptionID, resourceGroup string) (seedCluster, error) {
+	var clusters []seedCluster
 	for _, r := range rows {
 		if len(r.values) < 2 || r.values[0] == "" {
 			continue
 		}
-		clusters = append(clusters, cluster{id: r.values[0], subscription: r.values[1]})
+		cluster := seedCluster{clusterResourceID: r.values[0], subscriptionID: r.values[1]}
+		if len(r.values) > 2 {
+			cluster.serviceCluster = r.values[2]
+		}
+		clusters = append(clusters, cluster)
 	}
 
 	scope := fmt.Sprintf("resource group %q", resourceGroup)
@@ -565,19 +600,19 @@ func resolveClusterFromResourceGroup(rows []resultRow, subscriptionID, resourceG
 		// clusterByResourceGroup scans all history up to the window end (it ignores
 		// the window start), so a miss means the cluster does not exist at or before
 		// the end time, not that it was merely idle during the window.
-		return "", "", fmt.Errorf("no HCP cluster found in %s at or before the window end", scope)
+		return seedCluster{}, fmt.Errorf("no HCP cluster found in %s at or before the window end", scope)
 	case 1:
-		return clusters[0].id, clusters[0].subscription, nil
+		return clusters[0], nil
 	default:
 		ids := make([]string, 0, len(clusters))
 		for _, c := range clusters {
-			ids = append(ids, c.id)
+			ids = append(ids, c.clusterResourceID)
 		}
 		hint := "re-run with --cluster-resource-id to select one"
 		if subscriptionID == "" {
 			hint = "re-run with --subscription to narrow the lookup, or --cluster-resource-id to select one"
 		}
-		return "", "", fmt.Errorf("%s contains %d HCP clusters (%s); %s", scope, len(clusters), strings.Join(ids, ", "), hint)
+		return seedCluster{}, fmt.Errorf("%s contains %d HCP clusters (%s); %s", scope, len(clusters), strings.Join(ids, ", "), hint)
 	}
 }
 

@@ -1,9 +1,13 @@
 {{- define "alertEventsBase" -}}
 cluster('{{ .ClusterURI }}').database('{{ .MonitoringEventsDatabase }}').table('alertEvents')
-| where firedDateTime > {{ kqlDatetime .FullStartTime }}
+// Alerts overlapping the window: fired at or before the end, and either still
+// firing or resolved at or after the start. Testing only firedDateTime > start
+// admitted every alert still firing today, however long after the window it
+// fired, and dropped alerts that were already firing when the window opened.
+| where firedDateTime <= {{ kqlDatetime .FullEndTime }}
     and (
         isnull(resolvedDateTime) or
-        (isnotnull(resolvedDateTime) and resolvedDateTime < {{ kqlDatetime .FullEndTime }})
+        resolvedDateTime >= {{ kqlDatetime .FullStartTime }}
     )
 | extend cluster = tostring(alertContext.labels.cluster)
 | where isnotnull(cluster)

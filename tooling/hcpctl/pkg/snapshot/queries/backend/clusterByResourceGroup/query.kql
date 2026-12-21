@@ -10,12 +10,17 @@ cluster('{{ .ClusterURI }}').database('{{ .ServiceDatabase }}').table('cosmosRes
 | where subscriptionID == '{{ .SubscriptionID }}'
 {{- end }}
 | where resourceGroup =~ '{{ .ResourceGroup }}'
+{{- if .ClusterResourceID }}
+// A named cluster still runs the lookup: it reports the service cluster holding
+// the cluster's snapshots, which scopes every later service-side query.
+| where resourceID =~ '{{ .ClusterResourceID }}'
+{{- end }}
 | where tolower(resourceType) == 'microsoft.redhatopenshift/hcpopenshiftclusters'
 // Collapse each cluster to its latest snapshot, then drop clusters whose latest
 // snapshot is soft-deleted (the producer marks deletes with content.deletionTimestamp,
 // mirroring the live "NOT IS_DEFINED(c.deletionTimestamp)" storage filter). Without
 // this an all-history scan resolves stale/deleted ids or reports them as ambiguous.
 | extend deletionTimestamp=tostring(content.deletionTimestamp)
-| summarize arg_max(tolong(content._ts), deletionTimestamp, subscriptionID) by resourceID
+| summarize arg_max(tolong(content._ts), deletionTimestamp, subscriptionID, cluster) by resourceID
 | where isempty(deletionTimestamp)
-| distinct clusterResourceID=tolower(resourceID), subscriptionID=tolower(subscriptionID)
+| distinct clusterResourceID=tolower(resourceID), subscriptionID=tolower(subscriptionID), serviceCluster=tolower(cluster)
