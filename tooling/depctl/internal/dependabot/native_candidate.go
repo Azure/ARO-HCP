@@ -475,7 +475,7 @@ func (v *nativeCandidate) plan(ctx context.Context, base string, group map[strin
 		}
 		targets := nativeCandidateTargets(text)
 		missing := map[string]bool{}
-		for _, name := range []string{"all-tidy", "vendor", "verify-vendor", "test-compile", "test-unit", "lint", "verify"} {
+		for _, name := range []string{"all-tidy", "vendor", "verify-vendor"} {
 			if !targets[name] {
 				missing[name] = true
 			}
@@ -483,9 +483,8 @@ func (v *nativeCandidate) plan(ctx context.Context, base string, group map[strin
 		if len(missing) > 0 {
 			return nil, fmt.Errorf("unsupported Go workspace: missing fixed Make consumers %s", strings.Join(nativeCandidateSorted(missing), ", "))
 		}
-		for _, target := range []string{"verify-vendor", "test-compile", "test-unit", "lint", "verify"} {
-			plan = append(plan, nativeCandidateCommand{name: "go-" + target, argv: []string{"make", target}, directory: "."})
-		}
+		// Prow builds, tests, lints and verifies the workspace on the replacement PR.
+		plan = append(plan, nativeCandidateCommand{name: "go-verify-vendor", argv: []string{"make", "verify-vendor"}, directory: "."})
 	default:
 		if compiler == "" {
 			return nil, errors.New("actions validation requires --compiler PATH to the repository-pinned compiler")
@@ -1026,19 +1025,10 @@ func (v *nativeCandidate) validate(ctx context.Context, options NativeCandidateO
 				return nil, err
 			}
 		}
-		modules, err := v.workspace(ctx, "go-workspace")
-		if err != nil {
-			return nil, err
-		}
-		args := []string{"go", "build"}
-		for _, module := range modules {
-			args = append(args, "./"+module+"/...")
-		}
-		if _, err = v.run(ctx, nativeCandidateCommand{name: "go-build", argv: args, directory: "."}, ""); err != nil {
-			return nil, err
-		}
+		// The standalone acrauth module is outside Prow's workspace unit suite.
+		// Discard the build output so it does not replace the checked-in binary.
 		for _, command := range []nativeCandidateCommand{
-			{name: "go-acrauth-build", argv: []string{"go", "build", "./..."}, directory: "image-sync/oc-mirror/acrauth", environment: []string{"GOWORK=off"}},
+			{name: "go-acrauth-build", argv: []string{"go", "build", "-o", os.DevNull, "./..."}, directory: "image-sync/oc-mirror/acrauth", environment: []string{"GOWORK=off"}},
 			{name: "go-acrauth-test", argv: []string{"go", "test", "-timeout", "1200s", "./..."}, directory: "image-sync/oc-mirror/acrauth", environment: []string{"GOWORK=off"}},
 		} {
 			if _, err = v.run(ctx, command, ""); err != nil {
