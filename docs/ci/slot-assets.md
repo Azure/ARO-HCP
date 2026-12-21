@@ -58,12 +58,13 @@ parallelism needs, not merely one spec. Cleanup failures prevent publication.
 #### Teardown
 
 Enforcement inventories consumers once for the spec, then cleans and releases
-safe containers independently. Referenced containers retain their FICs, RBAC,
-and busy reservations. Tracked assignments are associated with containers by
-principal; a busy principal's assignments remain protected even at another
-container's scope. Ambiguous tracked assignments remain when any container is
-in use. An incomplete inventory blocks all cleanup. A container becomes free
-only after its tracked assignments and container cleanup succeed.
+safe containers independently. Referenced containers retain their FICs and RBAC
+and stay out of reuse (quarantined in the `run-suite` pool, or busy in the file
+pool). Tracked assignments are associated with containers by principal; a busy
+principal's assignments remain protected even at another container's scope.
+Ambiguous tracked assignments remain when any container is in use. An incomplete
+inventory blocks all cleanup. A container becomes free only after its tracked
+assignments and container cleanup succeed.
 
 A node-pool list `404` triggers a GET of its exact parent HCP. Only a confirmed
 `ResourceNotFound` or `ResourceGroupNotFound` permits the scan to discard that

@@ -623,3 +623,126 @@ func TestParentManagedRunNeverUsesFilePool(t *testing.T) {
 		})
 	}
 }
+
+func TestEnvAssignedTrackedAssignmentsRespectGuard(t *testing.T) {
+	t.Setenv(leaseenv.MSIContainers, "rg-a rg-b")
+	for _, mode := range []string{"audit", "enforce"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv(IdentityConsumerGuardEnvvar, mode)
+			groups := []string{"rg-a", "rg-b"}
+			principal := func(group string) string { return group + "-sp" }
+			trackedID := func(group string) string {
+				return "/subscriptions/sub/providers/Microsoft.Authorization/roleAssignments/tracked-" + group
+			}
+			var deletes []string
+			transport := identityGuardTransport(func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodDelete {
+					deletes = append(deletes, req.URL.Path)
+					return identityGuardResponse(t, req, 200, map[string]any{})
+				}
+				if strings.Contains(req.URL.Path, "/hcpOpenShiftClusters") {
+					if strings.HasSuffix(req.URL.Path, "/nodePools") {
+						return identityGuardResponse(t, req, 200, map[string]any{"value": []any{}})
+					}
+					cluster := map[string]any{
+						"id": "/subscriptions/sub/resourceGroups/old/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/old",
+						"properties": map[string]any{
+							"platform": map[string]any{
+								"operatorsAuthentication": map[string]any{
+									"userAssignedIdentities": map[string]any{
+										"serviceManagedIdentity": "/subscriptions/sub/resourceGroups/rg-a/providers/Microsoft.ManagedIdentity/userAssignedIdentities/" + ServiceManagedIdentityName,
+										"controlPlaneOperators":  map[string]string{"op": "/subscriptions/sub/resourceGroups/other/providers/Microsoft.ManagedIdentity/userAssignedIdentities/cp"},
+										"dataPlaneOperators":     map[string]string{"dp": "/subscriptions/sub/resourceGroups/other/providers/Microsoft.ManagedIdentity/userAssignedIdentities/dp"},
+									},
+								},
+							},
+						},
+					}
+					return identityGuardResponse(t, req, 200, map[string]any{"value": []any{cluster}})
+				}
+				for _, group := range groups {
+					if strings.HasSuffix(req.URL.Path, "/resourceGroups/"+group+"/providers/Microsoft.ManagedIdentity/userAssignedIdentities") {
+						var identities []*armmsi.Identity
+						for _, name := range NewDefaultIdentities().ToSlice() {
+							identities = append(identities, &armmsi.Identity{
+								ID:         to.Ptr("/subscriptions/sub/resourceGroups/" + group + "/providers/Microsoft.ManagedIdentity/userAssignedIdentities/" + name),
+								Properties: &armmsi.UserAssignedIdentityProperties{PrincipalID: to.Ptr(principal(group))},
+							})
+						}
+						return identityGuardResponse(t, req, 200, map[string]any{"value": identities})
+					}
+					if req.URL.Path == trackedID(group) {
+						return identityGuardResponse(t, req, 200, &armauthorization.RoleAssignment{
+							ID:         to.Ptr(trackedID(group)),
+							Name:       to.Ptr("tracked-" + group),
+							Properties: &armauthorization.RoleAssignmentProperties{PrincipalID: to.Ptr(principal(group)), Scope: to.Ptr("/subscriptions/sub")},
+						})
+					}
+				}
+				t.Fatalf("unexpected request: %s %s", req.Method, req.URL)
+				return nil, nil
+			})
+			options := &azcorearm.ClientOptions{ClientOptions: azcore.ClientOptions{Retry: policy.RetryOptions{MaxRetries: -1}, Transport: transport}}
+			hcpFactory := identityGuardFactory(t, transport)
+			tc := &perItOrDescribeTestContext{
+				perBinaryInvocationTestContext: &perBinaryInvocationTestContext{
+					pooledIdentities: true,
+					azureCredentials: identityGuardCredential{},
+				},
+				subscriptionID:           "sub",
+				createdRoleAssignmentIDs: []string{trackedID("rg-a"), trackedID("rg-b")},
+			}
+			_ = options
+			if err := tc.assignFromEnv(groups, 2); err != nil {
+				t.Fatalf("assignFromEnv: %v", err)
+			}
+			if _, err := tc.leaseFromEnv(); err != nil {
+				t.Fatalf("leaseFromEnv 1: %v", err)
+			}
+			if _, err := tc.leaseFromEnv(); err != nil {
+				t.Fatalf("leaseFromEnv 2: %v", err)
+			}
+			// Inject the fake HCP transport by testing planTrackedIdentityRoleAssignments + FilterIdentityConsumers20261001.
+			available, err := FilterIdentityConsumers20261001(t.Context(), hcpFactory, "sub", groups, "teardown", mode)
+			if err != nil {
+				t.Fatalf("FilterIdentityConsumers20261001: %v", err)
+			}
+			msi, err := armmsi.NewClientFactory("sub", identityGuardCredential{}, options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			roles, err := armauthorization.NewRoleAssignmentsClient("sub", identityGuardCredential{}, options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := planTrackedIdentityRoleAssignments(t.Context(), msi.NewUserAssignedIdentitiesClient(), roles, "sub", groups, available, tc.createdRoleAssignmentIDs)
+			if err != nil {
+				t.Fatalf("planTrackedIdentityRoleAssignments: %v", err)
+			}
+			if err := tc.cleanupRoleAssignmentIDs(t.Context(), roles, plan.unassociated); err != nil {
+				t.Fatalf("cleanup unassociated: %v", err)
+			}
+			err = releaseIdentityContainers(groups, available,
+				func(group string) error {
+					return tc.cleanupRoleAssignmentIDs(t.Context(), roles, plan.byContainer[group])
+				},
+				func(string) error { return nil },
+			)
+			if mode == "audit" {
+				if err != nil {
+					t.Fatalf("audit release failed: %v", err)
+				}
+				if !slices.Contains(deletes, trackedID("rg-a")) || !slices.Contains(deletes, trackedID("rg-b")) {
+					t.Fatalf("audit mode should delete all tracked assignments, got deletes=%v", deletes)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("enforce mode should return error for referenced rg-a")
+			}
+			if slices.Contains(deletes, trackedID("rg-a")) || !slices.Contains(deletes, trackedID("rg-b")) {
+				t.Fatalf("enforce mode deletes=%v, want only rg-b deleted and rg-a preserved", deletes)
+			}
+		})
+	}
+}

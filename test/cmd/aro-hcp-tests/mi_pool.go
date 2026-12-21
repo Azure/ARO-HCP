@@ -20,11 +20,14 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/go-logr/logr"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	armauthorization "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/authorization/armauthorization/v3"
@@ -33,6 +36,7 @@ import (
 	et "github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 
 	"github.com/Azure/ARO-HCP/test/pkg/leaseenv"
+	hcpsdk "github.com/Azure/ARO-HCP/test/sdk/v20261001/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	"github.com/Azure/ARO-HCP/test/util/framework"
 	"github.com/Azure/ARO-HCP/test/util/mipool"
 )
@@ -60,9 +64,22 @@ func registerMIPool(ctx context.Context, specs et.ExtensionTestSpecs) error {
 		return fmt.Errorf("failed to build MI container pool from %s: %w", leaseenv.MSIContainers, err)
 	}
 
+	guardMode, err := framework.IdentityConsumerGuardMode(os.Getenv(framework.IdentityConsumerGuardEnvvar))
+	if err != nil {
+		return err
+	}
+
 	creds, subscriptionID, err := framework.ParentAzureAccess(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to resolve Azure access for MI container pool: %w", err)
+	}
+
+	var hcpFactory *hcpsdk.ClientFactory
+	if guardMode != "disabled" {
+		hcpFactory, err = framework.ParentHCPClientFactory(creds, subscriptionID)
+		if err != nil {
+			return fmt.Errorf("failed to create HCP client factory for MI consumer guard: %w", err)
+		}
 	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil)).With("component", "mipool")
@@ -74,21 +91,23 @@ func registerMIPool(ctx context.Context, specs et.ExtensionTestSpecs) error {
 	// interrupt, but only for miCleanupDrainTimeout.
 	waitCtx, stop := signal.NotifyContext(context.WithoutCancel(ctx), os.Interrupt, syscall.SIGTERM)
 
-	cleanup, err := newMIContainerCleaner(ctx, waitCtx, logger, creds, subscriptionID, identityNames)
+	drain := drainContext(waitCtx, miCleanupDrainTimeout)
+	cleanup, err := newMIContainerCleaner(ctx, drain, logger, creds, subscriptionID, identityNames)
 	if err != nil {
 		stop()
 		return err
 	}
+	filterConsumers := newMIContainerConsumerFilter(ctx, drain, logger, hcpFactory, subscriptionID, guardMode)
 	specs.AddAfterAll(stop)
 
-	wireMIPool(waitCtx, specs, pool, cleanup, logger)
+	wireMIPool(waitCtx, specs, pool, cleanup, filterConsumers, logger)
 	return nil
 }
 
 // wireMIPool registers the allocate-before-spawn and release-after-test hooks
 // for every spec that declares an MIContainers:N demand, plus an end-of-run
 // summary of the pool. Allocation waits end when waitCtx is cancelled.
-func wireMIPool(waitCtx context.Context, specs et.ExtensionTestSpecs, pool *mipool.Pool, cleanup func(resourceGroup string) error, logger *slog.Logger) {
+func wireMIPool(waitCtx context.Context, specs et.ExtensionTestSpecs, pool *mipool.Pool, cleanup func(resourceGroup string) error, filterConsumers func(specName string, containers []string) ([]string, error), logger *slog.Logger) {
 	// Mark the whole run as parent-managed. RunParallel merges os.Environ()
 	// into every child, and the in-process single-spec path reads it
 	// directly, so a spec whose allocation fails below fails closed instead of
@@ -193,11 +212,27 @@ func wireMIPool(waitCtx context.Context, specs et.ExtensionTestSpecs, pool *mipo
 			if len(containers) == 0 {
 				return
 			}
+			// Run the consumer guard once per spec release before any container
+			// cleanup runs, so referenced containers keep their FICs and RBAC
+			// and are quarantined while safe containers return to the pool.
+			available := containers
+			var guardErr error
+			if filterConsumers != nil {
+				available, guardErr = filterConsumers(name, containers)
+			}
 			// The parent is the only cleaner of parent-assigned containers,
 			// whatever the result: children leave them alone, so every cleanup
 			// shares the run-wide budget and a container whose cleanup fails is
 			// quarantined instead of handed to the next spec.
-			if err := pool.ReleaseWithCleanup(name, cleanup); err != nil {
+			if err := pool.ReleaseWithCleanup(name, func(resourceGroup string) error {
+				if guardErr != nil {
+					return guardErr
+				}
+				if !slices.Contains(available, resourceGroup) {
+					return fmt.Errorf("identity container %s is still referenced by HCP consumers", resourceGroup)
+				}
+				return cleanup(resourceGroup)
+			}); err != nil {
 				logger.Warn("Failed to release MI containers",
 					"test", name, "containers", strings.Join(containers, " "), "result", res.Result, "error", err)
 			}
@@ -232,6 +267,9 @@ func logMIPoolSummary(logger *slog.Logger, pool *mipool.Pool, allocationFailures
 // hung ARM call cannot stall the parent's AfterEach or hold the run-wide
 // cleanup budget indefinitely.
 const miCleanupTaskTimeout = 10 * time.Minute
+
+// miCleanupGuardTimeout bounds one spec's teardown consumer inventory scan.
+const miCleanupGuardTimeout = 10 * time.Minute
 
 // Overall cleanup deadlines. Unlike miCleanupTaskTimeout they include time
 // spent waiting for the shared worker, so an ARM outage cannot hold AfterEach
@@ -280,7 +318,7 @@ func cleanupContext(base, drain context.Context, containerTimeout time.Duration)
 // a single budget of mipool.DefaultCleanupWorkers. The returned func runs from
 // AfterEach hooks and is bounded by cleanupContext's deadlines.
 func newMIContainerCleaner(
-	ctx, waitCtx context.Context,
+	ctx, drain context.Context,
 	logger *slog.Logger,
 	creds azcore.TokenCredential,
 	subscriptionID string,
@@ -297,10 +335,29 @@ func newMIContainerCleaner(
 	cleaner := mipool.NewCleaner(logger, msiClientFactory.NewFederatedIdentityCredentialsClient(), roleAssignmentsClient,
 		subscriptionID, identityNames, mipool.DefaultCleanupWorkers, miCleanupTaskTimeout)
 	logger.Info("MI container cleanup budget", "workers", mipool.DefaultCleanupWorkers)
-	drain := drainContext(waitCtx, miCleanupDrainTimeout)
 	return func(resourceGroup string) error {
 		cleanupCtx, release := cleanupContext(ctx, drain, miCleanupContainerTimeout)
 		defer release()
 		return cleaner.CleanupContainer(cleanupCtx, resourceGroup)
 	}, nil
+}
+
+// newMIContainerConsumerFilter returns a per-spec consumer check backed by the
+// v20261001 HCP inventory when the identity consumer guard is enabled.
+func newMIContainerConsumerFilter(
+	ctx, drain context.Context,
+	logger *slog.Logger,
+	hcpFactory *hcpsdk.ClientFactory,
+	subscriptionID string,
+	guardMode string,
+) func(specName string, containers []string) ([]string, error) {
+	if guardMode == "disabled" {
+		return nil
+	}
+	return func(specName string, containers []string) ([]string, error) {
+		guardCtx, release := cleanupContext(ctx, drain, miCleanupGuardTimeout)
+		defer release()
+		guardCtx = logr.NewContext(guardCtx, logr.FromSlogHandler(logger.Handler()).WithValues("spec", specName))
+		return framework.FilterIdentityConsumers20261001(guardCtx, hcpFactory, subscriptionID, containers, "teardown", guardMode)
+	}
 }

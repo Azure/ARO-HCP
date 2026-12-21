@@ -88,7 +88,7 @@ func TestWireMIPoolHandsContainersToChildAndReleases(t *testing.T) {
 		defer mu.Unlock()
 		cleaned = append(cleaned, rg)
 		return nil
-	}, discardLogger())
+	}, nil, discardLogger())
 	// Concurrency 1 keeps the container assignment deterministic.
 	if _, err := specs.Run(context.Background(), et.NullResultWriter{}, 1); err == nil {
 		t.Fatalf("expected the failing spec to surface as a run error")
@@ -152,7 +152,7 @@ func TestWireMIPoolSingleSpecRunsInProcessWithContainers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mipool.New: %v", err)
 	}
-	wireMIPool(context.Background(), specs, pool, func(string) error { return nil }, discardLogger())
+	wireMIPool(context.Background(), specs, pool, func(string) error { return nil }, nil, discardLogger())
 
 	if _, err := specs.Run(context.Background(), et.NullResultWriter{}, 1); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -206,7 +206,7 @@ func TestWireMIPoolLogsQuarantinedContainersAfterAll(t *testing.T) {
 			return errors.New("ARM said no")
 		}
 		return nil
-	}, logger)
+	}, nil, logger)
 
 	// Concurrency 1 keeps the ordering deterministic.
 	if _, err := specs.Run(context.Background(), et.NullResultWriter{}, 1); err == nil {
@@ -277,7 +277,7 @@ func TestWireMIPoolQueuedSpecFailsWhenQuarantineShrinksPool(t *testing.T) {
 			return errors.New("ARM said no")
 		}
 		return nil
-	}, discardLogger())
+	}, nil, discardLogger())
 
 	// Two workers and no scheduler capacity: both specs are dispatched at once,
 	// as the scheduler would after a quarantine it cannot see.
@@ -335,7 +335,7 @@ func TestWireMIPoolWaitGivesUpAfterMaxWait(t *testing.T) {
 	if _, err := pool.Allocate("hung-holder", 1); err != nil {
 		t.Fatal(err)
 	}
-	wireMIPool(context.Background(), specs, pool, func(string) error { return nil }, discardLogger())
+	wireMIPool(context.Background(), specs, pool, func(string) error { return nil }, nil, discardLogger())
 
 	if _, err := specs.Run(context.Background(), et.NullResultWriter{}, 2); err != nil {
 		t.Fatalf("run: %v", err)
@@ -370,7 +370,7 @@ func TestWireMIPoolWaitEndsOnInterrupt(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitCtx, interrupt := context.WithCancel(context.Background())
-	wireMIPool(waitCtx, specs, pool, func(string) error { return nil }, discardLogger())
+	wireMIPool(waitCtx, specs, pool, func(string) error { return nil }, nil, discardLogger())
 
 	time.AfterFunc(50*time.Millisecond, interrupt)
 	done := make(chan struct{})
@@ -457,4 +457,90 @@ func TestCleanupContextDeadlines(t *testing.T) {
 			t.Fatal("cleanup context has no overall deadline")
 		}
 	})
+}
+
+func TestWireMIPoolConsumerGuard(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		available       []string
+		guardErr        error
+		wantCleaned     []string
+		wantQuarantined []string
+		wantFree        int
+	}{
+		{
+			name:        "audit returns all containers so all clean and return to free",
+			available:   []string{"rg-a", "rg-b"},
+			wantCleaned: []string{"rg-a", "rg-b"},
+			wantFree:    2,
+		},
+		{
+			name:            "enforce quarantines referenced container without cleaning it and frees safe container",
+			available:       []string{"rg-b"},
+			wantCleaned:     []string{"rg-b"},
+			wantQuarantined: []string{"rg-a"},
+			wantFree:        1,
+		},
+		{
+			name:            "enforce scan error quarantines all containers without cleaning them",
+			guardErr:        errors.New("consumer inventory failed"),
+			wantCleaned:     nil,
+			wantQuarantined: []string{"rg-a", "rg-b"},
+			wantFree:        0,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(mipool.AssignedMIContainersEnvvar, "")
+			t.Setenv(mipool.ParentManagedMIContainersEnvvar, "")
+			os.Unsetenv(mipool.AssignedMIContainersEnvvar)
+
+			spec := &et.ExtensionTestSpec{Name: "uses-two", Labels: sets.New("MIContainers:2")}
+			spec.RunParallel = func(context.Context) *et.ExtensionTestResult {
+				return &et.ExtensionTestResult{Result: et.ResultPassed}
+			}
+			other := &et.ExtensionTestSpec{Name: "other"}
+			other.RunParallel = func(context.Context) *et.ExtensionTestResult {
+				return &et.ExtensionTestResult{Result: et.ResultPassed}
+			}
+			specs := et.ExtensionTestSpecs{spec, other}
+
+			pool, err := mipool.New("rg-a rg-b")
+			if err != nil {
+				t.Fatalf("mipool.New: %v", err)
+			}
+
+			var cleaned []string
+			var guardCalls int
+			wireMIPool(context.Background(), specs, pool,
+				func(rg string) error {
+					cleaned = append(cleaned, rg)
+					return nil
+				},
+				func(specName string, containers []string) ([]string, error) {
+					guardCalls++
+					if specName != "uses-two" || !slices.Equal(containers, []string{"rg-a", "rg-b"}) {
+						t.Fatalf("unexpected guard input spec=%q containers=%v", specName, containers)
+					}
+					return tc.available, tc.guardErr
+				},
+				discardLogger(),
+			)
+
+			if _, err := specs.Run(context.Background(), et.NullResultWriter{}, 1); err != nil {
+				t.Fatalf("specs.Run: %v", err)
+			}
+			if guardCalls != 1 {
+				t.Fatalf("guardCalls = %d, want 1 scan per spec release", guardCalls)
+			}
+			if !slices.Equal(cleaned, tc.wantCleaned) {
+				t.Errorf("cleaned = %v, want %v", cleaned, tc.wantCleaned)
+			}
+			if got := pool.Quarantined(); !slices.Equal(got, tc.wantQuarantined) {
+				t.Errorf("quarantined = %v, want %v", got, tc.wantQuarantined)
+			}
+			if pool.Free() != tc.wantFree {
+				t.Errorf("pool.Free() = %d, want %d", pool.Free(), tc.wantFree)
+			}
+		})
+	}
 }

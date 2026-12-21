@@ -20,6 +20,8 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armsubscriptions"
+
+	hcpsdk "github.com/Azure/ARO-HCP/test/sdk/v20261001/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 )
 
 // ParentAzureAccess returns the Azure credential and subscription ID that the
@@ -40,4 +42,11 @@ func ParentAzureAccess(ctx context.Context) (azcore.TokenCredential, string, err
 		return nil, "", err
 	}
 	return creds, subscriptionID, nil
+}
+
+// ParentHCPClientFactory constructs the v20261001 HCP client factory used by
+// the run-suite parent for teardown identity consumer scans, honoring the same
+// endpoint and development overrides as test specs.
+func ParentHCPClientFactory(creds azcore.TokenCredential, subscriptionID string) (*hcpsdk.ClientFactory, error) {
+	return hcpsdk.NewClientFactory(subscriptionID, creds, invocationContext().getHCPClientFactoryOptions())
 }
