@@ -68,7 +68,11 @@ var V20270201DeploymentDeadline = Must(time.Parse(time.RFC3339, "2027-03-01T00:0
 
 // Backup timeouts
 const (
-	BackupWaitTimeout  = 11 * time.Minute
+	// BackupWaitTimeout has to outlast Velero's own budget for a backup, or the test
+	// reports a bare poll timeout instead of the terminal Velero phase that explains
+	// it. NewBackup (internal/backup/backup.go) sets CSISnapshotTimeout 10m and
+	// ItemOperationTimeout 20m, so Velero itself can take 30m before giving up.
+	BackupWaitTimeout  = 40 * time.Minute
 	BackupWaitInterval = 30 * time.Second
 )
 

@@ -435,10 +435,12 @@ spec:
     rules:
     # Latency: single threshold/window, not a multi-tier MWMBR ladder - see
     # the Errors note above. SLO: p99 backup duration < 20m.
-    # CSISnapshotTimeout is 10m and ItemOperationTimeout is 15m
-    # (internal/backup/backup.go), so a healthy backup should complete well
-    # inside 20m. Per PERFSCALE-5397, ~99% of backups finish within 5m
-    # today, so 20m leaves comfortable buffer before this fires.
+    # CSISnapshotTimeout is 10m and ItemOperationTimeout is 20m
+    # (internal/backup/backup.go); those bound how long Velero lets a backup
+    # run before it gives up, so a backup that reaches the 20m SLO boundary is
+    # already at the edge of Velero's own budget. Per PERFSCALE-5397, ~99% of
+    # backups finish within 5m today, so 20m leaves comfortable buffer before
+    # this fires.
     #
     # p99 is computed directly via histogram_quantile over the window's own
     # aggregated bucket rates: averaging already-computed 5m p99 values is

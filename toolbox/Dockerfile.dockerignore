@@ -12,6 +12,7 @@
 !fleet/**
 !frontend/**
 !hack/**
+!hcp-recovery/**
 !internal/**
 !kube-applier/**
 !mgmt-agent/**

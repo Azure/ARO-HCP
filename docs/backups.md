@@ -138,6 +138,10 @@ All etcd PVCs (`data-etcd-0/1/2`) are CSI-snapshotted, and each running member's
 
 The full restore procedure — selecting a backup, picking the freshest snapshot, and rebuilding a 3-member etcd cluster from it — is documented in [etcd-restore.md](etcd-restore.md).
 
+### Customer-managed key rotation
+
+After customer-managed KMS key rotation completes (the HostedCluster's target key is cleared and its latest rotation history entry is `Completed`), the backend creates a one-shot Velero backup for the newly active key, using the shortest-lived schedule's TTL. If backups are effectively paused before that backup starts, the controller records the key fingerprint as handled and skips it permanently; resuming schedules does not retry that rotation, although an already-started backup is allowed to finish. Scheduled and one-shot backups record the active key fingerprint in `azure.microsoft.com/hcp-cluster-kms-key-fingerprint`: the SHA-256 hash of `<key-vault-name>/<key-name>/<key-version>`, derived from the observed `HostedCluster.status.secretEncryption.activeKey`, never from desired customer properties. Recovery requires this annotation to match the currently observed active key exactly and rejects recovery while rotation is in progress or required key information is missing. Backup producers and recovery validation share the fingerprint derivation within this repository; a skipped rotation backup is not evidence that a compatible restore point exists.
+
 ## Components
 
 ### Backup Schedule Controller
