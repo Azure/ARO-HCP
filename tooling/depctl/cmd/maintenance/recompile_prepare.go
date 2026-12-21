@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/orchestration"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/semver"
 )
 
 const compilerCache = ".github/aw/actions-lock.json"
@@ -28,6 +29,11 @@ type recompilePreparation struct {
 	log             io.Writer
 }
 
+type recompileCandidate struct {
+	base, ref, version, cache, artifact string
+	copilot                             []byte
+}
+
 // Prepares and verifies a commit for publication, or reports a no-op.
 func (p recompilePreparation) run(ctx context.Context, repo, base string, target orchestration.RecompileTarget, version string) (string, bool, error) {
 	if target.Existing {
@@ -35,7 +41,11 @@ func (p recompilePreparation) run(ctx context.Context, repo, base string, target
 			return "", false, fmt.Errorf("check staged files before reusing proposal: %w", err)
 		}
 	}
-	var err error
+	baseSHA, err := runPreparationCommand(ctx, nil, "git", "rev-parse", base)
+	if err != nil {
+		return "", false, err
+	}
+	base = strings.TrimSpace(string(baseSHA))
 	if version == "" {
 		version, err = installedCompiler(ctx)
 		if err != nil {
@@ -48,52 +58,81 @@ func (p recompilePreparation) run(ctx context.Context, repo, base string, target
 		if err := p.step(ctx, nil, "git", "fetch", "origin", "refs/heads/"+target.Branch+":"+remote); err != nil {
 			return "", false, err
 		}
-		ref = remote
-		head, err := runPreparationCommand(ctx, nil, "git", "rev-parse", ref)
+		head, err := runPreparationCommand(ctx, nil, "git", "rev-parse", remote)
 		if err != nil {
 			return "", false, err
 		}
 		if strings.TrimSpace(string(head)) != target.Head {
 			return "", false, errors.New("upgrade branch no longer matches the expected head")
 		}
+		ref = target.Head
 		if err := checkRecompilePaths(ctx, base+"..."+ref); err != nil {
 			return "", false, err
 		}
 	}
-	versions, err := orchestration.CompilerVersions(ctx, ref, orchestration.RunGit)
+	current, err := checkRecompileBaseline(ctx, base, ref, version)
 	if err != nil {
-		return "", false, fmt.Errorf("read compiled workflow versions: %w", err)
+		return "", false, err
 	}
-	var artifact, cache string
-	if len(versions) == 1 && versions[0] == version {
-		head, err := runPreparationCommand(ctx, nil, "git", "rev-parse", ref)
-		if err != nil {
-			return "", false, err
-		}
+	candidate := recompileCandidate{base: base, ref: ref, version: version}
+	if current.version == version {
 		state, err := os.MkdirTemp("", "gh-aw-prepare-")
 		if err != nil {
 			return "", false, fmt.Errorf("create compiler preparation scratch directory: %w", err)
 		}
 		defer os.RemoveAll(state)
-		cache = filepath.Join(state, "actions-lock.json")
-		result, err := runPreparationCommand(ctx, p.readTokenEnv(), p.binary, "actions", "compiler-artifact", "--ref", strings.TrimSpace(string(head)), "--output", cache)
+		candidate.cache = filepath.Join(state, "actions-lock.json")
+		result, err := runPreparationCommand(ctx, p.readTokenEnv(), p.binary, "actions", "compiler-artifact", "--ref", ref, "--output", candidate.cache)
 		if err != nil {
 			return "", false, err
 		}
-		artifact = strings.TrimSpace(string(result))
-		if artifact == "" {
-			fmt.Fprintf(p.log, "Compiler %s and download-artifact are current; no regeneration or PR mutation.\n", version)
+		candidate.artifact = strings.TrimSpace(string(result))
+		if candidate.artifact == "" {
+			fmt.Fprintf(p.log, "Compiler %s and download-artifact are current; no regeneration or PR mutation. Copilot uses %s@%s with version %s.\n", version, copilotSetupAction, current.sha, version)
 			return "", false, nil
 		}
 	}
-	if err := p.checkout(ctx, repo, base, ref, target, artifact != ""); err != nil {
+	if err := p.checkout(ctx, repo, base, ref, target, candidate.artifact != ""); err != nil {
 		return "", false, err
 	}
-	if err := p.compile(ctx, ref, cache); err != nil {
+	if candidate.artifact == "" {
+		candidate.copilot, err = runPreparationCommand(ctx, nil, "git", "show", ":"+copilotSetupWorkflow)
+		if err != nil {
+			return "", false, fmt.Errorf("read Copilot setup before compilation: %w", err)
+		}
+	}
+	if err := p.compile(ctx, ref, candidate.cache); err != nil {
 		return "", false, err
 	}
-	ready, err := p.verifyCandidate(ctx, base, cache, artifact, target)
-	return artifact, ready, err
+	ready, err := p.verifyCandidate(ctx, candidate, target)
+	return candidate.artifact, ready, err
+}
+
+// Checks the base and selected proposal independently before a no-op or upgrade.
+func checkRecompileBaseline(ctx context.Context, base, ref, version string) (compilerPin, error) {
+	revisions := []string{base}
+	if ref != base {
+		revisions = append(revisions, ref)
+	}
+	var current compilerPin
+	for _, revision := range revisions {
+		pin, err := readCompilerPin(ctx, revision)
+		if err != nil {
+			return compilerPin{}, err
+		}
+		if err := verifyCopilotSetup(ctx, revision, pin); err != nil {
+			return compilerPin{}, err
+		}
+		order, err := semver.CompareStrings(version, pin.version)
+		if err != nil {
+			return compilerPin{}, fmt.Errorf("compare compiler version at %s: %w", revision, err)
+		}
+		if order < 0 {
+			return compilerPin{}, fmt.Errorf("refusing to downgrade compiler at %s from %s to %s", revision, pin.version, version)
+		}
+		current = pin
+	}
+	return current, nil
 }
 
 // Checks the owned proposal before checkout and keeps its ancestry through a compiler merge conflict.
@@ -150,14 +189,53 @@ func (p recompilePreparation) compile(ctx context.Context, ref, cache string) er
 }
 
 // Stages and checks the exact proposal content before handing it to publication.
-func (p recompilePreparation) verifyCandidate(ctx context.Context, base, cache, artifact string, target orchestration.RecompileTarget) (bool, error) {
+func (p recompilePreparation) verifyCandidate(ctx context.Context, candidate recompileCandidate, target orchestration.RecompileTarget) (bool, error) {
 	if err := p.step(ctx, nil, "make", "yamlfmt"); err != nil {
 		return false, err
 	}
 	if err := p.step(ctx, nil, "git", "add", "-A"); err != nil {
 		return false, err
 	}
-	if err := checkRecompilePaths(ctx, base+"...HEAD"); err != nil {
+	if err := checkRecompilePaths(ctx, candidate.base+"...HEAD"); err != nil {
+		return false, err
+	}
+	staged, err := runPreparationCommand(ctx, nil, "git", "write-tree")
+	if err != nil {
+		return false, err
+	}
+	tree := strings.TrimSpace(string(staged))
+	pin, err := readCompilerPin(ctx, tree)
+	if err != nil {
+		return false, err
+	}
+	if pin.version != candidate.version {
+		return false, fmt.Errorf("candidate compiler is %s, expected %s", pin.version, candidate.version)
+	}
+	if candidate.artifact != "" {
+		if _, err := runPreparationCommand(ctx, nil, "git", "diff", "--quiet", candidate.ref, tree, "--", copilotSetupWorkflow); err != nil {
+			return false, fmt.Errorf("artifact refresh changed %s relative to the selected revision: %w", copilotSetupWorkflow, err)
+		}
+	}
+	if candidate.artifact == "" {
+		copilot, err := rewriteCopilotSetup(candidate.copilot, pin)
+		if err != nil {
+			return false, fmt.Errorf("update %s to %s: %w", copilotSetupWorkflow, pin.version, err)
+		}
+		info, err := os.Lstat(copilotSetupWorkflow)
+		if err != nil {
+			return false, fmt.Errorf("inspect Copilot setup before writing: %w", err)
+		}
+		if !info.Mode().IsRegular() {
+			return false, fmt.Errorf("%s must be a regular file", copilotSetupWorkflow)
+		}
+		if err := os.WriteFile(copilotSetupWorkflow, copilot, info.Mode().Perm()); err != nil {
+			return false, fmt.Errorf("write Copilot setup: %w", err)
+		}
+		if err := p.step(ctx, nil, "git", "add", "--", copilotSetupWorkflow); err != nil {
+			return false, err
+		}
+	}
+	if err := verifyCopilotSetup(ctx, "", pin); err != nil {
 		return false, err
 	}
 	paths, err := recompileChangedPaths(ctx, "--no-renames", "--cached")
@@ -168,12 +246,12 @@ func (p recompilePreparation) verifyCandidate(ctx context.Context, base, cache, 
 		if !strings.HasPrefix(path, ".github/") {
 			return false, errors.New("upgrade changed files outside .github; refusing to publish")
 		}
-		if artifact != "" && path != compilerCache && (!strings.HasPrefix(path, ".github/workflows/") || !strings.HasSuffix(path, ".lock.yml")) {
+		if candidate.artifact != "" && path != compilerCache && (!strings.HasPrefix(path, ".github/workflows/") || !strings.HasSuffix(path, ".lock.yml")) {
 			return false, fmt.Errorf("artifact refresh changed an unrelated file: %s", path)
 		}
 	}
-	if artifact != "" {
-		if err := p.step(ctx, nil, p.binary, "actions", "compiler-artifact", "--verify-sha", artifact, "--expected-cache", cache); err != nil {
+	if candidate.artifact != "" {
+		if err := p.step(ctx, nil, p.binary, "actions", "compiler-artifact", "--verify-sha", candidate.artifact, "--expected-cache", candidate.cache); err != nil {
 			return false, err
 		}
 	}

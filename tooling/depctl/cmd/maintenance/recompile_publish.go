@@ -61,6 +61,15 @@ func completeRecompilePublisher(params orchestration.RecompileParams) (*recompil
 // Installs the chosen official compiler and sets the author in the workflow checkout.
 func (p recompilePreparation) bootstrap(ctx context.Context, version string) (string, error) {
 	env := p.readTokenEnv()
+	if version != "" {
+		raw, err := runPreparationCommand(ctx, env, "gh", "api", "repos/github/gh-aw/releases/tags/"+version, "--jq", `select(.prerelease == false and .draft == false) | .tag_name`)
+		if err != nil {
+			return "", fmt.Errorf("read compiler release %s: %w", version, err)
+		}
+		if strings.TrimSpace(string(raw)) != version {
+			return "", fmt.Errorf("compiler release %s is not stable", version)
+		}
+	}
 	if version == "" {
 		raw, err := runPreparationCommand(ctx, env, "gh", "api", "repos/github/gh-aw/releases/latest", "--jq", ".tag_name")
 		if err != nil {

@@ -22,16 +22,22 @@ import (
 
 	gh "github.com/google/go-github/v69/github"
 
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/actions"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/orchestration"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
 const (
-	compilerFixtureRepo   = "Azure/ARO-HCP"
-	compilerFixtureBranch = "upgrade-agentic-workflows-42"
-	compilerFixtureSHA    = "c35393777e5604a63721d09512263b1383301d4f"
-	compilerFixtureLock   = ".github/workflows/fixture.lock.yml"
-	compilerFixtureAgent  = ".github/agents/agentic-workflows.agent.md"
+	compilerFixtureRepo        = "Azure/ARO-HCP"
+	compilerFixtureBranch      = "upgrade-agentic-workflows-42"
+	compilerFixtureSHA         = "c35393777e5604a63721d09512263b1383301d4f"
+	compilerFixtureLock        = ".github/workflows/fixture.lock.yml"
+	compilerFixtureAgent       = ".github/agents/agentic-workflows.agent.md"
+	compilerFixtureSetupOld    = "1111111111111111111111111111111111111111"
+	compilerFixtureSetupNew    = "2222222222222222222222222222222222222222"
+	compilerFixtureArtifactOld = "3333333333333333333333333333333333333333"
+	compilerFixtureArtifactNew = "4444444444444444444444444444444444444444"
 )
 
 func TestMain(m *testing.M) {
@@ -40,13 +46,42 @@ func TestMain(m *testing.M) {
 		case "gh":
 			os.Exit(compilerFixtureGH(os.Args[1:]))
 		case "depctl-fixture":
-			if len(os.Args) < 3 || !slices.Equal(os.Args[1:3], []string{"actions", "compiler-artifact"}) {
+			if err := compilerFixtureDepctl(os.Args[1:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
 				os.Exit(2)
 			}
-			os.Exit(0) // A current artifact pin needs no update.
+			os.Exit(0)
 		}
 	}
 	os.Exit(m.Run())
+}
+
+func compilerFixtureDepctl(args []string) error {
+	if len(args) != 6 || !slices.Equal(args[:2], []string{"actions", "compiler-artifact"}) {
+		return fmt.Errorf("unexpected fixture command %v", args)
+	}
+	switch args[2] {
+	case "--ref":
+		if os.Getenv("DEPCTL_FIXTURE_ARTIFACT") != "" {
+			if err := os.WriteFile(args[5], []byte(compilerFixtureCache("v1.4.8", compilerFixtureSetupNew, compilerFixtureArtifactNew)), 0o600); err != nil {
+				return err
+			}
+			fmt.Println(compilerFixtureArtifactNew)
+		}
+		return nil
+	case "--verify-sha":
+		cache, err := os.ReadFile(args[5])
+		if err != nil {
+			return err
+		}
+		repo, err := repository.Open(".")
+		if err != nil {
+			return err
+		}
+		return actions.VerifyCompilerArtifact(context.Background(), repo, args[3], cache)
+	default:
+		return fmt.Errorf("unexpected artifact command %v", args)
+	}
 }
 
 // Serves local compiler, prompt and proposal fixtures without a real GitHub credential.
@@ -60,6 +95,8 @@ func compilerFixtureGH(args []string) int {
 		fmt.Fprintln(os.Stderr, "gh aw version v1.4.8")
 	case slices.Equal(args, []string{"api", "repos/github/gh-aw/releases/latest", "--jq", ".tag_name"}):
 		fmt.Println("v1.4.8")
+	case slices.Equal(args, []string{"api", "repos/github/gh-aw/releases/tags/v1.4.9", "--jq", `select(.prerelease == false and .draft == false) | .tag_name`}):
+		// An upstream prerelease is not returned by the stable release filter.
 	case slices.Equal(args, []string{"extension", "install", "github/gh-aw", "--pin", "v1.4.8"}):
 	case slices.Equal(args, []string{"api", "users/" + orchestration.RecompileActor, "--jq", ".id"}):
 		fmt.Println("42")
@@ -74,7 +111,19 @@ func compilerFixtureGH(args []string) int {
 				return 1
 			}
 		}
-		if err := os.WriteFile(compilerFixtureLock, []byte(compilerFixtureMetadata("v1.4.8")), 0o600); err != nil {
+		artifact := compilerFixtureArtifactOld
+		if os.Getenv("DEPCTL_FIXTURE_ARTIFACT") != "" {
+			artifact = compilerFixtureArtifactNew
+		}
+		if err := os.WriteFile(compilerCache, []byte(compilerFixtureCache("v1.4.8", compilerFixtureSetupNew, artifact)), 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		setup := compilerFixtureSetupNew
+		if os.Getenv("DEPCTL_FIXTURE_INVALID_SETUP") != "" {
+			setup = compilerFixtureSetupOld
+		}
+		if err := os.WriteFile(compilerFixtureLock, []byte(compilerFixtureWorkflow("v1.4.8", setup, artifact)), 0o600); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
@@ -106,6 +155,18 @@ func compilerFixtureMetadata(version string) string {
 	return fmt.Sprintf("# gh-aw-metadata: {\"compiler_version\":%q}\n", version)
 }
 
+func compilerFixtureWorkflow(version, setup, artifact string) string {
+	return compilerFixtureMetadata(version) + fmt.Sprintf("jobs:\n  fixture:\n    steps:\n    - uses: %s@%s # %s\n    - uses: actions/download-artifact@%s\n", compilerSetup, setup, version, artifact)
+}
+
+func compilerFixtureCache(version, setup, artifact string) string {
+	return fmt.Sprintf(`{"entries":{%q:{"repo":%q,"version":%q,"sha":%q},"actions/download-artifact@v8.0.2":{"repo":"actions/download-artifact","version":"v8.0.2","sha":%q}}}`+"\n", compilerSetup+"@"+version, compilerSetup, version, setup, artifact)
+}
+
+func compilerFixtureCopilot(version, setup string) string {
+	return fmt.Sprintf("# Preserve this workflow as written.\njobs:\n  copilot-setup-steps:\n    steps:\n    - uses: actions/checkout@%s\n    - name: Install gh-aw\n      uses: %s@%s # %s\n      with:\n        version: %s\n        example: unchanged\n", compilerFixtureSHA, copilotSetupAction, setup, version, version)
+}
+
 func compilerFixtureGit(t *testing.T, args ...string) string {
 	t.Helper()
 	out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput()
@@ -133,7 +194,13 @@ func compilerFixtureRepoInit(t *testing.T, version string) string {
 	compilerFixtureGit(t, "init", "--quiet", "--initial-branch=main")
 	compilerFixtureGit(t, "config", "user.name", "Fixture")
 	compilerFixtureGit(t, "config", "user.email", "fixture@example.invalid")
-	compilerFixtureWrite(t, compilerFixtureLock, compilerFixtureMetadata(version))
+	setup := compilerFixtureSetupOld
+	if version == "v1.4.8" {
+		setup = compilerFixtureSetupNew
+	}
+	compilerFixtureWrite(t, compilerFixtureLock, compilerFixtureWorkflow(version, setup, compilerFixtureArtifactOld))
+	compilerFixtureWrite(t, compilerCache, compilerFixtureCache(version, setup, compilerFixtureArtifactOld))
+	compilerFixtureWrite(t, copilotSetupWorkflow, compilerFixtureCopilot(version, setup))
 	compilerFixtureWrite(t, compilerFixtureAgent, "https://"+promptRoot+"refs/heads/main/.github/aw/example.md\n")
 	compilerFixtureWrite(t, "Makefile", "yamlfmt verify-yamlfmt:\n\t@true\n")
 	compilerFixtureWrite(t, "config/Makefile", "detect-change:\n\t@true\n")
@@ -186,7 +253,8 @@ func TestRecompilePreparationCommitsOnlyUpgrade(t *testing.T) {
 	for _, tc := range []struct{ version, branch string }{{"v1.4.8", "main"}, {"v1.4.7", compilerFixtureBranch}} {
 		t.Run(tc.version, func(t *testing.T) {
 			compilerFixtureRepoInit(t, tc.version)
-			p := recompilePreparation{binary: binary, log: io.Discard}
+			var log bytes.Buffer
+			p := recompilePreparation{binary: binary, log: &log}
 			version, err := p.bootstrap(t.Context(), "")
 			if err != nil {
 				t.Fatalf("bootstrap compiler: %v", err)
@@ -199,9 +267,12 @@ func TestRecompilePreparationCommitsOnlyUpgrade(t *testing.T) {
 				t.Fatalf("checkout branch = %q, want %q", got, tc.branch)
 			}
 			if !ready {
+				if !strings.Contains(log.String(), copilotSetupAction+"@"+compilerFixtureSetupNew+" with version v1.4.8") {
+					t.Fatalf("current result didn't identify the verified pair: %s", &log)
+				}
 				return
 			}
-			if got := compilerFixtureGit(t, "diff", "--name-only", "origin/main", "HEAD"); got != compilerFixtureAgent+"\n"+compilerFixtureLock {
+			if got := compilerFixtureGit(t, "diff", "--name-only", "origin/main", "HEAD"); got != compilerFixtureAgent+"\n"+compilerCache+"\n"+copilotSetupWorkflow+"\n"+compilerFixtureLock {
 				t.Fatalf("unexpected candidate paths: %s", got)
 			}
 			if got := compilerFixtureGit(t, "show", "HEAD:"+compilerFixtureAgent); !strings.Contains(got, promptRoot+compilerFixtureSHA+"/") {
@@ -210,7 +281,138 @@ func TestRecompilePreparationCommitsOnlyUpgrade(t *testing.T) {
 			if got := compilerFixtureGit(t, "show", "-s", "--format=%an <%ae>", "HEAD"); got != "aro-hcp-robot[bot] <42+aro-hcp-robot[bot]@users.noreply.github.com>" {
 				t.Fatalf("candidate author = %q", got)
 			}
+			got, err := os.ReadFile(copilotSetupWorkflow)
+			if err != nil || string(got) != compilerFixtureCopilot(version, compilerFixtureSetupNew) {
+				t.Fatalf("candidate didn't update only the Copilot pair: %v\n%s", err, got)
+			}
+			head := compilerFixtureGit(t, "rev-parse", "HEAD")
+			log.Reset()
+			if _, ready, err := p.run(t.Context(), compilerFixtureRepo, head, orchestration.RecompileTarget{Branch: "unused"}, version); err != nil || ready {
+				t.Fatalf("second run emitted another candidate: ready=%t, err=%v\n%s", ready, err, &log)
+			}
 		})
+	}
+}
+
+func TestRecompileArtifactLeavesCopilotUnchanged(t *testing.T) {
+	binary := compilerFixtureCLI(t)
+	t.Setenv("DEPCTL_FIXTURE_ARTIFACT", "1")
+	t.Setenv("DEPCTL_FIXTURE_PRS", "[]")
+	base := compilerFixtureRepoInit(t, "v1.4.8")
+	remote := filepath.Join(t.TempDir(), "origin.git")
+	compilerFixtureGit(t, "init", "--bare", "--quiet", remote)
+	compilerFixtureGit(t, "remote", "add", "origin", remote)
+	compilerFixtureGit(t, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+	var out bytes.Buffer
+	options := recompileTargetOptions{
+		validatedRecompileTargetOptions: validatedRecompileTargetOptions{
+			params:  orchestration.RecompileParams{Repository: compilerFixtureRepo, Base: "main", RunID: 42},
+			version: "v1.4.8",
+		},
+		source:  orchestration.ProposalCLI{Repository: compilerFixtureRepo, Run: orchestration.RunGH},
+		prepare: recompilePreparation{binary: binary, log: io.Discard}, out: &out,
+	}
+	if err := options.Run(t.Context()); err != nil || out.String() != "0 "+compilerFixtureBranch+" - "+compilerFixtureArtifactNew+"\n" {
+		t.Fatalf("local artifact candidate: %q, %v", &out, err)
+	}
+	if diff := compilerFixtureGit(t, "diff", "--name-only", base, "HEAD"); diff != compilerCache+"\n"+compilerFixtureLock {
+		t.Fatalf("artifact-only candidate changed unexpected files: %s", diff)
+	}
+	copilot, err := os.ReadFile(copilotSetupWorkflow)
+	if err != nil || string(copilot) != compilerFixtureCopilot("v1.4.8", compilerFixtureSetupNew) {
+		t.Fatalf("artifact refresh changed Copilot bytes: %v\n%s", err, copilot)
+	}
+	if got := compilerFixtureGit(t, "ls-remote", "--heads", "origin"); got != base+"\trefs/heads/main" {
+		t.Fatalf("preparation without --publish changed remote refs: %s", got)
+	}
+}
+
+func TestRecompileRefusesInconsistentCompilerPins(t *testing.T) {
+	binary := compilerFixtureCLI(t)
+	for _, tc := range []struct {
+		name, start, wantError string
+		setup                  func(t *testing.T) string
+	}{
+		{name: "reused proposal has stale Copilot pair", start: "v1.4.7", wantError: copilotSetupWorkflow + " at ", setup: func(t *testing.T) string {
+			remote := filepath.Join(t.TempDir(), "origin.git")
+			compilerFixtureGit(t, "init", "--bare", "--quiet", remote)
+			compilerFixtureGit(t, "remote", "add", "origin", remote)
+			compilerFixtureGit(t, "switch", "-qc", "existing")
+			compilerFixtureWrite(t, compilerFixtureLock, compilerFixtureWorkflow("v1.4.8", compilerFixtureSetupNew, compilerFixtureArtifactOld))
+			compilerFixtureWrite(t, compilerCache, compilerFixtureCache("v1.4.8", compilerFixtureSetupNew, compilerFixtureArtifactOld))
+			compilerFixtureGit(t, "commit", "-qam", "Stale Copilot pair")
+			head := compilerFixtureGit(t, "rev-parse", "HEAD")
+			compilerFixtureGit(t, "push", "--quiet", "origin", "HEAD:refs/heads/"+compilerFixtureBranch)
+			compilerFixtureGit(t, "switch", "-q", "main")
+			return head
+		}},
+		{name: "mixed compiler releases", start: "v1.4.7", wantError: "mixed compiler versions", setup: func(t *testing.T) string {
+			compilerFixtureWrite(t, ".github/workflows/other.lock.yml", compilerFixtureWorkflow("v1.4.8", compilerFixtureSetupNew, compilerFixtureArtifactOld))
+			compilerFixtureGit(t, "add", ".github/workflows/other.lock.yml")
+			compilerFixtureGit(t, "commit", "-qm", "Mixed releases")
+			return ""
+		}},
+		{name: "downgrade", start: "v1.4.9", wantError: "refusing to downgrade"},
+		{name: "compiler emits a different setup pin", start: "v1.4.7", wantError: compilerSetup + "@" + compilerFixtureSetupNew, setup: func(t *testing.T) string {
+			t.Setenv("DEPCTL_FIXTURE_INVALID_SETUP", "1")
+			return ""
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			compilerFixtureRepoInit(t, tc.start)
+			var target orchestration.RecompileTarget
+			target.Branch = compilerFixtureBranch
+			if tc.setup != nil {
+				target.Head = tc.setup(t)
+			}
+			if target.Head != "" {
+				target.Existing, target.Number = true, 7184
+			}
+			base := compilerFixtureGit(t, "rev-parse", "HEAD")
+			var log, out bytes.Buffer
+			p := recompilePreparation{binary: binary, log: &log}
+			var err error
+			if target.Existing {
+				params := orchestration.RecompileParams{Repository: compilerFixtureRepo, Base: "main", RunID: 42}
+				t.Setenv("DEPCTL_FIXTURE_PRS", `[{"number":7184,"headRefName":"`+target.Branch+`","author":{"login":"app/aro-hcp-robot"}}]`)
+				t.Setenv("DEPCTL_FIXTURE_PR", fmt.Sprintf(`{"state":"open","title":%q,"user":{"login":%q},"base":{"ref":"main"},"head":{"ref":%q,"sha":%q,"repo":{"full_name":%q}}}`, orchestration.RecompileTitle, orchestration.RecompileActor, target.Branch, target.Head, compilerFixtureRepo))
+				options := recompileTargetOptions{
+					validatedRecompileTargetOptions: validatedRecompileTargetOptions{params: params, publish: true},
+					source:                          orchestration.ProposalCLI{Repository: compilerFixtureRepo, Run: orchestration.RunGH},
+					prepare:                         p, out: &out,
+					publisher: &recompilePublisher{params: params, push: func(context.Context, string, string, string, string, bool) error {
+						t.Fatal("invalid proposal reached push")
+						return nil
+					}},
+				}
+				err = options.Run(t.Context())
+			} else {
+				_, ready, prepErr := p.run(t.Context(), compilerFixtureRepo, base, target, "v1.4.8")
+				if ready {
+					t.Fatal("invalid candidate is ready for publication")
+				}
+				err = prepErr
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) || out.Len() != 0 || strings.Contains(log.String(), "are current") {
+				t.Fatalf("output=%q, err=%v, log=%s; expected %q without a current result", &out, err, &log, tc.wantError)
+			}
+			if head := compilerFixtureGit(t, "rev-parse", "HEAD"); head != base {
+				t.Fatalf("invalid candidate created a commit: %s", head)
+			}
+			if target.Existing {
+				if got := compilerFixtureGit(t, "ls-remote", "--heads", "origin"); got != target.Head+"\trefs/heads/"+target.Branch {
+					t.Fatalf("invalid reused candidate changed the remote: %s", got)
+				}
+			}
+		})
+	}
+}
+
+func TestRecompileRejectsExplicitPrerelease(t *testing.T) {
+	compilerFixtureCLI(t)
+	p := recompilePreparation{log: io.Discard}
+	if _, err := p.bootstrap(t.Context(), "v1.4.9"); err == nil || !strings.Contains(err.Error(), "release v1.4.9 is not stable") {
+		t.Fatalf("explicit prerelease must be rejected before installing: %v", err)
 	}
 }
 
