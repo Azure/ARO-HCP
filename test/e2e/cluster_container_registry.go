@@ -66,7 +66,6 @@ const (
 	acrPullTestImageTag   = acrPullTestImageName + ":latest"
 
 	acrPullImagePullTimeout       = 2 * time.Minute  // observed ~15s (3 runs), 8x safety
-	acrPullGetAdminConfigTimeout  = 2 * time.Minute  // observed ~1m, 2x safety
 	acrPullNodePoolScalingTimeout = 5 * time.Minute  // observed <1m, 5x safety
 	day2ConfigPatchTimeout        = 5 * time.Minute  // observed ~20-71s (3 runs), 4x safety
 	day2RolloutTimeout            = 15 * time.Minute // observed ~8.5-10m (3 runs), 1.5x safety
@@ -653,7 +652,7 @@ var _ = Describe("Customer", func() {
 				tc.Get20261001ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(),
 				*resourceGroup.Name,
 				customerClusterName,
-				acrPullGetAdminConfigTimeout,
+				framework.GetAdminRESTConfigTimeout,
 			)
 			Expect(err).NotTo(HaveOccurred(), "failed to get admin REST config")
 
@@ -679,7 +678,7 @@ var _ = Describe("Customer", func() {
 				}
 				nodePoolVersion = clusterVersion.Status.Desired.Version
 				return nil
-			}).WithContext(ctx).WithTimeout(acrPullGetAdminConfigTimeout).WithPolling(5*time.Second).Should(Succeed(),
+			}).WithContext(ctx).WithTimeout(framework.GetAdminRESTConfigTimeout).WithPolling(5*time.Second).Should(Succeed(),
 				"failed to retrieve ClusterVersion desired version")
 
 			By("creating a node pool")
