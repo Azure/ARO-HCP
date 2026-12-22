@@ -114,7 +114,7 @@ func TestNativePublicationPrimaryNPMGraph(t *testing.T) {
 				delete(documents, test.manifest)
 			}
 			pull := &github.PullRequest{Number: github.Ptr(1), Head: &github.PullRequestBranch{SHA: github.Ptr(strings.Repeat("a", 40))}}
-			row, err := publisher.nativePublicationGroupIntent(context.Background(), pull, "npm", append(primary, locks...), documents)
+			row, err := publisher.nativePublicationGroupIntent(context.Background(), pull, "npm", append(primary, locks...), documents, false)
 			if test.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), test.wantError) {
 					t.Fatalf("npm error = %v, want %q", err, test.wantError)
@@ -205,7 +205,7 @@ func TestNativePublicationLockOnlyIntent(t *testing.T) {
 			}
 			publisher := &NativePublisher{}
 			pull := &github.PullRequest{Number: github.Ptr(1), Head: &github.PullRequestBranch{SHA: github.Ptr(strings.Repeat("a", 40))}}
-			row, err := publisher.nativePublicationGroupIntent(context.Background(), pull, "npm", intents, nil)
+			row, err := publisher.nativePublicationGroupIntent(context.Background(), pull, "npm", intents, nil, false)
 			if test.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), test.wantError) {
 					t.Fatalf("lock-only intent error = %v, want %q", err, test.wantError)

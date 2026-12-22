@@ -5,7 +5,9 @@ package dependabot
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -229,6 +231,167 @@ func (f *nativeReconcileFixture) mergedReplacement() {
 		f.set("contents/backend/go.mod?ref="+ref, covered)
 	}
 	f.tree(directory, nativeReconcileTreeEntry("go.mod", "blob", "100644", nativeInventoryTestSHA(201)))
+}
+
+const staleActionFamily = "goreleaser/goreleaser-action"
+const staleActionFile = ".github/workflows/release.yml"
+
+// StaleActionWorkflow renders an inline comment that may differ from the release proved by the pin.
+func staleActionWorkflow(pin, comment string) string {
+	return "    - uses: " + staleActionFamily + "@" + pin + " # " + comment + "\n"
+}
+
+// StaleActionTags supplies the old release, the intended target, and a newer same-major release.
+func (f *nativeReconcileFixture) staleActionTags(targetVersion, targetSHA string) {
+	tag := func(version, sha string) map[string]any {
+		return map[string]any{"name": version, "commit": map[string]any{"sha": sha}}
+	}
+	f.set("/repos/"+staleActionFamily+"/tags", []any{
+		tag("v6.4.0", nativeInventoryTestSHA(106)), tag(targetVersion, targetSHA), tag("v7.3.0", nativeInventoryTestSHA(108)),
+	})
+}
+
+// StaleActionReplacement models a native pin bump with a stale comment and a later same-major bump on main.
+func (f *nativeReconcileFixture) staleActionReplacement(group string, merged bool, mapped nativePublicationSource) {
+	f.sources = []any{}
+	f.addPull(1, nativePublicationBot, "dependabot/actions", "Bump goreleaser/goreleaser-action", "", staleActionFile, false)
+	main, sourceBase, replacement, merge := nativeInventoryTestSHA(0), nativeInventoryTestSHA(102), nativeInventoryTestSHA(100), nativeInventoryTestSHA(101)
+	head, old, intended, newer := nativeInventoryTestSHA(1), nativeInventoryTestSHA(106), nativeInventoryTestSHA(107), nativeInventoryTestSHA(108)
+	f.set("compare/"+main+"..."+head, map[string]any{"merge_base_commit": map[string]any{"sha": sourceBase}})
+	f.set("contents/"+staleActionFile+"?ref="+sourceBase, nativePublicationFixtureBlob(staleActionWorkflow(old, "v6.4.0")))
+	f.set("contents/"+staleActionFile+"?ref="+head, nativePublicationFixtureBlob(staleActionWorkflow(intended, "v6.4.0")))
+	f.staleActionTags("v7.2.3", intended)
+	if group == "" {
+		return
+	}
+	pull := f.addReplacementForGroup(100, merged, group, mapped)
+	pull["merge_commit_sha"] = merge
+	f.set("compare/"+merge+"..."+main, map[string]any{"status": "ahead", "merge_base_commit": map[string]any{"sha": merge}})
+	githubTree, workflowsTree := nativeInventoryTestSHA(200), nativeInventoryTestSHA(201)
+	for _, ref := range []string{main, merge, replacement} {
+		f.tree(ref, nativeReconcileTreeEntry(".github", "tree", "040000", githubTree))
+		content := staleActionWorkflow(intended, "v7.2.3")
+		if ref == main {
+			content = staleActionWorkflow(newer, "v7.3.0")
+		}
+		f.set("contents/"+staleActionFile+"?ref="+ref, nativePublicationFixtureBlob(content))
+	}
+	f.tree(githubTree, nativeReconcileTreeEntry("workflows", "tree", "040000", workflowsTree))
+	f.tree(workflowsTree, nativeReconcileTreeEntry("release.yml", "blob", "100644", nativeInventoryTestSHA(202)))
+}
+
+// TestNativeStaleActionCleanup checks discovery and authorization independently against the same immutable evidence.
+func TestNativeStaleActionCleanup(t *testing.T) {
+	ctx := context.Background()
+	head := nativeInventoryTestSHA(1)
+	exact := nativePublicationSource{Number: 1, HeadSHA: head}
+	group := fmt.Sprintf("%x", sha256.Sum256([]byte("actions:"+staleActionFamily)))[:24]
+	closeBody := "<!-- " + nativePublicationMarker + "close:" + head + ":100 -->\nCovered by merged replacement https://github.com/" + nativeInventoryTestRepository + "/pull/100.\n\n/close"
+	tests := []struct {
+		name, group       string
+		mapped            nativePublicationSource
+		open              bool
+		discovered, close bool
+		change            func(*nativeReconcileFixture)
+	}{
+		{name: "exact mapping and newer pin on main", group: group, mapped: exact, discovered: true, close: true},
+		{name: "wrong source number", group: group, mapped: nativePublicationSource{Number: 2, HeadSHA: head}},
+		{name: "source head changed since merge", group: group, mapped: nativePublicationSource{Number: 1, HeadSHA: nativeInventoryTestSHA(8)}},
+		{name: "replacement group does not match", group: strings.Repeat("a", 24), mapped: exact},
+		{name: "open replacement is not cleanup authority", group: group, mapped: exact, open: true},
+		{name: "unknown target", group: group, mapped: exact, change: func(f *nativeReconcileFixture) {
+			f.staleActionTags("v7.2.3", nativeInventoryTestSHA(109))
+		}},
+		{name: "prerelease only target", group: group, mapped: exact, change: func(f *nativeReconcileFixture) {
+			f.staleActionTags("v7.2.3-rc.1", nativeInventoryTestSHA(107))
+		}},
+		{name: "non-pin workflow edit", group: group, mapped: exact, change: func(f *nativeReconcileFixture) {
+			f.set("contents/"+staleActionFile+"?ref="+head, nativePublicationFixtureBlob(staleActionWorkflow(nativeInventoryTestSHA(107), "v6.4.0")+"    - run: make release\n"))
+		}},
+		{name: "replacement head lacks consumer", group: group, mapped: exact, discovered: true, change: func(f *nativeReconcileFixture) {
+			f.tree(nativeInventoryTestSHA(100))
+		}},
+		{name: "merge lacks consumer", group: group, mapped: exact, discovered: true, change: func(f *nativeReconcileFixture) {
+			f.tree(nativeInventoryTestSHA(101))
+		}},
+		{name: "merge is not an ancestor of main", group: group, mapped: exact, discovered: true, change: func(f *nativeReconcileFixture) {
+			f.set("compare/"+nativeInventoryTestSHA(101)+"..."+nativeInventoryTestSHA(0), map[string]any{"status": "diverged", "merge_base_commit": map[string]any{"sha": nativeInventoryTestSHA(102)}})
+		}},
+		{name: "coverage reverted on main", group: group, mapped: exact, discovered: true, change: func(f *nativeReconcileFixture) {
+			f.set("contents/"+staleActionFile+"?ref="+nativeInventoryTestSHA(0), nativePublicationFixtureBlob(staleActionWorkflow(nativeInventoryTestSHA(106), "v6.4.0")))
+		}},
+		{name: "human hold blocks cleanup", group: group, mapped: exact, change: func(f *nativeReconcileFixture) {
+			f.hold(1)
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			f := &nativeReconcileFixture{nativeInventoryTestFixture: newNativeInventoryTestFixture(t)}
+			f.staleActionReplacement(test.group, !test.open, test.mapped)
+			if test.change != nil {
+				test.change(f)
+			}
+			inventory, err := f.nativeInventoryTestFixture.publisher().Inventory(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			groups := inventory["groups"].([]*nativeInventoryGroupRecord)
+			if len(groups) != 1 {
+				t.Fatalf("inventory groups = %v, want one", groups)
+			}
+			decision := groups[0].NextAction
+			if test.discovered {
+				if decision.Action != "close_superseded" || decision.ReplacementPR != 100 || !reflect.DeepEqual(decision.SourcePRs, []nativePublicationSource{exact}) {
+					t.Fatalf("inventory did not select the exact closure: %+v", decision)
+				}
+			} else if decision.Action != "blocked" {
+				t.Fatalf("inventory must block unmapped or unsafe source: %+v", decision)
+			}
+			result, err := f.publisher().Reconcile(ctx, &NativeActionRequest{number: 1, head: head, action: "close-superseded", replacement: 100})
+			if test.close {
+				if err != nil || !reflect.DeepEqual(result, expectedResult(1, "close-superseded")) || !reflect.DeepEqual(f.writes, []string{closeBody}) || !reflect.DeepEqual(f.closes, []string{"1"}) {
+					t.Fatalf("expected one exact closure, got %v, error %v, writes %v, closes %v", result, err, f.writes, f.closes)
+				}
+				return
+			}
+			var rejection *policy.EvidenceRejection
+			if !errors.As(err, &rejection) || len(f.writes) != 0 || len(f.closes) != 0 {
+				t.Fatalf("expected policy rejection before any writes, got %v, error %v, writes %v, closes %v", result, err, f.writes, f.closes)
+			}
+		})
+	}
+}
+
+// TestNativeStaleActionCannotPublishOrRecover verifies cleanup evidence cannot authorize other operations.
+func TestNativeStaleActionCannotPublishOrRecover(t *testing.T) {
+	ctx := context.Background()
+	head := nativeInventoryTestSHA(1)
+	exact := nativePublicationSource{Number: 1, HeadSHA: head}
+	group := fmt.Sprintf("%x", sha256.Sum256([]byte("actions:"+staleActionFamily)))[:24]
+	for _, action := range []string{"admit", "recover-retry", "release-hold", "publish"} {
+		t.Run(action, func(t *testing.T) {
+			f := &nativeReconcileFixture{nativeInventoryTestFixture: newNativeInventoryTestFixture(t)}
+			f.staleActionReplacement(group, true, exact)
+			f.statuses(1, "success", "failure")
+			p := f.publisher()
+			var result map[string]any
+			var err error
+			if action == "publish" {
+				request := nativePublicationTestRequest()
+				request.ExpectedBaseSHA = nativeInventoryTestSHA(0)
+				request.SourcePRs = []nativePublicationSource{exact}
+				request.Patch = fmt.Sprintf("diff --git a/%[1]s b/%[1]s\n--- a/%[1]s\n+++ b/%[1]s\n@@ -1 +1 @@\n-%s+%s", staleActionFile,
+					staleActionWorkflow(nativeInventoryTestSHA(108), "v7.3.0"), staleActionWorkflow(nativeInventoryTestSHA(109), "v7.3.1"))
+				result, err = p.Publish(ctx, NativePublishOptions{Root: t.TempDir(), Request: &NativePublicationRequest{request: request}})
+			} else {
+				result, err = p.Reconcile(ctx, &NativeActionRequest{number: 1, head: head, action: action, evidence: nativeReconcileEvidence})
+			}
+			var rejection *policy.EvidenceRejection
+			if !errors.As(err, &rejection) || result != nil || len(f.writes) != 0 || len(f.closes) != 0 {
+				t.Fatalf("expected %s policy rejection without mutations, got %v, error %v, writes %v, closes %v", action, result, err, f.writes, f.closes)
+			}
+		})
+	}
 }
 
 // NativeReconcileOutput writes the machine envelope and reads it through the production validator.

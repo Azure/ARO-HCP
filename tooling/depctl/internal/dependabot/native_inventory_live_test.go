@@ -112,9 +112,14 @@ func (f *nativeInventoryTestFixture) addGoSource(number int, file, target string
 	f.set("contents/"+file+"?ref="+nativeInventoryTestSHA(number), nativePublicationFixtureBlob(fmt.Sprintf(manifest, target)))
 }
 
-// AddReplacement constructs the verified group branch and ownership marker without publishing it.
+// AddReplacement constructs the default Go replacement for the fixture's source family.
 func (f *nativeInventoryTestFixture) addReplacement(number int, merged bool, identities ...nativePublicationSource) map[string]any {
 	group := fmt.Sprintf("%x", sha256.Sum256([]byte("go:example.com/library")))[:24]
+	return f.addReplacementForGroup(number, merged, group, identities...)
+}
+
+// AddReplacementForGroup constructs the verified group branch and marker without publishing it.
+func (f *nativeInventoryTestFixture) addReplacementForGroup(number int, merged bool, group string, identities ...nativePublicationSource) map[string]any {
 	marker, err := nativeEncodePublicationMarker(group, identities)
 	if err != nil {
 		f.t.Fatal(err)

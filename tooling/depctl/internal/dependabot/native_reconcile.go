@@ -186,7 +186,7 @@ func (p *NativePublisher) nativeActionComment(ctx context.Context, request *Nati
 		}
 	}
 	if author == nativePublicationBot {
-		intent, err = p.nativePublicationSourceIntent(ctx, snapshot)
+		intent, err = p.nativePublicationSourceIntent(ctx, snapshot, request.action == "close-superseded")
 		if err != nil {
 			return "", "", fmt.Errorf("derive native source intent: %w", err)
 		}
