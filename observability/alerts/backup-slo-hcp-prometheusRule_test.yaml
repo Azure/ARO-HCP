@@ -1248,6 +1248,27 @@ tests:
         description: "At least one non-deleting HostedCluster namespace on management cluster mgmt-sched-miss has been present for over 1h without either all three production Velero Schedules (6-hourly, daily, weekly) or a testing cadence (*-10min). Check BackupSchedule / kube-applier delivery and veleroSchedule_* KSM routing to the HCP workspace. One alert fires per management cluster - use kubectl get schedules -n velero and the HCP Backup SLO dashboard to identify which HostedCluster(s). Paused schedules still count as present; freshness-while-paused is ARO-30332."
         runbook_url: "https://aka.ms/arohcp-runbook-backup"
         correlationId: "userJourneyBackupSchedulesInsufficient/mgmt-sched-miss"
+# Zero schedule/HCP-backup metrics on an aged live HC → fires (fail-closed inventory).
+- interval: 1m
+  name: schedules_insufficient_zero_export_fires
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-sched-zero", namespace="ns-orphan"}'
+    values: "0+0x180"
+  alert_rule_test:
+  - eval_time: 2h
+    alertname: userJourneyBackupSchedulesInsufficient
+    exp_alerts:
+    - exp_labels:
+        alertname: userJourneyBackupSchedulesInsufficient
+        cluster: mgmt-sched-zero
+        component: slo
+        severity: "3"
+        slo: backup-availability
+      exp_annotations:
+        summary: "at least one HostedCluster is missing a required backup schedule on mgmt-sched-zero"
+        description: "At least one non-deleting HostedCluster namespace on management cluster mgmt-sched-zero has been present for over 1h without either all three production Velero Schedules (6-hourly, daily, weekly) or a testing cadence (*-10min). Check BackupSchedule / kube-applier delivery and veleroSchedule_* KSM routing to the HCP workspace. One alert fires per management cluster - use kubectl get schedules -n velero and the HCP Backup SLO dashboard to identify which HostedCluster(s). Paused schedules still count as present; freshness-while-paused is ARO-30332."
+        runbook_url: "https://aka.ms/arohcp-runbook-backup"
+        correlationId: "userJourneyBackupSchedulesInsufficient/mgmt-sched-zero"
 # Testing cadence (*-10min) alone is sufficient (personal-dev / hack clusters).
 - interval: 1m
   name: schedules_insufficient_testing_10min_healthy
@@ -1260,14 +1281,14 @@ tests:
   - eval_time: 2h
     alertname: userJourneyBackupSchedulesInsufficient
     exp_alerts: []
-# Brand-new HC (only ~30m of deletion-gauge history in a 3h window) → grace
-# holds past the offset-1h + for-1h boundary (fires at ~2h for a HC born at t=0).
+# HC present from ~1h30m through 3h (~90m history): offset 1h + for 1h still
+# hold at eval 3h (expr only becomes continuously true after offset passes at
+# ~2h30m). Dropping offset 1h would fire by 2h30m and fail this assertion.
 - interval: 1m
   name: schedules_insufficient_new_hc_grace
   input_series:
-  # Present only for the last 30m of a 3h window (underscore = absent earlier).
   - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-sched-new", namespace="ns-new"}'
-    values: "_x150 0+0x30"
+    values: "_x90 0+0x90"
   alert_rule_test:
   - eval_time: 3h
     alertname: userJourneyBackupSchedulesInsufficient
