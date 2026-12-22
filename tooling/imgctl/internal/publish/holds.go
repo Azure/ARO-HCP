@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 
 	gh "github.com/google/go-github/v69/github"
 
@@ -68,6 +69,7 @@ func newHoldReleaser(repository, token, actor string) (HoldReleaser, error) {
 		},
 		BudgetNamespace: "image-updater",
 		RequiredChecks:  []string{pipelineGate},
+		HoldRetryAfter:  10 * time.Minute,
 	}
 	releaser, err := prow.New(bound, config)
 	if err != nil {
@@ -113,20 +115,22 @@ func (o *Options) recoverHeld(ctx context.Context, prior *githublib.PullRequest,
 		fmt.Fprintf(o.log, "publish: %s hold recovery deferred: %v\n", o.input.Branch, err)
 		return keep
 	}
-	if !state.HoldsCurrentHead {
-		o.releaseHold(ctx, guard, prior, true)
-		return keep
-	}
 	if newCandidate && !state.Reviewed && !slices.Contains(prior.Labels, "lgtm") {
 		reviewed, err := guard.HasHumanReview(ctx, prior.Number)
 		if err != nil {
 			fmt.Fprintf(o.log, "publish: cannot verify human reviews on %s: %v\n", o.input.Branch, err)
-			return keep
+			if state.HoldsCurrentHead {
+				return keep
+			}
 		}
-		if !reviewed {
+		if err == nil && !reviewed {
 			fmt.Fprintf(o.log, "publish: refreshing %s after retry exhaustion\n", o.input.Branch)
 			return decision{}
 		}
+	}
+	if !state.HoldsCurrentHead {
+		o.releaseHold(ctx, guard, prior, true)
+		return keep
 	}
 	ci, err := guard.RequiredCI(ctx, *prior)
 	if err != nil {

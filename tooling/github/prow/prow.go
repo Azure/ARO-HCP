@@ -23,10 +23,12 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	github "github.com/Azure/ARO-HCP/tooling/github"
+	"github.com/Azure/ARO-HCP/tooling/github/eligibility"
 )
 
 // Source supplies complete action evidence, narrow observation reads and guarded
@@ -62,6 +64,9 @@ type Config struct {
 	Actors          Actors
 	BudgetNamespace string
 	RequiredChecks  []string
+	// HoldRetryAfter allows a later pass to resend an unapplied stale-hold cancellation.
+	// Zero preserves one cancellation request per label event and head.
+	HoldRetryAfter time.Duration
 	// JobTriggers maps canonical Prow job names to unique trusted /test aliases.
 	// Named requests require a mapping; required-set requests do not.
 	JobTriggers map[string]string
@@ -286,10 +291,24 @@ func (c *Client) ReleaseHold(ctx context.Context, request HoldRequest) (Result, 
 	}
 	// A later application of the hold label needs its own release receipt.
 	action := fmt.Sprintf("release/%d", labelID)
+	replaySnapshot := snapshot
+	if request.SupersededOnly && c.config.HoldRetryAfter > 0 {
+		replay, last, err := c.staleHoldReplay(snapshot, labelID)
+		if err != nil {
+			return Result{}, fmt.Errorf("verify previous hold cancellation: %w: %w", ErrNotEligible, err)
+		}
+		replaySnapshot = replay
+		if last.ID != 0 {
+			if time.Since(last.Time) < c.config.HoldRetryAfter {
+				return c.noAction(request.Number, request.ExpectedHead, "hold cancellation is recent"), nil
+			}
+			action = fmt.Sprintf("%s/%d", action, last.ID)
+		}
+	}
 	if prior, found, err := c.prior(snapshot, action, request.ExpectedHead); err != nil || found {
 		return prior, err
 	}
-	pending, err := c.releaseEligible(ctx, snapshot, request)
+	pending, err := c.releaseEligible(ctx, replaySnapshot, request)
 	if err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrNotEligible, err)
 	}
@@ -318,8 +337,28 @@ func (c *Client) inspectRetryHold(snapshot github.Snapshot, expected github.Pull
 			return RetryHoldState{}, fmt.Errorf("additional merge block %s: %w", label, ErrNotEligible)
 		}
 	}
-	if _, err := c.holdLabelID(snapshot); err != nil {
+	labelID, err := c.holdLabelID(snapshot)
+	if err != nil {
 		return RetryHoldState{}, fmt.Errorf("verify retry hold label: %w: %w", ErrNotEligible, err)
+	}
+	if c.config.HoldRetryAfter > 0 {
+		replay, last, err := c.staleHoldReplay(snapshot, labelID)
+		if err != nil {
+			return RetryHoldState{}, fmt.Errorf("verify previous hold cancellation: %w: %w", ErrNotEligible, err)
+		}
+		if last.ID != 0 {
+			// Recheck actual hold provenance before recovering an unapplied cancellation.
+			holds, pending, err := c.retryHolds(replay)
+			if err != nil {
+				return RetryHoldState{}, fmt.Errorf("verify held proposal after cancellation: %w: %w", ErrNotEligible, err)
+			}
+			if pending {
+				return RetryHoldState{}, fmt.Errorf("another hold cancellation is pending: %w", ErrNotEligible)
+			}
+			if !slices.ContainsFunc(holds, func(hold eligibility.ActiveHold) bool { return hold.SHA == snapshot.Pull.HeadSHA }) {
+				snapshot = replay
+			}
+		}
 	}
 	holds, pending, err := c.retryHolds(snapshot)
 	if err != nil {

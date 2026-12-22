@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -159,6 +160,59 @@ func (c *Client) holdLabelID(snapshot github.Snapshot) (int64, error) {
 		return 0, errors.New("hold label was not applied by a trusted controller")
 	}
 	return id, nil
+}
+
+// holdCancellation identifies the most recent authenticated request for a label application.
+type holdCancellation struct {
+	ID   int64
+	Time time.Time
+}
+
+// staleHoldReplay excludes this publisher's unapplied requests for the still-active label.
+// Other requests and all hold commands remain in the replay to protect new and human holds.
+func (c *Client) staleHoldReplay(snapshot github.Snapshot, labelID int64) (github.Snapshot, holdCancellation, error) {
+	key := c.key(fmt.Sprintf("release/%d", labelID))
+	prefix := "<!-- aro-hcp-github:" + key
+	var filtered []github.Comment
+	var last holdCancellation
+	for i, comment := range snapshot.Comments {
+		before, suffix, found := strings.Cut(comment.Body, prefix)
+		if comment.Author != c.config.Actors.Writer || !found || (!strings.HasPrefix(suffix, ":") && !strings.HasPrefix(suffix, "/")) {
+			if filtered != nil {
+				filtered = append(filtered, comment)
+			}
+			continue
+		}
+		retry, headMarker, ok := strings.Cut(suffix, ":")
+		head := strings.TrimSuffix(headMarker, " -->")
+		commands := commandLine.FindAllString(comment.Body, -1)
+		if !ok || !shaPattern.MatchString(head) || !strings.HasSuffix(before, "\n\n") ||
+			prefix+suffix != github.CommentMarker(key+retry, head) || strings.Count(comment.Body, "<!-- aro-hcp-github:") != 1 ||
+			len(commands) != 1 || commands[0] != "/hold cancel" || comment.ID <= 0 || unedited(comment) != nil {
+			return github.Snapshot{}, holdCancellation{}, errors.New("invalid hold cancellation receipt")
+		}
+		if retry != "" {
+			previous, err := strconv.ParseInt(strings.TrimPrefix(retry, "/"), 10, 64)
+			if err != nil || previous <= 0 {
+				return github.Snapshot{}, holdCancellation{}, errors.New("invalid previous cancellation ID")
+			}
+		}
+		at, err := time.Parse(time.RFC3339, comment.CreatedAt)
+		if err != nil {
+			return github.Snapshot{}, holdCancellation{}, fmt.Errorf("parse cancellation time: %w", err)
+		}
+		if last.ID == 0 || at.After(last.Time) || (at.Equal(last.Time) && comment.ID > last.ID) {
+			last = holdCancellation{ID: comment.ID, Time: at}
+		}
+		if filtered == nil {
+			filtered = make([]github.Comment, 0, len(snapshot.Comments)-1)
+			filtered = append(filtered, snapshot.Comments[:i]...)
+		}
+	}
+	if filtered != nil {
+		snapshot.Comments = filtered
+	}
+	return snapshot, last, nil
 }
 
 // Replays Prow commands to identify the active retry-exhaustion holds.
