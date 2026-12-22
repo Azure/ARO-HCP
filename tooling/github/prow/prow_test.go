@@ -1561,6 +1561,77 @@ func TestStaleHoldCancellationRetries(t *testing.T) {
 	}
 }
 
+// TestRetryAfterStaleHoldCancellation checks fresh CI and hold evidence after posting cancellation.
+func TestRetryAfterStaleHoldCancellation(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		change  func(*source)
+		outcome string
+	}{
+		{name: "failed CI while Prow still shows the stale label", outcome: "requested"},
+		{name: "failed CI after removing the label", change: func(s *source) {
+			s.snapshot.Pull.Labels = nil
+		}, outcome: "requested"},
+		{name: "CI already green", change: func(s *source) {
+			s.snapshot.Statuses[0].State = "success"
+		}, outcome: "not-applicable"},
+		{name: "job queued after cancellation", change: func(s *source) {
+			s.snapshot.Statuses = append(s.snapshot.Statuses, github.Status{
+				ID: 2, Context: "ci/prow/test-unit", State: "pending", CreatedAt: stamp, Description: head,
+			})
+		}},
+		{name: "human hold added after cancellation", change: func(s *source) {
+			s.snapshot.Comments = append(s.snapshot.Comments, github.Comment{
+				ID: 300, Author: "alice", Body: "/hold", CreatedAt: stamp, UpdatedAt: stamp,
+			})
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := supersededHold()
+			policy := config()
+			policy.HoldRetryAfter = 10 * time.Minute
+			retry := heldRetryFixture().snapshot
+			s.snapshot.Pull.Author = retry.Pull.Author
+			s.snapshot.Pull.BaseRef = retry.Pull.BaseRef
+			s.snapshot.Statuses = retry.Statuses
+			c, err := prow.New(s, policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			expected := s.snapshot.Pull
+			request := holdRequest()
+			request.SupersededOnly = true
+			request.ExpectedProposal = &expected
+			release, err := c.ReleaseHold(t.Context(), request)
+			if err != nil || release.Receipt.Outcome != "requested" || s.writes != 1 || !strings.HasPrefix(s.bodies[0], "/hold cancel\n") {
+				t.Fatalf("release = %+v, %v; comments = %q", release, err, s.bodies)
+			}
+			if test.change != nil {
+				test.change(s)
+			}
+			result, err := c.RetryProposal(t.Context(), expected)
+			if test.outcome == "" {
+				if !errors.Is(err, prow.ErrNotEligible) || s.writes != 1 {
+					t.Fatalf("ineligible retry = %+v, %v; comments = %q", result, err, s.bodies)
+				}
+				return
+			}
+			if err != nil || result.Receipt.Outcome != test.outcome {
+				t.Fatalf("retry = %+v, %v; want %q", result, err, test.outcome)
+			}
+			if test.outcome == "requested" {
+				if s.writes != 2 || !strings.HasPrefix(s.bodies[1], "/retest-required\n") || result.Receipt.RequestedHead != expected.HeadSHA {
+					t.Fatalf("same-head retry = %+v; comments = %q", result, s.bodies)
+				}
+				return
+			}
+			if s.writes != 1 {
+				t.Fatalf("unexpected retry command: %q", s.bodies)
+			}
+		})
+	}
+}
+
 // TestReleaseOnlySupersededHold verifies a replacement can cancel only stale bot holds without CI.
 func TestReleaseOnlySupersededHold(t *testing.T) {
 	for _, test := range []struct {

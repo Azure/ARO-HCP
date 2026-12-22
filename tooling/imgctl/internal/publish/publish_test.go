@@ -727,7 +727,7 @@ func TestHeldProposalRecovery(t *testing.T) {
 		{name: "new digest replaces an exhausted head and clears the stale hold", state: prow.RetryHoldState{HoldsCurrentHead: true}, newRender: true, wantPush: true, wantRelease: true},
 		{name: "conflicting exhausted head is refreshed without old CI evidence", state: prow.RetryHoldState{HoldsCurrentHead: true}, conflict: true, wantPush: true, wantRelease: true},
 		{name: "failed publication does not clear the hold", state: prow.RetryHoldState{HoldsCurrentHead: true}, newRender: true, wantPush: true, publishErr: githublib.ErrIndeterminate},
-		{name: "an unchanged replacement clears its old hold without CI", wantRelease: true},
+		{name: "an unchanged head clears its stale hold and retries failed CI in the same pass", wantRelease: true, wantRetest: true},
 		{name: "an already stale hold does not delay a changed render", newRender: true, wantPush: true, wantRelease: true},
 		{name: "an already stale hold is left for a later pass if publication fails", newRender: true, wantPush: true, publishErr: githublib.ErrIndeterminate},
 		{name: "a stale hold is cleared without replacing a reviewed head", reviewed: true, newRender: true, wantRelease: true},
@@ -751,7 +751,7 @@ func TestHeldProposalRecovery(t *testing.T) {
 			if test.wantRelease {
 				guard.requiredErr = errors.New("CI evidence is not yet available")
 			}
-			if test.wantRetest {
+			if test.wantRetest && !test.wantRelease {
 				guard.err = prow.ErrNotEligible
 			}
 			options := newTestOptions(git, publisher, &bytes.Buffer{})
