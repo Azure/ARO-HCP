@@ -21,10 +21,11 @@ import (
 	"slices"
 
 	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
 )
 
 // NativeGoSiblingTargets identifies changed families and matching pins without authorizing the source for publication.
-func (p *NativePublisher) nativeGoSiblingTargets(ctx context.Context, snapshot nativePublicationSnapshot) (map[string]string, error) {
+func (p *NativePublisher) nativeGoSiblingTargets(ctx context.Context, snapshot nativePublicationSnapshot) (map[string]module.Version, error) {
 	var manifests, checksums []string
 	modules := map[string]bool{}
 	for _, file := range snapshot.files {
@@ -55,7 +56,7 @@ func (p *NativePublisher) nativeGoSiblingTargets(ctx context.Context, snapshot n
 		return nil, err
 	}
 	head := snapshot.pull.GetHead().GetSHA()
-	targets := map[string]string{}
+	targets := map[string]module.Version{}
 	for _, filename := range manifests {
 		before, err := p.nativePublicationContent(ctx, base, filename)
 		if err != nil {
@@ -78,7 +79,7 @@ func (p *NativePublisher) nativeGoSiblingTargets(ctx context.Context, snapshot n
 }
 
 // NativeGoManifestTargets records Go families and their agreed pins when other directives, except the Go minimum, match.
-func nativeGoManifestTargets(targets map[string]string, filename, before, after string) bool {
+func nativeGoManifestTargets(targets map[string]module.Version, filename, before, after string) bool {
 	left, err := modfile.Parse(filename, []byte(before), nil)
 	if err != nil {
 		return false
@@ -104,20 +105,19 @@ func nativeGoManifestTargets(targets map[string]string, filename, before, after 
 		previous := old[pkg]
 		if previous == nil || previous.Mod.Version != require.Mod.Version || previous.Indirect != require.Indirect {
 			family := nativeUpgradeFamily("go", pkg)
-			// A version identifies an exact package only for a single-module family.
-			target := ""
-			if family == pkg && previous != nil && previous.Indirect == require.Indirect {
-				target = require.Mod.Version
+			var target module.Version
+			if previous != nil && previous.Indirect == require.Indirect {
+				target = require.Mod
 			}
 			if recorded, ok := targets[family]; ok && recorded != target {
-				target = ""
+				target = module.Version{}
 			}
 			targets[family] = target
 		}
 		delete(old, pkg)
 	}
 	for pkg := range old {
-		targets[nativeUpgradeFamily("go", pkg)] = ""
+		targets[nativeUpgradeFamily("go", pkg)] = module.Version{}
 	}
 	for _, file := range [2]*modfile.File{left, right} {
 		// Filter the syntax directly so modfile does not sort or deduplicate other directives.
@@ -135,8 +135,17 @@ func nativeGoManifestTargets(targets map[string]string, filename, before, after 
 	return bytes.Equal(modfile.Format(left.Syntax), modfile.Format(right.Syntax))
 }
 
-// NativeGoSiblingCompatible accepts a disjoint family or an exact matching pin; unknown scope still blocks.
-func nativeGoSiblingCompatible(targets map[string]string, family, target string) bool {
-	version, overlaps := targets[family]
-	return len(targets) != 0 && (!overlaps || version != "" && version == target)
+// NativeGoRecordSelectedPins collects the actual module targets from a validated Go source.
+func nativeGoRecordSelectedPins(pins map[string]string, source map[string]any) {
+	for _, value := range source["intents"].([]any) {
+		intent := value.(map[string]any)
+		version, _ := intent["target"].(string)
+		pins[intent["package"].(string)] = version
+	}
+}
+
+// NativeGoSiblingCompatible accepts a disjoint family or an exact module and version match.
+func nativeGoSiblingCompatible(targets map[string]module.Version, family string, pins map[string]string) bool {
+	target, overlaps := targets[family]
+	return len(targets) != 0 && (!overlaps || target.Version != "" && pins[target.Path] == target.Version)
 }

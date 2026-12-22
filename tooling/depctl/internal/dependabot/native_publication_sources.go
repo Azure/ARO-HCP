@@ -503,13 +503,17 @@ func nativePublicationSiblingDisjoint(files []*github.CommitFile, ecosystem stri
 
 // NativePublicationSiblings requires complete evidence that omitted sources do not conflict with publication.
 func (p *NativePublisher) nativePublicationSiblings(ctx context.Context, intents []any, current []*github.PullRequest) error {
+	first := intents[0].(map[string]any)
 	selected := map[int]string{}
+	goPins := map[string]string{}
 	for _, value := range intents {
 		intent := value.(map[string]any)
 		number, _ := nativeInteger(intent["number"])
 		selected[int(number)] = intent["head_sha"].(string)
+		if first["ecosystem"] == "go" {
+			nativeGoRecordSelectedPins(goPins, intent)
+		}
 	}
-	first := intents[0].(map[string]any)
 	for _, pull := range current {
 		if expected, exists := selected[pull.GetNumber()]; exists {
 			if pull.GetHead().GetSHA() != expected {
@@ -533,7 +537,7 @@ func (p *NativePublisher) nativePublicationSiblings(ctx context.Context, intents
 				if scopeErr != nil {
 					return fmt.Errorf("PR #%d sibling scope: %w", pull.GetNumber(), scopeErr)
 				}
-				if nativeGoSiblingCompatible(targets, first["family"].(string), first["target"].(string)) {
+				if nativeGoSiblingCompatible(targets, first["family"].(string), goPins) {
 					continue
 				}
 			}

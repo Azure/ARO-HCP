@@ -25,6 +25,7 @@ import (
 	"unicode"
 
 	"github.com/google/go-github/v69/github"
+	"golang.org/x/mod/module"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/model"
@@ -70,7 +71,7 @@ type nativeInventorySourceEvidence struct {
 	number    int
 	key       nativeInventoryKey
 	files     []*github.CommitFile
-	goTargets map[string]string
+	goTargets map[string]module.Version
 	err       error
 }
 
@@ -303,8 +304,12 @@ func nativeInventoryClosureRequests(head string, comments []githublib.Comment) [
 // NativeInventoryCheckSiblings checks that omitted sources do not conflict with the selected update.
 func nativeInventoryCheckSiblings(group *nativeInventoryGroupRecord, evidence []nativeInventorySourceEvidence) error {
 	selected := make(map[int]bool, len(group.Sources))
+	goPins := map[string]string{}
 	for _, source := range group.Sources {
 		selected[source["number"].(int)] = true
+		if group.Ecosystem == "go" {
+			nativeGoRecordSelectedPins(goPins, source)
+		}
 	}
 	key := nativeInventoryKey{group: group.Group.(string), target: group.Target}
 	for _, source := range evidence {
@@ -312,7 +317,7 @@ func nativeInventoryCheckSiblings(group *nativeInventoryGroupRecord, evidence []
 			continue
 		}
 		if source.err != nil {
-			if group.Ecosystem == "go" && nativeGoSiblingCompatible(source.goTargets, group.Family, group.Target) {
+			if group.Ecosystem == "go" && nativeGoSiblingCompatible(source.goTargets, group.Family, goPins) {
 				continue
 			}
 			return fmt.Errorf("PR #%d: %w", source.number, source.err)
