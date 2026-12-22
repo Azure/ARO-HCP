@@ -392,6 +392,23 @@
                   "required": ["principalId"]
                 }
               }
+            },
+            "dashboards": {
+              "type": "object",
+              "description": "ADX dashboards deployed by the dev-ci postsubmit",
+              "properties": {
+                "ciHealth": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "Server id of the imported CI Health ADX dashboard (the id in the dashboard URL); the OpenShift Release Bot must be an editor of it",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    }
+                  },
+                  "required": ["id"]
+                }
+              }
             }
           }
         },
