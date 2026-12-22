@@ -501,7 +501,7 @@ func nativePublicationSiblingDisjoint(files []*github.CommitFile, ecosystem stri
 	return len(files) != 0
 }
 
-// NativePublicationSiblings fails closed unless every omitted source has complete proof of different intent.
+// NativePublicationSiblings requires complete evidence that omitted sources do not conflict with publication.
 func (p *NativePublisher) nativePublicationSiblings(ctx context.Context, intents []any, current []*github.PullRequest) error {
 	selected := map[int]string{}
 	for _, value := range intents {
@@ -529,11 +529,11 @@ func (p *NativePublisher) nativePublicationSiblings(ctx context.Context, intents
 		if err != nil {
 			var rejection *policy.EvidenceRejection
 			if first["ecosystem"] == "go" && errors.As(err, &rejection) {
-				families, scopeErr := p.nativeGoSiblingFamilies(ctx, snapshot)
+				targets, scopeErr := p.nativeGoSiblingTargets(ctx, snapshot)
 				if scopeErr != nil {
 					return fmt.Errorf("PR #%d sibling scope: %w", pull.GetNumber(), scopeErr)
 				}
-				if nativeGoSiblingDisjoint(families, first["family"].(string)) {
+				if nativeGoSiblingCompatible(targets, first["family"].(string), first["target"].(string)) {
 					continue
 				}
 			}

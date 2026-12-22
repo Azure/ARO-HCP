@@ -210,7 +210,10 @@ func TestNativePublicationIntegrationRejectedGoSibling(t *testing.T) {
 	}{
 		{name: "unrelated toolchain bump", goVersion: "1.27.0", requirements: "example.com/library v1.0.0\n\texample.com/other v1.1.0"},
 		{name: "unrelated mixed families", goVersion: "1.26.0", requirements: "example.com/library v1.0.0\n\texample.com/other v1.1.0\n\texample.com/third v1.1.0"},
-		{name: "actual overlap", goVersion: "1.27.0", requirements: "example.com/library v1.1.0\n\texample.com/other v1.1.0", blocked: true},
+		{name: "same pin in a toolchain bump", goVersion: "1.27.0", requirements: "example.com/library v1.1.0\n\texample.com/other v1.1.0"},
+		{name: "different pin", goVersion: "1.27.0", requirements: "example.com/library v1.2.0\n\texample.com/other v1.1.0", blocked: true},
+		{name: "same pin with changed directness", goVersion: "1.27.0", requirements: "example.com/library v1.1.0 // indirect\n\texample.com/other v1.1.0", blocked: true},
+		{name: "removed requirement", goVersion: "1.27.0", requirements: "example.com/other v1.1.0", blocked: true},
 		{name: "unknown scope", goVersion: "1.26.0", requirements: "example.com/library v1.0.0\n\texample.com/other v1.1.0", extra: "replace example.com/library => ../library\n", blocked: true},
 		{
 			name: "changed earlier replace", goVersion: "1.27.0", requirements: "example.com/other v1.1.0",
@@ -252,9 +255,18 @@ func TestNativePublicationIntegrationRejectedGoSibling(t *testing.T) {
 				return
 			}
 			if groups[0].NextAction.Action != "prepare_replacement" {
-				t.Fatalf("unrelated sibling blocked the candidate: %+v", groups[0])
+				t.Fatalf("compatible sibling blocked the candidate: %+v", groups[0])
 			}
-			f.published(request)
+			result := f.published(request)
+			got := f.remoteGit("show", result["head_sha"].(string)+":"+manifest)
+			want := moduleLine + "go 1.26.0\n\nrequire example.com/library v1.1.0"
+			if got != want {
+				t.Fatalf("replacement manifest = %q, want %q", got, want)
+			}
+			meta, err := nativePublicationMetadata(f.pulls[100]["body"].(string))
+			if err != nil || len(meta["sources"].([]any)) != 1 {
+				t.Fatalf("publication must only claim the validated source: %v, %v", meta, err)
+			}
 		})
 	}
 }
