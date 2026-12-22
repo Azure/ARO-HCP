@@ -168,13 +168,15 @@ Defaults derive from the bundle: branch `bot/image-updater-<bundle>`, marker
 `chore: update <bundle> image digests`. Use `--token-file` instead of the App
 credentials, and `--dry-run` to commit locally without publishing.
 
-For a verified Prow retry-exhaustion hold, the publisher can request
-`/retest-required` once per PR head. It uses Prow's applicable required jobs for
-eligibility and leaves job selection to Prow. A retry hold on the current head
+On an unchanged proposal with failing Prow checks and no active Prow run, the
+publisher can request `/retest-required` on the current head. Prow selects the
+jobs. Later publisher runs can retry the same head. A retry hold on the current head
 stays until the required jobs pass. If the publisher replaces an unreviewed
 proposal, it asks Prow to clear the old retry hold as soon as GitHub confirms the
-new head. Tide still requires CI on that head. Human holds and unknown hold
-provenance are left alone. Run one publisher at a time per bundle branch:
+new head. If Prow leaves the same stale retry hold in place, a later publisher
+run can request cancellation again. Tide still requires CI on the replacement
+head. Human holds and unknown hold provenance are left alone. Run one publisher
+at a time per bundle branch:
 Prow command receipts are checks against prior writes, not cross-run locks.
 
 ## Supported Registries
@@ -361,7 +363,7 @@ make -C config materialize
   --app-id-file "$GITHUB_APP_ID_PATH" --app-key-file "$GITHUB_APP_KEY_PATH"
 ```
 
-It stages and commits only the listed paths as `aro-hcp-robot[bot]`, refusing a checkout whose index already holds staged changes, and then pushes the rolling `bot/image-updater` branch with a lease pinned to the tip read before publication. Before pushing it refuses open proposals that use that branch without the `<!-- aro-hcp-image-updater -->` marker, and refuses a `main` that moved away from `--base-commit`. The library then verifies the head, the base, the title, the body and the complete changed-file set before returning a receipt.
+It stages and commits only the listed paths as `aro-hcp-robot[bot]`, refusing a checkout whose index already holds staged changes, and then pushes the rolling `bot/image-updater` branch with a lease pinned to the tip read before publication. Before pushing it refuses open proposals that use that branch without the `<!-- aro-hcp-image-updater -->` marker. If the base branch moved, it fetches the new tip and checks whether the prepared commit still merges cleanly. The library then verifies the head, the base, the title, the body and the complete changed-file set before returning a receipt.
 
 Later runs fold into the same open pull request instead of opening a second one. `--dry-run` commits locally with no credentials, no remote reads and no publication. When App credentials are unavailable, `--token-file` supplies a GitHub token instead.
 
