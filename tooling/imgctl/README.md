@@ -671,7 +671,6 @@ Write results to file in different formats:
 
 - **Level 0-1** (default): Clean summary output
   - Formatted table with updates
-  - Markdown commit message
   - No verbose logging
 
 - **Level 2+** (debug): Detailed troubleshooting info

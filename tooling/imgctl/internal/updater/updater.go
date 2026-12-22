@@ -219,7 +219,6 @@ func (u *Updater) outputResults(ctx context.Context) error {
 		if err := os.WriteFile(u.OutputFile, []byte(formattedOutput), 0644); err != nil {
 			return fmt.Errorf("failed to write output file %s: %w", u.OutputFile, err)
 		}
-		logger.Info("Results written successfully", "file", u.OutputFile, "format", u.OutputFormat)
 		fmt.Fprintf(u.out(), "Results written to %s\n", u.OutputFile)
 	} else {
 		logger.V(2).Info("Writing results to stdout", "format", u.OutputFormat)

@@ -236,9 +236,6 @@ func (v *ValidatedReleaseOptions) Complete(_ context.Context) (*CompletedRelease
 				if !ok {
 					return nil, fmt.Errorf("bundle %q is not configured at the base commit", v.Bundle)
 				}
-				if len(freshGroups) == 0 {
-					return nil, fmt.Errorf("bundle %q has no groups at the base commit", v.Bundle)
-				}
 				filtered, err := fresh.FilterByGroups(freshGroups)
 				if err != nil {
 					return nil, fmt.Errorf("filter the %s bundle: %w", v.Bundle, err)

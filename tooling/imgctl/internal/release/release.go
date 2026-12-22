@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/output"
 	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/publish"
 	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/summary"
 )
@@ -181,7 +182,7 @@ func Run(ctx context.Context, request Request, deps Dependencies) (Result, error
 		// The held proposal may carry an older tree, so do not report the
 		// rendered updates as present.
 		result.NoChanges = true
-		if err := writeArtifacts(request, []summary.Update{}, url, now().UTC()); err != nil {
+		if err := writeArtifacts(request, []output.UpdateResult{}, url, now().UTC()); err != nil {
 			return result, fmt.Errorf("write the %s artifacts: %w", request.Bundle, err)
 		}
 		return result, nil
@@ -211,7 +212,7 @@ func retireInput(request Request) publish.Input {
 // Reports no publication without reusing stale updates or a proposal URL.
 func reportNoChanges(request Request, generated time.Time) (Result, error) {
 	result := Result{NoChanges: true}
-	if err := writeArtifacts(request, []summary.Update{}, "", generated); err != nil {
+	if err := writeArtifacts(request, []output.UpdateResult{}, "", generated); err != nil {
 		return result, fmt.Errorf("write the %s artifacts: %w", request.Bundle, err)
 	}
 	return result, nil
@@ -230,7 +231,7 @@ func publishablePaths(changes []string, allowed *regexp.Regexp) ([]string, error
 }
 
 // renderBody builds the pull request body for one bundle.
-func renderBody(request Request, updates []summary.Update, generated time.Time) []byte {
+func renderBody(request Request, updates []output.UpdateResult, generated time.Time) []byte {
 	var body strings.Builder
 	fmt.Fprintf(&body, "This automated PR updates the %s image digests in ARO-HCP to the latest versions from registries.\n\n", request.Bundle)
 	var table strings.Builder
@@ -248,7 +249,7 @@ func renderBody(request Request, updates []summary.Update, generated time.Time) 
 }
 
 // writeArtifacts renders the card and the JSON report when a directory is set.
-func writeArtifacts(request Request, updates []summary.Update, url string, generated time.Time) error {
+func writeArtifacts(request Request, updates []output.UpdateResult, url string, generated time.Time) error {
 	if request.ArtifactDir == "" {
 		return nil
 	}

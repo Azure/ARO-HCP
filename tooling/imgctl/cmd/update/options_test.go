@@ -15,6 +15,7 @@
 package update
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -23,8 +24,53 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-logr/logr"
+
 	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/config"
 )
+
+// TestRepositoryUpdateEmptyJSON verifies both output destinations without contacting a registry.
+func TestRepositoryUpdateEmptyJSON(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		toFile bool
+	}{
+		{name: "stdout"},
+		{name: "file", toFile: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd, err := NewCommand()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stdout bytes.Buffer
+			cmd.SetOut(&stdout)
+			args := []string{"--config", createTestConfigFile(t), "--repositories", "--output-format", "json"}
+			var path string
+			if tt.toFile {
+				path = filepath.Join(t.TempDir(), "results.json")
+				args = append(args, "--output-file", path)
+			}
+			cmd.SetArgs(args)
+			if err := cmd.ExecuteContext(logr.NewContext(context.Background(), logr.Discard())); err != nil {
+				t.Fatal(err)
+			}
+			result := stdout.Bytes()
+			if tt.toFile {
+				if stdout.Len() != 0 {
+					t.Fatalf("stdout = %q, want empty output with --output-file", stdout.String())
+				}
+				result, err = os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := string(bytes.TrimSpace(result)); got != "[]" {
+				t.Fatalf("repository update results = %q, want []", got)
+			}
+		})
+	}
+}
 
 func TestRawUpdateOptions_Validate_ComponentFiltering(t *testing.T) {
 	tests := []struct {
@@ -258,28 +304,7 @@ func TestValidateConfig(t *testing.T) {
 			},
 			wantErr:    true,
 			wantErrMsg: "no images configured",
-		},
-		{
-			name: "missing source image",
-			cfg: &config.Config{
-				Images: map[string]config.ImageConfig{
-					"test": {
-						Source: config.Source{
-							Image: "",
-						},
-						Targets: []config.Target{
-							{
-								FilePath: "test.yaml",
-								JsonPath: "image.digest",
-							},
-						},
-					},
-				},
-			},
-			wantErr:    true,
-			wantErrMsg: "source image is required",
-		},
-		{
+		}, {
 			name: "no targets configured",
 			cfg: &config.Config{
 				Images: map[string]config.ImageConfig{

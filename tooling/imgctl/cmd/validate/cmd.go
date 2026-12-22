@@ -48,7 +48,7 @@ requires every component group to belong to exactly one bundle.`,
 func runValidate(cmd *cobra.Command, opts *RawValidateOptions) error {
 	validated, err := opts.Validate(cmd.Context())
 	if err != nil {
-		return fmt.Errorf("validate validate options: %w", err)
+		return fmt.Errorf("validate options: %w", err)
 	}
 
 	completed, err := validated.Complete(cmd.Context())
