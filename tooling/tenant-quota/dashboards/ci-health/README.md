@@ -70,17 +70,53 @@ everything else, so edits made in the ADX UI are overwritten (export first).
 A stale eTag makes the service reject the write; run again.
 
 The command uses the ambient Azure login. That identity must be an **editor**
-of the dashboard. Sharing is done once, by an existing editor:
+of the dashboard (see below).
+
+### Grant the CI bot editor access
+
+The `Microsoft.Azure.ARO.HCP.DevCI.Dashboards` service group (child of
+`DevCI.Unprivileged`, `../pipeline.yaml`) runs `dashboards deploy` in the
+`dev-ci` postsubmit as the **OpenShift Release Bot** service principal (the DEV
+bot; the INT, STG and Prod bots carry a suffix in their display name),
+authenticated through `az login
+--service-principal`. The dashboard id comes from `opstool.dashboards.ciHealth.id`
+in `config/config-dev-ci.yaml`.
+
+ADX dashboards have no ARM resource, so this permission is **manual, one-off and
+not managed by any pipeline**. An existing editor of the dashboard (the owner)
+adds the bot once, and leaves the entry in place:
 
 ```sh
+ID=49688873-9554-4c68-816b-08a54574fb50                  # opstool.dashboards.ciHealth.id
+# object id of the service principal whose display name is exactly "OpenShift Release Bot"
+BOT=$(az ad sp list --filter "displayName eq 'OpenShift Release Bot'" --query '[].id' -o tsv)
+[ "$(echo "$BOT" | wc -l)" -eq 1 ] || { echo "expected exactly one match, got: $BOT" >&2; exit 1; }
 TOKEN=$(az account get-access-token --resource 35e917a9-4d95-4062-9d97-5781291353b9 --query accessToken -o tsv)
-curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '[{"id":"<object id of the identity>","type":"user","permission":"editor"}]' \
-  https://dashboards.kusto.windows.net/dashboards/<id>/permissions/members
+
+curl -sS -o /dev/null -w '%{http_code}\n' -X PUT \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d "[{\"id\":\"$BOT\",\"type\":\"user\",\"permission\":\"editor\"}]" \
+  "https://dashboards.kusto.windows.net/dashboards/$ID/permissions/members"      # 204 expected
+
+# verify: the bot is listed with permission "editor"
+curl -sS -H "Authorization: Bearer $TOKEN" "https://dashboards.kusto.windows.net/dashboards/$ID/permissions"
 ```
 
 (`type` must be `user` even for a service principal; the service rejects
-`servicePrincipal` and `app`.)
+`servicePrincipal` and `app`, and does not validate the id against the
+directory, so double-check the object id.) The same call works for any other
+identity; replace `BOT`. A deploy by an identity that is not an editor fails
+with 401/403. If the dashboard is re-imported or replaced, the new id must go
+into the config and the grant must be repeated.
+
+To check the grant without touching the rollout, log in as the bot in an
+isolated profile and dry-run:
+
+```sh
+export AZURE_CONFIG_DIR=$(mktemp -d) AZURE_TOKEN_CREDENTIALS=dev
+az login --service-principal -u "$AZURE_CLIENT_ID" -p "$AZURE_CLIENT_SECRET" --tenant "$AZURE_TENANT_ID" --output none
+go run . dashboards deploy --dashboard-id "$ID" --dry-run
+```
 
 The dashboards service is not a supported public API. It is used because ADX
 dashboards have no ARM resource or CI/CD story; if it changes, the deploy fails

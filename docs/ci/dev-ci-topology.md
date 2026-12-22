@@ -20,6 +20,7 @@ The unattended entrypoint is rooted at `Microsoft.Azure.ARO.HCP.DevCI.Unprivileg
 - `CertManager`: `cert-manager` and the shared DNS-01 `ClusterIssuer`.
 - `CIHealth`: the CIHealth runtime at `cihealth.tools.hcpsvc.osadev.cloud`.
 - `BatchAnalysis`: the storage account that receives Tide-batch analysis output, with access for the analysis bot.
+- `Dashboards`: the CI Health Azure Data Explorer dashboard, updated from `tooling/tenant-quota/dashboards/ci-health` by `tenant-quota-collector dashboards deploy`. The ADX dashboards service has no ARM resource, so the bot's editor access on the dashboard is a one-off manual grant, not something the rollout creates; see [Grant the CI bot editor access](../../tooling/tenant-quota/dashboards/ci-health/README.md#grant-the-ci-bot-editor-access). Without it the step fails with 401/403.
 
 [`topology-dev-ci.yaml`](../../topology-dev-ci.yaml) is the authoritative list; this one can lag behind it. In short, `dev-ci` owns the persistent CI support layer, not the runtime behaviour of any individual job.
 

@@ -1,0 +1,44 @@
+$schema: "pipeline.schema.v1"
+serviceGroup: Microsoft.Azure.ARO.HCP.DevCI.Dashboards
+rolloutName: Dev CI Dashboards Rollout
+# Deploys the CI Health ADX dashboard (tooling/tenant-quota/dashboards/ci-health)
+# by running `tenant-quota-collector dashboards deploy` against the existing
+# dashboard. There is no create call, so the dashboard is imported once by hand
+# and its server id lives in the config (opstool.dashboards.ciHealth.id).
+#
+# The unattended postsubmit runs templatize as the OpenShift Release Bot (it
+# logs in with `az login --service-principal`), so the Azure CLI credential is
+# the identity that talks to dashboards.kusto.windows.net. That identity MUST be
+# an editor of the dashboard; sharing is a one-off manual step, see
+# tooling/tenant-quota/dashboards/ci-health/README.md ("Grant the CI bot editor
+# access"). The shellIdentity value is a formality required by the schema.
+buildStep:
+  command: bash
+  args:
+  - -c
+  - |
+    set -euo pipefail
+    cd ..
+    tmp="$(mktemp ./tenant-quota-collector.XXXXXX)"
+    trap 'rm -f "${tmp}"' EXIT
+    CGO_ENABLED=0 go build -o "${tmp}" .
+    chmod 0755 "${tmp}"
+    mv "${tmp}" ./tenant-quota-collector
+    trap - EXIT
+resourceGroups:
+- name: opstool
+  resourceGroup: '{{ .svc.rg }}'
+  subscription: '{{ .svc.subscription.key }}'
+  steps:
+  - name: deploy-ci-health
+    action: Shell
+    command: |
+      ./tenant-quota-collector dashboards deploy --dashboard-id "${DASHBOARD_ID}"
+    workingDir: ..
+    shellIdentity:
+      value: unused-by-templatize
+    variables:
+    - name: AZURE_TOKEN_CREDENTIALS
+      value: dev
+    - name: DASHBOARD_ID
+      configRef: opstool.dashboards.ciHealth.id

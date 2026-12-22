@@ -166,6 +166,12 @@ clouds:
             # app registration associated with chai-bot (same principal used as
             # the shared Kusto viewerIdentity)
             principalId: "5990dc26-1b73-4547-9bba-9a5bd64a0165"
+        dashboards:
+          ciHealth:
+            # Server id of the imported "CI Health" ADX dashboard (the id in
+            # https://dataexplorer.azure.com/dashboards/<id>), not the id inside
+            # tooling/tenant-quota/dashboards/ci-health/out/dashboard.json.
+            id: "49688873-9554-4c68-816b-08a54574fb50"
         alerting:
           email: "aro-hcp-service-lifecycle-team@redhat.com"
           enabled: true
