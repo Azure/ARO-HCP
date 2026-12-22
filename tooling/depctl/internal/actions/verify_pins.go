@@ -75,13 +75,13 @@ func (c *PinComparison) git(ctx context.Context, args ...string) ([]byte, error)
 	return output, nil
 }
 
-// Verify checks executable uses in tracked candidate blobs, aggregating violations by file and line.
+// Verify checks executable uses against their base blobs, including same-kind renames.
 func (c *PinComparison) Verify(ctx context.Context) error {
 	if c.base == c.head {
 		return nil
 	}
 	// Raw NUL-delimited records give both blob IDs and modes without consulting the worktree.
-	diff, err := c.git(ctx, "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-relative", "--no-ext-diff", "--no-textconv", c.base, c.head, "--")
+	diff, err := c.git(ctx, "diff", "--raw", "-z", "--no-abbrev", "--find-renames", "--no-relative", "--no-ext-diff", "--no-textconv", c.base, c.head, "--")
 	if err != nil {
 		return fmt.Errorf("list committed changes: %w", err)
 	}
@@ -92,22 +92,29 @@ func (c *PinComparison) Verify(ctx context.Context) error {
 		if !metadataOK || !pathOK || len(name) == 0 {
 			return errors.New("malformed Git raw diff record")
 		}
-		diff = rest
-		filename := string(name)
+		baseFilename := string(name)
 		fields := bytes.Fields(metadata)
 		if len(fields) != 5 {
-			return fmt.Errorf("%s: malformed Git raw diff metadata", filename)
+			return fmt.Errorf("%s: malformed Git raw diff metadata", baseFilename)
 		}
+		if fields[4][0] == 'R' || fields[4][0] == 'C' {
+			name, rest, pathOK = bytes.Cut(rest, []byte{0})
+			if !pathOK || len(name) == 0 {
+				return fmt.Errorf("%s: missing destination in Git raw diff", baseFilename)
+			}
+		}
+		diff = rest
+		filename := string(name)
 		kind := actionPinFile(filename)
 		if kind == noPins || !regularGitMode(fields[1]) {
 			continue
 		}
 		var before pinDocument
-		if regularGitMode(bytes.TrimPrefix(fields[0], []byte{':'})) {
+		if fields[4][0] != 'C' && kind == actionPinFile(baseFilename) && regularGitMode(bytes.TrimPrefix(fields[0], []byte{':'})) {
 			if bytes.Equal(fields[2], fields[3]) {
 				continue
 			}
-			before, err = c.readPinDocument(ctx, filename, kind, c.base, string(fields[2]))
+			before, err = c.readPinDocument(ctx, baseFilename, kind, c.base, string(fields[2]))
 			if err != nil {
 				return fmt.Errorf("%s: read base blob: %w", filename, err)
 			}

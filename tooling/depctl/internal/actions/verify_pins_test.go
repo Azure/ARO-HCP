@@ -160,6 +160,58 @@ func TestVerifyCommittedActionPins(t *testing.T) {
 	}
 }
 
+// TestVerifyRenamedActionPins checks that only newly executable or changed pins are checked after a rename.
+func TestVerifyRenamedActionPins(t *testing.T) {
+	const oldSource = ".github/workflows/old.md"
+	const oldLock = ".github/workflows/old.lock.yml"
+	const newSource = ".github/workflows/new.md"
+	const newLock = ".github/workflows/new.lock.yml"
+	const yaml = "jobs:\n  job:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: owner/action@v1\n"
+	for _, tc := range []struct {
+		name, want string
+		change     func(*testing.T, string)
+	}{
+		{name: "same-kind rename"},
+		{name: "changed reference in renamed lock", want: newLock + ":6:", change: func(t *testing.T, root string) {
+			pinFixtureFile(t, root, newLock, pinFixtureBanner+strings.Replace(yaml, "owner/action@v1", "owner/action@v2", 1))
+		}},
+		{name: "newly executable workflow", want: pinFixtureWorkflow + ":5:", change: func(t *testing.T, root string) {
+			pinFixtureGit(t, root, "mv", "example.yml", pinFixtureWorkflow)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			pinFixtureGit(t, root, "init", "-q")
+			pinFixtureFile(t, root, oldSource, "---\nsteps:\n  - uses: owner/action@v1\n---\n")
+			pinFixtureFile(t, root, oldLock, pinFixtureBanner+yaml)
+			pinFixtureFile(t, root, "example.yml", yaml)
+			pinFixtureGit(t, root, "add", ".")
+			pinFixtureGit(t, root, "commit", "-qm", "legacy pins")
+			pinFixtureGit(t, root, "mv", oldSource, newSource)
+			pinFixtureGit(t, root, "mv", oldLock, newLock)
+			if tc.change != nil {
+				tc.change(t, root)
+			}
+			pinFixtureGit(t, root, "add", ".")
+			pinFixtureGit(t, root, "commit", "-qm", "rename workflow")
+			comparison, err := ResolvePinComparison(t.Context(), root, "HEAD^1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = comparison.Verify(t.Context())
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.HasPrefix(err.Error(), tc.want) || strings.Contains(err.Error(), "\n") {
+				t.Fatalf("expected just the violation at %s, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
 // Runs a Git command in the disposable fixture.
 func pinFixtureGit(t *testing.T, root string, args ...string) string {
 	t.Helper()

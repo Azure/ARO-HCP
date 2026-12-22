@@ -55,7 +55,7 @@ func newActionsUpgradeFixture(t *testing.T) *actionsUpgradeFixture {
 		},
 	}
 	f.write(".github/workflows/ci.yml", "name: CI\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@"+actionsOldCheckout+" # v1.0.0\n      - uses: actions/setup-go@"+actionsOldSetupGo+"  # v2.0.0\n")
-	f.write(".github/workflows/agent.md", "# agent\n\nuses: actions/checkout@v1.0.0\n\n      - uses: actions/checkout@"+actionsOldCheckout+"  # v1.0.0\n")
+	f.write(".github/workflows/agent.md", "---\nsteps:\n  - uses: actions/checkout@v1.0.0\n  - uses: actions/checkout@"+actionsOldCheckout+"  # v1.0.0\n  - uses: actions/checkout@"+actionsOldCheckout+" # Keep this rationale.\n---\n# Agent\n")
 	f.write(".github/workflows/agent.lock.yml", fixtureActionLock(actionsOldCheckout, "v1.0.0"))
 	f.write(".github/aw/actions-lock.json", fixtureActionLockJSON(actionsOldCheckout, "v1.0.0"))
 	f.write(".yamllint.yml", "rules: {}\n")
@@ -70,7 +70,7 @@ func newActionsUpgradeFixture(t *testing.T) *actionsUpgradeFixture {
 
 // fixtureActionLock renders a compiled workflow pin and its manifest inventory.
 func fixtureActionLock(sha, version string) string {
-	return `# gh-aw-manifest: {"actions":[{"repo":"actions/checkout","sha":"` + sha + `","version":"` + version + `"}]}` + "\n" +
+	return `# gh-aw-manifest: {"actions":[{"repo":"actions/checkout","sha":"` + sha + `","version":"` + version + `"}]}` + "\n" + pinFixtureBanner +
 		"name: agent\non: push\njobs:\n  run:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@" + sha + "\n"
 }
 
@@ -146,8 +146,8 @@ func (f *actionsUpgradeFixture) run(_ context.Context, directory string, argv ..
 
 // compileCheckout regenerates the compiled consumers for the checkout target.
 func (f *actionsUpgradeFixture) compileCheckout(directory string) error {
-	f.writeAbs(filepath.Join(directory, ".github/workflows/agent.lock.yml"), fixtureActionLock(actionsNewCheckout, "v1.1.0"))
-	f.writeAbs(filepath.Join(directory, ".github/aw/actions-lock.json"), fixtureActionLockJSON(actionsNewCheckout, "v1.1.0"))
+	f.writeAbs(filepath.Join(directory, ".github/workflows/agent.lock.yml"), fixtureActionLock(actionsNewCheckout, actionsNewCheckout))
+	f.writeAbs(filepath.Join(directory, ".github/aw/actions-lock.json"), fixtureActionLockJSON(actionsNewCheckout, actionsNewCheckout))
 	return nil
 }
 
@@ -250,11 +250,17 @@ func TestActionsUpgradePreparesValidatedCandidate(t *testing.T) {
 		t.Fatalf("unrelated family changed: %s", workflow)
 	}
 	source := f.read(record.Candidate, ".github/workflows/agent.md")
-	if !strings.Contains(source, "actions/checkout@v1.1.0") {
-		t.Fatalf("agentic tag not updated: %s", source)
+	for _, want := range []string{" # v1.1.0\n", "  # v1.1.0\n", " # v1.1.0 Keep this rationale.\n"} {
+		if !strings.Contains(source, "actions/checkout@"+actionsNewCheckout+want) {
+			t.Fatalf("agentic pin did not get the SHA and comment %q: %s", want, source)
+		}
 	}
-	if !strings.Contains(source, "actions/checkout@"+actionsNewCheckout+"  # v1.1.0") {
-		t.Fatalf("agentic comment not refreshed: %s", source)
+	comparison, err := ResolvePinComparison(t.Context(), record.Candidate, record.Base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := comparison.Verify(t.Context()); err != nil {
+		t.Fatalf("Prow rejected the prepared upgrade: %v", err)
 	}
 	if lock := f.read(record.Candidate, ".github/aw/actions-lock.json"); strings.Contains(lock, "v1.0.0") || !strings.Contains(lock, actionsNewCheckout) {
 		t.Fatalf("compiler lock not regenerated: %s", lock)
@@ -385,7 +391,7 @@ func TestActionRewritePreservesCommentSpacing(t *testing.T) {
 			const prefix = "    - uses: actions/checkout@"
 			const filename = ".github/workflows/ci.yml"
 			pin := actionPin{Manifest: filename, Package: "actions/checkout", Pin: actionsOldCheckout}
-			got, err := actionRewrite(prefix+actionsOldCheckout+tc.suffix+"\n", filename, []actionPin{pin}, actionRelease{Tag: "v1.1.0", SHA: actionsNewCheckout})
+			got, err := actionRewrite(prefix+actionsOldCheckout+tc.suffix+"\n", []actionPin{pin}, actionRelease{Tag: "v1.1.0", SHA: actionsNewCheckout})
 			if want := prefix + actionsNewCheckout + tc.want + "\n"; err != nil || got != want {
 				t.Fatalf("rewrite = %q, %v; want %q", got, err, want)
 			}
@@ -472,10 +478,11 @@ func TestActionsUpgradeCleansUpAfterLaterFailure(t *testing.T) {
 func TestActionsUpgradeRejectsStaleCompiledCoverage(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
 	f.mutate = func(directory string) error {
-		f.writeAbs(filepath.Join(directory, ".github/workflows/agent.lock.yml"), fixtureActionLock(actionsNewCheckout, "v1.1.0"))
+		f.writeAbs(filepath.Join(directory, ".github/workflows/agent.lock.yml"), fixtureActionLock(actionsNewCheckout, actionsNewCheckout))
+		f.writeAbs(filepath.Join(directory, ".github/aw/actions-lock.json"), fixtureActionLockJSON(actionsOldCheckout, actionsNewCheckout))
 		return nil
 	}
-	if _, err := Upgrade(context.Background(), f.readTags, f.options(false)); err == nil || !strings.Contains(err.Error(), "compiler lock") {
+	if _, err := Upgrade(context.Background(), f.readTags, f.options(false)); err == nil || !strings.Contains(err.Error(), "lock pin is not the native intended upgrade") {
 		t.Fatalf("stale compiler lock accepted: %v", err)
 	}
 }
