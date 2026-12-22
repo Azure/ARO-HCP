@@ -421,8 +421,8 @@ func TestRetryRequiresMatchingRun(t *testing.T) {
 	}
 }
 
-// TestRetryProposalLifecycle covers a failed head, an active rerun, and a later
-// scheduled pass retrying the same head, on both held and unheld proposals.
+// TestRetryProposalLifecycle covers queued and running CI and repeated retries
+// on the same head, for both held and unheld proposals.
 func TestRetryProposalLifecycle(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -435,6 +435,14 @@ func TestRetryProposalLifecycle(t *testing.T) {
 			}
 			expected := s.snapshot.Pull
 			ctx := t.Context()
+			settled := s.snapshot.Statuses
+			s.snapshot.Statuses = append(settled, github.Status{
+				ID: 2, Context: "ci/prow/test-unit", State: "pending", CreatedAt: stamp, Description: expected.HeadSHA,
+			})
+			if _, err := client(t, s).RetryProposal(ctx, expected); !errors.Is(err, prow.ErrNotEligible) || s.writes != 0 {
+				t.Fatalf("retry during queued run: %v; comments = %q", err, s.bodies)
+			}
+			s.snapshot.Statuses = settled
 			first, err := client(t, s).RetryProposal(ctx, expected)
 			if err != nil || first.Receipt.Outcome != "requested" || s.writes != 1 || !strings.HasPrefix(s.bodies[0], "/retest-required\n") {
 				t.Fatalf("first retry = %+v, %v; comments = %q", first, err, s.bodies)

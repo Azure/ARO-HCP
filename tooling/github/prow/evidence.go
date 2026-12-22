@@ -274,7 +274,9 @@ func proposalRetryTargets(snapshot github.Snapshot) (map[string]bool, error) {
 		if !strings.HasPrefix(name, "ci/prow/") {
 			continue
 		}
-		if status.State == "skipped" || (status.State == "pending" && status.TargetURL == "") {
+		// Queued jobs can lack a run URL. Only the pipeline placeholder is idle.
+		if status.State == "skipped" || (status.State == "pending" && status.TargetURL == "" &&
+			status.Description == "Waiting for pipeline condition to trigger this job") {
 			continue
 		}
 		if err := addHeldRetryTarget(targets, snapshot.Pull, "status", name, status.State, status.TargetURL); err != nil {
