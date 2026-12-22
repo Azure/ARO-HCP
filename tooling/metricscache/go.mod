@@ -3,7 +3,7 @@ module github.com/Azure/ARO-HCP/tooling/metricscache
 go 1.26.10
 
 require (
-	github.com/prometheus/client_golang v1.24.1
+	github.com/prometheus/client_golang v1.25.0
 	github.com/stretchr/testify v1.12.1
 )
 
