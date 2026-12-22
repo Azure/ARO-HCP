@@ -25,6 +25,7 @@ import (
 	"unicode"
 
 	"github.com/google/go-github/v69/github"
+	"golang.org/x/mod/module"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/model"
@@ -67,11 +68,11 @@ type nativeInventoryReplacement struct {
 }
 
 type nativeInventorySourceEvidence struct {
-	number     int
-	key        nativeInventoryKey
-	files      []*github.CommitFile
-	goFamilies map[string]bool
-	err        error
+	number    int
+	key       nativeInventoryKey
+	files     []*github.CommitFile
+	goTargets map[string]module.Version
+	err       error
 }
 
 // Inventory observes native PR evidence without writes and pins the base for candidate preparation.
@@ -164,14 +165,14 @@ func (p *NativePublisher) nativeInventorySource(ctx context.Context, pull *githu
 			return nil, evidence, fmt.Errorf("derive native source intent: %w", err)
 		}
 		evidence.err = err
-		families, scopeErr := p.nativeGoSiblingFamilies(ctx, snapshot)
+		targets, scopeErr := p.nativeGoSiblingTargets(ctx, snapshot)
 		if scopeErr != nil {
 			if !errors.As(scopeErr, &policyErr) {
 				return nil, evidence, fmt.Errorf("derive rejected Go source scope: %w", scopeErr)
 			}
 			evidence.err = scopeErr
 		}
-		evidence.goFamilies = families
+		evidence.goTargets = targets
 		return row, evidence, nil
 	}
 	target, _ := intent["target"].(string)
@@ -300,11 +301,15 @@ func nativeInventoryClosureRequests(head string, comments []githublib.Comment) [
 	return requests
 }
 
-// NativeInventoryCheckSiblings fails closed unless omitted current sources have disjoint files or proved different intent.
+// NativeInventoryCheckSiblings checks that omitted sources do not conflict with the selected update.
 func nativeInventoryCheckSiblings(group *nativeInventoryGroupRecord, evidence []nativeInventorySourceEvidence) error {
 	selected := make(map[int]bool, len(group.Sources))
+	goPins := map[string]string{}
 	for _, source := range group.Sources {
 		selected[source["number"].(int)] = true
+		if group.Ecosystem == "go" {
+			nativeGoRecordSelectedPins(goPins, source)
+		}
 	}
 	key := nativeInventoryKey{group: group.Group.(string), target: group.Target}
 	for _, source := range evidence {
@@ -312,7 +317,7 @@ func nativeInventoryCheckSiblings(group *nativeInventoryGroupRecord, evidence []
 			continue
 		}
 		if source.err != nil {
-			if group.Ecosystem == "go" && nativeGoSiblingDisjoint(source.goFamilies, group.Family) {
+			if group.Ecosystem == "go" && nativeGoSiblingCompatible(source.goTargets, group.Family, goPins) {
 				continue
 			}
 			return fmt.Errorf("PR #%d: %w", source.number, source.err)

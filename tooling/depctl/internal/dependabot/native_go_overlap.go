@@ -21,10 +21,11 @@ import (
 	"slices"
 
 	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
 )
 
-// NativeGoSiblingFamilies identifies a rejected Go source's scope without authorizing it for publication.
-func (p *NativePublisher) nativeGoSiblingFamilies(ctx context.Context, snapshot nativePublicationSnapshot) (map[string]bool, error) {
+// NativeGoSiblingTargets identifies changed families and matching pins without authorizing the source for publication.
+func (p *NativePublisher) nativeGoSiblingTargets(ctx context.Context, snapshot nativePublicationSnapshot) (map[string]module.Version, error) {
 	var manifests, checksums []string
 	modules := map[string]bool{}
 	for _, file := range snapshot.files {
@@ -55,7 +56,7 @@ func (p *NativePublisher) nativeGoSiblingFamilies(ctx context.Context, snapshot 
 		return nil, err
 	}
 	head := snapshot.pull.GetHead().GetSHA()
-	families := map[string]bool{}
+	targets := map[string]module.Version{}
 	for _, filename := range manifests {
 		before, err := p.nativePublicationContent(ctx, base, filename)
 		if err != nil {
@@ -65,7 +66,7 @@ func (p *NativePublisher) nativeGoSiblingFamilies(ctx context.Context, snapshot 
 		if err != nil {
 			return nil, err
 		}
-		if !nativeGoManifestFamilies(families, filename, before, after) {
+		if !nativeGoManifestTargets(targets, filename, before, after) {
 			return nil, nil
 		}
 	}
@@ -74,11 +75,11 @@ func (p *NativePublisher) nativeGoSiblingFamilies(ctx context.Context, snapshot 
 			return nil, err
 		}
 	}
-	return families, nil
+	return targets, nil
 }
 
-// NativeGoManifestFamilies records changed requirements only when other directives, except the Go minimum, match.
-func nativeGoManifestFamilies(families map[string]bool, filename, before, after string) bool {
+// NativeGoManifestTargets records Go families and their agreed pins when other directives, except the Go minimum, match.
+func nativeGoManifestTargets(targets map[string]module.Version, filename, before, after string) bool {
 	left, err := modfile.Parse(filename, []byte(before), nil)
 	if err != nil {
 		return false
@@ -103,12 +104,20 @@ func nativeGoManifestFamilies(families map[string]bool, filename, before, after 
 		seen[pkg] = true
 		previous := old[pkg]
 		if previous == nil || previous.Mod.Version != require.Mod.Version || previous.Indirect != require.Indirect {
-			families[nativeUpgradeFamily("go", pkg)] = true
+			family := nativeUpgradeFamily("go", pkg)
+			var target module.Version
+			if previous != nil && previous.Indirect == require.Indirect {
+				target = require.Mod
+			}
+			if recorded, ok := targets[family]; ok && recorded != target {
+				target = module.Version{}
+			}
+			targets[family] = target
 		}
 		delete(old, pkg)
 	}
 	for pkg := range old {
-		families[nativeUpgradeFamily("go", pkg)] = true
+		targets[nativeUpgradeFamily("go", pkg)] = module.Version{}
 	}
 	for _, file := range [2]*modfile.File{left, right} {
 		// Filter the syntax directly so modfile does not sort or deduplicate other directives.
@@ -126,7 +135,21 @@ func nativeGoManifestFamilies(families map[string]bool, filename, before, after 
 	return bytes.Equal(modfile.Format(left.Syntax), modfile.Format(right.Syntax))
 }
 
-// NativeGoSiblingDisjoint requires positive, complete family evidence; unknown scope still blocks.
-func nativeGoSiblingDisjoint(families map[string]bool, family string) bool {
-	return len(families) != 0 && !families[family]
+// NativeGoRecordSelectedPins collects module targets, leaving conflicting pins empty.
+func nativeGoRecordSelectedPins(pins map[string]string, source map[string]any) {
+	for _, value := range source["intents"].([]any) {
+		intent := value.(map[string]any)
+		pkg := intent["package"].(string)
+		version, _ := intent["target"].(string)
+		if recorded, ok := pins[pkg]; ok && recorded != version {
+			version = ""
+		}
+		pins[pkg] = version
+	}
+}
+
+// NativeGoSiblingCompatible accepts a disjoint family or an exact module and version match.
+func nativeGoSiblingCompatible(targets map[string]module.Version, family string, pins map[string]string) bool {
+	target, overlaps := targets[family]
+	return len(targets) != 0 && (!overlaps || target.Version != "" && pins[target.Path] == target.Version)
 }

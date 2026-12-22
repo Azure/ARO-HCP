@@ -210,7 +210,10 @@ func TestNativePublicationIntegrationRejectedGoSibling(t *testing.T) {
 	}{
 		{name: "unrelated toolchain bump", goVersion: "1.27.0", requirements: "example.com/library v1.0.0\n\texample.com/other v1.1.0"},
 		{name: "unrelated mixed families", goVersion: "1.26.0", requirements: "example.com/library v1.0.0\n\texample.com/other v1.1.0\n\texample.com/third v1.1.0"},
-		{name: "actual overlap", goVersion: "1.27.0", requirements: "example.com/library v1.1.0\n\texample.com/other v1.1.0", blocked: true},
+		{name: "same pin in a toolchain bump", goVersion: "1.27.0", requirements: "example.com/library v1.1.0\n\texample.com/other v1.1.0"},
+		{name: "different pin", goVersion: "1.27.0", requirements: "example.com/library v1.2.0\n\texample.com/other v1.1.0", blocked: true},
+		{name: "same pin with changed directness", goVersion: "1.27.0", requirements: "example.com/library v1.1.0 // indirect\n\texample.com/other v1.1.0", blocked: true},
+		{name: "removed requirement", goVersion: "1.27.0", requirements: "example.com/other v1.1.0", blocked: true},
 		{name: "unknown scope", goVersion: "1.26.0", requirements: "example.com/library v1.0.0\n\texample.com/other v1.1.0", extra: "replace example.com/library => ../library\n", blocked: true},
 		{
 			name: "changed earlier replace", goVersion: "1.27.0", requirements: "example.com/other v1.1.0",
@@ -252,9 +255,125 @@ func TestNativePublicationIntegrationRejectedGoSibling(t *testing.T) {
 				return
 			}
 			if groups[0].NextAction.Action != "prepare_replacement" {
-				t.Fatalf("unrelated sibling blocked the candidate: %+v", groups[0])
+				t.Fatalf("compatible sibling blocked the candidate: %+v", groups[0])
 			}
-			f.published(request)
+			result := f.published(request)
+			got := f.remoteGit("show", result["head_sha"].(string)+":"+manifest)
+			want := moduleLine + "go 1.26.0\n\nrequire example.com/library v1.1.0"
+			if got != want {
+				t.Fatalf("replacement manifest = %q, want %q", got, want)
+			}
+			meta, err := nativePublicationMetadata(f.pulls[100]["body"].(string))
+			if err != nil || len(meta["sources"].([]any)) != 1 {
+				t.Fatalf("publication must only claim the validated source: %v, %v", meta, err)
+			}
+		})
+	}
+}
+
+// TestNativePublicationIntegrationRejectedGoSiblingModulePins checks the exact-match rule in both readers.
+func TestNativePublicationIntegrationRejectedGoSiblingModulePins(t *testing.T) {
+	const (
+		root     = "github.com/Azure/azure-sdk-for-go"
+		azcore   = root + "/sdk/azcore"
+		manifest = "backend/go.mod"
+		base     = "module example.test/backend\n\ngo 1.26.0\n\nrequire (\n\t" + root + " v1.0.0\n\t" + azcore + " v1.0.0\n)\n"
+	)
+	for _, tc := range []struct {
+		name, sibling string
+		remove, block bool
+	}{
+		{name: "same SDK module and version", sibling: azcore},
+		{name: "different SDK module with same version", sibling: root, block: true},
+		{name: "selected source removes the requirement", sibling: azcore, remove: true, block: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newNativeIntegrationFixture(t, func(f *nativeIntegrationFixture) { f.write(manifest, base) })
+			delete(f.pulls, 1)
+			line := "\t" + azcore + " v1.0.0\n"
+			selected := "\t" + azcore + " v1.1.0\n"
+			if tc.remove {
+				selected = ""
+			}
+			head := f.addSource(2, manifest, strings.Replace(base, line, selected, 1))
+			sibling := strings.Replace(base, tc.sibling+" v1.0.0", tc.sibling+" v1.1.0", 1)
+			f.addSource(3, manifest, strings.Replace(sibling, "go 1.26.0", "go 1.27.0", 1))
+
+			inventory, err := f.publisher.Inventory(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			groups := inventory["groups"].([]*nativeInventoryGroupRecord)
+			want := "prepare_replacement"
+			if tc.block {
+				want = "blocked"
+			}
+			if len(groups) != 2 || groups[0].NextAction.Action != want || groups[1].NextAction.Action != "blocked" {
+				t.Fatalf("expected selected action %q and a blocked sibling: %+v", want, inventory)
+			}
+			_, err = f.publisher.sourceGroup(t.Context(), []nativePublicationSource{{Number: 2, HeadSHA: head}})
+			if tc.block {
+				if err == nil || !strings.Contains(err.Error(), "PR #3 sibling intent") {
+					t.Fatalf("expected an incompatible sibling error, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("matching SDK pin blocked publication: %v", err)
+			}
+		})
+	}
+}
+
+// TestNativePublicationIntegrationRejectedGoSiblingConsumerPins checks that manifest order cannot turn a conflict into a match.
+func TestNativePublicationIntegrationRejectedGoSiblingConsumerPins(t *testing.T) {
+	const (
+		direct   = "backend/go.mod"
+		indirect = "internal/go.mod"
+		backend  = "module example.test/backend\n\ngo 1.26.0\n\nrequire example.com/library "
+		internal = "module example.test/internal\n\ngo 1.26.0\n\nrequire example.com/library "
+	)
+	for _, tc := range []struct {
+		name, directVersion string
+		reverse, block      bool
+	}{
+		{name: "agreeing consumers", directVersion: "v1.1.0"},
+		{name: "conflict with direct first", directVersion: "v1.2.0", block: true},
+		{name: "conflict with indirect first", directVersion: "v1.2.0", reverse: true, block: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newNativeIntegrationFixture(t, func(f *nativeIntegrationFixture) {
+				f.write(indirect, internal+"v1.0.0 // indirect\n")
+			})
+			delete(f.pulls, 1)
+			head := f.addSource(2, direct, backend+tc.directVersion+"\n", [2]string{indirect, internal + "v1.1.0 // indirect\n"})
+			if tc.reverse {
+				f.files[2][0], f.files[2][1] = f.files[2][1], f.files[2][0]
+			}
+			f.addSource(3, direct, strings.Replace(backend, "go 1.26.0", "go 1.27.0", 1)+"v1.1.0\n")
+
+			inventory, err := f.publisher.Inventory(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			groups := inventory["groups"].([]*nativeInventoryGroupRecord)
+			want := "prepare_replacement"
+			if tc.block {
+				want = "blocked"
+			}
+			if len(groups) != 2 || groups[0].NextAction.Action != want || groups[1].NextAction.Action != "blocked" {
+				t.Fatalf("expected selected action %q and a blocked sibling: %+v", want, inventory)
+			}
+			_, err = f.publisher.sourceGroup(t.Context(), []nativePublicationSource{{Number: 2, HeadSHA: head}})
+			if tc.block {
+				if err == nil || !strings.Contains(err.Error(), "PR #3 sibling intent") {
+					t.Fatalf("expected an incompatible sibling error, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("agreeing pins blocked publication: %v", err)
+			}
 		})
 	}
 }
