@@ -76,11 +76,19 @@ func orderedComments(comments []github.Comment) ([]github.Comment, error) {
 	return ordered, nil
 }
 
-// Verifies hold provenance and the current CI required for cancellation.
+// Verifies that the active retry holds are superseded or that current CI permits cancellation.
 func (c *Client) releaseEligible(ctx context.Context, snapshot github.Snapshot, request HoldRequest) (bool, error) {
 	active, pending, err := c.retryHolds(snapshot)
 	if err != nil || pending {
 		return pending, err
+	}
+	if request.SupersededOnly {
+		for _, hold := range active {
+			if hold.SHA == snapshot.Pull.HeadSHA {
+				return false, errors.New("retry hold names the current head")
+			}
+		}
+		return false, nil
 	}
 	states, err := c.ci(snapshot, request.RequireAllCIGreen)
 	if err != nil {

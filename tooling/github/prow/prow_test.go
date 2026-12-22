@@ -1463,6 +1463,47 @@ func TestReleaseHoldAfterWriterForcePush(t *testing.T) {
 	}
 }
 
+// TestReleaseOnlySupersededHold verifies a replacement can cancel only stale bot holds without CI.
+func TestReleaseOnlySupersededHold(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		change func(*source)
+	}{
+		{name: "superseded retry hold"},
+		{name: "current head also held", change: func(s *source) {
+			s.snapshot.Comments = append(s.snapshot.Comments, fixture().snapshot.Comments[0])
+			s.snapshot.Comments[1].ID = 2
+		}},
+		{name: "human hold also present", change: func(s *source) {
+			s.snapshot.Comments = append(s.snapshot.Comments, github.Comment{ID: 2, Author: "alice", Body: "/hold", CreatedAt: stamp, UpdatedAt: stamp})
+		}},
+		{name: "replacement head unverified", change: func(s *source) { s.snapshot.HeadPushes = nil }},
+		{name: "proposal is not bot-owned", change: func(s *source) { s.snapshot.Pull.Author = "alice" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := supersededHold()
+			s.snapshot.Pull.Author = config().Actors.Writer
+			s.snapshot.Statuses = nil
+			if test.change != nil {
+				test.change(s)
+			}
+			request := holdRequest()
+			request.ExpectedProposal = &s.snapshot.Pull
+			request.SupersededOnly = true
+			result, err := client(t, s).ReleaseHold(t.Context(), request)
+			if test.change == nil {
+				if err != nil || result.Receipt.Outcome != "requested" || s.writes != 1 || !strings.HasPrefix(s.bodies[0], "/hold cancel\n") {
+					t.Fatalf("release result=%+v err=%v writes=%d", result, err, s.writes)
+				}
+				return
+			}
+			if !errors.Is(err, prow.ErrNotEligible) || s.writes != 0 {
+				t.Fatalf("unsafe release: err=%v writes=%d", err, s.writes)
+			}
+		})
+	}
+}
+
 // TestReleaseHoldRefusesUnprovenSupersession keeps every other republished hold in place.
 func TestReleaseHoldRefusesUnprovenSupersession(t *testing.T) {
 	cases := []struct {

@@ -92,6 +92,8 @@ type HoldRequest struct {
 	Reason       string
 	// ExpectedProposal binds release to an already validated proposal identity and body.
 	ExpectedProposal *github.PullRequest
+	// SupersededOnly releases only old bot retry holds, leaving current-head CI to Tide.
+	SupersededOnly bool
 	// RequireAllCIGreen also blocks on failed or pending non-required CI, except Tide.
 	RequireAllCIGreen bool
 	// RequireProwRuns rejects synthetic successes for required Prow presubmits.
@@ -249,17 +251,27 @@ func (c *Client) PipelineDispatch(ctx context.Context, request PipelineDispatchR
 	return c.post(ctx, request.Number, request.ExpectedHead, "pipeline", "/"+c.config.PipelineTrigger+"\n\nReason: "+request.Reason, snapshot, nil)
 }
 
-// ReleaseHold requests cancellation only for proven bot retry-exhaustion holds
-// with trusted label provenance and positive, complete required CI. It validates
-// any additional proposal and CI requirements against the same fresh snapshot.
-// Publication guards are not compare-and-swap.
+// ReleaseHold requests cancellation of proven bot retry holds. A hold on the
+// current head requires green CI; superseded-only release leaves CI to Tide.
 func (c *Client) ReleaseHold(ctx context.Context, request HoldRequest) (Result, error) {
 	if err := validateRequest(request.Number, request.ExpectedHead, request.Reason); err != nil {
 		return Result{}, err
 	}
-	snapshot, err := c.snapshot(ctx, request.Number, request.ExpectedHead)
+	read := c.snapshot
+	if request.SupersededOnly {
+		if request.ExpectedProposal == nil || request.ExpectedProposal.Author != c.config.Actors.Writer {
+			return Result{}, fmt.Errorf("superseded hold release requires an owned proposal: %w", ErrNotEligible)
+		}
+		read = c.source.ProposalHistory
+	}
+	snapshot, err := read(ctx, request.Number, request.ExpectedHead)
 	if err != nil {
 		return Result{}, err
+	}
+	if request.SupersededOnly {
+		if err := c.validatePull(snapshot.Pull, request.Number, request.ExpectedHead); err != nil {
+			return Result{}, err
+		}
 	}
 	if expected := request.ExpectedProposal; expected != nil &&
 		(!samePull(*expected, snapshot.Pull) || expected.Body != snapshot.Pull.Body) {
