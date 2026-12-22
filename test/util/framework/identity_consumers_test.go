@@ -185,15 +185,100 @@ func TestIdentityGuardTeardown(t *testing.T) {
 			if test.cancelled && !errors.Is(err, context.Canceled) {
 				t.Fatalf("lost cancellation: %v", err)
 			}
-			if test.mode == "disabled" || test.mode == "" {
+			switch test.mode {
+			case "", "disabled":
 				if consumerRequests != 0 {
 					t.Fatalf("disabled guard made %d consumer requests", consumerRequests)
 				}
-			} else if test.consumer && (!strings.Contains(logs.String(), "identity-rg-01") || !strings.Contains(logs.String(), `"consumer"=`)) {
-				t.Fatalf("missing consumer evidence: %s", logs.String())
+			case "audit", "enforce":
+				if test.consumer && (!strings.Contains(logs.String(), "identity-rg-01") || !strings.Contains(logs.String(), `"consumer"=`)) {
+					t.Fatalf("missing consumer evidence: %s", logs.String())
+				}
+				if !test.incomplete && !test.cancelled {
+					wantClusters := `"clustersScanned"=0`
+					wantRefs := `"identityReferencesChecked"=0`
+					if test.consumer {
+						wantClusters = `"clustersScanned"=1`
+						wantRefs = `"identityReferencesChecked"=3`
+					}
+					if !strings.Contains(logs.String(), wantClusters) || !strings.Contains(logs.String(), `"nodePoolsScanned"=0`) || !strings.Contains(logs.String(), wantRefs) {
+						t.Fatalf("missing scan counts (%s, %s): %s", wantClusters, wantRefs, logs.String())
+					}
+				}
 			}
 			if len(released) != test.wantFree {
 				t.Fatalf("released containers=%d, want %d", len(released), test.wantFree)
+			}
+		})
+	}
+}
+
+func TestIdentityGuardScanStatsIncludeNodePoolsAndPartialFailures(t *testing.T) {
+	t.Parallel()
+	groups := []string{"identity-rg-00"}
+	nodePoolID := "/subscriptions/sub/resourceGroups/old/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/surviving/nodePools/np1"
+	nodePoolIdentity := "/subscriptions/sub/resourceGroups/other/providers/Microsoft.ManagedIdentity/userAssignedIdentities/dp-disk-csi-driver"
+	for _, test := range []struct {
+		name         string
+		failSecond   bool
+		wantErr      bool
+		wantClusters string
+		wantPools    string
+		wantRefs     string
+	}{
+		{
+			name:         "completed scan counts clusters node pools and references",
+			wantClusters: `"clustersScanned"=1`,
+			wantPools:    `"nodePoolsScanned"=1`,
+			wantRefs:     `"identityReferencesChecked"=4`,
+		},
+		{
+			name:         "partial failure preserves scanned counts before failure",
+			failSecond:   true,
+			wantErr:      true,
+			wantClusters: `"clustersScanned"=1`,
+			wantPools:    `"nodePoolsScanned"=1`,
+			wantRefs:     `"identityReferencesChecked"=7`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var logs strings.Builder
+			logger := funcr.New(func(_, message string) { logs.WriteString(message) }, funcr.Options{})
+			ctx := logr.NewContext(t.Context(), logger)
+			factory := identityGuardFactory(t, func(req *http.Request) (*http.Response, error) {
+				switch {
+				case strings.HasSuffix(req.URL.Path, "/hcpOpenShiftClusters"):
+					clusters := []*hcpsdk.HcpOpenShiftCluster{identityGuardCluster("surviving", "other")}
+					if test.failSecond {
+						clusters = append(clusters, identityGuardCluster("broken", "other"))
+					}
+					return identityGuardResponse(t, req, http.StatusOK, map[string]any{"value": clusters})
+				case strings.Contains(req.URL.Path, "/surviving/nodePools"):
+					return identityGuardResponse(t, req, http.StatusOK, map[string]any{
+						"value": []*hcpsdk.NodePool{{
+							ID: to.Ptr(nodePoolID),
+							Identity: &hcpsdk.ManagedServiceIdentity{
+								Type:                   to.Ptr(hcpsdk.ManagedServiceIdentityTypeUserAssigned),
+								UserAssignedIdentities: map[string]*hcpsdk.UserAssignedIdentity{nodePoolIdentity: {}},
+							},
+						}},
+					})
+				case strings.Contains(req.URL.Path, "/broken/nodePools"):
+					return identityGuardResponse(t, req, http.StatusInternalServerError, map[string]any{"error": map[string]string{"code": "InternalError", "message": "boom"}})
+				default:
+					return identityGuardResponse(t, req, http.StatusOK, map[string]any{"value": []any{}})
+				}
+			})
+			_, err := FilterIdentityConsumers20261001(ctx, factory, "sub", groups, "teardown", "enforce")
+			if (err != nil) != test.wantErr {
+				t.Fatalf("error=%v, wantErr=%t", err, test.wantErr)
+			}
+			got := logs.String()
+			for _, want := range []string{test.wantClusters, test.wantPools, test.wantRefs} {
+				if !strings.Contains(got, want) {
+					t.Fatalf("expected %s in logs: %s", want, got)
+				}
 			}
 		})
 	}
