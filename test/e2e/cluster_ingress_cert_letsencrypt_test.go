@@ -50,7 +50,7 @@ func TestIsTransientAdmissionWebhookError(t *testing.T) {
 		"dial tcp: lookup compatibility-requirements-controllers-webhook-service.openshift-compatibility-requirements-operator.svc: no such host",
 		"dial tcp 10.0.10.13:443: i/o timeout",
 		"context deadline exceeded (Client.Timeout exceeded while awaiting headers)",
-		"tls: handshake timeout",
+		"net/http: TLS handshake timeout",
 		"read tcp 10.0.10.13:443->10.0.0.1:52322: connection reset by peer",
 	} {
 		if !isTransientAdmissionWebhookError(newWebhookInternalError(cause)) {

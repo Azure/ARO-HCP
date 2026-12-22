@@ -948,7 +948,7 @@ var transientWebhookErrorSignatures = []string{
 	"i/o timeout",
 	"context deadline exceeded",
 	"Client.Timeout exceeded",
-	"tls: handshake timeout",
+	"net/http: TLS handshake timeout",
 }
 
 // isTransientAdmissionWebhookError reports whether err is an API server
