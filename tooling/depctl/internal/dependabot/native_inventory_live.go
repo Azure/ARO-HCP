@@ -176,7 +176,21 @@ func (p *NativePublisher) nativeInventorySource(ctx context.Context, pull *githu
 		}
 		evidence.closureOnly = intent != nil
 		if intent != nil {
-			return row, evidence, nil
+			target, _ := intent["target"].(string)
+			if target == "" {
+				return nil, evidence, fmt.Errorf("derive closure source intent: target missing")
+			}
+			ci, err := nativeInventoryCI(snapshot)
+			if err != nil {
+				return nil, evidence, fmt.Errorf("evaluate source CI: %w", err)
+			}
+			evidence.key = nativeInventoryKey{group: intent["group"].(string), target: target}
+			intent["number"] = number
+			intent["ci"] = ci
+			intent["held"] = nativePublicationHasLabel(snapshot.pull, policy.HoldLabel)
+			intent["blocked_holds"] = snapshot.blocked
+			intent["closure_requests"] = nativeInventoryClosureRequests(head, snapshot.comments)
+			return intent, evidence, nil
 		}
 		targets, scopeErr := p.nativeGoSiblingTargets(ctx, snapshot)
 		if scopeErr != nil {

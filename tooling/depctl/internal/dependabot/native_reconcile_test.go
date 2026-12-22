@@ -295,6 +295,14 @@ func TestNativeStaleActionCleanup(t *testing.T) {
 		change            func(*nativeReconcileFixture)
 	}{
 		{name: "exact mapping and newer pin on main", group: group, mapped: exact, discovered: true, close: true},
+		{name: "strict path accepts exact coverage of an uncommented prerelease pin", group: group, mapped: exact, discovered: true, close: true, change: func(f *nativeReconcileFixture) {
+			const version = "v7.2.3-beta.1"
+			pin := nativeInventoryTestSHA(107)
+			f.staleActionTags(version, pin)
+			for _, ref := range []string{head, nativeInventoryTestSHA(0), nativeInventoryTestSHA(100), nativeInventoryTestSHA(101)} {
+				f.set("contents/"+staleActionFile+"?ref="+ref, nativePublicationFixtureBlob("    - uses: "+staleActionFamily+"@"+pin+"\n"))
+			}
+		}},
 		{name: "wrong source number", group: group, mapped: nativePublicationSource{Number: 2, HeadSHA: head}},
 		{name: "source head changed since merge", group: group, mapped: nativePublicationSource{Number: 1, HeadSHA: nativeInventoryTestSHA(8)}},
 		{name: "replacement group does not match", group: strings.Repeat("a", 24), mapped: exact},
