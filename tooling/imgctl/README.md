@@ -46,6 +46,14 @@ A tool that automatically fetches the latest container image digests from regist
 
 ## Quick Start
 
+From the repository root, build `imgctl` before running it directly:
+
+```bash
+cd tooling/imgctl && make build
+```
+
+Run the examples below from `tooling/imgctl`.
+
 ```bash
 # Update all images
 make update
@@ -87,8 +95,8 @@ Validate the configuration and its bundle coverage before changing either:
 
 ```bash
 make validate
-# or
-./imgctl validate --config config.yaml
+# Or build and run validation directly:
+make build && ./imgctl validate --config config.yaml
 ```
 
 The repository `make verify` target runs the same check, so a component whose

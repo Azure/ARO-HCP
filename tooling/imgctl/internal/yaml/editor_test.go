@@ -330,6 +330,22 @@ image:
 `,
 		},
 		{
+			name: "update adds tag and date without an existing comment",
+			yamlContent: `defaults:
+  example:
+    image:
+      digest: sha256:olddigest123
+`,
+			updates: []Update{
+				{Line: 4, OldDigest: "sha256:olddigest123", NewDigest: "sha256:newdigest456", Tag: "v1.18.4", Date: "2025-11-24 14:30"},
+			},
+			wantContent: `defaults:
+  example:
+    image:
+      digest: sha256:newdigest456 # v1.18.4 (2025-11-24 14:30)
+`,
+		},
+		{
 			name: "update replaces existing comment",
 			yamlContent: `
 image:
