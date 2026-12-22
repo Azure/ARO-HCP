@@ -376,6 +376,48 @@ resource arohcpBackupSloAvailabilityAlerts 'Microsoft.AlertsManagement/prometheu
   }
 }
 
+resource arohcpBackupSloScheduleInventoryAlerts 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
+  name: 'arohcp_backup_slo_schedule_inventory_alerts'
+  location: location
+  properties: {
+    interval: 'PT1M'
+    rules: [
+      {
+        actions: [
+          for g in actionGroups: {
+            actionGroupId: g
+            actionProperties: {
+              'IcM.Title': '[userJourneyBackupSchedulesInsufficient] #$.labels.cluster#: #$.annotations.title#'
+              'IcM.CorrelationId': '#$.annotations.correlationId#'
+            }
+          }
+        ]
+        alert: 'userJourneyBackupSchedulesInsufficient'
+        enabled: true
+        labels: {
+          component: 'slo'
+          severity: '3'
+          slo: 'backup-availability'
+        }
+        annotations: {
+          correlationId: 'userJourneyBackupSchedulesInsufficient/{{ $labels.cluster }}'
+          description: 'At least one non-deleting HostedCluster namespace on management cluster {{ $labels.cluster }} has been present for over 1h without all three production Velero Schedules (6-hourly, daily, weekly). Check BackupSchedule / kube-applier delivery and veleroSchedule_* KSM routing to the HCP workspace. One alert fires per management cluster - use kubectl get schedules -n velero and the HCP Backup SLO dashboard to identify which HostedCluster(s). Paused schedules still count as present; freshness-while-paused is ARO-30332.'
+          info: 'At least one non-deleting HostedCluster namespace on management cluster {{ $labels.cluster }} has been present for over 1h without all three production Velero Schedules (6-hourly, daily, weekly). Check BackupSchedule / kube-applier delivery and veleroSchedule_* KSM routing to the HCP workspace. One alert fires per management cluster - use kubectl get schedules -n velero and the HCP Backup SLO dashboard to identify which HostedCluster(s). Paused schedules still count as present; freshness-while-paused is ARO-30332.'
+          runbook_url: 'https://aka.ms/arohcp-runbook-backup'
+          summary: 'at least one HostedCluster is missing a required backup schedule on {{ $labels.cluster }}'
+          title: 'at least one HostedCluster is missing a required backup schedule on {{ $labels.cluster }}'
+        }
+        expression: 'count by (cluster, region) ((group by (cluster, namespace, region) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace, region) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) (group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-weekly"}))) > 0'
+        for: 'PT1H'
+        severity: severityCeiling > 0 ? max(3, severityCeiling) : 3
+      }
+    ]
+    scopes: [
+      azureMonitoring
+    ]
+  }
+}
+
 resource arohcpBackupSloErrorAlerts 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
   name: 'arohcp_backup_slo_error_alerts'
   location: location

@@ -57,10 +57,9 @@ spec:
   #
   # KNOWN GAP (do not treat this alert family as fully SLO-proven):
   #   - userJourneyBackupAvailability* and userJourneyBackupNeverSucceeded*
-  #     (freshness) cannot yet exclude individually-paused schedules (no "is
-  #     this schedule paused" metric exists yet). A long-paused HC looks
-  #     identical to a stuck one until ARO-29949 (kube-state-metrics for
-  #     velero.io CR statuses, carrying pause state) lands.
+  #     (freshness) cannot yet exclude individually-paused schedules. KSM
+  #     now emits veleroSchedule_paused (ARO-30331 metrics / #8035), but
+  #     wiring that into freshness predicates is ARO-30332.
   - name: arohcp_backup_slo_availability_alerts
     labels:
       component: slo
@@ -172,9 +171,8 @@ spec:
     # The hold is a continuous-observation grace period (two production
     # intervals of that cadence), not the age of the HC. This also detects
     # loss of a previously exported success series. Missing schedules with
-    # no status at all remain outside this inventory; an independent
-    # eligible-HC/Schedule inventory and pause state need ARO-29949 (same
-    # known gap noted at the top of this file).
+    # no status at all are covered by userJourneyBackupSchedulesInsufficient
+    # (ARO-30331) via veleroSchedule_info ∩ hostedClusterAPI inventory.
     #
     # One alert per MANAGEMENT CLUSTER, not per HostedCluster namespace.
     # The 12h/48h/336h grace is baked directly into the boolean expression
@@ -323,6 +321,62 @@ spec:
         description: "At least one HostedCluster namespace on management cluster {{ $labels.cluster }} has reported a weekly schedule status without a successful backup timestamp for 336h. Check initial backup failures, metric resets, and schedule pause state. This signal requires an observed schedule status; it cannot detect a schedule that was never delivered. One alert fires per management cluster regardless of how many HostedClusters are affected - use the Velero dashboard's \"Hours Since Last Backup\" and \"Backup Schedule Last Status\" panels to identify which schedule(s)."
         runbook_url: "https://aka.ms/arohcp-runbook-backup"
         correlationId: "userJourneyBackupNeverSucceededWeekly/{{ $labels.cluster }}"
+  # ========================================
+  # Schedule inventory (ARO-30331)
+  # ========================================
+  # Closes the gap that Availability / NeverSucceeded only see HostedClusters
+  # that already export schedule-labeled velero_hcp_* status. Join live HC
+  # inventory (hostedClusterAPI_deletion_timestamp_seconds == 0) to
+  # veleroSchedule_info for the three production cadences. Also fails closed
+  # if Schedule KSM / HCP routing goes quiet (Simon's #7870 concern): live
+  # HCs with no schedule series look "insufficient".
+  #
+  # Grace for brand-new HCs: inventory must also have been present 1h ago
+  # (`offset 1h`), plus `for: 1h`, so BackupSchedule reconcile + kube-applier
+  # + scrape have time to deliver the three Schedule CRs.
+  #
+  # Paused Schedules still count as present (CR was delivered). Excluding
+  # pause from freshness alerts is ARO-30332.
+  - name: arohcp_backup_slo_schedule_inventory_alerts
+    labels:
+      component: slo
+    rules:
+    - alert: userJourneyBackupSchedulesInsufficient
+      expr: |
+        count by (cluster) (
+          (
+            group by (cluster, namespace) (
+              hostedClusterAPI_deletion_timestamp_seconds == 0
+            )
+            and on (cluster, namespace)
+            group by (cluster, namespace) (
+              (hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0
+            )
+          )
+          unless on (cluster, namespace)
+          (
+            group by (cluster, namespace) (
+              veleroSchedule_info{schedule=~".+-6-hourly"}
+            )
+            and on (cluster, namespace)
+            group by (cluster, namespace) (
+              veleroSchedule_info{schedule=~".+-daily"}
+            )
+            and on (cluster, namespace)
+            group by (cluster, namespace) (
+              veleroSchedule_info{schedule=~".+-weekly"}
+            )
+          )
+        ) > 0
+      for: 1h
+      labels:
+        severity: "3"
+        slo: backup-availability
+      annotations:
+        summary: "at least one HostedCluster is missing a required backup schedule on {{ $labels.cluster }}"
+        description: "At least one non-deleting HostedCluster namespace on management cluster {{ $labels.cluster }} has been present for over 1h without all three production Velero Schedules (6-hourly, daily, weekly). Check BackupSchedule / kube-applier delivery and veleroSchedule_* KSM routing to the HCP workspace. One alert fires per management cluster - use kubectl get schedules -n velero and the HCP Backup SLO dashboard to identify which HostedCluster(s). Paused schedules still count as present; freshness-while-paused is ARO-30332."
+        runbook_url: "https://aka.ms/arohcp-runbook-backup"
+        correlationId: "userJourneyBackupSchedulesInsufficient/{{ $labels.cluster }}"
   - name: arohcp_backup_slo_error_alerts
     labels:
       component: slo

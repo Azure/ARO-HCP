@@ -8008,6 +8008,26 @@
             value: 300
         unsupported: ""
 - source: dev-infrastructure/modules/metrics/rules/generatedRPHCPPrometheusAlertingRules.bicep
+  group: arohcp_backup_slo_schedule_inventory_alerts
+  alert: userJourneyBackupSchedulesInsufficient
+  occurrence: 1
+  input: count by (cluster, region) ((group by (cluster, namespace, region) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace, region) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) (group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-weekly"}))) > 0
+  uses:
+    - hostedClusterAPI_deletion_timestamp_seconds
+    - veleroSchedule_info
+  plan:
+    expression: count by (cluster, region) ((group by (cluster, namespace, region) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace, region) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) (group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-weekly"}))) > 0
+    conditions:
+      - expression: count by (cluster, region) ((group by (cluster, namespace, region) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace, region) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) (group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-weekly"}))) > 0
+        path: root
+        queries:
+          - expression: count by (cluster, region) ((group by (cluster, namespace, region) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace, region) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) (group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-weekly"})))
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 0
+        unsupported: ""
+- source: dev-infrastructure/modules/metrics/rules/generatedRPHCPPrometheusAlertingRules.bicep
   group: arohcp_backup_slo_traffic_alerts
   alert: userJourneyBackupTraffic
   occurrence: 1
@@ -13296,6 +13316,51 @@
         thresholds:
           - operator: '>='
             value: 5
+        unsupported: ""
+- source: observability/alerts/backup-slo-hcp-prometheusRule.yaml
+  group: arohcp_backup_slo_schedule_inventory_alerts
+  alert: userJourneyBackupSchedulesInsufficient
+  occurrence: 1
+  input: |
+    count by (cluster) (
+      (
+        group by (cluster, namespace) (
+          hostedClusterAPI_deletion_timestamp_seconds == 0
+        )
+        and on (cluster, namespace)
+        group by (cluster, namespace) (
+          (hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0
+        )
+      )
+      unless on (cluster, namespace)
+      (
+        group by (cluster, namespace) (
+          veleroSchedule_info{schedule=~".+-6-hourly"}
+        )
+        and on (cluster, namespace)
+        group by (cluster, namespace) (
+          veleroSchedule_info{schedule=~".+-daily"}
+        )
+        and on (cluster, namespace)
+        group by (cluster, namespace) (
+          veleroSchedule_info{schedule=~".+-weekly"}
+        )
+      )
+    ) > 0
+  uses:
+    - hostedClusterAPI_deletion_timestamp_seconds
+    - veleroSchedule_info
+  plan:
+    expression: count by (cluster) ((group by (cluster, namespace) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) (group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-weekly"}))) > 0
+    conditions:
+      - expression: count by (cluster) ((group by (cluster, namespace) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) (group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-weekly"}))) > 0
+        path: root
+        queries:
+          - expression: count by (cluster) ((group by (cluster, namespace) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) (group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-weekly"})))
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 0
         unsupported: ""
 - source: observability/alerts/backup-slo-hcp-prometheusRule.yaml
   group: arohcp_backup_slo_traffic_alerts
