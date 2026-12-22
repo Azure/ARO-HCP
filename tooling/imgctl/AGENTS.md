@@ -3,8 +3,15 @@ Load all of CLAUDE.md for context
 ## Image Bump Procedure
 
 The image-updater tool updates container image digests, SHAs, and version
-fields in `config/config.yaml`. Run it from the `tooling/imgctl/`
-directory.
+fields in `config/config.yaml`. Before running `./imgctl` directly, build it
+from the repository root:
+
+```bash
+cd tooling/imgctl && make build
+```
+
+Run `./imgctl` from `tooling/imgctl`. The bump examples start from the
+repository root unless already in `tooling/imgctl`.
 
 ### Available Components
 
