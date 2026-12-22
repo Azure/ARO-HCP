@@ -1,0 +1,13 @@
+name: Verify pins negative probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@1a4444444444444444444444444444444444444
+      - uses: actions/cache@0049eda442ae75d1610808e2d9d94d65c0eefdcc
+      - run: echo probe
