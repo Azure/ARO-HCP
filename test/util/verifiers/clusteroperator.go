@@ -79,7 +79,10 @@ func (v verifyAllClusterOperatorsAvailableImpl) Verify(ctx context.Context, admi
 				continue
 			}
 			if availableCondition.Status != configv1.ConditionTrue {
-				unavailableOperators = append(unavailableOperators, fmt.Sprintf("%s (%s)", co.Name, formatConditions(co.Status.Conditions)))
+				unavailableOperators = append(unavailableOperators, fmt.Sprintf(
+					"%s (%s; Available reason=%s message=%q)",
+					co.Name, formatConditions(co.Status.Conditions),
+					availableCondition.Reason, collapseConditionMessage(availableCondition.Message)))
 			}
 		}
 
@@ -176,6 +179,21 @@ func formatConditions(conditions []configv1.ClusterOperatorStatusCondition) stri
 		parts = append(parts, fmt.Sprintf("%s=%s", cond.Type, cond.Status))
 	}
 	return strings.Join(parts, ", ")
+}
+
+const conditionMessageLimit = 200
+
+// collapseConditionMessage flattens a condition message onto a single line and
+// truncates it, so per-operator entries stay compact in failure reports while
+// still carrying the operator's own statement of why it is not available
+// (e.g. image-registry's "NoReplicasAvailable: The deployment does not have
+// available replicas"), which is the first clue for triage.
+func collapseConditionMessage(message string) string {
+	flat := strings.Join(strings.Fields(message), " ")
+	if runes := []rune(flat); len(runes) > conditionMessageLimit {
+		flat = string(runes[:conditionMessageLimit]) + "..."
+	}
+	return flat
 }
 
 func VerifyAllClusterOperatorsAvailable() HostedClusterVerifier {
