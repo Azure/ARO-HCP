@@ -37,8 +37,74 @@ func Stem(filename string) string {
 // CoverageOption selects an additional proof for a workflow pin check.
 type CoverageOption func(*coverageOptions)
 
-// RequireExecutablePins requires compiled workflows to execute the target pin, beyond source and lock agreement.
-const RequireExecutablePins CoverageOption = 1
+type coverageOptions struct {
+	requireExecutable bool
+	checkLocations    func(filename, pkg, target string, uses map[workflowLocation]string) error
+}
+
+// RequireExecutablePins requires compiled workflows to execute the target pin.
+func RequireExecutablePins(options *coverageOptions) {
+	options.requireExecutable = true
+}
+
+// PreserveCompiledPins requires subsequent revisions to retain every executable target use from the first revision.
+func PreserveCompiledPins() CoverageOption {
+	type identity struct{ filename, pkg, target string }
+	baseline := map[identity][]workflowLocation{}
+	return func(options *coverageOptions) {
+		options.requireExecutable = true
+		options.checkLocations = func(filename, pkg, target string, uses map[workflowLocation]string) error {
+			key := identity{filename, pkg, target}
+			want := pkg + "@" + target
+			if locations, ok := baseline[key]; ok {
+				for _, location := range locations {
+					if uses[location] != want {
+						return policy.RejectEvidence(fmt.Sprintf("compiled workflow lost target at %s job %s step %d", filename, location.job, location.step))
+					}
+				}
+				return nil
+			}
+			for location, use := range uses {
+				if use == want {
+					baseline[key] = append(baseline[key], location)
+				}
+			}
+			return nil
+		}
+	}
+}
+
+type workflowLocation struct {
+	job  string
+	step int
+}
+
+// Reads uses from executable YAML keys, excluding scalar text and comments.
+func executableUses(filename, text string) (map[workflowLocation]string, error) {
+	var workflow struct {
+		Jobs map[string]struct {
+			Uses  string `yaml:"uses"`
+			Steps []struct {
+				Uses string `yaml:"uses"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(text), &workflow); err != nil || len(workflow.Jobs) == 0 {
+		return nil, policy.RejectEvidence("cannot read executable workflow jobs: " + filename)
+	}
+	uses := map[workflowLocation]string{}
+	for job, definition := range workflow.Jobs {
+		if definition.Uses != "" {
+			uses[workflowLocation{job, -1}] = definition.Uses
+		}
+		for index, step := range definition.Steps {
+			if step.Uses != "" {
+				uses[workflowLocation{job, index}] = step.Uses
+			}
+		}
+	}
+	return uses, nil
+}
 
 // VerifyCoverage checks the requested pin in each live workflow and its compiler metadata.
 func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target string, reader func(string) (string, error), available map[string]bool, options ...CoverageOption) error {
