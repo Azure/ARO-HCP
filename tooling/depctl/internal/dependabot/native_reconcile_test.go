@@ -307,11 +307,13 @@ func TestNativeStaleActionCleanup(t *testing.T) {
 	exact := nativePublicationSource{Number: 1, HeadSHA: head}
 	group := fmt.Sprintf("%x", sha256.Sum256([]byte("actions:"+staleActionFamily)))[:24]
 	closeBody := "<!-- " + nativePublicationMarker + "close:" + head + ":100 -->\nCovered by merged replacement https://github.com/" + nativeInventoryTestRepository + "/pull/100.\n\n/close"
+	closeNote := "<!-- " + nativePublicationMarker + "close-note:" + head + ":100 -->\nSuperseded by merged replacement https://github.com/" + nativeInventoryTestRepository + "/pull/100; closing through the App API."
 	tests := []struct {
 		name, group       string
 		mapped            nativePublicationSource
 		open              bool
 		discovered, close bool
+		note              bool
 		change            func(*nativeReconcileFixture)
 	}{
 		{name: "exact mapping and newer pin on main", group: group, mapped: exact, discovered: true, close: true},
@@ -370,6 +372,9 @@ func TestNativeStaleActionCleanup(t *testing.T) {
 		{name: "human hold blocks cleanup", group: group, mapped: exact, change: func(f *nativeReconcileFixture) {
 			f.hold(1)
 		}},
+		{name: "audit marker already posted posts the closure note", group: group, mapped: exact, discovered: true, close: true, note: true, change: func(f *nativeReconcileFixture) {
+			f.addComment(1, nativePublicationRobot, closeBody)
+		}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -396,7 +401,11 @@ func TestNativeStaleActionCleanup(t *testing.T) {
 			}
 			result, err := f.publisher().Reconcile(ctx, &NativeActionRequest{number: 1, head: head, action: "close-superseded", replacement: 100})
 			if test.close {
-				if err != nil || !reflect.DeepEqual(result, expectedResult(1, "close-superseded")) || !reflect.DeepEqual(f.writes, []string{closeBody}) || !reflect.DeepEqual(f.closes, []string{"1"}) {
+				wantBody := closeBody
+				if test.note {
+					wantBody = closeNote
+				}
+				if err != nil || !reflect.DeepEqual(result, expectedResult(1, "close-superseded")) || !reflect.DeepEqual(f.writes, []string{wantBody}) || !reflect.DeepEqual(f.closes, []string{"1"}) {
 					t.Fatalf("expected one exact closure, got %v, error %v, writes %v, closes %v", result, err, f.writes, f.closes)
 				}
 				return
@@ -531,6 +540,7 @@ func TestNativeReconcile(t *testing.T) {
 	head := nativeInventoryTestSHA(1)
 	admit := "<!-- " + nativePublicationMarker + "admit:" + head + " -->\n/ok-to-test"
 	closeBody := "<!-- " + nativePublicationMarker + "close:" + head + ":100 -->\nCovered by merged replacement https://github.com/" + nativeInventoryTestRepository + "/pull/100.\n\n/close"
+	closeNote := "<!-- " + nativePublicationMarker + "close-note:" + head + ":100 -->\nSuperseded by merged replacement https://github.com/" + nativeInventoryTestRepository + "/pull/100; closing through the App API."
 	recovery := "<!-- " + nativePublicationMarker + "recovery:" + head + " -->\n" + nativeReconcileEvidence + "\n\n"
 	tests := []struct {
 		name, action, evidence, body, reject, repeated string
@@ -600,9 +610,14 @@ func TestNativeReconcile(t *testing.T) {
 			f.addReplacement(100, false, nativePublicationSource{Number: 1, HeadSHA: head})
 		}},
 		{name: "merged closure through the App API", action: "close-superseded", replacement: 100, body: closeBody, setup: (*nativeReconcileFixture).mergedReplacement},
-		{name: "audit comment already posted retries the App close", action: "close-superseded", replacement: 100, setup: func(f *nativeReconcileFixture) {
+		{name: "audit comment already posted posts the closure note and closes through the App API", action: "close-superseded", replacement: 100, body: closeNote, setup: func(f *nativeReconcileFixture) {
 			f.mergedReplacement()
 			f.addComment(1, nativePublicationRobot, closeBody)
+		}},
+		{name: "closure note already posted skips a duplicate note and closes through the App API", action: "close-superseded", replacement: 100, setup: func(f *nativeReconcileFixture) {
+			f.mergedReplacement()
+			f.addComment(1, nativePublicationRobot, closeBody)
+			f.addComment(1, nativePublicationRobot, closeNote)
 		}},
 		{name: "human-copied closure marker does not consume request", action: "close-superseded", replacement: 100, body: closeBody, setup: func(f *nativeReconcileFixture) {
 			f.mergedReplacement()
