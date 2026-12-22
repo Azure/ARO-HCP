@@ -18,88 +18,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"text/template"
 
 	"github.com/jedib0t/go-pretty/v6/table"
 
 	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/yaml"
 )
-
-const (
-	// truncatedSHALength is the number of characters to show for truncated SHA digests
-	truncatedSHALength = 7
-)
-
-// commitMessageTemplate is a Go template for the commit message.
-// Available fields in .Updates array:
-//   - .Name: image name
-//   - .OldSHA: old digest (truncated)
-//   - .NewSHA: new digest (truncated)
-//   - .Version: version tag
-//   - .Timestamp: build timestamp
-const commitMessageTemplate = `| Image | Old SHA | New SHA | Version | Timestamp |
-|-------|---------|---------|---------|-----------|
-{{- range .Updates }}
-| {{ .Name }} | {{ .OldSHA }} | {{ .NewSHA }} | {{ .Version }} | {{ .Timestamp }} |
-{{- end }}
-`
-
-// updateData holds data for a single update in the commit message
-type updateData struct {
-	Name      string
-	OldSHA    string
-	NewSHA    string
-	Version   string
-	Timestamp string
-}
-
-// commitMessageData holds data for the commit message template
-type commitMessageData struct {
-	Updates []updateData
-}
-
-// GenerateCommitMessage creates a markdown table commit message for the updated images.
-// Returns empty string if there are no updates to report.
-func GenerateCommitMessage(updates map[string][]yaml.Update) string {
-	var allUpdates []yaml.Update
-	for _, updates := range updates {
-		allUpdates = append(allUpdates, updates...)
-	}
-
-	if len(allUpdates) == 0 {
-		return ""
-	}
-
-	// Deduplicate updates by image name
-	seen := make(map[string]bool)
-	var uniqueUpdates []updateData
-	for _, update := range allUpdates {
-		if seen[update.Name] {
-			continue
-		}
-		seen[update.Name] = true
-
-		uniqueUpdates = append(uniqueUpdates, updateData{
-			Name:      update.Name,
-			OldSHA:    truncateSHA(update.OldDigest, truncatedSHALength),
-			NewSHA:    truncateSHA(update.NewDigest, truncatedSHALength),
-			Version:   valueOrDefault(update.Tag, "-"),
-			Timestamp: valueOrDefault(update.Date, "-"),
-		})
-	}
-
-	tmpl, err := template.New("commitMessage").Parse(commitMessageTemplate)
-	if err != nil {
-		return fmt.Sprintf("error parsing commit message template: %v", err)
-	}
-
-	var sb strings.Builder
-	if err := tmpl.Execute(&sb, commitMessageData{Updates: uniqueUpdates}); err != nil {
-		return fmt.Sprintf("error executing commit message template: %v", err)
-	}
-
-	return sb.String()
-}
 
 // UpdateResult represents the result of updating a single image.
 // This structure is used for formatting output in various formats (table, markdown, JSON).
@@ -177,7 +100,6 @@ func convertToResults(updates map[string][]yaml.Update, dryRun bool) []UpdateRes
 }
 
 // formatTable formats results as an ASCII table suitable for terminal output.
-// Uses go-pretty/v6 for production-grade table rendering with proper alignment.
 func formatTable(results []UpdateResult) string {
 	if len(results) == 0 {
 		return ""
@@ -195,7 +117,6 @@ func formatTable(results []UpdateResult) string {
 }
 
 // formatMarkdown formats results as a Markdown table.
-// Uses go-pretty/v6 for production-grade markdown table rendering.
 // Suitable for embedding in documentation, pull requests, or issue comments.
 func formatMarkdown(results []UpdateResult) string {
 	if len(results) == 0 {
@@ -234,16 +155,6 @@ func formatJSON(results []UpdateResult) (string, error) {
 		return "", fmt.Errorf("failed to marshal results to JSON: %w", err)
 	}
 	return string(data), nil
-}
-
-// truncateSHA truncates a SHA digest to the specified length with ellipsis.
-// Strips the "sha256:" prefix if present.
-func truncateSHA(digest string, length int) string {
-	digest = strings.TrimPrefix(digest, "sha256:")
-	if len(digest) > length {
-		return digest[:length] + "…"
-	}
-	return digest
 }
 
 // truncateDigest truncates a digest to the specified length for display.

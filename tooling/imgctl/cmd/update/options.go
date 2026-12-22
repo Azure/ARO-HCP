@@ -80,7 +80,7 @@ func BindUpdateOptions(opts *RawUpdateOptions, cmd *cobra.Command) error {
 	cmd.Flags().StringVar(&opts.Groups, "groups", "", "Update only components in specified groups (comma-separated, e.g., 'hypershift-stack,velero'). Can be combined with --components (union)")
 	cmd.Flags().StringVar(&opts.ExcludeComponents, "exclude-components", "", "Exclude specified components from update (comma-separated, e.g., 'hypershift,secretSyncController'). Applied after --components/--groups filtering")
 	cmd.Flags().StringVar(&opts.OutputFile, "output-file", "", "Write update results to specified file instead of stdout")
-	cmd.Flags().StringVar(&opts.OutputFormat, "output-format", "table", "Output format: table, markdown, or json (default: table)")
+	cmd.Flags().StringVar(&opts.OutputFormat, "output-format", opts.OutputFormat, "Output format: table, markdown, or json")
 	cmd.Flags().BoolVarP(&opts.UpdateTags, "tags", "t", false, "Update image tags/digests (mutually exclusive with --repositories)")
 	cmd.Flags().BoolVarP(&opts.UpdateRepositories, "repositories", "r", false, "Check and update repository version upgrades")
 	cmd.MarkFlagsMutuallyExclusive("tags", "repositories")
@@ -233,10 +233,6 @@ func validateConfig(cfg *config.Config) error {
 	}
 
 	for name, img := range cfg.Images {
-		if img.Source.Image == "" {
-			return fmt.Errorf("image %s: source image is required", name)
-		}
-
 		if len(img.Targets) == 0 {
 			return fmt.Errorf("image %s: at least one target is required", name)
 		}

@@ -59,7 +59,7 @@ help:
 	@echo "  EXCLUDE_COMPONENTS - Comma-separated list of components to exclude"
 	@echo "  VERBOSITY          - Set verbosity level (default: 0, 0-1: summary, 2+: debug)"
 	@echo "  OUTPUT_FILE        - Write results to file instead of stdout"
-	@echo "  OUTPUT_FORMAT      - Output format: table, markdown, json (default: table)"
+	@echo "  OUTPUT_FORMAT      - Output format: table, markdown, json (default: markdown)"
 	@echo ""
 	@echo "Examples:"
 	@echo "  make update VERBOSITY=2"

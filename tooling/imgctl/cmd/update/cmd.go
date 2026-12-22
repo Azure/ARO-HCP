@@ -38,11 +38,7 @@ With --repositories/-r, it checks for next-version repositories on Quay
 for components that have repoVersionUpgrade configured, and updates the
 repository references in both the image-updater config and target files.
 
-Use --dry-run to see what changes would be made without actually updating files.
-
-Use --verbosity (or -v) to control logging verbosity:
-  -v 0 or -v 1: Show only human-friendly summary output (default)
-  -v 2 or higher: Show detailed debug information`,
+Use --dry-run to see what changes would be made without updating files.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runUpdate(cmd, opts)

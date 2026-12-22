@@ -19,9 +19,51 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/output"
 )
+
+// TestReadUpdates checks the input schema, empty arrays and contextual errors.
+func TestReadUpdates(t *testing.T) {
+	tests := []struct {
+		name      string
+		input     string
+		want      []output.UpdateResult
+		wantError string
+	}{
+		{name: "empty array", input: "[]", want: []output.UpdateResult{}},
+		{name: "null", input: "null", want: []output.UpdateResult{}},
+		{name: "populated", input: `[{"name":"app","old_digest":"sha256:old","new_digest":"sha256:new","tag":"v1","date":"2026-01-01","status":"updated"}]`, want: []output.UpdateResult{{Name: "app", OldDigest: "sha256:old", NewDigest: "sha256:new", Tag: "v1", Date: "2026-01-01", Status: "updated"}}},
+		{name: "invalid JSON", input: "[", wantError: "parse the update results"},
+		{name: "missing file", wantError: "read the update results"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "updates.json")
+			if tt.input != "" {
+				if err := os.WriteFile(path, []byte(tt.input), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := ReadUpdates(path)
+			if tt.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantError+" "+path) {
+					t.Fatalf("ReadUpdates error = %v, want %q with path", err, tt.wantError)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got == nil || !slices.Equal(got, tt.want) {
+				t.Fatalf("ReadUpdates = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
 
 // testReport returns a report with one changed and one unchanged component.
 func testReport() Report {
@@ -33,7 +75,7 @@ func testReport() Report {
 		GeneratedAt:       "2026-11-27T12:00:00Z",
 		JobURL:            "https://prow.ci.openshift.org/view/gs/example/run",
 		UpdatedComponents: 1,
-		Updates: []Update{
+		Updates: []output.UpdateResult{
 			{Name: "hypershift", OldDigest: "sha256:1111", NewDigest: "sha256:2222", Tag: "v1", Date: "2026-11-27 09:12", Status: "updated"},
 			{Name: "thanos", OldDigest: "sha256:3333", NewDigest: "sha256:3333", Status: "unchanged"},
 		},
@@ -72,7 +114,7 @@ func TestRenderHTML(t *testing.T) {
 // TestRenderHTMLEscapesInput checks component names cannot inject markup.
 func TestRenderHTMLEscapesInput(t *testing.T) {
 	report := testReport()
-	report.Updates = []Update{{Name: `<script>alert(1)</script>`, Status: "updated"}}
+	report.Updates = []output.UpdateResult{{Name: `<script>alert(1)</script>`, Status: "updated"}}
 
 	var out bytes.Buffer
 	if err := RenderHTML(&out, report); err != nil {
@@ -112,7 +154,7 @@ func TestEncodeJSON(t *testing.T) {
 // TestRenderMarkdown checks the pull request body table.
 func TestRenderMarkdown(t *testing.T) {
 	report := testReport()
-	report.Updates = append(report.Updates, Update{Name: "a|b", Status: "updated"})
+	report.Updates = append(report.Updates, output.UpdateResult{Name: "a|b", Status: "updated"})
 
 	var out bytes.Buffer
 	if err := RenderMarkdown(&out, report); err != nil {

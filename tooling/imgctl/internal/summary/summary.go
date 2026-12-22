@@ -29,16 +29,6 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/imgctl/internal/output"
 )
 
-// Update describes one component's resolved digest.
-type Update struct {
-	Name      string `json:"name"`
-	OldDigest string `json:"old_digest"`
-	NewDigest string `json:"new_digest"`
-	Tag       string `json:"tag"`
-	Date      string `json:"date"`
-	Status    string `json:"status"`
-}
-
 // PullRequest describes the pull request the run published.
 type PullRequest struct {
 	Number  int    `json:"number"`
@@ -48,15 +38,15 @@ type PullRequest struct {
 
 // Report is the complete evidence of one image-updater run.
 type Report struct {
-	Revision          string      `json:"revision"`
-	Branch            string      `json:"branch"`
-	Bundle            string      `json:"bundle,omitempty"`
-	TemplatizeSource  string      `json:"templatize_source"`
-	GeneratedAt       string      `json:"generated_at"`
-	JobURL            string      `json:"job_url,omitempty"`
-	Updates           []Update    `json:"updates"`
-	PullRequest       PullRequest `json:"pull_request"`
-	UpdatedComponents int         `json:"updated_components"`
+	Revision          string                `json:"revision"`
+	Branch            string                `json:"branch"`
+	Bundle            string                `json:"bundle,omitempty"`
+	TemplatizeSource  string                `json:"templatize_source"`
+	GeneratedAt       string                `json:"generated_at"`
+	JobURL            string                `json:"job_url,omitempty"`
+	Updates           []output.UpdateResult `json:"updates"`
+	PullRequest       PullRequest           `json:"pull_request"`
+	UpdatedComponents int                   `json:"updated_components"`
 }
 
 const htmlTemplate = `<!DOCTYPE html>
@@ -205,8 +195,8 @@ func WriteArtifact(path string, content []byte) error {
 	return nil
 }
 
-// ReadUpdates parses the update results file into summary updates.
-func ReadUpdates(path string) ([]Update, error) {
+// ReadUpdates decodes the update results file.
+func ReadUpdates(path string) ([]output.UpdateResult, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read the update results %s: %w", path, err)
@@ -215,22 +205,14 @@ func ReadUpdates(path string) ([]Update, error) {
 	if err := json.Unmarshal(data, &results); err != nil {
 		return nil, fmt.Errorf("parse the update results %s: %w", path, err)
 	}
-	updates := make([]Update, 0, len(results))
-	for _, result := range results {
-		updates = append(updates, Update{
-			Name:      result.Name,
-			OldDigest: result.OldDigest,
-			NewDigest: result.NewDigest,
-			Tag:       result.Tag,
-			Date:      result.Date,
-			Status:    result.Status,
-		})
+	if results == nil {
+		return []output.UpdateResult{}, nil
 	}
-	return updates, nil
+	return results, nil
 }
 
 // ChangedComponents counts the reported components that changed.
-func ChangedComponents(updates []Update) int {
+func ChangedComponents(updates []output.UpdateResult) int {
 	changed := 0
 	for _, update := range updates {
 		if update.Status != "unchanged" {
