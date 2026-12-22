@@ -16,6 +16,7 @@ package actions
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"regexp"
 	"sort"
@@ -84,6 +85,39 @@ func pairPins(before, after []manifestPin) (map[int]manifestPin, error) {
 
 // Changes proves that a workflow diff changes only approved pin occurrences and their metadata.
 func Changes(ctx context.Context, read ReadFunc, filename, before, after string, allowAgenticTags bool) ([]map[string]any, error) {
+	proofs := map[string]error{}
+	return changes(ctx, read, filename, before, after, func(pin manifestPin, line string) error {
+		return validatePin(ctx, read, filename, pin.Package, line, pin, allowAgenticTags, proofs)
+	})
+}
+
+// ChangesForClosure ignores changed pins' inline comments only when each target SHA is an official stable release.
+// Callers must separately prove that a merged replacement covers the source.
+func ChangesForClosure(ctx context.Context, read ReadFunc, filename, before, after string) ([]map[string]any, error) {
+	byFamily := map[string]map[string]string{}
+	return changes(ctx, read, filename, before, after, func(pin manifestPin, _ string) error {
+		if !shaPattern.MatchString(pin.Version) {
+			return policy.RejectEvidence("Actions targets must be full immutable SHAs")
+		}
+		family := Family(pin.Package)
+		tags, ok := byFamily[family]
+		if !ok {
+			var err error
+			tags, err = actionTags(ctx, read, family)
+			if err != nil {
+				return fmt.Errorf("load closure release tags: %w", err)
+			}
+			byFamily[family] = tags
+		}
+		if _, err := actionTagForSHA(tags, pin.Version); err != nil {
+			return fmt.Errorf("verify closure target for %s: %w", pin.Package, err)
+		}
+		return nil
+	})
+}
+
+// Changes pairs existing consumers and collects their validated version transitions.
+func changes(ctx context.Context, read ReadFunc, filename, before, after string, validate func(manifestPin, string) error) ([]map[string]any, error) {
 	old, current := manifestPins(before), manifestPins(after)
 	pairs, err := pairPins(old, current)
 	if err != nil {
@@ -96,8 +130,8 @@ func Changes(ctx context.Context, read ReadFunc, filename, before, after string,
 		}
 	}
 	sort.Ints(ordered)
-	if err := validatePinChanges(ctx, read, filename, before, after, ordered, pairs, allowAgenticTags); err != nil {
-		return nil, err
+	if err := validatePinChanges(ctx, read, filename, before, after, ordered, pairs, validate); err != nil {
+		return nil, fmt.Errorf("validate action diff: %w", err)
 	}
 	result := make([]map[string]any, 0, len(ordered))
 	for _, line := range ordered {
@@ -117,19 +151,18 @@ func pinAt(pins []manifestPin, line int) manifestPin {
 	return manifestPin{}
 }
 
-// Action changes permit immutable pins, proven agentic tags and exact version comments.
-func validatePinChanges(ctx context.Context, read ReadFunc, filename, before, after string, ordered []int, pairs map[int]manifestPin, allowAgenticTags bool) error {
+// Action changes may replace validated pins and their generated metadata without altering consumer layout.
+func validatePinChanges(ctx context.Context, read ReadFunc, filename, before, after string, ordered []int, pairs map[int]manifestPin, validate func(manifestPin, string) error) error {
 	left, right := linesOf(before), linesOf(after)
 	compiled := strings.HasSuffix(filename, ".lock.yml")
 	var originalLeft, originalRight []string
 	if compiled {
 		originalLeft, originalRight = append([]string{}, left...), append([]string{}, right...)
 	}
-	proofs := map[string]error{}
 	for _, line := range ordered {
 		next := pairs[line]
-		if err := validatePin(ctx, read, filename, next.Package, right[next.Line], next, allowAgenticTags, proofs); err != nil {
-			return err
+		if err := validate(next, right[next.Line]); err != nil {
+			return fmt.Errorf("validate changed action %s: %w", next.Package, err)
 		}
 		left[line] = strings.Replace(left[line], "@"+pinAt(manifestPins(before), line).Version, "@<PIN>", 1)
 		right[next.Line] = strings.Replace(right[next.Line], "@"+next.Version, "@<PIN>", 1)

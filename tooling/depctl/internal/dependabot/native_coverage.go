@@ -124,8 +124,8 @@ func nativeStringList(value any) []string {
 	return result
 }
 
-// NativeVerifyCoverage proves every source intent against live consumer contents.
-func NativeVerifyCoverage(ctx context.Context, read NativeReadFunc, intents []map[string]any, reader func(string) (string, error), available map[string]bool) error {
+// NativeVerifyCoverage proves every source intent against live consumer contents using the selected Actions checks.
+func NativeVerifyCoverage(ctx context.Context, read NativeReadFunc, intents []map[string]any, reader func(string) (string, error), available map[string]bool, actionOptions ...actions.CoverageOption) error {
 	if len(intents) == 0 {
 		return nativeReject("missing coverage intent")
 	}
@@ -135,7 +135,7 @@ func NativeVerifyCoverage(ctx context.Context, read NativeReadFunc, intents []ma
 		}
 		filename, _ := item["manifest"].(string)
 		if item["ecosystem"] == "actions" {
-			if err := actions.VerifyCoverage(ctx, read, filename, item["package"].(string), item["target"].(string), reader, available); err != nil {
+			if err := actions.VerifyCoverage(ctx, read, filename, item["package"].(string), item["target"].(string), reader, available, actionOptions...); err != nil {
 				return err
 			}
 			continue

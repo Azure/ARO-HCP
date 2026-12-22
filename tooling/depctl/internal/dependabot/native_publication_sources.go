@@ -153,7 +153,8 @@ func (p *NativePublisher) nativePublicationMergeBase(ctx context.Context, pull *
 }
 
 // NativePublicationSourceIntent derives dependency intent exclusively from immutable merge-base and head files.
-func (p *NativePublisher) nativePublicationSourceIntent(ctx context.Context, snapshot nativePublicationSnapshot) (map[string]any, error) {
+// Superseded cleanup can prove Actions targets by stable release SHA instead of inline comments.
+func (p *NativePublisher) nativePublicationSourceIntent(ctx context.Context, snapshot nativePublicationSnapshot, forClosure bool) (map[string]any, error) {
 	pull := snapshot.pull
 	base, err := p.nativePublicationMergeBase(ctx, pull)
 	if err != nil {
@@ -183,7 +184,12 @@ func (p *NativePublisher) nativePublicationSourceIntent(ctx context.Context, sna
 			return nil, err
 		}
 		documents[filename] = [2]string{before, after}
-		changes, err := nativeChanges(ctx, p.nativePublicationRead, filename, before, after)
+		var changes []map[string]any
+		if forClosure && nativeEcosystem(filename) == "actions" {
+			changes, err = actions.ChangesForClosure(ctx, p.nativePublicationRead, filename, before, after)
+		} else {
+			changes, err = nativeChanges(ctx, p.nativePublicationRead, filename, before, after)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("derive source changes for %s: %w", filename, err)
 		}
@@ -206,7 +212,7 @@ func (p *NativePublisher) nativePublicationSourceIntent(ctx context.Context, sna
 			return nil, err
 		}
 	}
-	return p.nativePublicationGroupIntent(ctx, pull, ecosystem, intents, documents)
+	return p.nativePublicationGroupIntent(ctx, pull, ecosystem, intents, documents, forClosure)
 }
 
 // Checks Go checksum syntax at both immutable revisions.
@@ -226,7 +232,7 @@ func (p *NativePublisher) nativePublicationValidateChecksums(ctx context.Context
 }
 
 // NativePublicationGroupIntent preserves primary consumer floors and separates regenerated npm solver output.
-func (p *NativePublisher) nativePublicationGroupIntent(ctx context.Context, pull *github.PullRequest, ecosystem string, intents []map[string]any, documents map[string][2]string) (map[string]any, error) {
+func (p *NativePublisher) nativePublicationGroupIntent(ctx context.Context, pull *github.PullRequest, ecosystem string, intents []map[string]any, documents map[string][2]string, forClosure bool) (map[string]any, error) {
 	primary := make([]map[string]any, 0, len(intents))
 	locks := map[string]bool{}
 	for _, item := range intents {
@@ -296,7 +302,8 @@ func (p *NativePublisher) nativePublicationGroupIntent(ctx context.Context, pull
 	}
 	target := nativePublicationTarget(targets)
 	digest := sha256.Sum256([]byte(ecosystem + ":" + family))
-	if ecosystem == "actions" {
+	// Closure already proved every changed pin against stable official tags.
+	if ecosystem == "actions" && !forClosure {
 		packages := slices.AppendSeq(make([]string, 0, len(targets)), maps.Keys(targets))
 		slices.Sort(packages)
 		for _, pkg := range packages {
@@ -453,7 +460,7 @@ func (p *NativePublisher) sourceGroup(ctx context.Context, sources []nativePubli
 		if snapshot.blocked {
 			return nil, nativeReject("human/unknown native hold blocks publication")
 		}
-		intent, err := p.nativePublicationSourceIntent(ctx, snapshot)
+		intent, err := p.nativePublicationSourceIntent(ctx, snapshot, false)
 		if err != nil {
 			return nil, fmt.Errorf("derive source #%d: %w", source.Number, err)
 		}
@@ -529,7 +536,7 @@ func (p *NativePublisher) nativePublicationSiblings(ctx context.Context, intents
 		if nativePublicationSiblingDisjoint(snapshot.files, first["ecosystem"].(string)) {
 			continue
 		}
-		candidate, err := p.nativePublicationSourceIntent(ctx, snapshot)
+		candidate, err := p.nativePublicationSourceIntent(ctx, snapshot, false)
 		if err != nil {
 			var rejection *policy.EvidenceRejection
 			if first["ecosystem"] == "go" && errors.As(err, &rejection) {

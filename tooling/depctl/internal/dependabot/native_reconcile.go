@@ -5,6 +5,7 @@ package dependabot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -160,6 +161,7 @@ func (p *NativePublisher) closeSuperseded(ctx context.Context, request *NativeAc
 }
 
 // NativeActionComment authorizes the exact command against a complete current snapshot.
+// Superseded Actions sources can fall back to stable SHA evidence if strict validation rejects them.
 func (p *NativePublisher) nativeActionComment(ctx context.Context, request *NativeActionRequest) (body, status string, err error) {
 	pull, err := p.pullDetail(ctx, request.number)
 	if err != nil {
@@ -186,7 +188,13 @@ func (p *NativePublisher) nativeActionComment(ctx context.Context, request *Nati
 		}
 	}
 	if author == nativePublicationBot {
-		intent, err = p.nativePublicationSourceIntent(ctx, snapshot)
+		intent, err = p.nativePublicationSourceIntent(ctx, snapshot, false)
+		var rejection *policy.EvidenceRejection
+		if request.action == "close-superseded" && errors.As(err, &rejection) && slices.ContainsFunc(snapshot.files, func(file *github.CommitFile) bool {
+			return nativeEcosystem(file.GetFilename()) == "actions"
+		}) {
+			intent, err = p.nativePublicationSourceIntent(ctx, snapshot, true)
+		}
 		if err != nil {
 			return "", "", fmt.Errorf("derive native source intent: %w", err)
 		}

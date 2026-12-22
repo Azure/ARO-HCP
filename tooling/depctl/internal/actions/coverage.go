@@ -16,7 +16,10 @@ package actions
 
 import (
 	"context"
+	"fmt"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 )
@@ -31,8 +34,80 @@ func Stem(filename string) string {
 	return filename
 }
 
+// CoverageOption selects an additional proof for a workflow pin check.
+type CoverageOption func(*coverageOptions)
+
+type coverageOptions struct {
+	requireExecutable bool
+	checkLocations    func(filename, pkg, target string, uses map[workflowLocation]string) error
+}
+
+// RequireExecutablePins requires compiled workflows to execute the target pin.
+func RequireExecutablePins(options *coverageOptions) {
+	options.requireExecutable = true
+}
+
+// PreserveCompiledPins requires subsequent revisions to retain every executable target use from the first revision.
+func PreserveCompiledPins() CoverageOption {
+	type identity struct{ filename, pkg, target string }
+	baseline := map[identity][]workflowLocation{}
+	return func(options *coverageOptions) {
+		options.requireExecutable = true
+		options.checkLocations = func(filename, pkg, target string, uses map[workflowLocation]string) error {
+			key := identity{filename, pkg, target}
+			want := pkg + "@" + target
+			if locations, ok := baseline[key]; ok {
+				for _, location := range locations {
+					if uses[location] != want {
+						return policy.RejectEvidence(fmt.Sprintf("compiled workflow lost target at %s job %s step %d", filename, location.job, location.step))
+					}
+				}
+				return nil
+			}
+			for location, use := range uses {
+				if use == want {
+					baseline[key] = append(baseline[key], location)
+				}
+			}
+			return nil
+		}
+	}
+}
+
+type workflowLocation struct {
+	job  string
+	step int
+}
+
+// Reads uses from executable YAML keys, excluding scalar text and comments.
+func executableUses(filename, text string) (map[workflowLocation]string, error) {
+	var workflow struct {
+		Jobs map[string]struct {
+			Uses  string `yaml:"uses"`
+			Steps []struct {
+				Uses string `yaml:"uses"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(text), &workflow); err != nil || len(workflow.Jobs) == 0 {
+		return nil, policy.RejectEvidence("cannot read executable workflow jobs: " + filename)
+	}
+	uses := map[workflowLocation]string{}
+	for job, definition := range workflow.Jobs {
+		if definition.Uses != "" {
+			uses[workflowLocation{job, -1}] = definition.Uses
+		}
+		for index, step := range definition.Steps {
+			if step.Uses != "" {
+				uses[workflowLocation{job, index}] = step.Uses
+			}
+		}
+	}
+	return uses, nil
+}
+
 // VerifyCoverage checks the requested pin in each live workflow and its compiler metadata.
-func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target string, reader func(string) (string, error), available map[string]bool) error {
+func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target string, reader func(string) (string, error), available map[string]bool, options ...CoverageOption) error {
 	if pkg == "" || !policy.SafeRepositoryPath(manifest) || !strings.HasPrefix(manifest, ".github/workflows/") || (!actionSource(manifest) && !strings.HasSuffix(manifest, ".lock.yml")) {
 		return policy.RejectEvidence("invalid coverage identity")
 	}
@@ -53,7 +128,7 @@ func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target st
 			}
 			paths = append(paths, stem+".lock.yml")
 		} else if strings.HasSuffix(manifest, ".lock.yml") && available[stem+".md"] {
-			paths = append(paths, stem+".md")
+			paths = []string{stem + ".md", manifest}
 		}
 	}
 	entries := map[string]any{}
@@ -80,27 +155,52 @@ func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target st
 		}
 	}
 	references := map[string]bool{}
+	var checks coverageOptions
+	for _, option := range options {
+		option(&checks)
+	}
+	minCompiledPins := 1
 	for _, filename := range paths {
 		text, err := reader(filename)
 		if err != nil {
 			return err
 		}
-		versions := manifestPins(text)
-		pins := []string{}
-		for _, version := range versions {
-			if version.Package == pkg {
-				pins = append(pins, version.Version)
+		editable := strings.HasSuffix(filename, ".md")
+		compiled := strings.HasSuffix(filename, ".lock.yml")
+		matched, exact := 0, 0
+		var pins []manifestPin
+		if checks.requireExecutable && !editable {
+			uses, err := executableUses(filename, text)
+			if err != nil {
+				return fmt.Errorf("read workflow coverage: %w", err)
+			}
+			if compiled && checks.checkLocations != nil {
+				if err := checks.checkLocations(filename, pkg, target, uses); err != nil {
+					return fmt.Errorf("verify executable locations: %w", err)
+				}
+			}
+			for _, use := range uses {
+				name, version, ok := strings.Cut(use, "@")
+				if name == pkg && ok {
+					pins = append(pins, manifestPin{Package: name, Version: version})
+				}
+			}
+		} else {
+			for _, use := range actionPinsInText(filename, text) {
+				pins = append(pins, manifestPin{Package: use.Package, Version: use.Pin})
 			}
 		}
-		injected := strings.HasSuffix(manifest, ".lock.yml") && strings.HasSuffix(filename, ".md") && len(pins) == 0
-		if len(pins) == 0 && !injected {
-			return policy.RejectEvidence("live Actions source/lock does not cover target: " + filename)
-		}
-		for _, pin := range pins {
-			if pin == target {
+		for _, use := range pins {
+			if use.Package != pkg {
 				continue
 			}
-			if strings.HasSuffix(filename, ".lock.yml") {
+			matched++
+			pin := use.Version
+			if pin == target {
+				exact++
+				continue
+			}
+			if compiled {
 				// A compiled consumer keeps the compiler's bundled revision of
 				// the family until a newer compiler release replaces it, so an
 				// older official pin is expected; a newer pin is never valid.
@@ -127,7 +227,7 @@ func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target st
 				}
 			}
 			entry, ok := entries[pkg+"@"+pin].(map[string]any)
-			if !strings.HasSuffix(filename, ".md") || shaPattern.MatchString(pin) || !ok || len(entry) != 3 || entry["repo"] != pkg || entry["version"] != pin || entry["sha"] != target {
+			if !editable || shaPattern.MatchString(pin) || !ok || len(entry) != 3 || entry["repo"] != pkg || entry["version"] != pin || entry["sha"] != target {
 				return policy.RejectEvidence("live Actions source tag lacks intended compiler lock resolution: " + filename)
 			}
 			if err := VerifyOfficialRelease(ctx, read, Family(pkg), pin, target); err != nil {
@@ -135,7 +235,18 @@ func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target st
 			}
 			references[pin] = true
 		}
-		if strings.HasSuffix(filename, ".lock.yml") {
+		injected := editable && strings.HasSuffix(manifest, ".lock.yml")
+		if matched == 0 && !injected {
+			return policy.RejectEvidence("live Actions source/lock does not cover target: " + filename)
+		}
+		if editable {
+			minCompiledPins = max(1, matched)
+		}
+		if compiled {
+			// Compiler-injected pins may lag, but source-backed pins must execute the target.
+			if checks.requireExecutable && exact < minCompiledPins {
+				return policy.RejectEvidence("compiled workflow lacks executable pins at the target: " + filename)
+			}
 			headers := 0
 			for _, line := range strings.Split(text, "\n") {
 				if strings.HasPrefix(line, "# gh-aw-manifest: ") {

@@ -68,11 +68,12 @@ type nativeInventoryReplacement struct {
 }
 
 type nativeInventorySourceEvidence struct {
-	number    int
-	key       nativeInventoryKey
-	files     []*github.CommitFile
-	goTargets map[string]module.Version
-	err       error
+	number      int
+	key         nativeInventoryKey
+	files       []*github.CommitFile
+	goTargets   map[string]module.Version
+	closureOnly bool
+	err         error
 }
 
 // Inventory observes native PR evidence without writes and pins the base for candidate preparation.
@@ -85,16 +86,20 @@ func (p *NativePublisher) Inventory(ctx context.Context) (map[string]any, error)
 	if err != nil {
 		return nil, fmt.Errorf("collect native source inventory: %w", err)
 	}
+	replacements, err := p.nativeInventoryReplacements(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("collect native replacement inventory: %w", err)
+	}
 	groups := make([]*nativeInventoryGroupRecord, 0)
 	byKey := make(map[nativeInventoryKey]*nativeInventoryGroupRecord)
 	evidence := make([]nativeInventorySourceEvidence, 0, len(current))
 	for _, pull := range current {
-		row, source, err := p.nativeInventorySource(ctx, pull)
+		row, source, err := p.nativeInventorySource(ctx, pull, replacements)
 		if err != nil {
 			return nil, fmt.Errorf("inventory source #%d: %w", pull.GetNumber(), err)
 		}
 		evidence = append(evidence, source)
-		if source.err != nil {
+		if source.err != nil && !source.closureOnly {
 			groups = append(groups, &nativeInventoryGroupRecord{Sources: []map[string]any{row}, Blockers: []string{source.err.Error()}})
 			continue
 		}
@@ -111,10 +116,6 @@ func (p *NativePublisher) Inventory(ctx context.Context) (map[string]any, error)
 		if row["blocked_holds"].(bool) {
 			group.Blockers = append(group.Blockers, fmt.Sprintf("PR #%d: human/unknown hold", source.number))
 		}
-	}
-	replacements, err := p.nativeInventoryReplacements(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("collect native replacement inventory: %w", err)
 	}
 	matching := make(map[string][]*nativeInventoryReplacement)
 	for i := range replacements {
@@ -140,7 +141,7 @@ func (p *NativePublisher) Inventory(ctx context.Context) (map[string]any, error)
 }
 
 // NativeInventorySource retains policy failures as evidence without disguising failed API requests as no work.
-func (p *NativePublisher) nativeInventorySource(ctx context.Context, pull *github.PullRequest) (map[string]any, nativeInventorySourceEvidence, error) {
+func (p *NativePublisher) nativeInventorySource(ctx context.Context, pull *github.PullRequest, replacements []nativeInventoryReplacement) (map[string]any, nativeInventorySourceEvidence, error) {
 	number, head := pull.GetNumber(), pull.GetHead().GetSHA()
 	var headValue any
 	if pull.Head != nil && pull.Head.SHA != nil {
@@ -158,13 +159,39 @@ func (p *NativePublisher) nativeInventorySource(ctx context.Context, pull *githu
 		return row, evidence, nil
 	}
 	evidence.files = snapshot.files
-	intent, err := p.nativePublicationSourceIntent(ctx, snapshot)
+	intent, err := p.nativePublicationSourceIntent(ctx, snapshot, false)
+	var policyErr *policy.EvidenceRejection
 	if err != nil {
-		var policyErr *policy.EvidenceRejection
 		if !errors.As(err, &policyErr) {
 			return nil, evidence, fmt.Errorf("derive native source intent: %w", err)
 		}
+		// Keep strict rejection evidence for sibling checks, even if closure is possible.
 		evidence.err = err
+		intent, err = p.nativeInventoryClosureIntent(ctx, snapshot, replacements)
+		if err != nil {
+			if !errors.As(err, &policyErr) {
+				return nil, evidence, fmt.Errorf("derive closure source intent: %w", err)
+			}
+			evidence.err = err
+		}
+		evidence.closureOnly = intent != nil
+		if intent != nil {
+			target, _ := intent["target"].(string)
+			if target == "" {
+				return nil, evidence, fmt.Errorf("derive closure source intent: target missing")
+			}
+			ci, err := nativeInventoryCI(snapshot)
+			if err != nil {
+				return nil, evidence, fmt.Errorf("evaluate source CI: %w", err)
+			}
+			evidence.key = nativeInventoryKey{group: intent["group"].(string), target: target}
+			intent["number"] = number
+			intent["ci"] = ci
+			intent["held"] = nativePublicationHasLabel(snapshot.pull, policy.HoldLabel)
+			intent["blocked_holds"] = snapshot.blocked
+			intent["closure_requests"] = nativeInventoryClosureRequests(head, snapshot.comments)
+			return intent, evidence, nil
+		}
 		targets, scopeErr := p.nativeGoSiblingTargets(ctx, snapshot)
 		if scopeErr != nil {
 			if !errors.As(scopeErr, &policyErr) {
@@ -191,6 +218,35 @@ func (p *NativePublisher) nativeInventorySource(ctx context.Context, pull *githu
 	intent["blocked_holds"] = snapshot.blocked
 	intent["closure_requests"] = nativeInventoryClosureRequests(head, snapshot.comments)
 	return intent, evidence, nil
+}
+
+// NativeInventoryClosureIntent retries Actions intent only for a verified merged exact-source mapping.
+func (p *NativePublisher) nativeInventoryClosureIntent(ctx context.Context, snapshot nativePublicationSnapshot, replacements []nativeInventoryReplacement) (map[string]any, error) {
+	if !slices.ContainsFunc(snapshot.files, func(file *github.CommitFile) bool {
+		return nativeEcosystem(file.GetFilename()) == "actions"
+	}) {
+		return nil, nil
+	}
+	source := nativePublicationSource{Number: snapshot.pull.GetNumber(), HeadSHA: snapshot.pull.GetHead().GetSHA()}
+	var intent map[string]any
+	for i := range replacements {
+		replacement := &replacements[i]
+		if !replacement.Merged || !slices.Contains(replacement.Sources, source) {
+			continue
+		}
+		if intent == nil {
+			var err error
+			intent, err = p.nativePublicationSourceIntent(ctx, snapshot, true)
+			if err != nil {
+				return nil, fmt.Errorf("derive mapped source intent: %w", err)
+			}
+		}
+		// Only this same exact, group-matched mapping can schedule the relaxed row.
+		if replacement.Group == intent["group"] {
+			return intent, nil
+		}
+	}
+	return nil, nil
 }
 
 // NativeInventoryCI emits the same shared CI policy result and required keys as snapshot-evidence.
