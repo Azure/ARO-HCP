@@ -47,19 +47,41 @@
           "description": "The name of the application. Needs to be unique within the tenant. https://eng.ms/docs/microsoft-security/identity/auth/auth-sts-protocols/ests/ests-troubleshooting-guides/tsgs/3p-apps-build-out-automation/gotchas-and-known-issues"
         },
         "applicationId": {
-          "type": "string"
+          "type": "string",
+          "description": "Application (client) ID. Required when manage is false: the pipeline then does not call Microsoft Graph for the application and uses this ID instead."
         },
         "useSNI": {
           "type": "boolean"
         },
         "manage": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Whether the pipeline manages (creates, updates and looks up in Microsoft Graph) the application. If false, the application must already exist and applicationId must be set."
         }
       },
       "additionalProperties": false,
       "required": [
         "name"
-      ]
+      ],
+      "if": {
+        "properties": {
+          "manage": {
+            "const": false
+          }
+        },
+        "required": [
+          "manage"
+        ]
+      },
+      "then": {
+        "required": [
+          "applicationId"
+        ],
+        "properties": {
+          "applicationId": {
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          }
+        }
+      }
     },
     "semVer": {
       "type": "string",
@@ -2522,7 +2544,12 @@
         },
         "manageEntraApp": {
           "type": "boolean",
-          "description": "Whether to manage the MISE Entra application when MISE is deployed. If false, an existing application with applicationName is required and is still looked up."
+          "description": "Whether to manage the MISE Entra application when MISE is deployed. If false, the pipeline does not create or update the application; set applicationId so it is not looked up in Microsoft Graph either."
+        },
+        "applicationId": {
+          "type": "string",
+          "pattern": "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "description": "Application (client) ID of the existing MISE Entra application, used instead of a Microsoft Graph lookup when manageEntraApp is false, so the pipeline identity needs no Graph permissions. When empty, the application is looked up by applicationName."
         },
         "arm": {
           "type": "object",
@@ -2628,7 +2655,8 @@
         "genevaActions",
         "sessiongate",
         "applicationName",
-        "manageEntraApp"
+        "manageEntraApp",
+        "applicationId"
       ]
     },
     "msiRp": {

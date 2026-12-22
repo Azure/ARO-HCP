@@ -1077,6 +1077,8 @@ defaults:
   mise:
     deploy: true
     manageEntraApp: true
+    # Existing application ID, used instead of a Graph lookup when manageEntraApp is false
+    applicationId: ""
     audit:
       connectSocket: false
     applicationName: "arohcp-mise-{{ .ctx.environment }}"
