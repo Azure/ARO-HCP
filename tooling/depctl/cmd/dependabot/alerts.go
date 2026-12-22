@@ -26,62 +26,77 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/cli"
 	dependabotpolicy "github.com/Azure/ARO-HCP/tooling/depctl/internal/dependabot"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge/ghapi"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 )
 
-// AlertsOptions carries the stale-manifest sweep inputs.
-type AlertsOptions struct {
-	Repository string
-	Token      string
-	Ref        string
-	Apply      bool
-	Out        io.Writer
+// Binds the stale-manifest sweep flags before validation.
+type rawDismissStaleOptions struct {
+	repository string
+	token      string
+	ref        string
+	apply      bool
 }
 
-// DismissStaleOptions returns the dismissal options with the default branch.
-func DismissStaleOptions() AlertsOptions {
-	return AlertsOptions{Ref: "main", Out: io.Discard}
+// Holds inputs that passed validation without accessing credentials.
+type validatedDismissStaleOptions struct{ rawDismissStaleOptions }
+
+// Holds the alert client and inputs needed to execute the sweep.
+type dismissStaleOptions struct {
+	client *ghapi.Alerts
+	ref    string
+	apply  bool
+	out    io.Writer
 }
 
-// DismissStalePrepare validates the sweep inputs before any request is made.
-func DismissStalePrepare(options *AlertsOptions, cmd *cobra.Command) error {
-	if options.Repository == "" {
-		return errors.New("repository is required")
+// Validate checks repository and ref inputs before resolving authentication.
+func (o rawDismissStaleOptions) Validate() (*validatedDismissStaleOptions, error) {
+	if o.repository == "" {
+		return nil, errors.New("repository is required")
 	}
-	if options.Token == "" {
-		options.Token = tokenFromEnvironment()
+	if err := policy.ValidateRepository(o.repository); err != nil {
+		return nil, fmt.Errorf("validate alert repository: %w", err)
 	}
-	if options.Token == "" {
-		return errors.New("a GitHub token is required in GH_TOKEN or GITHUB_TOKEN")
+	if o.ref == "" {
+		return nil, errors.New("ref is required")
 	}
-	if options.Ref == "" {
-		return errors.New("ref is required")
-	}
-	options.Out = cmd.OutOrStdout()
-	return nil
+	return &validatedDismissStaleOptions{o}, nil
 }
 
-// DismissStale runs the sweep and prints the affected alert numbers.
-func DismissStale(ctx context.Context, options AlertsOptions) error {
-	forge, err := ghapi.NewAlerts(options.Repository, options.Token)
+// Complete resolves the GitHub credentials and constructs the alert client.
+func (o *validatedDismissStaleOptions) Complete(out io.Writer) (*dismissStaleOptions, error) {
+	token := o.token
+	if token == "" {
+		token = tokenFromEnvironment()
+	}
+	if token == "" {
+		return nil, errors.New("a GitHub token is required in GH_TOKEN or GITHUB_TOKEN")
+	}
+	client, err := ghapi.NewAlerts(o.repository, token)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("create Dependabot alert client: %w", err)
 	}
-	stale, err := dependabotpolicy.DismissStaleManifestAlerts(ctx, forge, options.Ref, options.Apply)
+	return &dismissStaleOptions{client: client, ref: o.ref, apply: o.apply, out: out}, nil
+}
+
+// Run performs the sweep and prints the affected alert numbers.
+func (o *dismissStaleOptions) Run(ctx context.Context) error {
+	stale, err := dependabotpolicy.DismissStaleManifestAlerts(ctx, o.client, o.ref, o.apply)
+	mode := "would dismiss"
+	if o.apply {
+		mode = "dismissed"
+	}
 	for _, number := range stale {
-		mode := "would dismiss"
-		if options.Apply {
-			mode = "dismissed"
-		}
-		if _, err := fmt.Fprintf(options.Out, "%s alert %d\n", mode, number); err != nil {
-			return err
+		if _, err := fmt.Fprintf(o.out, "%s alert %d\n", mode, number); err != nil {
+			return fmt.Errorf("write stale alert result: %w", err)
 		}
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("sweep stale Dependabot alerts: %w", err)
 	}
 	if len(stale) == 0 {
-		_, err := fmt.Fprintln(options.Out, "no alert has a missing manifest")
-		return err
+		if _, err := fmt.Fprintln(o.out, "no alert has a missing manifest"); err != nil {
+			return fmt.Errorf("write stale alert result: %w", err)
+		}
 	}
 	return nil
 }
@@ -112,21 +127,26 @@ func newAlertsCommand() *cobra.Command {
 
 // newDismissStaleCommand builds the stale-manifest dismissal sweep.
 func newDismissStaleCommand() *cobra.Command {
-	options := DismissStaleOptions()
+	var options rawDismissStaleOptions
 	command := &cobra.Command{
 		Use:   "dismiss-stale",
 		Short: "Dismiss open alerts whose manifest left the branch",
 		Args:  cli.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := DismissStalePrepare(&options, cmd); err != nil {
+			validated, err := options.Validate()
+			if err != nil {
 				return err
 			}
-			return DismissStale(cmd.Context(), options)
+			completed, err := validated.Complete(cmd.OutOrStdout())
+			if err != nil {
+				return err
+			}
+			return completed.Run(cmd.Context())
 		},
 	}
-	command.Flags().StringVar(&options.Repository, "repository", "", "owner/repository to sweep")
-	command.Flags().StringVar(&options.Token, "token", "", "GitHub token; defaults to GH_TOKEN or GITHUB_TOKEN")
-	command.Flags().StringVar(&options.Ref, "ref", options.Ref, "branch whose manifests are checked")
-	command.Flags().BoolVar(&options.Apply, "apply", false, "dismiss the alerts instead of listing them")
+	command.Flags().StringVar(&options.repository, "repository", "", "owner/repository to sweep")
+	command.Flags().StringVar(&options.token, "token", "", "GitHub token; defaults to GH_TOKEN or GITHUB_TOKEN")
+	command.Flags().StringVar(&options.ref, "ref", "main", "branch whose manifests are checked")
+	command.Flags().BoolVar(&options.apply, "apply", false, "dismiss the alerts instead of listing them")
 	return command
 }
