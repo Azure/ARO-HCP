@@ -242,7 +242,10 @@ func (p *NativePublisher) nativeActionComment(ctx context.Context, request *Nati
 			return "", "", fmt.Errorf("verify merged replacement coverage: %w", err)
 		}
 		if slices.Contains(nativeInventoryClosureRequests(request.head, snapshot.comments), request.replacement) {
-			return "", "close-already-requested", nil
+			if nativeRobotMarker(snapshot.comments, fmt.Sprintf("<!-- %sclose-note:%s:%d -->", nativePublicationMarker, request.head, request.replacement)) {
+				return "", "close-already-requested", nil
+			}
+			return fmt.Sprintf("<!-- %sclose-note:%s:%d -->\nSuperseded by merged replacement https://github.com/%s/pull/%d; closing through the App API.", nativePublicationMarker, request.head, request.replacement, p.repository, request.replacement), "", nil
 		}
 		return fmt.Sprintf("<!-- %sclose:%s:%d -->\nCovered by merged replacement https://github.com/%s/pull/%d.\n\n/close", nativePublicationMarker, request.head, request.replacement, p.repository, request.replacement), "", nil
 	}
