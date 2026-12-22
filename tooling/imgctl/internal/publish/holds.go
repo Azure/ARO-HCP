@@ -130,6 +130,10 @@ func (o *Options) recoverHeld(ctx context.Context, prior *githublib.PullRequest,
 	}
 	if !state.HoldsCurrentHead {
 		o.releaseHold(ctx, guard, prior, true)
+		if !newCandidate {
+			// Retry the current head without waiting for Prow to remove the stale label.
+			o.retryProposal(ctx, guard, prior)
+		}
 		return keep
 	}
 	ci, err := guard.RequiredCI(ctx, *prior)

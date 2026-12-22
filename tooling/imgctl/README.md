@@ -170,13 +170,14 @@ credentials, and `--dry-run` to commit locally without publishing.
 
 On an unchanged proposal with failing Prow checks and no active Prow run, the
 publisher can request `/retest-required` on the current head. Prow selects the
-jobs. Later publisher runs can retry the same head. A retry hold on the current head
-stays until the required jobs pass. If the publisher replaces an unreviewed
-proposal, it asks Prow to clear the old retry hold as soon as GitHub confirms the
-new head. If Prow leaves the same stale retry hold in place, a later publisher
-run can request cancellation again. Tide still requires CI on the replacement
-head. Human holds and unknown hold provenance are left alone. Run one publisher
-at a time per bundle branch:
+jobs. The publisher can request a retest in the same run as cancellation of a
+stale hold on an unchanged proposal. Later runs can retry the same head. A retry
+hold on the current head stays until the required jobs pass. If the publisher
+replaces an unreviewed proposal, it asks Prow to clear the old retry hold as soon
+as GitHub confirms the new head. If the stale hold remains, a later publisher run
+can request cancellation again. Tide still requires CI on the replacement head.
+Human holds and unknown hold provenance are left alone. Run one publisher at a
+time per bundle branch:
 Prow command receipts are checks against prior writes, not cross-run locks.
 
 ## Supported Registries
