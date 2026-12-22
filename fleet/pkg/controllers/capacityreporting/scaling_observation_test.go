@@ -55,22 +55,23 @@ func (transport scalingTransport) Do(request *http.Request) (*http.Response, err
 	return transport(request)
 }
 
-func TestScalingSKULookupFailurePreservesScheduling(t *testing.T) {
+func TestScaleCeilingDeniedReadPreservesScheduling(t *testing.T) {
 	for _, test := range []struct {
 		name       string
 		observed   bool
+		deniedPath string
 		configured string
 		want       corev1.ResourceList
 	}{
 		{
-			name: "mixed-observed-and-bootstrap", observed: true, configured: "2",
+			name: "mixed-observed-and-bootstrap", observed: true, deniedPath: "/skus", configured: "2",
 			want: corev1.ResourceList{
 				corev1.ResourceCPU: resource.MustParse("12"), corev1.ResourceMemory: resource.MustParse("48Gi"),
 				kuberesources.SwiftNICResourceName: resource.MustParse("11"),
 			},
 		},
-		{name: "configured-NIC-only", configured: "2", want: corev1.ResourceList{kuberesources.SwiftNICResourceName: resource.MustParse("8")}},
-		{name: "configured-explicit-zero", configured: "0", want: corev1.ResourceList{kuberesources.SwiftNICResourceName: resource.MustParse("0")}},
+		{name: "configured-NIC-only", deniedPath: "/agentPools", configured: "2", want: corev1.ResourceList{kuberesources.SwiftNICResourceName: resource.MustParse("8")}},
+		{name: "configured-explicit-zero", deniedPath: "/skus", configured: "0", want: corev1.ResourceList{kuberesources.SwiftNICResourceName: resource.MustParse("0")}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -95,7 +96,7 @@ func TestScalingSKULookupFailurePreservesScheduling(t *testing.T) {
 					VMSize: ptr.To("Standard_Observed"), Count: ptr.To(int32(3)), NodeLabels: workerNodeLabels(),
 				}})
 			}
-			lookupFails, skuCalls := true, 0
+			denyRead, denials := true, 0
 			transport := scalingTransport(func(request *http.Request) (*http.Response, error) {
 				var body any
 				status := http.StatusOK
@@ -103,14 +104,14 @@ func TestScalingSKULookupFailurePreservesScheduling(t *testing.T) {
 				case strings.HasSuffix(request.URL.Path, "/agentPools"):
 					body = map[string]any{"value": pools}
 				case strings.HasSuffix(request.URL.Path, "/skus"):
-					skuCalls++
 					body = map[string]any{"value": []any{map[string]any{"name": "Standard_Bootstrap", "resourceType": "virtualMachines", "capabilities": []map[string]string{{"name": "vCPUs", "value": "2"}, {"name": "MemoryGB", "value": "8"}}}}}
-					if lookupFails {
-						status = http.StatusForbidden
-						body = map[string]any{"error": map[string]string{"code": "AuthorizationFailed", "message": "injected SKU lookup failure"}}
-					}
 				default:
 					t.Fatalf("unexpected Azure request: %s", request.URL.Path)
+				}
+				if denyRead && strings.HasSuffix(request.URL.Path, test.deniedPath) {
+					denials++
+					status = http.StatusForbidden
+					body = map[string]any{"error": map[string]string{"code": "AuthorizationFailed", "message": "read forbidden"}}
 				}
 				encoded, err := json.Marshal(body)
 				require.NoError(t, err)
@@ -127,19 +128,19 @@ func TestScalingSKULookupFailurePreservesScheduling(t *testing.T) {
 			}
 			key := fleetcontrollers.StampKey{StampIdentifier: scaleCeilingTestStampIdentifier}
 			crud := database.Stamps().ManagementClusters(key.StampIdentifier).Scheduling()
-			require.ErrorContains(t, syncer.SyncOnce(ctx, key), "AuthorizationFailed")
+			require.NoError(t, syncer.SyncOnce(ctx, key))
 			_, err = crud.Get(ctx, fleetapi.SchedulingResourceName)
-			require.True(t, cosmosstorageutils.IsNotFoundError(err), "SKU failure must not create scheduling")
+			require.True(t, cosmosstorageutils.IsNotFoundError(err), "denied ARM read must not create scheduling")
 			first := metav1.NewTime(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 			require.NoError(t, syncer.persistMaxCapacity(ctx, key.StampIdentifier, corev1.ResourceList{kuberesources.SwiftNICResourceName: resource.MustParse("9")}, &first))
 			before, err := crud.Get(ctx, fleetapi.SchedulingResourceName)
 			require.NoError(t, err)
-			require.Positive(t, skuCalls)
-			require.ErrorContains(t, syncer.SyncOnce(ctx, key), "AuthorizationFailed")
+			require.NoError(t, syncer.SyncOnce(ctx, key))
 			stable, err := crud.Get(ctx, fleetapi.SchedulingResourceName)
 			require.NoError(t, err)
-			require.Equal(t, before, stable, "SKU failure preserves every field, including ceiling, conditions, timestamps and ETag")
-			lookupFails = false
+			require.Equal(t, before, stable, "denied ARM read preserves every field, including ceiling, conditions, timestamps and ETag")
+			require.Equal(t, 2, denials)
+			denyRead = false
 			require.NoError(t, syncer.SyncOnce(ctx, key))
 			recovered, err := crud.Get(ctx, fleetapi.SchedulingResourceName)
 			require.NoError(t, err)

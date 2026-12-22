@@ -31,6 +31,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/fleetapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/fleetcosmosstorage"
+	"github.com/Azure/ARO-HCP/fleet/pkg/azure"
 	"github.com/Azure/ARO-HCP/fleet/pkg/azure/agentpools"
 	"github.com/Azure/ARO-HCP/fleet/pkg/azure/skucache"
 	fleetcontrollers "github.com/Azure/ARO-HCP/fleet/pkg/controllers/base"
@@ -119,11 +120,17 @@ func (s *scaleCeilingReportingSyncer) SyncOnce(ctx context.Context, key fleetcon
 
 	pools, err := agentpools.ListAgentPools(ctx, s.agentPoolClientFactory, aksResourceID)
 	if err != nil {
+		if azure.LogAuthorizationFailure(logger, err) {
+			return nil
+		}
 		return utils.TrackError(err)
 	}
 
 	skuMetadata, err := s.skuCache.SKUMetadataByVMSize(ctx, aksResourceID.SubscriptionID)
 	if err != nil {
+		if azure.LogAuthorizationFailure(logger, err) {
+			return nil
+		}
 		return utils.TrackError(err)
 	}
 

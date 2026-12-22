@@ -36,6 +36,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v6"
 
+	"github.com/Azure/ARO-HCP/fleet/pkg/azure"
 	"github.com/Azure/ARO-HCP/internal/kuberesources"
 )
 
@@ -183,7 +184,7 @@ func (c *SKUCache) fetchSKUMetadata(ctx context.Context, subscriptionID string) 
 	for pager.More() {
 		page, err := pager.NextPage(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("listing resource SKUs: %w", err)
+			return nil, &azure.ReadError{Operation: "listing resource SKUs", Err: err}
 		}
 		for _, sku := range page.Value {
 			if sku == nil || sku.ResourceType == nil || *sku.ResourceType != resourceTypeVirtualMachines || sku.Name == nil {

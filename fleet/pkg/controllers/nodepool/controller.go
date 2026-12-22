@@ -31,6 +31,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/containerservice/armcontainerservice/v9"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/fleetcosmosstorage"
+	"github.com/Azure/ARO-HCP/fleet/pkg/azure"
 	"github.com/Azure/ARO-HCP/fleet/pkg/azure/agentpools"
 	"github.com/Azure/ARO-HCP/fleet/pkg/azure/quota"
 	"github.com/Azure/ARO-HCP/fleet/pkg/azure/skucache"
@@ -111,7 +112,7 @@ func (s *nodePoolSyncer) usageFetcher(subscriptionID string) compute.FetchQuotaU
 	}
 }
 
-func (s *nodePoolSyncer) SyncOnce(ctx context.Context, key fleetcontrollers.ManagementClusterKey) error {
+func (s *nodePoolSyncer) SyncOnce(ctx context.Context, key fleetcontrollers.ManagementClusterKey) (skipStatus bool, err error) {
 	observedAt := time.Now().UTC()
 	logger := utils.LoggerFromContext(ctx).WithValues(
 		"stampIdentifier", key.StampIdentifier,
@@ -124,14 +125,14 @@ func (s *nodePoolSyncer) SyncOnce(ctx context.Context, key fleetcontrollers.Mana
 
 	managementCluster, err := s.managementClusterLister.Get(ctx, key.StampIdentifier)
 	if err != nil {
-		return utils.TrackError(err)
+		return false, utils.TrackError(err)
 	}
 	logger = logger.WithValues("managementClusterResourceID", managementCluster.ResourceID.String())
 
 	aksResourceID := managementCluster.Status.AKSResourceID
 	if aksResourceID == nil {
 		logShadowReport(logger, trace{Outcome: "waiting", Reason: "management cluster has no AKS resource ID yet"}, nil)
-		return nil
+		return false, nil
 	}
 
 	logger = logger.WithValues(
@@ -139,13 +140,22 @@ func (s *nodePoolSyncer) SyncOnce(ctx context.Context, key fleetcontrollers.Mana
 	)
 	ctx = utils.ContextWithLogger(ctx, logger)
 
+	err = s.observePools(ctx, aksResourceID)
+	if azure.LogAuthorizationFailure(logger, err) {
+		return true, nil
+	}
+	return false, err
+}
+
+func (s *nodePoolSyncer) observePools(ctx context.Context, aksResourceID *azcorearm.ResourceID) error {
+	logger := utils.LoggerFromContext(ctx)
 	clustersClient, err := armcontainerservice.NewManagedClustersClient(aksResourceID.SubscriptionID, s.credential, s.armClientOptions)
 	if err != nil {
 		return utils.TrackError(err)
 	}
 	cluster, err := clustersClient.Get(ctx, aksResourceID.ResourceGroupName, aksResourceID.Name, nil)
 	if err != nil {
-		return utils.TrackError(err)
+		return utils.TrackError(&azure.ReadError{Operation: "getting managed cluster", Err: err})
 	}
 	if marker := cluster.Tags[agentpools.ProvisioningTagKey]; marker != nil && *marker == agentpools.ProvisioningTagValue {
 		logShadowReport(logger, trace{Outcome: "waiting", Reason: "cluster provisioning marker is present"}, nil)

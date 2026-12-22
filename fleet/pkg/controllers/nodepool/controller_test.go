@@ -113,12 +113,14 @@ func (f shadowTransportFunc) Do(req *http.Request) (*http.Response, error) {
 // including SKU and quota discovery, passes the GET-only guard before routing.
 // There are deliberately no write handlers or successful mutation responses.
 type shadowAzure struct {
-	cluster armcontainerservice.ManagedCluster
-	pools   []*armcontainerservice.AgentPool
-	limit   int64
-	usage   int64
-	paths   []string
-	readErr string
+	cluster     armcontainerservice.ManagedCluster
+	pools       []*armcontainerservice.AgentPool
+	limit       int64
+	usage       int64
+	paths       []string
+	readErr     string
+	errorCode   string
+	errorStatus int
 }
 
 func (a *shadowAzure) transport(t *testing.T) policy.Transporter {
@@ -153,8 +155,8 @@ func (a *shadowAzure) transport(t *testing.T) policy.Transporter {
 		}
 		status := http.StatusOK
 		if a.readErr != "" && strings.HasSuffix(path, a.readErr) {
-			status = http.StatusForbidden
-			body = map[string]any{"error": map[string]string{"code": "AuthorizationFailed", "message": "read forbidden"}}
+			status = a.errorStatus
+			body = map[string]any{"error": map[string]string{"code": a.errorCode, "message": "read forbidden"}}
 		}
 		data, err := json.Marshal(body)
 		require.NoError(t, err)
@@ -196,12 +198,14 @@ func TestNodePoolSyncerSyncOnce(t *testing.T) {
 	t.Run("lister failures remain operational errors", func(t *testing.T) {
 		readErr := errors.New("not found")
 		syncer := &nodePoolSyncer{managementClusterLister: &fakeManagementClusterLister{err: readErr}}
-		require.ErrorIs(t, syncer.SyncOnce(testSyncOnceContext(), key), readErr)
+		_, err := syncer.SyncOnce(testSyncOnceContext(), key)
+		require.ErrorIs(t, err, readErr)
 	})
 	t.Run("missing AKS ID reports waiting without Azure access", func(t *testing.T) {
 		syncer := &nodePoolSyncer{managementClusterLister: &fakeManagementClusterLister{mc: syncOnceTestManagementCluster("")}}
 		ctx, reports := shadowReportContext(t)
-		require.NoError(t, syncer.SyncOnce(ctx, key))
+		_, err := syncer.SyncOnce(ctx, key)
+		require.NoError(t, err)
 		require.Len(t, *reports, 1)
 		require.Equal(t, "waiting", (*reports)[0]["outcome"])
 	})
@@ -213,6 +217,9 @@ func TestShadowSyncOnceReadOnly(t *testing.T) {
 		change      func(*shadowAzure, *compute.Profile)
 		wantOutcome string
 		wantErr     bool
+		failedRead  string
+		errorCode   string
+		errorStatus int
 		clusterOnly bool
 		wantSteps   int
 	}{
@@ -244,7 +251,12 @@ func TestShadowSyncOnceReadOnly(t *testing.T) {
 		{name: "incomplete managed configuration remains error", change: func(a *shadowAzure, _ *compute.Profile) { a.pools[0].Properties.OSDiskSizeGB = nil }, wantErr: true},
 		{name: "incomplete managed capacity remains error", change: func(a *shadowAzure, _ *compute.Profile) { a.pools[0].Properties.Count = nil }, wantErr: true},
 		{name: "unknown observed SKU remains error", change: func(a *shadowAzure, _ *compute.Profile) { a.pools[0].Properties.VMSize = ptr.To("Standard_Unknown") }, wantErr: true},
-		{name: "Azure read failure remains error", change: func(a *shadowAzure, _ *compute.Profile) { a.readErr = "/agentpools" }, wantErr: true},
+		{name: "cluster read denied", failedRead: "/mc", errorCode: "AuthorizationFailed", errorStatus: http.StatusForbidden},
+		{name: "agent pool list denied", failedRead: "/agentpools", errorCode: "AuthorizationFailed", errorStatus: http.StatusForbidden},
+		{name: "SKU list denied", failedRead: "/skus", errorCode: "AuthorizationFailed", errorStatus: http.StatusForbidden},
+		{name: "quota read denied", failedRead: "/usages", errorCode: "AuthorizationFailed", errorStatus: http.StatusForbidden},
+		{name: "other forbidden read remains error", failedRead: "/agentpools", errorCode: "Forbidden", errorStatus: http.StatusForbidden, wantErr: true},
+		{name: "other status remains error", failedRead: "/agentpools", errorCode: "AuthorizationFailed", errorStatus: http.StatusBadRequest, wantErr: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -261,12 +273,20 @@ func TestShadowSyncOnceReadOnly(t *testing.T) {
 			if test.change != nil {
 				test.change(azure, &profile)
 			}
+			azure.readErr, azure.errorCode, azure.errorStatus = test.failedRead, test.errorCode, test.errorStatus
 			// Use a fresh cache so this sync exercises SKU discovery as well.
 			syncer = newShadowTestSyncer(t, azure, profile)
 			azure.paths = nil
 			ctx, reports := shadowReportContext(t)
 			key := fleetcontrollers.ManagementClusterKey{StampIdentifier: syncOnceTestStampID}
-			err = syncer.SyncOnce(ctx, key)
+			skipStatus, err := syncer.SyncOnce(ctx, key)
+			if test.failedRead != "" && !test.wantErr {
+				require.NoError(t, err)
+				require.True(t, skipStatus)
+				require.Empty(t, *reports)
+				return
+			}
+			require.False(t, skipStatus)
 			if test.wantErr {
 				require.Error(t, err)
 				require.Empty(t, *reports, "read/computation failures must not publish a successful projection")
@@ -315,10 +335,12 @@ func TestShadowSyncOnceRefreshesLiveCapacity(t *testing.T) {
 	syncer.profile.Tiers[0].MaxNodes = 3
 	ctx, reports := shadowReportContext(t)
 	key := fleetcontrollers.ManagementClusterKey{StampIdentifier: syncOnceTestStampID}
-	require.NoError(t, syncer.SyncOnce(ctx, key))
+	_, err = syncer.SyncOnce(ctx, key)
+	require.NoError(t, err)
 	// An external controller increases the live ceiling between periodic syncs.
 	properties.MaxCount = ptr.To[int32](3)
-	require.NoError(t, syncer.SyncOnce(ctx, key))
+	_, err = syncer.SyncOnce(ctx, key)
+	require.NoError(t, err)
 	require.Len(t, *reports, 2)
 	require.Equal(t, "converged", (*reports)[0]["outcome"])
 	require.Equal(t, "rejected", (*reports)[1]["outcome"])
@@ -357,7 +379,8 @@ func TestShadowSyncOnceOptionalTierFailureStillProjects(t *testing.T) {
 
 	syncer = newShadowTestSyncer(t, azure, profile)
 	ctx, reports := shadowReportContext(t)
-	require.NoError(t, syncer.SyncOnce(ctx, fleetcontrollers.ManagementClusterKey{StampIdentifier: syncOnceTestStampID}))
+	_, err = syncer.SyncOnce(ctx, fleetcontrollers.ManagementClusterKey{StampIdentifier: syncOnceTestStampID})
+	require.NoError(t, err)
 	require.Len(t, *reports, 1)
 	require.Equal(t, "converged", (*reports)[0]["outcome"],
 		"an optional tier's allocation failure must not abandon the projection of the tiers that did allocate")
