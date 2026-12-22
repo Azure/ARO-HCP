@@ -1245,18 +1245,31 @@ tests:
         slo: backup-availability
       exp_annotations:
         summary: "at least one HostedCluster is missing a required backup schedule on mgmt-sched-miss"
-        description: "At least one non-deleting HostedCluster namespace on management cluster mgmt-sched-miss has been present for over 1h without all three production Velero Schedules (6-hourly, daily, weekly). Check BackupSchedule / kube-applier delivery and veleroSchedule_* KSM routing to the HCP workspace. One alert fires per management cluster - use kubectl get schedules -n velero and the HCP Backup SLO dashboard to identify which HostedCluster(s). Paused schedules still count as present; freshness-while-paused is ARO-30332."
+        description: "At least one non-deleting HostedCluster namespace on management cluster mgmt-sched-miss has been present for over 1h without either all three production Velero Schedules (6-hourly, daily, weekly) or a testing cadence (*-10min). Check BackupSchedule / kube-applier delivery and veleroSchedule_* KSM routing to the HCP workspace. One alert fires per management cluster - use kubectl get schedules -n velero and the HCP Backup SLO dashboard to identify which HostedCluster(s). Paused schedules still count as present; freshness-while-paused is ARO-30332."
         runbook_url: "https://aka.ms/arohcp-runbook-backup"
         correlationId: "userJourneyBackupSchedulesInsufficient/mgmt-sched-miss"
-# Brand-new HC (only ~30m of deletion-gauge history) → offset 1h grace holds.
+# Testing cadence (*-10min) alone is sufficient (personal-dev / hack clusters).
+- interval: 1m
+  name: schedules_insufficient_testing_10min_healthy
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-sched-10min", namespace="ns-hack"}'
+    values: "0+0x180"
+  - series: 'veleroSchedule_info{cluster="mgmt-sched-10min", namespace="ns-hack", schedule="ns-hack-10min", name="ns-hack-10min"}'
+    values: "1+0x180"
+  alert_rule_test:
+  - eval_time: 2h
+    alertname: userJourneyBackupSchedulesInsufficient
+    exp_alerts: []
+# Brand-new HC (only ~30m of deletion-gauge history in a 3h window) → grace
+# holds past the offset-1h + for-1h boundary (fires at ~2h for a HC born at t=0).
 - interval: 1m
   name: schedules_insufficient_new_hc_grace
   input_series:
-  # Present only for the last 30m of a 2h window (underscore = absent earlier).
+  # Present only for the last 30m of a 3h window (underscore = absent earlier).
   - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-sched-new", namespace="ns-new"}'
-    values: "_x90 0+0x90"
+    values: "_x150 0+0x30"
   alert_rule_test:
-  - eval_time: 2h
+  - eval_time: 3h
     alertname: userJourneyBackupSchedulesInsufficient
     exp_alerts: []
 # HC marked for deletion → excluded even with no schedules.

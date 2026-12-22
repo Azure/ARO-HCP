@@ -8011,17 +8011,17 @@
   group: arohcp_backup_slo_schedule_inventory_alerts
   alert: userJourneyBackupSchedulesInsufficient
   occurrence: 1
-  input: count by (cluster, region) ((group by (cluster, namespace, region) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace, region) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) (group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-weekly"}))) > 0
+  input: count by (cluster, region) ((group by (cluster, namespace, region) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace, region) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) ((group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-weekly"})) or on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-10min"}))) > 0
   uses:
     - hostedClusterAPI_deletion_timestamp_seconds
     - veleroSchedule_info
   plan:
-    expression: count by (cluster, region) ((group by (cluster, namespace, region) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace, region) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) (group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-weekly"}))) > 0
+    expression: count by (cluster, region) ((group by (cluster, namespace, region) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace, region) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) ((group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-weekly"})) or on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-10min"}))) > 0
     conditions:
-      - expression: count by (cluster, region) ((group by (cluster, namespace, region) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace, region) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) (group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-weekly"}))) > 0
+      - expression: count by (cluster, region) ((group by (cluster, namespace, region) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace, region) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) ((group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-weekly"})) or on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-10min"}))) > 0
         path: root
         queries:
-          - expression: count by (cluster, region) ((group by (cluster, namespace, region) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace, region) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) (group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-weekly"})))
+          - expression: count by (cluster, region) ((group by (cluster, namespace, region) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace, region) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) ((group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-weekly"})) or on (cluster, namespace) group by (cluster, namespace, region) (veleroSchedule_info{schedule=~".+-10min"})))
             role: signal
         thresholds:
           - operator: '>'
@@ -13334,16 +13334,22 @@
       )
       unless on (cluster, namespace)
       (
-        group by (cluster, namespace) (
-          veleroSchedule_info{schedule=~".+-6-hourly"}
+        (
+          group by (cluster, namespace) (
+            veleroSchedule_info{schedule=~".+-6-hourly"}
+          )
+          and on (cluster, namespace)
+          group by (cluster, namespace) (
+            veleroSchedule_info{schedule=~".+-daily"}
+          )
+          and on (cluster, namespace)
+          group by (cluster, namespace) (
+            veleroSchedule_info{schedule=~".+-weekly"}
+          )
         )
-        and on (cluster, namespace)
+        or on (cluster, namespace)
         group by (cluster, namespace) (
-          veleroSchedule_info{schedule=~".+-daily"}
-        )
-        and on (cluster, namespace)
-        group by (cluster, namespace) (
-          veleroSchedule_info{schedule=~".+-weekly"}
+          veleroSchedule_info{schedule=~".+-10min"}
         )
       )
     ) > 0
@@ -13351,12 +13357,12 @@
     - hostedClusterAPI_deletion_timestamp_seconds
     - veleroSchedule_info
   plan:
-    expression: count by (cluster) ((group by (cluster, namespace) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) (group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-weekly"}))) > 0
+    expression: count by (cluster) ((group by (cluster, namespace) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) ((group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-weekly"})) or on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-10min"}))) > 0
     conditions:
-      - expression: count by (cluster) ((group by (cluster, namespace) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) (group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-weekly"}))) > 0
+      - expression: count by (cluster) ((group by (cluster, namespace) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) ((group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-weekly"})) or on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-10min"}))) > 0
         path: root
         queries:
-          - expression: count by (cluster) ((group by (cluster, namespace) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) (group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-weekly"})))
+          - expression: count by (cluster) ((group by (cluster, namespace) (hostedClusterAPI_deletion_timestamp_seconds == 0) and on (cluster, namespace) group by (cluster, namespace) ((hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0)) unless on (cluster, namespace) ((group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-6-hourly"}) and on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-daily"}) and on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-weekly"})) or on (cluster, namespace) group by (cluster, namespace) (veleroSchedule_info{schedule=~".+-10min"})))
             role: signal
         thresholds:
           - operator: '>'
