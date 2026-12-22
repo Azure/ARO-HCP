@@ -75,7 +75,7 @@ func NewCommand(group string) (*cobra.Command, error) {
 		Args:    cli.NoArgs,
 		RunE:    func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	command.AddCommand(newUpgradeCommand(), newCompilerArtifactCommand())
+	command.AddCommand(newUpgradeCommand(), newCompilerArtifactCommand(), newVerifyPinsCommand())
 	return command, nil
 }
 
