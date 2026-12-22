@@ -236,9 +236,9 @@ func (f *nativeReconcileFixture) mergedReplacement() {
 const staleActionFamily = "goreleaser/goreleaser-action"
 const staleActionFile = ".github/workflows/release.yml"
 
-// StaleActionWorkflow renders an inline comment that may differ from the release proved by the pin.
+// Renders a workflow with an inline comment that may differ from the release proved by the pin.
 func staleActionWorkflow(pin, comment string) string {
-	return "    - uses: " + staleActionFamily + "@" + pin + " # " + comment + "\n"
+	return "jobs:\n  release:\n    steps:\n    - uses: " + staleActionFamily + "@" + pin + " # " + comment + "\n"
 }
 
 // StaleActionTags supplies the old release, the intended target, and a newer same-major release.
@@ -316,7 +316,7 @@ func TestNativeStaleActionCleanup(t *testing.T) {
 	}{
 		{name: "exact mapping and newer pin on main", group: group, mapped: exact, discovered: true, close: true},
 		{name: "compiled replacement executes the target alongside an older bundled pin", group: group, mapped: exact, discovered: true, close: true, change: func(f *nativeReconcileFixture) {
-			f.migrateStaleActionWorkflow(staleActionWorkflow(nativeInventoryTestSHA(107), "v7.2.3") + staleActionWorkflow(nativeInventoryTestSHA(106), "v6.4.0"))
+			f.migrateStaleActionWorkflow(staleActionWorkflow(nativeInventoryTestSHA(107), "v7.2.3") + "    - uses: " + staleActionFamily + "@" + nativeInventoryTestSHA(106) + "\n")
 		}},
 		{name: "compiled replacement reverted on main despite an updated editable source", group: group, mapped: exact, discovered: true, change: func(f *nativeReconcileFixture) {
 			f.migrateStaleActionWorkflow(staleActionWorkflow(nativeInventoryTestSHA(106), "v6.4.0"))
@@ -326,7 +326,20 @@ func TestNativeStaleActionCleanup(t *testing.T) {
 			pin := nativeInventoryTestSHA(107)
 			f.staleActionTags(version, pin)
 			for _, ref := range []string{head, nativeInventoryTestSHA(0), nativeInventoryTestSHA(100), nativeInventoryTestSHA(101)} {
-				f.set("contents/"+staleActionFile+"?ref="+ref, nativePublicationFixtureBlob("    - uses: "+staleActionFamily+"@"+pin+"\n"))
+				f.set("contents/"+staleActionFile+"?ref="+ref, nativePublicationFixtureBlob("jobs:\n  release:\n    steps:\n    - uses: "+staleActionFamily+"@"+pin+"\n"))
+			}
+		}},
+		{name: "ordinary workflow with a reverted step after a folded condition", group: group, mapped: exact, discovered: true, change: func(f *nativeReconcileFixture) {
+			main := staleActionWorkflow(nativeInventoryTestSHA(107), "v7.2.3") + "    - if: >-\n        success()\n      uses: " + staleActionFamily + "@" + nativeInventoryTestSHA(106) + "\n"
+			f.set("contents/"+staleActionFile+"?ref="+nativeInventoryTestSHA(0), nativePublicationFixtureBlob(main))
+		}},
+		{name: "one compiled job reverts while another retains the target", group: group, mapped: exact, discovered: true, change: func(f *nativeReconcileFixture) {
+			const compiled = ".github/workflows/release.lock.yml"
+			first := staleActionWorkflow(nativeInventoryTestSHA(107), "v7.2.3")
+			second := "  verify:\n    steps:\n    - uses: " + staleActionFamily + "@"
+			f.migrateStaleActionWorkflow(first + second + nativeInventoryTestSHA(106) + "\n")
+			for _, number := range []int{100, 101} {
+				f.set("contents/"+compiled+"?ref="+nativeInventoryTestSHA(number), nativePublicationFixtureBlob(first+second+nativeInventoryTestSHA(107)+"\n"))
 			}
 		}},
 		{name: "wrong source number", group: group, mapped: nativePublicationSource{Number: 2, HeadSHA: head}},

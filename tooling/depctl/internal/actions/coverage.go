@@ -16,8 +16,10 @@ package actions
 
 import (
 	"context"
-	"slices"
+	"fmt"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 )
@@ -33,7 +35,7 @@ func Stem(filename string) string {
 }
 
 // CoverageOption selects an additional proof for a workflow pin check.
-type CoverageOption uint8
+type CoverageOption func(*coverageOptions)
 
 // RequireExecutablePins requires compiled workflows to execute the target pin, beyond source and lock agreement.
 const RequireExecutablePins CoverageOption = 1
@@ -87,7 +89,10 @@ func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target st
 		}
 	}
 	references := map[string]bool{}
-	requireExecutable := slices.Contains(options, RequireExecutablePins)
+	var checks coverageOptions
+	for _, option := range options {
+		option(&checks)
+	}
 	minCompiledPins := 1
 	for _, filename := range paths {
 		text, err := reader(filename)
@@ -97,12 +102,34 @@ func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target st
 		editable := strings.HasSuffix(filename, ".md")
 		compiled := strings.HasSuffix(filename, ".lock.yml")
 		matched, exact := 0, 0
-		for _, use := range actionPinsInText(filename, text) {
+		var pins []manifestPin
+		if checks.requireExecutable && !editable {
+			uses, err := executableUses(filename, text)
+			if err != nil {
+				return fmt.Errorf("read workflow coverage: %w", err)
+			}
+			if compiled && checks.checkLocations != nil {
+				if err := checks.checkLocations(filename, pkg, target, uses); err != nil {
+					return fmt.Errorf("verify executable locations: %w", err)
+				}
+			}
+			for _, use := range uses {
+				name, version, ok := strings.Cut(use, "@")
+				if name == pkg && ok {
+					pins = append(pins, manifestPin{Package: name, Version: version})
+				}
+			}
+		} else {
+			for _, use := range actionPinsInText(filename, text) {
+				pins = append(pins, manifestPin{Package: use.Package, Version: use.Pin})
+			}
+		}
+		for _, use := range pins {
 			if use.Package != pkg {
 				continue
 			}
 			matched++
-			pin := use.Pin
+			pin := use.Version
 			if pin == target {
 				exact++
 				continue
@@ -151,7 +178,7 @@ func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target st
 		}
 		if compiled {
 			// Compiler-injected pins may lag, but source-backed pins must execute the target.
-			if requireExecutable && exact < minCompiledPins {
+			if checks.requireExecutable && exact < minCompiledPins {
 				return policy.RejectEvidence("compiled workflow lacks executable pins at the target: " + filename)
 			}
 			headers := 0

@@ -94,17 +94,25 @@ func (p *NativePublisher) nativeActionClosure(ctx context.Context, request *Nati
 	}
 	wanted := NativeCoveragePaths(intents)
 	cache := make(map[string]map[string]*github.TreeEntry)
+	preservePins := actions.PreserveCompiledPins()
+	var replacementPaths map[string]bool
 	for _, ref := range []string{target.GetHead().GetSHA(), merge, base} {
 		available, err := p.nativeActionTreePaths(ctx, ref, wanted, cache)
 		if err != nil {
 			return fmt.Errorf("read closure tree at %s: %w", ref, err)
+		}
+		if replacementPaths == nil {
+			replacementPaths = available
+		}
+		if !reflect.DeepEqual(replacementPaths, available) {
+			return nativeReject("workflow coverage paths changed after replacement")
 		}
 		if err := NativeVerifyCoverage(ctx, p.nativePublicationRead, intents, func(path string) (string, error) {
 			if !available[path] {
 				return "", nativeReject("missing immutable coverage consumer: " + path)
 			}
 			return p.nativePublicationContent(ctx, ref, path)
-		}, available, actions.RequireExecutablePins); err != nil {
+		}, available, preservePins); err != nil {
 			return fmt.Errorf("verify coverage at %s: %w", ref, err)
 		}
 	}
