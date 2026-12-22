@@ -398,6 +398,32 @@ func TestHasUpgrades(t *testing.T) {
 	}
 }
 
+// TestFormatEmptyResults checks the empty output contract for each format.
+func TestFormatEmptyResults(t *testing.T) {
+	const noComponents = "No components with repoVersionUpgrade configured.\n"
+	for _, tt := range []struct {
+		name    string
+		format  string
+		results []Result
+		want    string
+	}{
+		{name: "nil JSON", format: "json", want: "[]"},
+		{name: "empty JSON", format: "json", results: []Result{}, want: "[]"},
+		{name: "default table", want: noComponents},
+		{name: "table", format: "table", want: noComponents},
+		{name: "Markdown", format: "markdown", results: []Result{}, want: noComponents},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := FormatResults(tt.results, tt.format)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("FormatResults = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
 func TestFormatResults(t *testing.T) {
 	t.Run("upgrade available", func(t *testing.T) {
 		results := []Result{
@@ -440,16 +466,6 @@ func TestFormatResults(t *testing.T) {
 		}
 		if !strings.Contains(output, "Not available") {
 			t.Error("expected output to indicate repo not available")
-		}
-	})
-
-	t.Run("empty results", func(t *testing.T) {
-		output, err := FormatResults(nil, "table")
-		if err != nil {
-			t.Fatalf("FormatResults() error: %v", err)
-		}
-		if !strings.Contains(output, "No components with repoVersionUpgrade") {
-			t.Error("expected output to indicate no components found")
 		}
 	})
 }

@@ -330,6 +330,9 @@ func buildNextRepo(currentRepo, prefix, nextVersion string) string {
 // Supported formats: "table" (default, ASCII table), "markdown", "json".
 func FormatResults(results []Result, format string) (string, error) {
 	if len(results) == 0 {
+		if format == "json" {
+			return "[]", nil
+		}
 		return "No components with repoVersionUpgrade configured.\n", nil
 	}
 
