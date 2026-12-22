@@ -132,7 +132,7 @@ func actionWrite(root string, pins []actionPin, latest actionRelease) ([]string,
 		if err != nil {
 			return nil, err
 		}
-		updated, err := actionRewrite(string(content), name, byManifest[name], latest)
+		updated, err := actionRewrite(string(content), byManifest[name], latest)
 		if err != nil {
 			return nil, err
 		}
@@ -143,8 +143,8 @@ func actionWrite(root string, pins []actionPin, latest actionRelease) ([]string,
 	return manifests, nil
 }
 
-// Action rewrite changes only the pin and its descriptive version comment.
-func actionRewrite(text, filename string, pins []actionPin, latest actionRelease) (string, error) {
+// Action rewrite writes the exact commit SHA and its release comment on changed pins.
+func actionRewrite(text string, pins []actionPin, latest actionRelease) (string, error) {
 	lines := linesOf(text)
 	for _, pin := range pins {
 		if pin.Line < 0 || pin.Line >= len(lines) {
@@ -155,20 +155,10 @@ func actionRewrite(text, filename string, pins []actionPin, latest actionRelease
 		if match == nil || match[2] != pin.Package || match[3] != pin.Pin {
 			return "", policy.RejectEvidence("Actions pin line changed during rewrite: " + pin.Manifest)
 		}
-		next := latest.SHA
-		if strings.HasSuffix(filename, ".md") && !shaPattern.MatchString(pin.Pin) {
-			next = latest.Tag
-		}
-		if pin.Pin == next {
+		if pin.Pin == latest.SHA {
 			continue
 		}
-		updated := strings.Replace(line, "@"+pin.Pin, "@"+next, 1)
-		if strings.Contains(line, "#") {
-			updated = actionReleaseComment(updated, latest.Tag)
-		} else if !strings.HasSuffix(filename, ".md") {
-			updated = strings.TrimRight(updated, " \t") + " # " + latest.Tag
-		}
-		lines[pin.Line] = updated
+		lines[pin.Line] = actionReleaseComment(match[1]+match[2]+"@"+latest.SHA+match[4], latest.Tag)
 	}
 	updated := strings.Join(lines, "\n")
 	if strings.HasSuffix(text, "\n") {
@@ -177,16 +167,19 @@ func actionRewrite(text, filename string, pins []actionPin, latest actionRelease
 	return updated, nil
 }
 
-// Replaces only the release tag, preserving the comment's spacing and rationale.
+// Writes the release tag first and preserves any existing pin rationale.
 func actionReleaseComment(line, tag string) string {
 	head, comment, _ := strings.Cut(line, "#")
 	text := strings.TrimLeft(comment, " \t")
+	if text == "" {
+		return strings.TrimRight(head, " \t") + " # " + tag
+	}
 	end := strings.IndexAny(text, " \t\r")
 	if end == -1 {
 		end = len(text)
 	}
 	if !isStableTag(text[:end]) {
-		return line
+		return head + "# " + tag + " " + text
 	}
 	return head + "#" + comment[:len(comment)-len(text)] + tag + text[end:]
 }
