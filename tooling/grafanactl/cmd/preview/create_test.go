@@ -79,7 +79,7 @@ type fakeComments struct {
 	optionCounts []int
 }
 
-func (f *fakeComments) UpsertMarkedComment(ctx context.Context, number int, marker, body string, options ...githublib.UpsertOption) (githublib.Receipt, error) {
+func (f *fakeComments) UpsertMarkedComment(ctx context.Context, number int, marker, body string, options ...githublib.MarkedCommentOption) (githublib.Receipt, error) {
 	f.bodies = append(f.bodies, body)
 	f.markers = append(f.markers, marker)
 	f.optionCounts = append(f.optionCounts, len(options))

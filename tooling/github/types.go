@@ -62,6 +62,13 @@ type PullRequest struct {
 	BaseRepo string   `json:"baseRepo"`
 }
 
+// PullRequestLifecycle is the state of one pull request, with the time it
+// closed. ClosedAt is the zero time while the pull request is open.
+type PullRequestLifecycle struct {
+	State    string    `json:"state"`
+	ClosedAt time.Time `json:"closedAt"`
+}
+
 // URL returns the canonical proposal URL.
 func (p PullRequest) URL(repository string) string {
 	return fmt.Sprintf("https://github.com/%s/pull/%d", repository, p.Number)

@@ -137,6 +137,63 @@ func (c *Client) PullRequest(ctx context.Context, number int) (PullRequest, erro
 	return out, nil
 }
 
+// PullRequestState reads the state of one pull request, and nothing else. The state is "open" or "closed".
+// A pull request GitHub no longer holds reports ErrNotFound.
+func (c *Client) PullRequestState(ctx context.Context, number int) (string, error) {
+	lifecycle, err := c.readPullRequestLifecycle(ctx, number)
+	if err != nil {
+		return "", err
+	}
+	return lifecycle.State, nil
+}
+
+// PullRequestLifecycle reads the state of one pull request and when it closed.
+func (c *Client) PullRequestLifecycle(ctx context.Context, number int) (PullRequestLifecycle, error) {
+	lifecycle, err := c.readPullRequestLifecycle(ctx, number)
+	if err != nil {
+		return PullRequestLifecycle{}, err
+	}
+
+	// GitHub sets closed_at on every closed pull request, merged ones included,
+	// so an absent time is evidence this read cannot be trusted.
+	if lifecycle.State == "closed" && lifecycle.ClosedAt.IsZero() {
+		return PullRequestLifecycle{}, fmt.Errorf("pull request %d is closed and reports no close time: %w", number, ErrEvidenceIncomplete)
+	}
+	return lifecycle, nil
+}
+
+// readPullRequestLifecycle takes the state and the close time of one pull request, and confirms
+// only that the state is one this library knows.
+func (c *Client) readPullRequestLifecycle(ctx context.Context, number int) (PullRequestLifecycle, error) {
+	if number <= 0 {
+		return PullRequestLifecycle{}, fmt.Errorf("invalid pull request number")
+	}
+	pull, err := c.targetPull(ctx, number)
+	if err != nil {
+		return PullRequestLifecycle{}, err
+	}
+	state := pull.GetState()
+	if state != "open" && state != "closed" {
+		return PullRequestLifecycle{}, fmt.Errorf("pull request %d reports the state %q: %w", number, state, ErrEvidenceIncomplete)
+	}
+	return PullRequestLifecycle{State: state, ClosedAt: pull.GetClosedAt().Time}, nil
+}
+
+// targetPull reads one pull request and confirms it belongs to this repository.
+func (c *Client) targetPull(ctx context.Context, number int) (*gh.PullRequest, error) {
+	pull, response, err := c.api.PullRequests.Get(ctx, c.owner, c.repo, number)
+	if err != nil {
+		if response != nil && response.StatusCode == http.StatusNotFound {
+			return nil, fmt.Errorf("read pull request %d: %w: %w", number, ErrNotFound, err)
+		}
+		return nil, fmt.Errorf("read pull request %d: %w", number, err)
+	}
+	if pull == nil || pull.GetNumber() != number || !strings.EqualFold(pull.GetBase().GetRepo().GetFullName(), c.owner+"/"+c.repo) {
+		return nil, fmt.Errorf("pull request %d target repository differs: %w", number, ErrEvidenceIncomplete)
+	}
+	return pull, nil
+}
+
 // DecodePull distinguishes an explicitly empty body from missing ownership evidence.
 func decodePull(raw json.RawMessage) (*gh.PullRequest, error) {
 	var fields struct {
