@@ -18,6 +18,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
@@ -34,6 +36,12 @@ import (
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
 
+const (
+	ControlPlanePermissionsValidationName = "ControlPlaneIdentitiesPermissionsClusterValidation"
+	MissingRequiredPermissions            = "MissingRequiredPermissions"
+	routeTableJoinAction                  = "Microsoft.Network/routeTables/join/action"
+)
+
 // ControlPlaneIdentitiesPermissionsClusterValidation validates that the control plane identities have the necessary permissions.
 type ControlPlaneIdentitiesPermissionsClusterValidation struct {
 	smiClientBuilder                            azureclient.ServiceManagedIdentityClientBuilder
@@ -44,6 +52,7 @@ type ControlPlaneIdentitiesPermissionsClusterValidation struct {
 	// checkAccessV2Scope is the OAuth scope (typically a "<resource>/.default" App ID URI. public, gov, and China clouds
 	// each use a different App ID URI respectively) passed to MI Dataplane when minting an access token for each control plane operator identity.
 	checkAccessV2Scope string
+	permissionEvidence *ControlPlanePermissionEvidence
 }
 
 func NewControlPlaneIdentitiesPermissionsClusterValidation(
@@ -53,6 +62,7 @@ func NewControlPlaneIdentitiesPermissionsClusterValidation(
 	checkAccessV2ClientBuilder azureclient.CheckAccessV2ClientBuilder,
 	miDataplaneBasedAccessTokenRetrieverBuilder azureclient.MIDataplaneBasedIdentityAccessTokenRetrieverBuilder,
 	checkAccessV2Scope string,
+	permissionEvidence *ControlPlanePermissionEvidence,
 ) *ControlPlaneIdentitiesPermissionsClusterValidation {
 	return &ControlPlaneIdentitiesPermissionsClusterValidation{
 		smiClientBuilder:                            smiClientBuilder,
@@ -61,17 +71,40 @@ func NewControlPlaneIdentitiesPermissionsClusterValidation(
 		checkAccessV2ClientBuilder:                  checkAccessV2ClientBuilder,
 		miDataplaneBasedAccessTokenRetrieverBuilder: miDataplaneBasedAccessTokenRetrieverBuilder,
 		checkAccessV2Scope:                          checkAccessV2Scope,
+		permissionEvidence:                          permissionEvidence,
 	}
 }
 
 func (v *ControlPlaneIdentitiesPermissionsClusterValidation) Name() string {
-	return "ControlPlaneIdentitiesPermissionsClusterValidation"
+	return ControlPlanePermissionsValidationName
 }
 
 var _ ClusterValidation = (*ControlPlaneIdentitiesPermissionsClusterValidation)(nil)
 
 func (v *ControlPlaneIdentitiesPermissionsClusterValidation) Validate(ctx context.Context, clusterSubscription *coreapi.Subscription, cluster *coreapi.Cluster) ValidationResult {
-	checkAccessV2Client, err := v.checkAccessV2ClientBuilder.Build(*clusterSubscription.Properties.TenantId)
+	tenantID := *clusterSubscription.Properties.TenantId
+	check, err := v.permissionEvidence.begin(ctx, cluster)
+	if err != nil {
+		return UnknownValidation("InternalError", "Unable to verify control plane identities permissions.",
+			fmt.Sprintf("waiting for operation status write: %v", err), ControllerReportingPolicyTypeError)
+	}
+	var result permissionResult
+	var missingPermissions []*identityResourceMissingPermissions
+	if check != nil {
+		defer func() {
+			if !result.complete {
+				if result.checkedCCM {
+					result.observation = result.observe(cluster, tenantID, missingPermissions, "")
+				} else {
+					// The join check runs last for CCM. Any blocker found
+					// before it completed must be a different permission.
+					result.otherBlocker = len(missingPermissions) > 0
+				}
+			}
+			v.permissionEvidence.finish(check, cluster, result)
+		}()
+	}
+	checkAccessV2Client, err := v.checkAccessV2ClientBuilder.Build(tenantID)
 	if err != nil {
 		return UnknownValidation(
 			"InternalError",
@@ -112,9 +145,12 @@ func (v *ControlPlaneIdentitiesPermissionsClusterValidation) Validate(ctx contex
 		)
 	}
 
-	var missingPermissions []*identityResourceMissingPermissions
-	for operatorName, identity := range cluster.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ControlPlaneOperators {
-		results, err := v.findMissingActionsForIdentity(ctx, checkAccessV2Client, cluster, operatorName, identity, &subnet.Subnet)
+	// Keep the set of checks completed before a lookup error deterministic.
+	operators := cluster.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ControlPlaneOperators
+	for _, operatorName := range slices.Sorted(maps.Keys(operators)) {
+		results, err := v.findMissingActionsForIdentity(ctx, checkAccessV2Client, cluster, operatorName, operators[operatorName], &subnet.Subnet)
+		// Keep completed decisions for invalidation even when the next lookup fails.
+		missingPermissions = append(missingPermissions, results...)
 		if err != nil {
 			return UnknownValidation(
 				"InternalError",
@@ -123,8 +159,13 @@ func (v *ControlPlaneIdentitiesPermissionsClusterValidation) Validate(ctx contex
 				ControllerReportingPolicyTypeError,
 			)
 		}
-		missingPermissions = append(missingPermissions, results...)
+		if check != nil && operatorName == string(azure.ClusterOperatorIdentifierCloudControllerManager) {
+			// Later operators can take longer than the join evidence lifetime.
+			result.checkedCCM = true
+			result.ccmCheckedAt = v.permissionEvidence.clock.Now()
+		}
 	}
+	result.complete = true
 
 	if len(missingPermissions) > 0 {
 		jsonBytes, err := json.Marshal(missingPermissions)
@@ -137,8 +178,11 @@ func (v *ControlPlaneIdentitiesPermissionsClusterValidation) Validate(ctx contex
 			)
 		}
 		internalAndUserMsg := fmt.Sprintf("Control plane operators missing required permissions: %s", string(jsonBytes))
+		if check != nil {
+			result.observation = result.observe(cluster, tenantID, missingPermissions, internalAndUserMsg)
+		}
 		return FailedValidation(
-			"MissingRequiredPermissions",
+			MissingRequiredPermissions,
 			internalAndUserMsg,
 			internalAndUserMsg,
 		)
@@ -228,7 +272,7 @@ func (v *ControlPlaneIdentitiesPermissionsClusterValidation) findMissingActionsF
 
 	vnetResult, err := v.checkMissingPermissionsForVNet(ctx, checkAccessV2Client, cluster.CustomerProperties.Platform.SubnetID.Parent, identity, roleActions, roleDataActions, token)
 	if err != nil {
-		return nil, err
+		return results, err
 	}
 	if vnetResult != nil {
 		results = append(results, vnetResult)
@@ -236,7 +280,7 @@ func (v *ControlPlaneIdentitiesPermissionsClusterValidation) findMissingActionsF
 
 	subnetResult, err := v.checkMissingPermissionsForSubnet(ctx, checkAccessV2Client, cluster.CustomerProperties.Platform.SubnetID, identity, roleActions, roleDataActions, token)
 	if err != nil {
-		return nil, err
+		return results, err
 	}
 	if subnetResult != nil {
 		results = append(results, subnetResult)
@@ -244,7 +288,7 @@ func (v *ControlPlaneIdentitiesPermissionsClusterValidation) findMissingActionsF
 
 	rtResult, err := v.checkMissingPermissionsForRouteTable(ctx, checkAccessV2Client, clusterSubnet, identity, roleActions, roleDataActions, token)
 	if err != nil {
-		return nil, err
+		return results, err
 	}
 	if rtResult != nil {
 		results = append(results, rtResult)
@@ -438,7 +482,7 @@ func (v *ControlPlaneIdentitiesPermissionsClusterValidation) checkNotAllowedAndD
 func (v *ControlPlaneIdentitiesPermissionsClusterValidation) checkNotAllowedAndDeniedActionsForRouteTable(ctx context.Context, checkAccessV2Client azureclient.CheckAccessV2Client, routeTable *armnetwork.RouteTable, roleDefinitionActions []string, roleDefinitionDataActions []string, token azcore.AccessToken) ([]*checkaccessv2AuthorizationDecisionData, error) {
 	// Union of all Microsoft.Network/routeTables/* actions that appear across any operator role in internal/azure/cluster_scoped_identities_config.go
 	routeTableActions := []string{
-		"Microsoft.Network/routeTables/join/action",
+		routeTableJoinAction,
 	}
 	var routeTableDataActions []string
 

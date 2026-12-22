@@ -75,6 +75,7 @@ type BackendRootCmdFlags struct {
 	AzureClusterScopedIdentitiesRoleSetName                                                       string
 	BackupScheduleCadence                                                                         string
 	BackupScheduleState                                                                           string
+	WriteOperationFailureClassification                                                           bool
 	OrphanedMRGCleanupTargetSubscriptionAFECFlags                                                 string
 	OrphanedMRGCleanupExcludedSubscriptionAFECFlags                                               []string
 	OrphanedMRGCleanupRunningMode                                                                 string
@@ -248,6 +249,8 @@ func (f *BackendRootCmdFlags) AddFlags(cmd *cobra.Command) {
 		fmt.Sprintf("Backup schedule cadence. Accepted values: '%s', '%s',", backups.BackupCadenceProduction, backups.BackupCadenceTesting))
 	cmd.Flags().StringVar(&f.BackupScheduleState, "backup-schedule-state", f.BackupScheduleState,
 		fmt.Sprintf("Backup schedule state. Accepted values: %s, %s", coreapi.BackupScheduleStateEnabled, coreapi.BackupScheduleStateDisabled))
+	cmd.Flags().BoolVar(&f.WriteOperationFailureClassification, "write-operation-failure-classification", f.WriteOperationFailureClassification,
+		"Track placement shortfalls by operation ID and record internal attribution when an operation fails.")
 
 	cmd.Flags().StringVar(&f.OrphanedMRGCleanupTargetSubscriptionAFECFlags, "orphaned-mrg-cleanup-target-subscription-afec-flags", f.OrphanedMRGCleanupTargetSubscriptionAFECFlags,
 		"AFEC flag identifying subscriptions owned by this environment for orphaned MRG cleanup (e.g. Microsoft.RedHatOpenShift/STAGING-APPROVED)")
@@ -636,6 +639,7 @@ func (f *BackendRootCmdFlags) ToBackendOptions(ctx context.Context, cmd *cobra.C
 		MetricsRegisterer:                          legacyregistry.Registerer(),
 		MetricsGatherer:                            legacyregistry.DefaultGatherer,
 		OrphanedMRGCleanupConfig:                   orphanedMRGCleanupConfig,
+		WriteOperationFailureClassification:        f.WriteOperationFailureClassification,
 		ClusterOIDCIssuerBaseURL:                   azureConfig.AzureRuntimeConfig.DataPlaneIdentitiesOIDCConfiguration.OIDCIssuerBaseURL,
 		OCPImagesACRHostname:                       azureConfig.AzureRuntimeConfig.OCPImagesACR.Hostname,
 		InsecureARMPermissionsManagerClientBuilder: insecureARMPermissionsManagerClientBuilder,

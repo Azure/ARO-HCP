@@ -559,7 +559,6 @@ func TestOperationNodePoolUpdate_SynchronizeOperation(t *testing.T) {
 				serviceProviderNodePoolLister:   serviceProviderNodePoolLister,
 				readDesireLister:                readDesireLister,
 				activeOperationsLister:          activeOperationsLister,
-				notificationClient:              nil,
 				clock:                           fakeClock,
 				desiredVersionMismatchFirstSeen: lru.New(100000),
 			}

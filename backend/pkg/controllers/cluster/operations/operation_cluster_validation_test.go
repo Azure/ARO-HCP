@@ -16,18 +16,573 @@ package operations
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/go-logr/logr/testr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clocktesting "k8s.io/utils/clock/testing"
+	"k8s.io/utils/ptr"
+
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
+	"github.com/Azure/azure-sdk-for-go/sdk/data/azcosmos"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/authorization/armauthorization/v2"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v6"
+	azurecheckaccessv2client "github.com/Azure/checkaccess-v2-go-sdk/client"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/corecosmosstorage"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
+	"github.com/Azure/ARO-HCP/backend/pkg/azure/cachedreader"
+	azureclient "github.com/Azure/ARO-HCP/backend/pkg/azure/client"
+	operationbase "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils"
 	operationtesting "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils/operationtesting"
+	"github.com/Azure/ARO-HCP/backend/pkg/utils/validationutils"
+	"github.com/Azure/ARO-HCP/internal/azure"
+	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listertesting/corelistertesting"
+	"github.com/Azure/ARO-HCP/internal/database/listertesting/kubeapplierlistertesting"
+	"github.com/Azure/ARO-HCP/internal/utils"
 )
+
+func TestClusterCreatePermissionClassification(t *testing.T) {
+	for _, tc := range []struct {
+		name                          string
+		inconclusive, otherFailure    bool
+		deny, managed, retry, expired bool
+		newLeader                     bool
+		staleDeny                     bool
+		missingNSGChecks              int
+		lateJoinFailure               bool
+		additionalOperators           []azure.ClusterOperatorIdentifier
+		firstCheckDelay               time.Duration
+		beforeCommit                  func(*coreapi.Cluster, *coreapi.Operation)
+		want                          coreapi.OperationFailureClass
+	}{
+		{name: "confirmed missing customer grant", want: coreapi.OperationFailureClassCustomer},
+		{name: "controller and file storage both missing join on the same table", additionalOperators: []azure.ClusterOperatorIdentifier{azure.ClusterOperatorIdentifierFileCSIDriver}, want: coreapi.OperationFailureClassUnknown},
+		{name: "NSG fixed after eight minutes with join missing throughout", missingNSGChecks: 6, want: coreapi.OperationFailureClassCustomer},
+		{name: "NSG still missing at failure", missingNSGChecks: 8, want: coreapi.OperationFailureClassUnknown},
+		{name: "join first fails when NSG is fixed", missingNSGChecks: 6, lateJoinFailure: true, want: coreapi.OperationFailureClassUnknown},
+		{name: "grace expires at the persisted condition's precision", firstCheckDelay: 5700 * time.Millisecond, want: coreapi.OperationFailureClassCustomer},
+		{name: "retained False after an inconclusive recheck", inconclusive: true, want: coreapi.OperationFailureClassUnknown},
+		{name: "another validation also failed", otherFailure: true, want: coreapi.OperationFailureClassUnknown},
+		{name: "explicit deny is not a missing grant", deny: true, want: coreapi.OperationFailureClassUnknown},
+		{name: "published deny conflicts with a later missing grant", staleDeny: true, want: coreapi.OperationFailureClassUnknown},
+		{name: "resources in the managed group", managed: true, want: coreapi.OperationFailureClassUnknown},
+		{name: "fresh grant check after a retry cannot inherit the earlier grace period", retry: true, want: coreapi.OperationFailureClassUnknown},
+		{name: "validation stopped running", expired: true, want: coreapi.OperationFailureClassUnknown},
+		{name: "leader changed during validation", newLeader: true, want: coreapi.OperationFailureClassUnknown},
+		{
+			name: "the stored cluster now uses a different operator identity",
+			beforeCommit: func(cluster *coreapi.Cluster, _ *coreapi.Operation) {
+				ids := &cluster.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities
+				ids.ControlPlaneOperators[string(azure.ClusterOperatorIdentifierCloudControllerManager)] = metadataapi.Must(azcorearm.ParseResourceID(ids.ServiceManagedIdentity.String() + "-replacement"))
+			},
+			want: coreapi.OperationFailureClassUnknown,
+		},
+		{
+			name: "subscription and request tenants differ",
+			beforeCommit: func(_ *coreapi.Cluster, op *coreapi.Operation) {
+				op.TenantID = "22222222-2222-2222-2222-222222222222"
+			},
+			want: coreapi.OperationFailureClassUnknown,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := utils.ContextWithLogger(t.Context(), testr.New(t))
+			f := operationtesting.NewClusterTestFixture()
+			cluster := f.NewCluster(nil)
+			cluster.ServiceProviderProperties.ClusterServiceID = nil
+			op := f.NewOperation(coreapi.OperationRequestCreate)
+			op.StartTime = operationtesting.MustParseTime("2026-09-23T12:00:00Z")
+			clock := clocktesting.NewFakePassiveClock(op.StartTime)
+			evidence := validationutils.NewControlPlanePermissionEvidence(clock)
+			validator, access := routeTableValidator(t, cluster, evidence, tc.missingNSGChecks > 0, tc.additionalOperators...)
+			sub := &coreapi.Subscription{Properties: &coreapi.SubscriptionProperties{TenantId: ptr.To(op.TenantID)}}
+			decision := azurecheckaccessv2client.NotAllowed
+			if tc.deny {
+				decision = azurecheckaccessv2client.Denied
+			}
+			if tc.managed {
+				cluster.CustomerProperties.Platform.ManagedResourceGroup = "network"
+			}
+			if tc.retry {
+				cluster.ServiceProviderProperties.ActiveOperationID = "previous-attempt"
+			}
+			var olderCondition metav1.Condition
+			if tc.staleDeny {
+				access.EXPECT().CheckAccess(gomock.Any(), gomock.Any()).Return(&azurecheckaccessv2client.AuthorizationDecisionResponse{
+					Value: []azurecheckaccessv2client.AuthorizationDecision{{
+						ActionId: "Microsoft.Network/routeTables/join/action", AccessDecision: azurecheckaccessv2client.Denied,
+					}},
+				}, nil)
+				olderCondition = validator.Validate(ctx, sub, cluster).ToCondition(validator.Name())
+			}
+			var condition metav1.Condition
+			first := op.StartTime.Add(tc.firstCheckDelay)
+			for i := range 8 {
+				clock.SetTime(first.Add(time.Duration(i) * 80 * time.Second))
+				if tc.retry && i == 7 {
+					cluster.ServiceProviderProperties.ActiveOperationID = op.OperationID.Name
+				}
+				if tc.missingNSGChecks > 0 {
+					nsgDecision := azurecheckaccessv2client.Allowed
+					if i < tc.missingNSGChecks {
+						nsgDecision = azurecheckaccessv2client.NotAllowed
+					}
+					access.EXPECT().CheckAccess(gomock.Any(), gomock.Any()).Return(&azurecheckaccessv2client.AuthorizationDecisionResponse{
+						Value: []azurecheckaccessv2client.AuthorizationDecision{{ActionId: nsgReadAction, AccessDecision: nsgDecision}},
+					}, nil)
+				}
+				joinDecision := decision
+				if tc.lateJoinFailure && i < tc.missingNSGChecks {
+					joinDecision = azurecheckaccessv2client.Allowed
+				}
+				access.EXPECT().CheckAccess(gomock.Any(), gomock.Any()).Return(&azurecheckaccessv2client.AuthorizationDecisionResponse{
+					Value: []azurecheckaccessv2client.AuthorizationDecision{{
+						ActionId: "Microsoft.Network/routeTables/join/action", AccessDecision: joinDecision,
+					}},
+				}, nil).Times(1 + len(tc.additionalOperators))
+				condition = validator.Validate(ctx, sub, cluster).ToCondition(validator.Name())
+				require.Equal(t, metav1.ConditionFalse, condition.Status)
+			}
+			if tc.staleDeny {
+				// The newer check can be a no-op in Cosmos, leaving the older
+				// check's ETag valid even though its cached evidence was discarded.
+				require.Equal(t, condition.Reason, olderCondition.Reason)
+				require.NotEqual(t, condition.Message, olderCondition.Message)
+				condition = olderCondition
+			}
+			// The condition read from Cosmos has whole-second precision.
+			condition.LastTransitionTime = metav1.NewTime(first).Rfc3339Copy()
+			clock.SetTime(condition.LastTransitionTime.Add(10 * time.Minute))
+			if tc.newLeader {
+				evidence = validationutils.NewControlPlanePermissionEvidence(clock)
+			}
+			if tc.expired {
+				clock.SetTime(clock.Now().Add(5 * time.Minute))
+			}
+			if tc.inconclusive {
+				// The validation controller suppresses transient Unknown results.
+				// The operation controller will still see the original False.
+				access.EXPECT().CheckAccess(gomock.Any(), gomock.Any()).Return(nil, errors.New("unavailable"))
+				result := validator.Validate(ctx, sub, cluster)
+				require.Equal(t, validationutils.OutcomeTypeUnknown, result.Outcome.Type)
+			}
+			storedCluster := cluster.DeepCopy()
+			if tc.beforeCommit != nil {
+				tc.beforeCommit(storedCluster, op)
+			}
+			db, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, []any{storedCluster, op})
+			require.NoError(t, err)
+			spc, err := corecosmosstorage.GetOrCreateServiceProviderCluster(ctx, db, cluster.ID)
+			require.NoError(t, err)
+			spc.Status.Validations = []metav1.Condition{condition}
+			if tc.otherFailure {
+				spc.Status.Validations = append(spc.Status.Validations, metav1.Condition{
+					Type: "Other", Status: metav1.ConditionUnknown, Reason: "InternalError", LastTransitionTime: condition.LastTransitionTime,
+				})
+			}
+			ops := db.Operations(operationtesting.TestSubscriptionID)
+			stored, err := ops.Get(ctx, operationtesting.TestOperationName)
+			require.NoError(t, err)
+			controller := &operationClusterCreate{
+				clock:                        clock,
+				resourcesDBClient:            db,
+				statusWriter:                 operationbase.StatusWriter{WriteFailureClassification: true, PermissionEvidence: evidence},
+				activeOperationLister:        &corelistertesting.SliceActiveOperationLister{Operations: []*coreapi.Operation{stored}},
+				clusterLister:                &corelistertesting.SliceClusterLister{Clusters: []*coreapi.Cluster{cluster}},
+				serviceProviderClusterLister: &corelistertesting.SliceServiceProviderClusterLister{ServiceProviderClusters: []*coreapi.ServiceProviderCluster{spc}},
+				readDesireLister:             &kubeapplierlistertesting.SliceReadDesireLister{},
+			}
+			controller.statusCalculators, err = controller.newStatusCalculators()
+			require.NoError(t, err)
+			require.NoError(t, controller.SynchronizeOperation(ctx, f.OperationKey()))
+			got, err := ops.Get(ctx, operationtesting.TestOperationName)
+			require.NoError(t, err)
+			require.Equal(t, coreapi.ProvisioningStateFailed, got.Status)
+			require.NotNil(t, got.Error)
+			require.Equal(t, coreapi.CloudErrorCodeInvalidResource, got.Error.Code)
+			require.NotNil(t, got.Failure)
+			require.Equal(t, tc.want, got.Failure.Class)
+			require.Nil(t, stored.Failure, "the cached operation must remain read-only")
+			if tc.want == coreapi.OperationFailureClassCustomer {
+				require.Equal(t, validator.Name(), got.Failure.Source)
+				require.Equal(t, condition.Reason, got.Failure.Reason)
+			}
+		})
+	}
+}
+
+func TestOverlappingPermissionChecks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		f := operationtesting.NewClusterTestFixture()
+		cluster := f.NewCluster(nil)
+		op := f.NewOperation(coreapi.OperationRequestCreate)
+		op.StartTime = operationtesting.MustParseTime("2026-09-23T12:00:00Z")
+		clock := clocktesting.NewFakePassiveClock(op.StartTime)
+		evidence := validationutils.NewControlPlanePermissionEvidence(clock)
+		validator, access := routeTableValidator(t, cluster, evidence, false)
+		sub := &coreapi.Subscription{Properties: &coreapi.SubscriptionProperties{TenantId: ptr.To(op.TenantID)}}
+		missing := &azurecheckaccessv2client.AuthorizationDecisionResponse{
+			Value: []azurecheckaccessv2client.AuthorizationDecision{{
+				ActionId: "Microsoft.Network/routeTables/join/action", AccessDecision: azurecheckaccessv2client.NotAllowed,
+			}},
+		}
+		access.EXPECT().CheckAccess(gomock.Any(), gomock.Any()).Return(missing, nil).Times(8)
+		for i := range 8 {
+			clock.SetTime(op.StartTime.Add(time.Duration(i) * 75 * time.Second))
+			require.Equal(t, validationutils.OutcomeTypeFailed, validator.Validate(ctx, sub, cluster).Outcome.Type)
+		}
+		clock.SetTime(op.StartTime.Add(10 * time.Minute))
+		confirmed := func() bool { return evidence.Confirmed(op, cluster, operationbase.ClusterValidationFailureTimeout) }
+		require.True(t, confirmed())
+
+		// Hold each check at the Azure call until the test chooses which finishes first.
+		start := func(response *azurecheckaccessv2client.AuthorizationDecisionResponse, err error) func() {
+			resume := make(chan struct{})
+			access.EXPECT().CheckAccess(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, azurecheckaccessv2client.AuthorizationRequest) (*azurecheckaccessv2client.AuthorizationDecisionResponse, error) {
+				<-resume
+				return response, err
+			})
+			go validator.Validate(ctx, sub, cluster.DeepCopy())
+			synctest.Wait()
+			return func() {
+				close(resume)
+				synctest.Wait()
+			}
+		}
+
+		unavailable := errors.New("unavailable")
+		finishOlder := start(nil, unavailable)
+		finishLatest := start(missing, nil)
+		assert.False(t, confirmed(), "an in-flight check is not proof")
+		finishLatest()
+		assert.False(t, confirmed(), "the older check could still report a successful grant")
+		finishOlder()
+		require.True(t, confirmed(), "a late error cannot erase the newer confirmation")
+
+		finishOlder = start(missing, nil)
+		finishLatest = start(missing, nil)
+		finishOlder()
+		finishLatest()
+		require.True(t, confirmed(), "overlapping checks that agree preserve the grace period")
+
+		allowed := &azurecheckaccessv2client.AuthorizationDecisionResponse{
+			Value: []azurecheckaccessv2client.AuthorizationDecision{{
+				ActionId: "Microsoft.Network/routeTables/join/action", AccessDecision: azurecheckaccessv2client.Allowed,
+			}},
+		}
+		for _, order := range []string{"success first", "success last", "success during third check"} {
+			finishOlder = start(allowed, nil)
+			finishLatest = start(missing, nil)
+			switch order {
+			case "success first":
+				finishOlder()
+				finishLatest()
+			case "success last":
+				finishLatest()
+				finishOlder()
+			case "success during third check":
+				finishLatest()
+				finishThird := start(missing, nil)
+				finishOlder()
+				finishThird()
+			}
+			require.False(t, confirmed(), "%s must interrupt the missing grant streak", order)
+			access.EXPECT().CheckAccess(gomock.Any(), gomock.Any()).Return(missing, nil).Times(6)
+			restart := clock.Now()
+			for i := range 6 {
+				clock.SetTime(restart.Add(time.Duration(i) * 2 * time.Minute))
+				require.Equal(t, validationutils.OutcomeTypeFailed, validator.Validate(ctx, sub, cluster).Outcome.Type)
+				require.Equal(t, i == 5, confirmed(), "%s, minute %d of the new grace period", order, i*2)
+			}
+		}
+
+		finishOlder = start(missing, nil)
+		finishLatest = start(nil, unavailable)
+		finishOlder()
+		assert.False(t, confirmed(), "the latest check is still pending")
+		finishLatest()
+		require.False(t, confirmed(), "an inconclusive recheck invalidates the grant")
+
+		for _, seeded := range []bool{false, true} {
+			first := clock.Now()
+			finishOlder = start(allowed, nil)
+			if seeded {
+				interrupt := start(allowed, nil)
+				finishLatest = start(missing, nil)
+				interrupt()
+			} else {
+				finishLatest = start(missing, nil)
+			}
+			finishLatest()
+			clock.SetTime(first.Add(time.Minute))
+			finishOlder()
+			access.EXPECT().CheckAccess(gomock.Any(), gomock.Any()).Return(missing, nil).Times(6)
+			for i := 2; i <= 12; i += 2 {
+				clock.SetTime(first.Add(time.Duration(i) * time.Minute))
+				validator.Validate(ctx, sub, cluster)
+				require.Equal(t, i == 12, confirmed(), "seeded=%t, minute %d after the overlap began", seeded, i)
+			}
+		}
+
+		// Pause checks at their last lookup to control completion order.
+		both, bothAccess := routeTableValidator(t, cluster, evidence, true, azure.ClusterOperatorIdentifierFileCSIDriver)
+		expectNSG := func(decision azurecheckaccessv2client.AuthorizationDecision) {
+			decision.ActionId = nsgReadAction
+			bothAccess.EXPECT().CheckAccess(gomock.Any(), gomock.Any()).Return(&azurecheckaccessv2client.AuthorizationDecisionResponse{
+				Value: []azurecheckaccessv2client.AuthorizationDecision{decision},
+			}, nil)
+		}
+		expectCCM := func(join *azurecheckaccessv2client.AuthorizationDecisionResponse) {
+			expectNSG(allowed.Value[0])
+			bothAccess.EXPECT().CheckAccess(gomock.Any(), gomock.Any()).Return(join, nil)
+		}
+		pauseCheck := func(last *azurecheckaccessv2client.AuthorizationDecisionResponse, err error) func() validationutils.ValidationResult {
+			resume := make(chan struct{})
+			bothAccess.EXPECT().CheckAccess(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, azurecheckaccessv2client.AuthorizationRequest) (*azurecheckaccessv2client.AuthorizationDecisionResponse, error) {
+				<-resume
+				return last, err
+			})
+			result := make(chan validationutils.ValidationResult, 1)
+			go func() { result <- both.Validate(ctx, sub, cluster.DeepCopy()) }()
+			synctest.Wait()
+			return func() validationutils.ValidationResult {
+				close(resume)
+				return <-result
+			}
+		}
+		onlyJoin := func() metav1.Condition {
+			expectCCM(missing)
+			expectNSG(allowed.Value[0])
+			bothAccess.EXPECT().CheckAccess(gomock.Any(), gomock.Any()).Return(allowed, nil)
+			return both.Validate(ctx, sub, cluster).ToCondition(both.Name())
+		}
+		expectCCM(missing)
+		expectNSG(allowed.Value[0])
+		finishMixed := pauseCheck(missing, nil)
+		sole := onlyJoin()
+		require.Equal(t, validationutils.OutcomeTypeFailed, finishMixed().Outcome.Type)
+		require.False(t, evidence.MatchesCondition(op, sole), "a late second blocker rules out the cached single-grant condition")
+		require.False(t, confirmed(), "the writer must reject a previously selected customer cause")
+		require.True(t, evidence.MatchesCondition(op, onlyJoin()))
+		require.True(t, confirmed(), "a fresh sole-grant result retains the original grace period")
+
+		for _, operator := range []azure.ClusterOperatorIdentifier{azure.ClusterOperatorIdentifierFileCSIDriver, azure.ClusterOperatorIdentifierCloudControllerManager} {
+			if operator == azure.ClusterOperatorIdentifierFileCSIDriver {
+				expectCCM(missing)
+			}
+			expectNSG(missing.Value[0])
+			finishNSG := pauseCheck(nil, unavailable)
+			sole = onlyJoin()
+			require.Equal(t, validationutils.OutcomeTypeUnknown, finishNSG().Outcome.Type)
+			assert.False(t, evidence.MatchesCondition(op, sole), "%s NSG failure must survive a later lookup error", operator)
+			assert.False(t, confirmed(), "the partial result rules out customer attribution")
+			require.True(t, evidence.MatchesCondition(op, onlyJoin()))
+			require.True(t, confirmed(), "clearing the NSG blocker preserves join history")
+		}
+
+		expectCCM(missing)
+		expectNSG(missing.Value[0])
+		finishNSG := pauseCheck(nil, unavailable)
+		expectCCM(missing)
+		expectNSG(allowed.Value[0])
+		finishSole := pauseCheck(allowed, nil)
+		require.Equal(t, validationutils.OutcomeTypeUnknown, finishNSG().Outcome.Type)
+		require.Equal(t, validationutils.OutcomeTypeFailed, finishSole().Outcome.Type)
+		assert.False(t, confirmed(), "an already running check cannot clear a conflicting result")
+		onlyJoin()
+		require.True(t, confirmed(), "a check started after the conflict restores eligibility")
+
+		expectCCM(allowed)
+		expectNSG(allowed.Value[0])
+		finishPartial := pauseCheck(nil, unavailable)
+		onlyJoin()
+		require.Equal(t, validationutils.OutcomeTypeUnknown, finishPartial().Outcome.Type)
+		require.False(t, confirmed(), "an unrelated lookup failure cannot hide a successful join")
+
+		for range 5 {
+			onlyJoin()
+			clock.SetTime(clock.Now().Add(2 * time.Minute))
+		}
+		expectCCM(missing)
+		expectNSG(allowed.Value[0])
+		finishSlow := pauseCheck(allowed, nil)
+		clock.SetTime(clock.Now().Add(90 * time.Second))
+		require.Equal(t, validationutils.OutcomeTypeFailed, finishSlow().Outcome.Type)
+		require.True(t, confirmed(), "the join decision is still fresh after 90 seconds")
+		clock.SetTime(clock.Now().Add(31 * time.Second))
+		assert.False(t, confirmed(), "file storage cannot refresh a 121-second-old join decision")
+	})
+}
+
+type pausedWriteDB struct {
+	corecosmosstorage.ResourcesDBClient
+	beforeClusterWrite func(cosmosstorageutils.DBTransaction) error
+}
+
+func (db pausedWriteDB) HCPClusters(subscriptionID, resourceGroupName string) corecosmosstorage.HCPClusterCRUD {
+	return pausedClusterWrite{db.ResourcesDBClient.HCPClusters(subscriptionID, resourceGroupName), db.beforeClusterWrite}
+}
+
+type pausedClusterWrite struct {
+	corecosmosstorage.HCPClusterCRUD
+	beforeClusterWrite func(cosmosstorageutils.DBTransaction) error
+}
+
+func (c pausedClusterWrite) AddReplaceToTransaction(ctx context.Context, tx cosmosstorageutils.DBTransaction, cluster *coreapi.Cluster, opts *azcosmos.TransactionalBatchItemOptions) (string, error) {
+	// The operation has already been serialized, but the batch hasn't run.
+	if err := c.beforeClusterWrite(tx); err != nil {
+		return "", err
+	}
+	return c.HCPClusterCRUD.AddReplaceToTransaction(ctx, tx, cluster, opts)
+}
+
+func TestPermissionRetryDuringTerminalWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "commit"},
+		{name: "write failed", err: errors.New("write failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := utils.ContextWithLogger(t.Context(), testr.New(t))
+				f := operationtesting.NewClusterTestFixture()
+				cluster := f.NewCluster(nil)
+				op := f.NewOperation(coreapi.OperationRequestCreate)
+				clock := clocktesting.NewFakePassiveClock(op.StartTime)
+				evidence := validationutils.NewControlPlanePermissionEvidence(clock)
+				validator, access := routeTableValidator(t, cluster, evidence, false)
+				sub := &coreapi.Subscription{Properties: &coreapi.SubscriptionProperties{TenantId: ptr.To(op.TenantID)}}
+				access.EXPECT().CheckAccess(gomock.Any(), gomock.Any()).Return(&azurecheckaccessv2client.AuthorizationDecisionResponse{
+					Value: []azurecheckaccessv2client.AuthorizationDecision{{
+						ActionId: "Microsoft.Network/routeTables/join/action", AccessDecision: azurecheckaccessv2client.NotAllowed,
+					}},
+				}, nil).Times(6)
+				for i := range 6 {
+					clock.SetTime(op.StartTime.Add(time.Duration(i) * 2 * time.Minute))
+					validator.Validate(ctx, sub, cluster)
+				}
+				require.True(t, evidence.Confirmed(op, cluster, operationbase.ClusterValidationFailureTimeout))
+				db, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, []any{cluster, op})
+				require.NoError(t, err)
+				ops := db.Operations(operationtesting.TestSubscriptionID)
+				stored, err := ops.Get(ctx, operationtesting.TestOperationName)
+				require.NoError(t, err)
+				access.EXPECT().CheckAccess(gomock.Any(), gomock.Any()).Return(nil, errors.New("unavailable")).Times(2)
+				retryDone := make(chan struct{})
+				assertWaiting := func() {
+					t.Helper()
+					synctest.Wait()
+					select {
+					case <-retryDone:
+						t.Error("retry ran before the transaction finished")
+					default:
+					}
+				}
+				paused := pausedWriteDB{db, func(tx cosmosstorageutils.DBTransaction) error {
+					go func() {
+						validator.Validate(ctx, sub, cluster.DeepCopy())
+						close(retryDone)
+					}()
+					assertWaiting()
+					tx.OnSuccess(func(cosmosstorageutils.DBTransactionResult) { assertWaiting() })
+					canceled, cancel := context.WithCancel(ctx)
+					cancel()
+					require.Equal(t, validationutils.OutcomeTypeUnknown, validator.Validate(canceled, sub, cluster).Outcome.Type)
+					other := cluster.DeepCopy()
+					other.ServiceProviderProperties.ActiveOperationID = "another-attempt"
+					validator.Validate(ctx, sub, other)
+					return tc.err
+				}}
+				writer := operationbase.StatusWriter{WriteFailureClassification: true, PermissionEvidence: evidence}
+				err = writer.UpdateOperationStatus(ctx, clock, paused, stored, coreapi.ProvisioningStateFailed, &coreapi.CloudErrorBody{Code: coreapi.CloudErrorCodeInvalidResource}, operationbase.FailureMissingRequiredPermissions)
+				require.ErrorIs(t, err, tc.err)
+				<-retryDone
+				require.False(t, evidence.Confirmed(op, cluster, operationbase.ClusterValidationFailureTimeout))
+				got, err := ops.Get(ctx, operationtesting.TestOperationName)
+				require.NoError(t, err)
+				if tc.err != nil {
+					require.Nil(t, got.Failure)
+				} else {
+					require.NotNil(t, got.Failure)
+					require.Equal(t, coreapi.OperationFailureClassCustomer, got.Failure.Class)
+				}
+			})
+		})
+	}
+}
+
+const nsgReadAction = "Microsoft.Network/networkSecurityGroups/read"
+
+func routeTableValidator(t *testing.T, cluster *coreapi.Cluster, evidence *validationutils.ControlPlanePermissionEvidence, checkNSG bool, additionalOperators ...azure.ClusterOperatorIdentifier) (*validationutils.ControlPlaneIdentitiesPermissionsClusterValidation, *azureclient.MockCheckAccessV2Client) {
+	t.Helper()
+	ctrl := gomock.NewController(t)
+	platform := &cluster.CustomerProperties.Platform
+	platform.ManagedResourceGroup = "managed"
+	prefix := "/subscriptions/" + cluster.ID.SubscriptionID + "/resourceGroups/network/providers/"
+	platform.SubnetID = metadataapi.Must(azcorearm.ParseResourceID(prefix + "Microsoft.Network/virtualNetworks/net/subnets/nodes"))
+	platform.NetworkSecurityGroupID = metadataapi.Must(azcorearm.ParseResourceID(prefix + "Microsoft.Network/networkSecurityGroups/nsg"))
+	identity := metadataapi.Must(azcorearm.ParseResourceID(prefix + "Microsoft.ManagedIdentity/userAssignedIdentities/controller"))
+	platform.OperatorsAuthentication.UserAssignedIdentities.ServiceManagedIdentity = metadataapi.Must(azcorearm.ParseResourceID(prefix + "Microsoft.ManagedIdentity/userAssignedIdentities/service"))
+	operator := azure.ClusterOperatorIdentifierCloudControllerManager
+	platform.OperatorsAuthentication.UserAssignedIdentities.ControlPlaneOperators = map[string]*azcorearm.ResourceID{string(operator): identity}
+	roleID := metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/" + cluster.ID.SubscriptionID + "/providers/Microsoft.Authorization/roleDefinitions/test-role"))
+	config := &azure.ClusterScopedIdentitiesConfig{ControlPlaneOperatorsIdentities: azure.ControlPlaneOperatorsIdentities{
+		operator: {BaseClusterScopedOperatorIdentity: azure.BaseClusterScopedOperatorIdentity{
+			BaseClusterScopedIdentity: azure.BaseClusterScopedIdentity{RoleDefinitions: []*azure.ClusterScopedIdentityRoleDefinition{{ResourceID: roleID}}},
+		}},
+	}}
+	roles := cachedreader.NewMockRoleDefinitionsCachedReader(ctrl)
+	actions := []*string{ptr.To("Microsoft.Network/routeTables/join/action")}
+	if checkNSG {
+		actions = append(actions, ptr.To(nsgReadAction))
+	}
+	roles.EXPECT().GetCachedByID(gomock.Any(), roleID.String(), nil).Return(armauthorization.RoleDefinitionsClientGetByIDResponse{
+		RoleDefinition: armauthorization.RoleDefinition{Properties: &armauthorization.RoleDefinitionProperties{
+			Permissions: []*armauthorization.Permission{{Actions: actions}},
+		}},
+	}, nil).AnyTimes()
+	smi := azureclient.NewMockServiceManagedIdentityClientBuilder(ctrl)
+	subnets := azureclient.NewMockSubnetsClient(ctrl)
+	smi.EXPECT().SubnetsClient(gomock.Any(), gomock.Any(), gomock.Any(), cluster.ID.SubscriptionID).Return(subnets, nil).AnyTimes()
+	route := prefix + "Microsoft.Network/routeTables/routes"
+	subnets.EXPECT().Get(gomock.Any(), "network", "net", "nodes", nil).Return(armnetwork.SubnetsClientGetResponse{
+		Subnet: armnetwork.Subnet{Properties: &armnetwork.SubnetPropertiesFormat{RouteTable: &armnetwork.RouteTable{ID: &route}}},
+	}, nil).AnyTimes()
+	tokens := azureclient.NewMockMIDataplaneBasedIdentityAccessTokenRetrieverBuilder(ctrl)
+	token := azureclient.NewMockMIDataplaneBasedIdentityAccessTokenRetriever(ctrl)
+	tokens.EXPECT().Build(gomock.Any(), identity).Return(token, nil).AnyTimes()
+	for _, extra := range additionalOperators {
+		extraID := metadataapi.Must(azcorearm.ParseResourceID(prefix + "Microsoft.ManagedIdentity/userAssignedIdentities/" + string(extra)))
+		platform.OperatorsAuthentication.UserAssignedIdentities.ControlPlaneOperators[string(extra)] = extraID
+		config.ControlPlaneOperatorsIdentities[extra] = config.ControlPlaneOperatorsIdentities[operator]
+		tokens.EXPECT().Build(gomock.Any(), extraID).Return(token, nil).AnyTimes()
+	}
+	token.EXPECT().GetToken(gomock.Any(), gomock.Any()).Return(azcore.AccessToken{}, nil).AnyTimes()
+	builder := azureclient.NewMockCheckAccessV2ClientBuilder(ctrl)
+	access := azureclient.NewMockCheckAccessV2Client(ctrl)
+	if checkNSG {
+		access.EXPECT().CreateAuthorizationRequest(platform.NetworkSecurityGroupID.String(), []string{nsgReadAction}, gomock.Any()).Return(&azurecheckaccessv2client.AuthorizationRequest{}, nil).AnyTimes()
+	}
+	builder.EXPECT().Build(operationtesting.TestTenantID).Return(access, nil).AnyTimes()
+	access.EXPECT().CreateAuthorizationRequest(route, []string{"Microsoft.Network/routeTables/join/action"}, gomock.Any()).Return(&azurecheckaccessv2client.AuthorizationRequest{}, nil).AnyTimes()
+	return validationutils.NewControlPlaneIdentitiesPermissionsClusterValidation(smi, config,
+		&cachedreader.BackendIdentityAzureCachedReaders{RoleDefinitionsCachedReader: roles}, builder, tokens, "test", evidence), access
+}
 
 func TestClusterValidationOperationState(t *testing.T) {
 	t.Parallel()

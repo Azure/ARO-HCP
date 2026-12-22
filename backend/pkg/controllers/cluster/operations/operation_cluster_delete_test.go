@@ -228,7 +228,6 @@ func TestOperationClusterDelete_SynchronizeOperation(t *testing.T) {
 				resourcesDBClient:    mockResourcesDBClient,
 				billingDBClient:      mockBillingDBClient,
 				clusterServiceClient: mockCSClient,
-				notificationClient:   nil,
 			}
 
 			err = controller.SynchronizeOperation(ctx, fixture.OperationKey())

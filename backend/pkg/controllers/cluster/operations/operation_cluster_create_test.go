@@ -43,6 +43,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/kubeapplierapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
+	operationbase "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils"
 	operationtesting "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils/operationtesting"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
@@ -112,6 +113,7 @@ func TestOperationClusterCreate_SynchronizeOperation(t *testing.T) {
 				require.NotNil(t, op.Error)
 				assert.Equal(t, coreapi.CloudErrorCodeInvalidParameter, op.Error.Code)
 				assert.Contains(t, op.Error.Message, "invalid cluster configuration")
+				assert.Nil(t, op.Failure, "the rollout defaults to preserving the original document shape")
 			},
 		},
 
@@ -487,7 +489,6 @@ func TestOperationClusterCreate_SynchronizeOperation(t *testing.T) {
 				},
 				resourcesDBClient:    mockResourcesDBClient,
 				clusterServiceClient: mockCSClient,
-				notificationClient:   nil,
 				clusterLister: &corelistertesting.SliceClusterLister{
 					Clusters: []*coreapi.Cluster{tc.existingCluster},
 				},
@@ -548,19 +549,21 @@ func TestOperationClusterCreate_SynchronizeOperation(t *testing.T) {
 }
 
 func TestOperationClusterCreate_PlacementDeadline(t *testing.T) {
-	startTime := operationtesting.MustParseTime("2026-09-09T10:00:00Z")
+	startTime := operationtesting.MustParseTime("2026-09-09T10:00:00.250Z")
 	fixture := operationtesting.NewClusterTestFixture()
 	insufficientCapacity := &metav1.Condition{
-		Type:    coreapi.CapacityAvailableConditionType,
-		Status:  metav1.ConditionFalse,
-		Reason:  coreapi.CapacityReasonInsufficientCapacity,
-		Message: "internal-management-cluster-id",
+		Type:               coreapi.CapacityAvailableConditionType,
+		Status:             metav1.ConditionFalse,
+		Reason:             coreapi.CapacityReasonInsufficientCapacity,
+		LastTransitionTime: metav1.NewTime(startTime.Add(time.Minute)),
+		Message:            "internal-management-cluster-id",
 	}
 	noEligibleCluster := &metav1.Condition{
-		Type:    coreapi.CapacityAvailableConditionType,
-		Status:  metav1.ConditionFalse,
-		Reason:  coreapi.CapacityReasonNoEligibleManagementCluster,
-		Message: "internal-management-cluster-id",
+		Type:               coreapi.CapacityAvailableConditionType,
+		Status:             metav1.ConditionFalse,
+		Reason:             coreapi.CapacityReasonNoEligibleManagementCluster,
+		LastTransitionTime: metav1.NewTime(startTime.Add(time.Minute)),
+		Message:            "internal-management-cluster-id",
 	}
 	for _, tc := range []struct {
 		name                            string
@@ -569,8 +572,10 @@ func TestOperationClusterCreate_PlacementDeadline(t *testing.T) {
 		managementClusterAssigned       bool
 		serviceProviderClusterNotCached bool
 		placementCondition              *metav1.Condition
+		observedOperationID             string
 		wantOperationState              coreapi.ProvisioningState
 		wantErrorCode                   string
+		wantCapacityFailure             bool
 	}{
 		{
 			name:                    "capacity shortage waits until overall deadline",
@@ -580,18 +585,26 @@ func TestOperationClusterCreate_PlacementDeadline(t *testing.T) {
 			wantOperationState:      coreapi.ProvisioningStateProvisioning,
 		},
 		{
-			name:                    "overall deadline fails placement with capacity shortage",
+			name:                    "same-second capacity shortage belongs to this create despite lost fractions",
+			wantCapacityFailure:     true,
 			timeSinceOperationStart: time.Hour,
 			overallTimeout:          time.Hour,
-			placementCondition:      insufficientCapacity,
-			wantOperationState:      coreapi.ProvisioningStateFailed,
-			wantErrorCode:           coreapi.CloudErrorCodeCapacityHeavyUse,
+			observedOperationID:     operationtesting.TestOperationName,
+			placementCondition: &metav1.Condition{
+				Type: coreapi.CapacityAvailableConditionType, Status: metav1.ConditionFalse,
+				Reason:             coreapi.CapacityReasonInsufficientCapacity,
+				LastTransitionTime: metav1.NewTime(startTime.Add(550 * time.Millisecond)).Rfc3339Copy(),
+			},
+			wantOperationState: coreapi.ProvisioningStateFailed,
+			wantErrorCode:      coreapi.CloudErrorCodeCapacityHeavyUse,
 		},
 		{
 			name:                    "overall deadline fails placement without eligible cluster",
+			wantCapacityFailure:     true,
 			timeSinceOperationStart: 10 * time.Minute,
 			overallTimeout:          10 * time.Minute,
 			placementCondition:      noEligibleCluster,
+			observedOperationID:     operationtesting.TestOperationName,
 			wantOperationState:      coreapi.ProvisioningStateFailed,
 			wantErrorCode:           coreapi.CloudErrorCodeCapacityHeavyUse,
 		},
@@ -600,6 +613,35 @@ func TestOperationClusterCreate_PlacementDeadline(t *testing.T) {
 			timeSinceOperationStart: 2 * time.Hour,
 			placementCondition:      noEligibleCluster,
 			wantOperationState:      coreapi.ProvisioningStateProvisioning,
+		},
+		{
+			name:                    "unrecognized negative capacity reason retains ARM code but is not attributed",
+			timeSinceOperationStart: time.Hour,
+			overallTimeout:          time.Hour,
+			observedOperationID:     operationtesting.TestOperationName,
+			placementCondition: &metav1.Condition{
+				Type: coreapi.CapacityAvailableConditionType, Status: metav1.ConditionFalse, Reason: "NewReason",
+				LastTransitionTime: metav1.NewTime(startTime.Add(time.Minute)),
+			},
+			wantOperationState: coreapi.ProvisioningStateFailed,
+			wantErrorCode:      coreapi.CloudErrorCodeCapacityHeavyUse,
+		},
+		{
+			name:                    "a recent condition from a different operation is not evidence for this attempt",
+			timeSinceOperationStart: time.Hour,
+			overallTimeout:          time.Hour,
+			observedOperationID:     "earlier-attempt",
+			placementCondition:      insufficientCapacity,
+			wantOperationState:      coreapi.ProvisioningStateFailed,
+			wantErrorCode:           coreapi.CloudErrorCodeCapacityHeavyUse,
+		},
+		{
+			name:                    "legacy placement without an operation ID remains unattributed",
+			timeSinceOperationStart: time.Hour,
+			overallTimeout:          time.Hour,
+			placementCondition:      insufficientCapacity,
+			wantOperationState:      coreapi.ProvisioningStateFailed,
+			wantErrorCode:           coreapi.CloudErrorCodeCapacityHeavyUse,
 		},
 		{
 			name:                            "uncached service provider cluster times out with internal error",
@@ -707,13 +749,15 @@ func TestOperationClusterCreate_PlacementDeadline(t *testing.T) {
 				}
 				if tc.placementCondition != nil {
 					spc.Status.Placement = &coreapi.ServiceProviderClusterPlacementStatus{
-						Conditions: []metav1.Condition{*tc.placementCondition},
+						ObservedOperationID: tc.observedOperationID,
+						Conditions:          []metav1.Condition{*tc.placementCondition},
 					}
 				}
 				spcLister.ServiceProviderClusters = []*coreapi.ServiceProviderCluster{spc}
 			}
 			controller := &operationClusterCreate{
-				clock: clocktesting.NewFakePassiveClock(startTime.Add(tc.timeSinceOperationStart)),
+				clock:        clocktesting.NewFakePassiveClock(startTime.Add(tc.timeSinceOperationStart)),
+				statusWriter: operationbase.StatusWriter{WriteFailureClassification: true},
 				activeOperationLister: &corelistertesting.SliceActiveOperationLister{
 					Operations: []*coreapi.Operation{operation},
 				},
@@ -746,6 +790,14 @@ func TestOperationClusterCreate_PlacementDeadline(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantOperationState, persisted.Status)
 			if tc.wantOperationState == coreapi.ProvisioningStateFailed {
+				require.NotNil(t, persisted.Failure)
+				if tc.wantCapacityFailure {
+					assert.Equal(t, coreapi.OperationFailureClassService, persisted.Failure.Class)
+					assert.Equal(t, "CapacityUnavailable", persisted.Failure.Reason)
+					assert.Equal(t, "placement", persisted.Failure.Source)
+				} else {
+					assert.Equal(t, coreapi.OperationFailureClassUnknown, persisted.Failure.Class)
+				}
 				require.NotNil(t, persisted.Error)
 				assert.Equal(t, tc.wantErrorCode, persisted.Error.Code)
 				assert.NotContains(t, persisted.Error.Message, "internal-management-cluster-id")
@@ -754,6 +806,7 @@ func TestOperationClusterCreate_PlacementDeadline(t *testing.T) {
 				assert.Equal(t, coreapi.ProvisioningStateFailed, persistedCluster.ServiceProviderProperties.ProvisioningState)
 			} else {
 				assert.Nil(t, persisted.Error)
+				assert.Nil(t, persisted.Failure)
 			}
 		})
 	}

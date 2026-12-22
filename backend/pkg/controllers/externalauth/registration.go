@@ -55,7 +55,7 @@ func instantiateOperationExternalAuthCreateController(controllerContext controll
 		controllerContext.Clock,
 		controllerContext.ResourcesDBClient,
 		controllerContext.ClustersServiceClient,
-		controllerContext.AsyncOperationNotificationClient,
+		controllerContext.OperationStatusWriter,
 		activeOperationInformer,
 		controllerContext.BackendInformers,
 	), nil
@@ -76,7 +76,7 @@ func instantiateOperationExternalAuthUpdateController(controllerContext controll
 		controllerContext.ResourcesDBClient,
 		controllerContext.ClustersServiceClient,
 		unionReadDesireLister,
-		controllerContext.AsyncOperationNotificationClient,
+		controllerContext.OperationStatusWriter,
 		activeOperationInformer,
 		controllerContext.BackendInformers,
 	), nil
@@ -95,7 +95,7 @@ func instantiateOperationExternalAuthDeleteController(controllerContext controll
 		controllerContext.Clock,
 		controllerContext.ResourcesDBClient,
 		controllerContext.ClustersServiceClient,
-		controllerContext.AsyncOperationNotificationClient,
+		controllerContext.OperationStatusWriter,
 		activeOperationInformer,
 	), nil
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/blang/semver/v4"
 
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	utilsclock "k8s.io/utils/clock"
 
 	configv1 "github.com/openshift/api/config/v1"
@@ -36,6 +37,7 @@ import (
 	"github.com/Azure/ARO-HCP/backend/pkg/kubeapplierhelpers"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
 	operationbase "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils"
+	"github.com/Azure/ARO-HCP/backend/pkg/utils/validationutils"
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
 	"github.com/Azure/ARO-HCP/internal/database/listers/kubeapplierlisters"
 	"github.com/Azure/ARO-HCP/internal/ocm"
@@ -45,6 +47,7 @@ import (
 type clusterCreateValidationCheck struct {
 	clock                        utilsclock.PassiveClock
 	serviceProviderClusterLister corelisters.ServiceProviderClusterLister
+	permissionEvidence           *validationutils.ControlPlanePermissionEvidence
 }
 
 var _ operationbase.OperationStatusCalculator[struct{}] = (*clusterCreateValidationCheck)(nil)
@@ -61,7 +64,21 @@ func (c *clusterCreateValidationCheck) CalculateOperationStatus(ctx context.Cont
 	if err != nil {
 		return nil, utils.TrackError(fmt.Errorf("failed to get service provider cluster from cache: %w", err))
 	}
-	return clusterValidationOperationState(serviceProviderCluster, operation.StartTime, c.clock.Now()), nil
+	state := clusterValidationOperationState(serviceProviderCluster, operation.StartTime, c.clock.Now())
+	if state.ProvisioningState == coreapi.ProvisioningStateFailed {
+		// The combined message can include a younger permission problem next
+		// to an unrelated failure. Only attribute a sole confirmed cause.
+		for _, condition := range serviceProviderCluster.Status.Validations {
+			if condition.Status == metav1.ConditionTrue {
+				continue
+			}
+			if !c.permissionEvidence.MatchesCondition(operation, condition) {
+				return state, nil
+			}
+		}
+		state.FailureCause = operationbase.FailureMissingRequiredPermissions
+	}
+	return state, nil
 }
 
 type clusterCreateHostedClusterCheck struct {
@@ -288,14 +305,23 @@ func (c *clusterCreatePlacementCheck) CalculateOperationStatus(ctx context.Conte
 		Code:    coreapi.CloudErrorCodeInternalServerError,
 		Message: message,
 	}
+	cause := operationbase.FailureUnknown
 	if serviceProviderCluster != nil && serviceProviderCluster.Status.Placement != nil {
-		if meta.IsStatusConditionFalse(serviceProviderCluster.Status.Placement.Conditions, coreapi.CapacityAvailableConditionType) {
+		placement := serviceProviderCluster.Status.Placement
+		condition := meta.FindStatusCondition(placement.Conditions, coreapi.CapacityAvailableConditionType)
+		if condition != nil && condition.Status == metav1.ConditionFalse {
 			operationError.Code = coreapi.CloudErrorCodeCapacityHeavyUse
 			// Placement diagnostics contain internal information; do not expose them.
 			operationError.Message = "ARO HCP is currently experiencing capacity constraints. Try again later."
+			currentAttempt := operation.OperationID != nil && placement.ObservedOperationID != "" && placement.ObservedOperationID == operation.OperationID.Name
+			if currentAttempt && (condition.Reason == coreapi.CapacityReasonInsufficientCapacity || condition.Reason == coreapi.CapacityReasonNoEligibleManagementCluster) {
+				cause = operationbase.FailurePlacementCapacity
+			}
 		}
 	}
-	return operationbase.NewFailedOperationState(operationError.Code, message, operationError), nil
+	state := operationbase.NewFailedOperationState(operationError.Code, message, operationError)
+	state.FailureCause = cause
+	return state, nil
 }
 
 type clusterCreateServingCACheck struct {

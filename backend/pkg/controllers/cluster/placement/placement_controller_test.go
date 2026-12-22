@@ -521,7 +521,7 @@ func TestPlacementSyncer_SyncOnce_FreshSelection(t *testing.T) {
 	existing := newTestSPC() // Spec nil => needsWork is satisfied
 	// Seed a stale CapacityAvailable=False from a prior capacity-blocked reconcile so the
 	// successful placement below must flip it to True on the same Replace that sets Spec.
-	existing.Status.Placement = &coreapi.ServiceProviderClusterPlacementStatus{}
+	existing.Status.Placement = &coreapi.ServiceProviderClusterPlacementStatus{ObservedOperationID: "previous-attempt"}
 	meta.SetStatusCondition(&existing.Status.Placement.Conditions, metav1.Condition{
 		Type:   coreapi.CapacityAvailableConditionType,
 		Status: metav1.ConditionFalse,
@@ -592,6 +592,7 @@ func TestPlacementSyncer_SyncOnce_FreshSelection(t *testing.T) {
 	require.NotNil(t, capacity)
 	assert.Equal(t, metav1.ConditionTrue, capacity.Status)
 	assert.Equal(t, coreapi.CapacityReasonAvailable, capacity.Reason)
+	assert.Empty(t, updated.Status.Placement.ObservedOperationID)
 	assert.Equal(t, strings.ToLower(key.GetResourceID().String()), strings.ToLower(scheduling.Status.PendingAssignedClusters[0].String()))
 }
 
@@ -729,11 +730,81 @@ func TestPlacementSyncer_SyncOnce_NoCapacityRecordsBlockedAndRetries(t *testing.
 	assert.Equal(t, []any{key}, enqueuer.keys)
 }
 
+func TestPlacementShortfallTracksActiveOperation(t *testing.T) {
+	ctx := t.Context()
+	db := corecosmosstoragetesting.NewMockResourcesDBClient()
+	crud := db.ServiceProviderClusters(testClusterSubscriptionID, testClusterResourceGroup, testClusterName)
+	spc, err := crud.Create(ctx, newTestSPC(), nil)
+	require.NoError(t, err)
+	cluster := newTestHCPCluster()
+	cluster.ServiceProviderProperties.ActiveOperationID = "first"
+	spcs := &corelistertesting.SliceServiceProviderClusterLister{}
+	syncer := &placementSyncer{
+		serviceProviderClusterLister: spcs,
+		clusterLister:                &corelistertesting.SliceClusterLister{Clusters: []*coreapi.Cluster{cluster}},
+		managementClusterLister:      &fleetlistertesting.SliceManagementClusterLister{},
+		cosmosClient:                 db,
+	}
+	key := controllerutils.HCPClusterKey{SubscriptionID: testClusterSubscriptionID, ResourceGroupName: testClusterResourceGroup, HCPClusterName: testClusterName}
+	syncOnce := func() {
+		t.Helper()
+		spcs.ServiceProviderClusters = []*coreapi.ServiceProviderCluster{spc}
+		require.NoError(t, syncer.SyncOnce(ctx, key))
+		spc, err = crud.Get(ctx, coreapi.ServiceProviderClusterResourceName)
+		require.NoError(t, err)
+		require.NotNil(t, spc.Status.Placement)
+	}
+	syncOnce()
+	require.Empty(t, spc.Status.Placement.ObservedOperationID, "recording is opt-in")
+	blocked := meta.FindStatusCondition(spc.Status.Placement.Conditions, coreapi.CapacityAvailableConditionType)
+	require.NotNil(t, blocked)
+	require.Equal(t, metav1.ConditionFalse, blocked.Status)
+
+	syncer.writeFailureClassification = true
+	syncOnce()
+	require.Equal(t, "first", spc.Status.Placement.ObservedOperationID)
+	cluster.ServiceProviderProperties.ActiveOperationID = "retry"
+	syncOnce()
+	require.Equal(t, "retry", spc.Status.Placement.ObservedOperationID)
+	require.Equal(t, blocked, meta.FindStatusCondition(spc.Status.Placement.Conditions, coreapi.CapacityAvailableConditionType))
+	version := spc.InstanceVersion
+	syncOnce()
+	require.Equal(t, version, spc.InstanceVersion, "repeated observations must not cause extra writes")
+	cluster.ServiceProviderProperties.ActiveOperationID = ""
+	syncOnce()
+	require.Empty(t, spc.Status.Placement.ObservedOperationID)
+}
+
+func TestPlacementRollbackPreservesSameShortfall(t *testing.T) {
+	ctx := t.Context()
+	db := corecosmosstoragetesting.NewMockResourcesDBClient()
+	crud := db.ServiceProviderClusters(testClusterSubscriptionID, testClusterResourceGroup, testClusterName)
+	spc, err := crud.Create(ctx, newTestSPC(), nil)
+	require.NoError(t, err)
+	key := controllerutils.HCPClusterKey{SubscriptionID: testClusterSubscriptionID, ResourceGroupName: testClusterResourceGroup, HCPClusterName: testClusterName}
+	syncer := &placementSyncer{cosmosClient: db, writeFailureClassification: true}
+	record := func(condition metav1.Condition) {
+		t.Helper()
+		require.NoError(t, syncer.recordPlacementDecision(ctx, key, spc, nil, condition, "attempt"))
+		spc, err = crud.Get(ctx, coreapi.ServiceProviderClusterResourceName)
+		require.NoError(t, err)
+	}
+	candidate := managementClusterEvaluation{resourceID: testMgmtClusterResourceID(), eligibility: eligible, availableResources: swiftResourceList(1)}
+	record(noPlacementCondition([]managementClusterEvaluation{candidate}, 3))
+	syncer.writeFailureClassification = false
+	candidate.availableResources = swiftResourceList(2)
+	record(noPlacementCondition([]managementClusterEvaluation{candidate}, 3))
+	require.Equal(t, "attempt", spc.Status.Placement.ObservedOperationID, "only the number of available NICs changed")
+	record(noPlacementCondition(nil, 3))
+	require.Empty(t, spc.Status.Placement.ObservedOperationID, "the reason for the shortfall changed")
+}
+
 func TestPlacementSyncer_SyncOnce_NoEligibleManagementClusterRecordsBlockedAndRetries(t *testing.T) {
 	ctx := context.Background()
 
 	existing := newTestSPC()
 	existing.Status.Placement = &coreapi.ServiceProviderClusterPlacementStatus{
+		ObservedOperationID: "previous-attempt",
 		Conditions: []metav1.Condition{{
 			Type: coreapi.CapacityAvailableConditionType, Status: metav1.ConditionFalse,
 			Reason: coreapi.CapacityReasonInsufficientCapacity,
@@ -769,6 +840,7 @@ func TestPlacementSyncer_SyncOnce_NoEligibleManagementClusterRecordsBlockedAndRe
 	require.NotNil(t, capacity)
 	assert.Equal(t, metav1.ConditionUnknown, capacity.Status)
 	assert.Equal(t, coreapi.CapacityReasonEvaluationIncomplete, capacity.Reason)
+	assert.Empty(t, updated.Status.Placement.ObservedOperationID)
 
 	// A fixed-cadence retry is scheduled rather than error backoff.
 	require.Equal(t, []time.Duration{placementRetryInterval}, enqueuer.durations)
@@ -857,7 +929,7 @@ func TestPlacementSyncer_recordPlacementDecision_PreconditionFailureReturnsError
 
 	syncer := &placementSyncer{cosmosClient: mockDB}
 
-	require.Error(t, syncer.recordPlacementDecision(ctx, key, created, chosen, condition), "a precondition failure must be returned so the reconcile retries")
+	require.Error(t, syncer.recordPlacementDecision(ctx, key, created, chosen, condition, "attempt"), "a precondition failure must be returned so the reconcile retries")
 
 	// The losing write must not have applied: Spec stays as the winner left it (nil).
 	updated, err := spcCRUD.Get(ctx, coreapi.ServiceProviderClusterResourceName)

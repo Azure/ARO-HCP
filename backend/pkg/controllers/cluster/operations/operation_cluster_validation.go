@@ -26,14 +26,12 @@ import (
 	operationbase "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils"
 )
 
-const clusterValidationFailureTimeout = 10 * time.Minute
-
 // clusterValidationOperationState waits for validations to pass, allowing each
 // non-passing validation (failed or unknown) and the operation itself at least ten
 // minutes before failing with InvalidResource.
 func clusterValidationOperationState(serviceProviderCluster *coreapi.ServiceProviderCluster, operationStartTime, now time.Time) *operationbase.OperationState {
 	state := operationbase.NewOperationState(coreapi.ProvisioningStateSucceeded, "")
-	operationOldEnough := !operationStartTime.IsZero() && now.Sub(operationStartTime) >= clusterValidationFailureTimeout
+	operationOldEnough := !operationStartTime.IsZero() && now.Sub(operationStartTime) >= operationbase.ClusterValidationFailureTimeout
 	var messages []string
 	for _, validation := range serviceProviderCluster.Status.Validations {
 		if validation.Status == metav1.ConditionTrue {
@@ -48,7 +46,7 @@ func clusterValidationOperationState(serviceProviderCluster *coreapi.ServiceProv
 		}
 		messages = append(messages, message)
 		state.WithCloudErrorCode(coreapi.CloudErrorCodeInvalidResource)
-		validationOldEnough := operationOldEnough && !validation.LastTransitionTime.IsZero() && now.Sub(validation.LastTransitionTime.Time) >= clusterValidationFailureTimeout
+		validationOldEnough := operationOldEnough && !validation.LastTransitionTime.IsZero() && now.Sub(validation.LastTransitionTime.Time) >= operationbase.ClusterValidationFailureTimeout
 		if validationOldEnough {
 			state.ProvisioningState = coreapi.ProvisioningStateFailed
 		}

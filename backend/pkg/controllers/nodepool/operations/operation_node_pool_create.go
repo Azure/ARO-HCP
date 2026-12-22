@@ -17,7 +17,6 @@ package operations
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
@@ -47,7 +46,7 @@ type operationNodePoolCreate struct {
 	serviceProviderNodePoolLister corelisters.ServiceProviderNodePoolLister
 	readDesireLister              kubeapplierlisters.ReadDesireLister
 	clusterServiceClient          ocm.ClusterServiceClientSpec
-	notificationClient            *http.Client
+	statusWriter                  operationbase.StatusWriter
 }
 
 const OperationNodePoolCreateControllerName = "OperationNodePoolCreate"
@@ -71,7 +70,7 @@ func NewOperationNodePoolCreateController(
 	resourcesDBClient corecosmosstorage.ResourcesDBClient,
 	clusterServiceClient ocm.ClusterServiceClientSpec,
 	readDesireLister kubeapplierlisters.ReadDesireLister,
-	notificationClient *http.Client,
+	statusWriter operationbase.StatusWriter,
 	activeOperationInformer cache.SharedIndexInformer,
 	backendInformers coreinformers.BackendInformers,
 ) controllerutils.Controller {
@@ -89,7 +88,7 @@ func NewOperationNodePoolCreateController(
 		readDesireLister:              readDesireLister,
 		activeOperationsLister:        activeOperationsLister,
 		clusterServiceClient:          clusterServiceClient,
-		notificationClient:            notificationClient,
+		statusWriter:                  statusWriter,
 	}
 
 	// The registry is fixed in code; invalid source registrations are startup errors.
@@ -181,7 +180,7 @@ func (c *operationNodePoolCreate) SynchronizeOperation(ctx context.Context, key 
 	}
 
 	logger.Info("updating status")
-	err = operationbase.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, operationalState.ProvisioningState, persistErr, operationbase.PostAsyncNotificationFn(c.notificationClient))
+	err = c.statusWriter.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, operationalState.ProvisioningState, persistErr, operationalState.FailureCause)
 	if cosmosstorageutils.IsPreconditionFailedError(err) {
 		// if we have a conflict error, then we're guaranteed that our informer will eventually see an update and trigger us again.
 		return nil

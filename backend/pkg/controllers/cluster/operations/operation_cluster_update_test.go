@@ -977,7 +977,6 @@ func TestOperationClusterUpdate_SynchronizeOperation(t *testing.T) {
 				activeOperationsLister:          activeOperationsLister,
 				serviceProviderClusterLister:    serviceProviderClusterLister,
 				readDesireLister:                &kubeapplierlistertesting.SliceReadDesireLister{Desires: readDesires},
-				notificationClient:              nil,
 				clock:                           fakeClock,
 				desiredVersionMismatchFirstSeen: lru.New(100000),
 			}

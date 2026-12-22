@@ -516,6 +516,11 @@ type DataplaneOIDCFederationIdentityInstance struct {
 // minimalism guidance there ("conditions at other levels can be specified within
 // ServiceProviderClusterStatus too").
 type ServiceProviderClusterPlacementStatus struct {
+	// ObservedOperationID identifies the attempt that observed CapacityAvailable=False.
+	// The condition can stay False across retries without a new transition time.
+	// Written by: PlacementController
+	ObservedOperationID string `json:"observedOperationId,omitempty"`
+
 	// Conditions holds placement conditions. Known types:
 	//   - "CapacityAvailable": True when suitable placement capacity was found;
 	//     False when no usable capacity exists; Unknown when required observations or

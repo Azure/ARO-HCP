@@ -36,6 +36,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/corecosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
+	"github.com/Azure/ARO-HCP/backend/pkg/utils/validationutils"
 	"github.com/Azure/ARO-HCP/internal/ocm"
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
@@ -45,6 +46,13 @@ const (
 )
 
 type PostAsyncNotificationFunc func(ctx context.Context, operation *coreapi.Operation) error
+
+// StatusWriter shares the backend's terminal write policy across operation controllers.
+type StatusWriter struct {
+	Notify                     PostAsyncNotificationFunc
+	WriteFailureClassification bool
+	PermissionEvidence         *validationutils.ControlPlanePermissionEvidence
+}
 
 // Copied from uhc-clusters-service, because the
 // OCM SDK does not define this for some reason.
@@ -87,8 +95,7 @@ const (
 //
 // In all of these cases the operation document is still persisted and ARM is
 // notified, so the operation reaches its terminal state and does not get stuck.
-func UpdateOperationStatus(ctx context.Context, clock utilsclock.PassiveClock, resourcesDBClient corecosmosstorage.ResourcesDBClient, existingOperation *coreapi.Operation, newOperationStatus coreapi.ProvisioningState, newOperationError *coreapi.CloudErrorBody, postAsyncNotificationFn PostAsyncNotificationFunc) error {
-	logger := utils.LoggerFromContext(ctx)
+func (w StatusWriter) UpdateOperationStatus(ctx context.Context, clock utilsclock.PassiveClock, resourcesDBClient corecosmosstorage.ResourcesDBClient, existingOperation *coreapi.Operation, newOperationStatus coreapi.ProvisioningState, newOperationError *coreapi.CloudErrorBody, cause FailureCause) error {
 	if existingOperation == nil {
 		return nil
 	}
@@ -104,13 +111,46 @@ func UpdateOperationStatus(ctx context.Context, clock utilsclock.PassiveClock, r
 		updatedOperation.Error = newOperationError
 	}
 
+	if err := w.persistOperationStatus(ctx, resourcesDBClient, existingOperation, updatedOperation, cause); err != nil {
+		return err
+	}
+	notifyOperationOwner(ctx, resourcesDBClient, updatedOperation, w.Notify)
+	return nil
+}
+
+func (w StatusWriter) persistOperationStatus(ctx context.Context, resourcesDBClient corecosmosstorage.ResourcesDBClient, existingOperation, updatedOperation *coreapi.Operation, cause FailureCause) error {
+	logger := utils.LoggerFromContext(ctx)
+	newOperationStatus := updatedOperation.Status
+
 	// Create a transaction to atomically update operation and resource documents.
 	// All documents in the transaction must share the same partition key. Both
 	// operation and resource documents are partitioned by subscription ID. If the
 	// partition key scheme changes the transaction creation here must be updated accordingly.
 	transaction := resourcesDBClient.NewTransaction(updatedOperation.OperationID.SubscriptionID)
 
-	// Add the operation document replace to the transaction.
+	// Reuse the cluster read to verify ownership before serializing the
+	// operation. Keep the operation's ETag check first in the batch.
+	var clusterCRUD corecosmosstorage.HCPClusterCRUD
+	var updatedCluster *coreapi.Cluster
+	if id := existingOperation.ExternalID; id != nil && strings.EqualFold(id.ResourceType.String(), coreapi.ClusterResourceType.String()) {
+		clusterCRUD = resourcesDBClient.HCPClusters(id.SubscriptionID, id.ResourceGroupName)
+		var err error
+		updatedCluster, err = getClusterForUpdate(ctx, logger, clusterCRUD, existingOperation, newOperationStatus)
+		if err != nil {
+			return err
+		}
+	}
+	// A notification retry must not reclassify a terminal or legacy record.
+	if w.WriteFailureClassification && !existingOperation.Status.IsTerminal() && newOperationStatus == coreapi.ProvisioningStateFailed {
+		if cause == FailureMissingRequiredPermissions && updatedCluster != nil && w.PermissionEvidence != nil {
+			unlock, err := w.PermissionEvidence.LockForWrite(ctx, existingOperation)
+			if err != nil {
+				return utils.TrackError(err)
+			}
+			defer unlock()
+		}
+		updatedOperation.Failure = w.classifyFailure(existingOperation, updatedCluster, cause)
+	}
 	if _, err := resourcesDBClient.Operations(updatedOperation.OperationID.SubscriptionID).AddReplaceToTransaction(ctx, transaction, updatedOperation, nil); err != nil {
 		return utils.TrackError(err)
 	}
@@ -124,15 +164,10 @@ func UpdateOperationStatus(ctx context.Context, clock utilsclock.PassiveClock, r
 		// No associated resource document to update.
 		logger.Info("No external ID, skipping update")
 
-	case strings.EqualFold(existingOperation.ExternalID.ResourceType.String(), coreapi.ClusterResourceType.String()):
-		dbClient := resourcesDBClient.HCPClusters(existingOperation.ExternalID.SubscriptionID, existingOperation.ExternalID.ResourceGroupName)
-		updated, err := getClusterForUpdate(ctx, logger, dbClient, existingOperation, newOperationStatus)
-		if err != nil {
-			return err
-		}
-		if updated != nil {
-			logger.Info("Updating resource", "activeOperationID", updated.ServiceProviderProperties.ActiveOperationID, "newStatus", newOperationStatus)
-			if _, err := dbClient.AddReplaceToTransaction(ctx, transaction, updated, nil); err != nil {
+	case clusterCRUD != nil:
+		if updatedCluster != nil {
+			logger.Info("Updating resource", "activeOperationID", updatedCluster.ServiceProviderProperties.ActiveOperationID, "newStatus", newOperationStatus)
+			if _, err := clusterCRUD.AddReplaceToTransaction(ctx, transaction, updatedCluster, nil); err != nil {
 				return utils.TrackError(err)
 			}
 		}
@@ -168,13 +203,10 @@ func UpdateOperationStatus(ctx context.Context, clock utilsclock.PassiveClock, r
 	}
 
 	// Execute the transaction atomically.
-
-	logger.Info("Updating operation status", "oldStatus", existingOperation.Status, "newStatus", newOperationStatus, "operationError", newOperationError)
+	logger.Info("Updating operation status", "oldStatus", existingOperation.Status, "newStatus", newOperationStatus, "operationError", updatedOperation.Error)
 	if _, err := transaction.Execute(ctx, &azcosmos.TransactionalBatchOptions{}); err != nil {
 		return utils.TrackError(err)
 	}
-
-	notifyOperationOwner(ctx, resourcesDBClient, updatedOperation, postAsyncNotificationFn)
 
 	return nil
 }

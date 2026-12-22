@@ -15,8 +15,6 @@
 package controllerconfig
 
 import (
-	"net/http"
-
 	"github.com/prometheus/client_golang/prometheus"
 
 	utilsclock "k8s.io/utils/clock"
@@ -31,6 +29,7 @@ import (
 	azureconfig "github.com/Azure/ARO-HCP/backend/pkg/azure/config"
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/alertepisodes"
 	clusterbackups "github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/backups"
+	"github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils"
 	internalazure "github.com/Azure/ARO-HCP/internal/azure"
 	"github.com/Azure/ARO-HCP/internal/cincinnati"
 	"github.com/Azure/ARO-HCP/internal/controllerregistry"
@@ -82,7 +81,7 @@ type ControllerContext struct {
 	ResourcesDBClient                                   corecosmosstorage.ResourcesDBClient
 	SMIClientBuilder                                    azureclient.ServiceManagedIdentityClientBuilder
 	Clock                                               utilsclock.PassiveClock
-	AsyncOperationNotificationClient                    *http.Client
+	OperationStatusWriter                               operationutils.StatusWriter
 	AlertEpisodesCachedReader                           *alertepisodes.CachedReader
 
 	OrphanedMRGCleanupConfig *OrphanedMRGCleanupConfig

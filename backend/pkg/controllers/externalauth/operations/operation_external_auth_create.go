@@ -17,7 +17,6 @@ package operations
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
@@ -44,7 +43,7 @@ type operationExternalAuthCreate struct {
 	activeOperationsLister corelisters.ActiveOperationLister
 	externalAuthLister     corelisters.ExternalAuthLister
 	clusterServiceClient   ocm.ClusterServiceClientSpec
-	notificationClient     *http.Client
+	statusWriter           operationbase.StatusWriter
 	statusCalculators      operationbase.OperationStatusCalculators[*externalAuthOperationCreateStatusInput]
 }
 
@@ -68,7 +67,7 @@ func NewOperationExternalAuthCreateController(
 	clock utilsclock.PassiveClock,
 	resourcesDBClient corecosmosstorage.ResourcesDBClient,
 	clusterServiceClient ocm.ClusterServiceClientSpec,
-	notificationClient *http.Client,
+	statusWriter operationbase.StatusWriter,
 	activeOperationInformer cache.SharedIndexInformer,
 	backendInformers coreinformers.BackendInformers,
 ) controllerutils.Controller {
@@ -81,7 +80,7 @@ func NewOperationExternalAuthCreateController(
 		externalAuthLister:     externalAuthLister,
 		activeOperationsLister: activeOperationsLister,
 		clusterServiceClient:   clusterServiceClient,
-		notificationClient:     notificationClient,
+		statusWriter:           statusWriter,
 	}
 
 	// The registry is fixed in code; invalid source registrations are startup errors.
@@ -172,7 +171,7 @@ func (c *operationExternalAuthCreate) SynchronizeOperation(ctx context.Context, 
 	}
 
 	logger.Info("updating status")
-	err = operationbase.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, operationalState.ProvisioningState, persistErr, operationbase.PostAsyncNotificationFn(c.notificationClient))
+	err = c.statusWriter.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, operationalState.ProvisioningState, persistErr, operationalState.FailureCause)
 	if cosmosstorageutils.IsPreconditionFailedError(err) {
 		// if we have a conflict error, then we're guaranteed that our informer will eventually see an update and trigger us again.
 		return nil

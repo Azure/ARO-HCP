@@ -17,7 +17,6 @@ package operations
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -34,9 +33,9 @@ import (
 )
 
 type operationRequestCredentialPoll struct {
-	clock              utilsclock.PassiveClock
-	resourcesDBClient  corecosmosstorage.ResourcesDBClient
-	notificationClient *http.Client
+	clock             utilsclock.PassiveClock
+	resourcesDBClient corecosmosstorage.ResourcesDBClient
+	statusWriter      operationbase.StatusWriter
 }
 
 const SystemAdminCredentialOperationRequestCredentialPollControllerName = "SystemAdminCredentialOperationRequestCredentialPoll"
@@ -54,13 +53,13 @@ const SystemAdminCredentialOperationRequestCredentialPollControllerName = "Syste
 func NewOperationRequestCredentialPollController(
 	clock utilsclock.PassiveClock,
 	resourcesDBClient corecosmosstorage.ResourcesDBClient,
-	notificationClient *http.Client,
+	statusWriter operationbase.StatusWriter,
 	activeOperationInformer cache.SharedIndexInformer,
 ) controllerutils.Controller {
 	syncer := &operationRequestCredentialPoll{
-		clock:              clock,
-		resourcesDBClient:  resourcesDBClient,
-		notificationClient: notificationClient,
+		clock:             clock,
+		resourcesDBClient: resourcesDBClient,
+		statusWriter:      statusWriter,
 	}
 
 	controller := controllerutils.NewGenericOperationController(
@@ -136,14 +135,7 @@ func (c *operationRequestCredentialPoll) SynchronizeOperation(ctx context.Contex
 		newOperationStatus = coreapi.ProvisioningStateCanceled
 	}
 
-	var notifyFn operationbase.PostAsyncNotificationFunc
-	if c.notificationClient != nil {
-		client := c.notificationClient
-		notifyFn = func(ctx context.Context, op *coreapi.Operation) error {
-			return operationbase.PostAsyncNotification(ctx, client, op)
-		}
-	}
-	err = operationbase.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, oldOperation, newOperationStatus, newOperationError, notifyFn)
+	err = c.statusWriter.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, oldOperation, newOperationStatus, newOperationError, operationbase.FailureUnknown)
 	if cosmosstorageutils.IsPreconditionFailedError(err) {
 		return nil
 	}
