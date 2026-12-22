@@ -35,11 +35,3 @@ status:
         cpu: "0"
         memory: 100Gi
   lastReportedAt: "2025-01-01T00:00:00Z"
-  requested:
-    aro.openshift.io/swift-nic: "0"
-    cpu: "0"
-    memory: 200Gi
-  usage:
-    aro.openshift.io/swift-nic: "0"
-    cpu: "0"
-    memory: 100Gi

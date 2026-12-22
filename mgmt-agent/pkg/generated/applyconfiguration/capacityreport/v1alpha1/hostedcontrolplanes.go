@@ -34,8 +34,7 @@ type HostedControlPlanesApplyConfiguration struct {
 	NotReadyResourceIDs []string `json:"notReadyResourceIDs,omitempty"`
 	// resources reports usage and requests for all HCPs, including those without
 	// usable size attribution. Nil means not reported, not zero. Successful
-	// collections by new collectors always include this object, even with no HCPs,
-	// and dual-write the same totals to the legacy status.usage and status.requested.
+	// collections include this object even when there are no HCPs.
 	Resources *HostedControlPlaneResourceTotalsApplyConfiguration `json:"resources,omitempty"`
 	// readyResources reports usage and requests for all ready HCPs, including
 	// those without usable size attribution. Nil means not reported, not zero.

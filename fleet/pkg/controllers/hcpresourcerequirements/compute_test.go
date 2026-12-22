@@ -79,19 +79,13 @@ func TestComputeAverageRequirements(t *testing.T) {
 		{
 			name: "single MC with 10 ready HCPs",
 			reports: []*capacityreportv1alpha1.CapacityReport{
-				{
-					Status: capacityreportv1alpha1.CapacityReportStatus{
-						Usage: corev1.ResourceList{
-							corev1.ResourceCPU:    resource.MustParse("20"),
-							corev1.ResourceMemory: resource.MustParse("100Gi"),
-						},
-						Requested: corev1.ResourceList{
-							corev1.ResourceCPU:    resource.MustParse("40"),
-							corev1.ResourceMemory: resource.MustParse("200Gi"),
-						},
-						HostedControlPlanes: capacityreportv1alpha1.HostedControlPlanes{ReadyResourceIDs: makeResourceIDs(10)},
-					},
-				},
+				averageReport(10, corev1.ResourceList{
+					corev1.ResourceCPU:    resource.MustParse("20"),
+					corev1.ResourceMemory: resource.MustParse("100Gi"),
+				}, corev1.ResourceList{
+					corev1.ResourceCPU:    resource.MustParse("40"),
+					corev1.ResourceMemory: resource.MustParse("200Gi"),
+				}),
 			},
 			wantUsage: corev1.ResourceList{
 				corev1.ResourceCPU:    resource.MustParse("2"),
@@ -106,36 +100,24 @@ func TestComputeAverageRequirements(t *testing.T) {
 		{
 			name: "two MCs aggregated correctly",
 			reports: []*capacityreportv1alpha1.CapacityReport{
-				{
-					Status: capacityreportv1alpha1.CapacityReportStatus{
-						Usage: corev1.ResourceList{
-							corev1.ResourceCPU:                 resource.MustParse("10"),
-							corev1.ResourceMemory:              resource.MustParse("40Gi"),
-							kuberesources.SwiftNICResourceName: resource.MustParse("5"),
-						},
-						Requested: corev1.ResourceList{
-							corev1.ResourceCPU:                 resource.MustParse("20"),
-							corev1.ResourceMemory:              resource.MustParse("80Gi"),
-							kuberesources.SwiftNICResourceName: resource.MustParse("5"),
-						},
-						HostedControlPlanes: capacityreportv1alpha1.HostedControlPlanes{ReadyResourceIDs: makeResourceIDs(5)},
-					},
-				},
-				{
-					Status: capacityreportv1alpha1.CapacityReportStatus{
-						Usage: corev1.ResourceList{
-							corev1.ResourceCPU:                 resource.MustParse("30"),
-							corev1.ResourceMemory:              resource.MustParse("120Gi"),
-							kuberesources.SwiftNICResourceName: resource.MustParse("15"),
-						},
-						Requested: corev1.ResourceList{
-							corev1.ResourceCPU:                 resource.MustParse("60"),
-							corev1.ResourceMemory:              resource.MustParse("240Gi"),
-							kuberesources.SwiftNICResourceName: resource.MustParse("15"),
-						},
-						HostedControlPlanes: capacityreportv1alpha1.HostedControlPlanes{ReadyResourceIDs: makeResourceIDs(15)},
-					},
-				},
+				averageReport(5, corev1.ResourceList{
+					corev1.ResourceCPU:                 resource.MustParse("10"),
+					corev1.ResourceMemory:              resource.MustParse("40Gi"),
+					kuberesources.SwiftNICResourceName: resource.MustParse("5"),
+				}, corev1.ResourceList{
+					corev1.ResourceCPU:                 resource.MustParse("20"),
+					corev1.ResourceMemory:              resource.MustParse("80Gi"),
+					kuberesources.SwiftNICResourceName: resource.MustParse("5"),
+				}),
+				averageReport(15, corev1.ResourceList{
+					corev1.ResourceCPU:                 resource.MustParse("30"),
+					corev1.ResourceMemory:              resource.MustParse("120Gi"),
+					kuberesources.SwiftNICResourceName: resource.MustParse("15"),
+				}, corev1.ResourceList{
+					corev1.ResourceCPU:                 resource.MustParse("60"),
+					corev1.ResourceMemory:              resource.MustParse("240Gi"),
+					kuberesources.SwiftNICResourceName: resource.MustParse("15"),
+				}),
 			},
 			// Total: 40 CPU usage, 160Gi mem usage, 20 swift-nic usage across 20 HCPs
 			wantUsage: corev1.ResourceList{
@@ -154,21 +136,15 @@ func TestComputeAverageRequirements(t *testing.T) {
 		{
 			name: "non-round values preserve original scale",
 			reports: []*capacityreportv1alpha1.CapacityReport{
-				{
-					Status: capacityreportv1alpha1.CapacityReportStatus{
-						Usage: corev1.ResourceList{
-							corev1.ResourceCPU:                 resource.MustParse("1272m"),
-							corev1.ResourceMemory:              resource.MustParse("6442768Ki"),
-							kuberesources.SwiftNICResourceName: resource.MustParse("3"),
-						},
-						Requested: corev1.ResourceList{
-							corev1.ResourceCPU:                 resource.MustParse("3265m"),
-							corev1.ResourceMemory:              resource.MustParse("8423Mi"),
-							kuberesources.SwiftNICResourceName: resource.MustParse("3"),
-						},
-						HostedControlPlanes: capacityreportv1alpha1.HostedControlPlanes{ReadyResourceIDs: makeResourceIDs(1)},
-					},
-				},
+				averageReport(1, corev1.ResourceList{
+					corev1.ResourceCPU:                 resource.MustParse("1272m"),
+					corev1.ResourceMemory:              resource.MustParse("6442768Ki"),
+					kuberesources.SwiftNICResourceName: resource.MustParse("3"),
+				}, corev1.ResourceList{
+					corev1.ResourceCPU:                 resource.MustParse("3265m"),
+					corev1.ResourceMemory:              resource.MustParse("8423Mi"),
+					kuberesources.SwiftNICResourceName: resource.MustParse("3"),
+				}),
 			},
 			wantUsage: corev1.ResourceList{
 				corev1.ResourceCPU:                 resource.MustParse("1272m"),
@@ -185,19 +161,13 @@ func TestComputeAverageRequirements(t *testing.T) {
 		{
 			name: "non-scheduling resources are filtered out",
 			reports: []*capacityreportv1alpha1.CapacityReport{
-				{
-					Status: capacityreportv1alpha1.CapacityReportStatus{
-						Usage: corev1.ResourceList{
-							corev1.ResourceCPU: resource.MustParse("10"),
-							"pods":             resource.MustParse("50"),
-						},
-						Requested: corev1.ResourceList{
-							corev1.ResourceCPU: resource.MustParse("20"),
-							"hugepages-2Mi":    resource.MustParse("0"),
-						},
-						HostedControlPlanes: capacityreportv1alpha1.HostedControlPlanes{ReadyResourceIDs: makeResourceIDs(5)},
-					},
-				},
+				averageReport(5, corev1.ResourceList{
+					corev1.ResourceCPU: resource.MustParse("10"),
+					"pods":             resource.MustParse("50"),
+				}, corev1.ResourceList{
+					corev1.ResourceCPU: resource.MustParse("20"),
+					"hugepages-2Mi":    resource.MustParse("0"),
+				}),
 			},
 			wantUsage: corev1.ResourceList{
 				corev1.ResourceCPU: resource.MustParse("2"),
@@ -211,12 +181,6 @@ func TestComputeAverageRequirements(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			for _, report := range test.reports {
-				report.Status.HostedControlPlanes.ReadyResources = &capacityreportv1alpha1.HostedControlPlaneResourceTotals{Usage: zeroFloor(report.Status.Usage), Requested: zeroFloor(report.Status.Requested)}
-				report.Status.Usage = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("999")}
-				report.Status.Requested = report.Status.Usage.DeepCopy()
-				report.Status.HostedControlPlanes.Resources = &capacityreportv1alpha1.HostedControlPlaneResourceTotals{Usage: zeroFloor(report.Status.Usage), Requested: zeroFloor(report.Status.Requested)}
-			}
 			test.wantUsage = zeroFloor(test.wantUsage)
 			test.wantRequests = zeroFloor(test.wantRequests)
 			averageUsage, averageRequests, sampleSize := computeAverageRequirements(test.reports)
@@ -236,6 +200,16 @@ func TestComputeAverageRequirements(t *testing.T) {
 			}
 		})
 	}
+}
+
+func averageReport(readyCount int, usage, requests corev1.ResourceList) *capacityreportv1alpha1.CapacityReport {
+	return &capacityreportv1alpha1.CapacityReport{Status: capacityreportv1alpha1.CapacityReportStatus{
+		HostedControlPlanes: capacityreportv1alpha1.HostedControlPlanes{
+			ReadyResourceIDs: makeResourceIDs(readyCount),
+			ReadyResources:   &capacityreportv1alpha1.HostedControlPlaneResourceTotals{Usage: zeroFloor(usage), Requested: zeroFloor(requests)},
+			Resources:        readyTotals("999"),
+		},
+	}}
 }
 
 func zeroFloor(values corev1.ResourceList) corev1.ResourceList {
@@ -285,7 +259,6 @@ func TestSyncOnceEligibilityAndConfigurationRetirement(t *testing.T) {
 				report := &capacityreportv1alpha1.CapacityReport{Status: capacityreportv1alpha1.CapacityReportStatus{
 					LastReportedAt: &now,
 					Conditions:     []metav1.Condition{{Type: capacityreportv1alpha1.ConditionTypeReportCurrent, Status: metav1.ConditionTrue}},
-					Usage:          readyTotals("999").Usage, Requested: readyTotals("999").Requested,
 					HostedControlPlanes: capacityreportv1alpha1.HostedControlPlanes{
 						ReadyResourceIDs: makeResourceIDs(2), ReadyResources: readyTotals("4"), Resources: readyTotals("999"),
 						NotReadyResourceIDs:          []string{makeResourceIDs(1)[0] + "-not-ready"},
@@ -308,10 +281,6 @@ func TestSyncOnceEligibilityAndConfigurationRetirement(t *testing.T) {
 						report.Status.Conditions = nil
 					case "no-ready":
 						report.Status.HostedControlPlanes.ReadyResourceIDs = nil
-					case "legacy":
-						report.Status.HostedControlPlanes.Resources = nil
-						report.Status.HostedControlPlanes.ReadyResources = nil
-						report.Status.HostedControlPlanes.ByClusterSizingConfiguration = nil
 					case "missing":
 						continue
 					}
@@ -322,6 +291,8 @@ func TestSyncOnceEligibilityAndConfigurationRetirement(t *testing.T) {
 				desire.Status.Conditions = []metav1.Condition{{Type: kubeapplierapi.ConditionTypeSuccessful, Status: metav1.ConditionTrue}}
 				if index == 1 {
 					switch scenario {
+					case "legacy":
+						encoded = []byte(`{"status":{"conditions":[{"type":"ReportCurrent","status":"True"}],"usage":{"cpu":"999"},"requested":{"cpu":"999"},"hostedControlPlanes":{"readyResourceIDs":["ready"]}}}`)
 					case "unobserved":
 						desire.Status.Conditions = nil
 					case "read-failed":
