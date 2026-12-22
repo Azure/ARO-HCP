@@ -54,13 +54,42 @@ func NewPreviewCommand(group string) (*cobra.Command, error) {
 		return nil, err
 	}
 
-	previewCmd.AddCommand(createCmd)
+	deleteOpts := BuildDefaultDeleteOptions()
+	deleteCmd := &cobra.Command{
+		Use:     "delete",
+		Short:   "Delete the preview of a closed pull request",
+		Long:    "Delete the preview folder of one pull request, once that pull request is closed or merged, and report the deletion in the comment on the pull request.",
+		GroupID: previewGroupID,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return deleteOpts.RunDelete(cmd.Context())
+		},
+	}
+	if err := BindDeleteOptions(deleteOpts, deleteCmd); err != nil {
+		return nil, err
+	}
+
+	previewCmd.AddCommand(createCmd, deleteCmd)
 
 	return previewCmd, nil
 }
 
 // RunCreate validates and completes the options, then creates the preview.
 func (o *RawCreateOptions) RunCreate(ctx context.Context) error {
+	validated, err := o.Validate(ctx)
+	if err != nil {
+		return fmt.Errorf("validation failed: %w", err)
+	}
+
+	completed, err := validated.Complete(ctx)
+	if err != nil {
+		return fmt.Errorf("completion failed: %w", err)
+	}
+
+	return completed.Run(ctx)
+}
+
+// RunDelete validates and completes the options, then deletes the preview.
+func (o *RawDeleteOptions) RunDelete(ctx context.Context) error {
 	validated, err := o.Validate(ctx)
 	if err != nil {
 		return fmt.Errorf("validation failed: %w", err)

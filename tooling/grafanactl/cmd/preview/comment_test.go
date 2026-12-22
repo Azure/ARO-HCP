@@ -211,3 +211,43 @@ func TestBuildCommentBodyHoldsNoMarker(t *testing.T) {
 		})
 	}
 }
+
+// TestBuildRemovalCommentBodies checks the two bodies the delete command
+// writes. Neither may hold a marker, which the shared GitHub client adds
+// itself and refuses in a body it is given.
+func TestBuildRemovalCommentBodies(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "the preview is being deleted",
+			body: buildRemovingCommentBody(),
+			want: "The preview dashboards for this PR are being deleted.",
+		},
+		{
+			name: "the preview is deleted",
+			body: buildRemovedCommentBody(),
+			want: "The preview dashboards for this PR have been deleted.",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if found, ok := findMarkerViolation(test.body); ok {
+				t.Errorf("body holds %q, which the shared client refuses:\n%s", found, test.body)
+			}
+			if !strings.Contains(test.body, "## Grafana Dashboard Preview") {
+				t.Errorf("body = %q, want it to carry the preview heading", test.body)
+			}
+			if !strings.Contains(test.body, test.want) {
+				t.Errorf("body = %q, want it to carry %q", test.body, test.want)
+			}
+		})
+	}
+
+	// The two bodies must differ, or the second update would tell a reviewer
+	// nothing.
+	if buildRemovingCommentBody() == buildRemovedCommentBody() {
+		t.Error("the two removal comments must differ")
+	}
+}

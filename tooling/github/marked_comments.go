@@ -41,6 +41,9 @@ var markerPattern = regexp.MustCompile(`^<!-- [A-Za-z0-9._:/-]+ -->$`)
 // OutcomeAbsent is the receipt outcome of an UpdateMarkedComment call that found no comment to update.
 const OutcomeAbsent = "absent"
 
+// OutcomeSuperseded is the receipt outcome of a call that kept content it found with a newer version.
+const OutcomeSuperseded = "superseded"
+
 // MarkedCommentOption configures UpsertMarkedComment and UpdateMarkedComment.
 type MarkedCommentOption func(*markedCommentSettings)
 
@@ -307,7 +310,7 @@ func (c *Client) convergeMarkedComment(ctx context.Context, receipt *Receipt, ac
 		editNeeded := !sameMarkedBody(survivor.GetBody(), target.body)
 		if !editNeeded && len(owned) == 1 {
 			if !sameMarkedBody(target.body, full) {
-				receipt.Outcome = "superseded"
+				receipt.Outcome = OutcomeSuperseded
 			}
 			return nil
 		}

@@ -18,12 +18,13 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/Azure/ARO-Tools/tools/grafanactl/cmd/base"
 	"github.com/Azure/ARO-Tools/tools/grafanactl/cmd/dashboard"
 	"github.com/Azure/ARO-Tools/tools/grafanactl/cmd/folder"
 )
 
 // This file holds everything that drives the grafanactl folder and dashboard
-// commands. The rest of the package works through the two seams below, which a
+// commands. The rest of the package works through the seams below, which a
 // test fills in to exercise the preview without Azure.
 
 // folderCreator creates the folder a preview is held in. The folder command
@@ -36,6 +37,54 @@ type folderCreator interface {
 // where it landed. uploadToPreviewFolder is the implementation.
 type uploadDashboard func(ctx context.Context, file, uid string) (dashboard.DashboardInfo, error)
 
+// folderRemover deletes one preview folder.
+type folderRemover interface {
+	deleteFolder(ctx context.Context, uid string) error
+}
+
+// grafanaFolderOptions contains the folder options.
+type grafanaFolderOptions struct {
+	rawFolderOptions       *folder.RawFolderOptions
+	completedFolderOptions *folder.CompletedFolderOptions
+}
+
+// buildPreviewFolderOptions builds the folder options.
+func buildPreviewFolderOptions(ctx context.Context, baseOptions *base.BaseOptions) (folderRemover, error) {
+	raw := folder.BuildDefaultFolderOptions()
+	raw.BaseOptions = baseOptions
+
+	completed, err := completeFolderOptions(ctx, raw.ValidateGetList)
+	if err != nil {
+		return nil, err
+	}
+	return &grafanaFolderOptions{rawFolderOptions: raw, completedFolderOptions: completed}, nil
+}
+
+// deleteFolder removes one folder, along with the dashboards it holds. A folder
+// that is already gone counts as success, so a repeated delete is harmless.
+func (g *grafanaFolderOptions) deleteFolder(ctx context.Context, uid string) error {
+	g.rawFolderOptions.UID = uid
+	return g.completedFolderOptions.Delete(ctx)
+}
+
+// completeFolderOptions runs the given validation and then completes the folder
+// command it validated.
+func completeFolderOptions(
+	ctx context.Context,
+	validate func(context.Context) (*folder.ValidatedFolderOptions, error),
+) (*folder.CompletedFolderOptions, error) {
+	validated, err := validate(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("folder validation failed: %w", err)
+	}
+
+	completed, err := validated.Complete(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("folder completion failed: %w", err)
+	}
+	return completed, nil
+}
+
 // buildCompletedFolderOptions completes the folder command this preview drives.
 // It shares the base options, so one set of flags configures both commands.
 func (o *CompletedCreateOptions) buildCompletedFolderOptions(ctx context.Context) (*folder.CompletedFolderOptions, error) {
@@ -44,15 +93,7 @@ func (o *CompletedCreateOptions) buildCompletedFolderOptions(ctx context.Context
 	raw.UID = buildFolderUID(o.PullNumber)
 	raw.Title = buildFolderTitle(o.PullNumber)
 
-	validated, err := raw.ValidateCreate(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("folder validation failed: %w", err)
-	}
-	completed, err := validated.Complete(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("folder completion failed: %w", err)
-	}
-	return completed, nil
+	return completeFolderOptions(ctx, raw.ValidateCreate)
 }
 
 // uploadToPreviewFolder stores one dashboard in the folder of this pull request.

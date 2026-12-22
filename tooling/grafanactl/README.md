@@ -183,6 +183,34 @@ written, so a pull request still reports them even when GitHub cannot be reached
 it the command uploads the dashboards and writes no comment. `--dry-run` uploads nothing
 and writes no comment.
 
+#### Delete a Preview
+
+Delete the preview folder of one pull request:
+
+```bash
+GITHUB_TOKEN="your-token" grafanactl preview delete \
+  --pr 1234 \
+  --subscription "your-subscription-id" \
+  --resource-group "your-resource-group" \
+  --grafana-name "your-grafana-instance"
+```
+
+> [!NOTE]
+> `GITHUB_TOKEN` is required. Use the `--dry-run` flag to preview the changes without actually running them.
+
+The `grafanactl preview delete` command first reads the state of the pull request; a pull request that is still open keeps its preview folder and no resources are deleted.
+
+When the command is run on a PR that is closed/merged:
+1. The dashboard preview comment on the PR is updated to "being deleted". If this fails, the command will exit with a non-zero status (skipping the folder deletion).
+2. If the comment edit is successful, the PR preview folder is deleted from Grafana.
+3. The PR comment is then updated to "deleted". If this fails, the command will exit with a zero status and the comment will be permanently left saying "being deleted".
+
+The `grafanactl preview delete` command _updates_ the preview comment, but never _creates_ one. A closed pull request that _does not have_ a preview comment will have its Grafana preview folder deleted, and no PR comment edits will be made.
+
+Each comment write carries the start time of the run. A `preview create` run that started earlier therefore cannot write its links back over the comment of a deletion that is in progress. A `preview create` run that started later wins instead: the deletion then exits with a non-zero status and keeps the folder, so the links that run posted keep working.
+
+Only the comments of the account specified by `--github-actor` will be edited. By default, this is the account that `preview create` comments as. If no comment is found that was created by the specified `--github-actor`, nothing will be edited.
+
 ## Error Handling
 
 - The tool includes retry logic for transient Azure API failures

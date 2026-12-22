@@ -98,6 +98,22 @@ func buildCommentBody(folderURL string, links []dashboardLink, headSHA string) s
 	return builder.String()
 }
 
+// buildRemovingCommentBody returns a body for the preview comment that the preview
+// dashboards are being deleted.
+func buildRemovingCommentBody() string {
+	return `## Grafana Dashboard Preview
+
+The preview dashboards for this PR are being deleted.`
+}
+
+// buildRemovedCommentBody returns a body for the preview comment that the preview
+// dashboards have been deleted.
+func buildRemovedCommentBody() string {
+	return `## Grafana Dashboard Preview
+
+The preview dashboards for this PR have been deleted.`
+}
+
 // buildMarkdownLink renders one dashboard as a markdown list item.
 func buildMarkdownLink(link dashboardLink) string {
 	return fmt.Sprintf("- [%s](%s)", escapeMarkdownLinkText(link.Title), link.URL)

@@ -15,11 +15,29 @@
 package preview
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
 )
+
+func TestNewPreviewCommandSubcommands(t *testing.T) {
+	cmd, err := NewPreviewCommand("main")
+	if err != nil {
+		t.Fatalf("NewPreviewCommand: %v", err)
+	}
+
+	got := make([]string, 0, len(cmd.Commands()))
+	for _, sub := range cmd.Commands() {
+		got = append(got, sub.Name())
+	}
+
+	want := []string{"create", "delete"}
+	if !slices.Equal(got, want) {
+		t.Errorf("subcommands = %v, want %v", got, want)
+	}
+}
 
 func TestCreateFlags(t *testing.T) {
 	create := getCreateCommand(t)
@@ -211,17 +229,22 @@ func TestCompleteBuildsAGitHubClientFromTheEnvironment(t *testing.T) {
 
 func getCreateCommand(t *testing.T) *cobra.Command {
 	t.Helper()
+	return getPreviewSubcommand(t, "create")
+}
+
+func getPreviewSubcommand(t *testing.T, name string) *cobra.Command {
+	t.Helper()
 
 	cmd, err := NewPreviewCommand("main")
 	if err != nil {
 		t.Fatalf("NewPreviewCommand: %v", err)
 	}
 	for _, sub := range cmd.Commands() {
-		if sub.Name() == "create" {
+		if sub.Name() == name {
 			return sub
 		}
 	}
-	t.Fatal("the preview command has no create subcommand")
+	t.Fatalf("the preview command has no %s subcommand", name)
 	return nil
 }
 
