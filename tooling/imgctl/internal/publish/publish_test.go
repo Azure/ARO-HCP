@@ -970,14 +970,15 @@ func TestNilInjectedCIReaderRepublishes(t *testing.T) {
 
 // fakeHoldReleaser records the publisher's guarded Prow requests.
 type fakeHoldReleaser struct {
-	requests   []prow.HoldRequest
-	retests    []githublib.PullRequest
-	state      prow.RetryHoldState
-	inspectErr error
-	reviewed   bool
-	reviewErr  error
-	err        error
-	outcome    string
+	requests    []prow.HoldRequest
+	retests     []githublib.PullRequest
+	state       prow.RetryHoldState
+	inspectErr  error
+	requiredErr error
+	reviewed    bool
+	reviewErr   error
+	err         error
+	outcome     string
 }
 
 // InspectRetryHold returns the configured hold provenance.
@@ -992,7 +993,7 @@ func (f *fakeHoldReleaser) HasHumanReview(context.Context, int) (bool, error) {
 
 // RequiredCI returns the guard for the applicable jobs in the fixture.
 func (f *fakeHoldReleaser) RequiredCI(context.Context, githublib.PullRequest) (HoldCI, error) {
-	return f, nil
+	return f, f.requiredErr
 }
 
 // RetryHeld records the exact held proposal selected for retest.
@@ -1016,7 +1017,7 @@ func TestHeldProposalRequestsHoldRelease(t *testing.T) {
 	prior.Labels = []string{"do-not-merge/hold"}
 	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
 	publisher := &fakePublisher{open: []githublib.PullRequest{prior}}
-	releaser := &fakeHoldReleaser{outcome: "requested"}
+	releaser := &fakeHoldReleaser{state: prow.RetryHoldState{HoldsCurrentHead: true}, outcome: "requested"}
 	var log bytes.Buffer
 	options := newTestOptions(git, publisher, &bytes.Buffer{})
 	options.log = &log
@@ -1038,7 +1039,7 @@ func TestHoldReleaseFailureStillSkips(t *testing.T) {
 	prior.Labels = []string{"do-not-merge/hold"}
 	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
 	publisher := &fakePublisher{open: []githublib.PullRequest{prior}}
-	releaser := &fakeHoldReleaser{err: errors.New("human hold cannot be released")}
+	releaser := &fakeHoldReleaser{inspectErr: errors.New("human hold cannot be released")}
 	options := newTestOptions(git, publisher, &bytes.Buffer{})
 	options.holdsFor = func(context.Context) (HoldReleaser, error) { return releaser, nil }
 	if err := options.Run(context.Background()); !errors.Is(err, ErrUnchanged) {
@@ -1056,7 +1057,7 @@ func TestHeldProposalRetriesAfterDuplicateRelease(t *testing.T) {
 	prior.Labels = []string{"do-not-merge/hold"}
 	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
 	publisher := &fakePublisher{open: []githublib.PullRequest{prior}}
-	guard := &fakeHoldReleaser{outcome: "duplicate"}
+	guard := &fakeHoldReleaser{state: prow.RetryHoldState{HoldsCurrentHead: true}, outcome: "duplicate"}
 	options := newTestOptions(git, publisher, &bytes.Buffer{})
 	options.holdsFor = func(context.Context) (HoldReleaser, error) { return guard, nil }
 	if err := options.Run(context.Background()); !errors.Is(err, ErrHeld) || len(guard.retests) != 1 || guard.retests[0].HeadSHA != prior.HeadSHA || len(git.pushes) != 0 {
@@ -1079,8 +1080,7 @@ func TestNewOptionsInstallsHoldReleaser(t *testing.T) {
 	}
 }
 
-// TestHeldProposalRecovery verifies that periodic publication retries or refreshes
-// only under a proven Prow hold, without dropping a review or clearing red CI.
+// TestHeldProposalRecovery covers replacement, retest, and stale hold release without dropping a review.
 func TestHeldProposalRecovery(t *testing.T) {
 	for _, test := range []struct {
 		name        string
@@ -1093,11 +1093,13 @@ func TestHeldProposalRecovery(t *testing.T) {
 		wantPush    bool
 		wantRetest  bool
 		wantRelease bool
+		publishErr  error
 	}{
 		{name: "same failing head is retested without releasing the hold", state: prow.RetryHoldState{HoldsCurrentHead: true}, wantRetest: true},
-		{name: "new digest replaces an exhausted head under its hold", state: prow.RetryHoldState{HoldsCurrentHead: true}, newRender: true, wantPush: true},
-		{name: "conflicting exhausted head is refreshed without old CI evidence", state: prow.RetryHoldState{HoldsCurrentHead: true}, conflict: true, wantPush: true},
-		{name: "a green refreshed head can leave its old hold even with a newer render", newRender: true, wantRelease: true},
+		{name: "new digest replaces an exhausted head and clears the stale hold", state: prow.RetryHoldState{HoldsCurrentHead: true}, newRender: true, wantPush: true, wantRelease: true},
+		{name: "conflicting exhausted head is refreshed without old CI evidence", state: prow.RetryHoldState{HoldsCurrentHead: true}, conflict: true, wantPush: true, wantRelease: true},
+		{name: "failed publication does not clear the hold", state: prow.RetryHoldState{HoldsCurrentHead: true}, newRender: true, wantPush: true, publishErr: githublib.ErrIndeterminate},
+		{name: "a replacement already on GitHub clears its old hold without CI", newRender: true, wantRelease: true},
 		{name: "a submitted human review without lgtm prevents replacing the head", state: prow.RetryHoldState{HoldsCurrentHead: true}, reviewed: true, newRender: true, wantRetest: true},
 		{name: "a review read failure prevents replacement", state: prow.RetryHoldState{HoldsCurrentHead: true}, reviewErr: errors.New("review read failed"), newRender: true},
 		{name: "unverified hold never republishes even with conflicts", inspectErr: prow.ErrNotEligible, conflict: true},
@@ -1110,8 +1112,14 @@ func TestHeldProposalRecovery(t *testing.T) {
 				trees[testHeadSHA] = "new"
 			}
 			git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: trees, conflict: test.conflict}
-			publisher := &fakePublisher{open: []githublib.PullRequest{prior}, receipt: githublib.Receipt{Outcome: "observed"}}
+			publisher := &fakePublisher{open: []githublib.PullRequest{prior}, receipt: githublib.Receipt{Outcome: "observed", ObservedHead: testHeadSHA, ObservedBody: "verified replacement"}}
+			if test.publishErr != nil {
+				publisher.errs = []error{test.publishErr}
+			}
 			guard := &fakeHoldReleaser{state: test.state, inspectErr: test.inspectErr, reviewed: test.reviewed, reviewErr: test.reviewErr, outcome: "requested"}
+			if test.wantRelease {
+				guard.requiredErr = errors.New("CI evidence is not yet available")
+			}
 			if test.wantRetest {
 				guard.err = prow.ErrNotEligible
 			}
@@ -1119,7 +1127,7 @@ func TestHeldProposalRecovery(t *testing.T) {
 			options.holdsFor = func(context.Context) (HoldReleaser, error) { return guard, nil }
 			err := options.Run(context.Background())
 			if test.wantPush {
-				if err != nil || len(publisher.published) != 1 || len(git.pushExpected) != 1 || git.pushExpected[0] != prior.HeadSHA {
+				if !errors.Is(err, test.publishErr) || len(publisher.published) != 1 || len(git.pushExpected) != 1 || git.pushExpected[0] != prior.HeadSHA {
 					t.Fatalf("refresh err=%v publications=%+v leases=%v", err, publisher.published, git.pushExpected)
 				}
 			} else if !errors.Is(err, ErrHeld) || len(git.pushes) != 0 {
@@ -1127,6 +1135,16 @@ func TestHeldProposalRecovery(t *testing.T) {
 			}
 			if (len(guard.retests) == 1) != test.wantRetest || (len(guard.requests) == 1) != test.wantRelease {
 				t.Fatalf("retests=%+v releases=%+v", guard.retests, guard.requests)
+			}
+			if test.wantRelease {
+				request := guard.requests[0]
+				wantHead, wantBody := prior.HeadSHA, prior.Body
+				if test.wantPush {
+					wantHead, wantBody = testHeadSHA, publisher.receipt.ObservedBody
+				}
+				if !request.SupersededOnly || request.ExpectedHead != wantHead || request.ExpectedProposal.Body != wantBody {
+					t.Fatalf("release requested for the wrong proposal: %+v", request)
+				}
 			}
 			if test.wantRetest && guard.retests[0].HeadSHA != prior.HeadSHA {
 				t.Fatalf("retest selected %s, want %s", guard.retests[0].HeadSHA, prior.HeadSHA)

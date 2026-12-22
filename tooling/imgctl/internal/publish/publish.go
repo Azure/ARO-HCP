@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -276,6 +277,16 @@ func (o *Options) Run(ctx context.Context) error {
 	receipt, err := o.publishWithRetry(ctx, publisher, request)
 	if err != nil {
 		return fmt.Errorf("publish the pull request: %w", err)
+	}
+	if prior != nil && head != prior.HeadSHA && slices.Contains(prior.Labels, githublib.HoldLabel) {
+		guard, err := o.holdsFor(ctx)
+		if err != nil {
+			fmt.Fprintf(o.log, "publish: cannot prepare hold release: %v\n", err)
+		} else {
+			replacement := *prior
+			replacement.HeadSHA, replacement.Body = receipt.ObservedHead, receipt.ObservedBody
+			o.releaseHold(ctx, guard, &replacement, true)
+		}
 	}
 	return o.writeReceipt(receipt)
 }

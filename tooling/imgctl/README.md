@@ -162,10 +162,11 @@ credentials, and `--dry-run` to commit locally without publishing.
 
 For a verified Prow retry-exhaustion hold, the publisher can request
 `/retest-required` once per PR head. It uses Prow's applicable required jobs for
-eligibility and leaves job selection to Prow. The hold stays until those jobs
-pass on the current head. A changed or conflicting proposal can be refreshed
-under the same hold if it has no submitted human review. Human holds and unknown
-hold provenance are left alone. Run one publisher at a time per bundle branch:
+eligibility and leaves job selection to Prow. A retry hold on the current head
+stays until the required jobs pass. If the publisher replaces an unreviewed
+proposal, it asks Prow to clear the old retry hold as soon as GitHub confirms the
+new head. Tide still requires CI on that head. Human holds and unknown hold
+provenance are left alone. Run one publisher at a time per bundle branch:
 Prow command receipts are checks against prior writes, not cross-run locks.
 
 ## Supported Registries
