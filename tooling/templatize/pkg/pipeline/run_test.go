@@ -1483,8 +1483,7 @@ func TestNoRetryReason(t *testing.T) {
 	}
 }
 
-// A terminal failure must say why it is terminal: without this line a step whose error matched
-// none of its rules looks exactly like a step that has no rules at all.
+// Without this line, a step whose error matched no rule looks identical to one with no rules.
 func TestStepNotRetriedIsLogged(t *testing.T) {
 	var logs lockedBuffer
 	ctx := logr.NewContext(t.Context(), testr.NewWithInterface(&bufferT{T: t, out: &logs}, testr.Options{}))
@@ -1517,11 +1516,8 @@ func TestStepNotRetriedIsLogged(t *testing.T) {
 	assert.NotContains(t, out, "Retrying step", "a rule that did not match must not announce a retry")
 }
 
-// A retry rule is author-supplied text that may quote an error containing a subscription ID, so
-// the rules reported alongside a terminal failure must be redacted like the error itself. The
-// rule quotes the ID bare: a labeled form ("subscription <id>") is caught by the generic
-// subscription patterns even when the step's own ID never reaches the known list, and only
-// the known list redacts the bare form.
+// Rules may quote a subscription ID and are redacted like reported errors. The ID is bare:
+// the generic patterns catch labeled forms, so only the step's known-ID list redacts this one.
 func TestStepNotRetriedRedactsRetryRules(t *testing.T) {
 	const rulePrefix = "quota exceeded for "
 	var logs lockedBuffer
@@ -1554,10 +1550,8 @@ func TestStepNotRetriedRedactsRetryRules(t *testing.T) {
 	assert.NotContains(t, out, syntheticSubscription, "the raw subscription ID must not reach the log")
 }
 
-// A step whose every attempt matches a retry rule must stop at maximumRetryCount without
-// announcing a retry it will never run, and without sleeping one last interval before giving up.
-// synctest's fake clock advances only for the real waits, so the elapsed time is an exact
-// count of them rather than a wall-clock bound that a loaded worker could breach.
+// The terminal attempt must neither announce a retry nor sleep one last interval, and the fake
+// clock makes elapsed time an exact count of the waits rather than a wall-clock bound.
 func TestRetryBudgetExhaustedStopsWithoutWaiting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const transient = "transient failure"
@@ -1596,8 +1590,6 @@ func TestRetryBudgetExhaustedStopsWithoutWaiting(t *testing.T) {
 		assert.Equal(t, maxRetries-1, strings.Count(out, "Retrying step"),
 			"a retry should only be announced when another attempt follows it")
 		assert.Contains(t, out, noRetryReasonBudgetSpent)
-		// Exactly the gaps between attempts are waited on: maxRetries-1 of them, never one after
-		// the final attempt. Equality is only meaningful because the clock is fake.
 		assert.Equal(t, (maxRetries-1)*interval, elapsed,
 			"the loop should wait between attempts and not after the final one")
 	})

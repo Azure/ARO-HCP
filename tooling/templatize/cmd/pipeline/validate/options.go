@@ -98,9 +98,8 @@ type completedValidationOptions struct {
 	OnlyChanged                   bool
 	CentralRemoteUrl              []string
 	SkipHelmParamBudgetValidation bool
-	// warnedInertRetries deduplicates the warning for steps whose automatedRetry has no
-	// errorContainsAny, since the same pipeline is validated once per environment and region.
-	// A zero sync.Map is ready to use, so struct literals built outside Complete still work.
+	// warnedInertRetries deduplicates the inert-retry warning; the same pipeline is
+	// validated once per environment and region, and a zero sync.Map needs no init.
 	warnedInertRetries sync.Map
 }
 
@@ -290,12 +289,8 @@ func handleService(logger logr.Logger, context string, group *errgroup.Group, t 
 			if _, loaded := warnedInertRetries.LoadOrStore(key, struct{}{}); loaded {
 				continue
 			}
-			// Short constant message so the warning greps cleanly across a validate run that
-			// emits one per inert step; the reason is on inertAutomatedRetries above. Emitted
-			// as a real WARN through the slog handler the logger is backed by: prettylog
-			// colorizes levels, so the diagnostic stands out from the run's Info noise. The
-			// logger's cloud/environment/region name the validating run, not the scope — the
-			// defect is the step's config, so the pipeline path names where to fix it.
+			// Bridged through slog so the diagnostic is emitted as a real WARN rather than Info;
+			// the pipeline path keeps the line self-sufficient despite the cross-environment dedup.
 			slog.New(logr.ToSlogHandler(logger)).Warn("Step configures automatedRetry without errorContainsAny; it cannot retry under templatize",
 				"serviceGroup", service.ServiceGroup, "step", step, "pipeline", service.PipelinePath)
 		}

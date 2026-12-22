@@ -944,8 +944,7 @@ func executeNode(logger logr.Logger, executor Executor, graphCtx *graph.Graph, n
 			// error with a context-deadline error the outer step budget did not allocate for.
 			retryMatched := shouldRetryError(step, stepRunErr)
 			if retryMatched && shouldExecuteStep(step, runCount) {
-				// The logger already carries serviceGroup/resourceGroup/step from the consumer;
-				// logr appends duplicate keys rather than deduplicating them.
+				// The consumer's logger already carries step; logr appends duplicate keys.
 				logger.Info("Retrying step", "error", stepErrorForReporting(step, stepRunErr, subscriptionID).Error())
 				duration, err := time.ParseDuration(step.AutomatedRetries().DurationBetweenRetries)
 				if err != nil {
@@ -1065,13 +1064,8 @@ func shouldExecuteStep(step types.Step, runCount int) bool {
 }
 
 // shouldRetryError matches ErrorContainsAny case-insensitively, per the field's documented
-// contract. The repo's rules mix casings for the same Azure failure class ("500 Internal
-// Server Error" in the service pipelines and the mgmt/svc deploy steps, "Internal server
-// error" in opstool, geography, svc and mgmt, with region's kusto and infra steps carrying
-// both spellings in one list), so case-sensitive matching silently dropped whichever casing
-// did not appear — the same inertness logStepNotRetried exists to surface. Case-insensitivity
-// is by lowercasing both sides: ASCII-equivalent to the contract, but not Unicode case folding
-// (a rule quoting `Σ` does not match `ς`); every rule in this repo is an ASCII error signature.
+// contract: both sides are lowercased, which is ASCII-equivalent case folding but not full
+// Unicode folding (a rule quoting `Σ` does not match `ς`).
 func shouldRetryError(step types.Step, err error) bool {
 	if step.AutomatedRetries() == nil || err == nil {
 		return false
