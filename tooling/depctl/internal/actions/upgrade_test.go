@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -47,8 +48,10 @@ func newActionsUpgradeFixture(t *testing.T) *actionsUpgradeFixture {
 		t:    t,
 		root: filepath.Join(t.TempDir(), "checkout"),
 		tags: map[string]string{
-			"repos/actions/checkout/tags?per_page=100&page=1": `[{"name":"v1.0.0","commit":{"sha":"` + actionsOldCheckout + `"}},{"name":"v1.1.0","commit":{"sha":"` + actionsNewCheckout + `"}}]`,
-			"repos/actions/setup-go/tags?per_page=100&page=1": `[{"name":"v2.0.0","commit":{"sha":"` + actionsOldSetupGo + `"}},{"name":"v2.1.0","commit":{"sha":"` + actionsNewSetupGo + `"}}]`,
+			"repos/actions/checkout/tags?per_page=100&page=1":     `[{"name":"v1.0.0","commit":{"sha":"` + actionsOldCheckout + `"}},{"name":"v1.1.0","commit":{"sha":"` + actionsNewCheckout + `"}}]`,
+			"repos/actions/setup-go/tags?per_page=100&page=1":     `[{"name":"v2.0.0","commit":{"sha":"` + actionsOldSetupGo + `"}},{"name":"v2.1.0","commit":{"sha":"` + actionsNewSetupGo + `"}}]`,
+			"repos/actions/checkout/releases?per_page=100&page=1": `[{"tag_name":"v1.1.0","draft":false,"prerelease":false,"published_at":"2020-01-01T00:00:00Z"}]`,
+			"repos/actions/setup-go/releases?per_page=100&page=1": `[{"tag_name":"v2.1.0","draft":false,"prerelease":false,"published_at":"2020-01-01T00:00:00Z"}]`,
 		},
 	}
 	f.write(".github/workflows/ci.yml", "name: CI\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@"+actionsOldCheckout+" # v1.0.0\n      - uses: actions/setup-go@"+actionsOldSetupGo+"  # v2.0.0\n")
@@ -113,7 +116,7 @@ func (f *actionsUpgradeFixture) git(directory string, args ...string) string {
 	return string(output)
 }
 
-// readTags answers only the official tag pages this fixture owns.
+// readTags answers the official repository tag and release pages in the fixture.
 func (f *actionsUpgradeFixture) readTags(_ context.Context, endpoint string, pages, ci bool) (json.RawMessage, error) {
 	if pages || ci {
 		return nil, &testingFailure{"unexpected pagination or CI credential"}
@@ -157,6 +160,71 @@ func (f *actionsUpgradeFixture) options(dryRun bool) Options {
 		Families:   []string{"actions/checkout"},
 		DryRun:     dryRun,
 		Command:    f.command,
+	}
+}
+
+// TestActionsUpgradeUsesCommittedCooldown checks when a sweep produces a publishable candidate.
+func TestActionsUpgradeUsesCommittedCooldown(t *testing.T) {
+	const path = ".github/dependabot.yml"
+	const updates = "version: 2\nupdates:\n- package-ecosystem: github-actions\n"
+	const root = updates + "  directory: /\n"
+	const configured = root + "  cooldown:\n    default-days: "
+	const fourDays = 4 * 24 * time.Hour
+	for _, test := range []struct {
+		name, config string
+		age          time.Duration
+		eligible     bool
+		wantError    string
+	}{
+		{name: "absent config defaults to seven days", age: fourDays},
+		{name: "absent config allows an older release", age: 8 * 24 * time.Hour, eligible: true},
+		{name: "missing setting defaults to seven days", config: root, age: fourDays},
+		{name: "configured two days has no seven-day floor", config: configured + "2\n", age: fourDays, eligible: true},
+		{name: "configured fourteen days waits longer", config: configured + "14\n", age: 8 * 24 * time.Hour},
+		{name: "zero allows a fresh release", config: configured + "0\n", age: time.Hour, eligible: true},
+		{name: "root in directories", config: updates + "  directories: ['/']\n  cooldown:\n    default-days: 2\n", age: fourDays, eligible: true},
+		{name: "ignores another ecosystem", config: strings.Replace(configured+"0\n", "github-actions", "npm", 1), age: fourDays},
+		{name: "rejects a negative cooldown", config: configured + "-1\n", age: fourDays, wantError: "cooldown.default-days"},
+		{name: "rejects a fractional cooldown", config: configured + "1.5\n", age: fourDays, wantError: "cooldown.default-days"},
+		{name: "rejects malformed YAML", config: "updates: [", age: fourDays, wantError: "decode " + path},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newActionsUpgradeFixture(t)
+			if test.config != "" {
+				f.write(path, test.config)
+				f.git(f.root, "add", path)
+				f.git(f.root, "commit", "-m", "configure Actions cooldown")
+			}
+			published := time.Now().Add(-test.age).UTC().Format(time.RFC3339)
+			f.tags["repos/actions/checkout/releases?per_page=100&page=1"] = `[{"tag_name":"v1.1.0","draft":false,"prerelease":false,"published_at":"` + published + `"}]`
+			options := f.options(false)
+			records, err := Upgrade(t.Context(), f.readTags, options)
+			if test.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantError) {
+					t.Fatalf("want error containing %q, got %v", test.wantError, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.eligible {
+				if len(records) != 1 || records[0].Status != "updated" || records[0].Candidate == "" || records[0].Head == "" {
+					t.Fatalf("eligible release did not prepare a publishable candidate: %+v", records)
+				}
+				return
+			}
+			if len(records) != 1 || records[0].Status != "current" || records[0].Candidate != "" || records[0].Head != "" || !strings.Contains(records[0].Reason, "release cooldown ends at") {
+				t.Fatalf("cooling release did not report the delay or returned a publishable candidate: %+v", records)
+			}
+			entries, err := os.ReadDir(options.WorkDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 0 {
+				t.Fatalf("cooling release prepared artifacts in %s: %v", options.WorkDir, entries)
+			}
+		})
 	}
 }
 

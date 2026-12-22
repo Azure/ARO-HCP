@@ -18,7 +18,43 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 )
+
+// TestActionsUpgradeReleaseDelay verifies eligibility for the exact upstream release.
+func TestActionsUpgradeReleaseDelay(t *testing.T) {
+	const family = "actions/checkout"
+	const endpoint = "repos/" + family + "/releases?per_page=100&page=1"
+	const stable = `{"tag_name":"v1.1.0","draft":false,"prerelease":false,`
+	now := time.Date(2026, time.December, 22, 12, 0, 0, 0, time.UTC)
+	for _, test := range []struct {
+		name, releases, status, reason string
+	}{
+		{name: "older than seven days", releases: `[` + stable + `"published_at":"2026-12-14T12:00:00Z"}]`, status: "outdated"},
+		{name: "exactly seven days", releases: `[` + stable + `"published_at":"2026-12-15T12:00:00Z"}]`, status: "outdated"},
+		{name: "one nanosecond too early", releases: `[` + stable + `"published_at":"2026-12-15T12:00:00.000000001Z"}]`, status: "current", reason: "2026-12-22T12:00:00.000000001Z"},
+		{name: "missing publication date", releases: `[` + stable + `"created_at":"2020-01-01T00:00:00Z"}]`, status: "unverifiable", reason: "no usable stable publication timestamp for v1.1.0"},
+		{name: "invalid publication date", releases: `[` + stable + `"published_at":"invalid"}]`, status: "unverifiable", reason: "no usable stable publication timestamp for v1.1.0"},
+		{name: "draft", releases: `[{"tag_name":"v1.1.0","draft":true,"prerelease":false,"published_at":"2020-01-01T00:00:00Z"}]`, status: "unverifiable", reason: "no usable stable publication timestamp for v1.1.0"},
+		{name: "prerelease with stable tag", releases: `[{"tag_name":"v1.1.0","draft":false,"prerelease":true,"published_at":"2020-01-01T00:00:00Z"}]`, status: "unverifiable", reason: "no usable stable publication timestamp for v1.1.0"},
+		{name: "only a different tag was published", releases: `[{"tag_name":"v1.0.0","draft":false,"prerelease":false,"published_at":"2020-01-01T00:00:00Z"}]`, status: "unverifiable", reason: "no published upstream release for v1.1.0"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := &actionsUpgradeFixture{tags: map[string]string{
+				"repos/" + family + "/tags?per_page=100&page=1": `[{"name":"v1.0.0","commit":{"sha":"` + actionsOldCheckout + `"}},{"name":"v1.1.0","commit":{"sha":"` + actionsNewCheckout + `"}}]`,
+				endpoint: test.releases,
+			}}
+			pins := []actionPin{{Manifest: ".github/workflows/ci.yml", Package: family, Family: family, Pin: actionsOldCheckout}}
+			record, _, err := actionsResolveFamily(t.Context(), f.readTags, family, pins, now, 7)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if record.Status != test.status || record.Current != "v1.0.0" || record.Latest != "v1.1.0" || !strings.Contains(record.Reason, test.reason) {
+				t.Fatalf("want status %q and reason containing %q; got %+v", test.status, test.reason, record)
+			}
+		})
+	}
+}
 
 func TestActionsUpgradeReportsOutdatedFamilies(t *testing.T) {
 	f := newActionsUpgradeFixture(t)
