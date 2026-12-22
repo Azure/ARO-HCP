@@ -56,7 +56,7 @@ coverage independently of budget enforcement.
 
 ### Deployment stack scopes
 
-`make validate-config-pipelines` also runs `pipeline validate-stack-scopes`, which
+`make validate-config-pipelines` also runs `pipeline validate stack-scopes`, which
 fails when two executions of the same cloud and environment would deploy the
 same `ARMStack` step into the same subscription and resource group.
 
@@ -85,11 +85,15 @@ stamp-scoped resource group, or keep it as `action: ARM`.
 
 The check compares scopes, not resource IDs, so it also flags a step whose
 executions deploy different resources (for example, names include the region).
-List such a step, or one where only one execution deploys anything, in
-`exemptions` in `cmd/pipeline/stackscopes/check.go` with the reason; the check
-then prints the collision as exempt instead of failing.
+List such a step in `exemptions` in `cmd/pipeline/validate/stackscopes/check.go`
+with the reason; the check then prints the collision as exempt instead of
+failing. When a boolean configuration value decides which execution deploys
+anything (for example `kusto.manageInstance` for `kusto-infra/deploy`), list the
+step in `ownerFlags` with the path of that value instead: executions where it is
+false are skipped, and two executions where it is true still fail.
 
 The check reads the int/stg/prod environments from
-`config/config.msft.clouds-overlay.yaml`; stacks defined only outside this
-repository are not covered, and the local dev runner ignores
-`executionConstraints`.
+`config/config.msft.clouds-overlay.yaml`. Values set only in configuration
+outside this repository, such as which region owns a shared Kusto cluster, are
+not visible here, so run the same command against that full configuration too.
+The local dev runner ignores `executionConstraints`.

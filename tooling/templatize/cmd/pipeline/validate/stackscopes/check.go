@@ -15,16 +15,24 @@
 package stackscopes
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+
+	"github.com/go-logr/logr"
 
 	"k8s.io/apimachinery/pkg/util/sets"
 
 	"github.com/Azure/ARO-Tools/config"
+	"github.com/Azure/ARO-Tools/config/ev2config"
 	configtypes "github.com/Azure/ARO-Tools/config/types"
+	"github.com/Azure/ARO-Tools/pipelines/topology"
 	"github.com/Azure/ARO-Tools/pipelines/types"
 )
 
@@ -44,9 +52,18 @@ type renderFunc func(region string, stamp int) (configtypes.Configuration, error
 // exemptions lists ARMStack steps that may run in more than one execution per scope, keyed by
 // "<service group>/<resource group>/<step>", with the reason. A collision is exempt only when every step in it is
 // listed. The check compares scopes, not resource IDs, so add a step here only when its executions never deploy the
-// same resource: names include the region or stamp, or only one execution deploys anything.
+// same resource: names include the region or stamp, or only one execution deploys anything. When a configuration value
+// decides which execution deploys anything, use ownerFlags instead so that two owners still collide.
 var exemptions = map[string]string{
 	"Microsoft.Azure.ARO.HCP.Geography/kusto-infra/kusto-monitoring": "each region has its own stack, and kusto-monitoring.bicep deploys resources only in the geography's owner region, so the stacks never manage the same resource",
+	"Microsoft.Azure.ARO.HCP.Region/kusto/maestroMqttDataConnection": "the data connection name includes the environment and region (maestroMqttEventHub.kustoDataConnectionName), so each region's stack manages its own resource",
+}
+
+// ownerFlags lists ARMStack steps whose template deploys nothing unless a boolean configuration value is true, keyed
+// like exemptions, with the path of that value. An execution where it is false deploys an empty stack that manages
+// nothing, so only executions where it is true count; two of those in one scope still collide.
+var ownerFlags = map[string]string{
+	"Microsoft.Azure.ARO.HCP.Geography/kusto-infra/deploy": "kusto.manageInstance",
 }
 
 // stackScope identifies the resources an ARMStack step deploys within a cloud and environment: the step, and the scope
@@ -160,7 +177,7 @@ func scopeFor(name, deploymentLevel, subscription, resourceGroup string) (stackS
 
 // findCollisions renders every pipeline for each execution of the given cloud and environment and reports the stack
 // scopes that more than one execution deploys to.
-func findCollisions(cloud, environment string, allRegions []string, pipelines []servicePipeline, render renderFunc, exempt map[string]string) ([]collision, error) {
+func findCollisions(cloud, environment string, allRegions []string, pipelines []servicePipeline, render renderFunc, exempt, owners map[string]string) ([]collision, error) {
 	if len(allRegions) == 0 {
 		return nil, nil
 	}
@@ -233,6 +250,15 @@ func findCollisions(cloud, environment string, allRegions []string, pipelines []
 							return nil, fmt.Errorf("%s/%s/%s: %s: %w", cloud, environment, execution, p.ServiceGroup, err)
 						}
 						id := fmt.Sprintf("%s/%s/%s", p.ServiceGroup, rg.Name, step.Name)
+						if path, ok := owners[id]; ok {
+							owns, err := ownsStep(configs[fmt.Sprintf("%s/%d", region, stamp)], path)
+							if err != nil {
+								return nil, fmt.Errorf("%s/%s/%s: %s: %w", cloud, environment, execution, id, err)
+							}
+							if !owns {
+								continue
+							}
+						}
 						if executions[scope] == nil {
 							executions[scope] = sets.New[string]()
 							steps[scope] = sets.New[string]()
@@ -268,4 +294,119 @@ func exemptReason(stepIDs []string, exempt map[string]string) string {
 		reasons = append(reasons, fmt.Sprintf("%s: %s", id, reason))
 	}
 	return strings.Join(reasons, "; ")
+}
+
+// ownsStep reports whether the boolean configuration value at path is true, i.e. whether the execution deploys anything
+// with a step listed in ownerFlags.
+func ownsStep(cfg configtypes.Configuration, path string) (bool, error) {
+	value, err := cfg.GetByPath(path)
+	if err != nil {
+		return false, fmt.Errorf("owner flag %s: %w", path, err)
+	}
+	owns, ok := value.(bool)
+	if !ok {
+		return false, fmt.Errorf("owner flag %s is %T, not a bool", path, value)
+	}
+	return owns, nil
+}
+
+// ValidateStackScopes fails when two executions of the same cloud and environment deploy the same ARMStack step into
+// the same scope.
+func (o *StackScopeOptions) ValidateStackScopes(ctx context.Context) error {
+	logger := logr.FromContextOrDiscard(ctx)
+	pipelines, err := collectPipelines(o.Topology)
+	if err != nil {
+		return err
+	}
+	ev2Regions, err := ev2config.AllContexts()
+	if err != nil {
+		return fmt.Errorf("failed to load ev2 contexts: %w", err)
+	}
+
+	var collisions []collision
+	for cloud, environments := range o.Config.AllContexts() {
+		regions := append([]string(nil), ev2Regions[cloud]...)
+		if len(regions) == 0 {
+			logger.V(3).Info("Skipping cloud without known regions.", "cloud", cloud)
+			continue
+		}
+		sort.Strings(regions)
+		for environment := range environments {
+			logger.V(3).Info("Checking deployment stack scopes.", "cloud", cloud, "environment", environment)
+			found, err := findCollisions(cloud, environment, regions, pipelines, o.renderer(cloud, environment), exemptions, ownerFlags)
+			if err != nil {
+				return err
+			}
+			for _, c := range found {
+				if c.Exempt != "" {
+					fmt.Printf("exempt: %s Exempt because %s\n", c, c.Exempt)
+					continue
+				}
+				collisions = append(collisions, c)
+			}
+		}
+	}
+	if len(collisions) == 0 {
+		return nil
+	}
+	sort.Slice(collisions, func(i, j int) bool { return collisions[i].String() < collisions[j].String() })
+	errs := make([]error, 0, len(collisions))
+	for _, c := range collisions {
+		errs = append(errs, errors.New(c.String()))
+	}
+	return fmt.Errorf("found %d ARMStack deployment stack scope collision(s):\n%w", len(collisions), errors.Join(errs...))
+}
+
+func (o *StackScopeOptions) renderer(cloud, environment string) renderFunc {
+	return func(region string, stamp int) (configtypes.Configuration, error) {
+		ev2Cfg, err := ev2config.ResolveConfig(cloud, region)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get ev2 config: %w", err)
+		}
+		shortName, err := ev2Cfg.GetByPath("regionShortName")
+		if err != nil {
+			return nil, fmt.Errorf("regionShortName not found in ev2 config: %w", err)
+		}
+		short, ok := shortName.(string)
+		if !ok {
+			return nil, fmt.Errorf("regionShortName is %T, not a string", shortName)
+		}
+		resolver, err := o.Config.GetResolver(&config.ConfigReplacements{
+			RegionReplacement:      region,
+			RegionShortReplacement: short,
+			CloudReplacement:       cloud,
+			EnvironmentReplacement: environment,
+			StampReplacement:       strconv.Itoa(stamp),
+			Ev2Config:              ev2Cfg,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to get resolver: %w", err)
+		}
+		return resolver.GetRegionConfiguration(region)
+	}
+}
+
+// collectPipelines returns every pipeline in the topology with its service group.
+func collectPipelines(t *topology.CombinedTopology) ([]servicePipeline, error) {
+	var pipelines []servicePipeline
+	var walk func(service topology.Service) error
+	walk = func(service topology.Service) error {
+		dir, err := t.GetTopologyDirForServiceGroup(service.ServiceGroup)
+		if err != nil {
+			return fmt.Errorf("failed to get topology dir for %s: %w", service.ServiceGroup, err)
+		}
+		pipelines = append(pipelines, servicePipeline{ServiceGroup: service.ServiceGroup, Path: filepath.Join(dir, service.PipelinePath)})
+		for _, child := range service.Children {
+			if err := walk(child); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, service := range t.Services {
+		if err := walk(service); err != nil {
+			return nil, err
+		}
+	}
+	return pipelines, nil
 }

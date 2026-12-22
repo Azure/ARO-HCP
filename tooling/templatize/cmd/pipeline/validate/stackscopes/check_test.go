@@ -61,6 +61,7 @@ func TestFindCollisions(t *testing.T) {
 			"optional":    region != "centralus",
 			"sharedRG":    map[string]string{"eastus2": "Shared-RG", "centralus": "shared-rg", "uksouth": "uk-rg"}[region],
 			"stackAction": "ARMStack",
+			"manage":      map[string]any{"eastus2Only": region == "eastus2", "everywhere": true},
 		}, nil
 	}
 
@@ -69,6 +70,7 @@ func TestFindCollisions(t *testing.T) {
 		resourceGroups string
 		otherPipeline  string
 		exempt         map[string]string
+		owners         map[string]string
 		want           []collision
 	}{
 		{
@@ -408,6 +410,36 @@ resourceGroups:
 				Executions:  []string{"eastus2: Microsoft.Azure.ARO.HCP.Stacks/shared/stack", "uksouth: Microsoft.Azure.ARO.Other.Stacks/shared/stack"},
 			}},
 		},
+		{
+			name: "only executions whose owner flag is true count, so a single owner does not collide",
+			resourceGroups: `- name: shared
+  resourceGroup: 'kusto-{{ .geo }}'
+  subscription: sub
+  executionConstraints:
+  - clouds: [public]
+    environments: [prod]
+    regions: [eastus2, centralus, uksouth]
+` + resourceGroupLevelStep,
+			owners: map[string]string{"Microsoft.Azure.ARO.HCP.Stacks/shared/stack": "manage.eastus2Only"},
+		},
+		{
+			name: "two executions whose owner flag is true still collide",
+			resourceGroups: `- name: shared
+  resourceGroup: 'kusto-{{ .geo }}'
+  subscription: sub
+  executionConstraints:
+  - clouds: [public]
+    environments: [prod]
+    regions: [eastus2, centralus, uksouth]
+` + resourceGroupLevelStep,
+			owners: map[string]string{"Microsoft.Azure.ARO.HCP.Stacks/shared/stack": "manage.everywhere"},
+			want: []collision{{
+				Cloud:       "public",
+				Environment: "prod",
+				Scope:       stackScope{Name: "stacks.shared.stack", Subscription: "sub", ResourceGroup: "kusto-us"},
+				Executions:  []string{"centralus: Microsoft.Azure.ARO.HCP.Stacks/shared/stack", "eastus2: Microsoft.Azure.ARO.HCP.Stacks/shared/stack"},
+			}},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -422,7 +454,7 @@ resourceGroups:
 				pipelines = append(pipelines, servicePipeline{ServiceGroup: "Microsoft.Azure.ARO.Other.Stacks", Path: other})
 			}
 
-			got, err := findCollisions("public", "prod", []string{"centralus", "eastus2", "uksouth"}, pipelines, render, tc.exempt)
+			got, err := findCollisions("public", "prod", []string{"centralus", "eastus2", "uksouth"}, pipelines, render, tc.exempt, tc.owners)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
 		})
@@ -433,4 +465,13 @@ func TestScopeForRejectsUnsupportedLevel(t *testing.T) {
 	t.Parallel()
 	_, err := scopeFor("stack", "ManagementGroup", "sub", "rg")
 	require.ErrorContains(t, err, `unsupported deploymentLevel "ManagementGroup"`)
+}
+
+func TestOwnsStepRejectsMissingOrNonBoolFlag(t *testing.T) {
+	t.Parallel()
+	cfg := configtypes.Configuration{"kusto": map[string]any{"manageInstance": "yes"}}
+	_, err := ownsStep(cfg, "kusto.missing")
+	require.ErrorContains(t, err, "owner flag kusto.missing")
+	_, err = ownsStep(cfg, "kusto.manageInstance")
+	require.ErrorContains(t, err, "owner flag kusto.manageInstance is string, not a bool")
 }
