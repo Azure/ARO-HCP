@@ -325,6 +325,59 @@ func TestNativePublicationIntegrationRejectedGoSiblingModulePins(t *testing.T) {
 	}
 }
 
+// TestNativePublicationIntegrationRejectedGoSiblingConsumerPins checks that manifest order cannot turn a conflict into a match.
+func TestNativePublicationIntegrationRejectedGoSiblingConsumerPins(t *testing.T) {
+	const (
+		direct   = "backend/go.mod"
+		indirect = "internal/go.mod"
+		backend  = "module example.test/backend\n\ngo 1.26.0\n\nrequire example.com/library "
+		internal = "module example.test/internal\n\ngo 1.26.0\n\nrequire example.com/library "
+	)
+	for _, tc := range []struct {
+		name, directVersion string
+		reverse, block      bool
+	}{
+		{name: "agreeing consumers", directVersion: "v1.1.0"},
+		{name: "conflict with direct first", directVersion: "v1.2.0", block: true},
+		{name: "conflict with indirect first", directVersion: "v1.2.0", reverse: true, block: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newNativeIntegrationFixture(t, func(f *nativeIntegrationFixture) {
+				f.write(indirect, internal+"v1.0.0 // indirect\n")
+			})
+			delete(f.pulls, 1)
+			head := f.addSource(2, direct, backend+tc.directVersion+"\n", [2]string{indirect, internal + "v1.1.0 // indirect\n"})
+			if tc.reverse {
+				f.files[2][0], f.files[2][1] = f.files[2][1], f.files[2][0]
+			}
+			f.addSource(3, direct, strings.Replace(backend, "go 1.26.0", "go 1.27.0", 1)+"v1.1.0\n")
+
+			inventory, err := f.publisher.Inventory(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			groups := inventory["groups"].([]*nativeInventoryGroupRecord)
+			want := "prepare_replacement"
+			if tc.block {
+				want = "blocked"
+			}
+			if len(groups) != 2 || groups[0].NextAction.Action != want || groups[1].NextAction.Action != "blocked" {
+				t.Fatalf("expected selected action %q and a blocked sibling: %+v", want, inventory)
+			}
+			_, err = f.publisher.sourceGroup(t.Context(), []nativePublicationSource{{Number: 2, HeadSHA: head}})
+			if tc.block {
+				if err == nil || !strings.Contains(err.Error(), "PR #3 sibling intent") {
+					t.Fatalf("expected an incompatible sibling error, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("agreeing pins blocked publication: %v", err)
+			}
+		})
+	}
+}
+
 func TestNativePublicationIntegrationRejectedGoSiblingChecksums(t *testing.T) {
 	for _, tc := range []struct {
 		name, checksum      string

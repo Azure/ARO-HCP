@@ -135,12 +135,16 @@ func nativeGoManifestTargets(targets map[string]module.Version, filename, before
 	return bytes.Equal(modfile.Format(left.Syntax), modfile.Format(right.Syntax))
 }
 
-// NativeGoRecordSelectedPins collects the actual module targets from a validated Go source.
+// NativeGoRecordSelectedPins collects module targets, leaving conflicting pins empty.
 func nativeGoRecordSelectedPins(pins map[string]string, source map[string]any) {
 	for _, value := range source["intents"].([]any) {
 		intent := value.(map[string]any)
+		pkg := intent["package"].(string)
 		version, _ := intent["target"].(string)
-		pins[intent["package"].(string)] = version
+		if recorded, ok := pins[pkg]; ok && recorded != version {
+			version = ""
+		}
+		pins[pkg] = version
 	}
 }
 
