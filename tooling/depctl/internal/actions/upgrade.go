@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
@@ -75,7 +76,7 @@ type actionRelease struct {
 	SHA string
 }
 
-// Upgrade resolves the latest stable release per family and prepares one isolated candidate.
+// Upgrade prepares one isolated candidate per family once its latest stable release clears the delay.
 func Upgrade(ctx context.Context, read ReadFunc, options Options) ([]Record, error) {
 	if policy.ValidateRepository(options.Repository) != nil {
 		return nil, errors.New("actions upgrade requires OWNER/REPO")
@@ -110,6 +111,10 @@ func Upgrade(ctx context.Context, read ReadFunc, options Options) ([]Record, err
 	if len(dirty) != 0 {
 		return nil, fmt.Errorf("actions upgrade requires clean tracked files: %s", strings.Join(dirty, ", "))
 	}
+	cooldownDays, err := actionCooldownDays(ctx, repo, base)
+	if err != nil {
+		return nil, err
+	}
 	pins, err := actionPins(ctx, repo, base)
 	if err != nil {
 		return nil, err
@@ -124,9 +129,10 @@ func Upgrade(ctx context.Context, read ReadFunc, options Options) ([]Record, err
 	}
 	sort.Strings(families)
 	records := make([]Record, 0, len(families))
+	now := time.Now()
 	for _, family := range families {
 		pins := byFamily[family]
-		record, latest, err := actionsResolveFamily(ctx, read, family, pins)
+		record, latest, err := actionsResolveFamily(ctx, read, family, pins, now, cooldownDays)
 		if err == nil && record.Status == "outdated" && !options.DryRun {
 			record, err = actionsPrepare(ctx, read, repo, base, record, pins, latest, options)
 		}
@@ -236,8 +242,8 @@ func actionFamilyPins(pins []actionPin, requested, excluded []string) (map[strin
 	return selected, nil
 }
 
-// Resolves a family and reports whether any editable pin is outdated.
-func actionsResolveFamily(ctx context.Context, read ReadFunc, family string, pins []actionPin) (Record, actionRelease, error) {
+// Resolves a family and reports whether an outdated pin can move to the latest stable release.
+func actionsResolveFamily(ctx context.Context, read ReadFunc, family string, pins []actionPin, now time.Time, cooldownDays uint32) (Record, actionRelease, error) {
 	record := Record{Family: family, Files: actionFiles(pins)}
 	current, latest, err := actionResolve(ctx, read, family, pins)
 	if err != nil {
@@ -256,6 +262,21 @@ func actionsResolveFamily(ctx context.Context, read ReadFunc, family string, pin
 	}
 	if order == 0 {
 		record.Status = "current"
+		return record, latest, nil
+	}
+	published, err := actionPublishedAt(ctx, read, family, latest.Tag)
+	if err != nil {
+		var rejection *policy.EvidenceRejection
+		if !errors.As(err, &rejection) {
+			return record, latest, err
+		}
+		record.Status, record.Reason = "unverifiable", err.Error()
+		return record, latest, nil
+	}
+	eligibleAt := time.Unix(published.Unix()+int64(cooldownDays)*24*60*60, int64(published.Nanosecond()))
+	if now.Before(eligibleAt) {
+		record.Status = "current"
+		record.Reason = "release cooldown ends at " + eligibleAt.UTC().Format(time.RFC3339Nano)
 		return record, latest, nil
 	}
 	record.Status = "outdated"

@@ -409,7 +409,11 @@ depctl actions upgrade --repository OWNER/REPO --publish \
 Resolves the latest stable tag of every editable Actions family in
 `.github/workflows/*.yml`, `*.yaml` and agentic `*.md` sources against the upstream
 repository's tags. The report compares the oldest pin in each family with the
-latest release. A pin with no official stable tag is reported as `unverifiable`.
+latest release. The cooldown uses `cooldown.default-days` from the root
+`github-actions` entry in `.github/dependabot.yml` at the commit being scanned.
+It defaults to seven days when the file or setting is missing. Set it to `0`
+for no delay. The report shows when the cooldown ends. Missing publication
+metadata or a pin with no official stable tag is reported as `unverifiable`.
 
 Without `--dry-run` it prepares one isolated candidate per outdated family: it
 rewrites the pin and its `# vX.Y.Z` comment, regenerates the compiled consumers
