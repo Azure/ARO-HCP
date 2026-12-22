@@ -37,17 +37,10 @@ import (
 // errNoChanges reports a run whose commit does not differ from the base branch.
 var errNoChanges = errors.New("no committed changes differ from the base branch")
 
-// headMarkerPrefix records the head a publication carried, so a failing head is
-// retested once and then left for a human even when the base moves.
-const headMarkerPrefix = "<!-- image-updater-head: "
-
-// filesMarkerPrefix records the paths a publication changed, so a shrinking
-// change set also compares the obsolete proposal paths.
+// filesMarkerPrefix records the paths a publication changed.
 const filesMarkerPrefix = "<!-- image-updater-files: "
 
-// ErrUnchanged reports that no publication is needed. The reason is logged at
-// the decision point: the branch may already carry the change set, may have
-// exhausted its automatic retest, or may be held.
+// ErrUnchanged reports that no new revision was published.
 var ErrUnchanged = errors.New("no publication needed")
 
 // ErrHeld reports a proposal kept on hold without pushing the rendered update.
@@ -113,11 +106,6 @@ type gitOps interface {
 	Push(ctx context.Context, branch, expectedTip string) error
 }
 
-// WithCIReader sets where the skip decision reads check evidence.
-func WithCIReader(provider func(ctx context.Context) (CIReader, error)) Option {
-	return func(options *Options) { options.ciFor = provider }
-}
-
 // WithHoldReleaser sets where a held proposal requests hold release.
 func WithHoldReleaser(provider func(ctx context.Context) (HoldReleaser, error)) Option {
 	return func(options *Options) { options.holdsFor = provider }
@@ -131,7 +119,6 @@ type Options struct {
 	token        TokenSource
 	git          gitOps
 	publisherFor func(ctx context.Context) (Publisher, error)
-	ciFor        func(ctx context.Context) (CIReader, error)
 	holdsFor     func(ctx context.Context) (HoldReleaser, error)
 }
 
@@ -151,15 +138,6 @@ func NewOptions(input Input, options ...Option) (*Options, error) {
 			return nil, err
 		}
 		return newPublisher(input.HeadRepo, value, input.Actor)
-	}
-	if completed.ciFor == nil {
-		completed.ciFor = func(ctx context.Context) (CIReader, error) {
-			value, err := completed.token(ctx)
-			if err != nil {
-				return nil, err
-			}
-			return newCIReader(input.HeadRepo, value)
-		}
 	}
 	if completed.holdsFor == nil {
 		completed.holdsFor = func(ctx context.Context) (HoldReleaser, error) {
@@ -243,15 +221,11 @@ func (o *Options) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read the owned proposal: %w", err)
 	}
-	retest := false
-	contentUnchanged := false
 	if branchTip != "" && prior != nil {
 		decided, err := o.unchangedAndHealthy(ctx, head, branchTip, baseCommit, preparedBase, prior)
 		if err != nil {
 			return fmt.Errorf("compare the branch: %w", err)
 		}
-		retest = decided.retest
-		contentUnchanged = decided.sameFiles
 		if decided.skip {
 			receipt := githublib.Receipt{
 				Number:   prior.Number,
@@ -273,7 +247,7 @@ func (o *Options) Run(ctx context.Context) error {
 	if err := o.git.Push(ctx, o.input.Branch, branchTip); err != nil {
 		return fmt.Errorf("push %s: %w", o.input.Branch, err)
 	}
-	request := o.publicationRequest(head, baseCommit, files, prior, retest, contentUnchanged)
+	request := o.publicationRequest(head, baseCommit, files, prior)
 	receipt, err := o.publishWithRetry(ctx, publisher, request)
 	if err != nil {
 		return fmt.Errorf("publish the pull request: %w", err)
@@ -298,13 +272,8 @@ func (o *Options) writeReceipt(receipt githublib.Receipt) error {
 	return encoder.Encode(receipt)
 }
 
-// unchangedAndHealthy reports whether the branch already carries the published
-// change set and its checks are not failing. Both sides are merged onto the
-// current base from their own bases and the resulting trees are compared, so
-// edits other bundles made to the same files after the branch was cut neither
-// force a republish nor block a hold release, while any difference in the
-// merged result does, including one at a path the base renamed; Prow tests
-// the merge with the current base. Unknown evidence republishes.
+// unchangedAndHealthy compares the merge results on the current base and asks
+// Prow to retry unchanged content. It publishes changes, not CI retries.
 func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base, preparedBase string, prior *githublib.PullRequest) (decision, error) {
 	held := eligibility.HeldLabel(prior.Labels)
 	if err := o.git.Fetch(ctx, branchTip); err != nil {
@@ -312,17 +281,7 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base
 			fmt.Fprintf(o.log, "publish: cannot fetch the branch tip %s (%v), %s is held, leaving it for a human\n", branchTip, err, o.input.Branch)
 			return decision{skip: true, held: true}, nil
 		}
-		fmt.Fprintf(o.log, "publish: cannot fetch the branch tip %s (%v), republishing\n", branchTip, err)
-		return decision{}, nil
-	}
-	_, known := filesFromMarker(prior.Body)
-	if !known {
-		if held {
-			fmt.Fprintf(o.log, "publish: %s is held and has no file history, leaving it for a human\n", o.input.Branch)
-			return decision{skip: true, held: true}, nil
-		}
-		fmt.Fprintf(o.log, "publish: %s has no file history, republishing\n", o.input.Branch)
-		return decision{}, nil
+		return decision{}, fmt.Errorf("fetch the proposal head %s: %w", branchTip, err)
 	}
 	same, err := o.git.SameChanges(ctx, base, branchTip, preparedBase, head)
 	if err != nil {
@@ -330,8 +289,7 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base
 			fmt.Fprintf(o.log, "publish: cannot compare the branch changes (%v), %s is held, leaving it for a human\n", err, o.input.Branch)
 			return decision{skip: true, held: true}, nil
 		}
-		fmt.Fprintf(o.log, "publish: cannot compare the branch changes (%v), republishing\n", err)
-		return decision{}, nil
+		return decision{}, fmt.Errorf("compare proposal changes: %w", err)
 	}
 	if same || held {
 		clean, err := o.git.MergesCleanly(ctx, base, branchTip)
@@ -341,15 +299,14 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base
 				fmt.Fprintf(o.log, "publish: %s is held and its merge with %s is unknown, leaving it held\n", o.input.Branch, o.input.Base)
 				return decision{skip: true, held: true}, nil
 			}
-			fmt.Fprintf(o.log, "publish: %s merge is unknown, republishing to be safe\n", o.input.Branch)
-			return decision{sameFiles: true}, nil
+			return decision{}, fmt.Errorf("check proposal merge with %s: %w", o.input.Base, err)
 		}
 		if !clean {
 			if held {
 				return o.recoverHeld(ctx, prior, true), nil
 			}
 			fmt.Fprintf(o.log, "publish: %s conflicts with %s, republishing to resolve the conflict\n", o.input.Branch, o.input.Base)
-			return decision{sameFiles: same}, nil
+			return decision{}, nil
 		}
 	}
 	if held {
@@ -358,26 +315,16 @@ func (o *Options) unchangedAndHealthy(ctx context.Context, head, branchTip, base
 	if !same {
 		return decision{}, nil
 	}
-	reader, err := o.ciFor(ctx)
-	if err != nil || reader == nil {
-		fmt.Fprintf(o.log, "publish: CI evidence is unavailable, republishing\n")
-		return decision{sameFiles: true}, nil
-	}
-	ci, err := reader.CI(ctx, prior.HeadSHA)
-	if err != nil {
-		fmt.Fprintf(o.log, "publish: cannot read the checks of %s (%v), republishing\n", prior.HeadSHA, err)
-		return decision{sameFiles: true}, nil
-	}
-	if failed := eligibility.FailingChecks(ci); len(failed) > 0 {
-		if hasHeadMarker(prior.Body, prior.HeadSHA) {
-			fmt.Fprintf(o.log, "publish: %s already retested this head, leaving it for a human: %s\n", o.input.Branch, strings.Join(failed, ", "))
-			return decision{skip: true}, nil
+	fmt.Fprintf(o.log, "publish: %s already carries the change set, leaving the head unchanged\n", o.input.Branch)
+	if o.holdsFor != nil {
+		guard, err := o.holdsFor(ctx)
+		if err != nil {
+			fmt.Fprintf(o.log, "publish: cannot prepare retest: %v\n", err)
+		} else {
+			o.retryProposal(ctx, guard, prior)
 		}
-		fmt.Fprintf(o.log, "publish: republishing to retest failing checks: %s\n", strings.Join(failed, ", "))
-		return decision{retest: true, sameFiles: true}, nil
 	}
-	fmt.Fprintf(o.log, "publish: %s already carries the change set with healthy checks, skipping\n", o.input.Branch)
-	return decision{skip: true, sameFiles: true}, nil
+	return decision{skip: true}, nil
 }
 
 // publishWithRetry retries pre-write conflicts while GitHub catches up with the pushed branch.
@@ -449,7 +396,7 @@ func (o *Options) ownedProposal(ctx context.Context, publisher Publisher, branch
 }
 
 // publicationRequest binds the pushed commit and the authorized proposal text.
-func (o *Options) publicationRequest(head, baseCommit string, files []string, prior *githublib.PullRequest, retest, contentUnchanged bool) githublib.PublicationRequest {
+func (o *Options) publicationRequest(head, baseCommit string, files []string, prior *githublib.PullRequest) githublib.PublicationRequest {
 	request := githublib.PublicationRequest{
 		HeadRepository: o.input.HeadRepo,
 		HeadRef:        o.input.Branch,
@@ -459,7 +406,7 @@ func (o *Options) publicationRequest(head, baseCommit string, files []string, pr
 		Actor:          o.input.Actor,
 		Marker:         o.input.Marker,
 		Title:          o.input.Title,
-		Body:           publishedBody(string(o.input.Body)+"\n"+o.input.Marker+"\n", head, files, retest || (contentUnchanged && prior != nil && hasHeadMarker(prior.Body, prior.HeadSHA))),
+		Body:           publishedBody(string(o.input.Body)+"\n"+o.input.Marker+"\n", files),
 		ExpectedFiles:  files,
 		ReadyForReview: true,
 	}
@@ -485,49 +432,18 @@ func hasMarker(body, marker string) bool {
 // decision is the outcome of comparing the published files with the branch.
 type decision struct {
 	skip bool
-	// retest reports that the publication exists to rerun CI on a fresh head
-	// of unchanged, failing checks.
-	retest bool
-	held   bool
-	// sameFiles reports that the proposal already carries the rendered change set.
-	sameFiles bool
+	held bool
 }
 
-// publishedBody adds the optional retest head and the changed paths to the body.
-func publishedBody(body, head string, files []string, retested bool) string {
+// publishedBody adds the changed paths to the body.
+func publishedBody(body string, files []string) string {
 	body = strings.TrimRight(body, "\n")
-	if retested {
-		body += "\n\n" + headMarkerPrefix + head + " -->"
-	}
 	encoded, err := json.Marshal(sortedPaths(files))
 	if err != nil {
 		// Paths are strings, so marshal cannot fail.
 		return body
 	}
 	return body + "\n\n" + filesMarkerPrefix + string(encoded) + " -->"
-}
-
-// hasHeadMarker reports whether the body records that head as retested.
-func hasHeadMarker(body, head string) bool {
-	return strings.Contains(body, headMarkerPrefix+head+" -->")
-}
-
-// filesFromMarker reads the changed paths recorded by a publication.
-func filesFromMarker(body string) ([]string, bool) {
-	start := strings.Index(body, filesMarkerPrefix)
-	if start < 0 {
-		return nil, false
-	}
-	start += len(filesMarkerPrefix)
-	end := strings.Index(body[start:], " -->")
-	if end < 0 {
-		return nil, false
-	}
-	var files []string
-	if err := json.Unmarshal([]byte(body[start:start+end]), &files); err != nil {
-		return nil, false
-	}
-	return files, true
 }
 
 // sortedPaths returns a sorted copy of paths.

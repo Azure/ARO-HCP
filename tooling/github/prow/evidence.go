@@ -207,9 +207,9 @@ func (c *Client) retryHolds(snapshot github.Snapshot) ([]eligibility.ActiveHold,
 	return active, false, nil
 }
 
-// heldRetryTargets records failed required Prow runs without selecting a job.
-// A prereq placeholder with no run must not prevent retrying that prerequisite.
-func (c *Client) heldRetryTargets(snapshot github.Snapshot) (map[string]bool, error) {
+// proposalRetryTargets observes failed Prow runs without selecting a job. Prow
+// excludes optional jobs when it handles the required-check retry command.
+func proposalRetryTargets(snapshot github.Snapshot) (map[string]bool, error) {
 	latest, err := latestStatuses(snapshot)
 	if err != nil {
 		return nil, err
@@ -217,10 +217,10 @@ func (c *Client) heldRetryTargets(snapshot github.Snapshot) (map[string]bool, er
 	targets := map[string]bool{}
 	for _, status := range latest {
 		name := strings.ToLower(status.Context)
-		if !strings.HasPrefix(name, "ci/prow/") || !containsFold(c.config.RequiredChecks, name) {
+		if !strings.HasPrefix(name, "ci/prow/") {
 			continue
 		}
-		if status.State == "pending" && status.TargetURL == "" && status.Description == "Waiting for pipeline condition to trigger this job" {
+		if status.State == "skipped" || (status.State == "pending" && status.TargetURL == "") {
 			continue
 		}
 		if err := addHeldRetryTarget(targets, snapshot.Pull, "status", name, status.State, status.TargetURL); err != nil {
@@ -228,7 +228,7 @@ func (c *Client) heldRetryTargets(snapshot github.Snapshot) (map[string]bool, er
 		}
 	}
 	for _, check := range snapshot.Checks {
-		if !strings.HasPrefix(check.Name, "ci/prow/") || !contains(c.config.RequiredChecks, check.Name) {
+		if !strings.HasPrefix(check.Name, "ci/prow/") {
 			continue
 		}
 		if check.Status != "completed" {

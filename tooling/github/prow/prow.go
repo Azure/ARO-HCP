@@ -335,10 +335,10 @@ func (c *Client) inspectRetryHold(snapshot github.Snapshot, expected github.Pull
 	return state, nil
 }
 
-// RetryHeld requests one required-job rerun for a proven retry-exhaustion hold.
-// Prow selects the failed required jobs; the hold remains active while CI runs.
-func (c *Client) RetryHeld(ctx context.Context, expected github.PullRequest) (Result, error) {
-	const reason = "Retry failed required checks once for the current revision without removing its Prow retry hold."
+// RetryProposal asks Prow to retry an owned, unchanged proposal. A scheduled
+// publisher calls this at most once per pass; there is no per-head retry budget.
+func (c *Client) RetryProposal(ctx context.Context, expected github.PullRequest) (Result, error) {
+	const reason = "Retry failed required checks on the unchanged image proposal."
 	if err := validateRequest(expected.Number, expected.HeadSHA, reason); err != nil {
 		return Result{}, err
 	}
@@ -346,20 +346,28 @@ func (c *Client) RetryHeld(ctx context.Context, expected github.PullRequest) (Re
 	if err != nil {
 		return Result{}, err
 	}
-	if _, err := c.inspectRetryHold(snapshot, expected); err != nil {
-		return Result{}, err
+	if !samePull(expected, snapshot.Pull) || expected.Body != snapshot.Pull.Body || snapshot.Pull.Author != c.config.Actors.Writer {
+		return Result{}, fmt.Errorf("retry requires the same owned proposal: %w", ErrNotEligible)
 	}
-	if prior, found, err := c.prior(snapshot, "retest", expected.HeadSHA); err != nil || found {
-		return prior, err
+	for _, label := range snapshot.Pull.Labels {
+		if strings.HasPrefix(label, "do-not-merge/") && label != github.HoldLabel {
+			return Result{}, fmt.Errorf("additional merge block %s: %w", label, ErrNotEligible)
+		}
 	}
-	targets, err := c.heldRetryTargets(snapshot)
+	if hasHold(snapshot) {
+		if _, err := c.inspectRetryHold(snapshot, expected); err != nil {
+			return Result{}, err
+		}
+	}
+	targets, err := proposalRetryTargets(snapshot)
 	if err != nil {
 		return Result{}, err
 	}
 	if len(targets) == 0 {
-		return Result{}, fmt.Errorf("no failed current-head Prow runs: %w", ErrNotEligible)
+		return c.noAction(expected.Number, expected.HeadSHA, "no failed current-head Prow runs"), nil
 	}
-	return c.post(ctx, expected.Number, expected.HeadSHA, "retest", "/retest-required\n\nReason: "+reason, snapshot, targets)
+	action := fmt.Sprintf("retest/%d", time.Now().UnixNano())
+	return c.post(ctx, expected.Number, expected.HeadSHA, action, "/retest-required\n\nReason: "+reason, snapshot, targets)
 }
 
 // Retest requests one diagnosed recovery per namespace and head, never while any
@@ -529,7 +537,7 @@ func validateChecks(snapshot github.Snapshot) error {
 func (c *Client) post(ctx context.Context, number int, head, action, body string, snapshot github.Snapshot, targets map[string]bool) (Result, error) {
 	kind, _, _ := strings.Cut(action, "/")
 	result := Result{client: c, action: kind}
-	if action == "retest" {
+	if kind == "retest" {
 		metadata := newRecoveryMetadata(head, snapshot, targets)
 		encoded, err := encodeRecoveryMetadata(metadata)
 		if err != nil {

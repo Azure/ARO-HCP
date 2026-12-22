@@ -160,9 +160,9 @@ Defaults derive from the bundle: branch `bot/image-updater-<bundle>`, marker
 `chore: update <bundle> image digests`. Use `--token-file` instead of the App
 credentials, and `--dry-run` to commit locally without publishing.
 
-For a verified Prow retry-exhaustion hold, the publisher can request
-`/retest-required` once per PR head. It uses Prow's applicable required jobs for
-eligibility and leaves job selection to Prow. A retry hold on the current head
+On an unchanged proposal with failing Prow checks and no active Prow run, the
+publisher can request `/retest-required` on the current head. Prow selects the
+jobs. Later publisher runs can retry the same head. A retry hold on the current head
 stays until the required jobs pass. If the publisher replaces an unreviewed
 proposal, it asks Prow to clear the old retry hold as soon as GitHub confirms the
 new head. Tide still requires CI on that head. Human holds and unknown hold

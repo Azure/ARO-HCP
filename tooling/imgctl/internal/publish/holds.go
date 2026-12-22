@@ -37,13 +37,8 @@ type HoldReleaser interface {
 	holdCanceler
 	InspectRetryHold(context.Context, githublib.PullRequest) (prow.RetryHoldState, error)
 	HasHumanReview(context.Context, int) (bool, error)
-	RequiredCI(context.Context, githublib.PullRequest) (HoldCI, error)
-}
-
-// HoldCI controls retest and release for a proposal's applicable required jobs.
-type HoldCI interface {
-	holdCanceler
-	RetryHeld(context.Context, githublib.PullRequest) (prow.Result, error)
+	RequiredCI(context.Context, githublib.PullRequest) (holdCanceler, error)
+	RetryProposal(context.Context, githublib.PullRequest) (prow.Result, error)
 }
 
 // holdRecovery binds hold provenance and current Prow policy to one proposal source.
@@ -87,7 +82,7 @@ func (h *holdRecovery) HasHumanReview(ctx context.Context, number int) (bool, er
 }
 
 // RequiredCI binds Prow's applicable job contexts to the guarded operations.
-func (h *holdRecovery) RequiredCI(ctx context.Context, pull githublib.PullRequest) (HoldCI, error) {
+func (h *holdRecovery) RequiredCI(ctx context.Context, pull githublib.PullRequest) (holdCanceler, error) {
 	files, err := h.github.PullRequestFiles(ctx, pull.Number, pull.HeadSHA)
 	if err != nil {
 		return nil, err
@@ -135,19 +130,25 @@ func (o *Options) recoverHeld(ctx context.Context, prior *githublib.PullRequest,
 	}
 	ci, err := guard.RequiredCI(ctx, *prior)
 	if err != nil {
-		fmt.Fprintf(o.log, "publish: cannot verify required CI for %s: %v\n", o.input.Branch, err)
+		fmt.Fprintf(o.log, "publish: cannot verify hold-release CI for %s: %v\n", o.input.Branch, err)
+	}
+	if err == nil && o.releaseHold(ctx, ci, prior, false) {
 		return keep
 	}
-	if o.releaseHold(ctx, ci, prior, false) {
-		return keep
-	}
-	result, err := ci.RetryHeld(ctx, *prior)
+	o.retryProposal(ctx, guard, prior)
+	return keep
+}
+
+// retryProposal asks Prow for a retest without modifying the proposal head.
+func (o *Options) retryProposal(ctx context.Context, guard HoldReleaser, prior *githublib.PullRequest) {
+	result, err := guard.RetryProposal(ctx, *prior)
 	if err != nil {
 		fmt.Fprintf(o.log, "publish: %s retest deferred: %v\n", o.input.Branch, err)
-		return keep
+		return
 	}
-	fmt.Fprintf(o.log, "publish: %s required retest: %s\n", o.input.Branch, result.Receipt.Outcome)
-	return keep
+	if result.Receipt.Outcome == "requested" {
+		fmt.Fprintf(o.log, "publish: requested required retest on %s at %s\n", o.input.Branch, prior.HeadSHA)
+	}
 }
 
 // releaseHold reports whether release makes a retry unnecessary on this pass.
