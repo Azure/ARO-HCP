@@ -636,7 +636,7 @@ func TestUpsertMarkedComment(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var options []UpsertOption
+			var options []MarkedCommentOption
 			if test.version != nil {
 				options = append(options, WithCommentVersion(*test.version))
 			}
@@ -696,7 +696,7 @@ func TestUpsertMarkedCommentRejectsInvalidInput(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var options []UpsertOption
+			var options []MarkedCommentOption
 			if test.version != 0 {
 				options = append(options, WithCommentVersion(test.version))
 			}
@@ -728,5 +728,75 @@ func TestUpsertMarkedCommentLeavesAmbiguousCommentsAlone(t *testing.T) {
 	}
 	if got := fixture.bodyOf(5); got != ambiguous {
 		t.Fatalf("ambiguous comment body = %q, want it untouched", got)
+	}
+}
+
+// TestUpdateMarkedComment covers the cleanup case: the comment that reports
+// what an earlier run announced must update that announcement, and must never
+// be the first comment on the pull request.
+func TestUpdateMarkedComment(t *testing.T) {
+	stale := "old dashboards\n\n" + testMarker
+	full := testBody + "\n\n" + testMarker
+
+	for _, test := range []struct {
+		name string
+		seed []*gh.IssueComment
+		// wantOutcome is what the receipt reports, and wantEdited is the
+		// comment the call rewrote.
+		wantOutcome string
+		wantEdited  []int64
+		wantBody    map[int64]string
+	}{
+		{
+			name:        "a pull request that carries the comment has it updated",
+			seed:        []*gh.IssueComment{markedComment(5, "robot", stale)},
+			wantOutcome: "updated",
+			wantEdited:  []int64{5},
+			wantBody:    map[int64]string{5: full},
+		},
+		{
+			name:        "a pull request that carries no comment keeps none",
+			wantOutcome: OutcomeAbsent,
+		},
+		{
+			// The marker is public, so anyone can open a comment with it. A
+			// comment the acting account did not write is not the comment of
+			// an earlier run, and writing into it would put this text in a
+			// comment a person can edit afterwards.
+			name:        "a comment another account wrote is not updated",
+			seed:        []*gh.IssueComment{markedComment(5, "person", stale)},
+			wantOutcome: OutcomeAbsent,
+			wantBody:    map[int64]string{5: stale},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := &markedFixture{comments: test.seed, pull: stablePull}
+			client, err := testClient(t, fixture.handler(t)).WithActor("robot")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			receipt, err := client.UpdateMarkedComment(context.Background(), 7, testMarker, testBody)
+			if err != nil {
+				t.Fatalf("UpdateMarkedComment: %v", err)
+			}
+			if receipt.Outcome != test.wantOutcome {
+				t.Errorf("outcome = %q, want %q", receipt.Outcome, test.wantOutcome)
+			}
+			if len(fixture.created) != 0 {
+				t.Errorf("a call that may not create created the comments %v", fixture.created)
+			}
+			if !slices.Equal(fixture.edited, test.wantEdited) {
+				t.Errorf("edited = %v, want %v", fixture.edited, test.wantEdited)
+			}
+			if len(fixture.deleted) != 0 {
+				t.Errorf("a call that may not create deleted the comments %v", fixture.deleted)
+			}
+			for id, want := range test.wantBody {
+				if got := fixture.bodyOf(id); got != want {
+					t.Errorf("comment %d body = %q, want %q", id, got, want)
+				}
+			}
+		})
 	}
 }

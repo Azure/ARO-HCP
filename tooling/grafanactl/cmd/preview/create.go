@@ -30,7 +30,7 @@ import (
 // commentUpserter keeps the preview comment on the pull request up to date. The
 // shared GitHub client satisfies it.
 type commentUpserter interface {
-	UpsertMarkedComment(ctx context.Context, number int, marker, body string, options ...githublib.UpsertOption) (githublib.Receipt, error)
+	UpsertMarkedComment(ctx context.Context, number int, marker, body string, options ...githublib.MarkedCommentOption) (githublib.Receipt, error)
 }
 
 // Run uploads the dashboards a pull request changed into a folder of its own,
