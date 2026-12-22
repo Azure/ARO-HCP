@@ -210,7 +210,7 @@ defaults:
       image:
         registry: mcr.microsoft.com
         repository: oss/v2/fluent/fluent-bit
-        digest: sha256:ef0bba97653c8bd7262d6f9fc4fcbe026e3f29135c4dd7f8f9206efbc60858b3 # v5.2.2 (2026-12-15 13:13)
+        digest: sha256:f31ec047cdd51e554db0c7e83e2e8b09fae4a2acc55033f36dc1838a749a55e6 # v5.2.2 (2026-12-18 13:30)
       resources:
         requests:
           cpu: 250m
@@ -249,7 +249,7 @@ defaults:
     image:
       registry: kubernetesshared.azurecr.io
       repository: shared/kube-events
-      digest: sha256:eb73518e5cee874e91ae00f757c866c2bc30fbb2126604b27c5e1a73391dc8bb # 20261216.1 (2026-12-16 10:20)
+      digest: sha256:144f18eb472f03b2e9f7117ae975db23e0b7cf2b5ada03a77dc5876f47e6e595 # 20261220.1 (2026-12-20 03:27)
     k8s:
       namespace: monitoring
       serviceAccountName: ke-serviceaccount
@@ -726,13 +726,13 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus-operator
-          sha: 57540e37e65498050afc5e3eaeaffd9e91a3502fe85643e1810e2f62312d9332 # v0.95.2 (2026-12-02 14:26)
+          sha: ccb3e424626d1e2df3b346cda8a7b8c2477de49d9983c5d34dd2d6b67d752685 # v0.95.2 (2026-12-18 11:57)
         version: ""
       prometheusSpec:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus
-          sha: 4fc1422e590a0ad214a59557b18d5f16ce50f655e96073612b9205b13ebee67a # v3.17.0 (2026-12-14 06:38)
+          sha: 368526c3040a8de374c6a6d2dfcf47c05aff6de7dfd7b74f630583f231a798fa # v3.17.0 (2026-12-18 12:44)
         version: ""
         resources:
           requests:
@@ -746,12 +746,12 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus-config-reloader
-          sha: db505882b6d53b1f8332aaee79eb09aa6fee447376c2b9fedc9bbf9d5308ec30 # v0.96.0 (2026-12-15 11:50)
+          sha: eb1f66fa0ada301e5ac21d8b8c58a0d0a2a9393c82b7ade1dfd79cfc3acfb6a8 # v0.96.0 (2026-12-18 11:35)
       kubeStateMetrics:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: kubernetes/kube-state-metrics
-          digest: sha256:077280d04bdd3b31cbdde08f17734c4dd0a23e006a6bea9787466267ad3858c3 # v2.21.0 (2026-12-10 10:45)
+          digest: sha256:7c54cdd90879161df8b28201b0caf11874ab9f12d245f423078d21b5d548467e # v2.21.0 (2026-12-18 07:44)
       admissionWebhook:
         patch:
           image:
@@ -865,13 +865,13 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus-operator
-          sha: 57540e37e65498050afc5e3eaeaffd9e91a3502fe85643e1810e2f62312d9332 # v0.95.2 (2026-12-02 14:26)
+          sha: ccb3e424626d1e2df3b346cda8a7b8c2477de49d9983c5d34dd2d6b67d752685 # v0.95.2 (2026-12-18 11:57)
         version: ""
       prometheusSpec:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus
-          sha: 4fc1422e590a0ad214a59557b18d5f16ce50f655e96073612b9205b13ebee67a # v3.17.0 (2026-12-14 06:38)
+          sha: 368526c3040a8de374c6a6d2dfcf47c05aff6de7dfd7b74f630583f231a798fa # v3.17.0 (2026-12-18 12:44)
         resources:
           requests:
             cpu: NONE
@@ -884,12 +884,12 @@ defaults:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: prometheus/prometheus-config-reloader
-          sha: db505882b6d53b1f8332aaee79eb09aa6fee447376c2b9fedc9bbf9d5308ec30 # v0.96.0 (2026-12-15 11:50)
+          sha: eb1f66fa0ada301e5ac21d8b8c58a0d0a2a9393c82b7ade1dfd79cfc3acfb6a8 # v0.96.0 (2026-12-18 11:35)
       kubeStateMetrics:
         image:
           registry: mcr.microsoft.com/oss/v2
           repository: kubernetes/kube-state-metrics
-          digest: sha256:077280d04bdd3b31cbdde08f17734c4dd0a23e006a6bea9787466267ad3858c3 # v2.21.0 (2026-12-10 10:45)
+          digest: sha256:7c54cdd90879161df8b28201b0caf11874ab9f12d245f423078d21b5d548467e # v2.21.0 (2026-12-18 07:44)
       admissionWebhook:
         patch:
           image:
