@@ -194,7 +194,7 @@ func (p *NativePublisher) nativeInventorySource(ctx context.Context, pull *githu
 		}
 		targets, scopeErr := p.nativeGoSiblingTargets(ctx, snapshot)
 		if scopeErr != nil {
-			if !errors.As(err, &policyErr) {
+			if !errors.As(scopeErr, &policyErr) {
 				return nil, evidence, fmt.Errorf("derive rejected Go source scope: %w", scopeErr)
 			}
 			evidence.err = scopeErr

@@ -69,3 +69,40 @@ func TestVerifyCoverageAcceptsANewerPinOnlyForOrdinaryWorkflows(t *testing.T) {
 		})
 	}
 }
+
+// TestVerifyCoverageRequiresAllSourcePinsInCompiledWorkflow allows only surplus compiled pins to lag.
+func TestVerifyCoverageRequiresAllSourcePinsInCompiledWorkflow(t *testing.T) {
+	const source = ".github/workflows/check.md"
+	const compiled = ".github/workflows/check.lock.yml"
+	const pkg = "actions/checkout"
+	old, target := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	oldUse, targetUse := "  - uses: "+pkg+"@"+old+"\n", "  - uses: "+pkg+"@"+target+"\n"
+	tags := func(context.Context, string, bool, bool) (json.RawMessage, error) {
+		return json.RawMessage(fmt.Sprintf(`[{"name":"v4.0.0","commit":{"sha":%q}},{"name":"v4.1.0","commit":{"sha":%q}}]`, old, target)), nil
+	}
+	for _, test := range []struct {
+		name, executable string
+		accepted         bool
+	}{
+		{name: "only the surplus pin lags", executable: targetUse + targetUse + oldUse, accepted: true},
+		{name: "a source pin reverted", executable: targetUse + oldUse + oldUse},
+		{name: "target examples in a script do not count", executable: oldUse + oldUse + "  - run: |\n    " + targetUse + "    " + targetUse},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			reader := func(filename string) (string, error) {
+				switch filename {
+				case source:
+					return targetUse + targetUse, nil
+				case compiled:
+					return test.executable, nil
+				default:
+					return "", fmt.Errorf("unexpected file %s", filename)
+				}
+			}
+			err := VerifyCoverage(t.Context(), tags, compiled, pkg, target, reader, map[string]bool{source: true, compiled: true}, RequireExecutablePins)
+			if (err == nil) != test.accepted {
+				t.Fatalf("error = %v, accepted = %t", err, test.accepted)
+			}
+		})
+	}
+}

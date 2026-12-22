@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/go-github/v69/github"
 
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/actions"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 )
 
@@ -50,7 +51,7 @@ func (p *NativePublisher) nativeActionAdmission(ctx context.Context, snapshot na
 	})
 }
 
-// NativeActionClosure proves coverage by the exact merged replacement at its head, merge, and current main.
+// Verifies that the exact replacement covers the source in executable workflows at its head, merge, and current main.
 func (p *NativePublisher) nativeActionClosure(ctx context.Context, request *NativeActionRequest, intent map[string]any) error {
 	target, err := p.pullDetail(ctx, request.replacement)
 	if err != nil {
@@ -103,7 +104,7 @@ func (p *NativePublisher) nativeActionClosure(ctx context.Context, request *Nati
 				return "", nativeReject("missing immutable coverage consumer: " + path)
 			}
 			return p.nativePublicationContent(ctx, ref, path)
-		}, available); err != nil {
+		}, available, actions.RequireExecutablePins); err != nil {
 			return fmt.Errorf("verify coverage at %s: %w", ref, err)
 		}
 	}

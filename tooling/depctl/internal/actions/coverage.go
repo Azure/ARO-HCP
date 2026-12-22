@@ -16,6 +16,7 @@ package actions
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
@@ -31,8 +32,14 @@ func Stem(filename string) string {
 	return filename
 }
 
+// CoverageOption selects an additional proof for a workflow pin check.
+type CoverageOption uint8
+
+// RequireExecutablePins requires compiled workflows to execute the target pin, beyond source and lock agreement.
+const RequireExecutablePins CoverageOption = 1
+
 // VerifyCoverage checks the requested pin in each live workflow and its compiler metadata.
-func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target string, reader func(string) (string, error), available map[string]bool) error {
+func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target string, reader func(string) (string, error), available map[string]bool, options ...CoverageOption) error {
 	if pkg == "" || !policy.SafeRepositoryPath(manifest) || !strings.HasPrefix(manifest, ".github/workflows/") || (!actionSource(manifest) && !strings.HasSuffix(manifest, ".lock.yml")) {
 		return policy.RejectEvidence("invalid coverage identity")
 	}
@@ -53,7 +60,7 @@ func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target st
 			}
 			paths = append(paths, stem+".lock.yml")
 		} else if strings.HasSuffix(manifest, ".lock.yml") && available[stem+".md"] {
-			paths = append(paths, stem+".md")
+			paths = []string{stem + ".md", manifest}
 		}
 	}
 	entries := map[string]any{}
@@ -80,27 +87,27 @@ func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target st
 		}
 	}
 	references := map[string]bool{}
+	requireExecutable := slices.Contains(options, RequireExecutablePins)
+	minCompiledPins := 1
 	for _, filename := range paths {
 		text, err := reader(filename)
 		if err != nil {
 			return err
 		}
-		versions := manifestPins(text)
-		pins := []string{}
-		for _, version := range versions {
-			if version.Package == pkg {
-				pins = append(pins, version.Version)
-			}
-		}
-		injected := strings.HasSuffix(manifest, ".lock.yml") && strings.HasSuffix(filename, ".md") && len(pins) == 0
-		if len(pins) == 0 && !injected {
-			return policy.RejectEvidence("live Actions source/lock does not cover target: " + filename)
-		}
-		for _, pin := range pins {
-			if pin == target {
+		editable := strings.HasSuffix(filename, ".md")
+		compiled := strings.HasSuffix(filename, ".lock.yml")
+		matched, exact := 0, 0
+		for _, use := range actionPinsInText(filename, text) {
+			if use.Package != pkg {
 				continue
 			}
-			if strings.HasSuffix(filename, ".lock.yml") {
+			matched++
+			pin := use.Pin
+			if pin == target {
+				exact++
+				continue
+			}
+			if compiled {
 				// A compiled consumer keeps the compiler's bundled revision of
 				// the family until a newer compiler release replaces it, so an
 				// older official pin is expected; a newer pin is never valid.
@@ -127,7 +134,7 @@ func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target st
 				}
 			}
 			entry, ok := entries[pkg+"@"+pin].(map[string]any)
-			if !strings.HasSuffix(filename, ".md") || shaPattern.MatchString(pin) || !ok || len(entry) != 3 || entry["repo"] != pkg || entry["version"] != pin || entry["sha"] != target {
+			if !editable || shaPattern.MatchString(pin) || !ok || len(entry) != 3 || entry["repo"] != pkg || entry["version"] != pin || entry["sha"] != target {
 				return policy.RejectEvidence("live Actions source tag lacks intended compiler lock resolution: " + filename)
 			}
 			if err := VerifyOfficialRelease(ctx, read, Family(pkg), pin, target); err != nil {
@@ -135,7 +142,18 @@ func VerifyCoverage(ctx context.Context, read ReadFunc, manifest, pkg, target st
 			}
 			references[pin] = true
 		}
-		if strings.HasSuffix(filename, ".lock.yml") {
+		injected := editable && strings.HasSuffix(manifest, ".lock.yml")
+		if matched == 0 && !injected {
+			return policy.RejectEvidence("live Actions source/lock does not cover target: " + filename)
+		}
+		if editable {
+			minCompiledPins = max(1, matched)
+		}
+		if compiled {
+			// Compiler-injected pins may lag, but source-backed pins must execute the target.
+			if requireExecutable && exact < minCompiledPins {
+				return policy.RejectEvidence("compiled workflow lacks executable pins at the target: " + filename)
+			}
 			headers := 0
 			for _, line := range strings.Split(text, "\n") {
 				if strings.HasPrefix(line, "# gh-aw-manifest: ") {

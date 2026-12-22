@@ -280,6 +280,26 @@ func (f *nativeReconcileFixture) staleActionReplacement(group string, merged boo
 	f.tree(workflowsTree, nativeReconcileTreeEntry("release.yml", "blob", "100644", nativeInventoryTestSHA(202)))
 }
 
+// Replaces the handwritten workflow with an editable source and compiled workflow at the same stem.
+func (f *nativeReconcileFixture) migrateStaleActionWorkflow(mainCompiled string) {
+	const source = ".github/workflows/release.md"
+	const compiled = ".github/workflows/release.lock.yml"
+	f.tree(nativeInventoryTestSHA(201),
+		nativeReconcileTreeEntry("release.md", "blob", "100644", nativeInventoryTestSHA(203)),
+		nativeReconcileTreeEntry("release.lock.yml", "blob", "100644", nativeInventoryTestSHA(204)),
+	)
+	upgraded := staleActionWorkflow(nativeInventoryTestSHA(107), "v7.2.3")
+	for _, number := range []int{0, 100, 101} {
+		ref := nativeInventoryTestSHA(number)
+		f.set("contents/"+source+"?ref="+ref, nativePublicationFixtureBlob(upgraded))
+		text := upgraded
+		if number == 0 {
+			text = mainCompiled
+		}
+		f.set("contents/"+compiled+"?ref="+ref, nativePublicationFixtureBlob(text))
+	}
+}
+
 // TestNativeStaleActionCleanup checks discovery and authorization independently against the same immutable evidence.
 func TestNativeStaleActionCleanup(t *testing.T) {
 	ctx := context.Background()
@@ -295,6 +315,12 @@ func TestNativeStaleActionCleanup(t *testing.T) {
 		change            func(*nativeReconcileFixture)
 	}{
 		{name: "exact mapping and newer pin on main", group: group, mapped: exact, discovered: true, close: true},
+		{name: "compiled replacement executes the target alongside an older bundled pin", group: group, mapped: exact, discovered: true, close: true, change: func(f *nativeReconcileFixture) {
+			f.migrateStaleActionWorkflow(staleActionWorkflow(nativeInventoryTestSHA(107), "v7.2.3") + staleActionWorkflow(nativeInventoryTestSHA(106), "v6.4.0"))
+		}},
+		{name: "compiled replacement reverted on main despite an updated editable source", group: group, mapped: exact, discovered: true, change: func(f *nativeReconcileFixture) {
+			f.migrateStaleActionWorkflow(staleActionWorkflow(nativeInventoryTestSHA(106), "v6.4.0"))
+		}},
 		{name: "strict path accepts exact coverage of an uncommented prerelease pin", group: group, mapped: exact, discovered: true, close: true, change: func(f *nativeReconcileFixture) {
 			const version = "v7.2.3-beta.1"
 			pin := nativeInventoryTestSHA(107)
