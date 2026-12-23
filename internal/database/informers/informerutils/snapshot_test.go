@@ -17,12 +17,13 @@ package informerutils
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/go-logr/logr/funcr"
+	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/require"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -44,13 +45,17 @@ type snapshotCapture struct {
 	lines []string
 }
 
+// Write captures the complete JSON record emitted by slog.JSONHandler.
+func (c *snapshotCapture) Write(record []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.lines = append(c.lines, string(record))
+	return len(record), nil
+}
+
 func snapshotContext(t *testing.T) (context.Context, *snapshotCapture) {
 	capture := &snapshotCapture{}
-	logger := funcr.NewJSON(func(line string) {
-		capture.mu.Lock()
-		defer capture.mu.Unlock()
-		capture.lines = append(capture.lines, line)
-	}, funcr.Options{}).WithValues("request_id", "parent-request")
+	logger := logr.FromSlogHandler(slog.NewJSONHandler(capture, nil)).WithValues("request_id", "parent-request")
 	return utils.ContextWithLogger(t.Context(), logger), capture
 }
 
