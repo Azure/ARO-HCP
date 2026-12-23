@@ -1483,33 +1483,40 @@ func TestNoRetryReason(t *testing.T) {
 	}
 }
 
-// Without this line, a step whose error matched no rule looks identical to one with no rules.
-func TestStepNotRetriedIsLogged(t *testing.T) {
+// runFailingStep runs a one-step pipeline whose every attempt is handled by executor, and returns
+// the runner log together with the pipeline error.
+func runFailingStep(t *testing.T, retry *types.AutomatedRetry, executor Executor) (string, error) {
+	t.Helper()
 	var logs lockedBuffer
 	ctx := logr.NewContext(t.Context(), testr.NewWithInterface(&bufferT{T: t, out: &logs}, testr.Options{}))
-	step := &types.ShellStep{StepMeta: types.StepMeta{
-		Name: "failing",
-		AutomatedRetry: &types.AutomatedRetry{
-			ErrorContainsAny:       []string{"transient"},
-			MaximumRetryCount:      3,
-			DurationBetweenRetries: "0s",
-		},
-	}}
 	pipeline := &types.Pipeline{ServiceGroup: "test", ResourceGroups: []*types.ResourceGroup{{
 		ResourceGroupMeta: &types.ResourceGroupMeta{Name: "rg", ResourceGroup: "rg", Subscription: "subscription"},
-		Steps:             []types.Step{step},
+		Steps:             []types.Step{&types.ShellStep{StepMeta: types.StepMeta{Name: "failing", AutomatedRetry: retry}}},
 	}}}
-	executor := func(_ graph.Identifier, _ types.Step, _ context.Context, _ ExecutionTarget, _ *StepRunOptions, _ *ExecutionState) (Output, DetailsProducer, error) {
-		return nil, nil, errors.New("permanent failure")
-	}
 	_, err := RunPipeline(&topology.Service{ServiceGroup: "test"}, pipeline, ctx, &PipelineRunOptions{
 		Concurrency:           1,
 		SubsciptionLookupFunc: func(context.Context, string) (string, error) { return syntheticSubscription, nil },
 		TopoDirLookupFunc:     func(string) (string, error) { return ".", nil },
 	}, executor)
+	return string(logs.Snapshot()), err
+}
+
+// failWith returns an executor whose every attempt fails with msg.
+func failWith(msg string) Executor {
+	return func(graph.Identifier, types.Step, context.Context, ExecutionTarget, *StepRunOptions, *ExecutionState) (Output, DetailsProducer, error) {
+		return nil, nil, errors.New(msg)
+	}
+}
+
+// Without this line, a step whose error matched no rule looks identical to one with no rules.
+func TestStepNotRetriedIsLogged(t *testing.T) {
+	out, err := runFailingStep(t, &types.AutomatedRetry{
+		ErrorContainsAny:       []string{"transient"},
+		MaximumRetryCount:      3,
+		DurationBetweenRetries: "0s",
+	}, failWith("permanent failure"))
 	require.Error(t, err)
 
-	out := string(logs.Snapshot())
 	assert.Contains(t, out, "Step failed; not retrying")
 	assert.Contains(t, out, noRetryReasonNoRuleMatched)
 	assert.Contains(t, out, "transient", "the rules that were tested should be reported")
@@ -1520,31 +1527,13 @@ func TestStepNotRetriedIsLogged(t *testing.T) {
 // the generic patterns catch labeled forms, so only the step's known-ID list redacts this one.
 func TestStepNotRetriedRedactsRetryRules(t *testing.T) {
 	const rulePrefix = "quota exceeded for "
-	var logs lockedBuffer
-	ctx := logr.NewContext(t.Context(), testr.NewWithInterface(&bufferT{T: t, out: &logs}, testr.Options{}))
-	step := &types.ShellStep{StepMeta: types.StepMeta{
-		Name: "failing",
-		AutomatedRetry: &types.AutomatedRetry{
-			ErrorContainsAny:       []string{rulePrefix + syntheticSubscription},
-			MaximumRetryCount:      3,
-			DurationBetweenRetries: "0s",
-		},
-	}}
-	pipeline := &types.Pipeline{ServiceGroup: "test", ResourceGroups: []*types.ResourceGroup{{
-		ResourceGroupMeta: &types.ResourceGroupMeta{Name: "rg", ResourceGroup: "rg", Subscription: "subscription"},
-		Steps:             []types.Step{step},
-	}}}
-	executor := func(_ graph.Identifier, _ types.Step, _ context.Context, _ ExecutionTarget, _ *StepRunOptions, _ *ExecutionState) (Output, DetailsProducer, error) {
-		return nil, nil, errors.New("permanent failure")
-	}
-	_, err := RunPipeline(&topology.Service{ServiceGroup: "test"}, pipeline, ctx, &PipelineRunOptions{
-		Concurrency:           1,
-		SubsciptionLookupFunc: func(context.Context, string) (string, error) { return syntheticSubscription, nil },
-		TopoDirLookupFunc:     func(string) (string, error) { return ".", nil },
-	}, executor)
+	out, err := runFailingStep(t, &types.AutomatedRetry{
+		ErrorContainsAny:       []string{rulePrefix + syntheticSubscription},
+		MaximumRetryCount:      3,
+		DurationBetweenRetries: "0s",
+	}, failWith("permanent failure"))
 	require.Error(t, err)
 
-	out := string(logs.Snapshot())
 	require.Contains(t, out, "Step failed; not retrying", "the terminal failure should be reported")
 	assert.Contains(t, out, rulePrefix+"<redacted>", "the reported rule should be redacted")
 	assert.NotContains(t, out, syntheticSubscription, "the raw subscription ID must not reach the log")
@@ -1557,36 +1546,21 @@ func TestRetryBudgetExhaustedStopsWithoutWaiting(t *testing.T) {
 		const transient = "transient failure"
 		const interval = 2 * time.Minute
 		const maxRetries = 3
-		var logs lockedBuffer
-		ctx := logr.NewContext(t.Context(), testr.NewWithInterface(&bufferT{T: t, out: &logs}, testr.Options{}))
-		step := &types.ShellStep{StepMeta: types.StepMeta{
-			Name: "failing",
-			AutomatedRetry: &types.AutomatedRetry{
-				ErrorContainsAny:       []string{transient},
-				MaximumRetryCount:      maxRetries,
-				DurationBetweenRetries: interval.String(),
-			},
-		}}
-		pipeline := &types.Pipeline{ServiceGroup: "test", ResourceGroups: []*types.ResourceGroup{{
-			ResourceGroupMeta: &types.ResourceGroupMeta{Name: "rg", ResourceGroup: "rg", Subscription: "subscription"},
-			Steps:             []types.Step{step},
-		}}}
 		var attempts []int
 		executor := func(_ graph.Identifier, _ types.Step, _ context.Context, _ ExecutionTarget, options *StepRunOptions, _ *ExecutionState) (Output, DetailsProducer, error) {
 			attempts = append(attempts, options.RetryAttempt)
 			return nil, nil, errors.New(transient)
 		}
 		start := time.Now()
-		_, err := RunPipeline(&topology.Service{ServiceGroup: "test"}, pipeline, ctx, &PipelineRunOptions{
-			Concurrency:           1,
-			SubsciptionLookupFunc: func(context.Context, string) (string, error) { return syntheticSubscription, nil },
-			TopoDirLookupFunc:     func(string) (string, error) { return ".", nil },
+		out, err := runFailingStep(t, &types.AutomatedRetry{
+			ErrorContainsAny:       []string{transient},
+			MaximumRetryCount:      maxRetries,
+			DurationBetweenRetries: interval.String(),
 		}, executor)
 		elapsed := time.Since(start)
 		require.Error(t, err)
 		require.Equal(t, []int{0, 1, 2}, attempts, "every attempt in the budget should run")
 
-		out := string(logs.Snapshot())
 		assert.Equal(t, maxRetries-1, strings.Count(out, "Retrying step"),
 			"a retry should only be announced when another attempt follows it")
 		assert.Contains(t, out, noRetryReasonBudgetSpent)
