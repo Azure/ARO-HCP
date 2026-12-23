@@ -44,8 +44,8 @@ DEEPCOPY_GEN="${DEEPCOPY_GEN:-deepcopy-gen}"
 #
 # Additionally, deepcopy-gen emits .DeepCopyInto() calls for time.Time which
 # does not implement the interface. We replace those with plain value copies.
-# The "any" interface also gets an erroneous .DeepCopyany() call which we
-# replace with a direct assignment.
+# Keep the spelling of json.RawMessage used by the API types when deepcopy-gen
+# resolves the alias to jsontext.Value, so Go versions generate the same code.
 for f in \
   "${REPO_ROOT}/arohcp-cosmos-client/api/metadataapi/zz_generated.deepcopy.go" \
   "${REPO_ROOT}/arohcp-cosmos-client/api/coreapi/zz_generated.deepcopy.go" \
@@ -71,6 +71,12 @@ for f in \
   os::util::sed \
     -e 's|resource "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm/internal/resource"|azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"|g' \
     -e 's|resource\.ResourceID|azcorearm.ResourceID|g' \
+    "${f}"
+
+  # Restore the public json.RawMessage alias in generated copies.
+  os::util::sed \
+    -e 's|jsontext "encoding/json/jsontext"|json "encoding/json"|' \
+    -e 's|jsontext\.Value|json.RawMessage|g' \
     "${f}"
 
   # Fix pointer-type azcorearm.ResourceID fields: replace two-line
@@ -101,13 +107,6 @@ for f in \
   # Fix pointer-type semver.Version fields (github.com/blang/semver/v4).
   os::util::sed \
     '/\*out = new(v4\.Version)/{n;s/(\*in)\.DeepCopyInto(\*out)/**out = **in/;}' \
-    "${f}"
-
-  # Fix "any" fields: deepcopy-gen generates .DeepCopyany() which does not
-  # exist on interface{}. The initial *out = *in already performs a shallow
-  # copy so we just reassign the value.
-  os::util::sed \
-    's/\(.*\)\.DeepCopyany()/\1/g' \
     "${f}"
 
 done

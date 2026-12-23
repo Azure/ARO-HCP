@@ -3240,7 +3240,9 @@ func (in *SubscriptionProperties) DeepCopyInto(out *SubscriptionProperties) {
 		}
 	}
 	if in.AdditionalProperties != nil {
-		out.AdditionalProperties = in.AdditionalProperties
+		in, out := &in.AdditionalProperties, &out.AdditionalProperties
+		*out = make(json.RawMessage, len(*in))
+		copy(*out, *in)
 	}
 	return
 }

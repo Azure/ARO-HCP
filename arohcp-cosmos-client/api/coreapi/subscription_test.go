@@ -15,8 +15,46 @@
 package coreapi
 
 import (
+	"encoding/json"
 	"testing"
 )
+
+func TestSubscriptionDeepCopyAdditionalProperties(t *testing.T) {
+	tests := []struct {
+		name    string
+		payload string
+		want    string
+	}{
+		{
+			name:    "nested object is deep copied",
+			payload: `{"properties":{"additionalProperties":{"nested":[{"value":"original"}]}}}`,
+			want:    `{"nested":[{"value":"original"}]}`,
+		},
+		{
+			name:    "omitted additionalProperties remains nil",
+			payload: `{"properties":{}}`,
+			want:    "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var subscription Subscription
+			if err := json.Unmarshal([]byte(tt.payload), &subscription); err != nil {
+				t.Fatal(err)
+			}
+
+			copied := subscription.DeepCopy()
+			if len(copied.Properties.AdditionalProperties) > 0 {
+				copied.Properties.AdditionalProperties[0] = 'X'
+			}
+
+			if got := string(subscription.Properties.AdditionalProperties); got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
 
 func TestHasRegisteredFeature(t *testing.T) {
 	registeredState := "Registered"
