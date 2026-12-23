@@ -55,6 +55,7 @@ type permissionCheck struct {
 	attempt     permissionAttempt
 	observation *permissionObservation
 	conflicted  bool
+	interrupted bool
 }
 
 type permissionResult struct {
@@ -167,6 +168,11 @@ func (e *ControlPlanePermissionEvidence) finish(current *permissionCheck, cluste
 		// A late result may invalidate the current streak, never establish it.
 		if (result.complete || result.checkedCCM) && !sameGrant {
 			latest.observation = nil
+			// The latest check may have read the grant before this result
+			// did, so it cannot start the new streak either.
+			if observation == nil || previous != nil {
+				latest.interrupted = true
+			}
 		} else if result.otherBlocker || (sameGrant && !observation.soleMissingGrant) {
 			// The latest check may already have queried the other grant.
 			// Only a check started after this conflict can rule it out.
@@ -174,7 +180,7 @@ func (e *ControlPlanePermissionEvidence) finish(current *permissionCheck, cluste
 		}
 		return
 	}
-	if !result.complete || observation == nil {
+	if !result.complete || observation == nil || current.interrupted {
 		e.checks.Remove(current.attempt)
 		return
 	}

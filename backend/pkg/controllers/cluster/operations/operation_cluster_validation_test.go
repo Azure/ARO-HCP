@@ -459,6 +459,24 @@ func TestOverlappingPermissionChecks(t *testing.T) {
 		require.Equal(t, validationutils.OutcomeTypeUnknown, finishPartial().Outcome.Type)
 		require.False(t, confirmed(), "an unrelated lookup failure cannot hide a successful join")
 
+		// The latest check reads the join grant first but finishes last.
+		interrupted := clock.Now()
+		expectNSG(allowed.Value[0])
+		finishAllowed := pauseCheck(allowed, nil)
+		expectCCM(missing)
+		expectNSG(allowed.Value[0])
+		finishStale := pauseCheck(allowed, nil)
+		clock.SetTime(interrupted.Add(time.Minute))
+		expectNSG(allowed.Value[0])
+		bothAccess.EXPECT().CheckAccess(gomock.Any(), gomock.Any()).Return(allowed, nil)
+		require.Equal(t, validationutils.OutcomeTypePassed, finishAllowed().Outcome.Type)
+		require.Equal(t, validationutils.OutcomeTypeFailed, finishStale().Outcome.Type)
+		for i := 2; i <= 12; i += 2 {
+			clock.SetTime(interrupted.Add(time.Duration(i) * time.Minute))
+			onlyJoin()
+			require.Equal(t, i == 12, confirmed(), "minute %d, the grant was allowed at minute 1", i)
+		}
+
 		for range 5 {
 			onlyJoin()
 			clock.SetTime(clock.Now().Add(2 * time.Minute))
