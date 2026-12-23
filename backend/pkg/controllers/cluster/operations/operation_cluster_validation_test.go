@@ -66,6 +66,8 @@ func TestClusterCreatePermissionClassification(t *testing.T) {
 		firstCheckDelay               time.Duration
 		beforeCommit                  func(*coreapi.Cluster, *coreapi.Operation)
 		shortageOperationID           string
+		shortageBeforeWrite           bool
+		shortageDuringWrite           bool
 		want                          coreapi.OperationFailureClass
 	}{
 		{name: "confirmed missing customer grant", want: coreapi.OperationFailureClassCustomer},
@@ -78,6 +80,8 @@ func TestClusterCreatePermissionClassification(t *testing.T) {
 		{name: "another validation also failed", otherFailure: true, want: coreapi.OperationFailureClassUnknown},
 		{name: "confirmed capacity shortage on the same attempt", shortageOperationID: operationtesting.TestOperationName, want: coreapi.OperationFailureClassUnknown},
 		{name: "capacity shortage left over from an earlier attempt", shortageOperationID: "earlier-attempt", want: coreapi.OperationFailureClassCustomer},
+		{name: "capacity shortage recorded before the cache caught up", shortageBeforeWrite: true, want: coreapi.OperationFailureClassUnknown},
+		{name: "capacity shortage recorded during the terminal write", shortageDuringWrite: true, want: coreapi.OperationFailureClassUnknown},
 		{name: "explicit deny is not a missing grant", deny: true, want: coreapi.OperationFailureClassUnknown},
 		{name: "published deny conflicts with a later missing grant", staleDeny: true, want: coreapi.OperationFailureClassUnknown},
 		{name: "resources in the managed group", managed: true, want: coreapi.OperationFailureClassUnknown},
@@ -203,12 +207,37 @@ func TestClusterCreatePermissionClassification(t *testing.T) {
 					Type: "Other", Status: metav1.ConditionUnknown, Reason: "InternalError", LastTransitionTime: condition.LastTransitionTime,
 				})
 			}
+			spcs := db.ServiceProviderClusters(cluster.ID.SubscriptionID, cluster.ID.ResourceGroupName, cluster.ID.Name)
+			spc, err = spcs.Replace(ctx, spc, nil)
+			require.NoError(t, err)
+			recordShortage := func() {
+				latest, err := spcs.Get(ctx, coreapi.ServiceProviderClusterResourceName)
+				require.NoError(t, err)
+				latest.Status.Placement = &coreapi.ServiceProviderClusterPlacementStatus{
+					ObservedOperationID: op.OperationID.Name,
+					Conditions: []metav1.Condition{{
+						Type: coreapi.CapacityAvailableConditionType, Status: metav1.ConditionFalse, Reason: coreapi.CapacityReasonInsufficientCapacity,
+					}},
+				}
+				_, err = spcs.Replace(ctx, latest, nil)
+				require.NoError(t, err)
+			}
+			if tc.shortageBeforeWrite {
+				recordShortage()
+			}
+			var writeDB corecosmosstorage.ResourcesDBClient = db
+			if tc.shortageDuringWrite {
+				writeDB = pausedWriteDB{db, func(cosmosstorageutils.DBTransaction) error {
+					recordShortage()
+					return nil
+				}}
+			}
 			ops := db.Operations(operationtesting.TestSubscriptionID)
 			stored, err := ops.Get(ctx, operationtesting.TestOperationName)
 			require.NoError(t, err)
 			controller := &operationClusterCreate{
 				clock:                        clock,
-				resourcesDBClient:            db,
+				resourcesDBClient:            writeDB,
 				statusWriter:                 operationbase.StatusWriter{WriteFailureClassification: true, PermissionEvidence: evidence},
 				activeOperationLister:        &corelistertesting.SliceActiveOperationLister{Operations: []*coreapi.Operation{stored}},
 				clusterLister:                &corelistertesting.SliceClusterLister{Clusters: []*coreapi.Cluster{cluster}},
@@ -220,6 +249,13 @@ func TestClusterCreatePermissionClassification(t *testing.T) {
 			require.NoError(t, controller.SynchronizeOperation(ctx, f.OperationKey()))
 			got, err := ops.Get(ctx, operationtesting.TestOperationName)
 			require.NoError(t, err)
+			if tc.shortageDuringWrite {
+				require.False(t, got.Status.IsTerminal(), "the conflicting write must be retried, not committed")
+				controller.resourcesDBClient = db
+				require.NoError(t, controller.SynchronizeOperation(ctx, f.OperationKey()))
+				got, err = ops.Get(ctx, operationtesting.TestOperationName)
+				require.NoError(t, err)
+			}
 			require.Equal(t, coreapi.ProvisioningStateFailed, got.Status)
 			require.NotNil(t, got.Error)
 			require.Equal(t, coreapi.CloudErrorCodeInvalidResource, got.Error.Code)
@@ -483,12 +519,18 @@ func TestPermissionRetryDuringTerminalWrite(t *testing.T) {
 						ActionId: "Microsoft.Network/routeTables/join/action", AccessDecision: azurecheckaccessv2client.NotAllowed,
 					}},
 				}, nil).Times(6)
+				var condition metav1.Condition
 				for i := range 6 {
 					clock.SetTime(op.StartTime.Add(time.Duration(i) * 2 * time.Minute))
-					validator.Validate(ctx, sub, cluster)
+					condition = validator.Validate(ctx, sub, cluster).ToCondition(validator.Name())
 				}
 				require.True(t, evidence.Confirmed(op, cluster, operationbase.ClusterValidationFailureTimeout))
 				db, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, []any{cluster, op})
+				require.NoError(t, err)
+				spc, err := corecosmosstorage.GetOrCreateServiceProviderCluster(ctx, db, cluster.ID)
+				require.NoError(t, err)
+				spc.Status.Validations = []metav1.Condition{condition}
+				_, err = db.ServiceProviderClusters(cluster.ID.SubscriptionID, cluster.ID.ResourceGroupName, cluster.ID.Name).Replace(ctx, spc, nil)
 				require.NoError(t, err)
 				ops := db.Operations(operationtesting.TestSubscriptionID)
 				stored, err := ops.Get(ctx, operationtesting.TestOperationName)

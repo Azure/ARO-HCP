@@ -129,7 +129,7 @@ func (w StatusWriter) persistOperationStatus(ctx context.Context, resourcesDBCli
 	transaction := resourcesDBClient.NewTransaction(updatedOperation.OperationID.SubscriptionID)
 
 	// Reuse the cluster read to verify ownership before serializing the
-	// operation. Keep the operation's ETag check first in the batch.
+	// operation. Keep the operation's ETag check ahead of the cluster's.
 	var clusterCRUD corecosmosstorage.HCPClusterCRUD
 	var updatedCluster *coreapi.Cluster
 	if id := existingOperation.ExternalID; id != nil && strings.EqualFold(id.ResourceType.String(), coreapi.ClusterResourceType.String()) {
@@ -148,6 +148,9 @@ func (w StatusWriter) persistOperationStatus(ctx context.Context, resourcesDBCli
 				return utils.TrackError(err)
 			}
 			defer unlock()
+			if cause, err = guardPermissionFailure(ctx, resourcesDBClient, transaction, existingOperation, w.PermissionEvidence); err != nil {
+				return err
+			}
 		}
 		updatedOperation.Failure = w.classifyFailure(existingOperation, updatedCluster, cause)
 	}
@@ -209,6 +212,29 @@ func (w StatusWriter) persistOperationStatus(ctx context.Context, resourcesDBCli
 	}
 
 	return nil
+}
+
+// guardPermissionFailure rechecks a permission failure against the stored
+// ServiceProviderCluster, since the cached copy can miss a newer blocker.
+// Replacing the document unchanged makes the batch fail if it is modified
+// before the commit, and the operation is then reclassified on the next sync.
+func guardPermissionFailure(ctx context.Context, resourcesDBClient corecosmosstorage.ResourcesDBClient, transaction cosmosstorageutils.DBTransaction, operation *coreapi.Operation, evidence *validationutils.ControlPlanePermissionEvidence) (FailureCause, error) {
+	id := operation.ExternalID
+	crud := resourcesDBClient.ServiceProviderClusters(id.SubscriptionID, id.ResourceGroupName, id.Name)
+	current, err := crud.Get(ctx, coreapi.ServiceProviderClusterResourceName)
+	if cosmosstorageutils.IsNotFoundError(err) {
+		return FailureUnknown, nil
+	}
+	if err != nil {
+		return FailureUnknown, utils.TrackError(err)
+	}
+	if !PermissionFailureConfirmed(current, operation, evidence) {
+		return FailureUnknown, nil
+	}
+	if _, err := crud.AddReplaceToTransaction(ctx, transaction, current, nil); err != nil {
+		return FailureUnknown, utils.TrackError(err)
+	}
+	return FailureMissingRequiredPermissions, nil
 }
 
 // getClusterForUpdate returns a deep copy of the cluster with updated provisioning

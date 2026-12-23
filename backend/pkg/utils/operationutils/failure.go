@@ -15,6 +15,9 @@
 package operationutils
 
 import (
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/validationutils"
 )
@@ -77,4 +80,38 @@ func mergedFailureCause(states []*OperationState) FailureCause {
 		}
 	}
 	return cause
+}
+
+// CapacityShortageConfirmed reports whether placement found no capacity during
+// this operation, ignoring a shortage left over from an earlier attempt.
+func CapacityShortageConfirmed(serviceProviderCluster *coreapi.ServiceProviderCluster, operation *coreapi.Operation) bool {
+	placement := serviceProviderCluster.Status.Placement
+	if serviceProviderCluster.Spec.ManagementClusterResourceID != nil || placement == nil || operation.OperationID == nil ||
+		placement.ObservedOperationID == "" || placement.ObservedOperationID != operation.OperationID.Name {
+		return false
+	}
+	condition := meta.FindStatusCondition(placement.Conditions, coreapi.CapacityAvailableConditionType)
+	return condition != nil && condition.Status == metav1.ConditionFalse &&
+		(condition.Reason == coreapi.CapacityReasonInsufficientCapacity || condition.Reason == coreapi.CapacityReasonNoEligibleManagementCluster)
+}
+
+// PermissionFailureConfirmed reports whether a missing permission is the only
+// known blocker. Placement stays non-terminal until the create deadline, so a
+// shortage on this attempt has to rule out customer attribution here. Another
+// failing validation does too, even if it is too recent to fail the operation.
+func PermissionFailureConfirmed(serviceProviderCluster *coreapi.ServiceProviderCluster, operation *coreapi.Operation, evidence *validationutils.ControlPlanePermissionEvidence) bool {
+	if CapacityShortageConfirmed(serviceProviderCluster, operation) {
+		return false
+	}
+	confirmed := false
+	for _, condition := range serviceProviderCluster.Status.Validations {
+		if condition.Status == metav1.ConditionTrue {
+			continue
+		}
+		if !evidence.MatchesCondition(operation, condition) {
+			return false
+		}
+		confirmed = true
+	}
+	return confirmed
 }

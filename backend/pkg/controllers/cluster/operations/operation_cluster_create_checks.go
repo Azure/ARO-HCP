@@ -24,7 +24,6 @@ import (
 	"github.com/blang/semver/v4"
 
 	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	utilsclock "k8s.io/utils/clock"
 
 	configv1 "github.com/openshift/api/config/v1"
@@ -65,19 +64,7 @@ func (c *clusterCreateValidationCheck) CalculateOperationStatus(ctx context.Cont
 		return nil, utils.TrackError(fmt.Errorf("failed to get service provider cluster from cache: %w", err))
 	}
 	state := clusterValidationOperationState(serviceProviderCluster, operation.StartTime, c.clock.Now())
-	// Placement stays non-terminal until the create deadline, so a shortage on
-	// this attempt has to rule out customer attribution here.
-	if state.ProvisioningState == coreapi.ProvisioningStateFailed && !capacityShortageConfirmed(serviceProviderCluster, operation) {
-		// The combined message can include a younger permission problem next
-		// to an unrelated failure. Only attribute a sole confirmed cause.
-		for _, condition := range serviceProviderCluster.Status.Validations {
-			if condition.Status == metav1.ConditionTrue {
-				continue
-			}
-			if !c.permissionEvidence.MatchesCondition(operation, condition) {
-				return state, nil
-			}
-		}
+	if state.ProvisioningState == coreapi.ProvisioningStateFailed && operationbase.PermissionFailureConfirmed(serviceProviderCluster, operation, c.permissionEvidence) {
 		state.FailureCause = operationbase.FailureMissingRequiredPermissions
 	}
 	return state, nil
@@ -313,7 +300,7 @@ func (c *clusterCreatePlacementCheck) CalculateOperationStatus(ctx context.Conte
 			operationError.Code = coreapi.CloudErrorCodeCapacityHeavyUse
 			// Placement diagnostics contain internal information; do not expose them.
 			operationError.Message = "ARO HCP is currently experiencing capacity constraints. Try again later."
-			if capacityShortageConfirmed(serviceProviderCluster, operation) {
+			if operationbase.CapacityShortageConfirmed(serviceProviderCluster, operation) {
 				cause = operationbase.FailurePlacementCapacity
 			}
 		}
@@ -321,19 +308,6 @@ func (c *clusterCreatePlacementCheck) CalculateOperationStatus(ctx context.Conte
 	state := operationbase.NewFailedOperationState(operationError.Code, message, operationError)
 	state.FailureCause = cause
 	return state, nil
-}
-
-// capacityShortageConfirmed reports whether placement found no capacity during
-// this operation, ignoring a shortage left over from an earlier attempt.
-func capacityShortageConfirmed(serviceProviderCluster *coreapi.ServiceProviderCluster, operation *coreapi.Operation) bool {
-	placement := serviceProviderCluster.Status.Placement
-	if serviceProviderCluster.Spec.ManagementClusterResourceID != nil || placement == nil || operation.OperationID == nil ||
-		placement.ObservedOperationID == "" || placement.ObservedOperationID != operation.OperationID.Name {
-		return false
-	}
-	condition := meta.FindStatusCondition(placement.Conditions, coreapi.CapacityAvailableConditionType)
-	return condition != nil && condition.Status == metav1.ConditionFalse &&
-		(condition.Reason == coreapi.CapacityReasonInsufficientCapacity || condition.Reason == coreapi.CapacityReasonNoEligibleManagementCluster)
 }
 
 type clusterCreateServingCACheck struct {
