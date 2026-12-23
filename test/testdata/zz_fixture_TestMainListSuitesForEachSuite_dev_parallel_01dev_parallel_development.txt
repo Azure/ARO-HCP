@@ -94,6 +94,7 @@ SRE should be able to perform alert processing rule CRUD operations
 Customer should run a web app on a node provisioned by autonode on OCP 4.22 or later
 Customer should reject creating a cluster that supplies the autonode identity while AutoNode is disabled
 Customer should send cross-node pod traffic from an autonode node with Cilium on OCP 4.22 or later
+Customer should provision an autonode node on a custom subnet and upgrade it through the NodeClass when the channel serves an upgrade pair
 Customer should be able to issue the default ingress serving certificate from Let's Encrypt using cert-manager with ACME DNS-01 challenges for cluster version 5.3
 Customer should be able to issue the default ingress serving certificate from Let's Encrypt using cert-manager with ACME DNS-01 challenges for cluster version 5.4
 Customer should be able to issue the default ingress serving certificate from Let's Encrypt using cert-manager with ACME DNS-01 challenges for cluster version 5.5
