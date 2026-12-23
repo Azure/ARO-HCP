@@ -20,6 +20,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -310,7 +311,7 @@ func TestSyncHandler(t *testing.T) {
 			},
 		},
 		{
-			name: "KSM-managed monitor — skip (created directly by ksmhcp)",
+			name: "KSM-managed base ServiceMonitor — skip (created directly by ksmhcp)",
 			key:  "servicemonitors/ocm-test/kube-state-metrics-hcp",
 			source: &unstructured.Unstructured{
 				Object: map[string]any{
@@ -323,6 +324,66 @@ func TestSyncHandler(t *testing.T) {
 						"ownerReferences": []any{hcpOwnerRef},
 						"labels": map[string]any{
 							ksmNameLabelKey: ksmNameLabelValue,
+						},
+					},
+					"spec": map[string]any{},
+				},
+			},
+		},
+		{
+			name: "KSM-managed cluster ServiceMonitor — skip (created directly by ksmhcp)",
+			key:  "servicemonitors/ocm-test/kube-state-metrics-hcp-cluster",
+			source: &unstructured.Unstructured{
+				Object: map[string]any{
+					"apiVersion": "monitoring.coreos.com/v1",
+					"kind":       "ServiceMonitor",
+					"metadata": map[string]any{
+						"name":            "kube-state-metrics-hcp-cluster",
+						"namespace":       "ocm-test",
+						"uid":             "uid-ksm-cluster",
+						"ownerReferences": []any{hcpOwnerRef},
+						"labels": map[string]any{
+							ksmNameLabelKey: ksmClusterValue,
+						},
+					},
+					"spec": map[string]any{},
+				},
+			},
+		},
+		{
+			name: "KSM-managed base PodMonitor — skip (created directly by ksmhcp)",
+			key:  "podmonitors/ocm-test/kube-state-metrics-hcp",
+			source: &unstructured.Unstructured{
+				Object: map[string]any{
+					"apiVersion": "monitoring.coreos.com/v1",
+					"kind":       "PodMonitor",
+					"metadata": map[string]any{
+						"name":            "kube-state-metrics-hcp",
+						"namespace":       "ocm-test",
+						"uid":             "uid-ksm-pm",
+						"ownerReferences": []any{hcpOwnerRef},
+						"labels": map[string]any{
+							ksmNameLabelKey: ksmNameLabelValue,
+						},
+					},
+					"spec": map[string]any{},
+				},
+			},
+		},
+		{
+			name: "KSM-managed cluster PodMonitor — skip (created directly by ksmhcp)",
+			key:  "podmonitors/ocm-test/kube-state-metrics-hcp-cluster",
+			source: &unstructured.Unstructured{
+				Object: map[string]any{
+					"apiVersion": "monitoring.coreos.com/v1",
+					"kind":       "PodMonitor",
+					"metadata": map[string]any{
+						"name":            "kube-state-metrics-hcp-cluster",
+						"namespace":       "ocm-test",
+						"uid":             "uid-ksm-cluster-pm",
+						"ownerReferences": []any{hcpOwnerRef},
+						"labels": map[string]any{
+							ksmNameLabelKey: ksmClusterValue,
 						},
 					},
 					"spec": map[string]any{},
@@ -380,5 +441,25 @@ func TestSyncHandler(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestExcludeKSMSelector pins the informer selector: it matches every
+// monitor except the two ksmhcp collectors.
+func TestExcludeKSMSelector(t *testing.T) {
+	selector, err := labels.Parse(ExcludeKSMSelector)
+	if err != nil {
+		t.Fatalf("failed to parse ExcludeKSMSelector %q: %v", ExcludeKSMSelector, err)
+	}
+	for _, name := range []string{ksmNameLabelValue, ksmClusterValue} {
+		if selector.Matches(labels.Set{ksmNameLabelKey: name}) {
+			t.Errorf("ExcludeKSMSelector %q must not match %q", ExcludeKSMSelector, name)
+		}
+	}
+	if !selector.Matches(labels.Set{ksmNameLabelKey: "another-monitor"}) {
+		t.Errorf("ExcludeKSMSelector %q must match a foreign monitor", ExcludeKSMSelector)
+	}
+	if !selector.Matches(labels.Set{}) {
+		t.Errorf("ExcludeKSMSelector %q must match a monitor without labels", ExcludeKSMSelector)
 	}
 }

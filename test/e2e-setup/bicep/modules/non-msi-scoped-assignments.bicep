@@ -548,7 +548,7 @@ output userAssignedIdentitiesValue object = {
     'disk-csi-driver': dpDiskCsiDriverMi.id
     'file-csi-driver': dpFileCsiDriverMi.id
     'image-registry': dpImageRegistryMi.id
-  }, enableAutoNode ? { autonode: dpAutoNodeMi.id } : {})
+  }, enableAutoNode ? { 'auto-node': dpAutoNodeMi.id } : {})
   serviceManagedIdentity: serviceManagedIdentity.id
 }
 

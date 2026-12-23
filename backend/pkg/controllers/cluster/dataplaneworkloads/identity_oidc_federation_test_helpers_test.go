@@ -231,6 +231,13 @@ func buildTestDiskCSIDriverServiceAccounts(t *testing.T) []*azure.KubernetesServ
 	return operator.KubernetesServiceAccounts
 }
 
+func buildTestAutoNodeServiceAccounts(t *testing.T) []*azure.KubernetesServiceAccount {
+	t.Helper()
+	operator := buildTestDataPlaneOIDCFederationIdentitiesConfig().DataPlaneOperatorsIdentities[azure.ClusterOperatorIdentifierAutoNode]
+	require.NotNil(t, operator)
+	return operator.KubernetesServiceAccounts
+}
+
 func buildTestImageRegistryServiceAccounts(t *testing.T) []*azure.KubernetesServiceAccount {
 	t.Helper()
 	operator := buildTestDataPlaneOIDCFederationIdentitiesConfig().DataPlaneOperatorsIdentities[azure.ClusterOperatorIdentifierImageRegistry]

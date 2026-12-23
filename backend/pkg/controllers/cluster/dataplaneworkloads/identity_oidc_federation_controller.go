@@ -758,6 +758,15 @@ func (s *dataPlaneWorkloadIdentityOIDCFederationSyncer) federatedIdentityCredent
 		return nil, nil
 	}
 
+	// An OnEnablement operator gets a federated credential only when its
+	// feature is enabled. Admission rejects new creates that supply the
+	// identity with the feature disabled. This guard protects stored
+	// documents written by older versions during version skew or rollback.
+	if s.clusterScopedIdentitiesConfig.DataPlaneOperatorFeatureDisabled(
+		azure.ClusterOperatorIdentifier(operatorName), &cluster.ServiceProviderProperties.ExperimentalFeatures) {
+		return nil, nil
+	}
+
 	// TODO in case the operator is not found in the cluster scoped identities config, do we want to return an error, or
 	// do we want to continue ignoring that operator?
 	operatorIdentity, ok := s.clusterScopedIdentitiesConfig.DataPlaneOperatorsIdentities[azure.ClusterOperatorIdentifier(operatorName)]

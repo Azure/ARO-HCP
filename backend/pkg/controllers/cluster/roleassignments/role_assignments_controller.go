@@ -185,11 +185,8 @@ func (c *roleAssignmentsSyncer) NeedsWork(cluster *coreapi.Cluster, serviceProvi
 	return c.recheckDue(serviceProviderCluster.Spec.EarliestRecheckTimesByController[RoleAssignmentsControllerName])
 }
 
-// principalIDsResolvable reports whether every control-plane operator, data-plane operator,
-// and the service managed identity configured on the cluster has a resolved (present,
-// non-empty) principal ID on the ServiceProviderCluster status. It is the NeedsWork gate
-// that ensures the controller only ever computes and persists the full expected role
-// assignment set, never a partial one.
+// principalIDsResolvable checks that all identities that need role assignments have principal IDs.
+// This gate prevents the controller from saving a partial set of role assignments.
 func (c *roleAssignmentsSyncer) principalIDsResolvable(cluster *coreapi.Cluster, serviceProviderCluster *coreapi.ServiceProviderCluster) bool {
 	userAssignedIdentities := cluster.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities
 	for _, identityResourceID := range userAssignedIdentities.ControlPlaneOperators {
@@ -197,7 +194,12 @@ func (c *roleAssignmentsSyncer) principalIDsResolvable(cluster *coreapi.Cluster,
 			return false
 		}
 	}
-	for _, identityResourceID := range userAssignedIdentities.DataPlaneOperators {
+	for operatorName, identityResourceID := range userAssignedIdentities.DataPlaneOperators {
+		// A stored identity for a disabled OnEnablement operator grants nothing,
+		// so it must not block readiness. See expectedRoleAssignments.
+		if c.clusterScopedIdentitiesConfig.DataPlaneOperatorFeatureDisabled(azure.ClusterOperatorIdentifier(operatorName), &cluster.ServiceProviderProperties.ExperimentalFeatures) {
+			continue
+		}
 		if _, ok := dataPlaneOperatorPrincipalID(serviceProviderCluster, identityResourceID); !ok {
 			return false
 		}
@@ -435,7 +437,13 @@ type roleAssignmentDefinition struct {
 //
 // Enumerating from the cluster's actual operators (rather than the whole config)
 // naturally excludes operators that are not provisioned on this cluster (for example
-// on-enablement operators whose feature is disabled).
+// on-enablement operators whose feature is disabled). A data plane operator
+// whose OnEnablement feature is disabled is skipped too. Admission rejects new
+// creates that supply such an identity. The skip protects stored documents
+// written by older versions during version skew or rollback.
+// syncRoleAssignments never deletes an assignment that leaves the expected set,
+// so a previously created assignment is retained in Azure and in Cosmos, and
+// the deny assignments keep it inert.
 //
 // A missing or unresolved required input (empty managed resource group name,
 // unresolved principal ID, or an identity with no configured role definitions)
@@ -472,6 +480,9 @@ func (c *roleAssignmentsSyncer) expectedRoleAssignments(cluster *coreapi.Cluster
 
 	// Data-plane operators.
 	for operatorName, identityResourceID := range userAssignedIdentities.DataPlaneOperators {
+		if c.clusterScopedIdentitiesConfig.DataPlaneOperatorFeatureDisabled(azure.ClusterOperatorIdentifier(operatorName), &cluster.ServiceProviderProperties.ExperimentalFeatures) {
+			continue
+		}
 		principalID, ok := dataPlaneOperatorPrincipalID(serviceProviderCluster, identityResourceID)
 		if !ok {
 			return nil, fmt.Errorf("principal ID not yet resolved for data plane operator %q (identity %q)", operatorName, identityResourceID.String())

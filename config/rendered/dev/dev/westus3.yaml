@@ -139,6 +139,9 @@ automationDryRun: false
 azureGeoShortId: us
 azureRegionAvailabilityZoneCount: 3
 backend:
+  autoNode:
+    karpenterOperatorImageOverride: ""
+    karpenterProviderAzureImageOverride: ""
   azureRuntimeConfig:
     tlsCertificatesIssuer: Self
   backupCadenceProfile: production
@@ -211,9 +214,9 @@ clustersService:
   deployDebugJobs: false
   environment: arohcpdev
   image:
-    digest: sha256:be2d2c7e3d0695277746c28f2c8c2b3e5ab5e74c1cbab4d0ea82bdd26894071a
-    registry: quay.io
-    repository: app-sre/aro-hcp-clusters-service
+    digest: sha256:b18c0a447cb5f0ecbba180fd1dcd682f6c231228bf291c6b74c3fa949172d2c6
+    registry: arohcpsvcdev.azurecr.io
+    repository: cluster-service/aro-hcp-clusters-service-asampaio
   k8s:
     deploymentStrategy:
       rollingUpdate:

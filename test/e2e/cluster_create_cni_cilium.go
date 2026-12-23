@@ -110,53 +110,8 @@ var _ = Describe("Customer", func() {
 			Expect(err).NotTo(HaveOccurred(), "failed to create Cilium CNI conflist ConfigMap")
 
 			By("installing Cilium via Helm")
-			ciliumValues := map[string]any{
-				"debug": map[string]any{
-					"enabled": true,
-				},
-				"k8s": map[string]any{
-					"requireIPv4PodCIDR": true,
-				},
-				"logSystemLoad": true,
-				"bpf": map[string]any{
-					"preallocateMaps": true,
-				},
-				"ipv4": map[string]any{
-					"enabled": true,
-				},
-				"ipv6": map[string]any{
-					"enabled": false,
-				},
-				"identityChangeGracePeriod": "0s",
-				"ipam": map[string]any{
-					"mode": "cluster-pool",
-					"operator": map[string]any{
-						"clusterPoolIPv4PodCIDRList": clusterParams.Network.PodCIDR,
-						"clusterPoolIPv4MaskSize":    clusterParams.Network.HostPrefix,
-					},
-				},
-				"endpointRoutes": map[string]any{
-					"enabled": true,
-				},
-				"tunnelPort": 4789,
-				"cni": map[string]any{
-					"binPath":      "/var/lib/cni/bin",
-					"confPath":     "/var/run/multus/cni/net.d",
-					"chainingMode": "portmap",
-					"configMap":    framework.CiliumCNIConfigMapName,
-				},
-				"prometheus": map[string]any{
-					"serviceMonitor": map[string]any{
-						"enabled": false,
-					},
-				},
-				"hubble": map[string]any{
-					"tls": map[string]any{
-						"enabled": false,
-					},
-				},
-			}
-			err = framework.InstallCiliumChart(ctx, "1.19.2", ciliumValues, kubeconfigContent, ciliumNamespace)
+			ciliumValues := framework.NewCiliumChartValues(clusterParams.Network.PodCIDR, clusterParams.Network.HostPrefix, 4789)
+			err = framework.InstallCiliumChart(ctx, framework.CiliumChartVersion, ciliumValues, kubeconfigContent, ciliumNamespace)
 			Expect(err).NotTo(HaveOccurred(), "failed to install Cilium chart via Helm")
 
 			By("creating the node pool")

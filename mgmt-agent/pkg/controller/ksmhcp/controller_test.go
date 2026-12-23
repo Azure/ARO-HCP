@@ -17,13 +17,17 @@ package ksmhcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -114,8 +118,33 @@ func newTestNamespace(name, resourceID string) *corev1.Namespace {
 
 // newTestController returns a controller backed by the given HostedControlPlanes
 // and Namespaces. ServiceMonitor applies are recorded in the returned map, keyed
-// by "<api group>/<namespace>".
+// by "<api group>/<namespace>/<name>".
 func newTestController(t *testing.T, monitoringAPIGroup string, hcps []*hypershiftv1beta1.HostedControlPlane, namespaces []*corev1.Namespace) (*KSMHCPController, *kubefake.Clientset, map[string]*monitoringv1.ServiceMonitor) {
+	h := newTestControllerHarness(t, monitoringAPIGroup, hcps, namespaces, nil, defaultResourceSetCatalog)
+	return h.controller, h.kubeClient, h.applied
+}
+
+// testControllerHarness bundles the controller under test with its fake
+// clients, the applied ServiceMonitor record, and the HCP indexer.
+type testControllerHarness struct {
+	controller    *KSMHCPController
+	kubeClient    *kubefake.Clientset
+	dynamicClient *dynamicfake.FakeDynamicClient
+	applied       map[string]*monitoringv1.ServiceMonitor
+	hcpIndexer    cache.Indexer
+}
+
+// newTestControllerHarness builds a controller whose resource set catalog
+// can be replaced. Applied ServiceMonitors are also stored in the dynamic
+// tracker, so deletions are observable.
+func newTestControllerHarness(
+	t *testing.T,
+	monitoringAPIGroup string,
+	hcps []*hypershiftv1beta1.HostedControlPlane,
+	namespaces []*corev1.Namespace,
+	extraSeeds []runtime.Object,
+	catalogSource func() (*resourceSetCatalog, error),
+) testControllerHarness {
 	t.Helper()
 
 	hcpIndexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
@@ -136,6 +165,16 @@ func newTestController(t *testing.T, monitoringAPIGroup string, hcps []*hypershi
 		ServiceMonitorGVRForGroup(DefaultMonitoringAPIGroup): "ServiceMonitorList",
 		ServiceMonitorGVRForGroup(AMAMonitoringAPIGroup):     "ServiceMonitorList",
 	})
+	for _, seed := range extraSeeds {
+		unstructuredSeed, ok := seed.(*unstructured.Unstructured)
+		if !ok {
+			continue
+		}
+		group, _, _ := strings.Cut(unstructuredSeed.GetAPIVersion(), "/")
+		if err := dc.Tracker().Create(ServiceMonitorGVRForGroup(group), unstructuredSeed.DeepCopyObject(), unstructuredSeed.GetNamespace()); err != nil {
+			t.Fatalf("failed to seed %s: %v", unstructuredSeed.GetName(), err)
+		}
+	}
 	dc.PrependReactor("patch", "servicemonitors", func(action clienttesting.Action) (bool, runtime.Object, error) {
 		patch, ok := action.(clienttesting.PatchAction)
 		if !ok || patch.GetPatchType() != types.ApplyPatchType {
@@ -145,26 +184,54 @@ func newTestController(t *testing.T, monitoringAPIGroup string, hcps []*hypershi
 		if err := json.Unmarshal(patch.GetPatch(), sm); err != nil {
 			return true, nil, err
 		}
-		applied[patch.GetResource().Group+"/"+patch.GetNamespace()] = sm
+		applied[patch.GetResource().Group+"/"+patch.GetNamespace()+"/"+patch.GetName()] = sm
 		obj := &unstructured.Unstructured{}
 		if err := json.Unmarshal(patch.GetPatch(), &obj.Object); err != nil {
 			return true, nil, err
+		}
+		if err := dc.Tracker().Add(obj); err != nil {
+			if err := dc.Tracker().Update(patch.GetResource(), obj, patch.GetNamespace()); err != nil {
+				return true, nil, err
+			}
 		}
 		return true, obj, nil
 	})
 
 	kc := kubefake.NewClientset()
+	for _, seed := range extraSeeds {
+		switch typed := seed.(type) {
+		case *appsv1.Deployment:
+			if err := kc.Tracker().Add(typed); err != nil {
+				t.Fatalf("failed to seed Deployment %s: %v", typed.Name, err)
+			}
+		case *corev1.Service:
+			if err := kc.Tracker().Add(typed); err != nil {
+				t.Fatalf("failed to seed Service %s: %v", typed.Name, err)
+			}
+		case *corev1.ConfigMap:
+			if err := kc.Tracker().Add(typed); err != nil {
+				t.Fatalf("failed to seed ConfigMap %s: %v", typed.Name, err)
+			}
+		}
+	}
 	c := &KSMHCPController{
-		kubeClientset:      kc,
-		dynamicClient:      dc,
-		hcpLister:          hcplisters.NewHostedControlPlaneLister(hcpIndexer),
-		namespaceLister:    corelisters.NewNamespaceLister(namespaceIndexer),
-		workqueue:          workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]()),
-		ksmImage:           "mcr.microsoft.com/oss/v2/kubernetes/kube-state-metrics@sha256:abc",
-		monitoringAPIGroup: monitoringAPIGroup,
+		kubeClientset:          kc,
+		dynamicClient:          dc,
+		hcpLister:              hcplisters.NewHostedControlPlaneLister(hcpIndexer),
+		namespaceLister:        corelisters.NewNamespaceLister(namespaceIndexer),
+		workqueue:              workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]()),
+		ksmImage:               "mcr.microsoft.com/oss/v2/kubernetes/kube-state-metrics@sha256:abc",
+		monitoringAPIGroup:     monitoringAPIGroup,
+		loadResourceSetCatalog: catalogSource,
 	}
 	t.Cleanup(c.workqueue.ShutDown)
-	return c, kc, applied
+	return testControllerHarness{
+		controller:    c,
+		kubeClient:    kc,
+		dynamicClient: dc,
+		applied:       applied,
+		hcpIndexer:    hcpIndexer,
+	}
 }
 
 func TestIsKubeAPIServerAvailable(t *testing.T) {
@@ -268,6 +335,11 @@ func TestBuildServiceMonitor(t *testing.T) {
 	}
 
 	testutil.CompareWithFixture(t, sm)
+	monitor := &monitoringv1.ServiceMonitor{}
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(sm.Object, monitor); err != nil {
+		t.Fatalf("failed to convert the monitor: %v", err)
+	}
+	assertSampleRouted(t, monitor, map[string]string{"__name__": "kube_node_info", "provider_id": "azure://vm"})
 }
 
 // TestBuildServiceMonitorAMAGroup verifies that in AMA mode the KSM monitor is
@@ -489,7 +561,7 @@ func TestSyncHandlerIdentity(t *testing.T) {
 			}
 
 			for _, hcp := range hcps {
-				sm, ok := applied[group+"/"+hcp.Namespace]
+				sm, ok := applied[group+"/"+hcp.Namespace+"/"+resourceName]
 				if !ok {
 					t.Errorf("no %s ServiceMonitor was applied in %s", group, hcp.Namespace)
 					continue
@@ -635,5 +707,376 @@ func TestDeleteStaleServiceMonitor(t *testing.T) {
 	// Idempotent: deleting again when nothing is left is not an error.
 	if err := c.deleteStaleServiceMonitor(context.Background(), "ocm-test"); err != nil {
 		t.Errorf("deleteStaleServiceMonitor() second call error: %v", err)
+	}
+}
+
+// newKarpenterTestHCP returns an HCP whose spec selects the karpenter set.
+func newKarpenterTestHCP(namespace, name, clusterID string) *hypershiftv1beta1.HostedControlPlane {
+	hcp := newTestHCP(namespace, name, clusterID)
+	hcp.Spec.AutoNode = hypershiftv1beta1.AutoNode{
+		Provisioner: hypershiftv1beta1.ProvisionerConfig{
+			Name: hypershiftv1beta1.Provisioner("Karpenter"),
+		},
+	}
+	return hcp
+}
+
+// secondaryAllowlistArg returns the --metric-allowlist argument of the
+// secondary Deployment, or an empty string when it is missing.
+func secondaryAllowlistArg(ctx context.Context, kc *kubefake.Clientset, namespace string) string {
+	deployment, err := kc.AppsV1().Deployments(namespace).Get(ctx, secondaryResourceName, metav1.GetOptions{})
+	if err != nil {
+		return ""
+	}
+	for _, arg := range deployment.Spec.Template.Spec.Containers[0].Args {
+		if allowlist, ok := strings.CutPrefix(arg, "--metric-allowlist="); ok {
+			return allowlist
+		}
+	}
+	return ""
+}
+
+// assertSecondaryObjectsExist verifies all four secondary objects.
+func assertSecondaryObjectsExist(ctx context.Context, t *testing.T, h testControllerHarness, namespace string, hcpUID types.UID) {
+	t.Helper()
+	deployment, err := h.kubeClient.AppsV1().Deployments(namespace).Get(ctx, secondaryResourceName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("failed to get the secondary deployment: %v", err)
+	}
+	if !ownedByHCP(deployment, hcpUID) {
+		t.Error("the secondary deployment is not owned by the HCP")
+	}
+	if _, err := h.kubeClient.CoreV1().Services(namespace).Get(ctx, secondaryResourceName, metav1.GetOptions{}); err != nil {
+		t.Errorf("failed to get the secondary service: %v", err)
+	}
+	if _, err := h.kubeClient.CoreV1().ConfigMaps(namespace).Get(ctx, secondaryConfigMapName, metav1.GetOptions{}); err != nil {
+		t.Errorf("failed to get the secondary configmap: %v", err)
+	}
+	sm, err := h.dynamicClient.Resource(ServiceMonitorGVRForGroup(h.controller.monitoringAPIGroup)).Namespace(namespace).Get(ctx, secondaryResourceName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("failed to get the secondary servicemonitor: %v", err)
+	}
+	if !ownedByHCP(sm, hcpUID) {
+		t.Error("the secondary servicemonitor is not owned by the HCP")
+	}
+}
+
+// assertSecondaryObjectsGone verifies no secondary object is left.
+func assertSecondaryObjectsGone(ctx context.Context, t *testing.T, h testControllerHarness, namespace string) {
+	t.Helper()
+	if _, err := h.kubeClient.AppsV1().Deployments(namespace).Get(ctx, secondaryResourceName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("expected the secondary deployment to be gone, got err %v", err)
+	}
+	if _, err := h.kubeClient.CoreV1().Services(namespace).Get(ctx, secondaryResourceName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("expected the secondary service to be gone, got err %v", err)
+	}
+	if _, err := h.kubeClient.CoreV1().ConfigMaps(namespace).Get(ctx, secondaryConfigMapName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("expected the secondary configmap to be gone, got err %v", err)
+	}
+	if _, err := h.dynamicClient.Resource(ServiceMonitorGVRForGroup(h.controller.monitoringAPIGroup)).Namespace(namespace).Get(ctx, secondaryResourceName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("expected the secondary servicemonitor to be gone, got err %v", err)
+	}
+}
+
+// assertBaseObjectsExist verifies the four base objects of an ordinary
+// HCP, and that the base Service selects only base Pods.
+func assertBaseObjectsExist(ctx context.Context, t *testing.T, kc *kubefake.Clientset, namespace string) {
+	t.Helper()
+	if _, err := kc.AppsV1().Deployments(namespace).Get(ctx, resourceName, metav1.GetOptions{}); err != nil {
+		t.Errorf("failed to get the base deployment: %v", err)
+	}
+	service, err := kc.CoreV1().Services(namespace).Get(ctx, resourceName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("failed to get the base service: %v", err)
+	}
+	if got, want := service.Spec.Selector, map[string]string{labelApp: resourceName}; !reflect.DeepEqual(got, want) {
+		t.Errorf("base service selector = %#v, want %#v", got, want)
+	}
+	if _, err := kc.CoreV1().ConfigMaps(namespace).Get(ctx, configMapName, metav1.GetOptions{}); err != nil {
+		t.Errorf("failed to get the base configmap: %v", err)
+	}
+}
+
+// TestSyncHandlerSecondaryLifecycle exercises the secondary collector
+// lifecycle: add, remove-one, remove-last, re-enable, resync, and HCP
+// recreation.
+func TestSyncHandlerSecondaryLifecycle(t *testing.T) {
+	const namespace = "ocm-arohcppers-1111aaaa-cluster-a"
+	namespaces := []*corev1.Namespace{newTestNamespace(namespace, testResourceID)}
+	karpenterHCP := newKarpenterTestHCP(namespace, "cluster-a", testClusterID)
+	plainHCP := karpenterHCP.DeepCopy()
+	plainHCP.Spec.AutoNode = hypershiftv1beta1.AutoNode{}
+
+	catalogSource := func(t *testing.T, entries map[string]string) func() (*resourceSetCatalog, error) {
+		t.Helper()
+		catalog, err := loadResourceSetCatalog(catalogFS(entries))
+		if err != nil {
+			t.Fatalf("failed to load the catalog: %v", err)
+		}
+		return func() (*resourceSetCatalog, error) { return catalog, nil }
+	}
+
+	t.Run("add applies base and secondary collectors", func(t *testing.T) {
+		h := newTestControllerHarness(t, DefaultMonitoringAPIGroup,
+			[]*hypershiftv1beta1.HostedControlPlane{karpenterHCP}, namespaces, nil,
+			catalogSource(t, map[string]string{
+				"karpenter.yaml": specEqualsKarpenterEntry,
+				"synthetic.yaml": validSyntheticEntry,
+			}))
+		ctx := context.Background()
+		if err := h.controller.syncHandler(ctx, namespace+"/cluster-a"); err != nil {
+			t.Fatalf("syncHandler() error: %v", err)
+		}
+		assertBaseObjectsExist(ctx, t, h.kubeClient, namespace)
+		assertSecondaryObjectsExist(ctx, t, h, namespace, karpenterHCP.UID)
+		allowlist := secondaryAllowlistArg(ctx, h.kubeClient, namespace)
+		for _, family := range []string{"spec_equals_widget_ready", "synthetic_widget_ready"} {
+			if !strings.Contains(allowlist, family) {
+				t.Errorf("allowlist %q lacks %q", allowlist, family)
+			}
+		}
+	})
+
+	t.Run("resync is idempotent", func(t *testing.T) {
+		h := newTestControllerHarness(t, DefaultMonitoringAPIGroup,
+			[]*hypershiftv1beta1.HostedControlPlane{karpenterHCP}, namespaces, nil,
+			catalogSource(t, map[string]string{"karpenter.yaml": specEqualsKarpenterEntry}))
+		ctx := context.Background()
+		for range 2 {
+			if err := h.controller.syncHandler(ctx, namespace+"/cluster-a"); err != nil {
+				t.Fatalf("syncHandler() error: %v", err)
+			}
+		}
+		assertSecondaryObjectsExist(ctx, t, h, namespace, karpenterHCP.UID)
+	})
+
+	t.Run("removing one set keeps the collector", func(t *testing.T) {
+		h := newTestControllerHarness(t, DefaultMonitoringAPIGroup,
+			[]*hypershiftv1beta1.HostedControlPlane{karpenterHCP}, namespaces, nil,
+			catalogSource(t, map[string]string{
+				"karpenter.yaml": specEqualsKarpenterEntry,
+				"synthetic.yaml": validSyntheticEntry,
+			}))
+		ctx := context.Background()
+		if err := h.controller.syncHandler(ctx, namespace+"/cluster-a"); err != nil {
+			t.Fatalf("syncHandler() error: %v", err)
+		}
+		// Disable the spec-selected set. The all-selecting set keeps the
+		// secondary collector alive with its own families.
+		if err := h.hcpIndexer.Update(plainHCP); err != nil {
+			t.Fatalf("failed to update the HCP: %v", err)
+		}
+		if err := h.controller.syncHandler(ctx, namespace+"/cluster-a"); err != nil {
+			t.Fatalf("syncHandler() error: %v", err)
+		}
+		allowlist := secondaryAllowlistArg(ctx, h.kubeClient, namespace)
+		if !strings.Contains(allowlist, "synthetic_widget_ready") {
+			t.Errorf("allowlist %q lacks the remaining set", allowlist)
+		}
+		if strings.Contains(allowlist, "spec_equals_widget") {
+			t.Errorf("allowlist %q still holds removed families", allowlist)
+		}
+		assertSecondaryObjectsExist(ctx, t, h, namespace, karpenterHCP.UID)
+	})
+
+	t.Run("removing the last set deletes the secondary objects", func(t *testing.T) {
+		h := newTestControllerHarness(t, DefaultMonitoringAPIGroup,
+			[]*hypershiftv1beta1.HostedControlPlane{karpenterHCP}, namespaces, nil,
+			catalogSource(t, map[string]string{"karpenter.yaml": specEqualsKarpenterEntry}))
+		ctx := context.Background()
+		if err := h.controller.syncHandler(ctx, namespace+"/cluster-a"); err != nil {
+			t.Fatalf("syncHandler() error: %v", err)
+		}
+		assertSecondaryObjectsExist(ctx, t, h, namespace, karpenterHCP.UID)
+		if err := h.hcpIndexer.Update(plainHCP); err != nil {
+			t.Fatalf("failed to update the HCP: %v", err)
+		}
+		if err := h.controller.syncHandler(ctx, namespace+"/cluster-a"); err != nil {
+			t.Fatalf("syncHandler() error: %v", err)
+		}
+		assertSecondaryObjectsGone(ctx, t, h, namespace)
+		assertBaseObjectsExist(ctx, t, h.kubeClient, namespace)
+	})
+
+	t.Run("re-enable applies the collector again", func(t *testing.T) {
+		h := newTestControllerHarness(t, DefaultMonitoringAPIGroup,
+			[]*hypershiftv1beta1.HostedControlPlane{karpenterHCP}, namespaces, nil,
+			catalogSource(t, map[string]string{"karpenter.yaml": specEqualsKarpenterEntry}))
+		ctx := context.Background()
+		if err := h.controller.syncHandler(ctx, namespace+"/cluster-a"); err != nil {
+			t.Fatalf("syncHandler() error: %v", err)
+		}
+		if err := h.hcpIndexer.Update(plainHCP); err != nil {
+			t.Fatalf("failed to update the HCP: %v", err)
+		}
+		if err := h.controller.syncHandler(ctx, namespace+"/cluster-a"); err != nil {
+			t.Fatalf("syncHandler() error: %v", err)
+		}
+		if err := h.hcpIndexer.Update(karpenterHCP); err != nil {
+			t.Fatalf("failed to update the HCP: %v", err)
+		}
+		if err := h.controller.syncHandler(ctx, namespace+"/cluster-a"); err != nil {
+			t.Fatalf("syncHandler() error: %v", err)
+		}
+		assertSecondaryObjectsExist(ctx, t, h, namespace, karpenterHCP.UID)
+	})
+
+	t.Run("HCP recreation moves ownership", func(t *testing.T) {
+		h := newTestControllerHarness(t, DefaultMonitoringAPIGroup,
+			[]*hypershiftv1beta1.HostedControlPlane{karpenterHCP}, namespaces, nil,
+			catalogSource(t, map[string]string{"karpenter.yaml": specEqualsKarpenterEntry}))
+		ctx := context.Background()
+		if err := h.controller.syncHandler(ctx, namespace+"/cluster-a"); err != nil {
+			t.Fatalf("syncHandler() error: %v", err)
+		}
+		recreated := newKarpenterTestHCP(namespace, "cluster-a", testClusterID)
+		recreated.UID = types.UID("uid-recreated")
+		if err := h.hcpIndexer.Update(recreated); err != nil {
+			t.Fatalf("failed to update the HCP: %v", err)
+		}
+		if err := h.controller.syncHandler(ctx, namespace+"/cluster-a"); err != nil {
+			t.Fatalf("syncHandler() error: %v", err)
+		}
+		assertSecondaryObjectsExist(ctx, t, h, namespace, recreated.UID)
+	})
+
+	t.Run("a failed apply surfaces the error and a retry recovers", func(t *testing.T) {
+		h := newTestControllerHarness(t, DefaultMonitoringAPIGroup,
+			[]*hypershiftv1beta1.HostedControlPlane{karpenterHCP}, namespaces, nil,
+			catalogSource(t, map[string]string{"karpenter.yaml": specEqualsKarpenterEntry}))
+		ctx := context.Background()
+		failApplies := true
+		h.kubeClient.PrependReactor("patch", "deployments", func(action clienttesting.Action) (bool, runtime.Object, error) {
+			if !failApplies {
+				return false, nil, nil
+			}
+			if action.(clienttesting.PatchAction).GetName() == secondaryResourceName {
+				return true, nil, apierrors.NewForbidden(action.GetResource().GroupResource(), secondaryResourceName, errors.New("denied"))
+			}
+			return false, nil, nil
+		})
+		err := h.controller.syncHandler(ctx, namespace+"/cluster-a")
+		if err == nil {
+			t.Fatal("expected an error from the denied apply, got none")
+		}
+		if !strings.Contains(err.Error(), "denied") {
+			t.Errorf("error %q does not carry the denied response", err.Error())
+		}
+		failApplies = false
+		if err := h.controller.syncHandler(ctx, namespace+"/cluster-a"); err != nil {
+			t.Fatalf("syncHandler() retry error: %v", err)
+		}
+		assertSecondaryObjectsExist(ctx, t, h, namespace, karpenterHCP.UID)
+	})
+
+	t.Run("a foreign occupant under a reserved name survives deletion", func(t *testing.T) {
+		foreignOwner := metav1.OwnerReference{
+			APIVersion: "hypershift.openshift.io/v1beta1",
+			Kind:       "HostedControlPlane",
+			Name:       "someone-elses-hcp",
+			UID:        types.UID("uid-foreign"),
+		}
+		seeds := []runtime.Object{
+			&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{
+				Name:            secondaryResourceName,
+				Namespace:       namespace,
+				OwnerReferences: []metav1.OwnerReference{foreignOwner},
+			}},
+			&corev1.Service{ObjectMeta: metav1.ObjectMeta{
+				Name:            secondaryResourceName,
+				Namespace:       namespace,
+				OwnerReferences: []metav1.OwnerReference{foreignOwner},
+			}},
+			&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+				Name:            secondaryConfigMapName,
+				Namespace:       namespace,
+				OwnerReferences: []metav1.OwnerReference{foreignOwner},
+			}},
+		}
+		h := newTestControllerHarness(t, DefaultMonitoringAPIGroup,
+			[]*hypershiftv1beta1.HostedControlPlane{plainHCP}, namespaces, seeds,
+			catalogSource(t, map[string]string{"karpenter.yaml": specEqualsKarpenterEntry}))
+		ctx := context.Background()
+		if err := h.controller.syncHandler(ctx, namespace+"/cluster-a"); err != nil {
+			t.Fatalf("syncHandler() error: %v", err)
+		}
+		// The reserved-name objects keep their foreign owner.
+		if _, err := h.kubeClient.AppsV1().Deployments(namespace).Get(ctx, secondaryResourceName, metav1.GetOptions{}); err != nil {
+			t.Errorf("the foreign deployment was deleted: %v", err)
+		}
+		if _, err := h.kubeClient.CoreV1().Services(namespace).Get(ctx, secondaryResourceName, metav1.GetOptions{}); err != nil {
+			t.Errorf("the foreign service was deleted: %v", err)
+		}
+		if _, err := h.kubeClient.CoreV1().ConfigMaps(namespace).Get(ctx, secondaryConfigMapName, metav1.GetOptions{}); err != nil {
+			t.Errorf("the foreign configmap was deleted: %v", err)
+		}
+	})
+
+	t.Run("an ordinary HCP keeps exactly the four base objects", func(t *testing.T) {
+		h := newTestControllerHarness(t, DefaultMonitoringAPIGroup,
+			[]*hypershiftv1beta1.HostedControlPlane{plainHCP}, namespaces, nil,
+			catalogSource(t, map[string]string{"karpenter.yaml": specEqualsKarpenterEntry}))
+		ctx := context.Background()
+		if err := h.controller.syncHandler(ctx, namespace+"/cluster-a"); err != nil {
+			t.Fatalf("syncHandler() error: %v", err)
+		}
+		assertBaseObjectsExist(ctx, t, h.kubeClient, namespace)
+		assertSecondaryObjectsGone(ctx, t, h, namespace)
+		if _, ok := h.applied[DefaultMonitoringAPIGroup+"/"+namespace+"/"+resourceName]; !ok {
+			t.Error("the base ServiceMonitor was not applied")
+		}
+	})
+}
+
+// TestDeleteStaleSecondaryServiceMonitor verifies that after a monitoring
+// API group switch exactly one active monitor remains per collector.
+func TestDeleteStaleSecondaryServiceMonitor(t *testing.T) {
+	const namespace = "ocm-arohcppers-1111aaaa-cluster-a"
+	namespaces := []*corev1.Namespace{newTestNamespace(namespace, testResourceID)}
+	karpenterHCP := newKarpenterTestHCP(namespace, "cluster-a", testClusterID)
+	catalogSource := func() (*resourceSetCatalog, error) {
+		catalog, err := loadResourceSetCatalog(catalogFS(map[string]string{"karpenter.yaml": specEqualsKarpenterEntry}))
+		if err != nil {
+			return nil, err
+		}
+		return catalog, nil
+	}
+
+	staleBase := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": DefaultMonitoringAPIGroup + "/v1",
+		"kind":       "ServiceMonitor",
+		"metadata": map[string]any{
+			"name":      resourceName,
+			"namespace": namespace,
+			"uid":       "uid-stale-base",
+		},
+	}}
+	staleSecondary := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": DefaultMonitoringAPIGroup + "/v1",
+		"kind":       "ServiceMonitor",
+		"metadata": map[string]any{
+			"name":      secondaryResourceName,
+			"namespace": namespace,
+			"uid":       "uid-stale-secondary",
+		},
+	}}
+
+	h := newTestControllerHarness(t, AMAMonitoringAPIGroup,
+		[]*hypershiftv1beta1.HostedControlPlane{karpenterHCP}, namespaces,
+		[]runtime.Object{staleBase, staleSecondary}, catalogSource)
+	ctx := context.Background()
+	if err := h.controller.syncHandler(ctx, namespace+"/cluster-a"); err != nil {
+		t.Fatalf("syncHandler() error: %v", err)
+	}
+
+	ossGVR := ServiceMonitorGVRForGroup(DefaultMonitoringAPIGroup)
+	amaGVR := ServiceMonitorGVRForGroup(AMAMonitoringAPIGroup)
+	for _, name := range []string{resourceName, secondaryResourceName} {
+		if _, err := h.dynamicClient.Resource(ossGVR).Namespace(namespace).Get(ctx, name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			t.Errorf("stale OSS monitor %s was not deleted: %v", name, err)
+		}
+		if _, err := h.dynamicClient.Resource(amaGVR).Namespace(namespace).Get(ctx, name, metav1.GetOptions{}); err != nil {
+			t.Errorf("active AMA monitor %s is missing: %v", name, err)
+		}
 	}
 }
