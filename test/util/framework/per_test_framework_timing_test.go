@@ -165,7 +165,7 @@ func TestTimingPhasesRetainInterruptedBoundaries(t *testing.T) {
 }
 
 func TestFrameworkTimingLifecycle(t *testing.T) {
-	for _, scenario := range []string{"success", "expected-rejection", "no-wait-create", "update-failure", "body-failure", "cleanup-failure", "cleanup-timeout", "cleanup-overrun"} {
+	for _, scenario := range []string{"success", "expected-rejection", "no-wait-create", "update-failure", "body-failure", "cleanup-failure", "release-failure", "cleanup-timeout", "cleanup-overrun"} {
 		t.Run(scenario, func(t *testing.T) {
 			root := t.TempDir()
 			if retained := os.Getenv("ARO_HCP_TIMING_SMOKE_ARTIFACTS"); retained != "" {
@@ -187,7 +187,7 @@ func TestFrameworkTimingLifecycle(t *testing.T) {
 			metadata := readTimingArtifact(t, root)
 			wantOutcome := "passed"
 			switch scenario {
-			case "body-failure", "cleanup-failure":
+			case "body-failure", "cleanup-failure", "release-failure":
 				wantOutcome = "failed"
 			case "cleanup-timeout", "cleanup-overrun":
 				wantOutcome = "timedout"
@@ -424,6 +424,16 @@ func TestFrameworkTimingLifecycleChild(t *testing.T) {
 			}
 			if scenario == "update-failure" {
 				exerciseFailedOperationTiming(tc)
+			}
+			if scenario == "release-failure" {
+				// Make the deferred releaseLeasedIdentities fail at token
+				// acquisition, deterministically and offline, without
+				// disturbing the ARM metadata harvest (its client factory was
+				// built before this point with the working stub credential):
+				// the spec must fail instead of silently logging the release
+				// error (ARO-29067).
+				tc.trackRoleAssignment("/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleAssignments/11111111-1111-1111-1111-111111111111")
+				tc.perBinaryInvocationTestContext.azureCredentials = failTokenCredential{}
 			}
 			if scenario == "expected-rejection" {
 				// Exercise the public framework wrapper and SDK HTTP transport, not a manually recorded span.

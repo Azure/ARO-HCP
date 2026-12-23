@@ -450,6 +450,36 @@ func TestEnvAssignedContainersLeftToParent(t *testing.T) {
 	}
 }
 
+// TestReleaseCleansTrackedAssignmentsWithoutLeasedContainers covers the
+// pooled path with no leased containers: the tracked role assignments must
+// still be cleaned up, because the log-only first deletion pass in
+// deleteCreatedResources relies on this release as the asserting retry
+// (ARO-29067).
+func TestReleaseCleansTrackedAssignmentsWithoutLeasedContainers(t *testing.T) {
+	t.Setenv("ARTIFACT_DIR", t.TempDir())
+	t.Setenv(leaseenv.MSIContainers, "rg-a")
+
+	// The credential fails every token request, so the tracked-assignment
+	// cleanup fails once it runs.
+	inv := &perBinaryInvocationTestContext{
+		pooledIdentities: true,
+		azureCredentials: failTokenCredential{},
+	}
+	tc := &perItOrDescribeTestContext{
+		perBinaryInvocationTestContext: inv,
+		subscriptionID:                 fakeSubscriptionID,
+	}
+	tc.trackRoleAssignment("/subscriptions/" + fakeSubscriptionID + "/providers/Microsoft.Authorization/roleAssignments/11111111-1111-1111-1111-111111111111")
+
+	err := tc.releaseLeasedIdentities(context.Background())
+	if err == nil {
+		t.Fatal("the release must run the tracked-assignment cleanup even with no leased containers")
+	}
+	if !strings.Contains(err.Error(), "failed to cleanup role assignments") {
+		t.Fatalf("release error = %v, want the tracked-assignment cleanup failure", err)
+	}
+}
+
 func TestParentManagedRunNeverUsesFilePool(t *testing.T) {
 	for _, tc := range []struct {
 		name          string

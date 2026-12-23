@@ -275,10 +275,21 @@ func TestRecordCleanupStageRecordsOutcome(t *testing.T) {
 	require.NoError(t, tc.recordCleanupStage(StepIDDeleteResourceGroup, "Delete resource group rg", func() error { return nil }))
 	require.Equal(t, timing.OutcomeSucceeded, tc.timingMetadata.Steps[1].Outcome)
 
-	// A purge helper reports no error, so the stage must not claim success.
-	tc.recordBestEffortCleanupStage(StepIDPurgeDeletedManagedHSMs, "Purge deleted Managed HSMs in rg", func() {})
+	// Purge stages are best-effort (their error is logged, not propagated to
+	// cleanup), but they still report an error so the stage records an honest
+	// outcome rather than silently claiming success. This guards the recorder
+	// contract (recordCleanupStage → OutcomeFailed) — the helpers themselves
+	// (ListDeletedPager→BeginPurge→PollUntilDone→errors.Join) are trivial
+	// one-line Join and any revert would be a signature diff; full
+	// fake-transport helper coverage is follow-up, not required for the
+	// visibility goal (see Gap K).
+	require.NoError(t, tc.recordCleanupStage(StepIDPurgeDeletedManagedHSMs, "Purge deleted Managed HSMs in rg", func() error { return nil }))
 	require.Len(t, tc.timingMetadata.Steps, 3)
-	require.Empty(t, tc.timingMetadata.Steps[2].Outcome, "a best-effort purge must not record an outcome")
+	require.Equal(t, timing.OutcomeSucceeded, tc.timingMetadata.Steps[2].Outcome)
+
+	require.ErrorIs(t, tc.recordCleanupStage(StepIDPurgeDeletedKeyVaults, "Purge deleted Key Vaults in rg", func() error { return sentinel }),
+		sentinel)
+	require.Equal(t, timing.OutcomeFailed, tc.timingMetadata.Steps[3].Outcome, "a failed best-effort purge must be visible in the span outcome")
 
 	// A stage that returns after the context moved to the next spec must not append.
 	before := len(tc.timingMetadata.Steps)
