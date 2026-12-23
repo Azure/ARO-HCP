@@ -328,12 +328,12 @@ func TestOverlappingPermissionChecks(t *testing.T) {
 			require.NoError(t, finishOlder())
 			require.Nil(t, h.routeTableJoinMissing(), "a check that started before the grant was seen cannot restore the condition")
 		}},
-		{name: "older inconclusive result saves last", wantRestart: true, run: func(t *testing.T, h *permissionChecks) {
+		{name: "older inconclusive result saves last", run: func(t *testing.T, h *permissionChecks) {
 			finishOlder := h.hold(h.newCheck(), "", errors.New("unavailable"))
 			h.expect(routeTableJoinAction, missing)
 			require.NoError(t, h.check())
-			require.Error(t, finishOlder())
-			require.Nil(t, h.routeTableJoinMissing(), "an identical result doesn't write, so it can't reject the older check")
+			require.NoError(t, finishOlder())
+			require.NotNil(t, h.routeTableJoinMissing(), "the newer check rejects the older one")
 		}},
 		{name: "both checks miss the grant", run: func(t *testing.T, h *permissionChecks) {
 			finishOlder := h.hold(h.newCheck(), missing, nil)
@@ -363,15 +363,43 @@ func TestOverlappingPermissionChecks(t *testing.T) {
 	}
 }
 
-func TestRepeatedPermissionCheckDoesNotWrite(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h := newPermissionChecks(t, false)
-		h.missFor(0)
-		before := h.stored()
-		time.Sleep(time.Minute)
-		h.missFor(0)
-		require.Equal(t, before, h.stored())
-	})
+func TestPermissionEvidenceAfterCheckGap(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		checkAgain bool
+	}{
+		{name: "create fails before the next check"},
+		{name: "grant still missing on the next check", checkAgain: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newPermissionChecks(t, false)
+				h.missFor(0)
+				time.Sleep(11 * time.Minute)
+				if tc.checkAgain {
+					h.missFor(0)
+				}
+				got, err := h.failCreate(h.db)
+				require.NoError(t, err)
+				require.NotNil(t, got.Failure)
+				require.Equal(t, coreapi.OperationFailureClassUnknown, got.Failure.Class)
+			})
+		})
+	}
+}
+
+// failCreate fails the create for missing permissions and returns the stored operation.
+func (h *permissionChecks) failCreate(db corecosmosstorage.ResourcesDBClient) (*coreapi.Operation, error) {
+	h.t.Helper()
+	ctx := utils.ContextWithLogger(h.t.Context(), testr.New(h.t))
+	ops := h.db.Operations(operationtesting.TestSubscriptionID)
+	op, err := ops.Get(ctx, operationtesting.TestOperationName)
+	require.NoError(h.t, err)
+	writer := operationbase.StatusWriter{WriteFailureClassification: true}
+	err = writer.UpdateOperationStatus(ctx, utilsclock.RealClock{}, db, op, coreapi.ProvisioningStateFailed, &coreapi.CloudErrorBody{Code: coreapi.CloudErrorCodeInvalidResource}, operationbase.FailureMissingRequiredPermissions)
+	got, getErr := ops.Get(ctx, operationtesting.TestOperationName)
+	require.NoError(h.t, getErr)
+	return got, err
 }
 
 type pausedWriteDB struct {
@@ -398,40 +426,26 @@ func (c pausedClusterWrite) AddReplaceToTransaction(ctx context.Context, tx cosm
 
 func TestPermissionCheckDuringTerminalWrite(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		decision  azurecheckaccessv2client.AccessDecision
-		wantRetry bool
-		want      coreapi.OperationFailureClass
+		name     string
+		decision azurecheckaccessv2client.AccessDecision
+		want     coreapi.OperationFailureClass
 	}{
-		{name: "grant appeared", decision: azurecheckaccessv2client.Allowed, wantRetry: true, want: coreapi.OperationFailureClassUnknown},
+		{name: "grant appeared", decision: azurecheckaccessv2client.Allowed, want: coreapi.OperationFailureClassUnknown},
 		{name: "grant still missing", decision: azurecheckaccessv2client.NotAllowed, want: coreapi.OperationFailureClassCustomer},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				ctx := utils.ContextWithLogger(t.Context(), testr.New(t))
 				h := newPermissionChecks(t, false)
 				h.missFor(10 * time.Minute)
 				time.Sleep(time.Minute)
-				ops := h.db.Operations(operationtesting.TestSubscriptionID)
-				fail := func(db corecosmosstorage.ResourcesDBClient) (*coreapi.Operation, error) {
-					op, err := ops.Get(ctx, operationtesting.TestOperationName)
-					require.NoError(t, err)
-					writer := operationbase.StatusWriter{WriteFailureClassification: true}
-					err = writer.UpdateOperationStatus(ctx, utilsclock.RealClock{}, db, op, coreapi.ProvisioningStateFailed, &coreapi.CloudErrorBody{Code: coreapi.CloudErrorCodeInvalidResource}, operationbase.FailureMissingRequiredPermissions)
-					got, getErr := ops.Get(ctx, operationtesting.TestOperationName)
-					require.NoError(t, getErr)
-					return got, err
-				}
-				got, err := fail(pausedWriteDB{h.db, func(cosmosstorageutils.DBTransaction) error {
+				got, err := h.failCreate(pausedWriteDB{h.db, func(cosmosstorageutils.DBTransaction) error {
 					h.expect(routeTableJoinAction, tc.decision)
 					return h.check()
 				}})
-				if tc.wantRetry {
-					require.True(t, cosmosstorageutils.IsPreconditionFailedError(err), "a changed result saved during the write must reject it: %v", err)
-					require.False(t, got.Status.IsTerminal())
-					require.Nil(t, got.Failure)
-					got, err = fail(h.db)
-				}
+				require.True(t, cosmosstorageutils.IsPreconditionFailedError(err), "a check saved during the write must reject it: %v", err)
+				require.False(t, got.Status.IsTerminal())
+				require.Nil(t, got.Failure)
+				got, err = h.failCreate(h.db)
 				require.NoError(t, err)
 				require.NotNil(t, got.Failure)
 				require.Equal(t, tc.want, got.Failure.Class)

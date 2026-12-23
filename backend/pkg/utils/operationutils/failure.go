@@ -117,11 +117,13 @@ func OnlyPermissionsBlocking(serviceProviderCluster *coreapi.ServiceProviderClus
 }
 
 // routeTableJoinMissingThroughout reports whether the join grant is the only missing
-// permission and has been missing for the whole grace period. A cluster has a single
+// permission, has been missing for the whole grace period and was confirmed missing
+// recently, since checks stop while the backend is down. A cluster has a single
 // create, so the condition can't be left over from an earlier one.
 func routeTableJoinMissingThroughout(serviceProviderCluster *coreapi.ServiceProviderCluster, now time.Time) bool {
 	condition := meta.FindStatusCondition(serviceProviderCluster.Status.FailureAttributionConditions, coreapi.RouteTableJoinMissingConditionType)
 	return condition != nil && condition.Status == metav1.ConditionTrue &&
 		condition.Reason == coreapi.RouteTableJoinMissingReasonOnlyMissingPermission &&
-		!condition.LastTransitionTime.IsZero() && now.Sub(condition.LastTransitionTime.Time) >= ClusterValidationFailureTimeout
+		!condition.LastTransitionTime.IsZero() && now.Sub(condition.LastTransitionTime.Time) >= ClusterValidationFailureTimeout &&
+		validationutils.RouteTableJoinRecentlyMissing(&serviceProviderCluster.Status, now)
 }

@@ -17,6 +17,7 @@ package validationutils
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,6 +30,10 @@ import (
 	controllerutil "github.com/Azure/ARO-HCP/internal/controllerutils"
 )
 
+// routeTableJoinMaxCheckGap allows for one late recheck, since a failed validation
+// is normally rechecked after 60 to 90 seconds.
+const routeTableJoinMaxCheckGap = 2 * nonpassedRetryBase
+
 // ResultRecorder is implemented by validations that keep more than their own
 // condition. The controller calls it for every result and saves both together.
 type ResultRecorder interface {
@@ -38,13 +43,25 @@ type ResultRecorder interface {
 // RecordResult keeps RouteTableJoinMissing only while consecutive checks find the
 // grant missing, so its LastTransitionTime is when that started. Any other result
 // removes it, including an inconclusive one, which can leave the validation's own
-// condition False.
+// condition False. After a long gap between checks the condition starts over.
 func (v *ControlPlaneIdentitiesPermissionsClusterValidation) RecordResult(result ValidationResult, status *coreapi.ServiceProviderClusterStatus) {
 	if !v.recordRouteTableJoin || result.routeTableJoinMissing == nil {
 		meta.RemoveStatusCondition(&status.FailureAttributionConditions, coreapi.RouteTableJoinMissingConditionType)
+		status.RouteTableJoinLastMissingTime = nil
 		return
 	}
+	now := metav1.Now()
+	if !RouteTableJoinRecentlyMissing(status, now.Time) {
+		meta.RemoveStatusCondition(&status.FailureAttributionConditions, coreapi.RouteTableJoinMissingConditionType)
+	}
+	status.RouteTableJoinLastMissingTime = &now
 	meta.SetStatusCondition(&status.FailureAttributionConditions, *result.routeTableJoinMissing)
+}
+
+// RouteTableJoinRecentlyMissing reports whether the last check that found the grant
+// missing is recent enough to assume it still is.
+func RouteTableJoinRecentlyMissing(status *coreapi.ServiceProviderClusterStatus, now time.Time) bool {
+	return status.RouteTableJoinLastMissingTime != nil && now.Sub(status.RouteTableJoinLastMissingTime.Time) <= routeTableJoinMaxCheckGap
 }
 
 // routeTableJoinMissing returns nil unless the cloud controller manager lacks the

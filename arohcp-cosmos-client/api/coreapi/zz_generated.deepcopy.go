@@ -2770,6 +2770,10 @@ func (in *ServiceProviderClusterStatus) DeepCopyInto(out *ServiceProviderCluster
 			(*in)[i].DeepCopyInto(&(*out)[i])
 		}
 	}
+	if in.RouteTableJoinLastMissingTime != nil {
+		in, out := &in.RouteTableJoinLastMissingTime, &out.RouteTableJoinLastMissingTime
+		*out = (*in).DeepCopy()
+	}
 	if in.ManagementClusterResourceID != nil {
 		in, out := &in.ManagementClusterResourceID, &out.ManagementClusterResourceID
 		*out = DeepCopyResourceID(*in)

@@ -277,6 +277,13 @@ type ServiceProviderClusterStatus struct {
 	// +listMapKey=type
 	FailureAttributionConditions []metav1.Condition `json:"failureAttributionConditions,omitempty" patchStrategy:"merge" patchMergeKey:"type"`
 
+	// RouteTableJoinLastMissingTime is when a check last found the grant behind the
+	// RouteTableJoinMissing condition missing. LastTransitionTime alone can't tell
+	// repeated checks from a single one followed by a backend outage.
+	// Set and removed together with the condition.
+	// +optional
+	RouteTableJoinLastMissingTime *metav1.Time `json:"routeTableJoinLastMissingTime,omitempty"`
+
 	// ManagementClusterResourceID is the resource ID of the management cluster
 	// this HCP is placed on. Nil means placement has not been resolved yet.
 	// Once set, this field is immutable.
