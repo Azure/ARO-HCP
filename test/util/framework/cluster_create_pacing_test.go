@@ -371,6 +371,78 @@ func TestClusterCreatePacerDeadlineCrossedDuringLockAcquisition(t *testing.T) {
 	}
 }
 
+// TestClusterCreatePacerDeadlineCrossedDuringStateWrite pins the tail gap the
+// admission-read recheck leaves open: the pacing deadline is checked on the
+// timestamp an admission is recorded with, but the state file is published
+// after it — the write itself can straddle the bound. writeState rechecks the
+// deadline on the staged file and discards it, so the admission is not
+// persisted past the bound and the caller proceeds unpaced.
+func TestClusterCreatePacerDeadlineCrossedDuringStateWrite(t *testing.T) {
+	clock := newFakePacerClock()
+	pacer := newTestPacer(t, clusterCreatePacing{max: 1, window: time.Minute}, clock)
+	base := clock.Now()
+
+	// The clock jumps past the pacing deadline only while the staged state
+	// file exists — between the admission read and writeState's publish gate.
+	// Every earlier check (pace's loop check, lockState's, the admission read)
+	// runs before the temp file is created and still sees the base time, so
+	// the admission attempt is reached.
+	pacer.now = func() time.Time {
+		staged, err := filepath.Glob(filepath.Join(filepath.Dir(pacer.statePath), "cluster-create-pacing-*.tmp"))
+		if err != nil {
+			t.Errorf("globbing staged pacing state files from the fake clock: %v", err)
+			return base
+		}
+		if len(staged) > 0 {
+			return base.Add(maxClusterCreatePacingWait + time.Minute)
+		}
+		return base
+	}
+
+	if err := pacer.pace(t.Context(), logr.Discard(), "cluster-a"); err != nil {
+		t.Fatalf("pace = %v, want nil (fail open when the deadline crosses during the state write)", err)
+	}
+	if got := len(pacer.recordedStarts(t)); got != 0 {
+		t.Errorf("recorded %d starts, want 0 (an admission published past the pacing deadline must not be recorded)", got)
+	}
+	if staged, _ := filepath.Glob(filepath.Join(filepath.Dir(pacer.statePath), "cluster-create-pacing-*.tmp")); len(staged) > 0 {
+		t.Errorf("staged pacing state files left behind: %v", staged)
+	}
+}
+
+// TestClusterCreatePacerStateWriteCancelledBeforePublish covers writeState's
+// cancellation gate: a caller whose context dies before the staged file is
+// published must not consume a slot, and the previous state must be left in
+// place for the retry.
+func TestClusterCreatePacerStateWriteCancelledBeforePublish(t *testing.T) {
+	clock := newFakePacerClock()
+	pacer := newTestPacer(t, clusterCreatePacing{max: 1, window: time.Minute}, clock)
+
+	if err := pacer.pace(t.Context(), logr.Discard(), "cluster-a"); err != nil {
+		t.Fatalf("first pace unexpected error: %v", err)
+	}
+	previous, err := os.ReadFile(pacer.statePath)
+	if err != nil {
+		t.Fatalf("reading pacing state after the first pace: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := pacer.writeState(ctx, clock.Now().Add(maxClusterCreatePacingWait), clusterCreatePacingState{Starts: []string{clock.Now().UTC().Format(time.RFC3339Nano)}}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("writeState with a cancelled context = %v, want context.Canceled", err)
+	}
+	if staged, _ := filepath.Glob(filepath.Join(filepath.Dir(pacer.statePath), "cluster-create-pacing-*.tmp")); len(staged) > 0 {
+		t.Errorf("staged pacing state files left behind: %v", staged)
+	}
+	current, err := os.ReadFile(pacer.statePath)
+	if err != nil {
+		t.Fatalf("reading pacing state after the cancelled write: %v", err)
+	}
+	if string(current) != string(previous) {
+		t.Errorf("pacing state was replaced by a cancelled write:\n%s\nwant the previous state:\n%s", current, previous)
+	}
+}
+
 // TestClusterCreatePacerCallerExpiringPastTheBoundProceedsUnpaced checks the
 // consequence of capping the poll sleep by the remaining budget: a caller whose
 // context outlives the pacing bound — but not by a full poll interval — must

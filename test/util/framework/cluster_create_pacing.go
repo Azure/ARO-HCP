@@ -81,8 +81,9 @@ const (
 )
 
 // errPacingLockUnavailable reports that an admission did not complete within
-// the pacing deadline; pace fails open on it.
-var errPacingLockUnavailable = errors.New("cluster-creation pacing lock not acquired within the pacing wait bound")
+// the pacing deadline: the locks did not become available, or the deadline
+// crossed while they were held. pace fails open on it.
+var errPacingLockUnavailable = errors.New("cluster-creation pacing admission did not complete within the pacing wait bound")
 
 // clusterCreatePacing is a sliding-window limit on cluster-creation starts.
 type clusterCreatePacing struct {
@@ -410,7 +411,7 @@ func (p *clusterCreatePacer) tryRecordStart(ctx context.Context, deadline time.T
 		if !nextAdmission.IsZero() || len(recent) >= p.cfg.max {
 			next = now.Add(p.cfg.window / time.Duration(p.cfg.max)).UTC().Format(time.RFC3339Nano)
 		}
-		if err := p.writeState(clusterCreatePacingState{Starts: recent, NextAdmission: next}); err != nil {
+		if err := p.writeState(ctx, deadline, clusterCreatePacingState{Starts: recent, NextAdmission: next}); err != nil {
 			return 0, err
 		}
 		return 0, nil
@@ -449,7 +450,10 @@ func (p *clusterCreatePacer) readState() (clusterCreatePacingState, error) {
 	return state, nil
 }
 
-func (p *clusterCreatePacer) writeState(state clusterCreatePacingState) error {
+// writeState durably replaces the state file. Cancellation or the pacing
+// deadline expiring before the staged file is published discards it instead,
+// so an aborted caller or one past the fail-open bound consumes no slot.
+func (p *clusterCreatePacer) writeState(ctx context.Context, deadline time.Time, state clusterCreatePacingState) error {
 	updated, err := yaml.Marshal(state)
 	if err != nil {
 		return fmt.Errorf("failed to marshal cluster-creation pacing state: %w", err)
@@ -477,6 +481,17 @@ func (p *clusterCreatePacer) writeState(state clusterCreatePacingState) error {
 	if err := tmp.Close(); err != nil {
 		cleanupTemp()
 		return fmt.Errorf("failed to close temporary cluster-creation pacing state file: %w", err)
+	}
+	// The final gate, checked as late as the write allows: a cancelled caller
+	// must not publish a start, and a start must not be persisted past the
+	// bound. Discarding the staged file leaves the previous state in place.
+	if err := ctx.Err(); err != nil {
+		cleanupTemp()
+		return err
+	}
+	if p.now().After(deadline) {
+		cleanupTemp()
+		return errPacingLockUnavailable
 	}
 	if err := os.Rename(tmp.Name(), p.statePath); err != nil {
 		cleanupTemp()
