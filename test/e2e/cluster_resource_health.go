@@ -39,10 +39,13 @@ var _ = Describe("Customer", func() {
 	// Gating is therefore in two parts. StageAndProdOnly keeps the spec out of
 	// the integration suites, and the runtime guard at the top of the body stops
 	// it executing anywhere that is not production -- stage still selects it and
-	// reports it as skipped. A dedicated prod-only label was considered and
-	// rejected: a reusable label has to be honoured by every suite selector, and
-	// that is a lot of shared machinery to maintain for one spec. See
-	// test/AGENTS.md.
+	// reports it as skipped. RolloutExcluded keeps the spec in prod periodics
+	// (where it validates the reporting pipeline on a schedule) without blocking
+	// rollout gating jobs: Resource Health is an Azure-side dependency with an
+	// inherent 15-minute function-app cadence, so it cannot serve as a rollout
+	// signal. A dedicated prod-only label was considered and rejected: a
+	// reusable label has to be honoured by every suite selector, and that is a
+	// lot of shared machinery to maintain for one spec. See test/AGENTS.md.
 	//
 	// In a development environment the suite also overrides
 	// cloud.ResourceManager to point at the RP frontend directly
@@ -79,11 +82,14 @@ var _ = Describe("Customer", func() {
 				customerNodePoolName = "rh-workers"
 				nodePoolReplicas     = 1
 
-				// Availability status is populated asynchronously and is not
-				// expected to appear as soon as the nodes are ready; the delay can
-				// run to tens of minutes. Kept as a local literal because
-				// test/AGENTS.md reserves constants.go for durations shared by
-				// several specs.
+				// Availability status is populated asynchronously by an Azure
+				// function app that reads from Azure Monitor Workspace every
+				// 15 minutes and then posts to the Resource Health pipeline.
+				// In two production runs the signal appeared in 2 and 7 minutes
+				// respectively; 45 minutes gives three full function-app cycles
+				// as headroom for pipeline latency. Kept as a local literal
+				// because test/AGENTS.md reserves constants.go for durations
+				// shared by several specs.
 				resourceHealthAvailableTimeout = 45 * time.Minute
 				resourceHealthPollInterval     = time.Minute
 
