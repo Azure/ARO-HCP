@@ -335,8 +335,12 @@ spec:
   # look "insufficient".
   #
   # Grace for brand-new HCs: inventory must also have been present 1h ago
-  # (`offset 1h`), plus `for: 1h`, so BackupSchedule reconcile + kube-applier
-  # + scrape have time to deliver Schedule CRs.
+  # (`offset 1h`). Delivery grace is baked into the expr as a per-namespace
+  # `count_over_time(...[1h:1m]) >= 56` hold (same approach NeverSucceeded
+  # uses) so two HostedClusters cannot share one cluster-collapsed `for:`
+  # clock when one recovers as another starts missing schedules. `for: 5m`
+  # is only a flap guard. Threshold 56 = 60 steps in 1h minus the 5m flap
+  # guard + 1 (NeverSucceeded 716/574/1341 pattern).
   #
   # Paused Schedules still count as present (CR was delivered). Excluding
   # pause from freshness alerts is ARO-30332.
@@ -348,42 +352,80 @@ spec:
       expr: |
         count by (cluster) (
           (
-            group by (cluster, namespace) (
-              hostedClusterAPI_deletion_timestamp_seconds == 0
-            )
-            and on (cluster, namespace)
-            group by (cluster, namespace) (
-              (hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0
-            )
-          )
-          unless on (cluster, namespace)
-          (
             (
               group by (cluster, namespace) (
-                veleroSchedule_info{schedule=~".+-6-hourly"}
+                hostedClusterAPI_deletion_timestamp_seconds == 0
               )
               and on (cluster, namespace)
               group by (cluster, namespace) (
-                veleroSchedule_info{schedule=~".+-daily"}
-              )
-              and on (cluster, namespace)
-              group by (cluster, namespace) (
-                veleroSchedule_info{schedule=~".+-weekly"}
+                (hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0
               )
             )
-            or on (cluster, namespace)
-            group by (cluster, namespace) (
-              veleroSchedule_info{schedule=~".+-10min"}
+            unless on (cluster, namespace)
+            (
+              (
+                group by (cluster, namespace) (
+                  veleroSchedule_info{schedule=~".+-6-hourly"}
+                )
+                and on (cluster, namespace)
+                group by (cluster, namespace) (
+                  veleroSchedule_info{schedule=~".+-daily"}
+                )
+                and on (cluster, namespace)
+                group by (cluster, namespace) (
+                  veleroSchedule_info{schedule=~".+-weekly"}
+                )
+              )
+              or on (cluster, namespace)
+              group by (cluster, namespace) (
+                veleroSchedule_info{schedule=~".+-10min"}
+              )
             )
           )
+          and on (cluster, namespace)
+          (
+            count_over_time(
+              (
+                (
+                  group by (cluster, namespace) (
+                    hostedClusterAPI_deletion_timestamp_seconds == 0
+                  )
+                  and on (cluster, namespace)
+                  group by (cluster, namespace) (
+                    (hostedClusterAPI_deletion_timestamp_seconds offset 1h) == 0
+                  )
+                )
+                unless on (cluster, namespace)
+                (
+                  (
+                    group by (cluster, namespace) (
+                      veleroSchedule_info{schedule=~".+-6-hourly"}
+                    )
+                    and on (cluster, namespace)
+                    group by (cluster, namespace) (
+                      veleroSchedule_info{schedule=~".+-daily"}
+                    )
+                    and on (cluster, namespace)
+                    group by (cluster, namespace) (
+                      veleroSchedule_info{schedule=~".+-weekly"}
+                    )
+                  )
+                  or on (cluster, namespace)
+                  group by (cluster, namespace) (
+                    veleroSchedule_info{schedule=~".+-10min"}
+                  )
+                )
+              )[1h:1m]
+            ) >= 56
+          )
         ) > 0
-      for: 1h
+      for: 5m
       labels:
         severity: "3"
         slo: backup-availability
       annotations:
         summary: "at least one HostedCluster is missing a required backup schedule on {{ $labels.cluster }}"
-        description: "At least one non-deleting HostedCluster namespace on management cluster {{ $labels.cluster }} has been present for over 1h without either all three production Velero Schedules (6-hourly, daily, weekly) or a testing cadence (*-10min). Check BackupSchedule / kube-applier delivery and veleroSchedule_* KSM routing to the HCP workspace. One alert fires per management cluster - use kubectl get schedules -n velero and the HCP Backup SLO dashboard to identify which HostedCluster(s). Paused schedules still count as present; freshness-while-paused is ARO-30332."
+        description: "At least one non-deleting HostedCluster namespace on management cluster {{ $labels.cluster }} has been present for over 1h without either all three production Velero Schedules (6-hourly, daily, weekly) or a testing cadence (*-10min). The Velero / Backup SLO dashboards only show HostedClusters that already export schedule metrics - identify offenders in Explore with: group by (namespace) (hostedClusterAPI_deletion_timestamp_seconds{cluster=\"{{ $labels.cluster }}\"} == 0) unless on (namespace) ((group by (namespace) (veleroSchedule_info{cluster=\"{{ $labels.cluster }}\",schedule=~\".+-6-hourly\"}) and on (namespace) group by (namespace) (veleroSchedule_info{cluster=\"{{ $labels.cluster }}\",schedule=~\".+-daily\"}) and on (namespace) group by (namespace) (veleroSchedule_info{cluster=\"{{ $labels.cluster }}\",schedule=~\".+-weekly\"})) or on (namespace) group by (namespace) (veleroSchedule_info{cluster=\"{{ $labels.cluster }}\",schedule=~\".+-10min\"})). Also check BackupSchedule / kube-applier delivery and veleroSchedule_* KSM routing. One alert fires per management cluster. Paused schedules still count as present; freshness-while-paused is ARO-30332."
         runbook_url: "https://aka.ms/arohcp-runbook-backup"
         correlationId: "userJourneyBackupSchedulesInsufficient/{{ $labels.cluster }}"
   - name: arohcp_backup_slo_error_alerts
