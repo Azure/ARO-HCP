@@ -296,9 +296,10 @@ action for each group as JSON. The command reads GitHub with `GH_TOKEN` or
 It does not mutate PRs, branches, or repository files.
 
 Supported replacement ecosystems are Go, npm, GitHub Actions and digest-pinned
-base images in Dockerfiles/Containerfiles. Docker entries must name a complete
-`repository@sha256:<64 lowercase hex>` target and may only change `FROM` digest
-pins. Other container-image updates are not supported.
+base images in Dockerfiles/Containerfiles. Docker replacements change only the
+`FROM` digests requested by the selected PRs. The image reference is
+`repository@sha256:<digest>`; pass only the 64 lowercase hex characters to
+`select-group --target`, without the repository or `sha256:` prefix.
 
 ### dependabot native select-group
 

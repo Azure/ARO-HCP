@@ -79,16 +79,14 @@ func nativeValidateCoverageIntent(intent map[string]any) error {
 			return nativeReject("invalid Actions coverage target")
 		}
 	case "docker":
-		if targetPresent && intent["target"] == nil {
-			return nativeReject("removed Docker base image is not a digest upgrade")
-		}
-		if !nativeDockerRef.MatchString("example.test/base@sha256:"+target) {
-			return nativeReject("invalid Docker coverage target")
+		old, _ := intent["old"].(string)
+		if !nativeDockerRef.MatchString(pkg+"@sha256:"+old) || !nativeDockerRef.MatchString(pkg+"@sha256:"+target) {
+			return nativeReject("invalid Docker digest transition")
 		}
 	default:
 		return nativeReject("unsupported coverage ecosystem")
 	}
-	if ecosystem != "actions" && !(ecosystem == "docker" && targetPresent) && intent["key"] == nil {
+	if ecosystem != "actions" && intent["key"] == nil {
 		return nativeReject("missing dependency occurrence key")
 	}
 	if raw, exists := intent["lock_manifests"]; exists {

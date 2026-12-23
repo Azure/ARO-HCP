@@ -101,6 +101,58 @@ func TestNativeTreeCoverageModesAndProtectedPaths(t *testing.T) {
 	}
 }
 
+// TestNativeDockerSourceTransitions checks the exact digest changes that a replacement can publish.
+func TestNativeDockerSourceTransitions(t *testing.T) {
+	const filename = "Dockerfile"
+	const image = "mcr.microsoft.com/azure-cli@sha256:"
+	a, b, c := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	build := "FROM --platform=$BUILDPLATFORM \\\n  " + image
+	runtime := "\nFROM " + image
+	stage := func(buildPin, runtimePin string) string {
+		return build + buildPin + " AS build" + runtime + runtimePin + " AS runtime\n"
+	}
+	before := stage(a, a)
+	after := stage(b, a)
+	intents, err := nativeDockerChanges(filename, before, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := map[string]any{"ecosystem": "docker", "family": "mcr.microsoft.com/azure-cli", "sources": []any{map[string]any{"intents": intents}}}
+
+	for _, tc := range []struct {
+		name, base, candidate, wantError string
+	}{
+		{name: "exact digest", base: before, candidate: after},
+		{name: "unrelated comment on main", base: "# note\n" + before, candidate: "# note\n" + after},
+		{name: "independent refresh on main", base: stage(c, a), candidate: after, wantError: "does not match a source transition"},
+		{name: "extra digest for the same image", base: before, candidate: stage(b, b), wantError: "does not match a source transition"},
+		{name: "non-FROM digest in a heredoc", base: before + "RUN <<EOF\nFROM " + image + a + "\nEOF\n", candidate: after + "RUN <<EOF\nFROM " + image + b + "\nEOF\n", wantError: "changed outside FROM"},
+		{name: "trailing newline changed", base: before, candidate: strings.TrimSuffix(after, "\n"), wantError: "changed outside FROM"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			nativeRequestGit(t, root, "init", "-q")
+			candidateFixtureWrite(t, root, filename, tc.base)
+			nativeRequestGit(t, root, "add", filename)
+			nativeRequestGit(t, root, "commit", "-qm", "base")
+			base := nativeRequestGit(t, root, "rev-parse", "HEAD")
+			candidateFixtureWrite(t, root, filename, tc.candidate)
+			nativeRequestGit(t, root, "add", filename)
+			tree := nativeRequestGit(t, root, "write-tree")
+			err := NativeValidateTree(t.Context(), nil, root, base, tree, []string{filename}, group, true)
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("validation error = %v, want %q", err, tc.wantError)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 // TestNativeActionCoverageOfficialSourceAndCompiledPins checks tag-backed source and compiled coverage.
 func TestNativeActionCoverageOfficialSourceAndCompiledPins(t *testing.T) {
 	sha := strings.Repeat("a", 40)

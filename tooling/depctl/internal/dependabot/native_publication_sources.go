@@ -196,9 +196,6 @@ func (p *NativePublisher) nativePublicationSourceIntent(ctx context.Context, sna
 			}
 			return nil, fmt.Errorf("derive source changes for %s: %w", filename, err)
 		}
-		if nativeEcosystem(filename) == "docker" && !nativePublicationDockerIntent(changes) {
-			return nil, nativeReject("unsupported/protected native source path: " + filename)
-		}
 		intents = append(intents, changes...)
 	}
 	if len(intents) == 0 {

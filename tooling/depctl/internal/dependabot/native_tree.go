@@ -89,8 +89,15 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 	if !reflect.DeepEqual(actualPaths, expected) {
 		return nativeReject("patch path list does not match resulting tree")
 	}
-	reader := func(filename string) (string, error) { return git("show", tree+":"+filename) }
-	baseReader := func(filename string) (string, error) { return git("show", base+":"+filename) }
+	readBlob := func(ref, filename string) (string, error) {
+		if ecosystem == "docker" {
+			value, err := repo.NativeGit(ctx, nil, "", "show", ref+":"+filename)
+			return string(value), err
+		}
+		return git("show", ref+":"+filename)
+	}
+	reader := func(filename string) (string, error) { return readBlob(tree, filename) }
+	baseReader := func(filename string) (string, error) { return readBlob(base, filename) }
 	manifests := []map[string]any{}
 	var tidyModules map[string]bool
 	typeSpec := ecosystem == "npm" && family == "typespec"
@@ -228,6 +235,11 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 				}
 			}
 			manifests = append(manifests, entries...)
+		}
+	}
+	if ecosystem == "docker" {
+		if err := nativeVerifyDockerChanges(manifests, group["sources"].([]any)); err != nil {
+			return err
 		}
 	}
 	found := false

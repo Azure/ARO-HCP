@@ -15,115 +15,128 @@
 package dependabot
 
 import (
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/moby/buildkit/frontend/dockerfile/parser"
 )
 
-// NativeDockerVersions records only digest-pinned image bases from FROM instructions.
+// NativeDockerVersions records digest-pinned base images by stage.
 func nativeDockerVersions(filename, text string) (nativeVersionSet, error) {
-	result := nativeVersionSet{}
-	for index, raw := range nativeLines(text) {
-		line := strings.TrimSpace(strings.SplitN(raw, "#", 2)[0])
-		fields := strings.Fields(line)
-		if len(fields) < 2 || !strings.EqualFold(fields[0], "FROM") {
+	versions, _, err := nativeParseDocker(filename, text, false)
+	return versions, err
+}
+
+// NativeParseDocker finds actual FROM instructions and optionally masks their digest bytes.
+func nativeParseDocker(filename, text string, mask bool) (nativeVersionSet, string, error) {
+	parsed, err := parser.Parse(strings.NewReader(text))
+	if err != nil {
+		return nil, "", nativeReject("cannot parse Dockerfile " + filename + ": " + err.Error())
+	}
+	var lines []string
+	if mask {
+		lines = strings.SplitAfter(text, "\n")
+	}
+	versions := nativeVersionSet{}
+	ordinal := 0
+	for _, node := range parsed.AST.Children {
+		if !strings.EqualFold(node.Value, "FROM") {
 			continue
 		}
-		image := ""
-		for _, field := range fields[1:] {
-			if strings.HasPrefix(field, "--") {
-				continue
-			}
-			image = field
-			break
+		stage := strconv.Itoa(ordinal)
+		ordinal++
+		if node.Next == nil {
+			continue
 		}
+		image := node.Next.Value
 		ref := nativeDockerRef.FindStringSubmatch(image)
 		if ref == nil {
 			continue
 		}
-		key := []string{filename, strconv.Itoa(index), ref[1]}
-		result[nativeKey(key)] = nativeVersion{Key: key, Package: ref[1], Version: ref[2], Direct: true}
+		if as := node.Next.Next; as != nil && strings.EqualFold(as.Value, "AS") && as.Next != nil {
+			stage = "as:" + strings.ToLower(as.Next.Value)
+		}
+		key := []string{filename, stage, ref[1]}
+		id := nativeKey(key)
+		if _, exists := versions[id]; exists {
+			return nil, "", nativeReject("duplicate Docker base image stage: " + stage)
+		}
+		versions[id] = nativeVersion{Key: key, Package: ref[1], Version: ref[2], Direct: true}
+		if mask {
+			nativeMaskDockerDigest(lines[node.StartLine-1:node.EndLine], image, ref[1])
+		}
 	}
-	return result, nil
+	return versions, strings.Join(lines, ""), nil
 }
 
-// NativeDockerMask replaces digest pins with a fixed placeholder, preserving every other byte.
-func nativeDockerMask(text string) string {
-	const placeholder = "sha256:<digest>"
-	lines := strings.Split(text, "\n")
-	for index, raw := range lines {
-		fields := strings.Fields(strings.SplitN(raw, "#", 2)[0])
-		if len(fields) < 2 || !strings.EqualFold(fields[0], "FROM") {
+// NativeMaskDockerDigest masks a literal image token in a parsed FROM, never in comments.
+func nativeMaskDockerDigest(lines []string, image, name string) {
+	for i, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
 		}
-		image := ""
-		for _, field := range fields[1:] {
-			if strings.HasPrefix(field, "--") {
-				continue
+		for field := range strings.FieldsSeq(line) {
+			if field == image && strings.Count(line, image) == 1 {
+				lines[i] = strings.Replace(line, image, name+"@sha256:<digest>", 1)
+				return
 			}
-			image = field
-			break
-		}
-		if ref := nativeDockerRef.FindStringSubmatch(image); ref != nil {
-			lines[index] = strings.Replace(raw, ref[1]+"@sha256:"+ref[2], ref[1]+"@"+placeholder, 1)
 		}
 	}
-	return strings.Join(lines, "\n")
 }
 
-// NativeDockerChanges validates FROM digest edits and records image transitions.
+// NativeDockerChanges records digest transitions and rejects every other Dockerfile edit.
 func nativeDockerChanges(filename, before, after string) ([]map[string]any, error) {
-	old, err := nativeDockerVersions(filename, before)
+	old, maskedBefore, err := nativeParseDocker(filename, before, true)
 	if err != nil {
 		return nil, err
 	}
-	current, err := nativeDockerVersions(filename, after)
+	current, maskedAfter, err := nativeParseDocker(filename, after, true)
 	if err != nil {
 		return nil, err
 	}
-	keys := map[string]bool{}
-	for key := range old {
-		keys[key] = true
+	if maskedBefore != maskedAfter || len(old) != len(current) {
+		return nil, nativeReject("Dockerfile changed outside FROM digest updates")
 	}
-	for key := range current {
-		keys[key] = true
-	}
-	ordered := []string{}
-	for key := range keys {
-		left, leftOK := old[key]
-		right, rightOK := current[key]
-		if leftOK != rightOK || left.Version != right.Version {
-			ordered = append(ordered, key)
+	var changed []string
+	for key, left := range old {
+		right, ok := current[key]
+		if !ok {
+			return nil, nativeReject("Docker base image stage changed")
+		}
+		if left.Version != right.Version {
+			changed = append(changed, key)
 		}
 	}
-	sort.Strings(ordered)
-	result := []map[string]any{}
-	for _, key := range ordered {
-		left, leftOK := old[key]
-		right, rightOK := current[key]
-		if !leftOK || !rightOK {
-			return nil, nativeReject("added/removed Docker base image is not a digest upgrade")
-		}
-		if left.Package != right.Package {
-			return nil, nativeReject("Docker base image package changed in a digest upgrade")
-		}
+	slices.Sort(changed)
+	var result []map[string]any
+	for _, key := range changed {
+		left, right := old[key], current[key]
 		result = append(result, map[string]any{"ecosystem": "docker", "package": left.Package, "old": left.Version, "target": right.Version, "manifest": filename, "direct": true, "key": left.Key})
 	}
 	if len(result) == 0 {
 		return nil, nativeReject("no Docker base image digest upgrade")
 	}
-	if nativeDockerMask(before) != nativeDockerMask(after) {
-		return nil, nativeReject("Dockerfile changed outside FROM digest updates")
-	}
 	return result, nil
 }
 
-// NativePublicationDockerIntent identifies Docker edits that stay inside supported digest scope.
-func nativePublicationDockerIntent(changes []map[string]any) bool {
-	for _, change := range changes {
-		if change["ecosystem"] != "docker" {
-			return false
+// NativeVerifyDockerChanges allows only exact stage transitions requested by selected source PRs.
+func nativeVerifyDockerChanges(changes []map[string]any, sources []any) error {
+	type transition struct{ stage, old, target string }
+	allowed := map[transition]bool{}
+	for _, raw := range sources {
+		intents, err := nativeRowsValue(raw.(map[string]any)["intents"])
+		if err != nil {
+			return err
+		}
+		for _, intent := range intents {
+			allowed[transition{nativeKey(intent["key"]), intent["old"].(string), intent["target"].(string)}] = true
 		}
 	}
-	return len(changes) != 0
+	for _, change := range changes {
+		if !allowed[transition{nativeKey(change["key"]), change["old"].(string), change["target"].(string)}] {
+			return nativeReject("Docker digest change does not match a source transition: " + change["manifest"].(string))
+		}
+	}
+	return nil
 }
