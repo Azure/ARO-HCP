@@ -1,6 +1,6 @@
 module github.com/Azure/ARO-HCP/internal
 
-go 1.26.10
+go 1.27.4
 
 require (
 	dario.cat/mergo v1.0.1

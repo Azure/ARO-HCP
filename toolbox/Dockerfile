@@ -4,7 +4,7 @@ ARG PLATFORM
 # The kubectl entry point is toolbox/main.go (a copy of upstream's
 # k8s.io/kubernetes/cmd/kubectl/kubectl.go), compiled from this repository's
 # vendored k8s.io/kubectl — no prebuilt upstream binary, no network fetch.
-FROM --platform=${PLATFORM} mcr.microsoft.com/oss/go/microsoft/golang:1.26-azurelinux3.0 AS builder
+FROM --platform=${PLATFORM} mcr.microsoft.com/oss/go/microsoft/golang:1.27-azurelinux3.0 AS builder
 ENV GOTOOLCHAIN=local GOWORK=/app/go.work GOFLAGS=-mod=vendor GOPROXY=off
 WORKDIR /app
 COPY . .

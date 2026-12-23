@@ -1,6 +1,6 @@
 module github.com/Azure/ARO-HCP/tooling/templatize
 
-go 1.26.10
+go 1.27.4
 
 require (
 	github.com/Azure/ARO-HCP/tooling/cleanup-sweeper v0.0.0-20260409032928-501433c68f7d
