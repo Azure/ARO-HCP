@@ -7,8 +7,8 @@ require (
 	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0
 	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/msi/armmsi v1.3.0
 	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/postgresql/armpostgresqlflexibleservers/v4 v4.1.0
-	github.com/lib/pq v1.10.9
-	k8s.io/apimachinery v0.37.1
+	github.com/lib/pq v1.12.3
+	k8s.io/apimachinery v0.37.2
 )
 
 require (
