@@ -45,12 +45,14 @@ func TestSubscriptionDeepCopyAdditionalProperties(t *testing.T) {
 			}
 
 			copied := subscription.DeepCopy()
-			if len(copied.Properties.AdditionalProperties) > 0 {
-				copied.Properties.AdditionalProperties[0] = 'X'
-			}
+			copied.Properties.AdditionalProperties = json.RawMessage(`{"nested":[{"value":"modified"}]}`)
 
-			if got := string(subscription.Properties.AdditionalProperties); got != tt.want {
+			got := string(subscription.Properties.AdditionalProperties)
+			if got != tt.want {
 				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+			if string(copied.Properties.AdditionalProperties) == got {
+				t.Fatalf("copied AdditionalProperties matches original %q", got)
 			}
 		})
 	}
