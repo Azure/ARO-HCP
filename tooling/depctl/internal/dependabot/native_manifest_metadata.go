@@ -20,7 +20,7 @@ import "github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 func nativeValidateTreeMetadata(group map[string]any) error {
 	ecosystem, _ := group["ecosystem"].(string)
 	family, _ := group["family"].(string)
-	if family == "" || ecosystem != "go" && ecosystem != "npm" && ecosystem != "actions" {
+	if family == "" || ecosystem != "go" && ecosystem != "npm" && ecosystem != "actions" && ecosystem != "docker" {
 		return nativeReject("missing or unsupported upgrade family")
 	}
 	sources, ok := group["sources"].([]any)
@@ -78,10 +78,17 @@ func nativeValidateCoverageIntent(intent map[string]any) error {
 		if !nativeSHA.MatchString(target) {
 			return nativeReject("invalid Actions coverage target")
 		}
+	case "docker":
+		if targetPresent && intent["target"] == nil {
+			return nativeReject("removed Docker base image is not a digest upgrade")
+		}
+		if !nativeDockerRef.MatchString("example.test/base@sha256:"+target) {
+			return nativeReject("invalid Docker coverage target")
+		}
 	default:
 		return nativeReject("unsupported coverage ecosystem")
 	}
-	if ecosystem != "actions" && intent["key"] == nil {
+	if ecosystem != "actions" && !(ecosystem == "docker" && targetPresent) && intent["key"] == nil {
 		return nativeReject("missing dependency occurrence key")
 	}
 	if raw, exists := intent["lock_manifests"]; exists {

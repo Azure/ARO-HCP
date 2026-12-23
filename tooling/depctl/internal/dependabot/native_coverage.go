@@ -16,6 +16,7 @@ package dependabot
 
 import (
 	"context"
+	"fmt"
 	"path"
 	"regexp"
 	"strconv"
@@ -154,6 +155,9 @@ func NativeVerifyCoverage(ctx context.Context, read NativeReadFunc, intents []ma
 			version = actual.Version
 		}
 		covered := nativeVersionCovers(version, item["target"])
+		if item["ecosystem"] == "docker" {
+			covered = fmt.Sprint(version) == fmt.Sprint(item["target"])
+		}
 		if item["ecosystem"] == "npm" {
 			covered = nativeNPMCovers(version, item["target"], path.Base(filename) != "package.json")
 		}

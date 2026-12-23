@@ -485,7 +485,16 @@ func (v *nativeCandidate) plan(ctx context.Context, base string, group map[strin
 		}
 		// Prow runs workspace tests, lint and verification on the replacement PR.
 		plan = append(plan, nativeCandidateCommand{name: "go-verify-vendor", argv: []string{"make", "verify-vendor"}, directory: "."})
+	case "docker":
+		for _, name := range manifests {
+			if nativeEcosystem(name) != "docker" {
+				return nil, fmt.Errorf("unsupported Docker source manifest: %s", name)
+			}
+		}
 	default:
+		if group["ecosystem"] != "actions" {
+			return nil, errors.New("unsupported native ecosystem")
+		}
 		if compiler == "" {
 			return nil, errors.New("actions validation requires --compiler PATH to the repository-pinned compiler")
 		}

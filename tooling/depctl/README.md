@@ -295,6 +295,11 @@ action for each group as JSON. The command reads GitHub with `GH_TOKEN` or
 `GITHUB_TOKEN`; `CI_TOKEN` optionally supplies separate check and status reads.
 It does not mutate PRs, branches, or repository files.
 
+Supported replacement ecosystems are Go, npm, GitHub Actions and digest-pinned
+base images in Dockerfiles/Containerfiles. Docker entries must name a complete
+`repository@sha256:<64 lowercase hex>` target and may only change `FROM` digest
+pins. Other container-image updates are not supported.
+
 ### dependabot native select-group
 
 ```bash

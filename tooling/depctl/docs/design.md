@@ -24,7 +24,7 @@ package managers or generators with text substitutions.
 ## Model
 
 A **profile** selects policy. This build implements `tools`; security, native
-Dependabot, compiler and image profiles exist only as preserved constants and
+Dependabot and compiler profiles exist only as preserved constants and
 decisions.
 
 A **family** is one upstream dependency: a Go module path or an upstream
@@ -172,5 +172,5 @@ supported as unrelated, or not yet known.
 Publication, hold release, retest, compiler refresh, scheduling and shared
 coordination are not implemented; their prerequisites are recorded as decisions
 in [contract.md](contract.md). The security, native Dependabot, compiler and
-image profiles are preserved in the contract but not ported. Repair is modelled
+image replacement is limited to exact-pin Dockerfile/Containerfile base-image digest updates. Repair is modelled
 as a phase that reports `repair-required`; no model provider is selected.

@@ -205,7 +205,7 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 					return nativeReject("malformed generated SDK checksum metadata")
 				}
 			}
-		} else if name == "go.mod" || name == "package.json" || nativeLockPath(filename) || ecosystem == "actions" {
+		} else if name == "go.mod" || name == "package.json" || nativeLockPath(filename) || ecosystem == "actions" || ecosystem == "docker" {
 			before, err := baseReader(filename)
 			if err != nil {
 				return err
@@ -223,7 +223,7 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 				if ecosystem == "go" && belongs && (item["target"] == nil || item["old"] != nil && !nativeVersionCovers(item["target"], item["old"])) {
 					return nativeReject("Go replacement downgrades/removes a preserved current-base family requirement")
 				}
-				if (ecosystem == "actions" || ecosystem == "npm") && !nativeLockPath(filename) && !belongs {
+				if (ecosystem == "actions" || ecosystem == "npm" || ecosystem == "docker") && !nativeLockPath(filename) && !belongs {
 					return nativeReject("replacement changes an unrelated dependency family")
 				}
 			}

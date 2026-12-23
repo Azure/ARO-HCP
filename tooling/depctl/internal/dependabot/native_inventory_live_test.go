@@ -283,6 +283,8 @@ func TestNativeInventoryClassifiesLifecycle(t *testing.T) {
 		}},
 		{name: "disjoint Dockerfile", action: "prepare_replacement", setup: func(f *nativeInventoryTestFixture) {
 			f.addPull(2, nativePublicationBot, "dependabot/docker", "native docker", "", "backend/Dockerfile", false)
+			f.set("contents/backend/Dockerfile?ref="+nativeInventoryTestSHA(0), nativePublicationFixtureBlob("FROM example.invalid/base@sha256:"+strings.Repeat("a", 64)+"\n"))
+			f.set("contents/backend/Dockerfile?ref="+nativeInventoryTestSHA(2), nativePublicationFixtureBlob("FROM example.invalid/base@sha256:"+strings.Repeat("b", 64)+"\n"))
 		}},
 		{name: "title is not disjointness evidence", action: "blocked", reason: "PR #2: unsupported/protected native source path: api/Makefile", setup: func(f *nativeInventoryTestFixture) {
 			f.addPull(2, nativePublicationBot, "dependabot/docker", "chore(deps): bump Docker base image", "", "api/Makefile", false)
