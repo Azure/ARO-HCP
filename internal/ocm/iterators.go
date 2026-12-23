@@ -144,7 +144,6 @@ func (iter *simpleListIterator[T]) GetError() error {
 }
 
 type clusterListIterator struct {
-	conn    *sdk.Connection
 	request *arohcpv1alpha1.ClustersListRequest
 	err     error
 }
@@ -189,12 +188,6 @@ func (iter *clusterListIterator) Items(ctx context.Context) iter.Seq[*arohcpv1al
 				//     ClusterList.Slice() may be less efficient but
 				//     is easier to work with.
 				for _, item := range items.Slice() {
-					item, err = resolveClusterLinks(ctx, iter.conn, item)
-					if err != nil {
-						iter.err = err
-						return
-					}
-
 					if !yield(item) {
 						return
 					}
