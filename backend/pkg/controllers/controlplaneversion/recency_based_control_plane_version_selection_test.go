@@ -17,11 +17,14 @@ package controlplaneversion
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/Azure/ARO-HCP/internal/utils"
 )
 
 func makeNode(version string) node {
@@ -43,6 +46,7 @@ func TestSelectControlPlaneVersionInstall(t *testing.T) {
 		offset          uint
 		expectedVersion string
 		expectedError   string
+		sentinel        error
 	}{
 		{
 			name: "returns highest version with offset 0",
@@ -68,23 +72,32 @@ func TestSelectControlPlaneVersionInstall(t *testing.T) {
 			expectedVersion: "4.20.2",
 		},
 		{
-			name: "excessive offset",
+			name:     "excessive offset",
+			sentinel: ErrInsufficientReleasesForOffset,
 			graph: graph{
 				Nodes: []node{
 					makeNode("4.20.1"),
 				},
 			},
 			offset:        1,
-			expectedError: "1 releases found in https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20, which is not enough for the requested 1 offset",
+			expectedError: "1 releases found in https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20: insufficient releases for requested offset (offset 1)",
 		},
 		{
 			name:          "empty graph",
+			sentinel:      ErrNoReleasesInChannel,
+			expectedError: "no releases found in https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20",
+		},
+		{
+			name:          "empty graph with a nonzero offset still reports no releases",
+			offset:        1,
+			sentinel:      ErrNoReleasesInChannel,
 			expectedError: "no releases found in https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20",
 		},
 		{
 			// The channel graph lists prior-minor nodes; the offset must not spill
 			// into them once the channel minor is exhausted.
-			name: "offset does not spill into an older minor",
+			name:     "offset does not spill into an older minor",
+			sentinel: ErrInsufficientReleasesForOffset,
 			graph: graph{
 				Nodes: []node{
 					makeNode("4.20.1"),
@@ -93,12 +106,13 @@ func TestSelectControlPlaneVersionInstall(t *testing.T) {
 				},
 			},
 			offset:        1,
-			expectedError: "1 releases found in https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20, which is not enough for the requested 1 offset",
+			expectedError: "1 releases found in https://api.openshift.com/api/upgrades_info/graph?arch=multi&channel=fast-4.20: insufficient releases for requested offset (offset 1)",
 		},
 		{
 			// A graph with no node in the channel's own minor yields no releases,
 			// rather than returning a version from an older minor.
-			name: "no releases in the channel minor",
+			name:     "no releases in the channel minor",
+			sentinel: ErrNoReleasesInChannel,
 			graph: graph{
 				Nodes: []node{
 					makeNode("4.19.9"),
@@ -118,12 +132,11 @@ func TestSelectControlPlaneVersionInstall(t *testing.T) {
 			}
 
 			version, err := SelectControlPlaneVersion(context.Background(), roundTripper, nil, "fast-4.20", tt.offset)
-			if len(tt.expectedError) == 0 && err != nil {
-				t.Error(err)
-			} else if len(tt.expectedError) > 0 && err == nil {
-				t.Errorf("expected error %q, but got %v", tt.expectedError, err)
-			} else if err != nil && err.Error() != tt.expectedError {
-				t.Errorf("expected error %q, but got %q", tt.expectedError, err)
+			if !errors.Is(err, tt.sentinel) {
+				t.Errorf("expected sentinel %v, got %v", tt.sentinel, err)
+			}
+			if got := utils.ErrorMessageWithoutLineTracking(err); got != tt.expectedError {
+				t.Errorf("expected error %q, but got %q", tt.expectedError, got)
 			}
 			if len(tt.expectedVersion) == 0 && version != nil {
 				t.Errorf("expected nil version, got %v", version)
