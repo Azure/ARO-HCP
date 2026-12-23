@@ -262,12 +262,20 @@ type ServiceProviderClusterStatus struct {
 	// The Condition LastTransitionTime is used to track the last time the validation transitioned from one status to another.
 	Validations []metav1.Condition `json:"validations,omitempty"`
 
-	// MissingRouteTableJoin records how long the current operation has been blocked
-	// on one missing customer grant. The matching Validations condition covers every
-	// permission, so its LastTransitionTime can't show that. Losing this field makes
-	// the failure unattributed, never wrongly attributed.
+	// FailureAttributionConditions are internal evidence for who caused an operation
+	// failure. Unlike Validations, they never block or fail an operation. Losing one
+	// leaves the failure unattributed. Known types:
+	//   - "RouteTableJoinMissing": True while consecutive checks find the cloud
+	//     controller manager identity without the join grant on the subnet's route
+	//     table, and removed otherwise. The matching Validations condition covers every
+	//     permission, so its LastTransitionTime can't show how long this one was missing.
 	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
-	MissingRouteTableJoin *MissingRouteTableJoin `json:"missingRouteTableJoin,omitempty"`
+	// +optional
+	// +patchMergeKey=type
+	// +patchStrategy=merge
+	// +listType=map
+	// +listMapKey=type
+	FailureAttributionConditions []metav1.Condition `json:"failureAttributionConditions,omitempty" patchStrategy:"merge" patchMergeKey:"type"`
 
 	// ManagementClusterResourceID is the resource ID of the management cluster
 	// this HCP is placed on. Nil means placement has not been resolved yet.
@@ -518,43 +526,11 @@ type DataplaneOIDCFederationIdentityInstance struct {
 	TenantID string `json:"tenantID,omitempty"`
 }
 
-// MissingRouteTableJoin is a run of consecutive permission checks that all found the
-// cloud controller manager identity without the join grant on the subnet's route table.
-type MissingRouteTableJoin struct {
-	// OperationID is the operation that was active during the checks.
-	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
-	OperationID string `json:"operationId"`
-	// TenantID is the subscription tenant the checks ran against.
-	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
-	TenantID string `json:"tenantId"`
-	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
-	IdentityResourceID *azcorearm.ResourceID `json:"identityResourceId"`
-	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
-	SubnetResourceID *azcorearm.ResourceID `json:"subnetResourceId"`
-	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
-	RouteTableResourceID *azcorearm.ResourceID `json:"routeTableResourceId"`
-	// SoleMissingPermission is false when the latest check also found another
-	// missing permission.
-	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
-	SoleMissingPermission bool `json:"soleMissingPermission,omitempty"`
-	// FirstObservedTime is when the run started.
-	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
-	FirstObservedTime metav1.Time `json:"firstObservedTime"`
-	// LastObservedTime is the latest check in the run.
-	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
-	LastObservedTime metav1.Time `json:"lastObservedTime"`
-}
-
 // ServiceProviderClusterPlacementStatus holds placement-specific status for a
 // ServiceProviderCluster. It is kept off the top-level Status.Conditions per the
 // minimalism guidance there ("conditions at other levels can be specified within
 // ServiceProviderClusterStatus too").
 type ServiceProviderClusterPlacementStatus struct {
-	// ObservedOperationID identifies the attempt that observed CapacityAvailable=False.
-	// The condition can stay False across retries without a new transition time.
-	// Written by: PlacementController
-	ObservedOperationID string `json:"observedOperationId,omitempty"`
-
 	// Conditions holds placement conditions. Known types:
 	//   - "CapacityAvailable": True when suitable placement capacity was found;
 	//     False when no usable capacity exists; Unknown when required observations or

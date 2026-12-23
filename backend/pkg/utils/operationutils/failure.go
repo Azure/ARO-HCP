@@ -15,6 +15,8 @@
 package operationutils
 
 import (
+	"time"
+
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -80,12 +82,11 @@ func mergedFailureCause(states []*OperationState) FailureCause {
 	return cause
 }
 
-// CapacityShortageConfirmed reports whether placement found no capacity during
-// this operation, ignoring a shortage left over from an earlier attempt.
-func CapacityShortageConfirmed(serviceProviderCluster *coreapi.ServiceProviderCluster, operation *coreapi.Operation) bool {
+// CapacityShortageConfirmed reports whether the cluster is unplaced because
+// placement found no capacity.
+func CapacityShortageConfirmed(serviceProviderCluster *coreapi.ServiceProviderCluster) bool {
 	placement := serviceProviderCluster.Status.Placement
-	if serviceProviderCluster.Spec.ManagementClusterResourceID != nil || placement == nil || operation.OperationID == nil ||
-		placement.ObservedOperationID == "" || placement.ObservedOperationID != operation.OperationID.Name {
+	if serviceProviderCluster.Spec.ManagementClusterResourceID != nil || placement == nil {
 		return false
 	}
 	condition := meta.FindStatusCondition(placement.Conditions, coreapi.CapacityAvailableConditionType)
@@ -113,4 +114,14 @@ func OnlyPermissionsBlocking(serviceProviderCluster *coreapi.ServiceProviderClus
 		blocked = true
 	}
 	return blocked
+}
+
+// routeTableJoinMissingThroughout reports whether the join grant is the only missing
+// permission and has been missing for the whole grace period. A cluster has a single
+// create, so the condition can't be left over from an earlier one.
+func routeTableJoinMissingThroughout(serviceProviderCluster *coreapi.ServiceProviderCluster, now time.Time) bool {
+	condition := meta.FindStatusCondition(serviceProviderCluster.Status.FailureAttributionConditions, coreapi.RouteTableJoinMissingConditionType)
+	return condition != nil && condition.Status == metav1.ConditionTrue &&
+		condition.Reason == coreapi.RouteTableJoinMissingReasonOnlyMissingPermission &&
+		!condition.LastTransitionTime.IsZero() && now.Sub(condition.LastTransitionTime.Time) >= ClusterValidationFailureTimeout
 }

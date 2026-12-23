@@ -298,7 +298,7 @@ func (c *clusterCreatePlacementCheck) CalculateOperationStatus(ctx context.Conte
 			operationError.Code = coreapi.CloudErrorCodeCapacityHeavyUse
 			// Placement diagnostics contain internal information; do not expose them.
 			operationError.Message = "ARO HCP is currently experiencing capacity constraints. Try again later."
-			if operationbase.CapacityShortageConfirmed(serviceProviderCluster, operation) {
+			if operationbase.CapacityShortageConfirmed(serviceProviderCluster) {
 				cause = operationbase.FailurePlacementCapacity
 			}
 		}

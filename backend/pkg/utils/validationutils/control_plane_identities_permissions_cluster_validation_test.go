@@ -18,13 +18,11 @@ import (
 	"context"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
-	clocktesting "k8s.io/utils/clock/testing"
 	"k8s.io/utils/ptr"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -1470,7 +1468,6 @@ func TestValidate(t *testing.T) {
 				mockCheckAccessBuilder,
 				mockTokenBuilder,
 				testCheckAccessScope,
-				clocktesting.NewFakePassiveClock(time.Now()),
 				false,
 			)
 

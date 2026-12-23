@@ -18,12 +18,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
-	"slices"
-	"strings"
-	"time"
-
-	utilsclock "k8s.io/utils/clock"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
@@ -56,9 +50,8 @@ type ControlPlaneIdentitiesPermissionsClusterValidation struct {
 	// checkAccessV2Scope is the OAuth scope (typically a "<resource>/.default" App ID URI. public, gov, and China clouds
 	// each use a different App ID URI respectively) passed to MI Dataplane when minting an access token for each control plane operator identity.
 	checkAccessV2Scope string
-	clock              utilsclock.PassiveClock
-	// recordMissingRouteTableJoin stores the evidence used to attribute create failures.
-	recordMissingRouteTableJoin bool
+	// recordRouteTableJoin stores the evidence used to attribute create failures.
+	recordRouteTableJoin bool
 }
 
 func NewControlPlaneIdentitiesPermissionsClusterValidation(
@@ -68,8 +61,7 @@ func NewControlPlaneIdentitiesPermissionsClusterValidation(
 	checkAccessV2ClientBuilder azureclient.CheckAccessV2ClientBuilder,
 	miDataplaneBasedAccessTokenRetrieverBuilder azureclient.MIDataplaneBasedIdentityAccessTokenRetrieverBuilder,
 	checkAccessV2Scope string,
-	clock utilsclock.PassiveClock,
-	recordMissingRouteTableJoin bool,
+	recordRouteTableJoin bool,
 ) *ControlPlaneIdentitiesPermissionsClusterValidation {
 	return &ControlPlaneIdentitiesPermissionsClusterValidation{
 		smiClientBuilder:                            smiClientBuilder,
@@ -78,8 +70,7 @@ func NewControlPlaneIdentitiesPermissionsClusterValidation(
 		checkAccessV2ClientBuilder:                  checkAccessV2ClientBuilder,
 		miDataplaneBasedAccessTokenRetrieverBuilder: miDataplaneBasedAccessTokenRetrieverBuilder,
 		checkAccessV2Scope:                          checkAccessV2Scope,
-		clock:                                       clock,
-		recordMissingRouteTableJoin:                 recordMissingRouteTableJoin,
+		recordRouteTableJoin:                        recordRouteTableJoin,
 	}
 }
 
@@ -133,21 +124,7 @@ func (v *ControlPlaneIdentitiesPermissionsClusterValidation) Validate(ctx contex
 	}
 
 	var missingPermissions []*identityResourceMissingPermissions
-	var routeTableJoinCheckedAt time.Time
-	operators := cluster.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ControlPlaneOperators
-	// Check the cloud controller manager first, so slow checks of other operators
-	// can't leave its route table lookup out of date.
-	operatorNames := slices.SortedFunc(maps.Keys(operators), func(a, b string) int {
-		switch string(azure.ClusterOperatorIdentifierCloudControllerManager) {
-		case a:
-			return -1
-		case b:
-			return 1
-		}
-		return strings.Compare(a, b)
-	})
-	for _, operatorName := range operatorNames {
-		identity := operators[operatorName]
+	for operatorName, identity := range cluster.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ControlPlaneOperators {
 		results, err := v.findMissingActionsForIdentity(ctx, checkAccessV2Client, cluster, operatorName, identity, &subnet.Subnet)
 		if err != nil {
 			return UnknownValidation(
@@ -158,10 +135,6 @@ func (v *ControlPlaneIdentitiesPermissionsClusterValidation) Validate(ctx contex
 			)
 		}
 		missingPermissions = append(missingPermissions, results...)
-		if operatorName == string(azure.ClusterOperatorIdentifierCloudControllerManager) {
-			// The remaining operators can take longer than the record's lifetime.
-			routeTableJoinCheckedAt = v.clock.Now()
-		}
 	}
 
 	if len(missingPermissions) > 0 {
@@ -180,7 +153,7 @@ func (v *ControlPlaneIdentitiesPermissionsClusterValidation) Validate(ctx contex
 			internalAndUserMsg,
 			internalAndUserMsg,
 		)
-		result.missingRouteTableJoin = observeMissingRouteTableJoin(cluster, *clusterSubscription.Properties.TenantId, missingPermissions, routeTableJoinCheckedAt)
+		result.routeTableJoinMissing = routeTableJoinMissing(cluster, missingPermissions)
 		return result
 	}
 

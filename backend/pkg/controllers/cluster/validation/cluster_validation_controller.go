@@ -181,6 +181,11 @@ func (c *clusterValidationSyncer) SyncOnce(ctx context.Context, key controllerut
 
 	replacement := existingServiceProviderCluster.DeepCopy()
 
+	// Record first, so evidence never starts later than the condition it explains.
+	if recorder, ok := c.validation.(validationutils.ResultRecorder); ok {
+		recorder.RecordResult(result, &replacement.Status)
+	}
+
 	// If the validation was skipped, remove its condition so it doesn't appear in status. Otherwise, reconcile the condition with consecutive-Unknown
 	// suppression to avoid flapping on transient errors.
 	if result.Outcome.Type == validationutils.OutcomeTypeSkipped {
@@ -193,10 +198,6 @@ func (c *clusterValidationSyncer) SyncOnce(ctx context.Context, key controllerut
 		if c.shouldWriteCondition(previousCondition, consecutiveUnknowns) {
 			meta.SetStatusCondition(&replacement.Status.Validations, desiredCondition)
 		}
-	}
-
-	if recorder, ok := c.validation.(validationutils.ResultRecorder); ok {
-		recorder.RecordResult(result, &replacement.Status)
 	}
 
 	if !equality.Semantic.DeepEqual(existingServiceProviderCluster, replacement) {

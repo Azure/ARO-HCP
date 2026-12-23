@@ -686,7 +686,6 @@ func instantiateControlPlaneIdentitiesPermissionsValidationController(controller
 			controllerContext.CheckAccessV2ClientBuilder,
 			controllerContext.MIDataplaneBasedIdentityAccessTokenRetrieverBuilder,
 			controllerContext.CloudEnvironment.CheckAccessV2Scope(),
-			controllerContext.Clock,
 			controllerContext.OperationStatusWriter.WriteFailureClassification && controllerContext.HasRealFPA,
 		),
 		controllerContext.ResourcesDBClient,
@@ -955,7 +954,6 @@ func instantiatePlacementController(controllerContext controllerconfig.Controlle
 		managementClusterSchedulingLister,
 		controllerContext.BackendInformers,
 		controllerContext.UnionKubeApplierInformers,
-		controllerContext.OperationStatusWriter.WriteFailureClassification,
 	), nil
 }
 

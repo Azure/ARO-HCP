@@ -40,3 +40,16 @@ const (
 	// missing, so capacity availability is Unknown.
 	CapacityReasonEvaluationIncomplete = "EvaluationIncomplete"
 )
+
+// RouteTableJoinMissingConditionType is True while consecutive permission checks find
+// the cloud controller manager identity without the join grant on the route table.
+const RouteTableJoinMissingConditionType = "RouteTableJoinMissing"
+
+// Known Reason values for the RouteTableJoinMissing condition.
+const (
+	// RouteTableJoinMissingReasonOnlyMissingPermission means nothing else was missing.
+	RouteTableJoinMissingReasonOnlyMissingPermission = "OnlyMissingPermission"
+	// RouteTableJoinMissingReasonOtherPermissionsMissing means other permissions were
+	// missing or denied as well.
+	RouteTableJoinMissingReasonOtherPermissionsMissing = "OtherPermissionsMissing"
+)

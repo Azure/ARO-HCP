@@ -135,7 +135,6 @@ type placementSyncer struct {
 	cosmosClient                      corecosmosstorage.ResourcesDBClient
 	fleetDBClient                     fleetcosmosstorage.FleetDBClient
 	enqueueAfter                      controllerutils.AfterEnqueuer
-	writeFailureClassification        bool
 }
 
 var _ controllerutils.ClusterSyncer = (*placementSyncer)(nil)
@@ -151,7 +150,6 @@ func NewPlacementController(
 	managementClusterSchedulingLister fleetlisters.ManagementClusterSchedulingLister,
 	informers coreinformers.BackendInformers,
 	kubeApplierInformers *unionkubeapplierinformers.UnionKubeApplierInformers,
-	writeFailureClassification bool,
 ) controllerutils.Controller {
 	_, serviceProviderClusterLister := informers.ServiceProviderClusters()
 	_, clusterLister := informers.Clusters()
@@ -163,7 +161,6 @@ func NewPlacementController(
 		managementClusterSchedulingLister: managementClusterSchedulingLister,
 		cosmosClient:                      cosmosClient,
 		fleetDBClient:                     fleetDBClient,
-		writeFailureClassification:        writeFailureClassification,
 	}
 
 	controller := controllerutils.NewClusterWatchingController(
@@ -227,7 +224,6 @@ func (c *placementSyncer) SyncOnce(ctx context.Context, key controllerutils.HCPC
 		logger.V(1).Info("HCP placement is resolved, or the cluster is deleting or terminal; skipping placement")
 		return nil
 	}
-	operationID := cluster.ServiceProviderProperties.ActiveOperationID
 	// Fresh capacity-aware selection: evaluate management clusters paired
 	// with their scheduling documents, then let selectByCapacity perform all
 	// candidate elimination and choose the preferred eligible one. The new HCP
@@ -239,7 +235,7 @@ func (c *placementSyncer) SyncOnce(ctx context.Context, key controllerutils.HCPC
 	requiredSwiftNICs := swiftNICsForCluster(cluster)
 	chosen, scheduling, condition := selectByCapacity(evaluations, requiredSwiftNICs)
 	if chosen == nil {
-		if err := c.recordPlacementDecision(ctx, key, serviceProviderCluster, nil, condition, operationID); err != nil {
+		if err := c.recordPlacementDecision(ctx, key, serviceProviderCluster, nil, condition); err != nil {
 			return err
 		}
 		logger.Info("no eligible management cluster with capacity; deferring placement",
@@ -259,7 +255,7 @@ func (c *placementSyncer) SyncOnce(ctx context.Context, key controllerutils.HCPC
 	if err := c.reservePendingAssignment(ctx, scheduling, chosen, clusterResourceID); err != nil {
 		return err
 	}
-	if err := c.recordPlacementDecision(ctx, key, serviceProviderCluster, chosen, condition, operationID); err != nil {
+	if err := c.recordPlacementDecision(ctx, key, serviceProviderCluster, chosen, condition); err != nil {
 		return err
 	}
 	logger.Info("assigned management cluster placement", "managementClusterID", chosen.String())
@@ -575,9 +571,12 @@ func (c *placementSyncer) reservePendingAssignment(ctx context.Context, scheduli
 	return nil
 }
 
-// recordPlacementDecision writes capacity evidence and any resolved placement
-// together on the same ServiceProviderCluster revision.
-func (c *placementSyncer) recordPlacementDecision(ctx context.Context, key controllerutils.HCPClusterKey, serviceProviderCluster *coreapi.ServiceProviderCluster, chosen *azcorearm.ResourceID, condition metav1.Condition, operationID string) error {
+// recordPlacementDecision persists a placement decision on the ServiceProviderCluster: it sets
+// the CapacityAvailable condition always, and Spec.ManagementClusterResourceID as well when
+// chosen is non-nil (a resolved placement). Writing both on the SAME Replace keeps the
+// condition and the resolved placement consistent — one update, not a follow-up
+// reconcile.
+func (c *placementSyncer) recordPlacementDecision(ctx context.Context, key controllerutils.HCPClusterKey, serviceProviderCluster *coreapi.ServiceProviderCluster, chosen *azcorearm.ResourceID, condition metav1.Condition) error {
 	updated := serviceProviderCluster.DeepCopy()
 	if chosen != nil {
 		updated.Spec.ManagementClusterResourceID = coreapi.DeepCopyResourceID(chosen)
@@ -585,18 +584,7 @@ func (c *placementSyncer) recordPlacementDecision(ctx context.Context, key contr
 	if updated.Status.Placement == nil {
 		updated.Status.Placement = &coreapi.ServiceProviderClusterPlacementStatus{}
 	}
-	placement := updated.Status.Placement
-	previous := meta.FindStatusCondition(placement.Conditions, condition.Type)
-	sameShortfall := previous != nil && previous.Status == metav1.ConditionFalse && condition.Status == metav1.ConditionFalse &&
-		previous.Reason == condition.Reason && placement.ObservedOperationID == operationID
-	changed := meta.SetStatusCondition(&placement.Conditions, condition)
-	if c.writeFailureClassification && condition.Status == metav1.ConditionFalse {
-		// A new attempt can observe the same shortfall without changing the condition.
-		placement.ObservedOperationID = operationID
-	} else if changed && !sameShortfall {
-		// A diagnostic-only change during rollback doesn't invalidate the observation.
-		placement.ObservedOperationID = ""
-	}
+	meta.SetStatusCondition(&updated.Status.Placement.Conditions, condition)
 	if !controllerutil.NeedsUpdate(serviceProviderCluster, updated) {
 		return nil
 	}

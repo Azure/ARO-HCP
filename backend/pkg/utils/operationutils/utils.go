@@ -28,6 +28,7 @@ import (
 	utilsclock "k8s.io/utils/clock"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/data/azcosmos"
 
 	arohcpv1alpha1 "github.com/openshift-online/ocm-sdk-go/arohcp/v1alpha1"
@@ -36,7 +37,6 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/corecosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
-	"github.com/Azure/ARO-HCP/backend/pkg/utils/validationutils"
 	"github.com/Azure/ARO-HCP/internal/ocm"
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
@@ -143,7 +143,7 @@ func (w StatusWriter) persistOperationStatus(ctx context.Context, clock utilsclo
 	if w.WriteFailureClassification && !existingOperation.Status.IsTerminal() && newOperationStatus == coreapi.ProvisioningStateFailed {
 		if cause == FailureMissingRequiredPermissions && updatedCluster != nil {
 			var err error
-			if cause, err = guardPermissionFailure(ctx, clock, resourcesDBClient, transaction, existingOperation, updatedCluster); err != nil {
+			if cause, err = guardPermissionFailure(ctx, clock, resourcesDBClient, transaction, existingOperation.ExternalID); err != nil {
 				return err
 			}
 		}
@@ -213,9 +213,8 @@ func (w StatusWriter) persistOperationStatus(ctx context.Context, clock utilsclo
 // ServiceProviderCluster, since the cached copy can miss a newer blocker or check.
 // Replacing the document unchanged makes the batch fail if it is modified
 // before the commit, and the operation is then reclassified on the next sync.
-func guardPermissionFailure(ctx context.Context, clock utilsclock.PassiveClock, resourcesDBClient corecosmosstorage.ResourcesDBClient, transaction cosmosstorageutils.DBTransaction, operation *coreapi.Operation, cluster *coreapi.Cluster) (FailureCause, error) {
-	id := operation.ExternalID
-	crud := resourcesDBClient.ServiceProviderClusters(id.SubscriptionID, id.ResourceGroupName, id.Name)
+func guardPermissionFailure(ctx context.Context, clock utilsclock.PassiveClock, resourcesDBClient corecosmosstorage.ResourcesDBClient, transaction cosmosstorageutils.DBTransaction, clusterID *azcorearm.ResourceID) (FailureCause, error) {
+	crud := resourcesDBClient.ServiceProviderClusters(clusterID.SubscriptionID, clusterID.ResourceGroupName, clusterID.Name)
 	current, err := crud.Get(ctx, coreapi.ServiceProviderClusterResourceName)
 	if cosmosstorageutils.IsNotFoundError(err) {
 		return FailureUnknown, nil
@@ -223,8 +222,7 @@ func guardPermissionFailure(ctx context.Context, clock utilsclock.PassiveClock, 
 	if err != nil {
 		return FailureUnknown, utils.TrackError(err)
 	}
-	if !OnlyPermissionsBlocking(current) ||
-		!validationutils.MissingRouteTableJoinConfirmed(current.Status.MissingRouteTableJoin, operation, cluster, clock.Now(), ClusterValidationFailureTimeout) {
+	if !OnlyPermissionsBlocking(current) || !routeTableJoinMissingThroughout(current, clock.Now()) {
 		return FailureUnknown, nil
 	}
 	if _, err := crud.AddReplaceToTransaction(ctx, transaction, current, nil); err != nil {

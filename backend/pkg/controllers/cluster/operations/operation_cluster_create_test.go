@@ -549,21 +549,19 @@ func TestOperationClusterCreate_SynchronizeOperation(t *testing.T) {
 }
 
 func TestOperationClusterCreate_PlacementDeadline(t *testing.T) {
-	startTime := operationtesting.MustParseTime("2026-09-09T10:00:00.250Z")
+	startTime := operationtesting.MustParseTime("2026-09-09T10:00:00Z")
 	fixture := operationtesting.NewClusterTestFixture()
 	insufficientCapacity := &metav1.Condition{
-		Type:               coreapi.CapacityAvailableConditionType,
-		Status:             metav1.ConditionFalse,
-		Reason:             coreapi.CapacityReasonInsufficientCapacity,
-		LastTransitionTime: metav1.NewTime(startTime.Add(time.Minute)),
-		Message:            "internal-management-cluster-id",
+		Type:    coreapi.CapacityAvailableConditionType,
+		Status:  metav1.ConditionFalse,
+		Reason:  coreapi.CapacityReasonInsufficientCapacity,
+		Message: "internal-management-cluster-id",
 	}
 	noEligibleCluster := &metav1.Condition{
-		Type:               coreapi.CapacityAvailableConditionType,
-		Status:             metav1.ConditionFalse,
-		Reason:             coreapi.CapacityReasonNoEligibleManagementCluster,
-		LastTransitionTime: metav1.NewTime(startTime.Add(time.Minute)),
-		Message:            "internal-management-cluster-id",
+		Type:    coreapi.CapacityAvailableConditionType,
+		Status:  metav1.ConditionFalse,
+		Reason:  coreapi.CapacityReasonNoEligibleManagementCluster,
+		Message: "internal-management-cluster-id",
 	}
 	for _, tc := range []struct {
 		name                            string
@@ -572,7 +570,6 @@ func TestOperationClusterCreate_PlacementDeadline(t *testing.T) {
 		managementClusterAssigned       bool
 		serviceProviderClusterNotCached bool
 		placementCondition              *metav1.Condition
-		observedOperationID             string
 		wantOperationState              coreapi.ProvisioningState
 		wantErrorCode                   string
 		wantCapacityFailure             bool
@@ -585,18 +582,13 @@ func TestOperationClusterCreate_PlacementDeadline(t *testing.T) {
 			wantOperationState:      coreapi.ProvisioningStateProvisioning,
 		},
 		{
-			name:                    "same-second capacity shortage belongs to this create despite lost fractions",
+			name:                    "overall deadline fails placement with capacity shortage",
 			wantCapacityFailure:     true,
 			timeSinceOperationStart: time.Hour,
 			overallTimeout:          time.Hour,
-			observedOperationID:     operationtesting.TestOperationName,
-			placementCondition: &metav1.Condition{
-				Type: coreapi.CapacityAvailableConditionType, Status: metav1.ConditionFalse,
-				Reason:             coreapi.CapacityReasonInsufficientCapacity,
-				LastTransitionTime: metav1.NewTime(startTime.Add(550 * time.Millisecond)).Rfc3339Copy(),
-			},
-			wantOperationState: coreapi.ProvisioningStateFailed,
-			wantErrorCode:      coreapi.CloudErrorCodeCapacityHeavyUse,
+			placementCondition:      insufficientCapacity,
+			wantOperationState:      coreapi.ProvisioningStateFailed,
+			wantErrorCode:           coreapi.CloudErrorCodeCapacityHeavyUse,
 		},
 		{
 			name:                    "overall deadline fails placement without eligible cluster",
@@ -604,7 +596,6 @@ func TestOperationClusterCreate_PlacementDeadline(t *testing.T) {
 			timeSinceOperationStart: 10 * time.Minute,
 			overallTimeout:          10 * time.Minute,
 			placementCondition:      noEligibleCluster,
-			observedOperationID:     operationtesting.TestOperationName,
 			wantOperationState:      coreapi.ProvisioningStateFailed,
 			wantErrorCode:           coreapi.CloudErrorCodeCapacityHeavyUse,
 		},
@@ -618,30 +609,11 @@ func TestOperationClusterCreate_PlacementDeadline(t *testing.T) {
 			name:                    "unrecognized negative capacity reason retains ARM code but is not attributed",
 			timeSinceOperationStart: time.Hour,
 			overallTimeout:          time.Hour,
-			observedOperationID:     operationtesting.TestOperationName,
 			placementCondition: &metav1.Condition{
 				Type: coreapi.CapacityAvailableConditionType, Status: metav1.ConditionFalse, Reason: "NewReason",
-				LastTransitionTime: metav1.NewTime(startTime.Add(time.Minute)),
 			},
 			wantOperationState: coreapi.ProvisioningStateFailed,
 			wantErrorCode:      coreapi.CloudErrorCodeCapacityHeavyUse,
-		},
-		{
-			name:                    "a recent condition from a different operation is not evidence for this attempt",
-			timeSinceOperationStart: time.Hour,
-			overallTimeout:          time.Hour,
-			observedOperationID:     "earlier-attempt",
-			placementCondition:      insufficientCapacity,
-			wantOperationState:      coreapi.ProvisioningStateFailed,
-			wantErrorCode:           coreapi.CloudErrorCodeCapacityHeavyUse,
-		},
-		{
-			name:                    "legacy placement without an operation ID remains unattributed",
-			timeSinceOperationStart: time.Hour,
-			overallTimeout:          time.Hour,
-			placementCondition:      insufficientCapacity,
-			wantOperationState:      coreapi.ProvisioningStateFailed,
-			wantErrorCode:           coreapi.CloudErrorCodeCapacityHeavyUse,
 		},
 		{
 			name:                            "uncached service provider cluster times out with internal error",
@@ -749,8 +721,7 @@ func TestOperationClusterCreate_PlacementDeadline(t *testing.T) {
 				}
 				if tc.placementCondition != nil {
 					spc.Status.Placement = &coreapi.ServiceProviderClusterPlacementStatus{
-						ObservedOperationID: tc.observedOperationID,
-						Conditions:          []metav1.Condition{*tc.placementCondition},
+						Conditions: []metav1.Condition{*tc.placementCondition},
 					}
 				}
 				spcLister.ServiceProviderClusters = []*coreapi.ServiceProviderCluster{spc}
