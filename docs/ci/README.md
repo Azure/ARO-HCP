@@ -57,3 +57,4 @@ E2E environments are acquired as slots from `slot-manager`, whose [design docume
 - [EV2 Deployment](../ev2-deployment.md)
 - [Manually Trigger an E2E Gate Run](../sops/manual-e2e-gate-run.md)
 - [Test Test Tenant Access](../sops/test-test-tenant-access.md)
+- [Subscription Access (Owner, Reader, PIM Eligibility)](../sops/subscription-access.md)

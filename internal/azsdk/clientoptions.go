@@ -35,6 +35,9 @@ const (
 	ComponentMgmtAgent       Component = "mgmt-agent"
 	ComponentE2E             Component = "e2e"
 	ComponentInfra           Component = "infra"
+	// ComponentSubscriptionManagement is abbreviated so the commit SHA still
+	// fits in the 24-character application ID.
+	ComponentSubscriptionManagement Component = "sub-mgmt"
 )
 
 // ApplicationID returns a telemetry application ID for the given component,
