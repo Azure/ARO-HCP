@@ -249,7 +249,7 @@ func TestSubscriptionsPUT(t *testing.T) {
 				State:            coreapi.SubscriptionStateRegistered,
 				RegistrationDate: metadataapihelpers.Ptr(time.Now().String()),
 				Properties: &coreapi.SubscriptionProperties{
-					TenantId: metadataapihelpers.Ptr("12345678-1234-1234-1234-123456789abc"),
+					TenantId:             metadataapihelpers.Ptr("12345678-1234-1234-1234-123456789abc"),
 					AdditionalProperties: json.RawMessage(`{"foo":"bar","baz":[1,2,3,4],"test":{}}`),
 					ManagedByTenants: &[]map[string]string{
 						{
