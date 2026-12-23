@@ -74,8 +74,7 @@ func (k ManagementClusterKey) InitialController(controllerName string) *coreapi.
 // ManagementClusterSyncer is the interface that concrete management cluster
 // controllers implement.
 type ManagementClusterSyncer interface {
-	// A skipped observation leaves the previous controller status intact.
-	SyncOnce(ctx context.Context, key ManagementClusterKey) (skipStatus bool, err error)
+	SyncOnce(ctx context.Context, key ManagementClusterKey) error
 	CooldownChecker() controllerutils.CooldownChecker
 }
 
@@ -88,7 +87,7 @@ type managementClusterWatchingController struct {
 
 // NewManagementClusterWatchingController creates a controller that watches
 // management cluster informers and automatically writes a controller document
-// under the management cluster after each sync unless the observation was skipped.
+// under the management cluster after each sync.
 func NewManagementClusterWatchingController(
 	name string,
 	fleetDBClient fleetcosmosstorage.FleetDBClient,
@@ -133,10 +132,7 @@ func (c *managementClusterWatchingController) SyncOnce(ctx context.Context, key 
 		c.name,
 		key.InitialController))
 
-	skipStatus, syncErr := c.syncer.SyncOnce(ctx, key)
-	if skipStatus && syncErr == nil {
-		return nil
-	}
+	syncErr := c.syncer.SyncOnce(ctx, key)
 
 	controllerWriteErr := WriteController(
 		ctx,

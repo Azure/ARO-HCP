@@ -20,12 +20,12 @@ package quota
 
 import (
 	"context"
+	"fmt"
 
 	"k8s.io/apimachinery/pkg/util/sets"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v6"
 
-	"github.com/Azure/ARO-HCP/fleet/pkg/azure"
 	"github.com/Azure/ARO-HCP/fleet/pkg/compute"
 )
 
@@ -37,7 +37,7 @@ func FetchUsage(ctx context.Context, client *armcompute.UsageClient, region stri
 	for pager.More() {
 		page, err := pager.NextPage(ctx)
 		if err != nil {
-			return nil, &azure.ReadError{Operation: "listing compute usages", Err: err}
+			return nil, fmt.Errorf("listing compute usages: %w", err)
 		}
 		for _, usage := range page.Value {
 			if usage == nil || usage.Name == nil || usage.Name.Value == nil || usage.Limit == nil {

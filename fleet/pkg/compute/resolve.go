@@ -48,8 +48,6 @@ type DesiredPoolsResult struct {
 // metadata lookup, per-family vCPU budgets, SKU eligibility indexing, and
 // desired-pool allocation. existingZones groups the cluster's existing zones by
 // role, which per-zone tiers preserve (see ComputeDesiredPools).
-// The shadow nodepool controller uses this path; aks-cluster-create continues
-// provisioning and reconciling its static config.
 func ResolveDesiredPools(
 	ctx context.Context,
 	skuCache *skucache.SKUCache,
@@ -59,13 +57,23 @@ func ResolveDesiredPools(
 	existingZones map[PoolRole][]string,
 	fetchQuotaUsage FetchQuotaUsageFunc,
 ) (DesiredPoolsResult, error) {
-	logger := utils.LoggerFromContext(ctx)
-
 	skuMetadata, err := skuCache.SKUMetadataByVMSize(ctx, subscriptionID)
 	if err != nil {
 		return DesiredPoolsResult{}, fmt.Errorf("fetching SKU metadata: %w", err)
 	}
 
+	return ResolveDesiredPoolsWithMetadata(ctx, skuMetadata, profile, zones, existingZones, fetchQuotaUsage)
+}
+
+// ResolveDesiredPoolsWithMetadata resolves budgets and plans pools using an already observed SKU catalog.
+func ResolveDesiredPoolsWithMetadata(
+	ctx context.Context,
+	skuMetadata map[string]*skucache.SKUMetadata,
+	profile Profile,
+	zones []string,
+	existingZones map[PoolRole][]string,
+	fetchQuotaUsage FetchQuotaUsageFunc,
+) (DesiredPoolsResult, error) {
 	families := TierFamilies(profile.Tiers)
 	quotaUsages, err := profile.BudgetStrategy(ctx, families, fetchQuotaUsage)
 	if err != nil {
@@ -79,7 +87,7 @@ func ResolveDesiredPools(
 	}
 
 	skuIndex := BuildEligibleSKUIndex(skuMetadata)
-	pools, failures, fullyAllocated := ComputeDesiredPools(logger, profile.Tiers, zones, existingZones, familyLimits, skuIndex)
+	pools, failures, fullyAllocated := ComputeDesiredPools(utils.LoggerFromContext(ctx), profile.Tiers, zones, existingZones, familyLimits, skuIndex)
 	return DesiredPoolsResult{
 		Pools:          pools,
 		Failures:       failures,

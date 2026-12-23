@@ -36,6 +36,7 @@ import (
 	"github.com/Azure/ARO-HCP/fleet/pkg/azure/skucache"
 	fleetcontrollers "github.com/Azure/ARO-HCP/fleet/pkg/controllers/base"
 	"github.com/Azure/ARO-HCP/internal/controllerutils"
+	"github.com/Azure/ARO-HCP/internal/database/listers/fleetlisters"
 	"github.com/Azure/ARO-HCP/internal/database/listers/kubeapplierlisters"
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
@@ -45,6 +46,31 @@ const (
 
 	scaleCeilingResyncPeriod = 5 * time.Minute
 )
+
+// Gate stamp resyncs on the scheduling condition published by persistMaxCapacity.
+type scaleCeilingCooldown struct {
+	scheduling fleetlisters.ManagementClusterSchedulingLister
+	pending    *controllerutils.TimeBasedCooldownChecker
+	current    *controllerutils.TimeBasedCooldownChecker
+}
+
+func newScaleCeilingCooldown(scheduling fleetlisters.ManagementClusterSchedulingLister) *scaleCeilingCooldown {
+	return &scaleCeilingCooldown{
+		scheduling: scheduling,
+		pending:    controllerutils.NewTimeBasedCooldownChecker(fleetcontrollers.DefaultUnregisteredCooldown),
+		current:    controllerutils.NewTimeBasedCooldownChecker(fleetcontrollers.DefaultStampCooldownPeriod),
+	}
+}
+
+func (c *scaleCeilingCooldown) CanSync(ctx context.Context, key any) bool {
+	if stamp, ok := key.(fleetcontrollers.StampKey); ok {
+		scheduling, err := c.scheduling.Get(ctx, stamp.StampIdentifier)
+		if err == nil && meta.IsStatusConditionTrue(scheduling.Status.Conditions, fleetapi.ConditionTypeScalingDataCurrent) {
+			return c.current.CanSync(ctx, key)
+		}
+	}
+	return c.pending.CanSync(ctx, key)
+}
 
 type scaleCeilingReportingSyncer struct {
 	fleetDBClient          fleetcosmosstorage.FleetDBClient
@@ -120,7 +146,7 @@ func (s *scaleCeilingReportingSyncer) SyncOnce(ctx context.Context, key fleetcon
 
 	pools, err := agentpools.ListAgentPools(ctx, s.agentPoolClientFactory, aksResourceID)
 	if err != nil {
-		if azure.LogAuthorizationFailure(logger, err) {
+		if azure.LogAuthorizationFailure(logger, "listing agent pools", err) {
 			return nil
 		}
 		return utils.TrackError(err)
@@ -128,7 +154,7 @@ func (s *scaleCeilingReportingSyncer) SyncOnce(ctx context.Context, key fleetcon
 
 	skuMetadata, err := s.skuCache.SKUMetadataByVMSize(ctx, aksResourceID.SubscriptionID)
 	if err != nil {
-		if azure.LogAuthorizationFailure(logger, err) {
+		if azure.LogAuthorizationFailure(logger, "listing resource SKUs", err) {
 			return nil
 		}
 		return utils.TrackError(err)

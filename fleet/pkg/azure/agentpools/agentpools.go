@@ -25,7 +25,6 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/containerservice/armcontainerservice/v9"
 
-	"github.com/Azure/ARO-HCP/fleet/pkg/azure"
 	"github.com/Azure/ARO-HCP/fleet/pkg/compute"
 )
 
@@ -125,7 +124,7 @@ func ListAgentPools(
 	for pager.More() {
 		page, err := pager.NextPage(ctx)
 		if err != nil {
-			return nil, &azure.ReadError{Operation: "listing agent pools", Err: err}
+			return nil, fmt.Errorf("listing agent pools: %w", err)
 		}
 		for _, pool := range page.Value {
 			if pool != nil {

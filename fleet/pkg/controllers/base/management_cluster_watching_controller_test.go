@@ -37,14 +37,13 @@ import (
 // fakeManagementClusterSyncer is a ManagementClusterSyncer whose SyncOnce
 // returns a configured error.
 type fakeManagementClusterSyncer struct {
-	err        error
-	called     bool
-	skipStatus bool
+	err    error
+	called bool
 }
 
-func (f *fakeManagementClusterSyncer) SyncOnce(_ context.Context, _ ManagementClusterKey) (bool, error) {
+func (f *fakeManagementClusterSyncer) SyncOnce(_ context.Context, _ ManagementClusterKey) error {
 	f.called = true
-	return f.skipStatus, f.err
+	return f.err
 }
 
 func (f *fakeManagementClusterSyncer) CooldownChecker() controllerutils.CooldownChecker {
@@ -94,15 +93,13 @@ func TestManagementClusterWatchingControllerSyncOnce(t *testing.T) {
 	key := ManagementClusterKey{StampIdentifier: stampID}
 
 	for _, tc := range []struct {
-		name       string
-		present    bool
-		skipStatus bool
-		readErr    error
-		syncErr    error
+		name    string
+		present bool
+		readErr error
+		syncErr error
 	}{
 		{name: "missing parent"},
 		{name: "parent read error", readErr: errors.New("parent cache read failed")},
-		{name: "skipped observation", present: true, skipStatus: true},
 		{name: "successful sync", present: true},
 		{name: "sync error", present: true, syncErr: errors.New("sync boom")},
 	} {
@@ -115,7 +112,7 @@ func TestManagementClusterWatchingControllerSyncOnce(t *testing.T) {
 			if tc.readErr != nil {
 				indexer = parentReadErrorIndexer{Indexer: indexer, err: tc.readErr}
 			}
-			syncer := &fakeManagementClusterSyncer{err: tc.syncErr, skipStatus: tc.skipStatus}
+			syncer := &fakeManagementClusterSyncer{err: tc.syncErr}
 			c := &managementClusterWatchingController{
 				name:                    controllerName,
 				fleetDBClient:           mockDB,
@@ -133,8 +130,8 @@ func TestManagementClusterWatchingControllerSyncOnce(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.Equal(t, tc.present, syncer.called, "sync only runs with a known parent")
-			if !tc.present || tc.skipStatus {
-				require.Empty(t, mockDB.GetAllDocuments(), "must not write status")
+			if !tc.present {
+				require.Empty(t, mockDB.GetAllDocuments(), "must not create orphaned status")
 				return
 			}
 			stored, err := mockDB.Stamps().ManagementClusters(stampID).Controllers().Get(testContext(), controllerName)

@@ -23,24 +23,12 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 )
 
-// ReadError identifies the ARM operation that failed, even after propagation
-// through a pager, the SKU cache, or a quota budget strategy.
-type ReadError struct {
-	Operation string
-	Err       error
-}
-
-func (e *ReadError) Error() string { return e.Operation + ": " + e.Err.Error() }
-func (e *ReadError) Unwrap() error { return e.Err }
-
-// LogAuthorizationFailure reports whether an ARM read was denied.
-func LogAuthorizationFailure(logger logr.Logger, err error) bool {
-	var readErr *ReadError
+// LogAuthorizationFailure reports a denied ARM operation at its read boundary.
+func LogAuthorizationFailure(logger logr.Logger, operation string, err error) bool {
 	var responseErr *azcore.ResponseError
-	if !errors.As(err, &readErr) || !errors.As(readErr.Err, &responseErr) ||
-		responseErr.StatusCode != http.StatusForbidden || responseErr.ErrorCode != "AuthorizationFailed" {
+	if !errors.As(err, &responseErr) || responseErr.StatusCode != http.StatusForbidden || responseErr.ErrorCode != "AuthorizationFailed" {
 		return false
 	}
-	logger.Info("ARM read denied; skipping observation until the next resync", "operation", readErr.Operation, "code", responseErr.ErrorCode)
+	logger.Info("ARM read denied; skipping observation until the next resync", "operation", operation, "code", responseErr.ErrorCode)
 	return true
 }

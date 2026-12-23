@@ -30,8 +30,10 @@ import (
 
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/utils/ptr"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	azfake "github.com/Azure/azure-sdk-for-go/sdk/azcore/fake"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
@@ -198,14 +200,12 @@ func TestNodePoolSyncerSyncOnce(t *testing.T) {
 	t.Run("lister failures remain operational errors", func(t *testing.T) {
 		readErr := errors.New("not found")
 		syncer := &nodePoolSyncer{managementClusterLister: &fakeManagementClusterLister{err: readErr}}
-		_, err := syncer.SyncOnce(testSyncOnceContext(), key)
-		require.ErrorIs(t, err, readErr)
+		require.ErrorIs(t, syncer.SyncOnce(testSyncOnceContext(), key), readErr)
 	})
 	t.Run("missing AKS ID reports waiting without Azure access", func(t *testing.T) {
 		syncer := &nodePoolSyncer{managementClusterLister: &fakeManagementClusterLister{mc: syncOnceTestManagementCluster("")}}
 		ctx, reports := shadowReportContext(t)
-		_, err := syncer.SyncOnce(ctx, key)
-		require.NoError(t, err)
+		require.NoError(t, syncer.SyncOnce(ctx, key))
 		require.Len(t, *reports, 1)
 		require.Equal(t, "waiting", (*reports)[0]["outcome"])
 	})
@@ -251,6 +251,11 @@ func TestShadowSyncOnceReadOnly(t *testing.T) {
 		{name: "incomplete managed configuration remains error", change: func(a *shadowAzure, _ *compute.Profile) { a.pools[0].Properties.OSDiskSizeGB = nil }, wantErr: true},
 		{name: "incomplete managed capacity remains error", change: func(a *shadowAzure, _ *compute.Profile) { a.pools[0].Properties.Count = nil }, wantErr: true},
 		{name: "unknown observed SKU remains error", change: func(a *shadowAzure, _ *compute.Profile) { a.pools[0].Properties.VMSize = ptr.To("Standard_Unknown") }, wantErr: true},
+		{name: "budget strategy error remains error", change: func(_ *shadowAzure, profile *compute.Profile) {
+			profile.BudgetStrategy = func(context.Context, sets.Set[compute.VMFamily], compute.FetchQuotaUsageFunc) (map[compute.VMFamily]compute.QuotaUsage, error) {
+				return nil, &azcore.ResponseError{StatusCode: http.StatusForbidden, ErrorCode: "AuthorizationFailed"}
+			}
+		}, wantErr: true},
 		{name: "cluster read denied", failedRead: "/mc", errorCode: "AuthorizationFailed", errorStatus: http.StatusForbidden},
 		{name: "agent pool list denied", failedRead: "/agentpools", errorCode: "AuthorizationFailed", errorStatus: http.StatusForbidden},
 		{name: "SKU list denied", failedRead: "/skus", errorCode: "AuthorizationFailed", errorStatus: http.StatusForbidden},
@@ -279,14 +284,12 @@ func TestShadowSyncOnceReadOnly(t *testing.T) {
 			azure.paths = nil
 			ctx, reports := shadowReportContext(t)
 			key := fleetcontrollers.ManagementClusterKey{StampIdentifier: syncOnceTestStampID}
-			skipStatus, err := syncer.SyncOnce(ctx, key)
+			err = syncer.SyncOnce(ctx, key)
 			if test.failedRead != "" && !test.wantErr {
 				require.NoError(t, err)
-				require.True(t, skipStatus)
 				require.Empty(t, *reports)
 				return
 			}
-			require.False(t, skipStatus)
 			if test.wantErr {
 				require.Error(t, err)
 				require.Empty(t, *reports, "read/computation failures must not publish a successful projection")
@@ -335,12 +338,10 @@ func TestShadowSyncOnceRefreshesLiveCapacity(t *testing.T) {
 	syncer.profile.Tiers[0].MaxNodes = 3
 	ctx, reports := shadowReportContext(t)
 	key := fleetcontrollers.ManagementClusterKey{StampIdentifier: syncOnceTestStampID}
-	_, err = syncer.SyncOnce(ctx, key)
-	require.NoError(t, err)
+	require.NoError(t, syncer.SyncOnce(ctx, key))
 	// An external controller increases the live ceiling between periodic syncs.
 	properties.MaxCount = ptr.To[int32](3)
-	_, err = syncer.SyncOnce(ctx, key)
-	require.NoError(t, err)
+	require.NoError(t, syncer.SyncOnce(ctx, key))
 	require.Len(t, *reports, 2)
 	require.Equal(t, "converged", (*reports)[0]["outcome"])
 	require.Equal(t, "rejected", (*reports)[1]["outcome"])
@@ -379,8 +380,7 @@ func TestShadowSyncOnceOptionalTierFailureStillProjects(t *testing.T) {
 
 	syncer = newShadowTestSyncer(t, azure, profile)
 	ctx, reports := shadowReportContext(t)
-	_, err = syncer.SyncOnce(ctx, fleetcontrollers.ManagementClusterKey{StampIdentifier: syncOnceTestStampID})
-	require.NoError(t, err)
+	require.NoError(t, syncer.SyncOnce(ctx, fleetcontrollers.ManagementClusterKey{StampIdentifier: syncOnceTestStampID}))
 	require.Len(t, *reports, 1)
 	require.Equal(t, "converged", (*reports)[0]["outcome"],
 		"an optional tier's allocation failure must not abandon the projection of the tiers that did allocate")

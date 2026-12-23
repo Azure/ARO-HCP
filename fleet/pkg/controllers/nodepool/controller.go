@@ -16,6 +16,7 @@ package nodepool
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -112,7 +113,7 @@ func (s *nodePoolSyncer) usageFetcher(subscriptionID string) compute.FetchQuotaU
 	}
 }
 
-func (s *nodePoolSyncer) SyncOnce(ctx context.Context, key fleetcontrollers.ManagementClusterKey) (skipStatus bool, err error) {
+func (s *nodePoolSyncer) SyncOnce(ctx context.Context, key fleetcontrollers.ManagementClusterKey) error {
 	observedAt := time.Now().UTC()
 	logger := utils.LoggerFromContext(ctx).WithValues(
 		"stampIdentifier", key.StampIdentifier,
@@ -125,14 +126,14 @@ func (s *nodePoolSyncer) SyncOnce(ctx context.Context, key fleetcontrollers.Mana
 
 	managementCluster, err := s.managementClusterLister.Get(ctx, key.StampIdentifier)
 	if err != nil {
-		return false, utils.TrackError(err)
+		return utils.TrackError(err)
 	}
 	logger = logger.WithValues("managementClusterResourceID", managementCluster.ResourceID.String())
 
 	aksResourceID := managementCluster.Status.AKSResourceID
 	if aksResourceID == nil {
 		logShadowReport(logger, trace{Outcome: "waiting", Reason: "management cluster has no AKS resource ID yet"}, nil)
-		return false, nil
+		return nil
 	}
 
 	logger = logger.WithValues(
@@ -140,22 +141,16 @@ func (s *nodePoolSyncer) SyncOnce(ctx context.Context, key fleetcontrollers.Mana
 	)
 	ctx = utils.ContextWithLogger(ctx, logger)
 
-	err = s.observePools(ctx, aksResourceID)
-	if azure.LogAuthorizationFailure(logger, err) {
-		return true, nil
-	}
-	return false, err
-}
-
-func (s *nodePoolSyncer) observePools(ctx context.Context, aksResourceID *azcorearm.ResourceID) error {
-	logger := utils.LoggerFromContext(ctx)
 	clustersClient, err := armcontainerservice.NewManagedClustersClient(aksResourceID.SubscriptionID, s.credential, s.armClientOptions)
 	if err != nil {
 		return utils.TrackError(err)
 	}
 	cluster, err := clustersClient.Get(ctx, aksResourceID.ResourceGroupName, aksResourceID.Name, nil)
 	if err != nil {
-		return utils.TrackError(&azure.ReadError{Operation: "getting managed cluster", Err: err})
+		if azure.LogAuthorizationFailure(logger, "getting managed cluster", err) {
+			return nil
+		}
+		return utils.TrackError(err)
 	}
 	if marker := cluster.Tags[agentpools.ProvisioningTagKey]; marker != nil && *marker == agentpools.ProvisioningTagValue {
 		logShadowReport(logger, trace{Outcome: "waiting", Reason: "cluster provisioning marker is present"}, nil)
@@ -168,12 +163,33 @@ func (s *nodePoolSyncer) observePools(ctx context.Context, aksResourceID *azcore
 
 	pools, err := agentpools.ListAgentPools(ctx, s.agentPoolClientFactory, aksResourceID)
 	if err != nil {
+		if azure.LogAuthorizationFailure(logger, "listing agent pools", err) {
+			return nil
+		}
 		return utils.TrackError(err)
 	}
 
-	resolved, err := compute.ResolveDesiredPools(ctx, s.skuCache, aksResourceID.SubscriptionID, s.profile, s.zones,
-		poolZonesByRole(pools), s.usageFetcher(aksResourceID.SubscriptionID))
+	skuMetadata, err := s.skuCache.SKUMetadataByVMSize(ctx, aksResourceID.SubscriptionID)
 	if err != nil {
+		if azure.LogAuthorizationFailure(logger, "listing resource SKUs", err) {
+			return nil
+		}
+		return utils.TrackError(err)
+	}
+
+	// A budget strategy may fail independently of its ARM usage read.
+	var usageErr error
+	fetchUsage := s.usageFetcher(aksResourceID.SubscriptionID)
+	observeUsage := func(ctx context.Context, families sets.Set[compute.VMFamily]) (map[compute.VMFamily]compute.QuotaUsage, error) {
+		usages, err := fetchUsage(ctx, families)
+		usageErr = err
+		return usages, err
+	}
+	resolved, err := compute.ResolveDesiredPoolsWithMetadata(ctx, skuMetadata, s.profile, s.zones, poolZonesByRole(pools), observeUsage)
+	if err != nil {
+		if errors.Is(err, usageErr) && azure.LogAuthorizationFailure(logger, "listing compute usages", usageErr) {
+			return nil
+		}
 		return utils.TrackError(err)
 	}
 	desiredPools, failures := resolved.Pools, resolved.Failures
