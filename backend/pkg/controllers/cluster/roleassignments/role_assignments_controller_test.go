@@ -400,8 +400,11 @@ func TestExpectedRoleAssignmentsDeterministicOrder(t *testing.T) {
 
 // TestExpectedRoleAssignmentsAutoNodeGatedOnEnablement pins that the autonode
 // operator's role assignments are granted only for clusters with AutoNode
-// enabled. The identity may be supplied on a disabled cluster; such a cluster
-// must not receive the assignments. The gate runs before principal
+// enabled. Admission rejects new creates that supply the identity on a
+// disabled cluster, but a stored document written during version skew or
+// rollback can still carry it. Such a cluster must not receive the
+// assignments. The gate reads the operator's requirement from the config
+// and runs before principal
 // resolution, so a disabled cluster never waits on the autonode principal. A
 // previously-confirmed assignment is retained but never queried or recreated
 // (see TestRoleAssignmentsSyncerSyncOnceExtraConfirmedRetained).

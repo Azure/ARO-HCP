@@ -758,12 +758,12 @@ func (s *dataPlaneWorkloadIdentityOIDCFederationSyncer) federatedIdentityCredent
 		return nil, nil
 	}
 
-	// The autonode operator's federated credential exists only on clusters
-	// with AutoNode enabled. The identity may be supplied on a disabled
-	// cluster, but the cluster must not hold a standing credential for an
-	// operator it cannot enable.
-	if azure.ClusterOperatorIdentifier(operatorName) == azure.ClusterOperatorIdentifierAutoNode &&
-		!cluster.IsAutoNodeEnabled() {
+	// An OnEnablement operator gets a federated credential only when its
+	// feature is enabled. Admission rejects new creates that supply the
+	// identity with the feature disabled. This guard protects stored
+	// documents written by older versions during version skew or rollback.
+	if s.clusterScopedIdentitiesConfig.DataPlaneOperatorFeatureDisabled(
+		azure.ClusterOperatorIdentifier(operatorName), &cluster.ServiceProviderProperties.ExperimentalFeatures) {
 		return nil, nil
 	}
 

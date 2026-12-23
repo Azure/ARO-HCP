@@ -195,7 +195,9 @@ func (c *roleAssignmentsSyncer) principalIDsResolvable(cluster *coreapi.Cluster,
 		}
 	}
 	for operatorName, identityResourceID := range userAssignedIdentities.DataPlaneOperators {
-		if !dataPlaneOperatorNeedsRoleAssignments(cluster, operatorName) {
+		// A stored identity for a disabled OnEnablement operator grants nothing,
+		// so it must not block readiness. See expectedRoleAssignments.
+		if c.clusterScopedIdentitiesConfig.DataPlaneOperatorFeatureDisabled(azure.ClusterOperatorIdentifier(operatorName), &cluster.ServiceProviderProperties.ExperimentalFeatures) {
 			continue
 		}
 		if _, ok := dataPlaneOperatorPrincipalID(serviceProviderCluster, identityResourceID); !ok {
@@ -208,17 +210,6 @@ func (c *roleAssignmentsSyncer) principalIDsResolvable(cluster *coreapi.Cluster,
 		return false
 	}
 	return true
-}
-
-// dataPlaneOperatorNeedsRoleAssignments reports whether the operator's identity
-// must carry role assignments on this cluster. A cluster without AutoNode
-// accepts the AutoNode identity, but it grants nothing. Expected assignments
-// skip it. syncRoleAssignments never deletes an assignment that leaves the
-// expected set. The assignment is retained in Azure and in Cosmos. The deny
-// assignments keep a retained assignment inert.
-func dataPlaneOperatorNeedsRoleAssignments(cluster *coreapi.Cluster, operatorName string) bool {
-	return azure.ClusterOperatorIdentifier(operatorName) != azure.ClusterOperatorIdentifierAutoNode ||
-		cluster.IsAutoNodeEnabled()
 }
 
 // SyncOnce reads the cluster and ServiceProviderCluster from the informer caches,
@@ -446,10 +437,13 @@ type roleAssignmentDefinition struct {
 //
 // Enumerating from the cluster's actual operators (rather than the whole config)
 // naturally excludes operators that are not provisioned on this cluster (for example
-// on-enablement operators whose feature is disabled). The autonode data plane
-// operator is additionally gated on persisted AutoNode enablement: its identity
-// may be supplied on a cluster that never enabled the feature, and such a
-// cluster must not hold its role assignments.
+// on-enablement operators whose feature is disabled). A data plane operator
+// whose OnEnablement feature is disabled is skipped too. Admission rejects new
+// creates that supply such an identity. The skip protects stored documents
+// written by older versions during version skew or rollback.
+// syncRoleAssignments never deletes an assignment that leaves the expected set,
+// so a previously created assignment is retained in Azure and in Cosmos, and
+// the deny assignments keep it inert.
 //
 // A missing or unresolved required input (empty managed resource group name,
 // unresolved principal ID, or an identity with no configured role definitions)
@@ -486,7 +480,7 @@ func (c *roleAssignmentsSyncer) expectedRoleAssignments(cluster *coreapi.Cluster
 
 	// Data-plane operators.
 	for operatorName, identityResourceID := range userAssignedIdentities.DataPlaneOperators {
-		if !dataPlaneOperatorNeedsRoleAssignments(cluster, operatorName) {
+		if c.clusterScopedIdentitiesConfig.DataPlaneOperatorFeatureDisabled(azure.ClusterOperatorIdentifier(operatorName), &cluster.ServiceProviderProperties.ExperimentalFeatures) {
 			continue
 		}
 		principalID, ok := dataPlaneOperatorPrincipalID(serviceProviderCluster, identityResourceID)

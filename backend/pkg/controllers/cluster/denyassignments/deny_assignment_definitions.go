@@ -21,6 +21,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/coreapihelpers"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
+	"github.com/Azure/ARO-HCP/internal/azure"
 )
 
 const (
@@ -71,7 +72,7 @@ type denyAssignmentDefinition struct {
 	conditionalAutoNode     bool
 }
 
-func denyAssignmentDefinitions(cluster *coreapi.Cluster) []denyAssignmentDefinition {
+func denyAssignmentDefinitions(cluster *coreapi.Cluster, clusterScopedIdentitiesConfig *azure.ClusterScopedIdentitiesConfig) []denyAssignmentDefinition {
 	defs := []denyAssignmentDefinition{
 		{
 			denyAssignmentType:      denyAssignmentSuffixResources,
@@ -207,11 +208,12 @@ func denyAssignmentDefinitions(cluster *coreapi.Cluster) []denyAssignmentDefinit
 
 	// For KeyVault, conditionally add KMS operator exclusion
 	// For AutoNode, conditionally add Karpenter operator exclusion
+	autoNodeActive := dataPlaneOperatorActive(clusterScopedIdentitiesConfig, azure.ClusterOperatorIdentifierAutoNode, &cluster.ServiceProviderProperties.ExperimentalFeatures)
 	for i := range defs {
 		if defs[i].conditionalKMS && isKMSEncryptionEnabled(cluster) {
 			defs[i].controlPlaneOperators = append(defs[i].controlPlaneOperators, operatorKMS)
 		}
-		if defs[i].conditionalAutoNode && cluster.IsAutoNodeEnabled() && autoNodeIdentityPresent(cluster) {
+		if defs[i].conditionalAutoNode && autoNodeActive && autoNodeIdentityPresent(cluster) {
 			defs[i].dataPlaneOperators = append(defs[i].dataPlaneOperators, operatorAutoNode)
 		}
 	}
@@ -219,8 +221,7 @@ func denyAssignmentDefinitions(cluster *coreapi.Cluster) []denyAssignmentDefinit
 	return defs
 }
 
-func allDenyAssignmentReferences(cluster *coreapi.Cluster) ([]coreapi.DenyAssignmentReference, error) {
-	defs := denyAssignmentDefinitions(cluster)
+func allDenyAssignmentReferences(cluster *coreapi.Cluster, defs []denyAssignmentDefinition) ([]coreapi.DenyAssignmentReference, error) {
 	csClusterID := controllerutils.ClusterServiceIDForCluster(cluster)
 	subscriptionID := cluster.ID.SubscriptionID
 	managedResourceGroup := cluster.CustomerProperties.Platform.ManagedResourceGroup
@@ -244,6 +245,15 @@ func isKMSEncryptionEnabled(cluster *coreapi.Cluster) bool {
 	return cluster.CustomerProperties.Etcd.DataEncryption.KeyManagementMode == metadataapi.EtcdDataEncryptionKeyManagementModeTypeCustomerManaged &&
 		cluster.CustomerProperties.Etcd.DataEncryption.CustomerManaged != nil &&
 		cluster.CustomerProperties.Etcd.DataEncryption.CustomerManaged.Kms != nil
+}
+
+// dataPlaneOperatorActive reports whether the data plane operator is configured
+// and its OnEnablement feature, if any, is enabled on this cluster.
+func dataPlaneOperatorActive(clusterScopedIdentitiesConfig *azure.ClusterScopedIdentitiesConfig, name azure.ClusterOperatorIdentifier, features *coreapi.ExperimentalFeatures) bool {
+	if _, ok := clusterScopedIdentitiesConfig.DataPlaneOperatorsIdentities[name]; !ok {
+		return false
+	}
+	return !clusterScopedIdentitiesConfig.DataPlaneOperatorFeatureDisabled(name, features)
 }
 
 func autoNodeIdentityPresent(cluster *coreapi.Cluster) bool {

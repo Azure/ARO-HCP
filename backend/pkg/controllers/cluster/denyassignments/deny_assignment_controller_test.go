@@ -42,10 +42,13 @@ import (
 	"github.com/Azure/ARO-HCP/backend/pkg/azure/azuremockclient"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
 	"github.com/Azure/ARO-HCP/internal/apitesting/coreapitesting"
+	"github.com/Azure/ARO-HCP/internal/azure"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listertesting/corelistertesting"
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
+
+var testIdentitiesConfig = azure.NewClusterScopedIdentitiesConfig(azure.RoleDefinitionConfigSetNameDev)
 
 const (
 	testSubscriptionID    = "00000000-0000-0000-0000-000000000000"
@@ -211,13 +214,13 @@ func resourceNotFoundError() error {
 }
 
 func matchingGetResponseForAllTypes(cluster *coreapi.Cluster, spc *coreapi.ServiceProviderCluster) func(ctx context.Context, scope string, denyAssignmentID string, opts *armauthorization.DenyAssignmentsClientGetOptions) (armauthorization.DenyAssignmentsClientGetResponse, error) {
-	refs, _ := allDenyAssignmentReferences(cluster)
+	defs := denyAssignmentDefinitions(cluster, testIdentitiesConfig)
+	refs, _ := allDenyAssignmentReferences(cluster, defs)
 	nameToType := make(map[string]string, len(refs))
 	for _, ref := range refs {
 		nameToType[ref.DenyAssignmentResourceID.Name] = ref.DenyAssignmentType
 	}
 
-	defs := denyAssignmentDefinitions(cluster)
 	defsByType := make(map[string]denyAssignmentDefinition, len(defs))
 	for _, d := range defs {
 		defsByType[d.denyAssignmentType] = d
@@ -262,7 +265,7 @@ func matchingGetResponseForAllTypes(cluster *coreapi.Cluster, spc *coreapi.Servi
 }
 
 func TestDenyAssignmentDefinitions(t *testing.T) {
-	for _, definition := range denyAssignmentDefinitions(newTestCluster()) {
+	for _, definition := range denyAssignmentDefinitions(newTestCluster(), testIdentitiesConfig) {
 		t.Run(definition.denyAssignmentType, func(t *testing.T) {
 			assert.NotZero(t, len(definition.actions)+len(definition.dataActions), "deny assignment must deny at least one action or data action")
 			for _, action := range definition.actions {
@@ -288,7 +291,7 @@ func TestGenerateDenyAssignmentUUIDMatchesClusterService(t *testing.T) {
 
 	clusterIDs := []string{"2abcdef1234567890abcdef123456789", "another-cs-cluster-id"}
 	for _, clusterID := range clusterIDs {
-		for _, def := range denyAssignmentDefinitions(newTestCluster()) {
+		for _, def := range denyAssignmentDefinitions(newTestCluster(), testIdentitiesConfig) {
 			assert.Equal(t,
 				referenceClusterServiceUUID(clusterID, def.denyAssignmentType),
 				generateDenyAssignmentUUID(clusterID, def.denyAssignmentType),
@@ -307,7 +310,7 @@ func TestGenerateDenyAssignmentUUIDMatchesClusterService(t *testing.T) {
 func TestConditionalAutoNodeExclusion(t *testing.T) {
 	definitionsWithAutoNode := func(cluster *coreapi.Cluster) sets.Set[string] {
 		types := sets.New[string]()
-		for _, d := range denyAssignmentDefinitions(cluster) {
+		for _, d := range denyAssignmentDefinitions(cluster, testIdentitiesConfig) {
 			if slices.Contains(d.dataPlaneOperators, operatorAutoNode) {
 				types.Insert(d.denyAssignmentType)
 			}
@@ -319,6 +322,16 @@ func TestConditionalAutoNodeExclusion(t *testing.T) {
 		cluster := newTestCluster()
 		assert.Empty(t, definitionsWithAutoNode(cluster).UnsortedList(),
 			"no deny assignment should exclude the autonode operator when AutoNode is not enabled")
+	})
+
+	t.Run("AutoNode not enabled with a stored autonode identity excludes no definitions", func(t *testing.T) {
+		// A stored document written during version skew or rollback can carry the
+		// identity on a disabled cluster. It must not gain any exemption.
+		cluster := newTestCluster(func(c *coreapi.Cluster) {
+			c.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.DataPlaneOperators[operatorAutoNode] = testIdentityResourceID("dp-autonode")
+		})
+		assert.Empty(t, definitionsWithAutoNode(cluster).UnsortedList(),
+			"no deny assignment should exclude the autonode operator when AutoNode is not enabled, even with a stored identity")
 	})
 
 	t.Run("AutoNode enabled excludes the expected definitions", func(t *testing.T) {
@@ -344,7 +357,7 @@ func TestConditionalAutoNodeExclusion(t *testing.T) {
 		assert.Empty(t, definitionsWithAutoNode(cluster).UnsortedList(),
 			"no deny assignment should exclude the autonode operator when no autonode identity is configured")
 
-		for _, def := range denyAssignmentDefinitions(cluster) {
+		for _, def := range denyAssignmentDefinitions(cluster, testIdentitiesConfig) {
 			_, err := collectExcludedPrincipalIDs(cluster, def)
 			assert.NoError(t, err, "collectExcludedPrincipalIDs must not error for %q when AutoNode is enabled without an autonode identity", def.denyAssignmentType)
 		}
@@ -478,6 +491,8 @@ func TestSyncOnce(t *testing.T) {
 			syncer := &clusterDenyAssignmentSyncer{
 				clock:         clocktesting.NewFakeClock(time.Now()),
 				clusterLister: &corelistertesting.SliceClusterLister{Clusters: clusters},
+
+				clusterScopedIdentitiesConfig: testIdentitiesConfig,
 			}
 			err := syncer.SyncOnce(ctx, testKey())
 			require.NoError(t, err)
@@ -487,7 +502,7 @@ func TestSyncOnce(t *testing.T) {
 
 func TestSyncDenyAssignmentNeedsWork(t *testing.T) {
 	fakeClock := clocktesting.NewFakeClock(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC))
-	syncer := &clusterDenyAssignmentSyncer{clock: fakeClock}
+	syncer := &clusterDenyAssignmentSyncer{clock: fakeClock, clusterScopedIdentitiesConfig: testIdentitiesConfig}
 	autoNodeID := testIdentityResourceID("dp-autonode")
 	withAutoNodeIdentity := func(c *coreapi.Cluster) {
 		c.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.DataPlaneOperators[operatorAutoNode] = autoNodeID
@@ -811,7 +826,7 @@ func TestSyncDenyAssignmentUpsert(t *testing.T) {
 			cluster: newTestCluster(),
 			existingSPC: func() *coreapi.ServiceProviderCluster {
 				cluster := newTestCluster()
-				refs, _ := allDenyAssignmentReferences(cluster)
+				refs, _ := allDenyAssignmentReferences(cluster, denyAssignmentDefinitions(cluster, testIdentitiesConfig))
 				return newTestSPC(func(spc *coreapi.ServiceProviderCluster) {
 					spc.Status.AzureResources.DenyAssignments.AzureResources = refs
 				})
@@ -834,7 +849,7 @@ func TestSyncDenyAssignmentUpsert(t *testing.T) {
 			cluster: newTestCluster(),
 			existingSPC: func() *coreapi.ServiceProviderCluster {
 				cluster := newTestCluster()
-				refs, _ := allDenyAssignmentReferences(cluster)
+				refs, _ := allDenyAssignmentReferences(cluster, denyAssignmentDefinitions(cluster, testIdentitiesConfig))
 				return newTestSPC(func(spc *coreapi.ServiceProviderCluster) {
 					spc.Status.AzureResources.DenyAssignments.AzureResources = refs
 				})
@@ -871,7 +886,7 @@ func TestSyncDenyAssignmentUpsert(t *testing.T) {
 			cluster: newTestCluster(),
 			existingSPC: func() *coreapi.ServiceProviderCluster {
 				cluster := newTestCluster()
-				refs, _ := allDenyAssignmentReferences(cluster)
+				refs, _ := allDenyAssignmentReferences(cluster, denyAssignmentDefinitions(cluster, testIdentitiesConfig))
 				future := metav1.NewTime(fakeClock.Now().Add(6 * time.Hour))
 				return newTestSPC(func(spc *coreapi.ServiceProviderCluster) {
 					spc.Status.AzureResources.DenyAssignments.AzureResources = refs
@@ -913,6 +928,8 @@ func TestSyncDenyAssignmentUpsert(t *testing.T) {
 				clusterLister:         &corelistertesting.SliceClusterLister{Clusters: []*coreapi.Cluster{tt.cluster}},
 				subscriptionLister:    &corelistertesting.SliceSubscriptionLister{Subscriptions: []*coreapi.Subscription{testSubscription()}},
 				azureFPAClientBuilder: builder,
+
+				clusterScopedIdentitiesConfig: testIdentitiesConfig,
 			}
 
 			err := syncer.SyncOnce(ctx, testKey())
@@ -946,7 +963,7 @@ func TestSyncDenyAssignmentUpsertStalePending(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
 			cluster := newTestCluster()
-			refs, err := allDenyAssignmentReferences(cluster)
+			refs, err := allDenyAssignmentReferences(cluster, denyAssignmentDefinitions(cluster, testIdentitiesConfig))
 			require.NoError(t, err)
 			spc := newTestSPC(func(spc *coreapi.ServiceProviderCluster) {
 				spc.Status.AzureResources.DenyAssignments.AzureResources = refs
@@ -967,6 +984,7 @@ func TestSyncDenyAssignmentUpsertStalePending(t *testing.T) {
 						GetFunc: matchingGetResponseForAllTypes(cluster, spc),
 					},
 				},
+				clusterScopedIdentitiesConfig: testIdentitiesConfig,
 			}
 			err = syncer.SyncOnce(ctx, testKey())
 			if tt.expectError {
@@ -990,13 +1008,13 @@ func TestSyncDenyAssignmentUpsertStalePending(t *testing.T) {
 func TestEnsureDenyAssignmentReferences(t *testing.T) {
 	cluster := newTestCluster()
 	spc := newTestSPC()
-	defs := denyAssignmentDefinitions(cluster)
+	defs := denyAssignmentDefinitions(cluster, testIdentitiesConfig)
 	defsByType := make(map[string]denyAssignmentDefinition, len(defs))
 	for _, d := range defs {
 		defsByType[d.denyAssignmentType] = d
 	}
 
-	allRefs, err := allDenyAssignmentReferences(cluster)
+	allRefs, err := allDenyAssignmentReferences(cluster, defs)
 	require.NoError(t, err)
 
 	var resourcesRef coreapi.DenyAssignmentReference
@@ -1085,7 +1103,7 @@ func TestEnsureDenyAssignmentReferences(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
-			syncer := &clusterDenyAssignmentSyncer{clock: clocktesting.NewFakeClock(time.Now())}
+			syncer := &clusterDenyAssignmentSyncer{clock: clocktesting.NewFakeClock(time.Now()), clusterScopedIdentitiesConfig: testIdentitiesConfig}
 
 			succeeded, failed, err := syncer.ensureDenyAssignmentReferences(ctx, cluster, spc, tt.mockDenyAssignments, tt.mockGenericResources,
 				testManagedResourceGroupID(), tt.defsByType, tt.refs)
@@ -1125,7 +1143,7 @@ func TestDeleteDenyAssignment(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
 			mockGenericResources := &azuremockclient.GenericResourcesClientFunc{DeleteErr: tt.deleteErr}
-			syncer := &clusterDenyAssignmentSyncer{clock: clocktesting.NewFakeClock(time.Now())}
+			syncer := &clusterDenyAssignmentSyncer{clock: clocktesting.NewFakeClock(time.Now()), clusterScopedIdentitiesConfig: testIdentitiesConfig}
 
 			err := syncer.deleteDenyAssignment(ctx, mockGenericResources, rid)
 			if tt.expectError {

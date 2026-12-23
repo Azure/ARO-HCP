@@ -308,6 +308,7 @@ func instantiateClusterDenyAssignmentController(controllerContext controllerconf
 		controllerContext.ResourcesDBClient,
 		controllerContext.FPAClientBuilder,
 		controllerContext.BackendInformers,
+		controllerContext.ClusterScopedIdentitiesConfig,
 	), nil
 }
 

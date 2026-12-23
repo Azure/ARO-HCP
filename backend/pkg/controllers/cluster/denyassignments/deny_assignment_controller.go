@@ -40,6 +40,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	azureclient "github.com/Azure/ARO-HCP/backend/pkg/azure/client"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
+	"github.com/Azure/ARO-HCP/internal/azure"
 	"github.com/Azure/ARO-HCP/internal/database/informers/coreinformers"
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
 	"github.com/Azure/ARO-HCP/internal/utils"
@@ -53,6 +54,8 @@ type clusterDenyAssignmentSyncer struct {
 	clusterLister         corelisters.ClusterLister
 	subscriptionLister    corelisters.SubscriptionLister
 	azureFPAClientBuilder azureclient.FirstPartyApplicationClientBuilder
+
+	clusterScopedIdentitiesConfig *azure.ClusterScopedIdentitiesConfig
 }
 
 var _ controllerutils.ClusterSyncer = (*clusterDenyAssignmentSyncer)(nil)
@@ -62,6 +65,7 @@ func NewClusterDenyAssignmentController(
 	resourcesDBClient corecosmosstorage.ResourcesDBClient,
 	azureFPAClientBuilder azureclient.FirstPartyApplicationClientBuilder,
 	backendInformers coreinformers.BackendInformers,
+	clusterScopedIdentitiesConfig *azure.ClusterScopedIdentitiesConfig,
 ) controllerutils.Controller {
 	_, clusterLister := backendInformers.Clusters()
 	_, subscriptionLister := backendInformers.Subscriptions()
@@ -71,6 +75,8 @@ func NewClusterDenyAssignmentController(
 		clusterLister:         clusterLister,
 		subscriptionLister:    subscriptionLister,
 		azureFPAClientBuilder: azureFPAClientBuilder,
+
+		clusterScopedIdentitiesConfig: clusterScopedIdentitiesConfig,
 	}
 
 	controller := controllerutils.NewClusterWatchingController(
@@ -174,10 +180,14 @@ func (c *clusterDenyAssignmentSyncer) principalIDsResolvable(cluster *coreapi.Cl
 			return false
 		}
 	}
-	// A disabled AutoNode identity can still have a mirror. It must not block readiness.
+	// A stored identity for a disabled OnEnablement operator can still have a
+	// mirror. It must not block readiness. Admission rejects new creates that
+	// supply such an identity. This guard protects stored documents written by
+	// older versions during version skew or rollback.
+	features := &cluster.ServiceProviderProperties.ExperimentalFeatures
 	inactiveKeys := map[string]bool{}
 	for operatorName, id := range identities.DataPlaneOperators {
-		if operatorName != operatorAutoNode || cluster.IsAutoNodeEnabled() || id == nil {
+		if id == nil || !c.clusterScopedIdentitiesConfig.DataPlaneOperatorFeatureDisabled(azure.ClusterOperatorIdentifier(operatorName), features) {
 			continue
 		}
 		if key := strings.ToLower(id.String()); key != "" {
@@ -186,7 +196,7 @@ func (c *clusterDenyAssignmentSyncer) principalIDsResolvable(cluster *coreapi.Cl
 	}
 	hasRequiredDataPlaneIdentity := false
 	for operatorName, identityResourceID := range identities.DataPlaneOperators {
-		if operatorName == operatorAutoNode && !cluster.IsAutoNodeEnabled() {
+		if c.clusterScopedIdentitiesConfig.DataPlaneOperatorFeatureDisabled(azure.ClusterOperatorIdentifier(operatorName), features) {
 			continue
 		}
 		if identityResourceID == nil {
@@ -249,7 +259,8 @@ func (c *clusterDenyAssignmentSyncer) syncDenyAssignmentUpsert(ctx context.Conte
 		return utils.TrackError(fmt.Errorf("failed to build managed resource group resource ID: %w", err))
 	}
 
-	requiredDenyAssignmentReferences, err := allDenyAssignmentReferences(cluster)
+	denyAssignmentDefs := denyAssignmentDefinitions(cluster, c.clusterScopedIdentitiesConfig)
+	requiredDenyAssignmentReferences, err := allDenyAssignmentReferences(cluster, denyAssignmentDefs)
 	if err != nil {
 		return utils.TrackError(err)
 	}
@@ -257,7 +268,6 @@ func (c *clusterDenyAssignmentSyncer) syncDenyAssignmentUpsert(ctx context.Conte
 	for _, ref := range requiredDenyAssignmentReferences {
 		requiredDenyAssignmentReferenceByType[ref.DenyAssignmentType] = ref
 	}
-	denyAssignmentDefs := denyAssignmentDefinitions(cluster)
 	denyAssignmentDefinitionsByType := make(map[string]denyAssignmentDefinition, len(denyAssignmentDefs))
 	for _, d := range denyAssignmentDefs {
 		denyAssignmentDefinitionsByType[d.denyAssignmentType] = d
