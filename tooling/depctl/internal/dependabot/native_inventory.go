@@ -161,7 +161,7 @@ func validateNativeGroup(group nativeInventoryGroup) ([]string, error) {
 		group.Blockers == nil || len(group.Blockers) != 0 {
 		return nil, errors.New("inventory group is not eligible for replacement")
 	}
-	if (group.Ecosystem != "go" && group.Ecosystem != "npm" && group.Ecosystem != "actions") ||
+	if (group.Ecosystem != "go" && group.Ecosystem != "npm" && group.Ecosystem != "actions" && group.Ecosystem != "docker") ||
 		group.Family == "" || len(group.Sources) == 0 || len(group.Sources) > 100 {
 		return nil, errors.New("invalid inventory group shape or source count")
 	}
@@ -218,6 +218,9 @@ func validateNativeGroup(group nativeInventoryGroup) ([]string, error) {
 
 // NativeUpgradeFamily preserves the native publisher's case-sensitive family identity.
 func nativeUpgradeFamily(ecosystem, pkg string) string {
+	if ecosystem == "docker" {
+		return pkg
+	}
 	if ecosystem == "actions" {
 		return actions.Family(pkg)
 	}

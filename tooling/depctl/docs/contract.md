@@ -67,7 +67,7 @@ until that phase is reviewed.
 | D06 | Execution integration | local CLI only; adapters injected by the caller | hosted pilot |
 | D07 | Coordination | single-host journal lock, insufficient for multiple publishers | multiple live runners |
 | D08 | Agent backend | none; repair is a phase that reports repair-required | real repair |
-| D09 | Optional scopes | Docker replacement, runtime and toolchain upgrades, images: unsupported | images and runtime work |
+| D09 | Optional scopes | Docker base-image exact-pin replacements supported; runtime upgrades and floating tag rewrites remain unsupported | images and runtime work |
 | D10 | Contract limits | schema `depctl/v1`, strict decoding 16 MiB, logs 2 MiB, evidence 64 MiB, exit codes 0/2/3/4/5/6 | caller adoption |
 | D11 | Security repair boundary | unchanged; the inline repair shell is untouched | security parity |
 | D12 | Distribution and platforms | local `linux/amd64` builds with ldflags provenance; no release pipeline | distribution |
@@ -85,7 +85,7 @@ until that phase is reviewed.
 - Native Dependabot candidate preparation and publication and image profiles are
   not ported; shared hold, CI and compiler recovery policy is implemented in Go.
 - Bounded repair has no provider; the phase reports `repair-required`.
-- Docker replacement, runtime and toolchain upgrades remain unsupported.
+- Docker replacement is limited to exact-pin base-image digest updates. Runtime upgrades and floating tag rewrites remain unsupported.
 
 ## Changing this document
 

@@ -191,6 +191,9 @@ func (p *NativePublisher) nativePublicationSourceIntent(ctx context.Context, sna
 			changes, err = nativeChanges(ctx, p.nativePublicationRead, filename, before, after)
 		}
 		if err != nil {
+			if nativeEcosystem(filename) == "docker" {
+				return nil, nativeReject("unsupported/protected native source path: " + filename + " (" + err.Error() + ")")
+			}
 			return nil, fmt.Errorf("derive source changes for %s: %w", filename, err)
 		}
 		intents = append(intents, changes...)
@@ -539,12 +542,25 @@ func (p *NativePublisher) nativePublicationSiblings(ctx context.Context, intents
 		candidate, err := p.nativePublicationSourceIntent(ctx, snapshot, false)
 		if err != nil {
 			var rejection *policy.EvidenceRejection
-			if first["ecosystem"] == "go" && errors.As(err, &rejection) {
+			if !errors.As(err, &rejection) {
+				return fmt.Errorf("PR #%d sibling intent: %w", pull.GetNumber(), err)
+			}
+			family := first["family"].(string)
+			switch first["ecosystem"] {
+			case "go":
 				targets, scopeErr := p.nativeGoSiblingTargets(ctx, snapshot)
 				if scopeErr != nil {
 					return fmt.Errorf("PR #%d sibling scope: %w", pull.GetNumber(), scopeErr)
 				}
-				if nativeGoSiblingCompatible(targets, first["family"].(string), goPins) {
+				if nativeGoSiblingCompatible(targets, family, goPins) {
+					continue
+				}
+			case "docker":
+				images, scopeErr := p.nativeDockerSiblingImages(ctx, snapshot)
+				if scopeErr != nil {
+					return fmt.Errorf("PR #%d sibling scope: %w", pull.GetNumber(), scopeErr)
+				}
+				if len(images) != 0 && !images[family] {
 					continue
 				}
 			}

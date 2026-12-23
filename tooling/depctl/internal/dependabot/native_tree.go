@@ -89,8 +89,15 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 	if !reflect.DeepEqual(actualPaths, expected) {
 		return nativeReject("patch path list does not match resulting tree")
 	}
-	reader := func(filename string) (string, error) { return git("show", tree+":"+filename) }
-	baseReader := func(filename string) (string, error) { return git("show", base+":"+filename) }
+	readBlob := func(ref, filename string) (string, error) {
+		if ecosystem == "docker" {
+			value, err := repo.NativeGit(ctx, nil, "", "show", ref+":"+filename)
+			return string(value), err
+		}
+		return git("show", ref+":"+filename)
+	}
+	reader := func(filename string) (string, error) { return readBlob(tree, filename) }
+	baseReader := func(filename string) (string, error) { return readBlob(base, filename) }
 	manifests := []map[string]any{}
 	var tidyModules map[string]bool
 	typeSpec := ecosystem == "npm" && family == "typespec"
@@ -205,7 +212,7 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 					return nativeReject("malformed generated SDK checksum metadata")
 				}
 			}
-		} else if name == "go.mod" || name == "package.json" || nativeLockPath(filename) || ecosystem == "actions" {
+		} else if name == "go.mod" || name == "package.json" || nativeLockPath(filename) || ecosystem == "actions" || ecosystem == "docker" {
 			before, err := baseReader(filename)
 			if err != nil {
 				return err
@@ -223,11 +230,16 @@ func NativeValidateTree(ctx context.Context, read NativeReadFunc, root, base, tr
 				if ecosystem == "go" && belongs && (item["target"] == nil || item["old"] != nil && !nativeVersionCovers(item["target"], item["old"])) {
 					return nativeReject("Go replacement downgrades/removes a preserved current-base family requirement")
 				}
-				if (ecosystem == "actions" || ecosystem == "npm") && !nativeLockPath(filename) && !belongs {
+				if (ecosystem == "actions" || ecosystem == "npm" || ecosystem == "docker") && !nativeLockPath(filename) && !belongs {
 					return nativeReject("replacement changes an unrelated dependency family")
 				}
 			}
 			manifests = append(manifests, entries...)
+		}
+	}
+	if ecosystem == "docker" {
+		if err := nativeVerifyDockerChanges(manifests, group["sources"].([]any)); err != nil {
+			return err
 		}
 	}
 	found := false

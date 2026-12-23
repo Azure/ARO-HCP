@@ -43,13 +43,19 @@ func nativeKey(key any) string {
 	return string(encoded)
 }
 
+var nativeDockerRef = regexp.MustCompile(`^([A-Za-z0-9._/:-]+)@sha256:([0-9a-f]{64})$`)
+
 // Native ecosystems recognize only supported manifests.
 func nativeEcosystem(filename string) string {
-	switch path.Base(filename) {
+	base := path.Base(filename)
+	switch base {
 	case "go.mod":
 		return "go"
 	case "package.json", "package-lock.json", "npm-shrinkwrap.json":
 		return "npm"
+	}
+	if base == "Dockerfile" || base == "Containerfile" || strings.HasPrefix(base, "Dockerfile.") || strings.HasPrefix(base, "Containerfile.") {
+		return "docker"
 	}
 	if strings.HasPrefix(filename, ".github/workflows/") &&
 		(strings.HasSuffix(filename, ".md") || strings.HasSuffix(filename, ".yml") || strings.HasSuffix(filename, ".yaml")) {
@@ -82,6 +88,8 @@ func nativeLines(text string) []string {
 // Native manifest versions preserve dependency occurrence keys.
 func nativeManifestVersions(filename, text string) (nativeVersionSet, error) {
 	switch nativeEcosystem(filename) {
+	case "docker":
+		return nativeDockerVersions(filename, text)
 	case "go":
 		return nativeGoVersions(text)
 	case "npm":
@@ -349,6 +357,9 @@ func nativeMaskNPM(text string, changed []nativeVersion) (any, error) {
 func nativeChanges(ctx context.Context, read NativeReadFunc, filename, before, after string) ([]map[string]any, error) {
 	if nativeEcosystem(filename) == "actions" {
 		return actions.Changes(ctx, read, filename, before, after, false)
+	}
+	if nativeEcosystem(filename) == "docker" {
+		return nativeDockerChanges(filename, before, after, nativeDockerStageChanges)
 	}
 	old, err := nativeManifestVersions(filename, before)
 	if err != nil {

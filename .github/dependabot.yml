@@ -40,6 +40,7 @@ updates:
       - 'k8s.io/*'
       - 'sigs.k8s.io/*'
   open-pull-requests-limit: 3
+# Docker dependency PRs are republished by depctl as validated aro-hcp-robot replacements.
 - package-ecosystem: docker
   directories:
   - '/*'

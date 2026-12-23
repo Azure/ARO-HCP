@@ -259,6 +259,8 @@ func nativeValidateReplacementPaths(paths []string, group nativeInventoryGroup) 
 			}
 		case "actions":
 			allowed = strings.HasPrefix(filename, ".github/workflows/") && (strings.HasSuffix(filename, ".md") || strings.HasSuffix(filename, ".yml") || strings.HasSuffix(filename, ".yaml")) || filename == ".github/aw/actions-lock.json"
+		case "docker":
+			allowed = nativeEcosystem(filename) == "docker"
 		}
 		if !allowed {
 			return fmt.Errorf("protected or unrelated replacement path: %s", filename)
