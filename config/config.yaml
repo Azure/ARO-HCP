@@ -197,7 +197,7 @@ defaults:
     image:
       registry: mcr.microsoft.com
       repository: aks/command/runtime
-      digest: sha256:ac492ad45edbfe5d1134c774984049ab746d081f3f368ad19ecbb6c763240bc0 # master.261217.4 (2026-12-17 00:00)
+      digest: sha256:38366866ff6d5bca62fead30cfbf1663e4f0795541938d0c73387765d96e05c5 # master.261223.1 (2026-12-23 00:00)
   # First-party kubectl/bash toolbox image replacing aks/command/runtime (AROSLSRE-2528)
   toolbox:
     image:
@@ -610,15 +610,15 @@ defaults:
     server:
       registry: registry.stage.redhat.io
       repository: oadp/oadp-velero-rhel9
-      digest: sha256:81ea245aa2e26cc65931e489eb1304dc847016887e408d0b8fb0868884c7172b # 1.6.3 (2026-12-21 08:23)
+      digest: sha256:1e3ff98dea1b11a1b6fce145a07538e4f390a9f91d9eb37a7955181b91781fbf # 1.6.3 (2026-12-22 22:40)
     azurePlugin:
       registry: registry.stage.redhat.io
       repository: oadp/oadp-velero-plugin-for-microsoft-azure-rhel9
-      digest: sha256:7242b5844add32fedd31ccdb8f10b7ec182c98f57b742a1804dab2de0122dfe5 # 1.6.3 (2026-12-21 08:39)
+      digest: sha256:064438c40aa964b4806dfbf4179199d0773a6c4cb248e940eeac62d4d7293e61 # 1.6.3 (2026-12-23 05:33)
     hypershiftPlugin:
       registry: registry.stage.redhat.io
       repository: oadp/oadp-hypershift-velero-plugin-rhel9
-      digest: sha256:8b02fd85b54355f5c4bbafdca7f265115a360fc8b3723eb967f5de6d983727ae # 1.6.3 (2026-12-22 08:57)
+      digest: sha256:6c4b87318732ef2a1a7cf96d916ba3c8961e75b7e7c2a7249a4674f71e65df60 # 1.6.3 (2026-12-23 02:19)
   # SVC cluster specifics
   svc:
     subscription:
