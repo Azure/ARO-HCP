@@ -16,7 +16,6 @@ package dependabot
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/moby/buildkit/frontend/dockerfile/parser"
@@ -28,7 +27,7 @@ func nativeDockerVersions(filename, text string) (nativeVersionSet, error) {
 	return versions, err
 }
 
-// NativeParseDocker finds actual FROM instructions and optionally masks their digest bytes.
+// NativeParseDocker records unambiguous FROM pins and optionally masks their digest bytes.
 func nativeParseDocker(filename, text string, mask bool) (nativeVersionSet, string, error) {
 	parsed, err := parser.Parse(strings.NewReader(text))
 	if err != nil {
@@ -39,14 +38,12 @@ func nativeParseDocker(filename, text string, mask bool) (nativeVersionSet, stri
 		lines = strings.SplitAfter(text, "\n")
 	}
 	versions := nativeVersionSet{}
-	ordinal := 0
+	var locations map[string]*parser.Node
+	if mask {
+		locations = make(map[string]*parser.Node)
+	}
 	for _, node := range parsed.AST.Children {
-		if !strings.EqualFold(node.Value, "FROM") {
-			continue
-		}
-		stage := strconv.Itoa(ordinal)
-		ordinal++
-		if node.Next == nil {
+		if !strings.EqualFold(node.Value, "FROM") || node.Next == nil {
 			continue
 		}
 		image := node.Next.Value
@@ -54,29 +51,52 @@ func nativeParseDocker(filename, text string, mask bool) (nativeVersionSet, stri
 		if ref == nil {
 			continue
 		}
+		stage := "platform:"
+		for _, flag := range node.Flags {
+			if platform, ok := strings.CutPrefix(flag, "--platform="); ok {
+				stage += platform
+				break
+			}
+		}
 		if as := node.Next.Next; as != nil && strings.EqualFold(as.Value, "AS") && as.Next != nil {
 			stage = "as:" + strings.ToLower(as.Next.Value)
 		}
 		key := []string{filename, stage, ref[1]}
 		id := nativeKey(key)
 		if _, exists := versions[id]; exists {
-			return nil, "", nativeReject("duplicate Docker base image stage: " + stage)
+			// Keep ambiguous pins out of coverage and leave their bytes unmasked.
+			versions[id] = nativeVersion{}
+			continue
 		}
 		versions[id] = nativeVersion{Key: key, Package: ref[1], Version: ref[2], Direct: true}
 		if mask {
-			nativeMaskDockerDigest(lines[node.StartLine-1:node.EndLine], image, ref[1])
+			locations[id] = node
+		}
+	}
+	for id, version := range versions {
+		if version.Key == nil {
+			delete(versions, id)
+			continue
+		}
+		if mask {
+			node := locations[id]
+			nativeMaskDockerDigest(lines[node.StartLine-1:node.EndLine], node.Next.Value, version.Package, parsed.EscapeToken)
 		}
 	}
 	return versions, strings.Join(lines, ""), nil
 }
 
-// NativeMaskDockerDigest masks a literal image token in a parsed FROM, never in comments.
-func nativeMaskDockerDigest(lines []string, image, name string) {
+// NativeMaskDockerDigest masks a FROM image token without consuming its line ending or continuation.
+func nativeMaskDockerDigest(lines []string, image, name string, escape rune) {
 	for i, line := range lines {
 		if strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
 		}
-		for field := range strings.FieldsSeq(line) {
+		tokens := line
+		if i < len(lines)-1 {
+			tokens = strings.TrimSuffix(strings.TrimRight(line, " \t\r\n"), string(escape))
+		}
+		for field := range strings.FieldsSeq(tokens) {
 			if field == image && strings.Count(line, image) == 1 {
 				lines[i] = strings.Replace(line, image, name+"@sha256:<digest>", 1)
 				return

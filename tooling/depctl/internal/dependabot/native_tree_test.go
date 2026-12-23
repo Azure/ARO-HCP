@@ -113,23 +113,38 @@ func TestNativeDockerSourceTransitions(t *testing.T) {
 	}
 	before := stage(a, a)
 	after := stage(b, a)
-	intents, err := nativeDockerChanges(filename, before, after)
-	if err != nil {
-		t.Fatal(err)
-	}
-	group := map[string]any{"ecosystem": "docker", "family": "mcr.microsoft.com/azure-cli", "sources": []any{map[string]any{"intents": intents}}}
+	linuxAMD64 := "FROM --platform=linux/amd64 " + image
+	unnamedBefore, unnamedAfter := linuxAMD64+a+"\n", linuxAMD64+b+"\n"
+	inserted := "FROM scratch AS assets\nFROM --platform=linux/arm64 " + image + c + "\n"
+	ambiguous := linuxAMD64 + c + "\n"
+	continued := func(pin, escape string) string { return "FROM " + image + pin + escape + "\n AS build\n" }
 
 	for _, tc := range []struct {
 		name, base, candidate, wantError string
+		sourceBase, sourceHead           string
 	}{
 		{name: "exact digest", base: before, candidate: after},
 		{name: "unrelated comment on main", base: "# note\n" + before, candidate: "# note\n" + after},
+		{name: "unnamed stage after inserted stages", sourceBase: unnamedBefore, sourceHead: unnamedAfter, base: inserted + unnamedBefore, candidate: inserted + unnamedAfter},
+		{name: "ambiguous unnamed stage", sourceBase: unnamedBefore, sourceHead: unnamedAfter, base: ambiguous + unnamedBefore, candidate: ambiguous + unnamedAfter, wantError: "changed outside FROM"},
+		{name: "unchanged ambiguous stages do not block named update", base: ambiguous + ambiguous + before, candidate: ambiguous + ambiguous + after},
+		{name: "attached continuation before alias", sourceBase: continued(a, "\\"), sourceHead: continued(b, "\\"), base: continued(a, "\\"), candidate: continued(b, "\\")},
+		{name: "custom escape before alias", sourceBase: "# escape=`\n" + continued(a, "`"), sourceHead: "# escape=`\n" + continued(b, "`"), base: "# escape=`\n" + continued(a, "`"), candidate: "# escape=`\n" + continued(b, "`")},
 		{name: "independent refresh on main", base: stage(c, a), candidate: after, wantError: "does not match a source transition"},
 		{name: "extra digest for the same image", base: before, candidate: stage(b, b), wantError: "does not match a source transition"},
 		{name: "non-FROM digest in a heredoc", base: before + "RUN <<EOF\nFROM " + image + a + "\nEOF\n", candidate: after + "RUN <<EOF\nFROM " + image + b + "\nEOF\n", wantError: "changed outside FROM"},
 		{name: "trailing newline changed", base: before, candidate: strings.TrimSuffix(after, "\n"), wantError: "changed outside FROM"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			sourceBase, sourceHead := tc.sourceBase, tc.sourceHead
+			if sourceBase == "" {
+				sourceBase, sourceHead = before, after
+			}
+			intents, err := nativeDockerChanges(filename, sourceBase, sourceHead)
+			if err != nil {
+				t.Fatal(err)
+			}
+			group := map[string]any{"ecosystem": "docker", "family": "mcr.microsoft.com/azure-cli", "sources": []any{map[string]any{"intents": intents}}}
 			root := t.TempDir()
 			nativeRequestGit(t, root, "init", "-q")
 			candidateFixtureWrite(t, root, filename, tc.base)
@@ -139,7 +154,7 @@ func TestNativeDockerSourceTransitions(t *testing.T) {
 			candidateFixtureWrite(t, root, filename, tc.candidate)
 			nativeRequestGit(t, root, "add", filename)
 			tree := nativeRequestGit(t, root, "write-tree")
-			err := NativeValidateTree(t.Context(), nil, root, base, tree, []string{filename}, group, true)
+			err = NativeValidateTree(t.Context(), nil, root, base, tree, []string{filename}, group, true)
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 					t.Fatalf("validation error = %v, want %q", err, tc.wantError)
