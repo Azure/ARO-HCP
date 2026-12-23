@@ -34,7 +34,7 @@ const (
 
 const failureMappingVersion = 1
 
-func (w StatusWriter) classifyFailure(op *coreapi.Operation, cluster *coreapi.Cluster, cause FailureCause) *coreapi.OperationFailure {
+func classifyFailure(op *coreapi.Operation, cluster *coreapi.Cluster, cause FailureCause) *coreapi.OperationFailure {
 	failure := &coreapi.OperationFailure{
 		Class:          coreapi.OperationFailureClassUnknown,
 		Reason:         "Unclassified",
@@ -51,11 +51,9 @@ func (w StatusWriter) classifyFailure(op *coreapi.Operation, cluster *coreapi.Cl
 		failure.Reason = "CapacityUnavailable"
 		failure.Source = "placement"
 	case FailureMissingRequiredPermissions:
-		if w.PermissionEvidence.Confirmed(op, cluster, ClusterValidationFailureTimeout) {
-			failure.Class = coreapi.OperationFailureClassCustomer
-			failure.Reason = validationutils.MissingRequiredPermissions
-			failure.Source = validationutils.ControlPlanePermissionsValidationName
-		}
+		failure.Class = coreapi.OperationFailureClassCustomer
+		failure.Reason = validationutils.MissingRequiredPermissions
+		failure.Source = validationutils.ControlPlanePermissionsValidationName
 	}
 	return failure
 }
@@ -95,23 +93,24 @@ func CapacityShortageConfirmed(serviceProviderCluster *coreapi.ServiceProviderCl
 		(condition.Reason == coreapi.CapacityReasonInsufficientCapacity || condition.Reason == coreapi.CapacityReasonNoEligibleManagementCluster)
 }
 
-// PermissionFailureConfirmed reports whether a missing permission is the only
-// known blocker. Placement stays non-terminal until the create deadline, so a
-// shortage on this attempt has to rule out customer attribution here. Another
-// failing validation does too, even if it is too recent to fail the operation.
-func PermissionFailureConfirmed(serviceProviderCluster *coreapi.ServiceProviderCluster, operation *coreapi.Operation, evidence *validationutils.ControlPlanePermissionEvidence) bool {
-	if CapacityShortageConfirmed(serviceProviderCluster, operation) {
+// OnlyPermissionsBlocking reports whether missing permissions are the only known
+// blocker. Placement doesn't wait for validations and stays non-terminal until the
+// create deadline, so an unplaced cluster has a second blocker even if placement
+// recorded no reason. Another failing validation counts too, even if it is too
+// recent to fail the operation.
+func OnlyPermissionsBlocking(serviceProviderCluster *coreapi.ServiceProviderCluster) bool {
+	if serviceProviderCluster.Spec.ManagementClusterResourceID == nil {
 		return false
 	}
-	confirmed := false
+	blocked := false
 	for _, condition := range serviceProviderCluster.Status.Validations {
 		if condition.Status == metav1.ConditionTrue {
 			continue
 		}
-		if !evidence.MatchesCondition(operation, condition) {
+		if condition.Type != validationutils.ControlPlanePermissionsValidationName || condition.Status != metav1.ConditionFalse || condition.Reason != validationutils.MissingRequiredPermissions {
 			return false
 		}
-		confirmed = true
+		blocked = true
 	}
-	return confirmed
+	return blocked
 }

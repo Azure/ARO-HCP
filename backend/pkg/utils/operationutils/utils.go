@@ -51,7 +51,6 @@ type PostAsyncNotificationFunc func(ctx context.Context, operation *coreapi.Oper
 type StatusWriter struct {
 	Notify                     PostAsyncNotificationFunc
 	WriteFailureClassification bool
-	PermissionEvidence         *validationutils.ControlPlanePermissionEvidence
 }
 
 // Copied from uhc-clusters-service, because the
@@ -111,14 +110,14 @@ func (w StatusWriter) UpdateOperationStatus(ctx context.Context, clock utilscloc
 		updatedOperation.Error = newOperationError
 	}
 
-	if err := w.persistOperationStatus(ctx, resourcesDBClient, existingOperation, updatedOperation, cause); err != nil {
+	if err := w.persistOperationStatus(ctx, clock, resourcesDBClient, existingOperation, updatedOperation, cause); err != nil {
 		return err
 	}
 	notifyOperationOwner(ctx, resourcesDBClient, updatedOperation, w.Notify)
 	return nil
 }
 
-func (w StatusWriter) persistOperationStatus(ctx context.Context, resourcesDBClient corecosmosstorage.ResourcesDBClient, existingOperation, updatedOperation *coreapi.Operation, cause FailureCause) error {
+func (w StatusWriter) persistOperationStatus(ctx context.Context, clock utilsclock.PassiveClock, resourcesDBClient corecosmosstorage.ResourcesDBClient, existingOperation, updatedOperation *coreapi.Operation, cause FailureCause) error {
 	logger := utils.LoggerFromContext(ctx)
 	newOperationStatus := updatedOperation.Status
 
@@ -142,17 +141,13 @@ func (w StatusWriter) persistOperationStatus(ctx context.Context, resourcesDBCli
 	}
 	// A notification retry must not reclassify a terminal or legacy record.
 	if w.WriteFailureClassification && !existingOperation.Status.IsTerminal() && newOperationStatus == coreapi.ProvisioningStateFailed {
-		if cause == FailureMissingRequiredPermissions && updatedCluster != nil && w.PermissionEvidence != nil {
-			unlock, err := w.PermissionEvidence.LockForWrite(ctx, existingOperation)
-			if err != nil {
-				return utils.TrackError(err)
-			}
-			defer unlock()
-			if cause, err = guardPermissionFailure(ctx, resourcesDBClient, transaction, existingOperation, w.PermissionEvidence); err != nil {
+		if cause == FailureMissingRequiredPermissions && updatedCluster != nil {
+			var err error
+			if cause, err = guardPermissionFailure(ctx, clock, resourcesDBClient, transaction, existingOperation, updatedCluster); err != nil {
 				return err
 			}
 		}
-		updatedOperation.Failure = w.classifyFailure(existingOperation, updatedCluster, cause)
+		updatedOperation.Failure = classifyFailure(existingOperation, updatedCluster, cause)
 	}
 	if _, err := resourcesDBClient.Operations(updatedOperation.OperationID.SubscriptionID).AddReplaceToTransaction(ctx, transaction, updatedOperation, nil); err != nil {
 		return utils.TrackError(err)
@@ -215,10 +210,10 @@ func (w StatusWriter) persistOperationStatus(ctx context.Context, resourcesDBCli
 }
 
 // guardPermissionFailure rechecks a permission failure against the stored
-// ServiceProviderCluster, since the cached copy can miss a newer blocker.
+// ServiceProviderCluster, since the cached copy can miss a newer blocker or check.
 // Replacing the document unchanged makes the batch fail if it is modified
 // before the commit, and the operation is then reclassified on the next sync.
-func guardPermissionFailure(ctx context.Context, resourcesDBClient corecosmosstorage.ResourcesDBClient, transaction cosmosstorageutils.DBTransaction, operation *coreapi.Operation, evidence *validationutils.ControlPlanePermissionEvidence) (FailureCause, error) {
+func guardPermissionFailure(ctx context.Context, clock utilsclock.PassiveClock, resourcesDBClient corecosmosstorage.ResourcesDBClient, transaction cosmosstorageutils.DBTransaction, operation *coreapi.Operation, cluster *coreapi.Cluster) (FailureCause, error) {
 	id := operation.ExternalID
 	crud := resourcesDBClient.ServiceProviderClusters(id.SubscriptionID, id.ResourceGroupName, id.Name)
 	current, err := crud.Get(ctx, coreapi.ServiceProviderClusterResourceName)
@@ -228,7 +223,8 @@ func guardPermissionFailure(ctx context.Context, resourcesDBClient corecosmossto
 	if err != nil {
 		return FailureUnknown, utils.TrackError(err)
 	}
-	if !PermissionFailureConfirmed(current, operation, evidence) {
+	if !OnlyPermissionsBlocking(current) ||
+		!validationutils.MissingRouteTableJoinConfirmed(current.Status.MissingRouteTableJoin, operation, cluster, clock.Now(), ClusterValidationFailureTimeout) {
 		return FailureUnknown, nil
 	}
 	if _, err := crud.AddReplaceToTransaction(ctx, transaction, current, nil); err != nil {

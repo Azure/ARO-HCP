@@ -117,7 +117,7 @@ func NewOperationClusterCreateController(
 // the controller and every test that builds a registry.
 func (c *operationClusterCreate) newStatusCalculators() (operationbase.OperationStatusCalculators[struct{}], error) {
 	return operationbase.NewOperationStatusCalculators[struct{}](
-		&clusterCreateValidationCheck{clock: c.clock, serviceProviderClusterLister: c.serviceProviderClusterLister, permissionEvidence: c.statusWriter.PermissionEvidence},
+		&clusterCreateValidationCheck{clock: c.clock, serviceProviderClusterLister: c.serviceProviderClusterLister},
 		&clusterCreateHostedClusterCheck{readDesireLister: c.readDesireLister},
 		&clusterCreateResourceCheck{clusterLister: c.clusterLister},
 		&clusterCreateClusterServiceCheck{clusterLister: c.clusterLister, clusterServiceClient: c.clusterServiceClient},

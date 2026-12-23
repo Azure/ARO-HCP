@@ -195,6 +195,10 @@ func (c *clusterValidationSyncer) SyncOnce(ctx context.Context, key controllerut
 		}
 	}
 
+	if recorder, ok := c.validation.(validationutils.ResultRecorder); ok {
+		recorder.RecordResult(result, &replacement.Status)
+	}
+
 	if !equality.Semantic.DeepEqual(existingServiceProviderCluster, replacement) {
 		serviceProviderClustersCosmosClient := c.resourcesDBClient.ServiceProviderClusters(key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName)
 		_, err = serviceProviderClustersCosmosClient.Replace(ctx, replacement, nil)

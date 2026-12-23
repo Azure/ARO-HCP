@@ -262,6 +262,13 @@ type ServiceProviderClusterStatus struct {
 	// The Condition LastTransitionTime is used to track the last time the validation transitioned from one status to another.
 	Validations []metav1.Condition `json:"validations,omitempty"`
 
+	// MissingRouteTableJoin records how long the current operation has been blocked
+	// on one missing customer grant. The matching Validations condition covers every
+	// permission, so its LastTransitionTime can't show that. Losing this field makes
+	// the failure unattributed, never wrongly attributed.
+	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
+	MissingRouteTableJoin *MissingRouteTableJoin `json:"missingRouteTableJoin,omitempty"`
+
 	// ManagementClusterResourceID is the resource ID of the management cluster
 	// this HCP is placed on. Nil means placement has not been resolved yet.
 	// Once set, this field is immutable.
@@ -509,6 +516,33 @@ type DataplaneOIDCFederationIdentityInstance struct {
 	PrincipalID string `json:"principalID,omitempty"`
 	// TenantID is the tenant ID of the Azure identity. This is not the same tenant as the one used to build the OIDC issuer URL, which is the cluster's tenant.
 	TenantID string `json:"tenantID,omitempty"`
+}
+
+// MissingRouteTableJoin is a run of consecutive permission checks that all found the
+// cloud controller manager identity without the join grant on the subnet's route table.
+type MissingRouteTableJoin struct {
+	// OperationID is the operation that was active during the checks.
+	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
+	OperationID string `json:"operationId"`
+	// TenantID is the subscription tenant the checks ran against.
+	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
+	TenantID string `json:"tenantId"`
+	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
+	IdentityResourceID *azcorearm.ResourceID `json:"identityResourceId"`
+	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
+	SubnetResourceID *azcorearm.ResourceID `json:"subnetResourceId"`
+	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
+	RouteTableResourceID *azcorearm.ResourceID `json:"routeTableResourceId"`
+	// SoleMissingPermission is false when the latest check also found another
+	// missing permission.
+	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
+	SoleMissingPermission bool `json:"soleMissingPermission,omitempty"`
+	// FirstObservedTime is when the run started.
+	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
+	FirstObservedTime metav1.Time `json:"firstObservedTime"`
+	// LastObservedTime is the latest check in the run.
+	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
+	LastObservedTime metav1.Time `json:"lastObservedTime"`
 }
 
 // ServiceProviderClusterPlacementStatus holds placement-specific status for a

@@ -22,7 +22,6 @@ import (
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/alertepisodes"
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/controllerconfig"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils"
-	"github.com/Azure/ARO-HCP/backend/pkg/utils/validationutils"
 	"github.com/Azure/ARO-HCP/internal/database/informers/azureresourcesinformers"
 	"github.com/Azure/ARO-HCP/internal/database/informers/coreinformers"
 	"github.com/Azure/ARO-HCP/internal/database/informers/fleetinformers"
@@ -64,9 +63,6 @@ func (b *Backend) newControllerContext(ctx context.Context) ControllerContext {
 	statusWriter := operationutils.StatusWriter{
 		Notify:                     operationutils.PostAsyncNotificationFn(http.DefaultClient),
 		WriteFailureClassification: b.options.WriteOperationFailureClassification,
-	}
-	if statusWriter.WriteFailureClassification && b.options.HasRealFPA {
-		statusWriter.PermissionEvidence = validationutils.NewControlPlanePermissionEvidence(b.clock)
 	}
 	return ControllerContext{
 		AlertEpisodesCachedReader:         alertEpisodesCachedReader,

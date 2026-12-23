@@ -36,7 +36,6 @@ import (
 	"github.com/Azure/ARO-HCP/backend/pkg/kubeapplierhelpers"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
 	operationbase "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils"
-	"github.com/Azure/ARO-HCP/backend/pkg/utils/validationutils"
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
 	"github.com/Azure/ARO-HCP/internal/database/listers/kubeapplierlisters"
 	"github.com/Azure/ARO-HCP/internal/ocm"
@@ -46,7 +45,6 @@ import (
 type clusterCreateValidationCheck struct {
 	clock                        utilsclock.PassiveClock
 	serviceProviderClusterLister corelisters.ServiceProviderClusterLister
-	permissionEvidence           *validationutils.ControlPlanePermissionEvidence
 }
 
 var _ operationbase.OperationStatusCalculator[struct{}] = (*clusterCreateValidationCheck)(nil)
@@ -64,7 +62,7 @@ func (c *clusterCreateValidationCheck) CalculateOperationStatus(ctx context.Cont
 		return nil, utils.TrackError(fmt.Errorf("failed to get service provider cluster from cache: %w", err))
 	}
 	state := clusterValidationOperationState(serviceProviderCluster, operation.StartTime, c.clock.Now())
-	if state.ProvisioningState == coreapi.ProvisioningStateFailed && operationbase.PermissionFailureConfirmed(serviceProviderCluster, operation, c.permissionEvidence) {
+	if state.ProvisioningState == coreapi.ProvisioningStateFailed && operationbase.OnlyPermissionsBlocking(serviceProviderCluster) {
 		state.FailureCause = operationbase.FailureMissingRequiredPermissions
 	}
 	return state, nil

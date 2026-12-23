@@ -21,6 +21,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/utils/ptr"
+
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 )
 
 const (
@@ -90,6 +92,10 @@ type ValidationResult struct {
 	//         run strictly after the gate opens. Otherwise the sync could occur
 	//         too early, become a no-op, and never schedule another attempt.
 	EarliestRetryAfter *time.Duration
+
+	// missingRouteTableJoin is set only by the control plane permissions validation,
+	// for its RecordResult.
+	missingRouteTableJoin *coreapi.MissingRouteTableJoin
 }
 
 // Reason returns the machine-readable reason string for the outcome.

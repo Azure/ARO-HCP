@@ -15,7 +15,8 @@ orphanedMRGCleanupExcludedSubscriptionAFECFlags: "{{ .backend.orphanedMRGCleanup
 # Shared rollout mode for all environments; change here when promoting to delete mode.
 orphanedMRGCleanupRunningMode: "dry-run"
 # Enable only when deployed and rollback versions preserve both the operation
-# failure and the placement observation ID on document replacement.
+# failure and the placement observation ID on document replacement. An older
+# version dropping missingRouteTableJoin is safe; the failure stays unknown.
 writeOperationFailureClassification: false
 deployment:
   replicas: {{ .backend.k8s.replicas }}
