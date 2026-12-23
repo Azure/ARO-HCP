@@ -65,6 +65,7 @@ func TestClusterCreatePermissionClassification(t *testing.T) {
 		additionalOperators           []azure.ClusterOperatorIdentifier
 		firstCheckDelay               time.Duration
 		beforeCommit                  func(*coreapi.Cluster, *coreapi.Operation)
+		shortageOperationID           string
 		want                          coreapi.OperationFailureClass
 	}{
 		{name: "confirmed missing customer grant", want: coreapi.OperationFailureClassCustomer},
@@ -75,6 +76,8 @@ func TestClusterCreatePermissionClassification(t *testing.T) {
 		{name: "grace expires at the persisted condition's precision", firstCheckDelay: 5700 * time.Millisecond, want: coreapi.OperationFailureClassCustomer},
 		{name: "retained False after an inconclusive recheck", inconclusive: true, want: coreapi.OperationFailureClassUnknown},
 		{name: "another validation also failed", otherFailure: true, want: coreapi.OperationFailureClassUnknown},
+		{name: "confirmed capacity shortage on the same attempt", shortageOperationID: operationtesting.TestOperationName, want: coreapi.OperationFailureClassUnknown},
+		{name: "capacity shortage left over from an earlier attempt", shortageOperationID: "earlier-attempt", want: coreapi.OperationFailureClassCustomer},
 		{name: "explicit deny is not a missing grant", deny: true, want: coreapi.OperationFailureClassUnknown},
 		{name: "published deny conflicts with a later missing grant", staleDeny: true, want: coreapi.OperationFailureClassUnknown},
 		{name: "resources in the managed group", managed: true, want: coreapi.OperationFailureClassUnknown},
@@ -187,6 +190,14 @@ func TestClusterCreatePermissionClassification(t *testing.T) {
 			spc, err := corecosmosstorage.GetOrCreateServiceProviderCluster(ctx, db, cluster.ID)
 			require.NoError(t, err)
 			spc.Status.Validations = []metav1.Condition{condition}
+			if tc.shortageOperationID != "" {
+				spc.Status.Placement = &coreapi.ServiceProviderClusterPlacementStatus{
+					ObservedOperationID: tc.shortageOperationID,
+					Conditions: []metav1.Condition{{
+						Type: coreapi.CapacityAvailableConditionType, Status: metav1.ConditionFalse, Reason: coreapi.CapacityReasonInsufficientCapacity,
+					}},
+				}
+			}
 			if tc.otherFailure {
 				spc.Status.Validations = append(spc.Status.Validations, metav1.Condition{
 					Type: "Other", Status: metav1.ConditionUnknown, Reason: "InternalError", LastTransitionTime: condition.LastTransitionTime,
