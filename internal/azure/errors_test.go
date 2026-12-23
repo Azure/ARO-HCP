@@ -24,10 +24,10 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 )
 
-func TestAuthorizationFailedResponse(t *testing.T) {
+func TestIsAzureAuthorizationFailedError(t *testing.T) {
 	for _, status := range []int{http.StatusForbidden, http.StatusBadRequest} {
 		response := &azcore.ResponseError{StatusCode: status, ErrorCode: "AuthorizationFailed"}
-		require.Same(t, response, AuthorizationFailedResponse(fmt.Errorf("reading resource: %w", response)))
+		require.True(t, IsAzureAuthorizationFailedError(fmt.Errorf("reading resource: %w", response)))
 	}
-	require.Nil(t, AuthorizationFailedResponse(&azcore.ResponseError{StatusCode: http.StatusForbidden, ErrorCode: "Forbidden"}))
+	require.False(t, IsAzureAuthorizationFailedError(&azcore.ResponseError{StatusCode: http.StatusForbidden, ErrorCode: "Forbidden"}))
 }

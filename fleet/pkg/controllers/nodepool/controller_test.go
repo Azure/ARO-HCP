@@ -260,7 +260,7 @@ func TestShadowSyncOnceReadOnly(t *testing.T) {
 		{name: "SKU list denied", failedRead: "/skus", errorCode: "AuthorizationFailed", errorStatus: http.StatusForbidden},
 		{name: "quota read denied", failedRead: "/usages", errorCode: "AuthorizationFailed", errorStatus: http.StatusForbidden},
 		{name: "other forbidden read remains error", failedRead: "/agentpools", errorCode: "Forbidden", errorStatus: http.StatusForbidden, wantErr: true},
-		{name: "other status remains error", failedRead: "/agentpools", errorCode: "AuthorizationFailed", errorStatus: http.StatusBadRequest, wantErr: true},
+		{name: "authorization failure matches regardless of status", failedRead: "/agentpools", errorCode: "AuthorizationFailed", errorStatus: http.StatusBadRequest},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

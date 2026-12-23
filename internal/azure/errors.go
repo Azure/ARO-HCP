@@ -20,11 +20,9 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 )
 
-// AuthorizationFailedResponse returns the wrapped ARM response with code AuthorizationFailed, or nil.
-func AuthorizationFailedResponse(err error) *azcore.ResponseError {
-	var response *azcore.ResponseError
-	if errors.As(err, &response) && response != nil && response.ErrorCode == "AuthorizationFailed" {
-		return response
-	}
-	return nil
+// IsAzureAuthorizationFailedError returns true if the error is an azcore.ResponseError
+// and it has error code ErrCodeAuthorizationFailed.
+func IsAzureAuthorizationFailedError(err error) bool {
+	var azErr *azcore.ResponseError
+	return errors.As(err, &azErr) && azErr.ErrorCode == "AuthorizationFailed"
 }

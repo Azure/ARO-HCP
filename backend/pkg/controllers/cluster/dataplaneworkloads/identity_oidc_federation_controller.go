@@ -723,7 +723,7 @@ func (s *dataPlaneWorkloadIdentityOIDCFederationSyncer) deconfigureOIDCFederatio
 		}
 		// If it failed to delete because the FederatedIdentityCredentials doesn't exist or the cluster's Service Managed Identity doesn't have permissions to
 		// delete it we log the occurrence and we handle it gracefully considering it deleted
-		if azureclient.IsFederatedCredentialNotFoundErr(err) || azureclient.IsFederatedCredentialParentResourceNotFoundErr(err) || azure.AuthorizationFailedResponse(err) != nil {
+		if azureclient.IsFederatedCredentialNotFoundErr(err) || azureclient.IsFederatedCredentialParentResourceNotFoundErr(err) || azure.IsAzureAuthorizationFailedError(err) {
 			logger.Info("tolerated error deleting federated identity credential during deconfigure. Treating it as deleted",
 				"federatedIdentityCredentialResourceID", federatedIdentityCredentialResourceID.String(),
 				"managedIdentityResourceID", identityResourceID.String(),
