@@ -63,10 +63,3 @@ func IsFederatedCredentialParentResourceNotFoundErr(err error) bool {
 	var azErr *azcore.ResponseError
 	return errors.As(err, &azErr) && azErr.ErrorCode == "ParentResourceNotFound"
 }
-
-// IsAzureAuthorizationFailedError returns true if the error is an azcore.ResponseError
-// and it has error code ErrCodeAuthorizationFailed.
-func IsAzureAuthorizationFailedError(err error) bool {
-	var azErr *azcore.ResponseError
-	return errors.As(err, &azErr) && azErr.ErrorCode == "AuthorizationFailed"
-}

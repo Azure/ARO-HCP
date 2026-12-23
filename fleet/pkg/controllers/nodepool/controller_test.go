@@ -33,7 +33,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/utils/ptr"
 
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	azfake "github.com/Azure/azure-sdk-for-go/sdk/azcore/fake"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
@@ -253,7 +252,7 @@ func TestShadowSyncOnceReadOnly(t *testing.T) {
 		{name: "unknown observed SKU remains error", change: func(a *shadowAzure, _ *compute.Profile) { a.pools[0].Properties.VMSize = ptr.To("Standard_Unknown") }, wantErr: true},
 		{name: "budget strategy error remains error", change: func(_ *shadowAzure, profile *compute.Profile) {
 			profile.BudgetStrategy = func(context.Context, sets.Set[compute.VMFamily], compute.FetchQuotaUsageFunc) (map[compute.VMFamily]compute.QuotaUsage, error) {
-				return nil, &azcore.ResponseError{StatusCode: http.StatusForbidden, ErrorCode: "AuthorizationFailed"}
+				return nil, errors.New("invalid family budget")
 			}
 		}, wantErr: true},
 		{name: "cluster read denied", failedRead: "/mc", errorCode: "AuthorizationFailed", errorStatus: http.StatusForbidden},

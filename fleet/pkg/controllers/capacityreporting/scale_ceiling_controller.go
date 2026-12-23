@@ -146,7 +146,7 @@ func (s *scaleCeilingReportingSyncer) SyncOnce(ctx context.Context, key fleetcon
 
 	pools, err := agentpools.ListAgentPools(ctx, s.agentPoolClientFactory, aksResourceID)
 	if err != nil {
-		if azure.LogAuthorizationFailure(logger, "listing agent pools", err) {
+		if azure.LogAuthorizationFailure(logger, err) {
 			return nil
 		}
 		return utils.TrackError(err)
@@ -154,7 +154,7 @@ func (s *scaleCeilingReportingSyncer) SyncOnce(ctx context.Context, key fleetcon
 
 	skuMetadata, err := s.skuCache.SKUMetadataByVMSize(ctx, aksResourceID.SubscriptionID)
 	if err != nil {
-		if azure.LogAuthorizationFailure(logger, "listing resource SKUs", err) {
+		if azure.LogAuthorizationFailure(logger, err) {
 			return nil
 		}
 		return utils.TrackError(err)

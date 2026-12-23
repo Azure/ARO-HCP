@@ -15,20 +15,19 @@
 package azure
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/go-logr/logr"
 
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/ARO-HCP/internal/azure"
 )
 
 // LogAuthorizationFailure reports a denied ARM operation at its read boundary.
-func LogAuthorizationFailure(logger logr.Logger, operation string, err error) bool {
-	var responseErr *azcore.ResponseError
-	if !errors.As(err, &responseErr) || responseErr.StatusCode != http.StatusForbidden || responseErr.ErrorCode != "AuthorizationFailed" {
+func LogAuthorizationFailure(logger logr.Logger, err error) bool {
+	response := azure.AuthorizationFailedResponse(err)
+	if response == nil || response.StatusCode != http.StatusForbidden {
 		return false
 	}
-	logger.Info("ARM read denied; skipping observation until the next resync", "operation", operation, "code", responseErr.ErrorCode)
+	logger.Info("ARM read denied; skipping observation until the next resync", "error", err.Error())
 	return true
 }

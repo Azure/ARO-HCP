@@ -16,7 +16,6 @@ package nodepool
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -147,7 +146,8 @@ func (s *nodePoolSyncer) SyncOnce(ctx context.Context, key fleetcontrollers.Mana
 	}
 	cluster, err := clustersClient.Get(ctx, aksResourceID.ResourceGroupName, aksResourceID.Name, nil)
 	if err != nil {
-		if azure.LogAuthorizationFailure(logger, "getting managed cluster", err) {
+		err = fmt.Errorf("getting managed cluster: %w", err)
+		if azure.LogAuthorizationFailure(logger, err) {
 			return nil
 		}
 		return utils.TrackError(err)
@@ -163,31 +163,16 @@ func (s *nodePoolSyncer) SyncOnce(ctx context.Context, key fleetcontrollers.Mana
 
 	pools, err := agentpools.ListAgentPools(ctx, s.agentPoolClientFactory, aksResourceID)
 	if err != nil {
-		if azure.LogAuthorizationFailure(logger, "listing agent pools", err) {
+		if azure.LogAuthorizationFailure(logger, err) {
 			return nil
 		}
 		return utils.TrackError(err)
 	}
 
-	skuMetadata, err := s.skuCache.SKUMetadataByVMSize(ctx, aksResourceID.SubscriptionID)
+	resolved, err := compute.ResolveDesiredPools(ctx, s.skuCache, aksResourceID.SubscriptionID, s.profile, s.zones,
+		poolZonesByRole(pools), s.usageFetcher(aksResourceID.SubscriptionID))
 	if err != nil {
-		if azure.LogAuthorizationFailure(logger, "listing resource SKUs", err) {
-			return nil
-		}
-		return utils.TrackError(err)
-	}
-
-	// A budget strategy may fail independently of its ARM usage read.
-	var usageErr error
-	fetchUsage := s.usageFetcher(aksResourceID.SubscriptionID)
-	observeUsage := func(ctx context.Context, families sets.Set[compute.VMFamily]) (map[compute.VMFamily]compute.QuotaUsage, error) {
-		usages, err := fetchUsage(ctx, families)
-		usageErr = err
-		return usages, err
-	}
-	resolved, err := compute.ResolveDesiredPoolsWithMetadata(ctx, skuMetadata, s.profile, s.zones, poolZonesByRole(pools), observeUsage)
-	if err != nil {
-		if errors.Is(err, usageErr) && azure.LogAuthorizationFailure(logger, "listing compute usages", usageErr) {
+		if azure.LogAuthorizationFailure(logger, err) {
 			return nil
 		}
 		return utils.TrackError(err)
