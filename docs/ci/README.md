@@ -35,6 +35,13 @@ E2E environments are acquired as slots from `slot-manager`, whose [design docume
 - [Service Cluster Consolidation](system-pool-only.md) documents the single-node-pool mode that CI and personal DEV service clusters use.
 - [CI Daily Digest Instructions](periodic-analysis-instructions.md) are the instructions the scheduled digest agent reads; they are not a human guide.
 
+## CI Failure Taxonomy
+
+Analyzed CI failures are classified by where they came from and, for product failures, which component is at fault.
+
+- [CI Failure Taxonomy Reporting](taxonomy-reporting.md) is a proposed design for storing those classifications in ADX, computing classification certainty and the weekly breakdown, and where people read them.
+- [Automated CI Failure Triage And Routing](taxonomy-auto-routing.md) is a proposed design for automating CI failure triage: turning recurring failure patterns into Jira tickets, keeping those tickets current, and routing confident failures to the owning team's component.
+
 ## DEV CI Infrastructure
 
 - [Dev-CI Topology](dev-ci-topology.md) explains what the standalone `dev-ci` rollout owns and why part of it is applied on demand by an Owner.
