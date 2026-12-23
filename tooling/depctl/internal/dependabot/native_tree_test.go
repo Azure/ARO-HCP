@@ -140,7 +140,7 @@ func TestNativeDockerSourceTransitions(t *testing.T) {
 			if sourceBase == "" {
 				sourceBase, sourceHead = before, after
 			}
-			intents, err := nativeDockerChanges(filename, sourceBase, sourceHead)
+			intents, err := nativeDockerChanges(filename, sourceBase, sourceHead, nativeDockerStageChanges)
 			if err != nil {
 				t.Fatal(err)
 			}

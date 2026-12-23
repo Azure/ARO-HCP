@@ -68,12 +68,13 @@ type nativeInventoryReplacement struct {
 }
 
 type nativeInventorySourceEvidence struct {
-	number      int
-	key         nativeInventoryKey
-	files       []*github.CommitFile
-	goTargets   map[string]module.Version
-	closureOnly bool
-	err         error
+	number       int
+	key          nativeInventoryKey
+	files        []*github.CommitFile
+	goTargets    map[string]module.Version
+	dockerImages map[string]bool
+	closureOnly  bool
+	err          error
 }
 
 // Inventory observes native PR evidence without writes and pins the base for candidate preparation.
@@ -200,6 +201,14 @@ func (p *NativePublisher) nativeInventorySource(ctx context.Context, pull *githu
 			evidence.err = scopeErr
 		}
 		evidence.goTargets = targets
+		images, scopeErr := p.nativeDockerSiblingImages(ctx, snapshot)
+		if scopeErr != nil {
+			if !errors.As(scopeErr, &policyErr) {
+				return nil, evidence, fmt.Errorf("derive rejected Docker source scope: %w", scopeErr)
+			}
+			evidence.err = scopeErr
+		}
+		evidence.dockerImages = images
 		return row, evidence, nil
 	}
 	target, _ := intent["target"].(string)
@@ -374,6 +383,9 @@ func nativeInventoryCheckSiblings(group *nativeInventoryGroupRecord, evidence []
 		}
 		if source.err != nil {
 			if group.Ecosystem == "go" && nativeGoSiblingCompatible(source.goTargets, group.Family, goPins) {
+				continue
+			}
+			if group.Ecosystem == "docker" && len(source.dockerImages) != 0 && !source.dockerImages[group.Family] {
 				continue
 			}
 			return fmt.Errorf("PR #%d: %w", source.number, source.err)

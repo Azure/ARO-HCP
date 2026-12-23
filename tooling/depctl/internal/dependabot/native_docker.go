@@ -15,24 +15,35 @@
 package dependabot
 
 import (
+	"context"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/moby/buildkit/frontend/dockerfile/parser"
 )
 
+type nativeDockerMode uint8
+
+const (
+	nativeDockerCoverage nativeDockerMode = iota
+	nativeDockerStageChanges
+	nativeDockerSiblingScope
+)
+
 // NativeDockerVersions records digest-pinned base images by stage.
 func nativeDockerVersions(filename, text string) (nativeVersionSet, error) {
-	versions, _, err := nativeParseDocker(filename, text, false)
+	versions, _, err := nativeParseDocker(filename, text, nativeDockerCoverage)
 	return versions, err
 }
 
-// NativeParseDocker records unambiguous FROM pins and optionally masks their digest bytes.
-func nativeParseDocker(filename, text string, mask bool) (nativeVersionSet, string, error) {
+// NativeParseDocker records FROM pins and masks their digest bytes for comparisons.
+func nativeParseDocker(filename, text string, mode nativeDockerMode) (nativeVersionSet, string, error) {
 	parsed, err := parser.Parse(strings.NewReader(text))
 	if err != nil {
 		return nil, "", nativeReject("cannot parse Dockerfile " + filename + ": " + err.Error())
 	}
+	mask := mode != nativeDockerCoverage
 	var lines []string
 	if mask {
 		lines = strings.SplitAfter(text, "\n")
@@ -60,6 +71,10 @@ func nativeParseDocker(filename, text string, mask bool) (nativeVersionSet, stri
 		}
 		if as := node.Next.Next; as != nil && strings.EqualFold(as.Value, "AS") && as.Next != nil {
 			stage = "as:" + strings.ToLower(as.Next.Value)
+		}
+		if mode == nativeDockerSiblingScope {
+			// Scope compares two otherwise byte-identical files, not stages on main.
+			stage = strconv.Itoa(node.StartLine)
 		}
 		key := []string{filename, stage, ref[1]}
 		id := nativeKey(key)
@@ -106,12 +121,12 @@ func nativeMaskDockerDigest(lines []string, image, name string, escape rune) {
 }
 
 // NativeDockerChanges records digest transitions and rejects every other Dockerfile edit.
-func nativeDockerChanges(filename, before, after string) ([]map[string]any, error) {
-	old, maskedBefore, err := nativeParseDocker(filename, before, true)
+func nativeDockerChanges(filename, before, after string, mode nativeDockerMode) ([]map[string]any, error) {
+	old, maskedBefore, err := nativeParseDocker(filename, before, mode)
 	if err != nil {
 		return nil, err
 	}
-	current, maskedAfter, err := nativeParseDocker(filename, after, true)
+	current, maskedAfter, err := nativeParseDocker(filename, after, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -138,6 +153,43 @@ func nativeDockerChanges(filename, before, after string) ([]map[string]any, erro
 		return nil, nativeReject("no Docker base image digest upgrade")
 	}
 	return result, nil
+}
+
+// NativeDockerSiblingImages identifies digest-only changes without authorizing any stage updates.
+func (p *NativePublisher) nativeDockerSiblingImages(ctx context.Context, snapshot nativePublicationSnapshot) (map[string]bool, error) {
+	if len(snapshot.files) == 0 {
+		return nil, nil
+	}
+	for _, file := range snapshot.files {
+		if nativePublicationSiblingEcosystem(file) != "docker" {
+			return nil, nil
+		}
+	}
+	base, err := p.nativePublicationMergeBase(ctx, snapshot.pull)
+	if err != nil {
+		return nil, err
+	}
+	head := snapshot.pull.GetHead().GetSHA()
+	images := map[string]bool{}
+	for _, file := range snapshot.files {
+		filename := file.GetFilename()
+		before, err := p.nativePublicationContent(ctx, base, filename)
+		if err != nil {
+			return nil, err
+		}
+		after, err := p.nativePublicationContent(ctx, head, filename)
+		if err != nil {
+			return nil, err
+		}
+		changes, err := nativeDockerChanges(filename, before, after, nativeDockerSiblingScope)
+		if err != nil {
+			return nil, nil
+		}
+		for _, change := range changes {
+			images[change["package"].(string)] = true
+		}
+	}
+	return images, nil
 }
 
 // NativeVerifyDockerChanges allows only exact stage transitions requested by selected source PRs.

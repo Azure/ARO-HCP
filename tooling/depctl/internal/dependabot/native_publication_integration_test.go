@@ -203,6 +203,71 @@ func TestNativePublicationIntegrationSiblingMembership(t *testing.T) {
 	}
 }
 
+// TestNativePublicationIntegrationRejectedDockerSibling checks that only overlapping or unknown updates block publication.
+func TestNativePublicationIntegrationRejectedDockerSibling(t *testing.T) {
+	const (
+		image        = "mcr.microsoft.com/azure-cli"
+		selectedPath = "backend/Dockerfile"
+		siblingPath  = "internal/Dockerfile"
+	)
+	old, target := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	from := func(name, digest string) string { return "FROM " + name + "@sha256:" + digest + "\n" }
+	for _, tc := range []struct {
+		name, sibling, extra string
+		blocked              bool
+	}{
+		{name: "different image", sibling: "mcr.microsoft.com/helper"},
+		{name: "same image", sibling: image, blocked: true},
+		{name: "unknown scope", sibling: "mcr.microsoft.com/helper", extra: "RUN true\n", blocked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			baseSibling := strings.Repeat(from(tc.sibling, old), 2)
+			f := newNativeIntegrationFixture(t, func(f *nativeIntegrationFixture) {
+				f.write(selectedPath, from(image, old))
+				f.write(siblingPath, baseSibling)
+			})
+			delete(f.pulls, 1)
+			head := f.addSource(2, selectedPath, from(image, target))
+			f.addSource(3, siblingPath, from(tc.sibling, target)+from(tc.sibling, old)+tc.extra)
+
+			inventory, err := f.publisher.Inventory(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			groups := inventory["groups"].([]*nativeInventoryGroupRecord)
+			want := "prepare_replacement"
+			if tc.blocked {
+				want = "blocked"
+			}
+			if len(groups) != 2 || groups[0].NextAction.Action != want || groups[1].NextAction.Action != "blocked" {
+				t.Fatalf("expected selected action %q and a blocked sibling: %+v", want, inventory)
+			}
+
+			request := &NativePublicationRequest{request: nativePublicationRequest{
+				SourcePRs:       []nativePublicationSource{{Number: 2, HeadSHA: head}},
+				ExpectedBaseSHA: f.base,
+				Patch:           f.git("diff", f.base, head, "--", selectedPath) + "\n",
+				Title:           "chore(deps): bump azure-cli digest",
+				Body:            "Updates the azure-cli base image.",
+			}}
+			if tc.blocked {
+				if _, err := f.publish(request); err == nil || !strings.Contains(err.Error(), "PR #3 sibling intent") {
+					t.Fatalf("expected an incompatible sibling error, got %v", err)
+				}
+				if refs := f.remoteGit("for-each-ref", "--format=%(refname)", "refs/heads/native-dependabot-*"); len(f.writes) != 0 || refs != "" {
+					t.Fatalf("blocked publication wrote %v; refs=%q", f.writes, refs)
+				}
+				return
+			}
+			result := f.published(request)
+			published := result["head_sha"].(string)
+			if got := f.remoteGit("diff", "--name-only", f.base, published); got != selectedPath {
+				t.Fatalf("replacement changed %q, want %q", got, selectedPath)
+			}
+		})
+	}
+}
+
 func TestNativePublicationIntegrationRejectedGoSibling(t *testing.T) {
 	for _, tc := range []struct {
 		name, goVersion, requirements, baseExtra, extra string

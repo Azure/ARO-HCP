@@ -359,7 +359,7 @@ func nativeChanges(ctx context.Context, read NativeReadFunc, filename, before, a
 		return actions.Changes(ctx, read, filename, before, after, false)
 	}
 	if nativeEcosystem(filename) == "docker" {
-		return nativeDockerChanges(filename, before, after)
+		return nativeDockerChanges(filename, before, after, nativeDockerStageChanges)
 	}
 	old, err := nativeManifestVersions(filename, before)
 	if err != nil {
