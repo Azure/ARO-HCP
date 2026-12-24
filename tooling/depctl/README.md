@@ -93,8 +93,12 @@ depctl plan go --repo . --module helm.sh/helm/v4
 
 Omit `--module` to check all direct Go dependencies. The command reads `go.mod`
 files at `HEAD`, including standalone modules, and asks Go for the latest release
-of each module path. It skips vendored copies, Bingo tools, local modules and
-replaced requirements. It does not edit files or contact GitHub to open PRs.
+of each module path outside the checkout. It skips vendored copies, Bingo tools,
+local modules and replaced requirements. Committed workspace members share
+exclusions and replacements. Standalone modules use their own directives.
+A consumer that excludes or replaces the target drops out of that update. If
+no direct consumer can use the target, the row is `blocked`. The command does
+not edit the checkout or open PRs.
 
 The `GoUpdatePlan` JSON groups consumers by module path. Only `outdated` rows
 have a stable `target`. Update direct requirements below that version, leave

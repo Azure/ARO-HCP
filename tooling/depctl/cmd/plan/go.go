@@ -19,6 +19,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -40,7 +42,7 @@ type validatedGoOptions struct {
 
 type completedGoOptions struct {
 	repo     *repository.Repo
-	resolver discovery.Resolver
+	resolver *discovery.CLiResolver
 	module   string
 	out      io.Writer
 }
@@ -61,6 +63,7 @@ func newGoCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer os.RemoveAll(completed.resolver.Directory)
 			return completed.Run(cmd.Context())
 		},
 	}
@@ -82,13 +85,22 @@ func (o *rawGoOptions) Validate() (*validatedGoOptions, error) {
 	return &validatedGoOptions{o}, nil
 }
 
-// Complete binds the checkout and Go release resolver to the output stream.
+// Complete isolates upstream lookups from uncommitted changes in the checkout.
 func (o *validatedGoOptions) Complete(out io.Writer) (*completedGoOptions, error) {
 	repo, err := repository.Open(o.repo)
 	if err != nil {
 		return nil, cli.Invalid(fmt.Errorf("open repository: %w", err))
 	}
-	return &completedGoOptions{repo: repo, resolver: &discovery.CLiResolver{Directory: repo.Path}, module: o.module, out: out}, nil
+	dir, err := os.MkdirTemp("", "depctl-go-plan-*")
+	if err != nil {
+		return nil, fmt.Errorf("create Go lookup directory: %w", err)
+	}
+	// Stop Go from finding a parent go.mod even when TMPDIR is inside a module.
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module depctl.local/lookup\n"), 0600); err != nil {
+		os.RemoveAll(dir)
+		return nil, fmt.Errorf("initialize Go lookup module: %w", err)
+	}
+	return &completedGoOptions{repo: repo, resolver: &discovery.CLiResolver{Directory: dir}, module: o.module, out: out}, nil
 }
 
 // Run emits usable targets even when another module lookup failed.

@@ -60,14 +60,16 @@ func PlanGoUpdates(ctx context.Context, repo *repository.Repo, resolver Resolver
 	if err != nil {
 		return GoUpdatePlan{}, fmt.Errorf("resolve Go update base: %w", err)
 	}
-	consumers, err := goConsumers(ctx, repo, base, only)
+	inventory, err := goConsumers(ctx, repo, base, only)
 	if err != nil {
 		return GoUpdatePlan{}, fmt.Errorf("collect Go requirements: %w", err)
 	}
 	plan := GoUpdatePlan{Envelope: schema.Envelope{SchemaVersion: schema.Version, Kind: "GoUpdatePlan"}, BaseSHA: base, Modules: []GoModuleUpdate{}}
-	for _, name := range slices.Sorted(maps.Keys(consumers)) {
-		pins := consumers[name]
-		if !slices.ContainsFunc(pins, func(pin GoConsumer) bool { return !pin.Indirect }) {
+	for _, name := range slices.Sorted(maps.Keys(inventory.consumers)) {
+		pins := slices.DeleteFunc(inventory.consumers[name], func(pin GoConsumer) bool {
+			return inventory.rules[pin.Manifest].replaces(module.Version{Path: name, Version: pin.Current})
+		})
+		if !slices.ContainsFunc(pins, directConsumer) {
 			continue
 		}
 		row := GoModuleUpdate{Module: name, Consumers: pins}
@@ -80,7 +82,12 @@ func PlanGoUpdates(ctx context.Context, repo *repository.Repo, resolver Resolver
 			plan.Modules = append(plan.Modules, row)
 			continue
 		}
-		row.Status, row.Reason = goUpdateState(pins, latest)
+		target := module.Version{Path: name, Version: latest}
+		row.Consumers = slices.DeleteFunc(pins, func(pin GoConsumer) bool {
+			rules := inventory.rules[pin.Manifest]
+			return rules.excluded[target] || rules.replaces(target)
+		})
+		row.Status, row.Reason = goUpdateState(row.Consumers, latest)
 		if row.Status == model.VersionOutdated {
 			row.Target = latest
 		}
@@ -89,8 +96,14 @@ func PlanGoUpdates(ctx context.Context, repo *repository.Repo, resolver Resolver
 	return plan, nil
 }
 
-// Only direct requirements drive updates. Indirect consumers follow Go's resolver.
+// Direct requirements drive updates. Indirect consumers follow Go's resolver.
+func directConsumer(pin GoConsumer) bool { return !pin.Indirect }
+
+// Report a blocked target only when no direct consumer can use it.
 func goUpdateState(pins []GoConsumer, latest string) (string, string) {
+	if !slices.ContainsFunc(pins, directConsumer) {
+		return model.VersionBlocked, "all direct consumers exclude or replace the target"
+	}
 	status := model.VersionCurrent
 	for _, pin := range pins {
 		if pin.Indirect {
@@ -111,11 +124,59 @@ func goUpdateState(pins []GoConsumer, latest string) (string, string) {
 	return status, ""
 }
 
+type goInventory struct {
+	consumers map[string][]GoConsumer
+	rules     map[string]*goRules
+}
+
+type goRules struct {
+	replaced map[module.Version]bool
+	excluded map[module.Version]bool
+}
+
+// Create one set of rules per workspace or standalone module.
+func newGoRules() *goRules {
+	return &goRules{replaced: map[module.Version]bool{}, excluded: map[module.Version]bool{}}
+}
+
+// Match both version-specific and unversioned replace directives.
+func (r *goRules) replaces(v module.Version) bool {
+	return r.replaced[v] || r.replaced[module.Version{Path: v.Path}]
+}
+
+// Workspace members share directives. Standalone modules keep their own rules.
+func workspaceRules(ctx context.Context, repo *repository.Repo, base string, files []byte) (map[string]*goRules, error) {
+	rules := map[string]*goRules{}
+	if !bytes.HasPrefix(files, []byte("go.work\x00")) && !bytes.Contains(files, []byte("\x00go.work\x00")) {
+		return rules, nil
+	}
+	data, err := repo.NativeGit(ctx, nil, "", "show", base+":go.work")
+	if err != nil {
+		return nil, fmt.Errorf("read go.work: %w", err)
+	}
+	work, err := modfile.ParseWork("go.work", data, nil)
+	if err != nil {
+		return nil, fmt.Errorf("parse go.work: %w", err)
+	}
+	shared := newGoRules()
+	for _, r := range work.Replace {
+		shared.replaced[r.Old] = true
+	}
+	for _, use := range work.Use {
+		rules[path.Join(use.Path, "go.mod")] = shared
+	}
+	return rules, nil
+}
+
 // Read committed manifests, including standalone modules, without consulting generated vendor trees.
-func goConsumers(ctx context.Context, repo *repository.Repo, base, only string) (map[string][]GoConsumer, error) {
+func goConsumers(ctx context.Context, repo *repository.Repo, base, only string) (*goInventory, error) {
 	files, err := repo.NativeGit(ctx, nil, "", "ls-tree", "-rz", "--name-only", base)
 	if err != nil {
 		return nil, fmt.Errorf("list tracked manifests: %w", err)
+	}
+	rules, err := workspaceRules(ctx, repo, base, files)
+	if err != nil {
+		return nil, fmt.Errorf("load workspace constraints: %w", err)
 	}
 	consumers := map[string][]GoConsumer{}
 	local := map[string]bool{}
@@ -139,14 +200,18 @@ func goConsumers(ctx context.Context, repo *repository.Repo, base, only string) 
 			return nil, fmt.Errorf("%s has no module directive", name)
 		}
 		local[file.Module.Mod.Path] = true
+		if rules[name] == nil {
+			rules[name] = newGoRules()
+		}
+		for _, r := range file.Replace {
+			rules[name].replaced[r.Old] = true
+		}
+		for _, e := range file.Exclude {
+			rules[name].excluded[e.Mod] = true
+		}
 		for _, req := range file.Require {
 			pkg := req.Mod.Path
 			if only != "" && pkg != only {
-				continue
-			}
-			if slices.ContainsFunc(file.Replace, func(r *modfile.Replace) bool {
-				return r.Old == req.Mod || r.Old == (module.Version{Path: pkg})
-			}) {
 				continue
 			}
 			consumers[pkg] = append(consumers[pkg], GoConsumer{Manifest: name, Current: req.Mod.Version, Indirect: req.Indirect})
@@ -155,5 +220,5 @@ func goConsumers(ctx context.Context, repo *repository.Repo, base, only string) 
 	for name := range local {
 		delete(consumers, name)
 	}
-	return consumers, nil
+	return &goInventory{consumers: consumers, rules: rules}, nil
 }
