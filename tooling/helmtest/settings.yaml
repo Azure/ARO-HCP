@@ -33,7 +33,6 @@ ResourceRequestsAllowlist:
 - Deployment/misev2/misev2
 - Deployment/postgres-breakglass/init
 - Deployment/postgres-breakglass/postgres
-- Deployment/secrets-store-sync-controller-manager/manager
 - Deployment/sessiongate-certificate-refresher/init-container-msg-container-init
 - Job/delete-sc-pre-upgrade/delete-sc
 - Job/install-hypershift/install
