@@ -85,6 +85,23 @@ family is prepared per run; further eligible families appear under `skipped`
 with the reason. A downgrade, an unknown family or an unsupported profile is
 rejected.
 
+### plan go
+
+```bash
+depctl plan go --repo . --module helm.sh/helm/v4
+```
+
+Omit `--module` to check all direct Go dependencies. The command reads `go.mod`
+files at `HEAD`, including standalone modules, and asks Go for the latest release
+of each module path. It skips vendored copies, Bingo tools, local modules and
+replaced requirements. It does not edit files or contact GitHub to open PRs.
+
+The `GoUpdatePlan` JSON groups consumers by module path. Only `outdated` rows
+have a stable `target`. Update direct requirements below that version, leave
+newer pins alone and let Go resolve indirect consumers. An upstream lookup
+failure produces an `error` row and an incomplete exit code after printing the
+other results. This report is not an input to the tools `apply` command.
+
 ### apply
 
 ```bash
