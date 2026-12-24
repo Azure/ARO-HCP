@@ -77,7 +77,7 @@ administration:
   sreServiceTag: CorpNetSaw
 aksCommandRuntime:
   image:
-    digest: sha256:38366866ff6d5bca62fead30cfbf1663e4f0795541938d0c73387765d96e05c5
+    digest: sha256:8b0eb4d429c36e303267f04227f437a4e54fe0c4cee928b07cb71a2b2afe9bb1
     registry: mcr.microsoft.com
     repository: aks/command/runtime
 alertEventsEventHub:
@@ -1207,15 +1207,15 @@ toolbox:
     repository: toolbox
 velero:
   azurePlugin:
-    digest: sha256:064438c40aa964b4806dfbf4179199d0773a6c4cb248e940eeac62d4d7293e61
+    digest: sha256:468fde681c7ec82a0b103d647713dd82ea89137adc717c4421b1aab03ea1c3ae
     registry: registry.stage.redhat.io
     repository: oadp/oadp-velero-plugin-for-microsoft-azure-rhel9
   enableInstantAccess: false
   hypershiftPlugin:
-    digest: sha256:6c4b87318732ef2a1a7cf96d916ba3c8961e75b7e7c2a7249a4674f71e65df60
+    digest: sha256:82c2af758d33b41494f969d09e9efaa52dd84b1d8bc96f79d3e3a3132767546c
     registry: registry.stage.redhat.io
     repository: oadp/oadp-hypershift-velero-plugin-rhel9
   server:
-    digest: sha256:1e3ff98dea1b11a1b6fce145a07538e4f390a9f91d9eb37a7955181b91781fbf
+    digest: sha256:9bd2202f65a6bd275192a1d7e6bc7bf312b6cd7f657931bba3e178b09e5472be
     registry: registry.stage.redhat.io
     repository: oadp/oadp-velero-rhel9
