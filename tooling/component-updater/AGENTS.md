@@ -12,7 +12,9 @@ updater resolves providers per component.
 **Not wired yet:** AKS, Grafana, and other providers (add via `providers.New` +
 config validation — see README “Extending to other components”).
 
-The tool does not deploy clusters, push commits, or open PRs.
+The tool does not deploy clusters. `check` and `update` push nothing and
+open no PRs; `release` pushes one rolling branch per component and opens one
+owned pull request (see the release procedure below).
 
 ## Shared bump procedure (any component)
 
@@ -47,8 +49,14 @@ with `COMPONENT` (and `SUBSCRIPTION_ID` only if auto-discovery is ambiguous).
 
 ### After a successful bump
 
-Commit together: `config/config.yaml`, `config/rendered/**`, and Helm fixtures.
-A tooling-only change (no version bump) does not need rendered config churn.
+Commit together: `config/config.yaml`, `config/config-dev-ci.yaml`,
+`config/rendered/**`, and Helm fixtures. A tooling-only change (no version
+bump) does not need rendered config churn. The dev-ci target is what
+opstool's IstioUpgrade step reads, and its edit triggers the dev-ci
+postsubmit that rolls out opstool.
+
+Both Istio targets must stay in lockstep: a manual bump of only one makes
+the next run fail with `targets disagree` until the other is reconciled.
 
 ### Pause / manual override (any component)
 
@@ -57,7 +65,8 @@ A tooling-only change (no version bump) does not need rendered config churn.
 3. `make -C config materialize` and ship via the normal pipeline.
 4. Clear `paused` when automatic bumps should resume.
 
-`check` still works while paused.
+`check` still works while paused. Pausing does not close an open release PR —
+close it manually.
 
 ### Pinned constraint versions (any component using `constraintVersions`)
 
@@ -81,11 +90,45 @@ CLI design:
 - Keep `locations: [all]` for `update`. Do not hand-maintain a region list —
   it goes stale and can authorize an unsafe **shared** `svc.istio.versions` bump.
 - Do not treat a regional `check` as permission to bump the shared default.
+- `constraintVersionPath` reads against the first target's file (`config/config.yaml`).
 - Do not config-downgrade below the highest revision already installed on a
   cluster control plane (`docs/istio.md`); there is no supported downgrade path.
 - If Helm left `istio-shared-configmap-<bad-revision>` in `aks-istio-system`
   after `istio-upgrade` skipped that revision: converge config to a validated
   current/forward revision, re-run, then delete the orphaned ConfigMap manually.
+
+## Release procedure (`release`)
+
+`release` publishes one component's bump as its own pull request through the
+shared `tooling/github` publication library (the same verified publication
+imgctl and depctl use; the publication flow lives in
+`internal/publish`). It verifies a clean checkout at the base commit,
+discovers the update, materializes, then commits and publishes (run it from
+a checkout of `main`; `--base-commit` must be on the fetched base tip):
+
+```bash
+cd tooling/component-updater
+export AZURE_TOKEN_CREDENTIALS=dev
+./component-updater release \
+  --config config.yaml \
+  --component istio-mesh-revision \
+  --repo ../.. \
+  --base main \
+  --base-commit "$(git rev-parse HEAD)" \
+  --dry-run
+```
+
+Rules:
+
+- Exactly one component per release; the branch (`bot/component-updater-<component>`), marker and title derive from it.
+- A held proposal (do-not-merge label) is left for a human; the run reports it instead of publishing.
+- Any change outside the allowed paths (the updater config, `config/**`, Helm fixtures) aborts before the commit.
+- `--dry-run` commits locally and stops: it still authenticates to Azure for discovery, but never authenticates to GitHub and publishes nothing. Real publication needs `--token-file` or both `--app-id-file` and `--app-key-file`.
+- The run refuses a dirty checkout, untracked files outside the component outputs, or a HEAD that is not exactly `--base-commit`; untracked leftovers under `config/` and the Helm fixture paths are removed: run from a clean checkout, like imgctl release.
+- `--dry-run` still commits locally, which moves HEAD — run it from a detached checkout or temp worktree, not your working branch.
+- The pull request URL prints on stdout; the JSON report lands in `--artifact-dir`.
+- A retest budget exhausted on a failing head prints `component <name> needs attention: <PR URL>`; a paused component logs `component <name> is paused` to stderr.
+- A blocked discovery (candidate found but a region refuses it, e.g. an AKS pin in sdp-pipelines) prints `component <name> is blocked: ...` on stdout and sets `"blocked": true` in the report; the Prow job posts the line to Slack so the deferral cannot pass silently.
 
 ## Extending providers
 

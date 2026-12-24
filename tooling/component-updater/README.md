@@ -7,7 +7,9 @@ Components are declared in `config.yaml` under this directory; each has its own
 component (`istio-mesh-revision` / `azure-istio`). AKS and Grafana providers are
 not implemented yet and can be added without changing the CLI shape.
 
-Adding this tool does not schedule jobs, deploy clusters, or open PRs.
+Adding this tool does not schedule jobs or deploy clusters. `check` and
+`update` open no pull requests; `release` pushes one rolling branch per
+component and opens one owned pull request.
 
 Agent-oriented procedure: [AGENTS.md](AGENTS.md).
 
@@ -90,7 +92,7 @@ component name selectable with `--component`. Fields:
 | Field | Required | Notes |
 | --- | --- | --- |
 | `provider` | yes | `azure-istio` today; future values register in `providers.New` |
-| `targets` | yes | Exactly one `{jsonPath, filePath}` for now |
+| `targets` | yes | One or more `{jsonPath, filePath}`; all must agree on the current value, the first is primary for the constraint read |
 | `locations` | Istio | Use `[all]` for update; subsets are check-only |
 | `constraintVersionPath` | provider-specific | Path to a second configured value that constrains candidates (for Istio: the AKS version); the live value is always checked |
 | `constraintVersions` | no | Extra constraint values a candidate must also support — list values pinned by out-of-repo overlays (sdp-pipelines pins INT/STG/PROD AKS below the in-repo default). Maintained by hand: update it in the same change as the overlay. Stale entries fail closed — an entry equal to the live value is rejected at discovery, and discovery fails when the current version no longer supports a pinned entry |
@@ -154,7 +156,8 @@ for local `az` login). When `--subscription-id` / `AZURE_SUBSCRIPTION_ID` is
 unset, the tool lists subscriptions for the credential and uses the sole
 Enabled one (fail closed if zero or many). Discovery allows up to three SDK
 retries per request with a 20-second per-try timeout. `--timeout` bounds the
-entire operation (default 2m). HTTP 400/401/403/404 are not retried.
+entire operation (default 2m for check/update, 10m for release). HTTP
+400/401/403/404 are not retried.
 
 ## Extending to other components
 
