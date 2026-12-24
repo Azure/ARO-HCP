@@ -25,5 +25,5 @@ digraph externalauth_create {
   cs -> op [label="GET succeeds"];
   op -> done [label="resource existence confirms\ncompletion"];
   cs -> external [label="external desired configuration"];
-  op -> op [label="pending: observe again", style=dashed, color="#857456", constraint=false];
+  op -> op [label="missing ID or CS GET 404\ndeadline absent or not yet passed:\nProvisioning; poll again", style=dashed, color="#857456", constraint=false];
 }

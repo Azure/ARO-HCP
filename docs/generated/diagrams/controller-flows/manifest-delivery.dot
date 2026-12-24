@@ -15,7 +15,7 @@ digraph manifest_delivery {
   images [label="HostedClusterReleaseImagesManagement\nprovider release intent"];
   overlay [label="ClusterResources: HostedCluster overlay\nreturned manifest AND both provider fields\nretain existing desire while waiting"];
   fetch -> overlay [label="returned HostedCluster manifest"];
-  images -> overlay [label="base image + optional override"];
+  images -> overlay [label="base image + optional override\ncopy provider channel when nonempty"];
   version [label="ServiceProviderCluster.Spec.ControlPlaneVersion\nDesiredVersion set", fillcolor="#e4f2e5", color="#4c8053"];
   version -> overlay [label="resolved desired version"];
   overlay -> intent [label="publish HostedCluster ApplyDesire"];
