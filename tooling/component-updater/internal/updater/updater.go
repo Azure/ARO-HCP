@@ -258,24 +258,32 @@ func Update(ctx context.Context, cfg *config.Config, configDir string, factory P
 }
 
 // writeTargets moves every target or none: all edits are validated before the
-// first write, and a failed write restores the targets already written.
+// first write, targets sharing a file compose their edits so each file is
+// written once, and a failed write restores the files already written.
 func writeTargets(configDir string, targets []config.Target, current, next string) error {
 	type edit struct {
 		path             string
 		original, edited []byte
 	}
-	edits := make([]edit, 0, len(targets))
+	var edits []*edit
+	byPath := map[string]*edit{}
 	for _, target := range targets {
 		path := resolveFilePath(configDir, target.FilePath)
-		original, err := os.ReadFile(path)
-		if err != nil {
-			return fmt.Errorf("reading %s: %w", target.FilePath, err)
+		e, seen := byPath[path]
+		if !seen {
+			original, err := os.ReadFile(path)
+			if err != nil {
+				return fmt.Errorf("reading %s: %w", target.FilePath, err)
+			}
+			e = &edit{path: path, original: original, edited: original}
+			byPath[path] = e
+			edits = append(edits, e)
 		}
-		edited, err := config.PrepareVersion(path, target.JsonPath, current, next)
+		edited, err := config.EditVersion(e.edited, path, target.JsonPath, current, next)
 		if err != nil {
 			return fmt.Errorf("updating %s in %s: %w", target.JsonPath, target.FilePath, err)
 		}
-		edits = append(edits, edit{path: path, original: original, edited: edited})
+		e.edited = edited
 	}
 	for i, e := range edits {
 		if err := config.WriteFile(e.path, e.edited); err != nil {

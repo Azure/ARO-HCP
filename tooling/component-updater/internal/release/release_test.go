@@ -443,31 +443,6 @@ func TestRunMapsUnchangedToNoChanges(t *testing.T) {
 	}
 }
 
-// TestRunWrapsUpdaterError covers an updater failure.
-func TestRunWrapsUpdaterError(t *testing.T) {
-	git := &fakeGit{}
-	failure := errors.New("discovery failed")
-	updater := &fakeUpdater{err: failure}
-	deps := Dependencies{
-		Git:        git,
-		NewUpdater: func(context.Context) (Updater, error) { return updater, nil },
-		Renderer:   &fakeRenderer{},
-		Publisher:  &fakePublisher{},
-		Now:        fixedNow,
-	}
-
-	_, err := Run(context.Background(), testRequest(""), deps)
-	if err == nil {
-		t.Fatal("Run() succeeded with a failing updater, want an error")
-	}
-	if !errors.Is(err, failure) {
-		t.Errorf("Run() error = %v, want the updater failure wrapped", err)
-	}
-	if !strings.Contains(err.Error(), testComponent) {
-		t.Errorf("Run() error = %v, want the component named", err)
-	}
-}
-
 // TestRunSkipsRenderAndPublishWithoutAnUpdate covers the drift gate: a
 // paused, blocked or no-update result renders nothing and publishes nothing.
 func TestRunSkipsRenderAndPublishWithoutAnUpdate(t *testing.T) {

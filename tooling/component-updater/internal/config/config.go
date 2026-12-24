@@ -211,6 +211,12 @@ func PrepareVersion(filePath, jsonPath, expected, newValue string) ([]byte, erro
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", filePath, err)
 	}
+	return EditVersion(data, filePath, jsonPath, expected, newValue)
+}
+
+// EditVersion edits the version in data, the content of filePath, so several
+// targets in one file can compose their edits before a single write.
+func EditVersion(data []byte, filePath, jsonPath, expected, newValue string) ([]byte, error) {
 
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {

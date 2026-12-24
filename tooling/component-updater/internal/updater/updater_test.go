@@ -460,3 +460,22 @@ func TestWriteTargetsIsAllOrNothing(t *testing.T) {
 		t.Errorf("first target = %q, want it untouched", got)
 	}
 }
+
+// TestWriteTargetsComposesEditsInOneFile pins that two targets in the same
+// file both land: the second edit builds on the first instead of undoing it.
+func TestWriteTargetsComposesEditsInOneFile(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(file, []byte("a:\n  versions: \"asm-1-30\"\nb:\n  versions: \"asm-1-30\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	targets := []config.Target{{JsonPath: "a.versions", FilePath: "config.yaml"}, {JsonPath: "b.versions", FilePath: "config.yaml"}}
+	if err := writeTargets(dir, targets, "asm-1-30", "asm-1-31"); err != nil {
+		t.Fatalf("writeTargets() error = %v", err)
+	}
+	for _, path := range []string{"a.versions", "b.versions"} {
+		if got, err := config.ReadCurrentVersion(file, path); err != nil || got != "asm-1-31" {
+			t.Errorf("%s = %q, err %v, want asm-1-31", path, got, err)
+		}
+	}
+}

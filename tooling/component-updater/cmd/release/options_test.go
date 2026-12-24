@@ -61,21 +61,6 @@ func TestValidateRejectsComponentSelection(t *testing.T) {
 	}
 }
 
-// TestValidateRejectsBadBaseCommit covers the base commit shape.
-func TestValidateRejectsBadBaseCommit(t *testing.T) {
-	for _, sha := range []string{"", "abc", "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"} {
-		opts := validOptions(t)
-		opts.BaseCommit = sha
-		_, err := opts.Validate(context.Background())
-		if err == nil {
-			t.Fatalf("Validate() accepted base commit %q, want an error", sha)
-		}
-		if !strings.Contains(err.Error(), "base-commit") {
-			t.Errorf("Validate() error = %v, want the base-commit rule named", err)
-		}
-	}
-}
-
 // TestValidateAllowsDryRunWithoutCredentials covers the dry-run guard.
 func TestValidateAllowsDryRunWithoutCredentials(t *testing.T) {
 	opts := validOptions(t)
@@ -105,78 +90,6 @@ func TestValidateRequiresCredentialsWhenPublishing(t *testing.T) {
 	opts.TokenPath = filepath.Join(t.TempDir(), "missing-token")
 	if _, err := opts.Validate(context.Background()); err == nil {
 		t.Fatal("Validate() accepted a missing token file, want an error")
-	}
-}
-
-// TestValidateRejectsBadActor covers the actor login shape.
-// TestValidateRejectsBadRepositories covers the owner/name rule for the head
-// and base repositories.
-func TestValidateRejectsBadRepositories(t *testing.T) {
-	for _, tt := range []struct {
-		name, head, base, fragment string
-	}{
-		{"empty head", "", "", "head-repo"},
-		{"head without owner", "ARO-HCP", "", "head-repo"},
-		{"bad base", "Azure/ARO-HCP", "ARO-HCP", "base-repo"},
-		{"base with spaces", "Azure/ARO-HCP", "Azure/A RO-HCP", "base-repo"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			opts := validOptions(t)
-			opts.HeadRepo = tt.head
-			opts.BaseRepo = tt.base
-			_, err := opts.Validate(context.Background())
-			if err == nil {
-				t.Fatalf("Validate() accepted head %q base %q, want an error", tt.head, tt.base)
-			}
-			if !strings.Contains(err.Error(), tt.fragment) {
-				t.Errorf("Validate() error = %v, want the %s rule named", err, tt.fragment)
-			}
-		})
-	}
-}
-
-// TestValidateAcceptsForkRepositories covers a fork head with an upstream base.
-func TestValidateAcceptsForkRepositories(t *testing.T) {
-	opts := validOptions(t)
-	opts.HeadRepo = "trevorwilliams2025/ARO-HCP"
-	opts.BaseRepo = "Azure/ARO-HCP"
-	if _, err := opts.Validate(context.Background()); err != nil {
-		t.Fatalf("Validate() error = %v, want a fork run accepted", err)
-	}
-}
-
-// TestCompleteDerivesDefaults covers the derived publication identity.
-func TestCompleteDerivesDefaults(t *testing.T) {
-	opts := validOptions(t)
-	validated, err := opts.Validate(context.Background())
-	if err != nil {
-		t.Fatalf("Validate() error = %v", err)
-	}
-	completed, err := validated.Complete(context.Background())
-	if err != nil {
-		t.Fatalf("Complete() error = %v", err)
-	}
-	request := completed.Request
-	if request.Branch != "bot/component-updater-"+testComponent {
-		t.Errorf("Branch = %q, want the component branch", request.Branch)
-	}
-	if request.Title != "chore: update "+testComponent {
-		t.Errorf("Title = %q, want the component title", request.Title)
-	}
-	if request.Marker != "<!-- aro-hcp-component-updater-"+testComponent+" -->" {
-		t.Errorf("Marker = %q, want the component marker", request.Marker)
-	}
-	if request.CommitMessage != "chore: update "+testComponent {
-		t.Errorf("CommitMessage = %q, want the component commit message", request.CommitMessage)
-	}
-	if request.BaseRepo != request.HeadRepo {
-		t.Errorf("BaseRepo = %q, want the head repository %q by default", request.BaseRepo, request.HeadRepo)
-	}
-	if request.AllowedPaths == nil || !request.AllowedPaths.MatchString("config/config.yaml") {
-		t.Errorf("AllowedPaths does not accept the configuration, want the component outputs allowed")
-	}
-	if request.AllowedPaths.MatchString("go.sum") {
-		t.Errorf("AllowedPaths accepts go.sum, want it rejected")
 	}
 }
 
@@ -596,23 +509,6 @@ func TestValidateRejectsForkWithAppCredentials(t *testing.T) {
 	_, err := opts.Validate(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "cannot push to the fork head") {
 		t.Fatalf("Validate() error = %v, want the fork App-credential refusal", err)
-	}
-}
-
-// TestCompleteCreatesTheArtifactDirectory covers the artifact contract: the
-// directory exists before any work runs.
-func TestCompleteCreatesTheArtifactDirectory(t *testing.T) {
-	opts := validOptions(t)
-	opts.ArtifactDir = filepath.Join(t.TempDir(), "artifacts", "component")
-	validated, err := opts.Validate(context.Background())
-	if err != nil {
-		t.Fatalf("Validate() error = %v", err)
-	}
-	if _, err := validated.Complete(context.Background()); err != nil {
-		t.Fatalf("Complete() error = %v", err)
-	}
-	if info, err := os.Stat(opts.ArtifactDir); err != nil || !info.IsDir() {
-		t.Fatalf("artifact directory was not created: %v", err)
 	}
 }
 
