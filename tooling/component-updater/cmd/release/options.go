@@ -164,8 +164,12 @@ func (o *RawReleaseOptions) Validate(_ context.Context) (*ValidatedReleaseOption
 	if o.Branch != "" && !strings.HasPrefix(o.Branch, "bot/component-updater-") {
 		return nil, fmt.Errorf("--branch is constrained to the bot/component-updater- prefix (got %q)", o.Branch)
 	}
-	if o.Branch != "" && o.Branch == o.Base {
-		return nil, fmt.Errorf("--branch must not equal --base")
+	branch := o.Branch
+	if branch == "" {
+		branch = "bot/component-updater-" + o.Component
+	}
+	if branch == o.Base {
+		return nil, fmt.Errorf("the publication branch %q must not equal --base", branch)
 	}
 	if !o.DryRun {
 		if o.TokenPath == "" && (o.AppIDPath == "" || o.AppKeyPath == "") {

@@ -195,37 +195,48 @@ func findNode(node *yaml.Node, parts []string) *yaml.Node {
 	return nil
 }
 
+// WriteVersion edits one target in place.
 func WriteVersion(filePath, jsonPath, expected, newValue string) error {
+	updated, err := PrepareVersion(filePath, jsonPath, expected, newValue)
+	if err != nil {
+		return err
+	}
+	return WriteFile(filePath, updated)
+}
+
+// PrepareVersion returns the target file's content with the version edited,
+// without writing it, so a multi-target bump validates every edit first.
+func PrepareVersion(filePath, jsonPath, expected, newValue string) ([]byte, error) {
 	data, err := os.ReadFile(filePath)
 	if err != nil {
-		return fmt.Errorf("reading %s: %w", filePath, err)
+		return nil, fmt.Errorf("reading %s: %w", filePath, err)
 	}
 
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {
-		return fmt.Errorf("parsing %s: %w", filePath, err)
+		return nil, fmt.Errorf("parsing %s: %w", filePath, err)
 	}
 
 	node := findNode(&root, strings.Split(jsonPath, "."))
 	if node == nil {
-		return fmt.Errorf("path %q not found in %s", jsonPath, filePath)
+		return nil, fmt.Errorf("path %q not found in %s", jsonPath, filePath)
 	}
 	if node.Kind != yaml.ScalarNode || node.Tag != "!!str" || node.Value != expected {
-		return fmt.Errorf("path %q changed since discovery or is not a string scalar", jsonPath)
+		return nil, fmt.Errorf("path %q changed since discovery or is not a string scalar", jsonPath)
 	}
 	if node.Value == newValue {
-		return nil
+		return data, nil
 	}
 	lines := strings.Split(string(data), "\n")
 	lineIdx := node.Line - 1
 	if lineIdx < 0 || lineIdx >= len(lines) {
-		return fmt.Errorf("line %d out of range in %s", node.Line, filePath)
+		return nil, fmt.Errorf("line %d out of range in %s", node.Line, filePath)
 	}
 
 	line := []rune(lines[lineIdx])
 	start := node.Column - 1
 	if start < 0 || start >= len(line) {
-		return fmt.Errorf("invalid scalar position for %q", jsonPath)
+		return nil, fmt.Errorf("invalid scalar position for %q", jsonPath)
 	}
 	oldToken, newToken := node.Value, newValue
 	switch node.Style {
@@ -236,21 +247,26 @@ func WriteVersion(filePath, jsonPath, expected, newValue string) error {
 		newToken = "'" + strings.ReplaceAll(newValue, "'", "''") + "'"
 	case 0:
 	default:
-		return fmt.Errorf("unsupported scalar style for %q", jsonPath)
+		return nil, fmt.Errorf("unsupported scalar style for %q", jsonPath)
 	}
 	if !strings.HasPrefix(string(line[start:]), oldToken) {
-		return fmt.Errorf("unsupported scalar encoding for %q", jsonPath)
+		return nil, fmt.Errorf("unsupported scalar encoding for %q", jsonPath)
 	}
 	lines[lineIdx] = string(line[:start]) + newToken + string(line[start+len([]rune(oldToken)):])
 	updated := []byte(strings.Join(lines, "\n"))
 	var verified yaml.Node
 	if err := yaml.Unmarshal(updated, &verified); err != nil {
-		return fmt.Errorf("validating edited YAML: %w", err)
+		return nil, fmt.Errorf("validating edited YAML: %w", err)
 	}
 	value := findNode(&verified, strings.Split(jsonPath, "."))
 	if value == nil || value.Tag != "!!str" || value.Value != newValue {
-		return fmt.Errorf("edited YAML does not contain expected version at %q", jsonPath)
+		return nil, fmt.Errorf("edited YAML does not contain expected version at %q", jsonPath)
 	}
+	return updated, nil
+}
+
+// WriteFile atomically replaces filePath with data, keeping its mode.
+func WriteFile(filePath string, updated []byte) error {
 	info, err := os.Stat(filePath)
 	if err != nil {
 		return err

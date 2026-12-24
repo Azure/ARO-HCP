@@ -710,3 +710,13 @@ func TestNewUpdaterRequiresCanonicalComponent(t *testing.T) {
 		})
 	}
 }
+
+// TestValidateRejectsDefaultBranchEqualToBase covers the defaulted branch: it
+// must not equal --base even when --branch is omitted.
+func TestValidateRejectsDefaultBranchEqualToBase(t *testing.T) {
+	opts := validOptions(t)
+	opts.Base = "bot/component-updater-" + testComponent
+	if _, err := opts.Validate(context.Background()); err == nil || !strings.Contains(err.Error(), "must not equal --base") {
+		t.Fatalf("Validate() error = %v, want the default branch refused as the base", err)
+	}
+}

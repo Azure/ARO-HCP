@@ -438,3 +438,25 @@ func multiTargetConfig() *config.Config {
 		},
 	}}
 }
+
+// TestWriteTargetsIsAllOrNothing pins that a target whose edit cannot be
+// prepared leaves every target untouched, so the targets never disagree.
+func TestWriteTargetsIsAllOrNothing(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "first.yaml")
+	second := filepath.Join(dir, "second.yaml")
+	if err := os.WriteFile(first, []byte("versions: \"asm-1-30\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A folded block scalar reads as asm-1-30 but cannot be edited in place.
+	if err := os.WriteFile(second, []byte("versions: >-\n  asm-1-30\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	targets := []config.Target{{JsonPath: "versions", FilePath: "first.yaml"}, {JsonPath: "versions", FilePath: "second.yaml"}}
+	if err := writeTargets(dir, targets, "asm-1-30", "asm-1-31"); err == nil {
+		t.Fatal("writeTargets() succeeded, want the unsupported second target refused")
+	}
+	if got, _ := os.ReadFile(first); string(got) != "versions: \"asm-1-30\"\n" {
+		t.Errorf("first target = %q, want it untouched", got)
+	}
+}

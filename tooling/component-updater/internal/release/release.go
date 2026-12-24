@@ -357,6 +357,10 @@ func writeArtifacts(request Request, result Result, runErr error, generated time
 	if err != nil {
 		return fmt.Errorf("encode the report: %w", err)
 	}
+	// The checkout clean may have removed a directory created earlier.
+	if err := os.MkdirAll(request.ArtifactDir, 0o755); err != nil {
+		return fmt.Errorf("create the report directory: %w", err)
+	}
 	path := filepath.Join(request.ArtifactDir, "component-update-report.json")
 	if err := os.WriteFile(path, append(encoded, '\n'), 0o644); err != nil {
 		return fmt.Errorf("write the report: %w", err)
