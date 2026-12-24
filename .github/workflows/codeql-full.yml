@@ -1,0 +1,84 @@
+name: "Security: CodeQL Full"
+on:
+  # Weekly unsharded pass: PR runs use sharded Go extraction (see
+  # codeql-analysis.yml) to fit the hosted-runner memory ceiling, which hides
+  # flows that cross shard boundaries. This job builds the non-test workspace
+  # as one database so cross-module dataflow is visible.
+  #
+  # The job must not race the sharded workflow's concurrency group: a shared
+  # group with cancel-in-progress would kill this ~1 h run on any push to main.
+  schedule:
+  # Run at 03:00 UTC Sunday.
+  - cron: '0 3 * * 0'
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  analyze:
+    name: Analyze (go full)
+    runs-on: ubuntu-latest
+    # Local extraction peaked at 12 GiB with single-threaded build settings
+    # (GOMAXPROCS=1, GOGC=40); 2-thread extraction was killed at a 16 GiB cap.
+    # Cold caches are slower on purpose: a warm Go build cache can cache-hit
+    # the build and starve the extractor.
+    timeout-minutes: 180
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: 'go.work'
+        # Do not restore the Go build/module caches: this scan needs compiler
+        # invocations, not cache hits.
+        cache: false
+    - name: Initialize CodeQL
+      uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      with:
+        languages: go
+        # Go doesn't support build-mode: none on this CodeQL version, so build
+        # the repo manually below and skip Autobuild.
+        build-mode: manual
+    - name: Add swap space
+      # Headroom for transient Go extractor spikes. Measured run peaked at
+      # 12 GiB RAM with 35 MiB swap; keep the file as a safety margin.
+      run: |
+        sudo fallocate -l 10G /mnt/codeql-swapfile
+        sudo chmod 600 /mnt/codeql-swapfile
+        sudo mkswap /mnt/codeql-swapfile
+        sudo swapon /mnt/codeql-swapfile
+        swapon --show
+        free -h
+    - name: Build (go)
+      env:
+        GOMAXPROCS: "1"
+        GOGC: "40"
+        GOTOOLCHAIN: local
+      run: |
+        # Build every workspace module except test/... (its extraction graph
+        # killed the hosted runner; AROSLSRE-2532). No shard slicing.
+        module_dirs=$(go list -f '{{.Dir}}/...' -m)
+        mapfile -t modules <<< "$module_dirs"
+        selected=()
+        for module in "${modules[@]}"; do
+          case "$module" in
+            */test/...) continue ;;
+            *) selected+=("$module") ;;
+          esac
+        done
+        if (( ${#selected[@]} == 0 )); then
+          echo "No Go modules selected for full-workspace scan" >&2
+          exit 1
+        fi
+        printf 'Full scan builds %s modules:\n' "${#selected[@]}"
+        printf '  %s\n' "${selected[@]}"
+        go build "${selected[@]}"
+    - name: Perform CodeQL Analysis
+      uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      with:
+        category: /language:go/full
