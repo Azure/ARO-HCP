@@ -16,6 +16,7 @@ package updater
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -45,10 +46,21 @@ type ComponentResult struct {
 	Regions            []providers.RegionResult
 	Updated            bool
 	Paused             bool
-	// Blocked reports a discovery that found a candidate but at least one
-	// region refuses it for a reason a human must resolve (an upgrade-path
-	// gap or a constraint refusal). A blocked run is always a NoChanges run.
+	// Blocked: see providers.Result.Blocked.
 	Blocked bool
+}
+
+// MarshalJSON encodes Error as its message; an error value would encode as {}.
+func (r ComponentResult) MarshalJSON() ([]byte, error) {
+	type plain ComponentResult
+	encoded := struct {
+		plain
+		Error string `json:",omitempty"`
+	}{plain: plain(r)}
+	if r.Error != nil {
+		encoded.Error = r.Error.Error()
+	}
+	return json.Marshal(encoded)
 }
 
 // ProviderFactory resolves a VersionProvider for a component's configured
@@ -202,7 +214,13 @@ func Update(ctx context.Context, cfg *config.Config, configDir string, factory P
 		return nil, err
 	}
 	providersByName := map[string]providers.VersionProvider{}
-	for name, component := range cfg.Components {
+	names := make([]string, 0, len(cfg.Components))
+	for name := range cfg.Components {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		component := cfg.Components[name]
 		if component.Paused || len(components) > 0 && !containsString(components, name) {
 			continue
 		}
@@ -268,7 +286,7 @@ func writeTargets(configDir string, targets []config.Target, current, next strin
 	var edits []*edit
 	byPath := map[string]*edit{}
 	for _, target := range targets {
-		path := resolveFilePath(configDir, target.FilePath)
+		path := config.CanonicalPath(resolveFilePath(configDir, target.FilePath))
 		e, seen := byPath[path]
 		if !seen {
 			original, err := os.ReadFile(path)
@@ -287,10 +305,13 @@ func writeTargets(configDir string, targets []config.Target, current, next strin
 	}
 	for i, e := range edits {
 		if err := config.WriteFile(e.path, e.edited); err != nil {
+			failures := []error{fmt.Errorf("writing %s: %w", e.path, err)}
 			for _, done := range edits[:i] {
-				_ = config.WriteFile(done.path, done.original)
+				if restoreErr := config.WriteFile(done.path, done.original); restoreErr != nil {
+					failures = append(failures, fmt.Errorf("%s was updated and could not be restored: %w", done.path, restoreErr))
+				}
 			}
-			return fmt.Errorf("writing %s: %w", e.path, err)
+			return errors.Join(failures...)
 		}
 	}
 	return nil

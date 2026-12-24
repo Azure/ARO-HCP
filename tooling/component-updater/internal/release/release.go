@@ -40,8 +40,7 @@ type Request struct {
 	Base       string
 	BaseCommit string
 	HeadRepo   string
-	// BaseRepo is the repository the pull request targets; empty means the
-	// head repository.
+	// BaseRepo is the repository the pull request targets.
 	BaseRepo      string
 	Branch        string
 	Title         string
@@ -59,8 +58,8 @@ type Request struct {
 // Git prepares the checkout and reports the paths a run produced.
 type Git interface {
 	Reset(ctx context.Context, revision string) error
-	// Anchor verifies the base commit is on the current tip of the base
-	// branch in the base repository, before any write work runs.
+	// Anchor verifies the base commit is reachable from the fetched tip of the
+	// base branch in the base repository, before any write work runs.
 	Anchor(ctx context.Context, repository, ref, revision string) error
 	ChangedPaths(ctx context.Context) ([]string, error)
 }
@@ -111,18 +110,13 @@ type Dependencies struct {
 // Result reports what a run produced.
 type Result struct {
 	NoChanges bool
-	// Blocked reports a discovery that found a candidate but at least one
-	// region refuses it for a reason a human must resolve (an upgrade-path
-	// gap or a constraint refusal). A blocked run is always a NoChanges run.
+	// Blocked implies NoChanges; see providers.Result.Blocked.
 	Blocked bool
-	// NeedsAttention reports a proposal whose automatic retest budget is
-	// exhausted on a failing head.
+	// NeedsAttention: the proposal's automatic retest budget is exhausted.
 	NeedsAttention bool
-	// Paused reports a component whose automatic updates are paused in the
-	// component-updater configuration.
+	// Paused: the component is paused in the component-updater configuration.
 	Paused bool
-	// Held reports a proposal left untouched because it is held, which may
-	// not carry the update.
+	// Held: the proposal is held and may not carry the update.
 	Held    bool
 	DryRun  bool
 	URL     string
@@ -187,17 +181,16 @@ func run(ctx context.Context, request Request, deps Dependencies, now func() tim
 	if request.AllowedPaths == nil {
 		return Result{}, fmt.Errorf("an allowed path pattern is required")
 	}
+	if request.BaseRepo == "" {
+		return Result{}, fmt.Errorf("a base repository is required")
+	}
 	if deps.Git == nil || deps.NewUpdater == nil || deps.Renderer == nil || deps.Publisher == nil {
 		return Result{}, fmt.Errorf("all release dependencies are required")
-	}
-	baseRepo := request.BaseRepo
-	if baseRepo == "" {
-		baseRepo = request.HeadRepo
 	}
 	if err := deps.Git.Reset(ctx, request.BaseCommit); err != nil {
 		return Result{}, fmt.Errorf("reset the checkout: %w", err)
 	}
-	if err := deps.Git.Anchor(ctx, baseRepo, request.Base, request.BaseCommit); err != nil {
+	if err := deps.Git.Anchor(ctx, request.BaseRepo, request.Base, request.BaseCommit); err != nil {
 		return Result{}, fmt.Errorf("anchor the %s base: %w", request.Component, err)
 	}
 	updater, err := deps.NewUpdater(ctx)

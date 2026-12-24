@@ -16,6 +16,7 @@ package updater
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -477,5 +478,37 @@ func TestWriteTargetsComposesEditsInOneFile(t *testing.T) {
 		if got, err := config.ReadCurrentVersion(file, path); err != nil || got != "asm-1-31" {
 			t.Errorf("%s = %q, err %v, want asm-1-31", path, got, err)
 		}
+	}
+}
+
+// TestWriteTargetsComposesRelativeAndAbsolutePaths pins that a relative and an
+// absolute path to one file share a buffer, so neither edit undoes the other.
+func TestWriteTargetsComposesRelativeAndAbsolutePaths(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	file := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(file, []byte("a:\n  versions: \"asm-1-30\"\nb:\n  versions: \"asm-1-30\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	targets := []config.Target{{JsonPath: "a.versions", FilePath: "config.yaml"}, {JsonPath: "b.versions", FilePath: file}}
+	if err := writeTargets(".", targets, "asm-1-30", "asm-1-31"); err != nil {
+		t.Fatalf("writeTargets() error = %v", err)
+	}
+	for _, path := range []string{"a.versions", "b.versions"} {
+		if got, err := config.ReadCurrentVersion(file, path); err != nil || got != "asm-1-31" {
+			t.Errorf("%s = %q, err %v, want asm-1-31", path, got, err)
+		}
+	}
+}
+
+// TestComponentResultEncodesErrorText pins that the JSON report carries the
+// per-component error message rather than an empty object.
+func TestComponentResultEncodesErrorText(t *testing.T) {
+	encoded, err := json.Marshal(ComponentResult{Name: "istio", Error: errors.New("discovery failed in uksouth")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"Error":"discovery failed in uksouth"`) {
+		t.Fatalf("encoded = %s, want the error message", encoded)
 	}
 }

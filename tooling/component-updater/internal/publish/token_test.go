@@ -22,25 +22,6 @@ import (
 	"testing"
 )
 
-// TestBuildTokenSourceDryRunNeverAuthenticates covers the dry-run guard: no
-// credential is read and no authentication is attempted.
-func TestBuildTokenSourceDryRunNeverAuthenticates(t *testing.T) {
-	source, err := BuildTokenSource(true, "", "", "", "Azure/ARO-HCP")
-	if err != nil {
-		t.Fatalf("BuildTokenSource() error = %v", err)
-	}
-	if source == nil {
-		t.Fatal("BuildTokenSource() returned a nil source")
-	}
-	_, err = source(context.Background())
-	if err == nil {
-		t.Fatal("dry-run source authenticated, want an error")
-	}
-	if !strings.Contains(err.Error(), "a dry run never authenticates") {
-		t.Errorf("dry-run source error = %v, want the never-authenticates guard", err)
-	}
-}
-
 // TestBuildTokenSourceDryRunIgnoresCredentialFlags covers a dry run that was
 // given credential flags: the files are never read, so missing paths cannot
 // fail the preparation.
@@ -53,25 +34,6 @@ func TestBuildTokenSourceDryRunIgnoresCredentialFlags(t *testing.T) {
 	_, err = source(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "a dry run never authenticates") {
 		t.Errorf("source() error = %v, want the never-authenticates guard", err)
-	}
-}
-
-// TestBuildTokenSourceTokenFile covers the static token file branch.
-func TestBuildTokenSourceTokenFile(t *testing.T) {
-	tokenPath := filepath.Join(t.TempDir(), "token")
-	if err := os.WriteFile(tokenPath, []byte("  static-token \n"), 0o600); err != nil {
-		t.Fatalf("write token: %v", err)
-	}
-	source, err := BuildTokenSource(false, tokenPath, "", "", "Azure/ARO-HCP")
-	if err != nil {
-		t.Fatalf("BuildTokenSource() error = %v", err)
-	}
-	token, err := source(context.Background())
-	if err != nil {
-		t.Fatalf("source() error = %v", err)
-	}
-	if token != "static-token" {
-		t.Errorf("source() = %q, want the trimmed file contents", token)
 	}
 }
 

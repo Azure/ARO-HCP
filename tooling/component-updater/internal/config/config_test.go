@@ -15,6 +15,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -156,6 +157,30 @@ func TestLoadRejectsSharedTargets(t *testing.T) {
 			wantError: `components "istio" and "other" share the target defaults.svc.istio.versions in ../../config/config.yaml`,
 		},
 		{
+			name: "shared target spelled differently",
+			other: `    provider: azure-istio
+    locations: [uksouth]
+    constraintVersionPath: defaults.svc.aks.kubernetesVersion
+    targets:
+    - jsonPath: defaults.svc.istio.versions
+      filePath: ../../config/./config.yaml
+`,
+			wantError: `components "istio" and "other" share the target defaults.svc.istio.versions`,
+		},
+		{
+			name: "target listed twice in one component",
+			other: `    provider: azure-istio
+    locations: [uksouth]
+    constraintVersionPath: defaults.svc.aks.kubernetesVersion
+    targets:
+    - jsonPath: clouds.dev.defaults.svc.istio.versions
+      filePath: ../../config/config-dev-ci.yaml
+    - jsonPath: clouds.dev.defaults.svc.istio.versions
+      filePath: ../../config/config-dev-ci.yaml
+`,
+			wantError: `component "other" lists the target clouds.dev.defaults.svc.istio.versions in ../../config/config-dev-ci.yaml twice`,
+		},
+		{
 			name: "distinct targets",
 			other: `    provider: azure-istio
     locations: [uksouth]
@@ -183,5 +208,19 @@ func TestLoadRejectsSharedTargets(t *testing.T) {
 				t.Fatalf("expected validation error %q, got %v", tt.wantError, err)
 			}
 		})
+	}
+}
+
+// TestLoadRejectsNamesDifferingOnlyByCase pins that one --component cannot
+// select two components, since selection ignores case.
+func TestLoadRejectsNamesDifferingOnlyByCase(t *testing.T) {
+	component := "    provider: azure-istio\n    locations: [westus3]\n    constraintVersionPath: defaults.svc.aks.kubernetesVersion\n    targets:\n    - jsonPath: %s\n      filePath: ../../config/config.yaml\n"
+	content := "components:\n  istio:\n" + fmt.Sprintf(component, "a.versions") + "  Istio:\n" + fmt.Sprintf(component, "b.versions")
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "differ only by case") {
+		t.Fatalf("Load() error = %v, want the case collision refused", err)
 	}
 }

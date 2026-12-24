@@ -24,7 +24,7 @@ import (
 // BuildTokenSource resolves the credential a publication uses: a static token
 // file, GitHub App credentials, or the dry-run guard that never authenticates.
 // A dry run never reads a credential file, whatever flags it was given.
-func BuildTokenSource(dryRun bool, tokenPath, appIDPath, appKeyPath, headRepo string) (TokenSource, error) {
+func BuildTokenSource(dryRun bool, tokenPath, appIDPath, appKeyPath, repository string) (TokenSource, error) {
 	if dryRun {
 		return func(context.Context) (string, error) {
 			return "", fmt.Errorf("a dry run never authenticates")
@@ -47,6 +47,6 @@ func BuildTokenSource(dryRun bool, tokenPath, appIDPath, appKeyPath, headRepo st
 	}
 	source := AppTokenSource{AppID: strings.TrimSpace(string(appID)), KeyPath: appKeyPath}
 	return func(ctx context.Context) (string, error) {
-		return source.Token(ctx, headRepo)
+		return source.Token(ctx, repository)
 	}, nil
 }

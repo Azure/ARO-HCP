@@ -40,10 +40,11 @@ func materializeUpdates(ctx context.Context, cfg *config.Config, configDir strin
 				file = filepath.Join(configDir, file)
 			}
 			directory := filepath.Dir(file)
-			if seen[directory] {
+			key := filepath.Dir(config.CanonicalPath(file))
+			if seen[key] {
 				continue
 			}
-			seen[directory] = true
+			seen[key] = true
 			if err := run(ctx, directory); err != nil {
 				return fmt.Errorf("source configuration was updated, but materialization failed; rerun make -C %q materialize: %w", directory, err)
 			}

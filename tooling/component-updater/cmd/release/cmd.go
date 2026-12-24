@@ -74,7 +74,7 @@ func runRelease(cmd *cobra.Command, opts *RawReleaseOptions) error {
 	if err != nil {
 		return fmt.Errorf("publish release: %w", err)
 	}
-	reportOutcome(cmd.OutOrStdout(), cmd.ErrOrStderr(), completed.Component(), result)
+	reportOutcome(cmd.OutOrStdout(), cmd.ErrOrStderr(), completed.Request.Component, result)
 	return nil
 }
 

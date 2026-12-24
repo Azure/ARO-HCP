@@ -42,8 +42,9 @@ export AZURE_TOKEN_CREDENTIALS=dev
 # Read-only discovery (no file writes)
 go run . check --config config.yaml --component istio-mesh-revision --timeout 5m
 
-# Apply a local bump and materialize (default): edits config/config.yaml, then
-# runs `make -C <config-dir> materialize` to refresh rendered configs + Helm fixtures
+# Apply a local bump and materialize (default): edits every target (for istio,
+# config/config.yaml and config/config-dev-ci.yaml), then runs `make materialize`
+# in each target directory to refresh rendered configs + Helm fixtures
 go run . update --config config.yaml --component istio-mesh-revision --timeout 5m
 
 # Same via Make (materialize still runs by default on update)
@@ -54,12 +55,12 @@ make component-updater-check COMPONENT=istio-mesh-revision
 make component-updater-update COMPONENT=istio-mesh-revision
 
 # Inspect what changed
-git diff -- ../../config/config.yaml ../../config/rendered
+git diff -- ../../config/config.yaml ../../config/config-dev-ci.yaml ../../config/rendered
 ```
 
 ### `check` vs `update` vs materialize
 
-| Command | Writes `config/config.yaml`? | Runs `make materialize`? |
+| Command | Writes the targets? | Runs `make materialize`? |
 | --- | --- | --- |
 | `check` | no | no |
 | `update` | yes, if a bump is selected | **yes** (after a successful source edit) |
@@ -144,7 +145,8 @@ If discovery/update looks wrong, or you need to hold the line while fixing
 drift, set `paused: true` on the component in this tool’s `config.yaml`.
 `update` then reports `PAUSED` and skips discovery/writes for that component;
 `check` still works for read-only diagnostics. With the updater paused, edit
-`config/config.yaml` (e.g. `svc.istio.versions`) by hand to a validated value,
+every target by hand to the same validated value (for istio, `svc.istio.versions`
+in both `config/config.yaml` and `config/config-dev-ci.yaml`),
 run `make -C config materialize`, and ship that change through the normal
 pipeline. Clear `paused` (or set `paused: false`) when automatic bumps should
 resume. Regional overlays stay manual via the existing config system either way.
@@ -155,8 +157,10 @@ Authentication uses `DefaultAzureCredential` (set `AZURE_TOKEN_CREDENTIALS=dev`
 for local `az` login). When `--subscription-id` / `AZURE_SUBSCRIPTION_ID` is
 unset, the tool lists subscriptions for the credential and uses the sole
 Enabled one (fail closed if zero or many). Discovery allows up to three SDK
-retries per request with a 20-second per-try timeout. `--timeout` bounds the
-entire operation (default 2m for check/update, 10m for release). HTTP
+retries per request with a 20-second per-try timeout. `--timeout` bounds
+discovery and publication (default 2m for check/update, 10m for release); for
+`release` it also bounds rendering, while `update`'s materialize step is not
+time-limited. HTTP
 400/401/403/404 are not retried.
 
 ## Extending to other components

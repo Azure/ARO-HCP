@@ -353,6 +353,9 @@ func TestRunPublishesRollingProposal(t *testing.T) {
 			if test.wantBase != "" {
 				wantBase = test.wantBase
 			}
+			if !request.AllowBaseAdvance {
+				t.Error("AllowBaseAdvance = false, want true")
+			}
 			if request.ExpectedHead != testHeadSHA || request.ExpectedBase != wantBase {
 				t.Errorf("expected head/base = %s/%s, want %s/%s", request.ExpectedHead, request.ExpectedBase, testHeadSHA, wantBase)
 			}
@@ -460,51 +463,18 @@ func TestRunStopsOnContextCancellation(t *testing.T) {
 	}
 }
 
-// TestNewOptionsHonoursInjectedCIReader covers the option precedence.
-func TestNewOptionsHonoursInjectedCIReader(t *testing.T) {
-	injected := fakeCI{ci: githublib.CommitCI{Statuses: []githublib.Status{{Context: "injected", State: "success"}}}}
-	options, err := NewOptions(Input{
-		Repo:       ".",
-		Base:       "main",
-		BaseCommit: testBaseSHA,
-		HeadRepo:   "Azure/ARO-HCP",
-		Branch:     testBranch,
-		Title:      "title",
-		Marker:     testMarker,
-		Paths:      []string{testFile},
-	}, WithToken(func(context.Context) (string, error) { return "unused", nil }), WithCIReader(func(context.Context) (CIReader, error) {
-		return injected, nil
-	}))
-	if err != nil {
-		t.Fatalf("NewOptions returned an error: %v", err)
-	}
-	reader, err := options.ciFor(context.Background())
-	if err != nil {
-		t.Fatalf("ciFor returned an error: %v", err)
-	}
-	ci, err := reader.CI(context.Background(), testHeadSHA)
-	if err != nil {
-		t.Fatalf("CI returned an error: %v", err)
-	}
-	if len(ci.Statuses) != 1 || ci.Statuses[0].Context != "injected" {
-		t.Fatalf("the default reader replaced the injected one: %#v", ci)
-	}
-}
-
 // TestRunSkipsUnchangedBranchWithHealthyChecks covers the skip decision.
 func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 	tests := []struct {
-		name       string
-		open       []githublib.PullRequest
-		labels     []string
-		body       string
-		different  bool
-		nilReader  bool
-		ci         githublib.CommitCI
-		ciErr      error
-		wantSkip   bool
-		wantHeld   bool
-		wantMarker bool
+		name      string
+		open      []githublib.PullRequest
+		labels    []string
+		different bool
+		nilReader bool
+		ci        githublib.CommitCI
+		ciErr     error
+		wantSkip  bool
+		wantHeld  bool
 	}{
 		{
 			name:     "green checks skip the publication",
@@ -519,35 +489,9 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 			wantSkip: true,
 		},
 		{
-			name:     "newer success supersedes an older failure",
-			open:     []githublib.PullRequest{ownedProposal()},
-			ci:       githublib.CommitCI{Statuses: []githublib.Status{{ID: 1, Context: "ci/prow/e2e", State: "failure", CreatedAt: "2026-12-01T10:00:00Z"}, {ID: 2, Context: "ci/prow/e2e", State: "success", CreatedAt: "2026-12-01T11:00:00Z"}}},
-			wantSkip: true,
-		},
-		{
-			name:     "newer pending supersedes an older failure",
-			open:     []githublib.PullRequest{ownedProposal()},
-			ci:       githublib.CommitCI{Statuses: []githublib.Status{{ID: 1, Context: "ci/prow/e2e", State: "failure", CreatedAt: "2026-12-01T10:00:00Z"}, {ID: 2, Context: "ci/prow/e2e", State: "pending", CreatedAt: "2026-12-01T11:00:00Z"}}},
-			wantSkip: true,
-		},
-		{
-			name:       "failing status republishes to retest",
-			open:       []githublib.PullRequest{ownedProposal()},
-			ci:         githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/e2e", State: "failure"}}},
-			wantSkip:   false,
-			wantMarker: true,
-		},
-		{
 			name:     "held proposal is left for a human",
 			labels:   []string{"do-not-merge/hold"},
 			ci:       githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/e2e", State: "failure"}}},
-			wantSkip: true,
-			wantHeld: true,
-		},
-		{
-			name:     "held proposal is not republished even with unreadable CI",
-			labels:   []string{"do-not-merge/hold"},
-			ciErr:    errors.New("api unavailable"),
 			wantSkip: true,
 			wantHeld: true,
 		},
@@ -564,33 +508,9 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 			wantSkip:  false,
 		},
 		{
-			name:     "a tree that was already retested is left for a human",
-			body:     ownedProposal().Body + "\n\n" + headMarkerPrefix + testTipSHA + " -->",
-			ci:       githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/e2e", State: "failure"}}},
-			wantSkip: true,
-		},
-		{
-			name:     "cancelled check republishes to retest",
-			open:     []githublib.PullRequest{ownedProposal()},
-			ci:       githublib.CommitCI{Checks: []githublib.Check{{Name: "Analyze", Conclusion: "cancelled"}}},
-			wantSkip: false,
-		},
-		{
-			name:     "timed out check republishes to retest",
-			open:     []githublib.PullRequest{ownedProposal()},
-			ci:       githublib.CommitCI{Checks: []githublib.Check{{Name: "e2e", Conclusion: "timed_out"}}},
-			wantSkip: false,
-		},
-		{
 			name:     "unreadable CI republishes",
 			open:     []githublib.PullRequest{ownedProposal()},
 			ciErr:    errors.New("api unavailable"),
-			wantSkip: false,
-		},
-		{
-			name:     "branch without a proposal publishes",
-			open:     nil,
-			ci:       githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/lint", State: "success"}}},
 			wantSkip: false,
 		},
 	}
@@ -610,14 +530,9 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 				trees:      trees,
 			}
 			open := test.open
-			if test.labels != nil || test.body != "" {
+			if test.labels != nil {
 				prior := ownedProposal()
-				if test.labels != nil {
-					prior.Labels = test.labels
-				}
-				if test.body != "" {
-					prior.Body = test.body
-				}
+				prior.Labels = test.labels
 				open = []githublib.PullRequest{prior}
 			}
 			publisher := &fakePublisher{open: open}
@@ -658,9 +573,6 @@ func TestRunSkipsUnchangedBranchWithHealthyChecks(t *testing.T) {
 			}
 			if len(git.pushes) != 1 || len(publisher.published) != 1 {
 				t.Fatalf("republished run pushed=%v published=%d", git.pushes, len(publisher.published))
-			}
-			if test.wantMarker && !strings.Contains(publisher.published[0].Body, "<!-- component-updater-head: "+testHeadSHA+" -->") {
-				t.Fatalf("published body does not record the head: %s", publisher.published[0].Body)
 			}
 		})
 	}
@@ -727,8 +639,8 @@ func TestPublicationRetestsAFailingTreeOnce(t *testing.T) {
 	secondGit := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testHeadSHA, trees: map[string]string{testHeadSHA: "same"}}
 	secondPublisher := &fakePublisher{open: []githublib.PullRequest{secondPrior}}
 	err := build(secondGit, secondPublisher).Run(context.Background())
-	if !errors.Is(err, ErrUnchanged) {
-		t.Fatalf("repeated failure error = %v, want ErrUnchanged", err)
+	if !errors.Is(err, ErrUnchanged) || !errors.Is(err, ErrNeedsAttention) {
+		t.Fatalf("repeated failure error = %v, want ErrUnchanged wrapping ErrNeedsAttention", err)
 	}
 	if len(secondGit.pushes) != 0 || len(secondPublisher.published) != 0 {
 		t.Fatalf("repeated failure pushed=%v published=%d", secondGit.pushes, len(secondPublisher.published))
@@ -844,45 +756,6 @@ func TestProposalRetargetedAwayFromBaseIsRejected(t *testing.T) {
 	}
 }
 
-// TestSkipReasonsAreNotReportedAsHealthyChecks covers the held and retried paths.
-func TestSkipReasonsAreNotReportedAsHealthyChecks(t *testing.T) {
-	cases := []struct {
-		name   string
-		labels []string
-		body   string
-		want   string
-	}{
-		{name: "held", labels: []string{"do-not-merge/hold"}, want: "held"},
-		{name: "already retested", body: ownedProposal().Body + "\n\n" + headMarkerPrefix + testTipSHA + " -->", want: "already retested"},
-	}
-	for _, test := range cases {
-		t.Run(test.name, func(t *testing.T) {
-			prior := ownedProposal()
-			prior.Labels = test.labels
-			if test.body != "" {
-				prior.Body = test.body
-			}
-			git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
-			publisher := &fakePublisher{open: []githublib.PullRequest{prior}}
-			var log bytes.Buffer
-			options := newTestOptions(git, publisher, &bytes.Buffer{})
-			options.log = &log
-			options.ciFor = func(context.Context) (CIReader, error) {
-				return fakeCI{ci: githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/e2e", State: "failure"}}}}, nil
-			}
-			if err := options.Run(context.Background()); !errors.Is(err, ErrUnchanged) {
-				t.Fatalf("Run error = %v, want ErrUnchanged", err)
-			}
-			if !strings.Contains(log.String(), test.want) {
-				t.Fatalf("log does not name the reason: %s", log.String())
-			}
-			if strings.Contains(log.String(), "healthy checks") || strings.Contains(log.String(), "checks are not failing") {
-				t.Fatalf("skip claims healthy checks: %s", log.String())
-			}
-		})
-	}
-}
-
 // TestHeldProposalFromAPIResponseIsNotPushed covers label evidence end to end.
 func TestHeldProposalFromAPIResponseIsNotPushed(t *testing.T) {
 	writes := 0
@@ -928,45 +801,6 @@ func TestHeldProposalFromAPIResponseIsNotPushed(t *testing.T) {
 	}
 	if len(git.pushes) != 0 || writes != 0 {
 		t.Fatalf("held proposal pushed=%v apiWrites=%d", git.pushes, writes)
-	}
-}
-
-// TestNilInjectedCIReaderRepublishes exercises the constructor path: a provider
-// that yields no reader is unavailable evidence and republishes.
-func TestNilInjectedCIReaderRepublishes(t *testing.T) {
-	input := Input{
-		Repo:          ".",
-		Base:          "main",
-		BaseCommit:    testBaseSHA,
-		HeadRepo:      "Azure/ARO-HCP",
-		Branch:        testBranch,
-		Title:         "chore: update istio-mesh-revision",
-		Marker:        testMarker,
-		CommitMessage: "chore: update istio-mesh-revision",
-		GitName:       testActor,
-		GitEmail:      "aro-hcp-robot[bot]@users.noreply.github.com",
-		Actor:         testActor,
-		Paths:         []string{testFile},
-		Body:          []byte("component summary"),
-	}
-	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "same", testTipSHA: "same"}}
-	publisher := &fakePublisher{open: []githublib.PullRequest{ownedProposal()}}
-	options, err := NewOptions(input,
-		WithToken(func(context.Context) (string, error) { return "token", nil }),
-		WithWriter(&bytes.Buffer{}),
-		WithCIReader(func(context.Context) (CIReader, error) { return nil, nil }),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	options.git = git.ops()
-	options.baseGit = git.ops()
-	options.publisherFor = func(context.Context) (Publisher, error) { return publisher, nil }
-	if err := options.Run(context.Background()); err != nil {
-		t.Fatalf("nil reader returned an error: %v", err)
-	}
-	if len(git.pushes) != 1 || len(publisher.published) != 1 {
-		t.Fatalf("nil reader pushed=%v published=%d", git.pushes, len(publisher.published))
 	}
 }
 

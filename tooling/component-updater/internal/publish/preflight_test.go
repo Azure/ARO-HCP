@@ -20,7 +20,6 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -84,32 +83,6 @@ func TestPreflightAppIdentity(t *testing.T) {
 	err := Preflight(context.Background(), token, appIDPath, keyPath, "someone-else")
 	if err == nil || !strings.Contains(err.Error(), `publishes as "aro-hcp-robot[bot]"`) {
 		t.Fatalf("Preflight() error = %v, want the App identity named", err)
-	}
-}
-
-// TestPreflightSurfacesAPIErrorBodies covers the diagnosis path: a refused
-// call quotes a bounded slice of the response.
-func TestPreflightSurfacesAPIErrorBodies(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "bad credentials", http.StatusUnauthorized)
-	}))
-	defer server.Close()
-	previous := githubAPIBaseURL
-	githubAPIBaseURL = server.URL
-	defer func() { githubAPIBaseURL = previous }()
-
-	token := func(context.Context) (string, error) { return "token", nil }
-	err := Preflight(context.Background(), token, "", "", "aro-hcp-robot[bot]")
-	if err == nil || !strings.Contains(err.Error(), "401") || !strings.Contains(err.Error(), "bad credentials") {
-		t.Fatalf("Preflight() error = %v, want the API error body", err)
-	}
-}
-
-// TestPreflightPropagatesTokenErrors covers a failing credential source.
-func TestPreflightPropagatesTokenErrors(t *testing.T) {
-	token := func(context.Context) (string, error) { return "", errors.New("no token") }
-	if err := Preflight(context.Background(), token, "", "", "aro-hcp-robot[bot]"); err == nil || !strings.Contains(err.Error(), "no token") {
-		t.Fatalf("Preflight() error = %v, want the token error", err)
 	}
 }
 

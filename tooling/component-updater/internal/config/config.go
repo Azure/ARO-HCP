@@ -20,6 +20,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -78,25 +79,45 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("at least one component is required")
 	}
 
-	for name, comp := range cfg.Components {
-		if err := validateComponent(name, comp); err != nil {
+	// Names are visited in order so the reported error is deterministic.
+	names := make([]string, 0, len(cfg.Components))
+	for name := range cfg.Components {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	// Selection matches names case-insensitively, so two names that differ
+	// only by case would both be selected by one --component.
+	folded := map[string]string{}
+	for _, name := range names {
+		if other, exists := folded[strings.ToLower(name)]; exists {
+			return nil, fmt.Errorf("components %q and %q differ only by case", other, name)
+		}
+		folded[strings.ToLower(name)] = name
+		if err := validateComponent(name, cfg.Components[name]); err != nil {
 			return nil, err
 		}
 	}
 
-	// Two bumpers must never fight over one field: an identical target
-	// claimed by two different components is a configuration-authoring error.
-	claimed := map[Target]string{}
-	for name, comp := range cfg.Components {
-		for _, target := range comp.Targets {
-			owner, exists := claimed[target]
-			if !exists {
-				claimed[target] = name
-				continue
+	// Two bumpers must never fight over one field, and one component must not
+	// list a field twice. Targets are keyed by canonical path, so two
+	// spellings of one file are the same target.
+	type field struct{ file, jsonPath string }
+	claimed := map[field]string{}
+	for _, name := range names {
+		for _, target := range cfg.Components[name].Targets {
+			file := target.FilePath
+			if !filepath.IsAbs(file) {
+				file = filepath.Join(filepath.Dir(path), file)
 			}
-			if owner != name {
-				first, second := min(owner, name), max(owner, name)
-				return nil, fmt.Errorf("components %q and %q share the target %s in %s; one field belongs to one bumper", first, second, target.JsonPath, target.FilePath)
+			key := field{file: CanonicalPath(file), jsonPath: target.JsonPath}
+			owner, exists := claimed[key]
+			switch {
+			case !exists:
+				claimed[key] = name
+			case owner == name:
+				return nil, fmt.Errorf("component %q lists the target %s in %s twice", name, target.JsonPath, target.FilePath)
+			default:
+				return nil, fmt.Errorf("components %q and %q share the target %s in %s; one field belongs to one bumper", owner, name, target.JsonPath, target.FilePath)
 			}
 		}
 	}
@@ -300,4 +321,21 @@ func WriteFile(filePath string, updated []byte) error {
 		return fmt.Errorf("replacing %s: %w", filePath, err)
 	}
 	return nil
+}
+
+// CanonicalPath returns path absolute, cleaned and with symlinks resolved, so
+// two spellings of one file compare equal. A file that does not exist yet is
+// resolved through its directory.
+func CanonicalPath(path string) string {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		absolute = filepath.Clean(path)
+	}
+	if resolved, err := filepath.EvalSymlinks(absolute); err == nil {
+		return resolved
+	}
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(absolute)); err == nil {
+		return filepath.Join(dir, filepath.Base(absolute))
+	}
+	return absolute
 }

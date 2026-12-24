@@ -233,8 +233,8 @@ func (o *Options) Run(ctx context.Context) error {
 	// The base moves while the update is prepared. Publish against the current
 	// tip: the pull request diff is computed from the merge base, so the prepared
 	// files stay the complete change set, and CI validates the merged result.
-	// A base that moves again before publication fails the attempt on purpose;
-	// the next run converges on the new base.
+	// A further advance before publication is accepted: the library requires
+	// the new tip to contain baseCommit.
 	if remoteBase != "" && remoteBase != baseCommit {
 		if err := o.baseGit.Fetch(ctx, remoteBase); err != nil {
 			fmt.Fprintf(o.log, "publish: cannot fetch the %s tip %s, using %s (%v)\n", o.input.Base, remoteBase, baseCommit, err)
@@ -447,11 +447,14 @@ func (o *Options) publicationRequest(head, baseCommit string, files []string, pr
 		ExpectedHead:   head,
 		BaseRef:        o.input.Base,
 		ExpectedBase:   baseCommit,
-		Actor:          o.input.Actor,
-		Marker:         o.input.Marker,
-		Title:          o.input.Title,
-		Body:           publishedBody(string(o.input.Body)+"\n"+o.input.Marker+"\n", head, files, retest || (contentUnchanged && prior != nil && hasHeadMarker(prior.Body, prior.HeadSHA))),
-		ExpectedFiles:  files,
+		// main moving during publication must not fail the run; the library
+		// still requires the new tip to contain ExpectedBase.
+		AllowBaseAdvance: true,
+		Actor:            o.input.Actor,
+		Marker:           o.input.Marker,
+		Title:            o.input.Title,
+		Body:             publishedBody(string(o.input.Body)+"\n"+o.input.Marker+"\n", head, files, retest || (contentUnchanged && prior != nil && hasHeadMarker(prior.Body, prior.HeadSHA))),
+		ExpectedFiles:    files,
 		// CONTRIBUTING's Automated PR Policy: only aro-hcp-robot[bot] opens
 		// ready; any other actor opens a draft. Updates keep existing readiness.
 		ReadyForReview: o.input.Actor == RobotActor,

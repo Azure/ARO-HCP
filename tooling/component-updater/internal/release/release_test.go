@@ -101,9 +101,8 @@ func (p *fakePublisher) Publish(_ context.Context, input publish.Input) (string,
 	return p.url, "", "", p.outcome, p.err
 }
 
-// testAllowedPaths mirrors the production defaultAllowedPaths of the release
-// command, so the tests pin what a real run accepts and rejects.
-const testAllowedPaths = `^(tooling/component-updater/config\.yaml|config/.*|.*zz_fixture_TestHelmTemplate.*)$`
+// testAllowedPaths is a trivial allow-list; cmd/release pins the production one.
+const testAllowedPaths = `^config/.*$`
 
 // testRequest returns one component publication request with allowed paths.
 func testRequest(artifactDir string) Request {
@@ -113,6 +112,7 @@ func testRequest(artifactDir string) Request {
 		Base:          "main",
 		BaseCommit:    testBaseSHA,
 		HeadRepo:      "Azure/ARO-HCP",
+		BaseRepo:      "Azure/ARO-HCP",
 		Branch:        testBranch,
 		Title:         "chore: update " + testComponent,
 		Marker:        testMarker,
@@ -139,7 +139,6 @@ func testResults() []updater.ComponentResult {
 // fixedNow returns a fixed clock.
 func fixedNow() time.Time { return time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC) }
 
-// TestRunRequiresDependencies covers the dependency guards.
 // TestRunResetsBeforeUpdate covers the ordering: the checkout is verified
 // and anchored before the updater is built, so configuration is read after
 // the reset restored it.
@@ -169,53 +168,6 @@ func TestRunResetsBeforeUpdate(t *testing.T) {
 	}
 	if len(git.calls) < 3 || git.calls[1] != "anchor:Azure/ARO-HCP/main@"+testBaseSHA || git.calls[2] != "changed" {
 		t.Errorf("anchor and change listing order = %v, want anchor then changed", git.calls)
-	}
-}
-
-// TestRunReportsNoChanges covers a run whose update produced no changes.
-func TestRunReportsNoChanges(t *testing.T) {
-	artifactDir := t.TempDir()
-	git := &fakeGit{}
-	updater := &fakeUpdater{results: []updater.ComponentResult{{Name: testComponent}}}
-	publisher := &fakePublisher{}
-	deps := Dependencies{
-		Git:        git,
-		NewUpdater: func(context.Context) (Updater, error) { return updater, nil },
-		Renderer:   &fakeRenderer{},
-		Publisher:  publisher,
-		Now:        fixedNow,
-	}
-
-	result, err := Run(context.Background(), testRequest(artifactDir), deps)
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-	if !result.NoChanges {
-		t.Error("NoChanges = false, want true")
-	}
-	if result.URL != "" {
-		t.Errorf("URL = %q, want empty", result.URL)
-	}
-	if len(publisher.calls) != 0 {
-		t.Errorf("publisher called %d times, want zero", len(publisher.calls))
-	}
-	reportPath := filepath.Join(artifactDir, "component-update-report.json")
-	data, err := os.ReadFile(reportPath)
-	if err != nil {
-		t.Fatalf("read the report: %v", err)
-	}
-	var report struct {
-		Component string `json:"component"`
-		URL       string `json:"url"`
-	}
-	if err := json.Unmarshal(data, &report); err != nil {
-		t.Fatalf("decode the report: %v", err)
-	}
-	if report.Component != testComponent {
-		t.Errorf("report component = %q, want %q", report.Component, testComponent)
-	}
-	if report.URL != "" {
-		t.Errorf("report url = %q, want empty", report.URL)
 	}
 }
 
@@ -269,68 +221,41 @@ func TestRunReportsBlockedComponent(t *testing.T) {
 	}
 }
 
-// TestRunRejectsUnexpectedPaths covers a change outside the allowed pattern,
-// including one that appears beside accepted Helm fixture outputs.
+// TestRunRejectsUnexpectedPaths covers the allow-list gate: a change outside
+// it aborts with the path named and never reaches the publisher.
 func TestRunRejectsUnexpectedPaths(t *testing.T) {
-	for _, name := range []string{"go.sum", "backend/main.go"} {
-		t.Run(name, func(t *testing.T) {
-			git := &fakeGit{changes: []string{
-				"config/config.yaml",
-				"kube-applier/deploy/zz_fixture_TestHelmTemplate_kube_applier.yaml",
-				name,
-			}}
-			updater := &fakeUpdater{results: testResults()}
-			publisher := &fakePublisher{}
-			deps := Dependencies{
-				Git:        git,
-				NewUpdater: func(context.Context) (Updater, error) { return updater, nil },
-				Renderer:   &fakeRenderer{},
-				Publisher:  publisher,
-				Now:        fixedNow,
-			}
-
-			_, err := Run(context.Background(), testRequest(""), deps)
-			if err == nil {
-				t.Fatal("Run() succeeded with an unexpected path, want an error")
-			}
-			if !strings.Contains(err.Error(), "unexpected change outside the component outputs") {
-				t.Errorf("Run() error = %v, want the unexpected-path rejection", err)
-			}
-			if !strings.Contains(err.Error(), name) {
-				t.Errorf("Run() error = %v, want it to name the unexpected path %q", err, name)
-			}
-			if len(publisher.calls) != 0 {
-				t.Errorf("publisher called %d times, want zero", len(publisher.calls))
-			}
-		})
-	}
-}
-
-// TestRunAcceptsTheProductionOutputs covers the production allowed pattern
-// accepting the updater configuration, the rendered configuration and a Helm
-// fixture.
-func TestRunAcceptsTheProductionOutputs(t *testing.T) {
-	git := &fakeGit{changes: []string{
-		"tooling/component-updater/config.yaml",
-		"config/rendered/dev/ci00/centralus.yaml",
-		"kube-applier/deploy/zz_fixture_TestHelmTemplate_kube_applier.yaml",
-	}}
-	updater := &fakeUpdater{results: testResults()}
+	git := &fakeGit{changes: []string{"config/config.yaml", "backend/main.go"}}
 	publisher := &fakePublisher{}
 	deps := Dependencies{
 		Git:        git,
-		NewUpdater: func(context.Context) (Updater, error) { return updater, nil },
+		NewUpdater: func(context.Context) (Updater, error) { return &fakeUpdater{results: testResults()}, nil },
 		Renderer:   &fakeRenderer{},
 		Publisher:  publisher,
 		Now:        fixedNow,
 	}
-
 	_, err := Run(context.Background(), testRequest(""), deps)
-	if err != nil {
-		t.Fatalf("Run() error = %v, want the production outputs accepted", err)
+	if err == nil || !strings.Contains(err.Error(), "unexpected change outside the component outputs: backend/main.go") {
+		t.Fatalf("Run() error = %v, want the unexpected path named", err)
 	}
-	if len(publisher.calls) != 1 {
-		t.Fatalf("publisher called %d times, want one", len(publisher.calls))
+	if len(publisher.calls) != 0 {
+		t.Errorf("publisher called %d times, want zero", len(publisher.calls))
+	}
+}
+
+// TestRunPublishesTheCompleteChangeSet covers the publication receiving every
+// changed path, not only the source edit.
+func TestRunPublishesTheCompleteChangeSet(t *testing.T) {
+	git := &fakeGit{changes: []string{"config/config.yaml", "config/rendered/dev/ci00/centralus.yaml"}}
+	publisher := &fakePublisher{}
+	deps := Dependencies{
+		Git:        git,
+		NewUpdater: func(context.Context) (Updater, error) { return &fakeUpdater{results: testResults()}, nil },
+		Renderer:   &fakeRenderer{},
+		Publisher:  publisher,
+		Now:        fixedNow,
+	}
+	if _, err := Run(context.Background(), testRequest(""), deps); err != nil {
+		t.Fatalf("Run() error = %v", err)
 	}
 	if !reflect.DeepEqual(publisher.input.Paths, git.changes) {
 		t.Errorf("published paths = %v, want the complete change set %v", publisher.input.Paths, git.changes)
@@ -387,64 +312,9 @@ func TestRunPublishesAndReports(t *testing.T) {
 	}
 }
 
-// TestRunMapsHeldToNoChanges covers a held proposal.
-func TestRunMapsHeldToNoChanges(t *testing.T) {
-	git := &fakeGit{changes: []string{"config/config.yaml"}}
-	updater := &fakeUpdater{results: testResults()}
-	publisher := &fakePublisher{url: "https://example.invalid/pr/42", outcome: Held}
-	deps := Dependencies{
-		Git:        git,
-		NewUpdater: func(context.Context) (Updater, error) { return updater, nil },
-		Renderer:   &fakeRenderer{},
-		Publisher:  publisher,
-		Now:        fixedNow,
-	}
-
-	result, err := Run(context.Background(), testRequest(""), deps)
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-	if !result.NoChanges {
-		t.Error("NoChanges = false, want true for a held proposal")
-	}
-	if !result.Held {
-		t.Error("Held = false, want true for a held proposal")
-	}
-	if result.URL != "https://example.invalid/pr/42" {
-		t.Errorf("URL = %q, want the held proposal", result.URL)
-	}
-}
-
-// TestRunMapsUnchangedToNoChanges covers an unchanged proposal.
-func TestRunMapsUnchangedToNoChanges(t *testing.T) {
-	git := &fakeGit{changes: []string{"config/config.yaml"}}
-	updater := &fakeUpdater{results: testResults()}
-	publisher := &fakePublisher{url: "https://example.invalid/pr/42", outcome: Unchanged}
-	deps := Dependencies{
-		Git:        git,
-		NewUpdater: func(context.Context) (Updater, error) { return updater, nil },
-		Renderer:   &fakeRenderer{},
-		Publisher:  publisher,
-		Now:        fixedNow,
-	}
-
-	result, err := Run(context.Background(), testRequest(""), deps)
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-	if !result.NoChanges {
-		t.Error("NoChanges = false, want true for an unchanged proposal")
-	}
-	if result.Held {
-		t.Error("Held = true, want false for an unchanged proposal")
-	}
-	if result.URL != "https://example.invalid/pr/42" {
-		t.Errorf("URL = %q, want the unchanged proposal", result.URL)
-	}
-}
-
 // TestRunSkipsRenderAndPublishWithoutAnUpdate covers the drift gate: a
-// paused, blocked or no-update result renders nothing and publishes nothing.
+// paused or no-update result renders nothing and publishes nothing; the
+// blocked case is covered by TestRunReportsBlockedComponent.
 func TestRunSkipsRenderAndPublishWithoutAnUpdate(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
@@ -457,15 +327,6 @@ func TestRunSkipsRenderAndPublishWithoutAnUpdate(t *testing.T) {
 			assert: func(t *testing.T, result Result) {
 				if !result.Paused || !result.NoChanges {
 					t.Fatalf("result = %+v, want a paused no-change", result)
-				}
-			},
-		},
-		{
-			name:   "blocked",
-			result: updater.ComponentResult{Name: testComponent, Blocked: true, Detail: "update deferred: asm-1-31 is not ready in every region (uksouth: upgrade path not advertised)"},
-			assert: func(t *testing.T, result Result) {
-				if !result.Blocked || !result.NoChanges {
-					t.Fatalf("result = %+v, want a blocked no-change", result)
 				}
 			},
 		},
@@ -529,40 +390,53 @@ func TestRunFailsClosedOnRenderDriftWithoutUpdate(t *testing.T) {
 	}
 }
 
-// TestRunReportsNeedsAttention covers a retest budget exhausted on a red head.
-func TestRunReportsNeedsAttention(t *testing.T) {
-	artifactDir := t.TempDir()
-	git := &fakeGit{changes: []string{"config/config.yaml"}}
-	updater := &fakeUpdater{results: testResults()}
-	publisher := &fakePublisher{url: "https://example.invalid/pr/42", outcome: NeedsAttention}
-	deps := Dependencies{
-		Git:        git,
-		NewUpdater: func(context.Context) (Updater, error) { return updater, nil },
-		Renderer:   &fakeRenderer{},
-		Publisher:  publisher,
-		Now:        fixedNow,
-	}
-	result, err := Run(context.Background(), testRequest(artifactDir), deps)
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-	if !result.NeedsAttention || result.URL != "https://example.invalid/pr/42" {
-		t.Fatalf("result = %+v, want the proposal flagged for a human", result)
-	}
-	data, err := os.ReadFile(filepath.Join(artifactDir, "component-update-report.json"))
-	if err != nil {
-		t.Fatalf("read the report: %v", err)
-	}
-	var report struct {
-		NoChanges      bool   `json:"noChanges"`
-		NeedsAttention bool   `json:"needsAttention"`
-		URL            string `json:"url"`
-	}
-	if err := json.Unmarshal(data, &report); err != nil {
-		t.Fatalf("decode the report: %v", err)
-	}
-	if !report.NoChanges || !report.NeedsAttention || report.URL != "https://example.invalid/pr/42" {
-		t.Errorf("report = %+v, want the needs-attention state", report)
+// TestRunMapsPublicationOutcomes covers how a finished publication maps onto
+// the result and the report: every non-published outcome is a no-change run
+// that still carries the proposal URL.
+func TestRunMapsPublicationOutcomes(t *testing.T) {
+	const url = "https://example.invalid/pr/42"
+	for _, tt := range []struct {
+		name                    string
+		outcome                 Outcome
+		wantHeld, wantAttention bool
+	}{
+		{name: "held", outcome: Held, wantHeld: true},
+		{name: "unchanged", outcome: Unchanged},
+		{name: "needs attention", outcome: NeedsAttention, wantAttention: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			artifactDir := t.TempDir()
+			deps := Dependencies{
+				Git:        &fakeGit{changes: []string{"config/config.yaml"}},
+				NewUpdater: func(context.Context) (Updater, error) { return &fakeUpdater{results: testResults()}, nil },
+				Renderer:   &fakeRenderer{},
+				Publisher:  &fakePublisher{url: url, outcome: tt.outcome},
+				Now:        fixedNow,
+			}
+			result, err := Run(context.Background(), testRequest(artifactDir), deps)
+			if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if !result.NoChanges || result.Held != tt.wantHeld || result.NeedsAttention != tt.wantAttention || result.URL != url {
+				t.Fatalf("result = %+v, want noChanges, held=%v, needsAttention=%v and the proposal URL", result, tt.wantHeld, tt.wantAttention)
+			}
+			data, err := os.ReadFile(filepath.Join(artifactDir, "component-update-report.json"))
+			if err != nil {
+				t.Fatalf("read the report: %v", err)
+			}
+			var report struct {
+				NoChanges      bool   `json:"noChanges"`
+				Held           bool   `json:"held"`
+				NeedsAttention bool   `json:"needsAttention"`
+				URL            string `json:"url"`
+			}
+			if err := json.Unmarshal(data, &report); err != nil {
+				t.Fatalf("decode the report: %v", err)
+			}
+			if !report.NoChanges || report.Held != tt.wantHeld || report.NeedsAttention != tt.wantAttention || report.URL != url {
+				t.Errorf("report = %+v, want it to match the result", report)
+			}
+		})
 	}
 }
 

@@ -18,8 +18,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"testing"
 
 	"github.com/Azure/ARO-HCP/tooling/component-updater/internal/publish"
@@ -30,25 +28,8 @@ import (
 // a dry run commits locally through the publish package without ever resolving
 // the token.
 func TestPublishCommandDryRunNeverAuthenticates(t *testing.T) {
-	repo := t.TempDir()
-	run := func(args ...string) {
-		t.Helper()
-		command := exec.Command("git", append([]string{"-C", repo}, args...)...)
-		if output, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, output)
-		}
-	}
-	run("init", "--quiet")
-	run("config", "user.name", "test")
-	run("config", "user.email", "test@example.invalid")
-	if err := os.WriteFile(filepath.Join(repo, "config.yaml"), []byte("base\n"), 0o644); err != nil {
-		t.Fatalf("write file: %v", err)
-	}
-	run("add", "-A")
-	run("commit", "--quiet", "-m", "base")
-	if err := os.WriteFile(filepath.Join(repo, "config.yaml"), []byte("changed\n"), 0o644); err != nil {
-		t.Fatalf("write file: %v", err)
-	}
+	repo, _ := newRepo(t, map[string]string{"config.yaml": "base\n"})
+	writeFiles(t, repo, map[string]string{"config.yaml": "changed\n"})
 
 	called := false
 	publisher := publishCommand{

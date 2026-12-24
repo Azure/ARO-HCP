@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -33,6 +34,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 
 	"github.com/Azure/ARO-HCP/tooling/component-updater/internal/config"
+	"github.com/Azure/ARO-HCP/tooling/component-updater/internal/makeexec"
 	"github.com/Azure/ARO-HCP/tooling/component-updater/internal/providers"
 	"github.com/Azure/ARO-HCP/tooling/component-updater/internal/publish"
 	"github.com/Azure/ARO-HCP/tooling/component-updater/internal/release"
@@ -47,6 +49,11 @@ var repositoryPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 
 // commitPattern matches a full commit SHA.
 var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// defaultBranch is the rolling branch a component publishes from.
+func defaultBranch(component string) string {
+	return "bot/component-updater-" + component
+}
 
 // RawReleaseOptions holds the release command input.
 type RawReleaseOptions struct {
@@ -113,7 +120,7 @@ func BindReleaseOptions(opts *RawReleaseOptions, cmd *cobra.Command) error {
 	flags.StringVar(&opts.ArtifactDir, "artifact-dir", "", "Directory for the JSON report")
 	flags.StringVar(&opts.JobURL, "job-url", "", "Job URL linked from the report and the body")
 	flags.StringVar(&opts.SubscriptionID, "subscription-id", "", "Azure subscription ID (optional if the credential sees exactly one Enabled subscription)")
-	flags.DurationVar(&opts.Timeout, "timeout", opts.Timeout, "Overall discovery and publication timeout")
+	flags.DurationVar(&opts.Timeout, "timeout", opts.Timeout, "Overall discovery, rendering and publication timeout")
 	flags.BoolVar(&opts.DryRun, "dry-run", false, "Commit locally and skip the push and publication")
 
 	for _, name := range []string{"config", "component", "base-commit"} {
@@ -164,9 +171,15 @@ func (o *RawReleaseOptions) Validate(_ context.Context) (*ValidatedReleaseOption
 	if o.Branch != "" && !strings.HasPrefix(o.Branch, "bot/component-updater-") {
 		return nil, fmt.Errorf("--branch is constrained to the bot/component-updater- prefix (got %q)", o.Branch)
 	}
+	if o.Base == "" || strings.HasPrefix(o.Base, "-") {
+		return nil, fmt.Errorf("--base must name a branch")
+	}
+	if o.Marker != "" && !validMarker(o.Marker) {
+		return nil, fmt.Errorf("--marker must be one standalone HTML comment like <!-- name -->")
+	}
 	branch := o.Branch
 	if branch == "" {
-		branch = "bot/component-updater-" + o.Component
+		branch = defaultBranch(o.Component)
 	}
 	if branch == o.Base {
 		return nil, fmt.Errorf("the publication branch %q must not equal --base", branch)
@@ -206,8 +219,6 @@ type CompletedReleaseOptions struct {
 
 // Complete loads the component configuration and the publication dependencies.
 func (v *ValidatedReleaseOptions) Complete(ctx context.Context) (*CompletedReleaseOptions, error) {
-	// The starting checkout may differ from the base commit; the configuration
-	// is loaded after the reset restores the files.
 	baseRepo := v.BaseRepo
 	if baseRepo == "" {
 		// The robot pushes and targets the same repository; a fork run
@@ -216,7 +227,7 @@ func (v *ValidatedReleaseOptions) Complete(ctx context.Context) (*CompletedRelea
 	}
 	branch := v.Branch
 	if branch == "" {
-		branch = "bot/component-updater-" + v.Component
+		branch = defaultBranch(v.Component)
 	}
 	title := v.Title
 	if title == "" {
@@ -237,7 +248,7 @@ func (v *ValidatedReleaseOptions) Complete(ctx context.Context) (*CompletedRelea
 	// is reached through /var while git reports /private/var.
 	if topLevel, err := (gitCommand{repo: v.Repo}).TopLevel(ctx); err != nil {
 		return nil, err
-	} else if resolvePath(topLevel) != resolvePath(v.Repo) {
+	} else if config.CanonicalPath(topLevel) != config.CanonicalPath(v.Repo) {
 		return nil, fmt.Errorf("--repo %s is not the top level of the checkout (%s); run the release from %s", v.Repo, topLevel, topLevel)
 	}
 
@@ -282,7 +293,7 @@ func (v *ValidatedReleaseOptions) Complete(ctx context.Context) (*CompletedRelea
 			AllowedPaths:  regexp.MustCompile(defaultAllowedPaths),
 		},
 		Deps: release.Dependencies{
-			Git: gitCommand{repo: v.Repo},
+			Git: gitCommand{repo: v.Repo, log: v.err},
 			NewUpdater: func(ctx context.Context) (release.Updater, error) {
 				// Read the configuration after the reset restored it.
 				fresh, err := config.Load(v.ConfigPath)
@@ -291,26 +302,49 @@ func (v *ValidatedReleaseOptions) Complete(ctx context.Context) (*CompletedRelea
 				}
 				// Exact match: the branch and marker derive from this spelling,
 				// so a case variant would open a second rolling proposal.
-				if _, ok := fresh.Components[v.Component]; !ok {
+				component, ok := fresh.Components[v.Component]
+				if !ok {
 					return nil, fmt.Errorf("unknown component %q at the base commit (names are case-sensitive)", v.Component)
+				}
+				// Change detection and rendering run in --repo, so a target in
+				// another checkout would be edited unseen.
+				repoRoot := config.CanonicalPath(v.Repo)
+				for _, target := range component.Targets {
+					file := target.FilePath
+					if !filepath.IsAbs(file) {
+						file = filepath.Join(filepath.Dir(v.ConfigPath), file)
+					}
+					if rel, err := filepath.Rel(repoRoot, config.CanonicalPath(file)); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+						return nil, fmt.Errorf("target %s (%s) is outside --repo %s; use the configuration of the checkout being released", target.JsonPath, target.FilePath, v.Repo)
+					}
 				}
 				// Azure is initialized only when a provider is needed, so a
 				// paused component reports a no-op without Azure configuration.
+				var (
+					once           sync.Once
+					cred           *azidentity.DefaultAzureCredential
+					subscriptionID string
+					azureErr       error
+				)
 				factory := func(providerName string) (providers.VersionProvider, error) {
-					cred, err := azidentity.NewDefaultAzureCredential(&azidentity.DefaultAzureCredentialOptions{
-						RequireAzureTokenCredentials: true,
-					})
-					if err != nil {
-						return nil, fmt.Errorf("creating Azure credential: %w", err)
-					}
-					subscriptionID := strings.TrimSpace(v.SubscriptionID)
-					if subscriptionID == "" {
-						subscriptionID = strings.TrimSpace(os.Getenv("AZURE_SUBSCRIPTION_ID"))
-					}
-					if subscriptionID == "" {
-						if subscriptionID, err = providers.ResolveSubscriptionID(ctx, cred); err != nil {
-							return nil, err
+					once.Do(func() {
+						cred, azureErr = azidentity.NewDefaultAzureCredential(&azidentity.DefaultAzureCredentialOptions{
+							RequireAzureTokenCredentials: true,
+						})
+						if azureErr != nil {
+							azureErr = fmt.Errorf("creating Azure credential: %w", azureErr)
+							return
 						}
+						subscriptionID = strings.TrimSpace(v.SubscriptionID)
+						if subscriptionID == "" {
+							subscriptionID = strings.TrimSpace(os.Getenv("AZURE_SUBSCRIPTION_ID"))
+						}
+						if subscriptionID == "" {
+							subscriptionID, azureErr = providers.ResolveSubscriptionID(ctx, cred)
+						}
+					})
+					if azureErr != nil {
+						return nil, azureErr
 					}
 					return providers.New(providerName, subscriptionID, cred)
 				}
@@ -331,11 +365,6 @@ func (c *CompletedReleaseOptions) Run(ctx context.Context) (release.Result, erro
 	return release.Run(ctx, c.Request, c.Deps)
 }
 
-// Component returns the component this release publishes.
-func (c *CompletedReleaseOptions) Component() string {
-	return c.Request.Component
-}
-
 // updaterFunc adapts the updater function to the release dependency.
 type updaterFunc func(ctx context.Context) ([]updater.ComponentResult, error)
 
@@ -345,11 +374,15 @@ func (u updaterFunc) Update(ctx context.Context) ([]updater.ComponentResult, err
 }
 
 // gitCommand runs git in the checkout.
-type gitCommand struct{ repo string }
+type gitCommand struct {
+	repo string
+	// log receives the paths the reset removes.
+	log io.Writer
+}
 
 // Reset verifies a clean checkout exactly at revision and removes untracked
-// component outputs, so a previous release cannot leave files behind. A
-// release never discards uncommitted work and never moves HEAD.
+// files under config/ and the Helm fixture paths, so a previous release cannot
+// leave outputs behind. It never discards tracked changes and never moves HEAD.
 func (g gitCommand) Reset(ctx context.Context, revision string) error {
 	entries, err := g.status(ctx)
 	if err != nil {
@@ -358,7 +391,7 @@ func (g gitCommand) Reset(ctx context.Context, revision string) error {
 	var strays []string
 	for _, entry := range entries {
 		if entry.state != "??" {
-			return fmt.Errorf("git reset refused: the checkout at %s is dirty (%s %s); commit or stash before releasing", g.repo, entry.state, entry.path)
+			return fmt.Errorf("git reset refused: the checkout at %s is dirty (%s %s); commit or stash before releasing; if this is left over from a failed release run, discard it (git -C %s restore --staged --worktree -- config) or use a fresh checkout", g.repo, entry.state, entry.path, g.repo)
 		}
 		if !componentOutput(entry.path) {
 			strays = append(strays, entry.path)
@@ -378,17 +411,19 @@ func (g gitCommand) Reset(ctx context.Context, revision string) error {
 	if output, err := command.CombinedOutput(); err != nil {
 		return fmt.Errorf("git reset: %w: %s", err, strings.TrimSpace(string(output)))
 	}
-	// The updater edits only tracked files under tooling/component-updater, so
-	// the clean removes untracked leftovers under config/ and the fixture
-	// paths and leaves the tool's own directory — and any untracked developer
-	// work in it — untouched.
+	// Untracked leftovers under config/ and the fixture paths come from earlier
+	// runs; the tool's own directory, and any untracked work in it, is left alone.
 	for _, pathspec := range [][]string{
 		{"--", "config"},
 		{"--", "*zz_fixture_TestHelmTemplate*"},
 	} {
-		args := append([]string{"-C", g.repo, "clean", "--quiet", "-fd"}, pathspec...)
-		if output, err := exec.CommandContext(ctx, "git", args...).CombinedOutput(); err != nil {
+		args := append([]string{"-C", g.repo, "clean", "-fd"}, pathspec...)
+		output, err := exec.CommandContext(ctx, "git", args...).CombinedOutput()
+		if err != nil {
 			return fmt.Errorf("git clean: %w: %s", err, strings.TrimSpace(string(output)))
+		}
+		if removed := strings.TrimSpace(string(output)); removed != "" && g.log != nil {
+			_, _ = fmt.Fprintln(g.log, removed)
 		}
 	}
 	return nil
@@ -441,8 +476,8 @@ func (g gitCommand) ChangedPaths(ctx context.Context) ([]string, error) {
 	return paths, nil
 }
 
-// Anchor verifies revision is on the current tip of ref in repository, so
-// a stale --base-commit fails before any write work runs.
+// Anchor verifies revision is reachable from the fetched tip of ref in
+// repository, so a commit that is not on the base fails before any write.
 func (g gitCommand) Anchor(ctx context.Context, repository, ref, revision string) error {
 	return g.anchor(ctx, "https://github.com/"+repository+".git", ref, revision)
 }
@@ -477,9 +512,9 @@ type makeRenderer struct {
 
 // Render runs make materialize in the configuration directory.
 func (m makeRenderer) Render(ctx context.Context) error {
-	executable, err := exec.LookPath("make")
+	executable, err := makeexec.LookPath()
 	if err != nil {
-		return fmt.Errorf("make is not installed or not in PATH: %w", err)
+		return err
 	}
 	directory := filepath.Join(m.repo, "config")
 	command := exec.CommandContext(ctx, executable, "-C", directory, "materialize")
@@ -487,21 +522,6 @@ func (m makeRenderer) Render(ctx context.Context) error {
 		return fmt.Errorf("source configuration was updated, but materialization failed; rerun make -C %q materialize: %w: %s", directory, err, strings.TrimSpace(string(output)))
 	}
 	return nil
-}
-
-// resolvePath canonicalizes a path through its symlinks, resolving a
-// relative path against the working directory first and falling back to the
-// cleaned absolute path when resolution is not possible.
-func resolvePath(path string) string {
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		absolute = path
-	}
-	resolved, err := filepath.EvalSymlinks(absolute)
-	if err != nil {
-		return filepath.Clean(absolute)
-	}
-	return resolved
 }
 
 // TopLevel returns the repository's top-level directory.
@@ -534,9 +554,6 @@ func (p publishCommand) Publish(ctx context.Context, input publish.Input) (strin
 		}
 		return "", "", "", 0, err
 	}
-	if input.DryRun {
-		return "", "", "", release.Published, nil
-	}
 	published := receiptPublication(&receipt)
 	return published.URL, published.HeadSHA, "", release.Published, nil
 }
@@ -564,8 +581,14 @@ func receiptPublication(receipt *bytes.Buffer) (published struct {
 	URL     string `json:"URL"`
 	HeadSHA string `json:"HeadSHA"`
 }) {
-	if err := json.Unmarshal(receipt.Bytes(), &published); err != nil {
-		return published
-	}
+	_ = json.Unmarshal(receipt.Bytes(), &published)
 	return published
+}
+
+// validMarker mirrors the shared library's marker rule, so a marker it would
+// reject fails here before anything is pushed: one standalone HTML comment.
+func validMarker(marker string) bool {
+	return strings.HasPrefix(marker, "<!-- ") && strings.HasSuffix(marker, " -->") &&
+		!strings.ContainsAny(marker, "\r\n") &&
+		strings.Count(marker, "<!--") == 1 && strings.Count(marker, "-->") == 1
 }

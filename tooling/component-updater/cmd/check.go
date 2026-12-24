@@ -32,6 +32,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 
 	"github.com/Azure/ARO-HCP/tooling/component-updater/internal/config"
+	"github.com/Azure/ARO-HCP/tooling/component-updater/internal/makeexec"
 	"github.com/Azure/ARO-HCP/tooling/component-updater/internal/output"
 	"github.com/Azure/ARO-HCP/tooling/component-updater/internal/providers"
 	"github.com/Azure/ARO-HCP/tooling/component-updater/internal/updater"
@@ -116,7 +117,7 @@ func newCommand(action string, run runFunc) *cobra.Command {
 			// materialization status at all.
 			if action == "update" && (runErr == nil || hasSuccessfulUpdate(results)) {
 				if err := materializeUpdates(cmd.Context(), cfg, configDir, results, func(ctx context.Context, directory string) error {
-					executable, err := lookPathMake()
+					executable, err := makeexec.LookPath()
 					if err != nil {
 						return err
 					}
@@ -157,16 +158,4 @@ func hasSuccessfulUpdate(results []updater.ComponentResult) bool {
 		}
 	}
 	return false
-}
-
-// Prefer GNU Make (gmake on macOS Homebrew) when both are present.
-func lookPathMake() (string, error) {
-	if path, err := exec.LookPath("gmake"); err == nil {
-		return path, nil
-	}
-	path, err := exec.LookPath("make")
-	if err != nil {
-		return "", fmt.Errorf("make or gmake is required: %w", err)
-	}
-	return path, nil
 }

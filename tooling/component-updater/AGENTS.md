@@ -3,7 +3,8 @@ Load ../../CLAUDE.md and README.md in this directory for full context and policy
 ## What this tool is
 
 `tooling/component-updater` (`component-updater`) is a **shared** CLI for
-discovering and optionally bumping version fields in `config/config.yaml`.
+discovering and optionally bumping version fields in ARO-HCP configuration
+(for istio, `config/config.yaml` and `config/config-dev-ci.yaml`).
 It is **not** an Istio-only tool: components are entries in
 `tooling/component-updater/config.yaml`, each with a `provider`, and the
 updater resolves providers per component.
@@ -61,12 +62,12 @@ the next run fail with `targets disagree` until the other is reconciled.
 ### Pause / manual override (any component)
 
 1. Set `paused: true` on that component in `tooling/component-updater/config.yaml`.
-2. Edit the target field in `config/config.yaml` by hand to a validated value.
+2. Edit every target field by hand to the same validated value.
 3. `make -C config materialize` and ship via the normal pipeline.
 4. Clear `paused` when automatic bumps should resume.
 
 `check` still works while paused. Pausing does not close an open release PR —
-close it manually.
+close or `/hold` it.
 
 ### Pinned constraint versions (any component using `constraintVersions`)
 
@@ -100,11 +101,10 @@ CLI design:
 ## Release procedure (`release`)
 
 `release` publishes one component's bump as its own pull request through the
-shared `tooling/github` publication library (the same verified publication
-imgctl and depctl use; the publication flow lives in
-`internal/publish`). It verifies a clean checkout at the base commit,
-discovers the update, materializes, then commits and publishes (run it from
-a checkout of `main`; `--base-commit` must be on the fetched base tip):
+shared `tooling/github` publication library. It verifies a clean checkout at
+the base commit, discovers the update, materializes, then commits and
+publishes (run it from a checkout of `main`; `--base-commit` must be reachable
+from the fetched base tip):
 
 ```bash
 cd tooling/component-updater
@@ -123,10 +123,11 @@ Rules:
 - Exactly one component per release; the branch (`bot/component-updater-<component>`), marker and title derive from it.
 - A held proposal (do-not-merge label) is left for a human; the run reports it instead of publishing.
 - Any change outside the allowed paths (the updater config, `config/**`, Helm fixtures) aborts before the commit.
-- `--dry-run` commits locally and stops: it still authenticates to Azure for discovery, but never authenticates to GitHub and publishes nothing. Real publication needs `--token-file` or both `--app-id-file` and `--app-key-file`.
+- `--dry-run` commits locally (moving HEAD — use a detached checkout or temp worktree) and stops: it still authenticates to Azure for discovery, but never authenticates to GitHub and publishes nothing. Real publication needs `--token-file` or both `--app-id-file` and `--app-key-file`.
 - The run refuses a dirty checkout, untracked files outside the component outputs, or a HEAD that is not exactly `--base-commit`; untracked leftovers under `config/` and the Helm fixture paths are removed: run from a clean checkout, like imgctl release.
-- `--dry-run` still commits locally, which moves HEAD — run it from a detached checkout or temp worktree, not your working branch.
 - The pull request URL prints on stdout; the JSON report lands in `--artifact-dir`.
+- A run reads the configuration at `--base-commit`, so a pause landed on `main` after that commit is not seen by that run (in Prow the base commit is the tip at job start).
+- Do not push commits to the bot branch: the next run force-overwrites them. `/hold` the PR and fix in a separate PR.
 - A retest budget exhausted on a failing head prints `component <name> needs attention: <PR URL>`; a paused component logs `component <name> is paused` to stderr.
 - A blocked discovery (candidate found but a region refuses it, e.g. an AKS pin in sdp-pipelines) prints `component <name> is blocked: ...` on stdout and sets `"blocked": true` in the report; the Prow job posts the line to Slack so the deferral cannot pass silently.
 

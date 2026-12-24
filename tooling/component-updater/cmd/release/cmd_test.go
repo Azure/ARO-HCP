@@ -23,7 +23,6 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/component-updater/internal/updater"
 )
 
-// TestRunReleaseWrapsLifecycleErrors covers the lifecycle error prefixes.
 // TestReportOutcome pins the outcome lines the Prow step script parses.
 func TestReportOutcome(t *testing.T) {
 	const detail = "update deferred: asm-1-31 is not ready in every region"
@@ -52,6 +51,11 @@ func TestReportOutcome(t *testing.T) {
 			want: "component " + testComponent + " is blocked: " + detail + "\n",
 		},
 		{
+			name:   "needs attention",
+			result: release.Result{NoChanges: true, NeedsAttention: true, URL: "https://example.invalid/pr/42"},
+			want:   "component " + testComponent + " needs attention: https://example.invalid/pr/42\n",
+		},
+		{
 			name:   "healthy no changes",
 			result: release.Result{NoChanges: true},
 			want:   "component " + testComponent + " has no changes\n",
@@ -72,23 +76,7 @@ func TestReportOutcome(t *testing.T) {
 	}
 }
 
-// TestReportOutcomeNeedsAttention pins the retest-exhausted line the Prow step
-// greps, and the paused stderr line.
-func TestReportOutcomeNeedsAttention(t *testing.T) {
-	var stdout, stderr strings.Builder
-	reportOutcome(&stdout, &stderr, testComponent, release.Result{
-		NoChanges:      true,
-		NeedsAttention: true,
-		URL:            "https://example.invalid/pr/42",
-	})
-	if stdout.String() != "component "+testComponent+" needs attention: https://example.invalid/pr/42\n" {
-		t.Fatalf("stdout = %q, want the needs-attention line", stdout.String())
-	}
-	if stderr.String() != "" {
-		t.Fatalf("stderr = %q, want the stdout contract only", stderr.String())
-	}
-}
-
+// TestReportOutcomePaused pins the paused line, which goes to stderr only.
 func TestReportOutcomePaused(t *testing.T) {
 	var stdout, stderr strings.Builder
 	reportOutcome(&stdout, &stderr, testComponent, release.Result{NoChanges: true, Paused: true})
