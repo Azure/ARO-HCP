@@ -44,6 +44,10 @@ type ComponentResult struct {
 	Regions            []providers.RegionResult
 	Updated            bool
 	Paused             bool
+	// Blocked reports a discovery that found a candidate but at least one
+	// region refuses it for a reason a human must resolve (an upgrade-path
+	// gap or a constraint refusal). A blocked run is always a NoChanges run.
+	Blocked bool
 }
 
 // ProviderFactory resolves a VersionProvider for a component's configured
@@ -126,16 +130,30 @@ func providerFor(factory ProviderFactory, cache map[string]providers.VersionProv
 
 func checkComponent(ctx context.Context, name string, comp config.ComponentConfig, configDir string, provider providers.VersionProvider) ComponentResult {
 	result := ComponentResult{Name: name, Locations: comp.Locations}
-	if len(comp.Targets) != 1 {
-		result.Error = fmt.Errorf("exactly one target is supported")
+	if len(comp.Targets) < 1 {
+		result.Error = fmt.Errorf("at least one target is required")
 		return result
 	}
-	target := comp.Targets[0]
-	filePath := resolveFilePath(configDir, target.FilePath)
-	current, err := config.ReadCurrentVersion(filePath, target.JsonPath)
-	if err != nil {
-		result.Error = fmt.Errorf("reading configured version: %w", err)
-		return result
+	// Every target must hold the same current value, so a bump cannot move
+	// one file past another. The first target is primary: the constraint
+	// version resolves against its file.
+	current := ""
+	primary := ""
+	first := true
+	for _, target := range comp.Targets {
+		value, err := config.ReadCurrentVersion(resolveFilePath(configDir, target.FilePath), target.JsonPath)
+		if err != nil {
+			result.Error = fmt.Errorf("reading configured version: %w", err)
+			return result
+		}
+		if first {
+			current, primary, first = value, target.FilePath, false
+			continue
+		}
+		if value != current {
+			result.Error = fmt.Errorf("targets disagree: %s has %q, %s has %q; reconcile before bumping", primary, current, target.FilePath, value)
+			return result
+		}
 	}
 	result.Current = current
 	req := providers.CheckRequest{
@@ -143,7 +161,7 @@ func checkComponent(ctx context.Context, name string, comp config.ComponentConfi
 		Locations: comp.Locations,
 	}
 	if comp.ConstraintVersionPath != "" {
-		constraint, err := config.ReadCurrentVersion(filePath, comp.ConstraintVersionPath)
+		constraint, err := config.ReadCurrentVersion(resolveFilePath(configDir, comp.Targets[0].FilePath), comp.ConstraintVersionPath)
 		if err != nil {
 			result.Error = fmt.Errorf("reading constraint version: %w", err)
 			return result
@@ -174,6 +192,7 @@ func checkComponent(ctx context.Context, name string, comp config.ComponentConfi
 		return result
 	}
 	result.Next = discovery.Next
+	result.Blocked = discovery.Blocked
 	return result
 }
 
@@ -212,10 +231,10 @@ func Update(ctx context.Context, cfg *config.Config, configDir string, factory P
 			return results, err
 		}
 		comp := cfg.Components[r.Name]
-		target := comp.Targets[0]
-		filePath := resolveFilePath(configDir, target.FilePath)
+		// The constraint re-read resolves against the first target's file,
+		// the same file discovery read it from.
 		if comp.ConstraintVersionPath != "" {
-			constraint, err := config.ReadCurrentVersion(filePath, comp.ConstraintVersionPath)
+			constraint, err := config.ReadCurrentVersion(resolveFilePath(configDir, comp.Targets[0].FilePath), comp.ConstraintVersionPath)
 			if err != nil {
 				results[i].Error = fmt.Errorf("re-reading constraint version before write: %w", err)
 				failures = append(failures, results[i].Error)
@@ -227,10 +246,16 @@ func Update(ctx context.Context, cfg *config.Config, configDir string, factory P
 				continue
 			}
 		}
-		if err := config.WriteVersion(filePath, target.JsonPath, r.Current, r.Next); err != nil {
-			results[i].Error = fmt.Errorf("updating %s in %s: %w", target.JsonPath, target.FilePath, err)
-			failures = append(failures, results[i].Error)
-		} else {
+		updated := true
+		for _, target := range comp.Targets {
+			if err := config.WriteVersion(resolveFilePath(configDir, target.FilePath), target.JsonPath, r.Current, r.Next); err != nil {
+				results[i].Error = fmt.Errorf("updating %s in %s: %w", target.JsonPath, target.FilePath, err)
+				failures = append(failures, results[i].Error)
+				updated = false
+				break
+			}
+		}
+		if updated {
 			results[i].Updated = true
 		}
 	}

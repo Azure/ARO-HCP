@@ -297,6 +297,33 @@ func TestCheckFailsOnStaleConstraintEntry(t *testing.T) {
 	}
 }
 
+// A discovery that defers the update because a region refuses the candidate
+// carries its blocked state into the component result instead of looking like
+// a healthy no-op.
+func TestCheckCarriesBlockedDiscovery(t *testing.T) {
+	dir, cfg := setup(t)
+	provider := providerFunc(func(_ context.Context, _ providers.CheckRequest) (providers.Result, error) {
+		return providers.Result{
+			Candidate: "asm-1-31",
+			Blocked:   true,
+			Detail:    "update deferred: asm-1-31 is not ready in every region",
+		}, nil
+	})
+	results, err := Check(context.Background(), cfg, dir, fixed(provider), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !results[0].Blocked || results[0].Next != "" {
+		t.Fatalf("blocked discovery must carry its state: %+v", results[0])
+	}
+	if results[0].Detail != "update deferred: asm-1-31 is not ready in every region" {
+		t.Fatalf("blocked discovery must keep its detail: %+v", results[0])
+	}
+	if results[0].Updated {
+		t.Fatalf("a blocked discovery must not write: %+v", results[0])
+	}
+}
+
 func TestCheckRequestPassesOnlyConfiguredFields(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "versions.yaml"), []byte("grafana: 10.0.0\n"), 0600); err != nil {
@@ -319,4 +346,95 @@ func TestCheckRequestPassesOnlyConfiguredFields(t *testing.T) {
 	if got.Current != "10.0.0" || len(got.Locations) != 0 || len(got.ConstraintVersions) != 0 {
 		t.Fatalf("non-Istio components must not invent locations or constraints: %+v", got)
 	}
+}
+
+// A component with several targets reads one current value: every target
+// must agree, and the first target's file resolves the constraint version.
+func TestCheckAgreesAcrossTargets(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "versions.yaml"), []byte("istio: asm-1-29\naks: '1.35'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "versions-dev-ci.yaml"), []byte("istio: asm-1-29\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := multiTargetConfig()
+	var got providers.CheckRequest
+	provider := providerFunc(func(_ context.Context, req providers.CheckRequest) (providers.Result, error) {
+		got = req
+		return providers.Result{Next: "asm-1-30", Detail: "compatible"}, nil
+	})
+	results, err := Check(context.Background(), cfg, dir, fixed(provider), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if results[0].Current != "asm-1-29" || got.Current != "asm-1-29" {
+		t.Fatalf("targets must agree on one current value: %+v, request %+v", results[0], got)
+	}
+	if len(got.ConstraintVersions) != 1 || got.ConstraintVersions[0] != "1.35" {
+		t.Fatalf("the first target's file must resolve the constraint: %+v", got.ConstraintVersions)
+	}
+}
+
+// Disagreeing targets refuse before discovery runs or anything is written.
+func TestCheckRefusesDisagreeingTargets(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "versions.yaml"), []byte("istio: asm-1-30\naks: '1.35'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "versions-dev-ci.yaml"), []byte("istio: asm-1-29\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := multiTargetConfig()
+	called := false
+	provider := providerFunc(func(context.Context, providers.CheckRequest) (providers.Result, error) {
+		called = true
+		return providers.Result{}, nil
+	})
+	results, err := Check(context.Background(), cfg, dir, fixed(provider), nil)
+	if err == nil || !strings.Contains(err.Error(), `targets disagree: versions.yaml has "asm-1-30", versions-dev-ci.yaml has "asm-1-29"`) {
+		t.Fatalf("disagreeing targets must refuse with both values named: %+v, %v", results, err)
+	}
+	if called {
+		t.Fatal("disagreeing targets must fail before discovery runs")
+	}
+}
+
+// An update writes the new version to every target, keeping the files in
+// step, and the constraint is re-read from the first target's file.
+func TestUpdateWritesEveryTarget(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "versions.yaml"), []byte("istio: asm-1-29\naks: '1.35'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "versions-dev-ci.yaml"), []byte("istio: asm-1-29\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := multiTargetConfig()
+	provider := providerFunc(func(_ context.Context, _ providers.CheckRequest) (providers.Result, error) {
+		return providers.Result{Next: "asm-1-30", Detail: "compatible"}, nil
+	})
+	results, err := Update(context.Background(), cfg, dir, fixed(provider), nil)
+	if err != nil || !results[0].Updated {
+		t.Fatalf("update must succeed: %+v, %v", results, err)
+	}
+	for _, name := range []string{"versions.yaml", "versions-dev-ci.yaml"} {
+		value, readErr := config.ReadCurrentVersion(filepath.Join(dir, name), "istio")
+		if readErr != nil || value != "asm-1-30" {
+			t.Fatalf("%s istio = %q, %v; want asm-1-30 in every target", name, value, readErr)
+		}
+	}
+}
+
+// multiTargetConfig builds one component reading two files.
+func multiTargetConfig() *config.Config {
+	return &config.Config{Components: map[string]config.ComponentConfig{
+		"istio": {
+			Provider: "azure-istio", Locations: []string{"all"}, ConstraintVersionPath: "aks",
+			Targets: []config.Target{
+				{FilePath: "versions.yaml", JsonPath: "istio"},
+				{FilePath: "versions-dev-ci.yaml", JsonPath: "istio"},
+			},
+		},
+	}}
 }

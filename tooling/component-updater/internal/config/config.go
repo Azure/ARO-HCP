@@ -34,7 +34,10 @@ type ComponentConfig struct {
 	Provider  string   `yaml:"provider"`
 	Paused    bool     `yaml:"paused"`
 	Locations []string `yaml:"locations"`
-	Targets   []Target `yaml:"targets"`
+	// Targets lists the files and JSON paths one bump reads and writes. Every
+	// target must hold the same current value; the first target is primary:
+	// ConstraintVersionPath resolves against its file.
+	Targets []Target `yaml:"targets"`
 	// ConstraintVersionPath points at a second configured value in the target
 	// file that constrains candidate selection. Its meaning is
 	// provider-specific (for azure-istio: the configured AKS version); the
@@ -81,12 +84,28 @@ func Load(path string) (*Config, error) {
 		}
 	}
 
+	// Two bumpers must never fight over one field: an identical target
+	// claimed by two different components is a configuration-authoring error.
+	claimed := map[Target]string{}
+	for name, comp := range cfg.Components {
+		for _, target := range comp.Targets {
+			owner, exists := claimed[target]
+			if !exists {
+				claimed[target] = name
+				continue
+			}
+			if owner != name {
+				return nil, fmt.Errorf("components %q and %q share the target %s in %s; one field belongs to one bumper", owner, name, target.JsonPath, target.FilePath)
+			}
+		}
+	}
+
 	return &cfg, nil
 }
 
 func validateComponent(name string, comp ComponentConfig) error {
-	if len(comp.Targets) != 1 {
-		return fmt.Errorf("component %q: exactly one target is supported", name)
+	if len(comp.Targets) < 1 {
+		return fmt.Errorf("component %q: at least one target is required", name)
 	}
 	for i, t := range comp.Targets {
 		if t.JsonPath == "" {
