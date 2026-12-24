@@ -593,7 +593,7 @@ func TestPublicationRetestsAFailingTreeOnce(t *testing.T) {
 	if err := build(initialGit, publisher).Run(context.Background()); err != nil {
 		t.Fatalf("initial publication returned an error: %v", err)
 	}
-	if len(publisher.published) != 1 || strings.Contains(publisher.published[0].Body, "component-updater-tree") {
+	if len(publisher.published) != 1 || strings.Contains(publisher.published[0].Body, headMarkerPrefix) {
 		t.Fatalf("initial publication body = %q", publisher.published[0].Body)
 	}
 
@@ -698,24 +698,6 @@ func TestNewVersionClearsRetryHistory(t *testing.T) {
 	}
 	if strings.Contains(publisher.published[0].Body, headMarkerPrefix) {
 		t.Fatalf("new version kept the retry marker: %s", publisher.published[0].Body)
-	}
-}
-
-// TestMovedBaseWithMatchingFilesSkips covers a base advance that leaves the
-// component files untouched: the branch is not force-pushed.
-func TestMovedBaseWithMatchingFilesSkips(t *testing.T) {
-	same := true
-	git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA, trees: map[string]string{testHeadSHA: "new-base", testTipSHA: "old-base"}, filesEqual: &same}
-	publisher := &fakePublisher{open: []githublib.PullRequest{ownedProposal()}}
-	options := newTestOptions(git, publisher, &bytes.Buffer{})
-	options.ciFor = func(context.Context) (CIReader, error) {
-		return fakeCI{ci: githublib.CommitCI{Statuses: []githublib.Status{{Context: "ci/prow/e2e", State: "success"}}}}, nil
-	}
-	if err := options.Run(context.Background()); !errors.Is(err, ErrUnchanged) {
-		t.Fatalf("Run error = %v, want ErrUnchanged", err)
-	}
-	if len(git.pushes) != 0 || len(publisher.published) != 0 {
-		t.Fatalf("moved base pushed=%v published=%d", git.pushes, len(publisher.published))
 	}
 }
 

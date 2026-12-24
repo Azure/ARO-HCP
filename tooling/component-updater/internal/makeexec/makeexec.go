@@ -12,12 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package makeexec locates GNU Make for the render targets.
+// Package makeexec locates and runs GNU Make for the render targets.
 package makeexec
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
+	"time"
 )
 
 // LookPath prefers gmake, so macOS hosts with Homebrew make but without gnubin
@@ -31,4 +33,18 @@ func LookPath() (string, error) {
 		return "", fmt.Errorf("make or gmake is required: %w", err)
 	}
 	return path, nil
+}
+
+// waitDelay bounds how long a cancelled make may keep its output pipes open.
+const waitDelay = 10 * time.Second
+
+// Command builds a make invocation that a cancelled context stops entirely:
+// make runs in its own process group, cancellation kills the whole group so
+// recursive makes and render processes stop writing, and output draining is
+// bounded.
+func Command(ctx context.Context, executable string, args ...string) *exec.Cmd {
+	command := exec.CommandContext(ctx, executable, args...)
+	command.WaitDelay = waitDelay
+	killProcessGroup(command)
+	return command
 }

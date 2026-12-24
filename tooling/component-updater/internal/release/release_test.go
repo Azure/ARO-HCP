@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -145,11 +146,11 @@ func fixedNow() time.Time { return time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 func TestRunResetsBeforeUpdate(t *testing.T) {
 	git := &fakeGit{changes: []string{"config/config.yaml"}}
 	updater := &fakeUpdater{results: testResults()}
-	var order []string
+	var seenAtUpdater []string
 	deps := Dependencies{
 		Git: git,
 		NewUpdater: func(context.Context) (Updater, error) {
-			order = append(order, "newUpdater")
+			seenAtUpdater = append([]string(nil), git.calls...)
 			return updater, nil
 		},
 		Renderer:  &fakeRenderer{},
@@ -163,8 +164,9 @@ func TestRunResetsBeforeUpdate(t *testing.T) {
 	if len(git.calls) == 0 || git.calls[0] != "reset:"+testBaseSHA {
 		t.Fatalf("first git call = %v, want a reset to the base commit", git.calls)
 	}
-	if len(order) != 1 || order[0] != "newUpdater" {
-		t.Fatalf("updater construction order = %v, want it recorded", order)
+	wantBefore := []string{"reset:" + testBaseSHA, "anchor:Azure/ARO-HCP/main@" + testBaseSHA}
+	if !slices.Equal(seenAtUpdater, wantBefore) {
+		t.Fatalf("git calls when the updater was built = %v, want %v", seenAtUpdater, wantBefore)
 	}
 	if len(git.calls) < 3 || git.calls[1] != "anchor:Azure/ARO-HCP/main@"+testBaseSHA || git.calls[2] != "changed" {
 		t.Errorf("anchor and change listing order = %v, want anchor then changed", git.calls)

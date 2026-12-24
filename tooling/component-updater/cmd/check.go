@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -121,7 +120,7 @@ func newCommand(action string, run runFunc) *cobra.Command {
 					if err != nil {
 						return err
 					}
-					process := exec.CommandContext(ctx, executable, "materialize")
+					process := makeexec.Command(ctx, executable, "materialize")
 					process.Dir = directory
 					// Keep make quiet on success so Slack/CI digests stay readable; dump
 					// combined output only when materialize fails.

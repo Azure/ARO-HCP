@@ -517,7 +517,7 @@ func (m makeRenderer) Render(ctx context.Context) error {
 		return err
 	}
 	directory := filepath.Join(m.repo, "config")
-	command := exec.CommandContext(ctx, executable, "-C", directory, "materialize")
+	command := makeexec.Command(ctx, executable, "-C", directory, "materialize")
 	if output, err := command.CombinedOutput(); err != nil {
 		return fmt.Errorf("source configuration was updated, but materialization failed; rerun make -C %q materialize: %w: %s", directory, err, strings.TrimSpace(string(output)))
 	}
