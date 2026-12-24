@@ -85,7 +85,7 @@ func DefaultReleaseOptions() *RawReleaseOptions {
 		HeadRepo: "Azure/ARO-HCP",
 		GitName:  "aro-hcp-robot[bot]",
 		GitEmail: "aro-hcp-robot[bot]@users.noreply.github.com",
-		Actor:    "aro-hcp-robot[bot]",
+		Actor:    publish.RobotActor,
 		Timeout:  10 * time.Minute,
 	}
 }
@@ -285,26 +285,29 @@ func (v *ValidatedReleaseOptions) Complete(ctx context.Context) (*CompletedRelea
 				if err != nil {
 					return nil, fmt.Errorf("reload the configuration: %w", err)
 				}
-				if err := updater.ValidateComponents(fresh, []string{v.Component}); err != nil {
-					return nil, fmt.Errorf("invalid component at the base commit: %w", err)
+				// Exact match: the branch and marker derive from this spelling,
+				// so a case variant would open a second rolling proposal.
+				if _, ok := fresh.Components[v.Component]; !ok {
+					return nil, fmt.Errorf("unknown component %q at the base commit (names are case-sensitive)", v.Component)
 				}
-				subscriptionID := strings.TrimSpace(v.SubscriptionID)
-				if subscriptionID == "" {
-					subscriptionID = strings.TrimSpace(os.Getenv("AZURE_SUBSCRIPTION_ID"))
-				}
-				cred, err := azidentity.NewDefaultAzureCredential(&azidentity.DefaultAzureCredentialOptions{
-					RequireAzureTokenCredentials: true,
-				})
-				if err != nil {
-					return nil, fmt.Errorf("creating Azure credential: %w", err)
-				}
-				if subscriptionID == "" {
-					subscriptionID, err = providers.ResolveSubscriptionID(ctx, cred)
-					if err != nil {
-						return nil, err
-					}
-				}
+				// Azure is initialized only when a provider is needed, so a
+				// paused component reports a no-op without Azure configuration.
 				factory := func(providerName string) (providers.VersionProvider, error) {
+					cred, err := azidentity.NewDefaultAzureCredential(&azidentity.DefaultAzureCredentialOptions{
+						RequireAzureTokenCredentials: true,
+					})
+					if err != nil {
+						return nil, fmt.Errorf("creating Azure credential: %w", err)
+					}
+					subscriptionID := strings.TrimSpace(v.SubscriptionID)
+					if subscriptionID == "" {
+						subscriptionID = strings.TrimSpace(os.Getenv("AZURE_SUBSCRIPTION_ID"))
+					}
+					if subscriptionID == "" {
+						if subscriptionID, err = providers.ResolveSubscriptionID(ctx, cred); err != nil {
+							return nil, err
+						}
+					}
 					return providers.New(providerName, subscriptionID, cred)
 				}
 				selection := []string{v.Component}

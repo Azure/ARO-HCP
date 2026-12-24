@@ -95,7 +95,8 @@ func Load(path string) (*Config, error) {
 				continue
 			}
 			if owner != name {
-				return nil, fmt.Errorf("components %q and %q share the target %s in %s; one field belongs to one bumper", owner, name, target.JsonPath, target.FilePath)
+				first, second := min(owner, name), max(owner, name)
+				return nil, fmt.Errorf("components %q and %q share the target %s in %s; one field belongs to one bumper", first, second, target.JsonPath, target.FilePath)
 			}
 		}
 	}

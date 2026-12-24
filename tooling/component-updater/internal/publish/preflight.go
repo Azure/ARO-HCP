@@ -95,14 +95,11 @@ func preflightRequest(ctx context.Context, client *http.Client, url string, targ
 		return fmt.Errorf("call %s: %w", url, err)
 	}
 	defer func() { _ = response.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(response.Body, 4096))
-	if err != nil {
-		return fmt.Errorf("read the response from %s: %w", url, err)
-	}
 	if response.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
 		return fmt.Errorf("call %s returned %d: %s", url, response.StatusCode, strings.TrimSpace(string(body)))
 	}
-	if err := json.Unmarshal(body, target); err != nil {
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(target); err != nil {
 		return fmt.Errorf("decode the response from %s: %w", url, err)
 	}
 	return nil

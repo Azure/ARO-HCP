@@ -960,6 +960,7 @@ func TestNilInjectedCIReaderRepublishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	options.git = git.ops()
+	options.baseGit = git.ops()
 	options.publisherFor = func(context.Context) (Publisher, error) { return publisher, nil }
 	if err := options.Run(context.Background()); err != nil {
 		t.Fatalf("nil reader returned an error: %v", err)
@@ -1110,67 +1111,26 @@ func TestForkPublicationTargetsBaseRepository(t *testing.T) {
 	})
 }
 
-// TestOwnedProposalRefusals covers the ownership safety rules: a foreign
-// proposal on the rolling branch, multiple claimants, and a head that
-// differs from the branch tip are all refused before a push.
-func TestOwnedProposalRefusals(t *testing.T) {
+// TestOnlyTheRobotOpensReady pins CONTRIBUTING's Automated PR Policy: any
+// actor other than aro-hcp-robot[bot] opens its proposal as a draft.
+func TestOnlyTheRobotOpensReady(t *testing.T) {
 	for _, tt := range []struct {
-		name    string
-		prior   func() githublib.PullRequest
-		wantErr string
+		actor     string
+		wantReady bool
 	}{
-		{
-			name: "foreign proposal on the rolling branch",
-			prior: func() githublib.PullRequest {
-				proposal := ownedProposal()
-				proposal.Author = "someone-else"
-				return proposal
-			},
-			wantErr: "not owned by",
-		},
-		{
-			name: "multiple claimants",
-			prior: func() githublib.PullRequest {
-				first := ownedProposal()
-				second := ownedProposal()
-				second.Number = 43
-				second.HeadRef = "bot/component-updater-other"
-				return githublib.PullRequest{Number: first.Number, Author: first.Author, Body: first.Body, HeadRepo: first.HeadRepo, HeadRef: first.HeadRef, HeadSHA: first.HeadSHA, BaseRef: first.BaseRef, BaseRepo: first.BaseRepo, State: "open"}
-			},
-			wantErr: "",
-		},
-		{
-			name: "head differs from the branch tip",
-			prior: func() githublib.PullRequest {
-				proposal := ownedProposal()
-				proposal.HeadSHA = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-				return proposal
-			},
-			wantErr: "differs from branch tip",
-		},
+		{actor: RobotActor, wantReady: true},
+		{actor: "trevorwilliams2025", wantReady: false},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, remoteBase: testBaseSHA, files: []string{testFile}, branchTip: testTipSHA}
-			if tt.name == "multiple claimants" {
-				first := ownedProposal()
-				second := ownedProposal()
-				second.Number = 43
-				second.HeadRef = "bot/component-updater-other"
-				publisher := &fakePublisher{open: []githublib.PullRequest{first, second}}
-				if err := newTestOptions(git, publisher, &bytes.Buffer{}).Run(context.Background()); err == nil || !strings.Contains(err.Error(), "multiple proposals") {
-					t.Fatalf("Run error = %v, want the multiple-claimant conflict", err)
-				}
-				if len(git.pushes) != 0 {
-					t.Fatalf("pushes = %v, want none", git.pushes)
-				}
-				return
+		t.Run(tt.actor, func(t *testing.T) {
+			git := &gitRecorder{committed: []string{testFile}, head: testHeadSHA, baseCommit: testBaseSHA, remoteBase: testBaseSHA, files: []string{testFile}}
+			publisher := &fakePublisher{receipt: githublib.Receipt{Outcome: "observed"}}
+			options := newTestOptions(git, publisher, &bytes.Buffer{})
+			options.input.Actor = tt.actor
+			if err := options.Run(context.Background()); err != nil {
+				t.Fatalf("Run error = %v", err)
 			}
-			publisher := &fakePublisher{open: []githublib.PullRequest{tt.prior()}}
-			if err := newTestOptions(git, publisher, &bytes.Buffer{}).Run(context.Background()); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("Run error = %v, want %q", err, tt.wantErr)
-			}
-			if len(git.pushes) != 0 {
-				t.Fatalf("pushes = %v, want none", git.pushes)
+			if len(publisher.published) != 1 || publisher.published[0].ReadyForReview != tt.wantReady {
+				t.Fatalf("published %+v, want one request with ReadyForReview=%v", publisher.published, tt.wantReady)
 			}
 		})
 	}

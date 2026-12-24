@@ -60,12 +60,13 @@ func runRelease(cmd *cobra.Command, opts *RawReleaseOptions) error {
 	if err != nil {
 		return fmt.Errorf("validate release options: %w", err)
 	}
-	completed, err := validated.Complete(cmd.Context())
+	// The deadline covers Complete too: its GitHub preflight is a network call.
+	ctx, cancel := context.WithTimeout(cmd.Context(), opts.Timeout)
+	defer cancel()
+	completed, err := validated.Complete(ctx)
 	if err != nil {
 		return fmt.Errorf("prepare release: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(cmd.Context(), opts.Timeout)
-	defer cancel()
 	result, err := completed.Run(ctx)
 	if result.URL != "" {
 		fmt.Fprintf(cmd.OutOrStdout(), "%s\n", result.URL)

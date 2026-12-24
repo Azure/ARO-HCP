@@ -669,3 +669,44 @@ func gitOutput(t *testing.T, dir string, args ...string) string {
 	}
 	return string(output)
 }
+
+// TestNewUpdaterRequiresCanonicalComponent pins the exact-spelling rule: the
+// branch and marker derive from --component, so a case variant must not reach
+// the publisher as a second rolling proposal. The canonical spelling also
+// prepares without Azure configuration, which is initialized lazily.
+func TestNewUpdaterRequiresCanonicalComponent(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	config := "components:\n  istio-mesh-revision:\n    provider: azure-istio\n    paused: true\n    locations: [all]\n    constraintVersionPath: defaults.svc.aks.kubernetesVersion\n    targets:\n    - jsonPath: defaults.svc.istio.versions\n      filePath: config.yaml\n"
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AZURE_TOKEN_CREDENTIALS", "")
+	for _, tt := range []struct {
+		component string
+		wantErr   bool
+	}{
+		{component: testComponent},
+		{component: "ISTIO-MESH-REVISION", wantErr: true},
+	} {
+		t.Run(tt.component, func(t *testing.T) {
+			opts := validOptions(t)
+			opts.Component = tt.component
+			opts.ConfigPath = configPath
+			validated, err := opts.Validate(context.Background())
+			if err != nil {
+				t.Fatalf("Validate() error = %v", err)
+			}
+			completed, err := validated.Complete(context.Background())
+			if err != nil {
+				t.Fatalf("Complete() error = %v", err)
+			}
+			_, err = completed.Deps.NewUpdater(context.Background())
+			if tt.wantErr != (err != nil) {
+				t.Fatalf("NewUpdater() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantErr && !strings.Contains(err.Error(), "case-sensitive") {
+				t.Errorf("NewUpdater() error = %v, want the case-sensitivity named", err)
+			}
+		})
+	}
+}
