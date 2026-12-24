@@ -3,6 +3,11 @@ knownIssues:
   labels:
     resource: "servicemonitor"
   reason: "ARO-28028 was closed Won't Do. This fires on the self-hosted Prometheus on management clusters and can be removed once management metrics move off self-hosted Prometheus to AMA (https://issues.redhat.com/browse/AROSLSRE-1693)."
+- name: "PrometheusOperatorRejectedResources"
+  labels:
+    resource: "podmonitor"
+  reason: "hypershift-operator reconciles PodMonitor/cluster-api with tlsConfig referencing root-ca and metrics-client before CPO PKI creates them in ocm-* namespaces (https://github.com/openshift/hypershift/pull/10323). Fires transiently during HCP bootstrap on management-cluster self-hosted Prometheus (same bootstrap race as ARO-28028 for ServiceMonitors) until fixed upstream in HyperShift or management metrics move to AMA (https://redhat.atlassian.net/browse/AROSLSRE-1693). Tracked in https://redhat.atlassian.net/browse/AROSLSRE-3153."
+  expiresAfter: "2027-01-31"
 - name: "KubeVersionMismatch"
   labels:
     cluster: ".*-mgmt-.*"
