@@ -21,25 +21,32 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/cache"
 	clocktesting "k8s.io/utils/clock/testing"
 	"k8s.io/utils/ptr"
 
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armdeploymentstacks/v2"
 
 	arohcpv1alpha1 "github.com/openshift-online/ocm-sdk-go/arohcp/v1alpha1"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/azureresourcesapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/fleetapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/azureresourcesapihelpers"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/fleetapihelpers"
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/creation"
 	clusterdns "github.com/Azure/ARO-HCP/backend/pkg/controllers/cluster/dns"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
+	"github.com/Azure/ARO-HCP/backend/pkg/utils/nodepoolegresspubliciphelpers"
 	"github.com/Azure/ARO-HCP/internal/apitesting/coreapitesting"
+	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/azureresourcescosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/billingcosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/fleetcosmosstoragetesting"
+	"github.com/Azure/ARO-HCP/internal/database/informers/azureresourcesinformers"
 	"github.com/Azure/ARO-HCP/internal/database/informers/coreinformers"
 	"github.com/Azure/ARO-HCP/internal/database/informers/fleetinformers"
 	"github.com/Azure/ARO-HCP/internal/database/listers/fleetlisters"
@@ -91,6 +98,31 @@ func TestCreatePersistsClaimedDNSBeforeDispatch(t *testing.T) {
 					spc.Status.ManagedIdentitiesWithDataPlaneWorkloadsOIDCFederation = federation
 					subscriptionID := metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/" + testSubscriptionID))
 					subscription := &coreapi.Subscription{CosmosMetadata: coreapi.CosmosMetadata{ResourceID: subscriptionID, PartitionKey: testSubscriptionID}, Properties: &coreapi.SubscriptionProperties{TenantId: ptr.To("11111111-1111-1111-1111-111111111111")}}
+					cluster.CustomerProperties.Platform.ManagedResourceGroup = "test-managed-rg"
+					spc.Status.AzureResources.ManagedResourceGroup.AzureResource = metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/" + testSubscriptionID + "/resourceGroups/" + cluster.CustomerProperties.Platform.ManagedResourceGroup))
+					reservedIDs, err := nodepoolegresspubliciphelpers.NodePoolEgressPublicIPResourceIDs(spc.Status.AzureResources.ManagedResourceGroup.AzureResource, pending.ClusterID())
+					require.NoError(t, err)
+					spc.Status.ReservedNodePoolEgressPublicIPResourceIDs = reservedIDs
+					spec, err := nodepoolegresspubliciphelpers.NodePoolEgressPublicIPsDesiredSpec(cluster, spc, subscription)
+					require.NoError(t, err)
+					require.NotNil(t, spec)
+					desireID, err := azureresourcesapihelpers.ToClusterScopedDeploymentStackDesireResourceID(testSubscriptionID, testResourceGroupName, testClusterName, azureresourcesapi.NodePoolEgressPublicIPsDeploymentStackDesireName)
+					require.NoError(t, err)
+					hash, err := azureresourcesapihelpers.DeploymentStackDesireSpecHash(*spec)
+					require.NoError(t, err)
+					desire := &azureresourcesapi.DeploymentStackDesire{
+						CosmosMetadata: coreapi.CosmosMetadata{ResourceID: desireID, PartitionKey: testSubscriptionID},
+						Spec:           *spec,
+						Status: azureresourcesapi.DeploymentStackDesireStatus{
+							ObservedSpecHash: hash,
+							Conditions:       []metav1.Condition{{Type: azureresourcesapi.DeploymentStackDesireConditionTypeSuccessfullyApplied, Status: metav1.ConditionTrue, Reason: "Succeeded"}},
+							Stack:            &armdeploymentstacks.DeploymentStack{Properties: &armdeploymentstacks.DeploymentStackProperties{ProvisioningState: ptr.To(armdeploymentstacks.DeploymentStackProvisioningStateSucceeded)}},
+						},
+					}
+					for _, resourceID := range reservedIDs {
+						desire.Status.Stack.Properties.Resources = append(desire.Status.Stack.Properties.Resources, &armdeploymentstacks.ManagedResourceReference{ID: ptr.To(resourceID.String()), Status: ptr.To(armdeploymentstacks.ResourceStatusModeManaged)})
+					}
+					azureResourcesDB := azureresourcescosmosstoragetesting.NewMockAzureResourcesDBClient()
 					management := &fleetapi.ManagementCluster{CosmosMetadata: coreapi.CosmosMetadata{ResourceID: managementID, PartitionKey: "1"}, Status: fleetapi.ManagementClusterStatus{PublicDNSZoneResourceID: metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/" + testSubscriptionID + "/resourceGroups/dns/providers/Microsoft.Network/dnsZones/example.com")), ClusterServiceProvisionShardID: ptr.To(metadataapi.Must(metadataapi.NewInternalID("/api/aro_hcp/v1alpha1/provision_shards/" + testProvisionShardID)))}}
 					db, err := corecosmosstoragetesting.NewMockResourcesDBClientWithResources(ctx, []any{cluster, spc, subscription})
 					require.NoError(t, err)
@@ -146,6 +178,9 @@ func TestCreatePersistsClaimedDNSBeforeDispatch(t *testing.T) {
 						// Reconstruct on every iteration: no in-memory allocation state survives.
 						ci := coreinformers.NewBackendInformers(ctx, db.ResourcesGlobalListers(), db, billingcosmosstoragetesting.NewMockBillingDBClient().BillingGlobalListers())
 						fi := fleetinformers.NewFleetInformers(ctx, fleet.GlobalListers(), fleet)
+						azureResourcesInformers := azureresourcesinformers.NewAzureResourcesInformers(ctx, azureResourcesDB.GlobalListers(), azureResourcesDB)
+						desireInformer, _ := azureResourcesInformers.DeploymentStackDesires()
+						require.NoError(t, desireInformer.GetIndexer().Add(desire))
 						clusterInformer, _ := ci.Clusters()
 						storedCluster, err := db.HCPClusters(testSubscriptionID, testResourceGroupName).Get(ctx, testClusterName)
 						require.NoError(t, err)
@@ -169,7 +204,7 @@ func TestCreatePersistsClaimedDNSBeforeDispatch(t *testing.T) {
 						require.NoError(t, clusterInformer.GetIndexer().Update(storedCluster))
 						_, managementLister := fi.ManagementClusters()
 						_, rolloutLister := fi.ControlPlaneVersionRollouts()
-						syncer := creation.NewClusterClusterServiceCreateController(db, client, managementLister, rolloutLister, ci, nil, false, false)
+						syncer := creation.NewClusterClusterServiceCreateController(db, client, managementLister, rolloutLister, ci, azureResourcesInformers, false, false)
 						err = syncer.SyncOnce(ctx, controllerutils.HCPClusterKey{SubscriptionID: testSubscriptionID, ResourceGroupName: testResourceGroupName, HCPClusterName: testClusterName})
 						if err != nil {
 							require.True(t, loseResponse)
