@@ -29,6 +29,7 @@ import (
 	nodepoolvalidation "github.com/Azure/ARO-HCP/backend/pkg/controllers/nodepool/validation"
 	nodepoolversion "github.com/Azure/ARO-HCP/backend/pkg/controllers/nodepool/version"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/validationutils"
+	"github.com/Azure/ARO-HCP/internal/cincinnati"
 )
 
 func registerNodePoolClusterServiceCreateController() controllerconfig.ControllerRegistration {
@@ -301,6 +302,26 @@ func instantiateAzureNodePoolPremiumOSDiskValidationController(controllerContext
 	), nil
 }
 
+func registerNodePoolCincinnatiVersionExistsValidationController() controllerconfig.ControllerRegistration {
+	return controllerconfig.ControllerRegistration{
+		Workers:     20,
+		Instantiate: controllerconfig.WithCacheSyncs(instantiateNodePoolCincinnatiVersionExistsValidationController, true),
+	}
+}
+
+func instantiateNodePoolCincinnatiVersionExistsValidationController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
+	_, serviceProviderNodePoolLister := controllerContext.BackendInformers.ServiceProviderNodePools()
+	_, unionReadDesireLister := controllerContext.UnionKubeApplierInformers.ReadDesires()
+	return nodepoolvalidation.NewNamedNodePoolValidationController(
+		nodepoolvalidation.NodePoolValidationCincinnatiVersionExistsValidationControllerName,
+		validationutils.NewNodePoolCincinnatiVersionExistsValidation(unionReadDesireLister, cincinnati.NewClientCache()),
+		controllerContext.ResourcesDBClient,
+		serviceProviderNodePoolLister,
+		controllerContext.BackendInformers,
+		controllerContext.UnionKubeApplierInformers,
+	), nil
+}
+
 func registerNodePoolVersionController() controllerconfig.ControllerRegistration {
 	return controllerconfig.ControllerRegistration{
 		Workers:     20,
@@ -486,6 +507,7 @@ func Register(registry map[string]controllerconfig.ControllerRegistration) {
 	registry[strings.ToLower(nodepoolvalidation.NodePoolValidationAzureNodePoolDiskEncryptionSetValidationControllerName)] = registerAzureNodePoolDiskEncryptionSetValidationController()
 	registry[strings.ToLower(nodepoolvalidation.NodePoolValidationAzureNodePoolDiskEncryptionSetPermissionsValidationControllerName)] = registerAzureNodePoolDiskEncryptionSetPermissionsValidationController()
 	registry[strings.ToLower(nodepoolvalidation.NodePoolValidationAzureNodePoolPremiumOSDiskValidationControllerName)] = registerAzureNodePoolPremiumOSDiskValidationController()
+	registry[strings.ToLower(nodepoolvalidation.NodePoolValidationCincinnatiVersionExistsValidationControllerName)] = registerNodePoolCincinnatiVersionExistsValidationController()
 	registry[strings.ToLower(nodepoolversion.NodepoolVersionControllerName)] = registerNodePoolVersionController()
 	registry[strings.ToLower(nodepoolversion.NodePoolActiveVersionsControllerName)] = registerNodePoolActiveVersionController()
 	registry[strings.ToLower(nodepoolreaddesires.CreateNodePoolScopedReadDesiresControllerName)] = registerCreateNodePoolScopedReadDesiresController()
