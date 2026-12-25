@@ -33,6 +33,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/go-logr/logr"
 	"github.com/google/uuid"
 
 	corev1 "k8s.io/api/core/v1"
@@ -892,11 +893,80 @@ func applyManifestFromURL(ctx context.Context, dyn dynamic.Interface, mapper met
 		} else {
 			ri = dyn.Resource(mapping.Resource)
 		}
-		if _, err := ri.Create(ctx, obj, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		if err := createResourceWithWebhookRetry(ctx, ri, obj, GinkgoLogr); err != nil {
 			return fmt.Errorf("creating %s %s/%s: %w", gvk.Kind, obj.GetNamespace(), obj.GetName(), err)
 		}
 	}
 	return nil
+}
+
+// webhookRetryAttempts and webhookRetryInterval bound how long the manifest
+// apply tolerates a not-yet-ready guest cluster admission webhook. Three
+// attempts at 30s spacing absorb the serving-cert/caBundle propagation window
+// of OCP webhooks (e.g. compatibility-requirements, ARO-31419) without
+// masking a genuinely broken webhook: a persistent failure still fails the
+// test after the last attempt.
+const (
+	webhookRetryAttempts = 3
+	webhookRetryInterval = 30 * time.Second
+)
+
+// createResourceWithWebhookRetry creates obj, retrying a bounded number of
+// times when the create fails because a guest cluster admission webhook is
+// momentarily untrusted or unreachable. AlreadyExists is treated as success
+// so the manifest apply stays idempotent.
+func createResourceWithWebhookRetry(ctx context.Context, ri dynamic.ResourceInterface, obj *unstructured.Unstructured, logger logr.Logger) error {
+	for attempt := 1; ; attempt++ {
+		_, err := ri.Create(ctx, obj, metav1.CreateOptions{})
+		if err == nil || apierrors.IsAlreadyExists(err) {
+			return nil
+		}
+		if attempt >= webhookRetryAttempts || !isTransientAdmissionWebhookError(err) {
+			return err
+		}
+		logger.Info("transient admission webhook error creating object; retrying",
+			"kind", obj.GroupVersionKind().Kind, "name", obj.GetName(),
+			"namespace", obj.GetNamespace(), "attempt", fmt.Sprintf("%d/%d", attempt, webhookRetryAttempts),
+			"error", err.Error())
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("context canceled while waiting to retry create: %w", ctx.Err())
+		case <-time.After(webhookRetryInterval):
+		}
+	}
+}
+
+// transientWebhookErrorSignatures are the error fragments that indicate an
+// admission webhook call failed for trust or connectivity reasons that are
+// expected to resolve on their own while the webhook's caBundle propagates
+// or its endpoints come up.
+var transientWebhookErrorSignatures = []string{
+	"x509: certificate signed by unknown authority",
+	"connection refused",
+	"no such host",
+	"connection reset by peer",
+	"i/o timeout",
+	"context deadline exceeded",
+	"Client.Timeout exceeded",
+	"net/http: TLS handshake timeout",
+}
+
+// isTransientAdmissionWebhookError reports whether err is an API server
+// internal error (HTTP 500) caused by failing to call an admission webhook
+// for a reason that is expected to be transient. Policy denials (HTTP 403,
+// "denied the request") and non-webhook internal errors are never transient
+// here, so those still fail the test immediately.
+func isTransientAdmissionWebhookError(err error) bool {
+	if !apierrors.IsInternalError(err) {
+		return false
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "webhook") || strings.Contains(msg, "denied the request") {
+		return false
+	}
+	return slices.ContainsFunc(transientWebhookErrorSignatures, func(signature string) bool {
+		return strings.Contains(msg, signature)
+	})
 }
 
 func newDiscoveryMapper(cfg *rest.Config) meta.RESTMapper {
