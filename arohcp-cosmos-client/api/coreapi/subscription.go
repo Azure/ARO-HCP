@@ -15,6 +15,7 @@
 package coreapi
 
 import (
+	"encoding/json"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -41,15 +42,16 @@ type Subscription struct {
 }
 
 type SubscriptionProperties struct {
-	TenantId             *string              `json:"tenantId,omitempty"`
-	LocationPlacementId  *string              `json:"locationPlacementId,omitempty"`
-	QuotaId              *string              `json:"quotaId,omitempty"`
-	RegisteredFeatures   *[]Feature           `json:"registeredFeatures,omitempty"`
-	AvailabilityZones    *AvailabilityZone    `json:"availabilityZones,omitempty"`
-	SpendingLimit        *string              `json:"spendingLimit,omitempty"`
-	AccountOwner         *AccountOwner        `json:"accountOwner,omitempty"`
-	ManagedByTenants     *[]map[string]string `json:"managedByTenants,omitempty"`
-	AdditionalProperties any                  `json:"additionalProperties,omitempty"`
+	TenantId            *string              `json:"tenantId,omitempty"`
+	LocationPlacementId *string              `json:"locationPlacementId,omitempty"`
+	QuotaId             *string              `json:"quotaId,omitempty"`
+	RegisteredFeatures  *[]Feature           `json:"registeredFeatures,omitempty"`
+	AvailabilityZones   *AvailabilityZone    `json:"availabilityZones,omitempty"`
+	SpendingLimit       *string              `json:"spendingLimit,omitempty"`
+	AccountOwner        *AccountOwner        `json:"accountOwner,omitempty"`
+	ManagedByTenants    *[]map[string]string `json:"managedByTenants,omitempty"`
+	// AdditionalProperties holds arbitrary JSON values from the subscription payload.
+	AdditionalProperties json.RawMessage `json:"additionalProperties,omitempty"`
 }
 
 // GetRegisteredFeatures safely returns the RegisteredFeatures from the subscription,
