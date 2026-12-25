@@ -64,3 +64,4 @@ Analyzed CI failures are classified by where they came from and, for product fai
 - [EV2 Deployment](../ev2-deployment.md)
 - [Manually Trigger an E2E Gate Run](../sops/manual-e2e-gate-run.md)
 - [Test Test Tenant Access](../sops/test-test-tenant-access.md)
+- [Subscription Access (Owner, Reader, PIM Eligibility)](../sops/subscription-access.md)

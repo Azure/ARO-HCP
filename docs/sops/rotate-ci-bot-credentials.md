@@ -75,7 +75,9 @@ publication have drained.
 - **Azure**: `az login` to the Red Hat tenant, with permission to read and write
   the `ci-bot-<env>-client-secret` vault secret and to read and add credentials
   on the application. An `aro-hcp-owners` member has these rights when running
-  the privileged entrypoint, which is how the bots are maintained.
+  the privileged entrypoint, which is how the bots are maintained, after
+  activating the group's PIM-eligible Owner (see
+  [Subscription Access](subscription-access.md)).
 - **Secret store**: the
   [Secret Manager CLI](https://docs.ci.openshift.org/architecture/cli-secret-manager/)
   after `sm login`, with access to the `hcm-aro` collection. This uses Red Hat

@@ -55,7 +55,7 @@ Roll out the unattended surface locally:
 make dev-ci-local-run
 ```
 
-Roll out the privileged surface. This is an on-demand run by an `aro-hcp-owners` member; it builds `tooling/entra-app-credentials` first and uses the invoking user's Azure CLI credentials:
+Roll out the privileged surface. This is an on-demand run by an `aro-hcp-owners` member, who holds Owner on the managed subscriptions only as a PIM-eligible role and must activate it first (see [Subscription Access](../sops/subscription-access.md)). It builds `tooling/entra-app-credentials` first and uses the invoking user's Azure CLI credentials:
 
 ```bash
 make dev-ci-privileged-local-run
