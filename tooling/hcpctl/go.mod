@@ -1,6 +1,6 @@
 module github.com/Azure/ARO-HCP/tooling/hcpctl
 
-go 1.26.10
+go 1.27.4
 
 require (
 	cloud.google.com/go/storage v1.62.1

@@ -1,6 +1,6 @@
 module github.com/Azure/ARO-HCP/tooling/yamlwrap
 
-go 1.26.10
+go 1.27.4
 
 require (
 	github.com/Azure/ARO-Tools/tools/yamlwrap v0.0.0-20261208122720-0ede7e9dcbe5

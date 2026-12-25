@@ -1,6 +1,6 @@
 module github.com/Azure/ARO-HCP/tooling/prometheus-rules
 
-go 1.26.10
+go 1.27.4
 
 require (
 	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/prometheusrulegroups/armprometheusrulegroups v0.1.0

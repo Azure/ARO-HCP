@@ -1,6 +1,6 @@
 module github.com/Azure/ARO-HCP/mgmt-agent
 
-go 1.26.10
+go 1.27.4
 
 require (
 	github.com/Azure/ARO-HCP/internal v0.0.0-00010101000000-000000000000
