@@ -89,7 +89,7 @@ selectors in the [rule file](../backend/alerts/backend-prometheusRule.yaml) and 
 If your alert relies on a metric that *does not yet exist in production*, land
 the metric in its own PR first, separately from the alert rule.
 
-**Why:** INT and Stage environments often lack sufficient data volume to validate alert thresholds. The
+**Why:** INT and Stage environments often lack sufficient data volume to validate alert thresholds. The
 [Alert Verification Guide](./alert-verification.md) and [alert-tester](https://github.com/mmazur/alert-tester) let you tune an alert against real PROD data - but only if the metric is already emitting there.
 
 **Workflow:**
@@ -104,6 +104,26 @@ the metric in its own PR first, separately from the alert rule.
 
 Keeping the metric and the alert in separate PRs ensures an untested alert is
 never deployed to production alongside the metric it depends on.
+
+The `observability-prometheus` presubmit runs `make -C observability test-alerts`.
+Its `verify-alert-metrics` prerequisite compares the committed alertdiagnostics
+corpus at the PR base and HEAD, separately for the service and
+HCP Azure Monitor workspaces. It asks you to split a PR when an alert starts
+selecting a recording rule introduced in that PR. It also reports a path through
+an existing recording rule whose inputs changed, even if the alert file stayed
+the same. Each finding gives the workspace, selection chain and source files.
+
+Adding a recording rule by itself passes. If the base alert already selected
+the name, changing its threshold while adding a producer also passes. The check
+reads exact metric selectors from the deployed Bicep entries whose workspaces
+are known. Authored YAML copies, unclassified deployments, upstream bundles,
+raw Go metrics and uncertain selectors are left to review. Verify production rollout separately before opening the alert PR.
+
+Regenerate the shared corpus with
+`cd test && UPDATE=1 go test ./util/alertdiagnostics -run '^TestRepositoryCorpus$' -count=1`.
+The corpus test checks it against the authored YAML and Bicep. Locally the gate
+uses the merge base with `origin/main`; set `BASE_REF` to select another base.
+A base predating dependency fields in the corpus is reported as a skip.
 
 ### 1. Create the rule file
 
@@ -145,7 +165,7 @@ spec:
 | `labels.severity` | One of `2`, `2.5`, `3`, `4` (canonical, the IcM Sev number); `critical`, `warning`, `info` accepted but deprecated |
 | `annotations.summary` | Short title -- becomes the IcM incident title |
 | `annotations.description` | Detailed explanation, can use `{{ $labels.X }}` and `{{ $value }}` |
-| `annotations.runbook_url` | Link to the troubleshooting guide for this alert |
+| `annotations.runbook_url` | Link to the troubleshooting guide for the alert |
 | `for` | (Optional) How long the condition must hold before firing (e.g. `5m`, `10m`). Defaults to the group's evaluation interval. |
 
 #### Severity mapping
@@ -179,7 +199,7 @@ The generator automatically sets a `correlationId` annotation on every alert unl
 
 IcM uses the correlation ID to group alerts into incidents. Alerts with the same correlation ID on the same cluster are merged into a single incident. Different alert names or different clusters produce separate incidents.
 
-This means that all firings of the same alert on the same cluster are grouped together. For example, if `BackendControllerQueueDepthHigh` fires for two different workqueues on the same cluster, they become one incident. The specific workqueue name is still visible in the alert `description`.
+This means that all firings of the same alert on the same cluster are grouped together. For example, if `BackendControllerQueueDepthHigh` fires for two different workqueues on the same cluster, they become one incident. The specific workqueue name is still visible in the alert's `description`.
 
 This default is intentional: fine-grained correlation IDs (per-pod, per-queue, etc.) were found to cause excessive incident fragmentation. If you need to distinguish between instances in the incident, include the relevant labels in the `description` annotation where they are visible to the responder.
 
@@ -196,7 +216,7 @@ annotations:
   correlationId: "hostedcluster-KubeAPIServer-ErrorBudgetBurn/{{ $labels.cluster }}/{{ $labels._id }}"
 ```
 
-Use this sparingly — only when distinct instances genuinely need independent incident tracking (e.g. different hosted clusters on the same management cluster).
+Use this sparingly — only when distinct instances genuinely need independent incident tracking (e.g. different hosted clusters on one management cluster).
 
 ### 2. Write tests
 
@@ -299,11 +319,10 @@ underlay_clusters{cluster="<cluster-name>", source="bicep"} = 1
 The module is instantiated from each cluster's own template -- `svc-cluster.bicep` for the
 service cluster and `mgmt-cluster.bicep` for each management cluster -- using that deployment's
 `aksClusterName`. Because management clusters are deployed once per EV2 stamp, each stamp emits
-its own series, and tearing a stamp down removes only that stamp's entry. The cluster name is
-the same value that sets the cluster's Prometheus `cluster` external label
+its own series, and tearing a stamp down removes only that stamp's entry. The cluster name is the
+same value that sets the cluster's Prometheus `cluster` external label
 (`observability/prometheus/values-{svc,mgmt}.yaml`), so the inventory lines up exactly with the
-`cluster` label on real metrics. The `source="bicep"` label marks the series as
-deploy-time-declared inventory, distinct from anything a cluster reports about itself; the series
+`cluster` label on real metrics. The `source="bicep"` label marks the series as deploy-time-declared inventory, distinct from anything a cluster reports about itself; the series
 is evaluated independently of whether the cluster is actually reachable.
 
 ### Alerting on absent clusters
@@ -311,9 +330,9 @@ is evaluated independently of whether the cluster is actually reachable.
 Alerts that watch a per-cluster signal (e.g. `up`) can only fire for clusters that are
 **still reporting**. A cluster that has gone completely absent -- its Prometheus stopped
 remote-writing, or the cluster was never provisioned -- produces no series at all, so there is
-nothing for the alert to evaluate and nothing fires. PromQL `absent()` does not solve this on
-its own: the synthetic series it returns carries only the labels written literally in the
-selector, so it has no `cluster` label to key an incident on. This is why the tier configs
+nothing for the alert to evaluate and nothing fires. PromQL `absent()` does not solve this on its
+own: the synthetic series it returns carries only the labels written literally in the selector,
+so it has no `cluster` label to key an incident on. This is why the tier configs
 rewrite `absent(up{job="..."} == 1)` into `count by (cluster) (up{job="..."} == 1) == 0` via
 `regexOutputReplacements` (see `observability/alerts-sre-hcps.yaml` and
 `observability/alerts-msft-services.yaml`) -- but that still only covers clusters whose `up` is
