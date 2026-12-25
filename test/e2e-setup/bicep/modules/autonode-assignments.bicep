@@ -36,9 +36,8 @@ resource dpAutoNodeMi 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-
   scope: resourceGroup(resourceGroupName)
 }
 
-// Network Contributor: grants AutoNode the virtualNetworks/subnets/join/action it needs to attach provisioned
-// nodes to the customer's subnet. Virtual Machine Contributor and Managed Identity Operator are granted
-// separately by the RP against the managed resource group, which doesn't exist yet when this bicep runs.
+// Network Contributor lets AutoNode join the customer's subnet during E2E tests.
+// The RP separately grants Virtual Machine Contributor on the managed resource group.
 // https://www.azadvertizer.net/azrolesadvertizer/4d97b98b-1d4f-4787-a291-c67834d212e7.html
 var networkContributorRoleId = subscriptionResourceId(
   'Microsoft.Authorization/roleDefinitions',
