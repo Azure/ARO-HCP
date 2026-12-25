@@ -21,6 +21,7 @@ spec:
       annotations:
         summary: "All instances of the App are down"
         description: "All instances of the App are down"
+        runbook_url: "https://aka.ms/arohcp-runbook-example"
     - alert: KubePodNotReady
       annotations:
         description: Pod {{ $labels.namespace }}/{{ $labels.pod}} has been in a non-ready state for longer than 15 minutes.
