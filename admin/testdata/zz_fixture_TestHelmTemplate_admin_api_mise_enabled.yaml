@@ -258,6 +258,50 @@ spec:
       tenantID: '__tenantId__'
   serviceAccountName: 'admin-api'
 ---
+# Source: ARO HCP Admin API/templates/allow-ingress.authorizationpolicy.yaml
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-istio-ingress
+  namespace: 'aro-hcp-admin-api'
+spec:
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        namespaces: ["aks-istio-ingress"]
+    to:
+    - operation:
+        methods: ["GET", "PUT", "POST", "PATCH", "DELETE"]
+        ports:
+        - "8443"
+---
+# Source: ARO HCP Admin API/templates/allow-metrics.authorizationpolicy.yaml
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-metrics-admin-api
+  namespace: 'aro-hcp-admin-api'
+spec:
+  action: "ALLOW"
+  rules:
+  - to:
+    - operation:
+        paths: ["/metrics"]
+        methods: ["GET"]
+        ports: ["8444"]
+  selector:
+    matchLabels:
+      app: admin-api
+---
+# Source: ARO HCP Admin API/templates/allow-nothing.authorizationpolicy.yaml
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-nothing
+  namespace: 'aro-hcp-admin-api'
+spec: {}
+---
 # Source: ARO HCP Admin API/templates/ext-authz.authorizationpolicy.yaml
 apiVersion: security.istio.io/v1beta1
 kind: AuthorizationPolicy
