@@ -1988,7 +1988,7 @@ resource svcArohcpClusterDeletionSloErrorAlerts 'Microsoft.AlertsManagement/prom
           slo: 'cluster-deletion-errors'
         }
         annotations: {
-          correlationId: 'userJourneyClusterDeletionErrors/{{ $labels.cluster }}'
+          correlationId: 'userJourneyClusterDeletionErrors1h5m/{{ $labels.cluster }}'
           description: 'More than 72% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last hour with at least 3 failures, a 14.4x burn of the 95% SLO budget.'
           info: 'More than 72% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last hour with at least 3 failures, a 14.4x burn of the 95% SLO budget.'
           runbook_url: 'https://aka.ms/cluster-deletion-tsg'
@@ -2019,7 +2019,7 @@ resource svcArohcpClusterDeletionSloErrorAlerts 'Microsoft.AlertsManagement/prom
           slo: 'cluster-deletion-errors'
         }
         annotations: {
-          correlationId: 'userJourneyClusterDeletionErrors/{{ $labels.cluster }}'
+          correlationId: 'userJourneyClusterDeletionErrors6h30m/{{ $labels.cluster }}'
           description: 'More than 30% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last 6 hours (at least 5 completions), a 6x burn of the 95% SLO budget.'
           info: 'More than 30% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last 6 hours (at least 5 completions), a 6x burn of the 95% SLO budget.'
           runbook_url: 'https://aka.ms/cluster-deletion-tsg'
@@ -2049,7 +2049,7 @@ resource svcArohcpClusterDeletionSloErrorAlerts 'Microsoft.AlertsManagement/prom
           slo: 'cluster-deletion-errors'
         }
         annotations: {
-          correlationId: 'userJourneyClusterDeletionErrors/{{ $labels.cluster }}'
+          correlationId: 'userJourneyClusterDeletionErrors3d/{{ $labels.cluster }}'
           description: 'More than 5% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last 3 days (at least 10 completions and 2 failures), a 1x burn that exhausts the 95% SLO error budget over the window.'
           info: 'More than 5% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last 3 days (at least 10 completions and 2 failures), a 1x burn that exhausts the 95% SLO error budget over the window.'
           runbook_url: 'https://aka.ms/cluster-deletion-tsg'
@@ -2079,7 +2079,7 @@ resource svcArohcpClusterDeletionSloErrorAlerts 'Microsoft.AlertsManagement/prom
           slo: 'cluster-deletion-errors'
         }
         annotations: {
-          correlationId: 'userJourneyClusterDeletionErrors/{{ $labels.cluster }}'
+          correlationId: 'userJourneyClusterDeletionErrorsDegradation/{{ $labels.cluster }}'
           description: 'More than 15% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last 6 hours (at least 5 completions and 2 failures), an early warning of degradation before the burn-rate alerts fire.'
           info: 'More than 15% of completed cluster delete operations on {{ $labels.cluster }} failed or were canceled over the last 6 hours (at least 5 completions and 2 failures), an early warning of degradation before the burn-rate alerts fire.'
           runbook_url: 'https://aka.ms/cluster-deletion-tsg'
