@@ -1195,3 +1195,154 @@ tests:
         description: "Management cluster mgmt-regressed has live HostedClusters and exports velero backup-schedule metrics, but no hostedClusterAPI_deletion_timestamp_seconds series. The backup SLO alerts gate on that gauge and fail closed, so they are currently blind on this cluster. Check kube-state-metrics health and the metric's relabeling/routing to the HCP workspace. Until this clears, backup failures on this cluster will not alert."
         runbook_url: "https://aka.ms/arohcp-runbook-backup"
         correlationId: "userJourneyBackupDeletionGaugeAbsent/mgmt-regressed"
+# ========================================
+# ARO-30331: insufficient backup schedules (HC inventory vs veleroSchedule_info)
+# ========================================
+# All three cadences present for a live HC aged past the 1h grace → no fire.
+- interval: 1m
+  name: schedules_insufficient_healthy_all_three
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-sched", namespace="ns-hc1"}'
+    values: "0+0x180"
+  - series: 'veleroSchedule_info{cluster="mgmt-sched", namespace="ns-hc1", schedule="ns-hc1-6-hourly", name="ns-hc1-6-hourly"}'
+    values: "1+0x180"
+  - series: 'veleroSchedule_info{cluster="mgmt-sched", namespace="ns-hc1", schedule="ns-hc1-daily", name="ns-hc1-daily"}'
+    values: "1+0x180"
+  - series: 'veleroSchedule_info{cluster="mgmt-sched", namespace="ns-hc1", schedule="ns-hc1-weekly", name="ns-hc1-weekly"}'
+    values: "1+0x180"
+  alert_rule_test:
+  - eval_time: 2h
+    alertname: userJourneyBackupSchedulesInsufficient
+    exp_alerts: []
+# Missing weekly on a live HC present for >1h → fires once per cluster.
+# Eval at 2h5m: offset passes at 1h, count_over_time >= 56 at ~1h56m, for:5m.
+- interval: 1m
+  name: schedules_insufficient_missing_weekly_fires
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-sched-miss", namespace="ns-hc1"}'
+    values: "0+0x180"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-sched-miss", namespace="ns-hc2"}'
+    values: "0+0x180"
+  - series: 'veleroSchedule_info{cluster="mgmt-sched-miss", namespace="ns-hc1", schedule="ns-hc1-6-hourly", name="ns-hc1-6-hourly"}'
+    values: "1+0x180"
+  - series: 'veleroSchedule_info{cluster="mgmt-sched-miss", namespace="ns-hc1", schedule="ns-hc1-daily", name="ns-hc1-daily"}'
+    values: "1+0x180"
+  # ns-hc1 missing weekly; ns-hc2 has all three (should not multiply alerts)
+  - series: 'veleroSchedule_info{cluster="mgmt-sched-miss", namespace="ns-hc2", schedule="ns-hc2-6-hourly", name="ns-hc2-6-hourly"}'
+    values: "1+0x180"
+  - series: 'veleroSchedule_info{cluster="mgmt-sched-miss", namespace="ns-hc2", schedule="ns-hc2-daily", name="ns-hc2-daily"}'
+    values: "1+0x180"
+  - series: 'veleroSchedule_info{cluster="mgmt-sched-miss", namespace="ns-hc2", schedule="ns-hc2-weekly", name="ns-hc2-weekly"}'
+    values: "1+0x180"
+  alert_rule_test:
+  - eval_time: 2h5m
+    alertname: userJourneyBackupSchedulesInsufficient
+    exp_alerts:
+    - exp_labels:
+        alertname: userJourneyBackupSchedulesInsufficient
+        cluster: mgmt-sched-miss
+        component: slo
+        severity: "3"
+        slo: backup-availability
+      exp_annotations:
+        summary: "at least one HostedCluster is missing a required backup schedule on mgmt-sched-miss"
+        description: "At least one non-deleting HostedCluster namespace on management cluster mgmt-sched-miss has been present for over 1h without either all three production Velero Schedules (6-hourly, daily, weekly) or a testing cadence (*-10min). The Velero / Backup SLO dashboards only show HostedClusters that already export schedule metrics - identify offenders in Explore with: group by (namespace) (hostedClusterAPI_deletion_timestamp_seconds{cluster=\"mgmt-sched-miss\"} == 0) unless on (namespace) ((group by (namespace) (veleroSchedule_info{cluster=\"mgmt-sched-miss\",schedule=~\".+-6-hourly\"}) and on (namespace) group by (namespace) (veleroSchedule_info{cluster=\"mgmt-sched-miss\",schedule=~\".+-daily\"}) and on (namespace) group by (namespace) (veleroSchedule_info{cluster=\"mgmt-sched-miss\",schedule=~\".+-weekly\"})) or on (namespace) group by (namespace) (veleroSchedule_info{cluster=\"mgmt-sched-miss\",schedule=~\".+-10min\"})). Also check BackupSchedule / kube-applier delivery and veleroSchedule_* KSM routing. One alert fires per management cluster. Paused schedules still count as present; freshness-while-paused is ARO-30332."
+        runbook_url: "https://aka.ms/arohcp-runbook-backup"
+        correlationId: "userJourneyBackupSchedulesInsufficient/mgmt-sched-miss"
+# Zero schedule/HCP-backup metrics on an aged live HC → fires (fail-closed inventory).
+- interval: 1m
+  name: schedules_insufficient_zero_export_fires
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-sched-zero", namespace="ns-orphan"}'
+    values: "0+0x180"
+  alert_rule_test:
+  - eval_time: 2h5m
+    alertname: userJourneyBackupSchedulesInsufficient
+    exp_alerts:
+    - exp_labels:
+        alertname: userJourneyBackupSchedulesInsufficient
+        cluster: mgmt-sched-zero
+        component: slo
+        severity: "3"
+        slo: backup-availability
+      exp_annotations:
+        summary: "at least one HostedCluster is missing a required backup schedule on mgmt-sched-zero"
+        description: "At least one non-deleting HostedCluster namespace on management cluster mgmt-sched-zero has been present for over 1h without either all three production Velero Schedules (6-hourly, daily, weekly) or a testing cadence (*-10min). The Velero / Backup SLO dashboards only show HostedClusters that already export schedule metrics - identify offenders in Explore with: group by (namespace) (hostedClusterAPI_deletion_timestamp_seconds{cluster=\"mgmt-sched-zero\"} == 0) unless on (namespace) ((group by (namespace) (veleroSchedule_info{cluster=\"mgmt-sched-zero\",schedule=~\".+-6-hourly\"}) and on (namespace) group by (namespace) (veleroSchedule_info{cluster=\"mgmt-sched-zero\",schedule=~\".+-daily\"}) and on (namespace) group by (namespace) (veleroSchedule_info{cluster=\"mgmt-sched-zero\",schedule=~\".+-weekly\"})) or on (namespace) group by (namespace) (veleroSchedule_info{cluster=\"mgmt-sched-zero\",schedule=~\".+-10min\"})). Also check BackupSchedule / kube-applier delivery and veleroSchedule_* KSM routing. One alert fires per management cluster. Paused schedules still count as present; freshness-while-paused is ARO-30332."
+        runbook_url: "https://aka.ms/arohcp-runbook-backup"
+        correlationId: "userJourneyBackupSchedulesInsufficient/mgmt-sched-zero"
+# Testing cadence (*-10min) alone is sufficient (personal-dev / hack clusters).
+- interval: 1m
+  name: schedules_insufficient_testing_10min_healthy
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-sched-10min", namespace="ns-hack"}'
+    values: "0+0x180"
+  - series: 'veleroSchedule_info{cluster="mgmt-sched-10min", namespace="ns-hack", schedule="ns-hack-10min", name="ns-hack-10min"}'
+    values: "1+0x180"
+  alert_rule_test:
+  - eval_time: 2h
+    alertname: userJourneyBackupSchedulesInsufficient
+    exp_alerts: []
+# HC present from ~1h30m through 3h (~90m history): offset 1h + per-ns
+# count_over_time still hold at eval 3h (expr only becomes continuously true
+# after offset passes at ~2h30m). Dropping offset 1h would fire and fail this.
+- interval: 1m
+  name: schedules_insufficient_new_hc_grace
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-sched-new", namespace="ns-new"}'
+    values: "_x90 0+0x90"
+  alert_rule_test:
+  - eval_time: 3h
+    alertname: userJourneyBackupSchedulesInsufficient
+    exp_alerts: []
+# Two namespaces must not share one cluster-collapsed hold clock: ns-a
+# recovers before earning 56m; ns-b starts later and also has <56m at 2h.
+- interval: 1m
+  name: schedules_insufficient_overlapping_namespaces_do_not_share_hold
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-sched-overlap", namespace="ns-a"}'
+    values: "0+0x200"
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-sched-overlap", namespace="ns-b"}'
+    values: "0+0x200"
+  # ns-a: no schedules for first 110m, then production triad (recovers)
+  - series: 'veleroSchedule_info{cluster="mgmt-sched-overlap", namespace="ns-a", schedule="ns-a-6-hourly", name="ns-a-6-hourly"}'
+    values: "_x110 1+0x90"
+  - series: 'veleroSchedule_info{cluster="mgmt-sched-overlap", namespace="ns-a", schedule="ns-a-daily", name="ns-a-daily"}'
+    values: "_x110 1+0x90"
+  - series: 'veleroSchedule_info{cluster="mgmt-sched-overlap", namespace="ns-a", schedule="ns-a-weekly", name="ns-a-weekly"}'
+    values: "_x110 1+0x90"
+  # ns-b: triad for first 100m, then none (starts breaching after ns-a recovers)
+  - series: 'veleroSchedule_info{cluster="mgmt-sched-overlap", namespace="ns-b", schedule="ns-b-6-hourly", name="ns-b-6-hourly"}'
+    values: "1+0x100 _x100"
+  - series: 'veleroSchedule_info{cluster="mgmt-sched-overlap", namespace="ns-b", schedule="ns-b-daily", name="ns-b-daily"}'
+    values: "1+0x100 _x100"
+  - series: 'veleroSchedule_info{cluster="mgmt-sched-overlap", namespace="ns-b", schedule="ns-b-weekly", name="ns-b-weekly"}'
+    values: "1+0x100 _x100"
+  alert_rule_test:
+  - eval_time: 2h
+    alertname: userJourneyBackupSchedulesInsufficient
+    exp_alerts: []
+  # ns-b alone has been insufficient long enough → fires (proves per-ns hold)
+  - eval_time: 3h5m
+    alertname: userJourneyBackupSchedulesInsufficient
+    exp_alerts:
+    - exp_labels:
+        alertname: userJourneyBackupSchedulesInsufficient
+        cluster: mgmt-sched-overlap
+        component: slo
+        severity: "3"
+        slo: backup-availability
+      exp_annotations:
+        summary: "at least one HostedCluster is missing a required backup schedule on mgmt-sched-overlap"
+        description: "At least one non-deleting HostedCluster namespace on management cluster mgmt-sched-overlap has been present for over 1h without either all three production Velero Schedules (6-hourly, daily, weekly) or a testing cadence (*-10min). The Velero / Backup SLO dashboards only show HostedClusters that already export schedule metrics - identify offenders in Explore with: group by (namespace) (hostedClusterAPI_deletion_timestamp_seconds{cluster=\"mgmt-sched-overlap\"} == 0) unless on (namespace) ((group by (namespace) (veleroSchedule_info{cluster=\"mgmt-sched-overlap\",schedule=~\".+-6-hourly\"}) and on (namespace) group by (namespace) (veleroSchedule_info{cluster=\"mgmt-sched-overlap\",schedule=~\".+-daily\"}) and on (namespace) group by (namespace) (veleroSchedule_info{cluster=\"mgmt-sched-overlap\",schedule=~\".+-weekly\"})) or on (namespace) group by (namespace) (veleroSchedule_info{cluster=\"mgmt-sched-overlap\",schedule=~\".+-10min\"})). Also check BackupSchedule / kube-applier delivery and veleroSchedule_* KSM routing. One alert fires per management cluster. Paused schedules still count as present; freshness-while-paused is ARO-30332."
+        runbook_url: "https://aka.ms/arohcp-runbook-backup"
+        correlationId: "userJourneyBackupSchedulesInsufficient/mgmt-sched-overlap"
+# HC marked for deletion → excluded even with no schedules.
+- interval: 1m
+  name: schedules_insufficient_excludes_deleting
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-sched-del", namespace="ns-del"}'
+    values: "1700000000+0x180"
+  alert_rule_test:
+  - eval_time: 2h
+    alertname: userJourneyBackupSchedulesInsufficient
+    exp_alerts: []
