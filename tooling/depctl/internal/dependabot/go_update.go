@@ -137,7 +137,7 @@ func prepareGoFamily(ctx context.Context, repo *repository.Repo, base, workDir s
 				return nil, fmt.Errorf("invalid Go consumer %q", pin.Manifest)
 			}
 			if err := checkDirectPin(ctx, repo, base, pin.Manifest, row.Module, pin.Current); err != nil {
-				return nil, fmt.Errorf("Go plan does not match base: %w", err)
+				return nil, fmt.Errorf("go plan does not match base: %w", err)
 			}
 			dir := path.Dir(pin.Manifest)
 			byDir[dir] = append(byDir[dir], row.Module+"@"+row.Target)
@@ -320,7 +320,7 @@ func (r GoUpdateRequest) Validate(ctx context.Context, repo *repository.Repo) ([
 	}
 	names := nativeCandidateNames(string(paths))
 	if len(names) >= githublib.MaxPublicationFiles {
-		return nil, fmt.Errorf("Go publication must contain fewer than %d files", githublib.MaxPublicationFiles)
+		return nil, fmt.Errorf("go publication must contain fewer than %d files", githublib.MaxPublicationFiles)
 	}
 	return names, nil
 }
