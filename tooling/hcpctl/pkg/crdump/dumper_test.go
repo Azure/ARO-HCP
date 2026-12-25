@@ -36,9 +36,6 @@ func TestDumper_DumpCRs(t *testing.T) {
 	namespace := &corev1.Namespace{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "test-hc-ns",
-			Labels: map[string]string{
-				clusterIDLabelKey: "cluster-123",
-			},
 		},
 	}
 
@@ -71,7 +68,7 @@ func TestDumper_DumpCRs(t *testing.T) {
 	scheme.AddKnownTypeWithName(gvk, &unstructured.Unstructured{})
 	scheme.AddKnownTypeWithName(listGVK, &unstructured.UnstructuredList{})
 
-	cr := createUnstructuredCR("hypershift.openshift.io/v1beta1", "HostedCluster", "my-hc", "test-hc-ns", nil)
+	cr := createUnstructuredCR("hypershift.openshift.io/v1beta1", "HostedCluster", "my-hc", "test-hc-ns")
 
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(namespace, crd, cr).Build()
 	lister := NewCustomResourceLister(fakeClient)

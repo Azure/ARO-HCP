@@ -31,36 +31,36 @@ func TestGatheredLogSources(t *testing.T) {
 	}{
 		{
 			name:       "all arms present",
-			sources:    []any{"hypershift", "acm-agent"},
+			sources:    []any{"hypershift", "kube-applier"},
 			containers: true,
 		},
 		{
 			name:       "missing hypershift",
-			sources:    []any{"acm-agent"},
+			sources:    []any{"kube-applier"},
 			missing:    "[hypershift]",
-			counts:     "hypershift=0, acm-agent=1",
+			counts:     "hypershift=0, kube-applier=1",
 			containers: true,
 		},
 		{
-			name:       "acm agent is optional",
+			name:       "kube-applier is optional",
 			sources:    []any{"hypershift"},
 			containers: true,
 		},
 		{
 			name:       "all arms absent",
 			missing:    "[hypershift]",
-			counts:     "hypershift=0, acm-agent=0",
+			counts:     "hypershift=0, kube-applier=0",
 			containers: true,
 		},
 		{
 			name:    "all arms present does not replace container checks",
-			sources: []any{"hypershift", "acm-agent"},
-			counts:  "hypershift=1, acm-agent=1",
+			sources: []any{"hypershift", "kube-applier"},
+			counts:  "hypershift=1, kube-applier=1",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var found gatheredLogSources
-			for _, source := range []string{"hypershift", "acm-agent"} {
+			for _, source := range []string{"hypershift", "kube-applier"} {
 				err := found.record(&mustgather.NormalizedLogLine{
 					QueryName: "otherQuery",
 					Log:       map[string]any{"source": source, "rows": "100"},

@@ -24,14 +24,14 @@ union
         | project source = "hypershift", timestamp, container_name, msg = logStr, log
     ),
     (
-        // ACM Agent logs: ManifestWork reconciliation on the managed cluster
-        // Includes: work agent operations, manifest application, status feedback
-        database('ServiceLogs').table('containerLogs')
+        // Kube-applier logs carry the ARM subscription and resource group directly.
+        database('ServiceLogs').table('kubeApplierLogs')
         | where timestamp between (_startTime .. _endTime)
-        | where namespace_name has "open-cluster-management-agent"
-        | extend logStr = tostring(log)
-        | where logStr has_any (_cs_cluster_ids)
-        | project source = "acm-agent", timestamp, container_name, msg = logStr, log
+        | where resource_group =~ '{{.ResourceGroupName}}'
+{{- if .SubscriptionId}}
+        | where subscription_id =~ '{{.SubscriptionId}}'
+{{- end}}
+        | project source = "kube-applier", timestamp, container_name, msg, log
     )
 {{if .Summarize -}}
 | summarize rows = count(), estimatedBytes = sum(estimate_data_size(*)), firstSeen = min(timestamp), lastSeen = max(timestamp) by source

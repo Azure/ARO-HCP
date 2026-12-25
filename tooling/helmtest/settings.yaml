@@ -72,9 +72,6 @@ ResourceMemoryLimitsAllowlist:
 - Deployment/aro-hcp-frontend/aro-hcp-frontend
 - Deployment/aro-hcp-frontend-v2/aro-hcp-frontend-v2
 - Deployment/frontend-certificate-refresher/init-container-msg-container-init
-- Deployment/grc-policy-addon-controller/manager
-- Deployment/grc-policy-propagator/governance-policy-propagator
-- Deployment/klusterlet-addon-controller-v2/klusterlet-addon-controller
 - Deployment/kube-applier/kube-applier
 - Deployment/mgmt-agent/mgmt-agent-controller
 - Deployment/mise/mise

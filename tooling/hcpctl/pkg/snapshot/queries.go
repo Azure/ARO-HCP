@@ -592,43 +592,6 @@ var allQueries = []querySpec{
 		// older snapshots, so empty results are acceptable (no requiredWhen).
 	},
 
-	// --- ACM: ManagedCluster conditions and klusterlet events ---
-	{
-		component:    "acm",
-		queryName:    "managedClusterConditions",
-		templatePath: "queries/acm/managedClusterConditions/query.kql",
-		database:     "service",
-		category:     categoryConditions,
-		ready: func(d queryData) bool {
-			return d.ClusterID != "" && strings.EqualFold(d.ResourceType, "microsoft.redhatopenshift/hcpopenshiftclusters")
-		},
-		prerequisites: "ClusterID, ResourceType is cluster",
-		// The ManagedCluster CR is being phased out, so empty results are acceptable.
-		// Query stays informational for clusters that still have one.
-	},
-	{
-		component:    "acm",
-		queryName:    "klusterletEvents",
-		templatePath: "queries/acm/klusterletEvents/query.kql",
-		database:     "service",
-		category:     categoryResourceEvents,
-		ready: func(d queryData) bool {
-			return d.ClusterID != "" && strings.EqualFold(d.ResourceType, "microsoft.redhatopenshift/hcpopenshiftclusters")
-		},
-		prerequisites: "ClusterID, ResourceType is cluster",
-	},
-	{
-		component:    "acm",
-		queryName:    "klusterletLogs",
-		templatePath: "queries/acm/klusterletLogs/query.kql",
-		database:     "service",
-		category:     categoryLogs,
-		ready: func(d queryData) bool {
-			return d.ClusterID != "" && strings.EqualFold(d.ResourceType, "microsoft.redhatopenshift/hcpopenshiftclusters")
-		},
-		prerequisites: "ClusterID, ResourceType is cluster",
-	},
-
 	// --- Events: time-windowed, component-scoped ---
 	{
 		component:    "frontend",
@@ -760,17 +723,6 @@ var allQueries = []querySpec{
 			return d.HostedControlPlaneNamespace != "" && strings.EqualFold(d.ResourceType, "microsoft.redhatopenshift/hcpopenshiftclusters")
 		},
 		prerequisites: "HostedControlPlaneNamespace, ResourceType is cluster",
-	},
-	{
-		component:    "alerts",
-		queryName:    "acm",
-		templatePath: "queries/alerts/acm/query.kql",
-		database:     "monitoringEvents",
-		category:     categoryResourceEvents,
-		ready: func(d queryData) bool {
-			return d.ClusterID != "" && strings.EqualFold(d.ResourceType, "microsoft.redhatopenshift/hcpopenshiftclusters")
-		},
-		prerequisites: "ClusterID, ResourceType is cluster",
 	},
 }
 
