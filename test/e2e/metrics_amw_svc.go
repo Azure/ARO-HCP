@@ -105,6 +105,7 @@ var _ = Describe("Engineering", func() {
 				{`frontend_health`, "frontend health (SVC)"},
 				{`backend_health`, "backend health (SVC)"},
 				{`fleet_controller_health`, "fleet controller health (SVC)"},
+				{`fleet_scale_ceiling_last_success_timestamp_seconds{stamp!=""} > 0`, "fleet successful scale-ceiling collection (SVC)"},
 				{`frontend_http_requests_total`, "frontend HTTP request counts (SVC)"},
 
 				// MGMT cluster services
