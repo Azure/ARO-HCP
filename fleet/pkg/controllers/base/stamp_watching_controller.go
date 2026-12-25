@@ -104,7 +104,7 @@ func NewStampWatchingController(
 	}
 
 	adapter := &genericStampSyncer{syncer: syncer, cooldown: cooldown}
-	controller := controllerutils.NewGenericWatchingController(name, fleetapi.StampResourceType, adapter, ReconcileTotal)
+	controller := controllerutils.NewGenericWatchingController(name, fleetapi.StampResourceType, adapter, ReconcileTotal, nil)
 	// Resync only stamps so each key is resynced once per interval, not once
 	// for every input. All other watches must use 0 (no resync).
 	if err := controller.QueueForInformers(resyncDuration, stampInformer); err != nil {
