@@ -55,8 +55,14 @@ type Result struct {
 	Candidate     string
 	Compatibility string
 	Next          string
-	Detail        string
-	Regions       []RegionResult
+	// Blocked reports a discovery that found a candidate but at least one
+	// region refuses it for a reason a human must resolve (an upgrade-path
+	// gap or a constraint refusal, for example an AKS pin in sdp-pipelines).
+	// Regional availability lag defers quietly instead. A run with no newer
+	// revision is not blocked: Next and Blocked are both empty.
+	Blocked bool
+	Detail  string
+	Regions []RegionResult
 }
 
 type RegionResult struct {

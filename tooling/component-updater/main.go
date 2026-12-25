@@ -24,10 +24,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Azure/ARO-HCP/tooling/component-updater/cmd"
+	releasecmd "github.com/Azure/ARO-HCP/tooling/component-updater/cmd/release"
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 
 	rootCmd := &cobra.Command{
@@ -38,8 +39,10 @@ bumps (providers registered per component; Istio mesh revision is wired today).
 It proposes at most one safe increment per selected component. Check is
 read-only. Update edits local configuration and always runs make
 materialize to regenerate rendered configs and Helm fixtures; a failure
-exits nonzero so automation never picks up a half-rendered change.
-Neither command deploys resources.`,
+exits nonzero so automation never picks up a half-rendered change. Release
+additionally publishes one component's bump as its own pull request through
+the shared tooling/github publication library; a dry run stops after the
+local commit. None of the commands deploy resources.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		CompletionOptions: cobra.CompletionOptions{
@@ -47,7 +50,14 @@ Neither command deploys resources.`,
 		},
 	}
 
+	releaseCommand, err := releasecmd.NewCommand()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+
 	rootCmd.AddCommand(cmd.NewCheckCommand())
+	rootCmd.AddCommand(releaseCommand)
 	rootCmd.AddCommand(cmd.NewUpdateCommand())
 
 	rootCmd.SetContext(ctx)

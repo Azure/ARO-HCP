@@ -16,8 +16,10 @@ package updater
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -44,6 +46,21 @@ type ComponentResult struct {
 	Regions            []providers.RegionResult
 	Updated            bool
 	Paused             bool
+	// Blocked: see providers.Result.Blocked.
+	Blocked bool
+}
+
+// MarshalJSON encodes Error as its message; an error value would encode as {}.
+func (r ComponentResult) MarshalJSON() ([]byte, error) {
+	type plain ComponentResult
+	encoded := struct {
+		plain
+		Error string `json:",omitempty"`
+	}{plain: plain(r)}
+	if r.Error != nil {
+		encoded.Error = r.Error.Error()
+	}
+	return json.Marshal(encoded)
 }
 
 // ProviderFactory resolves a VersionProvider for a component's configured
@@ -126,16 +143,30 @@ func providerFor(factory ProviderFactory, cache map[string]providers.VersionProv
 
 func checkComponent(ctx context.Context, name string, comp config.ComponentConfig, configDir string, provider providers.VersionProvider) ComponentResult {
 	result := ComponentResult{Name: name, Locations: comp.Locations}
-	if len(comp.Targets) != 1 {
-		result.Error = fmt.Errorf("exactly one target is supported")
+	if len(comp.Targets) < 1 {
+		result.Error = fmt.Errorf("at least one target is required")
 		return result
 	}
-	target := comp.Targets[0]
-	filePath := resolveFilePath(configDir, target.FilePath)
-	current, err := config.ReadCurrentVersion(filePath, target.JsonPath)
-	if err != nil {
-		result.Error = fmt.Errorf("reading configured version: %w", err)
-		return result
+	// Every target must hold the same current value, so a bump cannot move
+	// one file past another. The first target is primary: the constraint
+	// version resolves against its file.
+	current := ""
+	primary := ""
+	first := true
+	for _, target := range comp.Targets {
+		value, err := config.ReadCurrentVersion(resolveFilePath(configDir, target.FilePath), target.JsonPath)
+		if err != nil {
+			result.Error = fmt.Errorf("reading configured version: %w", err)
+			return result
+		}
+		if first {
+			current, primary, first = value, target.FilePath, false
+			continue
+		}
+		if value != current {
+			result.Error = fmt.Errorf("targets disagree: %s has %q, %s has %q; reconcile before bumping", primary, current, target.FilePath, value)
+			return result
+		}
 	}
 	result.Current = current
 	req := providers.CheckRequest{
@@ -143,7 +174,7 @@ func checkComponent(ctx context.Context, name string, comp config.ComponentConfi
 		Locations: comp.Locations,
 	}
 	if comp.ConstraintVersionPath != "" {
-		constraint, err := config.ReadCurrentVersion(filePath, comp.ConstraintVersionPath)
+		constraint, err := config.ReadCurrentVersion(resolveFilePath(configDir, comp.Targets[0].FilePath), comp.ConstraintVersionPath)
 		if err != nil {
 			result.Error = fmt.Errorf("reading constraint version: %w", err)
 			return result
@@ -174,6 +205,7 @@ func checkComponent(ctx context.Context, name string, comp config.ComponentConfi
 		return result
 	}
 	result.Next = discovery.Next
+	result.Blocked = discovery.Blocked
 	return result
 }
 
@@ -182,7 +214,13 @@ func Update(ctx context.Context, cfg *config.Config, configDir string, factory P
 		return nil, err
 	}
 	providersByName := map[string]providers.VersionProvider{}
-	for name, component := range cfg.Components {
+	names := make([]string, 0, len(cfg.Components))
+	for name := range cfg.Components {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		component := cfg.Components[name]
 		if component.Paused || len(components) > 0 && !containsString(components, name) {
 			continue
 		}
@@ -212,10 +250,10 @@ func Update(ctx context.Context, cfg *config.Config, configDir string, factory P
 			return results, err
 		}
 		comp := cfg.Components[r.Name]
-		target := comp.Targets[0]
-		filePath := resolveFilePath(configDir, target.FilePath)
+		// The constraint re-read resolves against the first target's file,
+		// the same file discovery read it from.
 		if comp.ConstraintVersionPath != "" {
-			constraint, err := config.ReadCurrentVersion(filePath, comp.ConstraintVersionPath)
+			constraint, err := config.ReadCurrentVersion(resolveFilePath(configDir, comp.Targets[0].FilePath), comp.ConstraintVersionPath)
 			if err != nil {
 				results[i].Error = fmt.Errorf("re-reading constraint version before write: %w", err)
 				failures = append(failures, results[i].Error)
@@ -227,14 +265,56 @@ func Update(ctx context.Context, cfg *config.Config, configDir string, factory P
 				continue
 			}
 		}
-		if err := config.WriteVersion(filePath, target.JsonPath, r.Current, r.Next); err != nil {
-			results[i].Error = fmt.Errorf("updating %s in %s: %w", target.JsonPath, target.FilePath, err)
-			failures = append(failures, results[i].Error)
-		} else {
-			results[i].Updated = true
+		if err := writeTargets(configDir, comp.Targets, r.Current, r.Next); err != nil {
+			results[i].Error = err
+			failures = append(failures, err)
+			continue
 		}
+		results[i].Updated = true
 	}
 	return results, errors.Join(failures...)
+}
+
+// writeTargets moves every target or none: all edits are validated before the
+// first write, targets sharing a file compose their edits so each file is
+// written once, and a failed write restores the files already written.
+func writeTargets(configDir string, targets []config.Target, current, next string) error {
+	type edit struct {
+		path             string
+		original, edited []byte
+	}
+	var edits []*edit
+	byPath := map[string]*edit{}
+	for _, target := range targets {
+		path := config.CanonicalPath(resolveFilePath(configDir, target.FilePath))
+		e, seen := byPath[path]
+		if !seen {
+			original, err := os.ReadFile(path)
+			if err != nil {
+				return fmt.Errorf("reading %s: %w", target.FilePath, err)
+			}
+			e = &edit{path: path, original: original, edited: original}
+			byPath[path] = e
+			edits = append(edits, e)
+		}
+		edited, err := config.EditVersion(e.edited, path, target.JsonPath, current, next)
+		if err != nil {
+			return fmt.Errorf("updating %s in %s: %w", target.JsonPath, target.FilePath, err)
+		}
+		e.edited = edited
+	}
+	for i, e := range edits {
+		if err := config.WriteFile(e.path, e.edited); err != nil {
+			failures := []error{fmt.Errorf("writing %s: %w", e.path, err)}
+			for _, done := range edits[:i] {
+				if restoreErr := config.WriteFile(done.path, done.original); restoreErr != nil {
+					failures = append(failures, fmt.Errorf("%s was updated and could not be restored: %w", done.path, restoreErr))
+				}
+			}
+			return errors.Join(failures...)
+		}
+	}
+	return nil
 }
 
 func resolveFilePath(configDir, filePath string) string {
