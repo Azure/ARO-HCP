@@ -119,6 +119,205 @@ func TestCompareOperationState(t *testing.T) {
 	}
 }
 
+func TestSourceDiagnosticOrderIsWellFormed(t *testing.T) {
+	t.Parallel()
+
+	seen := make(map[string]bool, len(sourceDiagnosticOrder))
+	for i, source := range sourceDiagnosticOrder {
+		assert.NotEmpty(t, source, "sourceDiagnosticOrder[%d] is empty", i)
+		assert.False(t, seen[source], "sourceDiagnosticOrder lists %q more than once", source)
+		seen[source] = true
+	}
+}
+
+// TestSummarizeOperationStatesLeadsWithTheBlocker pins the ordering for the
+// stalled-create signature from ARO-29389. Every check reports that it is still
+// waiting, but only the Cluster Service state explains why; the rest describe
+// state that is derived from the blocked step. The blocker must lead the merged
+// message so that triage is not sent to the wrong component.
+func TestSummarizeOperationStatesLeadsWithTheBlocker(t *testing.T) {
+	t.Parallel()
+
+	// Deliberately supplied in the old alphabetical-by-message order, which is
+	// what this signature looked like in ARM before sources were ranked.
+	states := []*OperationState{
+		NewOperationState(coreapi.ProvisioningStateProvisioning, ".api.url is empty").WithSource("cosmosCluster"),
+		NewOperationState(coreapi.ProvisioningStateProvisioning, "ReadDesire has no kube content").WithSource("hypershiftHostedCluster"),
+		NewOperationState(coreapi.ProvisioningStateProvisioning, "ServingCABundle not yet populated").WithSource("servingCABundle"),
+		NewOperationState(coreapi.ProvisioningStateProvisioning, "TLS certificates not yet confirmed").WithSource("tlsCertificates"),
+		NewOperationState(coreapi.ProvisioningStateProvisioning, "cluster service is pending").WithSource("clusterServiceClusterStatus"),
+		NewOperationState(coreapi.ProvisioningStateProvisioning, "default ingress certificate not yet observed").WithSource("defaultIngressServingCertificate"),
+	}
+
+	got, err := SummarizeOperationStates(states)
+	assert.NoError(t, err)
+	assert.NotNil(t, got)
+	assert.Equal(t, coreapi.ProvisioningStateProvisioning, got.ProvisioningState)
+	assert.Equal(t,
+		"[clusterServiceClusterStatus] cluster service is pending; "+
+			"[hypershiftHostedCluster] ReadDesire has no kube content; "+
+			"[cosmosCluster] .api.url is empty; "+
+			"[servingCABundle] ServingCABundle not yet populated; "+
+			"[tlsCertificates] TLS certificates not yet confirmed; "+
+			"[defaultIngressServingCertificate] default ingress certificate not yet observed",
+		got.Message)
+}
+
+// TestSummarizeOperationStatesLeadsWithACreationPrecondition covers the case
+// where a Cluster Service creation precondition is the blocker. The create
+// controller refuses to POST until data-plane OIDC federation is ensured, so
+// Cluster Service is never called and reports that it has not been created.
+// That is a consequence of the stalled precondition, and must not outrank it.
+func TestSummarizeOperationStatesLeadsWithACreationPrecondition(t *testing.T) {
+	t.Parallel()
+
+	states := []*OperationState{
+		NewOperationState(coreapi.ProvisioningStateProvisioning, ".api.url is empty").WithSource("cosmosCluster"),
+		NewOperationState(coreapi.ProvisioningStateProvisioning, "hosted cluster state not cached yet").WithSource("hypershiftHostedCluster"),
+		NewOperationState(coreapi.ProvisioningStateProvisioning, "cluster service has not been successfully created").WithSource("clusterServiceClusterStatus"),
+		NewOperationState(coreapi.ProvisioningStateProvisioning, "data-plane OIDC federation not yet ensured for 1 operator(s): ingress (/subscriptions/x)").WithSource("dataPlaneOIDCFederation"),
+	}
+
+	got, err := SummarizeOperationStates(states)
+	assert.NoError(t, err)
+	assert.NotNil(t, got)
+	assert.Equal(t,
+		"[dataPlaneOIDCFederation] data-plane OIDC federation not yet ensured for 1 operator(s): ingress (/subscriptions/x); "+
+			"[clusterServiceClusterStatus] cluster service has not been successfully created; "+
+			"[hypershiftHostedCluster] hosted cluster state not cached yet; "+
+			"[cosmosCluster] .api.url is empty",
+		got.Message)
+}
+
+// TestSummarizeOperationStatesReportsTheBlockingSourceCloudErrorCode pins a
+// second-order effect of ranking. PickWorstCloudErrorCode breaks ties on slice
+// order, and the slice it reads is the one CompareOperationState has just
+// sorted, so when two sources report the same provisioning state with error
+// codes of equal priority the reported code follows source rank rather than
+// the alphabetical message order it used to follow. The code is customer-facing
+// and is emitted as telemetry, so it is pinned here rather than left incidental
+// to the sort.
+func TestSummarizeOperationStatesReportsTheBlockingSourceCloudErrorCode(t *testing.T) {
+	t.Parallel()
+
+	// Both codes carry the Invalid* priority, so cloudErrorCodePriority cannot
+	// separate them and source rank decides. The messages are chosen so that the
+	// previous alphabetical tie-break would have selected the other source.
+	states := []*OperationState{
+		NewFailedOperationState(coreapi.CloudErrorCodeInvalidParameter, "aaa cluster service rejected the request", nil).WithSource("clusterServiceClusterStatus"),
+		NewFailedOperationState(coreapi.CloudErrorCodeInvalidRequestContent, "zzz requested version is not resolvable", nil).WithSource("controlPlaneDesiredVersionResolution"),
+	}
+
+	got, err := SummarizeOperationStates(states)
+	assert.NoError(t, err)
+	assert.NotNil(t, got)
+	assert.Equal(t, coreapi.ProvisioningStateFailed, got.ProvisioningState)
+	assert.Equal(t, coreapi.CloudErrorCodeInvalidRequestContent, got.CloudErrorCode)
+	assert.Equal(t,
+		"[controlPlaneDesiredVersionResolution] zzz requested version is not resolvable; "+
+			"[clusterServiceClusterStatus] aaa cluster service rejected the request",
+		got.Message)
+}
+
+// TestSummarizeOperationStatesKeepsCloudErrorCodePriorityOverRank is the
+// counterpart: rank only decides ties. A lower-ranked source still wins the
+// code when its code has the higher priority.
+func TestSummarizeOperationStatesKeepsCloudErrorCodePriorityOverRank(t *testing.T) {
+	t.Parallel()
+
+	states := []*OperationState{
+		NewFailedOperationState(coreapi.CloudErrorCodeInternalServerError, "validation could not be completed", nil).WithSource("clusterValidation"),
+		NewFailedOperationState(coreapi.CloudErrorCodeInvalidParameter, "api.url is not a valid URL", nil).WithSource("cosmosCluster"),
+	}
+
+	got, err := SummarizeOperationStates(states)
+	assert.NoError(t, err)
+	assert.NotNil(t, got)
+	// clusterValidation leads the message as the higher-ranked source...
+	assert.Equal(t,
+		"[clusterValidation] validation could not be completed; "+
+			"[cosmosCluster] api.url is not a valid URL",
+		got.Message)
+	// ...but the Invalid* code from the lower-ranked source still wins.
+	assert.Equal(t, coreapi.CloudErrorCodeInvalidParameter, got.CloudErrorCode)
+}
+
+func TestCompareOperationStateDiagnosticRank(t *testing.T) {
+	t.Parallel()
+
+	provisioning := func(source, message string) *OperationState {
+		return NewOperationState(coreapi.ProvisioningStateProvisioning, message).WithSource(source)
+	}
+
+	tests := []struct {
+		name     string
+		lhs      *OperationState
+		rhs      *OperationState
+		expected int
+	}{
+		{
+			name:     "a more diagnostic source sorts first despite a later message",
+			lhs:      provisioning("clusterServiceClusterStatus", "zzz"),
+			rhs:      provisioning("cosmosCluster", "aaa"),
+			expected: -1,
+		},
+		{
+			name:     "an admission gate outranks the provisioning systems",
+			lhs:      provisioning("clusterValidation", "zzz"),
+			rhs:      provisioning("clusterServiceClusterStatus", "aaa"),
+			expected: -1,
+		},
+		{
+			// The create controller will not call Cluster Service until OIDC
+			// federation is ensured, so CS reporting "not created" is downstream.
+			name:     "a Cluster Service creation precondition outranks Cluster Service itself",
+			lhs:      provisioning("dataPlaneOIDCFederation", "zzz"),
+			rhs:      provisioning("clusterServiceClusterStatus", "aaa"),
+			expected: -1,
+		},
+		{
+			// roleAssignments is not a creation precondition; the mock-FPA
+			// precondition is a different concern with no status source.
+			name:     "cluster role assignments stay below the provisioning systems",
+			lhs:      provisioning("roleAssignments", "aaa"),
+			rhs:      provisioning("clusterServiceClusterStatus", "zzz"),
+			expected: 1,
+		},
+		{
+			name:     "Cluster Service is reported before HyperShift",
+			lhs:      provisioning("clusterServiceClusterStatus", "zzz"),
+			rhs:      provisioning("hypershiftHostedCluster", "aaa"),
+			expected: -1,
+		},
+		{
+			name:     "an unranked source sorts after every ranked source",
+			lhs:      provisioning("somethingNewAndUnranked", "aaa"),
+			rhs:      provisioning("defaultIngressServingCertificate", "zzz"),
+			expected: 1,
+		},
+		{
+			name:     "equally ranked sources fall back to message order",
+			lhs:      provisioning("alsoUnranked", "aaa"),
+			rhs:      provisioning("stillUnranked", "zzz"),
+			expected: -1,
+		},
+		{
+			name:     "rank never overrides provisioning state priority",
+			lhs:      NewOperationState(coreapi.ProvisioningStateFailed, "zzz").WithSource("defaultIngressServingCertificate"),
+			rhs:      provisioning("clusterValidation", "aaa"),
+			expected: -1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.expected, CompareOperationState(tt.lhs, tt.rhs))
+			assert.Equal(t, -tt.expected, CompareOperationState(tt.rhs, tt.lhs), "comparison is not antisymmetric")
+		})
+	}
+}
+
 func TestDeadlineExceededMessage(t *testing.T) {
 	t.Parallel()
 
