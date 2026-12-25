@@ -75,6 +75,8 @@ type ClusterParams20240610 struct {
 	AuthorizedCIDRs               []*string
 	Autoscaling                   *hcpsdk20240610preview.ClusterAutoscalingProfile
 	Tags                          map[string]*string
+	// AssignDataPlaneCustomerScopedRoles also grants the data-plane identities their roles on the customer resources.
+	AssignDataPlaneCustomerScopedRoles bool
 }
 
 type NodePoolParams20240610 struct {
@@ -330,10 +332,11 @@ func (tc *perItOrDescribeTestContext) CreateClusterCustomerResources20240610(ctx
 		WithDeploymentName(managedIdentitiesDeploymentName),
 		WithClusterResourceGroup(*resourceGroup.Name),
 		WithParameters(map[string]interface{}{
-			"nsgName":      clusterParams.NsgName,
-			"vnetName":     clusterParams.VnetName,
-			"subnetName":   clusterParams.SubnetName,
-			"keyVaultName": clusterParams.KeyVaultName,
+			"nsgName":                            clusterParams.NsgName,
+			"vnetName":                           clusterParams.VnetName,
+			"subnetName":                         clusterParams.SubnetName,
+			"keyVaultName":                       clusterParams.KeyVaultName,
+			"assignDataPlaneCustomerScopedRoles": clusterParams.AssignDataPlaneCustomerScopedRoles,
 		}),
 	)
 
