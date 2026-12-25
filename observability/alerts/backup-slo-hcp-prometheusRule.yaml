@@ -47,10 +47,10 @@ spec:
   # Reintroduce tiers only if a practical need for escalation emerges.
   #
   # DELETION GATING
-  #   Every backup alert except userJourneyBackupTraffic carries a hcp cluster
-  #   deletion gate (hostedClusterAPI_deletion_timestamp_seconds == 0). This
-  #   prevents unnecessary alerts for clusters that are deleted or marked for
-  #   deletion.
+  #   Schedule-scoped backup alerts carry a hcp cluster deletion gate
+  #   (hostedClusterAPI_deletion_timestamp_seconds == 0). Traffic instead
+  #   requires at least one live, non-deleting HostedCluster on the management
+  #   cluster; its historical attempt rates remain fleet-wide.
   #   Note: an hcp cluster that is neither deleted nor marked for deletion
   #   has a deletion timestamp of 0. Once scheduled for deletion it is set to >0
   #   and once deletion is finished the deletion timestamp is no longer emitted.
@@ -524,6 +524,12 @@ spec:
               )
             )
           )[1d:1m]
+        ) > 0
+        and on (cluster)
+        count by (cluster) (
+          max by (cluster, namespace) (
+            hostedClusterAPI_deletion_timestamp_seconds == 0
+          )
         ) > 0
       for: 1h
       labels:
