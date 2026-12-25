@@ -4,6 +4,10 @@ clouds:
       int:
         # this is the MSFT INT environment
         defaults:
+          maestro:
+            mqttStackDeletion:
+              dataConnectionStackName: "ze6xl4jm6nk7ze2hga7cgmggx5ilq2krx7hccylvsmtsy-default-{{ .ctx.regionShort }}"
+              diagnosticsStackName: "gwarymp7dlqimydwp237e6mu46drim7rzmmwib2sabwes-default-{{ .ctx.regionShort }}"
           # E2E
           e2e:
             regionTest:
@@ -78,6 +82,10 @@ clouds:
               # the uksouth hcp-stg-uk-* cluster.
               kustoName: "hcp-{{ .ctx.environment }}-us-1"
         defaults:
+          maestro:
+            mqttStackDeletion:
+              dataConnectionStackName: "lyucfcm4nys7iwitwygxk47fnl77zh2eqda34372cfnzw-default-{{ .ctx.regionShort }}"
+              diagnosticsStackName: "rz3kjdux2jy2wsbch5xncznpctpjs2qia2buhzzko7gia-default-{{ .ctx.regionShort }}"
           # Carry the environment in the subscription display names for stage, so the
           # stg subscriptions are distinguishable from the identically-named prod ones.
           # The base config.yaml default omits the environment, so prod is unchanged;
@@ -113,6 +121,10 @@ clouds:
       prod:
         # this is the MSFT PRODUCTION environment
         defaults:
+          maestro:
+            mqttStackDeletion:
+              dataConnectionStackName: "xnndsnwex2ouyonqkh7eahtehxbu7axsawsey6fom46xw-default-{{ .ctx.regionShort }}"
+              diagnosticsStackName: "ju5dhxniw4t5bvznzd424eyupia2y5dwgzkb4mo3xgra6-default-{{ .ctx.regionShort }}"
           # E2E
           e2e:
             regionTest:

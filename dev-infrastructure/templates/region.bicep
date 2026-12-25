@@ -1,18 +1,6 @@
 @description('Azure Region Location')
 param location string = resourceGroup().location
 
-@description('The name of the eventgrid namespace for Maestro.')
-param maestroEventGridNamespacesName string
-
-@description('The maximum client sessions per authentication name for the EventGrid MQTT broker')
-param maestroEventGridMaxClientSessionsPerAuthName int
-
-@description('Allow/deny public network access to the Maestro EventGrid Namespace')
-param maestroEventGridPrivate bool
-
-@description('The certificate issuer for the EventGrid Namespace')
-param maestroCertificateIssuer string
-
 @description('''
   This is the global parent DNS zone for ARO HCP customer cluster DNS.
   It is prefixed with regionalDNSSubdomain to form the actual regional DNS zone name
@@ -114,21 +102,6 @@ module regionalSvcZoneDelegation '../modules/dns/zone-delegation.bicep' = {
     childZoneName: regionalDNSSubdomain
     childZoneNameservers: regionalSvcZone.properties.nameServers
     parentZoneName: svcParentZoneRef.name
-  }
-}
-
-//
-// M A E S T R O
-//
-
-module maestroInfra '../modules/maestro/maestro-infra.bicep' = {
-  name: 'maestro-infra-deployment'
-  params: {
-    eventGridNamespaceName: maestroEventGridNamespacesName
-    location: location
-    maxClientSessionsPerAuthName: maestroEventGridMaxClientSessionsPerAuthName
-    publicNetworkAccess: maestroEventGridPrivate ? 'Disabled' : 'Enabled'
-    certificateIssuer: maestroCertificateIssuer
   }
 }
 

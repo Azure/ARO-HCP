@@ -4,7 +4,6 @@
 # * AKS MGMT cluster
 # * MSI, CX and MGMT Key Vaults with OneCert registration
 # * metrics collection
-# * MI, certificate and RBAC for Maestro
 #
 $schema: "pipeline.schema.v1"
 serviceGroup: Microsoft.Azure.ARO.HCP.Management.Infra
@@ -501,7 +500,7 @@ resourceGroups:
       durationBetweenRetries: 2m
   # Everything that needs the ManagedCluster to already exist: ACR pull roles,
   # workload-identity federated credentials, KeyVault/Geneva access, metrics,
-  # Maestro, kube-applier, HCP backups, diagnostic settings.
+  # kube-applier, HCP backups, diagnostic settings.
   - name: cluster
     action: ARMStack
     template: templates/mgmt-cluster.bicep
@@ -549,11 +548,6 @@ resourceGroups:
         resourceGroup: regional
         step: output
         name: hcpAzureMonitoringWorkspaceId
-    - name: maestroEventGridNamespaceId
-      input:
-        resourceGroup: regional
-        step: output
-        name: maestroEventGridNamespaceId
     - name: rpCosmosDbAccountId
       input:
         resourceGroup: regional

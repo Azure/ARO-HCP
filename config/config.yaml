@@ -1126,6 +1126,7 @@ defaults:
       buildId: 0
   # Maestro
   maestro:
+    mqttStackDeletion: {}
     server:
       mqttClientName: 'maestro-server-{{ .ctx.regionShort }}'
       loglevel: 2

@@ -5,7 +5,6 @@
 # * SVC Key Vault with OneCert registration
 # * MIs, CosmosDB containers and RBAC for the RP
 # * MIs, Postgres DB, OIDC storage and RBAC for Cluster Service
-# * MIs, Postgres DB and RBAC for the Maestro Server
 # * MIs and RBAC for ACRPull
 # * metrics collection
 # Managed Processes:

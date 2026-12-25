@@ -635,6 +635,7 @@ maestro:
     maxClientSessionsPerAuthName: 6
     name: arohcp-perf-maestro-usw3ptest
     private: false
+  mqttStackDeletion: {}
   postgres:
     backupRetentionDays: 7
     containerizedDb:
