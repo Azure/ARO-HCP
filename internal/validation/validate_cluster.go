@@ -825,7 +825,21 @@ func validateCustomerPlatformProfile(ctx context.Context, op operation.Operation
 	//OutboundType            OutboundType                   `json:"outboundType,omitempty"`
 	errs = append(errs, validate.RequiredValue(ctx, op, fldPath.Child("outboundType"), &newObj.OutboundType, safe.Field(oldObj, toPlatformOutboundType))...)
 	errs = append(errs, immutableByCompare(ctx, op, fldPath.Child("outboundType"), &newObj.OutboundType, safe.Field(oldObj, toPlatformOutboundType))...)
-	errs = append(errs, validate.Enum(ctx, op, fldPath.Child("outboundType"), &newObj.OutboundType, nil, metadataapi.ValidOutboundTypes, nil)...)
+	// UserDefinedRouting is not declared in any API version's OutboundType enum
+	// yet, so requesting it needs both the ExperimentalReleaseFeatures AFEC and
+	// an API version that owns the feature. A stored value is always accepted:
+	// outboundType is immutable, so every UPDATE re-sends it -- including from
+	// an older API version, and after the AFEC is withdrawn -- and neither gate
+	// may strand a cluster on a field it cannot change. When the feature ships,
+	// drop the AFEC term and fold the value into ValidOutboundTypes.
+	validOutboundTypes := metadataapi.ValidOutboundTypes
+	afecRegistered, _ := op.HasOption(metadataapi.FeatureExperimentalReleaseFeatures)
+	versionOwnsFeature := metadataapi.APIVersionFromOptions(op.Options).GE(metadataapi.APIVersionV20270201)
+	storedUserDefinedRouting := oldObj != nil && oldObj.OutboundType == metadataapi.OutboundTypeUserDefinedRouting
+	if (afecRegistered && versionOwnsFeature) || storedUserDefinedRouting {
+		validOutboundTypes = metadataapi.ValidOutboundTypesWithExperimentalFlag
+	}
+	errs = append(errs, validate.Enum(ctx, op, fldPath.Child("outboundType"), &newObj.OutboundType, nil, validOutboundTypes, nil)...)
 
 	//NetworkSecurityGroupID  string                         `json:"networkSecurityGroupId,omitempty"`
 	errs = append(errs, validate.RequiredPointer(ctx, op, fldPath.Child("networkSecurityGroupId"), newObj.NetworkSecurityGroupID, safe.Field(oldObj, toPlatformNetworkSecurityGroupID))...)
