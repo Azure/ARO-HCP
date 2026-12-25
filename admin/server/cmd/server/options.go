@@ -43,6 +43,7 @@ import (
 	sdk "github.com/openshift-online/ocm-sdk-go"
 
 	"github.com/Azure/ARO-HCP/admin/server/server"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/azureresourcescosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/billingcosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/corecosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosclient"
@@ -186,6 +187,7 @@ type completedOptions struct {
 	ResourcesDBClient       corecosmosstorage.ResourcesDBClient
 	BillingDBClient         billingcosmosstorage.BillingDBClient
 	FleetDBClient           fleetcosmosstorage.FleetDBClient
+	AzureResourcesDBClient  azureresourcescosmosstorage.AzureResourcesDBClient
 	ClusterServiceClient    ocm.ClusterServiceClientSpec
 	KustoClient             *kusto.Client
 	FpaCredentialRetriever  fpa.FirstPartyApplicationTokenCredentialRetriever
@@ -301,6 +303,10 @@ func (o *ValidatedOptions) Complete(ctx context.Context) (*Options, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create the fleet database client: %w", err)
 	}
+	azureResourcesDBClient, err := azureresourcescosmosstorage.NewAzureResourcesDBClient(o.CosmosURL, o.CosmosName, storageOptions, bucket)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create the azure resources database client: %w", err)
+	}
 
 	// Create Kusto client
 	var kustoClient *kusto.Client
@@ -398,6 +404,7 @@ func (o *ValidatedOptions) Complete(ctx context.Context) (*Options, error) {
 			ResourcesDBClient:       resourcesDBClient,
 			BillingDBClient:         billingDBClient,
 			FleetDBClient:           fleetDBClient,
+			AzureResourcesDBClient:  azureResourcesDBClient,
 			ClusterServiceClient:    csClient,
 			KustoClient:             kustoClient,
 			FpaCredentialRetriever:  fpaCredentialRetriever,
@@ -458,6 +465,7 @@ func (opts *Options) Run(ctx context.Context) error {
 		opts.ResourcesDBClient,
 		opts.BillingDBClient,
 		opts.FleetDBClient,
+		opts.AzureResourcesDBClient,
 		opts.ClusterServiceClient,
 		opts.KustoClient,
 		opts.FpaCredentialRetriever,
