@@ -1,0 +1,2441 @@
+rule_files:
+- HCPkasRecord-prometheusRule-kms-envelope.yaml
+- HCPkms-prometheusRule.yaml
+group_eval_order:
+- hcp-kas-kms-envelope-recording-rules
+- hcp-kms-envelope-encryption-alerts
+evaluation_interval: 1m
+tests:
+# Tests for HCPKMSConfigurationInvalid and HCPKMSRuntimeFailure.
+#
+# Two kinds of groups:
+# - Most groups inject the kube-apiserver KMS recordings (kas:kms_*) directly so
+#   ratio, call-floor and age boundaries are exact. They contain no raw
+#   apiserver_envelope_encryption_* series, so the recording rules loaded above
+#   emit nothing for them and cannot overwrite the injected series.
+# - The end-to-end groups at the end feed raw kube-apiserver and
+#   kube-state-metrics series, including HA replica copies, through
+#   HCPkasRecord-prometheusRule-kms-envelope.yaml to check the label contract
+#   between the recordings and the HostedCluster inventory.
+#
+# Unless stated otherwise HostedClusters are inventoried from 0m, so the offset 15m
+# provisioning gate is open from 15m, and failures start at 20m. Pending state is
+# checked through the ALERTS series: every promql_expr_test lists all active
+# alerts, so an unexpected or duplicate alert fails the test. alert_rule_test
+# lists only firing alerts.
+
+# HCPKMSConfigurationInvalid on a new HostedCluster. The inventory starts at 0m, so
+# the offset 15m gate opens at 15m. ValidAzureKMSConfig is False from creation
+# and turns True at 40m. Healthy runtime signals are present: the
+# configuration warning needs no runtime corroboration and the runtime alert stays
+# silent.
+- name: 'configuration: False from creation pends at 15m, fires at 30m and resolves on True'
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="False"}'
+    values: '1x39 0x20'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="True"}'
+    values: '0x39 1x20'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="Unknown"}'
+    values: '0x60'
+  # Healthy runtime: 1 Status call/s, no errors, fresh Status responses.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x60'
+  - series: 'kas:kms_status_check_age:max{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+    values: '30x60'
+  promql_expr_test:
+  # Gate closed: no inventory sample exists 15m earlier.
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 14m
+    exp_samples: []
+  # Gate opens: pending starts.
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 15m
+    exp_samples:
+    - labels: '{alertname="HCPKMSConfigurationInvalid", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+  # Last pending minute.
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 29m
+    exp_samples:
+    - labels: '{alertname="HCPKMSConfigurationInvalid", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 30m
+    exp_samples:
+    - labels: '{alertname="HCPKMSConfigurationInvalid", alertstate="firing", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 40m
+    exp_samples: []
+  alert_rule_test:
+  - eval_time: 29m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts: []
+  # Exactly 15m after pending started.
+  - eval_time: 30m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts:
+    - exp_labels:
+        severity: "4"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "HostedCluster reports an invalid Azure KMS configuration"
+        description: |
+          Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsconfigurationinvalid
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+  - eval_time: 30m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  - eval_time: 39m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts:
+    - exp_labels:
+        severity: "4"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "HostedCluster reports an invalid Azure KMS configuration"
+        description: |
+          Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsconfigurationinvalid
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+  # Condition True: resolved at the first evaluation.
+  - eval_time: 40m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts: []
+# Only status="False" == 1 counts. HostedCluster A reports Unknown, B reports True,
+# C has no ValidAzureKMSConfig condition series at all, and D only has a
+# status="True" series at 0 (no False or Unknown series). Inferring False from
+# True == 0 would wrongly fire for D and for Unknown.
+- name: 'configuration: Unknown, True, missing condition and True == 0 never fire'
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33", name="cluster-c", _id="cc33cc33", resource_id="/subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c", prometheus_replica="r0"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-dd44dd44", name="cluster-d", _id="dd44dd44", resource_id="/subscriptions/sub-d/resourceGroups/rg-d/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-d", prometheus_replica="r0"}'
+    values: '0x60'
+  # A: Unknown.
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="False"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="True"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="Unknown"}'
+    values: '1x60'
+  # B: True.
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0", status="False"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0", status="True"}'
+    values: '1x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0", status="Unknown"}'
+    values: '0x60'
+  # D: only status="True" at 0; C has no condition series.
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-dd44dd44", name="cluster-d", _id="dd44dd44", resource_id="/subscriptions/sub-d/resourceGroups/rg-d/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-d", prometheus_replica="r0", status="True"}'
+    values: '0x60'
+  promql_expr_test:
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 60m
+    exp_samples: []
+  alert_rule_test:
+  - eval_time: 30m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts: []
+  - eval_time: 45m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts: []
+  - eval_time: 60m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts: []
+# The selector is status=~"(?i)false". A reports "false" and B reports "FALSE".
+# Neither HostedCluster has any kube-apiserver KMS series, so the warning fires
+# without runtime corroboration. Each HostedCluster gets its own alert.
+- name: 'configuration: status values match case-insensitively and need no runtime series'
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0"}'
+    values: '0x60'
+  # A: lower-case False.
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="false"}'
+    values: '1x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="True"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="Unknown"}'
+    values: '0x60'
+  # B: upper-case False.
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0", status="FALSE"}'
+    values: '1x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0", status="True"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0", status="Unknown"}'
+    values: '0x60'
+  alert_rule_test:
+  - eval_time: 29m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts: []
+  - eval_time: 30m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts:
+    - exp_labels:
+        severity: "4"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "HostedCluster reports an invalid Azure KMS configuration"
+        description: |
+          Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsconfigurationinvalid
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+    - exp_labels:
+        severity: "4"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-bb22bb22
+        name: cluster-b
+        _id: bb22bb22
+        resource_id: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+        hcp_namespace: ocm-arohcpint-bb22bb22-cluster-b
+      exp_annotations:
+        summary: "HostedCluster reports an invalid Azure KMS configuration"
+        description: |
+          Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+          Resource ID: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-bb22bb22/cluster-b
+          Control Plane Namespace: ocm-arohcpint-bb22bb22-cluster-b
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsconfigurationinvalid
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-bb22bb22-cluster-b"
+  - eval_time: 30m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+# Both HostedClusters exist since 0m, so the gate is open from 15m. A is False for
+# 14 evaluations (20m-33m) and turns True at 34m: pending only. B is False from
+# 20m to 40m: pending 20m-34m, firing at 35m, and resolved at 41m when the
+# condition turns Unknown.
+- name: 'configuration: 14 minutes of False never fires; a full 15m hold fires and Unknown resolves it'
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x61'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0"}'
+    values: '0x61'
+  # A: False 20m-33m.
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="False"}'
+    values: '0x19 1x13 0x27'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="True"}'
+    values: '1x19 0x13 1x27'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="Unknown"}'
+    values: '0x61'
+  # B: False 20m-40m, Unknown from 41m.
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0", status="False"}'
+    values: '0x19 1x20 0x20'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0", status="True"}'
+    values: '1x19 0x41'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0", status="Unknown"}'
+    values: '0x40 1x20'
+  promql_expr_test:
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 20m
+    exp_samples:
+    - labels: '{alertname="HCPKMSConfigurationInvalid", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+    - labels: '{alertname="HCPKMSConfigurationInvalid", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+      value: 1
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 33m
+    exp_samples:
+    - labels: '{alertname="HCPKMSConfigurationInvalid", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+    - labels: '{alertname="HCPKMSConfigurationInvalid", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+      value: 1
+  # A turned True: its pending alert is gone; B pends on.
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 34m
+    exp_samples:
+    - labels: '{alertname="HCPKMSConfigurationInvalid", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+      value: 1
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 41m
+    exp_samples: []
+  alert_rule_test:
+  - eval_time: 34m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts: []
+  - eval_time: 35m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts:
+    - exp_labels:
+        severity: "4"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-bb22bb22
+        name: cluster-b
+        _id: bb22bb22
+        resource_id: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+        hcp_namespace: ocm-arohcpint-bb22bb22-cluster-b
+      exp_annotations:
+        summary: "HostedCluster reports an invalid Azure KMS configuration"
+        description: |
+          Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+          Resource ID: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-bb22bb22/cluster-b
+          Control Plane Namespace: ocm-arohcpint-bb22bb22-cluster-b
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsconfigurationinvalid
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-bb22bb22-cluster-b"
+  - eval_time: 40m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts:
+    - exp_labels:
+        severity: "4"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-bb22bb22
+        name: cluster-b
+        _id: bb22bb22
+        resource_id: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+        hcp_namespace: ocm-arohcpint-bb22bb22-cluster-b
+      exp_annotations:
+        summary: "HostedCluster reports an invalid Azure KMS configuration"
+        description: |
+          Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+          Resource ID: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-bb22bb22/cluster-b
+          Control Plane Namespace: ocm-arohcpint-bb22bb22-cluster-b
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsconfigurationinvalid
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-bb22bb22-cluster-b"
+  # Unknown is not False: resolved.
+  - eval_time: 41m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts: []
+  - eval_time: 50m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts: []
+# Established HostedClusters (inventory since 0m). A has a Status error ratio of
+# exactly 0.05 (0.5 of 10 calls/s): not above the threshold, never fires. B rises
+# to 0.051 at 20m: pending 20m-24m, firing at 25m.
+- name: 'runtime: error ratio must be strictly above 0.05'
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0"}'
+    values: '0x60'
+  # A: ratio exactly 0.05.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '10x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '0.5x60'
+  # B: ratio 0.051 from 20m.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x19 0.051x40'
+  promql_expr_test:
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 19m
+    exp_samples: []
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 20m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+      value: 1
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 24m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+      value: 1
+  alert_rule_test:
+  - eval_time: 24m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-bb22bb22
+        name: cluster-b
+        _id: bb22bb22
+        resource_id: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+        hcp_namespace: ocm-arohcpint-bb22bb22-cluster-b
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-bb22bb22/cluster-b
+          Control Plane Namespace: ocm-arohcpint-bb22bb22-cluster-b
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-bb22bb22-cluster-b"
+  - eval_time: 60m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-bb22bb22
+        name: cluster-b
+        _id: bb22bb22
+        resource_id: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+        hcp_namespace: ocm-arohcpint-bb22bb22-cluster-b
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-bb22bb22/cluster-b
+          Control Plane Namespace: ocm-arohcpint-bb22bb22-cluster-b
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-bb22bb22-cluster-b"
+# From 20m every call of A and B fails (ratio 1). A makes 0.03333333333333333
+# calls/s, which is exactly 10 calls in 300s: the floor is met and the alert fires
+# at 25m. B makes 0.0333 calls/s (9.99 calls in 300s): below the floor, never
+# fires. C makes 0.04 Decrypt calls/s (12 per 5m) and 0.01 of them fail (3 per
+# 5m, 25%): the floor counts all calls, not only failed ones, so C fires at 25m.
+- name: 'runtime: the call floor is inclusive at 10 calls per 5 minutes'
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33", name="cluster-c", _id="cc33cc33", resource_id="/subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c", prometheus_replica="r0"}'
+    values: '0x60'
+  # A: exactly 10 calls per 5m, all failing from 20m.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '0.03333333333333333x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x19 0.03333333333333333x40'
+  # B: 9.99 calls per 5m, all failing from 20m.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", method_name="/v2.KeyManagementService/Status"}'
+    values: '0.0333x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x19 0.0333x40'
+  # C: 12 Decrypt calls per 5m, 3 of them failing from 20m.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33-cluster-c", method_name="/v2.KeyManagementService/Decrypt"}'
+    values: '0.04x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33-cluster-c", method_name="/v2.KeyManagementService/Decrypt"}'
+    values: '0x19 0.01x40'
+  promql_expr_test:
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 20m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-cc33cc33-cluster-c"}'
+      value: 1
+  alert_rule_test:
+  - eval_time: 24m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-cc33cc33
+        name: cluster-c
+        _id: cc33cc33
+        resource_id: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+        hcp_namespace: ocm-arohcpint-cc33cc33-cluster-c
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-cc33cc33/cluster-c
+          Control Plane Namespace: ocm-arohcpint-cc33cc33-cluster-c
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-cc33cc33-cluster-c"
+  - eval_time: 60m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-cc33cc33
+        name: cluster-c
+        _id: cc33cc33
+        resource_id: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+        hcp_namespace: ocm-arohcpint-cc33cc33-cluster-c
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-cc33cc33/cluster-c
+          Control Plane Namespace: ocm-arohcpint-cc33cc33-cluster-c
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-cc33cc33-cluster-c"
+# Status makes 1 successful call/s. From 20m Decrypt makes 0.1 calls/s (30 per 5m)
+# and half of them fail. Summed over both methods the ratio is 0.05/1.1 = 4.5%,
+# below 5%, but Decrypt alone is at 50% above its floor, so the alert fires.
+- name: 'runtime: busy successful Status calls cannot mask a failing Decrypt'
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x60'
+  # Status: busy and healthy.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x60'
+  # Decrypt: 50% errors from 20m.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Decrypt"}'
+    values: '0.1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Decrypt"}'
+    values: '0x19 0.05x40'
+  promql_expr_test:
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 20m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+  alert_rule_test:
+  - eval_time: 24m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+# Status is healthy. Encrypt is idle (0 calls, 0/0 is NaN), which is normal with
+# KMSv2. Decrypt makes 3 calls per 5m and all fail: 100% errors but below the
+# 10-call floor.
+- name: 'runtime: idle and sparse methods never fire'
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x60'
+  # Status: healthy.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x60'
+  # Encrypt: idle.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Encrypt"}'
+    values: '0x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Encrypt"}'
+    values: '0x60'
+  # Decrypt: 3 calls per 5m, all failing.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Decrypt"}'
+    values: '0.01x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Decrypt"}'
+    values: '0.01x60'
+  promql_expr_test:
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 60m
+    exp_samples: []
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  - eval_time: 40m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  - eval_time: 60m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+# All HostedClusters have healthy operation rates. From 20m the worst-replica
+# Status age of A is exactly 180s (not above), B is 181s (fires at 25m). C has no
+# age series at all (no valid Status response recorded yet), and D has no
+# kube-apiserver KMS series of any kind: missing data is inconclusive.
+- name: 'runtime: Status age must exceed 180s; a missing age series alone does not fire'
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33", name="cluster-c", _id="cc33cc33", resource_id="/subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c", prometheus_replica="r0"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-dd44dd44", name="cluster-d", _id="dd44dd44", resource_id="/subscriptions/sub-d/resourceGroups/rg-d/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-d", prometheus_replica="r0"}'
+    values: '0x60'
+  # cluster-a: healthy Status calls.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x60'
+  # cluster-b: healthy Status calls.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x60'
+  # cluster-c: healthy Status calls.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33-cluster-c", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33-cluster-c", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x60'
+  # A: age exactly 180s from 20m.
+  - series: 'kas:kms_status_check_age:max{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+    values: '30x19 180x40'
+  # B: age 181s from 20m.
+  - series: 'kas:kms_status_check_age:max{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+    values: '30x19 181x40'
+  promql_expr_test:
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 20m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+      value: 1
+  alert_rule_test:
+  - eval_time: 24m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-bb22bb22
+        name: cluster-b
+        _id: bb22bb22
+        resource_id: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+        hcp_namespace: ocm-arohcpint-bb22bb22-cluster-b
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-bb22bb22/cluster-b
+          Control Plane Namespace: ocm-arohcpint-bb22bb22-cluster-b
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-bb22bb22-cluster-b"
+  - eval_time: 60m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-bb22bb22
+        name: cluster-b
+        _id: bb22bb22
+        resource_id: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+        hcp_namespace: ocm-arohcpint-bb22bb22-cluster-b
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-bb22bb22/cluster-b
+          Control Plane Namespace: ocm-arohcpint-bb22bb22-cluster-b
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-bb22bb22-cluster-b"
+# A: errors 20m-22m, then stale Status 23m-27m with no healthy evaluation in
+# between. One hold covers both branches: pending from 20m, firing at 25m on the
+# age evidence alone, resolved at 28m.
+# B: errors 20m-22m, healthy at 23m, stale Status 24m-30m. The healthy minute
+# resets the hold: pending again from 24m, firing at 29m, resolved at 31m.
+# C: both branches true at once (20m-40m) still give exactly one alert.
+- name: 'runtime: switching evidence without a healthy minute keeps the hold; a healthy minute resets it'
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x60'
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0"}'
+    values: '0x60'
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33", name="cluster-c", _id="cc33cc33", resource_id="/subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c", prometheus_replica="r0"}'
+    values: '0x60'
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33-cluster-c", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  # A: all Status calls fail 20m-22m.
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x19 1x2 0x37'
+  # A: Status age 200s 23m-27m.
+  - series: 'kas:kms_status_check_age:max{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+    values: '30x22 200x4 30x32'
+  # B: all Status calls fail 20m-22m.
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x19 1x2 0x37'
+  # B: healthy at 23m, Status age 200s 24m-30m.
+  - series: 'kas:kms_status_check_age:max{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+    values: '30x23 200x6 30x29'
+  # C: errors and stale Status together 20m-40m.
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33-cluster-c", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x19 1x20 0x19'
+  - series: 'kas:kms_status_check_age:max{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33-cluster-c"}'
+    values: '30x19 200x20 30x19'
+  promql_expr_test:
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 22m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+      value: 1
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-cc33cc33-cluster-c"}'
+      value: 1
+  # B is healthy at 23m: its pending alert is dropped.
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 23m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-cc33cc33-cluster-c"}'
+      value: 1
+  # B pends again from 24m.
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 24m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+      value: 1
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-cc33cc33-cluster-c"}'
+      value: 1
+  alert_rule_test:
+  - eval_time: 24m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  # A fires on age evidence that started at 23m: the hold was not reset.
+  - eval_time: 25m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-cc33cc33
+        name: cluster-c
+        _id: cc33cc33
+        resource_id: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+        hcp_namespace: ocm-arohcpint-cc33cc33-cluster-c
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-cc33cc33/cluster-c
+          Control Plane Namespace: ocm-arohcpint-cc33cc33-cluster-c
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-cc33cc33-cluster-c"
+  - eval_time: 27m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-cc33cc33
+        name: cluster-c
+        _id: cc33cc33
+        resource_id: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+        hcp_namespace: ocm-arohcpint-cc33cc33-cluster-c
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-cc33cc33/cluster-c
+          Control Plane Namespace: ocm-arohcpint-cc33cc33-cluster-c
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-cc33cc33-cluster-c"
+  # A healthy at 28m: resolved.
+  - eval_time: 28m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-cc33cc33
+        name: cluster-c
+        _id: cc33cc33
+        resource_id: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+        hcp_namespace: ocm-arohcpint-cc33cc33-cluster-c
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-cc33cc33/cluster-c
+          Control Plane Namespace: ocm-arohcpint-cc33cc33-cluster-c
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-cc33cc33-cluster-c"
+  - eval_time: 29m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-bb22bb22
+        name: cluster-b
+        _id: bb22bb22
+        resource_id: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+        hcp_namespace: ocm-arohcpint-bb22bb22-cluster-b
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-bb22bb22/cluster-b
+          Control Plane Namespace: ocm-arohcpint-bb22bb22-cluster-b
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-bb22bb22-cluster-b"
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-cc33cc33
+        name: cluster-c
+        _id: cc33cc33
+        resource_id: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+        hcp_namespace: ocm-arohcpint-cc33cc33-cluster-c
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-cc33cc33/cluster-c
+          Control Plane Namespace: ocm-arohcpint-cc33cc33-cluster-c
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-cc33cc33-cluster-c"
+  - eval_time: 30m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-bb22bb22
+        name: cluster-b
+        _id: bb22bb22
+        resource_id: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+        hcp_namespace: ocm-arohcpint-bb22bb22-cluster-b
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-bb22bb22/cluster-b
+          Control Plane Namespace: ocm-arohcpint-bb22bb22-cluster-b
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-bb22bb22-cluster-b"
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-cc33cc33
+        name: cluster-c
+        _id: cc33cc33
+        resource_id: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+        hcp_namespace: ocm-arohcpint-cc33cc33-cluster-c
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-cc33cc33/cluster-c
+          Control Plane Namespace: ocm-arohcpint-cc33cc33-cluster-c
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-cc33cc33-cluster-c"
+  - eval_time: 31m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-cc33cc33
+        name: cluster-c
+        _id: cc33cc33
+        resource_id: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+        hcp_namespace: ocm-arohcpint-cc33cc33-cluster-c
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-cc33cc33/cluster-c
+          Control Plane Namespace: ocm-arohcpint-cc33cc33-cluster-c
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-cc33cc33-cluster-c"
+  - eval_time: 41m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+# A fails all Status calls for 4 evaluations (20m-23m): pending only. B fails
+# from 20m to 34m: pending 20m-24m, firing 25m-34m, resolved at 35m.
+- name: 'runtime: brief errors are filtered; sustained errors fire and recover at the first healthy minute'
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0"}'
+    values: '0x60'
+  # A: errors 20m-23m.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x19 1x3 0x36'
+  # B: errors 20m-34m.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x19 1x14 0x25'
+  promql_expr_test:
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 23m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+      value: 1
+  # A recovered before the 5m hold elapsed.
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 24m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+      value: 1
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 35m
+    exp_samples: []
+  alert_rule_test:
+  - eval_time: 24m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  - eval_time: 25m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-bb22bb22
+        name: cluster-b
+        _id: bb22bb22
+        resource_id: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+        hcp_namespace: ocm-arohcpint-bb22bb22-cluster-b
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-bb22bb22/cluster-b
+          Control Plane Namespace: ocm-arohcpint-bb22bb22-cluster-b
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-bb22bb22-cluster-b"
+  - eval_time: 34m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-bb22bb22
+        name: cluster-b
+        _id: bb22bb22
+        resource_id: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+        hcp_namespace: ocm-arohcpint-bb22bb22-cluster-b
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-bb22bb22/cluster-b
+          Control Plane Namespace: ocm-arohcpint-bb22bb22-cluster-b
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-bb22bb22-cluster-b"
+  # B healthy: resolved.
+  - eval_time: 35m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+# A new HostedCluster reports ValidAzureKMSConfig False and fails every Status call
+# from creation. Both rules wait for the 15m gate, then run their own holds:
+# the runtime alert (5m) fires at 20m and the configuration warning (15m) at 30m.
+# Both carry correlationId HCPKMS/<cluster>/<control plane namespace>.
+- name: 'both alerts on one HostedCluster: independent timers, shared correlation ID'
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="False"}'
+    values: '1x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="True"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="Unknown"}'
+    values: '0x60'
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  promql_expr_test:
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 15m
+    exp_samples:
+    - labels: '{alertname="HCPKMSConfigurationInvalid", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 20m
+    exp_samples:
+    - labels: '{alertname="HCPKMSConfigurationInvalid", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="firing", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+  alert_rule_test:
+  - eval_time: 19m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  - eval_time: 20m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts: []
+  - eval_time: 20m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+  - eval_time: 29m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts: []
+  - eval_time: 30m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts:
+    - exp_labels:
+        severity: "4"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "HostedCluster reports an invalid Azure KMS configuration"
+        description: |
+          Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsconfigurationinvalid
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+  - eval_time: 30m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+# Runtime evidence (stale Status) exists from 0m. A is inventoried from 0m: gate
+# open at 15m, firing at 20m. B is first inventoried at 10m: gate open at 25m,
+# firing at 30m.
+- name: 'provisioning: the gate opens 15m after the first inventory sample'
+  interval: 1m
+  input_series:
+  # A: inventoried from 0m.
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x60'
+  # B: inventoried from 10m.
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0"}'
+    values: '_x10 0x50'
+  # cluster-a: Status age 600s throughout.
+  - series: 'kas:kms_status_check_age:max{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+    values: '600x60'
+  # cluster-b: Status age 600s throughout.
+  - series: 'kas:kms_status_check_age:max{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+    values: '600x60'
+  promql_expr_test:
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 14m
+    exp_samples: []
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 15m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 24m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="firing", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 25m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="firing", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+      value: 1
+  alert_rule_test:
+  - eval_time: 19m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  - eval_time: 20m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+  - eval_time: 29m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+  - eval_time: 30m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-bb22bb22
+        name: cluster-b
+        _id: bb22bb22
+        resource_id: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+        hcp_namespace: ocm-arohcpint-bb22bb22-cluster-b
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-bb22bb22/cluster-b
+          Control Plane Namespace: ocm-arohcpint-bb22bb22-cluster-b
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-bb22bb22-cluster-b"
+# A is inventoried on mgmt-1 from 0m. A2 has the same namespace, name and _id but
+# is first inventoried on mgmt-2 at 30m; its Status age is stale throughout. B is
+# inventoried until 29m; B_NEW reuses its namespace and name with a new cluster ID
+# from 30m, and its control plane namespace reports stale Status from 30m. Neither
+# may borrow the older inventory sample of another HostedCluster: both gates open
+# at 45m and both alerts fire at 50m.
+- name: 'provisioning: the 15m-old sample must belong to the same HostedCluster and management cluster'
+  interval: 1m
+  input_series:
+  # A: mgmt-1 from 0m, no runtime evidence.
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x60'
+  # A2: same identity on mgmt-2 from 30m.
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-2", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '_x30 0x30'
+  # A2: stale Status on mgmt-2 throughout.
+  - series: 'kas:kms_status_check_age:max{cluster="mgmt-2", namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+    values: '600x60'
+  # B: inventoried until 29m.
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0"}'
+    values: '0x29 stale'
+  # B_NEW: recreated with a new _id from 30m.
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22new0", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0"}'
+    values: '_x30 0x30'
+  # B/B_NEW control plane namespace: stale Status from 30m.
+  - series: 'kas:kms_status_check_age:max{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+    values: '30x29 600x30'
+  promql_expr_test:
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 44m
+    exp_samples: []
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 45m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-2", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+      value: 1
+  alert_rule_test:
+  - eval_time: 49m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  - eval_time: 50m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-2
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-2
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-2/ocm-arohcpint-aa11aa11-cluster-a"
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-bb22bb22
+        name: cluster-b
+        _id: bb22new0
+        resource_id: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+        hcp_namespace: ocm-arohcpint-bb22bb22-cluster-b
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-bb22bb22/cluster-b
+          Control Plane Namespace: ocm-arohcpint-bb22bb22-cluster-b
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-bb22bb22-cluster-b"
+# A fails at runtime (stale Status) throughout and fires at 20m. Its inventory is
+# missing from 30m to 35m (a kube-state-metrics or remote-write gap). The alert
+# resolves at 34m when no current sample is left, pends again at 36m and fires
+# at 41m. The 15m-old side keeps the newest older sample, so the gap does not
+# close the gate a second time at 49m-50m.
+- name: 'inventory gap: a firing alert resolves once and is not resolved again 15m later'
+  interval: 1m
+  input_series:
+  # A: inventory missing 30m-35m.
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x29 _x6 0x25'
+  # A: stale Status throughout.
+  - series: 'kas:kms_status_check_age:max{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+    values: '600x61'
+  promql_expr_test:
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 34m
+    exp_samples: []
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 36m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 49m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="firing", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 50m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="firing", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+  alert_rule_test:
+  - eval_time: 33m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+  # No current inventory sample within the lookback: resolved.
+  - eval_time: 34m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  - eval_time: 40m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  - eval_time: 41m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+  - eval_time: 56m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+  - eval_time: 61m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+# Every HostedCluster reports ValidAzureKMSConfig False and fails every Status
+# call from 20m.
+# A: firing on both rules, then marked for deletion at 40m: both resolve at 40m.
+# B: marked for deletion throughout: never alerts.
+# C: firing at runtime, then its inventory series ends (deleted) at 40m: resolved.
+# D: runtime series without any inventory: never alerts.
+# E: its kube-state-metrics pod is replaced at 40m. The old copy last reported 0
+# at 39m and lingers in the lookback without a staleness marker; the new copy
+# reports the deletion timestamp from 40m. Any copy reporting deletion closes
+# the gate: both alerts resolve at 40m.
+- name: 'deletion: deleting, deleted and uninventoried HostedClusters do not alert'
+  interval: 1m
+  input_series:
+  # A: deletion timestamp set at 40m.
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x39 1766000000x20'
+  # B: deleting from the start.
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0"}'
+    values: '1766000000x60'
+  # C: HostedCluster deleted at 40m.
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33", name="cluster-c", _id="cc33cc33", resource_id="/subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c", prometheus_replica="r0"}'
+    values: '0x39 stale'
+  # E: old kube-state-metrics copy stops at 39m without a staleness marker.
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-ee55ee55", name="cluster-e", _id="ee55ee55", resource_id="/subscriptions/sub-e/resourceGroups/rg-e/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-e", pod="kube-state-metrics-old", prometheus_replica="r0"}'
+    values: '0x39'
+  # E: new kube-state-metrics copy reports the deletion timestamp from 40m.
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-ee55ee55", name="cluster-e", _id="ee55ee55", resource_id="/subscriptions/sub-e/resourceGroups/rg-e/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-e", pod="kube-state-metrics-new", prometheus_replica="r0"}'
+    values: '_x40 1766000000x20'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="False"}'
+    values: '0x19 1x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="True"}'
+    values: '1x19 0x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="Unknown"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0", status="False"}'
+    values: '0x19 1x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0", status="True"}'
+    values: '1x19 0x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0", status="Unknown"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33", name="cluster-c", _id="cc33cc33", resource_id="/subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c", prometheus_replica="r0", status="False"}'
+    values: '0x19 1x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33", name="cluster-c", _id="cc33cc33", resource_id="/subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c", prometheus_replica="r0", status="True"}'
+    values: '1x19 0x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33", name="cluster-c", _id="cc33cc33", resource_id="/subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c", prometheus_replica="r0", status="Unknown"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-ee55ee55", name="cluster-e", _id="ee55ee55", resource_id="/subscriptions/sub-e/resourceGroups/rg-e/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-e", prometheus_replica="r0", status="False"}'
+    values: '0x19 1x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-ee55ee55", name="cluster-e", _id="ee55ee55", resource_id="/subscriptions/sub-e/resourceGroups/rg-e/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-e", prometheus_replica="r0", status="True"}'
+    values: '1x19 0x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-ee55ee55", name="cluster-e", _id="ee55ee55", resource_id="/subscriptions/sub-e/resourceGroups/rg-e/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-e", prometheus_replica="r0", status="Unknown"}'
+    values: '0x60'
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x19 1x40'
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x19 1x40'
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33-cluster-c", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33-cluster-c", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x19 1x40'
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-dd44dd44-cluster-d", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-dd44dd44-cluster-d", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x19 1x40'
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-ee55ee55-cluster-e", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-ee55ee55-cluster-e", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x19 1x40'
+  promql_expr_test:
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 40m
+    exp_samples: []
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-cc33cc33
+        name: cluster-c
+        _id: cc33cc33
+        resource_id: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+        hcp_namespace: ocm-arohcpint-cc33cc33-cluster-c
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-cc33cc33/cluster-c
+          Control Plane Namespace: ocm-arohcpint-cc33cc33-cluster-c
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-cc33cc33-cluster-c"
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-ee55ee55
+        name: cluster-e
+        _id: ee55ee55
+        resource_id: /subscriptions/sub-e/resourceGroups/rg-e/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-e
+        hcp_namespace: ocm-arohcpint-ee55ee55-cluster-e
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-e/resourceGroups/rg-e/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-e
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-ee55ee55/cluster-e
+          Control Plane Namespace: ocm-arohcpint-ee55ee55-cluster-e
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-ee55ee55-cluster-e"
+  - eval_time: 35m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts:
+    - exp_labels:
+        severity: "4"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "HostedCluster reports an invalid Azure KMS configuration"
+        description: |
+          Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsconfigurationinvalid
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+    - exp_labels:
+        severity: "4"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-cc33cc33
+        name: cluster-c
+        _id: cc33cc33
+        resource_id: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+        hcp_namespace: ocm-arohcpint-cc33cc33-cluster-c
+      exp_annotations:
+        summary: "HostedCluster reports an invalid Azure KMS configuration"
+        description: |
+          Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+          Resource ID: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-cc33cc33/cluster-c
+          Control Plane Namespace: ocm-arohcpint-cc33cc33-cluster-c
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsconfigurationinvalid
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-cc33cc33-cluster-c"
+    - exp_labels:
+        severity: "4"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-ee55ee55
+        name: cluster-e
+        _id: ee55ee55
+        resource_id: /subscriptions/sub-e/resourceGroups/rg-e/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-e
+        hcp_namespace: ocm-arohcpint-ee55ee55-cluster-e
+      exp_annotations:
+        summary: "HostedCluster reports an invalid Azure KMS configuration"
+        description: |
+          Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+          Resource ID: /subscriptions/sub-e/resourceGroups/rg-e/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-e
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-ee55ee55/cluster-e
+          Control Plane Namespace: ocm-arohcpint-ee55ee55-cluster-e
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsconfigurationinvalid
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-ee55ee55-cluster-e"
+  - eval_time: 39m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts:
+    - exp_labels:
+        severity: "4"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "HostedCluster reports an invalid Azure KMS configuration"
+        description: |
+          Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsconfigurationinvalid
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+    - exp_labels:
+        severity: "4"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-cc33cc33
+        name: cluster-c
+        _id: cc33cc33
+        resource_id: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+        hcp_namespace: ocm-arohcpint-cc33cc33-cluster-c
+      exp_annotations:
+        summary: "HostedCluster reports an invalid Azure KMS configuration"
+        description: |
+          Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+          Resource ID: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-cc33cc33/cluster-c
+          Control Plane Namespace: ocm-arohcpint-cc33cc33-cluster-c
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsconfigurationinvalid
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-cc33cc33-cluster-c"
+    - exp_labels:
+        severity: "4"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-ee55ee55
+        name: cluster-e
+        _id: ee55ee55
+        resource_id: /subscriptions/sub-e/resourceGroups/rg-e/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-e
+        hcp_namespace: ocm-arohcpint-ee55ee55-cluster-e
+      exp_annotations:
+        summary: "HostedCluster reports an invalid Azure KMS configuration"
+        description: |
+          Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+          Resource ID: /subscriptions/sub-e/resourceGroups/rg-e/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-e
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-ee55ee55/cluster-e
+          Control Plane Namespace: ocm-arohcpint-ee55ee55-cluster-e
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsconfigurationinvalid
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-ee55ee55-cluster-e"
+  - eval_time: 39m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-cc33cc33
+        name: cluster-c
+        _id: cc33cc33
+        resource_id: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+        hcp_namespace: ocm-arohcpint-cc33cc33-cluster-c
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-c/resourceGroups/rg-c/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-c
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-cc33cc33/cluster-c
+          Control Plane Namespace: ocm-arohcpint-cc33cc33-cluster-c
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-cc33cc33-cluster-c"
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-ee55ee55
+        name: cluster-e
+        _id: ee55ee55
+        resource_id: /subscriptions/sub-e/resourceGroups/rg-e/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-e
+        hcp_namespace: ocm-arohcpint-ee55ee55-cluster-e
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-e/resourceGroups/rg-e/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-e
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-ee55ee55/cluster-e
+          Control Plane Namespace: ocm-arohcpint-ee55ee55-cluster-e
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-ee55ee55-cluster-e"
+  - eval_time: 40m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts: []
+  # A and E deleting, C deleted: resolved.
+  - eval_time: 40m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  - eval_time: 60m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts: []
+  - eval_time: 60m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+# End-to-end through the recording rules. The HostedCluster inventory and
+# condition are duplicated across two Prometheus replicas and two
+# kube-state-metrics pods, with extra scrape labels. Three kube-apiserver pods,
+# each scraped by two replicas, make 60 Status calls/min of which 6 fail
+# (DeadlineExceeded): a 10% error ratio. Status responses stay fresh.
+# Exactly one alert per rule is expected, without method, pod, replica or status
+# labels: runtime at 20m, configuration at 30m.
+- name: 'deduplication: HA replicas, kube-state-metrics pods and kube-apiserver pods give one alert per rule'
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", customresource_group="hypershift.openshift.io", customresource_kind="HostedCluster", customresource_version="v1beta1", job="kube-state-metrics", instance="kube-state-metrics-0:8080", pod="kube-state-metrics-0", prometheus_replica="r0"}'
+    values: '0x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", customresource_group="hypershift.openshift.io", customresource_kind="HostedCluster", customresource_version="v1beta1", job="kube-state-metrics", instance="kube-state-metrics-0:8080", pod="kube-state-metrics-0", prometheus_replica="r0", status="False"}'
+    values: '1x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", customresource_group="hypershift.openshift.io", customresource_kind="HostedCluster", customresource_version="v1beta1", job="kube-state-metrics", instance="kube-state-metrics-0:8080", pod="kube-state-metrics-0", prometheus_replica="r0", status="True"}'
+    values: '0x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", customresource_group="hypershift.openshift.io", customresource_kind="HostedCluster", customresource_version="v1beta1", job="kube-state-metrics", instance="kube-state-metrics-0:8080", pod="kube-state-metrics-0", prometheus_replica="r0", status="Unknown"}'
+    values: '0x40'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", customresource_group="hypershift.openshift.io", customresource_kind="HostedCluster", customresource_version="v1beta1", job="kube-state-metrics", instance="kube-state-metrics-1:8080", pod="kube-state-metrics-1", prometheus_replica="r0"}'
+    values: '0x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", customresource_group="hypershift.openshift.io", customresource_kind="HostedCluster", customresource_version="v1beta1", job="kube-state-metrics", instance="kube-state-metrics-1:8080", pod="kube-state-metrics-1", prometheus_replica="r0", status="False"}'
+    values: '1x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", customresource_group="hypershift.openshift.io", customresource_kind="HostedCluster", customresource_version="v1beta1", job="kube-state-metrics", instance="kube-state-metrics-1:8080", pod="kube-state-metrics-1", prometheus_replica="r0", status="True"}'
+    values: '0x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", customresource_group="hypershift.openshift.io", customresource_kind="HostedCluster", customresource_version="v1beta1", job="kube-state-metrics", instance="kube-state-metrics-1:8080", pod="kube-state-metrics-1", prometheus_replica="r0", status="Unknown"}'
+    values: '0x40'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", customresource_group="hypershift.openshift.io", customresource_kind="HostedCluster", customresource_version="v1beta1", job="kube-state-metrics", instance="kube-state-metrics-0:8080", pod="kube-state-metrics-0", prometheus_replica="r1"}'
+    values: '0x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", customresource_group="hypershift.openshift.io", customresource_kind="HostedCluster", customresource_version="v1beta1", job="kube-state-metrics", instance="kube-state-metrics-0:8080", pod="kube-state-metrics-0", prometheus_replica="r1", status="False"}'
+    values: '1x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", customresource_group="hypershift.openshift.io", customresource_kind="HostedCluster", customresource_version="v1beta1", job="kube-state-metrics", instance="kube-state-metrics-0:8080", pod="kube-state-metrics-0", prometheus_replica="r1", status="True"}'
+    values: '0x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", customresource_group="hypershift.openshift.io", customresource_kind="HostedCluster", customresource_version="v1beta1", job="kube-state-metrics", instance="kube-state-metrics-0:8080", pod="kube-state-metrics-0", prometheus_replica="r1", status="Unknown"}'
+    values: '0x40'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", customresource_group="hypershift.openshift.io", customresource_kind="HostedCluster", customresource_version="v1beta1", job="kube-state-metrics", instance="kube-state-metrics-1:8080", pod="kube-state-metrics-1", prometheus_replica="r1"}'
+    values: '0x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", customresource_group="hypershift.openshift.io", customresource_kind="HostedCluster", customresource_version="v1beta1", job="kube-state-metrics", instance="kube-state-metrics-1:8080", pod="kube-state-metrics-1", prometheus_replica="r1", status="False"}'
+    values: '1x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", customresource_group="hypershift.openshift.io", customresource_kind="HostedCluster", customresource_version="v1beta1", job="kube-state-metrics", instance="kube-state-metrics-1:8080", pod="kube-state-metrics-1", prometheus_replica="r1", status="True"}'
+    values: '0x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", customresource_group="hypershift.openshift.io", customresource_kind="HostedCluster", customresource_version="v1beta1", job="kube-state-metrics", instance="kube-state-metrics-1:8080", pod="kube-state-metrics-1", prometheus_replica="r1", status="Unknown"}'
+    values: '0x40'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '0+54x40'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="DeadlineExceeded"}'
+    values: '0+6x40'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-kms-a", key_id_hash="hash-a"}'
+    values: '0+60x40'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-0", prometheus_replica="r1", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '0+54x40'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-0", prometheus_replica="r1", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="DeadlineExceeded"}'
+    values: '0+6x40'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-0", prometheus_replica="r1", provider_name="azure-kms-a", key_id_hash="hash-a"}'
+    values: '0+60x40'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-1", prometheus_replica="r0", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '0+54x40'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-1", prometheus_replica="r0", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="DeadlineExceeded"}'
+    values: '0+6x40'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-1", prometheus_replica="r0", provider_name="azure-kms-a", key_id_hash="hash-a"}'
+    values: '0+60x40'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-1", prometheus_replica="r1", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '0+54x40'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-1", prometheus_replica="r1", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="DeadlineExceeded"}'
+    values: '0+6x40'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-1", prometheus_replica="r1", provider_name="azure-kms-a", key_id_hash="hash-a"}'
+    values: '0+60x40'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-2", prometheus_replica="r0", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '0+54x40'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-2", prometheus_replica="r0", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="DeadlineExceeded"}'
+    values: '0+6x40'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-2", prometheus_replica="r0", provider_name="azure-kms-a", key_id_hash="hash-a"}'
+    values: '0+60x40'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-2", prometheus_replica="r1", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '0+54x40'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-2", prometheus_replica="r1", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="DeadlineExceeded"}'
+    values: '0+6x40'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-2", prometheus_replica="r1", provider_name="azure-kms-a", key_id_hash="hash-a"}'
+    values: '0+60x40'
+  promql_expr_test:
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 15m
+    exp_samples:
+    - labels: '{alertname="HCPKMSConfigurationInvalid", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 30m
+    exp_samples:
+    - labels: '{alertname="HCPKMSConfigurationInvalid", alertstate="firing", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="firing", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+  alert_rule_test:
+  - eval_time: 19m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  - eval_time: 20m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+  - eval_time: 29m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts: []
+  - eval_time: 30m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts:
+    - exp_labels:
+        severity: "4"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "HostedCluster reports an invalid Azure KMS configuration"
+        description: |
+          Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsconfigurationinvalid
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+  - eval_time: 30m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+# Established HostedClusters; two kube-apiserver pods each make 60 Status
+# calls/min, scraped by two Prometheus replicas.
+# A: from 20m every Status call fails (a DeadlineExceeded series appears) and
+# no pod receives a valid Status response, so the last-response timestamp
+# freezes at 1200s. rate() needs two samples of the new error series, so the error
+# ratio first exceeds 5% at 21m: pending from 21m, firing at 26m.
+# B: calls keep succeeding but kube-apiserver-1 stops receiving valid Status
+# responses at 20m. Its age is 180s at 23m (not above) and 240s at 24m: pending
+# from 24m on the worst-replica age, firing at 29m.
+- name: 'end-to-end: raw kube-apiserver series drive both branches through the recording rules'
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x40'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0"}'
+    values: '0x40'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '0+60x20 1200x19'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="DeadlineExceeded"}'
+    values: '_x20 0+60x20'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-kms-a", key_id_hash="hash-a"}'
+    values: '0+60x20 1200x19'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-kms-b", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '0+60x40'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", pod="kube-apiserver-0", prometheus_replica="r0", provider_name="azure-kms-b", key_id_hash="hash-b"}'
+    values: '0+60x40'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-0", prometheus_replica="r1", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '0+60x20 1200x19'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-0", prometheus_replica="r1", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="DeadlineExceeded"}'
+    values: '_x20 0+60x20'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-0", prometheus_replica="r1", provider_name="azure-kms-a", key_id_hash="hash-a"}'
+    values: '0+60x20 1200x19'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", pod="kube-apiserver-0", prometheus_replica="r1", provider_name="azure-kms-b", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '0+60x40'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", pod="kube-apiserver-0", prometheus_replica="r1", provider_name="azure-kms-b", key_id_hash="hash-b"}'
+    values: '0+60x40'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-1", prometheus_replica="r0", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '0+60x20 1200x19'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-1", prometheus_replica="r0", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="DeadlineExceeded"}'
+    values: '_x20 0+60x20'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-1", prometheus_replica="r0", provider_name="azure-kms-a", key_id_hash="hash-a"}'
+    values: '0+60x20 1200x19'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", pod="kube-apiserver-1", prometheus_replica="r0", provider_name="azure-kms-b", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '0+60x40'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", pod="kube-apiserver-1", prometheus_replica="r0", provider_name="azure-kms-b", key_id_hash="hash-b"}'
+    values: '0+60x20 1200x19'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-1", prometheus_replica="r1", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '0+60x20 1200x19'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-1", prometheus_replica="r1", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="DeadlineExceeded"}'
+    values: '_x20 0+60x20'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-1", prometheus_replica="r1", provider_name="azure-kms-a", key_id_hash="hash-a"}'
+    values: '0+60x20 1200x19'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", pod="kube-apiserver-1", prometheus_replica="r1", provider_name="azure-kms-b", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '0+60x40'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", pod="kube-apiserver-1", prometheus_replica="r1", provider_name="azure-kms-b", key_id_hash="hash-b"}'
+    values: '0+60x20 1200x19'
+  promql_expr_test:
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 20m
+    exp_samples: []
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 21m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+  # B: worst-replica age is exactly 180s.
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 23m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 24m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+      value: 1
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  - eval_time: 26m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+  - eval_time: 28m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+  - eval_time: 29m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-bb22bb22
+        name: cluster-b
+        _id: bb22bb22
+        resource_id: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+        hcp_namespace: ocm-arohcpint-bb22bb22-cluster-b
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-bb22bb22/cluster-b
+          Control Plane Namespace: ocm-arohcpint-bb22bb22-cluster-b
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-bb22bb22-cluster-b"
+# A on mgmt-1 is failing (errors and False from 20m). B on mgmt-1 is healthy.
+# A2 has the same namespace, name, _id and resource_id as A but runs on mgmt-2
+# and is healthy. Runtime failures also exist for the control plane namespace of
+# C on mgmt-1, which has no inventory, and for the control plane namespace of B
+# reported by mgmt-2, where B is not inventoried. Only A alerts.
+- name: 'cross-HCP isolation: alerts follow the matching HostedCluster and management cluster'
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-2", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x60'
+  # A: False from 20m.
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="False"}'
+    values: '0x19 1x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="True"}'
+    values: '1x19 0x40'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="Unknown"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0", status="False"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0", status="True"}'
+    values: '1x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0", status="Unknown"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-2", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="False"}'
+    values: '0x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-2", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="True"}'
+    values: '1x60'
+  - series: 'hostedClusterAPI_valid_azure_kms_config{cluster="mgmt-2", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0", status="Unknown"}'
+    values: '0x60'
+  # A: all Status calls fail from 20m.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x19 1x40'
+  # B: healthy.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x60'
+  # A2: healthy on mgmt-2.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-2", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-2", namespace="ocm-arohcpint-aa11aa11-cluster-a", method_name="/v2.KeyManagementService/Status"}'
+    values: '0x60'
+  # C control plane namespace failing on mgmt-1, no C inventory.
+  - series: 'kas:kms_operations_total:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33-cluster-c", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  - series: 'kas:kms_operations_errors:rate5m{cluster="mgmt-1", namespace="ocm-arohcpint-cc33cc33-cluster-c", method_name="/v2.KeyManagementService/Status"}'
+    values: '1x60'
+  # B's control plane namespace reported stale by mgmt-2, where B is not inventoried.
+  - series: 'kas:kms_status_check_age:max{cluster="mgmt-2", namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+    values: '600x60'
+  promql_expr_test:
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 35m
+    exp_samples:
+    - labels: '{alertname="HCPKMSConfigurationInvalid", alertstate="firing", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="firing", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-aa11aa11-cluster-a"}'
+      value: 1
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+  - eval_time: 35m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts:
+    - exp_labels:
+        severity: "4"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "HostedCluster reports an invalid Azure KMS configuration"
+        description: |
+          Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsconfigurationinvalid
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+  - eval_time: 60m
+    alertname: HCPKMSConfigurationInvalid
+    exp_alerts:
+    - exp_labels:
+        severity: "4"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "HostedCluster reports an invalid Azure KMS configuration"
+        description: |
+          Configuration warning, not an outage: the HostedCluster ValidAzureKMSConfig condition has been False for 15 minutes. Older control planes can report False for healthy private Key Vaults; follow the runbook before acting.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsconfigurationinvalid
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+  - eval_time: 60m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts:
+    - exp_labels:
+        severity: "3"
+        component: kubernetes-infrastructure
+        cluster: mgmt-1
+        namespace: ocm-arohcpint-aa11aa11
+        name: cluster-a
+        _id: aa11aa11
+        resource_id: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+        hcp_namespace: ocm-arohcpint-aa11aa11-cluster-a
+      exp_annotations:
+        summary: "Hosted kube-apiserver KMS operations are failing"
+        description: |
+          For at least 5 minutes the hosted kube-apiserver has seen more than 5% of calls to a KMS method fail (with at least 10 calls in 5 minutes), or has received no valid KMS Status response for more than 180 seconds on its worst replica. etcd encryption and decryption may be failing.
+          Resource ID: /subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a
+          Management Cluster: mgmt-1
+          HostedCluster: ocm-arohcpint-aa11aa11/cluster-a
+          Control Plane Namespace: ocm-arohcpint-aa11aa11-cluster-a
+        runbook_url: https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/hcp-kms.md#hcpkmsruntimefailure
+        correlationId: "HCPKMS/mgmt-1/ocm-arohcpint-aa11aa11-cluster-a"
+# End-to-end through the recording rules. At 20m kube-apiserver-old is replaced by
+# kube-apiserver-new, which reports fresh Status responses from 19m.
+# A: the old pod series end with staleness markers.
+# B: the old pod series simply stop (no staleness marker, e.g. after remote
+# write), so lookback keeps the old timestamp visible until 25m and the
+# worst-replica age exceeds 180s at 24m only. One evaluation is far shorter
+# than the 5m hold.
+- name: 'kube-apiserver pod replacement does not fire on the old pod Status timestamp'
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11", name="cluster-a", _id="aa11aa11", resource_id="/subscriptions/sub-a/resourceGroups/rg-a/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-a", prometheus_replica="r0"}'
+    values: '0x40'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22", name="cluster-b", _id="bb22bb22", resource_id="/subscriptions/sub-b/resourceGroups/rg-b/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster-b", prometheus_replica="r0"}'
+    values: '0x40'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-old", prometheus_replica="r0", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '0+60x20 stale'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-old", prometheus_replica="r0", provider_name="azure-kms-a", key_id_hash="hash-a"}'
+    values: '0+60x20 stale'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-new", prometheus_replica="r0", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '_x19 0+60x21'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-new", prometheus_replica="r0", provider_name="azure-kms-a", key_id_hash="hash-a"}'
+    values: '_x19 1140+60x21'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-old", prometheus_replica="r1", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '0+60x20 stale'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-old", prometheus_replica="r1", provider_name="azure-kms-a", key_id_hash="hash-a"}'
+    values: '0+60x20 stale'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-new", prometheus_replica="r1", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '_x19 0+60x21'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-aa11aa11-cluster-a", pod="kube-apiserver-new", prometheus_replica="r1", provider_name="azure-kms-a", key_id_hash="hash-a"}'
+    values: '_x19 1140+60x21'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", pod="kube-apiserver-old", prometheus_replica="r0", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '0+60x20'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", pod="kube-apiserver-old", prometheus_replica="r0", provider_name="azure-kms-a", key_id_hash="hash-a"}'
+    values: '0+60x20'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", pod="kube-apiserver-new", prometheus_replica="r0", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '_x19 0+60x21'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", pod="kube-apiserver-new", prometheus_replica="r0", provider_name="azure-kms-a", key_id_hash="hash-a"}'
+    values: '_x19 1140+60x21'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", pod="kube-apiserver-old", prometheus_replica="r1", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '0+60x20'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", pod="kube-apiserver-old", prometheus_replica="r1", provider_name="azure-kms-a", key_id_hash="hash-a"}'
+    values: '0+60x20'
+  - series: 'apiserver_envelope_encryption_kms_operations_latency_seconds_count{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", pod="kube-apiserver-new", prometheus_replica="r1", provider_name="azure-kms-a", method_name="/v2.KeyManagementService/Status", grpc_status_code="OK"}'
+    values: '_x19 0+60x21'
+  - series: 'apiserver_envelope_encryption_key_id_hash_status_last_timestamp_seconds{cluster="mgmt-1", namespace="ocm-arohcpint-bb22bb22-cluster-b", pod="kube-apiserver-new", prometheus_replica="r1", provider_name="azure-kms-a", key_id_hash="hash-a"}'
+    values: '_x19 1140+60x21'
+  promql_expr_test:
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 23m
+    exp_samples: []
+  # B: the lingering old timestamp is 240s old for one evaluation.
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 24m
+    exp_samples:
+    - labels: '{alertname="HCPKMSRuntimeFailure", alertstate="pending", cluster="mgmt-1", hcp_namespace="ocm-arohcpint-bb22bb22-cluster-b"}'
+      value: 1
+  # The old sample left the lookback window.
+  - expr: count by (alertname, alertstate, cluster, hcp_namespace) (ALERTS)
+    eval_time: 25m
+    exp_samples: []
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  - eval_time: 30m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
+  - eval_time: 40m
+    alertname: HCPKMSRuntimeFailure
+    exp_alerts: []
