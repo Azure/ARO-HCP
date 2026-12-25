@@ -228,10 +228,12 @@ func newClusterAutoscalingProfile(from *coreapi.ClusterAutoscalingProfile) gener
 		return generated.ClusterAutoscalingProfile{}
 	}
 	return generated.ClusterAutoscalingProfile{
-		MaxNodeProvisionTimeSeconds: metadataapihelpers.PtrOrNil(from.MaxNodeProvisionTimeSeconds),
+		// Use Ptr (not PtrOrNil) for int32 fields where zero is a valid user value,
+		// ensuring explicit zeros are preserved in JSON responses.
+		MaxNodeProvisionTimeSeconds: metadataapihelpers.Ptr(from.MaxNodeProvisionTimeSeconds),
 		MaxNodesTotal:               metadataapihelpers.PtrOrNil(from.MaxNodesTotal),
-		MaxPodGracePeriodSeconds:    metadataapihelpers.PtrOrNil(from.MaxPodGracePeriodSeconds),
-		PodPriorityThreshold:        metadataapihelpers.PtrOrNil(from.PodPriorityThreshold),
+		MaxPodGracePeriodSeconds:    metadataapihelpers.Ptr(from.MaxPodGracePeriodSeconds),
+		PodPriorityThreshold:        metadataapihelpers.Ptr(from.PodPriorityThreshold),
 	}
 }
 
