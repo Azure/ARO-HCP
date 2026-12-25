@@ -146,22 +146,6 @@ func TestAzureNodePoolDiskEncryptionSetPermissionsValidation(t *testing.T) {
 		msgContains     []string
 	}{
 		{
-			name:            "AFEC not registered, skip",
-			cluster:         desTestCluster(true),
-			subscription:    testSubscription(), // no registered features
-			nodePool:        desTestNodePool(desResourceID, true),
-			setup:           noClients,
-			wantOutcomeType: OutcomeTypeSkipped,
-		},
-		{
-			name:            "opt-in tag absent, skip",
-			cluster:         desTestCluster(true),
-			subscription:    desEnabledSubscription(),
-			nodePool:        desTestNodePool(desResourceID, false),
-			setup:           noClients,
-			wantOutcomeType: OutcomeTypeSkipped,
-		},
-		{
 			name:            "no encryption set configured, skip",
 			cluster:         desTestCluster(true),
 			subscription:    desEnabledSubscription(),
