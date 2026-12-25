@@ -19,6 +19,11 @@ tokenRequestAudience:
 - audience: # e.g. api://TokenAudienceExample
 # Controller health and metrics configuration
 metricsPort: 8085
+# Resources for the manager container; the provider container sets its own below
+resources:
+  requests:
+    cpu: "{{ .secretSyncController.k8s.resources.requests.cpu }}"
+    memory: "{{ .secretSyncController.k8s.resources.requests.memory }}"
 providerContainer:
 - name: provider-azure-installer
   image: '{{ .secretSyncController.providerImage.registry }}/{{ .secretSyncController.providerImage.repository }}@{{ .secretSyncController.providerImage.digest }}'
