@@ -7,7 +7,7 @@ digraph externalauth_delete {
   cs [label="Cluster Service external auth", fillcolor="#fff0da", color="#b27624"];
   clear [label="ExternalAuthDeletionCluster\nServiceIDClearer\nboth timestamps + nonempty CS ID required", fillcolor="#e6f0fa", color="#35648a"];
   cleanup [label="ExternalAuthChildResources\nCleanupController\nboth timestamps + nil CS ID required", fillcolor="#e6f0fa", color="#35648a"];
-  final [label="ExternalAuthDeletionController\nboth timestamps AND nil CS ID\nno eligible descendants", fillcolor="#e6f0fa", color="#35648a"];
+  final [label="ExternalAuthDeletionController\nboth timestamps AND nil CS ID\nscoped desire gate passes AND\nno eligible Resources descendants", fillcolor="#e6f0fa", color="#35648a"];
   op [label="OperationExternalAuthDelete\nremaining resource: matching owner\ndeadline bounds missing CS prerequisites / CS errors", fillcolor="#e6f0fa", color="#35648a"];
   downstream [label="Parent HostedCluster OIDC convergence\noutside ARM delete observations", fillcolor="#fff0da", color="#b27624"];
   done [label="ARM Delete Operation Succeeded", fillcolor="#e4f2e5", color="#4c8053"];
@@ -21,6 +21,9 @@ digraph externalauth_delete {
   dispatch -> empty [label="120s elapsed; skip external DELETE"];
   cs -> clear [label="GET not found"];
   clear -> cleanup [label="ClusterServiceID cleared"];
+  desires [label="External-auth-scoped ApplyDesires + ReadDesires\nkube-applier Cosmos container for observed placement", fillcolor="#e4f2e5", color="#4c8053"];
+  desires -> final [label="known placement: client available AND both lists empty\nmissing provider / nil placement: skip this gate", style=dashed, color="#857456"];
+  final -> final [label="scoped rows remain: recheck on removal\nor 1m external-auth resync", style=dashed, color="#857456", constraint=false];
   cleanup -> final [label="non-controller descendants removed\n(including provider singleton)"];
   final -> op [label="external-auth document deleted"];
   op -> done [label="target 404: idempotent delete + child cleanup\nthen record Succeeded"];

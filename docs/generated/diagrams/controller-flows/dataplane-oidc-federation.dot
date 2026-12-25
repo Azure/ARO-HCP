@@ -16,8 +16,8 @@ digraph dataplane_oidc_federation {
   removed [label="Operator removed / repointed\nOR all cluster-retirement predicates:\ndeleting + CS deletion stamped + nil CS ID", fillcolor="#e4f2e5", color="#4c8053"];
   draining [label="Intent stamps new retirement\nchanged ARM tuple: drop old tracking\nno stamp and no tracked IDs: drop assignment\nalready draining: preserve stamp\ndesired again cancels retirement"];
   delete [label="Executor deconfigure\nlive cluster: wait 24h from stamp\ndeleting cluster: bypass wait"];
-  cleanup [label="Delete confirmed + pending IDs\nMI data plane reports configured SMI gone:\nskip Azure deletes\nDeconfigure tolerates NotFound /\nParentResourceNotFound / AuthorizationFailed", fillcolor="#fff0da", color="#b27624"];
-  empty [label="Remove completed assignment\nother errors retain remaining IDs\nexecutor drains map: clear recheck time", fillcolor="#e4f2e5", color="#4c8053"];
+  cleanup [label="Azure DELETE for each distinct\nconfirmed or pending credential ID", fillcolor="#fff0da", color="#b27624"];
+  empty [label="Remove completed assignment\nexecutor drains map: clear recheck time", fillcolor="#e4f2e5", color="#4c8053"];
   provider [label="ClusterChildResourcesCleanupController\nzero confirmed AND pending FIC IDs\nAND other provider cleanup prerequisites\nnot proof of physical Azure absence"];
   inputs -> intent [label="desired operator + identity ID\nno CS ID required"];
   intent -> target [label="replace changed map"];
@@ -33,8 +33,9 @@ digraph dataplane_oidc_federation {
   stamp -> executor [label="1m resync; idle Azure recheck 1–1.5h\nnew work bypasses cooldown", style=dashed, color="#857456", constraint=false];
   removed -> draining [label="reconcile removal intent"];
   draining -> delete [label="stamp exists; grace elapsed or deleting"];
-  delete -> cleanup [label="union of tracked IDs"];
-  cleanup -> empty [label="success / tolerated outcomes"];
+  delete -> cleanup [label="configured service identity exists"];
+  delete -> empty [label="configured identity observed gone:\nskip credential deletes"];
+  cleanup -> empty [label="all deletes succeeded or returned tolerated errors"];
   empty -> provider [label="tracking empty; other gates still required"];
   cleanup -> delete [label="other errors: persist remaining IDs and retry", style=dashed, color="#857456", constraint=false];
 }

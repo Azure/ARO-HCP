@@ -32,4 +32,18 @@ digraph acm_uninstall {
   producer -> orphan [label="eligible candidate; live GET each pass"];
   orphan -> orphan [label="one modifying step then verify in 30s\nerrors: rate-limited retry", style=dashed, constraint=false];
   orphan -> owners [label="may release AppliedManifestWork ownership gate\nother OCM owner refs still block", style=dashed];
+  nskey [label="cleanup-orphaned-klusterlet-namespace\nNamespace events · two leader-elected workers\nklusterlet- + 32 lowercase base32 digits", fillcolor="#e6f0fa"];
+  nsguard [label="Live GET namespace; absence ends key\nLive LIST HostedClusters and HostedControlPlanes\nin this namespace; BOTH must be empty"];
+  nsdelete [label="Request namespace DELETE\nAgent service-account admission checks name\nAccepted: recheck in 30s"];
+  policies [label="List ConfigurationPolicies in namespace\nClear all finalizers by Update\nPending policies: recheck in 30s"];
+  nsdone [label="Empty list or policy API gone: pass complete\nNamespace may still be terminating", fillcolor="#e4f2e5", color="#4c8053"];
+  nskey -> nsguard [label="matching name; initial handler synced"];
+  nsguard -> nsguard [label="protected object or read error: rate-limited retry", style=dashed];
+  nsguard -> nsdelete [label="both absent AND namespace not terminating"];
+  nsguard -> policies [label="both absent AND namespace terminating"];
+  nsdelete -> nsguard [label="accepted: re-read", style=dashed];
+  nsdelete -> policies [label="DELETE raced with absence"];
+  policies -> nsguard [label="policies remain: recheck", style=dashed];
+  policies -> crds [label="if a policy instance holds CRD cleanup:\nreleasing its finalizers can unblock CRD deletion", style=dashed, color="#857456", constraint=false];
+  policies -> nsdone [label="empty or API absent"];
 }
