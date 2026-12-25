@@ -27,6 +27,9 @@ import (
 //
 // Kube-apiserver certificate names are recognized only for handoff to their
 // dedicated controller; ClusterResources neither creates nor removes them.
+// External-auth ConfigMap and Secret names are recognized so ClusterResources
+// skips applying them. Stale cluster-scoped documents for those names are
+// deleted without deleting the Kubernetes objects.
 //
 // This enumeration is closed: a new resource type cannot reach Cosmos without
 // being added to classifyClusterResource first, and adding it there without
@@ -62,4 +65,11 @@ const (
 func managedByKubeAPIServerServingCertificate(name string) bool {
 	return strings.EqualFold(name, DesireNameKubeAPIServerServingCertSecretSync) ||
 		strings.EqualFold(name, DesireNameKubeAPIServerServingCertSecretProviderClass)
+}
+
+// managedByExternalAuthK8sResources recognizes the issuer certificate authority
+// ConfigMap and confidential client Secret that ClusterResources used to apply.
+func managedByExternalAuthK8sResources(name string) bool {
+	return strings.EqualFold(name, DesireNameExternalAuthCAConfigMap) ||
+		strings.EqualFold(name, DesireNameExternalAuthClientSecret)
 }
