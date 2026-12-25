@@ -35,18 +35,6 @@ func TestNodePoolAutoRepairDefaults(t *testing.T) {
 		require.False(t, *nodePool.Properties.AutoRepair, "explicit auto-repair opt-out must be preserved")
 	})
 
-	t.Run("20260630preview", func(t *testing.T) {
-		params := NewDefaultNodePoolParams20260630()
-		nodePool := BuildNodePoolFromParams20260630(params, "eastus")
-		require.NotNil(t, nodePool.Properties.AutoRepair, "default node pool must specify auto-repair")
-		require.True(t, *nodePool.Properties.AutoRepair, "default node pool must enable auto-repair")
-
-		params.AutoRepair = false
-		nodePool = BuildNodePoolFromParams20260630(params, "eastus")
-		require.NotNil(t, nodePool.Properties.AutoRepair, "explicit auto-repair opt-out must not be omitted")
-		require.False(t, *nodePool.Properties.AutoRepair, "explicit auto-repair opt-out must be preserved")
-	})
-
 	t.Run("20260901preview", func(t *testing.T) {
 		params := NewDefaultNodePoolParams20260901()
 		nodePool := BuildNodePoolFromParams20260901(params, "eastus")

@@ -614,7 +614,7 @@ func UpdateHCPCluster20251223(
 
 		// The v20251223 variant does not call checkOperationResult because
 		// the v20251223 SDK does not yet have a matching Get response type
-		// to compare against. The v20240610 variant above does this check.
+		// to compare against.
 		hcpOpenShiftCluster = &operationResult.HcpOpenShiftCluster
 		return true, nil
 	})

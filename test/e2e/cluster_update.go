@@ -28,18 +28,18 @@ import (
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
-	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
+	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	"github.com/Azure/ARO-HCP/test/util/framework"
 	"github.com/Azure/ARO-HCP/test/util/labels"
 	"github.com/Azure/ARO-HCP/test/util/verifiers"
 )
 
 // Helper to convert ManagedServiceIdentity to AzureResourceManagerCommonTypesManagedServiceIdentityUpdate
-func toIdentityUpdate(identity *hcpsdk20240610preview.ManagedServiceIdentity) *hcpsdk20240610preview.AzureResourceManagerCommonTypesManagedServiceIdentityUpdate {
+func toIdentityUpdate(identity *hcpsdk20260901preview.ManagedServiceIdentity) *hcpsdk20260901preview.AzureResourceManagerCommonTypesManagedServiceIdentityUpdate {
 	if identity == nil {
 		return nil
 	}
-	return &hcpsdk20240610preview.AzureResourceManagerCommonTypesManagedServiceIdentityUpdate{
+	return &hcpsdk20260901preview.AzureResourceManagerCommonTypesManagedServiceIdentityUpdate{
 		Type:                   identity.Type,
 		UserAssignedIdentities: identity.UserAssignedIdentities,
 	}
@@ -66,13 +66,13 @@ var _ = Describe("Update HCPOpenShiftCluster", func() {
 				Expect(err).NotTo(HaveOccurred(), "failed to create resource group for patch-name test")
 
 				By("creating cluster parameters")
-				clusterParams := framework.NewDefaultClusterParams20240610()
+				clusterParams := framework.NewDefaultClusterParams20260901()
 				clusterParams.ClusterName = clusterName
 				managedResourceGroupName := framework.SuffixName(*resourceGroup.Name, "-managed", 64)
 				clusterParams.ManagedResourceGroupName = managedResourceGroupName
 
 				By("creating customer resources")
-				clusterParams, err = tc.CreateClusterCustomerResources20240610(ctx,
+				clusterParams, err = tc.CreateClusterCustomerResources20260901(ctx,
 					resourceGroup,
 					clusterParams,
 					map[string]interface{}{},
@@ -82,11 +82,12 @@ var _ = Describe("Update HCPOpenShiftCluster", func() {
 				Expect(err).NotTo(HaveOccurred(), "failed to create customer resources for patch-name cluster")
 
 				By("creating the HCP cluster")
-				err = tc.CreateHCPClusterFromParam20240610(
+				err = tc.CreateHCPClusterFromParam20260901(
 					ctx,
 					GinkgoLogr,
 					*resourceGroup.Name,
 					clusterParams,
+					nil,
 					framework.ClusterCreationTimeout,
 				)
 				Expect(err).NotTo(HaveOccurred(), "failed to create HCP cluster for patch-name test")
@@ -107,12 +108,12 @@ var _ = Describe("Update HCPOpenShiftCluster", func() {
 
 				By("sending a PATCH request attempting to change the resource name")
 				newName := clusterName + "-renamed"
-				update := hcpsdk20240610preview.HcpOpenShiftClusterUpdate{
+				update := hcpsdk20260901preview.HcpOpenShiftClusterUpdate{
 					Name: &newName,
 				}
-				_, err = framework.UpdateHCPCluster20240610(
+				_, err = framework.UpdateHCPCluster20260901(
 					ctx,
-					tc.Get20240610ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(),
+					tc.Get20260901ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(),
 					*resourceGroup.Name,
 					clusterName,
 					update,
@@ -144,13 +145,13 @@ var _ = Describe("Update HCPOpenShiftCluster", func() {
 				Expect(err).NotTo(HaveOccurred(), "failed to create resource group for patch-tags test")
 
 				By("creating cluster parameters")
-				clusterParams := framework.NewDefaultClusterParams20240610()
+				clusterParams := framework.NewDefaultClusterParams20260901()
 				clusterParams.ClusterName = clusterName
 				managedResourceGroupName := framework.SuffixName(*resourceGroup.Name, "-managed", 64)
 				clusterParams.ManagedResourceGroupName = managedResourceGroupName
 
 				By("creating customer resources")
-				clusterParams, err = tc.CreateClusterCustomerResources20240610(ctx,
+				clusterParams, err = tc.CreateClusterCustomerResources20260901(ctx,
 					resourceGroup,
 					clusterParams,
 					map[string]interface{}{},
@@ -160,16 +161,17 @@ var _ = Describe("Update HCPOpenShiftCluster", func() {
 				Expect(err).NotTo(HaveOccurred(), "failed to create customer resources for patch-tags cluster")
 
 				By("creating the HCP cluster")
-				err = tc.CreateHCPClusterFromParam20240610(
+				err = tc.CreateHCPClusterFromParam20260901(
 					ctx,
 					GinkgoLogr,
 					*resourceGroup.Name,
 					clusterParams,
+					nil,
 					framework.ClusterCreationTimeout,
 				)
 				Expect(err).NotTo(HaveOccurred(), "failed to create HCP cluster for patch-tags test")
 
-				verifyVersionPin := func(cluster *hcpsdk20240610preview.HcpOpenShiftCluster) {
+				verifyVersionPin := func(cluster *hcpsdk20260901preview.HcpOpenShiftCluster) {
 					Expect(cluster).NotTo(BeNil(), "cluster response was nil while checking version pin")
 					Expect(cluster.Properties).NotTo(BeNil(), "cluster response Properties was nil while checking version pin")
 					Expect(cluster.Properties.Version).NotTo(BeNil(), "cluster response Version was nil while checking version pin")
@@ -182,14 +184,15 @@ var _ = Describe("Update HCPOpenShiftCluster", func() {
 					}
 				}
 				By("verifying the version pin after creation")
-				created, err := framework.GetHCPCluster20240610(ctx, tc.Get20240610ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(), *resourceGroup.Name, clusterName)
+				hcpClient := tc.Get20260901ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient()
+				created, err := framework.GetHCPCluster20260901(ctx, hcpClient, *resourceGroup.Name, clusterName)
 				Expect(err).NotTo(HaveOccurred(), "failed to GET cluster to check its initial version pin")
-				verifyVersionPin(&created.HcpOpenShiftCluster)
+				verifyVersionPin(created)
 
 				By("getting credentials")
 				adminRESTConfig, err := tc.GetAdminRESTConfigForHCPCluster20260901(
 					ctx,
-					tc.Get20260901ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(),
+					hcpClient,
 					*resourceGroup.Name,
 					clusterName,
 					framework.GetAdminRESTConfigTimeout,
@@ -201,17 +204,17 @@ var _ = Describe("Update HCPOpenShiftCluster", func() {
 				Expect(err).NotTo(HaveOccurred(), "failed to verify HCP cluster viability for patch-tags test")
 
 				By("sending a PATCH request to set a tag")
-				hcpClient := tc.Get20240610ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient()
-				current, err := framework.GetHCPCluster20240610(ctx, hcpClient, *resourceGroup.Name, clusterName)
+				current, err := framework.GetHCPCluster20260901(ctx, hcpClient, *resourceGroup.Name, clusterName)
 				Expect(err).NotTo(HaveOccurred(), "failed to get current tags before updating cluster %q", clusterName)
+				verifyVersionPin(current)
 				val := "should succeed"
-				update := hcpsdk20240610preview.HcpOpenShiftClusterUpdate{
+				update := hcpsdk20260901preview.HcpOpenShiftClusterUpdate{
 					Identity: toIdentityUpdate(clusterParams.Identity),
 					Tags: framework.TagsForPatch(current.Tags, map[string]*string{
 						"test": &val,
 					}),
 				}
-				resp, err := framework.UpdateHCPCluster20240610(
+				resp, err := framework.UpdateHCPCluster20260901(
 					ctx,
 					hcpClient,
 					*resourceGroup.Name,
@@ -228,14 +231,14 @@ var _ = Describe("Update HCPOpenShiftCluster", func() {
 				Expect(*resp.Tags["test"]).To(Equal(val), "update response Tags[\"test\"] should equal %q", val)
 
 				By("verifying the tag is present on the cluster")
-				respGet, err := framework.GetHCPCluster20240610(
+				respGet, err := framework.GetHCPCluster20260901(
 					ctx,
-					tc.Get20240610ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(),
+					hcpClient,
 					*resourceGroup.Name,
 					clusterName,
 				)
 				Expect(err).NotTo(HaveOccurred(), "failed to GET HCP cluster after tag update")
-				verifyVersionPin(&respGet.HcpOpenShiftCluster)
+				verifyVersionPin(respGet)
 				Expect(respGet.Tags).ToNot(BeNil(), "GET response Tags was nil")
 				Expect(respGet.Tags["test"]).ToNot(BeNil(), "GET response Tags[\"test\"] was nil")
 				Expect(*respGet.Tags["test"]).To(Equal(val), "GET response Tags[\"test\"] should equal %q after update", val)

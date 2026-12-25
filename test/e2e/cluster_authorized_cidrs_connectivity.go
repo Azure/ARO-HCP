@@ -31,7 +31,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 
-	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
+	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	"github.com/Azure/ARO-HCP/test/util/framework"
 	"github.com/Azure/ARO-HCP/test/util/labels"
 )
@@ -66,13 +66,13 @@ var _ = Describe("Authorized CIDRs", func() {
 				Expect(err).NotTo(HaveOccurred(), "failed to create resource group for authorized CIDRs connectivity test")
 
 				By("creating cluster parameters")
-				clusterParams := framework.NewDefaultClusterParams20240610()
+				clusterParams := framework.NewDefaultClusterParams20260901()
 				clusterParams.ClusterName = clusterName
 				managedResourceGroupName := framework.SuffixName(*resourceGroup.Name, "-managed", 64)
 				clusterParams.ManagedResourceGroupName = managedResourceGroupName
 
 				By("creating customer resources")
-				clusterParams, err = tc.CreateClusterCustomerResources20240610(ctx,
+				clusterParams, err = tc.CreateClusterCustomerResources20260901(ctx,
 					resourceGroup,
 					clusterParams,
 					map[string]interface{}{
@@ -99,21 +99,22 @@ var _ = Describe("Authorized CIDRs", func() {
 					to.Ptr(fmt.Sprintf("%s/32", vmPublicIP)),
 				}
 
-				err = tc.CreateHCPClusterFromParam20240610(
+				err = tc.CreateHCPClusterFromParam20260901(
 					ctx,
 					GinkgoLogr,
 					*resourceGroup.Name,
 					clusterParams,
+					nil,
 					framework.ClusterCreationTimeout,
 				)
 				Expect(err).NotTo(HaveOccurred(), "failed to create HCP cluster %q with authorized CIDRs", clusterName)
 
 				By("getting cluster details")
-				clusterResponse, err := framework.GetHCPCluster20240610(
+				clusterResponse, err := tc.Get20260901ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient().Get(
 					ctx,
-					tc.Get20240610ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(),
 					*resourceGroup.Name,
 					clusterName,
+					nil,
 				)
 				Expect(err).NotTo(HaveOccurred(), "failed to get cluster details for %q", clusterName)
 				Expect(clusterResponse.Properties).ToNot(BeNil(), "cluster response Properties was nil")
@@ -203,12 +204,12 @@ var _ = Describe("Authorized CIDRs", func() {
 				}, 5*time.Minute, 10*time.Second).Should(Succeed())
 
 				By("creating the node pool")
-				nodePoolParams := framework.NewDefaultNodePoolParams20240610()
+				nodePoolParams := framework.NewDefaultNodePoolParams20260901()
 				nodePoolParams.ClusterName = clusterName
 				nodePoolParams.NodePoolName = "np-1"
 				nodePoolParams.Replicas = int32(2)
 
-				err = tc.CreateNodePoolFromParam20240610(ctx,
+				err = tc.CreateNodePoolFromParam20260901(ctx,
 					GinkgoLogr,
 					*resourceGroup.Name,
 					managedResourceGroupName,
@@ -218,28 +219,27 @@ var _ = Describe("Authorized CIDRs", func() {
 				)
 				Expect(err).NotTo(HaveOccurred(), "failed to create nodepool %q for authorized CIDRs cluster", nodePoolParams.NodePoolName)
 
-				externalAuthParams := framework.NewDefaultExternalAuthParams20240610()
-				By("provisioning the Entra external auth provider with an explicit username prefix")
-				eac, err := tc.SetupEntraExternalAuth20240610(ctx, *resourceGroup.Name, clusterName, customerExternalAuthName, externalAuthParams)
-				Expect(err).NotTo(HaveOccurred(), "failed to set up external auth %q for cluster %q", customerExternalAuthName, clusterName)
+				By("creating an Entra external auth config with an explicit username prefix")
+				auth, err := tc.SetupEntraExternalAuth20260901(ctx, *resourceGroup.Name, clusterName, customerExternalAuthName, framework.NewDefaultExternalAuthParams20260901())
+				Expect(err).NotTo(HaveOccurred(), "failed to provision external auth %q", customerExternalAuthName)
 
 				By("verifying ExternalAuth is in a Succeeded state")
-				eaResult, err := framework.GetExternalAuth20240610(ctx, tc.Get20240610ClientFactoryOrDie(ctx).NewExternalAuthsClient(), *resourceGroup.Name, clusterName, customerExternalAuthName)
+				eaResult, err := tc.Get20260901ClientFactoryOrDie(ctx).NewExternalAuthsClient().Get(ctx, *resourceGroup.Name, clusterName, customerExternalAuthName, nil)
 				Expect(err).NotTo(HaveOccurred(), "failed to get external auth config %q", customerExternalAuthName)
-				Expect(*eaResult.Properties.ProvisioningState).To(Equal(hcpsdk20240610preview.ExternalAuthProvisioningStateSucceeded), "external auth %q provisioning state should be Succeeded", customerExternalAuthName)
+				Expect(*eaResult.Properties.ProvisioningState).To(Equal(hcpsdk20260901preview.ExternalAuthProvisioningStateSucceeded), "external auth %q provisioning state should be Succeeded", customerExternalAuthName)
 
 				By("creating a cluster role binding for the entra application via VM")
 				createClusterRoleBindingCmd := fmt.Sprintf(
 					`echo '%s' | base64 -d > /tmp/kubeconfig && kubectl --kubeconfig=/tmp/kubeconfig create clusterrolebinding external-auth-cluster-admin --clusterrole=cluster-admin --user=%s`,
 					kubeconfigB64,
-					eac.Subject,
+					auth.Subject,
 				)
 				_, err = framework.RunVMCommand(ctx, tc, *resourceGroup.Name, vmName, createClusterRoleBindingCmd, 2*time.Minute)
 				Expect(err).NotTo(HaveOccurred(), "failed to create cluster role binding for external auth via VM")
 
 				By("creating a rest config using OIDC authentication")
-				config, err := eac.GetRESTConfig(ctx, adminRESTConfig)
-				Expect(err).NotTo(HaveOccurred(), "failed to get OIDC REST config for external auth %q", customerExternalAuthName)
+				config, err := auth.GetRESTConfig(ctx, adminRESTConfig)
+				Expect(err).NotTo(HaveOccurred(), "failed to acquire OIDC credentials for the authorized VM")
 				kubeconfigExternalAuth, err := framework.GenerateKubeconfig(config)
 				Expect(err).NotTo(HaveOccurred(), "failed to generate kubeconfig for external auth OIDC config")
 
@@ -268,7 +268,7 @@ var _ = Describe("Authorized CIDRs", func() {
 
 				By("creating the console OAuth client secret for external auth via VM")
 				consoleOAuthSecretName := fmt.Sprintf("%s-console-openshift-console", customerExternalAuthName)
-				clientSecretB64 := base64.StdEncoding.EncodeToString([]byte(eac.ClientSecret))
+				clientSecretB64 := base64.StdEncoding.EncodeToString([]byte(auth.ClientSecret))
 				createSecretCmd := fmt.Sprintf(
 					`echo '%s' | base64 -d > /tmp/kubeconfig && kubectl --kubeconfig=/tmp/kubeconfig create secret generic %s --namespace=openshift-config --from-literal=clientSecret="$(echo '%s' | base64 -d)"`,
 					kubeconfigB64,
@@ -319,11 +319,11 @@ var _ = Describe("Authorized CIDRs", func() {
 
 				By("updating cluster to remove VM from authorized CIDRs")
 				// Get the current cluster state
-				currentCluster, err := framework.GetHCPCluster20240610(
+				currentCluster, err := tc.Get20260901ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient().Get(
 					ctx,
-					tc.Get20240610ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(),
 					*resourceGroup.Name,
 					clusterName,
+					nil,
 				)
 				Expect(err).NotTo(HaveOccurred(), "failed to get current cluster state before updating authorized CIDRs")
 
@@ -335,10 +335,10 @@ var _ = Describe("Authorized CIDRs", func() {
 				// (ClientID/PrincipalID set by ARM). Re-sending those populated values on
 				// this PUT is rejected by ARM with InvalidIdentityValues; existing
 				// identities must be echoed back as empty objects.
-				framework.ClearUserAssignedIdentityValues20240610(currentCluster.Identity)
+				framework.ClearUserAssignedIdentityValues20260901(currentCluster.Identity)
 
 				// Use CreateOrUpdate (PUT) to apply the change
-				poller, err := tc.Get20240610ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient().BeginCreateOrUpdate(
+				poller, err := tc.Get20260901ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient().BeginCreateOrUpdate(
 					ctx,
 					*resourceGroup.Name,
 					clusterName,

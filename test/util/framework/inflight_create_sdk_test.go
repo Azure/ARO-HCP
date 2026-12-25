@@ -33,8 +33,8 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 
-	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
-	hcpfake20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/fake"
+	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
+	hcpfake20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/fake"
 )
 
 const fakeSubscriptionID = "00000000-0000-0000-0000-000000000000"
@@ -83,14 +83,14 @@ func (t *retryableFirstPUT) Do(req *http.Request) (*http.Response, error) {
 // fakeNodePoolsServer rejects creates with createStatus, after answering the
 // first PUT with firstPUTStatus when it is not 0, and serves GETs from states,
 // repeating the last state.
-func fakeNodePoolsServer(createStatus int, firstPUTStatus int, states ...string) (*hcpsdk20240610preview.NodePoolsClient, *int, error) {
+func fakeNodePoolsServer(createStatus int, firstPUTStatus int, states ...string) (*hcpsdk20260901preview.NodePoolsClient, *int, error) {
 	gets := 0
-	srv := hcpfake20240610preview.NodePoolsServer{
-		BeginCreateOrUpdate: func(ctx context.Context, resourceGroupName, hcpOpenShiftClusterName, nodePoolName string, resource hcpsdk20240610preview.NodePool, options *hcpsdk20240610preview.NodePoolsClientBeginCreateOrUpdateOptions) (resp azfake.PollerResponder[hcpsdk20240610preview.NodePoolsClientCreateOrUpdateResponse], errResp azfake.ErrorResponder) {
+	srv := hcpfake20260901preview.NodePoolsServer{
+		BeginCreateOrUpdate: func(ctx context.Context, resourceGroupName, hcpOpenShiftClusterName, nodePoolName string, resource hcpsdk20260901preview.NodePool, options *hcpsdk20260901preview.NodePoolsClientBeginCreateOrUpdateOptions) (resp azfake.PollerResponder[hcpsdk20260901preview.NodePoolsClientCreateOrUpdateResponse], errResp azfake.ErrorResponder) {
 			errResp.SetResponseError(createStatus, http.StatusText(createStatus))
 			return
 		},
-		Get: func(ctx context.Context, resourceGroupName, hcpOpenShiftClusterName, nodePoolName string, options *hcpsdk20240610preview.NodePoolsClientGetOptions) (resp azfake.Responder[hcpsdk20240610preview.NodePoolsClientGetResponse], errResp azfake.ErrorResponder) {
+		Get: func(ctx context.Context, resourceGroupName, hcpOpenShiftClusterName, nodePoolName string, options *hcpsdk20260901preview.NodePoolsClientGetOptions) (resp azfake.Responder[hcpsdk20260901preview.NodePoolsClientGetResponse], errResp azfake.ErrorResponder) {
 			gets++
 			if len(states) == 0 {
 				errResp.SetResponseError(http.StatusNotFound, "NotFound")
@@ -100,21 +100,21 @@ func fakeNodePoolsServer(createStatus int, firstPUTStatus int, states ...string)
 			if gets <= len(states) {
 				state = states[gets-1]
 			}
-			resp.SetResponse(http.StatusOK, hcpsdk20240610preview.NodePoolsClientGetResponse{NodePool: hcpsdk20240610preview.NodePool{
+			resp.SetResponse(http.StatusOK, hcpsdk20260901preview.NodePoolsClientGetResponse{NodePool: hcpsdk20260901preview.NodePool{
 				Name:       to.Ptr(nodePoolName),
 				Location:   to.Ptr("uksouth"),
-				Properties: &hcpsdk20240610preview.NodePoolProperties{ProvisioningState: to.Ptr(hcpsdk20240610preview.ProvisioningState(state))},
+				Properties: &hcpsdk20260901preview.NodePoolProperties{ProvisioningState: to.Ptr(hcpsdk20260901preview.ProvisioningState(state))},
 			}}, nil)
 			return
 		},
 	}
 	var transport interface {
 		Do(*http.Request) (*http.Response, error)
-	} = hcpfake20240610preview.NewNodePoolsServerTransport(&srv)
+	} = hcpfake20260901preview.NewNodePoolsServerTransport(&srv)
 	if firstPUTStatus != 0 {
 		transport = &retryableFirstPUT{next: transport, status: firstPUTStatus}
 	}
-	client, err := hcpsdk20240610preview.NewNodePoolsClient(fakeSubscriptionID, &azfake.TokenCredential{}, fakeClientOptions(transport))
+	client, err := hcpsdk20260901preview.NewNodePoolsClient(fakeSubscriptionID, &azfake.TokenCredential{}, fakeClientOptions(transport))
 	return client, &gets, err
 }
 
@@ -132,12 +132,12 @@ func TestCreateNodePoolAndWaitResumesInFlightCreateAfterConflict(t *testing.T) {
 				t.Fatalf("failed to create fake client: %v", err)
 			}
 
-			nodePool, err := CreateNodePoolAndWait20240610(context.Background(), client, "rg", "cluster", "np-1", hcpsdk20240610preview.NodePool{}, time.Minute)
+			nodePool, err := CreateNodePoolAndWait20260901(context.Background(), client, "rg", "cluster", "np-1", hcpsdk20260901preview.NodePool{}, time.Minute)
 			if err != nil {
-				t.Fatalf("CreateNodePoolAndWait20240610() unexpected error: %v", err)
+				t.Fatalf("CreateNodePoolAndWait20260901() unexpected error: %v", err)
 			}
 			if nodePool == nil || ptr.Deref(nodePool.Name, "") != "np-1" {
-				t.Errorf("CreateNodePoolAndWait20240610() = %+v, want node pool np-1", nodePool)
+				t.Errorf("CreateNodePoolAndWait20260901() = %+v, want node pool np-1", nodePool)
 			}
 			if *gets < 2 {
 				t.Errorf("node pool GET called %d times, want the conflict check and at least one poll", *gets)
@@ -163,9 +163,9 @@ func TestCreateNodePoolAndWaitReturnsConflictWhenNotResumable(t *testing.T) {
 			if err != nil {
 				t.Fatalf("failed to create fake client: %v", err)
 			}
-			_, err = CreateNodePoolAndWait20240610(context.Background(), client, "rg", "cluster", "np-1", hcpsdk20240610preview.NodePool{}, time.Minute)
+			_, err = CreateNodePoolAndWait20260901(context.Background(), client, "rg", "cluster", "np-1", hcpsdk20260901preview.NodePool{}, time.Minute)
 			if err == nil || !strings.Contains(err.Error(), "failed starting nodepool creation") || !strings.Contains(err.Error(), "409") {
-				t.Fatalf("CreateNodePoolAndWait20240610() error = %v, want the original 409", err)
+				t.Fatalf("CreateNodePoolAndWait20260901() error = %v, want the original 409", err)
 			}
 			if *gets != tc.wantGets {
 				t.Errorf("node pool GET called %d times, want %d", *gets, tc.wantGets)
@@ -179,44 +179,44 @@ func TestCreateNodePoolAndWaitDoesNotResumeOnOtherErrors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create fake client: %v", err)
 	}
-	_, err = CreateNodePoolAndWait20240610(context.Background(), client, "rg", "cluster", "np-1", hcpsdk20240610preview.NodePool{}, time.Minute)
+	_, err = CreateNodePoolAndWait20260901(context.Background(), client, "rg", "cluster", "np-1", hcpsdk20260901preview.NodePool{}, time.Minute)
 	if err == nil || !strings.Contains(err.Error(), "400") {
-		t.Fatalf("CreateNodePoolAndWait20240610() error = %v, want the original 400", err)
+		t.Fatalf("CreateNodePoolAndWait20260901() error = %v, want the original 400", err)
 	}
 	if *gets != 0 {
 		t.Errorf("node pool GET called %d times, want 0 for a non-conflict error", *gets)
 	}
 }
 
-func TestBeginCreateHCPClusterResumesInFlightCreateAfterConflict(t *testing.T) {
+func TestBeginCreateHCPCluster20260901ResumesInFlightCreateAfterConflict(t *testing.T) {
 	gets := 0
-	srv := hcpfake20240610preview.HcpOpenShiftClustersServer{
-		BeginCreateOrUpdate: func(ctx context.Context, resourceGroupName, hcpOpenShiftClusterName string, resource hcpsdk20240610preview.HcpOpenShiftCluster, options *hcpsdk20240610preview.HcpOpenShiftClustersClientBeginCreateOrUpdateOptions) (resp azfake.PollerResponder[hcpsdk20240610preview.HcpOpenShiftClustersClientCreateOrUpdateResponse], errResp azfake.ErrorResponder) {
+	srv := hcpfake20260901preview.HcpOpenShiftClustersServer{
+		BeginCreateOrUpdate: func(_ context.Context, _, _ string, _ hcpsdk20260901preview.HcpOpenShiftCluster, _ *hcpsdk20260901preview.HcpOpenShiftClustersClientBeginCreateOrUpdateOptions) (resp azfake.PollerResponder[hcpsdk20260901preview.HcpOpenShiftClustersClientCreateOrUpdateResponse], errResp azfake.ErrorResponder) {
 			errResp.SetResponseError(http.StatusConflict, "Conflict")
 			return
 		},
-		Get: func(ctx context.Context, resourceGroupName, hcpOpenShiftClusterName string, options *hcpsdk20240610preview.HcpOpenShiftClustersClientGetOptions) (resp azfake.Responder[hcpsdk20240610preview.HcpOpenShiftClustersClientGetResponse], errResp azfake.ErrorResponder) {
-			state := hcpsdk20240610preview.ProvisioningStateAccepted
+		Get: func(_ context.Context, _, name string, _ *hcpsdk20260901preview.HcpOpenShiftClustersClientGetOptions) (resp azfake.Responder[hcpsdk20260901preview.HcpOpenShiftClustersClientGetResponse], errResp azfake.ErrorResponder) {
+			state := hcpsdk20260901preview.ProvisioningStateAccepted
 			if gets > 0 {
-				state = hcpsdk20240610preview.ProvisioningStateSucceeded
+				state = hcpsdk20260901preview.ProvisioningStateSucceeded
 			}
 			gets++
-			resp.SetResponse(http.StatusOK, hcpsdk20240610preview.HcpOpenShiftClustersClientGetResponse{HcpOpenShiftCluster: hcpsdk20240610preview.HcpOpenShiftCluster{
-				Name:       to.Ptr(hcpOpenShiftClusterName),
+			resp.SetResponse(http.StatusOK, hcpsdk20260901preview.HcpOpenShiftClustersClientGetResponse{HcpOpenShiftCluster: hcpsdk20260901preview.HcpOpenShiftCluster{
+				Name:       to.Ptr(name),
 				Location:   to.Ptr("uksouth"),
-				Properties: &hcpsdk20240610preview.HcpOpenShiftClusterProperties{ProvisioningState: to.Ptr(state)},
+				Properties: &hcpsdk20260901preview.HcpOpenShiftClusterProperties{ProvisioningState: to.Ptr(state)},
 			}}, nil)
 			return
 		},
 	}
-	client, err := hcpsdk20240610preview.NewHcpOpenShiftClustersClient(fakeSubscriptionID, &azfake.TokenCredential{}, fakeClientOptions(&retryableFirstPUT{next: hcpfake20240610preview.NewHcpOpenShiftClustersServerTransport(&srv), status: http.StatusServiceUnavailable}))
+	client, err := hcpsdk20260901preview.NewHcpOpenShiftClustersClient(fakeSubscriptionID, &azfake.TokenCredential{}, fakeClientOptions(&retryableFirstPUT{next: hcpfake20260901preview.NewHcpOpenShiftClustersServerTransport(&srv), status: http.StatusServiceUnavailable}))
 	if err != nil {
 		t.Fatalf("failed to create fake client: %v", err)
 	}
 
-	poller, err := BeginCreateHCPCluster20240610(context.Background(), logr.Discard(), client, "rg", "cluster-1", ClusterParams20240610{}, "uksouth")
+	poller, err := BeginCreateHCPCluster20260901(context.Background(), logr.Discard(), client, "rg", "cluster-1", ClusterParams20260901{}, "uksouth")
 	if err != nil {
-		t.Fatalf("BeginCreateHCPCluster20240610() unexpected error: %v", err)
+		t.Fatalf("BeginCreateHCPCluster20260901() unexpected error: %v", err)
 	}
 	result, err := poller.PollUntilDone(context.Background(), &runtime.PollUntilDoneOptions{Frequency: time.Second})
 	if err != nil {
@@ -227,37 +227,74 @@ func TestBeginCreateHCPClusterResumesInFlightCreateAfterConflict(t *testing.T) {
 	}
 }
 
-func TestCreateHCPClusterAndWaitWithoutTimeoutReportsResumedFailure(t *testing.T) {
+func TestCreateOrUpdateExternalAuth20260901ResumesInFlightCreateAfterConflict(t *testing.T) {
 	gets := 0
-	srv := hcpfake20240610preview.HcpOpenShiftClustersServer{
-		BeginCreateOrUpdate: func(ctx context.Context, resourceGroupName, hcpOpenShiftClusterName string, resource hcpsdk20240610preview.HcpOpenShiftCluster, options *hcpsdk20240610preview.HcpOpenShiftClustersClientBeginCreateOrUpdateOptions) (resp azfake.PollerResponder[hcpsdk20240610preview.HcpOpenShiftClustersClientCreateOrUpdateResponse], errResp azfake.ErrorResponder) {
+	srv := hcpfake20260901preview.ExternalAuthsServer{
+		BeginCreateOrUpdate: func(_ context.Context, _, _, _ string, _ hcpsdk20260901preview.ExternalAuth, _ *hcpsdk20260901preview.ExternalAuthsClientBeginCreateOrUpdateOptions) (resp azfake.PollerResponder[hcpsdk20260901preview.ExternalAuthsClientCreateOrUpdateResponse], errResp azfake.ErrorResponder) {
 			errResp.SetResponseError(http.StatusConflict, "Conflict")
 			return
 		},
-		Get: func(ctx context.Context, resourceGroupName, hcpOpenShiftClusterName string, options *hcpsdk20240610preview.HcpOpenShiftClustersClientGetOptions) (resp azfake.Responder[hcpsdk20240610preview.HcpOpenShiftClustersClientGetResponse], errResp azfake.ErrorResponder) {
-			state := hcpsdk20240610preview.ProvisioningStateAccepted
+		Get: func(_ context.Context, _, _, name string, _ *hcpsdk20260901preview.ExternalAuthsClientGetOptions) (resp azfake.Responder[hcpsdk20260901preview.ExternalAuthsClientGetResponse], errResp azfake.ErrorResponder) {
+			state := hcpsdk20260901preview.ExternalAuthProvisioningStateAccepted
 			if gets > 0 {
-				state = hcpsdk20240610preview.ProvisioningStateFailed
+				state = hcpsdk20260901preview.ExternalAuthProvisioningStateSucceeded
 			}
 			gets++
-			resp.SetResponse(http.StatusOK, hcpsdk20240610preview.HcpOpenShiftClustersClientGetResponse{HcpOpenShiftCluster: hcpsdk20240610preview.HcpOpenShiftCluster{
-				Name:       to.Ptr(hcpOpenShiftClusterName),
-				Location:   to.Ptr("uksouth"),
-				Properties: &hcpsdk20240610preview.HcpOpenShiftClusterProperties{ProvisioningState: to.Ptr(state)},
+			resp.SetResponse(http.StatusOK, hcpsdk20260901preview.ExternalAuthsClientGetResponse{ExternalAuth: hcpsdk20260901preview.ExternalAuth{
+				Name:       to.Ptr(name),
+				Properties: &hcpsdk20260901preview.ExternalAuthProperties{ProvisioningState: to.Ptr(state)},
 			}}, nil)
 			return
 		},
 	}
-	client, err := hcpsdk20240610preview.NewHcpOpenShiftClustersClient(fakeSubscriptionID, &azfake.TokenCredential{}, fakeClientOptions(&retryableFirstPUT{next: hcpfake20240610preview.NewHcpOpenShiftClustersServerTransport(&srv), status: http.StatusServiceUnavailable}))
+	client, err := hcpsdk20260901preview.NewExternalAuthsClient(fakeSubscriptionID, &azfake.TokenCredential{}, fakeClientOptions(&retryableFirstPUT{next: hcpfake20260901preview.NewExternalAuthsServerTransport(&srv), status: http.StatusServiceUnavailable}))
+	if err != nil {
+		t.Fatalf("failed to create fake client: %v", err)
+	}
+
+	result, err := CreateOrUpdateExternalAuthAndWait20260901(context.Background(), client, "rg", "cluster-1", "auth-1", hcpsdk20260901preview.ExternalAuth{}, time.Minute)
+	if err != nil {
+		t.Fatalf("CreateOrUpdateExternalAuthAndWait20260901() unexpected error: %v", err)
+	}
+	if ptr.Deref(result.Name, "") != "auth-1" {
+		t.Errorf("CreateOrUpdateExternalAuthAndWait20260901() result name = %q, want auth-1", ptr.Deref(result.Name, ""))
+	}
+}
+
+func TestCreateHCPClusterAndWaitWithoutTimeoutReportsResumedFailure(t *testing.T) {
+	gets := 0
+	srv := hcpfake20260901preview.HcpOpenShiftClustersServer{
+		BeginCreateOrUpdate: func(ctx context.Context, resourceGroupName, hcpOpenShiftClusterName string, resource hcpsdk20260901preview.HcpOpenShiftCluster, options *hcpsdk20260901preview.HcpOpenShiftClustersClientBeginCreateOrUpdateOptions) (resp azfake.PollerResponder[hcpsdk20260901preview.HcpOpenShiftClustersClientCreateOrUpdateResponse], errResp azfake.ErrorResponder) {
+			errResp.SetResponseError(http.StatusConflict, "Conflict")
+			return
+		},
+		Get: func(ctx context.Context, resourceGroupName, hcpOpenShiftClusterName string, options *hcpsdk20260901preview.HcpOpenShiftClustersClientGetOptions) (resp azfake.Responder[hcpsdk20260901preview.HcpOpenShiftClustersClientGetResponse], errResp azfake.ErrorResponder) {
+			state := hcpsdk20260901preview.ProvisioningStateAccepted
+			if gets > 0 {
+				state = hcpsdk20260901preview.ProvisioningStateFailed
+			}
+			gets++
+			resp.SetResponse(http.StatusOK, hcpsdk20260901preview.HcpOpenShiftClustersClientGetResponse{HcpOpenShiftCluster: hcpsdk20260901preview.HcpOpenShiftCluster{
+				Name:       to.Ptr(hcpOpenShiftClusterName),
+				Location:   to.Ptr("uksouth"),
+				Properties: &hcpsdk20260901preview.HcpOpenShiftClusterProperties{ProvisioningState: to.Ptr(state)},
+			}}, nil)
+			return
+		},
+	}
+	client, err := hcpsdk20260901preview.NewHcpOpenShiftClustersClient(fakeSubscriptionID, &azfake.TokenCredential{}, fakeClientOptions(&retryableFirstPUT{next: hcpfake20260901preview.NewHcpOpenShiftClustersServerTransport(&srv), status: http.StatusServiceUnavailable}))
 	if err != nil {
 		t.Fatalf("failed to create fake client: %v", err)
 	}
 
 	// A timeout of 0 makes the helper check the operation once instead of
 	// waiting for it; a terminal failure seen by that check must be returned.
-	cluster := BuildHCPClusterFromParams20240610(ClusterParams20240610{}, "uksouth")
-	_, err = CreateHCPClusterAndWait20240610(context.Background(), logr.Discard(), client, "rg", "cluster-1", cluster, 0)
+	cluster, err := BuildHCPClusterFromParams20260901(ClusterParams20260901{}, "uksouth", nil)
+	if err != nil {
+		t.Fatalf("failed to build cluster: %v", err)
+	}
+	_, err = CreateHCPClusterAndWait20260901(context.Background(), logr.Discard(), client, "rg", "cluster-1", cluster, 0)
 	if err == nil || !strings.Contains(err.Error(), `provisioning state "Failed"`) {
-		t.Fatalf("CreateHCPClusterAndWait20240610() error = %v, want the resumed operation's Failed state", err)
+		t.Fatalf("CreateHCPClusterAndWait20260901() error = %v, want the resumed operation's Failed state", err)
 	}
 }

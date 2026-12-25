@@ -56,9 +56,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armsubscriptions"
 
 	graphutil "github.com/Azure/ARO-HCP/internal/graph/util"
-	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20251223preview "github.com/Azure/ARO-HCP/test/sdk/v20251223preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
-	hcpsdk20260630preview "github.com/Azure/ARO-HCP/test/sdk/v20260630preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20261001 "github.com/Azure/ARO-HCP/test/sdk/v20261001/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20270201 "github.com/Azure/ARO-HCP/test/sdk/v20270201/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
@@ -86,9 +84,7 @@ type perItOrDescribeTestContext struct {
 	knownAppRegistrations         []graphutil.ApplicationCleanupTarget
 	createdRoleAssignmentIDs      []string
 	subscriptionID                string
-	clientFactory20240610         *hcpsdk20240610preview.ClientFactory
 	clientFactory20251223         *hcpsdk20251223preview.ClientFactory
-	clientFactory20260630         *hcpsdk20260630preview.ClientFactory
 	clientFactory20260901         *hcpsdk20260901preview.ClientFactory
 	clientFactory20261001         *hcpsdk20261001.ClientFactory
 	clientFactory20270201         *hcpsdk20270201.ClientFactory
@@ -809,7 +805,7 @@ func (tc *perItOrDescribeTestContext) cleanupResourceGroup(ctx context.Context, 
 		return err
 	}
 
-	hcpClientFactory, err := tc.Get20240610ClientFactory(ctx)
+	hcpClientFactory, err := tc.Get20260901ClientFactory(ctx)
 	if err != nil {
 		return err
 	}
@@ -817,7 +813,7 @@ func (tc *perItOrDescribeTestContext) cleanupResourceGroup(ctx context.Context, 
 	var nonConformantErr error
 	ginkgo.GinkgoLogr.Info("deleting all hcp clusters in resource group", "resourceGroup", resourceGroupName)
 	if err := tc.recordCleanupStage(StepIDDeleteHCPClusters, fmt.Sprintf("Delete clusters in %s", resourceGroupName), func() error {
-		return tc.DeleteAllHCPClusters20240610(ctx, hcpClientFactory.NewHcpOpenShiftClustersClient(), resourceGroupName, timeout)
+		return tc.DeleteAllHCPClusters20260901(ctx, hcpClientFactory.NewHcpOpenShiftClustersClient(), resourceGroupName, timeout)
 	}); err != nil {
 		if errors.Is(err, &NonConformingClustersError{}) {
 			nonConformantErr = err

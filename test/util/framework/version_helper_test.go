@@ -28,7 +28,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
-	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
+	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 )
 
 func TestBuildControlPlaneVersion(t *testing.T) {
@@ -80,28 +80,12 @@ func TestControlPlaneVersionPayload(t *testing.T) {
 		cluster  func(string, string, map[string]*string, bool) (any, error)
 		nodePool func(string) any
 	}{
-		"20240610": {
-			cluster: func(version, channel string, tags map[string]*string, _ bool) (any, error) {
-				return BuildHCPClusterFromParams20240610(ClusterParams20240610{OpenshiftVersionId: version, ChannelGroup: channel, Tags: tags}, "test-location"), nil
-			},
-			nodePool: func(version string) any {
-				return BuildNodePoolFromParams20240610(NodePoolParams20240610{OpenshiftVersionId: version}, "test-location")
-			},
-		},
 		"20251223": {
 			cluster: func(version, channel string, tags map[string]*string, disableSwift bool) (any, error) {
 				return BuildHCPClusterFromParams20251223(ClusterParams20251223{OpenshiftVersionId: version, ChannelGroup: channel, Tags: tags, DisableSwift: disableSwift, VnetIntegrationSubnetID: "integration-subnet"}, "test-location", nil)
 			},
 			nodePool: func(version string) any {
 				return BuildNodePoolFromParams20251223(NodePoolParams20251223{OpenshiftVersionId: version}, "test-location")
-			},
-		},
-		"20260630": {
-			cluster: func(version, channel string, tags map[string]*string, disableSwift bool) (any, error) {
-				return BuildHCPClusterFromParams20260630(ClusterParams20260630{OpenshiftVersionId: version, ChannelGroup: channel, Tags: tags, DisableSwift: disableSwift, VnetIntegrationSubnetID: "integration-subnet"}, "test-location", nil)
-			},
-			nodePool: func(version string) any {
-				return BuildNodePoolFromParams20260630(NodePoolParams20260630{OpenshiftVersionId: version}, "test-location")
 			},
 		},
 		"20260901": {
@@ -189,14 +173,12 @@ func TestControlPlaneVersionPayload(t *testing.T) {
 							for key, value := range original {
 								assert.Equal(t, value, payload.Tags[key], "unrelated tag %s", key)
 							}
-							if apiVersion != "20240610" {
-								if disableSwift {
-									assert.Equal(t, to.Ptr("true"), payload.Tags[metadataapi.TagClusterDisableSwift])
-									assert.Nil(t, payload.Properties.Platform.Subnet)
-								} else {
-									assert.NotContains(t, payload.Tags, metadataapi.TagClusterDisableSwift)
-									assert.Equal(t, to.Ptr("integration-subnet"), payload.Properties.Platform.Subnet)
-								}
+							if disableSwift {
+								assert.Equal(t, to.Ptr("true"), payload.Tags[metadataapi.TagClusterDisableSwift])
+								assert.Nil(t, payload.Properties.Platform.Subnet)
+							} else {
+								assert.NotContains(t, payload.Tags, metadataapi.TagClusterDisableSwift)
+								assert.Equal(t, to.Ptr("integration-subnet"), payload.Properties.Platform.Subnet)
 							}
 							assert.Equal(t, original, tags, "builder must preserve raw input tags")
 						}
@@ -254,10 +236,10 @@ func TestControlPlaneExactVersionPatchTags(t *testing.T) {
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			id, tags := ControlPlaneExactVersionPatchTags(tc.version)
-			update := hcpsdk20240610preview.HcpOpenShiftClusterUpdate{
+			update := hcpsdk20260901preview.HcpOpenShiftClusterUpdate{
 				Tags: tags,
-				Properties: &hcpsdk20240610preview.HcpOpenShiftClusterPropertiesUpdate{
-					Version: &hcpsdk20240610preview.VersionProfile{ID: to.Ptr(id)},
+				Properties: &hcpsdk20260901preview.HcpOpenShiftClusterPropertiesUpdate{
+					Version: &hcpsdk20260901preview.VersionProfileUpdate{ID: to.Ptr(id)},
 				},
 			}
 			data, err := json.Marshal(update)
