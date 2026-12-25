@@ -133,3 +133,28 @@ func NodePoolScopedReadDesireUnder(clusterResourceID *azcorearm.ResourceID, node
 		Status:         kubeapplierapi.ReadDesireStatus{Conditions: conditions},
 	}
 }
+
+// ExternalAuthScopedApplyDesireUnder builds a kubeapplierapi.ApplyDesire nested
+// under an EXTERNAL AUTH under the given cluster
+// (.../hcpOpenShiftClusters/<c>/externalAuths/<ea>/applyDesires/<name>). It
+// exists so tests can prove that only the desires of the aggregated external
+// auth are folded into its Degraded condition.
+func ExternalAuthScopedApplyDesireUnder(clusterResourceID *azcorearm.ResourceID, externalAuthName, name string, conditions ...metav1.Condition) *kubeapplierapi.ApplyDesire {
+	rid := metadataapi.Must(azcorearm.ParseResourceID(kubeapplierapihelpers.ToExternalAuthScopedApplyDesireResourceIDString(
+		clusterResourceID.SubscriptionID, clusterResourceID.ResourceGroupName, clusterResourceID.Name, externalAuthName, name)))
+	return &kubeapplierapi.ApplyDesire{
+		CosmosMetadata: coreapi.CosmosMetadata{ResourceID: rid},
+		Status:         kubeapplierapi.ApplyDesireStatus{Conditions: conditions},
+	}
+}
+
+// ExternalAuthScopedReadDesireUnder is the ReadDesire parallel of
+// ExternalAuthScopedApplyDesireUnder.
+func ExternalAuthScopedReadDesireUnder(clusterResourceID *azcorearm.ResourceID, externalAuthName, name string, conditions ...metav1.Condition) *kubeapplierapi.ReadDesire {
+	rid := metadataapi.Must(azcorearm.ParseResourceID(kubeapplierapihelpers.ToExternalAuthScopedReadDesireResourceIDString(
+		clusterResourceID.SubscriptionID, clusterResourceID.ResourceGroupName, clusterResourceID.Name, externalAuthName, name)))
+	return &kubeapplierapi.ReadDesire{
+		CosmosMetadata: coreapi.CosmosMetadata{ResourceID: rid},
+		Status:         kubeapplierapi.ReadDesireStatus{Conditions: conditions},
+	}
+}
