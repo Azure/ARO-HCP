@@ -460,21 +460,6 @@ func instantiateAcceptControlPlaneMinorVersionController(ctx controllerconfig.Co
 	return clusterversion.NewAcceptControlPlaneMinorVersionController(ctx.ResourcesDBClient, ctx.BackendInformers, ctx.UnionKubeApplierInformers, rolloutLister), nil
 }
 
-func registerTriggerControlPlaneUpgradeController() controllerconfig.ControllerRegistration {
-	return controllerconfig.ControllerRegistration{
-		Workers:     20,
-		Instantiate: controllerconfig.WithCacheSyncs(instantiateTriggerControlPlaneUpgradeController, true),
-	}
-}
-
-func instantiateTriggerControlPlaneUpgradeController(controllerContext controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
-	return clusterversion.NewTriggerControlPlaneUpgradeController(
-		controllerContext.ResourcesDBClient,
-		controllerContext.BackendInformers,
-		controllerContext.UnionKubeApplierInformers,
-	), nil
-}
-
 func registerClusterBaseDomainPrefixSyncController() controllerconfig.ControllerRegistration {
 	return controllerconfig.ControllerRegistration{
 		Workers:     20,
@@ -1443,7 +1428,6 @@ func Register(registry map[string]controllerconfig.ControllerRegistration) {
 	registry[strings.ToLower(clustervalidation.ClusterValidationAlwaysSuccessValidationControllerName)] = registerAlwaysSuccessClusterValidationController()
 	registry[strings.ToLower(clusterversion.ControlPlaneActiveVersionsControllerName)] = registerControlPlaneActiveVersionsController()
 
-	registry[strings.ToLower(clusterversion.TriggerControlPlaneUpgradeControllerName)] = registerTriggerControlPlaneUpgradeController()
 	registry[strings.ToLower(clusterversion.AcceptControlPlaneMinorVersionControllerName)] = controllerconfig.ControllerRegistration{
 		Workers:     20,
 		Instantiate: controllerconfig.WithCacheSyncs(instantiateAcceptControlPlaneMinorVersionController, true),
