@@ -398,12 +398,13 @@ type expectedPreflightError struct {
 
 func TestDeploymentPreflight(t *testing.T) {
 	type testCase struct {
-		name               string
-		resource           map[string]any
-		mutateResource     func(map[string]any)
-		registeredFeatures []coreapi.Feature
-		expectStatus       coreapi.DeploymentPreflightStatus
-		expectErrors       []expectedPreflightError
+		name                 string
+		resource             map[string]any
+		mutateResource       func(map[string]any)
+		existingNodePoolSize string
+		registeredFeatures   []coreapi.Feature
+		expectStatus         coreapi.DeploymentPreflightStatus
+		expectErrors         []expectedPreflightError
 	}
 	wellFormedClusterResource := map[string]any{
 		"name":       "my-hcp-cluster",
@@ -479,6 +480,29 @@ func TestDeploymentPreflight(t *testing.T) {
 			},
 		},
 	}
+	nodePoolResource := func(size string) map[string]any {
+		return map[string]any{
+			"name":       "my-node-pool",
+			"type":       coreapi.NodePoolResourceType.String(),
+			"location":   "eastus",
+			"apiVersion": coreapitesting.TestAPIVersion,
+			"systemData": map[string]any{
+				"createdBy":     "test-user",
+				"createdByType": "User",
+				"createdAt":     "2025-01-01T00:00:00Z",
+			},
+			"properties": map[string]any{
+				"version": map[string]any{
+					"id":           "4.20.16",
+					"channelGroup": "stable",
+				},
+				"platform": map[string]any{
+					"vmSize": size,
+				},
+			},
+		}
+	}
+
 	tests := []testCase{
 		{
 			name: "Unhandled resource type returns no error",
@@ -553,27 +577,8 @@ func TestDeploymentPreflight(t *testing.T) {
 			},
 		},
 		{
-			name: "Well-formed node pool resource returns no error",
-			resource: map[string]any{
-				"name":       "my-node-pool",
-				"type":       coreapi.NodePoolResourceType.String(),
-				"location":   "eastus",
-				"apiVersion": coreapitesting.TestAPIVersion,
-				"systemData": map[string]any{
-					"createdBy":     "test-user",
-					"createdByType": "User",
-					"createdAt":     "2025-01-01T00:00:00Z",
-				},
-				"properties": map[string]any{
-					"version": map[string]any{
-						"id":           "4.20.16",
-						"channelGroup": "stable",
-					},
-					"platform": map[string]any{
-						"vmSize": "Standard_D8s_v3",
-					},
-				},
-			},
+			name:         "Previously allowed Fsv2 node pool passes preflight",
+			resource:     nodePoolResource("Standard_F8s_v2"),
 			expectStatus: coreapi.DeploymentPreflightStatusSucceeded,
 		},
 		{
@@ -594,7 +599,7 @@ func TestDeploymentPreflight(t *testing.T) {
 						"channelGroup": "stable",
 					},
 					"platform": map[string]any{
-						"vmSize": "Standard_D8s_v3",
+						"vmSize": "Standard_F8s_v2",
 						"osDisk": map[string]any{
 							// 1 invalid field
 							"sizeGiB": -1,
@@ -623,6 +628,26 @@ func TestDeploymentPreflight(t *testing.T) {
 				{message: "Invalid value: \"\": name part must consist of alphanumeric characters, '-', '_' or '.', and must start and end with an alphanumeric character (e.g. 'MyName',  or 'my.name',  or '123-abc', regex used for validation is '([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9]')", target: "properties.taints[0].key"},
 			},
 		},
+	}
+
+	for _, size := range []string{
+		"Standard_D2pds_v6", "Standard_D2plds_v6", "Standard_D2pls_v6", "Standard_D2ps_v6", "Standard_D2s_v6",
+		"Standard_E2pds_v6", "Standard_E2ps_v6", "Standard_E2s_v6",
+		"Standard_L2s_v4",
+	} {
+		create := testCase{
+			name:         "blocked two-vCPU node pool/create/" + size,
+			resource:     nodePoolResource(size),
+			expectStatus: coreapi.DeploymentPreflightStatusFailed,
+			expectErrors: []expectedPreflightError{{
+				message: fmt.Sprintf("Invalid value: %q: VM size is blocked for node pools", size),
+				target:  "properties.platform.vmSize",
+			}},
+		}
+		redeploy := create
+		redeploy.name = "blocked two-vCPU node pool/redeploy/" + size
+		redeploy.existingNodePoolSize = size
+		tests = append(tests, create, redeploy)
 	}
 
 	for _, version := range []metadataapi.APIVersion{
@@ -702,6 +727,17 @@ func TestDeploymentPreflight(t *testing.T) {
 			preflightPath := path.Join(coreapitesting.TestDeploymentResourceID, "preflight")
 
 			mockResourcesDBClient := corecosmosstoragetesting.NewMockResourcesDBClient()
+			if test.existingNodePoolSize != "" {
+				// Seed the same resource ID that node pool preflight constructs.
+				id := metadataapi.Must(coreapihelpers.ToNodePoolResourceID(coreapitesting.TestSubscriptionID, coreapitesting.TestResourceGroupName, "preflight", test.resource["name"].(string)))
+				pool := coreapi.NewDefaultNodePool(id, coreapitesting.TestLocation)
+				pool.SetResourceID(id)
+				pool.SetPartitionKey(id.SubscriptionID)
+				pool.Properties.Platform.VMSize = test.existingNodePoolSize
+				pool.Properties.ProvisioningState = coreapi.ProvisioningStateSucceeded
+				_, err := mockResourcesDBClient.HCPClusters(id.SubscriptionID, id.ResourceGroupName).NodePools(id.Parent.Name).Create(t.Context(), pool, nil)
+				require.NoError(t, err)
+			}
 			reg := prometheus.NewRegistry()
 
 			f := NewFrontend(
@@ -725,6 +761,7 @@ func TestDeploymentPreflight(t *testing.T) {
 			}
 			ctx := utils.ContextWithLogger(t.Context(), testr.New(t))
 			ts := newHTTPServer(ctx, f, mockResourcesDBClient, subs)
+			t.Cleanup(ts.Close)
 
 			resource, err := json.Marshal(&test.resource)
 			require.NoError(t, err)

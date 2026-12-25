@@ -343,7 +343,10 @@ func validateNodePoolPlatformProfile(ctx context.Context, op operation.Operation
 	//VMSize                 string        `json:"vmSize,omitempty"`
 	errs = append(errs, immutableByCompare(ctx, op, fldPath.Child("vmSize"), &newObj.VMSize, safe.Field(oldObj, toNodePoolPlatformProfileVMSize))...)
 	errs = append(errs, validate.RequiredValue(ctx, op, fldPath.Child("vmSize"), &newObj.VMSize, safe.Field(oldObj, toNodePoolPlatformProfileVMSize))...)
-	errs = append(errs, validate.Enum(ctx, op, fldPath.Child("vmSize"), &newObj.VMSize, safe.Field(oldObj, toNodePoolPlatformProfileVMSize), EnabledNodePoolAzureVMSizes(), nil)...)
+	// Existing node pools can keep a VM size that was blocked after creation.
+	if (op.Type != operation.Update || oldObj == nil || oldObj.VMSize != newObj.VMSize) && IsNodePoolAzureVMSizeBlocked(newObj.VMSize) {
+		errs = append(errs, field.Invalid(fldPath.Child("vmSize"), newObj.VMSize, "VM size is blocked for node pools"))
+	}
 
 	//EnableEncryptionAtHost bool          `json:"enableEncryptionAtHost"`
 	errs = append(errs, immutableByCompare(ctx, op, fldPath.Child("enableEncryptionAtHost"), &newObj.EnableEncryptionAtHost, safe.Field(oldObj, toNodePoolPlatformProfileEnableEncryptionAtHost))...)
