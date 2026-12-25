@@ -17,29 +17,18 @@
 package netwatch
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"testing"
 	"time"
 
-	"github.com/go-logr/logr/funcr"
+	"github.com/go-logr/logr"
 )
 
 func TestLogTo(t *testing.T) {
-	type loggedLine struct {
-		Msg    string          `json:"msg"`
-		Record json.RawMessage `json:"record"`
-	}
-	var lines []loggedLine
-	// funcr's JSON sink is used (rather than its text sink) so the "record"
-	// key/value passed to logger.Info is asserted as real structured data,
-	// not just as a formatted string.
-	logger := funcr.NewJSON(func(obj string) {
-		var line loggedLine
-		if err := json.Unmarshal([]byte(obj), &line); err != nil {
-			t.Fatalf("logged line is not valid JSON: %v: %s", err, obj)
-		}
-		lines = append(lines, line)
-	}, funcr.Options{})
+	var logs bytes.Buffer
+	logger := logr.FromSlogHandler(slog.NewJSONHandler(&logs, nil))
 
 	emit := LogTo(logger)
 	emit(Record{
@@ -48,17 +37,21 @@ func TestLogTo(t *testing.T) {
 		Status: SectionStatus{Available: true},
 	})
 
-	if len(lines) != 1 {
-		t.Fatalf("got %d log calls, want 1", len(lines))
+	var line struct {
+		Msg    string          `json:"msg"`
+		Record json.RawMessage `json:"record"`
 	}
-	if lines[0].Msg != "SWIFT node netlink record" {
-		t.Fatalf("got message %q", lines[0].Msg)
+	if err := json.Unmarshal(logs.Bytes(), &line); err != nil {
+		t.Fatalf("expected one JSON log entry: %v: %s", err, logs.Bytes())
+	}
+	if line.Msg != "SWIFT node netlink record" {
+		t.Fatalf("got message %q", line.Msg)
 	}
 	// Raw key names, not just a round-trip through the same Go struct: a
 	// wrong or reverted json tag would still round-trip correctly through
 	// Record but would silently change what actually appears in the log.
 	var raw map[string]any
-	if err := json.Unmarshal(lines[0].Record, &raw); err != nil {
+	if err := json.Unmarshal(line.Record, &raw); err != nil {
 		t.Fatalf("record field is not valid JSON: %v", err)
 	}
 	for key, want := range map[string]any{
