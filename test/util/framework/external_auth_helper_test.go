@@ -196,6 +196,24 @@ func TestSetupEntraExternalAuth20240610(t *testing.T) {
 	}
 }
 
+func TestSetupEntraExternalAuth20240610None(t *testing.T) {
+	tc := externalAuthGraphTestContext(t, false)
+	tc.clientFactory20240610 = externalAuthTestClientFactory(t, &hcpsdk20240610preview.ExternalAuthProperties{
+		ProvisioningState: to.Ptr(hcpsdk20240610preview.ExternalAuthProvisioningStateSucceeded),
+	})
+	params := ExternalAuthParams20240610{
+		PrefixPolicy:  hcpsdk20240610preview.UsernameClaimPrefixPolicyNone,
+		UsernameClaim: "sub",
+		GroupsClaim:   "groups",
+	}
+	auth, err := tc.SetupEntraExternalAuth20240610(t.Context(), "rg", "cluster", "auth", params)
+	require.NoError(t, err)
+	require.Empty(t, auth.Subject)
+	require.ErrorContains(t, auth.GrantClusterAdmin(t.Context(), "entra-admins", nil), "resolve the Entra subject")
+	require.Equal(t, "sp-object-id", auth.SP.ID)
+	require.Equal(t, "client-id/.default", auth.Scope)
+}
+
 func TestSetupExternalAuthAccess20240610StopsOnSetupFailure(t *testing.T) {
 	tc := externalAuthGraphTestContext(t, true)
 	bindingRequests := 0
