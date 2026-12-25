@@ -136,6 +136,9 @@ func prepareGoFamily(ctx context.Context, repo *repository.Repo, base, workDir s
 			if !policy.SafeRepositoryPath(pin.Manifest) || path.Base(pin.Manifest) != "go.mod" || nativeVendorPath(pin.Manifest) {
 				return nil, fmt.Errorf("invalid Go consumer %q", pin.Manifest)
 			}
+			if err := checkDirectPin(ctx, repo, base, pin.Manifest, row.Module, pin.Current); err != nil {
+				return nil, fmt.Errorf("Go plan does not match base: %w", err)
+			}
 			dir := path.Dir(pin.Manifest)
 			byDir[dir] = append(byDir[dir], row.Module+"@"+row.Target)
 		}
@@ -241,6 +244,24 @@ func (r GoUpdateRequest) CheckInputs() error {
 	return nil
 }
 
+// Check the exact direct requirement in a committed manifest, never the working copy.
+func checkDirectPin(ctx context.Context, repo *repository.Repo, revision, manifest, name, version string) error {
+	data, err := repo.NativeGit(ctx, nil, "", "show", revision+":"+manifest)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", manifest, err)
+	}
+	file, err := modfile.Parse(manifest, data, nil)
+	if err != nil {
+		return fmt.Errorf("parse %s: %w", manifest, err)
+	}
+	for _, req := range file.Require {
+		if !req.Indirect && req.Mod.Path == name && req.Mod.Version == version {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s does not directly require %s@%s", manifest, name, version)
+}
+
 // Validate checks the commit split and every requested direct pin after Go resolves the graph.
 func (r GoUpdateRequest) Validate(ctx context.Context, repo *repository.Repo) ([]string, error) {
 	if err := r.CheckInputs(); err != nil {
@@ -254,8 +275,8 @@ func (r GoUpdateRequest) Validate(ctx context.Context, repo *repository.Repo) ([
 	if err != nil {
 		return nil, fmt.Errorf("read vendor paths: %w", err)
 	}
-	if len(metadata) == 0 || len(metadata)+len(vendor) >= githublib.MaxPublicationFiles {
-		return nil, errors.New("empty or oversized Go publication")
+	if len(metadata) == 0 {
+		return nil, errors.New("empty Go publication")
 	}
 	rendered := slices.Contains(metadata, "tooling/helmtest/go.mod")
 	for _, file := range metadata {
@@ -280,18 +301,11 @@ func (r GoUpdateRequest) Validate(ctx context.Context, repo *repository.Repo) ([
 			if pin.Indirect || semver.Compare(pin.Current, row.Target) >= 0 {
 				continue
 			}
-			data, err := repo.NativeGit(ctx, nil, "", "show", r.Tree+":"+pin.Manifest)
-			if err != nil {
-				return nil, fmt.Errorf("read updated %s: %w", pin.Manifest, err)
+			if !slices.Contains(metadata, pin.Manifest) {
+				return nil, fmt.Errorf("unchanged Go manifest: %s", pin.Manifest)
 			}
-			file, err := modfile.Parse(pin.Manifest, data, nil)
-			if err != nil {
-				return nil, fmt.Errorf("parse updated %s: %w", pin.Manifest, err)
-			}
-			if !slices.Contains(metadata, pin.Manifest) || !slices.ContainsFunc(file.Require, func(req *modfile.Require) bool {
-				return !req.Indirect && req.Mod.Path == row.Module && req.Mod.Version == row.Target
-			}) {
-				return nil, fmt.Errorf("%s does not update %s to %s", pin.Manifest, row.Module, row.Target)
+			if err := checkDirectPin(ctx, repo, r.Tree, pin.Manifest, row.Module, row.Target); err != nil {
+				return nil, fmt.Errorf("verify Go update: %w", err)
 			}
 			changed = true
 		}
@@ -304,5 +318,9 @@ func (r GoUpdateRequest) Validate(ctx context.Context, repo *repository.Repo) ([
 	if err != nil {
 		return nil, fmt.Errorf("list Go proposal files: %w", err)
 	}
-	return nativeCandidateNames(string(paths)), nil
+	names := nativeCandidateNames(string(paths))
+	if len(names) >= githublib.MaxPublicationFiles {
+		return nil, fmt.Errorf("Go publication must contain fewer than %d files", githublib.MaxPublicationFiles)
+	}
+	return names, nil
 }

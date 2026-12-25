@@ -63,17 +63,15 @@ func (p *NativePublisher) PublishGoUpdate(ctx context.Context, repo *repository.
 		Testing: "The maintenance job regenerates and verifies both vendor trees. Prow runs the repository checks.",
 	}).Markdown() + "\n\n" + marker
 	git := repository.PublicationGit{Repo: repo, Remote: "https://github.com/" + p.repository + ".git"}
-	head, err := commitPublication(ctx, git, request.Metadata, []string{request.Base}, bot.GetID(), title+"\n")
+	old, err := git.RemoteHead(ctx, branch)
 	if err != nil {
-		return empty, fmt.Errorf("commit Go metadata: %w", err)
+		return empty, fmt.Errorf("inspect Go proposal branch: %w", err)
 	}
-	if request.Tree != request.Metadata {
-		head, err = commitPublication(ctx, git, request.Tree, []string{head}, bot.GetID(), "chore(deps): regenerate Go vendor trees\n")
-		if err != nil {
-			return empty, fmt.Errorf("commit vendoring: %w", err)
-		}
+	head, err := request.publicationHead(ctx, git, branch, old, title, bot.GetID())
+	if err != nil {
+		return empty, fmt.Errorf("prepare Go publication: %w", err)
 	}
-	if err := git.Push(ctx, request.Base, branch, "", head, false); err != nil {
+	if err := git.Push(ctx, request.Base, branch, old, head, old != ""); err != nil {
 		return empty, fmt.Errorf("publish Go branch: %w", err)
 	}
 	receipt, err := p.shared.Publish(ctx, githublib.PublicationRequest{
@@ -86,4 +84,41 @@ func (p *NativePublisher) PublishGoUpdate(ctx context.Context, repo *repository.
 		return receipt, fmt.Errorf("publish Go proposal: %w", err)
 	}
 	return receipt, nil
+}
+
+// Resume a push interrupted before PR creation only for the exact planned commit chain.
+func (r GoUpdateRequest) publicationHead(ctx context.Context, git repository.PublicationGit, branch, old, title string, botID int64) (string, error) {
+	if old == "" {
+		head, err := commitPublication(ctx, git, r.Metadata, []string{r.Base}, botID, title+"\n")
+		if err != nil {
+			return "", fmt.Errorf("commit Go metadata: %w", err)
+		}
+		if r.Tree == r.Metadata {
+			return head, nil
+		}
+		return commitPublication(ctx, git, r.Tree, []string{head}, botID, "chore(deps): regenerate Go vendor trees\n")
+	}
+	if err := git.Fetch(ctx, branch); err != nil {
+		return "", fmt.Errorf("fetch interrupted Go proposal: %w", err)
+	}
+	trees := []string{r.Tree}
+	if r.Tree != r.Metadata {
+		trees = append(trees, r.Metadata)
+	}
+	commit := old
+	for _, tree := range trees {
+		line, err := git.Run(ctx, nil, "show", "-s", "--format=%T %P %ae", commit, "--")
+		if err != nil {
+			return "", fmt.Errorf("read Go proposal commit: %w", err)
+		}
+		fields := strings.Split(line, " ")
+		if len(fields) != 3 || fields[0] != tree || fields[2] != publicationEmail(botID) {
+			return "", errors.New("existing Go branch does not match the planned robot commits")
+		}
+		commit = fields[1]
+	}
+	if commit != r.Base {
+		return "", errors.New("existing Go branch has a different base")
+	}
+	return old, nil
 }

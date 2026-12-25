@@ -117,6 +117,11 @@ func ValidateJSONValue(decoder *json.Decoder, depth int, validateKey func(string
 
 // SafeRepositoryPath rejects absolute, traversal, control, whitespace and Git metadata paths.
 func SafeRepositoryPath(path string) bool {
+	return !strings.Contains(path, " ") && SafeGitPath(path)
+}
+
+// SafeGitPath allows literal spaces in paths read from NUL-delimited Git output.
+func SafeGitPath(path string) bool {
 	if path == "" || strings.HasPrefix(path, "/") || strings.Contains(path, "\\") ||
 		(len(path) >= 2 && path[1] == ':') {
 		return false
@@ -126,5 +131,5 @@ func SafeRepositoryPath(path string) bool {
 			return false
 		}
 	}
-	return !strings.ContainsFunc(path, func(r rune) bool { return r < 32 || unicode.IsSpace(r) })
+	return !strings.ContainsFunc(path, func(r rune) bool { return r < 32 || r != ' ' && unicode.IsSpace(r) })
 }

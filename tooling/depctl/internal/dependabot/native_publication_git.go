@@ -113,6 +113,11 @@ func (p *NativePublisher) preparePublication(ctx context.Context, git repository
 	return head, old, previous, false, nil
 }
 
+// Use the same GitHub App address when creating and recognizing publication commits.
+func publicationEmail(botID int64) string {
+	return strconv.FormatInt(botID, 10) + "+" + nativePublicationRobot + "@users.noreply.github.com"
+}
+
 // Commit writes an ordinary unsigned Git commit with the verified App identity, independent of inherited author variables.
 // NativeGit intentionally fixes author environment variables, so hash-object supplies the exact verified commit object instead.
 func commitPublication(ctx context.Context, g repository.PublicationGit, tree string, parents []string, botID int64, message string) (string, error) {
@@ -121,7 +126,7 @@ func commitPublication(ctx context.Context, g repository.PublicationGit, tree st
 	for _, parent := range parents {
 		fmt.Fprintf(&object, "parent %s\n", parent)
 	}
-	identity := nativePublicationRobot + " <" + strconv.FormatInt(botID, 10) + "+" + nativePublicationRobot + "@users.noreply.github.com> " + strconv.FormatInt(time.Now().Unix(), 10) + " +0000"
+	identity := nativePublicationRobot + " <" + publicationEmail(botID) + "> " + strconv.FormatInt(time.Now().Unix(), 10) + " +0000"
 	fmt.Fprintf(&object, "author %s\ncommitter %s\n\n%s", identity, identity, message)
 	head, err := g.Run(ctx, []byte(object.String()), "hash-object", "-t", "commit", "-w", "--stdin")
 	if err != nil {

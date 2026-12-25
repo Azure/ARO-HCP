@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/model"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
+	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
 // Serve a real Go module from a local file proxy, without GitHub or a public registry.
@@ -59,7 +61,9 @@ func TestDirectGoUpdate(t *testing.T) {
 		addGoRelease(t, proxy, "example.com/companion", version, "")
 		addGoRelease(t, proxy, "example.com/library", version, "require example.com/companion "+version+"\n")
 	}
+	const notice = "vendor/github.com/microsoftgraph/msgraph-sdk-go/THIRD PARTY NOTICES"
 	f := newNativeIntegrationFixture(t, func(f *nativeIntegrationFixture) {
+		f.write(notice, "old license\n")
 		f.write("backend/go.mod", "module example.test/backend\n\ngo 1.26.0\nrequire (\nexample.com/library v1.0.0\nexample.com/companion v1.0.0\n)\n")
 		f.write("backend/main.go", "package main\nimport (\n_ \"example.com/companion\"\n_ \"example.com/library\"\n)\nfunc main() {}\n")
 		// The new companion release renames this file to library.go.
@@ -88,6 +92,16 @@ func TestDirectGoUpdate(t *testing.T) {
 	if _, err := f.publisher.PublishGoUpdate(t.Context(), repo, bad); err == nil || len(f.writes) != 0 {
 		t.Fatalf("mixed metadata and vendor accepted: %v", err)
 	}
+	f.failWrite = "POST pulls"
+	if _, err := f.publisher.PublishGoUpdate(t.Context(), repo, *request); err == nil {
+		t.Fatal("expected interrupted PR creation")
+	}
+	f.failWrite = ""
+	ref := f.remoteGit("for-each-ref", "--format=%(refname)", "refs/heads/depctl-go-*")
+	pushed := f.remoteGit("rev-parse", ref)
+	if deleted := f.remoteGit("diff", "--name-only", "--diff-filter=D", f.base, pushed, "--", notice); deleted != notice {
+		t.Fatalf("missing vendor deletion: %q", deleted)
+	}
 	first, err := f.publisher.PublishGoUpdate(t.Context(), repo, *request)
 	if err != nil {
 		t.Fatal(err)
@@ -96,6 +110,9 @@ func TestDirectGoUpdate(t *testing.T) {
 		t.Fatalf("expected ready robot PR: %+v", first)
 	}
 	head := first.HeadSHA
+	if head != pushed {
+		t.Fatalf("retry replaced %s with %s", pushed, head)
+	}
 	if f.remoteGit("rev-parse", head+"^^") != f.base || !strings.Contains(f.remoteGit("show", head+"^:backend/go.mod"), "example.com/companion v1.1.0") {
 		t.Fatal("missing resolver-selected companion upgrade in first commit")
 	}
@@ -123,9 +140,67 @@ func TestDirectGoUpdate(t *testing.T) {
 		t.Fatalf("existing update did not skip generation: %+v, %v", next, err)
 	}
 	delete(f.pulls, first.Number)
+	other := f.remoteGit("rev-parse", head+"^")
+	f.remoteGit("update-ref", ref, other)
+	if _, err := f.publisher.PublishGoUpdate(t.Context(), repo, *request); err == nil || len(f.pulls) != 0 || f.remoteGit("rev-parse", ref) != other {
+		t.Fatalf("retry did not preserve a different branch: %v", err)
+	}
+	f.remoteGit("update-ref", ref, head)
 	f.git("push", f.remote, head+":refs/heads/main")
 	if _, err := f.publisher.PublishGoUpdate(t.Context(), repo, *request); !errors.Is(err, repository.ErrPublicationBaseMoved) {
 		t.Fatalf("stale request = %v", err)
+	}
+}
+
+// TestGoPlanPinMismatch rejects a downgrade or an indirect pin before invoking Go.
+func TestGoPlanPinMismatch(t *testing.T) {
+	t.Setenv("GOPROXY", "off")
+	for _, tc := range []struct{ name, requirement string }{
+		{"newer direct", "v1.2.0"},
+		{"indirect", "v1.0.0 // indirect"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newNativeIntegrationFixture(t, func(f *nativeIntegrationFixture) {
+				f.write("app/go.mod", "module example.test/app\nrequire example.com/library "+tc.requirement+"\n")
+			})
+			f.write("app/go.mod", "module example.test/app\nrequire example.com/library v1.0.0\n")
+			update := discovery.GoModuleUpdate{Module: "example.com/library", Target: "v1.1.0", Consumers: []discovery.GoConsumer{{Manifest: "app/go.mod", Current: "v1.0.0"}}}
+			_, err := prepareGoFamily(t.Context(), &repository.Repo{Path: f.root}, f.base, t.TempDir(), []discovery.GoModuleUpdate{update})
+			if err == nil || !strings.Contains(err.Error(), "app/go.mod does not directly require example.com/library@v1.0.0") {
+				t.Fatalf("unexpected plan result: %v", err)
+			}
+		})
+	}
+}
+
+// TestGoPublicationRenameLimit counts one renamed file while checking both vendor paths.
+func TestGoPublicationRenameLimit(t *testing.T) {
+	f := newNativeIntegrationFixture(t)
+	repo := &repository.Repo{Path: f.root}
+	f.write("backend/go.mod", "module example.test/backend\nrequire example.com/library v1.1.0\n")
+	f.git("add", "backend/go.mod")
+	r := GoUpdateRequest{Base: f.base, Metadata: f.git("write-tree"), Updates: []discovery.GoModuleUpdate{{
+		Module: "example.com/library", Target: "v1.1.0", Status: model.VersionOutdated,
+		Consumers: []discovery.GoConsumer{{Manifest: "backend/go.mod", Current: "v1.0.0"}},
+	}}}
+	f.git("mv", "vendor/modules.txt", "vendor/renamed.txt")
+	blob := f.git("rev-parse", f.base+":vendor/example.com/library/library.go")
+	var entries bytes.Buffer
+	for i := range githublib.MaxPublicationFiles - 3 {
+		fmt.Fprintf(&entries, "100644 %s\tvendor/generated/%d.go\n", blob, i)
+	}
+	if _, err := repo.NativeGit(t.Context(), entries.Bytes(), "", "update-index", "--index-info"); err != nil {
+		t.Fatal(err)
+	}
+	r.Tree = f.git("write-tree")
+	paths, err := r.Validate(t.Context(), repo)
+	if err != nil || len(paths) != githublib.MaxPublicationFiles-1 {
+		t.Fatalf("rename below limit: %d paths, %v", len(paths), err)
+	}
+	f.git("update-index", "--add", "--cacheinfo", "100644,"+blob+",vendor/extra.go")
+	r.Tree = f.git("write-tree")
+	if _, err := r.Validate(t.Context(), repo); err == nil || !strings.Contains(err.Error(), "fewer than") {
+		t.Fatalf("expected file limit, got %v", err)
 	}
 }
 
