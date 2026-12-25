@@ -156,19 +156,19 @@ type NodePoolServiceProviderProperties struct {
 	// an Azure Marketplace image. Set via the experimental tag
 	// "aro-hcp.experimental.nodepool.marketplace-image" as a URN
 	// (publisher:offer:sku:version). Immutable after creation.
-	// Written by: Frontend PUT NodePool (Create) via admission
+	// Written by: Frontend PUT NodePool (Create)
 	MarketplaceImage *MarketplaceImage `json:"marketplaceImage,omitempty"`
 }
 
 // MarketplaceImage identifies an Azure Marketplace VM image by its URN components.
 type MarketplaceImage struct {
-	// Written by: Frontend PUT NodePool (Create) via admission
+	// Written by: Frontend PUT NodePool (Create)
 	Publisher string `json:"publisher"`
-	// Written by: Frontend PUT NodePool (Create) via admission
+	// Written by: Frontend PUT NodePool (Create)
 	Offer string `json:"offer"`
-	// Written by: Frontend PUT NodePool (Create) via admission
+	// Written by: Frontend PUT NodePool (Create)
 	SKU string `json:"sku"`
-	// Written by: Frontend PUT NodePool (Create) via admission
+	// Written by: Frontend PUT NodePool (Create)
 	Version string `json:"version"`
 }
 
