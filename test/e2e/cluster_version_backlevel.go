@@ -92,6 +92,9 @@ var _ = Describe("Customer", func() {
 						"customerVnetSubnetName": customerVnetSubnetName + clusterSuffix,
 					}),
 					framework.WithTimeout(45*time.Minute),
+					// Customer infra (NSG, VNet, Key Vault): a transient Azure-internal
+					// error must not fail the spec (ARO-31078).
+					framework.WithResubmitOnAzureInternalError(true),
 				)
 				Expect(err).NotTo(HaveOccurred(), "failed to deploy customer infrastructure for back-level version %s", version.controlPlaneVersion)
 
@@ -118,6 +121,9 @@ var _ = Describe("Customer", func() {
 						"identities":               identityPool.Identities,
 					}),
 					framework.WithTimeout(45*time.Minute),
+					// Managed identity deployment: resubmission stays off pending
+					// review of whether retrying it can mask real failures.
+					framework.WithResubmitOnAzureInternalError(false),
 				)
 				Expect(err).NotTo(HaveOccurred(), "failed to deploy managed identities for back-level version %s", version.controlPlaneVersion)
 				userAssignedIdentitiesValue, err := framework.GetOutputValue(managedIdentitiesDeployment, "userAssignedIdentitiesValue")

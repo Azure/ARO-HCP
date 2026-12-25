@@ -154,6 +154,8 @@ var _ = Describe("Cluster Etcd Managed HSM Encryption", func() {
 							"softDeleteRetentionInDays": 7,
 						}),
 						framework.WithTimeout(mhsmDeploymentTimeout),
+						// Customer-side resource: a transient Azure-internal error must not fail the spec.
+						framework.WithResubmitOnAzureInternalError(true),
 					)
 				},
 				func(ctx context.Context, deploymentName string) ([]*armresources.DeploymentOperation, error) {

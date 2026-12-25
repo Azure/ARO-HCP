@@ -102,6 +102,12 @@ type bicepDeploymentConfig struct {
 	location         string
 	template         []byte
 	identityPool     *LeasedIdentityPool
+
+	// resubmitOnAzureInternalError gates the automatic re-submission of a
+	// terminally failed deployment whose failed operations are all
+	// Azure-internal errors (ARO-31078). Disabled by default so deployment
+	// failures always surface unless a call site opts in.
+	resubmitOnAzureInternalError bool
 }
 
 type BicepDeploymentOption func(*bicepDeploymentConfig)
@@ -166,6 +172,20 @@ func WithIdentityPool(pool *LeasedIdentityPool) BicepDeploymentOption {
 	}
 }
 
+// WithResubmitOnAzureInternalError controls whether a deployment that
+// terminally failed whose failed operations are all Azure-internal errors is
+// automatically re-submitted, at most maxTerminalFailureResubmissions times.
+// It is disabled by default so failures are never masked; opt in for
+// deployments of customer infra and other test resources where a transient
+// Azure-internal error must not fail the spec (ARO-31078). Keep it disabled
+// for deployments whose failures must always surface, such as managed
+// identity pools and full bicep service setups.
+func WithResubmitOnAzureInternalError(enabled bool) BicepDeploymentOption {
+	return func(cfg *bicepDeploymentConfig) {
+		cfg.resubmitOnAzureInternalError = enabled
+	}
+}
+
 func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 	ctx context.Context,
 	opts ...BicepDeploymentOption,
@@ -200,7 +220,13 @@ func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 	}()
 	tc.RecordKnownDeployment(cfg.resourceGroup, cfg.deploymentName)
 
-	deploymentsClient := tc.GetARMResourcesClientFactoryOrDie(ctx).NewDeploymentsClient()
+	clientFactory := tc.GetARMResourcesClientFactoryOrDie(ctx)
+	deploymentsClient := clientFactory.NewDeploymentsClient()
+	deploymentOperationsClient := clientFactory.NewDeploymentOperationsClient()
+	subscriptionID, err := tc.SubscriptionID(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve the subscription of deployment %s: %w", cfg.deploymentName, err)
+	}
 
 	bicepParameters := map[string]interface{}{}
 	for k, v := range cfg.parameters {
@@ -227,7 +253,8 @@ func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 
 	switch cfg.scope {
 	case BicepDeploymentScopeResourceGroup:
-		pollerResp, err := beginDeploymentWithResubmit(ctx, fmt.Sprintf("%q in resourcegroup=%q", cfg.deploymentName, cfg.resourceGroup),
+		resp, err := submitDeploymentWithRetry(ctx, fmt.Sprintf("%q in resourcegroup=%q", cfg.deploymentName, cfg.resourceGroup),
+			cfg.resubmitOnAzureInternalError,
 			func(ctx context.Context) (*runtime.Poller[armresources.DeploymentsClientCreateOrUpdateResponse], error) {
 				return deploymentsClient.BeginCreateOrUpdate(ctx, cfg.resourceGroup, cfg.deploymentName, deploymentProperties, nil)
 			},
@@ -238,21 +265,18 @@ func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 				}
 				return deploymentProvisioningState(&resp.DeploymentExtended), nil
 			},
+			func(ctx context.Context) ([]*armresources.DeploymentOperation, error) {
+				return failedResourceGroupDeploymentOperations(ctx, deploymentOperationsClient, subscriptionID, cfg.resourceGroup, cfg.deploymentName)
+			},
 		)
 		if err != nil {
-			return nil, fmt.Errorf("failed creating deployment %q in resourcegroup=%q: %w", cfg.deploymentName, cfg.resourceGroup, err)
+			return nil, err
 		}
-		resp, err := pollerResp.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{
-			Frequency: StandardPollInterval,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("failed waiting for deployment %q in resourcegroup=%q to finish: %w", cfg.deploymentName, cfg.resourceGroup, err)
-		}
-
 		return &resp.DeploymentExtended, nil
 
 	case BicepDeploymentScopeSubscription:
-		pollerResp, err := beginDeploymentWithResubmit(ctx, fmt.Sprintf("%q at subscription scope", cfg.deploymentName),
+		resp, err := submitDeploymentWithRetry(ctx, fmt.Sprintf("%q at subscription scope", cfg.deploymentName),
+			cfg.resubmitOnAzureInternalError,
 			func(ctx context.Context) (*runtime.Poller[armresources.DeploymentsClientCreateOrUpdateAtSubscriptionScopeResponse], error) {
 				return deploymentsClient.BeginCreateOrUpdateAtSubscriptionScope(ctx, cfg.deploymentName, deploymentProperties, nil)
 			},
@@ -263,17 +287,13 @@ func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 				}
 				return deploymentProvisioningState(&resp.DeploymentExtended), nil
 			},
+			func(ctx context.Context) ([]*armresources.DeploymentOperation, error) {
+				return failedSubscriptionDeploymentOperations(ctx, deploymentOperationsClient, subscriptionID, cfg.deploymentName)
+			},
 		)
 		if err != nil {
-			return nil, fmt.Errorf("failed creating deployment %q at subscription scope: %w", cfg.deploymentName, err)
+			return nil, err
 		}
-		resp, err := pollerResp.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{
-			Frequency: StandardPollInterval,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("failed waiting for deployment %q at subscription scope to finish: %w", cfg.deploymentName, err)
-		}
-
 		return &resp.DeploymentExtended, nil
 
 	default:
