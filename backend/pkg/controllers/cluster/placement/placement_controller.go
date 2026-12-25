@@ -559,11 +559,6 @@ func (c *placementSyncer) reservePendingAssignment(ctx context.Context, scheduli
 	stampIdentifier := stampIdentifierFromResourceID(managementClusterResourceID)
 	schedulingCRUD := c.fleetDBClient.Stamps().ManagementClusters(stampIdentifier).Scheduling()
 	updated := scheduling.DeepCopy()
-	// TODO: also increase the estimated resource utilization for this reservation
-	// (e.g. reflect the swift-NIC cost of the pending HCP in
-	// ObservedResources.Usage) so capacity accounting reflects the pending
-	// assignment directly, not only indirectly via the PendingAssignedClusters
-	// entries.
 	updated.Status.PendingAssignedClusters = append(updated.Status.PendingAssignedClusters, coreapi.DeepCopyResourceID(clusterResourceID))
 	if _, err := schedulingCRUD.Replace(ctx, updated, nil); err != nil {
 		return utils.TrackError(fmt.Errorf("failed to reserve pending assignment on management cluster %q: %w", managementClusterResourceID.String(), err))

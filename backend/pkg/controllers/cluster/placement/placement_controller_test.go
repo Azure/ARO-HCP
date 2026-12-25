@@ -900,6 +900,7 @@ func TestPlacementSyncer_reservePendingAssignment_CaseInsensitiveIdempotent(t *t
 	updated, err := fleetDB.Stamps().ManagementClusters(stamp).Scheduling().Get(ctx, fleetapi.SchedulingResourceName)
 	require.NoError(t, err)
 	assert.Len(t, updated.Status.PendingAssignedClusters, 1, "a case-differing duplicate must not be appended")
+	assert.Equal(t, created.CosmosETag, updated.CosmosETag, "a repeated reservation should not write the scheduling document")
 }
 
 func TestPlacementSyncer_reservePendingAssignment_StaleSnapshotRejected(t *testing.T) {
