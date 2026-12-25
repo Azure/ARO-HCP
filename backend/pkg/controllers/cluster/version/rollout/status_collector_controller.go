@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/blang/semver/v4"
+
 	"k8s.io/apimachinery/pkg/api/equality"
 	utilsclock "k8s.io/utils/clock"
 	"k8s.io/utils/ptr"
@@ -148,6 +150,44 @@ func computeRolloutStatusCounts(serviceProviderClusters []*coreapi.ServiceProvid
 	return counts
 }
 
+// foldBridgingClustersIntoBest attributes EUS bridge-owned clusters to the destination channel's best
+// version for the failure budget. A cluster still walking the bridge to this channel's minor carries a
+// transient desired version (e.g. 4.20.49 while bridging to 4.22) that computeRolloutStatusCounts would
+// bucket away from the best version the failure budget checks, so a stalled bridge would never trip the
+// destination budget. Each bridging cluster's target is the destination best, so it belongs in the
+// budget's denominator (Desired[best]); it is a failure at best only when a bridge step is in flight and
+// has stalled past that step's minor max upgrade duration. The budget's numerator and denominator are the
+// only buckets folded: Mismatched/Achieved are left to settled members so bridging clusters do not perturb
+// the canary/rolling pacing of unrelated z-stream assignments. The bridging clusters are the accounting
+// membership minus the assignable membership (see filterServiceProviderClustersForChannel). It mutates
+// counts in place.
+func foldBridgingClustersIntoBest(counts rolloutCounts, bridging []*coreapi.ServiceProviderCluster, best *semver.Version, config RolloutConfig, now time.Time) {
+	if best == nil {
+		return
+	}
+	key := best.String()
+	for _, serviceProviderCluster := range bridging {
+		counts.Desired[key]++
+		desired := serviceProviderCluster.Spec.ControlPlaneVersion.DesiredVersion
+		if desired == nil {
+			continue
+		}
+		// Only an in-flight step can be stalled. A cluster still sitting on a completed version it has
+		// already achieved (e.g. a fresh 4.20 -> 4.22 request whose desired is still the completed 4.20.z
+		// before the first bridge hop is assigned) carries the timestamp of that earlier completed
+		// assignment and has not started a hop, so it is not failing.
+		achievedEntry := earliestActiveVersionEntry(serviceProviderCluster.Status.ControlPlaneVersion.ActiveVersions)
+		if achievedEntry != nil && achievedEntry.Version.EQ(*desired) {
+			continue
+		}
+		maxDur := config.MaxUpgradeDurationForMinor(minorString(*desired))
+		desiredSince := serviceProviderCluster.Spec.ControlPlaneVersion.DesiredVersionLastTransitionTime
+		if desiredSince != nil && !desiredSince.IsZero() && now.Sub(desiredSince.Time) > maxDur {
+			counts.Failed[key]++
+		}
+	}
+}
+
 // SyncOnce recomputes the status counts for one rollout channel.
 func (c *statusCollectorSyncer) SyncOnce(ctx context.Context, key controllerutils.ControlPlaneVersionRolloutKey) error {
 	logger := utils.LoggerFromContext(ctx)
@@ -173,12 +213,16 @@ func (c *statusCollectorSyncer) SyncOnce(ctx context.Context, key controllerutil
 	if err != nil {
 		return utils.TrackError(err)
 	}
-	matchedServiceProviderClusters, err := filterServiceProviderClustersForChannel(ctx, clusters, serviceProviderClusters, key.YStreamChannel)
+	// Status counts cover the full accounting membership. Normal members are counted by their desired
+	// version; EUS clusters still bridging to this channel's minor are folded into the destination best
+	// version so a stalled bridge trips this channel's failure budget rather than bucketing away from it.
+	_, assignableServiceProviderClusters, bridgingServiceProviderClusters, err := filterServiceProviderClustersForChannel(ctx, clusters, serviceProviderClusters, key.YStreamChannel)
 	if err != nil {
 		return utils.TrackError(err)
 	}
-	counts := computeRolloutStatusCounts(matchedServiceProviderClusters, c.config, c.clock.Now())
-	logger.Info("Computed rollout status", "clusterCount", len(matchedServiceProviderClusters), "desired", counts.Desired, "mismatched", counts.Mismatched, "failed", counts.Failed, "achieved", counts.Achieved, "successful", counts.Successful)
+	counts := computeRolloutStatusCounts(assignableServiceProviderClusters, c.config, c.clock.Now())
+	foldBridgingClustersIntoBest(counts, bridgingServiceProviderClusters, effectiveExactVersion(&rollout.Spec), c.config, c.clock.Now())
+	logger.Info("Computed rollout status", "clusterCount", len(assignableServiceProviderClusters)+len(bridgingServiceProviderClusters), "bridgingClusterCount", len(bridgingServiceProviderClusters), "desired", counts.Desired, "mismatched", counts.Mismatched, "failed", counts.Failed, "achieved", counts.Achieved, "successful", counts.Successful)
 
 	replacement := rollout.DeepCopy()
 	replacement.Status.ReferencingClusterCount = ptr.To(refs[rollout.Spec.Version])

@@ -106,7 +106,17 @@ func isRetryableVersionError(err error) bool {
 	if cincinnati.IsCincinnatiVersionNotFoundError(err) {
 		return false
 	}
+	if IsReleaseAbsenceError(err) {
+		return false
+	}
 	return true
+}
+
+// IsReleaseAbsenceError reports whether err means the channel was reached but has no usable release,
+// as opposed to an operational or parsing failure talking to the update service.
+func IsReleaseAbsenceError(err error) bool {
+	return errors.Is(err, controlplaneversion.ErrNoReleasesInChannel) ||
+		errors.Is(err, controlplaneversion.ErrInsufficientReleasesForOffset)
 }
 
 // SelectControlPlaneVersion wraps controlplaneversion.SelectControlPlaneVersion with the same
