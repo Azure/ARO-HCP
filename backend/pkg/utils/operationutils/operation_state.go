@@ -30,6 +30,12 @@ import (
 // relist intervals to resolve the customer's requested version.
 const DesiredVersionResolutionTimeout = 129 * time.Second
 
+// ClusterValidationFailureTimeout is the grace period for both a failing
+// validation and any evidence used to attribute that failure. A validation
+// can fail before the overall create deadline. Reaching that deadline does
+// not shorten the evidence required to attribute a newly missing grant.
+const ClusterValidationFailureTimeout = 10 * time.Minute
+
 type OperationState struct {
 	// Source is a name that identifies the source of the operation state.
 	Source            string                    `json:"source"`
@@ -40,7 +46,8 @@ type OperationState struct {
 	CloudErrorCode string `json:"cloudErrorCode"`
 
 	// Error is the customer-safe error for a failed operation
-	Error *coreapi.CloudErrorBody `json:"error,omitempty"`
+	Error        *coreapi.CloudErrorBody `json:"error,omitempty"`
+	FailureCause FailureCause            `json:"-"`
 }
 
 // WithSource sets the source of the operation state.
@@ -193,7 +200,13 @@ func ApplyOperationDeadline(state *OperationState, observationErr error, deadlin
 		// expose their raw text in the ARM error.
 		detail = DeadlineExceededMessage("Some operation states could not be determined", detail)
 	}
-	return NewFailedOperationState(code, DeadlineExceededMessage(message, detail), nil), nil
+	failed := NewFailedOperationState(code, DeadlineExceededMessage(message, detail), nil)
+	// Incomplete observations cannot justify customer attribution. Retain a
+	// confirmed service failure even when another check could not run.
+	if state != nil && state.ProvisioningState == coreapi.ProvisioningStateFailed && state.FailureCause.isServiceFailure() {
+		failed.FailureCause = state.FailureCause
+	}
+	return failed, nil
 }
 
 // PickWorstOperationState expects states pre-sorted and returns the worst state with merged messages.
@@ -240,7 +253,9 @@ func PickWorstOperationState(states []*OperationState) (*OperationState, error) 
 		if operationError != nil {
 			operationError.Code = code
 		}
-		return NewFailedOperationState(code, message, operationError), nil
+		failed := NewFailedOperationState(code, message, operationError)
+		failed.FailureCause = mergedFailureCause(states)
+		return failed, nil
 	}
 	return NewOperationState(worstProvisioningState, message).WithCloudErrorCode(code), nil
 }

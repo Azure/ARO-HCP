@@ -17,7 +17,6 @@ package operations
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
@@ -54,7 +53,7 @@ type operationClusterCreate struct {
 	readDesireLister                      kubeapplierlisters.ReadDesireLister
 	resourcesDBClient                     corecosmosstorage.ResourcesDBClient
 	clusterServiceClient                  ocm.ClusterServiceClientSpec
-	notificationClient                    *http.Client
+	statusWriter                          operationbase.StatusWriter
 }
 
 const OperationClusterCreateControllerName = "OperationClusterCreate"
@@ -77,7 +76,7 @@ func NewOperationClusterCreateController(
 	clock utilsclock.PassiveClock,
 	resourcesDBClient corecosmosstorage.ResourcesDBClient,
 	clusterServiceClient ocm.ClusterServiceClientSpec,
-	notificationClient *http.Client,
+	statusWriter operationbase.StatusWriter,
 	activeOperationInformer cache.SharedIndexInformer,
 	informers coreinformers.BackendInformers,
 	readDesireLister kubeapplierlisters.ReadDesireLister,
@@ -95,7 +94,7 @@ func NewOperationClusterCreateController(
 		readDesireLister:                      readDesireLister,
 		resourcesDBClient:                     resourcesDBClient,
 		clusterServiceClient:                  clusterServiceClient,
-		notificationClient:                    notificationClient,
+		statusWriter:                          statusWriter,
 	}
 
 	// The registry is fixed in code; invalid source registrations are startup errors.
@@ -192,7 +191,7 @@ func (c *operationClusterCreate) SynchronizeOperation(ctx context.Context, key c
 	}
 
 	logger.Info("updating status")
-	err = operationbase.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, operationalState.ProvisioningState, persistErr, operationbase.PostAsyncNotificationFn(c.notificationClient))
+	err = c.statusWriter.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, operationalState.ProvisioningState, persistErr, operationalState.FailureCause)
 	if cosmosstorageutils.IsPreconditionFailedError(err) {
 		return nil
 	}

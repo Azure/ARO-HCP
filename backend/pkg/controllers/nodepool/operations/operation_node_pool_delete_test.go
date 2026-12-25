@@ -144,7 +144,6 @@ func TestOperationNodePoolDelete_SynchronizeOperation(t *testing.T) {
 				clock:                utilsclock.RealClock{},
 				resourcesDBClient:    mockResourcesDBClient,
 				clusterServiceClient: mockCSClient,
-				notificationClient:   nil,
 			}
 
 			err = controller.SynchronizeOperation(ctx, fixture.OperationKey())

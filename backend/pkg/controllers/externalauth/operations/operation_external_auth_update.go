@@ -17,7 +17,6 @@ package operations
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
@@ -46,7 +45,7 @@ type operationExternalAuthUpdate struct {
 	externalAuthLister     corelisters.ExternalAuthLister
 	readDesireLister       kubeapplierlisters.ReadDesireLister
 	activeOperationsLister corelisters.ActiveOperationLister
-	notificationClient     *http.Client
+	statusWriter           operationbase.StatusWriter
 	statusCalculators      operationbase.OperationStatusCalculators[*externalAuthUpdateOperationStatusInput]
 }
 
@@ -71,7 +70,7 @@ func NewOperationExternalAuthUpdateController(
 	resourcesDBClient corecosmosstorage.ResourcesDBClient,
 	clusterServiceClient ocm.ClusterServiceClientSpec,
 	readDesireLister kubeapplierlisters.ReadDesireLister,
-	notificationClient *http.Client,
+	statusWriter operationbase.StatusWriter,
 	activeOperationInformer cache.SharedIndexInformer,
 	backendInformers coreinformers.BackendInformers,
 ) controllerutils.Controller {
@@ -85,7 +84,7 @@ func NewOperationExternalAuthUpdateController(
 		externalAuthLister:     externalAuthLister,
 		readDesireLister:       readDesireLister,
 		activeOperationsLister: activeOperationsLister,
-		notificationClient:     notificationClient,
+		statusWriter:           statusWriter,
 	}
 
 	syncer.statusCalculators = metadataapi.Must(syncer.newStatusCalculators())
@@ -180,7 +179,7 @@ func (c *operationExternalAuthUpdate) SynchronizeOperation(ctx context.Context, 
 	}
 
 	logger.Info("updating status")
-	err = operationbase.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, operationalState.ProvisioningState, persistErr, operationbase.PostAsyncNotificationFn(c.notificationClient))
+	err = c.statusWriter.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, operationalState.ProvisioningState, persistErr, operationalState.FailureCause)
 	if cosmosstorageutils.IsPreconditionFailedError(err) {
 		// if we have a conflict error, then we're guaranteed that our informer will eventually see an update and trigger us again.
 		return nil

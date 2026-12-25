@@ -14,6 +14,10 @@ orphanedMRGCleanupTargetSubscriptionAFECFlags: "{{ .backend.orphanedMRGCleanupTa
 orphanedMRGCleanupExcludedSubscriptionAFECFlags: "{{ .backend.orphanedMRGCleanupExcludedSubscriptionAFECFlags }}"
 # Shared rollout mode for all environments; change here when promoting to delete mode.
 orphanedMRGCleanupRunningMode: "dry-run"
+# Enable only when deployed and rollback versions preserve the operation failure on
+# document replacement. An older version dropping failureAttributionConditions is
+# safe; the failure stays unknown.
+writeOperationFailureClassification: false
 deployment:
   replicas: {{ .backend.k8s.replicas }}
   imageName: "{{ .acr.svc.name }}.azurecr.io/{{ .backend.image.repository }}@{{ .backend.image.digest }}"

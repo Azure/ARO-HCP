@@ -1,0 +1,11 @@
+{
+	"endTime": "2026-01-08T19:12:35Z",
+	"error": {
+		"code": "InvalidResource",
+		"message": "Missing required permission."
+	},
+	"id": "/subscriptions/6b690bec-0c16-4ecb-8f67-781caf40bba7/providers/Microsoft.RedHatOpenShift/locations/fake-location/hcpOperationStatuses/44444444-4444-4444-8444-444444444444",
+	"name": "44444444-4444-4444-8444-444444444444",
+	"startTime": "2026-01-08T19:02:35Z",
+	"status": "Failed"
+}

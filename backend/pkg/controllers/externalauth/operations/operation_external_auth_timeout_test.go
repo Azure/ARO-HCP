@@ -17,6 +17,7 @@ package operations
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -39,6 +40,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/corecosmosstorage"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
+	operationbase "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils"
 	operationtesting "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils/operationtesting"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listers/corelisters"
@@ -152,6 +154,9 @@ func TestExternalAuthOperationCompletionDeadline(t *testing.T) {
 					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						notifications.Add(1)
 						assert.Equal(t, http.MethodPost, r.Method)
+						payload, err := io.ReadAll(r.Body)
+						assert.NoError(t, err)
+						assert.NotContains(t, string(payload), `"failure"`)
 						w.WriteHeader(http.StatusOK)
 					}))
 					defer server.Close()
@@ -189,6 +194,10 @@ func TestExternalAuthOperationCompletionDeadline(t *testing.T) {
 					var syncer interface {
 						SynchronizeOperation(context.Context, controllerutils.OperationKey) error
 					}
+					writer := operationbase.StatusWriter{
+						Notify:                     operationbase.PostAsyncNotificationFn(server.Client()),
+						WriteFailureClassification: true,
+					}
 					switch request {
 					case cosmosstorageutils.OperationRequestCreate:
 						createSyncer := &operationExternalAuthCreate{
@@ -197,7 +206,7 @@ func TestExternalAuthOperationCompletionDeadline(t *testing.T) {
 							activeOperationsLister: operationLister,
 							externalAuthLister:     eaLister,
 							clusterServiceClient:   cs,
-							notificationClient:     server.Client(),
+							statusWriter:           writer,
 						}
 						createSyncer.statusCalculators, err = createSyncer.newStatusCalculators()
 						require.NoError(t, err)
@@ -210,7 +219,7 @@ func TestExternalAuthOperationCompletionDeadline(t *testing.T) {
 							externalAuthLister:     eaLister,
 							clusterServiceClient:   cs,
 							readDesireLister:       &kubeapplierlistertesting.SliceReadDesireLister{},
-							notificationClient:     server.Client(),
+							statusWriter:           writer,
 						}
 						updateSyncer.statusCalculators, err = updateSyncer.newStatusCalculators()
 						require.NoError(t, err)
@@ -220,7 +229,7 @@ func TestExternalAuthOperationCompletionDeadline(t *testing.T) {
 							clock:                clock,
 							resourcesDBClient:    client,
 							clusterServiceClient: cs,
-							notificationClient:   server.Client(),
+							statusWriter:         writer,
 						}
 					}
 					err = syncer.SynchronizeOperation(ctx, fixture.OperationKey())
@@ -263,11 +272,14 @@ func TestExternalAuthOperationCompletionDeadline(t *testing.T) {
 					assert.Equal(t, wantStatus, got.Status)
 					changed := got.Status != operation.Status
 					if changed && got.Status == coreapi.ProvisioningStateFailed {
+						require.NotNil(t, got.Failure)
+						assert.Equal(t, coreapi.OperationFailureClassUnknown, got.Failure.Class)
 						require.NotNil(t, got.Error)
 						assert.Equal(t, coreapi.CloudErrorCodeDeadlineExceeded, got.Error.Code)
 						assert.Contains(t, got.Error.Message, "did not complete within the allowed time.")
 					} else {
 						assert.Equal(t, operation.Error, got.Error)
+						assert.Nil(t, got.Failure, "non-failures and previously terminal documents are not classified")
 					}
 					if changed {
 						assert.True(t, now.Equal(got.LastTransitionTime), "transition time must use the controller clock")

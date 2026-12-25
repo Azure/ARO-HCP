@@ -32,6 +32,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/kubeapplierapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
+	operationbase "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils"
 	operationtesting "github.com/Azure/ARO-HCP/backend/pkg/utils/operationutils/operationtesting"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/corecosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listers/kubeapplierlisters"
@@ -173,20 +174,21 @@ func TestNodePoolOperationDeadlines(t *testing.T) {
 						reads = failingDeadlineReadDesireLister{}
 					}
 					clock := clocktesting.NewFakePassiveClock(now)
+					writer := operationbase.StatusWriter{WriteFailureClassification: true}
 					operations := &corelistertesting.SliceActiveOperationLister{Operations: []*coreapi.Operation{cachedOperation}}
 					switch request {
 					case cosmosstorageutils.OperationRequestCreate:
-						controller := &operationNodePoolCreate{clock: clock, resourcesDBClient: db, activeOperationsLister: operations, nodePoolLister: nodePools, subscriptionLister: &corelistertesting.SliceSubscriptionLister{}, serviceProviderNodePoolLister: &corelistertesting.SliceServiceProviderNodePoolLister{}, readDesireLister: reads, clusterServiceClient: cs}
+						controller := &operationNodePoolCreate{clock: clock, statusWriter: writer, resourcesDBClient: db, activeOperationsLister: operations, nodePoolLister: nodePools, subscriptionLister: &corelistertesting.SliceSubscriptionLister{}, serviceProviderNodePoolLister: &corelistertesting.SliceServiceProviderNodePoolLister{}, readDesireLister: reads, clusterServiceClient: cs}
 						controller.statusCalculators, err = controller.newStatusCalculators()
 						require.NoError(t, err)
 						err = controller.SynchronizeOperation(ctx, fixture.OperationKey())
 					case cosmosstorageutils.OperationRequestUpdate:
-						controller := &operationNodePoolUpdate{clock: clock, resourcesDBClient: db, activeOperationsLister: operations, nodePoolLister: nodePools, readDesireLister: reads, clusterServiceClient: cs, serviceProviderNodePoolLister: &corelistertesting.SliceServiceProviderNodePoolLister{}, desiredVersionMismatchFirstSeen: lru.New(100000)}
+						controller := &operationNodePoolUpdate{clock: clock, statusWriter: writer, resourcesDBClient: db, activeOperationsLister: operations, nodePoolLister: nodePools, readDesireLister: reads, clusterServiceClient: cs, serviceProviderNodePoolLister: &corelistertesting.SliceServiceProviderNodePoolLister{}, desiredVersionMismatchFirstSeen: lru.New(100000)}
 						controller.statusCalculators, err = controller.newStatusCalculators()
 						require.NoError(t, err)
 						err = controller.SynchronizeOperation(ctx, fixture.OperationKey())
 					case cosmosstorageutils.OperationRequestDelete:
-						controller := &operationNodePoolDelete{clock: clock, resourcesDBClient: db, clusterServiceClient: cs}
+						controller := &operationNodePoolDelete{clock: clock, statusWriter: writer, resourcesDBClient: db, clusterServiceClient: cs}
 						err = controller.SynchronizeOperation(ctx, fixture.OperationKey())
 					}
 					if want.reconcileError {
@@ -199,7 +201,10 @@ func TestNodePoolOperationDeadlines(t *testing.T) {
 					assert.Equal(t, want.operationState, persisted.Status)
 					if want.errorCode == "" {
 						assert.Nil(t, persisted.Error)
+						assert.Nil(t, persisted.Failure)
 					} else {
+						require.NotNil(t, persisted.Failure)
+						assert.Equal(t, coreapi.OperationFailureClassUnknown, persisted.Failure.Class)
 						require.NotNil(t, persisted.Error)
 						assert.Equal(t, want.errorCode, persisted.Error.Code)
 						assert.Contains(t, persisted.Error.Message, "did not complete before the deadline")

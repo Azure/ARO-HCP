@@ -17,7 +17,6 @@ package operations
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
@@ -49,7 +48,7 @@ type operationNodePoolUpdate struct {
 	serviceProviderNodePoolLister   corelisters.ServiceProviderNodePoolLister
 	readDesireLister                kubeapplierlisters.ReadDesireLister
 	activeOperationsLister          corelisters.ActiveOperationLister
-	notificationClient              *http.Client
+	statusWriter                    operationbase.StatusWriter
 	desiredVersionMismatchFirstSeen *lru.Cache
 }
 
@@ -74,7 +73,7 @@ func NewOperationNodePoolUpdateController(
 	resourcesDBClient corecosmosstorage.ResourcesDBClient,
 	clusterServiceClient ocm.ClusterServiceClientSpec,
 	readDesireLister kubeapplierlisters.ReadDesireLister,
-	notificationClient *http.Client,
+	statusWriter operationbase.StatusWriter,
 	activeOperationInformer cache.SharedIndexInformer,
 	backendInformers coreinformers.BackendInformers,
 ) controllerutils.Controller {
@@ -92,7 +91,7 @@ func NewOperationNodePoolUpdateController(
 		serviceProviderNodePoolLister:   serviceProviderNodePoolLister,
 		readDesireLister:                readDesireLister,
 		activeOperationsLister:          activeOperationsLister,
-		notificationClient:              notificationClient,
+		statusWriter:                    statusWriter,
 		desiredVersionMismatchFirstSeen: desiredVersionMismatchFirstSeen,
 	}
 
@@ -188,7 +187,7 @@ func (c *operationNodePoolUpdate) SynchronizeOperation(ctx context.Context, key 
 	}
 
 	logger.Info("updating status")
-	err = operationbase.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, operationalState.ProvisioningState, persistErr, operationbase.PostAsyncNotificationFn(c.notificationClient))
+	err = c.statusWriter.UpdateOperationStatus(ctx, c.clock, c.resourcesDBClient, operation, operationalState.ProvisioningState, persistErr, operationalState.FailureCause)
 	if cosmosstorageutils.IsPreconditionFailedError(err) {
 		// if we have a conflict error, then we're guaranteed that our informer will eventually see an update and trigger us again.
 		return nil

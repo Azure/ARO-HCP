@@ -34,6 +34,12 @@ import (
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
 
+const (
+	ControlPlanePermissionsValidationName = "ControlPlaneIdentitiesPermissionsClusterValidation"
+	MissingRequiredPermissions            = "MissingRequiredPermissions"
+	routeTableJoinAction                  = "Microsoft.Network/routeTables/join/action"
+)
+
 // ControlPlaneIdentitiesPermissionsClusterValidation validates that the control plane identities have the necessary permissions.
 type ControlPlaneIdentitiesPermissionsClusterValidation struct {
 	smiClientBuilder                            azureclient.ServiceManagedIdentityClientBuilder
@@ -44,6 +50,8 @@ type ControlPlaneIdentitiesPermissionsClusterValidation struct {
 	// checkAccessV2Scope is the OAuth scope (typically a "<resource>/.default" App ID URI. public, gov, and China clouds
 	// each use a different App ID URI respectively) passed to MI Dataplane when minting an access token for each control plane operator identity.
 	checkAccessV2Scope string
+	// recordRouteTableJoin stores the evidence used to attribute create failures.
+	recordRouteTableJoin bool
 }
 
 func NewControlPlaneIdentitiesPermissionsClusterValidation(
@@ -53,6 +61,7 @@ func NewControlPlaneIdentitiesPermissionsClusterValidation(
 	checkAccessV2ClientBuilder azureclient.CheckAccessV2ClientBuilder,
 	miDataplaneBasedAccessTokenRetrieverBuilder azureclient.MIDataplaneBasedIdentityAccessTokenRetrieverBuilder,
 	checkAccessV2Scope string,
+	recordRouteTableJoin bool,
 ) *ControlPlaneIdentitiesPermissionsClusterValidation {
 	return &ControlPlaneIdentitiesPermissionsClusterValidation{
 		smiClientBuilder:                            smiClientBuilder,
@@ -61,14 +70,16 @@ func NewControlPlaneIdentitiesPermissionsClusterValidation(
 		checkAccessV2ClientBuilder:                  checkAccessV2ClientBuilder,
 		miDataplaneBasedAccessTokenRetrieverBuilder: miDataplaneBasedAccessTokenRetrieverBuilder,
 		checkAccessV2Scope:                          checkAccessV2Scope,
+		recordRouteTableJoin:                        recordRouteTableJoin,
 	}
 }
 
 func (v *ControlPlaneIdentitiesPermissionsClusterValidation) Name() string {
-	return "ControlPlaneIdentitiesPermissionsClusterValidation"
+	return ControlPlanePermissionsValidationName
 }
 
 var _ ClusterValidation = (*ControlPlaneIdentitiesPermissionsClusterValidation)(nil)
+var _ ResultRecorder = (*ControlPlaneIdentitiesPermissionsClusterValidation)(nil)
 
 func (v *ControlPlaneIdentitiesPermissionsClusterValidation) Validate(ctx context.Context, clusterSubscription *coreapi.Subscription, cluster *coreapi.Cluster) ValidationResult {
 	checkAccessV2Client, err := v.checkAccessV2ClientBuilder.Build(*clusterSubscription.Properties.TenantId)
@@ -137,11 +148,13 @@ func (v *ControlPlaneIdentitiesPermissionsClusterValidation) Validate(ctx contex
 			)
 		}
 		internalAndUserMsg := fmt.Sprintf("Control plane operators missing required permissions: %s", string(jsonBytes))
-		return FailedValidation(
-			"MissingRequiredPermissions",
+		result := FailedValidation(
+			MissingRequiredPermissions,
 			internalAndUserMsg,
 			internalAndUserMsg,
 		)
+		result.routeTableJoinMissing = routeTableJoinMissing(cluster, missingPermissions)
+		return result
 	}
 
 	return PassedValidation(
@@ -438,7 +451,7 @@ func (v *ControlPlaneIdentitiesPermissionsClusterValidation) checkNotAllowedAndD
 func (v *ControlPlaneIdentitiesPermissionsClusterValidation) checkNotAllowedAndDeniedActionsForRouteTable(ctx context.Context, checkAccessV2Client azureclient.CheckAccessV2Client, routeTable *armnetwork.RouteTable, roleDefinitionActions []string, roleDefinitionDataActions []string, token azcore.AccessToken) ([]*checkaccessv2AuthorizationDecisionData, error) {
 	// Union of all Microsoft.Network/routeTables/* actions that appear across any operator role in internal/azure/cluster_scoped_identities_config.go
 	routeTableActions := []string{
-		"Microsoft.Network/routeTables/join/action",
+		routeTableJoinAction,
 	}
 	var routeTableDataActions []string
 

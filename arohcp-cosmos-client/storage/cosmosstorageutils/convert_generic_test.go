@@ -15,10 +15,51 @@
 package cosmosstorageutils
 
 import (
+	"bytes"
+	"encoding/json"
 	"testing"
 
+	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
+
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 )
+
+func TestOperationFailureStaysInternalOnRoundTrip(t *testing.T) {
+	op := NewOperation(coreapi.OperationRequestCreate, metadataapi.Must(azcorearm.ParseResourceID(testClusterResourceID)), metadataapi.InternalID{}, "eastus", "tenant", "client", "", nil)
+	op.Status = coreapi.ProvisioningStateFailed
+	op.Error = &coreapi.CloudErrorBody{Code: coreapi.CloudErrorCodeInvalidResource, Message: "public error"}
+	original := metadataapi.Must(coreapi.MarshalJSON(ToStatus(op)))
+	roundTrip := func(op *coreapi.Operation) *coreapi.Operation {
+		t.Helper()
+		wire := metadataapi.Must(json.Marshal(metadataapi.Must(InternalToCosmosGeneric(op))))
+		if bytes.Contains(wire, []byte(`"failure"`)) != (op.Failure != nil) {
+			t.Fatal("failure must be omitted on legacy documents and present for classified failures")
+		}
+		var stored GenericDocument[coreapi.Operation]
+		if err := json.Unmarshal(wire, &stored); err != nil {
+			t.Fatal(err)
+		}
+		saved := metadataapi.Must(CosmosGenericToInternal(&stored))
+		if !bytes.Equal(original, metadataapi.Must(coreapi.MarshalJSON(ToStatus(saved)))) {
+			t.Fatal("internal attribution changed the ARM operation status")
+		}
+		return saved
+	}
+	legacy := roundTrip(op)
+	if legacy.Failure != nil {
+		t.Fatal("reading a legacy failure must not invent an attribution")
+	}
+	legacy.Failure = &coreapi.OperationFailure{
+		Class: coreapi.OperationFailureClassCustomer, Reason: "MissingRequiredPermissions",
+		Source: "ControlPlaneIdentitiesPermissionsClusterValidation", MappingVersion: 1,
+	}
+	classified := roundTrip(legacy)
+	replacement := classified.DeepCopy()
+	if replacement.Failure == nil || *replacement.Failure != *legacy.Failure || replacement.Failure == classified.Failure {
+		t.Fatal("document replacement must preserve an independent copy of the original failure")
+	}
+}
 
 func TestTimeToLiveForInternal(t *testing.T) {
 	tests := []struct {

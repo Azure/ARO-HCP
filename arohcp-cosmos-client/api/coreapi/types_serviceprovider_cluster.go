@@ -262,6 +262,28 @@ type ServiceProviderClusterStatus struct {
 	// The Condition LastTransitionTime is used to track the last time the validation transitioned from one status to another.
 	Validations []metav1.Condition `json:"validations,omitempty"`
 
+	// FailureAttributionConditions are internal evidence for who caused an operation
+	// failure. Unlike Validations, they never block or fail an operation. Losing one
+	// leaves the failure unattributed. Known types:
+	//   - "RouteTableJoinMissing": True while consecutive checks find the cloud
+	//     controller manager identity without the join grant on the subnet's route
+	//     table, and removed otherwise. The matching Validations condition covers every
+	//     permission, so its LastTransitionTime can't show how long this one was missing.
+	// Written by: ClusterValidationControlPlaneIdentitiesPermissionsClusterValidation
+	// +optional
+	// +patchMergeKey=type
+	// +patchStrategy=merge
+	// +listType=map
+	// +listMapKey=type
+	FailureAttributionConditions []metav1.Condition `json:"failureAttributionConditions,omitempty" patchStrategy:"merge" patchMergeKey:"type"`
+
+	// RouteTableJoinLastMissingTime is when a check last found the grant behind the
+	// RouteTableJoinMissing condition missing. LastTransitionTime alone can't tell
+	// repeated checks from a single one followed by a backend outage.
+	// Set and removed together with the condition.
+	// +optional
+	RouteTableJoinLastMissingTime *metav1.Time `json:"routeTableJoinLastMissingTime,omitempty"`
+
 	// ManagementClusterResourceID is the resource ID of the management cluster
 	// this HCP is placed on. Nil means placement has not been resolved yet.
 	// Once set, this field is immutable.

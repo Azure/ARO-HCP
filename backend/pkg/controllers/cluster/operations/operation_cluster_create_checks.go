@@ -61,7 +61,11 @@ func (c *clusterCreateValidationCheck) CalculateOperationStatus(ctx context.Cont
 	if err != nil {
 		return nil, utils.TrackError(fmt.Errorf("failed to get service provider cluster from cache: %w", err))
 	}
-	return clusterValidationOperationState(serviceProviderCluster, operation.StartTime, c.clock.Now()), nil
+	state := clusterValidationOperationState(serviceProviderCluster, operation.StartTime, c.clock.Now())
+	if state.ProvisioningState == coreapi.ProvisioningStateFailed && operationbase.OnlyPermissionsBlocking(serviceProviderCluster) {
+		state.FailureCause = operationbase.FailureMissingRequiredPermissions
+	}
+	return state, nil
 }
 
 type clusterCreateHostedClusterCheck struct {
@@ -288,14 +292,20 @@ func (c *clusterCreatePlacementCheck) CalculateOperationStatus(ctx context.Conte
 		Code:    coreapi.CloudErrorCodeInternalServerError,
 		Message: message,
 	}
+	cause := operationbase.FailureUnknown
 	if serviceProviderCluster != nil && serviceProviderCluster.Status.Placement != nil {
 		if meta.IsStatusConditionFalse(serviceProviderCluster.Status.Placement.Conditions, coreapi.CapacityAvailableConditionType) {
 			operationError.Code = coreapi.CloudErrorCodeCapacityHeavyUse
 			// Placement diagnostics contain internal information; do not expose them.
 			operationError.Message = "ARO HCP is currently experiencing capacity constraints. Try again later."
+			if operationbase.CapacityShortageConfirmed(serviceProviderCluster) {
+				cause = operationbase.FailurePlacementCapacity
+			}
 		}
 	}
-	return operationbase.NewFailedOperationState(operationError.Code, message, operationError), nil
+	state := operationbase.NewFailedOperationState(operationError.Code, message, operationError)
+	state.FailureCause = cause
+	return state, nil
 }
 
 type clusterCreateServingCACheck struct {

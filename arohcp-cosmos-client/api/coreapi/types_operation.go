@@ -80,11 +80,35 @@ type Operation struct {
 	Status ProvisioningState `json:"status,omitempty"`
 	// Error is an OData error, present when Status is "Failed" or "Canceled"
 	Error *CloudErrorBody `json:"error,omitempty"`
+	// Failure records internal attribution only on transition to Failed. Missing
+	// or unrecognized mappings are unknown, never inferred from the ARM error.
+	// Written by: OperationCluster*, OperationNodePool*, OperationExternalAuth*, SystemAdminCredentialOperationRequestCredentialPoll
+	Failure *OperationFailure `json:"failure,omitempty"`
 
 	// Written by: Frontend POST requestAdminCredential, backend systemadmincredentialcontrollers
 	SystemAdminCredentialRequest *OperationSystemAdminCredentialRequest `json:"systemAdminCredentialRequest,omitempty"`
 	// Written by: Frontend POST revokeCredentials, backend systemadmincredentialcontrollers
 	SystemAdminCredentialRevocation *OperationSystemAdminCredentialRevocation `json:"systemAdminCredentialRevocation,omitempty"`
+}
+
+type OperationFailureClass string
+
+const (
+	OperationFailureClassUnknown  OperationFailureClass = "unknown"
+	OperationFailureClassCustomer OperationFailureClass = "customer"
+	OperationFailureClassService  OperationFailureClass = "service"
+)
+
+// OperationFailure contains only bounded identifiers, never error text or resource IDs.
+type OperationFailure struct {
+	// Written by: OperationCluster*, OperationNodePool*, OperationExternalAuth*, SystemAdminCredentialOperationRequestCredentialPoll
+	Class OperationFailureClass `json:"class"`
+	// Written by: OperationCluster*, OperationNodePool*, OperationExternalAuth*, SystemAdminCredentialOperationRequestCredentialPoll
+	Reason string `json:"reason"`
+	// Written by: OperationClusterCreate
+	Source string `json:"source,omitempty"`
+	// Written by: OperationCluster*, OperationNodePool*, OperationExternalAuth*, SystemAdminCredentialOperationRequestCredentialPoll
+	MappingVersion int `json:"mappingVersion"`
 }
 
 // OperationSystemAdminCredentialRequest groups state for the admin credential

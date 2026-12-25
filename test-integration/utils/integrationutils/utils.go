@@ -302,7 +302,7 @@ func MarkOperationsCompleteForName(ctx context.Context, resourcesDBClient coreco
 		if operation.ExternalID.Name != resourceName {
 			continue
 		}
-		err := operationcontrollers.UpdateOperationStatus(ctx, utilsclock.RealClock{}, resourcesDBClient, operation, coreapi.ProvisioningStateSucceeded, nil, nil)
+		err := operationcontrollers.StatusWriter{}.UpdateOperationStatus(ctx, utilsclock.RealClock{}, resourcesDBClient, operation, coreapi.ProvisioningStateSucceeded, nil, operationcontrollers.FailureUnknown)
 		if err != nil {
 			return err
 		}

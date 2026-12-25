@@ -90,6 +90,10 @@ type ValidationResult struct {
 	//         run strictly after the gate opens. Otherwise the sync could occur
 	//         too early, become a no-op, and never schedule another attempt.
 	EarliestRetryAfter *time.Duration
+
+	// routeTableJoinMissing is set only by the control plane permissions validation,
+	// for its RecordResult.
+	routeTableJoinMissing *metav1.Condition
 }
 
 // Reason returns the machine-readable reason string for the outcome.

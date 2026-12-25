@@ -312,7 +312,6 @@ func TestOperationExternalAuthUpdate_SynchronizeOperation(t *testing.T) {
 				externalAuthLister:     externalAuthLister,
 				readDesireLister:       &readDesireLister,
 				activeOperationsLister: activeOperationsLister,
-				notificationClient:     nil,
 			}
 			controller.statusCalculators, err = controller.newStatusCalculators()
 			require.NoError(t, err)
