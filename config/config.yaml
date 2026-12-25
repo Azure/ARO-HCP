@@ -210,7 +210,7 @@ defaults:
       image:
         registry: mcr.microsoft.com
         repository: oss/v2/fluent/fluent-bit
-        digest: sha256:f31ec047cdd51e554db0c7e83e2e8b09fae4a2acc55033f36dc1838a749a55e6 # v5.2.2 (2026-12-18 13:30)
+        digest: sha256:541353647be13f61d2491f0412065cb0c62f3009a8df122c99955148a5a66e85 # v5.2.2 (2026-12-25 04:54)
       resources:
         requests:
           cpu: 250m
