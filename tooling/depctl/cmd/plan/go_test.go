@@ -53,7 +53,6 @@ func TestGoPlan(t *testing.T) {
 	t.Setenv("GOSUMDB", "off")
 	t.Setenv("GOPRIVATE", "")
 	t.Setenv("GONOPROXY", "none")
-	t.Setenv("GOFLAGS", "")
 	for name, version := range map[string]string{"example.com/library": "v1.2.0", "example.com/current": "v1.0.0"} {
 		prefix := filepath.Join(proxy, name, "@v")
 		writePlanFile(t, filepath.Join(prefix, "list"), version+"\n")
@@ -84,13 +83,15 @@ replace example.com/pinned => ../fork
 	writePlanFile(t, filepath.Join(fixture.Dir, "go.mod"), "module example.com/root\nexclude example.com/library v1.2.0\n")
 	writePlanFile(t, work, "uncommitted edit\n")
 	for _, tc := range []struct {
-		name, filter string
-		partial      bool
+		name, filter, flags string
+		partial             bool
 	}{
 		{name: "standalone and workspace pins survive another lookup error", partial: true},
 		{name: "single dependency", filter: "example.com/library"},
+		{name: "alternate manifest cannot exclude latest", filter: "example.com/library", flags: "-modfile=" + filepath.Join(fixture.Dir, "go.mod")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GOFLAGS", tc.flags)
 			cmd, err := NewCommand("")
 			if err != nil {
 				t.Fatal(err)
@@ -150,6 +151,8 @@ func TestGoPlanConstraints(t *testing.T) {
 		{name: "workspace replaces target only", work: workspace + replaceTarget, want: []string{"standalone/go.mod"}},
 		{name: "member replaces current", work: workspace, peer: "replace example.com/library v1.0.0 => ../fork\n", want: []string{"standalone/go.mod"}},
 		{name: "member excludes target", work: workspace, peer: exclude, want: []string{"standalone/go.mod"}},
+		{name: "member ahead of stable", work: workspace, peer: "require example.com/library v1.3.0-rc.1\n", want: []string{"standalone/go.mod"}},
+		{name: "indirect member ahead", work: workspace, peer: "require example.com/library v1.3.0-rc.1 // indirect\n", want: []string{"standalone/go.mod"}},
 		{name: "standalone exclusion stays local", work: workspace, standalone: exclude, want: []string{"app/go.mod"}},
 		{name: "unrelated version", work: workspace, standalone: "replace example.com/library v1.1.0 => ../fork\n", want: []string{"app/go.mod", "standalone/go.mod"}},
 	} {

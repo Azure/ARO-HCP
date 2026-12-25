@@ -25,6 +25,7 @@ import (
 
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
+	"golang.org/x/mod/semver"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/model"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
@@ -88,6 +89,15 @@ func PlanGoUpdates(ctx context.Context, repo *repository.Repo, resolver Resolver
 			return rules.excluded[target] || rules.replaces(target)
 		})
 		row.Status, row.Reason = goUpdateState(row.Consumers, latest)
+		// Work sync selects the highest requirement across members, including indirect pins.
+		if row.Status == model.VersionOutdated && slices.ContainsFunc(row.Consumers, func(pin GoConsumer) bool {
+			return inventory.rules[pin.Manifest].workspace && semver.Compare(pin.Current, latest) > 0
+		}) {
+			row.Consumers = slices.DeleteFunc(row.Consumers, func(pin GoConsumer) bool {
+				return inventory.rules[pin.Manifest].workspace
+			})
+			row.Status, row.Reason = goUpdateState(row.Consumers, latest)
+		}
 		if row.Status == model.VersionOutdated {
 			row.Target = latest
 		}
@@ -102,7 +112,7 @@ func directConsumer(pin GoConsumer) bool { return !pin.Indirect }
 // Report a blocked target only when no direct consumer can use it.
 func goUpdateState(pins []GoConsumer, latest string) (string, string) {
 	if !slices.ContainsFunc(pins, directConsumer) {
-		return model.VersionBlocked, "all direct consumers exclude or replace the target"
+		return model.VersionBlocked, "no direct consumer can select the target"
 	}
 	status := model.VersionCurrent
 	for _, pin := range pins {
@@ -130,8 +140,9 @@ type goInventory struct {
 }
 
 type goRules struct {
-	replaced map[module.Version]bool
-	excluded map[module.Version]bool
+	workspace bool
+	replaced  map[module.Version]bool
+	excluded  map[module.Version]bool
 }
 
 // Create one set of rules per workspace or standalone module.
@@ -144,7 +155,7 @@ func (r *goRules) replaces(v module.Version) bool {
 	return r.replaced[v] || r.replaced[module.Version{Path: v.Path}]
 }
 
-// Workspace members share directives. Standalone modules keep their own rules.
+// Only the root go.work defines a workspace in ARO-HCP. Other modules are standalone.
 func workspaceRules(ctx context.Context, repo *repository.Repo, base string, files []byte) (map[string]*goRules, error) {
 	rules := map[string]*goRules{}
 	if !bytes.HasPrefix(files, []byte("go.work\x00")) && !bytes.Contains(files, []byte("\x00go.work\x00")) {
@@ -159,6 +170,7 @@ func workspaceRules(ctx context.Context, repo *repository.Repo, base string, fil
 		return nil, fmt.Errorf("parse go.work: %w", err)
 	}
 	shared := newGoRules()
+	shared.workspace = true
 	for _, r := range work.Replace {
 		shared.replaced[r.Old] = true
 	}
