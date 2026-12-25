@@ -36,6 +36,7 @@ import (
 	"github.com/Azure/ARO-HCP/fleet/pkg/azure/skucache"
 	"github.com/Azure/ARO-HCP/fleet/pkg/compute"
 	fleetcontrollers "github.com/Azure/ARO-HCP/fleet/pkg/controllers/base"
+	"github.com/Azure/ARO-HCP/internal/azure"
 	"github.com/Azure/ARO-HCP/internal/controllerutils"
 	"github.com/Azure/ARO-HCP/internal/database/listers/fleetlisters"
 	"github.com/Azure/ARO-HCP/internal/utils"
@@ -145,6 +146,11 @@ func (s *nodePoolSyncer) SyncOnce(ctx context.Context, key fleetcontrollers.Mana
 	}
 	cluster, err := clustersClient.Get(ctx, aksResourceID.ResourceGroupName, aksResourceID.Name, nil)
 	if err != nil {
+		err = fmt.Errorf("getting managed cluster: %w", err)
+		if azure.IsAzureAuthorizationFailedError(err) {
+			logger.Info("ARM read denied; skipping observation until the next resync", "err", err)
+			return nil
+		}
 		return utils.TrackError(err)
 	}
 	if marker := cluster.Tags[agentpools.ProvisioningTagKey]; marker != nil && *marker == agentpools.ProvisioningTagValue {
@@ -158,12 +164,20 @@ func (s *nodePoolSyncer) SyncOnce(ctx context.Context, key fleetcontrollers.Mana
 
 	pools, err := agentpools.ListAgentPools(ctx, s.agentPoolClientFactory, aksResourceID)
 	if err != nil {
+		if azure.IsAzureAuthorizationFailedError(err) {
+			logger.Info("ARM read denied; skipping observation until the next resync", "err", err)
+			return nil
+		}
 		return utils.TrackError(err)
 	}
 
 	resolved, err := compute.ResolveDesiredPools(ctx, s.skuCache, aksResourceID.SubscriptionID, s.profile, s.zones,
 		poolZonesByRole(pools), s.usageFetcher(aksResourceID.SubscriptionID))
 	if err != nil {
+		if azure.IsAzureAuthorizationFailedError(err) {
+			logger.Info("ARM read denied; skipping observation until the next resync", "err", err)
+			return nil
+		}
 		return utils.TrackError(err)
 	}
 	desiredPools, failures := resolved.Pools, resolved.Failures

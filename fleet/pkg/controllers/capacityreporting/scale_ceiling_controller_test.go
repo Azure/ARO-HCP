@@ -18,6 +18,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clocktesting "k8s.io/utils/clock/testing"
 
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 
@@ -33,7 +35,9 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/fleetapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/fleetapihelpers"
+	fleetcontrollers "github.com/Azure/ARO-HCP/fleet/pkg/controllers/base"
 	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/fleetcosmosstoragetesting"
+	"github.com/Azure/ARO-HCP/internal/database/listertesting/fleetlistertesting"
 )
 
 const scaleCeilingTestStampIdentifier = "s1"
@@ -68,6 +72,43 @@ func testSchedulingDoc() *fleetapi.ManagementClusterScheduling {
 			ResourceID:   metadataapi.Must(fleetapihelpers.ToManagementClusterSchedulingResourceID(scaleCeilingTestStampIdentifier)),
 			PartitionKey: strings.ToLower(scaleCeilingTestStampIdentifier),
 		},
+	}
+}
+
+func TestScaleCeilingCooldown(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		hasDocument bool
+		status      metav1.ConditionStatus
+		period      time.Duration
+	}{
+		{name: "missing scheduling", period: 10 * time.Second},
+		{name: "missing condition", hasDocument: true, period: 10 * time.Second},
+		{name: "unknown", hasDocument: true, status: metav1.ConditionUnknown, period: 10 * time.Second},
+		{name: "false", hasDocument: true, status: metav1.ConditionFalse, period: 10 * time.Second},
+		{name: "true", hasDocument: true, status: metav1.ConditionTrue, period: 10 * time.Minute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			lister := &fleetlistertesting.SliceManagementClusterSchedulingLister{}
+			if tt.hasDocument {
+				scheduling := testSchedulingDoc()
+				if tt.status != "" {
+					scheduling.Status.Conditions = []metav1.Condition{{Type: fleetapi.ConditionTypeScalingDataCurrent, Status: tt.status}}
+				}
+				lister.Schedulings = []*fleetapi.ManagementClusterScheduling{scheduling}
+			}
+			start := time.Now()
+			clock := clocktesting.NewFakePassiveClock(start)
+			cooldown := newScaleCeilingCooldown(lister)
+			cooldown.pending.SetClock(clock)
+			cooldown.current.SetClock(clock)
+			key := fleetcontrollers.StampKey{StampIdentifier: scaleCeilingTestStampIdentifier}
+			require.True(t, cooldown.CanSync(t.Context(), key))
+			clock.SetTime(start.Add(tt.period - time.Second))
+			require.False(t, cooldown.CanSync(t.Context(), key))
+			clock.SetTime(start.Add(tt.period + time.Second))
+			require.True(t, cooldown.CanSync(t.Context(), key))
+		})
 	}
 }
 
