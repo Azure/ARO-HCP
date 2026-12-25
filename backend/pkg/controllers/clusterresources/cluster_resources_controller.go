@@ -310,6 +310,12 @@ func (c *clusterResourcesController) processClusterResources(ctx context.Context
 			continue
 		}
 
+		// Namespace controllers own both namespace desires, including adoption
+		// of documents ClusterResources created before the handoff.
+		if IsNamespaceApplyDesireName(classified.desireName) {
+			continue
+		}
+
 		// HyperShift now manages the ingress certificate directly, so stop writing ACM-path ingress certificate wiring desires; stale owned desires are removed by deleteStaleApplyDesires.
 		if legacyACMBasedIngressCertificateWiringDesireName(classified.desireName) {
 			continue
@@ -908,8 +914,6 @@ func shouldCreateReadDesireFor(DesireName string) bool {
 	switch lowerName {
 	case strings.ToLower(DesireNamePodNetworkInstance),
 		strings.ToLower(DesireNamePodNetwork),
-		strings.ToLower(DesireNameHostedClusterNamespace),
-		strings.ToLower(DesireNameControlPlaneNamespace),
 		strings.ToLower(DesireNameManagedCluster):
 		return true
 	default:
@@ -940,6 +944,9 @@ func (c *clusterResourcesController) deleteStaleApplyDesires(
 
 	for _, desire := range existing {
 		if managedByKubeAPIServerServingCertificate(desire.ResourceID.Name) {
+			continue
+		}
+		if IsNamespaceApplyDesireName(desire.ResourceID.Name) {
 			continue
 		}
 		if desire.Tags == nil ||
