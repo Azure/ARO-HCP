@@ -91,7 +91,7 @@ armHelperTenantId: 64dc69e4-d083-49fc-9569-ebece1dd1408
 arobit:
   forwarder:
     image:
-      digest: sha256:f31ec047cdd51e554db0c7e83e2e8b09fae4a2acc55033f36dc1838a749a55e6
+      digest: sha256:541353647be13f61d2491f0412065cb0c62f3009a8df122c99955148a5a66e85
       registry: mcr.microsoft.com
       repository: oss/v2/fluent/fluent-bit
     resources:
