@@ -17,7 +17,6 @@
 package v1alpha1
 
 import (
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	v1 "k8s.io/client-go/applyconfigurations/meta/v1"
 )
@@ -36,13 +35,6 @@ type CapacityReportStatusApplyConfiguration struct {
 	// nodes reports per-SKU node counts and allocatable resources for worker nodes.
 	// Only nodes labeled aro-hcp.azure.com/role=worker are included.
 	Nodes []NodeSKUCapacityApplyConfiguration `json:"nodes,omitempty"`
-	// usage reports consumption across HCP namespaces from PodMetrics, except
-	// aro.openshift.io/swift-nic usage, which equals its requested allocation.
-	Usage *corev1.ResourceList `json:"usage,omitempty"`
-	// requested sums regular-container requests for Pending and Running pods in
-	// HCP namespaces, excluding init containers and pod overhead. This approximates
-	// steady-state reservation and may differ from actual usage.
-	Requested *corev1.ResourceList `json:"requested,omitempty"`
 	// hostedControlPlanes reports the state of HostedControlPlane resources on
 	// the management cluster. An HCP is "ready" when its Available condition is True.
 	HostedControlPlanes *HostedControlPlanesApplyConfiguration `json:"hostedControlPlanes,omitempty"`
@@ -85,22 +77,6 @@ func (b *CapacityReportStatusApplyConfiguration) WithNodes(values ...*NodeSKUCap
 		}
 		b.Nodes = append(b.Nodes, *values[i])
 	}
-	return b
-}
-
-// WithUsage sets the Usage field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Usage field is set to the value of the last call.
-func (b *CapacityReportStatusApplyConfiguration) WithUsage(value corev1.ResourceList) *CapacityReportStatusApplyConfiguration {
-	b.Usage = &value
-	return b
-}
-
-// WithRequested sets the Requested field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Requested field is set to the value of the last call.
-func (b *CapacityReportStatusApplyConfiguration) WithRequested(value corev1.ResourceList) *CapacityReportStatusApplyConfiguration {
-	b.Requested = &value
 	return b
 }
 

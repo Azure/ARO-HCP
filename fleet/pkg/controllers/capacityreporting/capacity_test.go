@@ -27,7 +27,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/kubeapplierapi"
 	"github.com/Azure/ARO-HCP/fleet/pkg/scheduling"
+	"github.com/Azure/ARO-HCP/internal/database/listertesting/kubeapplierlistertesting"
 	"github.com/Azure/ARO-HCP/internal/kuberesources"
 	capacityreportv1alpha1 "github.com/Azure/ARO-HCP/mgmt-agent/pkg/apis/capacityreport/v1alpha1"
 )
@@ -70,9 +72,9 @@ func TestComputeObservedResources(t *testing.T) {
 							},
 						},
 					},
-					Usage:     corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("999")},
-					Requested: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("999")},
 					HostedControlPlanes: capacityreportv1alpha1.HostedControlPlanes{
+						ReadyResourceIDs:    []string{"ready"},
+						NotReadyResourceIDs: []string{"not-ready"},
 						Resources: &capacityreportv1alpha1.HostedControlPlaneResourceTotals{
 							Usage: corev1.ResourceList{
 								corev1.ResourceCPU:                 resource.MustParse("5"),
@@ -127,11 +129,9 @@ func TestComputeObservedResources(t *testing.T) {
 			wantCurrent: corev1.ResourceList{},
 		},
 		{
-			name: "missing population totals do not fall back to legacy totals",
+			name: "missing population totals omit usage and requests",
 			report: &capacityreportv1alpha1.CapacityReport{
 				Status: capacityreportv1alpha1.CapacityReportStatus{
-					Usage:     corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("999")},
-					Requested: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("999")},
 					Nodes: []capacityreportv1alpha1.NodeSKUCapacity{
 						{
 							SKU:   "Standard_D8ds_v5",
@@ -154,8 +154,25 @@ func TestComputeObservedResources(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			actual := ComputeObservedResources(test.report)
-			assert.Equal(t, test.wantReportedAt, actual.LastReportedAt, "LastReportedAt")
+			desire := buildTestReadDesire(test.report)
+			lister := &kubeapplierlistertesting.SliceReadDesireLister{Desires: []*kubeapplierapi.ReadDesire{desire}}
+			report, err := GetCapacityReport(t.Context(), lister, testStampIdentifier)
+			require.NoError(t, err)
+			require.NotNil(t, report)
+			// Older mirrors can carry conflicting root totals alongside the same nested status.
+			legacyTotals := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("999")}
+			legacyStatus := struct {
+				capacityreportv1alpha1.CapacityReportStatus
+				Usage     corev1.ResourceList `json:"usage"`
+				Requested corev1.ResourceList `json:"requested"`
+			}{CapacityReportStatus: test.report.Status, Usage: legacyTotals, Requested: legacyTotals}
+			desire.Status.KubeContent.Raw, err = json.Marshal(map[string]any{"status": legacyStatus})
+			require.NoError(t, err)
+			legacy, err := GetCapacityReport(t.Context(), lister, testStampIdentifier)
+			require.NoError(t, err)
+			require.Equal(t, report, legacy)
+			actual := ComputeObservedResources(report)
+			assert.True(t, test.wantReportedAt.Equal(actual.LastReportedAt), "LastReportedAt")
 			assertResourceListEqual(t, test.wantCurrent, actual.Capacity, "Current")
 			if test.wantUsage != nil {
 				assertResourceListEqual(t, test.wantUsage, actual.Usage, "Usage")
@@ -246,8 +263,6 @@ func TestNewResourceTotalsAvailability(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			report := &capacityreportv1alpha1.CapacityReport{}
 			report.Status.Conditions = []metav1.Condition{{Type: capacityreportv1alpha1.ConditionTypeReportCurrent, Status: metav1.ConditionTrue}}
-			report.Status.Usage = withZeroFloor(corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("99")})
-			report.Status.Requested = report.Status.Usage.DeepCopy()
 			if scenario != "missing" {
 				report.Status.HostedControlPlanes.Resources = &capacityreportv1alpha1.HostedControlPlaneResourceTotals{Usage: withZeroFloor(nil), Requested: withZeroFloor(nil)}
 			}
