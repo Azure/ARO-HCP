@@ -128,6 +128,25 @@ var _ = Describe("Engineering", func() {
 			// created late in the suite might never be ingested.
 			checks := []metricCheck{
 				{
+					description: "positive install completion time with the same HostedCluster identity as the deletion gauge",
+					evaluate: func(ctx context.Context, start, end time.Time) (bool, string, error) {
+						// Match at the same evaluation step after deduplicating
+						// replicas. A missing series must never count as zero.
+						const query = `(
+  max by (name, namespace, _id, resource_id, cluster) (
+    hostedClusterAPI_install_completed_time_seconds{name!="",namespace!="",_id!="",resource_id!="",cluster!=""}
+  ) > 0
+) and max by (name, namespace, _id, resource_id, cluster) (
+  hostedClusterAPI_deletion_timestamp_seconds
+)`
+						series, err := queryRange(ctx, query, start, end)
+						if err != nil {
+							return false, "", err
+						}
+						return len(series) > 0, fmt.Sprintf("%d completed HostedClusters matched", len(series)), nil
+					},
+				},
+				{
 					description: "ingresscontroller_info from kube-state-metrics",
 					evaluate: func(ctx context.Context, start, end time.Time) (bool, string, error) {
 						series, err := queryRange(ctx, `ingresscontroller_info{hostedcontrolplane=~".+", container="kube-state-metrics"}`, start, end)
