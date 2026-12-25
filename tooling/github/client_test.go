@@ -241,6 +241,148 @@ func TestRejectPartialPullAndNullPage(t *testing.T) {
 	}
 }
 
+// TestPullRequestReportsAnAbsentPullRequest covers a cleanup that must tell an
+// absent pull request from a failed read: it deletes what belongs to the first
+// and keeps what belongs to the second.
+func TestPullRequestReportsAnAbsentPullRequest(t *testing.T) {
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	})
+
+	_, err := client.PullRequest(context.Background(), 7)
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("PullRequest error = %v, want ErrNotFound", err)
+	}
+	if errors.Is(err, ErrEvidenceIncomplete) {
+		t.Error("an absent pull request must not read as incomplete evidence")
+	}
+}
+
+// TestPullRequestKeepsOtherFailuresUnwrapped pins that only 404 gained a
+// sentinel. A different failure must not read as an absent pull request.
+func TestPullRequestKeepsOtherFailuresUnwrapped(t *testing.T) {
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+
+	for name, read := range map[string]func() error{
+		"PullRequest": func() error {
+			_, err := client.PullRequest(context.Background(), 7)
+			return err
+		},
+		"PullRequestState": func() error {
+			_, err := client.PullRequestState(context.Background(), 7)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := read()
+			if err == nil {
+				t.Fatalf("%s succeeded, want an error", name)
+			}
+			if errors.Is(err, ErrNotFound) {
+				t.Errorf("error = %v, want a server failure not to read as an absent pull request", err)
+			}
+		})
+	}
+}
+
+// TestPullRequestState covers the read a cleanup makes. It takes the state
+// alone, so that it also reads the pull requests whose complete identity
+// PullRequest refuses.
+func TestPullRequestState(t *testing.T) {
+	closedPull := func() *gh.PullRequest {
+		p := testPull()
+		p.State = gh.Ptr("closed")
+		return p
+	}
+	for _, test := range []struct {
+		name string
+		// pull is the record GitHub answers with, and status replaces it with
+		// a bare status code when it is set.
+		pull    func() *gh.PullRequest
+		status  int
+		want    string
+		wantErr error
+	}{
+		{name: "an open pull request", pull: testPull, want: "open"},
+		{name: "a closed pull request", pull: closedPull, want: "closed"},
+		{
+			// GitHub reports "closed" for a merged pull request, and gives the
+			// merge apart in a field a caller of this method does not read.
+			name: "a merged pull request reads as closed",
+			pull: func() *gh.PullRequest {
+				p := closedPull()
+				p.Merged = gh.Ptr(true)
+				return p
+			},
+			want: "closed",
+		},
+		{
+			// This is the case PullRequest refuses, and the reason this method
+			// exists: a closed pull request whose source fork is deleted keeps
+			// no source identity, and a cleanup still has to read its state.
+			name: "a pull request whose source fork is gone",
+			pull: func() *gh.PullRequest {
+				p := closedPull()
+				p.Head.Repo = nil
+				return p
+			},
+			want: "closed",
+		},
+		{name: "a pull request GitHub no longer holds", status: http.StatusNotFound, wantErr: ErrNotFound},
+		{
+			name: "a pull request of another repository",
+			pull: func() *gh.PullRequest {
+				p := testPull()
+				p.Base.Repo = &gh.Repository{FullName: gh.Ptr("other/repo")}
+				return p
+			},
+			wantErr: ErrEvidenceIncomplete,
+		},
+		{
+			name: "a state this library does not know",
+			pull: func() *gh.PullRequest {
+				p := testPull()
+				p.State = gh.Ptr("archived")
+				return p
+			},
+			wantErr: ErrEvidenceIncomplete,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if test.status != 0 {
+					w.WriteHeader(test.status)
+					return
+				}
+				respond(t, w, test.pull())
+			})
+
+			got, err := client.PullRequestState(context.Background(), 7)
+			if !errors.Is(err, test.wantErr) {
+				t.Fatalf("error = %v, want %v", err, test.wantErr)
+			}
+			if got != test.want {
+				t.Errorf("state = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+// TestPullRequestStateRejectsAnInvalidNumber covers the number the method
+// refuses before it reaches GitHub.
+func TestPullRequestStateRejectsAnInvalidNumber(t *testing.T) {
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request %s %s", r.Method, r.URL)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+
+	if _, err := client.PullRequestState(context.Background(), 0); err == nil {
+		t.Error("PullRequestState accepted the number 0, want an error")
+	}
+}
+
 func TestPaginationRejectsMissingOrRepeatedPages(t *testing.T) {
 	for name, next := range map[string]int{"cycle": 1, "skipped": 3} {
 		t.Run(name, func(t *testing.T) {

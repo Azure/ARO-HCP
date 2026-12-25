@@ -3,11 +3,15 @@ module github.com/Azure/ARO-HCP/tooling/grafanactl
 go 1.26.10
 
 require (
+	github.com/Azure/ARO-HCP/tooling/github v0.0.0
 	github.com/Azure/ARO-Tools/tools/grafanactl v0.0.0-20261208122720-0ede7e9dcbe5
 	github.com/dusted-go/logging v1.3.0
 	github.com/go-logr/logr v1.4.4
+	github.com/google/go-github/v69 v69.2.0
 	github.com/spf13/cobra v1.10.2
 )
+
+replace github.com/Azure/ARO-HCP/tooling/github => ../github
 
 require (
 	github.com/Azure/ARO-Tools/testutil v0.0.0-20261208122720-0ede7e9dcbe5 // indirect
@@ -45,6 +49,7 @@ require (
 	github.com/go-openapi/validate v1.0.0 // indirect
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
 	github.com/golang-jwt/jwt/v5 v5.3.1 // indirect
+	github.com/google/go-querystring v1.2.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/grafana/grafana-openapi-client-go v0.0.0-20260724161645-6029e6c64947 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect

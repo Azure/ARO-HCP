@@ -38,11 +38,14 @@ const convergeRounds = 4
 // markerPattern accepts one HTML comment line that the caller owns and that names no commit.
 var markerPattern = regexp.MustCompile(`^<!-- [A-Za-z0-9._:/-]+ -->$`)
 
-// UpsertOption configures UpsertMarkedComment.
-type UpsertOption func(*upsertSettings)
+// OutcomeAbsent is the receipt outcome of an UpdateMarkedComment call that found no comment to update.
+const OutcomeAbsent = "absent"
 
-// upsertSettings holds the optional behavior of one upsert.
-type upsertSettings struct {
+// MarkedCommentOption configures UpsertMarkedComment and UpdateMarkedComment.
+type MarkedCommentOption func(*markedCommentSettings)
+
+// markedCommentSettings holds the optional behavior of one write.
+type markedCommentSettings struct {
 	version *int64
 }
 
@@ -54,12 +57,13 @@ type upsertSettings struct {
 // GitHub has no conditional write, so a newer write that lands in the one request between the final check and
 // the edit can still be overwritten. The newer writer's own verification restores it while it is running;
 // otherwise its next call does.
-func WithCommentVersion(version int64) UpsertOption {
-	return func(settings *upsertSettings) { settings.version = &version }
+func WithCommentVersion(version int64) MarkedCommentOption {
+	return func(settings *markedCommentSettings) { settings.version = &version }
 }
 
 // UpsertMarkedComment keeps exactly one comment, written by the acting account, that carries marker.
 // It creates the comment, edits it when the body changed, and deletes duplicates the account wrote.
+// Use UpdateMarkedComment for a call that must never create the comment.
 //
 // The contract is deliberately weaker than PostComment: the marker names no commit, the pull request may be
 // open, closed or merged, and the head is neither bound nor compared, so a push during the run is tolerated.
@@ -77,8 +81,28 @@ func WithCommentVersion(version int64) UpsertOption {
 //
 // The receipt outcome reflects only what this call did: "created", "updated", "unchanged", "superseded"
 // (newer content was kept) or "indeterminate".
-func (c *Client) UpsertMarkedComment(ctx context.Context, number int, marker, body string, options ...UpsertOption) (Receipt, error) {
-	var settings upsertSettings
+func (c *Client) UpsertMarkedComment(ctx context.Context, number int, marker, body string, options ...MarkedCommentOption) (Receipt, error) {
+	return c.writeMarkedComment(ctx, number, marker, body, true, options...)
+}
+
+// UpdateMarkedComment edits the comment, written by the acting account, that carries marker. It never
+// creates a comment, and it reports OutcomeAbsent when the pull request carries none.
+//
+// Use it for a comment that reports what an earlier run announced. A pull request whose earlier run wrote
+// no comment must not get its first one from the later report.
+//
+// It holds the contract of UpsertMarkedComment in every other way. It edits the comment when the body
+// changed, deletes the duplicates the account wrote, and converges the same way.
+//
+// The receipt outcome reflects only what this call did: "updated", "unchanged", "superseded" (newer
+// content was kept), OutcomeAbsent (no comment to update) or "indeterminate".
+func (c *Client) UpdateMarkedComment(ctx context.Context, number int, marker, body string, options ...MarkedCommentOption) (Receipt, error) {
+	return c.writeMarkedComment(ctx, number, marker, body, false, options...)
+}
+
+// writeMarkedComment drives both exported writes. shouldCreateComment is what separates them.
+func (c *Client) writeMarkedComment(ctx context.Context, number int, marker, body string, shouldCreateComment bool, options ...MarkedCommentOption) (Receipt, error) {
+	var settings markedCommentSettings
 	for _, option := range options {
 		option(&settings)
 	}
@@ -103,6 +127,10 @@ func (c *Client) UpsertMarkedComment(ctx context.Context, number int, marker, bo
 
 	receipt.Outcome = "unchanged"
 	if len(ownedMarkedComments(comments, actor, marker)) == 0 {
+		if !shouldCreateComment {
+			receipt.Outcome = OutcomeAbsent
+			return receipt, nil
+		}
 		created, _, err := c.writer.Issues.CreateComment(ctx, c.owner, c.repo, number, &gh.IssueComment{Body: &full})
 		if err != nil || created == nil || created.GetID() <= 0 {
 			receipt.Outcome = "indeterminate"
@@ -118,7 +146,7 @@ func (c *Client) UpsertMarkedComment(ctx context.Context, number int, marker, bo
 }
 
 // validateMarkedComment rejects inputs that could confuse marker ownership.
-func validateMarkedComment(number int, marker, body string, settings upsertSettings) error {
+func validateMarkedComment(number int, marker, body string, settings markedCommentSettings) error {
 	if number <= 0 {
 		return fmt.Errorf("invalid pull request number")
 	}
@@ -145,12 +173,8 @@ func validateMarkedComment(number int, marker, body string, settings upsertSetti
 // markedCommentPullURL confirms number is a pull request of this repository and returns its web URL.
 // It reads only the target identity, so a pull request whose source fork is gone still qualifies.
 func (c *Client) markedCommentPullURL(ctx context.Context, number int) (string, error) {
-	pull, _, err := c.api.PullRequests.Get(ctx, c.owner, c.repo, number)
-	if err != nil {
-		return "", fmt.Errorf("read pull request %d: %w", number, err)
-	}
-	if pull == nil || pull.GetNumber() != number || !strings.EqualFold(pull.GetBase().GetRepo().GetFullName(), c.owner+"/"+c.repo) {
-		return "", fmt.Errorf("pull request %d target repository differs: %w", number, ErrEvidenceIncomplete)
+	if _, err := c.targetPull(ctx, number); err != nil {
+		return "", err
 	}
 	return fmt.Sprintf("https://github.com/%s/%s/pull/%d", c.owner, c.repo, number), nil
 }
@@ -177,7 +201,7 @@ func versionLinePrefix(marker string) string {
 }
 
 // renderMarkedComment appends the marker, and the version line when one is set, to body.
-func renderMarkedComment(body, marker string, settings upsertSettings) string {
+func renderMarkedComment(body, marker string, settings markedCommentSettings) string {
 	full := body + "\n\n" + marker
 	if settings.version != nil {
 		full += "\n" + versionLinePrefix(marker) + strconv.FormatInt(*settings.version, 10) + " -->"
@@ -245,7 +269,7 @@ func (t markedTarget) newerThan(comment *gh.IssueComment, marker string) bool {
 
 // winningMarkedTarget picks the content to keep: the caller's body, unless a comment carries a newer version,
 // in which case that comment's content wins. Among equal newer versions the oldest comment is taken.
-func winningMarkedTarget(owned []*gh.IssueComment, full, marker string, settings upsertSettings) markedTarget {
+func winningMarkedTarget(owned []*gh.IssueComment, full, marker string, settings markedCommentSettings) markedTarget {
 	target := markedTarget{body: full}
 	if settings.version == nil {
 		return target
@@ -267,7 +291,7 @@ func winningMarkedTarget(owned []*gh.IssueComment, full, marker string, settings
 // Each round re-reads the comments, edits the survivor if needed, and only then deletes the others, so a
 // failed edit deletes nothing. The last round only reads, so a mutation in the final mutation round is
 // verified instead of reported as unsettled.
-func (c *Client) convergeMarkedComment(ctx context.Context, receipt *Receipt, actor, marker, full string, settings upsertSettings) error {
+func (c *Client) convergeMarkedComment(ctx context.Context, receipt *Receipt, actor, marker, full string, settings markedCommentSettings) error {
 	for round := 0; round <= convergeRounds; round++ {
 		comments, err := c.comments(ctx, receipt.Number)
 		if err != nil {

@@ -158,6 +158,18 @@ request between the final check and the edit can still be overwritten; the newer
 writer's verification, or its next call, restores it. Use `PostComment` when a
 comment must be tied to one head.
 
+`UpdateMarkedComment` edits the same comment (but does not create one). It reports
+`absent` when the pull request does not have a marked comment to update. 
+It holds the contract of `UpsertMarkedComment` in every other way.
+
+`PullRequestState` reads the state of one pull request, `open` or `closed`, and
+nothing else. GitHub reports `closed` for a merged pull request too. Use it
+instead of `PullRequest` when only the state is needed: `PullRequest` demands
+complete source identity, which a pull request whose source fork is deleted
+cannot supply, and many closed pull requests reach that state. A pull request
+GitHub no longer holds reports `ErrNotFound`, which both reads distinguish from
+a failed read.
+
 Each action collects one complete eligibility snapshot. Observation reads only PR
 state for hold release, or head-bound statuses/checks with PR identity bookends
 for retests; it does not repeatedly fetch comments, commits and label history.
