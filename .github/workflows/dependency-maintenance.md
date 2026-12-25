@@ -42,6 +42,8 @@ network:
     - gcs.ci.openshift.org
     - storage.googleapis.com
 jobs:
+  agent:
+    if: ${{ !cancelled() && (needs.go-update.result == 'success' || needs.go-update.result == 'failure') }}
   go-update:
     name: Prepare and publish one Go dependency update
     needs: []
