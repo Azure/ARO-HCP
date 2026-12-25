@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Azure/ARO-HCP/fleet/pkg/compute"
 )
@@ -35,13 +36,30 @@ func TestValidate(t *testing.T) {
 			HealthzListenAddress: ":8080",
 			MetricsListenAddress: ":8081",
 			LeaderElectionID:     "fleet-controller",
+			AlertSupPollInterval: time.Minute,
+			AlertSupRetireAfter:  time.Hour,
+			AlertSupScopeAMWs: []string{
+				"hcps=/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.Monitor/accounts/hcps-test",
+				"services=/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.Monitor/accounts/services-test",
+			},
+			AlertSupPromRuleGroupRG: "rules-rg",
+			AlertSupAprRG:           "apr-rg",
 		}
 	}
 
+	clearAlertSup := func(opts *RawControllerOptions) {
+		opts.AlertSupScopeAMWs = nil
+		opts.AlertSupPromRuleGroupRG = ""
+		opts.AlertSupAprRG = ""
+		opts.AlertSupPollInterval = 0
+		opts.AlertSupRetireAfter = 0
+	}
+
 	tests := []struct {
-		name    string
-		modify  func(opts *RawControllerOptions)
-		wantErr bool
+		name        string
+		modify      func(opts *RawControllerOptions)
+		wantErr     bool
+		errContains string
 	}{
 		{
 			name:   "all fields set",
@@ -77,6 +95,67 @@ func TestValidate(t *testing.T) {
 			modify:  func(opts *RawControllerOptions) { opts.CloudEnvironment = "InvalidCloud" },
 			wantErr: true,
 		},
+		{
+			name: "alert suppression scopes require both resource groups",
+			modify: func(opts *RawControllerOptions) {
+				opts.AlertSupAprRG = ""
+			},
+			wantErr:     true,
+			errContains: "--alert-suppression-apr-resource-group is required",
+		},
+		{
+			name:   "alert suppression is disabled when no flag is set",
+			modify: clearAlertSup,
+		},
+		{
+			// Without the all-or-nothing gate this reaches NewController,
+			// which rejects the missing scope and fails instantiation of
+			// every fleet controller.
+			name: "alert suppression apr resource group alone is rejected",
+			modify: func(opts *RawControllerOptions) {
+				clearAlertSup(opts)
+				opts.AlertSupAprRG = "apr-rg"
+			},
+			wantErr:     true,
+			errContains: "--alert-suppression-scope is required",
+		},
+		{
+			name: "alert suppression rule groups resource group alone is rejected",
+			modify: func(opts *RawControllerOptions) {
+				clearAlertSup(opts)
+				opts.AlertSupPromRuleGroupRG = "rules-rg"
+			},
+			wantErr:     true,
+			errContains: "--alert-suppression-scope is required",
+		},
+		{
+			name: "alert suppression scopes require a positive poll interval",
+			modify: func(opts *RawControllerOptions) {
+				opts.AlertSupPollInterval = 0
+			},
+			wantErr:     true,
+			errContains: "--alert-suppression-poll-interval must be positive",
+		},
+		{
+			name: "alert suppression scope values must be scope=id pairs",
+			modify: func(opts *RawControllerOptions) {
+				opts.AlertSupScopeAMWs = []string{"not-a-pair"}
+				opts.AlertSupPromRuleGroupRG = "rules-rg"
+				opts.AlertSupAprRG = "apr-rg"
+			},
+			wantErr: true,
+		},
+		{
+			name: "alert suppression scopes must be Azure Monitor Workspaces",
+			modify: func(opts *RawControllerOptions) {
+				opts.AlertSupScopeAMWs = []string{
+					"hcps=/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm",
+				}
+				opts.AlertSupPromRuleGroupRG = "rules-rg"
+				opts.AlertSupAprRG = "apr-rg"
+			},
+			wantErr: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -88,6 +167,9 @@ func TestValidate(t *testing.T) {
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("expected error, got nil")
+				}
+				if len(tt.errContains) > 0 && !strings.Contains(err.Error(), tt.errContains) {
+					t.Fatalf("expected error to contain %q, got: %v", tt.errContains, err)
 				}
 			} else {
 				if err != nil {
