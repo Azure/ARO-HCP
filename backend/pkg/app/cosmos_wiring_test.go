@@ -111,7 +111,7 @@ func TestStorageFactorySeparatesContainerAndControllerBudgets(t *testing.T) {
 		require.True(t, cosmosstorageutils.IsNotFoundError(err), "%v", err)
 		_, err = factory.ResourcesStorageClient("other").HCPClusters("sub", "rg").GetByID(ctx, "item")
 		require.True(t, cosmosstorageutils.IsNotFoundError(err), "%v", err)
-		_, err = factory.BillingStorageClient("normal").BillingDocs("sub").GetByID(ctx, "item")
+		_, err = factory.BillingStorageClient("normal").BillingRecords("sub").Get(ctx, "item")
 		require.True(t, cosmosstorageutils.IsNotFoundError(err), "%v", err)
 		_, err = factory.FleetStorageClient("normal").Stamps().ManagementClusters("1").GetByID(ctx, "item")
 		require.True(t, cosmosstorageutils.IsNotFoundError(err), "%v", err)
@@ -376,14 +376,14 @@ func TestBillingPatchRequestsAndErrors(t *testing.T) {
 			})
 			factory, err := newStorageFactory("https://cosmos.test", "test", options, BackendStorageFactoryOptions(ControllerContext{}, 19000, 4000, 4000, 4000))
 			require.NoError(t, err)
-			crud := factory.BillingStorageClient("orphanedbillingcleanup").BillingDocs("sub")
+			crud := factory.BillingStorageClient("orphanedbillingcleanup").BillingRecords("sub")
 			for _, call := range tc.calls {
-				var operations billingcosmosstorage.BillingDocumentPatchOperations
-				operations.SetDeletionTime(call.Cutoff)
+				var patch billingcosmosstorage.BillingRecordPatch
+				patch.SetDeletionTime(call.Cutoff)
 				if tc.direct {
-					err = crud.PatchByID(t.Context(), "doc", operations)
+					err = crud.Patch(t.Context(), "doc", patch)
 				} else {
-					err = crud.PatchByClusterID(t.Context(), resourceID, operations)
+					err = crud.PatchActiveForCluster(t.Context(), resourceID, patch)
 				}
 				switch {
 				case call.WantError != "":

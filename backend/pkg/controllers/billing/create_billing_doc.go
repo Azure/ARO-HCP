@@ -23,6 +23,7 @@ import (
 	utilsclock "k8s.io/utils/clock"
 	"k8s.io/utils/ptr"
 
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/billingapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/coreapihelpers"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/billingcosmosstorage"
@@ -113,25 +114,25 @@ func (c *createBillingDoc) SyncOnce(ctx context.Context, keyObj controllerutils.
 		"clusterUID", existingCluster.ServiceProviderProperties.ClusterUID,
 	)
 
-	billingDocCRUD := c.billingDBClient.BillingDocs(existingCluster.ID.SubscriptionID)
+	billingRecords := c.billingDBClient.BillingRecords(existingCluster.ID.SubscriptionID)
 	clusterUID := existingCluster.ServiceProviderProperties.ClusterUID
 
 	// Try cache first
-	doc, err := c.billingLister.GetByID(ctx, clusterUID)
+	record, err := c.billingLister.GetByID(ctx, clusterUID)
 	if err != nil && !cosmosstorageutils.IsNotFoundError(err) {
 		return utils.TrackError(fmt.Errorf("failed to get billing document from cache: %w", err))
 	}
 
 	// If not in cache, check database
-	if doc == nil {
-		doc, err = billingDocCRUD.GetByID(ctx, clusterUID)
+	if record == nil {
+		record, err = billingRecords.Get(ctx, clusterUID)
 		if err != nil && !cosmosstorageutils.IsNotFoundError(err) {
 			return utils.TrackError(fmt.Errorf("failed to get billing document from database: %w", err))
 		}
 	}
 
-	// doc will be non-nil if it was found in either the cache or the database. If it wasn't found in either place, we'll create it.
-	if doc == nil {
+	// record will be non-nil if it was found in either the cache or the database. If it wasn't found in either place, we'll create it.
+	if record == nil {
 		// Billing document doesn't exist yet, create it
 		managedRGName := existingCluster.CustomerProperties.Platform.ManagedResourceGroup
 		if len(managedRGName) == 0 {
@@ -148,29 +149,32 @@ func (c *createBillingDoc) SyncOnce(ctx context.Context, keyObj controllerutils.
 			return utils.TrackError(errors.New("cluster creation time is zero"))
 		}
 
-		doc = billingcosmosstorage.NewBillingDocument(clusterUID, existingCluster.ID)
-		doc.CreationTime = creationTime
-		doc.Location = c.azureLocation
+		record, err = billingapi.NewBillingRecord(existingCluster)
+		if err != nil {
+			return utils.TrackError(err)
+		}
+		record.CreationTime = creationTime
+		record.Location = c.azureLocation
 		if subscription.Properties != nil {
-			doc.TenantID = ptr.Deref(subscription.Properties.TenantId, "")
+			record.TenantID = ptr.Deref(subscription.Properties.TenantId, "")
 		}
 		// The customer RG is not a substitute for the managed RG used to locate compute usage.
-		doc.ManagedResourceGroup = coreapihelpers.ToResourceGroupResourceIDString(existingCluster.ID.SubscriptionID, managedRGName)
+		record.ManagedResourceGroup = coreapihelpers.ToResourceGroupResourceIDString(existingCluster.ID.SubscriptionID, managedRGName)
 
-		err = billingDocCRUD.Create(ctx, doc)
+		err = billingRecords.Create(ctx, record)
 		if err != nil {
 			return utils.TrackError(err)
 		}
 
 		logger.Info("created billing document for cluster",
 			"clusterUID", clusterUID,
-			"billingDocID", doc.ID,
+			"billingDocID", record.ResourceID.Name,
 		)
 	}
 
 	// Update the cluster to record the billing document ID (whether newly created or already existing)
 	replacement := existingCluster.DeepCopy()
-	replacement.ServiceProviderProperties.BillingDocumentCosmosID = doc.ID
+	replacement.ServiceProviderProperties.BillingDocumentCosmosID = record.ResourceID.Name
 	_, err = clusterCRUD.Replace(ctx, replacement, nil)
 	if err != nil {
 		return utils.TrackError(fmt.Errorf("failed to update cluster with billing document ID: %w", err))
@@ -178,7 +182,7 @@ func (c *createBillingDoc) SyncOnce(ctx context.Context, keyObj controllerutils.
 
 	logger.Info("updated cluster with billing document ID",
 		"clusterUID", clusterUID,
-		"billingDocID", doc.ID,
+		"billingDocID", record.ResourceID.Name,
 	)
 
 	return nil

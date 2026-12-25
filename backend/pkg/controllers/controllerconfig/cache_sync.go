@@ -144,8 +144,8 @@ func (informers *trackingBackendInformers) SystemAdminCredentialRevocations() (c
 	return informer, lister
 }
 
-func (informers *trackingBackendInformers) BillingDocs() (cache.SharedIndexInformer, corelisters.BillingLister) {
-	informer, lister := informers.BackendInformers.BillingDocs()
+func (informers *trackingBackendInformers) BillingRecords() (cache.SharedIndexInformer, corelisters.BillingLister) {
+	informer, lister := informers.BackendInformers.BillingRecords()
 	informers.tracking.add(informer.HasSynced)
 	return informer, lister
 }
