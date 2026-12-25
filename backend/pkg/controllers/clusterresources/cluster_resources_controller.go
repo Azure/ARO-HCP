@@ -284,22 +284,26 @@ func (c *clusterResourcesController) processClusterResources(ctx context.Context
 
 	resourceMap := resources.Resources()
 	desiredResourceIDs := make(map[string]bool, len(resourceMap))
+	allResourcesIdentified := true
 	var errs []error
 	for resourceKey, resourceValue := range resourceMap {
 		var unstructuredObj unstructured.Unstructured
 		if err := json.Unmarshal([]byte(resourceValue), &unstructuredObj); err != nil {
+			allResourcesIdentified = false
 			errs = append(errs, utils.TrackError(fmt.Errorf("failed to unmarshal resource %s: %w", resourceKey, err)))
 			continue
 		}
 
 		gvr, err := restmapper.ResourceFor(unstructuredObj.GroupVersionKind())
 		if err != nil {
+			allResourcesIdentified = false
 			errs = append(errs, utils.TrackError(fmt.Errorf("failed to resolve resource %s: %w", resourceKey, err)))
 			continue
 		}
 
 		classified, err := classifyClusterResource(&unstructuredObj)
 		if err != nil {
+			allResourcesIdentified = false
 			errs = append(errs, utils.TrackError(err))
 			continue
 		}
@@ -328,6 +332,10 @@ func (c *clusterResourcesController) processClusterResources(ctx context.Context
 
 		switch {
 		case len(classified.nodePoolName) != 0:
+			resourceID := kubeapplierapihelpers.ToNodePoolScopedApplyDesireResourceIDString(
+				key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName, classified.nodePoolName, classified.desireName,
+			)
+			desiredResourceIDs[strings.ToLower(resourceID)] = true
 			np, npErr := c.nodePoolLister.Get(ctx, key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName, classified.nodePoolName)
 			if npErr != nil && !cosmosstorageutils.IsNotFoundError(npErr) {
 				errs = append(errs, utils.TrackError(fmt.Errorf("failed to get nodepool %s: %w", classified.nodePoolName, npErr)))
@@ -349,6 +357,7 @@ func (c *clusterResourcesController) processClusterResources(ctx context.Context
 			// disappears entirely once the backend owns NodePool deletion directly.
 			//  TODO: remove this comment once ACM and Maestro are removed.
 			if np == nil || np.ServiceProviderProperties.DeletionTimestamp != nil {
+				delete(desiredResourceIDs, strings.ToLower(resourceID))
 				continue
 			}
 
@@ -366,15 +375,14 @@ func (c *clusterResourcesController) processClusterResources(ctx context.Context
 				managementCluster, target, &unstructuredObj, tags,
 			)
 		default:
+			resourceID := kubeapplierapihelpers.ToClusterScopedApplyDesireResourceIDString(
+				key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName, classified.desireName,
+			)
+			desiredResourceIDs[strings.ToLower(resourceID)] = true
 			crud = applyDesireCRUD
 
 			if classified.desireName == DesireNameBoundServiceAccountSigningKeySecretSync {
-				// Does not skip the resource on error. A continue here would drop the
-				// desire from desiredResourceIDs, so deleteStaleApplyDesires would reap
-				// the ApplyDesire, kube-applier would delete the SecretSync, and the
-				// signing key Secret would be garbage collected with it via its
-				// ownerReference. A failed rewrite only leaves rotation as broken as it
-				// already is, so fall through with the unmodified manifest.
+				// Apply the CS manifest if the rewrite fails so the signing key SecretSync stays in place.
 				if err := ensureBoundServiceAccountSigningKeySecretSync(&unstructuredObj); err != nil {
 					logger.Error(err, "failed to correct bound SA signing key SecretSync targetKey, applying Cluster Service manifest unmodified",
 						"resource", resourceKey)
@@ -407,15 +415,11 @@ func (c *clusterResourcesController) processClusterResources(ctx context.Context
 				}
 				if !ready {
 					logger.Info("HostedCluster not ready for overlay because of missing ServiceProviderCluster DesiredHostedCluster prerequisites, skipping HostedCluster ApplyDesire createOrUpdate")
-					// DesiredHostedCluster not yet populated with the needed requiremens to overlay the HostedCluster version.
-					// CS still wants this HostedCluster, we just can't produce
-					// a correct ApplyDesire yet. Mark it as desired so
-					// deleteStaleApplyDesires does not reap the existing
-					// ApplyDesire, but skip the update.
-					pendingID := kubeapplierapihelpers.ToClusterScopedApplyDesireResourceIDString(
-						key.SubscriptionID, key.ResourceGroupName, key.HCPClusterName, classified.desireName,
-					)
-					desiredResourceIDs[strings.ToLower(pendingID)] = true
+					// Its desire ID is already recorded above, so cleanup retains the last manifest.
+					continue
+				}
+				if err := overlayDataPlaneClientIDs(&unstructuredObj, spc.Spec.DesiredHostedCluster); err != nil {
+					errs = append(errs, utils.TrackError(fmt.Errorf("overlay data plane identities for %s: %w", resourceKey, err)))
 					continue
 				}
 			}
@@ -431,9 +435,12 @@ func (c *clusterResourcesController) processClusterResources(ctx context.Context
 			continue
 		}
 
-		desiredResourceIDs[strings.ToLower(desire.ResourceID.String())] = true
-
-		if err := kubeapplierhelpers.EnsureApplyDesire(ctx, crud, c.applyDesireLister, desire); err != nil {
+		if classified.desireName == DesireNameHostedCluster {
+			err = c.ensureHostedClusterDesire(ctx, crud, desire, spc.InstanceVersion)
+		} else {
+			err = kubeapplierhelpers.EnsureApplyDesire(ctx, crud, c.applyDesireLister, desire)
+		}
+		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
@@ -484,6 +491,11 @@ func (c *clusterResourcesController) processClusterResources(ctx context.Context
 				errs = append(errs, err)
 			}
 		}
+	}
+	// An unclassified input may own any existing desire. Once every input is
+	// identified, an error updating one desire can safely be retried after cleanup.
+	if !allResourcesIdentified {
+		return errors.Join(errs...)
 	}
 	if err := c.deleteStaleApplyDesires(ctx, key, managementCluster, desiredResourceIDs); err != nil {
 		errs = append(errs, err)
