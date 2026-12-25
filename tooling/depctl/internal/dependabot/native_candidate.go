@@ -223,7 +223,11 @@ func (v *nativeCandidate) paths(ctx context.Context, base string) ([]string, err
 	}
 	set := map[string]bool{}
 	for _, name := range append(nativeCandidateNames(changed), untracked...) {
-		if !policy.SafeRepositoryPath(name) {
+		valid := policy.SafeRepositoryPath
+		if nativeVendorPath(name) {
+			valid = policy.SafeGitPath
+		}
+		if !valid(name) {
 			return nil, fmt.Errorf("unsafe candidate path: %s", name)
 		}
 		set[name] = true

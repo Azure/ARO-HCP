@@ -39,6 +39,7 @@ change and not an implementation detail.
 | pipeline dispatch trigger | `/pipeline required` | `tooling/depctl/cmd/maintenance/action.go` |
 | tool throughput | at most two eligible family attempts, one family prepared per run, one proposal per run, one open owned tool proposal on `main` | `tool-version-updates.md` |
 | security throughput | at most six groups, one proposal per manifest, 20 reconciles plus one repair, 24-hour retest cooldown | `dependabot-remediation.md`, `depctl dependabot guard` |
+| direct Go proposals | one new family per run, `depctl-go-` branch and `<!-- depctl-go: … -->` marker | `dependency-maintenance.md` |
 | native throughput | one family and one lifecycle action per run | `dependency-maintenance.md` |
 | public run evidence | 64 MiB per artifact, 60-second timeout, `finished.json` and `build-log.txt`, manifest published last | `internal/evidence` |
 
