@@ -575,7 +575,7 @@ kubeApplier:
 kubeEvents:
   enabled: true
   image:
-    digest: sha256:144f18eb472f03b2e9f7117ae975db23e0b7cf2b5ada03a77dc5876f47e6e595
+    digest: sha256:ef6e5f0e1c109f0e896a721116341baf72d6dd652c7667f231289c86a17304f3
     registry: kubernetesshared.azurecr.io
     repository: shared/kube-events
   k8s:
