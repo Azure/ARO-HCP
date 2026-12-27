@@ -69,6 +69,13 @@ func TestOpenshiftVersionAtMostOneMinorSkew(t *testing.T) {
 			desired:       "6.0.0",
 			expectedError: "invalid upgrade path from 4.0.0 to 6.0.0: skipping major versions is not allowed",
 		},
+		{name: "same-major one-minor upgrade allowed", previous: "4.20.0", desired: "4.21.0"},
+		{
+			name:          "same-major two-minor skip rejected",
+			previous:      "4.20.0",
+			desired:       "4.22.0",
+			expectedError: "only upgrade to the next minor is allowed: expected 4.21 after 4.20",
+		},
 		{name: "empty previous version", desired: "5.0.0"},
 		{name: "empty desired version", previous: "4.21.0"},
 	}
@@ -84,6 +91,79 @@ func TestOpenshiftVersionAtMostOneMinorSkew(t *testing.T) {
 			}
 			if err == nil || err.Error() != tt.expectedError {
 				t.Fatalf("expected error %q, got %v", tt.expectedError, err)
+			}
+		})
+	}
+}
+
+func TestOpenshiftEUSVersionAtMostTwoMinorSkew(t *testing.T) {
+	tests := []struct {
+		name          string
+		previous      string
+		desired       string
+		expectedError string
+	}{
+		{name: "two-minor eus step allowed", previous: "4.20.0", desired: "4.22.0"},
+		{name: "one-minor step allowed", previous: "4.20.0", desired: "4.21.0"},
+		{name: "same minor allowed", previous: "4.22.0", desired: "4.22.8"},
+		{
+			name:          "three-minor skip rejected",
+			previous:      "4.20.0",
+			desired:       "4.24.0",
+			expectedError: `channel group "eus" allows advancing at most two minor versions at a time: 4.20.0 to 4.24.0 skips too far`,
+		},
+		{name: "cross-major deferred to other validators", previous: "4.22.0", desired: "5.0.0"},
+		{name: "empty previous version", desired: "4.22.0"},
+		{name: "empty desired version", previous: "4.20.0"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := OpenshiftEUSVersionAtMostTwoMinorSkew(tt.previous, tt.desired)
+			if len(tt.expectedError) == 0 {
+				if err != nil {
+					t.Fatalf("expected no error, got %v", err)
+				}
+				return
+			}
+			if err == nil || err.Error() != tt.expectedError {
+				t.Fatalf("expected error %q, got %v", tt.expectedError, err)
+			}
+		})
+	}
+}
+
+func TestEUSVersionMustBeOCP4EvenMinor(t *testing.T) {
+	ctx := context.Background()
+	op := operation.Operation{Type: operation.Create}
+	fldPath := field.NewPath("version").Child("id")
+
+	tests := []struct {
+		name         string
+		value        *string
+		channelGroup *string
+		expectError  bool
+	}{
+		{name: "eus even OCP4 minor allowed", value: ptr.To("4.22"), channelGroup: ptr.To("eus")},
+		{name: "eus other even OCP4 minor allowed", value: ptr.To("4.20"), channelGroup: ptr.To("eus")},
+		{name: "eus odd minor rejected", value: ptr.To("4.21"), channelGroup: ptr.To("eus"), expectError: true},
+		{name: "eus OCP5 rejected", value: ptr.To("5.0"), channelGroup: ptr.To("eus"), expectError: true},
+		{name: "non-eus channel skipped", value: ptr.To("4.21"), channelGroup: ptr.To("stable")},
+		{name: "nil channel skipped", value: ptr.To("4.21"), channelGroup: nil},
+		{name: "empty value skipped", value: ptr.To(""), channelGroup: ptr.To("eus")},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			errs := EUSVersionMustBeOCP4EvenMinor(ctx, op, fldPath, tt.value, tt.channelGroup)
+			if tt.expectError {
+				if len(errs) == 0 {
+					t.Fatalf("expected a validation error, got none")
+				}
+				return
+			}
+			if len(errs) != 0 {
+				t.Fatalf("expected no validation error, got %v", errs)
 			}
 		})
 	}

@@ -158,6 +158,7 @@ func (c *forcedClusterDesiredVersionSyncer) SyncOnce(ctx context.Context, key co
 	// Pins take precedence over exact overrides, which take precedence over
 	// Immediate. Releasing a pin adopts best even if desired is already there.
 	desired := serviceProviderCluster.Spec.ControlPlaneVersion.DesiredVersion
+	highestCompleted := highestCompletedActiveVersion(serviceProviderCluster.Status.ControlPlaneVersion.ActiveVersions)
 	var newDesired *semver.Version
 	clearPin := false
 	switch {
@@ -169,12 +170,15 @@ func (c *forcedClusterDesiredVersionSyncer) SyncOnce(ctx context.Context, key co
 		}
 	case experimentalExactVersion != nil:
 		newDesired = experimentalExactVersion
-	case immediate && best != nil && desired != nil && minorString(*best) == minorString(*desired) && !best.EQ(*desired) && (activeRolloutPin || best.GT(*desired)):
+	case immediate && best != nil && desired != nil && minorString(*best) == minorString(*desired) && !best.EQ(*desired) && (activeRolloutPin || best.GT(*desired)) && !eusMinorUpgradeInProgress(cluster, highestCompleted, desired):
 		// Production e2e tests must reliably exercise automatic z-stream upgrades
 		// even when the fleet's canaries are incomplete or failed. Immediate bypasses
 		// progressive rollout gates. Only an active channel pin permits a downgrade;
 		// the minor must remain unchanged.
-		// Initial assignment and requested minor upgrades retain their owners.
+		// Initial assignment and requested minor upgrades retain their owners. An EUS
+		// cluster mid-bridge is owned by the minor-upgrade controller, so Immediate
+		// must not overwrite its in-flight bridge step with a newer same-minor release
+		// that may have no route onward to the requested minor.
 		newDesired = best
 	}
 	changed := newDesired != nil && (clearPin || desired == nil || !desired.EQ(*newDesired))

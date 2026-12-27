@@ -56,6 +56,40 @@ func TestValidateNodePoolCreate(t *testing.T) {
 			expectErrors: []utils.ExpectedError{},
 		},
 		{
+			name: "eus node pool allowed on an even 4.x minor",
+			nodePool: func() *coreapi.NodePool {
+				np := createValidNodePool()
+				np.Properties.Version.ID = "4.22.0"
+				np.Properties.Version.ChannelGroup = "eus"
+				return np
+			}(),
+			expectErrors: []utils.ExpectedError{},
+		},
+		{
+			name: "eus node pool rejects an OCP 5.x version",
+			nodePool: func() *coreapi.NodePool {
+				np := createValidNodePool()
+				np.Properties.Version.ID = "5.0.0"
+				np.Properties.Version.ChannelGroup = "eus"
+				return np
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{Message: "channel group \"eus\" supports only even-numbered 4.x minor versions (for example 4.20 or 4.22)", FieldPath: "properties.version.id"},
+			},
+		},
+		{
+			name: "eus node pool rejects an odd 4.x minor",
+			nodePool: func() *coreapi.NodePool {
+				np := createValidNodePool()
+				np.Properties.Version.ID = "4.21.0"
+				np.Properties.Version.ChannelGroup = "eus"
+				return np
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{Message: "channel group \"eus\" supports only even-numbered 4.x minor versions (for example 4.20 or 4.22)", FieldPath: "properties.version.id"},
+			},
+		},
+		{
 			name: "valid nodepool with autoscaling - create",
 			nodePool: func() *coreapi.NodePool {
 				np := createValidNodePool()

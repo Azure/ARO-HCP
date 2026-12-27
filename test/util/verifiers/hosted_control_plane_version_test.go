@@ -231,6 +231,69 @@ func TestVerifyHostedControlPlaneYStreamUpgrade_FailureIncludesHistoryAndProgres
 	require.Contains(t, err.Error(), "Progressing=True")
 }
 
+func TestVerifyControlPlaneMinorCompleted(t *testing.T) {
+	progressing := []configv1.ClusterOperatorStatusCondition{
+		{Type: configv1.OperatorProgressing, Status: configv1.ConditionTrue, Message: "rolling content"},
+	}
+	notProgressing := []configv1.ClusterOperatorStatusCondition{
+		{Type: configv1.OperatorProgressing, Status: configv1.ConditionFalse, Message: "Cluster version is 4.22.5"},
+	}
+	for _, testCase := range []struct {
+		name        string
+		history     []configv1.UpdateHistory
+		conditions  []configv1.ClusterOperatorStatusCondition
+		errContains string
+	}{
+		{
+			name: "completed at target minor and not progressing passes",
+			history: []configv1.UpdateHistory{
+				{Version: "4.22.5", State: configv1.CompletedUpdate},
+				{Version: "4.21.45", State: configv1.CompletedUpdate},
+			},
+			conditions: notProgressing,
+		},
+		{
+			name: "partial-only target minor is rejected",
+			history: []configv1.UpdateHistory{
+				{Version: "4.22.5", State: configv1.PartialUpdate},
+				{Version: "4.21.45", State: configv1.CompletedUpdate},
+			},
+			conditions:  notProgressing,
+			errContains: "no completed entry in target minor \"4.22\"",
+		},
+		{
+			name: "completed target minor but still progressing is rejected",
+			history: []configv1.UpdateHistory{
+				{Version: "4.22.5", State: configv1.CompletedUpdate},
+			},
+			conditions:  progressing,
+			errContains: "still Progressing",
+		},
+		{
+			name: "missing target minor is rejected",
+			history: []configv1.UpdateHistory{
+				{Version: "4.21.45", State: configv1.CompletedUpdate},
+			},
+			conditions:  notProgressing,
+			errContains: "no completed entry in target minor \"4.22\"",
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			clusterVersion := configv1.ClusterVersion{
+				Status: configv1.ClusterVersionStatus{History: testCase.history, Conditions: testCase.conditions},
+			}
+			err := VerifyControlPlaneMinorCompleted("4.22").
+				Verify(context.Background(), newClusterVersionServer(t, clusterVersion))
+			if len(testCase.errContains) == 0 {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			require.Contains(t, err.Error(), testCase.errContains)
+		})
+	}
+}
+
 func TestVerifyKubeAPIServerServerVersionUpgraded_FailureNamesBothVersions(t *testing.T) {
 	preUpgrade := &version.Info{GitVersion: "4.20.20"}
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {

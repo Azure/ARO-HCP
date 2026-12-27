@@ -186,6 +186,55 @@ func TestHostedClusterReleaseImagesManagementSyncer_SetsReleaseImageInBand(t *te
 		"in-band must force-upgrade to releaseImage")
 }
 
+// TestHostedClusterReleaseImagesManagementSyncer_EUSBridgeUsesEvenChannel verifies that an
+// odd EUS bridge minor (4.21, on the way to 4.22) resolves its release image from the even
+// eus-4.22 graph, which lists the bridge node, rather than a non-existent eus-4.21 channel.
+func TestHostedClusterReleaseImagesManagementSyncer_EUSBridgeUsesEvenChannel(t *testing.T) {
+	t.Cleanup(func() { cpoutofband.ConfigureControlPlaneVersions(nil) })
+	cpoutofband.ConfigureControlPlaneVersions(nil)
+
+	ctrl := gomock.NewController(t)
+	mockClient := cincinnati.NewMockClient(ctrl)
+	const bridgeImage = "quay.io/openshift-release-dev/ocp-release@sha256:bridge567890abcdef1234567890abcdef1234567890abcdef1234567890abcd"
+	mockClient.EXPECT().GetUpdates(gomock.Any(), gomock.Any(), "multi", "multi", "eus-4.22", semver.MustParse("4.21.6")).Return(
+		configv1.Release{Version: "4.21.6", Image: bridgeImage}, nil, nil, nil,
+	)
+	mockCache := cincinnati.NewMockClientCache(ctrl)
+	mockCache.EXPECT().GetOrCreateClient(gomock.Any()).Return(mockClient)
+
+	ctx := utils.ContextWithLogger(context.Background(), logr.Discard())
+	mockDB := corecosmosstoragetesting.NewMockResourcesDBClient()
+	desiredVersion := semver.MustParse("4.21.6")
+	cluster := newHostedClusterReleaseImagesManagementTestCluster("eus", "4.22")
+	spc := newHostedClusterReleaseImagesManagementTestSPC(&desiredVersion)
+
+	_, err := mockDB.HCPClusters(testSubscriptionID, testResourceGroupName).Create(ctx, cluster, nil)
+	require.NoError(t, err)
+	_, err = mockDB.ServiceProviderClusters(testSubscriptionID, testResourceGroupName, testClusterName).Create(ctx, spc, nil)
+	require.NoError(t, err)
+
+	syncer := &hostedClusterReleaseImagesManagementSyncer{
+		resourcesDBClient:            mockDB,
+		clusterLister:                &corelistertesting.DBClusterLister{ResourcesDBClient: mockDB},
+		serviceProviderClusterLister: &corelistertesting.DBServiceProviderClusterLister{ResourcesDBClient: mockDB},
+		rolloutLister:                &fleetlistertesting.SliceControlPlaneVersionRolloutLister{},
+		readDesireLister: &kubeapplierlistertesting.SliceReadDesireLister{
+			Desires: []*kubeapplierapi.ReadDesire{hostedClusterReleaseImagesManagementTestHostedClusterReadDesire("11111111-1111-1111-1111-111111111111")},
+		},
+		cincinnatiClientCache:  mockCache,
+		cincinnatiUpdatesCache: lru.New(10),
+		ocpImagesACRHostname:   "exampleacrhostname.com",
+	}
+
+	require.NoError(t, syncer.SyncOnce(ctx, hostedClusterReleaseImagesManagementTestKey))
+
+	stored, err := mockDB.ServiceProviderClusters(testSubscriptionID, testResourceGroupName, testClusterName).Get(ctx, "default")
+	require.NoError(t, err)
+	require.NotNil(t, stored.Spec.DesiredHostedCluster, "DesiredHostedCluster must be populated for the eus bridge minor")
+	assert.Equal(t, bridgeImage, stored.Spec.DesiredHostedCluster.Spec.Release.Image,
+		"eus bridge release image must come from the even eus-4.22 graph")
+}
+
 func TestHostedClusterReleaseImagesManagementSyncer_SetsControlPlaneReleaseOutOfBand(t *testing.T) {
 	const outOfBandVersion = "4.19.99"
 	const outOfBandImage = "quay.io/openshift-release-dev/ocp-release-priv@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

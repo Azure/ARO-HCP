@@ -24,6 +24,7 @@ import (
 	configv1 "github.com/openshift/api/config/v1"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 )
 
 // minorString returns the "major.minor" string for a version (e.g. "4.21").
@@ -50,6 +51,24 @@ func earliestActiveVersionEntry(activeVersions []coreapi.ServiceProviderClusterA
 		}
 	}
 	return nil
+}
+
+// highestCompletedActiveVersion returns the greatest completed active version at full
+// major.minor.patch precision, or nil when there are none. Edge-by-edge EUS stepping advances one
+// graph edge per completed release (including same-minor z hops like 4.20.48 -> 4.20.49), so it needs
+// the exact completed version rather than a minor-granular one.
+func highestCompletedActiveVersion(activeVersions []coreapi.ServiceProviderClusterActiveVersion) *semver.Version {
+	var highest *semver.Version
+	for i := range activeVersions {
+		entry := activeVersions[i]
+		if entry.Version == nil || entry.State != configv1.CompletedUpdate {
+			continue
+		}
+		if highest == nil || entry.Version.GT(*highest) {
+			highest = entry.Version
+		}
+	}
+	return highest
 }
 
 // hasPartialActiveVersion reports whether any Partial update is still present.
@@ -103,6 +122,35 @@ func setDesiredVersion(serviceProviderCluster *coreapi.ServiceProviderCluster, n
 func hasForcedVersion(cluster *coreapi.Cluster, serviceProviderCluster *coreapi.ServiceProviderCluster) bool {
 	return serviceProviderCluster.Spec.PinnedVersion.ExactVersion != nil ||
 		cluster.ServiceProviderProperties.ExperimentalFeatures.ControlPlaneExactVersion != nil
+}
+
+// eusMinorUpgradeInProgress reports whether an EUS cluster has not yet reached its customer-requested
+// minor and is therefore owned by the minor-upgrade controller as it walks the bridge one minor at a
+// time. While this holds, other desired-version writers (progressive rollout, forced Immediate z-stream
+// assignment) must not overwrite an in-flight step with a release that may skip a required graph edge.
+//
+// Two in-progress states are covered, matching membership.go:
+//   - Mid-bridge: the desired version is still below the requested minor (bridging up).
+//   - Entry hop in flight: the desired version has reached the requested minor but the control plane has
+//     completed only a lower minor, so the entry hop into the requested minor is not finished. Letting
+//     Immediate jump to the channel best here would skip the selected entry edge (e.g. replace 4.22.1
+//     with 4.22.3 when the graph requires 4.21.45 -> 4.22.1 -> 4.22.3), which the minor-upgrade
+//     controller cannot repair once desired already sits at the requested minor.
+func eusMinorUpgradeInProgress(cluster *coreapi.Cluster, highestCompleted, desired *semver.Version) bool {
+	if cluster.CustomerProperties.Version.ChannelGroup != metadataapi.ChannelGroupEus {
+		return false
+	}
+	requested, err := semver.ParseTolerant(cluster.CustomerProperties.Version.ID)
+	if err != nil {
+		return false
+	}
+	if desired != nil && requested.Major == desired.Major && requested.Minor > desired.Minor {
+		return true
+	}
+	if highestCompleted != nil && requested.Major == highestCompleted.Major && requested.Minor > highestCompleted.Minor {
+		return true
+	}
+	return false
 }
 
 // versionString renders a possibly-nil version for logging.

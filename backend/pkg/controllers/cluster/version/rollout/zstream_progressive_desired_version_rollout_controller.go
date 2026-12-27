@@ -267,13 +267,18 @@ func (c *zStreamProgressiveDesiredVersionRolloutSyncer) SyncOnce(ctx context.Con
 			return nil
 		}
 	}
-	serviceProviderClusters, err := serviceProviderClustersForChannel(ctx, c.serviceProviderClusterLister, c.clusterLister, key.YStreamChannel)
+	// serviceProviderClusters is the full accounting membership (totals); assignableClusters excludes EUS
+	// clusters still owned by the minor-upgrade controller mid-bridge, which must not be handed to
+	// progressive z-stream assignment; bridgingClusters are those excluded clusters, folded into the
+	// destination best version for accounting so a stalled bridge trips this channel's failure budget.
+	serviceProviderClusters, assignableClusters, bridgingClusters, err := serviceProviderClustersForChannel(ctx, c.serviceProviderClusterLister, c.clusterLister, key.YStreamChannel)
 	if err != nil {
 		return utils.TrackError(err)
 	}
 	// Evaluate counts and eligibility from the same cluster snapshot. Persisted
 	// status can lag behind assignments even after the cooldown has elapsed.
-	counts := computeRolloutStatusCounts(serviceProviderClusters, c.config, c.clock.Now())
+	counts := computeRolloutStatusCounts(assignableClusters, c.config, c.clock.Now())
+	foldBridgingClustersIntoBest(counts, bridgingClusters, effectiveExactVersion(&rollout.Spec), c.config, c.clock.Now())
 	observedRollout := rollout
 	rollout = rollout.DeepCopy()
 	rollout.Status.ClusterCountByDesiredExactVersion = counts.Desired
@@ -290,7 +295,7 @@ func (c *zStreamProgressiveDesiredVersionRolloutSyncer) SyncOnce(ctx context.Con
 	logger.Info("Loaded rollout membership and overrides", "channelMemberCount", len(serviceProviderClusters), "experimentalOverrideCount", len(clustersWithExperimentalAssignment))
 	var eligible []*coreapi.ServiceProviderCluster
 	if effectiveExactVersion(&rollout.Spec) != nil {
-		eligible = eligibleClusters(serviceProviderClusters, *effectiveExactVersion(&rollout.Spec), apihelpers.HasActiveControlPlaneRolloutPin(&rollout.Spec), clustersWithExperimentalAssignment)
+		eligible = eligibleClusters(assignableClusters, *effectiveExactVersion(&rollout.Spec), apihelpers.HasActiveControlPlaneRolloutPin(&rollout.Spec), clustersWithExperimentalAssignment)
 	}
 
 	eligibleSet := make(map[*coreapi.ServiceProviderCluster]bool, len(eligible))

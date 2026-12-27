@@ -25,6 +25,7 @@ import (
 	"k8s.io/utils/lru"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/backend/pkg/kubeapplierhelpers"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
@@ -130,6 +131,21 @@ func (c *clusterUpdateDesiredVersionCheck) CalculateOperationStatus(ctx context.
 	if matched {
 		c.desiredVersionMismatchFirstSeen.Remove(operation.ResourceID.String())
 		return operationbase.NewOperationState(coreapi.ProvisioningStateSucceeded, ""), nil
+	}
+
+	// An EUS two-minor upgrade (e.g. 4.20 -> 4.22) is walked one graph edge per completed release
+	// (4.20.48 -> 4.20.49 -> 4.21.45 -> 4.22.25), so the resolved desired version sits at an
+	// intermediate release below the requested even minor for several steps. That is correct
+	// in-progress resolution, not a stuck assignment, so it must not be failed by the
+	// assignment-resolution timeout; the overall update deadline bounds the stepping instead.
+	if forced == nil && existingCluster.CustomerProperties.Version.ChannelGroup == metadataapi.ChannelGroupEus &&
+		resultingDesiredVersion != nil &&
+		resultingDesiredVersion.Major == customerDesiredVersion.Major &&
+		resultingDesiredVersion.Minor < customerDesiredVersion.Minor {
+		c.desiredVersionMismatchFirstSeen.Remove(operation.ResourceID.String())
+		return operationbase.NewOperationState(coreapi.ProvisioningStateUpdating,
+			fmt.Sprintf("stepping control plane version through intermediate release %s toward %s",
+				resultingDesiredVersion, existingCluster.CustomerProperties.Version.ID)), nil
 	}
 
 	// Initial and minor rollout assignment resolve the version on the SPC.
