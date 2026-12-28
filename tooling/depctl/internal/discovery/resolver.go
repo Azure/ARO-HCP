@@ -83,32 +83,48 @@ func isNullJSON(raw json.RawMessage) bool {
 
 // LatestModule returns the newest module version known to the Go toolchain.
 func (r *CLiResolver) LatestModule(ctx context.Context, modulePath string) (string, error) {
+	m, err := r.lookupModule(ctx, modulePath, "latest", false)
+	if err != nil {
+		return "", fmt.Errorf("resolve latest module: %w", err)
+	}
+	return m.Version, nil
+}
+
+type moduleRelease struct {
+	Path, Version string
+	Time          time.Time
+	Versions      []string
+	Error         *struct{ Err string }
+}
+
+// Ask Go for non-retracted versions only when planning routine updates.
+func (r *CLiResolver) lookupModule(ctx context.Context, modulePath, query string, versions bool) (moduleRelease, error) {
 	runContext, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
-	command := exec.CommandContext(runContext, "go", "list", "-m", "-json", modulePath+"@latest")
+	args := []string{"list", "-m", "-json"}
+	if versions {
+		args = append(args, "-versions")
+	}
+	command := exec.CommandContext(runContext, "go", append(args, modulePath+"@"+query)...)
 	command.Dir = r.Directory
 	command.Env = append(os.Environ(), "GOWORK=off", "GOTOOLCHAIN=local", "GOFLAGS=")
 	command.Stdout = &stdout
 	command.Stderr = &stderr
 	if err := command.Run(); err != nil {
-		return "", fmt.Errorf("go list %s@latest: %w: %s", modulePath, err, strings.TrimSpace(stderr.String()))
+		return moduleRelease{}, fmt.Errorf("go list %s@%s: %w: %s", modulePath, query, err, strings.TrimSpace(stderr.String()))
 	}
-	var module struct {
-		Path    string `json:"Path"`
-		Version string `json:"Version"`
-		Error   string `json:"Error"`
+	var m moduleRelease
+	if err := json.Unmarshal(stdout.Bytes(), &m); err != nil {
+		return moduleRelease{}, fmt.Errorf("decode module %s: %w", modulePath, err)
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &module); err != nil {
-		return "", fmt.Errorf("decode module %s: %w", modulePath, err)
+	if m.Error != nil {
+		return moduleRelease{}, fmt.Errorf("module lookup for %s failed: %s", modulePath, m.Error.Err)
 	}
-	if module.Error != "" {
-		return "", fmt.Errorf("module lookup for %s failed: %s", modulePath, module.Error)
+	if m.Path != modulePath || m.Version == "" || (query != "latest" && m.Version != query) {
+		return moduleRelease{}, fmt.Errorf("module lookup for %s@%s returned an unexpected result", modulePath, query)
 	}
-	if module.Path != modulePath || module.Version == "" {
-		return "", fmt.Errorf("module lookup for %s returned an unexpected result", modulePath)
-	}
-	return module.Version, nil
+	return m, nil
 }
 
 // BingoPin returns the module path and pinned version of one tool module.

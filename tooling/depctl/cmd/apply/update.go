@@ -24,23 +24,26 @@ import (
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
-type rawGoOptions struct{ root, planFile, workDir, slug string }
-type validatedGoOptions struct {
-	rawGoOptions
-	plan discovery.GoUpdatePlan
+type rawUpdateOptions struct {
+	root, workDir, slug string
+	planFiles           []string
 }
-type completedGoOptions struct {
+type validatedUpdateOptions struct {
+	rawUpdateOptions
+	plans []discovery.UpdatePlan
+}
+type completedUpdateOptions struct {
 	repo             *repository.Repo
-	plan             discovery.GoUpdatePlan
+	plans            []discovery.UpdatePlan
 	workDir          string
 	reader           *githublib.Client
 	out, diagnostics io.Writer
 }
 
 // Build an offline-capable candidate command with optional read-only PR inventory.
-func newGoCommand() *cobra.Command {
-	var raw rawGoOptions
-	cmd := &cobra.Command{Use: "go", Short: "Prepare one Go update in a temporary checkout", Args: cli.NoArgs,
+func newUpdateCommand() *cobra.Command {
+	var raw rawUpdateOptions
+	cmd := &cobra.Command{Use: "update", Short: "Prepare one update in a temporary checkout", Args: cli.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			validated, err := raw.Validate()
 			if err != nil {
@@ -54,15 +57,15 @@ func newGoCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&raw.root, "repo", ".", "checkout at the planned revision")
-	cmd.Flags().StringVar(&raw.planFile, "plan", "", "GoUpdatePlan from plan go")
+	cmd.Flags().StringArrayVar(&raw.planFiles, "plan", nil, "UpdatePlan file (repeat in priority order)")
 	cmd.Flags().StringVar(&raw.workDir, "work-dir", "", "existing scratch directory outside the checkout")
 	cmd.Flags().StringVar(&raw.slug, "repository", "", "OWNER/REPO to skip already open robot proposals")
 	return cmd
 }
 
 // Validate checks the input record and paths before opening the repository or reading credentials.
-func (r rawGoOptions) Validate() (*validatedGoOptions, error) {
-	if r.root == "" || r.planFile == "" || r.workDir == "" {
+func (r rawUpdateOptions) Validate() (*validatedUpdateOptions, error) {
+	if r.root == "" || len(r.planFiles) == 0 || r.workDir == "" {
 		return nil, cli.Invalid(errors.New("--repo, --plan and --work-dir are required"))
 	}
 	if r.slug != "" {
@@ -70,21 +73,29 @@ func (r rawGoOptions) Validate() (*validatedGoOptions, error) {
 			return nil, cli.Invalid(err)
 		}
 	}
-	v := &validatedGoOptions{rawGoOptions: r}
-	if err := cli.ReadRecord(r.planFile, "GoUpdatePlan", &v.plan); err != nil {
-		return nil, cli.Invalid(fmt.Errorf("read Go plan: %w", err))
-	}
-	if !repository.IsCommit(v.plan.BaseSHA) {
-		return nil, cli.Invalid(errors.New("expected a full base SHA in the Go plan"))
+	v := &validatedUpdateOptions{rawUpdateOptions: r, plans: make([]discovery.UpdatePlan, len(r.planFiles))}
+	for i, path := range r.planFiles {
+		plan := &v.plans[i]
+		if err := cli.ReadRecord(path, "UpdatePlan", plan); err != nil {
+			return nil, cli.Invalid(fmt.Errorf("read update plan %q: %w", path, err))
+		}
+		if !repository.IsCommit(plan.BaseSHA) {
+			return nil, cli.Invalid(fmt.Errorf("expected a full base SHA in plan %q", path))
+		}
+		switch plan.Ecosystem {
+		case "go", "npm", "docker":
+		default:
+			return nil, cli.Invalid(fmt.Errorf("unsupported ecosystem %q in plan %q", plan.Ecosystem, path))
+		}
 	}
 	return v, nil
 }
 
 // Complete binds the checkout, scratch path and optional proposal reader.
-func (v *validatedGoOptions) Complete(out, diagnostics io.Writer) (*completedGoOptions, error) {
+func (v *validatedUpdateOptions) Complete(out, diagnostics io.Writer) (*completedUpdateOptions, error) {
 	repo, err := repository.Open(v.root)
 	if err != nil {
-		return nil, fmt.Errorf("open Go checkout: %w", err)
+		return nil, fmt.Errorf("open checkout: %w", err)
 	}
 	dir, err := filepath.Abs(v.workDir)
 	if err != nil {
@@ -93,33 +104,45 @@ func (v *validatedGoOptions) Complete(out, diagnostics io.Writer) (*completedGoO
 	if rel, err := filepath.Rel(repo.Path, dir); err != nil || filepath.IsLocal(rel) {
 		return nil, cli.Invalid(errors.New("--work-dir must be outside the checkout"))
 	}
-	c := &completedGoOptions{repo: repo, plan: v.plan, workDir: dir, out: out, diagnostics: diagnostics}
+	c := &completedUpdateOptions{repo: repo, plans: v.plans, workDir: dir, out: out, diagnostics: diagnostics}
 	if v.slug != "" {
 		api := gh.NewClient(&http.Client{Timeout: 2 * time.Minute}).WithAuthToken(os.Getenv("GH_TOKEN"))
 		c.reader, err = githublib.NewClient(v.slug, api)
 		if err != nil {
-			return nil, fmt.Errorf("configure Go proposal reader: %w", err)
+			return nil, fmt.Errorf("configure proposal reader: %w", err)
 		}
 	}
 	return c, nil
 }
 
 // Run emits a local publication request, or JSON null when no new proposal is needed.
-func (c *completedGoOptions) Run(ctx context.Context) error {
+func (c *completedUpdateOptions) Run(ctx context.Context) error {
 	var open []githublib.PullRequest
 	if c.reader != nil {
 		pulls, err := c.reader.OpenPullRequests(ctx)
 		if err != nil {
-			return fmt.Errorf("list Go proposals: %w", err)
+			return fmt.Errorf("list proposals: %w", err)
 		}
 		open = pulls
 	}
-	request, err := dependabot.PrepareGoUpdate(ctx, c.repo, c.plan, c.workDir, open, c.diagnostics)
-	if err != nil {
-		return fmt.Errorf("prepare Go update: %w", err)
+	var failures []error
+	var request *dependabot.UpdateRequest
+	for _, plan := range c.plans {
+		candidate, err := dependabot.PrepareUpdate(ctx, c.repo, plan, c.workDir, open, c.diagnostics)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("prepare %s update: %w", plan.Ecosystem, err))
+			continue
+		}
+		if candidate != nil {
+			request = candidate
+			break
+		}
+	}
+	if request == nil && len(failures) > 0 {
+		return errors.Join(failures...)
 	}
 	if err := cli.WriteJSON(c.out, request); err != nil {
-		return fmt.Errorf("write Go request: %w", err)
+		return fmt.Errorf("write update request: %w", err)
 	}
 	return nil
 }

@@ -38,7 +38,7 @@ func NewCommand(group string) (*cobra.Command, error) {
 	if err := BindOptions(options, command); err != nil {
 		return nil, err
 	}
-	command.AddCommand(newGoCommand())
+	command.AddCommand(newUpdateCommand())
 	return command, nil
 }
 

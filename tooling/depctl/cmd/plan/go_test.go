@@ -41,12 +41,9 @@ func writePlanFile(t *testing.T, name, content string) {
 	}
 }
 
-// Exercise the real resolver with an isolated module proxy and no network access.
-func TestGoPlan(t *testing.T) {
-	fixture, err := testkit.CreateFixture(t.Context(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+// Serve known stable versions without contacting external proxies.
+func setupGoProxy(t *testing.T) string {
+	t.Helper()
 	proxy := t.TempDir()
 	t.Setenv("GOPROXY", "file://"+proxy)
 	t.Setenv("GOMODCACHE", t.TempDir())
@@ -59,6 +56,19 @@ func TestGoPlan(t *testing.T) {
 		writePlanFile(t, filepath.Join(prefix, version+".info"), `{"Version":"`+version+`","Time":"2026-01-01T00:00:00Z"}`)
 		writePlanFile(t, filepath.Join(prefix, version+".mod"), "module "+name+"\n")
 	}
+	return proxy
+}
+
+// TestGoPlan selects a stable fallback without reintroducing retracted releases.
+func TestGoPlan(t *testing.T) {
+	fixture, err := testkit.CreateFixture(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := filepath.Join(setupGoProxy(t), "example.com/library/@v")
+	writePlanFile(t, filepath.Join(prefix, "list"), "v1.2.0\nv1.3.0\nv1.4.0-rc.1\nv1.4.0\n")
+	writePlanFile(t, filepath.Join(prefix, "v1.4.0.info"), `{"Version":"v1.4.0","Time":"2099-01-01T00:00:00Z"}`)
+	writePlanFile(t, filepath.Join(prefix, "v1.4.0.mod"), "module example.com/library\nretract v1.3.0\n")
 	work := filepath.Join(fixture.Dir, "go.work")
 	writePlanFile(t, work, "go 1.26.0\nuse ./app\n")
 	app := filepath.Join(fixture.Dir, "app/go.mod")
@@ -109,24 +119,69 @@ replace example.com/pinned => ../fork
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			var plan discovery.GoUpdatePlan
+			var plan discovery.UpdatePlan
 			if err := json.Unmarshal(out.Bytes(), &plan); err != nil {
 				t.Fatal(err)
 			}
-			rows := plan.Modules
+			if plan.Kind != "UpdatePlan" || plan.Ecosystem != "go" || plan.BaseSHA == "" {
+				t.Fatalf("unexpected plan: %+v", plan)
+			}
+			rows := plan.Updates
 			if tc.partial {
-				if len(rows) != 3 || rows[0].Module != "example.com/broken" || rows[0].Status != "error" || rows[0].Reason == "" || rows[1].Status != "current" || rows[1].Target != "" {
+				if len(rows) != 3 || rows[0].Package != "example.com/broken" || rows[0].Status != "error" || rows[0].Reason == "" || rows[1].Status != "current" || rows[1].Target != "" {
 					t.Fatalf("unexpected plan: %+v", rows)
 				}
 				rows = rows[2:]
 			}
-			want := []discovery.GoConsumer{
+			want := []discovery.Consumer{
 				{Manifest: "app/go.mod", Current: "v1.0.0"},
 				{Manifest: "other/go.mod", Current: "v1.0.0", Indirect: true},
 				{Manifest: "standalone/go.mod", Current: "v1.1.0"},
 			}
-			if len(rows) != 1 || rows[0].Module != "example.com/library" || rows[0].Target != "v1.2.0" || rows[0].Status != "outdated" || !slices.Equal(rows[0].Consumers, want) {
+			if len(rows) != 1 || rows[0].Package != "example.com/library" || rows[0].Target != "v1.2.0" || rows[0].Status != "outdated" || !slices.Equal(rows[0].Consumers, want) {
 				t.Fatalf("unexpected grouped update: %+v", rows)
+			}
+		})
+	}
+}
+
+// TestGoPlanCooldown keeps unrelated updates usable and honors the committed opt-out.
+func TestGoPlanCooldown(t *testing.T) {
+	prefix := filepath.Join(setupGoProxy(t), "example.com/current/@v")
+	writePlanFile(t, filepath.Join(prefix, "v1.0.0.info"), `{"Version":"v1.0.0","Time":"2099-01-01T00:00:00Z"}`)
+	for _, tc := range []struct{ days, status, target string }{
+		{"3", "blocked", ""},
+		{"0", "outdated", "v1.0.0"},
+	} {
+		t.Run(tc.days+" days", func(t *testing.T) {
+			fixture, err := testkit.CreateFixture(t.Context(), t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			writePlanFile(t, filepath.Join(fixture.Dir, "app/go.mod"), "module example.com/app\nrequire example.com/current v0.9.0\nrequire example.com/library v1.0.0\n")
+			config := filepath.Join(fixture.Dir, ".github/depctl.yml")
+			writePlanFile(t, config, "minimumReleaseAgeDays: "+tc.days+"\n")
+			if err := fixture.Commit(t.Context(), "Go cooldown"); err != nil {
+				t.Fatal(err)
+			}
+			writePlanFile(t, config, "uncommitted edit")
+			cmd := newDiscoveryCommand("go")
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetArgs([]string{"--repo", fixture.Dir})
+			if err := cmd.ExecuteContext(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			var plan discovery.UpdatePlan
+			if err := json.Unmarshal(out.Bytes(), &plan); err != nil {
+				t.Fatal(err)
+			}
+			rows := plan.Updates
+			if len(rows) != 2 || rows[0].Status != tc.status || rows[0].Target != tc.target || rows[1].Target != "v1.2.0" {
+				t.Fatalf("unexpected plan: %+v", rows)
+			}
+			if tc.status == "blocked" && !strings.Contains(rows[0].Reason, "2099-01-04") {
+				t.Fatalf("missing eligibility date: %+v", rows[0])
 			}
 		})
 	}
@@ -134,6 +189,9 @@ replace example.com/pinned => ../fork
 
 // TestGoPlanConstraints checks that committed rules affect only the consumers they govern.
 func TestGoPlanConstraints(t *testing.T) {
+	setupGoProxy(t)
+	resolver := &discovery.CLiResolver{Directory: t.TempDir()}
+	writePlanFile(t, filepath.Join(resolver.Directory, "go.mod"), "module example.com/lookup\n")
 	const (
 		lib           = "example.com/library"
 		workspace     = "go 1.26.0\nuse (\n ./app\n ./peer\n)\n"
@@ -177,14 +235,14 @@ func TestGoPlanConstraints(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			plan, err := discovery.PlanGoUpdates(t.Context(), repo, testkit.FakeResolver{Modules: map[string]string{lib: "v1.2.0"}}, lib)
+			plan, err := discovery.PlanGoUpdates(t.Context(), repo, resolver, lib)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(plan.Modules) != 1 {
+			if len(plan.Updates) != 1 {
 				t.Fatalf("expected one module: %+v", plan)
 			}
-			row := plan.Modules[0]
+			row := plan.Updates[0]
 			if len(tc.want) == 0 {
 				if row.Status != "blocked" || row.Target != "" || row.Reason == "" {
 					t.Fatalf("expected blocked target: %+v", row)

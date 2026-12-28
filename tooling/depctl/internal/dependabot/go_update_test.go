@@ -72,16 +72,16 @@ func TestDirectGoUpdate(t *testing.T) {
 	})
 	delete(f.pulls, 1)
 	repo := &repository.Repo{Path: f.root}
-	update := discovery.GoModuleUpdate{Module: "example.com/library", Target: "v1.1.0", Status: model.VersionOutdated, Consumers: []discovery.GoConsumer{{Manifest: "backend/go.mod", Current: "v1.0.0"}}}
+	update := discovery.Update{Package: "example.com/library", Target: "v1.1.0", Status: model.VersionOutdated, Consumers: []discovery.Consumer{{Manifest: "backend/go.mod", Current: "v1.0.0"}}}
 	broken := update
-	broken.Module = "example.com/broken"
-	plan := discovery.GoUpdatePlan{BaseSHA: f.base, Modules: []discovery.GoModuleUpdate{broken, update}}
+	broken.Package = "example.com/broken"
+	plan := discovery.UpdatePlan{Ecosystem: "go", BaseSHA: f.base, Updates: []discovery.Update{broken, update}}
 	var log bytes.Buffer
-	request, err := PrepareGoUpdate(t.Context(), repo, plan, t.TempDir(), nil, &log)
+	request, err := PrepareUpdate(t.Context(), repo, plan, t.TempDir(), nil, &log)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if request == nil || len(request.Updates) != 1 || request.Updates[0].Module != update.Module || !strings.Contains(log.String(), broken.Module) {
+	if request == nil || len(request.Updates) != 1 || request.Updates[0].Package != update.Package || !strings.Contains(log.String(), broken.Package) {
 		t.Fatalf("request=%+v, diagnostics=%s", request, log.String())
 	}
 	if f.git("rev-parse", "HEAD") != f.base || f.git("status", "--porcelain") != "" {
@@ -89,11 +89,11 @@ func TestDirectGoUpdate(t *testing.T) {
 	}
 	bad := *request
 	bad.Metadata = bad.Tree
-	if _, err := f.publisher.PublishGoUpdate(t.Context(), repo, bad); err == nil || len(f.writes) != 0 {
+	if _, err := f.publisher.PublishUpdate(t.Context(), repo, bad); err == nil || len(f.writes) != 0 {
 		t.Fatalf("mixed metadata and vendor accepted: %v", err)
 	}
 	f.failWrite = "POST pulls"
-	if _, err := f.publisher.PublishGoUpdate(t.Context(), repo, *request); err == nil {
+	if _, err := f.publisher.PublishUpdate(t.Context(), repo, *request); err == nil {
 		t.Fatal("expected interrupted PR creation")
 	}
 	f.failWrite = ""
@@ -102,7 +102,7 @@ func TestDirectGoUpdate(t *testing.T) {
 	if deleted := f.remoteGit("diff", "--name-only", "--diff-filter=D", f.base, pushed, "--", notice); deleted != notice {
 		t.Fatalf("missing vendor deletion: %q", deleted)
 	}
-	first, err := f.publisher.PublishGoUpdate(t.Context(), repo, *request)
+	first, err := f.publisher.PublishUpdate(t.Context(), repo, *request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestDirectGoUpdate(t *testing.T) {
 	if err != nil || kind != policy.KindDependency {
 		t.Fatalf("not routed to dependency maintenance: %s %v", kind, err)
 	}
-	second, err := f.publisher.PublishGoUpdate(t.Context(), repo, *request)
+	second, err := f.publisher.PublishUpdate(t.Context(), repo, *request)
 	if err != nil || second.Number != first.Number || second.Outcome != "existing" || len(f.pulls) != 1 {
 		t.Fatalf("repeat publication = %+v, %v", second, err)
 	}
@@ -135,19 +135,19 @@ func TestDirectGoUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan.Modules = plan.Modules[1:]
-	if next, err := PrepareGoUpdate(t.Context(), repo, plan, t.TempDir(), open, &log); err != nil || next != nil {
+	plan.Updates = plan.Updates[1:]
+	if next, err := PrepareUpdate(t.Context(), repo, plan, t.TempDir(), open, &log); err != nil || next != nil {
 		t.Fatalf("existing update did not skip generation: %+v, %v", next, err)
 	}
 	delete(f.pulls, first.Number)
 	other := f.remoteGit("rev-parse", head+"^")
 	f.remoteGit("update-ref", ref, other)
-	if _, err := f.publisher.PublishGoUpdate(t.Context(), repo, *request); err == nil || len(f.pulls) != 0 || f.remoteGit("rev-parse", ref) != other {
+	if _, err := f.publisher.PublishUpdate(t.Context(), repo, *request); err == nil || len(f.pulls) != 0 || f.remoteGit("rev-parse", ref) != other {
 		t.Fatalf("retry did not preserve a different branch: %v", err)
 	}
 	f.remoteGit("update-ref", ref, head)
 	f.git("push", f.remote, head+":refs/heads/main")
-	if _, err := f.publisher.PublishGoUpdate(t.Context(), repo, *request); !errors.Is(err, repository.ErrPublicationBaseMoved) {
+	if _, err := f.publisher.PublishUpdate(t.Context(), repo, *request); !errors.Is(err, repository.ErrPublicationBaseMoved) {
 		t.Fatalf("stale request = %v", err)
 	}
 }
@@ -164,8 +164,8 @@ func TestGoPlanPinMismatch(t *testing.T) {
 				f.write("app/go.mod", "module example.test/app\nrequire example.com/library "+tc.requirement+"\n")
 			})
 			f.write("app/go.mod", "module example.test/app\nrequire example.com/library v1.0.0\n")
-			update := discovery.GoModuleUpdate{Module: "example.com/library", Target: "v1.1.0", Consumers: []discovery.GoConsumer{{Manifest: "app/go.mod", Current: "v1.0.0"}}}
-			_, err := prepareGoFamily(t.Context(), &repository.Repo{Path: f.root}, f.base, t.TempDir(), []discovery.GoModuleUpdate{update})
+			update := discovery.Update{Package: "example.com/library", Target: "v1.1.0", Consumers: []discovery.Consumer{{Manifest: "app/go.mod", Current: "v1.0.0"}}}
+			_, err := prepareFamily(t.Context(), &repository.Repo{Path: f.root}, f.base, t.TempDir(), "go", []discovery.Update{update})
 			if err == nil || !strings.Contains(err.Error(), "app/go.mod does not directly require example.com/library@v1.0.0") {
 				t.Fatalf("unexpected plan result: %v", err)
 			}
@@ -179,9 +179,9 @@ func TestGoPublicationRenameLimit(t *testing.T) {
 	repo := &repository.Repo{Path: f.root}
 	f.write("backend/go.mod", "module example.test/backend\nrequire example.com/library v1.1.0\n")
 	f.git("add", "backend/go.mod")
-	r := GoUpdateRequest{Base: f.base, Metadata: f.git("write-tree"), Updates: []discovery.GoModuleUpdate{{
-		Module: "example.com/library", Target: "v1.1.0", Status: model.VersionOutdated,
-		Consumers: []discovery.GoConsumer{{Manifest: "backend/go.mod", Current: "v1.0.0"}},
+	r := UpdateRequest{Ecosystem: "go", Base: f.base, Metadata: f.git("write-tree"), Updates: []discovery.Update{{
+		Package: "example.com/library", Target: "v1.1.0", Status: model.VersionOutdated,
+		Consumers: []discovery.Consumer{{Manifest: "backend/go.mod", Current: "v1.0.0"}},
 	}}}
 	f.git("mv", "vendor/modules.txt", "vendor/renamed.txt")
 	blob := f.git("rev-parse", f.base+":vendor/example.com/library/library.go")
@@ -248,7 +248,7 @@ func TestDirectGoFamilies(t *testing.T) {
 		{"github.com/Azure/ARO-Tools/config", "github.com/Azure/ARO-Tools/pipelines", true},
 		{"helm.sh/helm/v4", "k8s.io/client-go", false},
 	} {
-		if (goFamily(tc.a) == goFamily(tc.b)) != tc.together {
+		if (updateFamily("go", tc.a) == updateFamily("go", tc.b)) != tc.together {
 			t.Errorf("incorrect grouping for %s and %s", tc.a, tc.b)
 		}
 	}

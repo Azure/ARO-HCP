@@ -33,12 +33,12 @@ const (
 
 // NativeDockerVersions records digest-pinned base images by stage.
 func nativeDockerVersions(filename, text string) (nativeVersionSet, error) {
-	versions, _, err := nativeParseDocker(filename, text, nativeDockerCoverage)
+	versions, _, err := nativeParseDocker(filename, text, nativeDockerCoverage, nil)
 	return versions, err
 }
 
-// NativeParseDocker records FROM pins and masks their digest bytes for comparisons.
-func nativeParseDocker(filename, text string, mode nativeDockerMode) (nativeVersionSet, string, error) {
+// NativeParseDocker records FROM pins and rewrites only digest tokens, masking them for comparisons when no targets are supplied.
+func nativeParseDocker(filename, text string, mode nativeDockerMode, targets map[string]string) (nativeVersionSet, string, error) {
 	parsed, err := parser.Parse(strings.NewReader(text))
 	if err != nil {
 		return nil, "", nativeReject("cannot parse Dockerfile " + filename + ": " + err.Error())
@@ -50,9 +50,10 @@ func nativeParseDocker(filename, text string, mode nativeDockerMode) (nativeVers
 	}
 	versions := nativeVersionSet{}
 	var locations map[string]*parser.Node
-	if mask {
+	if mask && targets == nil {
 		locations = make(map[string]*parser.Node)
 	}
+	seen := map[string]bool{}
 	for _, node := range parsed.AST.Children {
 		if !strings.EqualFold(node.Value, "FROM") || node.Next == nil {
 			continue
@@ -60,6 +61,15 @@ func nativeParseDocker(filename, text string, mode nativeDockerMode) (nativeVers
 		image := node.Next.Value
 		ref := nativeDockerRef.FindStringSubmatch(image)
 		if ref == nil {
+			continue
+		}
+		if targets != nil {
+			if digest, ok := targets[image]; ok {
+				if !rewriteDockerDigest(lines[node.StartLine-1:node.EndLine], image, ref[1]+"@"+digest, parsed.EscapeToken) {
+					return nil, "", nativeReject("cannot replace FROM digest in " + filename)
+				}
+				seen[image] = true
+			}
 			continue
 		}
 		stage := "platform:"
@@ -88,6 +98,9 @@ func nativeParseDocker(filename, text string, mode nativeDockerMode) (nativeVers
 			locations[id] = node
 		}
 	}
+	if targets != nil && len(seen) != len(targets) {
+		return nil, "", nativeReject("requested FROM pin missing from " + filename)
+	}
 	for id, version := range versions {
 		if version.Key == nil {
 			delete(versions, id)
@@ -95,14 +108,14 @@ func nativeParseDocker(filename, text string, mode nativeDockerMode) (nativeVers
 		}
 		if mask {
 			node := locations[id]
-			nativeMaskDockerDigest(lines[node.StartLine-1:node.EndLine], node.Next.Value, version.Package, parsed.EscapeToken)
+			rewriteDockerDigest(lines[node.StartLine-1:node.EndLine], node.Next.Value, version.Package+"@sha256:<digest>", parsed.EscapeToken)
 		}
 	}
 	return versions, strings.Join(lines, ""), nil
 }
 
-// NativeMaskDockerDigest masks a FROM image token without consuming its line ending or continuation.
-func nativeMaskDockerDigest(lines []string, image, name string, escape rune) {
+// Rewrite a FROM image token without consuming its line ending or continuation.
+func rewriteDockerDigest(lines []string, image, replacement string, escape rune) bool {
 	for i, line := range lines {
 		if strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
@@ -113,20 +126,21 @@ func nativeMaskDockerDigest(lines []string, image, name string, escape rune) {
 		}
 		for field := range strings.FieldsSeq(tokens) {
 			if field == image && strings.Count(line, image) == 1 {
-				lines[i] = strings.Replace(line, image, name+"@sha256:<digest>", 1)
-				return
+				lines[i] = strings.Replace(line, image, replacement, 1)
+				return true
 			}
 		}
 	}
+	return false
 }
 
 // NativeDockerChanges records digest transitions and rejects every other Dockerfile edit.
 func nativeDockerChanges(filename, before, after string, mode nativeDockerMode) ([]map[string]any, error) {
-	old, maskedBefore, err := nativeParseDocker(filename, before, mode)
+	old, maskedBefore, err := nativeParseDocker(filename, before, mode, nil)
 	if err != nil {
 		return nil, err
 	}
-	current, maskedAfter, err := nativeParseDocker(filename, after, mode)
+	current, maskedAfter, err := nativeParseDocker(filename, after, mode, nil)
 	if err != nil {
 		return nil, err
 	}

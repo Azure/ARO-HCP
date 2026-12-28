@@ -19,12 +19,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
-
-	"go.yaml.in/yaml/v3"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
@@ -33,89 +30,61 @@ import (
 
 var releaseSHAVersion = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 
-// Reads the root GitHub Actions cooldown from the commit being swept.
-func actionCooldownDays(ctx context.Context, repo *repository.Repo, base string) (uint32, error) {
-	const configPath = ".github/dependabot.yml"
-	const defaultDays = 7
-	entry, err := repo.NativeGit(ctx, nil, "", "ls-tree", "--format=%(objectname)", base, "--", configPath)
-	if err != nil {
-		return 0, fmt.Errorf("find %s at %s: %w", configPath, base, err)
-	}
-	object := strings.TrimSpace(string(entry))
-	if object == "" {
-		return defaultDays, nil
-	}
-	data, err := repo.NativeGit(ctx, nil, "", "cat-file", "blob", object)
-	if err != nil {
-		return 0, fmt.Errorf("read %s at %s: %w", configPath, base, err)
-	}
-	var config struct {
-		Updates []struct {
-			Ecosystem   string   `yaml:"package-ecosystem"`
-			Directory   string   `yaml:"directory"`
-			Directories []string `yaml:"directories"`
-			Cooldown    struct {
-				DefaultDays yaml.Node `yaml:"default-days"`
-			} `yaml:"cooldown"`
-		} `yaml:"updates"`
-	}
-	if err := yaml.Unmarshal(data, &config); err != nil {
-		return 0, fmt.Errorf("decode %s: %w", configPath, err)
-	}
-	for _, update := range config.Updates {
-		if update.Ecosystem != "github-actions" || (update.Directory != "/" && !slices.Contains(update.Directories, "/")) {
-			continue
-		}
-		value := update.Cooldown.DefaultDays
-		if value.Kind == 0 || value.ShortTag() == "!!null" {
-			return defaultDays, nil
-		}
-		var days uint32
-		if value.ShortTag() != "!!int" || value.Decode(&days) != nil {
-			return 0, fmt.Errorf("%s: GitHub Actions cooldown.default-days must be a non-negative whole number of days", configPath)
-		}
-		return days, nil
-	}
-	return defaultDays, nil
-}
-
-// actionPublishedAt reads publication evidence for the exact upstream tag.
-// A Git tag or commit date alone cannot prove when a release became public.
-func actionPublishedAt(ctx context.Context, read ReadFunc, family, tag string) (time.Time, error) {
+// Selects the highest eligible official tag newer than the oldest pin. The
+// newest tag still needs valid publication evidence before we can fall back.
+func eligibleRelease(ctx context.Context, read ReadFunc, family string, tags map[string]string, current, latest string, now time.Time, days uint32) (string, time.Time, error) {
+	var eligibleAt time.Time
+	selection := repository.ReleaseSelection{Current: current, Now: now, Days: days}
 	for page := 1; page <= 100; page++ {
 		endpoint := fmt.Sprintf("repos/%s/releases?per_page=100&page=%d", family, page)
 		raw, err := read(ctx, endpoint, false, false)
 		if err != nil {
-			return time.Time{}, fmt.Errorf("read release publication for %s at %s: %w", family, tag, err)
+			return "", eligibleAt, fmt.Errorf("read release publication for %s at %s: %w", family, latest, err)
 		}
 		value, err := policy.DecodeEvidence(raw)
 		if err != nil {
-			return time.Time{}, fmt.Errorf("decode release publication for %s at %s: %w", family, tag, err)
+			return "", eligibleAt, fmt.Errorf("decode release publication for %s at %s: %w", family, latest, err)
 		}
 		releases, ok := value.([]any)
 		if !ok || len(releases) > 100 {
-			return time.Time{}, policy.RejectEvidence("missing or malformed official repository releases")
+			return "", eligibleAt, policy.RejectEvidence("missing or malformed official repository releases")
 		}
 		for _, entry := range releases {
 			release, err := policy.EvidenceObject(entry)
 			if err != nil {
-				return time.Time{}, fmt.Errorf("read release entry for %s at %s: %w", family, tag, err)
+				return "", eligibleAt, fmt.Errorf("read release entry for %s at %s: %w", family, latest, err)
 			}
-			if release["tag_name"] != tag {
+			tag, _ := release["tag_name"].(string)
+			if tags[tag] == "" || !isStableTag(tag) {
 				continue
 			}
 			date, _ := release["published_at"].(string)
 			published, err := time.Parse(time.RFC3339Nano, date)
 			if release["draft"] != false || release["prerelease"] != false || err != nil || published.IsZero() {
-				return time.Time{}, policy.RejectEvidence("no usable stable publication timestamp for " + tag)
+				if tag == latest {
+					return "", eligibleAt, policy.RejectEvidence("no usable stable publication timestamp for " + tag)
+				}
+				continue
 			}
-			return published, nil
+			selection.Consider(tag, published)
+			if tag == latest {
+				eligibleAt = repository.EligibleAt(published, days)
+				if selection.Target == latest {
+					return latest, eligibleAt, nil
+				}
+			}
 		}
 		if len(releases) < 100 {
-			return time.Time{}, policy.RejectEvidence("no published upstream release for " + tag)
+			if eligibleAt.IsZero() {
+				return "", eligibleAt, policy.RejectEvidence("no published upstream release for " + latest)
+			}
+			if selection.Target == "" {
+				return current, selection.Next, nil
+			}
+			return selection.Target, eligibleAt, nil
 		}
 	}
-	return time.Time{}, policy.RejectEvidence("official release search exceeds 100 pages")
+	return "", eligibleAt, policy.RejectEvidence("official release search exceeds 100 pages")
 }
 
 // VerifyOfficialRelease proves an exact commit using official repository tags,

@@ -36,10 +36,11 @@ func PrepareCompilerArtifact(ctx context.Context, read ReadFunc, repo *repositor
 	if err != nil || len(pins) == 0 {
 		return nil, "", err
 	}
-	_, latest, err := actionResolve(ctx, read, artifactAction, pins)
+	resolved, err := actionResolve(ctx, read, artifactAction, pins)
 	if err != nil {
 		return nil, "", fmt.Errorf("resolve compiler artifact pin: %w", err)
 	}
+	latest := resolved.latest
 	current := true
 	for _, pin := range pins {
 		current = current && pin.Pin == latest.SHA

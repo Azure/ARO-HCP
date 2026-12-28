@@ -29,18 +29,22 @@ import (
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
-// GoUpdateRequest identifies two local Git trees prepared in the trusted maintenance job.
+// UpdateRequest identifies two local Git trees prepared in the trusted maintenance job.
 // The publisher never accepts a patch or command from the agent.
-type GoUpdateRequest struct {
+type UpdateRequest struct {
 	schema.Envelope
-	Base     string                     `json:"base"`
-	Metadata string                     `json:"metadata"`
-	Tree     string                     `json:"tree"`
-	Updates  []discovery.GoModuleUpdate `json:"updates"`
+	Ecosystem string             `json:"ecosystem"`
+	Base      string             `json:"base"`
+	Metadata  string             `json:"metadata"`
+	Tree      string             `json:"tree"`
+	Updates   []discovery.Update `json:"updates"`
 }
 
 // Group related direct updates only. Go resolves companion requirements outside the group.
-func goFamily(name string) string {
+func updateFamily(ecosystem, name string) string {
+	if ecosystem != "go" {
+		return nativeUpgradeFamily(ecosystem, name)
+	}
 	switch {
 	case strings.HasPrefix(name, "k8s.io/"), strings.HasPrefix(name, "sigs.k8s.io/"):
 		return "kubernetes"
@@ -54,14 +58,14 @@ func goFamily(name string) string {
 }
 
 // Use a stable family prefix even when individual module targets advance.
-func goBranchPrefix(family string) string {
+func updateBranchPrefix(ecosystem, family string) string {
 	digest := sha256.Sum256([]byte(family))
-	return fmt.Sprintf("depctl-go-%x-", digest[:12])
+	return fmt.Sprintf("depctl-%s-%x-", ecosystem, digest[:12])
 }
 
 // Leave existing robot branches, including held and legacy proposals, untouched.
-func openGoUpdate(open []githublib.PullRequest, updates []discovery.GoModuleUpdate) int {
-	prefix := goBranchPrefix(goFamily(updates[0].Module))
+func openUpdate(open []githublib.PullRequest, ecosystem string, updates []discovery.Update) int {
+	prefix := updateBranchPrefix(ecosystem, updateFamily(ecosystem, updates[0].Package))
 	for _, pr := range open {
 		if pr.Author != policy.Robot || pr.BaseRef != "main" || pr.HeadRepo != pr.BaseRepo {
 			continue
@@ -73,7 +77,7 @@ func openGoUpdate(open []githublib.PullRequest, updates []discovery.GoModuleUpda
 			continue
 		}
 		for _, row := range updates {
-			legacy := sha256.Sum256([]byte("go:" + nativeUpgradeFamily("go", row.Module)))
+			legacy := sha256.Sum256([]byte(ecosystem + ":" + nativeUpgradeFamily(ecosystem, row.Package)))
 			if strings.HasPrefix(pr.HeadRef, fmt.Sprintf("native-dependabot-%x", legacy[:12])) {
 				return pr.Number
 			}
@@ -82,33 +86,33 @@ func openGoUpdate(open []githublib.PullRequest, updates []discovery.GoModuleUpda
 	return 0
 }
 
-// PrepareGoUpdate tries each available family in isolation and emits at most one proposal.
-func PrepareGoUpdate(ctx context.Context, repo *repository.Repo, plan discovery.GoUpdatePlan, workDir string, open []githublib.PullRequest, diagnostics io.Writer) (*GoUpdateRequest, error) {
+// PrepareUpdate tries each available family in isolation and emits at most one proposal.
+func PrepareUpdate(ctx context.Context, repo *repository.Repo, plan discovery.UpdatePlan, workDir string, open []githublib.PullRequest, diagnostics io.Writer) (*UpdateRequest, error) {
 	base, err := repo.Head(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("resolve update base: %w", err)
 	}
 	if base != plan.BaseSHA {
-		return nil, errors.New("checkout revision does not match the Go plan")
+		return nil, errors.New("checkout revision does not match the update plan")
 	}
-	groups := map[string][]discovery.GoModuleUpdate{}
+	groups := map[string][]discovery.Update{}
 	var failures []error
-	for _, row := range plan.Modules {
+	for _, row := range plan.Updates {
 		switch row.Status {
 		case model.VersionOutdated:
-			family := goFamily(row.Module)
+			family := updateFamily(plan.Ecosystem, row.Package)
 			groups[family] = append(groups[family], row)
 		case model.VersionError:
-			failures = append(failures, fmt.Errorf("resolve %s: %s", row.Module, row.Reason))
+			failures = append(failures, fmt.Errorf("resolve %s: %s", row.Package, row.Reason))
 		}
 	}
 	for _, family := range slices.Sorted(maps.Keys(groups)) {
 		updates := groups[family]
-		if number := openGoUpdate(open, updates); number != 0 {
+		if number := openUpdate(open, plan.Ecosystem, updates); number != 0 {
 			fmt.Fprintf(diagnostics, "%s: already tracked by PR #%d\n", family, number)
 			continue
 		}
-		request, err := prepareGoFamily(ctx, repo, base, workDir, updates)
+		request, err := prepareFamily(ctx, repo, base, workDir, plan.Ecosystem, updates)
 		if err == nil {
 			return request, nil
 		}
@@ -123,60 +127,41 @@ func PrepareGoUpdate(ctx context.Context, repo *repository.Repo, plan discovery.
 }
 
 // Prepare from the pinned commit, never the user's checkout or an incoming PR branch.
-func prepareGoFamily(ctx context.Context, repo *repository.Repo, base, workDir string, updates []discovery.GoModuleUpdate) (_ *GoUpdateRequest, err error) {
-	byDir := map[string][]string{}
-	for _, row := range updates {
-		if err := module.Check(row.Module, row.Target); err != nil || semver.Prerelease(row.Target) != "" {
-			return nil, fmt.Errorf("invalid stable Go target %s@%s", row.Module, row.Target)
-		}
-		for _, pin := range row.Consumers {
-			if pin.Indirect || semver.Compare(pin.Current, row.Target) >= 0 {
-				continue
-			}
-			if !policy.SafeRepositoryPath(pin.Manifest) || path.Base(pin.Manifest) != "go.mod" || nativeVendorPath(pin.Manifest) {
-				return nil, fmt.Errorf("invalid Go consumer %q", pin.Manifest)
-			}
-			if err := checkDirectPin(ctx, repo, base, pin.Manifest, row.Module, pin.Current); err != nil {
-				return nil, fmt.Errorf("go plan does not match base: %w", err)
-			}
-			dir := path.Dir(pin.Manifest)
-			byDir[dir] = append(byDir[dir], row.Module+"@"+row.Target)
-		}
-	}
-	if len(byDir) == 0 {
-		return nil, errors.New("no direct requirements to upgrade")
-	}
+func prepareFamily(ctx context.Context, repo *repository.Repo, base, workDir, ecosystem string, updates []discovery.Update) (_ *UpdateRequest, err error) {
 	attempt, err := os.MkdirTemp(workDir, "go-update-*")
 	if err != nil {
-		return nil, fmt.Errorf("create Go update directory: %w", err)
+		return nil, fmt.Errorf("create update directory: %w", err)
 	}
 	root := filepath.Join(attempt, "candidate")
 	if err := repo.AddWorktree(ctx, root, base); err != nil {
-		return nil, fmt.Errorf("check out Go update base: %w", err)
+		return nil, fmt.Errorf("check out update base: %w", err)
 	}
 	defer func() { err = errors.Join(err, repo.RemoveWorktree(context.WithoutCancel(ctx), root)) }()
 	v, err := newNativeCandidate(root, filepath.Join(attempt, "logs"), nil)
 	if err != nil {
-		return nil, fmt.Errorf("initialize Go candidate: %w", err)
+		return nil, fmt.Errorf("initialize candidate: %w", err)
 	}
 	env := []string{"GH_TOKEN=", "GITHUB_TOKEN=", "CI_TOKEN=", "GOTOOLCHAIN=local"}
-	for _, dir := range slices.Sorted(maps.Keys(byDir)) {
-		command := nativeCandidateCommand{name: "go-get", directory: dir, argv: append([]string{"go", "get"}, byDir[dir]...), environment: append(env, "GOWORK=off")}
-		if _, err := v.run(ctx, command, ""); err != nil {
-			return nil, fmt.Errorf("update %s: %w", dir, err)
-		}
+	switch ecosystem {
+	case "go":
+		err = v.applyGo(ctx, repo, base, updates, env)
+	case "npm":
+		err = v.applyNPM(ctx, updates, env)
+	case "docker":
+		err = v.applyDocker(ctx, updates)
+	default:
+		return nil, fmt.Errorf("unsupported ecosystem %q", ecosystem)
 	}
-	for _, target := range []string{"vendor", "verify-vendor"} {
-		command := nativeCandidateCommand{name: target, directory: ".", argv: []string{"make", target}, environment: append(env, "GOWORK="+filepath.Join(root, "go.work"))}
-		if _, err := v.run(ctx, command, ""); err != nil {
-			return nil, fmt.Errorf("regenerate Go workspace: %w", err)
-		}
+	if err != nil {
+		return nil, fmt.Errorf("apply %s update: %w", ecosystem, err)
 	}
 	if err := v.stage(ctx, base, ""); err != nil {
-		return nil, fmt.Errorf("stage Go update: %w", err)
+		return nil, fmt.Errorf("stage update: %w", err)
 	}
-	if err := v.updateHelmFixtures(ctx, base, env); err != nil {
-		return nil, fmt.Errorf("regenerate Helm fixtures: %w", err)
+	if ecosystem == "go" {
+		if err := v.updateHelmFixtures(ctx, base, env); err != nil {
+			return nil, fmt.Errorf("regenerate Helm fixtures: %w", err)
+		}
 	}
 	tree, err := v.git(ctx, "", "write-tree")
 	if err != nil {
@@ -188,14 +173,54 @@ func prepareGoFamily(ctx context.Context, repo *repository.Repo, base, workDir s
 	}
 	metadata, err := v.git(ctx, "", "write-tree")
 	if err != nil {
-		return nil, fmt.Errorf("record Go metadata: %w", err)
+		return nil, fmt.Errorf("record metadata: %w", err)
 	}
-	request := &GoUpdateRequest{Envelope: schema.Envelope{SchemaVersion: schema.Version, Kind: "GoUpdateRequest"}, Base: base, Metadata: metadata, Tree: tree, Updates: updates}
+	request := &UpdateRequest{Envelope: schema.Envelope{SchemaVersion: schema.Version, Kind: "UpdateRequest"}, Ecosystem: ecosystem, Base: base, Metadata: metadata, Tree: tree, Updates: updates}
 	if _, err := request.Validate(ctx, repo); err != nil {
-		return nil, fmt.Errorf("validate generated Go update: %w", err)
+		return nil, fmt.Errorf("validate generated update: %w", err)
 	}
 	v.results["status"], v.results["candidate_tree"] = "passed", tree
 	return request, v.save()
+}
+
+// Apply direct module pins and regenerate companion requirements and vendoring.
+func (v *nativeCandidate) applyGo(ctx context.Context, repo *repository.Repo, base string, updates []discovery.Update, env []string) error {
+	byDir := map[string][]string{}
+	for _, row := range updates {
+		if err := module.Check(row.Package, row.Target); err != nil || semver.Prerelease(row.Target) != "" {
+			return fmt.Errorf("invalid stable Go target %s@%s", row.Package, row.Target)
+		}
+		for _, pin := range row.Consumers {
+			if pin.Indirect || semver.Compare(pin.Current, row.Target) >= 0 {
+				continue
+			}
+			if !policy.SafeRepositoryPath(pin.Manifest) || path.Base(pin.Manifest) != "go.mod" || nativeVendorPath(pin.Manifest) {
+				return fmt.Errorf("invalid Go consumer %q", pin.Manifest)
+			}
+			if err := checkDirectPin(ctx, repo, base, pin.Manifest, row.Package, pin.Current); err != nil {
+				return fmt.Errorf("go plan does not match base: %w", err)
+			}
+			dir := path.Dir(pin.Manifest)
+			byDir[dir] = append(byDir[dir], row.Package+"@"+row.Target)
+		}
+	}
+	if len(byDir) == 0 {
+		return errors.New("no direct requirements to upgrade")
+	}
+	for _, dir := range slices.Sorted(maps.Keys(byDir)) {
+		command := nativeCandidateCommand{name: "go-get", directory: dir, argv: append([]string{"go", "get"}, byDir[dir]...), environment: append(env, "GOWORK=off")}
+		if _, err := v.run(ctx, command, ""); err != nil {
+			return fmt.Errorf("update %s: %w", dir, err)
+		}
+	}
+	for _, target := range []string{"vendor", "verify-vendor"} {
+		command := nativeCandidateCommand{name: target, directory: ".", argv: []string{"make", target}, environment: append(env, "GOWORK="+filepath.Join(v.root, "go.work"))}
+		if _, err := v.run(ctx, command, ""); err != nil {
+			return fmt.Errorf("regenerate Go workspace: %w", err)
+		}
+	}
+
+	return nil
 }
 
 // UpdateHelmFixtures refreshes tracked template snapshots when the renderer's dependencies change.
@@ -231,14 +256,30 @@ func (v *nativeCandidate) updateHelmFixtures(ctx context.Context, base string, e
 }
 
 // CheckInputs validates the local object names and family before Git or GitHub access.
-func (r GoUpdateRequest) CheckInputs() error {
+func (r UpdateRequest) CheckInputs() error {
 	if len(r.Updates) == 0 || !repository.IsCommit(r.Base) || !repository.IsCommit(r.Metadata) || !repository.IsCommit(r.Tree) {
-		return errors.New("missing Go update or invalid Git object ID")
+		return errors.New("missing update or invalid Git object ID")
 	}
-	family := goFamily(r.Updates[0].Module)
+	family := updateFamily(r.Ecosystem, r.Updates[0].Package)
 	for _, row := range r.Updates {
-		if row.Status != model.VersionOutdated || goFamily(row.Module) != family || module.Check(row.Module, row.Target) != nil || semver.Prerelease(row.Target) != "" {
-			return fmt.Errorf("invalid Go update for %s", row.Module)
+		if row.Status != model.VersionOutdated || updateFamily(r.Ecosystem, row.Package) != family || len(row.Consumers) == 0 {
+			return fmt.Errorf("invalid update for %q", row.Package)
+		}
+		switch r.Ecosystem {
+		case "go":
+			if module.Check(row.Package, row.Target) != nil || semver.Prerelease(row.Target) != "" {
+				return fmt.Errorf("invalid Go update for %s", row.Package)
+			}
+		case "npm":
+			if !nativeNPMVersionPattern.MatchString(row.Target) || strings.TrimLeft(row.Target, "^~") != row.Target {
+				return fmt.Errorf("invalid npm target %q", row.Target)
+			}
+		case "docker":
+			if !nativeDockerRef.MatchString(row.Package + "@" + row.Target) {
+				return fmt.Errorf("invalid Docker target %q", row.Target)
+			}
+		default:
+			return fmt.Errorf("unsupported ecosystem %q", r.Ecosystem)
 		}
 	}
 	return nil
@@ -262,37 +303,62 @@ func checkDirectPin(ctx context.Context, repo *repository.Repo, revision, manife
 	return fmt.Errorf("%s does not directly require %s@%s", manifest, name, version)
 }
 
-// Validate checks the commit split and every requested direct pin after Go resolves the graph.
-func (r GoUpdateRequest) Validate(ctx context.Context, repo *repository.Repo) ([]string, error) {
+// Validate checks the commit split and the requested ecosystem pins.
+func (r UpdateRequest) Validate(ctx context.Context, repo *repository.Repo) ([]string, error) {
 	if err := r.CheckInputs(); err != nil {
 		return nil, err
 	}
 	metadata, err := repo.ChangedPathsBetween(ctx, r.Base, r.Metadata)
 	if err != nil {
-		return nil, fmt.Errorf("read Go metadata paths: %w", err)
+		return nil, fmt.Errorf("read metadata paths: %w", err)
 	}
 	vendor, err := repo.ChangedPathsBetween(ctx, r.Metadata, r.Tree)
 	if err != nil {
 		return nil, fmt.Errorf("read vendor paths: %w", err)
 	}
 	if len(metadata) == 0 {
-		return nil, errors.New("empty Go publication")
+		return nil, errors.New("empty publication")
 	}
+	for _, file := range vendor {
+		if !nativeVendorPath(file) {
+			return nil, fmt.Errorf("non-vendor file in vendor commit: %s", file)
+		}
+	}
+	switch r.Ecosystem {
+	case "go":
+		err = r.validateGo(ctx, repo, metadata)
+	case "npm":
+		err = validateNPMUpdate(ctx, repo, r, metadata)
+	case "docker":
+		err = validateDockerUpdate(ctx, repo, r, metadata)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("validate %s update: %w", r.Ecosystem, err)
+	}
+	// Scope checks above cover both sides of a rename. GitHub reports only the new filename.
+	paths, err := repo.NativeGit(ctx, nil, "", "diff", "--name-only", "--find-renames", "-z", r.Base, r.Tree, "--")
+	if err != nil {
+		return nil, fmt.Errorf("list proposal files: %w", err)
+	}
+	names := nativeCandidateNames(string(paths))
+	if len(names) >= githublib.MaxPublicationFiles {
+		return nil, fmt.Errorf("publication must contain fewer than %d files", githublib.MaxPublicationFiles)
+	}
+	return names, nil
+}
+
+// Verify the Go manifest scope and each resolved direct pin.
+func (r UpdateRequest) validateGo(ctx context.Context, repo *repository.Repo, metadata []string) error {
 	rendered := slices.Contains(metadata, "tooling/helmtest/go.mod")
 	for _, file := range metadata {
 		if nativeVendorPath(file) {
-			return nil, fmt.Errorf("vendoring in metadata commit: %s", file)
+			return fmt.Errorf("vendoring in metadata commit: %s", file)
 		}
 		if rendered && strings.HasPrefix(path.Base(file), "zz_fixture_TestHelmTemplate_") && strings.HasSuffix(file, ".yaml") {
 			continue
 		}
 		if err := nativeValidateReplacementPaths([]string{file}, nativeInventoryGroup{Ecosystem: "go"}); err != nil {
-			return nil, fmt.Errorf("validate Go metadata: %w", err)
-		}
-	}
-	for _, file := range vendor {
-		if !nativeVendorPath(file) {
-			return nil, fmt.Errorf("non-vendor file in vendor commit: %s", file)
+			return fmt.Errorf("validate Go metadata: %w", err)
 		}
 	}
 	for _, row := range r.Updates {
@@ -302,25 +368,16 @@ func (r GoUpdateRequest) Validate(ctx context.Context, repo *repository.Repo) ([
 				continue
 			}
 			if !slices.Contains(metadata, pin.Manifest) {
-				return nil, fmt.Errorf("unchanged Go manifest: %s", pin.Manifest)
+				return fmt.Errorf("unchanged Go manifest: %s", pin.Manifest)
 			}
-			if err := checkDirectPin(ctx, repo, r.Tree, pin.Manifest, row.Module, row.Target); err != nil {
-				return nil, fmt.Errorf("verify Go update: %w", err)
+			if err := checkDirectPin(ctx, repo, r.Tree, pin.Manifest, row.Package, row.Target); err != nil {
+				return fmt.Errorf("verify Go update: %w", err)
 			}
 			changed = true
 		}
 		if !changed {
-			return nil, fmt.Errorf("no direct upgrade for %s", row.Module)
+			return fmt.Errorf("no direct upgrade for %s", row.Package)
 		}
 	}
-	// Scope checks above cover both sides of a rename. GitHub reports only the new filename.
-	paths, err := repo.NativeGit(ctx, nil, "", "diff", "--name-only", "--find-renames", "-z", r.Base, r.Tree, "--")
-	if err != nil {
-		return nil, fmt.Errorf("list Go proposal files: %w", err)
-	}
-	names := nativeCandidateNames(string(paths))
-	if len(names) >= githublib.MaxPublicationFiles {
-		return nil, fmt.Errorf("go publication must contain fewer than %d files", githublib.MaxPublicationFiles)
-	}
-	return names, nil
+	return nil
 }
