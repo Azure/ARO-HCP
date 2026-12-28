@@ -556,7 +556,7 @@ var _ = Describe("Customer", func() {
 			Expect(verifiers.VerifyACMIngressCertificateAbsent().Verify(ctx, adminRESTConfig)).To(Succeed(), "ACM's ingress certificate must remain absent after the customer's override")
 		},
 		// TODO move to complete_cluster_create_multiversion.go test in a follow up PR
-		Entry("for cluster version 4.20", labels.StartPriority(40), "4.20"),
+		Entry("for cluster version 4.20", labels.StartPriority(50), "4.20"),
 		Entry("for cluster version 4.21", labels.StartPriority(50), "4.21"),
 		Entry("for cluster version 4.22", labels.StartPriority(40), "4.22"),
 		Entry("for cluster version 4.23", labels.StartPriority(40), "4.23"),
