@@ -170,6 +170,31 @@ func TestFilesystemWriter_RejectsPathTraversal(t *testing.T) {
 	}
 }
 
+func TestFilesystemWriter_RejectsSymlinkEscape(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "namespaces"), 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "namespaces", "escaped")); err != nil {
+		t.Fatalf("Symlink: %v", err)
+	}
+
+	w := NewFilesystemWriter(root)
+	if err := w.WriteResources(ctx, "escaped", []Resource{
+		{APIVersion: "v1", Kind: "ConfigMap", Name: "c", Object: map[string]any{"kind": "ConfigMap"}},
+	}); err == nil {
+		t.Errorf("expected WriteResources to reject a symlink escaping output root")
+	}
+	if err := w.WriteContainerLog(ctx, "escaped", "pod", "ctr", []LogLine{{Log: "x"}}); err == nil {
+		t.Errorf("expected WriteContainerLog to reject a symlink escaping output root")
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Errorf("expected outside directory to remain empty, got entries=%v err=%v", entries, err)
+	}
+}
+
 func assertFileContains(t *testing.T, path, want string) {
 	t.Helper()
 	data, err := os.ReadFile(path)
