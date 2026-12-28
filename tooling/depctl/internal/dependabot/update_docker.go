@@ -102,7 +102,7 @@ func validateDockerUpdate(ctx context.Context, repo *repository.Repo, r UpdateRe
 		return fmt.Errorf("inspect Dockerfile modes: %w", err)
 	}
 	if len(summary) != 0 {
-		return fmt.Errorf("Docker updates must preserve file paths and modes")
+		return fmt.Errorf("update must preserve file paths and modes")
 	}
 	for _, name := range metadata {
 		want, ok := files[name]
