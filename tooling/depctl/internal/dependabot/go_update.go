@@ -63,9 +63,9 @@ func updateBranchPrefix(ecosystem, family string) string {
 	return fmt.Sprintf("depctl-%s-%x-", ecosystem, digest[:12])
 }
 
-// Leave existing robot branches, including held and legacy proposals, untouched.
+// Keep one direct proposal per ecosystem. Legacy replacements reserve only their family.
 func openUpdate(open []githublib.PullRequest, ecosystem string, updates []discovery.Update) int {
-	prefix := updateBranchPrefix(ecosystem, updateFamily(ecosystem, updates[0].Package))
+	prefix := "depctl-" + ecosystem + "-"
 	for _, pr := range open {
 		if pr.Author != policy.Robot || pr.BaseRef != "main" || pr.HeadRepo != pr.BaseRepo {
 			continue

@@ -45,7 +45,11 @@ jobs:
   agent:
     if: ${{ !cancelled() && (needs.direct-update.result == 'success' || needs.direct-update.result == 'failure') }}
   direct-update:
-    name: Prepare and publish one dependency update
+    name: Prepare and publish ${{ matrix.ecosystem }} updates
+    strategy:
+      fail-fast: false
+      matrix:
+        ecosystem: ${{ fromJSON(inputs.go_module && '["go"]' || '["go","npm","docker"]') }}
     needs: []
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -59,6 +63,7 @@ jobs:
       - name: Checkout trusted main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
+          ref: main
           persist-credentials: false
       - name: Set up repository Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
@@ -66,6 +71,7 @@ jobs:
           go-version-file: go.work
           cache: false
       - name: Set up Node for npm updates
+        if: matrix.ecosystem == 'npm'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: '24.24.0'
@@ -73,22 +79,17 @@ jobs:
       - name: Discover available dependency updates
         env:
           GO_MODULE: ${{ inputs.go_module }}
+          ECOSYSTEM: ${{ matrix.ecosystem }}
         run: |
           set -euo pipefail
           make -C tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
-          # Exit 3 prints usable rows alongside failed lookups. Keep the plan and note the failure.
-          ecosystems="go"
-          if [[ -z "$GO_MODULE" ]]; then ecosystems="go npm docker"; fi
-          set +e
-          for eco in $ecosystems; do
-            plan="$RUNNER_TEMP/$eco-plan.json"
-            args=(--module "$GO_MODULE"); [[ "$eco" == npm || "$eco" == docker ]] && args=()
-            "$RUNNER_TEMP/depctl" plan "$eco" "${args[@]}" > "$plan"; code=$?
-            if [[ $code -eq 3 ]]; then echo "$eco: some updates could not be resolved" >> "$GITHUB_STEP_SUMMARY"; continue; fi
-            if [[ $code -ne 0 ]]; then echo "$eco: plan failed (exit $code)" >> "$GITHUB_STEP_SUMMARY"; rm -f "$plan"; fi
-          done
-          set -e
-          test -s "$RUNNER_TEMP/go-plan.json"
+          args=()
+          if [[ -n "$GO_MODULE" ]]; then args+=(--module "$GO_MODULE"); fi
+          "$RUNNER_TEMP/depctl" plan "$ECOSYSTEM" "${args[@]}" > "$RUNNER_TEMP/plan.json" || {
+            code=$?
+            if [[ $code != 3 ]]; then exit "$code"; fi
+            echo "$ECOSYSTEM: some updates could not be resolved" >> "$GITHUB_STEP_SUMMARY"
+          }
       - name: Prepare the first eligible family from main
         id: candidate
         env:
@@ -96,15 +97,8 @@ jobs:
           DEPCTL_HELM_TEST_IMAGE: buildpack-deps:noble@sha256:a0d10ee2f90330d0edd3cd4031828cae6c68b40b1b735b015e99481dcf91a2bb
         run: |
           set -euo pipefail
-          plans=()
-          if [[ -f "$RUNNER_TEMP/docker-plan.json" ]]; then
-            plans+=(--plan "$RUNNER_TEMP/docker-plan.json")
-          fi
-          if [[ -f "$RUNNER_TEMP/npm-plan.json" ]]; then
-            plans+=(--plan "$RUNNER_TEMP/npm-plan.json")
-          fi
           "$RUNNER_TEMP/depctl" apply update --repository "$GITHUB_REPOSITORY" --work-dir "$RUNNER_TEMP" \
-            "${plans[@]}" --plan "$RUNNER_TEMP/go-plan.json" > "$RUNNER_TEMP/update-request.json"
+            --plan "$RUNNER_TEMP/plan.json" > "$RUNNER_TEMP/update-request.json"
           jq -r '"ready=\(. != null)"' "$RUNNER_TEMP/update-request.json" >> "$GITHUB_OUTPUT"
       - name: Mint scoped dependency publication token
         if: steps.candidate.outputs.ready == 'true'
@@ -483,7 +477,7 @@ A single unchanged-head recovery consumes its budget permanently, even if Prow e
 
 ## Native Dependabot lifecycle: inventory and selection
 
-The `direct-update` job owns new Go, npm and Docker proposals. Never prepare new native replacements for these ecosystems. Maintain existing replacements and clean up verified sources. Leave direct `depctl-go-`, `depctl-npm-` and `depctl-docker-` branches to the trusted job.
+The `direct-update` job owns new dependency proposals: Go modules, npm dependencies and Docker images with a declared MCR tag. Never prepare new native replacements for those. Untagged Docker pins stay on this Dependabot path until their channel is declared. Leave direct `depctl-go-`, `depctl-npm-` and `depctl-docker-` branches to the trusted job.
 
 Use the native inventory for maintenance and cleanup. The native helper inventories only exact `dependabot[bot]` bot-authored, same-repository PRs against `main` and verified same-repository robot replacements. Its inventory contains `repository`, immutable `base_sha`, `groups` with stable `group`, `ecosystem`, `family`, `target`, `sources` (including `number`, `head_sha` and trusted current-head `closure_requests`), `blockers` and `next_action`, plus `replacements`. Consume each group's `next_action` dictionary: `action` is `prepare_replacement`, `maintain_replacement`, `close_superseded` or `blocked`, with a concrete `reason` and, when applicable, `replacement_pr`. Read the full immutable dependency changes and hold/identity evidence before acting. An incomplete API response, unsupported change, unresolved identity, uncertain overlap or unclassified source is a blocker, never evidence that the dependency is already current.
 
@@ -499,7 +493,7 @@ If `main` advances again, or the new base is not a descendant, record why public
 
 Follow `next_action`, not native source CI readiness:
 
-- **`prepare_replacement`:** skip Go groups and Docker groups with a declared MCR tag; `direct-update` owns new updates for those. Docker pins without a tag remain on this path until their channel is declared. For other eligible groups, prepare and validate the complete family on current main. Native source placeholder/`needs-ok-to-test` checks, waiting, queued, running or failed CI are evidence about that source, not a prerequisite for preparing its robot replacement. Never infer coverage on main from source CI or use native `admit` as the default or a prerequisite.
+- **`prepare_replacement`:** skip any group whose new updates would come from `direct-update`, per the rule above. For other eligible groups, prepare and validate the complete family on current main. Native source placeholder/`needs-ok-to-test` checks, waiting, queued, running or failed CI are evidence about that source, not a prerequisite for preparing its robot replacement. Never infer coverage on main from source CI or use native `admit` as the default or a prerequisite.
 - **`maintain_replacement`:** use the exact verified `replacement_pr`; never prepare a competing replacement. Pending, queued or running CI on that actual replacement means wait on that PR, not wait for the native sources or reopen the family elsewhere. Diagnose its actual failures and use only guarded repair/recovery where justified. Preserve human/unknown holds and normal CI/review protections.
 - **`close_superseded`:** select a closure target only from `next_action.source_prs`, the explicit `{number, head_sha}` subset currently mapped by `next_action.replacement_pr`. Never nominate an unmapped source from the complete group for this cleanup; the fresh coverage guard below still authorizes each closure. A newly added or rebased sibling does not prevent cleanup of the exact mapped subset. After cleanup, refresh inventory and assess unmapped sources independently, including any existing open replacement, without treating the merged marker as coverage for them. Keep the group's complete `sources` for replacement publication; the cleanup subset does not redefine the publication group.
 - **Closed sources are silent:** a source pull request that is already closed drops out of the inventory. A trusted closure marker never suppresses a pending close, because the guard closes through the App API and an earlier marker only means the close has to be retried on the same head.
