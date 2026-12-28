@@ -76,12 +76,19 @@ jobs:
         run: |
           set -euo pipefail
           make -C tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
-          # Exit 3 includes usable rows alongside failed lookups.
-          "$RUNNER_TEMP/depctl" plan go --module "$GO_MODULE" > "$RUNNER_TEMP/go-plan.json" || test "$?" = 3
-          if [[ -z "$GO_MODULE" ]]; then
-            "$RUNNER_TEMP/depctl" plan npm > "$RUNNER_TEMP/npm-plan.json" || test "$?" = 3
-            "$RUNNER_TEMP/depctl" plan docker > "$RUNNER_TEMP/docker-plan.json" || test "$?" = 3
-          fi
+          # Exit 3 prints usable rows alongside failed lookups. Keep the plan and note the failure.
+          ecosystems="go"
+          if [[ -z "$GO_MODULE" ]]; then ecosystems="go npm docker"; fi
+          set +e
+          for eco in $ecosystems; do
+            plan="$RUNNER_TEMP/$eco-plan.json"
+            args=(--module "$GO_MODULE"); [[ "$eco" == npm || "$eco" == docker ]] && args=()
+            "$RUNNER_TEMP/depctl" plan "$eco" "${args[@]}" > "$plan"; code=$?
+            if [[ $code -eq 3 ]]; then echo "$eco: some updates could not be resolved" >> "$GITHUB_STEP_SUMMARY"; continue; fi
+            if [[ $code -ne 0 ]]; then echo "$eco: plan failed (exit $code)" >> "$GITHUB_STEP_SUMMARY"; rm -f "$plan"; fi
+          done
+          set -e
+          test -s "$RUNNER_TEMP/go-plan.json"
       - name: Prepare the first eligible family from main
         id: candidate
         env:
@@ -90,8 +97,11 @@ jobs:
         run: |
           set -euo pipefail
           plans=()
+          if [[ -f "$RUNNER_TEMP/docker-plan.json" ]]; then
+            plans+=(--plan "$RUNNER_TEMP/docker-plan.json")
+          fi
           if [[ -f "$RUNNER_TEMP/npm-plan.json" ]]; then
-            plans+=(--plan "$RUNNER_TEMP/npm-plan.json" --plan "$RUNNER_TEMP/docker-plan.json")
+            plans+=(--plan "$RUNNER_TEMP/npm-plan.json")
           fi
           "$RUNNER_TEMP/depctl" apply update --repository "$GITHUB_REPOSITORY" --work-dir "$RUNNER_TEMP" \
             "${plans[@]}" --plan "$RUNNER_TEMP/go-plan.json" > "$RUNNER_TEMP/update-request.json"
@@ -489,7 +499,7 @@ If `main` advances again, or the new base is not a descendant, record why public
 
 Follow `next_action`, not native source CI readiness:
 
-- **`prepare_replacement`:** skip Go, npm and Docker groups owned by `direct-update`. For other eligible groups, prepare and validate the complete family on current main. Native source placeholder/`needs-ok-to-test` checks, waiting, queued, running or failed CI are evidence about that source, not a prerequisite for preparing its robot replacement. Never infer coverage on main from source CI or use native `admit` as the default or a prerequisite.
+- **`prepare_replacement`:** skip Go groups and Docker groups with a declared MCR tag; `direct-update` owns new updates for those. Docker pins without a tag remain on this path until their channel is declared. For other eligible groups, prepare and validate the complete family on current main. Native source placeholder/`needs-ok-to-test` checks, waiting, queued, running or failed CI are evidence about that source, not a prerequisite for preparing its robot replacement. Never infer coverage on main from source CI or use native `admit` as the default or a prerequisite.
 - **`maintain_replacement`:** use the exact verified `replacement_pr`; never prepare a competing replacement. Pending, queued or running CI on that actual replacement means wait on that PR, not wait for the native sources or reopen the family elsewhere. Diagnose its actual failures and use only guarded repair/recovery where justified. Preserve human/unknown holds and normal CI/review protections.
 - **`close_superseded`:** select a closure target only from `next_action.source_prs`, the explicit `{number, head_sha}` subset currently mapped by `next_action.replacement_pr`. Never nominate an unmapped source from the complete group for this cleanup; the fresh coverage guard below still authorizes each closure. A newly added or rebased sibling does not prevent cleanup of the exact mapped subset. After cleanup, refresh inventory and assess unmapped sources independently, including any existing open replacement, without treating the merged marker as coverage for them. Keep the group's complete `sources` for replacement publication; the cleanup subset does not redefine the publication group.
 - **Closed sources are silent:** a source pull request that is already closed drops out of the inventory. A trusted closure marker never suppresses a pending close, because the guard closes through the App API and an earlier marker only means the close has to be retried on the same head.
