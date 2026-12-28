@@ -38,8 +38,13 @@ jobs:
         github.event.pull_request.user.login == 'dependabot[bot]' || (
           github.event.pull_request.user.login == 'aro-hcp-robot[bot]' &&
           github.event.pull_request.merged == true &&
-          contains(github.event.pull_request.labels.*.name, 'agentic-dependency-upgrade') &&
-          contains(github.event.pull_request.body, '<!-- native-dependabot-maintenance:')
+          (
+            (contains(github.event.pull_request.labels.*.name, 'agentic-dependency-upgrade') &&
+             contains(github.event.pull_request.body, '<!-- native-dependabot-maintenance:')) ||
+            (startsWith(github.event.pull_request.head.ref, 'depctl-go-') && contains(github.event.pull_request.body, '<!-- depctl-go: ')) ||
+            (startsWith(github.event.pull_request.head.ref, 'depctl-npm-') && contains(github.event.pull_request.body, '<!-- depctl-npm: ')) ||
+            (startsWith(github.event.pull_request.head.ref, 'depctl-docker-') && contains(github.event.pull_request.body, '<!-- depctl-docker: '))
+          )
         )
       )
     runs-on: ubuntu-latest
@@ -67,7 +72,7 @@ jobs:
         eligible=$(gh api --paginate --slurp "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" |
           jq -er --arg marker "$marker" 'any(.[][]; .user.login == "aro-hcp-robot[bot]" and (.body | startswith($marker)) and (.body | test("\\n/close\\s*$"))) | tostring')
         echo "eligible=$eligible" >> "$GITHUB_OUTPUT"
-    - name: Continue the existing native agentic lifecycle on main
+    - name: Refill available dependency slots on main
       if: steps.transition.outputs.eligible == 'true'
       env:
         GH_TOKEN: ${{ github.token }}

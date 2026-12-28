@@ -5,6 +5,7 @@ package dependabot
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
@@ -86,8 +87,14 @@ func resolveDockerPin(ctx context.Context, client *http.Client, row *discovery.U
 	if days > 0 {
 		published, err := http.ParseTime(resp.Header.Get("Last-Modified"))
 		if err != nil {
-			row.Reason = "MCR did not provide a valid manifest publication time"
-			return nil
+			published, err = catalogTagTime(ctx, client, image, tag, digest)
+			if err != nil {
+				return fmt.Errorf("read MCR tag time: %w", err)
+			}
+			if published.IsZero() {
+				row.Reason = "MCR catalog has no timestamp for the current tag digest"
+				return nil
+			}
 		}
 		if eligible := repository.EligibleAt(published, days); now.Before(eligible) {
 			row.Reason = "cooldown until " + eligible.Format(time.RFC3339)
@@ -96,4 +103,33 @@ func resolveDockerPin(ctx context.Context, client *http.Client, row *discovery.U
 	}
 	row.Status, row.Target = "outdated", digest
 	return nil
+}
+
+// Match the tag and digest because the public catalog can lag the registry.
+func catalogTagTime(ctx context.Context, client *http.Client, image, tag, digest string) (time.Time, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://mcr.microsoft.com/api/v1/catalog/"+image+"/tags?reg=mar", nil)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("prepare catalog request: %w", err)
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("fetch catalog: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return time.Time{}, fmt.Errorf("fetch catalog: %s", response.Status)
+	}
+	var tags []struct {
+		Name, Digest     string
+		LastModifiedDate time.Time
+	}
+	if err := json.NewDecoder(response.Body).Decode(&tags); err != nil {
+		return time.Time{}, fmt.Errorf("decode catalog tags: %w", err)
+	}
+	for _, entry := range tags {
+		if entry.Name == tag && entry.Digest == digest {
+			return entry.LastModifiedDate, nil
+		}
+	}
+	return time.Time{}, nil
 }

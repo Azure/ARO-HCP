@@ -20,6 +20,25 @@ import (
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
+// TestDirectUpdateSlots keeps unrelated ecosystems independent until a proposal merges.
+func TestDirectUpdateSlots(t *testing.T) {
+	updates := []discovery.Update{{Package: "example.com/next"}}
+	for _, ecosystem := range []string{"go", "npm", "docker"} {
+		t.Run(ecosystem, func(t *testing.T) {
+			pr := githublib.PullRequest{Number: 42, Author: policy.Robot, BaseRef: "main", HeadRef: updateBranchPrefix(ecosystem, "other") + "abc"}
+			for _, lane := range []string{"go", "npm", "docker"} {
+				got := openUpdate([]githublib.PullRequest{pr}, lane, updates)
+				if (got == 42) != (lane == ecosystem) {
+					t.Fatalf("open %s proposal reserved %s: %d", ecosystem, lane, got)
+				}
+			}
+			if openUpdate(nil, ecosystem, updates) != 0 {
+				t.Fatal("merged proposal still reserves the slot")
+			}
+		})
+	}
+}
+
 // Serve a real Go module from a local file proxy, without GitHub or a public registry.
 func addGoRelease(t *testing.T, proxy, name, version, requires string) {
 	t.Helper()

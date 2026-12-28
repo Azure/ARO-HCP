@@ -45,7 +45,11 @@ jobs:
   agent:
     if: ${{ !cancelled() && (needs.direct-update.result == 'success' || needs.direct-update.result == 'failure') }}
   direct-update:
-    name: Prepare and publish one dependency update
+    name: Prepare and publish ${{ matrix.ecosystem }} updates
+    strategy:
+      fail-fast: false
+      matrix:
+        ecosystem: ${{ fromJSON(inputs.go_module && '["go"]' || '["go","npm","docker"]') }}
     needs: []
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -59,6 +63,7 @@ jobs:
       - name: Checkout trusted main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
+          ref: main
           persist-credentials: false
       - name: Set up repository Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
@@ -66,6 +71,7 @@ jobs:
           go-version-file: go.work
           cache: false
       - name: Set up Node for npm updates
+        if: matrix.ecosystem == 'npm'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: '24.24.0'
@@ -73,30 +79,17 @@ jobs:
       - name: Discover available dependency updates
         env:
           GO_MODULE: ${{ inputs.go_module }}
+          ECOSYSTEM: ${{ matrix.ecosystem }}
         run: |
           set -euo pipefail
           make -C tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
-          # Exit 3 prints usable rows alongside failed lookups. Keep the plan and note the failure.
-          ecosystems="go"
-          if [[ -z "$GO_MODULE" ]]; then ecosystems="go npm docker"; fi
-          set +e
-          for eco in $ecosystems; do
-            plan="$RUNNER_TEMP/$eco-plan.json"
-            args=(--module "$GO_MODULE"); [[ "$eco" == npm || "$eco" == docker ]] && args=()
-            "$RUNNER_TEMP/depctl" plan "$eco" "${args[@]}" > "$plan"; code=$?
-            if [[ $code -eq 3 ]]; then echo "$eco: some updates could not be resolved" >> "$GITHUB_STEP_SUMMARY"; continue; fi
-            if [[ $code -ne 0 ]]; then echo "$eco: plan failed (exit $code)" >> "$GITHUB_STEP_SUMMARY"; rm -f "$plan"; fi
-          done
-          set -e
-          # Stop only when no plan produced usable output; an npm or Docker plan may still be ready when Go planning fails.
-          found=false
-          for plan in "$RUNNER_TEMP"/go-plan.json "$RUNNER_TEMP"/npm-plan.json "$RUNNER_TEMP"/docker-plan.json; do
-            if [[ -s "$plan" ]]; then found=true; break; fi
-          done
-          if [[ $found != true ]]; then
-            echo "No usable dependency plan from any ecosystem" >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
+          args=()
+          if [[ -n "$GO_MODULE" ]]; then args+=(--module "$GO_MODULE"); fi
+          "$RUNNER_TEMP/depctl" plan "$ECOSYSTEM" "${args[@]}" > "$RUNNER_TEMP/plan.json" || {
+            code=$?
+            if [[ $code != 3 ]]; then exit "$code"; fi
+            echo "$ECOSYSTEM: some updates could not be resolved" >> "$GITHUB_STEP_SUMMARY"
+          }
       - name: Prepare the first eligible family from main
         id: candidate
         env:
@@ -104,14 +97,8 @@ jobs:
           DEPCTL_HELM_TEST_IMAGE: buildpack-deps:noble@sha256:a0d10ee2f90330d0edd3cd4031828cae6c68b40b1b735b015e99481dcf91a2bb
         run: |
           set -euo pipefail
-          plans=()
-          for eco in go npm docker; do
-            if [[ -s "$RUNNER_TEMP/$eco-plan.json" ]]; then
-              plans+=(--plan "$RUNNER_TEMP/$eco-plan.json")
-            fi
-          done
           "$RUNNER_TEMP/depctl" apply update --repository "$GITHUB_REPOSITORY" --work-dir "$RUNNER_TEMP" \
-            "${plans[@]}" > "$RUNNER_TEMP/update-request.json"
+            --plan "$RUNNER_TEMP/plan.json" > "$RUNNER_TEMP/update-request.json"
           jq -r '"ready=\(. != null)"' "$RUNNER_TEMP/update-request.json" >> "$GITHUB_OUTPUT"
       - name: Mint scoped dependency publication token
         if: steps.candidate.outputs.ready == 'true'

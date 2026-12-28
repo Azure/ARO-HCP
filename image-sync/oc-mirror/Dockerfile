@@ -39,8 +39,7 @@ ENV CGO_ENABLED=1 GOFIPS140=latest
 RUN --mount=type=cache,target=/go/cache \
     cd acrauth && GOCACHE=/go/cache go build -mod=vendor -o /out/acrauth .
 
-# azurelinux3.0 from Apr 1st 2025
-FROM --platform=linux/amd64 mcr.microsoft.com/azure-cli@sha256:32a819682322c5479caff119b47bf5d74ee2c745f779220b719046560c37903a
+FROM --platform=linux/amd64 mcr.microsoft.com/azure-cli:azurelinux3.0@sha256:32a819682322c5479caff119b47bf5d74ee2c745f779220b719046560c37903a
 
 RUN mkdir --mode=777 /workspace; \
     mkdir --mode=777 /config; \

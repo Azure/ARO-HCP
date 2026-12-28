@@ -146,9 +146,11 @@ Failed families leave diagnostics and do not block independent updates.
 The command prints a `UpdateRequest` naming local Git trees, or `null` when
 there is nothing to publish. It leaves the original checkout unchanged.
 
-The daily dependency workflow passes `--repository Azure/ARO-HCP` to skip open
-robot proposals. A separate step in the same trusted job uses `proposal publish-update`
-to publish at most one new dependency PR, with generated vendor files last. It reads only
+The daily workflow runs Go, npm and Docker in parallel. Each job passes
+`--repository Azure/ARO-HCP` to keep at most one direct robot PR open per ecosystem.
+Merging a direct PR triggers another scan of `main` to fill available slots.
+A manual `go_module` filter runs only the Go job. Each job uses `proposal publish-update`
+to publish its candidate with generated vendor files last. It reads only
 the local request, never agent output. Repeat `--plan` to try plans in order. The scheduled scan groups Kubernetes,
 Azure SDK, OpenTelemetry and ARO-Tools modules by family. A filtered plan updates
 only the requested module and the companion dependencies Go requires. Set the
