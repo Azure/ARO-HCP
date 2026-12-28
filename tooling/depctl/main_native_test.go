@@ -127,18 +127,18 @@ func TestGoUpdateCLI(t *testing.T) {
 	nativeCLIGit(t, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "base")
 	base := nativeCLIGit(t, root, "rev-parse", "HEAD")
 	input := filepath.Join(scratch, "record.json")
-	apply := []string{"apply", "go", "--repo", root, "--work-dir", scratch, "--plan", input}
-	publish := []string{"proposal", "publish-go", "--repo", root, "--repository", "owner/repo", "--request", input}
+	apply := []string{"apply", "update", "--repo", root, "--work-dir", scratch, "--plan", input}
+	publish := []string{"proposal", "publish-update", "--repo", root, "--repository", "owner/repo", "--request", input}
 	t.Setenv("GH_TOKEN", "")
 	t.Setenv("CI_TOKEN", "")
 	for _, tc := range []struct {
 		name, record, reason string
 		args                 []string
 	}{
-		{name: "current", args: apply, record: `{"schemaVersion":"depctl/v1","kind":"GoUpdatePlan","baseSHA":"` + base + `","modules":[]}`},
-		{name: "failed lookup", args: apply, record: `{"schemaVersion":"depctl/v1","kind":"GoUpdatePlan","baseSHA":"` + base + `","modules":[{"module":"example.com/lib","status":"error","reason":"proxy unavailable"}]}`, reason: "proxy unavailable"},
-		{name: "stale plan", args: apply, record: `{"schemaVersion":"depctl/v1","kind":"GoUpdatePlan","baseSHA":"` + strings.Repeat("a", 40) + `"}`, reason: "checkout revision"},
-		{name: "invalid publication before authentication", args: publish, record: `{"schemaVersion":"depctl/v1","kind":"GoUpdateRequest"}`, reason: "invalid Git object ID"},
+		{name: "current", args: apply, record: `{"schemaVersion":"depctl/v1","kind":"UpdatePlan","ecosystem":"go","baseSHA":"` + base + `","updates":[]}`},
+		{name: "failed lookup", args: apply, record: `{"schemaVersion":"depctl/v1","kind":"UpdatePlan","ecosystem":"go","baseSHA":"` + base + `","updates":[{"package":"example.com/lib","status":"error","reason":"proxy unavailable"}]}`, reason: "proxy unavailable"},
+		{name: "stale plan", args: apply, record: `{"schemaVersion":"depctl/v1","kind":"UpdatePlan","ecosystem":"go","baseSHA":"` + strings.Repeat("a", 40) + `"}`, reason: "checkout revision"},
+		{name: "invalid publication before authentication", args: publish, record: `{"schemaVersion":"depctl/v1","kind":"UpdateRequest","ecosystem":"go"}`, reason: "invalid Git object ID"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			nativeCLIWrite(t, input, tc.record, 0600)

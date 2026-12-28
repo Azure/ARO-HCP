@@ -43,9 +43,9 @@ network:
     - storage.googleapis.com
 jobs:
   agent:
-    if: ${{ !cancelled() && (needs.go-update.result == 'success' || needs.go-update.result == 'failure') }}
-  go-update:
-    name: Prepare and publish one Go dependency update
+    if: ${{ !cancelled() && (needs.direct-update.result == 'success' || needs.direct-update.result == 'failure') }}
+  direct-update:
+    name: Prepare and publish one dependency update
     needs: []
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -65,14 +65,30 @@ jobs:
         with:
           go-version-file: go.work
           cache: false
-      - name: Discover available Go updates
+      - name: Set up Node for npm updates
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Discover available dependency updates
         env:
           GO_MODULE: ${{ inputs.go_module }}
         run: |
           set -euo pipefail
           make -C tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
-          # Exit 3 includes usable rows alongside failed lookups.
-          "$RUNNER_TEMP/depctl" plan go --module "$GO_MODULE" > "$RUNNER_TEMP/go-plan.json" || test "$?" = 3
+          # Exit 3 prints usable rows alongside failed lookups. Keep the plan and note the failure.
+          ecosystems="go"
+          if [[ -z "$GO_MODULE" ]]; then ecosystems="go npm docker"; fi
+          set +e
+          for eco in $ecosystems; do
+            plan="$RUNNER_TEMP/$eco-plan.json"
+            args=(--module "$GO_MODULE"); [[ "$eco" == npm || "$eco" == docker ]] && args=()
+            "$RUNNER_TEMP/depctl" plan "$eco" "${args[@]}" > "$plan"; code=$?
+            if [[ $code -eq 3 ]]; then echo "$eco: some updates could not be resolved" >> "$GITHUB_STEP_SUMMARY"; continue; fi
+            if [[ $code -ne 0 ]]; then echo "$eco: plan failed (exit $code)" >> "$GITHUB_STEP_SUMMARY"; rm -f "$plan"; fi
+          done
+          set -e
+          test -s "$RUNNER_TEMP/go-plan.json"
       - name: Prepare the first eligible family from main
         id: candidate
         env:
@@ -80,10 +96,17 @@ jobs:
           DEPCTL_HELM_TEST_IMAGE: buildpack-deps:noble@sha256:a0d10ee2f90330d0edd3cd4031828cae6c68b40b1b735b015e99481dcf91a2bb
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/depctl" apply go --repository "$GITHUB_REPOSITORY" --work-dir "$RUNNER_TEMP" \
-            --plan "$RUNNER_TEMP/go-plan.json" > "$RUNNER_TEMP/go-request.json"
-          jq -r '"ready=\(. != null)"' "$RUNNER_TEMP/go-request.json" >> "$GITHUB_OUTPUT"
-      - name: Mint scoped Go publication token
+          plans=()
+          if [[ -f "$RUNNER_TEMP/docker-plan.json" ]]; then
+            plans+=(--plan "$RUNNER_TEMP/docker-plan.json")
+          fi
+          if [[ -f "$RUNNER_TEMP/npm-plan.json" ]]; then
+            plans+=(--plan "$RUNNER_TEMP/npm-plan.json")
+          fi
+          "$RUNNER_TEMP/depctl" apply update --repository "$GITHUB_REPOSITORY" --work-dir "$RUNNER_TEMP" \
+            "${plans[@]}" --plan "$RUNNER_TEMP/go-plan.json" > "$RUNNER_TEMP/update-request.json"
+          jq -r '"ready=\(. != null)"' "$RUNNER_TEMP/update-request.json" >> "$GITHUB_OUTPUT"
+      - name: Mint scoped dependency publication token
         if: steps.candidate.outputs.ready == 'true'
         id: writer
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e  # v3.5.0
@@ -93,12 +116,12 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
           permission-pull-requests: write
-      - name: Publish the verified Go trees
+      - name: Publish the verified dependency trees
         if: steps.candidate.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ steps.writer.outputs.token }}
           CI_TOKEN: ${{ github.token }}
-        run: '"$RUNNER_TEMP/depctl" proposal publish-go --repository "$GITHUB_REPOSITORY" --request "$RUNNER_TEMP/go-request.json"'
+        run: '"$RUNNER_TEMP/depctl" proposal publish-update --repository "$GITHUB_REPOSITORY" --request "$RUNNER_TEMP/update-request.json"'
 steps:
   - name: Checkout trusted recovery guard
     uses: actions/checkout@v7.0.1
@@ -460,9 +483,9 @@ A single unchanged-head recovery consumes its budget permanently, even if Prow e
 
 ## Native Dependabot lifecycle: inventory and selection
 
-The independent `go-update` job owns new Go module proposals. Do not prepare a new Go replacement from a Dependabot PR. Continue maintaining existing Go replacements and cleaning up their verified sources. Direct Go PRs use the `depctl-go-` branch prefix and `<!-- depctl-go: ... -->` marker. Leave their branches to the trusted job. Continue assessing other ecosystems even if a Go update fails.
+The `direct-update` job owns new Go, npm and Docker proposals. Never prepare new native replacements for these ecosystems. Maintain existing replacements and clean up verified sources. Leave direct `depctl-go-`, `depctl-npm-` and `depctl-docker-` branches to the trusted job.
 
-Native Dependabot remains the discovery mechanism; validated robot replacements are the primary delivery path. The native helper inventories only exact `dependabot[bot]` bot-authored, same-repository PRs against `main` and verified same-repository robot replacements. Its inventory contains `repository`, immutable `base_sha`, `groups` with stable `group`, `ecosystem`, `family`, `target`, `sources` (including `number`, `head_sha` and trusted current-head `closure_requests`), `blockers` and `next_action`, plus `replacements`. Consume each group's `next_action` dictionary: `action` is `prepare_replacement`, `maintain_replacement`, `close_superseded` or `blocked`, with a concrete `reason` and, when applicable, `replacement_pr`. Read the full immutable dependency changes and hold/identity evidence before acting. An incomplete API response, unsupported change, unresolved identity, uncertain overlap or unclassified source is a blocker, never evidence that the dependency is already current.
+Use the native inventory for maintenance and cleanup. The native helper inventories only exact `dependabot[bot]` bot-authored, same-repository PRs against `main` and verified same-repository robot replacements. Its inventory contains `repository`, immutable `base_sha`, `groups` with stable `group`, `ecosystem`, `family`, `target`, `sources` (including `number`, `head_sha` and trusted current-head `closure_requests`), `blockers` and `next_action`, plus `replacements`. Consume each group's `next_action` dictionary: `action` is `prepare_replacement`, `maintain_replacement`, `close_superseded` or `blocked`, with a concrete `reason` and, when applicable, `replacement_pr`. Read the full immutable dependency changes and hold/identity evidence before acting. An incomplete API response, unsupported change, unresolved identity, uncertain overlap or unclassified source is a blocker, never evidence that the dependency is already current.
 
 Select inventory entries by the exact `(group, target)` pair, never by family `group` alone: a merged older target awaiting source cleanup and a new candidate target can coexist. Pass the selected entry's exact target string unchanged, including any JSON package-target map. Published ownership markers and reusable branches remain family-scoped; only exact source PR numbers and immutable heads authorize cleanup.
 
@@ -476,7 +499,7 @@ If `main` advances again, or the new base is not a descendant, record why public
 
 Follow `next_action`, not native source CI readiness:
 
-- **`prepare_replacement`:** prepare and validate the complete family on current main. Native source placeholder/`needs-ok-to-test` checks, waiting, queued, running or failed CI are evidence about that source, not a prerequisite for preparing its robot replacement. Never infer coverage on main from source CI or use native `admit` as the default or a prerequisite.
+- **`prepare_replacement`:** skip Go groups and Docker groups with a declared MCR tag; `direct-update` owns new updates for those. Docker pins without a tag remain on this path until their channel is declared. For other eligible groups, prepare and validate the complete family on current main. Native source placeholder/`needs-ok-to-test` checks, waiting, queued, running or failed CI are evidence about that source, not a prerequisite for preparing its robot replacement. Never infer coverage on main from source CI or use native `admit` as the default or a prerequisite.
 - **`maintain_replacement`:** use the exact verified `replacement_pr`; never prepare a competing replacement. Pending, queued or running CI on that actual replacement means wait on that PR, not wait for the native sources or reopen the family elsewhere. Diagnose its actual failures and use only guarded repair/recovery where justified. Preserve human/unknown holds and normal CI/review protections.
 - **`close_superseded`:** select a closure target only from `next_action.source_prs`, the explicit `{number, head_sha}` subset currently mapped by `next_action.replacement_pr`. Never nominate an unmapped source from the complete group for this cleanup; the fresh coverage guard below still authorizes each closure. A newly added or rebased sibling does not prevent cleanup of the exact mapped subset. After cleanup, refresh inventory and assess unmapped sources independently, including any existing open replacement, without treating the merged marker as coverage for them. Keep the group's complete `sources` for replacement publication; the cleanup subset does not redefine the publication group.
 - **Closed sources are silent:** a source pull request that is already closed drops out of the inventory. A trusted closure marker never suppresses a pending close, because the guard closes through the App API and an earlier marker only means the close has to be retried on the same head.
@@ -563,7 +586,7 @@ Use `native_action` for at most **one** eligible lifecycle action per run. Its o
 
 Never manufacture evidence, convert blockers to “already current”, cancel human/unknown holds, retry reproducible failures blindly, or close native sources before verified merged coverage. Actions cannot supply free-form comment bodies or shell. The helper is the final authorization boundary; an agent's assertion cannot override its fresh snapshot, provenance, coverage or per-head budget checks. Reinspect actual closure, head/labels and CI on subsequent scheduled runs instead of treating an emitted request as observed completion.
 
-Emit at most one native output kind per run: either one `native_replacement` or one `native_action`, never both. The trusted jobs are independent, not a dependency-ordered transaction; the helper rejects mixed native outputs even for different families. Never try to close sources of a replacement being published in this run. Prefer exact mapped merged cleanup, then actionable maintenance of an existing replacement, then the next eligible `prepare_replacement` family (Prettier first when no replacements exist). Waiting on one replacement does not prevent selecting another eligible family. Deferred independent writes can wait for the next daily run after one output is selected. With no justified write, use silent `noop` only after assessing all eligible groups and logging concrete reasons. Candidate validation errors remain visible as failures in the Actions run, not successful no-ops or issues. Never create routine/failure issues or fall back to issue publication; external alerting owns notification.
+Emit at most one native output kind per run: either one `native_replacement` or one `native_action`, never both. The trusted jobs are independent, not a dependency-ordered transaction; the helper rejects mixed native outputs even for different families. Never try to close sources of a replacement being published in this run. Prefer exact mapped merged cleanup, then actionable maintenance of an existing replacement, then an eligible `prepare_replacement` family outside the direct job’s scope. Waiting on one replacement does not prevent selecting another eligible family. Deferred independent writes can wait for the next daily run after one output is selected. With no justified write, use silent `noop` only after assessing all eligible groups and logging concrete reasons. Candidate validation errors remain visible as failures in the Actions run, not successful no-ops or issues. Never create routine/failure issues or fall back to issue publication; external alerting owns notification.
 
 The existing continuation hook resumes `dependency-maintenance.lock.yml` when a verified robot replacement merges or a native source closes with the trusted, current-head closure marker. It does not check out PR code or dispatch on an unrelated native closure. Each run performs one guarded operation, but actual merge/closure transitions can advance the queue without waiting for the next daily sweep; the daily schedule remains the backstop.
 

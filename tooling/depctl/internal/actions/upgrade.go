@@ -111,7 +111,7 @@ func Upgrade(ctx context.Context, read ReadFunc, options Options) ([]Record, err
 	if len(dirty) != 0 {
 		return nil, fmt.Errorf("actions upgrade requires clean tracked files: %s", strings.Join(dirty, ", "))
 	}
-	cooldownDays, err := actionCooldownDays(ctx, repo, base)
+	cooldownDays, err := repository.MinimumReleaseAgeDays(ctx, repo, base)
 	if err != nil {
 		return nil, err
 	}
@@ -242,10 +242,11 @@ func actionFamilyPins(pins []actionPin, requested, excluded []string) (map[strin
 	return selected, nil
 }
 
-// Resolves a family and reports whether an outdated pin can move to the latest stable release.
+// Resolves a family to the newest eligible stable release without downgrading mixed pins.
 func actionsResolveFamily(ctx context.Context, read ReadFunc, family string, pins []actionPin, now time.Time, cooldownDays uint32) (Record, actionRelease, error) {
 	record := Record{Family: family, Files: actionFiles(pins)}
-	current, latest, err := actionResolve(ctx, read, family, pins)
+	resolved, err := actionResolve(ctx, read, family, pins)
+	current, latest := resolved.oldest, resolved.latest
 	if err != nil {
 		var rejection *policy.EvidenceRejection
 		if errors.As(err, &rejection) {
@@ -264,7 +265,7 @@ func actionsResolveFamily(ctx context.Context, read ReadFunc, family string, pin
 		record.Status = "current"
 		return record, latest, nil
 	}
-	published, err := actionPublishedAt(ctx, read, family, latest.Tag)
+	target, eligibleAt, err := eligibleRelease(ctx, read, family, resolved.tags, current.Tag, latest.Tag, now, cooldownDays)
 	if err != nil {
 		var rejection *policy.EvidenceRejection
 		if !errors.As(err, &rejection) {
@@ -273,31 +274,45 @@ func actionsResolveFamily(ctx context.Context, read ReadFunc, family string, pin
 		record.Status, record.Reason = "unverifiable", err.Error()
 		return record, latest, nil
 	}
-	eligibleAt := time.Unix(published.Unix()+int64(cooldownDays)*24*60*60, int64(published.Nanosecond()))
-	if now.Before(eligibleAt) {
-		record.Status = "current"
-		record.Reason = "release cooldown ends at " + eligibleAt.UTC().Format(time.RFC3339Nano)
-		return record, latest, nil
+	if target != latest.Tag {
+		order, err := semver.CompareStrings(target, resolved.newestPin)
+		if err != nil {
+			return record, latest, fmt.Errorf("compare fallback release: %w", err)
+		}
+		if target == current.Tag || order < 0 {
+			record.Status = "current"
+			record.Reason = "release cooldown ends at " + eligibleAt.UTC().Format(time.RFC3339Nano)
+			return record, latest, nil
+		}
+		latest = actionRelease{Tag: target, SHA: resolved.tags[target]}
+		record.Latest = target
 	}
 	record.Status = "outdated"
 	return record, latest, nil
 }
 
-// Resolves the oldest pinned release and the latest available stable release.
-func actionResolve(ctx context.Context, read ReadFunc, family string, pins []actionPin) (actionRelease, actionRelease, error) {
+type actionReleases struct {
+	tags      map[string]string
+	oldest    actionRelease
+	newestPin string
+	latest    actionRelease
+}
+
+// Resolves the pinned range and the latest stable release from one tag inventory.
+func actionResolve(ctx context.Context, read ReadFunc, family string, pins []actionPin) (actionReleases, error) {
 	tags, err := actionTags(ctx, read, family)
 	if err != nil {
-		return actionRelease{}, actionRelease{}, err
+		return actionReleases{}, fmt.Errorf("resolve tags: %w", err)
 	}
-	current, err := actionCurrent(tags, pins)
+	oldest, newest, err := actionCurrent(tags, pins)
 	if err != nil {
-		return actionRelease{}, actionRelease{}, err
+		return actionReleases{}, fmt.Errorf("resolve pins: %w", err)
 	}
 	latest, err := actionLatest(tags)
 	if err != nil {
-		return actionRelease{}, actionRelease{}, err
+		return actionReleases{}, fmt.Errorf("resolve latest release: %w", err)
 	}
-	return current, latest, nil
+	return actionReleases{tags: tags, oldest: oldest, newestPin: newest, latest: latest}, nil
 }
 
 // Action tags are read once per family with the bounded official tag contract.
@@ -355,35 +370,42 @@ func actionAmbiguousTags(tags map[string]string) error {
 	return nil
 }
 
-// Finds the oldest pinned release after verifying each pin against official tags.
-func actionCurrent(tags map[string]string, pins []actionPin) (actionRelease, error) {
+// Finds the pinned range after verifying each pin against official tags.
+func actionCurrent(tags map[string]string, pins []actionPin) (actionRelease, string, error) {
 	release := actionRelease{}
+	newest := ""
 	for _, pin := range pins {
 		tag := pin.Pin
 		if shaPattern.MatchString(pin.Pin) {
 			var err error
 			tag, err = actionTagForSHA(tags, pin.Pin)
 			if err != nil {
-				return actionRelease{}, err
+				return actionRelease{}, "", fmt.Errorf("resolve pinned SHA: %w", err)
 			}
 		}
 		sha, ok := tags[tag]
 		if !ok || !isStableTag(tag) {
-			return actionRelease{}, policy.RejectEvidence("current Actions pin is not an official stable release: " + pin.Pin)
+			return actionRelease{}, "", policy.RejectEvidence("current Actions pin is not an official stable release: " + pin.Pin)
 		}
 		if release.Tag == "" {
+			newest = tag
 			release = actionRelease{Tag: tag, SHA: sha}
 			continue
 		}
 		order, err := semver.CompareStrings(tag, release.Tag)
 		if err != nil {
-			return actionRelease{}, err
+			return actionRelease{}, "", fmt.Errorf("compare pinned releases: %w", err)
+		}
+		if order > 0 {
+			if higher, err := semver.CompareStrings(tag, newest); err == nil && higher > 0 {
+				newest = tag
+			}
 		}
 		if order < 0 || (order == 0 && tag < release.Tag) {
 			release = actionRelease{Tag: tag, SHA: sha}
 		}
 	}
-	return release, nil
+	return release, newest, nil
 }
 
 // Action tag identity resolves one pinned commit to its highest stable tag.

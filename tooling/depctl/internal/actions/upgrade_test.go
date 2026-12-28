@@ -163,12 +163,63 @@ func (f *actionsUpgradeFixture) options(dryRun bool) Options {
 	}
 }
 
+// TestGoReleaserFallback verifies candidate identity and prevents mixed-pin downgrades.
+func TestGoReleaserFallback(t *testing.T) {
+	const family = "goreleaser/goreleaser-action"
+	const path = ".github/workflows/release.yml"
+	const fresh = "5555555555555555555555555555555555555555"
+	for _, test := range []struct {
+		name  string
+		mixed bool
+	}{
+		{name: "highest eligible stable tag"},
+		{name: "newer pin already in use", mixed: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newActionsUpgradeFixture(t)
+			workflow := "name: Release\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: " + family + "@" + actionsOldCheckout + " # v7.3.0\n"
+			if test.mixed {
+				workflow += "      - uses: " + family + "@" + fresh + " # v7.6.0\n"
+			}
+			f.write(path, workflow)
+			f.git(f.root, "add", path)
+			f.git(f.root, "commit", "-m", "pin GoReleaser")
+			f.tags["repos/"+family+"/tags?per_page=100&page=1"] = `[
+				{"name":"v7.3.0","commit":{"sha":"` + actionsOldCheckout + `"}},
+				{"name":"v7.4.0","commit":{"sha":"` + actionsOldSetupGo + `"}},
+				{"name":"v7.5.0","commit":{"sha":"` + actionsNewCheckout + `"}},
+				{"name":"v7.6.0","commit":{"sha":"` + fresh + `"}}]`
+			f.tags["repos/"+family+"/releases?per_page=100&page=1"] = `[
+				{"tag_name":"v7.4.0","draft":false,"prerelease":false,"published_at":"2020-02-01T00:00:00Z"},
+				{"tag_name":"v7.6.0","draft":false,"prerelease":false,"published_at":"` + time.Now().UTC().Format(time.RFC3339) + `"},
+				{"tag_name":"v7.5.0","draft":false,"prerelease":false,"published_at":"2020-01-01T00:00:00Z"}]`
+			options := f.options(false)
+			options.Families = []string{family}
+			records, err := Upgrade(t.Context(), f.readTags, options)
+			if err != nil || len(records) != 1 {
+				t.Fatalf("upgrade returned %+v, %v", records, err)
+			}
+			r := records[0]
+			if test.mixed {
+				if r.Status != "current" || r.Candidate != "" {
+					t.Fatalf("would downgrade newer pin: %+v", r)
+				}
+				return
+			}
+			if r.Status != "updated" || r.Latest != "v7.5.0" || !strings.Contains(r.Branch, "-v7.5.0-") || !strings.Contains(r.Body, actionsNewCheckout) {
+				t.Fatalf("unexpected fallback candidate: %+v", r)
+			}
+			if got := f.read(r.Candidate, path); !strings.Contains(got, family+"@"+actionsNewCheckout+" # v7.5.0") {
+				t.Fatalf("unexpected fallback workflow: %s", got)
+			}
+		})
+	}
+}
+
 // TestActionsUpgradeUsesCommittedCooldown checks when a sweep produces a publishable candidate.
 func TestActionsUpgradeUsesCommittedCooldown(t *testing.T) {
-	const path = ".github/dependabot.yml"
-	const updates = "version: 2\nupdates:\n- package-ecosystem: github-actions\n"
-	const root = updates + "  directory: /\n"
-	const configured = root + "  cooldown:\n    default-days: "
+	const path = ".github/depctl.yml"
+	const configured = "minimumReleaseAgeDays: "
 	const fourDays = 4 * 24 * time.Hour
 	for _, test := range []struct {
 		name, config string
@@ -178,14 +229,13 @@ func TestActionsUpgradeUsesCommittedCooldown(t *testing.T) {
 	}{
 		{name: "absent config defaults to seven days", age: fourDays},
 		{name: "absent config allows an older release", age: 8 * 24 * time.Hour, eligible: true},
-		{name: "missing setting defaults to seven days", config: root, age: fourDays},
+		{name: "missing setting defaults to seven days", config: "{}", age: fourDays},
 		{name: "configured two days has no seven-day floor", config: configured + "2\n", age: fourDays, eligible: true},
 		{name: "configured fourteen days waits longer", config: configured + "14\n", age: 8 * 24 * time.Hour},
 		{name: "zero allows a fresh release", config: configured + "0\n", age: time.Hour, eligible: true},
-		{name: "root in directories", config: updates + "  directories: ['/']\n  cooldown:\n    default-days: 2\n", age: fourDays, eligible: true},
-		{name: "ignores another ecosystem", config: strings.Replace(configured+"0\n", "github-actions", "npm", 1), age: fourDays},
-		{name: "rejects a negative cooldown", config: configured + "-1\n", age: fourDays, wantError: "cooldown.default-days"},
-		{name: "rejects a fractional cooldown", config: configured + "1.5\n", age: fourDays, wantError: "cooldown.default-days"},
+		{name: "exact boundary", config: configured + "4\n", age: fourDays, eligible: true},
+		{name: "rejects a negative age", config: configured + "-1\n", age: fourDays, wantError: "minimumReleaseAgeDays"},
+		{name: "rejects a fractional age", config: configured + "1.5\n", age: fourDays, wantError: "minimumReleaseAgeDays"},
 		{name: "rejects malformed YAML", config: "updates: [", age: fourDays, wantError: "decode " + path},
 	} {
 		t.Run(test.name, func(t *testing.T) {

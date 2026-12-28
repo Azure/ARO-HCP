@@ -85,6 +85,27 @@ family is prepared per run; further eligible families appear under `skipped`
 with the reason. A downgrade, an unknown family or an unsupported profile is
 rejected.
 
+### Routine update cooldown
+
+Set `minimumReleaseAgeDays` once in `.github/depctl.yml` for Go, npm, Docker and Actions.
+The default is seven days. Use `0` to disable the delay. `depctl` reads the
+configuration from the same commit as the pins. Routine discovery can select
+an older stable release while the newest one cools down. Explicit `--target`
+requests and the separate security remediation workflow do not wait.
+
+### plan npm and plan docker
+
+```bash
+depctl plan npm --repo .
+depctl plan docker --repo .
+```
+
+These commands emit read-only `UpdatePlan` reports for the
+API's direct npm dependencies and digest-pinned Dockerfile base images. A
+Docker pin without a tag has no declared update channel. The report marks it
+`blocked` rather than assuming `latest`. Registry errors return exit code 3
+after printing the other results. Neither command needs a Dependabot PR.
+
 ### plan go
 
 ```bash
@@ -92,7 +113,7 @@ depctl plan go --repo . --module helm.sh/helm/v4
 ```
 
 Omit `--module` to check all direct Go dependencies. The command reads `go.mod`
-files at `HEAD`, including standalone modules, and asks Go for the latest release
+files at `HEAD`, including standalone modules, and asks Go for the latest eligible release
 of each module path outside the checkout. It skips vendored copies, Bingo tools,
 local modules and replaced requirements. Only the root `go.work` defines a
 workspace. Its members share exclusions and replacements. If a member already
@@ -102,33 +123,33 @@ A consumer that excludes or replaces the target drops out of that update. If
 no direct consumer can use the target, the row is `blocked`. The command does
 not edit the checkout or open PRs.
 
-The `GoUpdatePlan` JSON groups consumers by module path. Only `outdated` rows
+The `UpdatePlan` JSON groups consumers by module path. Only `outdated` rows
 have a stable `target`. Update direct requirements below that version, leave
 newer pins alone and let Go resolve indirect consumers. An upstream lookup
 failure produces an `error` row and an incomplete exit code after printing the
 other results.
 
-### apply go
+### apply update
 
 ```bash
 scratch=$(mktemp -d)
 depctl plan go --module helm.sh/helm/v4 > "$scratch/plan.json"
-depctl apply go --plan "$scratch/plan.json" --work-dir "$scratch" > "$scratch/request.json"
+depctl apply update --plan "$scratch/plan.json" --work-dir "$scratch" > "$scratch/request.json"
 ```
 
-`apply go` tries one family at a time from the planned commit. It runs `go get`
+`apply update` tries one family at a time from the planned commit. For npm it updates the API lockfile and regenerates TypeSpec outputs when needed. For Docker it replaces only the selected `FROM` digests. For Go it runs `go get`
 in direct consumers below the target and lets `make vendor` resolve the workspace
 and regenerate both vendor trees. It checks `make verify-vendor` and the requested
 pins. Changes to `tooling/helmtest/go.mod` also refresh the tracked Helm template
 fixtures. The workflow runs the renderer in a container without network access.
 Failed families leave diagnostics and do not block independent updates.
-The command prints a `GoUpdateRequest` naming local Git trees, or `null` when
+The command prints a `UpdateRequest` naming local Git trees, or `null` when
 there is nothing to publish. It leaves the original checkout unchanged.
 
 The daily dependency workflow passes `--repository Azure/ARO-HCP` to skip open
-robot proposals. A separate step in the same trusted job uses `proposal publish-go`
-to publish at most one new Go PR, with generated vendor files last. It reads only
-the local request, never agent output. The scheduled scan groups Kubernetes,
+robot proposals. A separate step in the same trusted job uses `proposal publish-update`
+to publish at most one new dependency PR, with generated vendor files last. It reads only
+the local request, never agent output. Repeat `--plan` to try plans in order. The scheduled scan groups Kubernetes,
 Azure SDK, OpenTelemetry and ARO-Tools modules by family. A filtered plan updates
 only the requested module and the companion dependencies Go requires. Set the
 optional `go_module` dispatch input to select a module for the Go job.
@@ -463,8 +484,8 @@ depctl actions upgrade --repository OWNER/REPO --publish \
 Resolves the latest stable tag of every editable Actions family in
 `.github/workflows/*.yml`, `*.yaml` and agentic `*.md` sources against the upstream
 repository's tags. The report compares the oldest pin in each family with the
-latest release. The cooldown uses `cooldown.default-days` from the root
-`github-actions` entry in `.github/dependabot.yml` at the commit being scanned.
+latest eligible release. The cooldown uses `minimumReleaseAgeDays` from
+`.github/depctl.yml` at the commit being scanned.
 It defaults to seven days when the file or setting is missing. Set it to `0`
 for no delay. The report shows when the cooldown ends. Missing publication
 metadata or a pin with no official stable tag is reported as `unverifiable`.
@@ -582,8 +603,8 @@ prints the same as JSON. `--verbosity` (global) sets the log level.
 | `inventory` | tracked pins; `bash` and `go` for local lookups | nothing, or `--output` |
 | `plan` | the inventory record | nothing, or `--output` |
 | `plan go` | committed manifests and upstream releases | isolated module lookup cache |
-| `apply go` | a Go plan and optionally open PRs | temporary checkout, logs and local Git objects |
-| `proposal publish-go` | trusted local Go request and current repository | robot branch and PR |
+| `apply update` | a dependency plan and optionally open PRs | temporary checkout, logs and local Git objects |
+| `proposal publish-update` | trusted local dependency request and current repository | robot branch and PR |
 | `apply --dry-run` | the plan record | nothing, or `--output` |
 | `apply` | the source checkout | a committed candidate worktree, kept on success |
 | `verify` | baseline and candidate worktrees | consumer logs, a temporary baseline worktree |

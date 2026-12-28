@@ -22,6 +22,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
@@ -32,68 +33,84 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/schema"
 )
 
-// GoUpdatePlan reports direct dependency updates independently of source PRs.
-type GoUpdatePlan struct {
+// UpdatePlan reports direct dependency updates independently of source PRs.
+type UpdatePlan struct {
 	schema.Envelope
-	BaseSHA string           `json:"baseSHA"`
-	Modules []GoModuleUpdate `json:"modules"`
+	BaseSHA   string   `json:"baseSHA"`
+	Ecosystem string   `json:"ecosystem"`
+	Updates   []Update `json:"updates"`
 }
 
-// GoModuleUpdate groups consumers of one module path, including indirect users.
-type GoModuleUpdate struct {
-	Module    string       `json:"module"`
-	Target    string       `json:"target,omitempty"`
-	Status    string       `json:"status"`
-	Reason    string       `json:"reason,omitempty"`
-	Consumers []GoConsumer `json:"consumers"`
+// Update groups the consumers of a package that share a resolution.
+type Update struct {
+	Package   string     `json:"package"`
+	Target    string     `json:"target,omitempty"`
+	Status    string     `json:"status"`
+	Reason    string     `json:"reason,omitempty"`
+	Consumers []Consumer `json:"consumers"`
 }
 
-// GoConsumer records the requirement as declared, not the workspace-selected version.
-type GoConsumer struct {
+// Consumer records the requirement as declared, not the workspace-selected version.
+type Consumer struct {
 	Manifest string `json:"manifest"`
 	Current  string `json:"current"`
 	Indirect bool   `json:"indirect"`
 }
 
 // PlanGoUpdates resolves each direct dependency once and preserves successful rows on lookup failure.
-func PlanGoUpdates(ctx context.Context, repo *repository.Repo, resolver Resolver, only string) (GoUpdatePlan, error) {
+func PlanGoUpdates(ctx context.Context, repo *repository.Repo, resolver *CLiResolver, only string) (UpdatePlan, error) {
 	base, err := repo.Head(ctx)
 	if err != nil {
-		return GoUpdatePlan{}, fmt.Errorf("resolve Go update base: %w", err)
+		return UpdatePlan{}, fmt.Errorf("resolve Go update base: %w", err)
 	}
+	days, err := repository.MinimumReleaseAgeDays(ctx, repo, base)
+	if err != nil {
+		return UpdatePlan{}, fmt.Errorf("read gomod cooldown: %w", err)
+	}
+	now := time.Now()
 	inventory, err := goConsumers(ctx, repo, base, only)
 	if err != nil {
-		return GoUpdatePlan{}, fmt.Errorf("collect Go requirements: %w", err)
+		return UpdatePlan{}, fmt.Errorf("collect Go requirements: %w", err)
 	}
-	plan := GoUpdatePlan{Envelope: schema.Envelope{SchemaVersion: schema.Version, Kind: "GoUpdatePlan"}, BaseSHA: base, Modules: []GoModuleUpdate{}}
+	plan := UpdatePlan{
+		Envelope:  schema.Envelope{SchemaVersion: schema.Version, Kind: "UpdatePlan"},
+		BaseSHA:   base,
+		Ecosystem: "go",
+		Updates:   []Update{},
+	}
 	for _, name := range slices.Sorted(maps.Keys(inventory.consumers)) {
-		pins := slices.DeleteFunc(inventory.consumers[name], func(pin GoConsumer) bool {
+		pins := slices.DeleteFunc(inventory.consumers[name], func(pin Consumer) bool {
 			return inventory.rules[pin.Manifest].replaces(module.Version{Path: name, Version: pin.Current})
 		})
 		if !slices.ContainsFunc(pins, directConsumer) {
 			continue
 		}
-		row := GoModuleUpdate{Module: name, Consumers: pins}
-		latest, err := resolveFamily(ctx, resolver, model.Family{Family: name, Kind: model.FamilyGoModule})
+		row := Update{Package: name, Consumers: pins}
+		latest, reason, err := resolver.eligibleModule(ctx, name, pins, days, now)
 		if ctx.Err() != nil {
-			return GoUpdatePlan{}, fmt.Errorf("resolve %s: %w", name, ctx.Err())
+			return UpdatePlan{}, fmt.Errorf("resolve %s: %w", name, ctx.Err())
 		}
 		if err != nil {
 			row.Status, row.Reason = model.VersionError, err.Error()
-			plan.Modules = append(plan.Modules, row)
+			plan.Updates = append(plan.Updates, row)
+			continue
+		}
+		if reason != "" {
+			row.Status, row.Reason = model.VersionBlocked, reason
+			plan.Updates = append(plan.Updates, row)
 			continue
 		}
 		target := module.Version{Path: name, Version: latest}
-		row.Consumers = slices.DeleteFunc(pins, func(pin GoConsumer) bool {
+		row.Consumers = slices.DeleteFunc(pins, func(pin Consumer) bool {
 			rules := inventory.rules[pin.Manifest]
 			return rules.excluded[target] || rules.replaces(target)
 		})
 		row.Status, row.Reason = goUpdateState(row.Consumers, latest)
 		// Work sync selects the highest requirement across members, including indirect pins.
-		if row.Status == model.VersionOutdated && slices.ContainsFunc(row.Consumers, func(pin GoConsumer) bool {
+		if row.Status == model.VersionOutdated && slices.ContainsFunc(row.Consumers, func(pin Consumer) bool {
 			return inventory.rules[pin.Manifest].workspace && semver.Compare(pin.Current, latest) > 0
 		}) {
-			row.Consumers = slices.DeleteFunc(row.Consumers, func(pin GoConsumer) bool {
+			row.Consumers = slices.DeleteFunc(row.Consumers, func(pin Consumer) bool {
 				return inventory.rules[pin.Manifest].workspace
 			})
 			row.Status, row.Reason = goUpdateState(row.Consumers, latest)
@@ -101,16 +118,61 @@ func PlanGoUpdates(ctx context.Context, repo *repository.Repo, resolver Resolver
 		if row.Status == model.VersionOutdated {
 			row.Target = latest
 		}
-		plan.Modules = append(plan.Modules, row)
+		plan.Updates = append(plan.Updates, row)
 	}
 	return plan, nil
 }
 
+// Search Go's ascending, retraction-filtered list backwards only for a cooling update.
+func (r *CLiResolver) eligibleModule(ctx context.Context, name string, pins []Consumer, days uint32, now time.Time) (string, string, error) {
+	latest, err := r.lookupModule(ctx, name, "latest", days > 0)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve latest release: %w", err)
+	}
+	if days == 0 || semver.Prerelease(latest.Version) != "" {
+		return latest.Version, "", nil
+	}
+	var lowest string
+	for _, pin := range pins {
+		if !pin.Indirect && (lowest == "" || semver.Compare(pin.Current, lowest) < 0) {
+			lowest = pin.Current
+		}
+	}
+	if semver.Compare(latest.Version, lowest) <= 0 {
+		return latest.Version, "", nil
+	}
+	if latest.Time.IsZero() {
+		return "", "cannot verify release time for " + latest.Version, nil
+	}
+	selection := repository.ReleaseSelection{Current: lowest, Now: now, Days: days}
+	selection.Consider(latest.Version, latest.Time)
+	if selection.Target != "" {
+		return selection.Target, "", nil
+	}
+	for _, v := range slices.Backward(latest.Versions) {
+		if semver.Compare(v, lowest) <= 0 {
+			break
+		}
+		if semver.Prerelease(v) != "" || semver.Compare(v, latest.Version) >= 0 {
+			continue
+		}
+		candidate, err := r.lookupModule(ctx, name, v, false)
+		if err != nil {
+			return "", "", fmt.Errorf("resolve fallback release: %w", err)
+		}
+		selection.Consider(v, candidate.Time)
+		if selection.Target != "" {
+			return selection.Target, "", nil
+		}
+	}
+	return "", "cooldown until " + selection.Next.Format(time.RFC3339), nil
+}
+
 // Direct requirements drive updates. Indirect consumers follow Go's resolver.
-func directConsumer(pin GoConsumer) bool { return !pin.Indirect }
+func directConsumer(pin Consumer) bool { return !pin.Indirect }
 
 // Report a blocked target only when no direct consumer can use it.
-func goUpdateState(pins []GoConsumer, latest string) (string, string) {
+func goUpdateState(pins []Consumer, latest string) (string, string) {
 	if !slices.ContainsFunc(pins, directConsumer) {
 		return model.VersionBlocked, "no direct consumer can select the target"
 	}
@@ -135,7 +197,7 @@ func goUpdateState(pins []GoConsumer, latest string) (string, string) {
 }
 
 type goInventory struct {
-	consumers map[string][]GoConsumer
+	consumers map[string][]Consumer
 	rules     map[string]*goRules
 }
 
@@ -190,7 +252,7 @@ func goConsumers(ctx context.Context, repo *repository.Repo, base, only string) 
 	if err != nil {
 		return nil, fmt.Errorf("load workspace constraints: %w", err)
 	}
-	consumers := map[string][]GoConsumer{}
+	consumers := map[string][]Consumer{}
 	local := map[string]bool{}
 	for raw := range bytes.SplitSeq(files, []byte{0}) {
 		if !bytes.HasSuffix(raw, []byte("go.mod")) {
@@ -226,7 +288,7 @@ func goConsumers(ctx context.Context, repo *repository.Repo, base, only string) 
 			if only != "" && pkg != only {
 				continue
 			}
-			consumers[pkg] = append(consumers[pkg], GoConsumer{Manifest: name, Current: req.Mod.Version, Indirect: req.Indirect})
+			consumers[pkg] = append(consumers[pkg], Consumer{Manifest: name, Current: req.Mod.Version, Indirect: req.Indirect})
 		}
 	}
 	for name := range local {

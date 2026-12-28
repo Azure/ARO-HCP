@@ -38,7 +38,9 @@ func NewCommand(group string) (*cobra.Command, error) {
 	if err := BindOptions(options, command); err != nil {
 		return nil, err
 	}
-	command.AddCommand(newGoCommand())
+	for _, ecosystem := range []string{"go", "npm", "docker"} {
+		command.AddCommand(newDiscoveryCommand(ecosystem))
+	}
 	return command, nil
 }
 
