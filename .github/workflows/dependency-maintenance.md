@@ -2,6 +2,11 @@
 name: "Deps & Tools: Dependabot PRs"
 on:
   workflow_dispatch:
+    inputs:
+      go_module:
+        description: Limit direct Go discovery to one module path
+        required: false
+        type: string
   schedule: daily
 permissions:
   contents: read
@@ -23,6 +28,7 @@ timeout-minutes: 120
 concurrency:
   group: dependency-maintenance
   cancel-in-progress: false
+  job-discriminator: ${{ github.run_id }}
 network:
   allowed:
     - defaults
@@ -35,6 +41,64 @@ network:
     - gcsweb-ci.apps.ci.l2s4.p1.openshiftapps.com
     - gcs.ci.openshift.org
     - storage.googleapis.com
+jobs:
+  agent:
+    if: ${{ !cancelled() && (needs.go-update.result == 'success' || needs.go-update.result == 'failure') }}
+  go-update:
+    name: Prepare and publish one Go dependency update
+    needs: []
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    if: github.repository == 'Azure/ARO-HCP' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - name: Checkout trusted main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up repository Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.work
+          cache: false
+      - name: Discover available Go updates
+        env:
+          GO_MODULE: ${{ inputs.go_module }}
+        run: |
+          set -euo pipefail
+          make -C tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
+          # Exit 3 includes usable rows alongside failed lookups.
+          "$RUNNER_TEMP/depctl" plan go --module "$GO_MODULE" > "$RUNNER_TEMP/go-plan.json" || test "$?" = 3
+      - name: Prepare the first eligible family from main
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPCTL_HELM_TEST_IMAGE: buildpack-deps:noble@sha256:a0d10ee2f90330d0edd3cd4031828cae6c68b40b1b735b015e99481dcf91a2bb
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/depctl" apply go --repository "$GITHUB_REPOSITORY" --work-dir "$RUNNER_TEMP" \
+            --plan "$RUNNER_TEMP/go-plan.json" > "$RUNNER_TEMP/go-request.json"
+          jq -r '"ready=\(. != null)"' "$RUNNER_TEMP/go-request.json" >> "$GITHUB_OUTPUT"
+      - name: Mint scoped Go publication token
+        if: steps.candidate.outputs.ready == 'true'
+        id: writer
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e  # v3.5.0
+        with:
+          client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Publish the verified Go trees
+        if: steps.candidate.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ steps.writer.outputs.token }}
+          CI_TOKEN: ${{ github.token }}
+        run: '"$RUNNER_TEMP/depctl" proposal publish-go --repository "$GITHUB_REPOSITORY" --request "$RUNNER_TEMP/go-request.json"'
 steps:
   - name: Checkout trusted recovery guard
     uses: actions/checkout@v7.0.1
@@ -395,6 +459,8 @@ The helper derives the exact bucket and object prefix from the Prow URL and save
 A single unchanged-head recovery consumes its budget permanently, even if Prow exhausts retries and holds that head again. Never edit/delete the marker, refresh solely to reset retries, or recycle the budget each day. Existing markers remain authoritative across the workflow extraction; do not introduce workflow-specific retry markers. The agent cannot supply command bodies, arbitrary shell, approve, merge, override CI or delete labels. A requested cancellation is not observed recovery: subsequent runs confirm actual label and CI state.
 
 ## Native Dependabot lifecycle: inventory and selection
+
+The independent `go-update` job owns new Go module proposals. Do not prepare a new Go replacement from a Dependabot PR. Continue maintaining existing Go replacements and cleaning up their verified sources. Direct Go PRs use the `depctl-go-` branch prefix and `<!-- depctl-go: ... -->` marker. Leave their branches to the trusted job. Continue assessing other ecosystems even if a Go update fails.
 
 Native Dependabot remains the discovery mechanism; validated robot replacements are the primary delivery path. The native helper inventories only exact `dependabot[bot]` bot-authored, same-repository PRs against `main` and verified same-repository robot replacements. Its inventory contains `repository`, immutable `base_sha`, `groups` with stable `group`, `ecosystem`, `family`, `target`, `sources` (including `number`, `head_sha` and trusted current-head `closure_requests`), `blockers` and `next_action`, plus `replacements`. Consume each group's `next_action` dictionary: `action` is `prepare_replacement`, `maintain_replacement`, `close_superseded` or `blocked`, with a concrete `reason` and, when applicable, `replacement_pr`. Read the full immutable dependency changes and hold/identity evidence before acting. An incomplete API response, unsupported change, unresolved identity, uncertain overlap or unclassified source is a blocker, never evidence that the dependency is already current.
 

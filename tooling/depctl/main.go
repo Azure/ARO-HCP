@@ -71,10 +71,9 @@ func main() {
 		Long: `depctl runs the ARO-HCP dependency automation lifecycle locally.
 
 It discovers pinned dependencies, plans explicit targets, prepares and validates
-an isolated candidate against the repository's own generators and consumers, and
-investigates failing owned proposals with public evidence. Publication, hold
-release and scheduling require an authorized execution integration and are not
-reachable from this binary.`,
+an isolated candidate against the repository's own generators and consumers,
+and investigates failing owned proposals with public evidence. Publication and
+hold recovery require the workflow's scoped credentials.`,
 		SilenceUsage:     true,
 		SilenceErrors:    true,
 		TraverseChildren: true,

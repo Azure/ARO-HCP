@@ -88,7 +88,7 @@ func (r *CLiResolver) LatestModule(ctx context.Context, modulePath string) (stri
 	var stdout, stderr bytes.Buffer
 	command := exec.CommandContext(runContext, "go", "list", "-m", "-json", modulePath+"@latest")
 	command.Dir = r.Directory
-	command.Env = append(os.Environ(), "GOWORK=off", "GOTOOLCHAIN=local")
+	command.Env = append(os.Environ(), "GOWORK=off", "GOTOOLCHAIN=local", "GOFLAGS=")
 	command.Stdout = &stdout
 	command.Stderr = &stderr
 	if err := command.Run(); err != nil {

@@ -85,6 +85,54 @@ family is prepared per run; further eligible families appear under `skipped`
 with the reason. A downgrade, an unknown family or an unsupported profile is
 rejected.
 
+### plan go
+
+```bash
+depctl plan go --repo . --module helm.sh/helm/v4
+```
+
+Omit `--module` to check all direct Go dependencies. The command reads `go.mod`
+files at `HEAD`, including standalone modules, and asks Go for the latest release
+of each module path outside the checkout. It skips vendored copies, Bingo tools,
+local modules and replaced requirements. Only the root `go.work` defines a
+workspace. Its members share exclusions and replacements. If a member already
+requires a newer version, the planner skips the workspace for that update.
+Standalone modules can still update independently.
+A consumer that excludes or replaces the target drops out of that update. If
+no direct consumer can use the target, the row is `blocked`. The command does
+not edit the checkout or open PRs.
+
+The `GoUpdatePlan` JSON groups consumers by module path. Only `outdated` rows
+have a stable `target`. Update direct requirements below that version, leave
+newer pins alone and let Go resolve indirect consumers. An upstream lookup
+failure produces an `error` row and an incomplete exit code after printing the
+other results.
+
+### apply go
+
+```bash
+scratch=$(mktemp -d)
+depctl plan go --module helm.sh/helm/v4 > "$scratch/plan.json"
+depctl apply go --plan "$scratch/plan.json" --work-dir "$scratch" > "$scratch/request.json"
+```
+
+`apply go` tries one family at a time from the planned commit. It runs `go get`
+in direct consumers below the target and lets `make vendor` resolve the workspace
+and regenerate both vendor trees. It checks `make verify-vendor` and the requested
+pins. Changes to `tooling/helmtest/go.mod` also refresh the tracked Helm template
+fixtures. The workflow runs the renderer in a container without network access.
+Failed families leave diagnostics and do not block independent updates.
+The command prints a `GoUpdateRequest` naming local Git trees, or `null` when
+there is nothing to publish. It leaves the original checkout unchanged.
+
+The daily dependency workflow passes `--repository Azure/ARO-HCP` to skip open
+robot proposals. A separate step in the same trusted job uses `proposal publish-go`
+to publish at most one new Go PR, with generated vendor files last. It reads only
+the local request, never agent output. The scheduled scan groups Kubernetes,
+Azure SDK, OpenTelemetry and ARO-Tools modules by family. A filtered plan updates
+only the requested module and the companion dependencies Go requires. Set the
+optional `go_module` dispatch input to select a module for the Go job.
+
 ### apply
 
 ```bash
@@ -533,6 +581,9 @@ prints the same as JSON. `--verbosity` (global) sets the log level.
 | --- | --- | --- |
 | `inventory` | tracked pins; `bash` and `go` for local lookups | nothing, or `--output` |
 | `plan` | the inventory record | nothing, or `--output` |
+| `plan go` | committed manifests and upstream releases | isolated module lookup cache |
+| `apply go` | a Go plan and optionally open PRs | temporary checkout, logs and local Git objects |
+| `proposal publish-go` | trusted local Go request and current repository | robot branch and PR |
 | `apply --dry-run` | the plan record | nothing, or `--output` |
 | `apply` | the source checkout | a committed candidate worktree, kept on success |
 | `verify` | baseline and candidate worktrees | consumer logs, a temporary baseline worktree |
@@ -553,7 +604,8 @@ prints the same as JSON. `--verbosity` (global) sets the log level.
 Only the guarded maintenance and dependabot commands comment on owned proposals;
 `maintenance pipeline-required` posts one fixed `/pipeline required` handoff for an
 announced, green, still-pending owned head and never merges, approves or changes
-scheduling. No command pushes, opens a pull request, approves or merges. Consumer logs, candidate worktrees and patches are allocated
+scheduling. Only explicit publisher commands push branches and open PRs.
+No command approves or merges. Consumer logs, candidate worktrees and patches are allocated
 outside the repository unless you name a directory yourself.
 
 ## Prerequisites

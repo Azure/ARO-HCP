@@ -95,6 +95,8 @@ func OwnedKind(pull PullRequest, repository string) (string, error) {
 	switch {
 	case pull.Title == UpgradeTitle && upgradeBranch.MatchString(pull.HeadRef):
 		return KindUpgrade, nil
+	case strings.HasPrefix(pull.HeadRef, "depctl-go-") && strings.HasPrefix(pull.Title, "chore(deps): ") && strings.Contains(pull.Body, "<!-- depctl-go: "):
+		return KindDependency, nil
 	case strings.HasPrefix(pull.Title, DependencyTitle) && labels[DependencyLabel]:
 		return KindDependency, nil
 	case strings.HasPrefix(pull.Title, strings.TrimSpace(ToolTitlePrefix)+" bump ") && labels[ToolLabel]:
