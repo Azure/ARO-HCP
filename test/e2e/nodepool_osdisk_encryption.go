@@ -38,7 +38,7 @@ var _ = Describe("Nodepool OS Disk Encryption", func() {
 		labels.AroRpApiCompatible,
 		labels.IntegrationOnly,
 		labels.MIContainers(1),
-		labels.StartPriority(30),
+		labels.StartPriority(40),
 		func(ctx context.Context) {
 			const (
 				customerClusterName  = "des-encrypt"
