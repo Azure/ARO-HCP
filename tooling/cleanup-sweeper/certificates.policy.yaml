@@ -39,7 +39,7 @@ certificates:
     - name: personal-and-ephemeral-certificates
       action: delete
       match:
-        nameRegex: "^(?:(?:admin-api-cert|frontend-cert|sessiongate-cert)-pers-|maestro-server-|frontend-cert-perf-)(?P<owner>[a-z0-9]+)$"
+        nameRegex: "^(?:(?:admin-api-cert|frontend-cert|sessiongate-cert)-(?:pers|perk)-|maestro-server-|frontend-cert-perf-)(?P<owner>[a-z0-9]+)$"
         ownerCaptureGroup: owner
       conditions:
         ownerResourceGroupAbsent: true

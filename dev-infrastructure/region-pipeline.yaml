@@ -138,6 +138,7 @@ resourceGroups:
       - "InternalServerError"
       - "Internal server error"
       - "500 Internal Server Error"
+      - "Internal Server Error"
       maximumRetryCount: 3
       durationBetweenRetries: 1m
     variables:
@@ -160,6 +161,7 @@ resourceGroups:
       - "InternalServerError"
       - "Internal server error"
       - "500 Internal Server Error"
+      - "Internal Server Error"
       maximumRetryCount: 3
       durationBetweenRetries: 1m
     variables:
@@ -182,6 +184,7 @@ resourceGroups:
       - "InternalServerError"
       - "Internal server error"
       - "500 Internal Server Error"
+      - "Internal Server Error"
       maximumRetryCount: 3
       durationBetweenRetries: 1m
     variables:

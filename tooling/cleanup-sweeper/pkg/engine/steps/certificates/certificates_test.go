@@ -631,6 +631,23 @@ func TestRepositoryRecurringPolicy(t *testing.T) {
 			updated:     referenceTime.Add(-8 * 24 * time.Hour),
 		},
 		{
+			name:        "deletes ownerless personal perk frontend certificate after retention",
+			certificate: "frontend-cert-perk-usw3rvaz",
+			updated:     referenceTime.Add(-16 * 24 * time.Hour),
+			deleted:     true,
+		},
+		{
+			name:        "retains personal perk frontend certificate with live owner",
+			certificate: "frontend-cert-perk-usw3rvaz",
+			updated:     referenceTime.Add(-16 * 24 * time.Hour),
+			ownerRG:     "hcp-underlay-perk-usw3rvaz-svc",
+		},
+		{
+			name:        "enforces the personal perk retention window",
+			certificate: "frontend-cert-perk-usw3rvaz",
+			updated:     referenceTime.Add(-8 * 24 * time.Hour),
+		},
+		{
 			name:        "deletes ownerless personal Maestro certificate",
 			certificate: "maestro-server-usw3rvaz",
 			updated:     referenceTime.Add(-16 * 24 * time.Hour),

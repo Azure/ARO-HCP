@@ -1,0 +1,1221 @@
+acr:
+  location: ""
+  ocp:
+    diagnosticSettings:
+      enabled: true
+      logAnalyticsWorkspace:
+        name: arohcpocpdev-diag
+        retentionInDays: 90
+        sku: PerGB2018
+    name: arohcpocpdev
+    overviewDashboard:
+      enabled: true
+      name: arohcpocpdev-overview
+    previousName: ""
+    replicationState: true
+    untaggedImagesRetention:
+      days: 90
+      enabled: true
+    zoneRedundantMode: Disabled
+  ocpControlPlaneEmbargo:
+    diagnosticSettings:
+      enabled: true
+      logAnalyticsWorkspace:
+        name: arohcpocpcontrolplaneembargodev-diag
+        retentionInDays: 90
+        sku: PerGB2018
+    name: arohcpocpcontrolplaneembargodev
+    overviewDashboard:
+      enabled: true
+      name: arohcpocpcontrolplaneembargodev-overview
+    previousName: ""
+    replicationState: true
+    untaggedImagesRetention:
+      days: 90
+      enabled: true
+    zoneRedundantMode: Disabled
+  svc:
+    name: arohcpsvcdev
+    previousName: ""
+    replicationState: true
+    untaggedImagesRetention:
+      days: 90
+      enabled: true
+    zoneRedundantMode: Disabled
+acrDNSSuffix: azurecr.io
+acrPull:
+  image:
+    digest: sha256:f121af0009b72c06935b609a701e1ec900deb52e0076d6beb98226fc061dbde3
+    registry: mcr.microsoft.com
+    repository: aks/msi-acrpull
+adminApi:
+  audit:
+    connectSocket: false
+  cert:
+    contentType: x-pkcs12
+    issuer: Self
+    name: admin-api-cert-perk-usw3test
+    san: admin.usw3test.hcpsvc.osadev.cloud
+  image:
+    digest: ""
+    registry: arohcpsvcdev.azurecr.io
+    repository: arohcpadminapi
+  k8s:
+    namespace: aro-hcp-admin-api
+    replicas: 2
+    resources:
+      limits:
+        memory: unlimited
+      requests:
+        cpu: 200m
+        memory: 512Mi
+    serviceAccountName: admin-api
+  managedIdentityName: admin-api
+administration:
+  readerGroupId: ""
+  releaseManagementGroupId: ""
+  sreServiceTag: CorpNetSaw
+aksCommandRuntime:
+  image:
+    digest: sha256:8b0eb4d429c36e303267f04227f437a4e54fe0c4cee928b07cb71a2b2afe9bb1
+    registry: mcr.microsoft.com
+    repository: aks/command/runtime
+alertEventsEventHub:
+  kustoConsumerGroupName: AlertEventsToKusto
+  kustoDataConnectionName: perk-westus3-alert-events
+  name: metric-alerts
+armHelperCertName: armHelperCert2
+armHelperClientId: 3331e670-0804-48e8-a086-6241671ddc93
+armHelperFPAPrincipalId: 47f69502-0065-4d9a-b19b-d403e183d2f4
+armHelperTenantId: 64dc69e4-d083-49fc-9569-ebece1dd1408
+arobit:
+  forwarder:
+    image:
+      digest: sha256:541353647be13f61d2491f0412065cb0c62f3009a8df122c99955148a5a66e85
+      registry: mcr.microsoft.com
+      repository: oss/v2/fluent/fluent-bit
+    resources:
+      limits:
+        memory: 1248Mi
+      requests:
+        cpu: 450m
+        memory: 472Mi
+  kusto:
+    buffering: true
+    enabled: true
+    environmentName: dev
+  mdsd:
+    enabled: false
+    image:
+      digest: sha256:71a3ae7bfd401d4a240fc43e1fc98efef4365c417dbe8787e8f61cc0a4e2d52b
+      registry: mcr.microsoft.com
+      repository: geneva/distroless/mdsd
+  watson:
+    image:
+      digest: sha256:812628226608a277e1baded24119a3bd3848e9ad979aeabf9f4a0c8c83be70e3
+      registry: mcr.microsoft.com
+      repository: azure-watson/agent/azlinux3
+    resources:
+      limits:
+        cpu: 250m
+        memory: 512Mi
+      requests:
+        cpu: 50m
+        memory: 128Mi
+    securityContext:
+      privileged: true
+    volumes:
+      crashdumpHostPath: /home/docker/azure-watson
+auditLogsEventHub:
+  authRuleName: SendRule
+  enabled: true
+  kustoConsumerGroupName: AuditLogsToKusto
+  kustoDataConnectionName: perk-westus3-auditlogs
+  name: aks-auditlogs
+  namespace: hcp-perk-usw3test-auditlogs-eh
+  rg: hcp-underlay-perk-usw3test
+  sku: Standard
+automationDryRun: false
+azureGeoShortId: us
+azureRegionAvailabilityZoneCount: 3
+backend:
+  azureRuntimeConfig:
+    tlsCertificatesIssuer: Self
+  backupCadenceProfile: production
+  backupScheduleState: Enabled
+  clusterScopedIdentitiesConfig:
+    roleSetName: dev
+  exitOnPanic: true
+  image:
+    digest: ""
+    registry: arohcpsvcdev.azurecr.io
+    repository: arohcpbackend
+  k8s:
+    namespace: aro-hcp
+    replicas: 2
+    resources:
+      limits:
+        memory: unlimited
+      requests:
+        cpu: 700m
+        memory: 1Gi
+    serviceAccountName: backend
+  logVerbosity: 4
+  maestro:
+    sourceEnvironmentIdentifier: arohcpperk
+  managedIdentityName: backend
+  orphanedMRGCleanupExcludedSubscriptionAFECFlags: ""
+  orphanedMRGCleanupTargetSubscriptionAFECFlags: ""
+billing:
+  aub:
+    accountName: ""
+    cloudSuffix: ""
+  eventHub:
+    namespace: ""
+    resourceGroupName: ""
+    subscriptionId: ""
+  imageArtifact:
+    adoProject: ""
+    artifactName: ""
+    buildId: 0
+  kusto:
+    clusterName: ""
+    clusterPrincipals:
+    - id: ""
+      name: ""
+      role: ""
+      tenantId: ""
+      type: ""
+    dstsGroups:
+    - description: ""
+      name: ""
+    sku: ""
+    vmUsageStaleThreshold: ""
+  pav2:
+    cloudName: ""
+    endpoint: ""
+  rg: placeholder
+cloud: Public
+cloudEnvironmentName: AzurePublicCloud
+clustersService:
+  azureOperatorsManagedIdentities:
+    roleSetName: dev
+  azureRuntimeConfig:
+    tlsCertificatesIssuer: Self
+  batchProcesses: ""
+  batchProcessesDryRun: true
+  dataPlaneHAProxyImage:
+    digest: sha256:5e22710fe440869655329ecc0ef57b4ae15f4ef96e74a8904b1e6fafc0d87678
+    registry: quay.io
+    repository: redhat-user-workloads/crt-redhat-acm-tenant/hypershift-shared-ingress-main
+  deployDebugJobs: false
+  environment: arohcpperk
+  image:
+    digest: sha256:be2d2c7e3d0695277746c28f2c8c2b3e5ab5e74c1cbab4d0ea82bdd26894071a
+    registry: quay.io
+    repository: app-sre/aro-hcp-clusters-service
+  k8s:
+    deploymentStrategy:
+      rollingUpdate:
+        maxSurge: 1
+        maxUnavailable: 0
+    namespace: clusters-service
+    replicas: 3
+    resources:
+      limits:
+        memory: unlimited
+      requests:
+        cpu: 630m
+        memory: 150Mi
+    serviceAccountName: clusters-service
+  managedIdentityName: clusters-service
+  postgres:
+    backupRetentionDays: 7
+    containerizedDb:
+      image: docker.io/library/postgres:14.2
+      pvcCapacity: 512Mi
+    databaseName: clusters-service
+    deploy: false
+    enhancedMetricsEnabled: true
+    geoRedundantBackup: false
+    minTLSVersion: TLSV1.2
+    name: arohcp-perk-dbcs-usw3test
+    password: TheBlurstOfTimes
+    private: false
+    serverSku: Standard_D8s_v3
+    serverStorageSizeGB: 128
+    serverVersion: "17"
+    zoneRedundantMode: Auto
+  provisionShardClusterLimit: 100
+  provisionShardStatus: active
+clustersServiceArmHelperCertName: armHelperCert2
+clustersServiceArmHelperClientId: 3331e670-0804-48e8-a086-6241671ddc93
+customExporter:
+  clusterNameFilter: ""
+  clusterTypes: svc-cluster,mgmt-cluster
+  enabledCollectors: service-tag-usage,kusto-logs-current,keyvault-certificates
+  image:
+    digest: ""
+    registry: arohcpsvcdev.azurecr.io
+    repository: arohcpmetrics
+  k8s:
+    namespace: aro-hcp-exporter
+    resources:
+      limits:
+        memory: unlimited
+      requests:
+        cpu: 100m
+        memory: 128Mi
+    serviceAccountName: aro-hcp-exporter
+  managedIdentityName: aro-hcp-exporter
+cxKeyVault:
+  name: ah-perk-cx-usw3test-1
+  private: false
+  softDelete: false
+  tagKey: aroHCPPurpose
+  tagValue: cx
+dns:
+  baseDnsZoneRG: global
+  cxParentZoneName: hcp.osadev.cloud
+  globalCertificatesDomain: hcp-global.osadev.cloud
+  parentZoneName: osadev.cloud
+  regionalSubdomain: usw3test
+  svcParentZoneName: hcpsvc.osadev.cloud
+e2e:
+  prow:
+    globalKeyVaultTokenSecret: prow-token
+  regionTest:
+    allowedSubscriptions: ""
+    gatePromotion: true
+    prowJobName: ""
+entraAppOwnerIds: d8837611-f550-4f0a-af48-575a7178adfb,770ce6b0-5afe-472d-ac0d-1fae72acc4e4
+environmentName: perk
+ev2:
+  assistedId:
+    applicationId: ""
+    certificate:
+      keyVault: empty-sentinel
+      name: ""
+firstPartyAppCertificate:
+  contentType: x-pkcs12
+  issuer: Self
+  manage: Disabled
+  name: firstPartyCert2
+  san: firstPartyCert2.hcpsvc.osadev.cloud
+firstPartyAppClientId: b3cb2fab-15cb-4583-ad06-f91da9bfe2d1
+fleet:
+  image:
+    digest: ""
+    registry: arohcpsvcdev.azurecr.io
+    repository: fleet
+  k8s:
+    namespace: fleet
+    replicas: 2
+    resources:
+      limits:
+        memory: 1Gi
+      requests:
+        cpu: 200m
+        memory: 512Mi
+    serviceAccountName: fleet
+  managedIdentityName: fleet
+  nodePoolPlanning:
+    profile: development
+  registration:
+    autoApproveStamps: true
+    stampIdentifier: "1"
+frontend:
+  audit:
+    connectSocket: false
+  cert:
+    contentType: x-pkcs12
+    issuer: Self
+    name: frontend-cert-perk-usw3test
+    san: rp.usw3test.hcpsvc.osadev.cloud
+  clusterScopedIdentitiesConfig:
+    roleSetName: dev
+  cosmosDB:
+    azureResourcesContainerMaxScale: 4000
+    billingContainerMaxScale: 4000
+    disableLocalAuth: true
+    enableBurstCapacity: false
+    fleetContainerMaxScale: 4000
+    locksContainerMaxScale: 4000
+    name: arohcpperk-rp-usw3test
+    private: false
+    resourceContainerMaxScale: 19000
+    zoneRedundantMode: Disabled
+  exitOnPanic: true
+  image:
+    digest: ""
+    registry: arohcpsvcdev.azurecr.io
+    repository: arohcpfrontend
+  k8s:
+    namespace: aro-hcp
+    replicas: 2
+    resources:
+      limits:
+        memory: unlimited
+      requests:
+        cpu: 100m
+        memory: 512Mi
+    serviceAccountName: frontend
+  logVerbosity: 0
+  managedIdentityName: frontend
+geneva:
+  actions:
+    allowedAcisExtensions: AzureRedHatHypershiftExtension,Azure Red Hat Hypershift
+    application:
+      applicationId: empty-sentinel
+      manage: true
+      name: arohcp-ga-dev
+      useSNI: false
+    certificate:
+      contentType: x-pkcs12
+      issuer: Self
+      manage: Enabled
+      name: genevaAction
+      san: genevaAction.hcp-global.osadev.cloud
+    endpointName: westus3
+    endpointUrl: ""
+    genevaActionsPrincipalId: ""
+    keyVault:
+      name: arohcpdev-geneva-kv
+      private: false
+      softDelete: true
+      tagKey: aroHCPPurpose
+      tagValue: geneva-actions
+    publish:
+      betaCertificate:
+        keyVault: empty-sentinel
+        name: empty-sentinel
+      betaPackageName: empty-sentinel
+      buildId: 0
+      packageName: empty-sentinel
+    serviceTag: GenevaActions
+    targetRegion: West US 3
+  logs:
+    adminCertName: geneva-logs-admin
+    adminCertSan: geneva-logs-admin.geneva.keyvault.aro-hcp-global.azure.com
+    adminCertificateDomain: geneva.keyvault.aro-hcp-global.azure.com
+    administrators:
+      alias:
+      - AME\WEINONGW
+      securityGroup: AME\TM-AzureRedHatOpenShift-Leads
+    certificateDomain: geneva.keyvault.aro-hcp.azure.com
+    certificateIssuer: Self
+    cluster:
+      accountName: placeholder
+      configVersion: "1"
+      namespace: ""
+      san: empty-sentinel
+      secretName: clusterlogs
+    contentType: x-pkcs12
+    environment: Test
+    manage: Disabled
+    rp:
+      accountName: placeholder
+      configVersion: "1"
+      namespace: ""
+      san: empty-sentinel
+      secretName: rplogs
+    typeName: ""
+  metrics:
+    cluster:
+      account: AzureRedHatOpenShiftCluster
+    rp:
+      account: AzureRedHatOpenShiftRP
+  principalId: ""
+  resourceContributor: ""
+genevaHealthFunction:
+  appServicePlanName: arohcp-perk-geneva-health-plan-usw3test
+  certificate:
+    commonName: ""
+    issuer: OneCertV2-PrivateCA
+    manage: true
+    name: geneva-health-publisher
+    sanDnsNames: []
+  deploy: false
+  functionAppName: arohcp-perk-geneva-health-usw3test
+  healthEnvironment: ""
+  image:
+    digest: ""
+    registry: empty-sentinel
+    repository: empty-sentinel
+  imageArtifact:
+    adoProject: ""
+    artifactName: ""
+    buildId: 0
+  managedIdentityName: arohcp-perk-geneva-health-mi-usw3test
+  monitoringAccount: ""
+  storageAccountName: arohcpperkgenhltusw3test
+global:
+  billing:
+    digest: placeholder
+    repository: billing
+    rg: placeholder
+    subscriptionKey: hcp-billng-perk
+  globalMSIFederatedCredential:
+    enabled: false
+    issuer: ""
+    subject: ""
+  globalMSIName: global-rollout-identity
+  groupQuota:
+    displayName: empty-sentinel
+    id: empty-sentinel
+  keyVault:
+    encryptionKeyName: secretSyncKey
+    name: arohcpdev-global
+    private: false
+    softDelete: true
+    tagKey: aroHCPPurpose
+    tagValue: global
+  managementGroup:
+    id: empty-sentinel
+  nsp:
+    accessMode: Learning
+    name: nsp-global
+  region: westus3
+  rg: global
+  safeDnsIntAppObjectId: ""
+  subscription:
+    displayName: Azure Red Hat OpenShift HCP - perk - Global
+    key: ARO Hosted Control Planes (EA Subscription 1)
+    providers:
+      Microsoft.Cdn:
+        poll: true
+      Microsoft.Compute:
+        features:
+        - name: EncryptionAtHost
+          poll: true
+        poll: true
+      Microsoft.ContainerService:
+        features:
+        - name: IstioNativeSidecarModePreview
+          poll: true
+        poll: true
+      Microsoft.Dashboard:
+        poll: true
+      Microsoft.Kusto:
+        poll: true
+      Microsoft.Network:
+        features:
+        - name: AllowBringYourOwnPublicIpAddress
+          poll: true
+        poll: true
+      Microsoft.Support:
+        poll: true
+hcpRecovery:
+  image:
+    digest: ""
+    registry: arohcpsvcdev.azurecr.io
+    repository: arohcprecovery
+  k8s:
+    namespace: hcp-recovery
+    replicas: 2
+    serviceAccountName: hcp-recovery
+hypershift:
+  additionalInstallArg: --enable-cpo-overrides --disable-capi-migration
+  image:
+    digest: sha256:57ad3a698d636ced0382c85cd21d08420d0811d1601591cd915e21dd7b899616
+    registry: quay.io
+    repository: redhat-services-prod/crt-redhat-acm-tenant/hypershift/hypershift-operator
+  limitClusterSizes: true
+  metricsSet:
+    performanceMetrics: false
+  namespace: hypershift
+  sharedIngressIPTag: ""
+  sharedIngressImage:
+    digest: sha256:5e22710fe440869655329ecc0ef57b4ae15f4ef96e74a8904b1e6fafc0d87678
+    registry: quay.io
+    repository: redhat-user-workloads/crt-redhat-acm-tenant/hypershift-shared-ingress-main
+imageRegistryPolicy:
+  extraAllowedRegistries: docker.io/grafana,docker.io/library/postgres,quay.io/redhat-user-workloads/crt-redhat-acm-tenant,quay.io/openshift-release-dev/ocp-release
+  validationActions: Deny
+imageSync:
+  environmentName: aro-hcp-image-sync
+  ocMirror:
+    enabled: true
+    image:
+      digest: sha256:c6a32d69a50d83f292a182cd56111a5e1fdcbc84ea5e9ecb5e16fa94f10a8a3f
+      registry: arohcpsvcdev.azurecr.io
+      repository: image-sync/oc-mirror
+    jobNamePrefix: ""
+    operatorVersionsToMirror: 4.20,4.21,4.22
+    pullSecretName: ocmirror-pull-secret
+  ondemandSync:
+    pullSecretName: component-sync-pull-secret
+  outboundServiceTags: ""
+infrastructureIdentities:
+  managementAksIdentityNames: ""
+  managementResourceGroups: ""
+  serviceAksIdentityName: ""
+  serviceResourceGroup: ""
+  useLeased: false
+keyVaultDNSSuffix: vault.azure.net
+kubeApplier:
+  cosmosContainerMaxScale: 19000
+  cosmosContainerName: Manifests-MC-1
+  image:
+    digest: ""
+    registry: arohcpsvcdev.azurecr.io
+    repository: kube-applier
+  k8s:
+    namespace: kube-applier
+    replicas: 2
+    resources:
+      limits:
+        memory: unlimited
+      requests:
+        cpu: 400m
+        memory: 224Mi
+    serviceAccountName: kube-applier
+  managedIdentityName: kube-applier
+  partitionKey: /providers/microsoft.redhatopenshift/stamps/1/managementclusters/default
+kubeEvents:
+  enabled: true
+  image:
+    digest: sha256:ef6e5f0e1c109f0e896a721116341baf72d6dd652c7667f231289c86a17304f3
+    registry: kubernetesshared.azurecr.io
+    repository: shared/kube-events
+  k8s:
+    namespace: monitoring
+    resources:
+      limits:
+        memory: unlimited
+      requests:
+        cpu: 300m
+        memory: 512Mi
+    serviceAccountName: ke-serviceaccount
+kusto:
+  adminGroups: ""
+  allAroHcpLogsDatabase: AllAroHcpLogs
+  autoScaleMax: 2
+  autoScaleMin: 1
+  costReporting:
+    identityName: kusto-cost-reporter
+  enableAutoScale: false
+  hostedControlPlaneLogsDatabase: HostedControlPlaneLogs
+  kustoName: kusto-pers-usw3test
+  location: westus3
+  manageInstance: true
+  monitoringEventsDatabase: MonitoringEvents
+  rg: hcp-kusto-pers-usw3test
+  serviceLogsDatabase: ServiceLogs
+  sku: Dev(No SLA)_Standard_E2a_v4
+  tier: Basic
+  viewerGroups: 64dc69e4-d083-49fc-9569-ebece1dd1408/6b6d3adf-8476-4727-9812-20ffdef2b85c
+  viewerIdentities: 64dc69e4-d083-49fc-9569-ebece1dd1408/5990dc26-1b73-4547-9bba-9a5bd64a0165
+kvCertAccessPrincipalId: ""
+kvCertAccessRoleId: ""
+kvCertOfficerPrincipalId: ""
+logs:
+  mdsd:
+    cert:
+      issuer: ""
+      name: ""
+      type: ""
+    msiName: logs-mdsd
+    namespace: arobit
+    serviceAccountName: arobit-forwarder
+    subscriptions: []
+maestro:
+  agent:
+    certCN: mgmt-1.maestro.usw3test.hcpsvc.osadev.cloud
+    certSAN: hcp-underlay-usw3test-mgmt-1.maestro.usw3test.hcpsvc.osadev.cloud
+    consumerName: hcp-underlay-usw3test-mgmt-1
+    k8s:
+      namespace: maestro
+      replicas: 1
+      serviceAccountName: maestro
+    loglevel: 2
+    managedIdentityName: maestro-consumer
+  certIssuer: Self
+  eventGrid:
+    maxClientSessionsPerAuthName: 6
+    name: arohcp-perk-maestro-usw3test
+    private: false
+  postgres:
+    backupRetentionDays: 7
+    containerizedDb:
+      image: docker.io/library/postgres:14.2
+      pvcCapacity: 512Mi
+    databaseName: maestro
+    deploy: false
+    enhancedMetricsEnabled: true
+    geoRedundantBackup: false
+    minTLSVersion: TLSV1.2
+    name: arohcp-perk-dbmaestro-usw3test
+    password: TheBlurstOfTimes
+    private: false
+    serverSku: Standard_D2s_v3
+    serverStorageSizeGB: 32
+    serverVersion: "15"
+    zoneRedundantMode: Auto
+  restrictIstioIngress: true
+  server:
+    certCN: server.maestro.usw3test.hcpsvc.osadev.cloud
+    certSAN: maestro-server-usw3test.maestro.usw3test.hcpsvc.osadev.cloud
+    k8s:
+      namespace: maestro
+      replicas: 2
+      resources:
+        limits:
+          memory: unlimited
+        requests:
+          cpu: 200m
+          memory: 512Mi
+      serviceAccountName: maestro
+    loglevel: 2
+    managedIdentityName: maestro-server
+    mqttClientName: maestro-server-usw3test
+maestroMqttEventHub:
+  enabled: false
+  kustoConsumerGroupName: MaestroMqttToKusto
+  kustoDataConnectionName: perk-westus3-maestro-mqtt
+  name: maestro-mqtt-connections
+mgmt:
+  aks:
+    clusterOutboundIPAddressIPTags: ""
+    etcd:
+      name: ah-perk-me-usw3test-1
+      private: true
+      softDelete: false
+      tagKey: aroHCPPurpose
+      tagValue: etcd-encryption
+    infraAgentPool:
+      maxCount: 3
+      minCount: 1
+      name: infra
+      osDiskSizeGB: 64
+      poolCount: 2
+      vmSize: Standard_D4s_v3
+      zoneRedundantMode: Auto
+      zones: ""
+    kubernetesVersion: "1.36"
+    name: perk-usw3test-mgmt-1
+    networkDataplane: azure
+    networkPolicy: azure
+    podSubnetPrefix: 10.128.64.0/18
+    subnetPrefix: 10.128.8.0/21
+    systemAgentPool:
+      maxCount: 4
+      minCount: 1
+      name: system
+      osDiskSizeGB: 32
+      vmSize: Standard_D4s_v3
+      zoneRedundantMode: Auto
+      zones: ""
+    tags: clusterType=mgmt-cluster
+    upgradeSettings:
+      maxSurge: 10%
+      maxUnavailable: "0"
+    userAgentPool:
+      maxCount: 6
+      minCount: 1
+      name: userswft
+      osDiskSizeGB: 100
+      poolCount: 3
+      secondaryNicCount: 1
+      vmSize: Standard_D4s_v3
+      zoneRedundantMode: Auto
+      zones: ""
+    vnetAddressPrefix: 10.128.0.0/14
+  applyKubeletFixes: false
+  azureCnsCpuLimits: false
+  defaultStorageClassSkuName: PremiumV2_LRS
+  hcpBackups:
+    storageAccount:
+      name: oadpperkusw3test1
+      public: false
+      zoneRedundantMode: Auto
+    storageAccountContainerName: backups
+  monitoringApiGroup: monitoring.coreos.com
+  nsp:
+    accessMode: Learning
+    name: nsp-usw3test-mgmt-1
+  prometheus:
+    admissionWebhook:
+      patch:
+        image:
+          registry: arohcpsvcdev.azurecr.io
+          repository: k8s-cache/ingress-nginx/kube-webhook-certgen
+          sha: 01038e7de14b78d702d2849c3aad72fd25903c4765af63cf16aa3398f5d5f2dd
+    kubeStateMetrics:
+      image:
+        digest: sha256:554296a67958bf42eaf025cb26165941dd4e9085ed6d0aec2b846edea187ac8f
+        registry: mcr.microsoft.com/oss/v2
+        repository: kubernetes/kube-state-metrics
+    namespace: prometheus
+    namespaceNetworkPolicyGroup: monitoring
+    prometheusConfigReloader:
+      image:
+        registry: mcr.microsoft.com/oss/v2
+        repository: prometheus/prometheus-config-reloader
+        sha: eb1f66fa0ada301e5ac21d8b8c58a0d0a2a9393c82b7ade1dfd79cfc3acfb6a8
+    prometheusOperator:
+      image:
+        registry: mcr.microsoft.com/oss/v2
+        repository: prometheus/prometheus-operator
+        sha: ccb3e424626d1e2df3b346cda8a7b8c2477de49d9983c5d34dd2d6b67d752685
+      version: ""
+    prometheusSpec:
+      image:
+        registry: mcr.microsoft.com/oss/v2
+        repository: prometheus/prometheus
+        sha: aca8f9e29375b139ef4929bf34c490c9dc7952c8f46b30ba8dfad4a5967793e9
+      replicas: 2
+      resources:
+        limits:
+          memory: NONE
+        requests:
+          cpu: NONE
+          memory: NONE
+      shards: 1
+    thanos:
+      image:
+        registry: arohcpsvcdev.azurecr.io
+        repository: thanos/thanos
+        sha: 0a546b98a8dd47735456ab389983675ee363d68127e334937a9fceeea10da5e7
+        tag: v0.41.0
+  rg: hcp-underlay-perk-usw3test-mgmt-1
+  scheduling:
+    role: infra
+  stampIdentifier: "1"
+  stamps:
+    count: 1
+  subscription:
+    certificateDomains:
+    - '*.hcp.osadev.cloud'
+    - '*.hcpsvc.osadev.cloud'
+    displayName: Azure Red Hat OpenShift HCP - West US 3 - MGMT - 1
+    key: ARO Hosted Control Planes (EA Subscription 1)
+    providers:
+      Microsoft.Compute:
+        features:
+        - name: EncryptionAtHost
+          poll: true
+        poll: true
+      Microsoft.ContainerInstance:
+        poll: true
+      Microsoft.ContainerService:
+        features:
+        - name: IstioNativeSidecarModePreview
+          poll: true
+        poll: true
+      Microsoft.Insights:
+        poll: true
+      Microsoft.Network:
+        features:
+        - name: AllowBringYourOwnPublicIpAddress
+          poll: true
+        poll: true
+      Microsoft.Quota:
+        poll: true
+      Microsoft.Storage:
+        poll: true
+    usePlannedQuota: true
+  swiftVnetIdentityResourceId: ""
+mgmtAgent:
+  image:
+    digest: ""
+    registry: arohcpsvcdev.azurecr.io
+    repository: mgmt-agent
+  k8s:
+    namespace: mgmt-agent
+    replicas: 2
+    resources:
+      requests:
+        cpu: 350m
+        memory: 768Mi
+    serviceAccountName: mgmt-agent
+  managedIdentityName: mgmt-agent
+  nodeHealth:
+    enabled: true
+mgmtKeyVault:
+  name: ah-perk-mg-usw3test-1
+  private: false
+  softDelete: false
+  tagKey: aroHCPPurpose
+  tagValue: mgmt
+miMockCertName: msiMockCert2
+miMockClientId: e8723db7-9b9e-46a4-9f7d-64d75c3534f0
+miMockClientIdSecretName: ""
+miMockPrincipalId: d6b62dfa-87f5-49b3-bbcb-4a687c4faa96
+miMockPrincipalIdSecretName: ""
+miMockTenantId: 64dc69e4-d083-49fc-9569-ebece1dd1408
+mise:
+  applicationId: ""
+  applicationName: arohcp-mise-perk
+  arm:
+    applicationId: e2c2ff5c-e5b4-4e79-8c3e-1da8c48461e7
+    audienceFQDN: management.azure.com
+    authorityFQDN: login.microsoftonline.com
+    policyLabel: ARM Policy
+    tenantId: 33e01921-4d64-4f8c-a055-5bdaffd5e33d
+  audit:
+    connectSocket: false
+  deploy: false
+  genevaActions:
+    audienceFQDN: management.azure.com
+    authorityFQDN: sts.windows.net
+    policyLabel: Geneva Actions
+  imageV2:
+    digest: ""
+    registry: empty-sentinel
+    repository: mise-1p-container-image
+  manageEntraApp: true
+  sessiongate:
+    audience: 6dae42f8-4368-4678-94ff-3960e28e3630
+    authorityFQDN: sts.windows.net
+    policyLabel: Session Gate
+monitoring:
+  adxIntegrationEnabled: false
+  adxIntegrationGeographies: ""
+  adxIntegrationScenario: ""
+  adxIntegrationTargetResourceId: ""
+  adxKustoAccessEnabled: false
+  alertRuleOwningTeamTag: ""
+  alertSeverityCeiling: 0
+  alertsEnabled: true
+  amwScaling:
+    pollInterval: 30s
+  crossTenantSecurityGroup: ""
+  eventHubAlerting:
+    enabled: true
+  grafanaMajorVersion: "12"
+  grafanaName: arohcp-dev
+  grafanaPublicNetworkAccess: Enabled
+  grafanaRoles: 6b6d3adf-8476-4727-9812-20ffdef2b85c/Group/Admin
+  grafanaSku: Standard
+  grafanaZoneRedundantMode: Disabled
+  hcpWorkspaceName: hcps-usw3test
+  icm:
+    connectionId: ""
+    connectionName: ""
+    dev:
+      actionGroupName: ""
+      actionGroupShortName: ""
+      automitigationEnabled: ""
+      enabled: true
+      routingId: ""
+    environment: ""
+    manageConnection: false
+    msft:
+      actionGroupName: ""
+      actionGroupShortName: ""
+      automitigationEnabled: ""
+      enabled: true
+      routingId: ""
+    rp:
+      actionGroupName: ""
+      actionGroupShortName: ""
+      automitigationEnabled: ""
+      enabled: true
+      routingId: ""
+    sl:
+      actionGroupName: ""
+      actionGroupShortName: ""
+      automitigationEnabled: ""
+      enabled: true
+      routingId: ""
+    sre:
+      actionGroupName: ""
+      actionGroupShortName: ""
+      automitigationEnabled: ""
+      enabled: true
+      routingId: ""
+  svcWorkspaceName: services-usw3test
+msiCredentialsRefresher:
+  certificate:
+    commonName: ""
+    issuer: OneCertV2-PrivateCA
+    manage: false
+    name: msi-refresher
+    sanDnsNames: []
+  earlyRefreshFrequency: "0"
+  firstPartyAppClientId: ""
+  image:
+    digest: ""
+    registry: empty-sentinel
+    repository: empty-sentinel
+  imageArtifact:
+    adoProject: ""
+    artifactName: ""
+    buildId: 0
+  k8s:
+    namespace: msi-credential-refresher
+    serviceAccountName: msi-credential-refresher
+  managedIdentityName: msi-credential-refresher
+msiKeyVault:
+  name: ah-perk-mi-usw3test-1
+  private: false
+  softDelete: false
+  tagKey: aroHCPPurpose
+  tagValue: msi
+msiRp:
+  dataPlaneAudienceResource: https://dummy.org
+oidc:
+  frontdoor:
+    keyVault:
+      name: ah-perk-afd
+      private: false
+      softDelete: true
+      tagKey: aroHCPPurpose
+      tagValue: afd
+    manage: false
+    msiName: arohcp-afd
+    name: arohcpdev
+    sku: Premium_AzureFrontDoor
+    subdomain: oic
+    useManagedCertificates: true
+  storageAccount:
+    name: arohcpperkoidcusw3test
+    privateLinkLocation: westus3
+    public: true
+    zoneRedundantMode: Auto
+quotaizer:
+  dryRun: false
+  image:
+    digest: ""
+    registry: empty-sentinel
+    repository: empty-sentinel
+  imageArtifact:
+    adoProject: empty-sentinel
+    artifactName: empty-sentinel
+    buildId: 0
+  managedIdentityName: aro-quotaizer
+  quotaGroup:
+    displayName: HCP - perk westus3
+    id: aro-perk-westus3
+region: westus3
+regionRG: hcp-underlay-perk-usw3test
+secretSyncController:
+  image:
+    digest: sha256:b98f9f1c3c603f0e3ee70cd3d70746d8265b8d425df5b71f23c4b0dcb3eb979c
+    registry: registry.k8s.io
+    repository: secrets-store-sync/controller
+  k8s:
+    namespace: secret-sync-controller
+    resources:
+      limits:
+        memory: unlimited
+      requests:
+        cpu: 50m
+        memory: 100Mi
+    serviceAccountName: secrets-store-sync-controller-manager
+  providerImage:
+    digest: sha256:2c603bd54c7046bf9ee4c6562873c5b481f8b82cd8c0031a6f78f3519d54691c
+    registry: mcr.microsoft.com
+    repository: oss/v2/azure/secrets-store/provider-azure
+serviceKeyVault:
+  assignNSP: false
+  name: aro-hcp-dev-svc-kv
+  private: false
+  region: westus3
+  rg: global
+  softDelete: true
+  subscription:
+    displayName: ARO Hosted Control Planes (EA Subscription 1)
+    key: ARO Hosted Control Planes (EA Subscription 1)
+  tagKey: aroHCPPurpose
+  tagValue: service
+serviceTreeId: 00000000-0000-0000-0000-000000000000
+sessiongate:
+  cert:
+    contentType: x-pkcs12
+    issuer: Self
+    name: sessiongate-cert-perk-usw3test
+    san: sessiongate.usw3test.hcpsvc.osadev.cloud
+  image:
+    digest: ""
+    registry: arohcpsvcdev.azurecr.io
+    repository: arohcpsessiongate
+  k8s:
+    namespace: sessiongate
+    replicas: 2
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+    serviceAccountName: sessiongate
+  managedIdentityName: sessiongate
+svc:
+  aks:
+    additionalIngressRules: ""
+    clusterOutboundIPAddressIPTags: ""
+    etcd:
+      name: ah-perk-se-usw3test-1
+      private: true
+      softDelete: false
+      tagKey: aroHCPPurpose
+      tagValue: etcd-encryption
+    infraAgentPool:
+      maxCount: 3
+      minCount: 1
+      name: infra
+      osDiskSizeGB: 32
+      poolCount: 1
+      vmSize: Standard_D2s_v3
+      zoneRedundantMode: Auto
+      zones: ""
+    kubernetesVersion: "1.36"
+    name: perk-usw3test-svc
+    networkDataplane: cilium
+    networkPolicy: cilium
+    podSubnetPrefix: 10.128.64.0/18
+    subnetPrefix: 10.128.8.0/21
+    systemAgentPool:
+      maxCount: 5
+      minCount: 3
+      name: system
+      osDiskSizeGB: 64
+      vmSize: Standard_D4ds_v5
+      zoneRedundantMode: Auto
+      zones: ""
+    systemPoolOnly: true
+    tags: clusterType=svc-cluster
+    upgradeSettings:
+      maxSurge: 10%
+      maxUnavailable: "0"
+    userAgentPool:
+      maxCount: 3
+      minCount: 1
+      name: u64d8dsv5
+      osDiskSizeGB: 64
+      poolCount: 3
+      vmSize: Standard_D8ds_v5
+      zoneRedundantMode: Auto
+      zones: ""
+    vnetAddressPrefix: 10.128.0.0/14
+  istio:
+    ingressGatewayIPAddressIPTags: ""
+    ingressGatewayIPAddressName: aro-hcp-istio-ingress
+    tag: prod-stable
+    versions: asm-1-30
+  monitoringApiGroup: monitoring.coreos.com
+  nsp:
+    accessMode: Learning
+    name: nsp-usw3test-svc
+  opsIngress:
+    gateway:
+      ipAddressName: aro-hcp-ops-ingress
+      ipAddressTags: ""
+  prometheus:
+    admissionWebhook:
+      patch:
+        image:
+          registry: arohcpsvcdev.azurecr.io
+          repository: k8s-cache/ingress-nginx/kube-webhook-certgen
+          sha: 01038e7de14b78d702d2849c3aad72fd25903c4765af63cf16aa3398f5d5f2dd
+    kubeStateMetrics:
+      image:
+        digest: sha256:554296a67958bf42eaf025cb26165941dd4e9085ed6d0aec2b846edea187ac8f
+        registry: mcr.microsoft.com/oss/v2
+        repository: kubernetes/kube-state-metrics
+    namespace: prometheus
+    namespaceNetworkPolicyGroup: ""
+    prometheusConfigReloader:
+      image:
+        registry: mcr.microsoft.com/oss/v2
+        repository: prometheus/prometheus-config-reloader
+        sha: eb1f66fa0ada301e5ac21d8b8c58a0d0a2a9393c82b7ade1dfd79cfc3acfb6a8
+    prometheusOperator:
+      image:
+        registry: mcr.microsoft.com/oss/v2
+        repository: prometheus/prometheus-operator
+        sha: ccb3e424626d1e2df3b346cda8a7b8c2477de49d9983c5d34dd2d6b67d752685
+      version: ""
+    prometheusSpec:
+      image:
+        registry: mcr.microsoft.com/oss/v2
+        repository: prometheus/prometheus
+        sha: aca8f9e29375b139ef4929bf34c490c9dc7952c8f46b30ba8dfad4a5967793e9
+      replicas: 2
+      resources:
+        limits:
+          memory: NONE
+        requests:
+          cpu: NONE
+          memory: NONE
+      shards: 1
+      version: ""
+    thanos:
+      image:
+        registry: arohcpsvcdev.azurecr.io
+        repository: thanos/thanos
+        sha: 0a546b98a8dd47735456ab389983675ee363d68127e334937a9fceeea10da5e7
+        tag: v0.41.0
+  rg: hcp-underlay-perk-usw3test-svc
+  subscription:
+    certificateDomains:
+    - '*.hcpsvc.osadev.cloud'
+    displayName: Azure Red Hat OpenShift HCP - West US 3 - SVC
+    key: ARO Hosted Control Planes (EA Subscription 1)
+    providers:
+      Microsoft.Compute:
+        features:
+        - name: EncryptionAtHost
+          poll: true
+        poll: true
+      Microsoft.ContainerService:
+        features:
+        - name: IstioNativeSidecarModePreview
+          poll: true
+        - name: ManagedGatewayAPIPreview
+          poll: true
+        - name: IdentityBindingPreview
+          poll: true
+        poll: true
+      Microsoft.Dashboard:
+        poll: true
+      Microsoft.DbForPostgreSQL:
+        poll: true
+      Microsoft.Insights:
+        poll: true
+      Microsoft.Kusto:
+        poll: true
+      Microsoft.Network:
+        features:
+        - name: AllowBringYourOwnPublicIpAddress
+          poll: true
+        poll: true
+      Microsoft.Quota:
+        poll: true
+    usePlannedQuota: true
+swiftRecorder:
+  captureMode: slow
+  enabled: true
+  image:
+    digest: ""
+    registry: arohcpsvcdev.azurecr.io
+    repository: swift-recorder
+  k8s:
+    namespace: swift-recorder
+    resources:
+      limits:
+        memory: 256Mi
+      requests:
+        cpu: 20m
+        memory: 64Mi
+    serviceAccountName: swift-recorder
+tenantId: 64dc69e4-d083-49fc-9569-ebece1dd1408
+toolbox:
+  image:
+    digest: ""
+    registry: arohcpsvcdev.azurecr.io
+    repository: toolbox
+velero:
+  azurePlugin:
+    digest: sha256:468fde681c7ec82a0b103d647713dd82ea89137adc717c4421b1aab03ea1c3ae
+    registry: registry.stage.redhat.io
+    repository: oadp/oadp-velero-plugin-for-microsoft-azure-rhel9
+  enableInstantAccess: true
+  hypershiftPlugin:
+    digest: sha256:82c2af758d33b41494f969d09e9efaa52dd84b1d8bc96f79d3e3a3132767546c
+    registry: registry.stage.redhat.io
+    repository: oadp/oadp-hypershift-velero-plugin-rhel9
+  server:
+    digest: sha256:9bd2202f65a6bd275192a1d7e6bc7bf312b6cd7f657931bba3e178b09e5472be
+    registry: registry.stage.redhat.io
+    repository: oadp/oadp-velero-rhel9

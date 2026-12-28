@@ -1,0 +1,20 @@
+$schema: pipeline.schema.v1
+rolloutName: Personal Kusto Cluster
+serviceGroup: Microsoft.Azure.ARO.HCP.PersonalKusto
+resourceGroups:
+- name: kusto
+  resourceGroup: '{{ .kusto.rg }}'
+  subscription: '{{ .global.subscription.key }}'
+  steps:
+  - name: cluster
+    action: ARM
+    template: templates/kusto.bicep
+    parameters: configurations/kusto-personal.tmpl.bicepparam
+    deploymentLevel: ResourceGroup
+    automatedRetry:
+      errorContainsAny:
+      - "InternalServerError"
+      - "Internal server error"
+      - "500 Internal Server Error"
+      maximumRetryCount: 3
+      durationBetweenRetries: 1m

@@ -15,7 +15,7 @@ set -o pipefail
 
 repo=${BASELINE_REPO:-}
 
-if [[ "${DEPLOY_ENV:-}" == "pers" ]]
+if [[ "${DEPLOY_ENV:-}" == "pers" || "${DEPLOY_ENV:-}" == "perk" ]]
 then
     repo="test-${USER}-${repo}"
 fi
