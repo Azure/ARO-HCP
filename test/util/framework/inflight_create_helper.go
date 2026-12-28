@@ -180,17 +180,21 @@ func isDeploymentActiveError(err error) bool {
 // Add to this list only codes that mean "this name is already taken by work
 // that is in flight", never codes that can also mean a genuine, permanent
 // failure, because a match here causes the deployment to be sent again.
+// VaultAlreadyExists deliberately is not in this list. It looked like a member:
+// vault names are globally unique, so a twin holding the name would report
+// exactly that. ARM telemetry for ARO-30683, "[CIHealth][PROD/DEV] E2E
+// customer-infra deployment fails: Key Vault name already in use
+// (VaultAlreadyExists)", ruled that out. The failing runs show one deployment
+// PUT, one vault PUT and no SDK retry at all, so there was never a twin. The
+// race is inside the Key Vault RP, against Azure DNS, and resubmitting the same
+// template asks for the same refused name again. It is handled by redeploying
+// under a fresh name instead; see shouldRetryWithFreshKeyVaultName.
 var deploymentSelfCollisionCodes = map[string]struct{}{
 	// ARM rejects a nested deployment whose name is still running. This is how
 	// the race surfaced in AROSLSRE-1569, "e2e managed-identities deploy fails
 	// with DeploymentActive: ARM 503 client-retry re-submits an already-applied
 	// PUT".
 	"deploymentactive": {},
-	// Key Vault reserves vault names globally, so the copy that loses the race
-	// is told the name is in use even though its own twin holds it. This is
-	// ARO-30683, "[CIHealth][PROD/DEV] E2E customer-infra deployment fails: Key
-	// Vault name already in use (VaultAlreadyExists)".
-	"vaultalreadyexists": {},
 }
 
 // maxDeploymentErrorDepth bounds how deep collectErrorCodes walks, so a
@@ -236,26 +240,34 @@ func collectErrorCodes(node any, depth int, out map[string]struct{}) {
 // this is not a rejection of the PUT: the PUT was accepted and the failure
 // arrives later, from polling, as DeploymentFailed carrying a nested conflict.
 func isDeploymentSelfCollisionError(err error) bool {
-	var respErr *azcore.ResponseError
-	if !errors.As(err, &respErr) || respErr.RawResponse == nil {
-		return false
-	}
-	body, bodyErr := runtime.Payload(respErr.RawResponse)
-	if bodyErr != nil || len(body) == 0 {
-		return false
-	}
-	var document any
-	if json.Unmarshal(body, &document) != nil {
-		return false
-	}
-	codes := map[string]struct{}{}
-	collectErrorCodes(document, 0, codes)
-	for code := range codes {
+	for code := range deploymentErrorCodes(err) {
 		if _, ok := deploymentSelfCollisionCodes[code]; ok {
 			return true
 		}
 	}
 	return false
+}
+
+// deploymentErrorCodes returns every error code, lowercased, in the ARM error
+// document carried by err, or nil if err carries no readable document.
+// runtime.Payload caches the body on the response, so reading it here does not
+// stop anything else from reading it too.
+func deploymentErrorCodes(err error) map[string]struct{} {
+	var respErr *azcore.ResponseError
+	if !errors.As(err, &respErr) || respErr.RawResponse == nil {
+		return nil
+	}
+	body, bodyErr := runtime.Payload(respErr.RawResponse)
+	if bodyErr != nil || len(body) == 0 {
+		return nil
+	}
+	var document any
+	if json.Unmarshal(body, &document) != nil {
+		return nil
+	}
+	codes := map[string]struct{}{}
+	collectErrorCodes(document, 0, codes)
+	return codes
 }
 
 // waitForActiveDeployment waits for the deployment that an Azure SDK retry

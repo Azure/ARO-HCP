@@ -16,6 +16,9 @@ param customerEtcdEncryptionKeyName string = 'etcd-data-kms-encryption-key'
 @description('Cluster name used to ensure unique resource names within the resource group')
 param clusterName string = ''
 
+@description('Extra salt mixed into the generated customer Key Vault name. Leave empty for the default name. The e2e framework re-deploys with a fresh value when Azure reports the generated name as unavailable, so the retry asks for a different name instead of the one that was refused. See ARO-30683.')
+param keyVaultNameSalt string = ''
+
 @description('If set to true, creates a private KeyVault with publicNetworkAccess disabled')
 param privateKeyVault bool = false
 
@@ -35,7 +38,7 @@ param keyVaultSoftDeleteRetentionInDays int = 7
 // Variables
 //
 
-var randomSuffix = toLower(uniqueString(resourceGroup().id, clusterName))
+var randomSuffix = toLower(uniqueString(resourceGroup().id, clusterName, keyVaultNameSalt))
 
 // The Key Vault Name is defined here in a variable instead of using a
 // parameter because of strict Azure requirements for KeyVault names

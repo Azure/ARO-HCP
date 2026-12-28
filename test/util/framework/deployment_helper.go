@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/onsi/ginkgo/v2"
+
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
@@ -215,16 +217,44 @@ func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 		return nil, fmt.Errorf("failed to unmarshal Bicep template JSON: %w", err)
 	}
 
-	deploymentProperties := armresources.Deployment{
-		Location: to.Ptr(cfg.location),
-		Properties: &armresources.DeploymentProperties{
-			DebugSetting: &armresources.DebugSetting{DetailLevel: to.Ptr(cfg.debugDetailLevel)},
-			Template:     bicepTemplateMap,
-			Parameters:   bicepParameters,
-			Mode:         to.Ptr(armresources.DeploymentModeIncremental),
-		},
-	}
+	// Retry under a different Key Vault name when Azure refuses the generated
+	// one. Deploying the same template again would ask for the same name, which
+	// is why this is a loop over the whole deployment rather than a resubmit.
+	for keyVaultNameRetries := 0; ; keyVaultNameRetries++ {
+		deploymentProperties := armresources.Deployment{
+			Location: to.Ptr(cfg.location),
+			Properties: &armresources.DeploymentProperties{
+				DebugSetting: &armresources.DebugSetting{DetailLevel: to.Ptr(cfg.debugDetailLevel)},
+				Template:     bicepTemplateMap,
+				Parameters:   bicepParameters,
+				Mode:         to.Ptr(armresources.DeploymentModeIncremental),
+			},
+		}
 
+		deployment, err := deployBicepTemplate(ctx, deploymentsClient, cfg, deploymentProperties)
+		if err == nil {
+			return deployment, nil
+		}
+		if !shouldRetryWithFreshKeyVaultName(err, bicepTemplateMap, keyVaultNameRetries) {
+			return nil, err
+		}
+
+		salt := freshKeyVaultNameSalt()
+		bicepParameters[keyVaultNameSaltParameter] = map[string]interface{}{"value": salt}
+		ginkgo.GinkgoLogr.Info("Azure refused the Key Vault name this deployment generated, so it is being deployed again under a different name",
+			"deployment", cfg.deploymentName, "resourceGroup", cfg.resourceGroup,
+			"keyVaultNameSalt", salt, "retry", keyVaultNameRetries+1, "error", err.Error())
+	}
+}
+
+// deployBicepTemplate submits one deployment at the configured scope and waits
+// for it to finish.
+func deployBicepTemplate(
+	ctx context.Context,
+	deploymentsClient *armresources.DeploymentsClient,
+	cfg *bicepDeploymentConfig,
+	deploymentProperties armresources.Deployment,
+) (*armresources.DeploymentExtended, error) {
 	switch cfg.scope {
 	case BicepDeploymentScopeResourceGroup:
 		resp, phase, err := deployWithResubmit(ctx, fmt.Sprintf("%q in resourcegroup=%q", cfg.deploymentName, cfg.resourceGroup), deploymentResubmitBackoff,

@@ -298,8 +298,15 @@ func deploymentFailedError(t *testing.T, providerCode, providerMessage string) e
 
 func TestDeployWithResubmit(t *testing.T) {
 	deploymentActive := conflictError("DeploymentActive")
-	// ARO-30683: the re-sent PUT is accepted, both copies run, and the loser is
-	// told the globally unique vault name its own twin just took.
+	// AROSLSRE-1569: the re-sent PUT is accepted, both copies run, and the
+	// loser's nested deployment is rejected because its twin is still running
+	// under the same name. Unlike a rejected submit this only surfaces later,
+	// from polling, inside a DeploymentFailed envelope.
+	nestedDeploymentActive := deploymentFailedError(t, "DeploymentActive",
+		"Unable to edit or replace deployment 'mi-abc': previous deployment from '1/1/2026 0:00:00 AM' is still active.")
+	// A vault name Azure refused. This is not a self-collision, so it is
+	// returned rather than resubmitted; CreateBicepTemplateAndWait retries it
+	// under a different name. See ARO-30683.
 	vaultAlreadyExists := deploymentFailedError(t, "VaultAlreadyExists",
 		"The vault name 'cust-kv-wj6q6yhws5nsg' is already in use. Vault names are globally unique so it is possible that the name is already taken.")
 	// A deployment that failed for a reason of its own, not a collision.
@@ -356,8 +363,8 @@ func TestDeployWithResubmit(t *testing.T) {
 			wantPhase:   deploymentPhaseSubmit,
 		},
 		{
-			name:        "resubmits when the accepted deployment lost a vault name race with its own twin",
-			results:     []putResult{{attempts: 2, outcomeUnknown: true, waitErr: vaultAlreadyExists}, {attempts: 1}},
+			name:        "resubmits when the accepted deployment collided with a nested deployment of its own twin",
+			results:     []putResult{{attempts: 2, outcomeUnknown: true, waitErr: nestedDeploymentActive}, {attempts: 1}},
 			wantSubmits: 2,
 			wantSuccess: true,
 		},
@@ -365,11 +372,11 @@ func TestDeployWithResubmit(t *testing.T) {
 			// The realistic sequence: only the original PUT is re-sent by the
 			// SDK. Each resubmission is a single clean attempt, so the
 			// duplicate must stay latched or the loop stops after one try.
-			name: "keeps resubmitting while the duplicate still holds the vault name",
+			name: "keeps resubmitting while the duplicate is still deploying",
 			results: []putResult{
-				{attempts: 2, outcomeUnknown: true, waitErr: vaultAlreadyExists},
-				{attempts: 1, waitErr: vaultAlreadyExists},
-				{attempts: 1, waitErr: vaultAlreadyExists},
+				{attempts: 2, outcomeUnknown: true, waitErr: nestedDeploymentActive},
+				{attempts: 1, waitErr: nestedDeploymentActive},
+				{attempts: 1, waitErr: nestedDeploymentActive},
 				{attempts: 1},
 			},
 			wantSubmits: 4,
@@ -377,10 +384,10 @@ func TestDeployWithResubmit(t *testing.T) {
 		},
 		{
 			// Same latching, but for a resubmission the still-running
-			// duplicate rejects outright rather than losing a name race.
+			// duplicate rejects the PUT outright rather than failing later.
 			name: "keeps resubmitting while the duplicate is still running",
 			results: []putResult{
-				{attempts: 2, outcomeUnknown: true, waitErr: vaultAlreadyExists},
+				{attempts: 2, outcomeUnknown: true, waitErr: nestedDeploymentActive},
 				{attempts: 1, err: deploymentActive},
 				{attempts: 1},
 			},
@@ -388,15 +395,25 @@ func TestDeployWithResubmit(t *testing.T) {
 			wantSuccess: true,
 		},
 		{
-			name:        "gives up after the maximum number of resubmissions on a repeated vault name race",
-			results:     []putResult{{attempts: 2, outcomeUnknown: true, waitErr: vaultAlreadyExists}, {attempts: 1, waitErr: vaultAlreadyExists}},
+			name:        "gives up after the maximum number of resubmissions on a repeated collision",
+			results:     []putResult{{attempts: 2, outcomeUnknown: true, waitErr: nestedDeploymentActive}, {attempts: 1, waitErr: nestedDeploymentActive}},
 			wantSubmits: maxDeploymentResubmissions + 1,
 			wantErrText: fmt.Sprintf("after %d resubmissions", maxDeploymentResubmissions),
 			wantPhase:   deploymentPhaseWait,
 		},
 		{
-			name:        "returns a vault name conflict the SDK never retried into, without resubmitting",
-			results:     []putResult{{attempts: 1, waitErr: vaultAlreadyExists}},
+			name:        "returns a nested collision the SDK never retried into, without resubmitting",
+			results:     []putResult{{attempts: 1, waitErr: nestedDeploymentActive}},
+			wantSubmits: 1,
+			wantErrText: "DeploymentActive",
+			wantPhase:   deploymentPhaseWait,
+		},
+		{
+			// ARO-30683. Resubmitting would re-request the refused name, so
+			// this is returned even though the SDK did re-send the PUT; the
+			// caller retries it under a different name instead.
+			name:        "returns a refused vault name without resubmitting",
+			results:     []putResult{{attempts: 2, outcomeUnknown: true, waitErr: vaultAlreadyExists}},
 			wantSubmits: 1,
 			wantErrText: "VaultAlreadyExists",
 			wantPhase:   deploymentPhaseWait,
@@ -469,9 +486,13 @@ func TestIsDeploymentSelfCollisionError(t *testing.T) {
 		want bool
 	}{
 		{
-			name: "vault name taken by the deployment's own twin",
+			// ARO-30683 looked like a self-collision and is not one: ARM
+			// telemetry shows a single PUT and no SDK retry. Resubmitting the
+			// same template would only ask for the same refused name, so this
+			// is left to the fresh-name retry instead.
+			name: "vault name refused by Azure",
 			err:  deploymentFailedError(t, "VaultAlreadyExists", "the vault name 'cust-kv-x' is already in use"),
-			want: true,
+			want: false,
 		},
 		{
 			name: "nested deployment still active",
@@ -496,5 +517,65 @@ func TestIsDeploymentSelfCollisionError(t *testing.T) {
 				t.Errorf("isDeploymentSelfCollisionError() = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// nestedDeploymentError builds an ARM error document nested `levels` deep, the
+// way a template whose modules deploy further modules reports a failure: each
+// level wraps the next as a JSON string inside details[].message. The innermost
+// level carries code.
+func nestedDeploymentError(t *testing.T, levels int, code string) error {
+	t.Helper()
+	document := map[string]any{
+		"error": map[string]any{"code": code, "message": "the innermost failure"},
+	}
+	for range levels {
+		embedded, err := json.Marshal(document)
+		if err != nil {
+			t.Fatalf("failed building the nested error document: %v", err)
+		}
+		document = map[string]any{
+			"error": map[string]any{
+				"code":    "DeploymentFailed",
+				"message": "At least one resource deployment operation failed.",
+				"details": []any{map[string]any{"code": "Conflict", "message": string(embedded)}},
+			},
+		}
+	}
+	body, err := json.Marshal(document)
+	if err != nil {
+		t.Fatalf("failed building the nested error body: %v", err)
+	}
+	return &azcore.ResponseError{
+		StatusCode: http.StatusOK,
+		ErrorCode:  "DeploymentFailed",
+		RawResponse: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
+			Body:       io.NopCloser(bytes.NewReader(body)),
+		},
+	}
+}
+
+// TestCollectErrorCodesWalksNestedDeployments pins maxDeploymentErrorDepth deep
+// enough for the templates we actually deploy. managed-identities deploys
+// nested modules, so the code that explains a failure sits several
+// message-embedded documents down; at the original limit of 8 it was missed
+// entirely and the deployment looked like an ordinary failure.
+func TestCollectErrorCodesWalksNestedDeployments(t *testing.T) {
+	// Each level costs several steps of depth: error, details, the element,
+	// then the document parsed out of its message.
+	const reachableLevels = 4
+	const unreachableLevels = 40
+
+	if !isDeploymentSelfCollisionError(nestedDeploymentError(t, reachableLevels, "DeploymentActive")) {
+		t.Errorf("a collision nested %d deployments deep was missed; maxDeploymentErrorDepth (%d) is too small for the templates we deploy",
+			reachableLevels, maxDeploymentErrorDepth)
+	}
+
+	// The bound still has to bite, or a self-referential document could spin.
+	if isDeploymentSelfCollisionError(nestedDeploymentError(t, unreachableLevels, "DeploymentActive")) {
+		t.Errorf("a document nested %d deployments deep was walked past maxDeploymentErrorDepth (%d)",
+			unreachableLevels, maxDeploymentErrorDepth)
 	}
 }
