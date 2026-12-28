@@ -249,7 +249,7 @@ defaults:
     image:
       registry: kubernetesshared.azurecr.io
       repository: shared/kube-events
-      digest: sha256:144f18eb472f03b2e9f7117ae975db23e0b7cf2b5ada03a77dc5876f47e6e595 # 20261220.1 (2026-12-20 03:27)
+      digest: sha256:ef6e5f0e1c109f0e896a721116341baf72d6dd652c7667f231289c86a17304f3 # 20261227.1 (2026-12-27 03:27)
     k8s:
       namespace: monitoring
       serviceAccountName: ke-serviceaccount
