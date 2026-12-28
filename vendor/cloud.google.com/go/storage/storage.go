@@ -76,6 +76,9 @@ var (
 	errMethodNotSupported = errors.New("storage: method is not currently supported")
 	// errSignedURLMethodNotValid indicates that given HTTP method is not valid.
 	errSignedURLMethodNotValid = fmt.Errorf("storage: HTTP method should be one of %v", reflect.ValueOf(signedURLMethods).MapKeys())
+	// errChecksumMismatch is wrapped by the errors returned when a checksum
+	// computed by the client does not match the expected value.
+	errChecksumMismatch = errors.New("storage: checksum mismatch")
 )
 
 var userAgent = fmt.Sprintf("gcloud-golang-storage/%s", internal.Version)
@@ -118,6 +121,10 @@ type Client struct {
 	scheme string
 	// xmlHost is the default host used for XML requests.
 	xmlHost string
+	// universeDomain is the resolved universe domain configured for this client.
+	universeDomain string
+	// customHTTPClient reports whether the caller supplied option.WithHTTPClient.
+	customHTTPClient bool
 	// May be nil.
 	creds *auth.Credentials
 	retry *retryConfig
@@ -127,6 +134,12 @@ type Client struct {
 
 	// Option to use gRRPC appendable upload API was set.
 	grpcAppendableUploads bool
+
+	bucketMetadataCache *bucketMetadataCache
+
+	// rpcSystem is the OTel rpc.system.name span attribute for this client's
+	// transport (rpcSystemHTTP or rpcSystemGRPC).
+	rpcSystem attribute.KeyValue
 }
 
 // credsJSON returns the raw JSON of the Client's creds and true, or an empty slice
@@ -149,6 +162,12 @@ func (c Client) credsJSON() ([]byte, bool) {
 // package. You may also use options defined in this package, such as [WithJSONReads].
 func NewClient(ctx context.Context, opts ...option.ClientOption) (*Client, error) {
 	var creds *auth.Credentials
+	ur, err := internaloption.NewUnsafeResolver(opts...)
+	if err != nil {
+		return nil, fmt.Errorf("storage: %w", err)
+	}
+	universeDomain := ur.ResolvedUniverseDomain()
+	customHTTPClient := ur.ResolvedHTTPClientIsCustom()
 
 	// In general, it is recommended to use raw.NewService instead of htransport.NewClient
 	// since raw.NewService configures the correct default endpoints when initializing the
@@ -163,16 +182,20 @@ func NewClient(ctx context.Context, opts ...option.ClientOption) (*Client, error
 
 		opts = append(opts, internaloption.WithDefaultEndpointTemplate("https://storage.UNIVERSE_DOMAIN/storage/v1/"),
 			internaloption.WithDefaultMTLSEndpoint("https://storage.mtls.googleapis.com/storage/v1/"),
-			internaloption.WithDefaultUniverseDomain("googleapis.com"),
+			internaloption.WithDefaultUniverseDomain(defaultUniverseDomain),
 			internaloption.EnableNewAuthLibrary(),
 		)
 
 		// Don't error out here. The user may have passed in their own HTTP
 		// client which does not auth with ADC or other common conventions.
-		c, err := internaloption.AuthCreds(ctx, opts)
-		if err == nil {
-			creds = c
-			opts = append(opts, option.WithAuthCredentials(creds))
+		if res, rErr := internaloption.NewUnsafeResolver(opts...); rErr == nil && !res.ResolvedWithAPIKeyIsCustom() {
+			if c, err := internaloption.AuthCreds(ctx, opts); err == nil && c != nil {
+				// Clone so that credential wrapping in newHTTPStorageClient never
+				// mutates caller-owned credentials passed via WithAuthCredentials.
+				clone := *c
+				creds = &clone
+				opts = append(opts, option.WithAuthCredentials(creds))
+			}
 		}
 	} else {
 		var hostURL *url.URL
@@ -207,7 +230,10 @@ func NewClient(ctx context.Context, opts ...option.ClientOption) (*Client, error
 		return nil, fmt.Errorf("dialing: %w", err)
 	}
 	// RawService should be created with the chosen endpoint to take account of user override.
-	// Preserve other user-supplied options as well.
+	// Preserve other user-supplied options as well. Capture pre-transport options
+	// before appending internal WithHTTPClient(hc) so monitoringClientOptions only
+	// disables Cloud Monitoring export when the caller supplied WithHTTPClient.
+	monitoringSourceOpts := opts[:len(opts):len(opts)]
 	opts = append(opts, option.WithEndpoint(ep), option.WithHTTPClient(hc))
 	rawService, err := raw.NewService(ctx, opts...)
 	if err != nil {
@@ -219,19 +245,35 @@ func NewClient(ctx context.Context, opts ...option.ClientOption) (*Client, error
 		return nil, fmt.Errorf("supplied endpoint %q is not valid: %w", ep, err)
 	}
 
-	tc, err := newHTTPStorageClient(ctx, withClientOptions(opts...))
+	tc, err := newHTTPStorageClient(ctx, withClientOptions(opts...), withMonitoringSourceOptions(monitoringSourceOpts...))
 	if err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
 	}
 
-	return &Client{
-		hc:      hc,
-		raw:     rawService,
-		scheme:  u.Scheme,
-		xmlHost: u.Host,
-		creds:   creds,
-		tc:      tc,
-	}, nil
+	var tcWrapped storageClient = tc
+	if httpClient, ok := tc.(*httpStorageClient); ok && httpClient.metrics != nil {
+		tcWrapped = &metricsStorageClient{
+			storageClient: tc,
+			metrics:       httpClient.metrics,
+			isHTTP:        true,
+		}
+	}
+
+	c := &Client{
+		hc:               hc,
+		raw:              rawService,
+		scheme:           u.Scheme,
+		xmlHost:          u.Host,
+		universeDomain:   universeDomain,
+		customHTTPClient: customHTTPClient,
+		creds:            creds,
+		tc:               tcWrapped,
+		rpcSystem:        rpcSystemHTTP,
+	}
+	if isACOEnabled() {
+		c.bucketMetadataCache = newBucketMetadataCache(defaultBucketMetadataCacheLimit, c.tc)
+	}
+	return c, nil
 }
 
 // NewGRPCClient creates a new Storage client using the gRPC transport and API.
@@ -247,14 +289,35 @@ func NewClient(ctx context.Context, opts ...option.ClientOption) (*Client, error
 // You may configure the client by passing in options from the [google.golang.org/api/option]
 // package.
 func NewGRPCClient(ctx context.Context, opts ...option.ClientOption) (*Client, error) {
+	ur, err := internaloption.NewUnsafeResolver(opts...)
+	if err != nil {
+		return nil, fmt.Errorf("storage: %w", err)
+	}
+	universeDomain := ur.ResolvedUniverseDomain()
+
 	tc, err := newGRPCStorageClient(ctx, withClientOptions(opts...))
 	if err != nil {
 		return nil, err
 	}
-	return &Client{
-		tc:                    tc,
+	var tcWrapped storageClient = tc
+	if tc.metrics != nil {
+		tcWrapped = &metricsStorageClient{
+			storageClient: tc,
+			metrics:       tc.metrics,
+			isHTTP:        false,
+		}
+	}
+	c := &Client{
+		tc:                    tcWrapped,
+		creds:                 tc.creds,
+		universeDomain:        universeDomain,
 		grpcAppendableUploads: tc.config.grpcAppendableUploads,
-	}, nil
+		rpcSystem:             rpcSystemGRPC,
+	}
+	if isACOEnabled() {
+		c.bucketMetadataCache = newBucketMetadataCache(defaultBucketMetadataCacheLimit, c.tc)
+	}
+	return c, nil
 }
 
 // CheckDirectConnectivitySupported checks if gRPC direct connectivity
@@ -321,6 +384,7 @@ func (c *Client) Close() error {
 	c.hc = nil
 	c.raw = nil
 	c.creds = nil
+	c.bucketMetadataCache = nil
 	if c.tc != nil {
 		return c.tc.Close()
 	}
@@ -328,13 +392,22 @@ func (c *Client) Close() error {
 }
 
 // SigningScheme determines the API version to use when signing URLs.
+//
+// Warning: By default (SigningSchemeDefault), SignedURL uses the legacy V2
+// signing process (SigningSchemeV2), which isn't considered secure and lacks
+// the security protections of V4 signing. For stronger security, use the V4
+// signing process (https://cloud.google.com/storage/docs/access-control/signed-urls)
+// with SigningSchemeV4 instead and migrate any existing V2 signed URL workflows
+// to V4.
 type SigningScheme int
 
 const (
 	// SigningSchemeDefault is presently V2 and will change to V4 in the future.
+	// For stronger security, use SigningSchemeV4 (see SigningScheme).
 	SigningSchemeDefault SigningScheme = iota
 
 	// SigningSchemeV2 uses the V2 scheme to sign URLs.
+	// For stronger security, use SigningSchemeV4 (see SigningScheme).
 	SigningSchemeV2
 
 	// SigningSchemeV4 uses the V4 scheme to sign URLs.
@@ -363,6 +436,18 @@ type bucketBoundHostname struct {
 	hostname string
 }
 
+const (
+	defaultUniverseDomain = "googleapis.com"
+	universeDomainEnvVar  = "GOOGLE_CLOUD_UNIVERSE_DOMAIN"
+)
+
+func defaultUniverseDomainFromEnv() string {
+	if ud := os.Getenv(universeDomainEnvVar); ud != "" {
+		return ud
+	}
+	return defaultUniverseDomain
+}
+
 func (s pathStyle) host(hostname, bucket string) string {
 	if hostname != "" {
 		return stripScheme(hostname)
@@ -372,7 +457,7 @@ func (s pathStyle) host(hostname, bucket string) string {
 		return stripScheme(host)
 	}
 
-	return "storage.googleapis.com"
+	return "storage." + defaultUniverseDomainFromEnv()
 }
 
 func (s virtualHostedStyle) host(hostname, bucket string) string {
@@ -384,7 +469,7 @@ func (s virtualHostedStyle) host(hostname, bucket string) string {
 		return bucket + "." + stripScheme(host)
 	}
 
-	return bucket + ".storage.googleapis.com"
+	return bucket + ".storage." + defaultUniverseDomainFromEnv()
 }
 
 func (s bucketBoundHostname) host(_, bucket string) string {
@@ -410,14 +495,17 @@ func (s bucketBoundHostname) path(bucket, object string) string {
 // PathStyle is the default style, and will generate a URL of the form
 // "{host-name}/{bucket-name}/{object-name}". By default, {host-name} is
 // storage.googleapis.com, but setting an endpoint on the storage Client or
-// through STORAGE_EMULATOR_HOST overrides this. Setting Hostname on
+// through STORAGE_EMULATOR_HOST overrides this. If GOOGLE_CLOUD_UNIVERSE_DOMAIN
+// is set, the default host is storage.{universe-domain}. Setting Hostname on
 // SignedURLOptions or PostPolicyV4Options overrides everything else.
 func PathStyle() URLStyle {
 	return pathStyle{}
 }
 
 // VirtualHostedStyle generates a URL relative to the bucket's virtual
-// hostname, e.g. "{bucket-name}.storage.googleapis.com/{object-name}".
+// hostname, e.g. "{bucket-name}.storage.googleapis.com/{object-name}". If
+// GOOGLE_CLOUD_UNIVERSE_DOMAIN is set, the default host is
+// storage.{universe-domain}.
 func VirtualHostedStyle() URLStyle {
 	return virtualHostedStyle{}
 }
@@ -531,6 +619,13 @@ type SignedURLOptions struct {
 
 	// Scheme determines the version of URL signing to use. Default is
 	// SigningSchemeV2.
+	//
+	// Warning: The legacy V2 signing process isn't considered secure and lacks
+	// the security protections of V4 signing. For stronger security, use the V4
+	// signing process
+	// (https://cloud.google.com/storage/docs/access-control/signed-urls) with
+	// SigningSchemeV4 instead and migrate any existing V2 signed URL workflows
+	// to V4.
 	Scheme SigningScheme
 
 	// Hostname sets the host of the signed URL. This field overrides any
@@ -677,7 +772,17 @@ func v4SanitizeHeaders(hdrs []string) []string {
 // https://cloud.google.com/storage/docs/accesscontrol#signed_urls_query_string_authentication
 // If initializing a Storage Client, instead use the Bucket.SignedURL method
 // which uses the Client's credentials to handle authentication.
+//
+// Warning: By default, SignedURL uses SigningSchemeV2. The legacy V2 signing
+// process isn't considered secure and lacks the security protections of V4
+// signing. For stronger security, use the V4 signing process
+// (https://cloud.google.com/storage/docs/access-control/signed-urls) by setting
+// Scheme to SigningSchemeV4 in SignedURLOptions instead and migrate any
+// existing V2 signed URL workflows to V4.
 func SignedURL(bucket, object string, opts *SignedURLOptions) (string, error) {
+	if err := validateBucketName(bucket); err != nil {
+		return "", err
+	}
 	now := utcNow()
 	if err := validateOptions(opts, now); err != nil {
 		return "", err
@@ -1038,7 +1143,7 @@ func (o *ObjectHandle) Key(encryptionKey []byte) *ObjectHandle {
 // Attrs returns meta information about the object.
 // ErrObjectNotExist will be returned if the object is not found.
 func (o *ObjectHandle) Attrs(ctx context.Context) (attrs *ObjectAttrs, err error) {
-	ctx, _ = startSpan(ctx, "Object.Attrs")
+	ctx, _ = startSpanWithObject(ctx, o.c, o.bucket, o.object, "Object.Attrs")
 	defer func() { endSpan(ctx, err) }()
 
 	if err := o.validate(); err != nil {
@@ -1052,7 +1157,7 @@ func (o *ObjectHandle) Attrs(ctx context.Context) (attrs *ObjectAttrs, err error
 // ObjectAttrsToUpdate docs for details on treatment of zero values.
 // ErrObjectNotExist will be returned if the object is not found.
 func (o *ObjectHandle) Update(ctx context.Context, uattrs ObjectAttrsToUpdate) (oa *ObjectAttrs, err error) {
-	ctx, _ = startSpan(ctx, "Object.Update")
+	ctx, _ = startSpanWithObject(ctx, o.c, o.bucket, o.object, "Object.Update")
 	defer func() { endSpan(ctx, err) }()
 
 	if err := o.validate(); err != nil {
@@ -1130,7 +1235,7 @@ type ObjectAttrsToUpdate struct {
 
 // Delete deletes the single specified object.
 func (o *ObjectHandle) Delete(ctx context.Context) (err error) {
-	ctx, _ = startSpan(ctx, "Object.Delete")
+	ctx, _ = startSpanWithObject(ctx, o.c, o.bucket, o.object, "Object.Delete")
 	defer func() { endSpan(ctx, err) }()
 	if err := o.validate(); err != nil {
 		return err
@@ -1252,7 +1357,7 @@ type MoveObjectDestination struct {
 // It is the caller's responsibility to call Close when writing is done. To
 // stop writing without saving the data, cancel the context.
 func (o *ObjectHandle) NewWriter(ctx context.Context) *Writer {
-	ctx, _ = startSpan(ctx, "Object.Writer")
+	ctx, _ = startSpanWithObject(ctx, o.c, o.bucket, o.object, "Object.Writer")
 	return &Writer{
 		ctx:         ctx,
 		o:           o,
@@ -1286,9 +1391,13 @@ func (o *ObjectHandle) NewWriter(ctx context.Context) *Writer {
 //
 // NewWriterFromAppendableObject is supported only for gRPC clients and only for
 // objects which were created append semantics and not finalized.
-// This feature is in preview and is not yet available for general use.
-func (o *ObjectHandle) NewWriterFromAppendableObject(ctx context.Context, opts *AppendableWriterOpts) (*Writer, int64, error) {
-	ctx, _ = startSpan(ctx, "Object.WriterFromAppendableObject")
+func (o *ObjectHandle) NewWriterFromAppendableObject(ctx context.Context, opts *AppendableWriterOpts) (_ *Writer, _ int64, err error) {
+	ctx, _ = startSpanWithObject(ctx, o.c, o.bucket, o.object, "Object.WriterFromAppendableObject")
+	defer func() {
+		if err != nil {
+			endSpan(ctx, err)
+		}
+	}()
 	if o.gen < 0 {
 		return nil, 0, errors.New("storage: ObjectHandle.Generation must be set to use NewWriterFromAppendableObject")
 	}
@@ -1305,8 +1414,10 @@ func (o *ObjectHandle) NewWriterFromAppendableObject(ctx context.Context, opts *
 	if w.ChunkSize == 0 {
 		w.ChunkSize = googleapi.DefaultUploadChunkSize
 	}
-	err := w.openWriter()
-	if err != nil {
+	if w.ChunkRetryDeadline == 0 {
+		w.ChunkRetryDeadline = defaultWriteChunkRetryDeadline
+	}
+	if err := w.openWriter(); err != nil {
 		return nil, 0, err
 	}
 	// Block until we discover the takeover offset, or the stream fails
@@ -1329,7 +1440,6 @@ func (o *ObjectHandle) NewWriterFromAppendableObject(ctx context.Context, opts *
 //
 // AppendableWriterOpts is supported only for gRPC clients and only for
 // objects which were created append semantics and not finalized.
-// This feature is in preview and is not yet available for general use.
 type AppendableWriterOpts struct {
 	// ChunkSize: See Writer.ChunkSize.
 	ChunkSize int
@@ -1339,6 +1449,13 @@ type AppendableWriterOpts struct {
 	ProgressFunc func(int64)
 	// FinalizeOnClose: See Writer.FinalizeOnClose.
 	FinalizeOnClose bool
+	// DisableAutoChecksum: See Writer.DisableAutoChecksum.
+	DisableAutoChecksum bool
+	// SendCRC32C: See Writer.SendCRC32C.
+	SendCRC32C bool
+	// CRC32C of the whole object.
+	// See Writer.CRC32C.
+	CRC32C uint32
 }
 
 func (opts *AppendableWriterOpts) apply(w *Writer) {
@@ -1349,23 +1466,43 @@ func (opts *AppendableWriterOpts) apply(w *Writer) {
 	w.ProgressFunc = opts.ProgressFunc
 	w.ChunkSize = opts.ChunkSize
 	w.FinalizeOnClose = opts.FinalizeOnClose
+	w.DisableAutoChecksum = opts.DisableAutoChecksum
+	w.CRC32C = opts.CRC32C
+	w.SendCRC32C = opts.SendCRC32C
+}
+
+func validateBucketName(bucket string) error {
+	if bucket == "" {
+		return errors.New("storage: bucket must be non-empty")
+	}
+	if strings.Contains(bucket, "/") {
+		return errors.New("storage: bucket must not contain '/'")
+	}
+	if bucket == "." || bucket == ".." {
+		return fmt.Errorf("storage: bucket name %q is not valid", bucket)
+	}
+	return nil
+}
+
+func validateObject(bucket, object string) error {
+	if bucket == "" {
+		return errors.New("storage: bucket name is empty")
+	}
+	if object == "" {
+		return errors.New("storage: object name is empty")
+	}
+	if !utf8.ValidString(object) {
+		return fmt.Errorf("storage: object name %q is not valid UTF-8", object)
+	}
+	// Names . and .. are not valid; see https://cloud.google.com/storage/docs/objects#naming
+	if object == "." || object == ".." {
+		return fmt.Errorf("storage: object name %q is not valid", object)
+	}
+	return nil
 }
 
 func (o *ObjectHandle) validate() error {
-	if o.bucket == "" {
-		return errors.New("storage: bucket name is empty")
-	}
-	if o.object == "" {
-		return errors.New("storage: object name is empty")
-	}
-	if !utf8.ValidString(o.object) {
-		return fmt.Errorf("storage: object name %q is not valid UTF-8", o.object)
-	}
-	// Names . and .. are not valid; see https://cloud.google.com/storage/docs/objects#naming
-	if o.object == "." || o.object == ".." {
-		return fmt.Errorf("storage: object name %q is not valid", o.object)
-	}
-	return nil
+	return validateObject(o.bucket, o.object)
 }
 
 // parseKey converts the binary contents of a private key file to an
@@ -1566,6 +1703,7 @@ type ObjectAttrs struct {
 	// MD5 is the MD5 hash of the object's content. This field is read-only,
 	// except when used from a Writer. If set on a Writer, the uploaded
 	// data is rejected if its MD5 hash does not match this field.
+	// Note: MD5 validation is not supported for appendable writes.
 	MD5 []byte
 
 	// CRC32C is the CRC32 checksum of the object's content using the Castagnoli93
