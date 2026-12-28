@@ -110,6 +110,13 @@ func swiftRouterQuery(resourceID string, start time.Time) *kql.Builder {
 	// so retain the source service cluster until resolving the AKS cluster name.
 	// Broadcast the small HCP mapping with lookups instead of buffering runtime
 	// tables in regular joins. Distinct HCP keys preserve semi-join semantics.
+	// Count every non-terminal router Pod rather than only those whose last
+	// snapshot says Running. kubernetesResourceSnapshots is a change-only stream
+	// with no resync behind it, so a dropped waiting->running record is never
+	// re-sent and an otherwise healthy router would look permanently not-Running
+	// for the rest of the run. Liveness is proven below instead, by a fresh
+	// matching swift-router-check summary from containerLogs, which every router
+	// re-emits each pass and which therefore self-heals after a dropped record.
 	return kql.New("let target = ").AddString(resourceID).AddLiteral("; let start = ").AddDateTime(start).AddLiteral(`;
 let desires = cosmosResourceSnapshots
 | where resourceID startswith strcat(target, "/")
@@ -143,7 +150,8 @@ let inventory = materialize(kubernetesResourceSnapshots
 | summarize arg_max(timestamp, *) by environment, region, cluster, namespace, objectKind, name
 | where event != "Delete" and isempty(object.metadata.deletionTimestamp));
 let pods = inventory
-| where objectKind == "Pod" and object.metadata.labels.app == "private-router" and object.status.phase == "Running"
+| where objectKind == "Pod" and object.metadata.labels.app == "private-router"
+| where tostring(object.status.phase) !in ("Succeeded", "Failed")
 | project environment, region, cluster, namespace, UID = uid, Node = tostring(object.spec.nodeName);
 let counts = pods | summarize Current = count() by environment, region, cluster, namespace;
 let deployments = inventory
@@ -203,7 +211,8 @@ func extractHCPCoordinates(rows []swiftRouterRow) *hcpCoordinates {
 // swiftRouterPollQuery builds a lightweight KQL query using pre-resolved HCP
 // coordinates. It queries only kubernetesResourceSnapshots and containerLogs
 // with exact equality filters, avoiding the two cosmosResourceSnapshots scans
-// and join chains that dominate the full query's cost.
+// and join chains that dominate the full query's cost. It selects router Pods
+// on the same non-terminal basis as swiftRouterQuery, for the same reason.
 func swiftRouterPollQuery(coords *hcpCoordinates, start time.Time) *kql.Builder {
 	return kql.New("let env = ").AddString(coords.Environment).
 		AddLiteral("; let rgn = ").AddString(coords.Region).
@@ -217,7 +226,8 @@ let inventory = materialize(kubernetesResourceSnapshots
 | summarize arg_max(timestamp, *) by objectKind, name
 | where event != "Delete" and isempty(object.metadata.deletionTimestamp));
 let pods = inventory
-| where objectKind == "Pod" and object.metadata.labels.app == "private-router" and object.status.phase == "Running"
+| where objectKind == "Pod" and object.metadata.labels.app == "private-router"
+| where tostring(object.status.phase) !in ("Succeeded", "Failed")
 | project UID = uid, Node = tostring(object.spec.nodeName);
 let desired = toscalar(inventory
 | where objectKind == "Deployment" and name == "router"

@@ -159,12 +159,17 @@ func TestSwiftRouterQuery(t *testing.T) {
 		`join kind=inner fleet on environment, region, sourceCluster, managementCluster`,
 		`distinct environment, region, cluster, namespace`,
 		`where timestamp >= start and objectKind in ("Pod", "Deployment")`,
+		`object.metadata.labels.app == "private-router"`,
+		`tostring(object.status.phase) !in ("Succeeded", "Failed")`,
 		`where timestamp >= start and container_name == "swift-recorder"`,
 		"SummaryUID", "| take 101",
 	} {
 		if !strings.Contains(query, expected) {
 			t.Errorf("query missing %q", expected)
 		}
+	}
+	if strings.Contains(query, `object.status.phase == "Running"`) {
+		t.Error("router liveness must not depend on the Running phase snapshot: kubernetesResourceSnapshots is a change-only stream, so a dropped waiting->running record is never re-sent")
 	}
 	if got := strings.Count(query, `lookup kind=inner hcp on environment, region, cluster, namespace`); got != 2 {
 		t.Errorf("inventory and summaries must broadcast the distinct HCP mapping with lookups, got %d lookups", got)
@@ -231,6 +236,7 @@ func TestSwiftRouterPollQuery(t *testing.T) {
 		`environment == env and region == rgn and cluster == cl and namespace == ns`,
 		`objectKind in ("Pod", "Deployment")`,
 		`object.metadata.labels.app == "private-router"`,
+		`tostring(object.status.phase) !in ("Succeeded", "Failed")`,
 		`containerLogs`,
 		`container_name == "swift-recorder"`,
 		`log.controller_name == "swift-router-check"`,
@@ -240,6 +246,9 @@ func TestSwiftRouterPollQuery(t *testing.T) {
 		if !strings.Contains(query, expected) {
 			t.Errorf("poll query missing %q", expected)
 		}
+	}
+	if strings.Contains(query, `object.status.phase == "Running"`) {
+		t.Error("poll query must select routers on the same non-terminal basis as the full query")
 	}
 	if strings.Contains(query, "cosmosResourceSnapshots") {
 		t.Error("poll query must not scan cosmosResourceSnapshots")
