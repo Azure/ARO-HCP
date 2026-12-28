@@ -60,15 +60,30 @@ func (w *FilesystemWriter) NamespaceOutputPath(namespace string) string {
 	return w.namespaceDir(namespace)
 }
 
-// ensureWithinRoot rejects a target path that resolves outside the writer's root.
-// Namespace/pod/container names ultimately come from user input or telemetry, so
-// this is a defense-in-depth guard against path traversal (e.g. a "../" segment)
-// escaping the output directory, in addition to the input validation done by the
-// caller.
-func (w *FilesystemWriter) ensureWithinRoot(path string) error {
+// writeFile writes data to path under w.root using os.Root so both lexical
+// traversal and symlink escapes outside the output directory are rejected.
+func (w *FilesystemWriter) writeFile(path string, data []byte) error {
 	rel, err := filepath.Rel(w.root, path)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 		return fmt.Errorf("refusing to write outside output root %q: %s", w.root, path)
+	}
+	if err := os.MkdirAll(w.root, 0o755); err != nil {
+		return fmt.Errorf("failed to create output root %s: %w", w.root, err)
+	}
+	root, err := os.OpenRoot(w.root)
+	if err != nil {
+		return fmt.Errorf("failed to open output root %s: %w", w.root, err)
+	}
+	defer root.Close()
+
+	relDir := filepath.Dir(rel)
+	if relDir != "." {
+		if err := root.MkdirAll(relDir, 0o755); err != nil {
+			return fmt.Errorf("failed to create directory for %s: %w", path, err)
+		}
+	}
+	if err := root.WriteFile(rel, data, 0o644); err != nil {
+		return fmt.Errorf("failed to write %s: %w", path, err)
 	}
 	return nil
 }
@@ -125,20 +140,11 @@ func (w *FilesystemWriter) writeListFile(path string, resources []Resource) erro
 // writeObjectFile marshals obj to YAML and writes it with a leading "---"
 // document separator, creating parent directories as needed.
 func (w *FilesystemWriter) writeObjectFile(path string, obj any) error {
-	if err := w.ensureWithinRoot(path); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("failed to create directory for %s: %w", path, err)
-	}
 	data, err := yaml.Marshal(obj)
 	if err != nil {
 		return fmt.Errorf("failed to marshal object for %s: %w", path, err)
 	}
-	if err := os.WriteFile(path, append([]byte("---\n"), data...), 0o644); err != nil {
-		return fmt.Errorf("failed to write %s: %w", path, err)
-	}
-	return nil
+	return w.writeFile(path, append([]byte("---\n"), data...))
 }
 
 // clusterScopedDir returns the root directory for cluster-scoped resources.
@@ -184,21 +190,12 @@ func (w *FilesystemWriter) WriteContainerLog(_ context.Context, namespace, pod, 
 		return nil
 	}
 	path := filepath.Join(w.namespaceDir(namespace), "pods", pod, container, container, "logs", "current.log")
-	if err := w.ensureWithinRoot(path); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("failed to create directory for %s: %w", path, err)
-	}
 	var buf strings.Builder
 	for _, line := range lines {
 		buf.WriteString(renderLogLine(line.Log))
 		buf.WriteString("\n")
 	}
-	if err := os.WriteFile(path, []byte(buf.String()), 0o644); err != nil {
-		return fmt.Errorf("failed to write %s: %w", path, err)
-	}
-	return nil
+	return w.writeFile(path, []byte(buf.String()))
 }
 
 // apiGroup returns the API group from an apiVersion string ("apps/v1" -> "apps",
