@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,6 +30,9 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/testkit"
 	"github.com/Azure/ARO-HCP/tooling/depctl/pkg/depctl"
 )
+
+// SharedPlanGOFLAGS makes the module cache writable so tests can remove the bundled FIPS module Go extracts into GOMODCACHE.
+const SharedPlanGOFLAGS = "-modcacherw"
 
 // Write a manifest or proxy response in the fixture directory.
 func writePlanFile(t *testing.T, name, content string) {
@@ -46,8 +50,19 @@ func setupGoProxy(t *testing.T) string {
 	t.Helper()
 	proxy := t.TempDir()
 	t.Setenv("GOPROXY", "file://"+proxy)
-	t.Setenv("GOMODCACHE", t.TempDir())
+	modcache := t.TempDir()
+	// Go 1.27 extracts the bundled fips140 module into the cache read-only, so let cleanup remove it before testing.go deletes the temp directory.
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(modcache, func(name string, _ fs.DirEntry, err error) error {
+			if err == nil {
+				_ = os.Chmod(name, 0o700)
+			}
+			return nil
+		})
+	})
+	t.Setenv("GOMODCACHE", modcache)
 	t.Setenv("GOSUMDB", "off")
+	t.Setenv("GOFLAGS", SharedPlanGOFLAGS)
 	t.Setenv("GOPRIVATE", "")
 	t.Setenv("GONOPROXY", "none")
 	for name, version := range map[string]string{"example.com/library": "v1.2.0", "example.com/current": "v1.0.0"} {
@@ -101,7 +116,7 @@ replace example.com/pinned => ../fork
 		{name: "alternate manifest cannot exclude latest", filter: "example.com/library", flags: "-modfile=" + filepath.Join(fixture.Dir, "go.mod")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("GOFLAGS", tc.flags)
+			t.Setenv("GOFLAGS", strings.TrimSpace(SharedPlanGOFLAGS+" "+tc.flags))
 			cmd, err := NewCommand("")
 			if err != nil {
 				t.Fatal(err)
