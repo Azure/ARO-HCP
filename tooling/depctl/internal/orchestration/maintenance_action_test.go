@@ -171,11 +171,26 @@ func TestDirectDependencyRecovery(t *testing.T) {
 			unheld.Pull.Labels = nil
 			unheld.Comments = nil
 			unheld.HoldEvents = nil
+			pending := s
+			pending.Comments = append(pending.Comments, forge.Comment{ID: 2, Author: policy.Robot, Body: "/hold cancel", CreatedAt: maintenanceTime, UpdatedAt: maintenanceTime})
+			refused := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{pending}, receipt: 9}
+			if _, pendingID, err := New(Deps{Forge: refused}).ExecuteMaintenance(t.Context(), action, refused); err != nil || pendingID != 0 || refused.body != "" {
+				t.Fatalf("cancellation pending must not error or write: id=%d err=%v body=%q", pendingID, err, refused.body)
+			}
+			completed := unheld
+			completed.Comments = pending.Comments
+			ok := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{completed}, receipt: 9}
+			_, completedID, err := New(Deps{Forge: ok}).ExecuteMaintenance(t.Context(), action, ok)
+			if err != nil || completedID != 9 || strings.TrimSpace(ok.body) == "" {
+				t.Fatalf("completed cancellation must allow retest: id=%d err=%v body=%q", completedID, err, ok.body)
+			}
 			for _, tc := range []struct {
 				name   string
 				change func(*forge.Snapshot)
 			}{
 				{"eligible", nil},
+			{"cancellation pending", func(p *forge.Snapshot) { *p = s }},
+			{"new unheld commit", func(p *forge.Snapshot) { *p = unheld; p.Comments = s.Comments }},
 				{"green", func(p *forge.Snapshot) {
 					p.Statuses = append(p.Statuses[:0:0], p.Statuses...)
 					p.Statuses[0].State = "success"
@@ -218,9 +233,9 @@ func TestDirectDependencyRecovery(t *testing.T) {
 			}
 			remote := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{s}, receipt: 9}
 			engine := New(Deps{Forge: remote})
-			_, _, err := engine.ExecuteMaintenance(t.Context(), action, remote)
-			if err != nil || !strings.HasSuffix(remote.body, "\n/hold cancel\n/retest-required") {
-				t.Fatalf("direct recovery: %v, body=%q", err, remote.body)
+			_, _, directErr := engine.ExecuteMaintenance(t.Context(), action, remote)
+			if directErr != nil || !strings.HasSuffix(remote.body, "\n/hold cancel\n/retest-required") {
+				t.Fatalf("direct recovery: %v, body=%q", directErr, remote.body)
 			}
 			s.Comments = append(s.Comments, forge.Comment{ID: 2, Author: policy.Robot, Body: remote.body, CreatedAt: maintenanceTime, UpdatedAt: maintenanceTime})
 			decision, err := policy.Assess(action.Repository, 1, maintenanceHead, s)

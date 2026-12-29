@@ -373,7 +373,7 @@ func Assess(repository string, number int, expectedHead string, snapshot forge.S
 	decision.ReleaseStatus = status
 	decision.CanReleaseHold = status == ReleaseEligible
 	direct := !held && len(holds) == 0 && kind == KindDependency && directDependency(toPolicyPull(pull)) && !slices.Contains(pull.Labels, "needs-ok-to-test")
-	decision.CanRecoverRetry = (direct || (held && len(holds) > 0)) && !cancellationPending && len(decision.RetryBlockers) == 0
+	decision.CanRecoverRetry = (direct || (held && len(holds) > 0)) && (!held || !cancellationPending) && len(decision.RetryBlockers) == 0
 	decision.CanRefreshUpgrade = len(decision.RefreshBlockers) == 0
 	decision.AllowedActions = AllowedActions(decision)
 	decision.Action, decision.ActionReason = DecideAction(decision)

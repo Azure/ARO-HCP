@@ -91,7 +91,12 @@ func (e *Engine) ExecuteMaintenance(ctx context.Context, action MaintenanceActio
 			}
 			return decision, 0, nil
 		}
-		if action.Mode != "recover-retry" && (!decision.Held || decision.ReleaseStatus == policy.ReleaseCancelPend) {
+		if action.Mode == "release-hold" && (!decision.Held || decision.ReleaseStatus == policy.ReleaseCancelPend) {
+			// Nothing to do: hold cleared or cancellation in flight.
+			return decision, 0, nil
+		}
+		if action.Mode != "release-hold" && !decision.Held && decision.ReleaseStatus == policy.ReleaseCancelPend {
+			// Cancellation in flight.
 			return decision, 0, nil
 		}
 		switch action.Mode {
