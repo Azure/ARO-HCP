@@ -16,12 +16,17 @@ package capacityreporting
 
 import (
 	"context"
+	"strings"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/component-base/metrics/legacyregistry"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
@@ -45,11 +50,38 @@ const (
 	scaleCeilingResyncPeriod = 5 * time.Minute
 )
 
+var scaleCeilingLastSuccess = promauto.With(legacyregistry.Registerer()).NewGaugeVec(
+	prometheus.GaugeOpts{
+		Name: "fleet_scale_ceiling_last_success_timestamp_seconds",
+		Help: "Unix timestamp of the last successful scale-ceiling collection for this management cluster, or 0 before the first success on this Fleet replica.",
+	},
+	[]string{"stamp"},
+)
+
 type scaleCeilingReportingSyncer struct {
 	fleetDBClient          fleetcosmosstorage.FleetDBClient
 	readDesireLister       kubeapplierlisters.ReadDesireLister
 	agentPoolClientFactory func(subscriptionID string) (*armcontainerservice.AgentPoolsClient, error)
 	skuCache               *skucache.SKUCache
+}
+
+type scaleCeilingClusterWatch struct {
+	cache.SharedIndexInformer
+}
+
+func (w scaleCeilingClusterWatch) AddEventHandlerWithOptions(handler cache.ResourceEventHandler, options cache.HandlerOptions) (cache.ResourceEventHandlerRegistration, error) {
+	return w.SharedIndexInformer.AddEventHandlerWithOptions(cache.ResourceEventHandlerDetailedFuncs{
+		AddFunc: func(obj any, isInInitialList bool) {
+			// Create the series before enqueueing the cluster. The first Cosmos
+			// read can fail, and a later deletion must still remove the series.
+			if stamp := obj.(*fleetapi.ManagementCluster).GetStampIdentifier(); stamp != "" {
+				scaleCeilingLastSuccess.WithLabelValues(strings.ToLower(stamp))
+			}
+			handler.OnAdd(obj, isInInitialList)
+		},
+		UpdateFunc: handler.OnUpdate,
+		DeleteFunc: handler.OnDelete,
+	}, options)
 }
 
 func NewManagementClusterScaleCeilingReportingController(
@@ -87,7 +119,7 @@ func NewManagementClusterScaleCeilingReportingController(
 	)
 
 	// Stamp keys already resync once; other inputs only enqueue on changes.
-	if err := controller.QueueForInformers(0, managementClusterInformer); err != nil {
+	if err := controller.QueueForInformers(0, scaleCeilingClusterWatch{managementClusterInformer}); err != nil {
 		panic(err) // coding error
 	}
 
@@ -97,10 +129,16 @@ func NewManagementClusterScaleCeilingReportingController(
 func (s *scaleCeilingReportingSyncer) SyncOnce(ctx context.Context, key fleetcontrollers.StampKey) error {
 	logger := utils.LoggerFromContext(ctx)
 
+	stamp := strings.ToLower(key.StampIdentifier)
 	managementCluster, err := s.fleetDBClient.Stamps().ManagementClusters(key.StampIdentifier).Get(ctx, fleetapi.ManagementClusterResourceName)
 	if err != nil {
+		if cosmosstorageutils.IsNotFoundError(err) {
+			scaleCeilingLastSuccess.DeleteLabelValues(stamp)
+		}
 		return utils.TrackError(err)
 	}
+	// Expose known clusters even while they are waiting for their first collection.
+	lastSuccess := scaleCeilingLastSuccess.WithLabelValues(stamp)
 
 	aksResourceID := managementCluster.Status.AKSResourceID
 	if aksResourceID == nil {
@@ -130,7 +168,13 @@ func (s *scaleCeilingReportingSyncer) SyncOnce(ctx context.Context, key fleetcon
 	max := computeMaxCapacity(report, pools, skuMetadata)
 
 	now := metav1.Now()
-	return s.persistMaxCapacity(ctx, key.StampIdentifier, max, &now)
+	if err := s.persistMaxCapacity(ctx, key.StampIdentifier, max, &now); err != nil {
+		return err
+	}
+	if len(max) > 0 {
+		lastSuccess.Set(float64(now.Unix()))
+	}
+	return nil
 }
 
 func (s *scaleCeilingReportingSyncer) persistMaxCapacity(ctx context.Context, stampIdentifier string, max corev1.ResourceList, now *metav1.Time) error {
