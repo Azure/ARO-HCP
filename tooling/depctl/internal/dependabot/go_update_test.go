@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,14 +27,22 @@ func TestDirectUpdateSlots(t *testing.T) {
 	updates := []discovery.Update{{Package: "example.com/next"}}
 	for _, ecosystem := range []string{"go", "npm", "docker"} {
 		t.Run(ecosystem, func(t *testing.T) {
-			pr := githublib.PullRequest{Number: 42, Author: policy.Robot, BaseRef: "main", HeadRef: updateBranchPrefix(ecosystem, "other") + "abc"}
+			const base = "0123456789ab"
+			pr := githublib.PullRequest{Number: 42, Author: policy.Robot, BaseRef: "main", HeadRef: updateBranchPrefix(ecosystem, "other") + base + "-abc"}
+			if _, busy := openUpdate([]githublib.PullRequest{pr}, ecosystem, "abcdef123456", updates); ecosystem != "docker" && busy != 0 {
+				t.Fatal("stale proposal blocked an unrelated family")
+			}
 			for _, lane := range []string{"go", "npm", "docker"} {
-				match, busy := openUpdate([]githublib.PullRequest{pr}, lane, updates)
+				match, busy := openUpdate([]githublib.PullRequest{pr}, lane, base, updates)
 				if match != 0 || (busy == 42) != (lane == ecosystem) {
 					t.Fatalf("open %s proposal reserved %s: match=%d busy=%d", ecosystem, lane, match, busy)
 				}
 			}
-			if match, busy := openUpdate(nil, ecosystem, updates); match != 0 || busy != 0 {
+			pr.Labels = []string{"do-not-merge/hold"}
+			if _, busy := openUpdate([]githublib.PullRequest{pr}, ecosystem, base, updates); ecosystem != "docker" && busy != 0 {
+				t.Fatal("held proposal blocked an unrelated routine family")
+			}
+			if match, busy := openUpdate(nil, ecosystem, base, updates); match != 0 || busy != 0 {
 				t.Fatal("merged proposal still reserves the slot")
 			}
 		})
@@ -47,7 +56,7 @@ func TestSecuritySlot(t *testing.T) {
 		name string
 		want int
 	}{{"example.com/held", 42}, {"example.com/independent", 0}} {
-		match, busy := openUpdate([]githublib.PullRequest{pr}, "go", []discovery.Update{{Package: tc.name, Alerts: []int{17}}})
+		match, busy := openUpdate([]githublib.PullRequest{pr}, "go", "0123456789ab", []discovery.Update{{Package: tc.name, Alerts: []int{17}}})
 		if match != tc.want || busy != 0 {
 			t.Fatalf("%s: match=%d busy=%d", tc.name, match, busy)
 		}
@@ -190,6 +199,23 @@ func TestDirectGoUpdate(t *testing.T) {
 	open, err := f.publisher.shared.OpenPullRequests(t.Context())
 	if err != nil {
 		t.Fatal(err)
+	}
+	changes, err := request.changedPins(t.Context(), repo, []string{"backend/go.mod"})
+	if err != nil || !slices.ContainsFunc(changes, func(row discovery.Update) bool { return row.Package == "example.com/companion" }) {
+		t.Fatalf("missing companion: %+v, %v", changes, err)
+	}
+	for _, tc := range []struct{ target, outcome string }{{"v1.0.1", "existing"}, {"v1.2.0", "busy"}} {
+		security := update
+		security.Alerts, security.Target = []int{11}, tc.target
+		proposal := *request
+		proposal.Updates = []discovery.Update{security}
+		receipt, err := f.publisher.updateReceipt(t.Context(), open, first.Number, proposal)
+		if err != nil || receipt.Outcome != tc.outcome {
+			t.Fatalf("target %s: %+v, %v", tc.target, receipt, err)
+		}
+		if err := proposal.validateGo(t.Context(), repo, []string{"backend/go.mod"}); (err == nil) != (tc.outcome == "existing") {
+			t.Fatalf("target %s: %v", tc.target, err)
+		}
 	}
 	// A new alert on the routine proposal must not open a competing branch.
 	update.Alerts = []int{11}

@@ -64,7 +64,7 @@ func updateBranchPrefix(ecosystem, family string) string {
 }
 
 // Distinguish a matching family from a busy routine slot. Security fixes can use independent families.
-func openUpdate(open []githublib.PullRequest, ecosystem string, updates []discovery.Update) (match, busy int) {
+func openUpdate(open []githublib.PullRequest, ecosystem, base string, updates []discovery.Update) (match, busy int) {
 	prefix := "depctl-" + ecosystem + "-"
 	family := updateBranchPrefix(ecosystem, updateFamily(ecosystem, updates[0].Package))
 	for _, pr := range open {
@@ -75,7 +75,10 @@ func openUpdate(open []githublib.PullRequest, ecosystem string, updates []discov
 			return pr.Number, 0
 		}
 		if len(updates[0].Alerts) == 0 && strings.HasPrefix(pr.HeadRef, prefix) {
-			busy = pr.Number
+			// A held or stale family stays reserved but does not own the whole lane.
+			if ecosystem == "docker" || strings.Contains(pr.HeadRef, "-"+base[:12]+"-") && !slices.Contains(pr.Labels, "do-not-merge/hold") {
+				busy = pr.Number
+			}
 		}
 		if !strings.HasPrefix(pr.HeadRef, "native-dependabot-") {
 			continue
@@ -90,6 +93,11 @@ func openUpdate(open []githublib.PullRequest, ecosystem string, updates []discov
 	return 0, busy
 }
 
+// Limit overlap checks to robot security proposals in the current repository.
+func securityProposal(pr githublib.PullRequest, repo string) bool {
+	return pr.Author == policy.Robot && pr.BaseRef == "main" && pr.HeadRepo == repo && pr.BaseRepo == repo && policy.IsSecurityProposal(policy.PullRequest{Title: pr.Title, Body: pr.Body, Labels: pr.Labels})
+}
+
 // SecurityReservations finds existing remediation work from changed dependencies, not PR titles.
 func SecurityReservations(ctx context.Context, repo string, open []githublib.PullRequest, ecosystem string, updates []discovery.Update, raw RawAPI) (map[string]int, error) {
 	reserved := map[string]int{}
@@ -97,7 +105,7 @@ func SecurityReservations(ctx context.Context, repo string, open []githublib.Pul
 		return reserved, nil
 	}
 	for _, pr := range open {
-		if pr.Author != policy.Robot || pr.BaseRef != "main" || pr.HeadRepo != repo || pr.BaseRepo != repo || !policy.IsSecurityProposal(policy.PullRequest{Title: pr.Title, Body: pr.Body, Labels: pr.Labels}) {
+		if !securityProposal(pr, repo) {
 			continue
 		}
 		files, err := pullRequestFiles(ctx, repo, pr.Number, raw)
@@ -187,7 +195,7 @@ func PrepareUpdate(ctx context.Context, repo *repository.Repo, plan discovery.Up
 	maps.Copy(groups, security)
 	for _, family := range families {
 		updates := groups[family]
-		match, busy := openUpdate(open, plan.Ecosystem, updates)
+		match, busy := openUpdate(open, plan.Ecosystem, base, updates)
 		if match != 0 {
 			fmt.Fprintf(diagnostics, "%s: existing family PR #%d; waiting for holds, CI and review\n", family, match)
 			continue
@@ -281,7 +289,7 @@ func (v *nativeCandidate) applyGo(ctx context.Context, repo *repository.Repo, ba
 			if !policy.SafeRepositoryPath(pin.Manifest) || path.Base(pin.Manifest) != "go.mod" || nativeVendorPath(pin.Manifest) {
 				return fmt.Errorf("invalid Go consumer %q", pin.Manifest)
 			}
-			if err := checkGoPin(ctx, repo, base, pin.Manifest, row.Package, pin.Current, pin.Indirect); err != nil {
+			if err := checkGoPin(ctx, repo, base, pin.Manifest, row.Package, pin.Current, pin.Indirect, false); err != nil {
 				return fmt.Errorf("go plan does not match base: %w", err)
 			}
 			dir := path.Dir(pin.Manifest)
@@ -370,7 +378,7 @@ func (r UpdateRequest) CheckInputs() error {
 }
 
 // Check the exact requirement in a committed manifest, never the working copy.
-func checkGoPin(ctx context.Context, repo *repository.Repo, revision, manifest, name, version string, indirect bool) error {
+func checkGoPin(ctx context.Context, repo *repository.Repo, revision, manifest, name, version string, indirect, minimum bool) error {
 	data, err := repo.NativeGit(ctx, nil, "", "show", revision+":"+manifest)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", manifest, err)
@@ -380,7 +388,7 @@ func checkGoPin(ctx context.Context, repo *repository.Repo, revision, manifest, 
 		return fmt.Errorf("parse %s: %w", manifest, err)
 	}
 	for _, req := range file.Require {
-		if req.Indirect == indirect && req.Mod.Path == name && req.Mod.Version == version {
+		if req.Indirect == indirect && req.Mod.Path == name && (req.Mod.Version == version || minimum && patchedVersion(req.Mod.Version, version)) {
 			return nil
 		}
 	}
@@ -457,7 +465,7 @@ func (r UpdateRequest) validateGo(ctx context.Context, repo *repository.Repo, me
 			if !slices.Contains(metadata, pin.Manifest) {
 				return fmt.Errorf("unchanged Go manifest: %s", pin.Manifest)
 			}
-			if err := checkGoPin(ctx, repo, r.Tree, pin.Manifest, row.Package, row.Target, pin.Indirect); err != nil {
+			if err := checkGoPin(ctx, repo, r.Tree, pin.Manifest, row.Package, row.Target, pin.Indirect, len(row.Alerts) != 0); err != nil {
 				return fmt.Errorf("verify Go update: %w", err)
 			}
 			changed = true

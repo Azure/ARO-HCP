@@ -102,6 +102,7 @@ func (o *rawDiscoveryOptions) Validate() (*validatedDiscoveryOptions, error) {
 	var alerts []struct {
 		dependabot.SecurityAlert
 		Patched string `json:"first_patched"`
+		Range   string `json:"vulnerable_range"`
 	}
 	if err := json.Unmarshal(data, &alerts); err != nil {
 		return nil, cli.Invalid(fmt.Errorf("decode alerts: %w", err))
@@ -120,7 +121,7 @@ func (o *rawDiscoveryOptions) Validate() (*validatedDiscoveryOptions, error) {
 		if a.Ecosystem == "npm" && a.Manifest == "api/package.json" {
 			a.Manifest = "api/package-lock.json"
 		}
-		v.fixes[a.Package] = append(v.fixes[a.Package], discovery.Fix{Number: a.Number, Manifest: a.Manifest, Version: a.Patched})
+		v.fixes[a.Package] = append(v.fixes[a.Package], discovery.Fix{Number: a.Number, Manifest: a.Manifest, Version: a.Patched, Range: a.Range})
 	}
 	return v, nil
 }

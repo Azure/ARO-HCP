@@ -26,7 +26,7 @@ tools:
     toolsets: [repos, pull_requests, actions]
 timeout-minutes: 120
 concurrency:
-  group: dependency-maintenance
+  group: agentic-dependabot-remediation
   cancel-in-progress: false
   job-discriminator: ${{ github.run_id }}
 network:
@@ -93,7 +93,7 @@ jobs:
         run: |
           set -euo pipefail
           gh api --paginate "/repos/$GITHUB_REPOSITORY/dependabot/alerts?state=open&per_page=100" \
-            --jq '.[] | {number, ecosystem: .dependency.package.ecosystem, package: .dependency.package.name, manifest: .dependency.manifest_path, first_patched: .security_vulnerability.first_patched_version.identifier}' \
+            --jq '.[] | {number, ecosystem: .dependency.package.ecosystem, package: .dependency.package.name, manifest: .dependency.manifest_path, first_patched: .security_vulnerability.first_patched_version.identifier, vulnerable_range: .security_vulnerability.vulnerable_version_range}' \
             | jq -s '.' > "$RUNNER_TEMP/dependabot-alerts.json"
       - name: Discover available dependency updates
         env:

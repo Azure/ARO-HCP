@@ -60,8 +60,37 @@ type Consumer struct {
 
 // Fix identifies the first patched release for an open alert in one consumer.
 type Fix struct {
-	Number            int
-	Manifest, Version string
+	Number                   int
+	Manifest, Version, Range string
+}
+
+// Evaluate the comma-separated comparator bounds returned by GitHub.
+func affectedVersion(version, bounds string) (bool, error) {
+	if bounds == "" {
+		return true, nil
+	}
+	if !semver.IsValid(version) {
+		return false, fmt.Errorf("invalid installed version %q", version)
+	}
+	for term := range strings.SplitSeq(bounds, ",") {
+		term = strings.TrimSpace(term)
+		value := strings.TrimLeft(term, "<>=")
+		op := strings.TrimSuffix(term, value)
+		bound := "v" + strings.TrimPrefix(strings.TrimSpace(value), "v")
+		if !semver.IsValid(bound) {
+			return false, fmt.Errorf("invalid affected range %q", bounds)
+		}
+		cmp := semver.Compare(version, bound)
+		switch op {
+		case "<", "<=", ">", ">=", "=", "", "==":
+			if cmp == 0 && (op == "<" || op == ">") || cmp < 0 && !strings.HasPrefix(op, "<") || cmp > 0 && !strings.HasPrefix(op, ">") {
+				return false, nil
+			}
+		default:
+			return false, fmt.Errorf("invalid affected range %q", bounds)
+		}
+	}
+	return true, nil
 }
 
 // SecurityUpdate selects only affected consumers and the highest required patch, never latest.
@@ -73,11 +102,20 @@ func SecurityUpdate(row Update, fixes []Fix, prefix string) (Update, bool) {
 			if alert.Manifest != pin.Manifest {
 				continue
 			}
+			matches, err := affectedVersion(prefix+pin.Current, alert.Range)
+			if err != nil {
+				fix.Status, fix.Reason = model.VersionBlocked, err.Error()
+			} else if !matches {
+				continue
+			}
 			version := "v" + strings.TrimPrefix(alert.Version, "v")
 			if !semver.IsValid(version) || semver.Prerelease(version) != "" {
 				fix.Status, fix.Reason = model.VersionBlocked, "no stable patched release"
 			} else if semver.Compare(prefix+pin.Current, version) >= 0 {
-				continue
+				if alert.Range == "" {
+					continue
+				}
+				fix.Status, fix.Reason = model.VersionBlocked, "patch does not advance affected version"
 			} else if fix.Target == "" || semver.Compare(version, prefix+fix.Target) > 0 {
 				fix.Target = strings.TrimPrefix(version, prefix)
 			}
@@ -117,15 +155,20 @@ func PlanGoUpdates(ctx context.Context, repo *repository.Repo, resolver *CLiReso
 			return inventory.rules[pin.Manifest].replaces(module.Version{Path: name, Version: pin.Current})
 		})
 		if alerts := fixes[name]; len(alerts) != 0 {
-			if fix, ok := SecurityUpdate(Update{Package: name, Consumers: pins}, alerts, ""); ok {
+			before := len(plan.Updates)
+			for i, pin := range pins {
+				fix, ok := SecurityUpdate(Update{Package: name, Consumers: pins[i : i+1]}, alerts, "")
+				if !ok {
+					continue
+				}
 				target := module.Version{Path: name, Version: fix.Target}
-				for _, pin := range fix.Consumers {
-					rules := inventory.rules[pin.Manifest]
-					if rules.excluded[target] || rules.replaces(target) || module.Check(name, fix.Target) != nil {
-						fix.Status, fix.Reason = model.VersionBlocked, "unavailable or invalid patched module"
-					}
+				rules := inventory.rules[pin.Manifest]
+				if fix.Status == model.VersionOutdated && (rules.excluded[target] || rules.replaces(target) || module.Check(name, fix.Target) != nil) {
+					fix.Status, fix.Reason = model.VersionBlocked, "unavailable or invalid patched module"
 				}
 				plan.Updates = append(plan.Updates, fix)
+			}
+			if len(plan.Updates) != before {
 				continue
 			}
 		}

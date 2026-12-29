@@ -81,6 +81,7 @@ func TestSecurityDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	writePlanFile(t, filepath.Join(fixture.Dir, "service/go.mod"), "module example.com/service\nrequire example.com/indirect v1.1.0 // indirect\n")
+	writePlanFile(t, filepath.Join(fixture.Dir, "blocked/go.mod"), "module example.com/blocked\nrequire example.com/indirect v1.1.0 // indirect\n")
 	if err := fixture.Commit(t.Context(), "indirect requirement"); err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +92,8 @@ func TestSecurityDiscovery(t *testing.T) {
 		{"patched indirect", `[{"number":8,"manifest":"service/go.mod","ecosystem":"go","package":"example.com/indirect","first_patched":"1.2.0"}]`, "v1.2.0", false},
 		{"already on main", `[{"number":8,"manifest":"service/go.mod","ecosystem":"go","package":"example.com/indirect","first_patched":"1.1.0"}]`, "", false},
 		{"wrong consumer", `[{"number":8,"manifest":"other/go.mod","ecosystem":"go","package":"example.com/indirect","first_patched":"1.2.0"}]`, "", false},
+		{"outside affected range", `[{"number":8,"manifest":"service/go.mod","ecosystem":"go","package":"example.com/indirect","first_patched":"1.3.0","vulnerable_range":">= 1.2.0, < 1.3.0"}]`, "", false},
+		{"independent consumer", `[{"number":7,"manifest":"blocked/go.mod","ecosystem":"go","package":"example.com/indirect"},{"number":8,"manifest":"service/go.mod","ecosystem":"go","package":"example.com/indirect","first_patched":"1.2.0"}]`, "v1.2.0", false},
 		{"invalid inventory", `null`, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -113,6 +116,12 @@ func TestSecurityDiscovery(t *testing.T) {
 			var plan discovery.UpdatePlan
 			if err := json.Unmarshal(out.Bytes(), &plan); err != nil {
 				t.Fatal(err)
+			}
+			if tc.name == "independent consumer" {
+				if len(plan.Updates) != 2 || plan.Updates[0].Reason != "no stable patched release" || !slices.Equal(plan.Updates[0].Alerts, []int{7}) {
+					t.Fatalf("expected isolated blocker: %+v", plan.Updates)
+				}
+				plan.Updates = plan.Updates[1:]
 			}
 			if tc.target == "" && len(plan.Updates) == 0 {
 				return

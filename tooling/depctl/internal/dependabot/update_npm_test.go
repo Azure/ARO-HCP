@@ -12,6 +12,21 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 )
 
+// TestNestedSecurityPins rejects an alert link when npm retains a vulnerable nested copy.
+func TestNestedSecurityPins(t *testing.T) {
+	manifest := map[string]any{"dependencies": map[string]any{"example": "1.2.0"}}
+	row := discovery.Update{Package: "example", Target: "1.2.0", Alerts: []int{3}, Consumers: []discovery.Consumer{{Manifest: npmLock, Current: "1.1.0"}}}
+	for _, tc := range []struct {
+		version string
+		valid   bool
+	}{{"1.1.0", false}, {"1.3.0", true}} {
+		inputs := npmInputs{manifest: manifest, packages: map[string]any{"": manifest, "node_modules/example": map[string]any{"version": "1.2.0"}, "node_modules/parent/node_modules/example": map[string]any{"version": tc.version}}}
+		if err := inputs.checkPins([]discovery.Update{row}, false); (err == nil) != tc.valid {
+			t.Fatalf("nested %s: %v", tc.version, err)
+		}
+	}
+}
+
 // TestNPMUpdateTrees verifies direct locked upgrades independently of the working checkout.
 func TestNPMUpdateTrees(t *testing.T) {
 	const manifest = `{"devDependencies":{"@typespec/compiler":"%s"}%s}`

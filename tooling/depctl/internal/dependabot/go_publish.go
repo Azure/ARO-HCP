@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/discovery"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge/ghapi"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
@@ -36,9 +37,9 @@ func (p *NativePublisher) PublishUpdate(ctx context.Context, repo *repository.Re
 	if err != nil {
 		return empty, fmt.Errorf("check open proposals: %w", err)
 	}
-	match, busy := openUpdate(open, request.Ecosystem, request.Updates)
+	match, busy := openUpdate(open, request.Ecosystem, request.Base, request.Updates)
 	if match != 0 {
-		return githublib.Receipt{Number: match, Outcome: "existing"}, nil
+		return p.updateReceipt(ctx, open, match, request)
 	}
 	if busy != 0 {
 		return githublib.Receipt{Number: busy, Outcome: "busy"}, nil
@@ -47,12 +48,25 @@ func (p *NativePublisher) PublishUpdate(ctx context.Context, repo *repository.Re
 	if err != nil {
 		return empty, fmt.Errorf("configure security evidence reader: %w", err)
 	}
-	reserved, err := SecurityReservations(ctx, p.repository, open, request.Ecosystem, request.Updates, reader.REST)
+	var changes []discovery.Update
+	for _, pr := range open {
+		if !securityProposal(pr, p.repository) {
+			continue
+		}
+		changes, err = request.changedPins(ctx, repo, paths)
+		if err != nil {
+			return empty, fmt.Errorf("inspect resolved dependencies: %w", err)
+		}
+		break
+	}
+	reserved, err := SecurityReservations(ctx, p.repository, open, request.Ecosystem, changes, reader.REST)
 	if err != nil {
 		return empty, fmt.Errorf("check security publication overlap: %w", err)
 	}
-	if number := reserved[updateFamily(request.Ecosystem, request.Updates[0].Package)]; number != 0 {
-		return githublib.Receipt{Number: number, Outcome: "existing"}, nil
+	for _, change := range changes {
+		if number := reserved[updateFamily(request.Ecosystem, change.Package)]; number != 0 {
+			return p.updateReceipt(ctx, open, number, request)
+		}
 	}
 	bot, _, err := p.api.Users.Get(ctx, nativePublicationRobot)
 	if err != nil {
