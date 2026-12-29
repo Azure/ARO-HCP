@@ -179,12 +179,12 @@ func runRecorderIntegration(t *testing.T) {
 	watchStarted := make(chan struct{})
 	var watchOnce sync.Once
 	discoveryLists := map[string]metav1.TypeMeta{
-		"/api/v1/pods":                             {APIVersion: "v1", Kind: "PodList"},
-		"/api/v1/services":                         {APIVersion: "v1", Kind: "ServiceList"},
-		"/api/v1/secrets":                          {APIVersion: "v1", Kind: "SecretList"},
-		"/api/v1/configmaps":                       {APIVersion: "v1", Kind: "ConfigMapList"},
-		"/apis/discovery.k8s.io/v1/endpointslices": {APIVersion: "discovery.k8s.io/v1", Kind: "EndpointSliceList"},
-		"/apis/route.openshift.io/v1/routes":       {APIVersion: "route.openshift.io/v1", Kind: "RouteList"},
+		"/api/v1/pods":       {APIVersion: "v1", Kind: "PodList"},
+		"/api/v1/services":   {APIVersion: "v1", Kind: "ServiceList"},
+		"/api/v1/secrets":    {APIVersion: "v1", Kind: "SecretList"},
+		"/api/v1/configmaps": {APIVersion: "v1", Kind: "ConfigMapList"},
+		"/apis/discovery.k8s.io/v1/endpointslices":                               {APIVersion: "discovery.k8s.io/v1", Kind: "EndpointSliceList"},
+		"/apis/route.openshift.io/v1/routes":                                     {APIVersion: "route.openshift.io/v1", Kind: "RouteList"},
 		"/apis/multitenancy.acn.azure.com/v1alpha1/multitenantpodnetworkconfigs": {APIVersion: "multitenancy.acn.azure.com/v1alpha1", Kind: "MultitenantPodNetworkConfigList"},
 		"/apis/cluster.x-k8s.io/v1beta1/machines":                                {APIVersion: "cluster.x-k8s.io/v1beta1", Kind: "MachineList"},
 		"/apis/infrastructure.cluster.x-k8s.io/v1beta1/azuremachines":            {APIVersion: "infrastructure.cluster.x-k8s.io/v1beta1", Kind: "AzureMachineList"},

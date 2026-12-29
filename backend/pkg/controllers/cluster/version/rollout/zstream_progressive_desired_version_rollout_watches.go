@@ -72,21 +72,21 @@ func (c *zStreamProgressiveDesiredVersionRolloutSyncer) versionCandidateHandlers
 		enqueue(cluster, "ServiceProviderCluster has no desired version")
 	}
 	return cache.ResourceEventHandlerFuncs{
-			AddFunc: onClusterAdd,
-			UpdateFunc: func(oldObj, newObj any) {
-				oldCluster, oldOK := oldObj.(*coreapi.Cluster)
-				newCluster, newOK := newObj.(*coreapi.Cluster)
-				if !oldOK || !newOK {
-					return
-				}
-				oldChannel, oldValid := clusterYStreamChannel(oldCluster)
-				newChannel, newValid := clusterYStreamChannel(newCluster)
-				if newValid && (!oldValid || oldChannel != newChannel) {
-					enqueue(newCluster, "cluster candidate channel changed")
-				}
-			},
-		}, cache.ResourceEventHandlerFuncs{
-			AddFunc:    onServiceProviderCluster,
-			UpdateFunc: func(_, newObj any) { onServiceProviderCluster(newObj) },
-		}
+		AddFunc: onClusterAdd,
+		UpdateFunc: func(oldObj, newObj any) {
+			oldCluster, oldOK := oldObj.(*coreapi.Cluster)
+			newCluster, newOK := newObj.(*coreapi.Cluster)
+			if !oldOK || !newOK {
+				return
+			}
+			oldChannel, oldValid := clusterYStreamChannel(oldCluster)
+			newChannel, newValid := clusterYStreamChannel(newCluster)
+			if newValid && (!oldValid || oldChannel != newChannel) {
+				enqueue(newCluster, "cluster candidate channel changed")
+			}
+		},
+	}, cache.ResourceEventHandlerFuncs{
+		AddFunc:    onServiceProviderCluster,
+		UpdateFunc: func(_, newObj any) { onServiceProviderCluster(newObj) },
+	}
 }
