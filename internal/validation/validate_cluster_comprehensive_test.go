@@ -348,6 +348,17 @@ func TestValidateClusterCreate(t *testing.T) {
 			},
 		},
 		{
+			name: "0.0.0.0/0 in authorized CIDRs - create",
+			cluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.API.AuthorizedCIDRs = []string{"0.0.0.0/0"}
+				return c
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{Message: "must not be 0.0.0.0/0", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
+			},
+		},
+		{
 			name: "501 unique authorized CIDR blocks - create",
 			cluster: func() *coreapi.Cluster {
 				c := createValidCluster()
@@ -2309,6 +2320,22 @@ func TestValidateClusterUpdate(t *testing.T) {
 			oldCluster: createValidCluster(),
 			expectErrors: []utils.ExpectedError{
 				{Message: "must have at least 1 items", FieldPath: "customerProperties.api.authorizedCidrs"},
+			},
+		},
+		{
+			name: "newly added 0.0.0.0/0 - update",
+			newCluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.API.AuthorizedCIDRs = []string{"0.0.0.0/0"}
+				return c
+			}(),
+			oldCluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.API.AuthorizedCIDRs = []string{"10.0.0.0/16"}
+				return c
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{Message: "must not be 0.0.0.0/0", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
 			},
 		},
 		{

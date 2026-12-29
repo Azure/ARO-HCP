@@ -455,6 +455,23 @@ func IPv4(_ context.Context, _ operation.Operation, fldPath *field.Path, value, 
 	return nil
 }
 
+// NotAllAddressesCIDRv4 rejects 0.0.0.0/0; all addresses are allowed by omitting the list on create or
+// setting it to null on update. HyperShift accepts the block, so this check exists only because Cluster
+// Service rejects it.
+func NotAllAddressesCIDRv4(_ context.Context, _ operation.Operation, fldPath *field.Path, value, _ *string) field.ErrorList {
+	if value == nil {
+		return nil
+	}
+	_, ipNet, err := net.ParseCIDR(*value)
+	if err != nil || ipNet.IP.To4() == nil {
+		return nil
+	}
+	if ones, _ := ipNet.Mask.Size(); ones == 0 {
+		return field.ErrorList{field.Invalid(fldPath, *value, "must not be 0.0.0.0/0; to allow all addresses, omit the list on create or set it to null on update")}
+	}
+	return nil
+}
+
 func HostPort(_ context.Context, _ operation.Operation, fldPath *field.Path, value, _ *string) field.ErrorList {
 	if value == nil || len(*value) == 0 {
 		return nil
