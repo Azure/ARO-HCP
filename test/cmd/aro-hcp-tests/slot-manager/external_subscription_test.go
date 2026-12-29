@@ -23,7 +23,7 @@ import (
 
 	"github.com/Azure/ARO-HCP/test/cmd/aro-hcp-tests/slot-manager/assets"
 	"github.com/Azure/ARO-HCP/test/cmd/aro-hcp-tests/slot-manager/catalog"
-	"github.com/Azure/ARO-HCP/test/cmd/aro-hcp-tests/slot-manager/subscriptions"
+	"github.com/Azure/ARO-HCP/tooling/subscription-management/pkg/subscriptions"
 )
 
 const (

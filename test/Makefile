@@ -4,25 +4,7 @@ SHELL = /bin/bash
 
 all: build
 
-BICEP ?= bicep
-BICEP_MAX_ATTEMPTS ?= 3
-BICEP_RETRY_DELAY ?= 10
-
-export AZURE_BICEP_CHECK_VERSION := False
-
-define bicep_build
-	for attempt in $$(seq 1 $(BICEP_MAX_ATTEMPTS)); do \
-		if $(BICEP) build $(1) --outfile $(2); then \
-			break; \
-		fi; \
-		if [ "$$attempt" -eq "$(BICEP_MAX_ATTEMPTS)" ]; then \
-			echo "ERROR: $(BICEP) build failed after $(BICEP_MAX_ATTEMPTS) attempts"; \
-			exit 1; \
-		fi; \
-		echo "WARNING: $(BICEP) build attempt $$attempt/$(BICEP_MAX_ATTEMPTS) failed, retrying in $(BICEP_RETRY_DELAY)s..."; \
-		sleep $(BICEP_RETRY_DELAY); \
-	done
-endef
+include $(TEST_DIR)../hack/bicep.mk
 
 BICEP_OUTPUT_DIR=$(TEST_DIR)e2e/test-artifacts/generated-test-artifacts/
 
@@ -40,15 +22,7 @@ $(BICEP_OUTPUT_DIR)%.json: $(TEST_BICEP_DIR)/%.bicep
 	@mkdir -p $(dir $@)
 	$(call bicep_build,$<,$@)
 
-# Subscription RBAC uses the canonical dev-ci per-subscription templates. Track their
-# module dependencies as well so a rebuilt binary never embeds stale policy.
-SUBSCRIPTION_RBAC_BICEP_SOURCES := $(shell find $(TEST_DIR)../dev-infrastructure/templates $(TEST_DIR)../dev-infrastructure/modules -name '*.bicep')
-SUBSCRIPTION_RBAC_BICEP_OUTPUTS := $(addprefix $(BICEP_OUTPUT_DIR)subscription-rbac/,ci-bot-rbac-subscription.json e2e-subscription-rbac-assignment-subscription.json)
-$(BICEP_OUTPUT_DIR)subscription-rbac/%.json: $(TEST_DIR)../dev-infrastructure/templates/%.bicep $(SUBSCRIPTION_RBAC_BICEP_SOURCES)
-	@mkdir -p $(dir $@)
-	$(call bicep_build,$<,$@)
-
-bicep-fixtures: $(DEMO_BICEP_OUTPUTS) $(TEST_BICEP_OUTPUTS) $(SUBSCRIPTION_RBAC_BICEP_OUTPUTS)
+bicep-fixtures: $(DEMO_BICEP_OUTPUTS) $(TEST_BICEP_OUTPUTS)
 .PHONY: bicep-fixtures
 
 update-go-fixtures:
@@ -60,7 +34,7 @@ update: bicep-fixtures update-go-fixtures
 
 TEST_SOURCES = $(shell find $(TEST_DIR) -name '*.go' -o -name '*.json' -o -name '*.bicep')
 ARO_HCP_TESTS = $(TEST_DIR)aro-hcp-tests
-$(ARO_HCP_TESTS): $(TEST_SOURCES) $(MAKEFILE_LIST) $(TEST_DIR)/go.mod $(TEST_DIR)/go.sum $(DEMO_BICEP_OUTPUTS) $(TEST_BICEP_OUTPUTS) $(SUBSCRIPTION_RBAC_BICEP_OUTPUTS) force-go-build
+$(ARO_HCP_TESTS): $(TEST_SOURCES) $(MAKEFILE_LIST) $(TEST_DIR)/go.mod $(TEST_DIR)/go.sum $(DEMO_BICEP_OUTPUTS) $(TEST_BICEP_OUTPUTS) force-go-build
 	cd $(TEST_DIR) && go build -o $@ ./cmd/aro-hcp-tests
 
 PROW_JOB_EXECUTOR_SOURCES = $(shell find $(TEST_DIR) -name '*.go')
@@ -129,7 +103,7 @@ validate-pool-assets: $(ARO_HCP_TESTS)
 
 # Prepare an externally owned subscription: providers, subscription RBAC, E2E identity
 # containers and slot mock grants. SUBSCRIPTION is the catalog display name, as for
-# apply-pool-assets. Depends on $(ARO_HCP_TESTS) so the embedded templates are fresh.
+# apply-pool-assets. Depends on $(ARO_HCP_TESTS) so the command is rebuilt from the current sources.
 reconcile-external-subscription: override export SUBSCRIPTION := $(value SUBSCRIPTION)
 # DEV only: use the framework credential for all phases.
 reconcile-external-subscription: export AROHCP_ENV ?= development

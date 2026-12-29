@@ -18,8 +18,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -30,8 +28,7 @@ func TestDeploymentParametersMatchGoldenTemplates(t *testing.T) {
 	bot := CIBotRBAC("bot", CIBotOptions{GrantAKSRBAC: true})
 	mock := MockRBAC(MockPrincipals{FirstParty: "a", ARMHelper: "b", MSIMock: "c", ClustersServiceARMHelper: "d"})
 	for _, deployment := range []Deployment{bot, mock} {
-		path := filepath.Join("../../../../../hack/bicep-golden-fixtures/subscription-rbac", deployment.templateName+".json")
-		data, err := os.ReadFile(path)
+		data, err := templates.ReadFile(templateDirectory + deployment.templateName + ".json")
 		if err != nil {
 			t.Fatal(err)
 		}

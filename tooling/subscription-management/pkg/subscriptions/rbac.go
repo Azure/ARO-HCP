@@ -16,6 +16,7 @@ package subscriptions
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,16 +31,23 @@ import (
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
-
-	"github.com/Azure/ARO-HCP/test/e2e"
 )
+
+// templates holds the ARM JSON compiled from the canonical dev-ci
+// per-subscription Bicep modules in dev-infrastructure/templates. The files are
+// committed so the package builds without the Bicep toolchain, and
+// `make verify` fails when they drift from their sources; regenerate them with
+// hack/generate-bicep-golden.sh.
+//
+//go:embed templates/*.json
+var templates embed.FS
 
 const (
 	// DeploymentLocation stores subscription-scope deployment metadata only; the
 	// RBAC resources themselves are not regional.
 	DeploymentLocation = "westus3"
 
-	templateDirectory = "test-artifacts/generated-test-artifacts/subscription-rbac/"
+	templateDirectory = "templates/"
 	ciBotTemplate     = "ci-bot-rbac-subscription"
 	mockRBACTemplate  = "e2e-subscription-rbac-assignment-subscription"
 )
@@ -165,12 +173,11 @@ func MockRBAC(principals MockPrincipals) Deployment {
 	return Deployment{Name: "slot-manager-" + mockRBACTemplate, templateName: mockRBACTemplate, Parameters: parameters}
 }
 
-// readTemplate reads a template compiled by `make -C test` from
-// dev-infrastructure/templates and embedded in the test artifacts.
+// readTemplate reads one of the compiled templates embedded in this package.
 func readTemplate(name string) (map[string]any, error) {
-	data, err := e2e.TestArtifactsFS.ReadFile(templateDirectory + name + ".json")
+	data, err := templates.ReadFile(templateDirectory + name + ".json")
 	if err != nil {
-		return nil, fmt.Errorf("read compiled template %s (build with make -C test): %w", name, err)
+		return nil, fmt.Errorf("read compiled template %s: %w", name, err)
 	}
 	var template map[string]any
 	if err := json.Unmarshal(data, &template); err != nil {

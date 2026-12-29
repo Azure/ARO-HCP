@@ -46,6 +46,7 @@ use (
 	./tooling/prometheus-rules
 	./tooling/rightsize-requests
 	./tooling/secret-sync
+	./tooling/subscription-management
 	./tooling/templatize
 	./tooling/tenant-quota
 	./tooling/utilitytypes
