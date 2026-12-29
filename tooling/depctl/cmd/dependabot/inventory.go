@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -34,7 +35,7 @@ import (
 // readerFactory builds the read-only proposal reader.
 var readerFactory = func(repository string) (forge.Reader, error) {
 	return ghapi.NewWithPrefilter(repository, func(pull forge.PullRequest) bool {
-		return policy.IsSecurityProposal(policy.PullRequest{Title: pull.Title, Body: pull.Body, Labels: pull.Labels})
+		return strings.Contains(pull.Body, "<!-- depctl-go: ") || strings.Contains(pull.Body, "<!-- depctl-npm: ") || policy.IsSecurityProposal(policy.PullRequest{Title: pull.Title, Body: pull.Body, Labels: pull.Labels})
 	})
 }
 

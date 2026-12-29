@@ -259,6 +259,7 @@ safe-outputs:
       run: |
         "$RUNNER_TEMP/depctl" dependabot guard --agent-output "$AGENT_OUTPUT" --repository "$REPO"
   create-pull-request:
+    max-patch-files: 2999
     max: 6                              # one PR per vulnerability group
     draft: false                        # open ready-for-review so CI runs and it can merge like the image bumper PRs
     fallback-as-issue: false            # fail instead of opening an issue

@@ -43,6 +43,7 @@ type UpdatePlan struct {
 
 // Update groups the consumers of a package that share a resolution.
 type Update struct {
+	Alerts    []int      `json:"alerts,omitempty"`
 	Package   string     `json:"package"`
 	Target    string     `json:"target,omitempty"`
 	Status    string     `json:"status"`
@@ -57,8 +58,41 @@ type Consumer struct {
 	Indirect bool   `json:"indirect"`
 }
 
-// PlanGoUpdates resolves each direct dependency once and preserves successful rows on lookup failure.
-func PlanGoUpdates(ctx context.Context, repo *repository.Repo, resolver *CLiResolver, only string) (UpdatePlan, error) {
+// Fix identifies the first patched release for an open alert in one consumer.
+type Fix struct {
+	Number            int
+	Manifest, Version string
+}
+
+// SecurityUpdate selects only affected consumers and the highest required patch, never latest.
+func SecurityUpdate(row Update, fixes []Fix, prefix string) (Update, bool) {
+	fix := Update{Package: row.Package, Status: model.VersionOutdated}
+	for _, pin := range row.Consumers {
+		affected := false
+		for _, alert := range fixes {
+			if alert.Manifest != pin.Manifest {
+				continue
+			}
+			version := "v" + strings.TrimPrefix(alert.Version, "v")
+			if !semver.IsValid(version) || semver.Prerelease(version) != "" {
+				fix.Status, fix.Reason = model.VersionBlocked, "no stable patched release"
+			} else if semver.Compare(prefix+pin.Current, version) >= 0 {
+				continue
+			} else if fix.Target == "" || semver.Compare(version, prefix+fix.Target) > 0 {
+				fix.Target = strings.TrimPrefix(version, prefix)
+			}
+			affected = true
+			fix.Alerts = append(fix.Alerts, alert.Number)
+		}
+		if affected {
+			fix.Consumers = append(fix.Consumers, pin)
+		}
+	}
+	return fix, len(fix.Alerts) != 0
+}
+
+// PlanGoUpdates resolves direct dependencies and vulnerable indirect requirements.
+func PlanGoUpdates(ctx context.Context, repo *repository.Repo, resolver *CLiResolver, only string, fixes map[string][]Fix) (UpdatePlan, error) {
 	base, err := repo.Head(ctx)
 	if err != nil {
 		return UpdatePlan{}, fmt.Errorf("resolve Go update base: %w", err)
@@ -82,6 +116,19 @@ func PlanGoUpdates(ctx context.Context, repo *repository.Repo, resolver *CLiReso
 		pins := slices.DeleteFunc(inventory.consumers[name], func(pin Consumer) bool {
 			return inventory.rules[pin.Manifest].replaces(module.Version{Path: name, Version: pin.Current})
 		})
+		if alerts := fixes[name]; len(alerts) != 0 {
+			if fix, ok := SecurityUpdate(Update{Package: name, Consumers: pins}, alerts, ""); ok {
+				target := module.Version{Path: name, Version: fix.Target}
+				for _, pin := range fix.Consumers {
+					rules := inventory.rules[pin.Manifest]
+					if rules.excluded[target] || rules.replaces(target) || module.Check(name, fix.Target) != nil {
+						fix.Status, fix.Reason = model.VersionBlocked, "unavailable or invalid patched module"
+					}
+				}
+				plan.Updates = append(plan.Updates, fix)
+				continue
+			}
+		}
 		if !slices.ContainsFunc(pins, directConsumer) {
 			continue
 		}

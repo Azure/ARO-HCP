@@ -16,6 +16,7 @@ package plan
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -36,12 +37,16 @@ import (
 )
 
 type rawDiscoveryOptions struct {
-	repo, ecosystem, module string
+	repo, ecosystem, module, alerts string
 }
 
-type validatedDiscoveryOptions struct{ *rawDiscoveryOptions }
+type validatedDiscoveryOptions struct {
+	*rawDiscoveryOptions
+	fixes map[string][]discovery.Fix
+}
 
 type completedDiscoveryOptions struct {
+	fixes             map[string][]discovery.Fix
 	repo              *repository.Repo
 	ecosystem, module string
 	out               io.Writer
@@ -67,6 +72,9 @@ func newDiscoveryCommand(ecosystem string) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&raw.repo, "repo", ".", "repository working tree")
+	if ecosystem != "docker" {
+		cmd.Flags().StringVar(&raw.alerts, "alerts", "", "open Dependabot alerts in remediation inventory format")
+	}
 	if ecosystem == "go" {
 		cmd.Flags().StringVar(&raw.module, "module", "", "limit discovery to one module path")
 	}
@@ -83,7 +91,38 @@ func (o *rawDiscoveryOptions) Validate() (*validatedDiscoveryOptions, error) {
 			return nil, cli.Invalid(fmt.Errorf("invalid --module: %w", err))
 		}
 	}
-	return &validatedDiscoveryOptions{o}, nil
+	v := &validatedDiscoveryOptions{rawDiscoveryOptions: o}
+	if o.alerts == "" {
+		return v, nil
+	}
+	data, err := os.ReadFile(o.alerts)
+	if err != nil {
+		return nil, cli.Invalid(fmt.Errorf("read alerts: %w", err))
+	}
+	var alerts []struct {
+		dependabot.SecurityAlert
+		Patched string `json:"first_patched"`
+	}
+	if err := json.Unmarshal(data, &alerts); err != nil {
+		return nil, cli.Invalid(fmt.Errorf("decode alerts: %w", err))
+	}
+	if alerts == nil {
+		return nil, cli.Invalid(errors.New("expected an array of open alerts"))
+	}
+	v.fixes = make(map[string][]discovery.Fix)
+	for _, a := range alerts {
+		if a.Number <= 0 || a.Package == "" || a.Ecosystem == "" || !filepath.IsLocal(a.Manifest) {
+			return nil, cli.Invalid(fmt.Errorf("incomplete alert #%d", a.Number))
+		}
+		if a.Ecosystem != o.ecosystem {
+			continue
+		}
+		if a.Ecosystem == "npm" && a.Manifest == "api/package.json" {
+			a.Manifest = "api/package-lock.json"
+		}
+		v.fixes[a.Package] = append(v.fixes[a.Package], discovery.Fix{Number: a.Number, Manifest: a.Manifest, Version: a.Patched})
+	}
+	return v, nil
 }
 
 // Complete opens the validated checkout and binds the output stream.
@@ -92,7 +131,7 @@ func (o *validatedDiscoveryOptions) Complete(out io.Writer) (*completedDiscovery
 	if err != nil {
 		return nil, cli.Invalid(fmt.Errorf("open repository: %w", err))
 	}
-	return &completedDiscoveryOptions{repo: repo, ecosystem: o.ecosystem, module: o.module, out: out}, nil
+	return &completedDiscoveryOptions{repo: repo, ecosystem: o.ecosystem, module: o.module, out: out, fixes: o.fixes}, nil
 }
 
 // Run emits usable targets before reporting any partial lookup failure.
@@ -127,7 +166,7 @@ func (o *completedDiscoveryOptions) planGo(ctx context.Context) (discovery.Updat
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module depctl.local/lookup\n"), 0600); err != nil {
 		return discovery.UpdatePlan{}, fmt.Errorf("initialize Go lookup module: %w", err)
 	}
-	return discovery.PlanGoUpdates(ctx, o.repo, &discovery.CLiResolver{Directory: dir}, o.module)
+	return discovery.PlanGoUpdates(ctx, o.repo, &discovery.CLiResolver{Directory: dir}, o.module, o.fixes)
 }
 
 // Read the registry pins and release policy at the same revision.
@@ -147,6 +186,11 @@ func (o *completedDiscoveryOptions) planRegistry(ctx context.Context) (discovery
 	updates, err := resolve(ctx, o.repo, base, time.Now(), days)
 	if err != nil {
 		return discovery.UpdatePlan{}, fmt.Errorf("resolve registry pins: %w", err)
+	}
+	for i, row := range updates {
+		if fix, ok := discovery.SecurityUpdate(row, o.fixes[row.Package], "v"); ok {
+			updates[i] = fix
+		}
 	}
 	plan := discovery.UpdatePlan{
 		Envelope:  schema.Envelope{SchemaVersion: schema.Version, Kind: "UpdatePlan"},

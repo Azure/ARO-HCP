@@ -19,6 +19,7 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/cli"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/dependabot"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/discovery"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge/ghapi"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
@@ -37,6 +38,8 @@ type completedUpdateOptions struct {
 	plans            []discovery.UpdatePlan
 	workDir          string
 	reader           *githublib.Client
+	slug             string
+	raw              dependabot.RawAPI
 	out, diagnostics io.Writer
 }
 
@@ -107,6 +110,11 @@ func (v *validatedUpdateOptions) Complete(out, diagnostics io.Writer) (*complete
 	c := &completedUpdateOptions{repo: repo, plans: v.plans, workDir: dir, out: out, diagnostics: diagnostics}
 	if v.slug != "" {
 		api := gh.NewClient(&http.Client{Timeout: 2 * time.Minute}).WithAuthToken(os.Getenv("GH_TOKEN"))
+		reader, err := ghapi.NewWithClient(v.slug, api)
+		if err != nil {
+			return nil, fmt.Errorf("configure security evidence reader: %w", err)
+		}
+		c.slug, c.raw = v.slug, reader.REST
 		c.reader, err = githublib.NewClient(v.slug, api)
 		if err != nil {
 			return nil, fmt.Errorf("configure proposal reader: %w", err)
@@ -128,6 +136,11 @@ func (c *completedUpdateOptions) Run(ctx context.Context) error {
 	var failures []error
 	var request *dependabot.UpdateRequest
 	for _, plan := range c.plans {
+		reserved, err := dependabot.SecurityReservations(ctx, c.slug, open, plan.Ecosystem, plan.Updates, c.raw)
+		if err != nil {
+			return fmt.Errorf("check open security proposals: %w", err)
+		}
+		dependabot.DeferSecurityOverlaps(plan, reserved, c.diagnostics)
 		candidate, err := dependabot.PrepareUpdate(ctx, c.repo, plan, c.workDir, open, c.diagnostics)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("prepare %s update: %w", plan.Ecosystem, err))

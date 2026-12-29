@@ -6,6 +6,7 @@ package dependabot
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -27,15 +28,50 @@ func TestDirectUpdateSlots(t *testing.T) {
 		t.Run(ecosystem, func(t *testing.T) {
 			pr := githublib.PullRequest{Number: 42, Author: policy.Robot, BaseRef: "main", HeadRef: updateBranchPrefix(ecosystem, "other") + "abc"}
 			for _, lane := range []string{"go", "npm", "docker"} {
-				got := openUpdate([]githublib.PullRequest{pr}, lane, updates)
-				if (got == 42) != (lane == ecosystem) {
-					t.Fatalf("open %s proposal reserved %s: %d", ecosystem, lane, got)
+				match, busy := openUpdate([]githublib.PullRequest{pr}, lane, updates)
+				if match != 0 || (busy == 42) != (lane == ecosystem) {
+					t.Fatalf("open %s proposal reserved %s: match=%d busy=%d", ecosystem, lane, match, busy)
 				}
 			}
-			if openUpdate(nil, ecosystem, updates) != 0 {
+			if match, busy := openUpdate(nil, ecosystem, updates); match != 0 || busy != 0 {
 				t.Fatal("merged proposal still reserves the slot")
 			}
 		})
+	}
+}
+
+// TestSecuritySlot keeps a held family reserved without blocking independent fixes.
+func TestSecuritySlot(t *testing.T) {
+	pr := githublib.PullRequest{Number: 42, Author: policy.Robot, BaseRef: "main", HeadRef: updateBranchPrefix("go", "example.com/held") + "abc", Labels: []string{"do-not-merge/hold"}}
+	for _, tc := range []struct {
+		name string
+		want int
+	}{{"example.com/held", 42}, {"example.com/independent", 0}} {
+		match, busy := openUpdate([]githublib.PullRequest{pr}, "go", []discovery.Update{{Package: tc.name, Alerts: []int{17}}})
+		if match != tc.want || busy != 0 {
+			t.Fatalf("%s: match=%d busy=%d", tc.name, match, busy)
+		}
+	}
+}
+
+// TestSecurityOverlap keeps unrelated packages in the same manifest eligible.
+func TestSecurityOverlap(t *testing.T) {
+	const repo = "Azure/ARO-HCP"
+	pull := githublib.PullRequest{Number: 22, Author: policy.Robot, HeadRepo: repo, BaseRepo: repo, BaseRef: "main", Labels: []string{policy.SecurityLabel, "do-not-merge/hold"}}
+	plan := discovery.UpdatePlan{Ecosystem: "go"}
+	for _, name := range []string{"example.com/held", "example.com/independent"} {
+		plan.Updates = append(plan.Updates, discovery.Update{Package: name, Status: model.VersionOutdated, Consumers: []discovery.Consumer{{Manifest: "go.mod"}}})
+	}
+	reserved, err := SecurityReservations(t.Context(), repo, []githublib.PullRequest{pull}, "go", plan.Updates, func(context.Context, string) ([]byte, error) {
+		return []byte(`[{"filename":"go.mod","status":"modified","patch":"@@ -1 +1 @@\n-require example.com/held v1.0.0\n+require example.com/held v1.1.0"}]`), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	DeferSecurityOverlaps(plan, reserved, &log)
+	if plan.Updates[0].Status != model.VersionBlocked || plan.Updates[1].Status != model.VersionOutdated || !strings.Contains(log.String(), "#22") {
+		t.Fatalf("updates=%+v diagnostics=%s", plan.Updates, log.String())
 	}
 }
 
@@ -93,8 +129,9 @@ func TestDirectGoUpdate(t *testing.T) {
 	repo := &repository.Repo{Path: f.root}
 	update := discovery.Update{Package: "example.com/library", Target: "v1.1.0", Status: model.VersionOutdated, Consumers: []discovery.Consumer{{Manifest: "backend/go.mod", Current: "v1.0.0"}}}
 	broken := update
-	broken.Package = "example.com/broken"
-	plan := discovery.UpdatePlan{Ecosystem: "go", BaseSHA: f.base, Updates: []discovery.Update{broken, update}}
+	broken.Package = "example.com/z-broken"
+	broken.Alerts = []int{10}
+	plan := discovery.UpdatePlan{Ecosystem: "go", BaseSHA: f.base, Updates: []discovery.Update{update, broken}}
 	var log bytes.Buffer
 	request, err := PrepareUpdate(t.Context(), repo, plan, t.TempDir(), nil, &log)
 	if err != nil {
@@ -154,7 +191,9 @@ func TestDirectGoUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan.Updates = plan.Updates[1:]
+	// A new alert on the routine proposal must not open a competing branch.
+	update.Alerts = []int{11}
+	plan.Updates = []discovery.Update{update}
 	if next, err := PrepareUpdate(t.Context(), repo, plan, t.TempDir(), open, &log); err != nil || next != nil {
 		t.Fatalf("existing update did not skip generation: %+v, %v", next, err)
 	}

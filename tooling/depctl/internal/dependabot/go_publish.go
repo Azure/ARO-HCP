@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge/ghapi"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
@@ -35,7 +36,22 @@ func (p *NativePublisher) PublishUpdate(ctx context.Context, repo *repository.Re
 	if err != nil {
 		return empty, fmt.Errorf("check open proposals: %w", err)
 	}
-	if number := openUpdate(open, request.Ecosystem, request.Updates); number != 0 {
+	match, busy := openUpdate(open, request.Ecosystem, request.Updates)
+	if match != 0 {
+		return githublib.Receipt{Number: match, Outcome: "existing"}, nil
+	}
+	if busy != 0 {
+		return githublib.Receipt{Number: busy, Outcome: "busy"}, nil
+	}
+	reader, err := ghapi.NewWithClient(p.repository, p.api)
+	if err != nil {
+		return empty, fmt.Errorf("configure security evidence reader: %w", err)
+	}
+	reserved, err := SecurityReservations(ctx, p.repository, open, request.Ecosystem, request.Updates, reader.REST)
+	if err != nil {
+		return empty, fmt.Errorf("check security publication overlap: %w", err)
+	}
+	if number := reserved[updateFamily(request.Ecosystem, request.Updates[0].Package)]; number != 0 {
 		return githublib.Receipt{Number: number, Outcome: "existing"}, nil
 	}
 	bot, _, err := p.api.Users.Get(ctx, nativePublicationRobot)
@@ -56,6 +72,9 @@ func (p *NativePublisher) PublishUpdate(ctx context.Context, repo *repository.Re
 	var what strings.Builder
 	for _, row := range request.Updates {
 		fmt.Fprintf(&what, "- `%s` to `%s`\n", row.Package, row.Target)
+		for _, number := range row.Alerts {
+			fmt.Fprintf(&what, "  - [Dependabot alert %d](https://github.com/%s/security/dependabot/%d)\n", number, p.repository, number)
+		}
 	}
 	body := (githublib.PRDescription{
 		What:    strings.TrimSpace(what.String()),

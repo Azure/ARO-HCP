@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -101,6 +102,12 @@ func (c *CompletedGuard) Run(ctx context.Context) error {
 	numbers := make([]int, 0, len(records))
 	for _, record := range records {
 		numbers = append(numbers, record.Number)
+	}
+	// Coordinate with routine proposals without granting the remediation workflow mutation rights.
+	for _, pull := range pulls {
+		if pull.Author == policy.Robot && pull.State == "open" && pull.BaseRef == "main" && pull.BaseRepo == c.Repository && pull.HeadRepo == c.Repository && (strings.HasPrefix(pull.HeadRef, "depctl-go-") || strings.HasPrefix(pull.HeadRef, "depctl-npm-")) {
+			numbers = append(numbers, pull.Number)
+		}
 	}
 	content, err := os.ReadFile(c.AgentOutput)
 	if err != nil {

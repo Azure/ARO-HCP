@@ -74,6 +74,56 @@ func setupGoProxy(t *testing.T) string {
 	return proxy
 }
 
+// TestSecurityDiscovery checks the alert scope against committed indirect requirements.
+func TestSecurityDiscovery(t *testing.T) {
+	fixture, err := testkit.CreateFixture(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePlanFile(t, filepath.Join(fixture.Dir, "service/go.mod"), "module example.com/service\nrequire example.com/indirect v1.1.0 // indirect\n")
+	if err := fixture.Commit(t.Context(), "indirect requirement"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, alerts, target string
+		invalid              bool
+	}{
+		{"patched indirect", `[{"number":8,"manifest":"service/go.mod","ecosystem":"go","package":"example.com/indirect","first_patched":"1.2.0"}]`, "v1.2.0", false},
+		{"already on main", `[{"number":8,"manifest":"service/go.mod","ecosystem":"go","package":"example.com/indirect","first_patched":"1.1.0"}]`, "", false},
+		{"wrong consumer", `[{"number":8,"manifest":"other/go.mod","ecosystem":"go","package":"example.com/indirect","first_patched":"1.2.0"}]`, "", false},
+		{"invalid inventory", `null`, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "alerts.json")
+			writePlanFile(t, file, tc.alerts)
+			cmd, err := NewCommand("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetArgs([]string{"go", "--repo", fixture.Dir, "--module", "example.com/indirect", "--alerts", file})
+			err = cmd.ExecuteContext(t.Context())
+			if tc.invalid && err != nil {
+				return
+			}
+			if err != nil || tc.invalid {
+				t.Fatalf("unexpected result: %v", err)
+			}
+			var plan discovery.UpdatePlan
+			if err := json.Unmarshal(out.Bytes(), &plan); err != nil {
+				t.Fatal(err)
+			}
+			if tc.target == "" && len(plan.Updates) == 0 {
+				return
+			}
+			if len(plan.Updates) != 1 || plan.Updates[0].Target != tc.target || !slices.Equal(plan.Updates[0].Alerts, []int{8}) || !plan.Updates[0].Consumers[0].Indirect {
+				t.Fatalf("unexpected updates: %+v", plan.Updates)
+			}
+		})
+	}
+}
+
 // TestGoPlan selects a stable fallback without reintroducing retracted releases.
 func TestGoPlan(t *testing.T) {
 	fixture, err := testkit.CreateFixture(t.Context(), t.TempDir())
@@ -250,7 +300,7 @@ func TestGoPlanConstraints(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			plan, err := discovery.PlanGoUpdates(t.Context(), repo, resolver, lib)
+			plan, err := discovery.PlanGoUpdates(t.Context(), repo, resolver, lib, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

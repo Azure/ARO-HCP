@@ -63,15 +63,19 @@ func updateBranchPrefix(ecosystem, family string) string {
 	return fmt.Sprintf("depctl-%s-%x-", ecosystem, digest[:12])
 }
 
-// Keep one direct proposal per ecosystem. Legacy replacements reserve only their family.
-func openUpdate(open []githublib.PullRequest, ecosystem string, updates []discovery.Update) int {
+// Distinguish a matching family from a busy routine slot. Security fixes can use independent families.
+func openUpdate(open []githublib.PullRequest, ecosystem string, updates []discovery.Update) (match, busy int) {
 	prefix := "depctl-" + ecosystem + "-"
+	family := updateBranchPrefix(ecosystem, updateFamily(ecosystem, updates[0].Package))
 	for _, pr := range open {
 		if pr.Author != policy.Robot || pr.BaseRef != "main" || pr.HeadRepo != pr.BaseRepo {
 			continue
 		}
-		if strings.HasPrefix(pr.HeadRef, prefix) {
-			return pr.Number
+		if strings.HasPrefix(pr.HeadRef, family) {
+			return pr.Number, 0
+		}
+		if len(updates[0].Alerts) == 0 && strings.HasPrefix(pr.HeadRef, prefix) {
+			busy = pr.Number
 		}
 		if !strings.HasPrefix(pr.HeadRef, "native-dependabot-") {
 			continue
@@ -79,11 +83,72 @@ func openUpdate(open []githublib.PullRequest, ecosystem string, updates []discov
 		for _, row := range updates {
 			legacy := sha256.Sum256([]byte(ecosystem + ":" + nativeUpgradeFamily(ecosystem, row.Package)))
 			if strings.HasPrefix(pr.HeadRef, fmt.Sprintf("native-dependabot-%x", legacy[:12])) {
-				return pr.Number
+				return pr.Number, 0
 			}
 		}
 	}
-	return 0
+	return 0, busy
+}
+
+// SecurityReservations finds existing remediation work from changed dependencies, not PR titles.
+func SecurityReservations(ctx context.Context, repo string, open []githublib.PullRequest, ecosystem string, updates []discovery.Update, raw RawAPI) (map[string]int, error) {
+	reserved := map[string]int{}
+	if ecosystem == "docker" || len(updates) == 0 {
+		return reserved, nil
+	}
+	for _, pr := range open {
+		if pr.Author != policy.Robot || pr.BaseRef != "main" || pr.HeadRepo != repo || pr.BaseRepo != repo || !policy.IsSecurityProposal(policy.PullRequest{Title: pr.Title, Body: pr.Body, Labels: pr.Labels}) {
+			continue
+		}
+		files, err := pullRequestFiles(ctx, repo, pr.Number, raw)
+		if err != nil {
+			return nil, fmt.Errorf("read security proposal #%d: %w", pr.Number, err)
+		}
+		if ecosystem == "npm" {
+			if err := loadNPMFiles(ctx, repo, pr.Number, files, raw); err != nil {
+				return nil, fmt.Errorf("read security npm pins #%d: %w", pr.Number, err)
+			}
+		}
+		// Avoid rescanning vendored files for every planned dependency.
+		files = slices.DeleteFunc(files, func(file map[string]any) bool {
+			for _, key := range []string{"filename", "previous_filename"} {
+				name := baseName(stringField(file, key))
+				if name == "go.mod" || name == "package.json" || lockfileNames[name] {
+					return false
+				}
+			}
+			return true
+		})
+		if len(files) == 0 {
+			continue
+		}
+		for _, row := range updates {
+			if row.Status != model.VersionOutdated {
+				continue
+			}
+			candidate := Candidate{Ecosystem: ecosystem, Family: row.Package, Manifests: map[string]bool{}}
+			for _, pin := range row.Consumers {
+				candidate.Manifests[pin.Manifest] = true
+			}
+			if overlaps(candidate, files) != "" {
+				reserved[updateFamily(ecosystem, row.Package)] = pr.Number
+			}
+		}
+	}
+	return reserved, nil
+}
+
+// DeferSecurityOverlaps reserves the complete family until its existing PR is reconciled.
+func DeferSecurityOverlaps(plan discovery.UpdatePlan, reserved map[string]int, diagnostics io.Writer) {
+	for i, row := range plan.Updates {
+		if number := reserved[updateFamily(plan.Ecosystem, row.Package)]; number != 0 && row.Status == model.VersionOutdated {
+			plan.Updates[i].Status = model.VersionBlocked
+			plan.Updates[i].Reason = fmt.Sprintf("overlap with security PR #%d", number)
+			if len(row.Alerts) == 0 {
+				fmt.Fprintf(diagnostics, "%s: %s\n", row.Package, plan.Updates[i].Reason)
+			}
+		}
+	}
 }
 
 // PrepareUpdate tries each available family in isolation and emits at most one proposal.
@@ -96,20 +161,39 @@ func PrepareUpdate(ctx context.Context, repo *repository.Repo, plan discovery.Up
 		return nil, errors.New("checkout revision does not match the update plan")
 	}
 	groups := map[string][]discovery.Update{}
+	security := map[string][]discovery.Update{}
 	var failures []error
 	for _, row := range plan.Updates {
 		switch row.Status {
 		case model.VersionOutdated:
 			family := updateFamily(plan.Ecosystem, row.Package)
+			if len(row.Alerts) > 0 {
+				security[family] = append(security[family], row)
+				continue
+			}
 			groups[family] = append(groups[family], row)
+		case model.VersionBlocked:
+			if len(row.Alerts) > 0 {
+				fmt.Fprintf(diagnostics, "%s: alerts %v blocked: %s\n", row.Package, row.Alerts, row.Reason)
+			}
 		case model.VersionError:
 			failures = append(failures, fmt.Errorf("resolve %s: %s", row.Package, row.Reason))
 		}
 	}
-	for _, family := range slices.Sorted(maps.Keys(groups)) {
+	for family := range security {
+		delete(groups, family)
+	}
+	families := append(slices.Sorted(maps.Keys(security)), slices.Sorted(maps.Keys(groups))...)
+	maps.Copy(groups, security)
+	for _, family := range families {
 		updates := groups[family]
-		if number := openUpdate(open, plan.Ecosystem, updates); number != 0 {
-			fmt.Fprintf(diagnostics, "%s: already tracked by PR #%d\n", family, number)
+		match, busy := openUpdate(open, plan.Ecosystem, updates)
+		if match != 0 {
+			fmt.Fprintf(diagnostics, "%s: existing family PR #%d; waiting for holds, CI and review\n", family, match)
+			continue
+		}
+		if busy != 0 {
+			fmt.Fprintf(diagnostics, "%s: routine %s slot occupied by PR #%d\n", family, plan.Ecosystem, busy)
 			continue
 		}
 		request, err := prepareFamily(ctx, repo, base, workDir, plan.Ecosystem, updates)
@@ -191,13 +275,13 @@ func (v *nativeCandidate) applyGo(ctx context.Context, repo *repository.Repo, ba
 			return fmt.Errorf("invalid stable Go target %s@%s", row.Package, row.Target)
 		}
 		for _, pin := range row.Consumers {
-			if pin.Indirect || semver.Compare(pin.Current, row.Target) >= 0 {
+			if (pin.Indirect && len(row.Alerts) == 0) || semver.Compare(pin.Current, row.Target) >= 0 {
 				continue
 			}
 			if !policy.SafeRepositoryPath(pin.Manifest) || path.Base(pin.Manifest) != "go.mod" || nativeVendorPath(pin.Manifest) {
 				return fmt.Errorf("invalid Go consumer %q", pin.Manifest)
 			}
-			if err := checkDirectPin(ctx, repo, base, pin.Manifest, row.Package, pin.Current); err != nil {
+			if err := checkGoPin(ctx, repo, base, pin.Manifest, row.Package, pin.Current, pin.Indirect); err != nil {
 				return fmt.Errorf("go plan does not match base: %w", err)
 			}
 			dir := path.Dir(pin.Manifest)
@@ -205,7 +289,7 @@ func (v *nativeCandidate) applyGo(ctx context.Context, repo *repository.Repo, ba
 		}
 	}
 	if len(byDir) == 0 {
-		return errors.New("no direct requirements to upgrade")
+		return errors.New("no eligible requirements to upgrade")
 	}
 	for _, dir := range slices.Sorted(maps.Keys(byDir)) {
 		command := nativeCandidateCommand{name: "go-get", directory: dir, argv: append([]string{"go", "get"}, byDir[dir]...), environment: append(env, "GOWORK=off")}
@@ -285,8 +369,8 @@ func (r UpdateRequest) CheckInputs() error {
 	return nil
 }
 
-// Check the exact direct requirement in a committed manifest, never the working copy.
-func checkDirectPin(ctx context.Context, repo *repository.Repo, revision, manifest, name, version string) error {
+// Check the exact requirement in a committed manifest, never the working copy.
+func checkGoPin(ctx context.Context, repo *repository.Repo, revision, manifest, name, version string, indirect bool) error {
 	data, err := repo.NativeGit(ctx, nil, "", "show", revision+":"+manifest)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", manifest, err)
@@ -296,9 +380,12 @@ func checkDirectPin(ctx context.Context, repo *repository.Repo, revision, manife
 		return fmt.Errorf("parse %s: %w", manifest, err)
 	}
 	for _, req := range file.Require {
-		if !req.Indirect && req.Mod.Path == name && req.Mod.Version == version {
+		if req.Indirect == indirect && req.Mod.Path == name && req.Mod.Version == version {
 			return nil
 		}
+	}
+	if indirect {
+		return fmt.Errorf("%s does not indirectly require %s@%s", manifest, name, version)
 	}
 	return fmt.Errorf("%s does not directly require %s@%s", manifest, name, version)
 }
@@ -364,19 +451,19 @@ func (r UpdateRequest) validateGo(ctx context.Context, repo *repository.Repo, me
 	for _, row := range r.Updates {
 		changed := false
 		for _, pin := range row.Consumers {
-			if pin.Indirect || semver.Compare(pin.Current, row.Target) >= 0 {
+			if (pin.Indirect && len(row.Alerts) == 0) || semver.Compare(pin.Current, row.Target) >= 0 {
 				continue
 			}
 			if !slices.Contains(metadata, pin.Manifest) {
 				return fmt.Errorf("unchanged Go manifest: %s", pin.Manifest)
 			}
-			if err := checkDirectPin(ctx, repo, r.Tree, pin.Manifest, row.Package, row.Target); err != nil {
+			if err := checkGoPin(ctx, repo, r.Tree, pin.Manifest, row.Package, row.Target, pin.Indirect); err != nil {
 				return fmt.Errorf("verify Go update: %w", err)
 			}
 			changed = true
 		}
 		if !changed {
-			return fmt.Errorf("no direct upgrade for %s", row.Package)
+			return fmt.Errorf("no eligible upgrade for %s", row.Package)
 		}
 	}
 	return nil
