@@ -178,6 +178,7 @@ func getHCPFormatter() *common.Formatter[cluster.HCPInfo] {
 			{Header: "CLUSTER NAME", Field: func(item cluster.HCPInfo) string { return item.Name }},
 			{Header: "CLUSTER ID", Field: func(item cluster.HCPInfo) string { return item.ID }},
 			{Header: "SUBSCRIPTION ID", Field: func(item cluster.HCPInfo) string { return item.SubscriptionID }},
+			{Header: "RESOURCE ID", Field: func(item cluster.HCPInfo) string { return item.ResourceID }},
 		},
 	}
 	return common.NewFormatter("HostedControlPlanes", tableOptions)

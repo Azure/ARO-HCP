@@ -229,9 +229,13 @@ hcpctl mc dump-crs int-usw3-mgmt-1 --hosted-cluster-namespace aro-12345678-abcd-
 ### List Hosted Control Planes
 
 ```bash
-# List HCPs on current management cluster
+# List HCPs on current management cluster, including Azure resource IDs
 hcpctl hcp list
 ```
+
+Resource IDs come from each HostedCluster's `azure.microsoft.com/hcp-cluster-azure-resource-id`
+annotation. The resource ID is left blank when that annotation is missing; the
+managed resource group and internal HostedCluster name are not used to guess an ID.
 
 ### Breakglass into HCP
 
