@@ -732,7 +732,7 @@ func validateCustomerAPIProfile(ctx context.Context, op operation.Operation, fld
 			ctx, op, fldPath.Child("authorizedCidrs"),
 			newObj.AuthorizedCIDRs, safe.Field(oldObj, toAPIAuthorizedCIDRs),
 			nil, nil,
-			newOr(IPv4, CIDRv4),
+			CIDRv4,
 		)...)
 	errs = append(errs,
 		validate.EachValSliceVal(

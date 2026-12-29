@@ -421,14 +421,15 @@ func CIDRv4(_ context.Context, _ operation.Operation, fldPath *field.Path, value
 	if len(*value) == 0 {
 		return nil
 	}
-	ip, net, err := net.ParseCIDR(*value)
+	ip, ipNet, err := net.ParseCIDR(*value)
 	if err != nil {
 		return field.ErrorList{field.Invalid(fldPath, *value, err.Error())}
 	}
-	if ip.To4() == nil {
+	// An IPv4-mapped IPv6 block such as ::ffff:192.0.2.0/120 has a 16-byte mask and is not a dotted-quad CIDR.
+	if ip.To4() == nil || len(ipNet.Mask) != net.IPv4len {
 		return field.ErrorList{field.Invalid(fldPath, *value, "not IPv4")}
 	}
-	if !net.IP.Equal(ip) {
+	if !ipNet.IP.Equal(ip) {
 		return field.ErrorList{field.Invalid(fldPath, *value, "not IPv4 CIDR")}
 	}
 	return nil
@@ -738,12 +739,6 @@ func Or[T any](ctx context.Context, op operation.Operation, fldPath *field.Path,
 	}
 
 	return errs
-}
-
-func newOr[T any](validateFns ...validate.ValidateFunc[T]) validate.ValidateFunc[T] {
-	return func(ctx context.Context, op operation.Operation, fldPath *field.Path, newValue, oldValue T) field.ErrorList {
-		return Or(ctx, op, fldPath, newValue, oldValue, validateFns...)
-	}
 }
 
 // EachMapKey validates each element of newMap with the specified validation function.
