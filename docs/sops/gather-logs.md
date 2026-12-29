@@ -16,6 +16,8 @@ The `query` command is supported in the Kusto instances owned by SLSRE. See this
 
 Use query to fetch data for a specific HCP.
 
+For `query` and `query-infra`, `--timestamp-min` and `--timestamp-max` use **UTC** in the format `YYYY-MM-DD HH:MM:SS`. Use a space, not `T`, between the date and time, omit the timezone suffix, and quote each value. The defaults cover the last 24 hours and are displayed in this same format by `--help`.
+
 #### Usage Examples
 
 **Basic usage with required parameters:**
@@ -35,8 +37,8 @@ hcpctl must-gather query \
   --subscription-id 12345678-1234-1234-1234-123456789012 \
   --resource-group my-resource-group \
   --output-path ./my-diagnostics \
-  --timestamp-min "2024-01-01T00:00:00Z" \
-  --timestamp-max "2024-01-02T00:00:00Z"
+  --timestamp-min "2024-01-01 00:00:00" \
+  --timestamp-max "2024-01-02 00:00:00"
 ```
 
 **Skip hosted control plane logs:**
@@ -140,10 +142,12 @@ This command fetches all service logs for a given cluster. This can produce quit
 
 #### Usage Examples
 
-```
+```bash
 hcpctl must-gather query-infra \
   --kusto hcp-dev-us-2 \
   --region eastus2 \
   --infra-cluster prow-j1231233-mgmt-1 \
-  --infra-cluster prow-j3453453-svc 
+  --infra-cluster prow-j3453453-svc \
+  --timestamp-min "2024-01-01 00:00:00" \
+  --timestamp-max "2024-01-02 00:00:00"
 ```

@@ -81,6 +81,18 @@ The extractor used here is shared with the [`ci-failure-patterns` controller](..
 
 ## Example Usage
 
+### Snapshot Collection from a Resource Group
+
+`hcpctl snapshot from-resource` requires both `--start-time` and `--end-time`; neither has a default. Use RFC3339 timestamps: `YYYY-MM-DDTHH:MM:SSZ` for UTC, or `YYYY-MM-DDTHH:MM:SS±HH:MM` for an explicit timezone offset. For example, `2026-12-29T13:00:00Z` and `2026-12-29T14:00:00+01:00` represent the same instant. Fractional seconds are also accepted. Unlike the must-gather timestamp flags, these values require `T` between the date and time and a timezone suffix. The start time must be before the end time.
+
+```bash
+hcpctl snapshot from-resource \
+    --kusto "$kusto" --region "$region" \
+    --resource-group "$resource_group" \
+    --start-time "2026-12-29T13:00:00Z" \
+    --end-time "2026-12-29T14:00:00Z"
+```
+
 ### Snapshot Analysis with Claude Code
 
 `hcpctl snapshot analyze` supports `--provider claude-code` in addition to the
@@ -353,6 +365,16 @@ The limit applies per query, not to the total output. The must-gather tool inter
 #### Interaction with timestamp limitation
 
 `--timestamp-min` and  `--timestamp-max` can be used to limit the result set by filtering the timestamp. The time range filter is always applied first. The limit then caps how many rows are returned from within that time window. You can use this together with limit to iterate over large timeframes.
+
+For `must-gather query`, `must-gather query-infra`, and `oc-adm-inspect`, timestamps use **UTC** in the format `YYYY-MM-DD HH:MM:SS` (a space, not `T`, between the date and time; no timezone suffix). Quote timestamp values so the shell treats each as a single argument. Help displays defaults in this same format. For example:
+
+```bash
+hcpctl must-gather query \
+    --kusto "$kusto" --region "$region" \
+    --resource-id "$resource_id" \
+    --timestamp-min "2026-12-29 12:00:00" \
+    --timestamp-max "2026-12-29 13:00:00"
+```
 
 ## Adding Custom Kusto Queries
 
