@@ -105,8 +105,8 @@ func (e *Engine) ExecuteMaintenance(ctx context.Context, action MaintenanceActio
 			}
 			body = "/hold cancel"
 		case "recover-retry":
-			if body != "" && previouslyHeld != decision.Held {
-				return decision, 0, errors.New("hold state changed during recovery")
+			if body != "" && previouslyHeld != decision.Held || !decision.Held && !decision.CanRecoverRetry {
+				return decision, 0, nil
 			}
 			if len(decision.RetryBlockers) > 0 {
 				return decision, 0, errors.New(strings.Join(decision.RetryBlockers, "; "))
@@ -183,7 +183,7 @@ func (e *Engine) ExecuteMaintenance(ctx context.Context, action MaintenanceActio
 		return decision, 0, err
 	}
 	if id <= 0 {
-		return decision, 0, errors.New("hold cancellation response is incomplete; inspect the PR before retrying")
+		return decision, 0, errors.New("maintenance comment response is incomplete; inspect the PR before retrying")
 	}
 	if decision.Held {
 		decision.ReleaseStatus = "cancel-requested"

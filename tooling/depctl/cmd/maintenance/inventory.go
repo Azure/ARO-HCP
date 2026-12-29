@@ -140,6 +140,7 @@ type inventoryRecord struct {
 	ReleaseBlockers         []string        `json:"release_blockers"`
 	RefreshBlockers         []string        `json:"refresh_blockers"`
 	CancellationCommentID   int64           `json:"cancellation_comment_id,omitempty"`
+	RetryCommentID          int64           `json:"retry_comment_id,omitempty"`
 }
 
 // inventoryHold is one hold command still in force.

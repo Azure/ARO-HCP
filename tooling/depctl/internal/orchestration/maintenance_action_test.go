@@ -176,6 +176,10 @@ func TestDirectDependencyRecovery(t *testing.T) {
 				change func(*forge.Snapshot)
 			}{
 				{"eligible", nil},
+				{"green", func(p *forge.Snapshot) {
+					p.Statuses = append(p.Statuses[:0:0], p.Statuses...)
+					p.Statuses[0].State = "success"
+				}},
 				{"hold added", func(p *forge.Snapshot) { *p = s }},
 				{"human hold", func(p *forge.Snapshot) {
 					p.Comments = []forge.Comment{{ID: 1, Author: "human", Body: "/hold", CreatedAt: maintenanceTime, UpdatedAt: maintenanceTime}}
@@ -196,8 +200,11 @@ func TestDirectDependencyRecovery(t *testing.T) {
 						tc.change(&fresh)
 					}
 					remote := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{unheld, fresh}, receipt: 9}
-					_, _, err := New(Deps{Forge: remote}).ExecuteMaintenance(t.Context(), action, remote)
+					_, id, err := New(Deps{Forge: remote}).ExecuteMaintenance(t.Context(), action, remote)
 					if tc.change != nil {
+						if (tc.name == "green" || tc.name == "spent") && (err != nil || id != 0) {
+							t.Fatalf("stale retry: id=%d err=%v", id, err)
+						}
 						if remote.body != "" {
 							t.Fatalf("unexpected command %q", remote.body)
 						}

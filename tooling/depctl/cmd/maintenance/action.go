@@ -194,7 +194,12 @@ func newActionCommand(mode string) *cobra.Command {
 				return err
 			}
 			record := inventoryPayload([]model.MaintenanceDecision{decision})[0]
-			record.CancellationCommentID = id
+			if mode == "recover-retry" {
+				record.RetryCommentID = id
+			}
+			if decision.Held {
+				record.CancellationCommentID = id
+			}
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(record)
 		}}
 	command.Flags().StringVar(&action.Repository, "repository", "", "OWNER/REPO")
