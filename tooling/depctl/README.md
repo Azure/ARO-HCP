@@ -551,6 +551,11 @@ depctl maintenance compiler-versions --ref HEAD
 depctl maintenance recompile-prepare --repository OWNER/REPO [--run-id N] [--base main] [--expect-pr N] [--publish]
 ```
 
+Direct Go, npm and Docker robot PRs can receive one `/retest-required` per
+head for a diagnosed transient failure without waiting for a hold. Only a
+verified retry-exhaustion hold adds `/hold cancel`. Both paths share the
+same retry budget.
+
 Recovery re-fetches complete evidence immediately before the fixed comment.
 Ownership, scope, head, hold provenance, current-head CI and permanent recovery
 markers must still authorize the action. Human and unexplained holds are never

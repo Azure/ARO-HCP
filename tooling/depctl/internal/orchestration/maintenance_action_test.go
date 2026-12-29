@@ -155,6 +155,75 @@ func TestMaintenanceReadAndMutationFailuresAreNeverRetried(t *testing.T) {
 	}
 }
 
+// TestDirectDependencyRecovery exercises the privileged path without a legacy dependency label.
+func TestDirectDependencyRecovery(t *testing.T) {
+	const failure = "https://prow.ci.openshift.org/view/gs/test/failure"
+	const evidence = "Transient infrastructure failure matched comparison " + failure + " and https://github.com/Azure/ARO-HCP/actions/runs/42"
+	for _, ecosystem := range []string{"go", "npm", "docker"} {
+		t.Run(ecosystem, func(t *testing.T) {
+			s := heldMaintenanceSnapshot()
+			s.Pull.Title = "chore(deps): update example"
+			s.Pull.HeadRef = "depctl-" + ecosystem + "-example"
+			s.Pull.Body = "<!-- depctl-" + ecosystem + ": example -->"
+			s.Statuses[0].State, s.Statuses[0].TargetURL = "failure", failure
+			action := MaintenanceAction{Mode: "recover-retry", Kind: "non-compiler", Repository: "Azure/ARO-HCP", Number: 1, Head: maintenanceHead, Evidence: evidence}
+			unheld := s
+			unheld.Pull.Labels = nil
+			unheld.Comments = nil
+			unheld.HoldEvents = nil
+			for _, tc := range []struct {
+				name   string
+				change func(*forge.Snapshot)
+			}{
+				{"eligible", nil},
+				{"hold added", func(p *forge.Snapshot) { *p = s }},
+				{"human hold", func(p *forge.Snapshot) {
+					p.Comments = []forge.Comment{{ID: 1, Author: "human", Body: "/hold", CreatedAt: maintenanceTime, UpdatedAt: maintenanceTime}}
+				}},
+				{"untrusted", func(p *forge.Snapshot) { p.Pull.Labels = []string{"needs-ok-to-test"} }},
+				{"missing marker", func(p *forge.Snapshot) { p.Pull.Body = "" }},
+				{"pending", func(p *forge.Snapshot) {
+					p.Statuses = append(p.Statuses[:0:0], p.Statuses...)
+					p.Statuses[0].State = "pending"
+				}},
+				{"spent", func(p *forge.Snapshot) {
+					p.Comments = []forge.Comment{{ID: 2, Author: policy.Robot, Body: "<!-- " + policy.RecoveryMarker + maintenanceHead + " -->", CreatedAt: maintenanceTime, UpdatedAt: maintenanceTime}}
+				}},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					fresh := unheld
+					if tc.change != nil {
+						tc.change(&fresh)
+					}
+					remote := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{unheld, fresh}, receipt: 9}
+					_, _, err := New(Deps{Forge: remote}).ExecuteMaintenance(t.Context(), action, remote)
+					if tc.change != nil {
+						if remote.body != "" {
+							t.Fatalf("unexpected command %q", remote.body)
+						}
+						return
+					}
+					expected := "<!-- " + policy.RecoveryMarker + maintenanceHead + " -->\n" + evidence + "\n\n/retest-required"
+					if err != nil || remote.body != expected {
+						t.Fatalf("unheld recovery: %v, body=%q", err, remote.body)
+					}
+				})
+			}
+			remote := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{s}, receipt: 9}
+			engine := New(Deps{Forge: remote})
+			_, _, err := engine.ExecuteMaintenance(t.Context(), action, remote)
+			if err != nil || !strings.HasSuffix(remote.body, "\n/hold cancel\n/retest-required") {
+				t.Fatalf("direct recovery: %v, body=%q", err, remote.body)
+			}
+			s.Comments = append(s.Comments, forge.Comment{ID: 2, Author: policy.Robot, Body: remote.body, CreatedAt: maintenanceTime, UpdatedAt: maintenanceTime})
+			decision, err := policy.Assess(action.Repository, 1, maintenanceHead, s)
+			if err != nil || decision.CanRecoverRetry || !strings.Contains(strings.Join(decision.RetryBlockers, " "), "consumed") {
+				t.Fatalf("expected consumed budget: %v, %v", err, decision.RetryBlockers)
+			}
+		})
+	}
+}
+
 func TestMaintenanceRetryBudgetAndFixedCommands(t *testing.T) {
 	failure := "https://prow.ci.openshift.org/view/gs/test/failure"
 	evidence := "Transient infrastructure failure matched comparison " + failure + " and https://github.com/Azure/ARO-HCP/actions/runs/42"

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -99,14 +100,23 @@ func OwnedKind(pull PullRequest, repository string) (string, error) {
 		return KindDependency, nil
 	case strings.HasPrefix(pull.Title, strings.TrimSpace(ToolTitlePrefix)+" bump ") && labels[ToolLabel]:
 		return KindTool, nil
-	case strings.HasPrefix(pull.Title, "chore(deps): "):
-		for _, ecosystem := range []string{"go", "npm", "docker"} {
-			if strings.HasPrefix(pull.HeadRef, "depctl-"+ecosystem+"-") && strings.Contains(pull.Body, "<!-- depctl-"+ecosystem+": ") {
-				return KindDependency, nil
-			}
-		}
+	case directDependency(pull):
+		return KindDependency, nil
 	}
 	return "", nil
+}
+
+// Match the direct publisher's branch and body marker for the same ecosystem.
+func directDependency(pull PullRequest) bool {
+	if !strings.HasPrefix(pull.Title, "chore(deps): ") {
+		return false
+	}
+	for _, ecosystem := range []string{"go", "npm", "docker"} {
+		if strings.HasPrefix(pull.HeadRef, "depctl-"+ecosystem+"-") && strings.Contains(pull.Body, "<!-- depctl-"+ecosystem+": ") {
+			return true
+		}
+	}
+	return false
 }
 
 // ActiveHolds delegates hold replay to the shared eligibility policy.
@@ -362,7 +372,8 @@ func Assess(repository string, number int, expectedHead string, snapshot forge.S
 	}
 	decision.ReleaseStatus = status
 	decision.CanReleaseHold = status == ReleaseEligible
-	decision.CanRecoverRetry = held && len(holds) > 0 && !cancellationPending && len(decision.RetryBlockers) == 0
+	direct := !held && len(holds) == 0 && kind == KindDependency && directDependency(toPolicyPull(pull)) && !slices.Contains(pull.Labels, "needs-ok-to-test")
+	decision.CanRecoverRetry = (direct || (held && len(holds) > 0)) && !cancellationPending && len(decision.RetryBlockers) == 0
 	decision.CanRefreshUpgrade = len(decision.RefreshBlockers) == 0
 	decision.AllowedActions = AllowedActions(decision)
 	decision.Action, decision.ActionReason = DecideAction(decision)
