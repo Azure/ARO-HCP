@@ -33,6 +33,12 @@ const (
 	// in the scheduling document is up to date. Set by
 	// ScaleCeilingReportingController after computing max capacity.
 	ConditionTypeScalingDataCurrent = "ScalingDataCurrent"
+
+	// ConditionTypePressure is True when any resource's reserve at the scale
+	// ceiling is below its threshold, False when all reserves are adequate, and
+	// Unknown when the evidence is unusable. Unknown must block an all-True
+	// regional expansion decision; consumers must not omit unknown clusters.
+	ConditionTypePressure = "Pressure"
 )
 
 // ManagementClusterScheduling is a singleton child of ManagementCluster
@@ -54,9 +60,11 @@ type ManagementClusterSchedulingStatus struct {
 	// Conditions is the aggregate set of conditions reported by all
 	// scheduling controllers. Each controller owns its own condition type:
 	// CapacityReportingController sets ConditionTypeCapacityDataCurrent,
-	// ScaleCeilingReportingController sets ConditionTypeScalingDataCurrent.
+	// ScaleCeilingReportingController sets ConditionTypeScalingDataCurrent,
+	// ManagementClusterPressureController sets ConditionTypePressure.
 	//
 	// +optional
+	// Written by: CapacityReportingController, ScaleCeilingReportingController, ManagementClusterPressureController.
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
 	// ObservedResources is the observed worker resource state, mirrored
@@ -133,10 +141,9 @@ type ObservedResources struct {
 // ScaleCeiling holds projected capacity limits derived from AKS agent pool
 // configuration and SKU data.
 type ScaleCeiling struct {
-	// LastReportedAt is the computation time of the last published scaling
-	// result. Unchanged capacity and condition state retain this timestamp;
-	// it is not a heartbeat or the time of every successful poll. It advances
-	// when capacity/condition state changes or an absent timestamp is initialized.
+	// LastReportedAt is the time the controller last published a successful
+	// scale-ceiling result. It advances on first publication, a capacity
+	// change, or recovery of the ScalingDataCurrent condition.
 	// Written by: ScaleCeilingReportingController.
 	//
 	// +optional
