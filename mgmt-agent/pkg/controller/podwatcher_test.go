@@ -16,6 +16,7 @@ package controller
 
 import (
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -409,5 +410,66 @@ func TestNewPodWatcher(t *testing.T) {
 	}
 	if pw.podSynced == nil {
 		t.Fatal("NewPodWatcher() did not set podSynced")
+	}
+}
+
+func TestPodStateChanged(t *testing.T) {
+	running := corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.Now()}}
+	waiting := corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "PodInitializing"}}
+	shortenedDeadline := metav1.Now()
+	deletionDeadline := metav1.NewTime(shortenedDeadline.Add(30 * time.Second))
+
+	base := &corev1.Pod{
+		Spec: corev1.PodSpec{NodeName: "node-1"},
+		Status: corev1.PodStatus{
+			Phase:             corev1.PodPending,
+			PodIP:             "10.0.0.1",
+			PodIPs:            []corev1.PodIP{{IP: "10.0.0.1"}, {IP: "fd00::1"}},
+			Conditions:        []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}},
+			ContainerStatuses: []corev1.ContainerStatus{{Name: "app", State: waiting}},
+		},
+	}
+
+	for _, tt := range []struct {
+		name                 string
+		oldDeletionTimestamp *metav1.Time
+		edit                 func(pod *corev1.Pod)
+		want                 bool
+	}{
+		{name: "nothing changed", edit: func(*corev1.Pod) {}, want: false},
+		{name: "phase changed", edit: func(p *corev1.Pod) { p.Status.Phase = corev1.PodRunning }, want: true},
+		{name: "node assigned", edit: func(p *corev1.Pod) { p.Spec.NodeName = "node-2" }, want: true},
+		{name: "primary IP changed", edit: func(p *corev1.Pod) {
+			p.Status.PodIP = "10.0.0.2"
+			p.Status.PodIPs[0].IP = p.Status.PodIP
+		}, want: true},
+		{name: "secondary IP changed", edit: func(p *corev1.Pod) {
+			p.Status.PodIPs[1].IP = "fd00::2"
+		}, want: true},
+		{name: "deletion timestamp set", edit: func(p *corev1.Pod) { p.DeletionTimestamp = &deletionDeadline }, want: true},
+		{name: "deletion deadline shortened", oldDeletionTimestamp: &deletionDeadline, edit: func(p *corev1.Pod) {
+			p.DeletionTimestamp = &shortenedDeadline
+		}, want: true},
+		{name: "deletion deadline unchanged", oldDeletionTimestamp: &deletionDeadline, edit: func(*corev1.Pod) {}, want: false},
+		{name: "ready condition flipped", edit: func(p *corev1.Pod) {
+			p.Status.Conditions[0].Status = corev1.ConditionTrue
+		}, want: true},
+		{name: "ready condition removed", edit: func(p *corev1.Pod) { p.Status.Conditions = nil }, want: true},
+		{name: "container state changed", edit: func(p *corev1.Pod) {
+			p.Status.ContainerStatuses[0].State = running
+		}, want: true},
+		{name: "cosmetic change is ignored", edit: func(p *corev1.Pod) {
+			p.Status.ContainerStatuses[0].State.Waiting.Reason = "ContainerCreating"
+		}, want: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			oldPod := base.DeepCopy()
+			oldPod.DeletionTimestamp = tt.oldDeletionTimestamp
+			newPod := oldPod.DeepCopy()
+			tt.edit(newPod)
+			if got := podStateChanged(oldPod, newPod); got != tt.want {
+				t.Fatalf("podStateChanged() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
