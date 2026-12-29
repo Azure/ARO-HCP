@@ -110,7 +110,7 @@ func (p *NativePublisher) updateReceipt(ctx context.Context, open []githublib.Pu
 func (r UpdateRequest) changedPins(ctx context.Context, repo *repository.Repo, paths []string) ([]discovery.Update, error) {
 	rows := []discovery.Update{}
 	for _, name := range paths {
-		manifest := r.Ecosystem == "go" && path.Base(name) == "go.mod" || r.Ecosystem == "npm" && name == npmLock
+		manifest := r.Ecosystem == "go" && path.Base(name) == "go.mod" || r.Ecosystem == "npm" && (name == npmLock || path.Base(name) == "package.json" || lockfileNames[path.Base(name)])
 		if nativeVendorPath(name) || !manifest {
 			continue
 		}

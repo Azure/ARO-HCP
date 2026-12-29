@@ -123,7 +123,8 @@ func proposalFiles(ctx context.Context, repo string, open []githublib.PullReques
 		files = slices.DeleteFunc(files, func(file map[string]any) bool {
 			for _, key := range []string{"filename", "previous_filename"} {
 				name := baseName(stringField(file, key))
-				if name == "go.mod" || name == "package.json" || lockfileNames[name] {
+				m := name == "go.mod" || name == "package.json" || lockfileNames[name]
+				if m {
 					return false
 				}
 			}
@@ -261,6 +262,7 @@ func prepareFamily(ctx context.Context, repo *repository.Repo, base, workDir, ec
 		return nil, fmt.Errorf("apply %s update: %w", ecosystem, err)
 	}
 	if err := v.stage(ctx, base, ""); err != nil {
+		v.results["status"] = "failed"
 		return nil, fmt.Errorf("stage update: %w", err)
 	}
 	if ecosystem == "go" {
