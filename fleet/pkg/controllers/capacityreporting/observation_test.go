@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/fleetapi"
@@ -84,7 +86,7 @@ func TestSchedulingWritersRequireParent(t *testing.T) {
 					ctx := t.Context()
 					database := fleetcosmosstoragetesting.NewMockFleetDBClient()
 					var client fleetcosmosstorage.FleetDBClient = database
-					readError := errors.New("injected management cluster read failure")
+					readError := &azcore.ResponseError{StatusCode: http.StatusForbidden, ErrorCode: "AuthorizationFailed"}
 					if failure == "read-error" {
 						managementCluster := testManagementCluster()
 						managementCluster.ResourceID = testManagementClusterResourceID()

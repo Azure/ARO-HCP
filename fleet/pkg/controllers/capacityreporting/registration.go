@@ -40,11 +40,12 @@ func Register(registry map[string]controllerconfig.ControllerRegistration) {
 		Instantiate: func(ctx controllerconfig.ControllerContext) (controllerconfig.Runnable, error) {
 			stampInformer, _ := ctx.FleetInformers.Stamps()
 			managementClusterInformer, _ := ctx.FleetInformers.ManagementClusters()
+			_, schedulingLister := ctx.FleetInformers.ManagementClusterSchedulings()
 			_, readDesireLister := ctx.UnionKubeApplierInformers.ReadDesires()
 			return NewManagementClusterScaleCeilingReportingController(
 				managementClusterInformer, stampInformer, ctx.FleetDBClient, readDesireLister, ctx.Region,
 				ctx.AzureCredential, ctx.AzureClientOptions,
-				base.StampWatchingControllerConfig{CooldownPeriod: 10 * time.Minute},
+				base.StampWatchingControllerConfig{Cooldown: newScaleCeilingCooldown(schedulingLister)},
 			), nil
 		},
 	}
