@@ -121,11 +121,12 @@ func (p recompilePreparation) run(ctx context.Context, repo, base string, target
 		}
 		inputs = strings.TrimSpace(string(merged))
 	}
-	settings, err := tokenSettings(ctx, inputs)
-	if err != nil {
-		return recompileResult{}, fmt.Errorf("resolve compiler token mapping: %w", err)
-	}
+	var settings []byte
 	if current.version == version {
+		settings, err = tokenSettings(ctx, inputs)
+		if err != nil {
+			return recompileResult{}, fmt.Errorf("resolve compiler token mapping: %w", err)
+		}
 		state, err := os.MkdirTemp("", "gh-aw-prepare-")
 		if err != nil {
 			return recompileResult{}, fmt.Errorf("create compiler preparation scratch directory: %w", err)
@@ -150,6 +151,18 @@ func (p recompilePreparation) run(ctx context.Context, repo, base string, target
 	regenerate := current.version != version
 	if err := p.checkout(ctx, repo, base, ref, target, regenerate); err != nil {
 		return recompileResult{}, err
+	}
+	if regenerate {
+		// A conflicting upgrade restores main in the index, not HEAD.
+		tree, err := runPreparationCommand(ctx, nil, "git", "write-tree")
+		if err != nil {
+			return recompileResult{}, fmt.Errorf("read upgrade inputs: %w", err)
+		}
+		inputs = strings.TrimSpace(string(tree))
+		settings, err = tokenSettings(ctx, inputs)
+		if err != nil {
+			return recompileResult{}, fmt.Errorf("resolve upgrade token mapping: %w", err)
+		}
 	}
 	if candidate.artifact == "" && candidate.tokenSettings == nil {
 		candidate.copilot, err = runPreparationCommand(ctx, nil, "git", "show", ":"+copilotSetupWorkflow)

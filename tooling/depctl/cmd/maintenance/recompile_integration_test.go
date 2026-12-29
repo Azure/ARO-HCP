@@ -338,8 +338,16 @@ func compileFixtureTokens() error {
 
 // TestRecompileTokenMapping follows a source bump once without a compiler release.
 func TestRecompileTokenMapping(t *testing.T) {
+	for _, version := range []string{"v1.4.7", "v1.4.8"} {
+		t.Run(version, func(t *testing.T) { testTokenMapping(t, version) })
+	}
+}
+
+// Exercise both a compiler upgrade and a same-version refresh after main advances.
+func testTokenMapping(t *testing.T, version string) {
+	t.Helper()
 	binary := compilerFixtureCLI(t)
-	compilerFixtureRepoInit(t, "v1.4.8")
+	compilerFixtureRepoInit(t, version)
 	const action = "actions/create-github-app-token@"
 	settings := `{"other":true,"action_pins":{"` + action + `v3.4.0":"` + action + compilerFixtureSetupOld + `"}}`
 	compilerFixtureWrite(t, compilerSettings, settings)
@@ -379,15 +387,19 @@ func TestRecompileTokenMapping(t *testing.T) {
 
 // TestTokenRefreshScope rejects unrelated edits before committing the refresh.
 func TestTokenRefreshScope(t *testing.T) {
-	for _, name := range []string{"other.yml", "fixture.lock.yml", "aw.json"} {
+	for name, want := range map[string]string{
+		"other.yml":        "action refresh changed an unrelated file: .github/workflows/other.yml",
+		"fixture.lock.yml": "formatter changed compiler output",
+		"aw.json":          "staged token mapping differs from prepared settings",
+	} {
 		t.Run(name, func(t *testing.T) {
-			base := compilerFixtureRepoInit(t, "v1.4.8")
+			compilerFixtureRepoInit(t, "v1.4.8")
 			compilerFixtureWrite(t, "Makefile", "yamlfmt:\n\t@echo drift >> .github/workflows/"+name+"\n")
 			compilerFixtureGit(t, "commit", "-qam", "Formatter fixture")
 			head := compilerFixtureGit(t, "rev-parse", "HEAD")
 			p := recompilePreparation{log: io.Discard}
-			_, err := p.verifyCandidate(t.Context(), recompileCandidate{base: base, ref: head, version: "v1.4.8", tokenSettings: []byte("{}\n")}, orchestration.RecompileTarget{})
-			if err == nil || compilerFixtureGit(t, "rev-parse", "HEAD") != head {
+			_, err := p.verifyCandidate(t.Context(), recompileCandidate{base: head, ref: head, version: "v1.4.8", tokenSettings: []byte("{}\n")}, orchestration.RecompileTarget{})
+			if err == nil || !strings.Contains(err.Error(), want) || compilerFixtureGit(t, "rev-parse", "HEAD") != head {
 				t.Fatalf("unexpected token refresh: %v", err)
 			}
 		})
