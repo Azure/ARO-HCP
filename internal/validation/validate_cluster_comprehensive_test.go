@@ -359,15 +359,24 @@ func TestValidateClusterCreate(t *testing.T) {
 			},
 		},
 		{
-			name: "501 unique authorized CIDR blocks - create",
+			name: "492 unique authorized CIDR blocks - create",
 			cluster: func() *coreapi.Cluster {
 				c := createValidCluster()
-				c.CustomerProperties.API.AuthorizedCIDRs = makeUniqueCIDRs(501)
+				c.CustomerProperties.API.AuthorizedCIDRs = makeUniqueCIDRs(492)
 				return c
 			}(),
 			expectErrors: []utils.ExpectedError{
-				{Message: "must have at most 500 items", FieldPath: "customerProperties.api.authorizedCidrs"},
+				{Message: "must have at most 491 items", FieldPath: "customerProperties.api.authorizedCidrs"},
 			},
+		},
+		{
+			name: "491 unique authorized CIDR blocks - create",
+			cluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.API.AuthorizedCIDRs = makeUniqueCIDRs(491)
+				return c
+			}(),
+			expectErrors: []utils.ExpectedError{},
 		},
 		{
 			name: "private KAS with Swift networking - create",
@@ -2354,15 +2363,15 @@ func TestValidateClusterUpdate(t *testing.T) {
 			},
 		},
 		{
-			name: "501 unique authorized CIDR blocks on update - update",
+			name: "492 unique authorized CIDR blocks on update - update",
 			newCluster: func() *coreapi.Cluster {
 				c := createValidCluster()
-				c.CustomerProperties.API.AuthorizedCIDRs = makeUniqueCIDRs(501)
+				c.CustomerProperties.API.AuthorizedCIDRs = makeUniqueCIDRs(492)
 				return c
 			}(),
 			oldCluster: createValidCluster(),
 			expectErrors: []utils.ExpectedError{
-				{Message: "must have at most 500 items", FieldPath: "customerProperties.api.authorizedCidrs"},
+				{Message: "must have at most 491 items", FieldPath: "customerProperties.api.authorizedCidrs"},
 			},
 		},
 		{

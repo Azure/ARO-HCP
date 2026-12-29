@@ -38,6 +38,10 @@ import (
 )
 
 const (
+	// maxAuthorizedCIDRs leaves room under HyperShift's limit of 500 allowedCIDRBlocks for the 9 node pool
+	// load balancer outbound IPs, which must also be allowed so nodes can reach the API server.
+	maxAuthorizedCIDRs = 491
+
 	// ManagedIdentitiesDataPlaneIdentityURLOptionalOperationOption is an operation option that indicates that the managed identities
 	// data plane identity URL is optional during validation. This is used on ARM Preflight requests on the
 	// Cluster resource.
@@ -725,7 +729,7 @@ func validateCustomerAPIProfile(ctx context.Context, op operation.Operation, fld
 	errs = append(errs, validate.Enum(ctx, op, fldPath.Child("visibility"), &newObj.Visibility, nil, metadataapi.ValidVisibility, nil)...)
 
 	// AuthorizedCIDRs []string   `json:"authorizedCidrs,omitempty"`
-	errs = append(errs, MaxItems(ctx, op, fldPath.Child("authorizedCidrs"), newObj.AuthorizedCIDRs, nil, 500)...)
+	errs = append(errs, MaxItems(ctx, op, fldPath.Child("authorizedCidrs"), newObj.AuthorizedCIDRs, nil, maxAuthorizedCIDRs)...)
 	errs = append(errs, MinItems(ctx, op, fldPath.Child("authorizedCidrs"), newObj.AuthorizedCIDRs, nil, 1)...)
 	errs = append(errs,
 		validate.EachValSliceVal(
