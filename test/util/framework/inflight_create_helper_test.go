@@ -464,6 +464,41 @@ func TestDeployWithResubmit(t *testing.T) {
 		})
 	}
 
+	// ARO-30683. A rejected PUT and a refused vault name can happen to the same
+	// deployment: the SDK re-sends a PUT, ARM rejects the re-send with
+	// DeploymentActive, the resubmission is accepted and then fails because Key
+	// Vault refused the name. The returned error carries both, and the vault
+	// error has to stay the one deploymentErrorCodes reads, or
+	// CreateBicepTemplateAndWait never deploys again under a fresh name.
+	t.Run("surfaces a refused vault name that followed a DeploymentActive conflict", func(t *testing.T) {
+		submits := 0
+		submit := func(ctx context.Context) (func(context.Context) (fakeResource, error), error) {
+			submits++
+			if submits == 1 {
+				sendAttempts(ctx, putResult{attempts: 2, outcomeUnknown: true})
+				return nil, deploymentActive
+			}
+			sendAttempts(ctx, putResult{attempts: 1})
+			return func(context.Context) (fakeResource, error) {
+				return fakeResource{}, vaultAlreadyExists
+			}, nil
+		}
+
+		_, phase, err := deployWithResubmit(context.Background(), "deployment d1", time.Microsecond, submit, succeeded)
+		if submits != 2 {
+			t.Fatalf("submit called %d times, want 2", submits)
+		}
+		if phase != deploymentPhaseWait {
+			t.Errorf("deployWithResubmit() phase = %v, want %v", phase, deploymentPhaseWait)
+		}
+		if err == nil || !errors.Is(err, deploymentActive) {
+			t.Fatalf("deployWithResubmit() error = %v, want it to carry the earlier DeploymentActive conflict", err)
+		}
+		if !isKeyVaultNameUnavailableError(err) {
+			t.Errorf("deployWithResubmit() error = %v, want the refused vault name to be visible to the fresh-name retry", err)
+		}
+	})
+
 	t.Run("returns the conflict and the wait error when the active deployment never finishes", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
@@ -524,6 +559,10 @@ func TestIsDeploymentSelfCollisionError(t *testing.T) {
 // way a template whose modules deploy further modules reports a failure: each
 // level wraps the next as a JSON string inside details[].message. The innermost
 // level carries code.
+//
+// Keep `levels` small. Each level embeds the whole document below it as a JSON
+// string, so every quote in it gains a backslash and the serialized size roughly
+// doubles per level; a few dozen levels will not fit in memory.
 func nestedDeploymentError(t *testing.T, levels int, code string) error {
 	t.Helper()
 	document := map[string]any{
@@ -563,10 +602,12 @@ func nestedDeploymentError(t *testing.T, levels int, code string) error {
 // message-embedded documents down; at the original limit of 8 it was missed
 // entirely and the deployment looked like an ordinary failure.
 func TestCollectErrorCodesWalksNestedDeployments(t *testing.T) {
-	// Each level costs several steps of depth: error, details, the element,
-	// then the document parsed out of its message.
+	// Each level costs four steps of depth: the error object, its details
+	// array, the element in it, then the document parsed out of that element's
+	// message. So a code `n` levels down is recorded at depth 4n+1, and the
+	// deepest one maxDeploymentErrorDepth (64) still reaches is at level 15.
 	const reachableLevels = 4
-	const unreachableLevels = 40
+	const unreachableLevels = 16
 
 	if !isDeploymentSelfCollisionError(nestedDeploymentError(t, reachableLevels, "DeploymentActive")) {
 		t.Errorf("a collision nested %d deployments deep was missed; maxDeploymentErrorDepth (%d) is too small for the templates we deploy",

@@ -413,7 +413,13 @@ func deployWithResubmit[T any](
 				ginkgo.GinkgoLogr.Info("deployment failed with an error that can mean a collision with a duplicate of itself, but no Azure SDK retry of this request was recorded, so it is not being resubmitted",
 					"deployment", deploymentDescription, "error", err.Error())
 			}
-			return zero, phase, errors.Join(append(conflicts, err)...)
+			// The error that ended this attempt goes first, ahead of the
+			// conflicts that preceded it. deploymentErrorCodes reads the first
+			// *azcore.ResponseError that errors.As reaches, so joining in
+			// arrival order would let an earlier DeploymentActive shadow a
+			// terminal VaultAlreadyExists and cost the caller its fresh-name
+			// retry. The earlier conflicts are still carried, for the record.
+			return zero, phase, errors.Join(append([]error{err}, conflicts...)...)
 		}
 
 		conflicts = append(conflicts, err)
