@@ -27,6 +27,7 @@ tools:
 timeout-minutes: 120
 concurrency:
   group: agentic-dependabot-remediation
+  queue: max
   cancel-in-progress: false
   job-discriminator: ${{ github.run_id }}
 network:

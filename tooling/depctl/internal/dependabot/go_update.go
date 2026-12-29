@@ -64,7 +64,7 @@ func updateBranchPrefix(ecosystem, family string) string {
 }
 
 // Distinguish a matching family from a busy routine slot. Security fixes can use independent families.
-func openUpdate(open []githublib.PullRequest, ecosystem, base string, updates []discovery.Update) (match, busy int) {
+func openUpdate(open []githublib.PullRequest, ecosystem string, covered map[int]bool, updates []discovery.Update) (match, busy int) {
 	prefix := "depctl-" + ecosystem + "-"
 	family := updateBranchPrefix(ecosystem, updateFamily(ecosystem, updates[0].Package))
 	for _, pr := range open {
@@ -75,8 +75,7 @@ func openUpdate(open []githublib.PullRequest, ecosystem, base string, updates []
 			return pr.Number, 0
 		}
 		if len(updates[0].Alerts) == 0 && strings.HasPrefix(pr.HeadRef, prefix) {
-			// A held or stale family stays reserved but does not own the whole lane.
-			if ecosystem == "docker" || strings.Contains(pr.HeadRef, "-"+base[:12]+"-") && !slices.Contains(pr.Labels, "do-not-merge/hold") {
+			if ecosystem == "docker" || !covered[pr.Number] && !slices.Contains(pr.Labels, policy.HoldLabel) {
 				busy = pr.Number
 			}
 		}
@@ -93,28 +92,31 @@ func openUpdate(open []githublib.PullRequest, ecosystem, base string, updates []
 	return 0, busy
 }
 
-// Limit overlap checks to robot security proposals in the current repository.
-func securityProposal(pr githublib.PullRequest, repo string) bool {
-	return pr.Author == policy.Robot && pr.BaseRef == "main" && pr.HeadRepo == repo && pr.BaseRepo == repo && policy.IsSecurityProposal(policy.PullRequest{Title: pr.Title, Body: pr.Body, Labels: pr.Labels})
+type proposalEvidence struct {
+	pull  githublib.PullRequest
+	files []map[string]any
 }
 
-// SecurityReservations finds existing remediation work from changed dependencies, not PR titles.
-func SecurityReservations(ctx context.Context, repo string, open []githublib.PullRequest, ecosystem string, updates []discovery.Update, raw RawAPI) (map[string]int, error) {
-	reserved := map[string]int{}
-	if ecosystem == "docker" || len(updates) == 0 {
-		return reserved, nil
+// Load changed manifests once for both requested and resolver-selected dependencies.
+func proposalFiles(ctx context.Context, repo string, open []githublib.PullRequest, ecosystem string, raw RawAPI) ([]proposalEvidence, error) {
+	var proposals []proposalEvidence
+	if ecosystem == "docker" {
+		return nil, nil
 	}
 	for _, pr := range open {
-		if !securityProposal(pr, repo) {
+		if pr.Author != policy.Robot || pr.BaseRef != "main" || pr.HeadRepo != repo || pr.BaseRepo != repo {
+			continue
+		}
+		if !strings.HasPrefix(pr.HeadRef, "depctl-"+ecosystem+"-") && !policy.IsSecurityProposal(policy.PullRequest{Title: pr.Title, Body: pr.Body, Labels: pr.Labels}) {
 			continue
 		}
 		files, err := pullRequestFiles(ctx, repo, pr.Number, raw)
 		if err != nil {
-			return nil, fmt.Errorf("read security proposal #%d: %w", pr.Number, err)
+			return nil, fmt.Errorf("read proposal #%d: %w", pr.Number, err)
 		}
 		if ecosystem == "npm" {
 			if err := loadNPMFiles(ctx, repo, pr.Number, files, raw); err != nil {
-				return nil, fmt.Errorf("read security npm pins #%d: %w", pr.Number, err)
+				return nil, fmt.Errorf("read npm pins #%d: %w", pr.Number, err)
 			}
 		}
 		// Avoid rescanning vendored files for every planned dependency.
@@ -127,9 +129,15 @@ func SecurityReservations(ctx context.Context, repo string, open []githublib.Pul
 			}
 			return true
 		})
-		if len(files) == 0 {
-			continue
-		}
+		proposals = append(proposals, proposalEvidence{pull: pr, files: files})
+	}
+	return proposals, nil
+}
+
+// Reserve the whole family if a requested or companion pin overlaps an open proposal.
+func reservations(proposals []proposalEvidence, ecosystem string, updates []discovery.Update) map[string]int {
+	reserved := map[string]int{}
+	for _, proposal := range proposals {
 		for _, row := range updates {
 			if row.Status != model.VersionOutdated {
 				continue
@@ -138,29 +146,17 @@ func SecurityReservations(ctx context.Context, repo string, open []githublib.Pul
 			for _, pin := range row.Consumers {
 				candidate.Manifests[pin.Manifest] = true
 			}
-			if overlaps(candidate, files) != "" {
-				reserved[updateFamily(ecosystem, row.Package)] = pr.Number
+			family := updateFamily(ecosystem, row.Package)
+			if strings.HasPrefix(proposal.pull.HeadRef, updateBranchPrefix(ecosystem, family)) || overlaps(candidate, proposal.files) != "" {
+				reserved[family] = proposal.pull.Number
 			}
 		}
 	}
-	return reserved, nil
-}
-
-// DeferSecurityOverlaps reserves the complete family until its existing PR is reconciled.
-func DeferSecurityOverlaps(plan discovery.UpdatePlan, reserved map[string]int, diagnostics io.Writer) {
-	for i, row := range plan.Updates {
-		if number := reserved[updateFamily(plan.Ecosystem, row.Package)]; number != 0 && row.Status == model.VersionOutdated {
-			plan.Updates[i].Status = model.VersionBlocked
-			plan.Updates[i].Reason = fmt.Sprintf("overlap with security PR #%d", number)
-			if len(row.Alerts) == 0 {
-				fmt.Fprintf(diagnostics, "%s: %s\n", row.Package, plan.Updates[i].Reason)
-			}
-		}
-	}
+	return reserved
 }
 
 // PrepareUpdate tries each available family in isolation and emits at most one proposal.
-func PrepareUpdate(ctx context.Context, repo *repository.Repo, plan discovery.UpdatePlan, workDir string, open []githublib.PullRequest, diagnostics io.Writer) (*UpdateRequest, error) {
+func PrepareUpdate(ctx context.Context, repo *repository.Repo, plan discovery.UpdatePlan, workDir string, open []githublib.PullRequest, slug string, raw RawAPI, diagnostics io.Writer) (*UpdateRequest, error) {
 	base, err := repo.Head(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("resolve update base: %w", err)
@@ -193,10 +189,27 @@ func PrepareUpdate(ctx context.Context, repo *repository.Repo, plan discovery.Up
 	}
 	families := append(slices.Sorted(maps.Keys(security)), slices.Sorted(maps.Keys(groups))...)
 	maps.Copy(groups, security)
+	if len(families) == 0 {
+		return nil, errors.Join(failures...)
+	}
+	proposals, err := proposalFiles(ctx, slug, open, plan.Ecosystem, raw)
+	if err != nil {
+		return nil, fmt.Errorf("inspect open proposals: %w", err)
+	}
+	covered := coveredProposals(ctx, repo, base, plan.Ecosystem, proposals, raw)
+	reserved := reservations(proposals, plan.Ecosystem, plan.Updates)
 	for _, family := range families {
 		updates := groups[family]
-		match, busy := openUpdate(open, plan.Ecosystem, base, updates)
+		match, busy := openUpdate(open, plan.Ecosystem, covered, updates)
+		if match == 0 {
+			match = reserved[family]
+		}
 		if match != 0 {
+			for _, row := range updates {
+				if len(row.Alerts) > 0 {
+					reportCoverage(ctx, diagnostics, open, match, plan.Ecosystem, row, raw)
+				}
+			}
 			fmt.Fprintf(diagnostics, "%s: existing family PR #%d; waiting for holds, CI and review\n", family, match)
 			continue
 		}
@@ -204,7 +217,7 @@ func PrepareUpdate(ctx context.Context, repo *repository.Repo, plan discovery.Up
 			fmt.Fprintf(diagnostics, "%s: routine %s slot occupied by PR #%d\n", family, plan.Ecosystem, busy)
 			continue
 		}
-		request, err := prepareFamily(ctx, repo, base, workDir, plan.Ecosystem, updates)
+		request, err := prepareFamily(ctx, repo, base, workDir, plan.Ecosystem, updates, proposals)
 		if err == nil {
 			return request, nil
 		}
@@ -219,7 +232,7 @@ func PrepareUpdate(ctx context.Context, repo *repository.Repo, plan discovery.Up
 }
 
 // Prepare from the pinned commit, never the user's checkout or an incoming PR branch.
-func prepareFamily(ctx context.Context, repo *repository.Repo, base, workDir, ecosystem string, updates []discovery.Update) (_ *UpdateRequest, err error) {
+func prepareFamily(ctx context.Context, repo *repository.Repo, base, workDir, ecosystem string, updates []discovery.Update, proposals []proposalEvidence) (_ *UpdateRequest, err error) {
 	attempt, err := os.MkdirTemp(workDir, "go-update-*")
 	if err != nil {
 		return nil, fmt.Errorf("create update directory: %w", err)
@@ -268,8 +281,16 @@ func prepareFamily(ctx context.Context, repo *repository.Repo, base, workDir, ec
 		return nil, fmt.Errorf("record metadata: %w", err)
 	}
 	request := &UpdateRequest{Envelope: schema.Envelope{SchemaVersion: schema.Version, Kind: "UpdateRequest"}, Ecosystem: ecosystem, Base: base, Metadata: metadata, Tree: tree, Updates: updates}
-	if _, err := request.Validate(ctx, repo); err != nil {
+	paths, err := request.Validate(ctx, repo)
+	if err != nil {
 		return nil, fmt.Errorf("validate generated update: %w", err)
+	}
+	number, err := request.resolvedOverlap(ctx, repo, paths, proposals)
+	if err != nil {
+		return nil, fmt.Errorf("inspect resolved dependencies: %w", err)
+	}
+	if number != 0 {
+		return nil, fmt.Errorf("resolved dependency blocked by open PR #%d", number)
 	}
 	v.results["status"], v.results["candidate_tree"] = "passed", tree
 	return request, v.save()

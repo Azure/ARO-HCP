@@ -149,7 +149,7 @@ func TestGuardCreateDefersOverlapAndDropsMissingData(t *testing.T) {
 			"type": "create_pull_request",
 			"data": map[string]any{
 				"ecosystem": "go", "package_family": "github.com/example/b", "target_version": "v1.2.0",
-				"manifests": []any{"tooling/example/go.mod"},
+				"manifests": []any{"backend/go.mod"},
 			},
 		},
 	}}
@@ -157,9 +157,13 @@ func TestGuardCreateDefersOverlapAndDropsMissingData(t *testing.T) {
 		switch {
 		case strings.Contains(endpoint, "/files"):
 			return json.Marshal([]map[string]any{{
-				"filename": "tooling/example/go.mod", "status": "modified", "patch": goPatch,
+				"filename": "frontend/go.mod", "status": "modified", "patch": goPatch,
 				"additions": 1, "deletions": 1,
 			}})
+		case strings.HasSuffix(endpoint, "/pulls/7"):
+			return json.Marshal(map[string]any{"head": map[string]string{"sha": strings.Repeat("a", 40)}})
+		case strings.Contains(endpoint, "/contents/backend%2Fgo.mod"):
+			return json.Marshal(nativePublicationFixtureBlob("module backend\nrequire github.com/example/b v1.0.0\n"))
 		default:
 			return nil, fmt.Errorf("unexpected endpoint %s", endpoint)
 		}
@@ -172,6 +176,9 @@ func TestGuardCreateDefersOverlapAndDropsMissingData(t *testing.T) {
 	items, _ := output["items"].([]any)
 	if len(items) != 1 || items[0].(map[string]any)["type"] != "noop" {
 		t.Fatalf("items = %+v", items)
+	}
+	if message := items[0].(map[string]any)["message"].(string); !strings.Contains(message, "backend/go.mod uncovered at target v1.2.0") || !strings.Contains(message, "blocked by PR #7") {
+		t.Fatalf("missing blocked consumer: %s", message)
 	}
 	if len(warnings) != 2 {
 		t.Fatalf("warnings = %v", warnings)

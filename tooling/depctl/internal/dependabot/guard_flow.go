@@ -30,6 +30,8 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v69/github"
+
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/discovery"
 )
 
 // RawAPI fetches one repository GET endpoint and returns its raw JSON body.
@@ -95,6 +97,7 @@ func GuardCreate(ctx context.Context, repo string, output map[string]any, ownedP
 		}
 	}
 	deferred := map[int]bool{}
+	var blocked []string
 	for _, number := range ownedPRs {
 		files, err := pullRequestFiles(ctx, repo, number, raw)
 		if err != nil {
@@ -115,6 +118,22 @@ func GuardCreate(ctx context.Context, repo string, output map[string]any, ownedP
 			reason := overlaps(candidate, files)
 			if reason != "" {
 				deferred[index] = true
+				detail, err := jsonObject(ctx, raw, fmt.Sprintf("repos/%s/pulls/%d", repo, number))
+				if err != nil {
+					return fmt.Errorf("inspect overlapping PR #%d: %w", number, err)
+				}
+				row := discovery.Update{Package: candidate.rawFamily, Target: candidate.Version}
+				for manifest := range candidate.Manifests {
+					if candidate.Ecosystem == "npm" {
+						manifest = path.Join(path.Dir(manifest), "package-lock.json")
+					}
+					pins, err := headPins(ctx, raw, repo, nestedString(detail, "head", "sha"), manifest)
+					if err != nil || !pinsCover(candidate.Ecosystem, row, pins) {
+						message := fmt.Sprintf("%s blocked by PR #%d: %s uncovered at target %s", row.Package, number, manifest, row.Target)
+						blocked = append(blocked, message)
+						reason += "; " + message
+					}
+				}
 				warn(fmt.Sprintf("Skipping create_pull_request for %s: open PR #%d: %s",
 					candidate.Family, number, reason))
 			}
@@ -165,6 +184,9 @@ func GuardCreate(ctx context.Context, repo string, output map[string]any, ownedP
 		final = append(final, entry)
 	}
 	output["items"] = final
+	if len(final) == 0 && len(blocked) > 0 {
+		output["items"] = []any{map[string]any{"type": "noop", "message": strings.Join(blocked, "; ")}}
+	}
 	ensureNoop(output)
 	fmt.Printf("Checked %d dependency groups against %d owned security PRs; deferred %d create(s) for open-PR or same-batch conflicts\n",
 		len(candidates), len(ownedPRs), len(deferred))

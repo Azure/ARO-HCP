@@ -43,12 +43,13 @@ type UpdatePlan struct {
 
 // Update groups the consumers of a package that share a resolution.
 type Update struct {
-	Alerts    []int      `json:"alerts,omitempty"`
-	Package   string     `json:"package"`
-	Target    string     `json:"target,omitempty"`
-	Status    string     `json:"status"`
-	Reason    string     `json:"reason,omitempty"`
-	Consumers []Consumer `json:"consumers"`
+	AffectedRanges []string   `json:"affectedRanges,omitempty"`
+	Alerts         []int      `json:"alerts,omitempty"`
+	Package        string     `json:"package"`
+	Target         string     `json:"target,omitempty"`
+	Status         string     `json:"status"`
+	Reason         string     `json:"reason,omitempty"`
+	Consumers      []Consumer `json:"consumers"`
 }
 
 // Consumer records the requirement as declared, not the workspace-selected version.
@@ -93,6 +94,17 @@ func affectedVersion(version, bounds string) (bool, error) {
 	return true, nil
 }
 
+// Affected reports whether any selected advisory covers the supplied semver.
+func (u Update) Affected(version string) (bool, error) {
+	for _, bounds := range u.AffectedRanges {
+		match, err := affectedVersion(version, bounds)
+		if err != nil || match {
+			return match, err
+		}
+	}
+	return false, nil
+}
+
 // SecurityUpdate selects only affected consumers and the highest required patch, never latest.
 func SecurityUpdate(row Update, fixes []Fix, prefix string) (Update, bool) {
 	fix := Update{Package: row.Package, Status: model.VersionOutdated}
@@ -121,6 +133,9 @@ func SecurityUpdate(row Update, fixes []Fix, prefix string) (Update, bool) {
 			}
 			affected = true
 			fix.Alerts = append(fix.Alerts, alert.Number)
+			if prefix == "v" && alert.Range != "" {
+				fix.AffectedRanges = append(fix.AffectedRanges, alert.Range)
+			}
 		}
 		if affected {
 			fix.Consumers = append(fix.Consumers, pin)

@@ -86,10 +86,10 @@ func (inputs npmInputs) checkPins(updates []discovery.Update, base bool) error {
 		if !base && len(row.Alerts) != 0 {
 			for location, raw := range inputs.packages {
 				copy, _ := raw.(map[string]any)
-				if !strings.HasSuffix(location, "/node_modules/"+row.Package) && copy["name"] != row.Package {
+				if !strings.Contains(location, "node_modules/") || npmPackageName(location, copy) != row.Package {
 					continue
 				}
-				if copy["link"] == true || !patchedVersion("v"+stringField(copy, "version"), "v"+want) {
+				if copy["link"] == true || !npmCopyCovered(row, stringField(copy, "version")) {
 					return fmt.Errorf("unpatched npm copy at %s", location)
 				}
 			}

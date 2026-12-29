@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Azure/ARO-HCP/tooling/depctl/internal/discovery"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge/ghapi"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
@@ -37,36 +36,28 @@ func (p *NativePublisher) PublishUpdate(ctx context.Context, repo *repository.Re
 	if err != nil {
 		return empty, fmt.Errorf("check open proposals: %w", err)
 	}
-	match, busy := openUpdate(open, request.Ecosystem, request.Base, request.Updates)
+	match, _ := openUpdate(open, request.Ecosystem, nil, request.Updates)
 	if match != 0 {
 		return p.updateReceipt(ctx, open, match, request)
-	}
-	if busy != 0 {
-		return githublib.Receipt{Number: busy, Outcome: "busy"}, nil
 	}
 	reader, err := ghapi.NewWithClient(p.repository, p.api)
 	if err != nil {
 		return empty, fmt.Errorf("configure security evidence reader: %w", err)
 	}
-	var changes []discovery.Update
-	for _, pr := range open {
-		if !securityProposal(pr, p.repository) {
-			continue
-		}
-		changes, err = request.changedPins(ctx, repo, paths)
-		if err != nil {
-			return empty, fmt.Errorf("inspect resolved dependencies: %w", err)
-		}
-		break
-	}
-	reserved, err := SecurityReservations(ctx, p.repository, open, request.Ecosystem, changes, reader.REST)
+	proposals, err := proposalFiles(ctx, p.repository, open, request.Ecosystem, reader.REST)
 	if err != nil {
-		return empty, fmt.Errorf("check security publication overlap: %w", err)
+		return empty, fmt.Errorf("inspect open proposals: %w", err)
 	}
-	for _, change := range changes {
-		if number := reserved[updateFamily(request.Ecosystem, change.Package)]; number != 0 {
-			return p.updateReceipt(ctx, open, number, request)
-		}
+	covered := coveredProposals(ctx, repo, request.Base, request.Ecosystem, proposals, reader.REST)
+	if _, busy := openUpdate(open, request.Ecosystem, covered, request.Updates); busy != 0 {
+		return githublib.Receipt{Number: busy, Outcome: "busy"}, nil
+	}
+	number, err := request.resolvedOverlap(ctx, repo, paths, proposals)
+	if err != nil {
+		return empty, fmt.Errorf("check publication overlap: %w", err)
+	}
+	if number != 0 {
+		return p.updateReceipt(ctx, open, number, request)
 	}
 	bot, _, err := p.api.Users.Get(ctx, nativePublicationRobot)
 	if err != nil {

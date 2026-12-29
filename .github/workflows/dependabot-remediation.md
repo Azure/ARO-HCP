@@ -41,6 +41,7 @@ timeout-minutes: 120
 
 concurrency:
   group: agentic-dependabot-remediation
+  queue: max
   cancel-in-progress: false
 
 # The agent runs behind the AWF egress firewall. `defaults` covers base infra but

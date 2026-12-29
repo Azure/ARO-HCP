@@ -136,12 +136,7 @@ func (c *completedUpdateOptions) Run(ctx context.Context) error {
 	var failures []error
 	var request *dependabot.UpdateRequest
 	for _, plan := range c.plans {
-		reserved, err := dependabot.SecurityReservations(ctx, c.slug, open, plan.Ecosystem, plan.Updates, c.raw)
-		if err != nil {
-			return fmt.Errorf("check open security proposals: %w", err)
-		}
-		dependabot.DeferSecurityOverlaps(plan, reserved, c.diagnostics)
-		candidate, err := dependabot.PrepareUpdate(ctx, c.repo, plan, c.workDir, open, c.diagnostics)
+		candidate, err := dependabot.PrepareUpdate(ctx, c.repo, plan, c.workDir, open, c.slug, c.raw, c.diagnostics)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("prepare %s update: %w", plan.Ecosystem, err))
 			continue

@@ -22,6 +22,16 @@ func patchedVersion(version, target string) bool {
 	return semver.IsValid(version) && semver.IsValid(target) && semver.Prerelease(version) == "" && semver.Compare(version, target) >= 0
 }
 
+// Check nested copies against every advisory, falling back to the patch floor for missing ranges.
+func npmCopyCovered(row discovery.Update, version string) bool {
+	v := "v" + version
+	if len(row.AffectedRanges) == 0 || len(row.AffectedRanges) != len(row.Alerts) {
+		return patchedVersion(v, "v"+row.Target)
+	}
+	affected, err := row.Affected(v)
+	return err == nil && !affected && semver.Prerelease(v) == ""
+}
+
 // Keep each npm installation path distinct, including nested copies.
 func manifestPins(name string, data []byte) (map[string]nativeResolved, error) {
 	if name == npmLock {
@@ -42,6 +52,23 @@ func manifestPins(name string, data []byte) (map[string]nativeResolved, error) {
 		}
 	}
 	return pins, nil
+}
+
+// Require the direct target and check every installed npm copy for affected versions.
+func pinsCover(ecosystem string, row discovery.Update, pins map[string]nativeResolved) bool {
+	if ecosystem == "go" {
+		return patchedVersion(pins[row.Package].Version, row.Target)
+	}
+	direct := pins["node_modules/"+row.Package]
+	if ecosystem != "npm" || direct.Package != row.Package || !patchedVersion("v"+direct.Version, "v"+row.Target) {
+		return false
+	}
+	for _, pin := range pins {
+		if pin.Package == row.Package && !npmCopyCovered(row, pin.Version) {
+			return false
+		}
+	}
+	return true
 }
 
 // Verify every requested consumer at the observed PR head before reporting coverage.
@@ -68,19 +95,8 @@ func (p *NativePublisher) updateReceipt(ctx context.Context, open []githublib.Pu
 				if err != nil {
 					return receipt, fmt.Errorf("read pins for #%d: %w", number, err)
 				}
-				if request.Ecosystem == "go" {
-					if !patchedVersion(pins[row.Package].Version, row.Target) {
-						return receipt, nil
-					}
-					continue
-				}
-				if pins["node_modules/"+row.Package].Package != row.Package {
+				if !pinsCover(request.Ecosystem, row, pins) {
 					return receipt, nil
-				}
-				for _, pin := range pins {
-					if pin.Package == row.Package && !patchedVersion("v"+pin.Version, "v"+row.Target) {
-						return receipt, nil
-					}
 				}
 			}
 		}
@@ -94,7 +110,8 @@ func (p *NativePublisher) updateReceipt(ctx context.Context, open []githublib.Pu
 func (r UpdateRequest) changedPins(ctx context.Context, repo *repository.Repo, paths []string) ([]discovery.Update, error) {
 	rows := []discovery.Update{}
 	for _, name := range paths {
-		if nativeVendorPath(name) || !(r.Ecosystem == "go" && path.Base(name) == "go.mod" || r.Ecosystem == "npm" && name == npmLock) {
+		manifest := r.Ecosystem == "go" && path.Base(name) == "go.mod" || r.Ecosystem == "npm" && name == npmLock
+		if nativeVendorPath(name) || !manifest {
 			continue
 		}
 		var versions [2]map[string]nativeResolved

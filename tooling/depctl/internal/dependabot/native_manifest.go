@@ -220,6 +220,14 @@ type nativeResolved struct {
 	Integrity any
 }
 
+// Prefer the resolved package name over the installation alias.
+func npmPackageName(location string, entry map[string]any) string {
+	if name := stringField(entry, "name"); name != "" {
+		return name
+	}
+	return location[strings.LastIndex(location, "node_modules/")+len("node_modules/"):]
+}
+
 // Native lock versions support npm formats one through three, rejecting workspace links.
 func nativeLockVersions(document map[string]any) (map[string]nativeResolved, error) {
 	version, ok := nativeInteger(document["lockfileVersion"])
@@ -246,7 +254,7 @@ func nativeLockVersions(document map[string]any) (map[string]nativeResolved, err
 				return nil, nativeReject("npm resolved version is unavailable or workspace link")
 			}
 			result[filename] = nativeResolved{
-				Package:   filename[index+len("node_modules/"):],
+				Package:   npmPackageName(filename, entry),
 				Version:   resolved,
 				Resolved:  entry["resolved"],
 				Integrity: entry["integrity"],
