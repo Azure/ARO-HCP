@@ -52,12 +52,14 @@ func setupGoProxy(t *testing.T) string {
 	t.Setenv("GOPROXY", "file://"+proxy)
 	modcache := t.TempDir()
 	// Go 1.27 extracts the bundled fips140 module into the cache read-only, so let cleanup remove it before testing.go deletes the temp directory.
-	t.Cleanup(func() { _ = filepath.WalkDir(modcache, func(name string, _ fs.DirEntry, err error) error {
-		if err == nil {
-			_ = os.Chmod(name, 0o700)
-		}
-		return nil
-	}) })
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(modcache, func(name string, _ fs.DirEntry, err error) error {
+			if err == nil {
+				_ = os.Chmod(name, 0o700)
+			}
+			return nil
+		})
+	})
 	t.Setenv("GOMODCACHE", modcache)
 	t.Setenv("GOSUMDB", "off")
 	t.Setenv("GOFLAGS", SharedPlanGOFLAGS)
