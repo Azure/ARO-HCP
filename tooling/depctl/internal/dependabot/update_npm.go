@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/discovery"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
@@ -81,6 +82,17 @@ func (inputs npmInputs) checkPins(updates []discovery.Update, base bool) error {
 		entry, _ := inputs.packages["node_modules/"+row.Package].(map[string]any)
 		if entry["version"] != want || entry["link"] == true || entry["name"] != nil && entry["name"] != row.Package {
 			return fmt.Errorf("expected locked %s@%s", row.Package, want)
+		}
+		if !base && len(row.Alerts) != 0 {
+			for location, raw := range inputs.packages {
+				copy, _ := raw.(map[string]any)
+				if !strings.Contains(location, "node_modules/") || npmPackageName(location, copy) != row.Package {
+					continue
+				}
+				if copy["link"] == true || !npmCopyCovered(row, stringField(copy, "version")) {
+					return fmt.Errorf("unpatched npm copy at %s", location)
+				}
+			}
 		}
 		found := false
 		for _, section := range []string{"dependencies", "devDependencies", "optionalDependencies"} {

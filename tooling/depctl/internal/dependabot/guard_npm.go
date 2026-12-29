@@ -224,7 +224,7 @@ func LockVersions(document map[string]any) (map[string]LockEntry, error) {
 			if !ok || !strings.Contains(packagePath, "node_modules/") {
 				return nil, errors.New("cannot identify npm lockfile package")
 			}
-			packageName := packagePath[strings.LastIndex(packagePath, "node_modules/")+len("node_modules/"):]
+			packageName := npmPackageName(packagePath, entry)
 			if linked, _ := entry["link"].(bool); linked {
 				return nil, errors.New("npm workspace link requires conservative deferral")
 			}

@@ -26,7 +26,8 @@ tools:
     toolsets: [repos, pull_requests, actions]
 timeout-minutes: 120
 concurrency:
-  group: dependency-maintenance
+  group: agentic-dependabot-remediation
+  queue: max
   cancel-in-progress: false
   job-discriminator: ${{ github.run_id }}
 network:
@@ -76,6 +77,25 @@ jobs:
         with:
           node-version: '24.24.0'
           package-manager-cache: false
+      - name: Mint read-only alert token
+        if: matrix.ecosystem != 'docker'
+        id: alerts
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e  # v3.5.0
+        with:
+          client-id: ${{ secrets.DEPENDABOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-vulnerability-alerts: read
+      - name: Read open alerts in remediation inventory format
+        if: matrix.ecosystem != 'docker'
+        env:
+          GH_TOKEN: ${{ steps.alerts.outputs.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "/repos/$GITHUB_REPOSITORY/dependabot/alerts?state=open&per_page=100" \
+            --jq '.[] | {number, ecosystem: .dependency.package.ecosystem, package: .dependency.package.name, manifest: .dependency.manifest_path, first_patched: .security_vulnerability.first_patched_version.identifier, vulnerable_range: .security_vulnerability.vulnerable_version_range}' \
+            | jq -s '.' > "$RUNNER_TEMP/dependabot-alerts.json"
       - name: Discover available dependency updates
         env:
           GO_MODULE: ${{ inputs.go_module }}
@@ -84,6 +104,7 @@ jobs:
           set -euo pipefail
           make -C tooling/depctl build BINARY="$RUNNER_TEMP/depctl"
           args=()
+          if [[ "$ECOSYSTEM" != docker ]]; then args+=(--alerts "$RUNNER_TEMP/dependabot-alerts.json"); fi
           if [[ -n "$GO_MODULE" ]]; then args+=(--module "$GO_MODULE"); fi
           "$RUNNER_TEMP/depctl" plan "$ECOSYSTEM" "${args[@]}" > "$RUNNER_TEMP/plan.json" || {
             code=$?

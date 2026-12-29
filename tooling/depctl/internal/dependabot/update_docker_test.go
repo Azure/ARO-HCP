@@ -24,7 +24,7 @@ func TestDirectDockerPublication(t *testing.T) {
 	delete(f.pulls, 1)
 	repo := &repository.Repo{Path: f.root}
 	plan := discovery.UpdatePlan{BaseSHA: f.base, Ecosystem: "docker", Updates: []discovery.Update{{Package: image, Status: "outdated", Target: target, Consumers: []discovery.Consumer{{Manifest: "backend/Dockerfile", Current: current}}}}}
-	request, err := PrepareUpdate(t.Context(), repo, plan, t.TempDir(), nil, io.Discard)
+	request, err := PrepareUpdate(t.Context(), repo, plan, t.TempDir(), nil, "", nil, io.Discard)
 	if err != nil || request == nil {
 		t.Fatalf("prepare Docker: %v", err)
 	}

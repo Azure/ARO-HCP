@@ -4,6 +4,7 @@
 package dependabot
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -11,6 +12,33 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/model"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 )
+
+// TestNestedSecurityPins rejects an alert link when npm retains a vulnerable nested copy.
+func TestNestedSecurityPins(t *testing.T) {
+	manifest := map[string]any{"dependencies": map[string]any{"example": "1.2.0"}}
+	row, ok := discovery.SecurityUpdate(discovery.Update{Package: "example", Consumers: []discovery.Consumer{{Manifest: npmLock, Current: "1.1.0"}}}, []discovery.Fix{{Number: 3, Manifest: npmLock, Version: "1.2.0", Range: ">= 1.1.0, < 1.2.0"}}, "v")
+	if !ok {
+		t.Fatal("missing security update")
+	}
+	for _, tc := range []struct {
+		version string
+		valid   bool
+	}{{"1.0.0", true}, {"1.1.0", false}, {"1.3.0", true}} {
+		const alias = "node_modules/parent/node_modules/alias"
+		inputs := npmInputs{manifest: manifest, packages: map[string]any{"": manifest, "node_modules/example": map[string]any{"version": "1.2.0"}, alias: map[string]any{"name": "example", "version": tc.version}}}
+		lock, err := json.Marshal(map[string]any{"lockfileVersion": 3, "packages": inputs.packages})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pins, err := manifestPins(npmLock, lock)
+		if err != nil || pinsCover("npm", row, pins) != tc.valid {
+			t.Fatalf("existing PR alias %s: %+v, %v", tc.version, pins[alias], err)
+		}
+		if err := inputs.checkPins([]discovery.Update{row}, false); (err == nil) != tc.valid {
+			t.Fatalf("nested %s: %v", tc.version, err)
+		}
+	}
+}
 
 // TestNPMUpdateTrees verifies direct locked upgrades independently of the working checkout.
 func TestNPMUpdateTrees(t *testing.T) {

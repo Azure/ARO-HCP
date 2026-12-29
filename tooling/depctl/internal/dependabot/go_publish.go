@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge/ghapi"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
@@ -35,8 +36,28 @@ func (p *NativePublisher) PublishUpdate(ctx context.Context, repo *repository.Re
 	if err != nil {
 		return empty, fmt.Errorf("check open proposals: %w", err)
 	}
-	if number := openUpdate(open, request.Ecosystem, request.Updates); number != 0 {
-		return githublib.Receipt{Number: number, Outcome: "existing"}, nil
+	match, _ := openUpdate(open, request.Ecosystem, nil, request.Updates)
+	if match != 0 {
+		return p.updateReceipt(ctx, open, match, request)
+	}
+	reader, err := ghapi.NewWithClient(p.repository, p.api)
+	if err != nil {
+		return empty, fmt.Errorf("configure security evidence reader: %w", err)
+	}
+	proposals, err := proposalFiles(ctx, p.repository, open, request.Ecosystem, reader.REST)
+	if err != nil {
+		return empty, fmt.Errorf("inspect open proposals: %w", err)
+	}
+	covered := coveredProposals(ctx, repo, request.Base, request.Ecosystem, proposals, reader.REST)
+	if _, busy := openUpdate(open, request.Ecosystem, covered, request.Updates); busy != 0 {
+		return githublib.Receipt{Number: busy, Outcome: "busy"}, nil
+	}
+	number, err := request.resolvedOverlap(ctx, repo, paths, proposals)
+	if err != nil {
+		return empty, fmt.Errorf("check publication overlap: %w", err)
+	}
+	if number != 0 {
+		return p.updateReceipt(ctx, open, number, request)
 	}
 	bot, _, err := p.api.Users.Get(ctx, nativePublicationRobot)
 	if err != nil {
@@ -56,6 +77,9 @@ func (p *NativePublisher) PublishUpdate(ctx context.Context, repo *repository.Re
 	var what strings.Builder
 	for _, row := range request.Updates {
 		fmt.Fprintf(&what, "- `%s` to `%s`\n", row.Package, row.Target)
+		for _, number := range row.Alerts {
+			fmt.Fprintf(&what, "  - [Dependabot alert %d](https://github.com/%s/security/dependabot/%d)\n", number, p.repository, number)
+		}
 	}
 	body := (githublib.PRDescription{
 		What:    strings.TrimSpace(what.String()),

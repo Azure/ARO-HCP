@@ -6,10 +6,13 @@ package dependabot
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,17 +28,59 @@ func TestDirectUpdateSlots(t *testing.T) {
 	updates := []discovery.Update{{Package: "example.com/next"}}
 	for _, ecosystem := range []string{"go", "npm", "docker"} {
 		t.Run(ecosystem, func(t *testing.T) {
-			pr := githublib.PullRequest{Number: 42, Author: policy.Robot, BaseRef: "main", HeadRef: updateBranchPrefix(ecosystem, "other") + "abc"}
+			const base = "0123456789ab"
+			pr := githublib.PullRequest{Number: 42, Author: policy.Robot, BaseRef: "main", HeadRef: updateBranchPrefix(ecosystem, "other") + base + "-abc"}
+			if _, busy := openUpdate([]githublib.PullRequest{pr}, ecosystem, map[int]bool{42: true}, updates); ecosystem != "docker" && busy != 0 {
+				t.Fatal("covered proposal blocked an unrelated family")
+			}
 			for _, lane := range []string{"go", "npm", "docker"} {
-				got := openUpdate([]githublib.PullRequest{pr}, lane, updates)
-				if (got == 42) != (lane == ecosystem) {
-					t.Fatalf("open %s proposal reserved %s: %d", ecosystem, lane, got)
+				match, busy := openUpdate([]githublib.PullRequest{pr}, lane, nil, updates)
+				if match != 0 || (busy == 42) != (lane == ecosystem) {
+					t.Fatalf("open %s proposal reserved %s: match=%d busy=%d", ecosystem, lane, match, busy)
 				}
 			}
-			if openUpdate(nil, ecosystem, updates) != 0 {
+			pr.Labels = []string{"do-not-merge/hold"}
+			if _, busy := openUpdate([]githublib.PullRequest{pr}, ecosystem, nil, updates); ecosystem != "docker" && busy != 0 {
+				t.Fatal("held proposal blocked an unrelated routine family")
+			}
+			if match, busy := openUpdate(nil, ecosystem, nil, updates); match != 0 || busy != 0 {
 				t.Fatal("merged proposal still reserves the slot")
 			}
 		})
+	}
+}
+
+// TestSecuritySlot keeps a held family reserved without blocking independent fixes.
+func TestSecuritySlot(t *testing.T) {
+	pr := githublib.PullRequest{Number: 42, Author: policy.Robot, BaseRef: "main", HeadRef: updateBranchPrefix("go", "example.com/held") + "abc", Labels: []string{"do-not-merge/hold"}}
+	for _, tc := range []struct {
+		name string
+		want int
+	}{{"example.com/held", 42}, {"example.com/independent", 0}} {
+		match, busy := openUpdate([]githublib.PullRequest{pr}, "go", nil, []discovery.Update{{Package: tc.name, Alerts: []int{17}}})
+		if match != tc.want || busy != 0 {
+			t.Fatalf("%s: match=%d busy=%d", tc.name, match, busy)
+		}
+	}
+}
+
+// TestSecurityOverlap keeps unrelated packages in the same manifest eligible.
+func TestSecurityOverlap(t *testing.T) {
+	const repo = "Azure/ARO-HCP"
+	pull := githublib.PullRequest{Number: 22, Author: policy.Robot, HeadRepo: repo, BaseRepo: repo, BaseRef: "main", Labels: []string{policy.SecurityLabel, "do-not-merge/hold"}}
+	plan := discovery.UpdatePlan{Ecosystem: "go"}
+	for _, name := range []string{"example.com/held", "example.com/independent"} {
+		plan.Updates = append(plan.Updates, discovery.Update{Package: name, Status: model.VersionOutdated, Consumers: []discovery.Consumer{{Manifest: "go.mod"}}})
+	}
+	proposals, err := proposalFiles(t.Context(), repo, []githublib.PullRequest{pull}, "go", func(context.Context, string) ([]byte, error) {
+		return []byte(`[{"filename":"go.mod","status":"modified","patch":"@@ -1 +1 @@\n-require example.com/held v1.0.0\n+require example.com/held v1.1.0"}]`), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reserved := reservations(proposals, "go", plan.Updates)
+	if reserved["example.com/held"] != 22 || reserved["example.com/independent"] != 0 {
+		t.Fatalf("reservations=%v", reserved)
 	}
 }
 
@@ -78,25 +123,27 @@ func TestDirectGoUpdate(t *testing.T) {
 	t.Setenv("GOFLAGS", "-modcacherw")
 	for _, version := range []string{"v1.0.0", "v1.1.0"} {
 		addGoRelease(t, proxy, "example.com/companion", version, "")
+		addGoRelease(t, proxy, "example.com/other", version, "")
 		addGoRelease(t, proxy, "example.com/library", version, "require example.com/companion "+version+"\n")
 	}
 	const notice = "vendor/github.com/microsoftgraph/msgraph-sdk-go/THIRD PARTY NOTICES"
 	f := newNativeIntegrationFixture(t, func(f *nativeIntegrationFixture) {
 		f.write(notice, "old license\n")
-		f.write("backend/go.mod", "module example.test/backend\n\ngo 1.26.0\nrequire (\nexample.com/library v1.0.0\nexample.com/companion v1.0.0\n)\n")
-		f.write("backend/main.go", "package main\nimport (\n_ \"example.com/companion\"\n_ \"example.com/library\"\n)\nfunc main() {}\n")
+		f.write("backend/go.mod", "module example.test/backend\n\ngo 1.26.0\nrequire (\nexample.com/library v1.0.0\nexample.com/companion v1.0.0\nexample.com/other v1.0.0\n)\n")
+		f.write("backend/main.go", "package main\nimport (\n_ \"example.com/companion\"\n_ \"example.com/library\"\n_ \"example.com/other\"\n)\nfunc main() {}\n")
 		// The new companion release renames this file to library.go.
 		f.write("vendor/example.com/companion/old.go", "package library\n")
-		f.write("Makefile", "vendor:\n\tcd backend && GOWORK=off go mod tidy && GOWORK=off go mod vendor -o ../vendor\nverify-vendor:\n\tgrep 'example.com/companion v1.1.0' vendor/modules.txt\n.PHONY: vendor verify-vendor\n")
+		f.write("Makefile", "vendor:\n\tcd backend && GOWORK=off go mod tidy && GOWORK=off go mod vendor -o ../vendor\nverify-vendor:\n\tgrep -E 'example.com/(companion|other) v1.1.0' vendor/modules.txt\n.PHONY: vendor verify-vendor\n")
 	})
 	delete(f.pulls, 1)
 	repo := &repository.Repo{Path: f.root}
 	update := discovery.Update{Package: "example.com/library", Target: "v1.1.0", Status: model.VersionOutdated, Consumers: []discovery.Consumer{{Manifest: "backend/go.mod", Current: "v1.0.0"}}}
 	broken := update
-	broken.Package = "example.com/broken"
-	plan := discovery.UpdatePlan{Ecosystem: "go", BaseSHA: f.base, Updates: []discovery.Update{broken, update}}
+	broken.Package = "example.com/z-broken"
+	broken.Alerts = []int{10}
+	plan := discovery.UpdatePlan{Ecosystem: "go", BaseSHA: f.base, Updates: []discovery.Update{update, broken}}
 	var log bytes.Buffer
-	request, err := PrepareUpdate(t.Context(), repo, plan, t.TempDir(), nil, &log)
+	request, err := PrepareUpdate(t.Context(), repo, plan, t.TempDir(), nil, "", nil, &log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,9 +201,78 @@ func TestDirectGoUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan.Updates = plan.Updates[1:]
-	if next, err := PrepareUpdate(t.Context(), repo, plan, t.TempDir(), open, &log); err != nil || next != nil {
-		t.Fatalf("existing update did not skip generation: %+v, %v", next, err)
+	changes, err := request.changedPins(t.Context(), repo, []string{"backend/go.mod"})
+	if err != nil || !slices.ContainsFunc(changes, func(row discovery.Update) bool { return row.Package == "example.com/companion" }) {
+		t.Fatalf("missing companion: %+v, %v", changes, err)
+	}
+	for _, tc := range []struct{ target, outcome string }{{"v1.0.1", "existing"}, {"v1.2.0", "busy"}} {
+		security := update
+		security.Alerts, security.Target = []int{11}, tc.target
+		proposal := *request
+		proposal.Updates = []discovery.Update{security}
+		receipt, err := f.publisher.updateReceipt(t.Context(), open, first.Number, proposal)
+		if err != nil || receipt.Outcome != tc.outcome {
+			t.Fatalf("target %s: %+v, %v", tc.target, receipt, err)
+		}
+		if err := proposal.validateGo(t.Context(), repo, []string{"backend/go.mod"}); (err == nil) != (tc.outcome == "existing") {
+			t.Fatalf("target %s: %v", tc.target, err)
+		}
+	}
+	// A new alert on the routine proposal must not open a competing branch.
+	update.Alerts = []int{11}
+	plan.Updates = []discovery.Update{update}
+	raw := func(_ context.Context, endpoint string) ([]byte, error) {
+		if strings.Contains(endpoint, "/files") {
+			return []byte(`[{"filename":"backend/go.mod","status":"modified","patch":"@@ -1 +1 @@\n-require example.com/library v1.0.0\n+require example.com/library v1.1.0"}]`), nil
+		}
+		return json.Marshal(nativePublicationFixtureBlob(f.remoteGit("show", head+":backend/go.mod")))
+	}
+	proposals, err := proposalFiles(t.Context(), "owner/repo", open, "go", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write("docs.txt", "docs only\n")
+	f.commit("docs only")
+	docs := f.git("rev-parse", "HEAD")
+	for _, tc := range []struct {
+		base    string
+		covered bool
+	}{{docs, false}, {request.Tree, true}} {
+		covered := coveredProposals(t.Context(), repo, tc.base, "go", proposals, raw)
+		if covered[first.Number] != tc.covered {
+			t.Fatalf("main %s: covered=%v", tc.base, covered)
+		}
+	}
+	f.git("checkout", "--detach", f.base)
+	for _, kind := range []string{"direct", "remediation"} {
+		pull := open[0]
+		pull.HeadRef = updateBranchPrefix("go", "example.com/companion") + f.base[:12] + "-abc"
+		pull.Labels = []string{policy.HoldLabel}
+		if kind == "remediation" {
+			pull.HeadRef = "security-fix"
+			pull.Labels = append(pull.Labels, policy.SecurityLabel)
+		}
+		companion := func(context.Context, string) ([]byte, error) {
+			return []byte(`[{"filename":"backend/go.mod","status":"modified","patch":"@@ -1 +1 @@\n-require example.com/companion v1.0.0\n+require example.com/companion v1.1.0"}]`), nil
+		}
+		log.Reset()
+		other := update
+		other.Package = "example.com/other"
+		both := plan
+		both.Updates = []discovery.Update{update, other}
+		next, err := PrepareUpdate(t.Context(), repo, both, t.TempDir(), []githublib.PullRequest{pull}, "owner/repo", companion, &log)
+		if err != nil || next == nil || next.Updates[0].Package != other.Package || !strings.Contains(log.String(), "resolved dependency blocked by open PR #100") {
+			t.Fatalf("%s companion: %+v, %v, %s", kind, next, err, log.String())
+		}
+	}
+	open[0].Labels = []string{policy.HoldLabel}
+	for _, target := range []string{"v1.1.0", "v1.2.0"} {
+		log.Reset()
+		plan.Updates[0].Target = target
+		next, err := PrepareUpdate(t.Context(), repo, plan, t.TempDir(), open, "owner/repo", raw, &log)
+		if err != nil || next != nil || strings.Contains(log.String(), "backend/go.mod uncovered") != (target == "v1.2.0") {
+			t.Fatalf("target %s: %+v, %v, %s", target, next, err, log.String())
+		}
 	}
 	delete(f.pulls, first.Number)
 	other := f.remoteGit("rev-parse", head+"^")
@@ -184,7 +300,7 @@ func TestGoPlanPinMismatch(t *testing.T) {
 			})
 			f.write("app/go.mod", "module example.test/app\nrequire example.com/library v1.0.0\n")
 			update := discovery.Update{Package: "example.com/library", Target: "v1.1.0", Consumers: []discovery.Consumer{{Manifest: "app/go.mod", Current: "v1.0.0"}}}
-			_, err := prepareFamily(t.Context(), &repository.Repo{Path: f.root}, f.base, t.TempDir(), "go", []discovery.Update{update})
+			_, err := prepareFamily(t.Context(), &repository.Repo{Path: f.root}, f.base, t.TempDir(), "go", []discovery.Update{update}, nil)
 			if err == nil || !strings.Contains(err.Error(), "app/go.mod does not directly require example.com/library@v1.0.0") {
 				t.Fatalf("unexpected plan result: %v", err)
 			}
