@@ -206,6 +206,7 @@ func compilerFixtureRepoInit(t *testing.T, version string) string {
 	compilerFixtureWrite(t, compilerCache, compilerFixtureCache(version, setup, compilerFixtureArtifactOld))
 	compilerFixtureWrite(t, copilotSetupWorkflow, compilerFixtureCopilot(version, setup))
 	compilerFixtureWrite(t, compilerFixtureAgent, "https://"+promptRoot+"refs/heads/main/.github/aw/example.md\n")
+	compilerFixtureWrite(t, compilerSettings, "{}\n")
 	compilerFixtureWrite(t, "Makefile", "yamlfmt verify-yamlfmt:\n\t@true\n")
 	compilerFixtureWrite(t, "config/Makefile", "detect-change:\n\t@true\n")
 	compilerFixtureGit(t, "add", ".")
@@ -301,6 +302,28 @@ func TestRecompilePreparationCommitsOnlyUpgrade(t *testing.T) {
 				t.Fatalf("second run emitted another candidate: result=%+v, err=%v\n%s", result, err, &log)
 			}
 		})
+	}
+}
+
+// TestRecompileTokenMapping follows a source bump once without a compiler release.
+func TestRecompileTokenMapping(t *testing.T) {
+	binary := compilerFixtureCLI(t)
+	compilerFixtureRepoInit(t, "v1.4.8")
+	const action = "actions/create-github-app-token@"
+	settings := `{"other":true,"action_pins":{"` + action + `v3.4.0":"` + action + compilerFixtureSetupOld + `"}}`
+	compilerFixtureWrite(t, compilerSettings, settings)
+	compilerFixtureWrite(t, ".github/workflows/gh-aw-recompile.md", "    uses: "+action+compilerFixtureSetupNew+" # v3.5.0\n")
+	compilerFixtureGit(t, "add", ".")
+	compilerFixtureGit(t, "commit", "-qm", "Update token source")
+	p := recompilePreparation{binary: binary, log: io.Discard}
+	for _, branch := range []string{"refresh", "repeat"} {
+		result, err := p.run(t.Context(), compilerFixtureRepo, "HEAD", orchestration.RecompileTarget{Branch: branch}, "v1.4.8")
+		if err != nil || result.ready != (branch == "refresh") {
+			t.Fatalf("%s: %+v, %v", branch, result, err)
+		}
+		if got := compilerFixtureGit(t, "show", "HEAD:"+compilerSettings); got != strings.Replace(settings, compilerFixtureSetupOld, compilerFixtureSetupNew, 1) {
+			t.Fatalf("unexpected token settings: %s", got)
+		}
 	}
 }
 
