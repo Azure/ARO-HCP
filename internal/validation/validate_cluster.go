@@ -730,6 +730,9 @@ func validateCustomerAPIProfile(ctx context.Context, op operation.Operation, fld
 
 	// AuthorizedCIDRs []string   `json:"authorizedCidrs,omitempty"`
 	errs = append(errs, MaxItems(ctx, op, fldPath.Child("authorizedCidrs"), newObj.AuthorizedCIDRs, nil, maxAuthorizedCIDRs)...)
+	if len(newObj.AuthorizedCIDRs) <= maxAuthorizedCIDRs {
+		errs = append(errs, NonOverlappingCIDRsv4(ctx, op, fldPath.Child("authorizedCidrs"), newObj.AuthorizedCIDRs, nil)...)
+	}
 	errs = append(errs, MinItems(ctx, op, fldPath.Child("authorizedCidrs"), newObj.AuthorizedCIDRs, nil, 1)...)
 	errs = append(errs,
 		validate.EachValSliceVal(

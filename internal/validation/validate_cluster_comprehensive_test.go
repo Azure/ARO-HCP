@@ -379,6 +379,28 @@ func TestValidateClusterCreate(t *testing.T) {
 			expectErrors: []utils.ExpectedError{},
 		},
 		{
+			name: "overlapping authorized CIDRs - create",
+			cluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.API.AuthorizedCIDRs = []string{"10.0.0.0/8", "192.168.0.0/16", "10.1.0.0/16"}
+				return c
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{Message: "overlaps with \"10.0.0.0/8\" at index 0", FieldPath: "customerProperties.api.authorizedCidrs[2]"},
+			},
+		},
+		{
+			name: "duplicate authorized CIDRs - create",
+			cluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.API.AuthorizedCIDRs = []string{"10.0.0.0/16", "10.0.0.0/16"}
+				return c
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{Message: "overlaps with \"10.0.0.0/16\" at index 0", FieldPath: "customerProperties.api.authorizedCidrs[1]"},
+			},
+		},
+		{
 			name: "private KAS with Swift networking - create",
 			cluster: func() *coreapi.Cluster {
 				c := createValidCluster()
@@ -2360,6 +2382,22 @@ func TestValidateClusterUpdate(t *testing.T) {
 			oldCluster: createValidCluster(),
 			expectErrors: []utils.ExpectedError{
 				{Message: "Too many", FieldPath: "customerProperties.api.authorizedCidrs"},
+			},
+		},
+		{
+			name: "overlapping authorized CIDR added on update - update",
+			newCluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.API.AuthorizedCIDRs = []string{"10.0.0.0/8", "10.1.0.0/16"}
+				return c
+			}(),
+			oldCluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.API.AuthorizedCIDRs = []string{"10.0.0.0/8"}
+				return c
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{Message: "overlaps with \"10.0.0.0/8\" at index 0", FieldPath: "customerProperties.api.authorizedCidrs[1]"},
 			},
 		},
 		{

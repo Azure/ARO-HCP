@@ -472,6 +472,29 @@ func NotAllAddressesCIDRv4(_ context.Context, _ operation.Operation, fldPath *fi
 	return nil
 }
 
+// NonOverlappingCIDRsv4 reports each IPv4 CIDR that overlaps an earlier entry. HyperShift's
+// allowedCIDRBlocks is a set, so duplicates are invalid. Rejecting nested blocks as well exists only
+// because Cluster Service rejects overlaps. Entries that are not valid IPv4 CIDRs are skipped; the
+// per-item validators report them. The check is quadratic, so callers must bound the list length first.
+func NonOverlappingCIDRsv4(_ context.Context, _ operation.Operation, fldPath *field.Path, value, _ []string) field.ErrorList {
+	var errs field.ErrorList
+	networks := make([]*net.IPNet, len(value))
+	for i, cidr := range value {
+		_, ipNet, err := net.ParseCIDR(cidr)
+		if err != nil || len(ipNet.Mask) != net.IPv4len {
+			continue
+		}
+		for j, earlier := range networks[:i] {
+			if earlier != nil && (ipNet.Contains(earlier.IP) || earlier.Contains(ipNet.IP)) {
+				errs = append(errs, field.Invalid(fldPath.Index(i), cidr, fmt.Sprintf("overlaps with %q at index %d", value[j], j)))
+				break
+			}
+		}
+		networks[i] = ipNet
+	}
+	return errs
+}
+
 func HostPort(_ context.Context, _ operation.Operation, fldPath *field.Path, value, _ *string) field.ErrorList {
 	if value == nil || len(*value) == 0 {
 		return nil
