@@ -47,8 +47,9 @@ type Replacement struct {
 	Number int    `json:"number"`
 	Head   string `json:"head"`
 	Branch string `json:"branch"`
-	Base   string `json:"base"`
 }
+
+var errNotPublished = errors.New("branch is not a depctl-published update")
 
 // Group related direct updates only. Go resolves companion requirements outside the group.
 func updateFamily(ecosystem, name string) string {
@@ -166,11 +167,98 @@ func reservations(proposals []proposalEvidence, ecosystem string, updates []disc
 	return reserved
 }
 
-// staleUpdate identifies the exact robot PR to rebuild when its base no longer
-// matches current main. Held, approved, or still-current PRs stay untouched.
-func staleUpdate(open []githublib.PullRequest, number int, ecosystem, family, base string) *Replacement {
+// compareContains reports whether descendant contains ancestor.
+func compareContains(ctx context.Context, raw RawAPI, repository, ancestor, descendant string) (bool, error) {
+	comparison, err := jsonObject(ctx, raw, fmt.Sprintf("repos/%s/compare/%s...%s", repository, ancestor, descendant))
+	if err != nil {
+		return false, err
+	}
+	switch status := stringField(comparison, "status"); status {
+	case "ahead", "identical":
+		return true, nil
+	case "behind", "diverged":
+		return false, nil
+	default:
+		return false, fmt.Errorf("unexpected compare status %q", status)
+	}
+}
+
+func commitParents(record map[string]any) []string {
+	parents, _ := record["parents"].([]any)
+	shas := make([]string, 0, len(parents))
+	for _, parent := range parents {
+		if object, ok := parent.(map[string]any); ok {
+			if sha := stringField(object, "sha"); sha != "" {
+				shas = append(shas, sha)
+			}
+		}
+	}
+	return shas
+}
+
+func publishedCommit(record map[string]any) bool {
+	return nestedString(record, "author", "login") == nativePublicationRobot && nestedString(record, "author", "type") == "Bot"
+}
+
+func commitTree(record map[string]any) string {
+	return nestedString(record, "commit", "tree", "sha")
+}
+
+// verifyRobotChain accepts only a short robot-authored chain ending at an ancestor of base.
+func verifyRobotChain(ctx context.Context, raw RawAPI, repository, base, head string) error {
+	current := head
+	for range 2 {
+		record, err := jsonObject(ctx, raw, fmt.Sprintf("repos/%s/commits/%s", repository, current))
+		if err != nil {
+			return err
+		}
+		parents := commitParents(record)
+		if !publishedCommit(record) || len(parents) != 1 {
+			return errNotPublished
+		}
+		contains, err := compareContains(ctx, raw, repository, parents[0], base)
+		if err != nil {
+			return err
+		}
+		if contains {
+			return nil
+		}
+		current = parents[0]
+	}
+	return errNotPublished
+}
+
+// verifyRequestHead accepts only the exact robot chain planned for this update.
+func verifyRequestHead(ctx context.Context, raw RawAPI, repository string, request *UpdateRequest, head string) error {
+	trees := []string{request.Tree}
+	if request.Tree != request.Metadata {
+		trees = append(trees, request.Metadata)
+	}
+	current := head
+	for _, tree := range trees {
+		record, err := jsonObject(ctx, raw, fmt.Sprintf("repos/%s/commits/%s", repository, current))
+		if err != nil {
+			return err
+		}
+		parents := commitParents(record)
+		if !publishedCommit(record) || len(parents) != 1 || commitTree(record) != tree {
+			return errNotPublished
+		}
+		current = parents[0]
+	}
+	if current != request.Base {
+		return errNotPublished
+	}
+	return nil
+}
+
+// staleUpdate identifies the exact robot PR to rebuild when its head does not contain current main. Held, approved, or still-current PRs stay untouched.
+func staleUpdate(ctx context.Context, open []githublib.PullRequest, number int, ecosystem, family, base, repository string, raw RawAPI) (*Replacement, error) {
 	if number == 0 {
-		return nil
+		return nil, nil
+	}
+	if raw == nil {
+		return nil, errors.New("stale verification requires a reader")
 	}
 	prefix := updateBranchPrefix(ecosystem, family)
 	for _, pr := range open {
@@ -178,19 +266,32 @@ func staleUpdate(open []githublib.PullRequest, number int, ecosystem, family, ba
 			continue
 		}
 		if pr.Author != policy.Robot || pr.BaseRef != "main" || pr.HeadRepo != pr.BaseRepo {
-			return nil
+			return nil, nil
 		}
-		if !strings.HasPrefix(pr.HeadRef, prefix) || pr.BaseSHA == "" || pr.BaseSHA == base {
-			return nil
+		if !strings.HasPrefix(pr.HeadRef, prefix) {
+			return nil, nil
 		}
 		for _, label := range pr.Labels {
 			if label == policy.HoldLabel || label == "lgtm" {
-				return nil
+				return nil, nil
 			}
 		}
-		return &Replacement{Number: pr.Number, Head: pr.HeadSHA, Branch: pr.HeadRef, Base: pr.BaseSHA}
+		current, err := compareContains(ctx, raw, repository, base, pr.HeadSHA)
+		if err != nil {
+			return nil, err
+		}
+		if current {
+			return nil, nil
+		}
+		if err := verifyRobotChain(ctx, raw, repository, base, pr.HeadSHA); err != nil {
+			if errors.Is(err, errNotPublished) {
+				return nil, nil
+			}
+			return nil, err
+		}
+		return &Replacement{Number: pr.Number, Head: pr.HeadSHA, Branch: pr.HeadRef}, nil
 	}
-	return nil
+	return nil, nil
 }
 
 // PrepareUpdate tries each available family in isolation and emits at most one proposal.
@@ -239,7 +340,13 @@ func PrepareUpdate(ctx context.Context, repo *repository.Repo, plan discovery.Up
 	for _, family := range families {
 		updates := groups[family]
 		match, busy := openUpdate(open, plan.Ecosystem, covered, updates)
-		stale := staleUpdate(open, match, plan.Ecosystem, family, base)
+		stale, err := staleUpdate(ctx, open, match, plan.Ecosystem, family, base, slug, raw)
+		if err != nil {
+			failure := fmt.Errorf("check stale %s proposal: %w", family, err)
+			fmt.Fprintln(diagnostics, failure)
+			failures = append(failures, failure)
+			continue
+		}
 		familyProposals := proposals
 		if stale != nil {
 			match = 0
@@ -433,10 +540,10 @@ func (r UpdateRequest) CheckInputs() error {
 	family := updateFamily(r.Ecosystem, r.Updates[0].Package)
 	if r.Replace != nil {
 		replacement := r.Replace
-		if replacement.Number <= 0 || !repository.IsCommit(replacement.Head) || !repository.IsCommit(replacement.Base) {
+		if replacement.Number <= 0 || !repository.IsCommit(replacement.Head) {
 			return errors.New("invalid stale proposal replacement")
 		}
-		if replacement.Base == r.Base || !strings.HasPrefix(replacement.Branch, updateBranchPrefix(r.Ecosystem, family)) {
+		if !strings.HasPrefix(replacement.Branch, updateBranchPrefix(r.Ecosystem, family)) {
 			return errors.New("stale proposal replacement does not match this update")
 		}
 	}

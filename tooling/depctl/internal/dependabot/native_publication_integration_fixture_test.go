@@ -393,7 +393,7 @@ func (f *nativeIntegrationFixture) serve(w http.ResponseWriter, r *http.Request)
 		if refs[0] == refs[1] {
 			status = "identical"
 		}
-		f.respond(w, map[string]any{"status": status, "merge_base_commit": map[string]any{"sha": mergeBase}})
+		f.respond(w, map[string]any{"status": status, "merge_base_commit": map[string]any{"sha": mergeBase}, "ahead_by": 0, "behind_by": 0})
 	case strings.HasPrefix(path, "commits/"):
 		switch {
 		case strings.HasSuffix(path, "/statuses"):
@@ -401,7 +401,13 @@ func (f *nativeIntegrationFixture) serve(w http.ResponseWriter, r *http.Request)
 		case strings.HasSuffix(path, "/check-runs"):
 			f.respond(w, map[string]any{"total_count": 0, "check_runs": []any{}})
 		default:
-			f.respond(w, map[string]any{"sha": strings.TrimPrefix(path, "commits/"), "author": map[string]any{"login": nativePublicationRobot, "type": "Bot"}})
+			sha := strings.TrimPrefix(path, "commits/")
+			tree := f.remoteGit("show", "-s", "--format=%T", sha)
+			parents := []any{}
+			for _, parent := range strings.Fields(f.remoteGit("show", "-s", "--format=%P", sha)) {
+				parents = append(parents, map[string]any{"sha": parent})
+			}
+			f.respond(w, map[string]any{"sha": sha, "author": map[string]any{"login": nativePublicationRobot, "type": "Bot"}, "commit": map[string]any{"tree": map[string]any{"sha": tree}}, "parents": parents})
 		}
 	case path == "labels/"+nativePublicationLabel:
 		if !f.labelExists {

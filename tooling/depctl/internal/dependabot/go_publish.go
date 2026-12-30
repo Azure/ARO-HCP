@@ -111,23 +111,35 @@ func (p *NativePublisher) PublishUpdate(ctx context.Context, repo *repository.Re
 	}
 	head := ""
 	if request.Replace != nil {
-		stale := staleReplacement(open, request.Replace, p.repository, marker)
-		if stale == nil {
+		fresh, err := p.shared.PullRequest(ctx, request.Replace.Number)
+		if err != nil {
+			return empty, fmt.Errorf("reread stale proposal: %w", err)
+		}
+		if !staleReplacement(fresh, request.Replace, p.repository, marker, old) {
 			return empty, errors.New("stale proposal changed before replacement")
 		}
-		if old != request.Replace.Head {
-			return empty, errors.New("stale proposal branch moved before replacement")
+		if old == request.Replace.Head {
+			if err := verifyRobotChain(ctx, reader.REST, p.repository, request.Base, old); err != nil {
+				return empty, fmt.Errorf("verify stale proposal: %w", err)
+			}
+			var err error
+			head, err = request.publicationHead(ctx, git, branch, "", title, bot.GetID())
+			if err != nil {
+				return empty, fmt.Errorf("prepare replacement: %w", err)
+			}
+			if err := git.Replace(ctx, request.Base, branch, old, head); err != nil {
+				return empty, fmt.Errorf("replace stale proposal branch: %w", err)
+			}
+		} else {
+			// The branch already holds this request's planned tree. Resume the PR metadata update only.
+			if err := verifyRequestHead(ctx, reader.REST, p.repository, &request, old); err != nil {
+				return empty, fmt.Errorf("verify interrupted replacement: %w", err)
+			}
+			head = old
 		}
-		head, err = request.publicationHead(ctx, git, branch, "", title, bot.GetID())
-		if err != nil {
-			return empty, fmt.Errorf("prepare replacement: %w", err)
-		}
-		if err := git.Replace(ctx, request.Base, branch, old, head); err != nil {
-			return empty, fmt.Errorf("replace stale proposal branch: %w", err)
-		}
-		publication.ExpectedNumber = stale.Number
-		publication.ExpectedTitle = stale.Title
-		publication.ExpectedBody = stale.Body
+		publication.ExpectedNumber = fresh.Number
+		publication.ExpectedTitle = fresh.Title
+		publication.ExpectedBody = fresh.Body
 		publication.ReplaceExisting = true
 	} else {
 		head, err = request.publicationHead(ctx, git, branch, old, title, bot.GetID())
@@ -146,31 +158,29 @@ func (p *NativePublisher) PublishUpdate(ctx context.Context, repo *repository.Re
 	return receipt, nil
 }
 
-// StaleReplacement returns the current open PR only when every identity and
-// protection precondition still matches the prepared replacement.
-func staleReplacement(open []githublib.PullRequest, replacement *Replacement, repository, marker string) *githublib.PullRequest {
-	for i := range open {
-		pr := &open[i]
-		if pr.Number != replacement.Number {
-			continue
-		}
-		if pr.Author != nativePublicationRobot || pr.HeadRepo != repository || pr.BaseRepo != repository || pr.BaseRef != "main" {
-			return nil
-		}
-		if pr.HeadRef != replacement.Branch || pr.HeadSHA != replacement.Head || pr.BaseSHA != replacement.Base {
-			return nil
-		}
-		for _, label := range pr.Labels {
-			if label == policy.HoldLabel || label == "lgtm" {
-				return nil
-			}
-		}
-		if !strings.Contains("\n"+pr.Body+"\n", "\n"+marker+"\n") {
-			return nil
-		}
-		return pr
+// staleReplacement re-checks the numbered proposal fresh from GitHub. A hold, approval or identity change added after planning blocks the rewrite.
+func staleReplacement(stale githublib.PullRequest, replacement *Replacement, repository, marker, head string) bool {
+	if stale.Number != replacement.Number {
+		return false
 	}
-	return nil
+	if stale.Author != nativePublicationRobot || stale.HeadRepo != repository || stale.BaseRepo != repository || stale.BaseRef != "main" {
+		return false
+	}
+	if stale.State != "open" || stale.Merged {
+		return false
+	}
+	if stale.HeadRef != replacement.Branch {
+		return false
+	}
+	if stale.HeadSHA != head {
+		return false
+	}
+	for _, label := range stale.Labels {
+		if label == policy.HoldLabel || label == "lgtm" {
+			return false
+		}
+	}
+	return strings.Contains("\n"+stale.Body+"\n", "\n"+marker+"\n")
 }
 
 // Resume a push interrupted before PR creation only for the exact planned commit chain.
