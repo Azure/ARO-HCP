@@ -413,9 +413,9 @@ func TestStaleUpdateRejectsProtectedProposals(t *testing.T) {
 		}
 		sha := endpoint[strings.LastIndex(endpoint, "/")+1:]
 		return json.Marshal(map[string]any{
-			"sha":    sha,
-			"author": map[string]any{"login": nativePublicationRobot, "type": "Bot"},
-			"commit": map[string]any{"tree": map[string]any{"sha": tree}},
+			"sha":     sha,
+			"author":  map[string]any{"login": nativePublicationRobot, "type": "Bot"},
+			"commit":  map[string]any{"tree": map[string]any{"sha": tree}},
 			"parents": []any{map[string]any{"sha": base}},
 		})
 	}
@@ -593,9 +593,9 @@ func TestDirectUpdateRebuildsStaleFamilyPR(t *testing.T) {
 		}
 		if sha := shaFromCommitsEndpoint(endpoint); sha != "" {
 			record := map[string]any{
-				"sha":    sha,
-				"author": map[string]any{"login": nativePublicationRobot, "type": "Bot"},
-				"commit": map[string]any{"tree": map[string]any{"sha": f.remoteGit("show", "-s", "--format=%T", sha)}},
+				"sha":     sha,
+				"author":  map[string]any{"login": nativePublicationRobot, "type": "Bot"},
+				"commit":  map[string]any{"tree": map[string]any{"sha": f.remoteGit("show", "-s", "--format=%T", sha)}},
 				"parents": []any{},
 			}
 			parents := strings.Fields(f.remoteGit("show", "-s", "--format=%P", sha))
