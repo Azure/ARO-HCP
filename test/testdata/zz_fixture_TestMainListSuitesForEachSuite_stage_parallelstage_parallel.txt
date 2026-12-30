@@ -4,6 +4,7 @@ Customer should upgrade control plane minor version when pods cannot be created 
 Customer should upgrade control plane minor version when pods cannot be created from 5.0 minor to 5.1 minor
 Customer should be able to rotate KMS key for a cluster with version >= 4.22
 Customer should create a cluster with private KAS and successfully scale nodepool replicas
+Customer should see Unavailable or Degraded resource health for an HCP cluster whose node pool VM is stopped
 Customer should upgrade a nodepool skipping one minor version (+2) from 4.20.z to 4.22.zLatest
 Authorized CIDRs Connectivity should allow API access only from authorized VM IP
 Customer should be able to create a cluster with ACR pull via managed identity and pull from a private ACR
