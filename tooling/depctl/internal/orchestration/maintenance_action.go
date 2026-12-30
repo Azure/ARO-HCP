@@ -74,6 +74,7 @@ func (e *Engine) ExecuteMaintenance(ctx context.Context, action MaintenanceActio
 		if err != nil {
 			return decision, 0, err
 		}
+		previouslyHeld := decision.Held
 		decision, err = policy.Assess(action.Repository, action.Number, action.Head, snapshot)
 		if err != nil {
 			return decision, 0, err
@@ -90,7 +91,12 @@ func (e *Engine) ExecuteMaintenance(ctx context.Context, action MaintenanceActio
 			}
 			return decision, 0, nil
 		}
-		if !decision.Held || decision.ReleaseStatus == policy.ReleaseCancelPend {
+		if decision.ReleaseStatus == policy.ReleaseCancelPend {
+			// A trusted cancellation is pending; nothing to post until the label catches up.
+			return decision, 0, nil
+		}
+		if action.Mode == "release-hold" && !decision.Held {
+			// Hold already cleared.
 			return decision, 0, nil
 		}
 		switch action.Mode {
@@ -104,13 +110,23 @@ func (e *Engine) ExecuteMaintenance(ctx context.Context, action MaintenanceActio
 			}
 			body = "/hold cancel"
 		case "recover-retry":
+			if body != "" && previouslyHeld != decision.Held || !decision.Held && !decision.CanRecoverRetry {
+				return decision, 0, nil
+			}
 			if len(decision.RetryBlockers) > 0 {
 				return decision, 0, errors.New(strings.Join(decision.RetryBlockers, "; "))
 			}
 			if err := policy.RecoveryEvidence(action.Evidence, decision); err != nil {
 				return decision, 0, err
 			}
-			body = decision.RecoveryMarker + "\n" + action.Evidence + "\n\n/hold cancel\n/retest-required"
+			if !decision.CanRecoverRetry {
+				return decision, 0, nil
+			}
+			body = decision.RecoveryMarker + "\n" + action.Evidence + "\n\n"
+			if decision.Held {
+				body += "/hold cancel\n"
+			}
+			body += "/retest-required"
 		case "release-regenerated":
 			if len(decision.RefreshBlockers) > 0 {
 				return decision, 0, errors.New(strings.Join(decision.RefreshBlockers, "; "))
@@ -172,9 +188,12 @@ func (e *Engine) ExecuteMaintenance(ctx context.Context, action MaintenanceActio
 		return decision, 0, err
 	}
 	if id <= 0 {
-		return decision, 0, errors.New("hold cancellation response is incomplete; inspect the PR before retrying")
+		return decision, 0, errors.New("maintenance comment response is incomplete; inspect the PR before retrying")
 	}
-	decision.ReleaseStatus = "cancel-requested"
+	if decision.Held {
+		decision.ReleaseStatus = "cancel-requested"
+	}
+	decision.CanRecoverRetry = false
 	decision.CanReleaseHold = false
 	return decision, id, nil
 }

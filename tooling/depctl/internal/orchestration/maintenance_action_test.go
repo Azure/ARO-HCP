@@ -155,6 +155,121 @@ func TestMaintenanceReadAndMutationFailuresAreNeverRetried(t *testing.T) {
 	}
 }
 
+// TestMaintenanceCancelPendingIsNoOp covers a trusted cancellation already in
+// flight: every write mode returns success without posting again.
+func TestMaintenanceCancelPendingIsNoOp(t *testing.T) {
+	for _, mode := range []string{"release-hold", "release-regenerated", "recover-retry"} {
+		for _, variant := range []string{"green CI", "spent retry"} {
+			t.Run(mode+"/"+variant, func(t *testing.T) {
+				s := heldMaintenanceSnapshot()
+				s.Comments = append(s.Comments, forge.Comment{ID: 2, Author: policy.Robot, Body: "/hold cancel", CreatedAt: maintenanceTime, UpdatedAt: maintenanceTime})
+				if variant == "spent retry" {
+					s.Statuses[0].State = "failure"
+					s.Statuses[0].TargetURL = "https://prow.ci.openshift.org/view/gs/test/failure"
+					s.Comments = append(s.Comments, forge.Comment{ID: 3, Author: policy.Robot, Body: "<!-- " + policy.RecoveryMarker + maintenanceHead + " -->", CreatedAt: maintenanceTime, UpdatedAt: maintenanceTime})
+				}
+				remote := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{s}, receipt: 9}
+				action := MaintenanceAction{Mode: mode, Repository: "Azure/ARO-HCP", Number: 1, Head: maintenanceHead, Kind: "upgrade", Evidence: "transient infrastructure failure"}
+				_, id, err := New(Deps{Forge: remote}).ExecuteMaintenance(t.Context(), action, remote)
+				if err != nil || id != 0 || remote.writes != 0 {
+					t.Fatalf("err=%v id=%d writes=%d", err, id, remote.writes)
+				}
+			})
+		}
+	}
+}
+
+// TestDirectDependencyRecovery exercises the privileged path without a legacy dependency label.
+func TestDirectDependencyRecovery(t *testing.T) {
+	const failure = "https://prow.ci.openshift.org/view/gs/test/failure"
+	const evidence = "Transient infrastructure failure matched comparison " + failure + " and https://github.com/Azure/ARO-HCP/actions/runs/42"
+	for _, ecosystem := range []string{"go", "npm", "docker"} {
+		t.Run(ecosystem, func(t *testing.T) {
+			s := heldMaintenanceSnapshot()
+			s.Pull.Title = "chore(deps): update example"
+			s.Pull.HeadRef = "depctl-" + ecosystem + "-example"
+			s.Pull.Body = "<!-- depctl-" + ecosystem + ": example -->"
+			s.Statuses[0].State, s.Statuses[0].TargetURL = "failure", failure
+			action := MaintenanceAction{Mode: "recover-retry", Kind: "non-compiler", Repository: "Azure/ARO-HCP", Number: 1, Head: maintenanceHead, Evidence: evidence}
+			unheld := s
+			unheld.Pull.Labels = nil
+			unheld.Comments = nil
+			unheld.HoldEvents = nil
+			pending := s
+			pending.Comments = append(pending.Comments, forge.Comment{ID: 2, Author: policy.Robot, Body: "/hold cancel", CreatedAt: maintenanceTime, UpdatedAt: maintenanceTime})
+			refused := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{pending}, receipt: 9}
+			if _, pendingID, err := New(Deps{Forge: refused}).ExecuteMaintenance(t.Context(), action, refused); err != nil || pendingID != 0 || refused.body != "" {
+				t.Fatalf("cancellation pending must not error or write: id=%d err=%v body=%q", pendingID, err, refused.body)
+			}
+			completed := unheld
+			completed.Comments = pending.Comments
+			ok := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{completed}, receipt: 9}
+			_, completedID, err := New(Deps{Forge: ok}).ExecuteMaintenance(t.Context(), action, ok)
+			if err != nil || completedID != 9 || strings.TrimSpace(ok.body) == "" {
+				t.Fatalf("completed cancellation must allow retest: id=%d err=%v body=%q", completedID, err, ok.body)
+			}
+			for _, tc := range []struct {
+				name   string
+				change func(*forge.Snapshot)
+			}{
+				{"eligible", nil},
+				{"cancellation pending", func(p *forge.Snapshot) { *p = s }},
+				{"new unheld commit", func(p *forge.Snapshot) { *p = unheld; p.Comments = s.Comments }},
+				{"green", func(p *forge.Snapshot) {
+					p.Statuses = append(p.Statuses[:0:0], p.Statuses...)
+					p.Statuses[0].State = "success"
+				}},
+				{"hold added", func(p *forge.Snapshot) { *p = s }},
+				{"human hold", func(p *forge.Snapshot) {
+					p.Comments = []forge.Comment{{ID: 1, Author: "human", Body: "/hold", CreatedAt: maintenanceTime, UpdatedAt: maintenanceTime}}
+				}},
+				{"untrusted", func(p *forge.Snapshot) { p.Pull.Labels = []string{"needs-ok-to-test"} }},
+				{"missing marker", func(p *forge.Snapshot) { p.Pull.Body = "" }},
+				{"pending", func(p *forge.Snapshot) {
+					p.Statuses = append(p.Statuses[:0:0], p.Statuses...)
+					p.Statuses[0].State = "pending"
+				}},
+				{"spent", func(p *forge.Snapshot) {
+					p.Comments = []forge.Comment{{ID: 2, Author: policy.Robot, Body: "<!-- " + policy.RecoveryMarker + maintenanceHead + " -->", CreatedAt: maintenanceTime, UpdatedAt: maintenanceTime}}
+				}},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					fresh := unheld
+					if tc.change != nil {
+						tc.change(&fresh)
+					}
+					remote := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{unheld, fresh}, receipt: 9}
+					_, id, err := New(Deps{Forge: remote}).ExecuteMaintenance(t.Context(), action, remote)
+					if tc.change != nil {
+						if (tc.name == "green" || tc.name == "spent") && (err != nil || id != 0) {
+							t.Fatalf("stale retry: id=%d err=%v", id, err)
+						}
+						if remote.body != "" {
+							t.Fatalf("unexpected command %q", remote.body)
+						}
+						return
+					}
+					expected := "<!-- " + policy.RecoveryMarker + maintenanceHead + " -->\n" + evidence + "\n\n/retest-required"
+					if err != nil || remote.body != expected {
+						t.Fatalf("unheld recovery: %v, body=%q", err, remote.body)
+					}
+				})
+			}
+			remote := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{s}, receipt: 9}
+			engine := New(Deps{Forge: remote})
+			_, _, directErr := engine.ExecuteMaintenance(t.Context(), action, remote)
+			if directErr != nil || !strings.HasSuffix(remote.body, "\n/hold cancel\n/retest-required") {
+				t.Fatalf("direct recovery: %v, body=%q", directErr, remote.body)
+			}
+			s.Comments = append(s.Comments, forge.Comment{ID: 2, Author: policy.Robot, Body: remote.body, CreatedAt: maintenanceTime, UpdatedAt: maintenanceTime})
+			decision, err := policy.Assess(action.Repository, 1, maintenanceHead, s)
+			if err != nil || decision.CanRecoverRetry || !strings.Contains(strings.Join(decision.RetryBlockers, " "), "consumed") {
+				t.Fatalf("expected consumed budget: %v, %v", err, decision.RetryBlockers)
+			}
+		})
+	}
+}
+
 func TestMaintenanceRetryBudgetAndFixedCommands(t *testing.T) {
 	failure := "https://prow.ci.openshift.org/view/gs/test/failure"
 	evidence := "Transient infrastructure failure matched comparison " + failure + " and https://github.com/Azure/ARO-HCP/actions/runs/42"

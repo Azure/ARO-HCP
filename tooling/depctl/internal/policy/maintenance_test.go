@@ -366,3 +366,34 @@ func TestRecoveryEvidenceRequiresFailureAndTrustedComparison(t *testing.T) {
 		t.Fatal("commands in evidence must be refused")
 	}
 }
+
+func TestAssessUnheldCancellationDoesNotBlockNewCommit(t *testing.T) {
+	pull := robotToolPull()
+	pull.Title = "chore(deps): update example"
+	pull.HeadRef = "depctl-go-example"
+	pull.Body = "<!-- depctl-go: example -->"
+	pull.Labels = nil
+	oldHead := "1111111111111111111111111111111111111111"
+	snapshot := forge.Snapshot{
+		Pull:    pull,
+		Commits: []string{oldHead, headSHA},
+		Comments: []forge.Comment{
+			{ID: 1, Author: MergeBot, Body: "/hold\n\nRevision " + oldHead + " was retested 3 times: holding\n", CreatedAt: timeFixture, UpdatedAt: timeFixture},
+			{ID: 2, Author: Robot, Body: "/hold cancel", CreatedAt: timeLater, UpdatedAt: timeLater},
+		},
+		Statuses: []forge.Status{{
+			ID: 1, Context: "ci/prow/e2e-parallel", State: "failure", CreatedAt: timeLaterYet,
+			TargetURL: "https://prow.ci.openshift.org/view/gs/test-platform-results-public/pr-logs/pull/Azure_ARO-HCP/7892/job/1",
+		}},
+	}
+	decision, err := Assess("Azure/ARO-HCP", pull.Number, headSHA, snapshot)
+	if err != nil {
+		t.Fatalf("Assess() error = %v", err)
+	}
+	if decision.Held || len(decision.ActiveHolds) != 0 {
+		t.Fatalf("completed cancellation must not leave a hold: %+v", decision)
+	}
+	if !decision.CanRecoverRetry {
+		t.Fatalf("stale cancellation blocked the new unheld commit: %v", decision.RetryBlockers)
+	}
+}
