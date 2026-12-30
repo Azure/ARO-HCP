@@ -37,7 +37,7 @@ spec:
         severity: warning
       annotations:
         description: 'Backend controller workqueue {{ $labels.name }} has had a depth > 10 for more than 15 minutes, indicating work is accumulating faster than it can be processed.'
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: 'Backend controller workqueue {{ $labels.name }} depth is high'
     # Match lowercase workqueue name labels, not Go controller-name constants.
     # These three validation controllers receive CheckAccessV2ClientBuilder in
@@ -60,7 +60,7 @@ spec:
         severity: warning
       annotations:
         description: 'Backend controller workqueue {{ $labels.name }} has had a depth > 10 for more than 90 minutes. Insecure mock managed identities are enabled; CheckAccessV2 throughput is limited by CheckAccessV2InsecureARMPermissionsManagerRateLimiterQPS = 4.5.'
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: 'Backend controller workqueue {{ $labels.name }} depth is high'
     - alert: BackendControllerPanic
       expr: |

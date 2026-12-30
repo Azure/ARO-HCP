@@ -41,7 +41,7 @@ tests:
         severity: warning
       exp_annotations:
         description: 'Backend controller workqueue operationclustercreate has had a depth > 10 for more than 15 minutes, indicating work is accumulating faster than it can be processed.'
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: 'Backend controller workqueue operationclustercreate depth is high'
 # Test: BackendControllerQueueDepthHigh does not fire when depth <= 10
 - interval: 1m
@@ -205,7 +205,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation has had a depth > 10 for more than 90 minutes. Insecure mock managed identities are enabled; CheckAccessV2 throughput is limited by CheckAccessV2InsecureARMPermissionsManagerRateLimiterQPS = 4.5.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation depth is high
     - exp_labels:
         component: backend
@@ -214,7 +214,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationdataplaneidentitiespermissionsvalidation has had a depth > 10 for more than 90 minutes. Insecure mock managed identities are enabled; CheckAccessV2 throughput is limited by CheckAccessV2InsecureARMPermissionsManagerRateLimiterQPS = 4.5.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationdataplaneidentitiespermissionsvalidation depth is high
     - exp_labels:
         component: backend
@@ -223,7 +223,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationcontainerregistrypullcredentialspermissionvalidation has had a depth > 10 for more than 90 minutes. Insecure mock managed identities are enabled; CheckAccessV2 throughput is limited by CheckAccessV2InsecureARMPermissionsManagerRateLimiterQPS = 4.5.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationcontainerregistrypullcredentialspermissionvalidation depth is high
 - name: real FPA retains 15m for all CheckAccessV2 queues
   interval: 1m
@@ -250,7 +250,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation has had a depth > 10 for more than 15 minutes, indicating work is accumulating faster than it can be processed.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation depth is high
     - exp_labels:
         component: backend
@@ -259,7 +259,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationdataplaneidentitiespermissionsvalidation has had a depth > 10 for more than 15 minutes, indicating work is accumulating faster than it can be processed.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationdataplaneidentitiespermissionsvalidation depth is high
     - exp_labels:
         component: backend
@@ -268,7 +268,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationcontainerregistrypullcredentialspermissionvalidation has had a depth > 10 for more than 15 minutes, indicating work is accumulating faster than it can be processed.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationcontainerregistrypullcredentialspermissionvalidation depth is high
   - eval_time: 90m
     alertname: BackendControllerQueueDepthHigh
@@ -280,7 +280,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation has had a depth > 10 for more than 15 minutes, indicating work is accumulating faster than it can be processed.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation depth is high
     - exp_labels:
         component: backend
@@ -289,7 +289,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationdataplaneidentitiespermissionsvalidation has had a depth > 10 for more than 15 minutes, indicating work is accumulating faster than it can be processed.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationdataplaneidentitiespermissionsvalidation depth is high
     - exp_labels:
         component: backend
@@ -298,7 +298,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationcontainerregistrypullcredentialspermissionvalidation has had a depth > 10 for more than 15 minutes, indicating work is accumulating faster than it can be processed.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationcontainerregistrypullcredentialspermissionvalidation depth is high
 - name: missing metric retains 15m for all CheckAccessV2 queues
   interval: 1m
@@ -320,7 +320,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation has had a depth > 10 for more than 15 minutes, indicating work is accumulating faster than it can be processed.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation depth is high
     - exp_labels:
         component: backend
@@ -329,7 +329,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationdataplaneidentitiespermissionsvalidation has had a depth > 10 for more than 15 minutes, indicating work is accumulating faster than it can be processed.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationdataplaneidentitiespermissionsvalidation depth is high
     - exp_labels:
         component: backend
@@ -338,7 +338,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationcontainerregistrypullcredentialspermissionvalidation has had a depth > 10 for more than 15 minutes, indicating work is accumulating faster than it can be processed.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationcontainerregistrypullcredentialspermissionvalidation depth is high
 - name: other controllers retain 15m in mock mode
   interval: 1m
@@ -360,7 +360,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue operationclustercreate has had a depth > 10 for more than 15 minutes, indicating work is accumulating faster than it can be processed.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue operationclustercreate depth is high
     - exp_labels:
         component: backend
@@ -369,7 +369,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationazureclustermanagedidentitiesexistencevalidation has had a depth > 10 for more than 15 minutes, indicating work is accumulating faster than it can be processed.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationazureclustermanagedidentitiesexistencevalidation depth is high
 - name: mode is scoped to the queue cluster and backend namespace
   interval: 1m
@@ -397,7 +397,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation has had a depth > 10 for more than 15 minutes, indicating work is accumulating faster than it can be processed.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation depth is high
     - exp_labels:
         component: backend
@@ -406,7 +406,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation has had a depth > 10 for more than 15 minutes, indicating work is accumulating faster than it can be processed.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation depth is high
   - eval_time: 90m
     alertname: BackendControllerQueueDepthHigh
@@ -418,7 +418,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation has had a depth > 10 for more than 15 minutes, indicating work is accumulating faster than it can be processed.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation depth is high
     - exp_labels:
         component: backend
@@ -427,7 +427,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation has had a depth > 10 for more than 15 minutes, indicating work is accumulating faster than it can be processed.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation depth is high
     - exp_labels:
         component: backend
@@ -436,7 +436,7 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation has had a depth > 10 for more than 90 minutes. Insecure mock managed identities are enabled; CheckAccessV2 throughput is limited by CheckAccessV2InsecureARMPermissionsManagerRateLimiterQPS = 4.5.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation depth is high
 - name: mock queue depth must exceed 10 continuously for 90m
   interval: 1m
@@ -466,5 +466,5 @@ tests:
         severity: warning
       exp_annotations:
         description: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation has had a depth > 10 for more than 90 minutes. Insecure mock managed identities are enabled; CheckAccessV2 throughput is limited by CheckAccessV2InsecureARMPermissionsManagerRateLimiterQPS = 4.5.
-        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts.md#backend-queue-depth-thresholds'
+        runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/alerts/backend-queue-depth-thresholds.md'
         summary: Backend controller workqueue clustervalidationcontrolplaneidentitiespermissionsclustervalidation depth is high
