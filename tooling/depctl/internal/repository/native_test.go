@@ -17,10 +17,15 @@ package repository
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNativeGitPrivateIndexDisablesExecutableConfiguration(t *testing.T) {
@@ -139,6 +144,112 @@ func TestRepoStatusAndWorktreeRejectExecutableConfiguration(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "EXECUTED")); err == nil {
 		t.Fatal("configured command ran during status or worktree creation")
+	}
+}
+
+// TestPublicationGitReplace verifies that a stale proposal branch is
+// force-updated only when the base and branch tips match the caller's
+// expectations, and that concurrent movement is rejected.
+func TestPublicationGitReplace(t *testing.T) {
+	root := t.TempDir()
+	requestGit(t, root, "init", "-q", "--bare")
+	requestGit(t, root, "config", "daemon.receivepack", "true")
+	seed := t.TempDir()
+	requestGit(t, seed, "init", "-q", "-b", "main")
+	requestGit(t, seed, "config", "user.name", "Fixture")
+	requestGit(t, seed, "config", "user.email", "fixture@example.test")
+	write := func(name, value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(seed, name), []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "base\n")
+	requestGit(t, seed, "add", ".")
+	requestGit(t, seed, "commit", "-m", "base")
+	base := requestGit(t, seed, "rev-parse", "HEAD")
+	requestGit(t, seed, "remote", "add", "origin", root)
+	requestGit(t, seed, "push", "-q", "origin", "main")
+
+	// The stale proposal branch is based on the original main.
+	requestGit(t, seed, "checkout", "-q", "-b", "depctl-go-stale", base)
+	write("go.mod", "stale\n")
+	requestGit(t, seed, "commit", "-qam", "stale")
+	oldHead := requestGit(t, seed, "rev-parse", "HEAD")
+	requestGit(t, seed, "push", "-q", "origin", "depctl-go-stale")
+	requestGit(t, seed, "checkout", "-q", "main")
+
+	// Main advances.
+	write("docs.txt", "main moved\n")
+	requestGit(t, seed, "add", ".")
+	requestGit(t, seed, "commit", "-m", "advance main")
+	newBase := requestGit(t, seed, "rev-parse", "HEAD")
+	requestGit(t, seed, "push", "-q", "origin", "main")
+
+	// Build the replacement commit chain directly in the bare repository's
+	// object store through a work tree that can write to it.
+	work := t.TempDir()
+	requestGit(t, root, "worktree", "add", "-q", "--detach", work, newBase)
+	requestGit(t, work, "config", "user.name", "Fixture")
+	requestGit(t, work, "config", "user.email", "fixture@example.test")
+	if err := os.WriteFile(filepath.Join(work, "docs.txt"), []byte("replacement\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	requestGit(t, work, "add", ".")
+	requestGit(t, work, "commit", "-m", "replacement")
+	newHead := requestGit(t, work, "rev-parse", "HEAD")
+
+	// Serve the bare repository over git:// so PublicationGit's protocol
+	// restrictions (file:// disabled) apply exactly as they do in production.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	daemon := exec.Command("git", "daemon", "--reuseaddr", "--export-all", "--enable=receive-pack", "--listen=127.0.0.1", fmt.Sprintf("--port=%d", port), "--base-path="+filepath.Dir(root))
+	if err := daemon.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = daemon.Process.Kill()
+		_, _ = daemon.Process.Wait()
+	})
+	remote := fmt.Sprintf("git://127.0.0.1:%d/%s", port, filepath.Base(root))
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		probe, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), time.Second)
+		if err == nil {
+			_ = probe.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("git daemon did not start: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// The replacement commit was created in the linked worktree, which shares
+	// the bare repository's object database.
+	repo := &Repo{Path: work}
+	git := PublicationGit{Repo: repo, Remote: remote}
+	if err := git.Replace(t.Context(), newBase, "depctl-go-stale", oldHead, newHead); err != nil {
+		t.Fatalf("Replace() = %v", err)
+	}
+	if got := requestGit(t, root, "rev-parse", "refs/heads/depctl-go-stale"); got != newHead {
+		t.Fatalf("branch = %s, want %s", got, newHead)
+	}
+	if err := git.Replace(t.Context(), newBase, "depctl-go-stale", oldHead, newHead); err == nil || !strings.Contains(err.Error(), "branch moved") {
+		t.Fatalf("stale expected head must fail, got %v", err)
+	}
+	if err := git.Replace(t.Context(), oldHead, "depctl-go-stale", newHead, newHead); !errors.Is(err, ErrPublicationBaseMoved) {
+		t.Fatalf("moved base must return ErrPublicationBaseMoved, got %v", err)
+	}
+	// A missing branch must also fail before any push.
+	if err := git.Replace(t.Context(), newBase, "missing", newHead, newHead); err == nil {
+		t.Fatal("missing branch must be rejected")
 	}
 }
 

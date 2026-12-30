@@ -389,6 +389,130 @@ func TestDirectGoFamilies(t *testing.T) {
 	}
 }
 
+// TestStaleUpdateRejectsProtectedProposals verifies that only an exact,
+// unprotected robot proposal on an older base is eligible for replacement.
+func TestStaleUpdateRejectsProtectedProposals(t *testing.T) {
+	const (
+		repo   = "Azure/ARO-HCP"
+		family = "example.com/library"
+		base   = "0123456789abcdef0123456789abcdef01234567"
+		old    = "1111111111111111111111111111111111111111"
+	)
+	branch := updateBranchPrefix("go", family) + "aaaa"
+	eligible := githublib.PullRequest{
+		Number: 42, Author: policy.Robot, State: "open", BaseRef: "main", BaseSHA: old,
+		HeadRef: branch, HeadSHA: old, HeadRepo: repo, BaseRepo: repo,
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*githublib.PullRequest)
+	}{
+		{"eligible", func(*githublib.PullRequest) {}},
+		{"human hold", func(pr *githublib.PullRequest) { pr.Labels = []string{policy.HoldLabel} }},
+		{"lgtm", func(pr *githublib.PullRequest) { pr.Labels = []string{"lgtm"} }},
+		{"current base", func(pr *githublib.PullRequest) { pr.BaseSHA = base }},
+		{"missing base", func(pr *githublib.PullRequest) { pr.BaseSHA = "" }},
+		{"human author", func(pr *githublib.PullRequest) { pr.Author = "octocat" }},
+		{"fork head", func(pr *githublib.PullRequest) { pr.HeadRepo = "fork/ARO-HCP" }},
+		{"wrong branch family", func(pr *githublib.PullRequest) { pr.HeadRef = updateBranchPrefix("go", "other") + "aaaa" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := eligible
+			tc.mutate(&pr)
+			got := staleUpdate([]githublib.PullRequest{pr}, pr.Number, "go", family, base)
+			want := tc.name == "eligible"
+			if (got != nil) != want {
+				t.Fatalf("staleUpdate() = %+v, want replacement=%v", got, want)
+			}
+			if got != nil && (*got != Replacement{Number: 42, Head: old, Branch: branch, Base: old}) {
+				t.Fatalf("replacement = %+v", got)
+			}
+		})
+	}
+	if staleUpdate([]githublib.PullRequest{eligible}, 0, "go", family, base) != nil {
+		t.Fatal("zero PR number must not match a stale proposal")
+	}
+}
+
+// TestCheckInputsRejectsInvalidReplacement guards the publisher against a
+// replacement whose identity or branch family does not match the update.
+func TestCheckInputsRejectsInvalidReplacement(t *testing.T) {
+	const (
+		base   = "0123456789abcdef0123456789abcdef01234567"
+		old    = "1111111111111111111111111111111111111111"
+		tree   = "2222222222222222222222222222222222222222"
+		family = "example.com/library"
+	)
+	updates := []discovery.Update{{
+		Package: family, Target: "v1.1.0", Status: model.VersionOutdated,
+		Consumers: []discovery.Consumer{{Manifest: "go.mod", Current: "v1.0.0"}},
+	}}
+	for _, tc := range []struct {
+		name    string
+		replace *Replacement
+		wantErr string
+	}{
+		{"valid", &Replacement{Number: 42, Head: old, Branch: updateBranchPrefix("go", family) + "aaaa", Base: old}, ""},
+		{"zero number", &Replacement{Number: 0, Head: old, Branch: updateBranchPrefix("go", family) + "aaaa", Base: old}, "invalid stale proposal replacement"},
+		{"bad head", &Replacement{Number: 42, Head: "not-a-sha", Branch: updateBranchPrefix("go", family) + "aaaa", Base: old}, "invalid stale proposal replacement"},
+		{"bad base", &Replacement{Number: 42, Head: old, Branch: updateBranchPrefix("go", family) + "aaaa", Base: "not-a-sha"}, "invalid stale proposal replacement"},
+		{"replacement is current base", &Replacement{Number: 42, Head: old, Branch: updateBranchPrefix("go", family) + "aaaa", Base: base}, "does not match this update"},
+		{"wrong family branch", &Replacement{Number: 42, Head: old, Branch: updateBranchPrefix("go", "other") + "aaaa", Base: old}, "does not match this update"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := UpdateRequest{Ecosystem: "go", Base: base, Metadata: tree, Tree: tree, Updates: updates, Replace: tc.replace}
+			err := request.CheckInputs()
+			if tc.wantErr == "" && err != nil {
+				t.Fatalf("CheckInputs() = %v", err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("CheckInputs() = %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// TestStaleReplacementRequiresExactCurrentPR verifies that publication only
+// replaces a PR that still has the prepared head, base, branch and marker.
+func TestStaleReplacementRequiresExactCurrentPR(t *testing.T) {
+	const (
+		repo   = "Azure/ARO-HCP"
+		old    = "1111111111111111111111111111111111111111"
+		marker = "<!-- depctl-go: example.com/library -->"
+	)
+	branch := updateBranchPrefix("go", "example.com/library") + "aaaa"
+	replacement := &Replacement{Number: 42, Head: old, Branch: branch, Base: old}
+	pr := githublib.PullRequest{
+		Number: 42, Author: nativePublicationRobot, State: "open", BaseRef: "main", BaseSHA: old,
+		HeadRef: branch, HeadSHA: old, HeadRepo: repo, BaseRepo: repo,
+		Body: "Title\n\n" + marker + "\n",
+	}
+	if staleReplacement([]githublib.PullRequest{pr}, replacement, repo, marker) == nil {
+		t.Fatal("exact current PR must be replaceable")
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*githublib.PullRequest)
+	}{
+		{"held", func(p *githublib.PullRequest) { p.Labels = []string{policy.HoldLabel} }},
+		{"lgtm", func(p *githublib.PullRequest) { p.Labels = []string{"lgtm"} }},
+		{"head moved", func(p *githublib.PullRequest) { p.HeadSHA = "3333333333333333333333333333333333333333" }},
+		{"base moved", func(p *githublib.PullRequest) { p.BaseSHA = "4444444444444444444444444444444444444444" }},
+		{"branch changed", func(p *githublib.PullRequest) { p.HeadRef = "other" }},
+		{"marker missing", func(p *githublib.PullRequest) { p.Body = "no marker" }},
+		{"human author", func(p *githublib.PullRequest) { p.Author = "octocat" }},
+		{"fork", func(p *githublib.PullRequest) { p.HeadRepo = "fork/ARO-HCP" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := pr
+			tc.mutate(&candidate)
+			if staleReplacement([]githublib.PullRequest{candidate}, replacement, repo, marker) != nil {
+				t.Fatal("protected or mismatched PR must not be replaced")
+			}
+		})
+	}
+}
+
 // TestDirectUpdateRebuildsStaleFamilyPR reproduces the stuck direct proposal:
 // main advances after the robot opens a routine PR, so the next run must
 // rebuild that same PR on current main rather than skipping it forever.
