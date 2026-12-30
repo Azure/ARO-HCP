@@ -82,8 +82,11 @@ func createACRPullMI(
 	resourceGroupName string,
 	miName string,
 	location *string,
+	timeout time.Duration,
 ) (string, error) {
-	resp, err := msiClient.CreateOrUpdate(ctx, resourceGroupName, miName, armmsi.Identity{
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	resp, err := msiClient.CreateOrUpdate(callCtx, resourceGroupName, miName, armmsi.Identity{
 		Location: location,
 	}, nil)
 	if err != nil {
@@ -156,9 +159,11 @@ func lookupMIPrincipalID(
 	resourceGroupName, miName string,
 	timeout time.Duration,
 ) string {
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	var principalID string
 	Eventually(func() error {
-		mi, err := msiClient.Get(ctx, resourceGroupName, miName, nil)
+		mi, err := msiClient.Get(callCtx, resourceGroupName, miName, nil)
 		if err != nil {
 			return fmt.Errorf("failed to get MI %s details: %w", miName, err)
 		}
@@ -167,7 +172,7 @@ func lookupMIPrincipalID(
 		}
 		principalID = *mi.Properties.PrincipalID
 		return nil
-	}).WithContext(ctx).WithTimeout(timeout).WithPolling(15*time.Second).Should(Succeed(),
+	}).WithContext(callCtx).WithTimeout(timeout).WithPolling(15*time.Second).Should(Succeed(),
 		"failed to look up principal ID for MI %s", miName)
 	return principalID
 }
@@ -187,13 +192,15 @@ func grantBuiltInRoleWithRetry(
 	subscriptionID, scope, principalID, roleID, description string,
 	timeout time.Duration,
 ) {
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	Eventually(func() error {
-		err := assignBuiltInRoleAtScope(ctx, client, subscriptionID, scope, principalID, roleID)
+		err := assignBuiltInRoleAtScope(callCtx, client, subscriptionID, scope, principalID, roleID)
 		if err != nil && !isPrincipalNotFoundError(err) && !isARMThrottlingError(err) {
 			return StopTrying(err.Error()).Wrap(err)
 		}
 		return err
-	}).WithContext(ctx).WithTimeout(timeout).WithPolling(15*time.Second).Should(Succeed(),
+	}).WithContext(callCtx).WithTimeout(timeout).WithPolling(15*time.Second).Should(Succeed(),
 		"%s should succeed once the principal propagates", description)
 }
 
@@ -216,12 +223,14 @@ func waitForRoleAssignmentVisible(
 	timeout time.Duration,
 ) {
 	filter := fmt.Sprintf("assignedTo('%s')", principalID)
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	Eventually(func() error {
 		pager := client.NewListForScopePager(scope, &armauthorization.RoleAssignmentsClientListForScopeOptions{
 			Filter: &filter,
 		})
 		for pager.More() {
-			page, err := pager.NextPage(ctx)
+			page, err := pager.NextPage(callCtx)
 			if err != nil {
 				if isARMThrottlingError(err) {
 					return fmt.Errorf("throttled while listing role assignments at %s: %w", scope, err)
@@ -238,7 +247,7 @@ func waitForRoleAssignmentVisible(
 			}
 		}
 		return fmt.Errorf("%s is not yet readable at scope %s", description, scope)
-	}).WithContext(ctx).WithTimeout(timeout).WithPolling(10*time.Second).Should(Succeed(),
+	}).WithContext(callCtx).WithTimeout(timeout).WithPolling(10*time.Second).Should(Succeed(),
 		"%s never became readable, so the RP would likely have evaluated it before it replicated", description)
 }
 
@@ -547,28 +556,32 @@ var _ = Describe("Customer", func() {
 			Expect(err).NotTo(HaveOccurred(), "failed to create MSI client")
 
 			By("creating the day 1 and day 2 ACR pull managed identities")
-			day1MIResourceID, err := createACRPullMI(ctx, msiClient, *resourceGroup.Name, day1MIName, resourceGroup.Location)
+			day1MIResourceID, err := createACRPullMI(ctx, msiClient, *resourceGroup.Name, day1MIName, resourceGroup.Location, miLookupTimeout)
 			Expect(err).NotTo(HaveOccurred(), "failed to create the day 1 ACR pull MI")
-			day2MIResourceID, err := createACRPullMI(ctx, msiClient, *resourceGroup.Name, day2MIName, resourceGroup.Location)
+			day2MIResourceID, err := createACRPullMI(ctx, msiClient, *resourceGroup.Name, day2MIName, resourceGroup.Location, miLookupTimeout)
 			Expect(err).NotTo(HaveOccurred(), "failed to create the day 2 ACR pull MI")
 
 			day1MIPrincipalID := lookupMIPrincipalID(ctx, msiClient, *resourceGroup.Name, day1MIName, miLookupTimeout)
 			day2MIPrincipalID := lookupMIPrincipalID(ctx, msiClient, *resourceGroup.Name, day2MIName, miLookupTimeout)
 
 			var capzPrincipalID string
+			capzCtx, capzCancel := context.WithTimeout(ctx, miLookupTimeout)
+			defer capzCancel()
 			Eventually(func() error {
 				var lookupErr error
-				capzPrincipalID, lookupErr = lookupCAPZPrincipalID(ctx, msiClient, clusterParams)
+				capzPrincipalID, lookupErr = lookupCAPZPrincipalID(capzCtx, msiClient, clusterParams)
 				return lookupErr
-			}).WithContext(ctx).WithTimeout(miLookupTimeout).WithPolling(15*time.Second).Should(Succeed(),
+			}).WithContext(capzCtx).WithTimeout(miLookupTimeout).WithPolling(15*time.Second).Should(Succeed(),
 				"failed to look up CAPZ principal ID")
 
 			var smiPrincipalID string
+			smiCtx, smiCancel := context.WithTimeout(ctx, miLookupTimeout)
+			defer smiCancel()
 			Eventually(func() error {
 				var lookupErr error
-				smiPrincipalID, lookupErr = lookupServiceManagedIdentityPrincipalID(ctx, msiClient, clusterParams)
+				smiPrincipalID, lookupErr = lookupServiceManagedIdentityPrincipalID(smiCtx, msiClient, clusterParams)
 				return lookupErr
-			}).WithContext(ctx).WithTimeout(miLookupTimeout).WithPolling(15*time.Second).Should(Succeed(),
+			}).WithContext(smiCtx).WithTimeout(miLookupTimeout).WithPolling(15*time.Second).Should(Succeed(),
 				"failed to look up service managed identity principal ID")
 
 			roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, cred, clientOptions)
