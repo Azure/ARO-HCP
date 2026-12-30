@@ -98,7 +98,7 @@ func (p *NativePublisher) PublishUpdate(ctx context.Context, repo *repository.Re
 		Why:     "Keep the requested dependencies current across their consumers.",
 		Testing: "depctl checked the requested pins against the generated tree. Prow runs the repository checks.",
 	}).Markdown() + "\n\n" + marker
-	git := repository.PublicationGit{Repo: repo, Remote: "https://github.com/" + p.repository + ".git"}
+	git := repository.PublicationGit{Repo: repo, Remote: "https://github.com/" + p.repository + ".git", AllowBaseAdvance: true}
 	old, err := git.RemoteHead(ctx, branch)
 	if err != nil {
 		return empty, fmt.Errorf("inspect proposal branch: %w", err)
@@ -106,7 +106,8 @@ func (p *NativePublisher) PublishUpdate(ctx context.Context, repo *repository.Re
 	publication := githublib.PublicationRequest{
 		HeadRepository: p.repository, HeadRef: branch,
 		BaseRef: "main", ExpectedBase: request.Base, ExpectedFiles: paths,
-		Actor: nativePublicationRobot, Marker: marker, Title: title, Body: body,
+		AllowBaseAdvance: true,
+		Actor:            nativePublicationRobot, Marker: marker, Title: title, Body: body,
 		ReadyForReview: true, RecordWorkflowRun: true,
 	}
 	head := ""

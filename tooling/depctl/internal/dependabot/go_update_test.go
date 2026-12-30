@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -282,8 +281,10 @@ func TestDirectGoUpdate(t *testing.T) {
 	}
 	f.remoteGit("update-ref", ref, head)
 	f.git("push", f.remote, head+":refs/heads/main")
-	if _, err := f.publisher.PublishUpdate(t.Context(), repo, *request); !errors.Is(err, repository.ErrPublicationBaseMoved) {
-		t.Fatalf("stale request = %v", err)
+	// A main tip that contains the prepared base is accepted: the proposal
+	// publishes instead of failing on unrelated forward movement.
+	if _, err := f.publisher.PublishUpdate(t.Context(), repo, *request); err != nil {
+		t.Fatalf("main advanced: %v", err)
 	}
 }
 
@@ -534,10 +535,10 @@ func TestStaleReplacementRequiresExactCurrentPR(t *testing.T) {
 	}
 }
 
-// TestDirectUpdateRebuildsStaleFamilyPR reproduces the stuck direct proposal:
-// main advances after the robot opens a routine PR, so the next run must
-// rebuild that same PR on current main rather than skipping it forever.
-func TestDirectUpdateRebuildsStaleFamilyPR(t *testing.T) {
+// prepareStaleFamilyRebuild seeds a robot-owned stale library PR, advances
+// main, and prepares its rebuild. The returned secondScan closure re-runs
+// preparation against the rebuilt head so tests can assert idempotence.
+func prepareStaleFamilyRebuild(t *testing.T) (f *nativeIntegrationFixture, request *UpdateRequest, branch, oldHead, newBase string, secondScan func(*testing.T, *nativeIntegrationFixture, string, string, string) (*UpdateRequest, error)) {
 	proxy := t.TempDir()
 	t.Setenv("GOMODCACHE", t.TempDir())
 	t.Setenv("GOPROXY", "file://"+proxy)
@@ -547,7 +548,7 @@ func TestDirectUpdateRebuildsStaleFamilyPR(t *testing.T) {
 	for _, version := range []string{"v1.0.0", "v1.1.0"} {
 		addGoRelease(t, proxy, "example.com/library", version, "")
 	}
-	f := newNativeIntegrationFixture(t, func(f *nativeIntegrationFixture) {
+	f = newNativeIntegrationFixture(t, func(f *nativeIntegrationFixture) {
 		f.write("backend/go.mod", "module example.test/backend\n\ngo 1.26.0\nrequire example.com/library v1.0.0\n")
 		f.write("backend/main.go", "package main\nimport _ \"example.com/library\"\nfunc main() {}\n")
 		f.write("Makefile", "vendor:\n\tcd backend && GOWORK=off go mod tidy && GOWORK=off go mod vendor -o ../vendor\nverify-vendor:\n\tgrep -E 'example.com/library v1.1.0' vendor/modules.txt\n.PHONY: vendor verify-vendor\n")
@@ -558,11 +559,11 @@ func TestDirectUpdateRebuildsStaleFamilyPR(t *testing.T) {
 		Consumers: []discovery.Consumer{{Manifest: "backend/go.mod", Current: "v1.0.0"}},
 	}
 	family := updateFamily("go", update.Package)
-	branch := updateBranchPrefix("go", family) + oldBase[:12] + "-stale"
+	branch = updateBranchPrefix("go", family) + oldBase[:12] + "-stale"
 	f.git("checkout", "--quiet", "-B", branch, oldBase)
 	f.writeGo("v1.1.0", "2")
 	f.commit("stale dependency update")
-	oldHead := f.git("rev-parse", "HEAD")
+	oldHead = f.git("rev-parse", "HEAD")
 	f.git("push", f.remote, "HEAD:refs/heads/"+branch)
 	f.git("checkout", "--quiet", "main")
 	f.pulls[42] = f.pull(42, nativePublicationRobot, branch, oldHead, "chore(deps): bump example.com/library to v1.1.0", "<!-- depctl-go: "+family+" -->")
@@ -571,14 +572,9 @@ func TestDirectUpdateRebuildsStaleFamilyPR(t *testing.T) {
 	// Main advances after the PR opened, so the PR base is no longer current.
 	f.write("docs.txt", "main moved\n")
 	f.commit("advance main")
-	newBase := f.git("rev-parse", "HEAD")
+	newBase = f.git("rev-parse", "HEAD")
 	f.git("push", f.remote, "HEAD:refs/heads/main")
 	plan := discovery.UpdatePlan{Ecosystem: "go", BaseSHA: newBase, Updates: []discovery.Update{update}}
-
-	stale := githublib.PullRequest{
-		Number: 42, Author: policy.Robot, State: "open", BaseRef: "main", BaseSHA: oldBase,
-		HeadRef: branch, HeadSHA: oldHead, HeadRepo: "owner/repo", BaseRepo: "owner/repo",
-	}
 	raw := func(_ context.Context, endpoint string) ([]byte, error) {
 		if strings.Contains(endpoint, "/files") {
 			return []byte(`[{"filename":"backend/go.mod","status":"modified","patch":"@@ -1 +1 @@\n-require example.com/library v1.0.0\n+require example.com/library v1.1.0"}]`), nil
@@ -608,6 +604,10 @@ func TestDirectUpdateRebuildsStaleFamilyPR(t *testing.T) {
 		}
 		return []byte(`{"content":""}`), nil
 	}
+	stale := githublib.PullRequest{
+		Number: 42, Author: policy.Robot, State: "open", BaseRef: "main", BaseSHA: oldBase,
+		HeadRef: branch, HeadSHA: oldHead, HeadRepo: "owner/repo", BaseRepo: "owner/repo",
+	}
 	var log bytes.Buffer
 	request, err := PrepareUpdate(t.Context(), &repository.Repo{Path: f.root}, plan, t.TempDir(), []githublib.PullRequest{stale}, "owner/repo", raw, &log)
 	if err != nil {
@@ -628,6 +628,23 @@ func TestDirectUpdateRebuildsStaleFamilyPR(t *testing.T) {
 		files = append(files, map[string]any{"filename": name, "status": "modified"})
 	}
 	f.files[42] = files
+	secondScan = func(t *testing.T, f *nativeIntegrationFixture, branch, head, base string) (*UpdateRequest, error) {
+		open := []githublib.PullRequest{{
+			Number: 42, Author: policy.Robot, State: "open", BaseRef: "main", BaseSHA: base,
+			HeadRef: branch, HeadSHA: head, HeadRepo: "owner/repo", BaseRepo: "owner/repo",
+			Title: "chore(deps): bump example.com/library to v1.1.0", Body: "<!-- depctl-go: " + family + " -->",
+		}}
+		var scanLog bytes.Buffer
+		return PrepareUpdate(t.Context(), &repository.Repo{Path: f.root}, plan, t.TempDir(), open, "owner/repo", raw, &scanLog)
+	}
+	return f, request, branch, oldHead, newBase, secondScan
+}
+
+// TestDirectUpdateRebuildsStaleFamilyPR reproduces the stuck direct proposal:
+// main advances after the robot opens a routine PR, so the next run must
+// rebuild that same PR on current main rather than skipping it forever.
+func TestDirectUpdateRebuildsStaleFamilyPR(t *testing.T) {
+	f, request, branch, oldHead, newBase, secondScan := prepareStaleFamilyRebuild(t)
 	receipt, err := f.publisher.PublishUpdate(t.Context(), &repository.Repo{Path: f.root}, *request)
 	if err != nil {
 		t.Fatal(err)
@@ -655,16 +672,45 @@ func TestDirectUpdateRebuildsStaleFamilyPR(t *testing.T) {
 		t.Fatalf("rebuilt head lacks the dependency update: %s", f.remoteGit("show", head+":backend/go.mod"))
 	}
 	// A second scan must not rebuild: head now contains current main.
-	request2, err := PrepareUpdate(t.Context(), &repository.Repo{Path: f.root}, plan, t.TempDir(), []githublib.PullRequest{{
-		Number: 42, Author: policy.Robot, State: "open", BaseRef: "main", BaseSHA: newBase,
-		HeadRef: branch, HeadSHA: head, HeadRepo: "owner/repo", BaseRepo: "owner/repo",
-		Title: "chore(deps): bump example.com/library to v1.1.0", Body: "<!-- depctl-go: " + family + " -->",
-	}}, "owner/repo", raw, &log)
-	if err != nil {
+	if request2, err := secondScan(t, f, branch, head, newBase); err != nil {
+		t.Fatal(err)
+	} else if request2 != nil && request2.Replace != nil {
+		t.Fatalf("second scan rebuilt again: %+v", request2.Replace)
+	}
+}
+
+// TestDirectUpdateSurvivesLaggingPullInventory publishes the rebuilt proposal
+// even when the open pull inventory still serves the pre-push head.
+func TestDirectUpdateSurvivesLaggingPullInventory(t *testing.T) {
+	f, request, branch, oldHead, _, _ := prepareStaleFamilyRebuild(t)
+	f.boundary = nil
+	f.writes = nil
+	// The inventory endpoint keeps serving the stale head while the single
+	// proposal read already observes the pushed replacement.
+	f.overrides["pulls"] = []any{f.pull(42, nativePublicationRobot, branch, oldHead, "chore(deps): bump example.com/library to v1.1.0", "<!-- depctl-go: "+updateFamily("go", "example.com/library")+" -->")}
+	if _, err := f.publisher.PublishUpdate(t.Context(), &repository.Repo{Path: f.root}, *request); err != nil {
 		t.Fatal(err)
 	}
-	if request2 != nil && request2.Replace != nil {
-		t.Fatalf("second scan rebuilt again: %+v", request2.Replace)
+	if !slices.Contains(f.writes, "PATCH pulls/42") {
+		t.Fatalf("metadata update skipped after a lagging inventory: %v", f.writes)
+	}
+}
+
+// TestDirectUpdateRejectsPersistentWrongHead leaves the proposal metadata
+// untouched when the proposal read never serves the pushed head.
+func TestDirectUpdateRejectsPersistentWrongHead(t *testing.T) {
+	f, request, branch, oldHead, _, _ := prepareStaleFamilyRebuild(t)
+	f.boundary = nil
+	f.writes = nil
+	frozen := f.pull(42, nativePublicationRobot, branch, oldHead, "chore(deps): bump example.com/library to v1.1.0", "<!-- depctl-go: "+updateFamily("go", "example.com/library")+" -->")
+	f.overrides["pulls/42"] = frozen
+	if _, err := f.publisher.PublishUpdate(t.Context(), &repository.Repo{Path: f.root}, *request); err == nil {
+		t.Fatal("publication succeeded with a persistently wrong head")
+	}
+	for _, write := range f.writes {
+		if strings.HasPrefix(write, "PATCH pulls/42") {
+			t.Fatalf("metadata edited despite persistent head mismatch: %v", f.writes)
+		}
 	}
 }
 

@@ -17,6 +17,7 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
@@ -89,6 +90,13 @@ func (c *Client) branchHead(ctx context.Context, repository, ref string) (string
 	return v.GetCommit().GetSHA(), nil
 }
 
+// postPushReadDelay is the wait between expected-proposal reads after a branch
+// push, and postPushReadAttempts bounds how often the lagging view is reread.
+const (
+	postPushReadDelay    = 500 * time.Millisecond
+	postPushReadAttempts = 3
+)
+
 // PublicationHeads checks the exact source tip and returns the base tip after checking its history.
 func (c *Client) publicationHeads(ctx context.Context, r PublicationRequest) (string, error) {
 	head, err := c.branchHead(ctx, r.HeadRepository, r.HeadRef)
@@ -115,6 +123,7 @@ func (c *Client) publicationHeads(ctx context.Context, r PublicationRequest) (st
 }
 
 // OwnedPulls inventories all open proposals before selecting an exact owned identity.
+// After a push, the list may briefly show only the previous head; reread the expected proposal before concluding a conflict.
 func (c *Client) ownedPulls(ctx context.Context, r PublicationRequest) ([]PullRequest, error) {
 	open, err := c.OpenPullRequests(ctx)
 	if err != nil {
@@ -130,6 +139,14 @@ func (c *Client) ownedPulls(ctx context.Context, r PublicationRequest) ([]PullRe
 		if !sameBranch || !sameMarker {
 			return nil, fmt.Errorf("proposal branch and ownership marker disagree: %w", ErrConflict)
 		}
+		if r.ExpectedNumber > 0 && p.Number == r.ExpectedNumber && p.HeadSHA != r.ExpectedHead {
+			expected, err := c.rereadExpected(ctx, r)
+			if err != nil {
+				return nil, err
+			}
+			owned = append(owned, expected)
+			continue
+		}
 		if err := c.publicationIdentity(p, r); err != nil {
 			return nil, err
 		}
@@ -142,6 +159,33 @@ func (c *Client) ownedPulls(ctx context.Context, r PublicationRequest) ([]PullRe
 		return nil, fmt.Errorf("expected open owned proposal is absent: %w", ErrConflict)
 	}
 	return owned, nil
+}
+
+// rereadExpected re-reads the expected proposal until the API serves the pushed
+// head, so a lagging post-push view does not fail publication. Unrelated
+// callers keep failing immediately through boundPull.
+func (c *Client) rereadExpected(ctx context.Context, r PublicationRequest) (PullRequest, error) {
+	var expected PullRequest
+	for attempt := 1; ; attempt++ {
+		pull, err := c.boundPull(ctx, r.ExpectedNumber, r.ExpectedHead)
+		if err == nil {
+			if err := c.publicationIdentity(pull, r); err != nil {
+				return pull, err
+			}
+			return pull, nil
+		}
+		expected = pull
+		if !errors.Is(err, ErrConflict) || attempt == postPushReadAttempts {
+			return expected, err
+		}
+		timer := time.NewTimer(postPushReadDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return expected, ctx.Err()
+		case <-timer.C:
+		}
+	}
 }
 
 // OpenPullRequests reads the complete open pull request inventory, rejecting
@@ -409,7 +453,7 @@ func (c *Client) Publish(ctx context.Context, r PublicationRequest) (Receipt, er
 		receipt.Number = number
 	} else if prior.Title != r.Title || prior.Body != r.Body {
 		if r.ExpectedNumber > 0 {
-			latest, err := c.boundPull(ctx, r.ExpectedNumber, r.ExpectedHead)
+			latest, err := c.rereadExpected(ctx, r)
 			if err != nil {
 				return receipt, fmt.Errorf("recheck expected proposal before update: %w", err)
 			}
