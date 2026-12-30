@@ -38,3 +38,4 @@ mise:
     label: "{{ .mise.sessiongate.policyLabel }}"
     authority: "https://{{ .mise.sessiongate.authorityFQDN }}/__tenantId__" # iss
     audience: "{{ .mise.sessiongate.audience }}" # aud
+    applicationIds: [{{ range $index, $id := .mise.sessiongate.applicationIds }}{{ if $index }}, {{ end }}{{ printf "%q" $id }}{{ end }}]

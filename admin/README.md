@@ -146,8 +146,13 @@ For a narrowly scoped retry, use the single-cluster endpoint on the failed IDs.
 Authentication and authorization is layered across infrastructure and application:
 
 1. **Geneva Actions authenticates to Entra ID**: mints its bearer token by authenticating as our `arohcp-ga-{env}` Entra service principal, using a Subject Name/Issuer (SNI) certificate it reads from our `arohcp-{env}-geneva-kv` Key Vault — no client secret is shared with Geneva.
-2. **MISE** (external authorization via Istio): validates the Geneva Actions bearer token, proving the request comes from an authorized Geneva Action. Applied to all paths except `/metrics`.
-3. **`WithClientPrincipal` middleware**: requires the `X-Ms-Client-Principal-Name` header on specific routes, returning 401 if missing. This header is set by Geneva Actions to identify the user or service principal who triggered the action. The Admin API trusts this header because MISE has already verified the caller is Geneva Actions.
+2. **Istio `AuthorizationPolicy`**: the `aro-hcp-admin-api` namespace denies inbound mesh traffic by default (`allow-nothing`). The API port 8443 accepts traffic only from the ingress gateway namespace (`allow-istio-ingress`), and port 8444 serves only `GET` on the metrics and health paths (`allow-metrics`).
+3. **MISE** (external authorization via Istio): validates the Geneva Actions bearer token, proving the request comes from an authorized Geneva Action. Applied to all paths on the API port; the metrics port is outside the policy.
+4. **`WithClientPrincipal` middleware**: requires the `X-Ms-Client-Principal-Name` header on specific routes, returning 401 if missing. This header is set by Geneva Actions to identify the user or service principal who triggered the action. The Admin API trusts this header because MISE has already verified the caller is Geneva Actions.
+
+`kubectl port-forward` to the Admin API pod connects over loopback and is not subject to
+the mesh policies above, so the local E2E and `docs/etcd-restore.md` recipes keep working.
+To validate the policies, send requests through the gateway or from a meshed pod.
 
 ```mermaid
 sequenceDiagram

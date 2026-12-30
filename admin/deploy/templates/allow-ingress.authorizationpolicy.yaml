@@ -1,0 +1,19 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-istio-ingress
+  namespace: '{{ .Release.Namespace }}'
+spec:
+  selector:
+    matchLabels:
+      app: admin-api
+  action: ALLOW
+  rules:
+  # Allow the API port only from the ingress gateway namespace, consistent with sessiongate.
+  - from:
+    - source:
+        namespaces: ["aks-istio-ingress"]
+    to:
+    - operation:
+        methods: ["GET", "PUT", "POST", "PATCH", "DELETE"]
+        ports: ["{{ .Values.service.port }}"]

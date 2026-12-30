@@ -9,6 +9,7 @@ spec:
   selector:
     app: admin-api
   ports:
-  - port: {{ .Values.service.port }}
+  - name: http
+    port: {{ .Values.service.port }}
     targetPort: {{ .Values.service.port }}
     protocol: TCP

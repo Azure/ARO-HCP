@@ -77,6 +77,7 @@ data:
             "Label": "Session Gate",
             "Authority": "https://sts.windows.net/__tenantId__",
             "Audiences": ["6dae42f8-4368-4678-94ff-3960e28e3630"],
+            "ValidApplicationIds": ["11111111-1111-4111-8111-111111111111","22222222-2222-4222-8222-222222222222"],
             "Protocols": {
               "Bearer": {
                 "TokenTypes": {
@@ -150,7 +151,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: 0de63fd25420436348b0104ea44ceae11051c644c55cb14ac66553a672fe9e70
+        checksum/config: 3e2399687d951743bf9a43b3b25029e6b8c7784eb701d94c80780a0f41a5e1f9
       labels:
         app: mise
     spec:
