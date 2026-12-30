@@ -148,7 +148,10 @@ there is nothing to publish. It leaves the original checkout unchanged.
 
 The daily workflow runs Go, npm and Docker in parallel. Each job passes
 `--repository Azure/ARO-HCP` to keep at most one direct robot PR open per ecosystem.
-Merging a direct PR triggers another scan of `main` to fill available slots.
+A direct PR that still targets its original base is left alone. Once `main` advances,
+the next run rebuilds that PR on current `main` and updates the same branch and PR,
+provided it has no hold or `lgtm`. Merging a direct PR triggers another scan of `main`
+to fill available slots.
 A manual `go_module` filter runs only the Go job. Each job uses `proposal publish-update`
 to publish its candidate with generated vendor files last. It reads only
 the local request, never agent output. Repeat `--plan` to try plans in order. The scheduled scan groups Kubernetes,

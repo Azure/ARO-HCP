@@ -388,3 +388,296 @@ func TestDirectGoFamilies(t *testing.T) {
 		}
 	}
 }
+
+// TestStaleUpdateRejectsProtectedProposals verifies that only an exact,
+// unprotected robot proposal on an older base is eligible for replacement.
+func TestStaleUpdateRejectsProtectedProposals(t *testing.T) {
+	const (
+		repo   = "Azure/ARO-HCP"
+		family = "example.com/library"
+		base   = "0123456789abcdef0123456789abcdef01234567"
+		old    = "1111111111111111111111111111111111111111"
+		tree   = "2222222222222222222222222222222222222222"
+	)
+	branch := updateBranchPrefix("go", family) + "aaaa"
+	eligible := githublib.PullRequest{
+		Number: 42, Author: policy.Robot, State: "open", BaseRef: "main", BaseSHA: old,
+		HeadRef: branch, HeadSHA: old, HeadRepo: repo, BaseRepo: repo,
+	}
+	raw := func(_ context.Context, endpoint string) ([]byte, error) {
+		if strings.Contains(endpoint, "/compare/"+base+"..."+base) {
+			return []byte(`{"status":"identical","merge_base_commit":{"sha":"` + base + `"}}`), nil
+		}
+		if strings.Contains(endpoint, "/compare/") {
+			return []byte(`{"status":"diverged","merge_base_commit":{"sha":"aaaa"}}`), nil
+		}
+		sha := endpoint[strings.LastIndex(endpoint, "/")+1:]
+		return json.Marshal(map[string]any{
+			"sha":     sha,
+			"author":  map[string]any{"login": nativePublicationRobot, "type": "Bot"},
+			"commit":  map[string]any{"tree": map[string]any{"sha": tree}},
+			"parents": []any{map[string]any{"sha": base}},
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*githublib.PullRequest)
+	}{
+		{"eligible", func(*githublib.PullRequest) {}},
+		{"human hold", func(pr *githublib.PullRequest) { pr.Labels = []string{policy.HoldLabel} }},
+		{"lgtm", func(pr *githublib.PullRequest) { pr.Labels = []string{"lgtm"} }},
+		{"human author", func(pr *githublib.PullRequest) { pr.Author = "octocat" }},
+		{"fork head", func(pr *githublib.PullRequest) { pr.HeadRepo = "fork/ARO-HCP" }},
+		{"wrong branch family", func(pr *githublib.PullRequest) { pr.HeadRef = updateBranchPrefix("go", "other") + "aaaa" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := eligible
+			tc.mutate(&pr)
+			got, err := staleUpdate(t.Context(), []githublib.PullRequest{pr}, pr.Number, "go", family, base, repo, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := tc.name == "eligible"
+			if (got != nil) != want {
+				t.Fatalf("staleUpdate() = %+v, want replacement=%v", got, want)
+			}
+			if got != nil && (*got != Replacement{Number: 42, Head: old, Branch: branch}) {
+				t.Fatalf("replacement = %+v", got)
+			}
+		})
+	}
+	if _, err := staleUpdate(t.Context(), []githublib.PullRequest{eligible}, 0, "go", family, base, repo, raw); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCheckInputsRejectsInvalidReplacement guards the publisher against a
+// replacement whose identity or branch family does not match the update.
+func TestCheckInputsRejectsInvalidReplacement(t *testing.T) {
+	const (
+		base   = "0123456789abcdef0123456789abcdef01234567"
+		old    = "1111111111111111111111111111111111111111"
+		tree   = "2222222222222222222222222222222222222222"
+		family = "example.com/library"
+	)
+	updates := []discovery.Update{{
+		Package: family, Target: "v1.1.0", Status: model.VersionOutdated,
+		Consumers: []discovery.Consumer{{Manifest: "go.mod", Current: "v1.0.0"}},
+	}}
+	for _, tc := range []struct {
+		name    string
+		replace *Replacement
+		wantErr string
+	}{
+		{"valid", &Replacement{Number: 42, Head: old, Branch: updateBranchPrefix("go", family) + "aaaa"}, ""},
+		{"zero number", &Replacement{Number: 0, Head: old, Branch: updateBranchPrefix("go", family) + "aaaa"}, "invalid stale proposal replacement"},
+		{"bad head", &Replacement{Number: 42, Head: "not-a-sha", Branch: updateBranchPrefix("go", family) + "aaaa"}, "invalid stale proposal replacement"},
+		{"wrong family branch", &Replacement{Number: 42, Head: old, Branch: updateBranchPrefix("go", "other") + "aaaa"}, "does not match this update"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := UpdateRequest{Ecosystem: "go", Base: base, Metadata: tree, Tree: tree, Updates: updates, Replace: tc.replace}
+			err := request.CheckInputs()
+			if tc.wantErr == "" && err != nil {
+				t.Fatalf("CheckInputs() = %v", err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("CheckInputs() = %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// TestStaleReplacementRequiresExactCurrentPR verifies that publication only
+// replaces a PR that still has the prepared head, base, branch and marker.
+func TestStaleReplacementRequiresExactCurrentPR(t *testing.T) {
+	const (
+		repo   = "Azure/ARO-HCP"
+		old    = "1111111111111111111111111111111111111111"
+		marker = "<!-- depctl-go: example.com/library -->"
+	)
+	branch := updateBranchPrefix("go", "example.com/library") + "aaaa"
+	replacement := &Replacement{Number: 42, Head: old, Branch: branch}
+	pr := githublib.PullRequest{
+		Number: 42, Author: nativePublicationRobot, State: "open", BaseRef: "main",
+		HeadRef: branch, HeadSHA: old, HeadRepo: repo, BaseRepo: repo,
+		Body: "Title\n\n" + marker + "\n",
+	}
+	if !staleReplacement(pr, replacement, repo, marker, old) {
+		t.Fatal("exact current PR must be replaceable")
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*githublib.PullRequest)
+	}{
+		{"held", func(p *githublib.PullRequest) { p.Labels = []string{policy.HoldLabel} }},
+		{"lgtm", func(p *githublib.PullRequest) { p.Labels = []string{"lgtm"} }},
+		{"branch changed", func(p *githublib.PullRequest) { p.HeadRef = "other" }},
+		{"marker missing", func(p *githublib.PullRequest) { p.Body = "no marker" }},
+		{"human author", func(p *githublib.PullRequest) { p.Author = "octocat" }},
+		{"fork", func(p *githublib.PullRequest) { p.HeadRepo = "fork/ARO-HCP" }},
+		{"head moved", func(p *githublib.PullRequest) { p.HeadSHA = "3333333333333333333333333333333333333333" }},
+		{"closed", func(p *githublib.PullRequest) { p.State = "closed" }},
+		{"merged", func(p *githublib.PullRequest) { p.Merged = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := pr
+			tc.mutate(&candidate)
+			if staleReplacement(candidate, replacement, repo, marker, old) {
+				t.Fatal("protected or mismatched PR must not be replaced")
+			}
+		})
+	}
+	resumed := pr
+	resumed.HeadSHA = "3333333333333333333333333333333333333333"
+	if !staleReplacement(resumed, replacement, repo, marker, resumed.HeadSHA) {
+		t.Fatal("resume of an interrupted replacement must be accepted")
+	}
+}
+
+// TestDirectUpdateRebuildsStaleFamilyPR reproduces the stuck direct proposal:
+// main advances after the robot opens a routine PR, so the next run must
+// rebuild that same PR on current main rather than skipping it forever.
+func TestDirectUpdateRebuildsStaleFamilyPR(t *testing.T) {
+	proxy := t.TempDir()
+	t.Setenv("GOMODCACHE", t.TempDir())
+	t.Setenv("GOPROXY", "file://"+proxy)
+	t.Setenv("GONOPROXY", "none")
+	t.Setenv("GOSUMDB", "off")
+	t.Setenv("GOFLAGS", "-modcacherw")
+	for _, version := range []string{"v1.0.0", "v1.1.0"} {
+		addGoRelease(t, proxy, "example.com/library", version, "")
+	}
+	f := newNativeIntegrationFixture(t, func(f *nativeIntegrationFixture) {
+		f.write("backend/go.mod", "module example.test/backend\n\ngo 1.26.0\nrequire example.com/library v1.0.0\n")
+		f.write("backend/main.go", "package main\nimport _ \"example.com/library\"\nfunc main() {}\n")
+		f.write("Makefile", "vendor:\n\tcd backend && GOWORK=off go mod tidy && GOWORK=off go mod vendor -o ../vendor\nverify-vendor:\n\tgrep -E 'example.com/library v1.1.0' vendor/modules.txt\n.PHONY: vendor verify-vendor\n")
+	})
+	oldBase := f.base
+	update := discovery.Update{
+		Package: "example.com/library", Target: "v1.1.0", Status: model.VersionOutdated,
+		Consumers: []discovery.Consumer{{Manifest: "backend/go.mod", Current: "v1.0.0"}},
+	}
+	family := updateFamily("go", update.Package)
+	branch := updateBranchPrefix("go", family) + oldBase[:12] + "-stale"
+	f.git("checkout", "--quiet", "-B", branch, oldBase)
+	f.writeGo("v1.1.0", "2")
+	f.commit("stale dependency update")
+	oldHead := f.git("rev-parse", "HEAD")
+	f.git("push", f.remote, "HEAD:refs/heads/"+branch)
+	f.git("checkout", "--quiet", "main")
+	f.pulls[42] = f.pull(42, nativePublicationRobot, branch, oldHead, "chore(deps): bump example.com/library to v1.1.0", "<!-- depctl-go: "+family+" -->")
+	f.files[42] = []any{map[string]any{"filename": "backend/go.mod", "status": "modified"}}
+
+	// Main advances after the PR opened, so the PR base is no longer current.
+	f.write("docs.txt", "main moved\n")
+	f.commit("advance main")
+	newBase := f.git("rev-parse", "HEAD")
+	f.git("push", f.remote, "HEAD:refs/heads/main")
+	plan := discovery.UpdatePlan{Ecosystem: "go", BaseSHA: newBase, Updates: []discovery.Update{update}}
+
+	stale := githublib.PullRequest{
+		Number: 42, Author: policy.Robot, State: "open", BaseRef: "main", BaseSHA: oldBase,
+		HeadRef: branch, HeadSHA: oldHead, HeadRepo: "owner/repo", BaseRepo: "owner/repo",
+	}
+	raw := func(_ context.Context, endpoint string) ([]byte, error) {
+		if strings.Contains(endpoint, "/files") {
+			return []byte(`[{"filename":"backend/go.mod","status":"modified","patch":"@@ -1 +1 @@\n-require example.com/library v1.0.0\n+require example.com/library v1.1.0"}]`), nil
+		}
+		if strings.Contains(endpoint, "/compare/") {
+			rest := endpoint[strings.LastIndex(endpoint, "/compare/")+len("/compare/"):]
+			ancestor, descendant, ok := strings.Cut(rest, "...")
+			if ok && gitRefsContain(f, ancestor, descendant) {
+				return []byte(`{"status":"ahead"}`), nil
+			}
+			return []byte(`{"status":"diverged","merge_base_commit":{"sha":"aaaa"}}`), nil
+		}
+		if sha := shaFromCommitsEndpoint(endpoint); sha != "" {
+			record := map[string]any{
+				"sha":     sha,
+				"author":  map[string]any{"login": nativePublicationRobot, "type": "Bot"},
+				"commit":  map[string]any{"tree": map[string]any{"sha": f.remoteGit("show", "-s", "--format=%T", sha)}},
+				"parents": []any{},
+			}
+			parents := strings.Fields(f.remoteGit("show", "-s", "--format=%P", sha))
+			parentList := make([]any, 0, len(parents))
+			for _, parent := range parents {
+				parentList = append(parentList, map[string]any{"sha": parent})
+			}
+			record["parents"] = parentList
+			return json.Marshal(record)
+		}
+		return []byte(`{"content":""}`), nil
+	}
+	var log bytes.Buffer
+	request, err := PrepareUpdate(t.Context(), &repository.Repo{Path: f.root}, plan, t.TempDir(), []githublib.PullRequest{stale}, "owner/repo", raw, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if request == nil || request.Replace == nil || request.Replace.Number != 42 || request.Replace.Head != oldHead {
+		t.Fatalf("stale replacement = %+v, diagnostics=%s", request, log.String())
+	}
+	if request.Base != newBase {
+		t.Fatalf("request based on %s, want current main %s", request.Base, newBase)
+	}
+	paths, err := request.Validate(t.Context(), &repository.Repo{Path: f.root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make([]any, 0, len(paths))
+	for _, name := range paths {
+		files = append(files, map[string]any{"filename": name, "status": "modified"})
+	}
+	f.files[42] = files
+	receipt, err := f.publisher.PublishUpdate(t.Context(), &repository.Repo{Path: f.root}, *request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Number != 42 {
+		t.Fatalf("receipt = %+v, want the existing PR", receipt)
+	}
+	for number, pull := range f.pulls {
+		if number != 1 && number != 42 {
+			t.Fatalf("replacement opened unexpected PR #%d: %v", number, pull)
+		}
+	}
+	if got := f.pulls[42]["head"].(map[string]any)["ref"]; got != branch {
+		t.Fatalf("branch changed to %v", got)
+	}
+	head := f.remoteGit("rev-parse", "refs/heads/"+branch)
+	if head == oldHead {
+		t.Fatal("stale branch was not rebuilt")
+	}
+	parent := f.remoteGit("rev-parse", head+"^")
+	if grandparent := f.remoteGit("rev-parse", head+"^^"); grandparent != newBase {
+		t.Fatalf("rebuilt base = %s, want current main %s (head %s, parent %s)", grandparent, newBase, head, parent)
+	}
+	if !strings.Contains(f.remoteGit("show", head+":backend/go.mod"), "example.com/library v1.1.0") {
+		t.Fatalf("rebuilt head lacks the dependency update: %s", f.remoteGit("show", head+":backend/go.mod"))
+	}
+	// A second scan must not rebuild: head now contains current main.
+	request2, err := PrepareUpdate(t.Context(), &repository.Repo{Path: f.root}, plan, t.TempDir(), []githublib.PullRequest{{
+		Number: 42, Author: policy.Robot, State: "open", BaseRef: "main", BaseSHA: newBase,
+		HeadRef: branch, HeadSHA: head, HeadRepo: "owner/repo", BaseRepo: "owner/repo",
+		Title: "chore(deps): bump example.com/library to v1.1.0", Body: "<!-- depctl-go: " + family + " -->",
+	}}, "owner/repo", raw, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if request2 != nil && request2.Replace != nil {
+		t.Fatalf("second scan rebuilt again: %+v", request2.Replace)
+	}
+}
+
+func gitRefsContain(f *nativeIntegrationFixture, ancestor, descendant string) bool {
+	if ancestor == descendant {
+		return true
+	}
+	return f.remoteGit("merge-base", ancestor, descendant) == ancestor
+}
+
+func shaFromCommitsEndpoint(endpoint string) string {
+	if index := strings.LastIndex(endpoint, "/commits/"); index >= 0 {
+		return strings.TrimPrefix(endpoint[index:], "/commits/")
+	}
+	return ""
+}

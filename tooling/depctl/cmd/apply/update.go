@@ -62,7 +62,7 @@ func newUpdateCommand() *cobra.Command {
 	cmd.Flags().StringVar(&raw.root, "repo", ".", "checkout at the planned revision")
 	cmd.Flags().StringArrayVar(&raw.planFiles, "plan", nil, "UpdatePlan file (repeat in priority order)")
 	cmd.Flags().StringVar(&raw.workDir, "work-dir", "", "existing scratch directory outside the checkout")
-	cmd.Flags().StringVar(&raw.slug, "repository", "", "OWNER/REPO to skip already open robot proposals")
+	cmd.Flags().StringVar(&raw.slug, "repository", "", "OWNER/REPO to skip current robot proposals and rebuild stale ones")
 	return cmd
 }
 

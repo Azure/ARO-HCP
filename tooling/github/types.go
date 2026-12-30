@@ -56,6 +56,7 @@ type PullRequest struct {
 	HeadSHA  string   `json:"headSHA"`
 	HeadRepo string   `json:"headRepo"`
 	BaseRef  string   `json:"baseRef"`
+	BaseSHA  string   `json:"baseSHA"`
 	BaseRepo string   `json:"baseRepo"`
 }
 
