@@ -196,7 +196,9 @@ func TestEmbeddedKnownIssuesClassification(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
 		condition string
+		cluster   string
 		namespace string
+		pod       string
 		startsAt  *time.Time
 		endsAt    *time.Time
 		known     bool
@@ -205,6 +207,7 @@ func TestEmbeddedKnownIssuesClassification(t *testing.T) {
 			name:      "ocm KubePodNotReady resolved within 15m is suppressed",
 			condition: "Resolved",
 			namespace: "ocm-arohcpci01-example-cluster",
+			pod:       "etcd-0",
 			startsAt:  &started,
 			endsAt:    ptrTime(started.Add(15 * time.Minute)),
 			known:     true,
@@ -213,6 +216,7 @@ func TestEmbeddedKnownIssuesClassification(t *testing.T) {
 			name:      "ocm KubePodNotReady resolved over 15m is not suppressed",
 			condition: "Resolved",
 			namespace: "ocm-arohcpci01-example-cluster",
+			pod:       "etcd-0",
 			startsAt:  &started,
 			endsAt:    ptrTime(started.Add(15*time.Minute + time.Second)),
 		},
@@ -220,22 +224,101 @@ func TestEmbeddedKnownIssuesClassification(t *testing.T) {
 			name:      "ocm KubePodNotReady still firing is not suppressed",
 			condition: "Fired",
 			namespace: "ocm-arohcpci01-example-cluster",
+			pod:       "etcd-0",
 			startsAt:  &started,
 		},
 		{
 			name:      "non-ocm namespace is not suppressed by the class entry",
 			condition: "Resolved",
 			namespace: "kube-system",
+			pod:       "etcd-0",
 			startsAt:  &started,
 			endsAt:    ptrTime(started.Add(time.Minute)),
+		},
+		{
+			name:      "svc kube-system AKS addon resolved within 15m is suppressed",
+			condition: "Resolved",
+			cluster:   "ci01-j1234567-svc",
+			namespace: "kube-system",
+			pod:       "ama-metrics-node-abcde",
+			startsAt:  &started,
+			endsAt:    ptrTime(started.Add(15 * time.Minute)),
+			known:     true,
+		},
+		{
+			name:      "svc aks-istio-system addon resolved within 15m is suppressed",
+			condition: "Resolved",
+			cluster:   "ci01-j1234567-svc",
+			namespace: "aks-istio-system",
+			pod:       "azure-service-mesh-istio-cni-addon-node-ffckj",
+			startsAt:  &started,
+			endsAt:    ptrTime(started.Add(7 * time.Minute)),
+			known:     true,
+		},
+		{
+			name:      "svc kube-system AKS addon resolved over 15m is not suppressed",
+			condition: "Resolved",
+			cluster:   "ci01-j1234567-svc",
+			namespace: "kube-system",
+			pod:       "aks-secrets-store-csi-driver-75gdt",
+			startsAt:  &started,
+			endsAt:    ptrTime(started.Add(15*time.Minute + time.Second)),
+		},
+		{
+			name:      "svc kube-system AKS addon still firing is not suppressed",
+			condition: "Fired",
+			cluster:   "ci01-j1234567-svc",
+			namespace: "kube-system",
+			pod:       "eraser-aks-system-12344369-vmss000000-wpg4d",
+			startsAt:  &started,
+		},
+		{
+			name:      "mgmt kube-system is not suppressed by the svc-scoped entry",
+			condition: "Resolved",
+			cluster:   "ci01-j1234567-mgmt-1",
+			namespace: "kube-system",
+			pod:       "ama-metrics-node-abcde",
+			startsAt:  &started,
+			endsAt:    ptrTime(started.Add(time.Minute)),
+		},
+		{
+			name:      "svc sessiongate resolved within 10m is suppressed",
+			condition: "Resolved",
+			cluster:   "ci01-j1234567-svc",
+			namespace: "sessiongate",
+			pod:       "sessiongate-554f656dd8-lx8tf",
+			startsAt:  &started,
+			endsAt:    ptrTime(started.Add(10 * time.Minute)),
+			known:     true,
+		},
+		{
+			name:      "svc sessiongate resolved over 10m is not suppressed",
+			condition: "Resolved",
+			cluster:   "ci01-j1234567-svc",
+			namespace: "sessiongate",
+			pod:       "sessiongate-554f656dd8-lx8tf",
+			startsAt:  &started,
+			endsAt:    ptrTime(started.Add(10*time.Minute + time.Second)),
+		},
+		{
+			name:      "svc sessiongate still firing is not suppressed",
+			condition: "Fired",
+			cluster:   "ci01-j1234567-svc",
+			namespace: "sessiongate",
+			pod:       "sessiongate-554f656dd8-lx8tf",
+			startsAt:  &started,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			labels := map[string]string{"namespace": tt.namespace, "pod": tt.pod}
+			if tt.cluster != "" {
+				labels["cluster"] = tt.cluster
+			}
 			alerts := []alert{{Alert: alertData{
 				Name:      "KubePodNotReady",
 				Condition: tt.condition,
-				Labels:    map[string]string{"namespace": tt.namespace, "pod": "etcd-0"},
+				Labels:    labels,
 				StartsAt:  tt.startsAt,
 				EndsAt:    tt.endsAt,
 			}}}
