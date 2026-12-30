@@ -17,6 +17,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -198,12 +199,19 @@ func (c *DataplaneController) registerSession(session *sessiongatev1alpha1.Sessi
 		return fmt.Errorf("certificate doesn't exist yet")
 	}
 
+	backendURL, err := url.Parse(session.Status.BackendKASURL)
+	if err != nil || backendURL.Scheme != "https" || backendURL.Hostname() == "" {
+		return fmt.Errorf("invalid backend KAS URL: expected an https URL with a hostname")
+	}
+
 	restConfig := &rest.Config{
 		Host: session.Status.BackendKASURL,
 		TLSClientConfig: rest.TLSClientConfig{
-			Insecure: true,
-			CertData: certificate,
-			KeyData:  privateKeyBytes,
+			Insecure:   false,
+			ServerName: backendURL.Hostname(),
+			CAData:     credentialSecret.GetCABundle(),
+			CertData:   certificate,
+			KeyData:    privateKeyBytes,
 		},
 	}
 

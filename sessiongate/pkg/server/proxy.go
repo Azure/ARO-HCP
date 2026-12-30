@@ -76,6 +76,9 @@ func newKASProxyHandler(
 	owner sessiongatev1alpha1.Principal,
 	stripPathPrefix string,
 ) (*kasProxySession, error) {
+	if restCfg == nil || restCfg.TLSClientConfig.Insecure {
+		return nil, fmt.Errorf("KAS proxy requires TLS certificate verification")
+	}
 	backendBase, err := url.Parse(restCfg.Host)
 	if err != nil {
 		return nil, err

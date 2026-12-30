@@ -32,11 +32,13 @@ const (
 	// Secret data keys
 	secretKeyPrivateKey  = "privateKey"
 	secretKeyCertificate = "certificate"
+	secretKeyCABundle    = "caBundle"
 )
 
 type CredentialSecret struct {
 	privateKey  []byte
 	certificate []byte
+	caBundle    []byte
 }
 
 func credentialSecretNameForSession(session *sessiongatev1alpha1.Session) string {
@@ -51,12 +53,14 @@ func NewCredentialSecret(secret *corev1.Secret) *CredentialSecret {
 		return &CredentialSecret{
 			privateKey:  nil,
 			certificate: nil,
+			caBundle:    nil,
 		}
 	}
 	data := secret.Data
 	return &CredentialSecret{
 		privateKey:  data[secretKeyPrivateKey],
 		certificate: data[secretKeyCertificate],
+		caBundle:    data[secretKeyCABundle],
 	}
 }
 
@@ -79,6 +83,10 @@ func (c *CredentialSecret) GetPrivateKey() (*rsa.PrivateKey, bool) {
 	return privateKey, true
 }
 
+func (c *CredentialSecret) GetCABundle() []byte {
+	return c.caBundle
+}
+
 func (c *CredentialSecret) GetCertificate() ([]byte, bool) {
 	if len(c.certificate) == 0 {
 		return nil, false
@@ -98,6 +106,7 @@ func (c *CredentialSecret) applyConfiguration(session *sessiongatev1alpha1.Sessi
 	data := map[string][]byte{
 		secretKeyPrivateKey:  privateKey,
 		secretKeyCertificate: certificate,
+		secretKeyCABundle:    c.caBundle,
 	}
 	return corev1apply.Secret(credentialSecretNameForSession(session), session.Namespace).
 		WithLabels(map[string]string{
