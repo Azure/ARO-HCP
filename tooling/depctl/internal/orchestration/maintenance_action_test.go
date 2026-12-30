@@ -155,6 +155,30 @@ func TestMaintenanceReadAndMutationFailuresAreNeverRetried(t *testing.T) {
 	}
 }
 
+// TestMaintenanceCancelPendingIsNoOp covers a trusted cancellation already in
+// flight: every write mode returns success without posting again.
+func TestMaintenanceCancelPendingIsNoOp(t *testing.T) {
+	for _, mode := range []string{"release-hold", "release-regenerated", "recover-retry"} {
+		for _, variant := range []string{"green CI", "spent retry"} {
+			t.Run(mode+"/"+variant, func(t *testing.T) {
+				s := heldMaintenanceSnapshot()
+				s.Comments = append(s.Comments, forge.Comment{ID: 2, Author: policy.Robot, Body: "/hold cancel", CreatedAt: maintenanceTime, UpdatedAt: maintenanceTime})
+				if variant == "spent retry" {
+					s.Statuses[0].State = "failure"
+					s.Statuses[0].TargetURL = "https://prow.ci.openshift.org/view/gs/test/failure"
+					s.Comments = append(s.Comments, forge.Comment{ID: 3, Author: policy.Robot, Body: "<!-- " + policy.RecoveryMarker + maintenanceHead + " -->", CreatedAt: maintenanceTime, UpdatedAt: maintenanceTime})
+				}
+				remote := &actionForge{Fake: forge.NewFake(), snapshots: []forge.Snapshot{s}, receipt: 9}
+				action := MaintenanceAction{Mode: mode, Repository: "Azure/ARO-HCP", Number: 1, Head: maintenanceHead, Kind: "upgrade", Evidence: "transient infrastructure failure"}
+				_, id, err := New(Deps{Forge: remote}).ExecuteMaintenance(t.Context(), action, remote)
+				if err != nil || id != 0 || remote.writes != 0 {
+					t.Fatalf("err=%v id=%d writes=%d", err, id, remote.writes)
+				}
+			})
+		}
+	}
+}
+
 // TestDirectDependencyRecovery exercises the privileged path without a legacy dependency label.
 func TestDirectDependencyRecovery(t *testing.T) {
 	const failure = "https://prow.ci.openshift.org/view/gs/test/failure"
@@ -189,8 +213,8 @@ func TestDirectDependencyRecovery(t *testing.T) {
 				change func(*forge.Snapshot)
 			}{
 				{"eligible", nil},
-			{"cancellation pending", func(p *forge.Snapshot) { *p = s }},
-			{"new unheld commit", func(p *forge.Snapshot) { *p = unheld; p.Comments = s.Comments }},
+				{"cancellation pending", func(p *forge.Snapshot) { *p = s }},
+				{"new unheld commit", func(p *forge.Snapshot) { *p = unheld; p.Comments = s.Comments }},
 				{"green", func(p *forge.Snapshot) {
 					p.Statuses = append(p.Statuses[:0:0], p.Statuses...)
 					p.Statuses[0].State = "success"

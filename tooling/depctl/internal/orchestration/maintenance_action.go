@@ -91,12 +91,12 @@ func (e *Engine) ExecuteMaintenance(ctx context.Context, action MaintenanceActio
 			}
 			return decision, 0, nil
 		}
-		if action.Mode == "release-hold" && (!decision.Held || decision.ReleaseStatus == policy.ReleaseCancelPend) {
-			// Nothing to do: hold cleared or cancellation in flight.
+		if decision.ReleaseStatus == policy.ReleaseCancelPend {
+			// A trusted cancellation is pending; nothing to post until the label catches up.
 			return decision, 0, nil
 		}
-		if action.Mode != "release-hold" && !decision.Held && decision.ReleaseStatus == policy.ReleaseCancelPend {
-			// Cancellation in flight.
+		if action.Mode == "release-hold" && !decision.Held {
+			// Hold already cleared.
 			return decision, 0, nil
 		}
 		switch action.Mode {
