@@ -305,10 +305,10 @@ model ApiProfile {
   @visibility(Lifecycle.Read, Lifecycle.Create)
   visibility?: Visibility = Visibility.Public;
 
-  /** The list of authorized IPv4 CIDR blocks allowed to access the API server. Maximum 500 entries. */
+  /** The list of authorized IPv4 CIDR blocks allowed to access the API server. Maximum 491 entries. */
   @clientName("authorizedCIDRs")
   @visibility(Lifecycle.Read, Lifecycle.Create, Lifecycle.Update)
-  @maxItems(500)
+  @maxItems(491)
   authorizedCidrs?: string[];
 }
 
