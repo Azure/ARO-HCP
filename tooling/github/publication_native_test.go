@@ -16,7 +16,7 @@ import (
 
 // TestNativePublicationPreviousMarker authorizes an exact prior identity only until the write boundary.
 func TestNativePublicationPreviousMarker(t *testing.T) {
-	for _, mode := range []string{"update sources", "foreign author", "wrong previous marker", "stale readback", "ambiguous write", "changed head"} {
+	for _, mode := range []string{"update sources", "foreign author", "wrong previous marker", "stale readback", "ambiguous write", "changed head", "stale individual read"} {
 		t.Run(mode, func(t *testing.T) {
 			const previous = `<!-- native-dependabot-maintenance:{"group":"group","sources":[1]} -->`
 			const next = `<!-- native-dependabot-maintenance:{"group":"group","sources":[1,2]} -->`
@@ -27,6 +27,12 @@ func TestNativePublicationPreviousMarker(t *testing.T) {
 			}
 			if mode == "changed head" {
 				pull.Head.SHA = gh.Ptr(strings.Repeat("c", 40))
+			}
+			// stale individual read: the list serves the pushed head, but the
+			// first single-PR read still reports the previous head.
+			staleReads := 0
+			if mode == "stale individual read" {
+				staleReads = 1
 			}
 			request := testPublicationRequest()
 			request.ExpectedNumber = 7
@@ -66,6 +72,14 @@ func TestNativePublicationPreviousMarker(t *testing.T) {
 					}
 					respond(t, w, pull)
 				case r.URL.Path == "/repos/owner/repo/pulls/7":
+					if staleReads > 0 {
+						staleReads--
+						stalePull := testPull()
+						stalePull.Body = pull.Body
+						stalePull.Head.SHA = gh.Ptr(strings.Repeat("b", 40))
+						respond(t, w, stalePull)
+						return
+					}
 					respond(t, w, pull)
 				case r.URL.Path == "/repos/owner/repo/pulls/7/files":
 					respond(t, w, []*gh.CommitFile{{Filename: gh.Ptr("expected")}})
@@ -76,7 +90,7 @@ func TestNativePublicationPreviousMarker(t *testing.T) {
 			})
 			receipt, err := client.Publish(context.Background(), request)
 			switch mode {
-			case "update sources":
+			case "update sources", "stale individual read":
 				if err != nil || receipt.Number != 7 || receipt.Outcome != "observed" || pull.GetBody() != request.Body {
 					t.Fatalf("receipt=%+v err=%v body=%q", receipt, err, pull.GetBody())
 				}

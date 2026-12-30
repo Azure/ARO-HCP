@@ -23,6 +23,8 @@ type PublicationGit struct {
 	BaseRef string // Defaults to main.
 	// AllowFileTransport is a test-only escape hatch for CI pods that do not ship git-daemon; scope it narrowly, never for production.
 	AllowFileTransport bool
+	// AllowBaseAdvance accepts a remote base tip that contains the prepared base, so an unrelated merge does not block the write.
+	AllowBaseAdvance bool
 }
 
 // Run preserves NativeGit's config, hook, filter and environment safeguards; only the fixed compiled helper sees inherited GH_TOKEN.
@@ -56,9 +58,36 @@ func (g PublicationGit) Fetch(ctx context.Context, ref string) error {
 	return nil
 }
 
-// Replace force-updates a stale proposal branch only when the remote base and
-// branch still match the caller's exact expectations. It never fast-forwards
-// an unrelated branch or overwrites a concurrent writer.
+// baseMatches accepts the exact prepared base or, when base advancement is
+// allowed, any remote tip that contains it.
+func (g PublicationGit) baseMatches(ctx context.Context, base, tip string) bool {
+	if tip == base {
+		return true
+	}
+	if !g.AllowBaseAdvance {
+		return false
+	}
+	contains, err := g.contains(ctx, base, tip)
+	return err == nil && contains
+}
+
+// contains reports whether commit is an ancestor of tip using the private object database.
+func (g PublicationGit) contains(ctx context.Context, commit, tip string) (bool, error) {
+	if commit == tip {
+		return true, nil
+	}
+	baseRef := g.BaseRef
+	if baseRef == "" {
+		baseRef = "main"
+	}
+	if err := g.Fetch(ctx, baseRef); err != nil {
+		return false, fmt.Errorf("fetch remote base %s for ancestry: %w", baseRef, err)
+	}
+	ancestor, err := g.Run(ctx, nil, "merge-base", commit, tip)
+	return err == nil && ancestor == commit, nil
+}
+
+// Replace force-updates a stale proposal branch only when the remote base contains the candidate base.
 func (g PublicationGit) Replace(ctx context.Context, base, branch, expectedHead, head string) error {
 	baseRef := g.BaseRef
 	if baseRef == "" {
@@ -68,7 +97,7 @@ func (g PublicationGit) Replace(ctx context.Context, base, branch, expectedHead,
 	if err != nil {
 		return fmt.Errorf("read remote base %s before replacement: %w", baseRef, err)
 	}
-	if tip != base {
+	if tip != base && !g.baseMatches(ctx, base, tip) {
 		return ErrPublicationBaseMoved
 	}
 	current, err := g.RemoteHead(ctx, branch)
@@ -105,7 +134,7 @@ func (g PublicationGit) Push(ctx context.Context, base, branch, old, head string
 		}
 		return fmt.Errorf("remote base %s is missing before publication", baseRef)
 	}
-	if tip != base {
+	if tip != base && !g.baseMatches(ctx, base, tip) {
 		return ErrPublicationBaseMoved
 	}
 	current, err := g.RemoteHead(ctx, branch)
