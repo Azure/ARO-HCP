@@ -209,7 +209,12 @@ func TestPublicationGitReplace(t *testing.T) {
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}
-	daemon := exec.Command("git", "daemon", "--reuseaddr", "--export-all", "--enable=receive-pack", "--listen=127.0.0.1", fmt.Sprintf("--port=%d", port), "--base-path="+filepath.Dir(root))
+	daemonArgs := []string{"daemon", "--reuseaddr", "--export-all", "--enable=receive-pack", "--listen=127.0.0.1", fmt.Sprintf("--port=%d", port), "--base-path=" + filepath.Dir(root)}
+	// As root, git daemon drops privileges to nobody, which cannot reach the test's 0700 temp dirs. Serve as the current user instead.
+	if os.Geteuid() == 0 {
+		daemonArgs = append(daemonArgs, "--user=root")
+	}
+	daemon := exec.Command("git", daemonArgs...)
 	if err := daemon.Start(); err != nil {
 		t.Fatal(err)
 	}
