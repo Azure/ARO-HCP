@@ -18,34 +18,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
-	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 )
-
-// syncBuffer captures child process output concurrently with the probe loop.
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
 
 func TestNativeGitPrivateIndexDisablesExecutableConfiguration(t *testing.T) {
 	root := t.TempDir()
@@ -218,48 +195,11 @@ func TestPublicationGitReplace(t *testing.T) {
 	requestGit(t, work, "commit", "-m", "replacement")
 	newHead := requestGit(t, work, "rev-parse", "HEAD")
 
-	// Serve the bare repository over git:// so PublicationGit's protocol
-	// restrictions (file:// disabled) apply exactly as they do in production.
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
-	}
-	// Log the daemon's own output: CI failures must not be a blind
-	// "connection refused" with the reason discarded.
-	var daemonOut syncBuffer
-	daemonArgs := []string{"daemon", "--verbose", "--reuseaddr", "--export-all", "--enable=receive-pack", "--listen=127.0.0.1", fmt.Sprintf("--port=%d", port), "--base-path=" + filepath.Dir(root)}
-	daemon := exec.Command("git", daemonArgs...)
-	daemon.Stdout = &daemonOut
-	daemon.Stderr = &daemonOut
-	if err := daemon.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = daemon.Process.Kill()
-		_, _ = daemon.Process.Wait()
-	})
-	remote := fmt.Sprintf("git://127.0.0.1:%d/%s", port, filepath.Base(root))
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		probe, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), time.Second)
-		if err == nil {
-			_ = probe.Close()
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("git daemon did not start: %v\n%s", err, daemonOut.String())
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-
-	// The replacement commit was created in the linked worktree, which shares
-	// the bare repository's object database.
+	// Use the file transport: CI pods do not ship git-daemon, and production
+	// fetches from GitHub over HTTPS, so we widen the protocol only here.
+	remote := "file://" + root
 	repo := &Repo{Path: work}
-	git := PublicationGit{Repo: repo, Remote: remote}
+	git := PublicationGit{Repo: repo, Remote: remote, AllowFileTransport: true}
 	if err := git.Replace(t.Context(), newBase, "depctl-go-stale", oldHead, newHead); err != nil {
 		t.Fatalf("Replace() = %v", err)
 	}

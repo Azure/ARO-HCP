@@ -21,11 +21,17 @@ type PublicationGit struct {
 	Repo    *Repo
 	Remote  string
 	BaseRef string // Defaults to main.
+	// AllowFileTransport is a test-only escape hatch for CI pods that do not ship git-daemon; scope it narrowly, never for production.
+	AllowFileTransport bool
 }
 
 // Run preserves NativeGit's config, hook, filter and environment safeguards; only the fixed compiled helper sees inherited GH_TOKEN.
 func (g PublicationGit) Run(ctx context.Context, input []byte, args ...string) (string, error) {
-	fixed := []string{"-c", "credential.https://github.com.helper=!gh auth git-credential", "-c", "protocol.ext.allow=never", "-c", "protocol.file.allow=never", "-c", "fetch.fsckObjects=true", "-c", "transfer.fsckObjects=true"}
+	transport := "never"
+	if g.AllowFileTransport {
+		transport = "always"
+	}
+	fixed := []string{"-c", "credential.https://github.com.helper=!gh auth git-credential", "-c", "protocol.ext.allow=never", "-c", "protocol.file.allow=" + transport, "-c", "fetch.fsckObjects=true", "-c", "transfer.fsckObjects=true"}
 	output, err := g.Repo.NativeGit(ctx, input, "", append(fixed, args...)...)
 	if err != nil {
 		return "", err
