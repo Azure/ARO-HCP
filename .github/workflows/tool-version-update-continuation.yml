@@ -5,6 +5,29 @@ on:
     branches: [main]
 permissions: {}
 jobs:
+  continue-security-remediation:
+    if: |-
+      github.event.action == 'closed' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == 'aro-hcp-robot[bot]' &&
+      contains(github.event.pull_request.labels.*.name, 'agentic-dependabot') &&
+      contains(github.event.pull_request.body, 'gh-aw-workflow-id: dependabot-remediation')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+    - name: Continue remediation on main after a security merge
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        gh api --method POST "repos/$REPO/actions/workflows/dependabot-remediation.lock.yml/dispatches" -f ref=main
+        gh api --method POST "repos/$REPO/actions/workflows/dependency-maintenance.lock.yml/dispatches" -f ref=main
   continue-tool-updates:
     if: |-
       github.event.action == 'closed' &&
