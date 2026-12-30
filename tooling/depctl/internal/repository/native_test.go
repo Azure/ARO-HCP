@@ -24,9 +24,28 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+// syncBuffer captures child process output concurrently with the probe loop.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 func TestNativeGitPrivateIndexDisablesExecutableConfiguration(t *testing.T) {
 	root := t.TempDir()
@@ -209,12 +228,13 @@ func TestPublicationGitReplace(t *testing.T) {
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}
-	daemonArgs := []string{"daemon", "--reuseaddr", "--export-all", "--enable=receive-pack", "--listen=127.0.0.1", fmt.Sprintf("--port=%d", port), "--base-path=" + filepath.Dir(root)}
-	// As root, git daemon drops privileges to nobody, which cannot reach the test's 0700 temp dirs. Serve as the current user instead.
-	if os.Geteuid() == 0 {
-		daemonArgs = append(daemonArgs, "--user=root")
-	}
+	// Log the daemon's own output: CI failures must not be a blind
+	// "connection refused" with the reason discarded.
+	var daemonOut syncBuffer
+	daemonArgs := []string{"daemon", "--verbose", "--reuseaddr", "--export-all", "--enable=receive-pack", "--listen=127.0.0.1", fmt.Sprintf("--port=%d", port), "--base-path=" + filepath.Dir(root)}
 	daemon := exec.Command("git", daemonArgs...)
+	daemon.Stdout = &daemonOut
+	daemon.Stderr = &daemonOut
 	if err := daemon.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +251,7 @@ func TestPublicationGitReplace(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("git daemon did not start: %v", err)
+			t.Fatalf("git daemon did not start: %v\n%s", err, daemonOut.String())
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
