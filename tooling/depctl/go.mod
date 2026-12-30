@@ -7,7 +7,7 @@ require (
 	github.com/dusted-go/logging v1.3.0
 	github.com/go-logr/logr v1.4.4
 	github.com/google/go-github/v69 v69.2.0
-	github.com/moby/buildkit v0.27.1
+	github.com/moby/buildkit v0.31.1
 	github.com/spf13/cobra v1.10.2
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/mod v0.44.0
