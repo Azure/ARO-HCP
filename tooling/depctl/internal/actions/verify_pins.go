@@ -137,7 +137,7 @@ func (c *PinComparison) readPinDocument(ctx context.Context, filename string, ki
 	document := pinDocument{data: data}
 	if kind == lockPins {
 		source := strings.TrimSuffix(filename, ".lock.yml") + ".md"
-		document.readSource = func() ([]byte, error) {
+		read := func(source string) ([]byte, error) {
 			entry, err := c.git(ctx, "--literal-pathspecs", "ls-tree", "--full-tree", "--format=%(objectmode) %(objectname)", commit, "--", source)
 			if err != nil {
 				return nil, fmt.Errorf("find committed source %s: %w", source, err)
@@ -151,6 +151,18 @@ func (c *PinComparison) readPinDocument(ctx context.Context, filename string, ki
 				return nil, fmt.Errorf("read committed source %s: %w", source, err)
 			}
 			return content, nil
+		}
+		document.readSource = func() ([]byte, error) { return read(source) }
+		document.readMapped = func() ([]executablePin, error) {
+			settings, err := read(".github/workflows/aw.json")
+			if err != nil || len(settings) == 0 {
+				return nil, err
+			}
+			bootstrap, err := read(".github/workflows/gh-aw-recompile.md")
+			if err != nil {
+				return nil, fmt.Errorf("read bootstrap action versions: %w", err)
+			}
+			return mappedTokenPins(settings, bootstrap)
 		}
 	}
 	return document, nil
@@ -200,6 +212,7 @@ func actionPinFile(filename string) pinFileKind {
 type pinDocument struct {
 	data       []byte
 	readSource func() ([]byte, error)
+	readMapped func() ([]executablePin, error)
 }
 
 type pinIdentity struct {
@@ -295,6 +308,33 @@ func executablePins(kind pinFileKind, documentSource pinDocument) ([]executableP
 	return pins, nil
 }
 
+// Only accept a compiler mapping backed by the same versioned bootstrap SHA.
+func mappedTokenPins(settings, bootstrap []byte) ([]executablePin, error) {
+	var config struct {
+		Pins map[string]string `json:"action_pins"`
+	}
+	if err := json.Unmarshal(settings, &config); err != nil {
+		return nil, fmt.Errorf("decode compiler mappings: %w", err)
+	}
+	pins, err := executablePins(frontmatterPins, pinDocument{data: bootstrap})
+	if err != nil {
+		return nil, fmt.Errorf("parse compiler bootstrap: %w", err)
+	}
+	const prefix = "actions/create-github-app-token@"
+	var mapped []executablePin
+	for from, to := range config.Pins {
+		if !strings.HasPrefix(from, prefix) || !strings.HasPrefix(to, prefix) {
+			continue
+		}
+		for _, pin := range pins {
+			if pin.value == to {
+				mapped = append(mapped, pin)
+			}
+		}
+	}
+	return mapped, nil
+}
+
 // Adds version evidence from an exact manifest match, consulting paired source for SHA-only entries.
 func addGeneratedPinVersions(pins []executablePin, lock pinDocument) error {
 	inventory := generatedPinInventory(lock.data)
@@ -318,6 +358,13 @@ func addGeneratedPinVersions(pins []executablePin, lock pinDocument) error {
 				source, err := executablePins(frontmatterPins, pinDocument{data: data})
 				if err != nil {
 					return fmt.Errorf("parse gh-aw source: %w", err)
+				}
+				if lock.readMapped != nil {
+					mapped, err := lock.readMapped()
+					if err != nil {
+						return fmt.Errorf("resolve mapped pins: %w", err)
+					}
+					source = append(source, mapped...)
 				}
 				sourceVersions = make(map[string]string, len(source))
 				for _, reference := range source {

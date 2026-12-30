@@ -4,6 +4,7 @@
 package maintenance
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -20,6 +21,35 @@ import (
 )
 
 const compilerCache = ".github/aw/actions-lock.json"
+const compilerSettings = ".github/workflows/aw.json"
+
+// Match the bootstrap's immutable action rather than resolving a second release.
+var tokenStep = regexp.MustCompile(`(?m)^\s*uses: (actions/create-github-app-token@[a-f0-9]{40})(?:\s+#.*)?$`)
+var mappedToken = regexp.MustCompile(`("actions/create-github-app-token@[^"\n]+"\s*:\s*")actions/create-github-app-token@[a-f0-9]{40}"`)
+
+// Return only changed settings. Exact version mappings stop applying when the compiler moves on.
+func tokenSettings(ctx context.Context, ref string) ([]byte, error) {
+	settings, err := runPreparationCommand(ctx, nil, "git", "show", ref+":"+compilerSettings)
+	if err != nil {
+		return nil, fmt.Errorf("read compiler settings: %w", err)
+	}
+	if !mappedToken.Match(settings) {
+		return nil, nil
+	}
+	source, err := runPreparationCommand(ctx, nil, "git", "show", ref+":.github/workflows/gh-aw-recompile.md")
+	if err != nil {
+		return nil, fmt.Errorf("read compiler bootstrap: %w", err)
+	}
+	pin := tokenStep.FindSubmatch(source)
+	if pin == nil {
+		return nil, errors.New("missing pinned token step in compiler bootstrap")
+	}
+	updated := mappedToken.ReplaceAll(settings, []byte(`${1}`+string(pin[1])+`"`))
+	if bytes.Equal(settings, updated) {
+		return nil, nil
+	}
+	return updated, nil
+}
 
 var recompileVersion = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
 
@@ -33,6 +63,7 @@ type recompileCandidate struct {
 	base, ref, version, cache, artifact string
 	copilot                             []byte
 	commentOnly                         bool
+	tokenSettings                       []byte
 }
 
 type recompileResult struct {
@@ -82,7 +113,20 @@ func (p recompilePreparation) run(ctx context.Context, repo, base string, target
 		return recompileResult{}, err
 	}
 	candidate := recompileCandidate{base: base, ref: ref, version: version}
+	inputs := ref
+	if target.Existing && current.version == version {
+		merged, err := runPreparationCommand(ctx, nil, "git", "merge-tree", "--write-tree", ref, base)
+		if err != nil {
+			return recompileResult{}, fmt.Errorf("preview compiler proposal merge: %w", err)
+		}
+		inputs = strings.TrimSpace(string(merged))
+	}
+	var settings []byte
 	if current.version == version {
+		settings, err = tokenSettings(ctx, inputs)
+		if err != nil {
+			return recompileResult{}, fmt.Errorf("resolve compiler token mapping: %w", err)
+		}
 		state, err := os.MkdirTemp("", "gh-aw-prepare-")
 		if err != nil {
 			return recompileResult{}, fmt.Errorf("create compiler preparation scratch directory: %w", err)
@@ -94,24 +138,48 @@ func (p recompilePreparation) run(ctx context.Context, repo, base string, target
 			return recompileResult{}, err
 		}
 		candidate.artifact = strings.TrimSpace(string(result))
-		if candidate.artifact == "" && !repairComment {
-			fmt.Fprintf(p.log, "Compiler %s and download-artifact are current; no regeneration or PR mutation. Copilot uses %s@%s with version %s.\n", version, copilotSetupAction, current.sha, version)
+		if candidate.artifact == "" && settings == nil && !repairComment {
+			fmt.Fprintf(p.log, "Compiler %s and action pins are current; no regeneration or PR mutation. Copilot uses %s@%s with version %s.\n", version, copilotSetupAction, current.sha, version)
 			return recompileResult{}, nil
 		}
-		candidate.commentOnly = candidate.artifact == ""
+		candidate.commentOnly = candidate.artifact == "" && settings == nil
+		candidate.tokenSettings = settings
+		if candidate.artifact == "" && settings != nil {
+			candidate.cache = ""
+		}
 	}
 	regenerate := current.version != version
 	if err := p.checkout(ctx, repo, base, ref, target, regenerate); err != nil {
 		return recompileResult{}, err
 	}
-	if candidate.artifact == "" {
+	if regenerate {
+		// A conflicting upgrade restores main in the index, not HEAD.
+		tree, err := runPreparationCommand(ctx, nil, "git", "write-tree")
+		if err != nil {
+			return recompileResult{}, fmt.Errorf("read upgrade inputs: %w", err)
+		}
+		inputs = strings.TrimSpace(string(tree))
+		settings, err = tokenSettings(ctx, inputs)
+		if err != nil {
+			return recompileResult{}, fmt.Errorf("resolve upgrade token mapping: %w", err)
+		}
+	}
+	if candidate.artifact == "" && candidate.tokenSettings == nil {
 		candidate.copilot, err = runPreparationCommand(ctx, nil, "git", "show", ":"+copilotSetupWorkflow)
 		if err != nil {
 			return recompileResult{}, fmt.Errorf("read Copilot setup before compilation: %w", err)
 		}
 	}
+	if settings != nil {
+		if err := p.step(ctx, nil, "git", "diff", "--quiet", inputs, "--", compilerSettings); err != nil {
+			return recompileResult{}, fmt.Errorf("compiler settings changed during merge: %w", err)
+		}
+		if err := os.WriteFile(compilerSettings, settings, 0o644); err != nil {
+			return recompileResult{}, fmt.Errorf("write compiler settings: %w", err)
+		}
+	}
 	if !candidate.commentOnly {
-		if err := p.compile(ctx, ref, candidate.cache); err != nil {
+		if err := p.compile(ctx, ref, candidate.cache, regenerate); err != nil {
 			return recompileResult{}, err
 		}
 	}
@@ -178,8 +246,8 @@ func (p recompilePreparation) checkout(ctx context.Context, repo, base, ref stri
 }
 
 // Runs the pinned compiler for either a compiler release or an artifact-only refresh.
-func (p recompilePreparation) compile(ctx context.Context, ref, cache string) error {
-	if cache == "" {
+func (p recompilePreparation) compile(ctx context.Context, ref, cache string, upgrade bool) error {
+	if upgrade {
 		if err := p.step(ctx, nil, "gh", "aw", "upgrade", "--yes"); err != nil {
 			return err
 		}
@@ -187,6 +255,9 @@ func (p recompilePreparation) compile(ctx context.Context, ref, cache string) er
 			return err
 		}
 		return p.step(ctx, nil, "gh", "aw", "compile", "--strict")
+	}
+	if cache == "" {
+		return p.step(ctx, p.readTokenEnv(), "gh", "aw", "compile", "--strict")
 	}
 	if _, err := runPreparationCommand(ctx, nil, "git", "diff", "--quiet", ref, "--", compilerCache); err != nil {
 		return fmt.Errorf("compiler cache changed on the base; refusing to overwrite it: %w", err)
@@ -203,8 +274,19 @@ func (p recompilePreparation) compile(ctx context.Context, ref, cache string) er
 
 // Stages and checks the exact proposal content before handing it to publication.
 func (p recompilePreparation) verifyCandidate(ctx context.Context, candidate recompileCandidate, target orchestration.RecompileTarget) (bool, error) {
+	// Preserve the compiler's exact output before the repository formatter runs.
+	if candidate.tokenSettings != nil {
+		if err := p.step(ctx, nil, "git", "add", "--", ".github/workflows/*.lock.yml"); err != nil {
+			return false, fmt.Errorf("stage compiled workflows: %w", err)
+		}
+	}
 	if err := p.step(ctx, nil, "make", "yamlfmt"); err != nil {
 		return false, err
+	}
+	if candidate.tokenSettings != nil {
+		if err := p.step(ctx, nil, "git", "diff", "--quiet", "--", ".github/workflows/*.lock.yml"); err != nil {
+			return false, fmt.Errorf("formatter changed compiler output: %w", err)
+		}
 	}
 	if err := p.step(ctx, nil, "git", "add", "-A"); err != nil {
 		return false, err
@@ -229,7 +311,16 @@ func (p recompilePreparation) verifyCandidate(ctx context.Context, candidate rec
 			return false, fmt.Errorf("artifact refresh changed %s relative to the selected revision: %w", copilotSetupWorkflow, err)
 		}
 	}
-	if candidate.artifact == "" {
+	if candidate.tokenSettings != nil {
+		actual, err := runPreparationCommand(ctx, nil, "git", "show", ":"+compilerSettings)
+		if err != nil {
+			return false, fmt.Errorf("read staged compiler settings: %w", err)
+		}
+		if !bytes.Equal(actual, candidate.tokenSettings) {
+			return false, errors.New("staged token mapping differs from prepared settings")
+		}
+	}
+	if candidate.artifact == "" && candidate.tokenSettings == nil {
 		copilot, err := rewriteCopilotSetup(candidate.copilot, pin)
 		if err != nil {
 			return false, fmt.Errorf("update %s to %s: %w", copilotSetupWorkflow, pin.version, err)
@@ -262,8 +353,14 @@ func (p recompilePreparation) verifyCandidate(ctx context.Context, candidate rec
 		if candidate.commentOnly && path != copilotSetupWorkflow {
 			return false, fmt.Errorf("comment repair changed an unrelated file: %s", path)
 		}
-		if candidate.artifact != "" && path != compilerCache && (!strings.HasPrefix(path, ".github/workflows/") || !strings.HasSuffix(path, ".lock.yml")) {
-			return false, fmt.Errorf("artifact refresh changed an unrelated file: %s", path)
+		if candidate.artifact != "" || candidate.tokenSettings != nil {
+			switch {
+			case candidate.artifact != "" && path == compilerCache:
+			case candidate.tokenSettings != nil && path == compilerSettings:
+			case strings.HasPrefix(path, ".github/workflows/") && strings.HasSuffix(path, ".lock.yml"):
+			default:
+				return false, fmt.Errorf("action refresh changed an unrelated file: %s", path)
+			}
 		}
 	}
 	if candidate.artifact != "" {

@@ -57,6 +57,9 @@ func TestMain(m *testing.M) {
 }
 
 func compilerFixtureDepctl(args []string) error {
+	if len(args) >= 2 && args[0] == "maintenance" && args[1] == "verify-upgrade" {
+		return nil
+	}
 	if len(args) != 6 || !slices.Equal(args[:2], []string{"actions", "compiler-artifact"}) {
 		return fmt.Errorf("unexpected fixture command %v", args)
 	}
@@ -114,6 +117,10 @@ func compilerFixtureGH(args []string) int {
 				fmt.Fprintf(os.Stderr, "advance fixture remote: %v: %s\n", err, out)
 				return 1
 			}
+		}
+		if err := compileFixtureTokens(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
 		}
 		artifact := compilerFixtureArtifactOld
 		if os.Getenv("DEPCTL_FIXTURE_ARTIFACT") != "" {
@@ -206,6 +213,7 @@ func compilerFixtureRepoInit(t *testing.T, version string) string {
 	compilerFixtureWrite(t, compilerCache, compilerFixtureCache(version, setup, compilerFixtureArtifactOld))
 	compilerFixtureWrite(t, copilotSetupWorkflow, compilerFixtureCopilot(version, setup))
 	compilerFixtureWrite(t, compilerFixtureAgent, "https://"+promptRoot+"refs/heads/main/.github/aw/example.md\n")
+	compilerFixtureWrite(t, compilerSettings, "{}\n")
 	compilerFixtureWrite(t, "Makefile", "yamlfmt verify-yamlfmt:\n\t@true\n")
 	compilerFixtureWrite(t, "config/Makefile", "detect-change:\n\t@true\n")
 	compilerFixtureGit(t, "add", ".")
@@ -299,6 +307,100 @@ func TestRecompilePreparationCommitsOnlyUpgrade(t *testing.T) {
 			log.Reset()
 			if result, err := p.run(t.Context(), compilerFixtureRepo, head, orchestration.RecompileTarget{Branch: "unused"}, version); err != nil || result.ready {
 				t.Fatalf("second run emitted another candidate: result=%+v, err=%v\n%s", result, err, &log)
+			}
+		})
+	}
+}
+
+// Generate the injected steps from the fixture compiler's actual mapping.
+func compileFixtureTokens() error {
+	data, err := os.ReadFile(compilerSettings)
+	if err != nil {
+		return fmt.Errorf("read settings: %w", err)
+	}
+	var config struct {
+		Pins map[string]string `json:"action_pins"`
+	}
+	if err := json.Unmarshal(data, &config); err != nil {
+		return fmt.Errorf("decode settings: %w", err)
+	}
+	pin := config.Pins["actions/create-github-app-token@v3.4.0"]
+	if pin == "" {
+		return nil
+	}
+	for _, name := range []string{"dependabot-remediation", "tool-version-updates"} {
+		if err := os.WriteFile(".github/workflows/"+name+".lock.yml", []byte(compilerFixtureMetadata("v1.4.8")+"jobs:\n  issue:\n    steps:\n      - uses: "+pin+"\n"), 0644); err != nil {
+			return fmt.Errorf("compile %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// TestRecompileTokenMapping follows a source bump once without a compiler release.
+func TestRecompileTokenMapping(t *testing.T) {
+	for _, version := range []string{"v1.4.7", "v1.4.8"} {
+		t.Run(version, func(t *testing.T) { testTokenMapping(t, version) })
+	}
+}
+
+// Exercise both a compiler upgrade and a same-version refresh after main advances.
+func testTokenMapping(t *testing.T, version string) {
+	t.Helper()
+	binary := compilerFixtureCLI(t)
+	compilerFixtureRepoInit(t, version)
+	const action = "actions/create-github-app-token@"
+	settings := `{"other":true,"action_pins":{"` + action + `v3.4.0":"` + action + compilerFixtureSetupOld + `"}}`
+	compilerFixtureWrite(t, compilerSettings, settings)
+	compilerFixtureWrite(t, ".github/workflows/gh-aw-recompile.md", "    uses: "+action+compilerFixtureSetupOld+" # v3.4.0\n")
+	compilerFixtureGit(t, "add", ".")
+	compilerFixtureGit(t, "commit", "-qm", "Old token pin")
+	old := compilerFixtureGit(t, "rev-parse", "HEAD")
+	remote := filepath.Join(t.TempDir(), "origin.git")
+	compilerFixtureGit(t, "init", "--bare", "--quiet", remote)
+	compilerFixtureGit(t, "remote", "add", "origin", remote)
+	compilerFixtureGit(t, "push", "--quiet", "origin", "HEAD:refs/heads/refresh")
+	compilerFixtureWrite(t, ".github/workflows/gh-aw-recompile.md", "    uses: "+action+compilerFixtureSetupNew+" # v3.5.0\n")
+	compilerFixtureGit(t, "add", ".")
+	compilerFixtureGit(t, "commit", "-qm", "Update token source")
+	p := recompilePreparation{binary: binary, log: io.Discard}
+	for _, branch := range []string{"refresh", "repeat"} {
+		target := orchestration.RecompileTarget{Branch: branch}
+		if branch == "refresh" {
+			target.Existing = true
+			target.Head = old
+			target.Number = 42
+		}
+		result, err := p.run(t.Context(), compilerFixtureRepo, "HEAD", target, "v1.4.8")
+		if err != nil || result.ready != (branch == "refresh") {
+			t.Fatalf("%s: %+v, %v", branch, result, err)
+		}
+		if got := compilerFixtureGit(t, "show", "HEAD:"+compilerSettings); got != strings.Replace(settings, compilerFixtureSetupOld, compilerFixtureSetupNew, 1) {
+			t.Fatalf("unexpected token settings: %s", got)
+		}
+		for _, name := range []string{"dependabot-remediation", "tool-version-updates"} {
+			if got := compilerFixtureGit(t, "show", "HEAD:.github/workflows/"+name+".lock.yml"); !strings.Contains(got, "- uses: "+action+compilerFixtureSetupNew) {
+				t.Fatalf("stale token in %s: %s", name, got)
+			}
+		}
+	}
+}
+
+// TestTokenRefreshScope rejects unrelated edits before committing the refresh.
+func TestTokenRefreshScope(t *testing.T) {
+	for name, want := range map[string]string{
+		"other.yml":        "action refresh changed an unrelated file: .github/workflows/other.yml",
+		"fixture.lock.yml": "formatter changed compiler output",
+		"aw.json":          "staged token mapping differs from prepared settings",
+	} {
+		t.Run(name, func(t *testing.T) {
+			compilerFixtureRepoInit(t, "v1.4.8")
+			compilerFixtureWrite(t, "Makefile", "yamlfmt:\n\t@echo drift >> .github/workflows/"+name+"\n")
+			compilerFixtureGit(t, "commit", "-qam", "Formatter fixture")
+			head := compilerFixtureGit(t, "rev-parse", "HEAD")
+			p := recompilePreparation{log: io.Discard}
+			_, err := p.verifyCandidate(t.Context(), recompileCandidate{base: head, ref: head, version: "v1.4.8", tokenSettings: []byte("{}\n")}, orchestration.RecompileTarget{})
+			if err == nil || !strings.Contains(err.Error(), want) || compilerFixtureGit(t, "rev-parse", "HEAD") != head {
+				t.Fatalf("unexpected token refresh: %v", err)
 			}
 		})
 	}
