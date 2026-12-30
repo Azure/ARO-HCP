@@ -180,7 +180,7 @@ clouds:
           image:
             registry: "arohcpsvcdev.azurecr.io"
             repository: "tenant-quota-collector"
-            digest: sha256:a5923b30e9d3a130af34350da0e460e0b5837ee578622b565858bb8de9bcf28a # 8285b05363230863986b47bea71d1dfc49ec144e (2026-12-28 13:18)
+            digest: sha256:61ff40e3f1b6c1919acb497ea7069c295e691f2e3e523ed7b4d47828fdc7ed54 # d8329a6ac3c160f689977f8a324a231aeea22734 (2026-12-29 17:54)
           ciJobOutcomes:
             # Records the outcome of each CI job run so the alerts and logs in
             # the dev Kusto can be attributed to the run that produced them.
