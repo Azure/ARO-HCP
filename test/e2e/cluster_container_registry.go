@@ -82,11 +82,8 @@ func createACRPullMI(
 	resourceGroupName string,
 	miName string,
 	location *string,
-	timeout time.Duration,
 ) (string, error) {
-	callCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	resp, err := msiClient.CreateOrUpdate(callCtx, resourceGroupName, miName, armmsi.Identity{
+	resp, err := msiClient.CreateOrUpdate(ctx, resourceGroupName, miName, armmsi.Identity{
 		Location: location,
 	}, nil)
 	if err != nil {
@@ -556,9 +553,9 @@ var _ = Describe("Customer", func() {
 			Expect(err).NotTo(HaveOccurred(), "failed to create MSI client")
 
 			By("creating the day 1 and day 2 ACR pull managed identities")
-			day1MIResourceID, err := createACRPullMI(ctx, msiClient, *resourceGroup.Name, day1MIName, resourceGroup.Location, miLookupTimeout)
+			day1MIResourceID, err := createACRPullMI(ctx, msiClient, *resourceGroup.Name, day1MIName, resourceGroup.Location)
 			Expect(err).NotTo(HaveOccurred(), "failed to create the day 1 ACR pull MI")
-			day2MIResourceID, err := createACRPullMI(ctx, msiClient, *resourceGroup.Name, day2MIName, resourceGroup.Location, miLookupTimeout)
+			day2MIResourceID, err := createACRPullMI(ctx, msiClient, *resourceGroup.Name, day2MIName, resourceGroup.Location)
 			Expect(err).NotTo(HaveOccurred(), "failed to create the day 2 ACR pull MI")
 
 			day1MIPrincipalID := lookupMIPrincipalID(ctx, msiClient, *resourceGroup.Name, day1MIName, miLookupTimeout)
