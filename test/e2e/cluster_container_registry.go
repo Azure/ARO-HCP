@@ -506,7 +506,9 @@ var _ = Describe("Customer", func() {
 				acrName = acrName[:acrNameMaxLength]
 			}
 
-			registriesClient, err := armcontainerregistry.NewRegistriesClient(subscriptionID, cred, nil)
+			clientOptions := tc.ARMClientOptions()
+
+			registriesClient, err := armcontainerregistry.NewRegistriesClient(subscriptionID, cred, clientOptions)
 			Expect(err).NotTo(HaveOccurred(), "failed to create ACR registries client")
 
 			By("creating a private Azure Container Registry")
@@ -541,7 +543,7 @@ var _ = Describe("Customer", func() {
 			Expect(err).NotTo(HaveOccurred(), "failed to import image into ACR %s", acrName)
 			GinkgoLogr.Info("imported source registry image to acr", "source", acrPullSourceRegistry, "image", acrPullSourceImage, "login", acrLoginServer)
 
-			msiClient, err := armmsi.NewUserAssignedIdentitiesClient(subscriptionID, cred, nil)
+			msiClient, err := armmsi.NewUserAssignedIdentitiesClient(subscriptionID, cred, clientOptions)
 			Expect(err).NotTo(HaveOccurred(), "failed to create MSI client")
 
 			By("creating the day 1 and day 2 ACR pull managed identities")
@@ -569,7 +571,8 @@ var _ = Describe("Customer", func() {
 			}).WithContext(ctx).WithTimeout(miLookupTimeout).WithPolling(15*time.Second).Should(Succeed(),
 				"failed to look up service managed identity principal ID")
 
-			roleAssignmentsClient := newRoleAssignmentsClient(subscriptionID, cred)
+			roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, cred, clientOptions)
+			Expect(err).NotTo(HaveOccurred(), "failed to create role assignments client")
 
 			By("granting AcrPull on the ACR to both managed identities")
 			grantBuiltInRoleWithRetry(ctx, roleAssignmentsClient, subscriptionID,
