@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -66,15 +67,41 @@ var _ = Describe("Customer", func() {
 		labels.MIContainers(1),
 		labels.StartPriority(90),
 		func(ctx context.Context) {
-			// Guard before anything with a side effect -- no test context, no
-			// identity assignment, no resource group -- so a non-production run
-			// costs nothing. Log before Skip: Ginkgo stores the skip message
-			// internally and the reporter only emits file:line, never the text.
+			// All guards come before anything with a side effect -- no identity
+			// assignment, no resource group -- so skipped runs cost nothing.
+			// Log before Skip: Ginkgo stores the skip message internally and the
+			// reporter only emits file:line, never the text.
 			if !framework.IsProdDeployEnvironment() {
 				skipMsg := fmt.Sprintf("resource health validation runs only in prod; %s is %q",
 					leaseenv.RuntimeDeployEnvironment, os.Getenv(leaseenv.RuntimeDeployEnvironment))
 				GinkgoLogr.Info(skipMsg)
 				Skip(skipMsg)
+			}
+
+			tc := framework.NewTestContext()
+
+			// Brazil south is the only prod region where the Resource Health
+			// function app is not deployed. The App Service team could not
+			// provision quota there (tracked in AROSLSRE-3151).
+			// Until that is resolved clusters in brazilsouth will never receive
+			// an availability signal, so skip early instead of burning the full
+			// 45-minute budget and reporting a failure.
+			//
+			// TODO(AROSLSRE-3151): remove "brazilsouth" once the function app is
+			// deployed there.
+			unsupportedRegions := map[string]struct{}{
+				"brazilsouth": {},
+			}
+			clusterLocation := strings.ToLower(tc.Location())
+			if _, unsupported := unsupportedRegions[clusterLocation]; unsupported {
+				skipMsg := fmt.Sprintf("resource health validation skipped in region %q: the Resource Health function app is not deployed there due to App Service quota restrictions (AROSLSRE-3151)", clusterLocation)
+				GinkgoLogr.Info(skipMsg)
+				Skip(skipMsg)
+			}
+
+			if tc.UsePooledIdentities() {
+				err := tc.AssignIdentityContainers(ctx, 1, framework.IdentityContainerAssignmentRetryInterval)
+				Expect(err).NotTo(HaveOccurred(), "failed to assign pooled identity containers")
 			}
 
 			const (
@@ -100,12 +127,6 @@ var _ = Describe("Customer", func() {
 				nodeReadinessPollTimeout  = 10 * time.Minute
 				nodeReadinessPollInterval = 30 * time.Second
 			)
-
-			tc := framework.NewTestContext()
-			if tc.UsePooledIdentities() {
-				err := tc.AssignIdentityContainers(ctx, 1, framework.IdentityContainerAssignmentRetryInterval)
-				Expect(err).NotTo(HaveOccurred(), "failed to assign pooled identity containers")
-			}
 
 			By("creating a resource group")
 			resourceGroup, err := tc.NewResourceGroup(ctx, "res-health", tc.Location())
