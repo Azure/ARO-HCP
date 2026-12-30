@@ -46,6 +46,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	armauthorization "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/authorization/armauthorization/v3"
@@ -1590,6 +1591,11 @@ func (tc *perItOrDescribeTestContext) SubscriptionID(ctx context.Context) (strin
 
 func (tc *perItOrDescribeTestContext) AzureCredential() (azcore.TokenCredential, error) {
 	return tc.perBinaryInvocationTestContext.getAzureCredentials()
+}
+
+// ARMClientOptions returns the ARM client options used for e2e ARM clients, including the retry policy for transient subscription throttling.
+func (tc *perItOrDescribeTestContext) ARMClientOptions() *azcorearm.ClientOptions {
+	return tc.perBinaryInvocationTestContext.getClientFactoryOptions()
 }
 
 func (tc *perItOrDescribeTestContext) TenantID() string {
