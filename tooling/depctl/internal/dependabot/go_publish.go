@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge/ghapi"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
@@ -38,7 +40,9 @@ func (p *NativePublisher) PublishUpdate(ctx context.Context, repo *repository.Re
 	}
 	match, _ := openUpdate(open, request.Ecosystem, nil, request.Updates)
 	if match != 0 {
-		return p.updateReceipt(ctx, open, match, request)
+		if request.Replace == nil || request.Replace.Number != match {
+			return p.updateReceipt(ctx, open, match, request)
+		}
 	}
 	reader, err := ghapi.NewWithClient(p.repository, p.api)
 	if err != nil {
@@ -47,6 +51,11 @@ func (p *NativePublisher) PublishUpdate(ctx context.Context, repo *repository.Re
 	proposals, err := proposalFiles(ctx, p.repository, open, request.Ecosystem, reader.REST)
 	if err != nil {
 		return empty, fmt.Errorf("inspect open proposals: %w", err)
+	}
+	if request.Replace != nil {
+		proposals = slices.DeleteFunc(slices.Clone(proposals), func(proposal proposalEvidence) bool {
+			return proposal.pull.Number == request.Replace.Number
+		})
 	}
 	covered := coveredProposals(ctx, repo, request.Base, request.Ecosystem, proposals, reader.REST)
 	if _, busy := openUpdate(open, request.Ecosystem, covered, request.Updates); busy != 0 {
@@ -69,6 +78,9 @@ func (p *NativePublisher) PublishUpdate(ctx context.Context, repo *repository.Re
 	first := request.Updates[0]
 	family := updateFamily(request.Ecosystem, first.Package)
 	branch := updateBranchPrefix(request.Ecosystem, family) + request.Base[:12] + "-" + request.Tree[:12]
+	if request.Replace != nil {
+		branch = request.Replace.Branch
+	}
 	marker := "<!-- depctl-" + request.Ecosystem + ": " + family + " -->"
 	title := "chore(deps): update " + family
 	if len(request.Updates) == 1 {
@@ -91,23 +103,74 @@ func (p *NativePublisher) PublishUpdate(ctx context.Context, repo *repository.Re
 	if err != nil {
 		return empty, fmt.Errorf("inspect proposal branch: %w", err)
 	}
-	head, err := request.publicationHead(ctx, git, branch, old, title, bot.GetID())
-	if err != nil {
-		return empty, fmt.Errorf("prepare publication: %w", err)
-	}
-	if err := git.Push(ctx, request.Base, branch, old, head, old != ""); err != nil {
-		return empty, fmt.Errorf("publish branch: %w", err)
-	}
-	receipt, err := p.shared.Publish(ctx, githublib.PublicationRequest{
-		HeadRepository: p.repository, HeadRef: branch, ExpectedHead: head,
+	publication := githublib.PublicationRequest{
+		HeadRepository: p.repository, HeadRef: branch,
 		BaseRef: "main", ExpectedBase: request.Base, ExpectedFiles: paths,
 		Actor: nativePublicationRobot, Marker: marker, Title: title, Body: body,
 		ReadyForReview: true, RecordWorkflowRun: true,
-	})
+	}
+	head := ""
+	if request.Replace != nil {
+		stale := staleReplacement(open, request.Replace, p.repository, marker)
+		if stale == nil {
+			return empty, errors.New("stale proposal changed before replacement")
+		}
+		if old != request.Replace.Head {
+			return empty, errors.New("stale proposal branch moved before replacement")
+		}
+		head, err = request.publicationHead(ctx, git, branch, "", title, bot.GetID())
+		if err != nil {
+			return empty, fmt.Errorf("prepare replacement: %w", err)
+		}
+		if err := git.Replace(ctx, request.Base, branch, old, head); err != nil {
+			return empty, fmt.Errorf("replace stale proposal branch: %w", err)
+		}
+		publication.ExpectedNumber = stale.Number
+		publication.ExpectedTitle = stale.Title
+		publication.ExpectedBody = stale.Body
+		publication.ReplaceExisting = true
+	} else {
+		head, err = request.publicationHead(ctx, git, branch, old, title, bot.GetID())
+		if err != nil {
+			return empty, fmt.Errorf("prepare publication: %w", err)
+		}
+		if err := git.Push(ctx, request.Base, branch, old, head, old != ""); err != nil {
+			return empty, fmt.Errorf("publish branch: %w", err)
+		}
+	}
+	publication.ExpectedHead = head
+	receipt, err := p.shared.Publish(ctx, publication)
 	if err != nil {
 		return receipt, fmt.Errorf("publish proposal: %w", err)
 	}
 	return receipt, nil
+}
+
+// StaleReplacement returns the current open PR only when every identity and
+// protection precondition still matches the prepared replacement.
+func staleReplacement(open []githublib.PullRequest, replacement *Replacement, repository, marker string) *githublib.PullRequest {
+	for i := range open {
+		pr := &open[i]
+		if pr.Number != replacement.Number {
+			continue
+		}
+		if pr.Author != nativePublicationRobot || pr.HeadRepo != repository || pr.BaseRepo != repository || pr.BaseRef != "main" {
+			return nil
+		}
+		if pr.HeadRef != replacement.Branch || pr.HeadSHA != replacement.Head || pr.BaseSHA != replacement.Base {
+			return nil
+		}
+		for _, label := range pr.Labels {
+			if label == policy.HoldLabel || label == "lgtm" {
+				return nil
+			}
+		}
+		if !strings.Contains("\n"+pr.Body+"\n", "\n"+marker+"\n") {
+			return nil
+		}
+		return pr
+	}
+	return nil
 }
 
 // Resume a push interrupted before PR creation only for the exact planned commit chain.

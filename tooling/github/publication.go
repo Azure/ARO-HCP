@@ -61,6 +61,9 @@ type PublicationRequest struct {
 	ReadyForReview bool
 	// RecordWorkflowRun adds the creation run footer and preserves it on updates.
 	RecordWorkflowRun bool
+	// ReplaceExisting permits a rebuilt stale proposal whose changed paths differ
+	// from the old PR head. The new paths are still verified after publication.
+	ReplaceExisting bool
 }
 
 // HasMarker matches an exact marker line, avoiding substring ownership claims.
@@ -378,8 +381,10 @@ func (c *Client) Publish(ctx context.Context, r PublicationRequest) (Receipt, er
 		if r.ExpectedNumber > 0 && (prior.Title != r.ExpectedTitle || prior.Body != r.ExpectedBody) {
 			return receipt, fmt.Errorf("proposal title or body differs from authorization: %w", ErrConflict)
 		}
-		if err = c.verifyFiles(ctx, prior.Number, r.ExpectedFiles); err != nil {
-			return receipt, err
+		if !r.ReplaceExisting {
+			if err = c.verifyFiles(ctx, prior.Number, r.ExpectedFiles); err != nil {
+				return receipt, err
+			}
 		}
 	}
 	base, err := c.publicationHeads(ctx, r)

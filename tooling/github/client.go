@@ -170,7 +170,7 @@ func pullIdentity(p *gh.PullRequest) (PullRequest, error) {
 	if p.GetBase().GetRef() == "" || !repositoryPattern.MatchString(p.GetBase().GetRepo().GetFullName()) {
 		return PullRequest{}, fmt.Errorf("incomplete target branch identity: %w", ErrEvidenceIncomplete)
 	}
-	return PullRequest{Number: p.GetNumber(), Author: p.GetUser().GetLogin(), State: p.GetState(), Draft: p.GetDraft(), Title: p.GetTitle(), Body: p.GetBody(), HeadRef: p.GetHead().GetRef(), HeadSHA: p.GetHead().GetSHA(), HeadRepo: p.GetHead().GetRepo().GetFullName(), BaseRef: p.GetBase().GetRef(), BaseRepo: p.GetBase().GetRepo().GetFullName()}, nil
+	return PullRequest{Number: p.GetNumber(), Author: p.GetUser().GetLogin(), State: p.GetState(), Draft: p.GetDraft(), Title: p.GetTitle(), Body: p.GetBody(), HeadRef: p.GetHead().GetRef(), HeadSHA: p.GetHead().GetSHA(), HeadRepo: p.GetHead().GetRepo().GetFullName(), BaseRef: p.GetBase().GetRef(), BaseSHA: p.GetBase().GetSHA(), BaseRepo: p.GetBase().GetRepo().GetFullName()}, nil
 }
 
 // Paginate rejects null pages and nonadvancing pagination links.

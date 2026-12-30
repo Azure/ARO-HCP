@@ -38,6 +38,16 @@ type UpdateRequest struct {
 	Metadata  string             `json:"metadata"`
 	Tree      string             `json:"tree"`
 	Updates   []discovery.Update `json:"updates"`
+	Replace   *Replacement       `json:"replace,omitempty"`
+}
+
+// Replacement identifies a stale direct proposal to rebuild on the current base.
+// The branch and PR stay the same, but their head and base advance together.
+type Replacement struct {
+	Number int    `json:"number"`
+	Head   string `json:"head"`
+	Branch string `json:"branch"`
+	Base   string `json:"base"`
 }
 
 // Group related direct updates only. Go resolves companion requirements outside the group.
@@ -156,6 +166,33 @@ func reservations(proposals []proposalEvidence, ecosystem string, updates []disc
 	return reserved
 }
 
+// staleUpdate identifies the exact robot PR to rebuild when its base no longer
+// matches current main. Held, approved, or still-current PRs stay untouched.
+func staleUpdate(open []githublib.PullRequest, number int, ecosystem, family, base string) *Replacement {
+	if number == 0 {
+		return nil
+	}
+	prefix := updateBranchPrefix(ecosystem, family)
+	for _, pr := range open {
+		if pr.Number != number {
+			continue
+		}
+		if pr.Author != policy.Robot || pr.BaseRef != "main" || pr.HeadRepo != pr.BaseRepo {
+			return nil
+		}
+		if !strings.HasPrefix(pr.HeadRef, prefix) || pr.BaseSHA == "" || pr.BaseSHA == base {
+			return nil
+		}
+		for _, label := range pr.Labels {
+			if label == policy.HoldLabel || label == "lgtm" {
+				return nil
+			}
+		}
+		return &Replacement{Number: pr.Number, Head: pr.HeadSHA, Branch: pr.HeadRef, Base: pr.BaseSHA}
+	}
+	return nil
+}
+
 // PrepareUpdate tries each available family in isolation and emits at most one proposal.
 func PrepareUpdate(ctx context.Context, repo *repository.Repo, plan discovery.UpdatePlan, workDir string, open []githublib.PullRequest, slug string, raw RawAPI, diagnostics io.Writer) (*UpdateRequest, error) {
 	base, err := repo.Head(ctx)
@@ -202,7 +239,14 @@ func PrepareUpdate(ctx context.Context, repo *repository.Repo, plan discovery.Up
 	for _, family := range families {
 		updates := groups[family]
 		match, busy := openUpdate(open, plan.Ecosystem, covered, updates)
-		if match == 0 {
+		stale := staleUpdate(open, match, plan.Ecosystem, family, base)
+		familyProposals := proposals
+		if stale != nil {
+			match = 0
+			familyProposals = slices.DeleteFunc(slices.Clone(proposals), func(proposal proposalEvidence) bool {
+				return proposal.pull.Number == stale.Number
+			})
+		} else if match == 0 {
 			match = reserved[family]
 		}
 		if match != 0 {
@@ -214,12 +258,23 @@ func PrepareUpdate(ctx context.Context, repo *repository.Repo, plan discovery.Up
 			fmt.Fprintf(diagnostics, "%s: existing family PR #%d; waiting for holds, CI and review\n", family, match)
 			continue
 		}
+		if stale != nil {
+			for _, row := range updates {
+				if len(row.Alerts) > 0 {
+					reportCoverage(ctx, diagnostics, open, stale.Number, plan.Ecosystem, row, raw)
+				}
+			}
+		}
 		if busy != 0 {
 			fmt.Fprintf(diagnostics, "%s: routine %s slot occupied by PR #%d\n", family, plan.Ecosystem, busy)
 			continue
 		}
-		request, err := prepareFamily(ctx, repo, base, workDir, plan.Ecosystem, updates, proposals)
+		request, err := prepareFamily(ctx, repo, base, workDir, plan.Ecosystem, updates, familyProposals)
 		if err == nil {
+			if stale != nil {
+				request.Replace = stale
+				fmt.Fprintf(diagnostics, "%s: rebuilding stale PR #%d on current main\n", family, stale.Number)
+			}
 			return request, nil
 		}
 		if ctx.Err() != nil {
@@ -376,6 +431,15 @@ func (r UpdateRequest) CheckInputs() error {
 		return errors.New("missing update or invalid Git object ID")
 	}
 	family := updateFamily(r.Ecosystem, r.Updates[0].Package)
+	if r.Replace != nil {
+		replacement := r.Replace
+		if replacement.Number <= 0 || !repository.IsCommit(replacement.Head) || !repository.IsCommit(replacement.Base) {
+			return errors.New("invalid stale proposal replacement")
+		}
+		if replacement.Base == r.Base || !strings.HasPrefix(replacement.Branch, updateBranchPrefix(r.Ecosystem, family)) {
+			return errors.New("stale proposal replacement does not match this update")
+		}
+	}
 	for _, row := range r.Updates {
 		if row.Status != model.VersionOutdated || updateFamily(r.Ecosystem, row.Package) != family || len(row.Consumers) == 0 {
 			return fmt.Errorf("invalid update for %q", row.Package)

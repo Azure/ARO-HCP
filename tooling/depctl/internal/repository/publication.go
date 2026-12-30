@@ -50,6 +50,39 @@ func (g PublicationGit) Fetch(ctx context.Context, ref string) error {
 	return nil
 }
 
+// Replace force-updates a stale proposal branch only when the remote base and
+// branch still match the caller's exact expectations. It never fast-forwards
+// an unrelated branch or overwrites a concurrent writer.
+func (g PublicationGit) Replace(ctx context.Context, base, branch, expectedHead, head string) error {
+	baseRef := g.BaseRef
+	if baseRef == "" {
+		baseRef = "main"
+	}
+	tip, err := g.RemoteHead(ctx, baseRef)
+	if err != nil {
+		return fmt.Errorf("read remote base %s before replacement: %w", baseRef, err)
+	}
+	if tip != base {
+		return ErrPublicationBaseMoved
+	}
+	current, err := g.RemoteHead(ctx, branch)
+	if err != nil {
+		return err
+	}
+	if current == "" || current != expectedHead {
+		return errors.New("remote replacement branch moved before replacement")
+	}
+	lease := "--force-with-lease=" + branch + ":" + expectedHead
+	if _, err := g.Run(ctx, nil, "push", lease, g.Remote, head+":refs/heads/"+branch); err != nil {
+		return fmt.Errorf("replace stale proposal branch: %w", err)
+	}
+	current, err = g.RemoteHead(ctx, branch)
+	if err != nil || current != head {
+		return fmt.Errorf("replaced branch could not be verified: %w", githublib.ErrIndeterminate)
+	}
+	return nil
+}
+
 // Push uses a normal fast-forward push only after exact base and branch advertisements are reread.
 func (g PublicationGit) Push(ctx context.Context, base, branch, old, head string, unchanged bool) error {
 	baseRef := g.BaseRef
