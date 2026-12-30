@@ -39,6 +39,7 @@ import (
 
 	"github.com/Azure/ARO-HCP/test/pkg/publicip"
 	hcpsdk20251223preview "github.com/Azure/ARO-HCP/test/sdk/v20251223preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
+	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	"github.com/Azure/ARO-HCP/test/util/framework"
 	"github.com/Azure/ARO-HCP/test/util/labels"
 	"github.com/Azure/ARO-HCP/test/util/verifiers"
@@ -230,9 +231,9 @@ var _ = Describe("Customer", func() {
 			Expect(*cluster.Properties.API.AuthorizedCIDRs[0]).To(Equal(vmCIDR), "cluster %q authorized CIDR should match the VM public IP", customerClusterName)
 
 			By("getting admin credentials")
-			adminRESTConfig, err := tc.GetAdminRESTConfigForHCPCluster20240610(
+			adminRESTConfig, err := tc.GetAdminRESTConfigForHCPCluster20260901(
 				ctx,
-				tc.Get20240610ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(),
+				tc.Get20260901ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(),
 				*resourceGroup.Name,
 				customerClusterName,
 				framework.GetAdminRESTConfigTimeout,
@@ -515,9 +516,22 @@ var _ = Describe("Customer", func() {
 			}, 15*time.Minute, 15*time.Second).Should(Succeed(),
 				"node labels/taints should appear on the intended node pools of cluster %q", customerClusterName)
 
-			By("setting up external OIDC access")
-			_, oidcRESTConfig, err := tc.SetupExternalAuthAccess20240610(ctx, *resourceGroup.Name, customerClusterName, customerExternalAuthName, adminRESTConfig)
-			Expect(err).NotTo(HaveOccurred(), "failed to set up external auth %q for cluster %q", customerExternalAuthName, customerClusterName)
+			By("configuring the Entra provider and granting the external subject cluster-admin access")
+			_, oidcRESTConfig, err := tc.SetupExternalAuthAccess20260901(ctx, *resourceGroup.Name, customerClusterName, customerExternalAuthName, adminRESTConfig)
+			Expect(err).NotTo(HaveOccurred(), "failed to configure OIDC access for cluster %q", customerClusterName)
+
+			By("verifying the external auth resource succeeded")
+			extAuthResult, err := framework.GetExternalAuth20260901(
+				ctx,
+				tc.Get20260901ClientFactoryOrDie(ctx).NewExternalAuthsClient(),
+				*resourceGroup.Name,
+				customerClusterName,
+				customerExternalAuthName,
+			)
+			Expect(err).NotTo(HaveOccurred(), "failed to get external auth config %q for cluster %q", customerExternalAuthName, customerClusterName)
+			Expect(extAuthResult.Properties).ToNot(BeNil(), "external auth %q Properties was nil", customerExternalAuthName)
+			Expect(extAuthResult.Properties.ProvisioningState).ToNot(BeNil(), "external auth %q ProvisioningState was nil", customerExternalAuthName)
+			Expect(*extAuthResult.Properties.ProvisioningState).To(Equal(hcpsdk20260901preview.ExternalAuthProvisioningStateSucceeded), "external auth %q provisioning state should be Succeeded", customerExternalAuthName)
 
 			By("verifying Kubernetes API access using the external OIDC token")
 			oidcClient, err := kubernetes.NewForConfig(oidcRESTConfig)

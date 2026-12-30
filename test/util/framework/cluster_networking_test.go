@@ -86,15 +86,6 @@ func TestBuildHCPClusterNetworking(t *testing.T) {
 			params.APIVisibility, params.KeyVaultVisibility = visibility, visibility
 			return BuildHCPClusterFromParams20251223(params, "test-location", nil)
 		},
-		"20260630": func(disableSwift bool, tags map[string]*string, subnet, visibility string) (any, error) {
-			params := NewDefaultClusterParams20260630()
-			if !params.DisableSwift {
-				t.Fatal("20260630 default must disable SWIFT")
-			}
-			params.DisableSwift, params.Tags, params.VnetIntegrationSubnetID = disableSwift, tags, subnet
-			params.APIVisibility, params.KeyVaultVisibility, params.IngressType = visibility, visibility, visibility
-			return BuildHCPClusterFromParams20260630(params, "test-location", nil)
-		},
 		"20260901": func(disableSwift bool, tags map[string]*string, subnet, visibility string) (any, error) {
 			params := NewDefaultClusterParams20260901()
 			if !params.DisableSwift {

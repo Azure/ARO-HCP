@@ -80,13 +80,12 @@ var _ = Describe("Create HCPOpenShiftCluster with Private KeyVault", func() {
 			clusterResource, err := framework.BuildHCPClusterFromParams20251223(clusterParams, tc.Location(), nil)
 			Expect(err).NotTo(HaveOccurred(), "failed to build HCP cluster resource from params")
 
-			// Set KeyVault visibility
-			if clusterResource.Properties != nil && clusterResource.Properties.Etcd != nil &&
-				clusterResource.Properties.Etcd.DataEncryption != nil &&
-				clusterResource.Properties.Etcd.DataEncryption.CustomerManaged != nil &&
-				clusterResource.Properties.Etcd.DataEncryption.CustomerManaged.Kms != nil {
-				clusterResource.Properties.Etcd.DataEncryption.CustomerManaged.Kms.Visibility = to.Ptr(hcpsdk20251223preview.KeyVaultVisibilityPrivate)
-			}
+			Expect(clusterResource.Properties).NotTo(BeNil(), "v20251223preview cluster Properties was nil")
+			Expect(clusterResource.Properties.Etcd).NotTo(BeNil(), "v20251223preview cluster Etcd was nil")
+			Expect(clusterResource.Properties.Etcd.DataEncryption).NotTo(BeNil(), "v20251223preview cluster data encryption was nil")
+			Expect(clusterResource.Properties.Etcd.DataEncryption.CustomerManaged).NotTo(BeNil(), "v20251223preview cluster customer managed encryption was nil")
+			Expect(clusterResource.Properties.Etcd.DataEncryption.CustomerManaged.Kms).NotTo(BeNil(), "v20251223preview cluster KMS profile was nil")
+			clusterResource.Properties.Etcd.DataEncryption.CustomerManaged.Kms.Visibility = to.Ptr(hcpsdk20251223preview.KeyVaultVisibilityPrivate)
 
 			_, err = framework.CreateHCPClusterAndWait20251223(
 				ctx,
@@ -123,12 +122,12 @@ var _ = Describe("Create HCPOpenShiftCluster with Private KeyVault", func() {
 				"keyVaultVisibility", *cluster.Properties.Etcd.DataEncryption.CustomerManaged.Kms.Visibility)
 
 			By("creating the node pool")
-			nodePoolParams := framework.NewDefaultNodePoolParams20240610()
+			nodePoolParams := framework.NewDefaultNodePoolParams20260901()
 			nodePoolParams.ClusterName = customerClusterName
 			nodePoolParams.NodePoolName = "np-1"
 			nodePoolParams.Replicas = int32(2)
 
-			err = tc.CreateNodePoolFromParam20240610(ctx,
+			err = tc.CreateNodePoolFromParam20260901(ctx,
 				GinkgoLogr,
 				*resourceGroup.Name,
 				managedResourceGroupName,

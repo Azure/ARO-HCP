@@ -173,9 +173,9 @@ var _ = Describe("Customer", func() {
 			// The API hostname in the kubeconfig resolves (via public DNS) to the
 			// private IP of the internal load balancer, so kubectl on the VM
 			// connects through the private KAS endpoint without any host override.
-			adminRESTConfig, err := tc.GetAdminRESTConfigForHCPCluster20240610(
+			adminRESTConfig, err := tc.GetAdminRESTConfigForHCPCluster20260901(
 				ctx,
-				tc.Get20240610ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(),
+				tc.Get20260901ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(),
 				*resourceGroup.Name,
 				customerClusterName,
 				framework.GetAdminRESTConfigTimeout,
@@ -247,8 +247,9 @@ var _ = Describe("Customer", func() {
 					Replicas: to.Ptr(scaledUpReplicas),
 				},
 			}
+			nodePoolsClient := tc.Get20251223ClientFactoryOrDie(ctx).NewNodePoolsClient()
 			scaleUpResp, err := framework.UpdateNodePoolAndWait20251223(ctx,
-				tc.Get20251223ClientFactoryOrDie(ctx).NewNodePoolsClient(),
+				nodePoolsClient,
 				*resourceGroup.Name,
 				customerClusterName,
 				customerNodePoolName,
@@ -321,7 +322,7 @@ var _ = Describe("Customer", func() {
 			// NodePoolScalingTimeout because the v20251223preview ARM LRO for
 			// node deletion exceeds 20 minutes in this topology.
 			scaleDownResp, err := framework.UpdateNodePoolAndWait20251223(ctx,
-				tc.Get20251223ClientFactoryOrDie(ctx).NewNodePoolsClient(),
+				nodePoolsClient,
 				*resourceGroup.Name,
 				customerClusterName,
 				customerNodePoolName,

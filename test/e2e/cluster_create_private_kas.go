@@ -165,9 +165,9 @@ var _ = Describe("Customer", func() {
 			// kubeconfig resolves (via public DNS) to the private IP of
 			// the internal load balancer, so kubectl on the VM connects
 			// through the private KAS endpoint without any host override.
-			adminRESTConfig, err := tc.GetAdminRESTConfigForHCPCluster20240610(
+			adminRESTConfig, err := tc.GetAdminRESTConfigForHCPCluster20260901(
 				ctx,
-				tc.Get20240610ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(),
+				tc.Get20260901ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient(),
 				*resourceGroup.Name,
 				customerClusterName,
 				framework.GetAdminRESTConfigTimeout,

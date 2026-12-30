@@ -32,7 +32,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
-	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
+	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 )
 
 type formattingFailures struct {
@@ -79,17 +79,17 @@ func TestGomegaFailureOutput(t *testing.T) {
 	}{
 		{
 			name:   "positive enum",
-			actual: hcpsdk20240610preview.ProvisioningStateFailed, expected: hcpsdk20240610preview.ProvisioningStateSucceeded,
+			actual: hcpsdk20260901preview.ProvisioningStateFailed, expected: hcpsdk20260901preview.ProvisioningStateSucceeded,
 			want: []string{"diff:", "-", "+", `"Failed"`, `"Succeeded"`},
 		},
 		{
 			name:   "negative enum",
-			actual: hcpsdk20240610preview.ProvisioningStateFailed, expected: hcpsdk20240610preview.ProvisioningStateFailed,
+			actual: hcpsdk20260901preview.ProvisioningStateFailed, expected: hcpsdk20260901preview.ProvisioningStateFailed,
 			negative: true, want: []string{"not to be comparable to", ": Failed"},
 		},
 		{
 			name:   "original negative Equal enum",
-			actual: hcpsdk20240610preview.ProvisioningStateFailed, expected: hcpsdk20240610preview.ProvisioningStateFailed,
+			actual: hcpsdk20260901preview.ProvisioningStateFailed, expected: hcpsdk20260901preview.ProvisioningStateFailed,
 			negative: true, equal: true, want: []string{"not to equal", ": Failed"},
 		},
 		{
@@ -169,8 +169,8 @@ func TestGomegaZeroDepthHidesNegativeEqualEnum(t *testing.T) {
 	useProductionGomegaFormatting(t)
 	format.MaxDepth = 0 // Reproduce the original CLI configuration.
 	failures := &formattingFailures{}
-	gomega.NewWithT(failures).Expect(hcpsdk20240610preview.ProvisioningStateFailed).
-		NotTo(gomega.Equal(hcpsdk20240610preview.ProvisioningStateFailed), "resource must not fail")
+	gomega.NewWithT(failures).Expect(hcpsdk20260901preview.ProvisioningStateFailed).
+		NotTo(gomega.Equal(hcpsdk20260901preview.ProvisioningStateFailed), "resource must not fail")
 	if len(failures.messages) != 1 {
 		t.Fatalf("expected one captured failure, got %q", failures.messages)
 	}

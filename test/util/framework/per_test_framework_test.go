@@ -35,7 +35,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armsubscriptions"
 
 	graphutil "github.com/Azure/ARO-HCP/internal/graph/util"
-	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
+	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 )
 
 func TestDeletedMHSMBelongsToResourceGroup(t *testing.T) {
@@ -329,7 +329,7 @@ func TestGetARMSubscriptionsClientFactoryIgnoresSiblingFactories(t *testing.T) {
 	t.Parallel()
 
 	tc := newTestContextWithStubCredential()
-	tc.clientFactory20240610 = &hcpsdk20240610preview.ClientFactory{}
+	tc.clientFactory20260901 = &hcpsdk20260901preview.ClientFactory{}
 	tc.armResourcesClientFactory = &armresources.ClientFactory{}
 
 	got, err := tc.GetARMSubscriptionsClientFactory()
@@ -346,7 +346,7 @@ func TestGetARMSubscriptionsClientFactoryUnlockedIgnoresSiblingFactories(t *test
 	t.Parallel()
 
 	tc := newTestContextWithStubCredential()
-	tc.clientFactory20240610 = &hcpsdk20240610preview.ClientFactory{}
+	tc.clientFactory20260901 = &hcpsdk20260901preview.ClientFactory{}
 	tc.armResourcesClientFactory = &armresources.ClientFactory{}
 
 	got, err := tc.getARMSubscriptionsClientFactoryUnlocked()

@@ -179,7 +179,7 @@ var _ = Describe("ARO-HCP", func() {
 			delegatedDNSZone := fmt.Sprintf("aro.%s.%s", baseDomainPrefix, baseDomain)
 
 			nodePoolName := "np-" + suffix
-			nodePoolParams := framework.NewDefaultNodePoolParams20240610()
+			nodePoolParams := framework.NewDefaultNodePoolParams20260901()
 			nodePoolParams.ClusterName = clusterName
 			nodePoolParams.NodePoolName = nodePoolName
 			// Calculate the node pool version
@@ -208,7 +208,7 @@ var _ = Describe("ARO-HCP", func() {
 			nodePoolParams.OpenshiftVersionId = parseableVersions[0]
 
 			By(fmt.Sprintf("creating node pool %q with version '%s' on %s channel", nodePoolName, nodePoolParams.OpenshiftVersionId, nodePoolParams.ChannelGroup))
-			err = tc.CreateNodePoolFromParam20240610(
+			err = tc.CreateNodePoolFromParam20260901(
 				ctx,
 				GinkgoLogr,
 				*resourceGroup.Name,
@@ -220,8 +220,8 @@ var _ = Describe("ARO-HCP", func() {
 			Expect(err).NotTo(HaveOccurred(), "failed to create node pool %q for cluster %q", nodePoolName, clusterName)
 
 			By("verifying nodepool DiskStorageAccountType matches framework default")
-			err = framework.ValidateNodePoolDiskStorageAccountType20240610(ctx,
-				tc.Get20240610ClientFactoryOrDie(ctx).NewNodePoolsClient(),
+			err = framework.ValidateNodePoolDiskStorageAccountType20260901(ctx,
+				tc.Get20260901ClientFactoryOrDie(ctx).NewNodePoolsClient(),
 				*resourceGroup.Name,
 				clusterName,
 				nodePoolName,
@@ -249,7 +249,7 @@ var _ = Describe("ARO-HCP", func() {
 				Expect(err).NotTo(HaveOccurred(), "failed to verify simple web app runs on cluster %q", clusterName)
 
 				By("configuring an ephemeral Dex provider for Console login")
-				consoleFixture, err := tc.SetupConsoleFixture20240610(ctx, *resourceGroup.Name, clusterName, adminRESTConfig, 15*time.Minute)
+				consoleFixture, err := tc.SetupConsoleFixture20260901(ctx, *resourceGroup.Name, clusterName, adminRESTConfig, 15*time.Minute)
 				Expect(err).NotTo(HaveOccurred(), "failed to set up Console login fixture for cluster %q", clusterName)
 
 				By("verifying Console login and access to a namespaced marker")

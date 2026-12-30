@@ -106,6 +106,7 @@ var _ = Describe("FIPS Mode Support", func() {
 				By("verifying the cluster was created with cryptoRestrictions=FIPS")
 				actualHCPCluster, err := tc.Get20260901ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient().Get(ctx, *resourceGroup.Name, customerClusterName, nil)
 				Expect(err).NotTo(HaveOccurred(), "failed to get HCP cluster %s", customerClusterName)
+				Expect(actualHCPCluster.Properties).NotTo(BeNil(), "cluster Properties was nil")
 				Expect(actualHCPCluster.Properties.CryptoRestrictions).NotTo(BeNil(), "cryptoRestrictions should not be nil")
 				Expect(*actualHCPCluster.Properties.CryptoRestrictions).To(Equal(v20260901preview.CryptoRestrictionsFIPS), "cryptoRestrictions should be set to 'FIPS'")
 
@@ -146,6 +147,7 @@ var _ = Describe("FIPS Mode Support", func() {
 				By("verifying cryptoRestrictions remains unchanged at FIPS")
 				verifyCluster, err := tc.Get20260901ClientFactoryOrDie(ctx).NewHcpOpenShiftClustersClient().Get(ctx, *resourceGroup.Name, customerClusterName, nil)
 				Expect(err).NotTo(HaveOccurred(), "failed to get HCP cluster after update attempt")
+				Expect(verifyCluster.Properties).NotTo(BeNil(), "cluster Properties was nil")
 				Expect(verifyCluster.Properties.CryptoRestrictions).NotTo(BeNil(), "cryptoRestrictions should not be nil")
 				Expect(*verifyCluster.Properties.CryptoRestrictions).To(Equal(v20260901preview.CryptoRestrictionsFIPS), "cryptoRestrictions should remain 'FIPS' after rejected update")
 			})

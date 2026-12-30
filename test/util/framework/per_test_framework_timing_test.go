@@ -37,12 +37,11 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	azfake "github.com/Azure/azure-sdk-for-go/sdk/azcore/fake"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v6"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armresources"
 
-	hcpsdk20240610preview "github.com/Azure/ARO-HCP/test/sdk/v20240610preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20251223preview "github.com/Azure/ARO-HCP/test/sdk/v20251223preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
-	hcpsdk20260630preview "github.com/Azure/ARO-HCP/test/sdk/v20260630preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20260901preview "github.com/Azure/ARO-HCP/test/sdk/v20260901preview/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	hcpsdk20261001 "github.com/Azure/ARO-HCP/test/sdk/v20261001/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp"
 	"github.com/Azure/ARO-HCP/test/util/timing"
@@ -73,20 +72,32 @@ func TestRecordTestOperationPreservesKindsOutcomesAndNanoseconds(t *testing.T) {
 	require.Equal(t, finish.Format(time.RFC3339Nano), metadata.Steps[0].FinishedAt)
 }
 
+func TestDeleteClusterAndRevokeCredentialsRecordStepIDs20260901(t *testing.T) {
+	options := fakeClientOptions(&fakeTransport{do: func(req *http.Request) (*http.Response, error) {
+		return azureBundleResponse(req, http.StatusForbidden, `{"error":{"code":"AuthorizationFailed"}}`)
+	}})
+	factory, err := hcpsdk20260901preview.NewClientFactory(fakeSubscriptionID, &azfake.TokenCredential{}, options)
+	require.NoError(t, err)
+	client := factory.NewHcpOpenShiftClustersClient()
+	tc := &perItOrDescribeTestContext{}
+
+	require.Error(t, tc.DeleteHCPCluster20260901(t.Context(), client, "rg", "cluster", time.Minute))
+	require.Error(t, tc.RevokeCredentialsAndWait20260901(t.Context(), client, "rg", "cluster", time.Minute))
+	require.Len(t, tc.timingMetadata.Steps, 2)
+	require.Equal(t, StepIDDeleteHCPCluster, tc.timingMetadata.Steps[0].ID)
+	require.Equal(t, timing.KindDeleteCluster, tc.timingMetadata.Steps[0].Kind)
+	require.Equal(t, timing.OutcomeFailed, tc.timingMetadata.Steps[0].Outcome)
+	require.Equal(t, StepIDRevokeAdminCredentials, tc.timingMetadata.Steps[1].ID)
+}
+
 func TestCreateNodePoolValidationFailureRecordsFailedOutcomeAllAPIVersions(t *testing.T) {
 	ctx, logger := context.Background(), logr.Discard()
 	for _, test := range []struct {
 		version string
 		create  func(*perItOrDescribeTestContext) error
 	}{
-		{"20240610", func(tc *perItOrDescribeTestContext) error {
-			return tc.CreateNodePoolFromParam20240610(ctx, logger, "rg", "managed", "cluster", NodePoolParams20240610{}, time.Second)
-		}},
 		{"20251223", func(tc *perItOrDescribeTestContext) error {
 			return tc.CreateNodePoolFromParam20251223(ctx, logger, "rg", "managed", "cluster", NodePoolParams20251223{}, time.Second)
-		}},
-		{"20260630", func(tc *perItOrDescribeTestContext) error {
-			return tc.CreateNodePoolFromParam20260630(ctx, logger, "rg", "managed", "cluster", NodePoolParams20260630{}, time.Second)
 		}},
 		{"20260901", func(tc *perItOrDescribeTestContext) error {
 			return tc.CreateNodePoolFromParam20260901(ctx, logger, "rg", "managed", "cluster", NodePoolParams20260901{}, time.Second)
@@ -306,7 +317,7 @@ func TestFrameworkTimingLifecycle(t *testing.T) {
 						require.Equal(t, timing.OutcomeSucceeded, step.Outcome, "only the request, not provisioning, has succeeded")
 					}
 				}
-				require.Len(t, requests, 5, "all five API versions must retain their request spans")
+				require.Len(t, requests, 3, "each cluster create must retain its request span")
 			}
 			if scenario != "cleanup-overrun" {
 				// A callback that never returns before serialization cannot record its inner step.
@@ -435,7 +446,7 @@ func TestFrameworkTimingLifecycleChild(t *testing.T) {
 					}
 					status, body := http.StatusOK, `{"name":"accepted","location":"uksouth","properties":{"provisioningState":"Succeeded","replicas":1}}`
 					if req.Method == http.MethodPut {
-						var payload hcpsdk20240610preview.NodePool
+						var payload hcpsdk20260901preview.NodePool
 						if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
 							return nil, err
 						}
@@ -460,18 +471,18 @@ func TestFrameworkTimingLifecycleChild(t *testing.T) {
 					}, nil
 				}}
 				var err error
-				tc.clientFactory20240610, err = hcpsdk20240610preview.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
+				tc.clientFactory20260901, err = hcpsdk20260901preview.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
 				gomega.Expect(err).NotTo(gomega.HaveOccurred())
 				// Disable unrelated failure-bundle collection; all provisioning still uses the real wrapper.
 				tc.LogDirPath = ""
 				defer func() { tc.LogDirPath = root }()
-				params := NodePoolParams20240610{NodePoolName: "rejected", Replicas: 201, VMSize: "Standard_D4s_v3"}
-				err = tc.CreateNodePoolFromParam20240610(context.Background(), logr.Discard(), "rg", "managed", "cluster", params, time.Second)
+				params := NodePoolParams20260901{NodePoolName: "rejected", Replicas: 201, VMSize: "Standard_D4s_v3"}
+				err = tc.CreateNodePoolFromParam20260901(context.Background(), logr.Discard(), "rg", "managed", "cluster", params, time.Second)
 				var responseError *azcore.ResponseError
 				gomega.Expect(errors.As(err, &responseError)).To(gomega.BeTrue())
 				gomega.Expect(responseError.StatusCode).To(gomega.Equal(http.StatusBadRequest))
 				params.NodePoolName, params.Replicas = "accepted", 1
-				gomega.Expect(tc.CreateNodePoolFromParam20240610(context.Background(), logr.Discard(), "rg", "managed", "cluster", params, time.Second)).To(gomega.Succeed())
+				gomega.Expect(tc.CreateNodePoolFromParam20260901(context.Background(), logr.Discard(), "rg", "managed", "cluster", params, time.Second)).To(gomega.Succeed(), "expected the one-replica node pool to be accepted")
 				gomega.Expect(rejectedPUTs).To(gomega.Equal(1))
 				gomega.Expect(successfulPUTs).To(gomega.Equal(1))
 			}
@@ -510,8 +521,8 @@ func exerciseFailedOperationTiming(tc *perItOrDescribeTestContext) {
 		return nil, fmt.Errorf("offline transport refuses %s %s", req.Method, req.URL.Path)
 	}}
 	var err error
-	tc.clientFactory20240610, err = hcpsdk20240610preview.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
-	gomega.Expect(err).NotTo(gomega.HaveOccurred(), "failed to build the 20240610 client factory for the failed-operation exercise")
+	tc.clientFactory20260901, err = hcpsdk20260901preview.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred(), "failed to build the 20260901 client factory for the failed-operation exercise")
 	tc.clientFactory20261001, err = hcpsdk20261001.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred(), "failed to build the 20261001 client factory for the failed-operation exercise")
 	armOptions := tc.perBinaryInvocationTestContext.getClientFactoryOptions()
@@ -525,7 +536,7 @@ func exerciseFailedOperationTiming(tc *perItOrDescribeTestContext) {
 	shortTimeout := 200 * time.Millisecond
 	_, err = UpdateHCPCluster20261001(context.Background(), tc.clientFactory20261001.NewHcpOpenShiftClustersClient(), "rg", "cluster", hcpsdk20261001.HcpOpenShiftCluster{}, shortTimeout)
 	gomega.Expect(err).To(gomega.HaveOccurred(), "the cluster update must fail when the transport refuses every request")
-	_, err = UpdateNodePoolAndWait20240610(context.Background(), tc.clientFactory20240610.NewNodePoolsClient(), "rg", "cluster", "pool", hcpsdk20240610preview.NodePoolUpdate{}, shortTimeout)
+	_, err = UpdateNodePoolAndWait20260901(context.Background(), tc.clientFactory20260901.NewNodePoolsClient(), "rg", "cluster", "pool", hcpsdk20260901preview.NodePoolUpdate{}, shortTimeout)
 	gomega.Expect(err).To(gomega.HaveOccurred(), "the node pool update must fail when the transport refuses every request")
 	err = DeleteResourceGroup(context.Background(), resourceGroupsFactory.NewResourceGroupsClient(), networkFactory, "rg-target", true, shortTimeout)
 	gomega.Expect(err).To(gomega.HaveOccurred(), "the test-body resource group deletion must fail when the transport refuses every request")
@@ -558,11 +569,7 @@ func exerciseNoWaitClusterTiming(tc *perItOrDescribeTestContext) {
 		}, nil
 	}}
 	var err error
-	tc.clientFactory20240610, err = hcpsdk20240610preview.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
-	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	tc.clientFactory20251223, err = hcpsdk20251223preview.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
-	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	tc.clientFactory20260630, err = hcpsdk20260630preview.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	tc.clientFactory20260901, err = hcpsdk20260901preview.NewClientFactory(fakeSubscriptionID, tc.perBinaryInvocationTestContext.azureCredentials, options)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -571,13 +578,7 @@ func exerciseNoWaitClusterTiming(tc *perItOrDescribeTestContext) {
 	ctx, logger := context.Background(), logr.Discard()
 	for _, create := range []func() error{
 		func() error {
-			return tc.CreateHCPClusterFromParam20240610(ctx, logger, "rg", ClusterParams20240610{ClusterName: "no-wait", OpenshiftVersionId: "4.21"}, 0)
-		},
-		func() error {
 			return tc.CreateHCPClusterFromParam20251223(ctx, logger, "rg", ClusterParams20251223{ClusterName: "no-wait", OpenshiftVersionId: "4.21"}, nil, 0)
-		},
-		func() error {
-			return tc.CreateHCPClusterFromParam20260630(ctx, logger, "rg", ClusterParams20260630{ClusterName: "no-wait", OpenshiftVersionId: "4.21"}, nil, 0)
 		},
 		func() error {
 			return tc.CreateHCPClusterFromParam20260901(ctx, logger, "rg", ClusterParams20260901{ClusterName: "no-wait", OpenshiftVersionId: "4.21"}, nil, 0)
