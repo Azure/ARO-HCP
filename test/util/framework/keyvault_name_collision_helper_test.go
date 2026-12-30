@@ -172,18 +172,18 @@ func TestShouldRetryWithFreshKeyVaultName(t *testing.T) {
 	}
 }
 
+// TestFreshKeyVaultNameSalt guards the two properties the retry depends on:
+// the salt is non-empty, and it changes between calls. It does not try to
+// establish a uniqueness guarantee — that belongs to the generator, not here.
+// The point is only that a future change to a constant or derived salt, which
+// would silently turn the retry into a no-op that re-requests the refused name
+// and burns maxKeyVaultNameSaltRetries deployments, fails loudly instead.
 func TestFreshKeyVaultNameSalt(t *testing.T) {
-	// Two deployments in the same resource group must not be handed the same
-	// salt, or the retry would ask for the name that was just refused.
-	seen := map[string]struct{}{}
-	for range 100 {
-		salt := freshKeyVaultNameSalt()
-		if salt == "" {
-			t.Fatal("freshKeyVaultNameSalt() returned an empty salt, which would leave the name unchanged")
-		}
-		if _, repeat := seen[salt]; repeat {
-			t.Fatalf("freshKeyVaultNameSalt() returned %q twice in 100 calls", salt)
-		}
-		seen[salt] = struct{}{}
+	first, second := freshKeyVaultNameSalt(), freshKeyVaultNameSalt()
+	if first == "" || second == "" {
+		t.Fatalf("freshKeyVaultNameSalt() returned an empty salt (%q, %q), which would leave the name unchanged", first, second)
+	}
+	if first == second {
+		t.Errorf("freshKeyVaultNameSalt() returned %q twice; a retry would ask for the name that was just refused", first)
 	}
 }

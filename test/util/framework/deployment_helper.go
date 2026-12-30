@@ -236,6 +236,21 @@ func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 			return deployment, nil
 		}
 		if !shouldRetryWithFreshKeyVaultName(err, bicepTemplateMap, keyVaultNameRetries) {
+			if isKeyVaultNameUnavailableError(err) {
+				// Azure refused the name and the deployment is still not being
+				// sent again, because either the template does not derive its
+				// vault name from the salt or the retries are spent. Record
+				// which, so a recurrence is distinguishable in CI logs from a
+				// name that is genuinely taken by somebody else. The
+				// deployWithResubmit diagnostic does not cover this: a refused
+				// vault name is not a self-collision code, so that path never
+				// examines it. See ARO-30683.
+				ginkgo.GinkgoLogr.Info("Azure refused the Key Vault name this deployment generated, and it is not being deployed again under a fresh name",
+					"deployment", cfg.deploymentName, "resourceGroup", cfg.resourceGroup,
+					"templateDeclaresSalt", templateDeclaresParameter(bicepTemplateMap, keyVaultNameSaltParameter),
+					"retriesUsed", keyVaultNameRetries, "maxRetries", maxKeyVaultNameSaltRetries,
+					"error", err.Error())
+			}
 			return nil, err
 		}
 

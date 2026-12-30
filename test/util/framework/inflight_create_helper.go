@@ -340,10 +340,18 @@ const (
 //
 // The collision surfaces in two different places, and both are handled here:
 //
-//   - The re-sent PUT is rejected with DeploymentActive, so submit fails.
-//   - The re-sent PUT is accepted, both copies run, and they contend for a
-//     deterministically named resource. Nothing fails until polling returns
-//     DeploymentFailed with a nested conflict such as VaultAlreadyExists.
+//   - The re-sent PUT is rejected outright with DeploymentActive, so submit
+//     fails.
+//   - The re-sent PUT is accepted, both copies run, and one of their nested
+//     module deployments is rejected because its twin is already running under
+//     the same deployment name. Nothing fails until polling returns
+//     DeploymentFailed with that DeploymentActive nested inside it.
+//
+// Only the codes in deploymentSelfCollisionCodes count as a collision. A
+// contended *resource* name is deliberately not one of them: a refused Key
+// Vault name is returned to the caller, which deploys again under a different
+// name rather than re-requesting the one Azure just refused. See
+// shouldRetryWithFreshKeyVaultName and ARO-30683.
 //
 // In either case the PUT is sent again, at most maxDeploymentResubmissions
 // times, once the duplicate has had a chance to finish: by then it owns the
@@ -355,10 +363,10 @@ const (
 // off for resubmitBackoff, lengthening on each attempt.
 //
 // Resubmitting is deliberately gated on the SDK having re-sent a PUT whose
-// outcome was unknown: without that, a genuine, permanent conflict (a vault
-// name really taken by someone else) would be retried too, hiding a real
-// failure behind slow, repeated attempts. Any error the gate does not explain
-// is returned as-is.
+// outcome was unknown: without that, a DeploymentActive raised by somebody
+// else's deployment running under the same name would be retried too, hiding
+// a real failure behind slow, repeated attempts. Any error the gate does not
+// explain is returned as-is.
 //
 // submit must return a wait function for the deployment it started. Only submit
 // runs under the attempt tracker, so waiting does not disturb the record of how

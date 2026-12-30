@@ -314,7 +314,7 @@
     "addressPrefix": "10.0.0.0/16",
     "customerKeyVaultName": "[format('cust-kv-{0}', variables('randomSuffix'))]",
     "keyVaultCryptoOfficerRoleId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '14b46e9e-c2b7-41b4-b07b-48a6ebf60603')]",
-    "randomSuffix": "[toLower(uniqueString(resourceGroup().id, parameters('clusterName'), parameters('keyVaultNameSalt')))]",
+    "randomSuffix": "[toLower(if(empty(parameters('keyVaultNameSalt')), uniqueString(resourceGroup().id, parameters('clusterName')), uniqueString(resourceGroup().id, parameters('clusterName'), parameters('keyVaultNameSalt'))))]",
     "subnetPrefix": "10.0.0.0/24",
     "vnetIntegrationSubnetPrefix": "10.0.1.0/24"
   }
