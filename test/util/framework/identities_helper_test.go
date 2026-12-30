@@ -142,6 +142,31 @@ func TestRelease(t *testing.T) {
 	}
 }
 
+// TestReleaseByContainerNameReturnsCleanupFailure ensures a failed container
+// cleanup reaches the caller even though the release is persisted.
+func TestReleaseByContainerNameReturnsCleanupFailure(t *testing.T) {
+	t.Setenv("ARTIFACT_DIR", t.TempDir())
+	t.Setenv(leaseenv.MSIContainers, "rg-a")
+
+	state, err := newLeasedIdentityPoolState(msiPoolStateFilePath())
+	if err != nil {
+		t.Fatalf("newLeasedIdentityPoolState: %v", err)
+	}
+	state.entries[0].Current = leaseEntry{State: leaseStateBusy, LeasedBy: "spec"}
+	if err := state.writeUnlocked(); err != nil {
+		t.Fatalf("write pool state: %v", err)
+	}
+
+	cleanupErr := fmt.Errorf("federated credential delete failed")
+	err = state.releaseByContainerName("rg-a", func() error { return cleanupErr })
+	if err == nil || !strings.Contains(err.Error(), cleanupErr.Error()) {
+		t.Fatalf("releaseByContainerName error = %v, want the cleanup failure", err)
+	}
+	if state.entries[0].Current.State != leaseStateFree {
+		t.Fatalf("entry state = %q, want the release persisted as %q", state.entries[0].Current.State, leaseStateFree)
+	}
+}
+
 func TestAssignFromEnv(t *testing.T) {
 
 	tests := []struct {
@@ -450,11 +475,8 @@ func TestEnvAssignedContainersLeftToParent(t *testing.T) {
 	}
 }
 
-// TestReleaseCleansTrackedAssignmentsWithoutLeasedContainers covers the
-// pooled path with no leased containers: the tracked role assignments must
-// still be cleaned up, because the log-only first deletion pass in
-// deleteCreatedResources relies on this release as the asserting retry
-// (ARO-29067).
+// TestReleaseCleansTrackedAssignmentsWithoutLeasedContainers verifies the
+// pooled no-container path still runs the asserting tracked-assignment retry.
 func TestReleaseCleansTrackedAssignmentsWithoutLeasedContainers(t *testing.T) {
 	t.Setenv("ARTIFACT_DIR", t.TempDir())
 	t.Setenv(leaseenv.MSIContainers, "rg-a")

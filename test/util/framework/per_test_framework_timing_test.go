@@ -426,12 +426,9 @@ func TestFrameworkTimingLifecycleChild(t *testing.T) {
 				exerciseFailedOperationTiming(tc)
 			}
 			if scenario == "release-failure" {
-				// Make the deferred releaseLeasedIdentities fail at token
-				// acquisition, deterministically and offline, without
-				// disturbing the ARM metadata harvest (its client factory was
-				// built before this point with the working stub credential):
-				// the spec must fail instead of silently logging the release
-				// error (ARO-29067).
+				// Fail the deferred release at token acquisition, offline and
+				// deterministically; the ARM metadata harvest already has its
+				// factory from the working stub credential.
 				tc.trackRoleAssignment("/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleAssignments/11111111-1111-1111-1111-111111111111")
 				tc.perBinaryInvocationTestContext.azureCredentials = failTokenCredential{}
 			}

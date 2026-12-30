@@ -275,14 +275,8 @@ func TestRecordCleanupStageRecordsOutcome(t *testing.T) {
 	require.NoError(t, tc.recordCleanupStage(StepIDDeleteResourceGroup, "Delete resource group rg", func() error { return nil }))
 	require.Equal(t, timing.OutcomeSucceeded, tc.timingMetadata.Steps[1].Outcome)
 
-	// Purge stages are best-effort (their error is logged, not propagated to
-	// cleanup), but they still report an error so the stage records an honest
-	// outcome rather than silently claiming success. This guards the recorder
-	// contract (recordCleanupStage → OutcomeFailed) — the helpers themselves
-	// (ListDeletedPager→BeginPurge→PollUntilDone→errors.Join) are trivial
-	// one-line Join and any revert would be a signature diff; full
-	// fake-transport helper coverage is follow-up, not required for the
-	// visibility goal (see Gap K).
+	// Purge stages are best-effort but must record their real outcome; this
+	// guards the recorder contract, not the purge helpers (Gap K).
 	require.NoError(t, tc.recordCleanupStage(StepIDPurgeDeletedManagedHSMs, "Purge deleted Managed HSMs in rg", func() error { return nil }))
 	require.Len(t, tc.timingMetadata.Steps, 3)
 	require.Equal(t, timing.OutcomeSucceeded, tc.timingMetadata.Steps[2].Outcome)

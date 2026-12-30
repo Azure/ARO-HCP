@@ -62,10 +62,8 @@ func assignmentScopeJSONResponse(status int, code string) (*http.Response, error
 	}, nil
 }
 
-// TestAssignmentScopeGone covers the scope-existence oracle that classifies
-// 403s from role-assignment deletes: cleanup deletes a resource group after
-// the assignments scoped inside it are gone, and ARM answers those deletes
-// with 403 AuthorizationFailed instead of 404.
+// TestAssignmentScopeGone verifies that a role-assignment delete 403 counts as
+// "already deleted" only when the assignment's resource group is gone.
 func TestAssignmentScopeGone(t *testing.T) {
 	t.Parallel()
 

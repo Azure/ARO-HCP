@@ -605,10 +605,8 @@ func (tc *perItOrDescribeTestContext) releaseLeasedIdentities(ctx context.Contex
 	}
 
 	if len(leasedContainers) == 0 {
-		// A spec that tracked role assignments without leasing a container
-		// still needs the tracked-assignment cleanup: the first deletion
-		// pass in deleteCreatedResources is log-only, so this release is
-		// the retry that surfaces a real deletion failure (ARO-29067).
+		// This release is the asserting retry for tracked assignments; the
+		// first deletion pass in deleteCreatedResources is log-only (ARO-29067).
 		subscriptionID, err := tc.SubscriptionID(ctx)
 		if err != nil {
 			return fmt.Errorf("failed to get subscription ID: %w", err)
@@ -819,13 +817,8 @@ func (tc *perItOrDescribeTestContext) cleanupRoleAssignments(ctx context.Context
 				continue
 			}
 			if errors.As(err, &respErr) && respErr.StatusCode == http.StatusForbidden {
-				// Deleting a resource group deletes every role assignment
-				// scoped inside it, but ARM rejects deletes of those
-				// assignments with 403 AuthorizationFailed instead of 404
-				// because it cannot authorize a request against a scope
-				// that no longer exists. Check whether the scope's
-				// resource group is gone to tell this expected case from
-				// a real authorization failure.
+				// A deleted scope yields 403, not 404; check whether the
+				// resource group is gone before treating it as a real failure.
 				scopeGone, checkErr := assignmentScopeGone(ctx, rgClient, assignmentID)
 				if checkErr == nil && scopeGone {
 					ginkgo.GinkgoLogr.Info("Role assignment scope was deleted with its resource group; treating assignment as deleted",
@@ -858,15 +851,9 @@ func (tc *perItOrDescribeTestContext) cleanupRoleAssignments(ctx context.Context
 	return nil
 }
 
-// assignmentScopeGone reports whether the resource group that the given role
-// assignment is scoped under has been deleted. When cleanup deletes a resource
-// group, Azure also deletes the role assignments scoped inside it, but ARM
-// then rejects deletes of those assignments with 403 AuthorizationFailed
-// ("... or the scope is invalid") instead of 404, because it cannot authorize
-// a request against a scope that no longer exists. A gone scope therefore
-// means the assignment is already deleted, while a live scope means the 403
-// is a real authorization failure. Subscription-scoped assignments have no
-// resource group to check and are always treated as live-scope.
+// assignmentScopeGone reports whether the assignment's resource group was
+// deleted. ARM rejects deletes against a deleted scope with 403 (not 404);
+// subscription-scoped assignments are always treated as live.
 func assignmentScopeGone(ctx context.Context, rgClient *armresources.ResourceGroupsClient, assignmentID string) (bool, error) {
 	id, err := azcorearm.ParseResourceID(assignmentID)
 	if err != nil {
@@ -1305,12 +1292,15 @@ func (state *leasedIdentityPoolState) releaseByContainerName(resourceGroup strin
 	if err != nil {
 		return fmt.Errorf("failed to read managed identities pool state file: %w", err)
 	}
+	var errs []error
 	for i := range state.entries {
 		if state.entries[i].ResourceGroup == resourceGroup {
 			if err := state.entries[i].release(cleanupFn...); err != nil {
-				// cleanup is best effort, just log errors and continue
 				ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities resource group", "resourceGroup", resourceGroup, "error", err)
+				errs = append(errs, err)
 			}
+			// Persist the free state even when cleanup failed so the spec
+			// does not keep the container leased; the caller reports the error.
 			if err := state.writeUnlocked(); err != nil {
 				return fmt.Errorf("failed to write managed identities pool state file: %w", err)
 			}
@@ -1318,7 +1308,7 @@ func (state *leasedIdentityPoolState) releaseByContainerName(resourceGroup strin
 		}
 	}
 
-	return nil
+	return errors.Join(errs...)
 }
 
 // getLeasedIdentityContainers returns the list of resource groups that are currently leased

@@ -355,10 +355,8 @@ func (tc *perItOrDescribeTestContext) deleteCreatedResources(ctx context.Context
 		tc.RecordTestStepID(StepIDDeleteCreatedResources, "Delete created resources", startTime, finishTime)
 	}()
 
-	// Always release identity containers — they are shared pool resources,
-	// not test-created resources subject to skipCleanup — and fail the spec
-	// when the release fails, so a role-assignment or container-release leak
-	// cannot hide behind a passing test.
+	// Always release shared identity containers, even with skipCleanup, and
+	// fail the spec on error so a release leak cannot hide behind a pass.
 	defer func() {
 		gomega.Expect(tc.releaseLeasedIdentities(ctx)).ToNot(gomega.HaveOccurred(), "failed to release leased identities")
 	}()
@@ -393,9 +391,8 @@ func (tc *perItOrDescribeTestContext) deleteCreatedResources(ctx context.Context
 	}
 
 	// Remove role assignments only after cluster teardown; deletion path still needs some (e.g. DES Reader).
-	// This is the first deletion pass: failures stay log-only here because the
-	// deferred releaseLeasedIdentities above retries the still-tracked
-	// assignments and asserts on the final outcome.
+	// Log-only first pass; the deferred releaseLeasedIdentities retries the
+	// still-tracked assignments and asserts the final outcome.
 	if subscriptionID, err := tc.SubscriptionID(ctx); err != nil {
 		ginkgo.GinkgoLogr.Error(err, "failed to get subscription ID for role assignment cleanup")
 	} else if err := tc.cleanupRoleAssignments(ctx, subscriptionID); err != nil {
@@ -951,12 +948,9 @@ func (tc *perItOrDescribeTestContext) cleanupResourceGroupNoRP(ctx context.Conte
 	return nil
 }
 
-// purgeDeletedVaultsInResourceGroup purges soft-deleted Key Vaults and Managed HSMs
-// concurrently, recording a cleanup stage (with its outcome) for each. Both purges
-// act on different resource types, so overlapping their control-plane latency
-// shortens teardown. Purge failures are logged and recorded as failed stages but
-// never fail cleanup — colliding names are mitigated by the random resource-group
-// suffix, so a stuck purge degrades gracefully instead of blocking teardown.
+// purgeDeletedVaultsInResourceGroup purges soft-deleted Key Vaults and Managed
+// HSMs concurrently, recording each outcome. Failures fail the stage but never
+// cleanup; the random resource-group suffix already prevents name collisions.
 func (tc *perItOrDescribeTestContext) purgeDeletedVaultsInResourceGroup(ctx context.Context, resourceGroupName string) {
 	var purgeWG sync.WaitGroup
 	purgeWG.Add(2)
@@ -983,20 +977,10 @@ func (tc *perItOrDescribeTestContext) purgeDeletedVaultsInResourceGroup(ctx cont
 	purgeWG.Wait()
 }
 
-// purgeDeletedKeyVaultsInResourceGroup purges any soft-deleted Key Vaults that
-// belonged to the given resource group. Deleting a resource group only places
-// its vaults into a recoverable (soft-deleted) state, and Azure keeps the
-// globally-unique vault name reserved for the soft-delete retention window (up
-// to 90 days). Because the e2e customer Key Vault name is derived
-// deterministically from the resource group id
-// (cust-kv-${uniqueString(resourceGroup().id, ...)}), a not-yet-purged vault
-// would cause a VaultAlreadyExists collision on a later run that reuses the
-// name. This is best-effort: failures (including a missing
-// Microsoft.KeyVault/locations/deletedVaults/purge/action permission) are
-// logged and reported to the caller as a failed cleanup stage, but never fail
-// cleanup. Vaults with purge protection enabled cannot be purged at all and
-// are skipped with an Info log; their names free up when the retention window
-// expires.
+// purgeDeletedKeyVaultsInResourceGroup purges the resource group's soft-deleted
+// Key Vaults so their globally-unique names are reusable. Best-effort: errors
+// fail the cleanup stage, never cleanup; purge-protected vaults are skipped and
+// expire with the retention window.
 func (tc *perItOrDescribeTestContext) purgeDeletedKeyVaultsInResourceGroup(ctx context.Context, resourceGroupName string) error {
 	// Bound the whole best-effort purge so a stuck vault purge or Azure
 	// control-plane stall cannot hang teardown indefinitely.
@@ -1086,7 +1070,9 @@ func deletedMHSMBelongsToResourceGroup(deleted *armkeyvault.DeletedManagedHsm, s
 	return strings.EqualFold(*deleted.Properties.MhsmID, expectedID)
 }
 
-// purgeDeletedManagedHSMsInResourceGroup purges any soft-deleted Managed HSMs that belonged to the given resource group, mirroring purgeDeletedKeyVaultsInResourceGroup for the separate Managed HSM resource type whose globally-unique name is likewise reserved until purged. Best-effort: failures are logged and reported to the caller as a failed cleanup stage, but never fail cleanup.
+// purgeDeletedManagedHSMsInResourceGroup purges the resource group's
+// soft-deleted Managed HSMs, mirroring the Key Vault purge for this separately
+// named resource type. Best-effort: failures fail the stage, never cleanup.
 func (tc *perItOrDescribeTestContext) purgeDeletedManagedHSMsInResourceGroup(ctx context.Context, resourceGroupName string) error {
 	ctx, cancel := context.WithTimeout(ctx, keyVaultPurgeTimeout)
 	defer cancel()
