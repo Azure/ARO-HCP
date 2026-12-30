@@ -514,6 +514,107 @@ func TestDeployWithResubmit(t *testing.T) {
 	})
 }
 
+// TestBeginDeploymentWithResubmit covers the submit-phase-only helper that
+// submitDeploymentWithRetry (ARO-31078, #8430) calls. deployWithResubmit has
+// superseded it for this package's own callers, so this is what keeps the
+// contract #8430 depends on from drifting.
+func TestBeginDeploymentWithResubmit(t *testing.T) {
+	deploymentActive := conflictError("DeploymentActive")
+	succeeded := func(context.Context) (string, error) { return "Succeeded", nil }
+
+	tests := []struct {
+		name string
+		// results[i] is the outcome of the i-th PUT; the last entry repeats.
+		results     []putResult
+		wantBegins  int
+		wantSuccess bool
+		wantErrText string
+	}{
+		{
+			name:        "resubmits after an SDK retry was rejected with DeploymentActive",
+			results:     []putResult{{attempts: 2, outcomeUnknown: true, err: deploymentActive}, {attempts: 1}},
+			wantBegins:  2,
+			wantSuccess: true,
+		},
+		{
+			name:        "resubmits again when the resubmission is also retried into DeploymentActive",
+			results:     []putResult{{attempts: 2, outcomeUnknown: true, err: deploymentActive}, {attempts: 2, outcomeUnknown: true, err: deploymentActive}, {attempts: 1}},
+			wantBegins:  3,
+			wantSuccess: true,
+		},
+		{
+			name:        "returns DeploymentActive on the first attempt without resubmitting",
+			results:     []putResult{{attempts: 1, err: deploymentActive}},
+			wantBegins:  1,
+			wantErrText: "DeploymentActive",
+		},
+		{
+			name:        "returns DeploymentActive after a definitively rejected attempt without resubmitting",
+			results:     []putResult{{attempts: 2, err: deploymentActive}},
+			wantBegins:  1,
+			wantErrText: "DeploymentActive",
+		},
+		{
+			name:        "returns other errors without resubmitting",
+			results:     []putResult{{attempts: 2, outcomeUnknown: true, err: &azcore.ResponseError{StatusCode: http.StatusBadRequest, ErrorCode: "InvalidTemplate"}}},
+			wantBegins:  1,
+			wantErrText: "InvalidTemplate",
+		},
+		{
+			name:        "gives up after the maximum number of resubmissions",
+			results:     []putResult{{attempts: 2, outcomeUnknown: true, err: deploymentActive}},
+			wantBegins:  maxDeploymentResubmissions + 1,
+			wantErrText: fmt.Sprintf("after %d resubmissions", maxDeploymentResubmissions),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			begins := 0
+			begin := func(ctx context.Context) (*runtime.Poller[fakeResource], error) {
+				result := tc.results[len(tc.results)-1]
+				if begins < len(tc.results) {
+					result = tc.results[begins]
+				}
+				begins++
+				sendAttempts(ctx, result)
+				if result.err != nil {
+					return nil, result.err
+				}
+				return &runtime.Poller[fakeResource]{}, nil
+			}
+
+			poller, err := beginDeploymentWithResubmit(context.Background(), "deployment d1", begin, succeeded)
+			if begins != tc.wantBegins {
+				t.Errorf("begin called %d times, want %d", begins, tc.wantBegins)
+			}
+			if tc.wantSuccess {
+				if err != nil || poller == nil {
+					t.Fatalf("beginDeploymentWithResubmit() = (%v, %v), want a poller and no error", poller, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErrText) {
+				t.Fatalf("beginDeploymentWithResubmit() error = %v, want it to contain %q", err, tc.wantErrText)
+			}
+		})
+	}
+
+	t.Run("returns the conflict and the wait error when the active deployment never finishes", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		begin := func(ctx context.Context) (*runtime.Poller[fakeResource], error) {
+			sendAttempts(ctx, putResult{attempts: 2, outcomeUnknown: true})
+			return nil, deploymentActive
+		}
+		running := func(context.Context) (string, error) { return "Running", nil }
+		_, err := beginDeploymentWithResubmit(ctx, "deployment d1", begin, running)
+		if err == nil || !errors.Is(err, deploymentActive) || !strings.Contains(err.Error(), "failed waiting for active deployment") {
+			t.Fatalf("beginDeploymentWithResubmit() error = %v, want the conflict joined with the wait timeout", err)
+		}
+	})
+}
+
 func TestIsDeploymentSelfCollisionError(t *testing.T) {
 	tests := []struct {
 		name string

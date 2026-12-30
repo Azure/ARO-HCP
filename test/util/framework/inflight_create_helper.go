@@ -474,6 +474,51 @@ func sleepBeforeResubmit(ctx context.Context, deploymentDescription string, back
 	}
 }
 
+// beginDeploymentWithResubmit sends a deployment PUT through begin. When an
+// Azure SDK retry of that PUT, sent after an attempt whose outcome was unknown,
+// is rejected with DeploymentActive because that earlier attempt was accepted,
+// it waits for the active deployment to finish and sends the PUT again, at most
+// maxDeploymentResubmissions times. Any other error, and DeploymentActive that
+// no unknown-outcome attempt of this PUT can explain, is returned without
+// resubmitting.
+//
+// This handles the submit phase only, and hands the caller a poller to wait on
+// itself. deployWithResubmit supersedes it for callers that can give up the
+// poller, because a collision also surfaces from polling and only a function
+// that owns both phases can see that. It is kept because submitDeploymentWithRetry
+// (ARO-31078, #8430) needs the poller in order to classify a terminal failure
+// from the deployment's operations before deciding to resubmit, which cannot be
+// expressed through deployWithResubmit's submit-and-wait shape.
+//
+// The two resubmission layers should be unified once both have landed; doing it
+// in either PR would mean editing a file the other one owns.
+func beginDeploymentWithResubmit[T any](
+	ctx context.Context,
+	deploymentDescription string,
+	begin func(ctx context.Context) (*runtime.Poller[T], error),
+	getProvisioningState func(ctx context.Context) (string, error),
+) (*runtime.Poller[T], error) {
+	var conflicts []error
+	for resubmissions := 0; ; resubmissions++ {
+		createCtx, attempts := withRequestAttemptTracker(ctx)
+		poller, err := begin(createCtx)
+		if err == nil {
+			return poller, nil
+		}
+		if !isDeploymentActiveError(err) || !attempts.RetriedAfterUnknownOutcome() {
+			return nil, errors.Join(append(conflicts, err)...)
+		}
+		conflicts = append(conflicts, err)
+		if resubmissions == maxDeploymentResubmissions {
+			return nil, fmt.Errorf("deployment %s was still rejected with DeploymentActive after %d resubmissions: %w",
+				deploymentDescription, maxDeploymentResubmissions, errors.Join(conflicts...))
+		}
+		if waitErr := waitForActiveDeployment(ctx, deploymentDescription, err.Error(), getProvisioningState); waitErr != nil {
+			return nil, errors.Join(append(conflicts, waitErr)...)
+		}
+	}
+}
+
 // provisioningStateString returns an SDK provisioning state enum as a string,
 // or "" if it is unset.
 func provisioningStateString[S ~string](state *S) string {
