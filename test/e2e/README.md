@@ -35,9 +35,9 @@ rejected. Tag names are case-insensitive; values must be exactly `"true"` or
 
 ### SWIFT Telemetry Coverage
 
-`Engineering should be able to retrieve kusto logs for a cluster and services`
+`Engineering should report complete healthy SWIFT router, ignition, KAS, DNS and worker checks in Kusto`
 creates an explicitly SWIFT-enabled cluster and two workers. See the
-[test](kusto_logs_present.go) and [`VerifySwiftRouterChecks` implementation/KQL](../util/verifiers/swift.go).
+[test](swift_recorder.go) and [`VerifySwiftRouterChecks` implementation/KQL](../util/verifiers/swift.go).
 It uses the test context's Azure credential, not management-cluster credentials,
 and service config `kusto.kustoName`, `kusto.location`, `kusto.serviceLogsDatabase`.
 The credential needs query access to `cosmosResourceSnapshots`,
@@ -64,7 +64,7 @@ cannot pass. Kusto returns bounded summaries, not raw probe logs.
 
 Call `VerifySwiftRouterChecks(ctx, credential, resourceID, startTime, workers, timeout)`
 with a nonzero test start and positive worker count/timeout; this test allows
-12 minutes. Every current router needs a latest healthy, complete summary matching
+15 minutes. Every current router needs a latest healthy, complete summary matching
 its UID/node, emitted after test start and no more than eight minutes old.
 All [probe roles and DNS coverage](../../swift-recorder/LOG_RECORDS.md#role-matrix-and-tls-identities)
 must be present, including all peers and at least the requested worker count.
