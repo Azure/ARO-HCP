@@ -361,13 +361,8 @@ var _ = Describe("Authorized CIDRs", func() {
 				// The probe deliberately fails from the guest when the connection is blocked, so a
 				// returned error is usable evidence only when the guest output was preserved.
 				var evidenceErr error
-				var cleanupErr *framework.VMCommandCleanupError
 				var failureErr *framework.VMCommandFailureError
-				switch {
-				case errors.As(err, &cleanupErr):
-					evidenceErr = cleanupErr
-					probeOutput = strings.TrimSpace(cleanupErr.GuestOutput)
-				case errors.As(err, &failureErr):
+				if errors.As(err, &failureErr) {
 					evidenceErr = failureErr
 					probeOutput = strings.TrimSpace(failureErr.GuestOutput)
 				}

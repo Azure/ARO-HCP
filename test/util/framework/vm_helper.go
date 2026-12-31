@@ -29,6 +29,7 @@ import (
 
 	"github.com/onsi/ginkgo/v2"
 
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/utils/ptr"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -116,14 +117,6 @@ type vmRunCommandDeletion struct {
 	RunCommandName    string
 }
 
-// VMCommandCleanupError reports a cleanup failure while preserving any guest output already observed.
-type VMCommandCleanupError struct {
-	RunCommandName string
-	VMName         string
-	GuestOutput    string
-	CleanupErr     error
-}
-
 // VMCommandFailureError reports a guest-side run command failure while preserving any guest output already observed.
 type VMCommandFailureError struct {
 	RunCommandName string
@@ -131,12 +124,6 @@ type VMCommandFailureError struct {
 	GuestOutput    string
 	FailureErr     error
 }
-
-func (e *VMCommandCleanupError) Error() string {
-	return fmt.Sprintf("VM run command %q on VM %q: cleanup failed: %v (guest output: %q)", e.RunCommandName, e.VMName, e.CleanupErr, e.GuestOutput)
-}
-
-func (e *VMCommandCleanupError) Unwrap() error { return e.CleanupErr }
 
 func (e *VMCommandFailureError) Error() string {
 	return fmt.Sprintf("VM run command %q on VM %q: %v (guest output: %q)", e.RunCommandName, e.VMName, e.FailureErr, e.GuestOutput)
@@ -233,22 +220,21 @@ func runVMCommand(ctx context.Context, tc interface {
 		// Submission may have reached Azure even though the client saw an error. Poll the command until it is
 		// observable or a bounded window elapses. A lookup error, including 404, is not treated as proof of absence.
 		const reconcileBudget = 45 * time.Second
-		reconcileDeadline := time.Now().Add(reconcileBudget)
 		observed := ""
-		for time.Now().Before(reconcileDeadline) {
-			reconcileCtx, cancelReconcile := context.WithTimeout(context.Background(), 5*time.Second)
-			rc, reconcileErr := runCommandsClient.GetByVirtualMachine(reconcileCtx, resourceGroup, vmName, runCommandName, nil)
-			cancelReconcile()
-			if reconcileErr == nil {
-				if rc.Properties != nil && rc.Properties.InstanceView != nil && rc.Properties.InstanceView.ExecutionState != nil {
-					observed = string(*rc.Properties.InstanceView.ExecutionState)
-				} else {
-					observed = "unknown"
-				}
-				break
+		_ = wait.PollUntilContextTimeout(context.Background(), 2*time.Second, reconcileBudget, true, func(ctx context.Context) (bool, error) {
+			lookupCtx, cancelLookup := context.WithTimeout(ctx, 5*time.Second)
+			defer cancelLookup()
+			rc, lookupErr := runCommandsClient.GetByVirtualMachine(lookupCtx, resourceGroup, vmName, runCommandName, nil)
+			if lookupErr != nil {
+				return false, nil
 			}
-			time.Sleep(2 * time.Second)
-		}
+			if rc.Properties != nil && rc.Properties.InstanceView != nil && rc.Properties.InstanceView.ExecutionState != nil {
+				observed = string(*rc.Properties.InstanceView.ExecutionState)
+			} else {
+				observed = "unknown"
+			}
+			return true, nil
+		})
 		// Do not return while a command may still be running: delete it and wait for the delete to
 		// finish so the next attempt cannot stack a second command on the VM.
 		deleteErr := deleteRunCommandAndWait(context.Background(), runCommandsClient, resourceGroup, vmName, runCommandName, 2*time.Minute)
@@ -264,7 +250,7 @@ func runVMCommand(ctx context.Context, tc interface {
 		if spec != nil {
 			spec.untrackVMRunCommandDeletion(runCommandName)
 		}
-		return "", fmt.Errorf("failed to submit VM run command %q on VM %q; command could not be observed and was deleted", runCommandName, vmName)
+		return "", fmt.Errorf("failed to submit VM run command %q on VM %q; command could not be observed and was deleted: %w", runCommandName, vmName, err)
 	}
 
 	// Create a timeout context to avoid waiting too long on VM command failures.
@@ -320,15 +306,16 @@ func runVMCommand(ctx context.Context, tc interface {
 	// must not find a second command queued behind the first.
 	deleteErr := deleteRunCommandAndWait(context.Background(), runCommandsClient, resourceGroup, vmName, runCommandName, 2*time.Minute)
 	if deleteErr != nil {
-		var failureErr *VMCommandFailureError
-		switch {
-		case errors.As(outErr, &failureErr):
-			return output, &VMCommandFailureError{RunCommandName: runCommandName, VMName: vmName, GuestOutput: output, FailureErr: fmt.Errorf("%w (cancel error: %v)", outErr, deleteErr)}
-		case outErr != nil:
-			return output, fmt.Errorf("%w (cancel error: %v)", outErr, deleteErr)
-		default:
-			return output, &VMCommandCleanupError{RunCommandName: runCommandName, VMName: vmName, GuestOutput: output, CleanupErr: deleteErr}
+		// The command already did its work; the delete is outstanding. Track it so the next probe
+		// resolves it before submitting, and teardown retries it. Best-effort logging only.
+		if spec != nil {
+			spec.trackVMRunCommandDeletion(runCommandsClient, resourceGroup, vmName, runCommandName)
 		}
+		ginkgo.GinkgoLogr.Error(deleteErr, "failed to delete completed VM run command; tracked for resolution before the next probe and at teardown", "resourceGroup", resourceGroup, "vmName", vmName, "runCommandName", runCommandName)
+		if outErr != nil {
+			return output, outErr
+		}
+		return output, nil
 	}
 	if spec != nil {
 		spec.untrackVMRunCommandDeletion(runCommandName)
