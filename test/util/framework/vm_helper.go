@@ -182,41 +182,35 @@ func RunVMCommand(ctx context.Context, tc interface {
 
 	_, err = poller.PollUntilDone(pollCtx, nil)
 	if err != nil {
-		deleteErr := deleteVirtualMachineRunCommandBestEffort(runCommandsClient, resourceGroup, vmName, runCommandName)
+		detachVirtualMachineRunCommandCleanup(runCommandsClient, resourceGroup, vmName, runCommandName)
 		timedOut := errors.Is(err, context.DeadlineExceeded) || errors.Is(pollCtx.Err(), context.DeadlineExceeded)
-		switch {
-		case timedOut && deleteErr != nil:
-			return "", fmt.Errorf("timed out waiting for VM run command %q on VM %q and failed to cancel it: %w (cancel error: %v)", runCommandName, vmName, err, deleteErr)
-		case timedOut:
-			return "", fmt.Errorf("timed out waiting for VM run command %q on VM %q; canceled run command", runCommandName, vmName)
-		case deleteErr != nil:
-			return "", fmt.Errorf("VM run command %q on VM %q failed and cleanup also failed: %w (cancel error: %v)", runCommandName, vmName, err, deleteErr)
-		default:
-			return "", fmt.Errorf("VM run command %q on VM %q failed: %w", runCommandName, vmName, err)
+		if timedOut {
+			return "", fmt.Errorf("timed out waiting for VM run command %q on VM %q; cleanup was detached: %w", runCommandName, vmName, err)
 		}
+		return "", fmt.Errorf("VM run command %q on VM %q failed: %w", runCommandName, vmName, err)
 	}
-	defer func() {
-		if deleteErr := deleteVirtualMachineRunCommandBestEffort(runCommandsClient, resourceGroup, vmName, runCommandName); deleteErr != nil {
-			ginkgo.GinkgoLogr.Error(deleteErr, "failed to delete completed VM run command resource", "resourceGroup", resourceGroup, "vmName", vmName, "runCommandName", runCommandName)
-		}
-	}()
-
 	// CreateOrUpdate LRO responses often omit instance view; fetch it explicitly.
-	// Use a fresh timeout — pollCtx may already be near its deadline after PollUntilDone.
+	// Use a fresh timeout — pollCtx may already be near its deadline after PollUntilDone. The run
+	// command must stay in place until its instance view has been read, so cleanup is detached only
+	// after this point.
 	getCtx, getCancel := context.WithTimeout(ctx, min(2*time.Minute, max(1*time.Second, time.Until(deadline))))
 	defer getCancel()
 	result, err := runCommandsClient.GetByVirtualMachine(getCtx, resourceGroup, vmName, runCommandName, &armcompute.VirtualMachineRunCommandsClientGetByVirtualMachineOptions{
 		Expand: to.Ptr("instanceView"),
 	})
 	if err != nil {
+		detachVirtualMachineRunCommandCleanup(runCommandsClient, resourceGroup, vmName, runCommandName)
 		return "", fmt.Errorf("failed to get instance view for run command %q on VM %q: %w", runCommandName, vmName, err)
 	}
 
 	if result.Properties == nil || result.Properties.InstanceView == nil {
+		detachVirtualMachineRunCommandCleanup(runCommandsClient, resourceGroup, vmName, runCommandName)
 		return "", fmt.Errorf("run command %q on VM %q completed without instance view", runCommandName, vmName)
 	}
 
-	return outputFromRunCommandInstanceView(result.Properties.InstanceView, runCommandName, vmName)
+	output, outErr := outputFromRunCommandInstanceView(result.Properties.InstanceView, runCommandName, vmName)
+	detachVirtualMachineRunCommandCleanup(runCommandsClient, resourceGroup, vmName, runCommandName)
+	return output, outErr
 }
 
 func outputFromRunCommandInstanceView(instanceView *armcompute.VirtualMachineRunCommandInstanceView, runCommandName, vmName string) (string, error) {
@@ -238,15 +232,22 @@ func outputFromRunCommandInstanceView(instanceView *armcompute.VirtualMachineRun
 	return output, nil
 }
 
-func deleteVirtualMachineRunCommandBestEffort(
+// detachVirtualMachineRunCommandCleanup removes the named run command in a detached goroutine so a
+// slow or throttled delete cannot extend the polling callback beyond its assertion budget. Errors are
+// logged, not returned, matching best-effort semantics.
+func detachVirtualMachineRunCommandCleanup(
 	runCommandsClient *armcompute.VirtualMachineRunCommandsClient,
 	resourceGroup string,
 	vmName string,
 	runCommandName string,
-) error {
-	deleteCtx, deleteCancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer deleteCancel()
-	return deleteVirtualMachineRunCommand(deleteCtx, runCommandsClient, resourceGroup, vmName, runCommandName)
+) {
+	go func() {
+		deleteCtx, deleteCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer deleteCancel()
+		if err := deleteVirtualMachineRunCommand(deleteCtx, runCommandsClient, resourceGroup, vmName, runCommandName); err != nil {
+			ginkgo.GinkgoLogr.Error(err, "failed to delete VM run command resource", "resourceGroup", resourceGroup, "vmName", vmName, "runCommandName", runCommandName)
+		}
+	}()
 }
 
 func deleteVirtualMachineRunCommand(
