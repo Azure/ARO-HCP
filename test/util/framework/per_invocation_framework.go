@@ -103,9 +103,9 @@ var azureRetryOptions = policy.RetryOptions{
 
 // StandaloneARMClientOptions returns ARM client options for e2e-managed ARM clients built
 // outside a per-test context. It carries the framework retry budget and throttling instrumentation
-// but intentionally omits the development-environment transport, which belongs to a per-invocation test context.
+// and intentionally keeps the SDK default transport for real Azure RP calls.
 func StandaloneARMClientOptions() *azcorearm.ClientOptions {
-	return clientFactoryOptions(false, "", nil)
+	return clientFactoryOptions("")
 }
 
 // InvocationContext requires the following env vars
@@ -196,10 +196,12 @@ func (tc *perBinaryInvocationTestContext) getAzureCredentials() (azcore.TokenCre
 }
 
 func (tc *perBinaryInvocationTestContext) getClientFactoryOptions() *azcorearm.ClientOptions {
-	return clientFactoryOptions(tc.isDevelopmentEnvironment, tc.resourceManagerEndpoint, tc.defaultTransport)
+	return clientFactoryOptions(tc.resourceManagerEndpoint)
 }
 
-func clientFactoryOptions(isDevelopmentEnvironment bool, resourceManagerEndpoint string, defaultTransport *http.Transport) *azcorearm.ClientOptions {
+func clientFactoryOptions(resourceManagerEndpoint string) *azcorearm.ClientOptions {
+	// ARM provider calls hit real Azure endpoints and must not inherit the development
+	// proxy transport or its certificate verification setting.
 	clientOpts := azsdk.NewClientOptions(azsdk.ComponentE2E)
 	clientOpts.Retry = azureRetryOptions
 	clientOpts.PerRetryPolicies = []policy.Policy{&requestAttemptTrackerPolicy{}}
@@ -207,13 +209,6 @@ func clientFactoryOptions(isDevelopmentEnvironment bool, resourceManagerEndpoint
 		azclient.NewLROPollerRetryPolicy(nil),
 		&sanitizeAuthHeaderPolicy{},
 	}
-	if isDevelopmentEnvironment {
-		clientOpts.Transport = &proxiedConnectionTransporter{
-			delegate: defaultTransport,
-		}
-		clientOpts.PerCallPolicies = append([]policy.Policy{&requestIDPolicy{}}, clientOpts.PerCallPolicies...)
-	}
-
 	if resourceManagerEndpoint != "" {
 		clientOpts.Cloud = cloud.Configuration{
 			ActiveDirectoryAuthorityHost: cloud.AzurePublic.ActiveDirectoryAuthorityHost,

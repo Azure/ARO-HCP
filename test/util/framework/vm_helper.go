@@ -131,7 +131,12 @@ func RunVMCommand(ctx context.Context, tc interface {
 	vmClient := clientFactory.NewVirtualMachinesClient()
 	runCommandsClient := clientFactory.NewVirtualMachineRunCommandsClient()
 
-	vm, err := vmClient.Get(ctx, resourceGroup, vmName, nil)
+	// Bound setup and create calls to the VM command budget so throttled Azure requests cannot
+	// keep this helper alive after the caller's assertion has timed out.
+	deadline := time.Now().Add(pollTimeout)
+	callCtx, callCancel := context.WithDeadline(ctx, deadline)
+	vm, err := vmClient.Get(callCtx, resourceGroup, vmName, nil)
+	callCancel()
 	if err != nil {
 		return "", fmt.Errorf("failed to get VM %q before running command: %w", vmName, err)
 	}
@@ -155,7 +160,9 @@ func RunVMCommand(ctx context.Context, tc interface {
 		},
 	}
 
-	poller, err := runCommandsClient.BeginCreateOrUpdate(ctx, resourceGroup, vmName, runCommandName, runCommand, nil)
+	beginCtx, beginCancel := context.WithDeadline(ctx, deadline)
+	poller, err := runCommandsClient.BeginCreateOrUpdate(beginCtx, resourceGroup, vmName, runCommandName, runCommand, nil)
+	beginCancel()
 	if err != nil {
 		return "", err
 	}
@@ -165,7 +172,7 @@ func RunVMCommand(ctx context.Context, tc interface {
 	// the named run command so it cannot block subsequent commands on the VM.
 	// Error messages intentionally omit the script content — callers often pass
 	// secrets such as base64-encoded kubeconfigs.
-	pollCtx, cancel := context.WithTimeout(ctx, pollTimeout)
+	pollCtx, cancel := context.WithTimeout(ctx, time.Until(deadline))
 	defer cancel()
 
 	_, err = poller.PollUntilDone(pollCtx, nil)
@@ -191,7 +198,7 @@ func RunVMCommand(ctx context.Context, tc interface {
 
 	// CreateOrUpdate LRO responses often omit instance view; fetch it explicitly.
 	// Use a fresh timeout — pollCtx may already be near its deadline after PollUntilDone.
-	getCtx, getCancel := context.WithTimeout(ctx, 2*time.Minute)
+	getCtx, getCancel := context.WithTimeout(ctx, min(2*time.Minute, max(1*time.Second, time.Until(deadline))))
 	defer getCancel()
 	result, err := runCommandsClient.GetByVirtualMachine(getCtx, resourceGroup, vmName, runCommandName, &armcompute.VirtualMachineRunCommandsClientGetByVirtualMachineOptions{
 		Expand: to.Ptr("instanceView"),

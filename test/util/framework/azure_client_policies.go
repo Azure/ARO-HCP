@@ -63,14 +63,23 @@ type resourceGroupClient interface {
 
 type defaultResourceGroupClient struct {
 	cred azcore.TokenCredential
+	// options for the ResourceGroups client; nil means the framework ARM options.
+	options *azcorearm.ClientOptions
 }
 
 func (c *defaultResourceGroupClient) Get(ctx context.Context, subscriptionID, resourceGroupName string) error {
-	client, err := armresources.NewResourceGroupsClient(subscriptionID, c.cred, StandaloneARMClientOptions())
+	options := c.options
+	if options == nil {
+		options = StandaloneARMClientOptions()
+	}
+	client, err := armresources.NewResourceGroupsClient(subscriptionID, c.cred, options)
 	if err != nil {
 		return fmt.Errorf("failed to create resource group client: %w", err)
 	}
-	_, err = client.Get(ctx, resourceGroupName, nil)
+	// Detach the preflight from the PUT's attempt tracker so a validation GET that the SDK
+	// retries cannot be mistaken for an earlier attempt of the resource PUT that it gates.
+	getCtx := withoutRequestAttemptTracker(ctx)
+	_, err = client.Get(getCtx, resourceGroupName, nil)
 	return err
 }
 
@@ -205,6 +214,11 @@ func (t *requestAttemptTracker) Attempts() int32 {
 // an attempt that the service may have applied.
 func (t *requestAttemptTracker) RetriedAfterUnknownOutcome() bool {
 	return t.attempts.Load() > 1 && t.outcomeUnknown.Load()
+}
+
+// withoutRequestAttemptTracker returns a context that carries its own tracker instead of the one installed by withRequestAttemptTracker, so nested requests the SDK retries on their own do not compete with the outer request's attempt accounting.
+func withoutRequestAttemptTracker(ctx context.Context) context.Context {
+	return context.WithValue(ctx, requestAttemptTrackerKey{}, &requestAttemptTracker{})
 }
 
 // withRequestAttemptTracker returns a context that tracks every attempt the

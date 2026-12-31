@@ -268,8 +268,11 @@ var _ = Describe("Customer", func() {
 			By("granting the UAMI DNS Zone Contributor on the DNS zone in the managed resource group")
 			// DNS Zone Contributor built-in role: befefa01-2a29-4197-83a8-272ff33ce314
 			const dnsZoneContributorRoleID = "befefa01-2a29-4197-83a8-272ff33ce314"
+			assertionDeadline := time.Now().Add(5 * time.Minute)
 			Eventually(func() error {
-				err := assignBuiltInRoleAtScope(ctx, newRoleAssignmentsClient(subscriptionID, cred), subscriptionID, dnsZoneResourceID, uamiPrincipalID, dnsZoneContributorRoleID)
+				attemptCtx, cancel := context.WithDeadline(ctx, assertionDeadline)
+				defer cancel()
+				err := assignBuiltInRoleAtScope(attemptCtx, newRoleAssignmentsClient(subscriptionID, cred), subscriptionID, dnsZoneResourceID, uamiPrincipalID, dnsZoneContributorRoleID)
 				if err != nil && !isPrincipalNotFoundError(err) {
 					return StopTrying(err.Error()).Wrap(err)
 				}

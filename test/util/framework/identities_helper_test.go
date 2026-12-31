@@ -30,62 +30,28 @@ import (
 	"github.com/Azure/ARO-HCP/test/util/mipool"
 )
 
-func TestRelease(t *testing.T) {
+func TestTransitionToFree(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name               string
-		initialState       leaseState
-		initialLeasedBy    string
-		cleanups           []func() error
-		wantErr            bool
-		wantState          leaseState
-		wantLeasedBy       string
-		wantHistoryLen     int
-		wantCleanupsCalled int
+		name      string
+		initial   leaseEntry
+		wantState leaseState
 	}{
 		{
-			name:               "free entry is a no-op",
-			initialState:       leaseStateFree,
-			wantErr:            false,
-			wantState:          leaseStateFree,
-			wantLeasedBy:       "",
-			wantHistoryLen:     0,
-			wantCleanupsCalled: 0,
+			name:      "free entry is a no-op",
+			initial:   leaseEntry{State: leaseStateFree},
+			wantState: leaseStateFree,
 		},
 		{
-			name:               "assigned entry skips cleanups",
-			initialState:       leaseStateAssigned,
-			initialLeasedBy:    "test-spec-1",
-			wantErr:            false,
-			wantState:          leaseStateFree,
-			wantLeasedBy:       "",
-			wantHistoryLen:     1,
-			wantCleanupsCalled: 0,
+			name:      "assigned entry is freed",
+			initial:   leaseEntry{State: leaseStateAssigned, LeasedBy: "test-spec-1"},
+			wantState: leaseStateFree,
 		},
 		{
-			name:               "busy entry runs cleanups",
-			initialState:       leaseStateBusy,
-			initialLeasedBy:    "test-spec-1",
-			wantErr:            false,
-			wantState:          leaseStateFree,
-			wantLeasedBy:       "",
-			wantHistoryLen:     1,
-			wantCleanupsCalled: 2,
-		},
-		{
-			name:            "busy entry with failing cleanup returns error",
-			initialState:    leaseStateBusy,
-			initialLeasedBy: "test-spec-1",
-			cleanups: []func() error{
-				func() error { return nil },
-				func() error { return fmt.Errorf("cleanup failed") },
-			},
-			wantErr:            true,
-			wantState:          leaseStateFree,
-			wantLeasedBy:       "",
-			wantHistoryLen:     1,
-			wantCleanupsCalled: 2,
+			name:      "busy entry is freed",
+			initial:   leaseEntry{State: leaseStateBusy, LeasedBy: "test-spec-1"},
+			wantState: leaseStateFree,
 		},
 	}
 
@@ -93,50 +59,18 @@ func TestRelease(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			cleanupsCalled := 0
 			entry := &leasedIdentityPoolEntry{
 				ResourceGroup: "rg-test",
-				Current: leaseEntry{
-					State:    tc.initialState,
-					LeasedBy: tc.initialLeasedBy,
-				},
+				Current:       tc.initial,
 			}
-
-			cleanups := tc.cleanups
-			if cleanups == nil && tc.wantCleanupsCalled > 0 {
-				for range tc.wantCleanupsCalled {
-					cleanups = append(cleanups, func() error {
-						cleanupsCalled++
-						return nil
-					})
-				}
-			} else if cleanups != nil {
-				origCleanups := cleanups
-				cleanups = make([]func() error, len(origCleanups))
-				for i, fn := range origCleanups {
-					cleanups[i] = func() error {
-						cleanupsCalled++
-						return fn()
-					}
-				}
-			}
-
-			err := entry.release(cleanups...)
-
-			if (err != nil) != tc.wantErr {
-				t.Errorf("release() error = %v, wantErr %v", err, tc.wantErr)
+			if err := entry.transitionToFree(); err != nil {
+				t.Fatalf("transitionToFree() error = %v", err)
 			}
 			if entry.Current.State != tc.wantState {
-				t.Errorf("release() state = %q, want %q", entry.Current.State, tc.wantState)
+				t.Fatalf("transitionToFree() state = %q, want %q", entry.Current.State, tc.wantState)
 			}
-			if entry.Current.LeasedBy != tc.wantLeasedBy {
-				t.Errorf("release() leasedBy = %q, want %q", entry.Current.LeasedBy, tc.wantLeasedBy)
-			}
-			if len(entry.History) != tc.wantHistoryLen {
-				t.Errorf("release() history length = %d, want %d", len(entry.History), tc.wantHistoryLen)
-			}
-			if cleanupsCalled != tc.wantCleanupsCalled {
-				t.Errorf("release() cleanups called = %d, want %d", cleanupsCalled, tc.wantCleanupsCalled)
+			if entry.Current.LeasedBy != "" {
+				t.Errorf("transitionToFree() leasedBy = %q, want empty", entry.Current.LeasedBy)
 			}
 		})
 	}

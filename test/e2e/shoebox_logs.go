@@ -79,6 +79,8 @@ func clusterResourceID(subscriptionID, resourceGroupName, clusterName string) st
 
 // pollVerifier polls a verifier at 60-second intervals until it succeeds or the timeout is reached.
 func pollVerifier(ctx context.Context, name string, verifier shoeboxLogVerifier, timeout time.Duration) bool {
+	attemptCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	ticker := time.NewTicker(60 * time.Second)
 	defer ticker.Stop()
 	timer := time.After(timeout)
@@ -91,7 +93,7 @@ func pollVerifier(ctx context.Context, name string, verifier shoeboxLogVerifier,
 			GinkgoLogr.Error(ctx.Err(), "context cancelled while waiting for "+name)
 			return false
 		case <-ticker.C:
-			if err := verifier.Verify(ctx); err != nil {
+			if err := verifier.Verify(attemptCtx); err != nil {
 				if !verifiers.IsRetryable(err) {
 					GinkgoLogr.Error(err, "error while verifying "+name)
 				}

@@ -1055,6 +1055,20 @@ func (e *leasedIdentityPoolEntry) assignTo(me string) error {
 	return nil
 }
 
+// transitionToFree flips the entry back to free without running any cleanup functions, recording the outcome with the caller.
+func (e *leasedIdentityPoolEntry) transitionToFree() error {
+	if e.Current.State == leaseStateFree {
+		return nil
+	}
+
+	e.History = append(e.History, e.Current)
+	e.Current.State = leaseStateFree
+	e.Current.LeasedBy = ""
+	e.Current.TransitionedAt = time.Now().UTC().Format(time.RFC3339)
+
+	return nil
+}
+
 func (e *leasedIdentityPoolEntry) use(me string) error {
 	if !e.isAssignedTo(me) || e.isBusy() {
 		return errors.New("not assigned to me or already busy")
@@ -1063,36 +1077,6 @@ func (e *leasedIdentityPoolEntry) use(me string) error {
 	e.Current.State = leaseStateBusy
 	e.Current.TransitionedAt = time.Now().UTC().Format(time.RFC3339)
 
-	return nil
-}
-
-// release transitions the entry back to free. Cleanup functions are only
-// executed when the entry was busy; assigned-only entries have not created
-// resources (FICs, role assignments) that need cleanup.
-func (e *leasedIdentityPoolEntry) release(cleanups ...func() error) error {
-	if e.Current.State == leaseStateFree {
-		return nil
-	}
-	assignedOnly := e.Current.State == leaseStateAssigned
-
-	e.History = append(e.History, e.Current)
-	e.Current.State = leaseStateFree
-	e.Current.LeasedBy = ""
-	e.Current.TransitionedAt = time.Now().UTC().Format(time.RFC3339)
-
-	if assignedOnly {
-		return nil
-	}
-
-	errs := []error{}
-	for _, cleanup := range cleanups {
-		if err := cleanup(); err != nil {
-			errs = append(errs, fmt.Errorf("failed to cleanup: %w", err))
-		}
-	}
-	if len(errs) > 0 {
-		return fmt.Errorf("failed cleanup operations: %w", errors.Join(errs...))
-	}
 	return nil
 }
 
@@ -1230,33 +1214,100 @@ func (state *leasedIdentityPoolState) assignNTo(me string, n uint8) error {
 }
 
 // releaseByContainerName releases the identity container by the given name.
+// Recovery from a throttled cleanup must not block unrelated workers, so the pool file and process
+// locks are dropped around the Azure calls and reacquired afterwards to record the outcome. The entry
+// stays busy throughout cleanup so it cannot be leased again before its FICs and role assignments are
+// gone. Assigned-only entries, which have no resources to delete, are released without dropping the lock.
 func (state *leasedIdentityPoolState) releaseByContainerName(resourceGroup string, cleanupFn ...func() error) error {
 	if err := state.lock(); err != nil {
 		return fmt.Errorf("failed to acquire managed identities pool state file lock: %w", err)
 	}
-	defer func() {
-		if err := state.unlock(); err != nil {
-			ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", err)
+	if err := state.readUnlocked(); err != nil {
+		if unlockErr := state.unlock(); unlockErr != nil {
+			ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", unlockErr)
 		}
-	}()
-
-	err := state.readUnlocked()
-	if err != nil {
 		return fmt.Errorf("failed to read managed identities pool state file: %w", err)
 	}
+
+	leasedType := leaseState("")
+	found := false
 	for i := range state.entries {
 		if state.entries[i].ResourceGroup == resourceGroup {
-			if err := state.entries[i].release(cleanupFn...); err != nil {
-				// cleanup is best effort, just log errors and continue
-				ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities resource group", "resourceGroup", resourceGroup, "error", err)
-			}
-			if err := state.writeUnlocked(); err != nil {
-				return fmt.Errorf("failed to write managed identities pool state file: %w", err)
-			}
+			leasedType = state.entries[i].Current.State
+			found = true
 			break
 		}
 	}
 
+	if !found {
+		if err := state.unlock(); err != nil {
+			ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", err)
+		}
+		return nil
+	}
+
+	if leasedType == leaseStateFree || leasedType == leaseStateAssigned {
+		for i := range state.entries {
+			if state.entries[i].ResourceGroup == resourceGroup {
+				if err := state.entries[i].transitionToFree(); err != nil {
+					// assigned entries have no resources to delete; record the release anyway
+					ginkgo.GinkgoLogr.Info("WARN: failed to mark managed identities resource group released", "resourceGroup", resourceGroup, "error", err)
+				}
+				break
+			}
+		}
+		if err := state.writeUnlocked(); err != nil {
+			if unlockErr := state.unlock(); unlockErr != nil {
+				ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", unlockErr)
+			}
+			return fmt.Errorf("failed to write managed identities pool state file: %w", err)
+		}
+		if err := state.unlock(); err != nil {
+			return fmt.Errorf("failed to release managed identities pool state file lock: %w", err)
+		}
+		return nil
+	}
+
+	if err := state.unlock(); err != nil {
+		return fmt.Errorf("failed to release managed identities pool state file lock before cleanup: %w", err)
+	}
+	for _, fn := range cleanupFn {
+		if fn == nil {
+			continue
+		}
+		if err := fn(); err != nil {
+			// cleanup is best effort, just log errors and continue
+			ginkgo.GinkgoLogr.Info("WARN: failed to clean up managed identities resource group", "resourceGroup", resourceGroup, "error", err)
+		}
+	}
+
+	if err := state.lock(); err != nil {
+		return fmt.Errorf("failed to reacquire managed identities pool state file lock after cleanup: %w", err)
+	}
+	if err := state.readUnlocked(); err != nil {
+		if unlockErr := state.unlock(); unlockErr != nil {
+			ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", unlockErr)
+		}
+		return fmt.Errorf("failed to re-read managed identities pool state file after cleanup: %w", err)
+	}
+	for i := range state.entries {
+		if state.entries[i].ResourceGroup == resourceGroup {
+			if err := state.entries[i].transitionToFree(); err != nil {
+				// cleanup already ran, so there is nothing left to wait for; record the release anyway
+				ginkgo.GinkgoLogr.Info("WARN: failed to mark managed identities resource group released", "resourceGroup", resourceGroup, "error", err)
+			}
+			break
+		}
+	}
+	if err := state.writeUnlocked(); err != nil {
+		if unlockErr := state.unlock(); unlockErr != nil {
+			ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", unlockErr)
+		}
+		return fmt.Errorf("failed to write managed identities pool state file: %w", err)
+	}
+	if err := state.unlock(); err != nil {
+		return fmt.Errorf("failed to release managed identities pool state file lock: %w", err)
+	}
 	return nil
 }
 
