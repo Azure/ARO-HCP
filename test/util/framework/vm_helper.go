@@ -108,11 +108,41 @@ func RunKubectlOnVM(ctx context.Context, tc interface {
 	return RunVMCommand(ctx, tc, resourceGroup, vmName, cmd, pollTimeout)
 }
 
-// RunVMCommand runs a command on a VM. The delete of the created run command is awaited before returning so a repeated call cannot stack commands on the same VM.
+// vmRunCommandDeletion carries an undeleted VM run command across probes so a retry cannot submit a second command while the previous one is unresolved.
+type vmRunCommandDeletion struct {
+	RunCommandsClient *armcompute.VirtualMachineRunCommandsClient
+	ResourceGroup     string
+	VMName            string
+	RunCommandName    string
+}
+
+// VMCommandCleanupError reports a cleanup failure while preserving any guest output already observed.
+type VMCommandCleanupError struct {
+	RunCommandName string
+	VMName         string
+	GuestOutput    string
+	CleanupErr     error
+}
+
+func (e *VMCommandCleanupError) Error() string {
+	return fmt.Sprintf("VM run command %q on VM %q: cleanup failed: %v (guest output: %q)", e.RunCommandName, e.VMName, e.CleanupErr, e.GuestOutput)
+}
+
+func (e *VMCommandCleanupError) Unwrap() error { return e.CleanupErr }
+
+// RunVMCommand runs a command on a VM. The deletion of the created run command is awaited before returning so retrying callers cannot stack a second command behind an undeleted one. Pass the spec context as tc to track the command across probes and resolve it before the next submission; pass a narrower interface value for an untracked one-shot command.
 func RunVMCommand(ctx context.Context, tc interface {
 	SubscriptionID(ctx context.Context) (string, error)
 	AzureCredential() (azcore.TokenCredential, error)
 }, resourceGroup, vmName, command string, pollTimeout time.Duration) (string, error) {
+	spec, _ := tc.(*perItOrDescribeTestContext)
+	return runVMCommand(ctx, tc, spec, resourceGroup, vmName, command, pollTimeout)
+}
+
+func runVMCommand(ctx context.Context, tc interface {
+	SubscriptionID(ctx context.Context) (string, error)
+	AzureCredential() (azcore.TokenCredential, error)
+}, spec *perItOrDescribeTestContext, resourceGroup, vmName, command string, pollTimeout time.Duration) (string, error) {
 	subscriptionID, err := tc.SubscriptionID(ctx)
 	if err != nil {
 		return "", err
@@ -130,10 +160,16 @@ func RunVMCommand(ctx context.Context, tc interface {
 
 	vmClient := clientFactory.NewVirtualMachinesClient()
 	runCommandsClient := clientFactory.NewVirtualMachineRunCommandsClient()
+	// Best-effort reconcile: a previous timed-out submission must finish before another command can be created.
+	if spec != nil {
+		// Reconcile any command left pending by an earlier attempt before starting another.
+		// The caller's context bounds this so reconciliation cannot outlive the assertion.
+		if err := spec.resolvePendingVMRunCommandDeletions(ctx, resourceGroup, vmName); err != nil {
+			return "", err
+		}
+	}
 
-	// Caller passes one absolute assertion deadline; a single command gets at most pollTimeout
-	// (or the remaining budget, whichever is smaller). Callers without a context deadline get
-	// pollTimeout from now.
+	// Caller passes one absolute assertion deadline; the command budget is the smaller of pollTimeout and the remaining context.
 	pollTimeout = max(1*time.Second, pollTimeout)
 	deadline := time.Now().Add(pollTimeout)
 	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
@@ -170,16 +206,23 @@ func RunVMCommand(ctx context.Context, tc interface {
 	poller, err := runCommandsClient.BeginCreateOrUpdate(beginCtx, resourceGroup, vmName, runCommandName, runCommand, nil)
 	beginCancel()
 	if err != nil {
+		// Reconcile a failed submission before reporting an error. 404 does not prove Azure never created the command.
+		if spec != nil {
+			spec.trackVMRunCommandDeletion(runCommandsClient, resourceGroup, vmName, runCommandName)
+		}
 		if IsNotFoundError(err) {
+			if spec != nil {
+				spec.untrackVMRunCommandDeletion(runCommandName)
+			}
 			return "", fmt.Errorf("failed to submit VM run command %q on VM %q: %w", runCommandName, vmName, err)
 		}
-		// Submission may have reached Azure even though the client saw an error. Poll the command briefly to see
-		// whether it reached the VM. If we cannot observe it, keep waiting/reconciling instead of returning an
-		// error that pushes the next attempt to create a second command on the VM.
-		reconcileDeadline := time.Now().Add(30 * time.Second)
+		// Submission may have reached Azure even though the client saw an error. Poll the command until it is
+		// observable or a bounded window elapses. A lookup error, including 404, is not treated as proof of absence.
+		const reconcileBudget = 45 * time.Second
+		reconcileDeadline := time.Now().Add(reconcileBudget)
 		observed := ""
 		for time.Now().Before(reconcileDeadline) {
-			reconcileCtx, cancelReconcile := context.WithTimeout(ctx, 5*time.Second)
+			reconcileCtx, cancelReconcile := context.WithTimeout(context.Background(), 5*time.Second)
 			rc, reconcileErr := runCommandsClient.GetByVirtualMachine(reconcileCtx, resourceGroup, vmName, runCommandName, nil)
 			cancelReconcile()
 			if reconcileErr == nil {
@@ -190,14 +233,11 @@ func RunVMCommand(ctx context.Context, tc interface {
 				}
 				break
 			}
-			if ctx.Err() != nil {
-				break
-			}
 			time.Sleep(2 * time.Second)
 		}
 		// Do not return while a command may still be running: delete it and wait for the delete to
 		// finish so the next attempt cannot stack a second command on the VM.
-		deleteErr := deleteRunCommandAndWait(runCommandsClient, resourceGroup, vmName, runCommandName, 2*time.Minute)
+		deleteErr := deleteRunCommandAndWait(context.Background(), runCommandsClient, resourceGroup, vmName, runCommandName, 2*time.Minute)
 		if observed != "" {
 			if deleteErr != nil {
 				return "", fmt.Errorf("VM run command %q on VM %q reached the VM in state %q after submission returned an error and could not be deleted: %w (cancel error: %v)", runCommandName, vmName, observed, err, deleteErr)
@@ -206,6 +246,9 @@ func RunVMCommand(ctx context.Context, tc interface {
 		}
 		if deleteErr != nil {
 			return "", fmt.Errorf("failed to submit VM run command %q on VM %q; command could not be observed and could not be deleted: %w (cancel error: %v)", runCommandName, vmName, err, deleteErr)
+		}
+		if spec != nil {
+			spec.untrackVMRunCommandDeletion(runCommandName)
 		}
 		return "", fmt.Errorf("failed to submit VM run command %q on VM %q; command could not be observed and was deleted", runCommandName, vmName)
 	}
@@ -221,17 +264,27 @@ func RunVMCommand(ctx context.Context, tc interface {
 	_, err = poller.PollUntilDone(pollCtx, nil)
 	if err != nil {
 		timedOut := errors.Is(err, context.DeadlineExceeded) || errors.Is(pollCtx.Err(), context.DeadlineExceeded)
-		// Delete-and-wait before returning so the next attempt cannot run a second command while the first is still active.
-		deleteErr := deleteRunCommandAndWait(runCommandsClient, resourceGroup, vmName, runCommandName, 2*time.Minute)
+		// Track the unresolved command before returning so the next retry resolves it instead of stacking.
+		if spec != nil {
+			spec.trackVMRunCommandDeletion(runCommandsClient, resourceGroup, vmName, runCommandName)
+		}
+		deleteErr := deleteRunCommandAndWait(context.Background(), runCommandsClient, resourceGroup, vmName, runCommandName, 2*time.Minute)
+		if spec != nil && deleteErr == nil {
+			spec.untrackVMRunCommandDeletion(runCommandName)
+		}
 		combined := fmt.Errorf("VM run command %q on VM %q failed: %w", runCommandName, vmName, err)
 		if timedOut {
 			combined = fmt.Errorf("timed out waiting for VM run command %q on VM %q; command was deleted: %w", runCommandName, vmName, err)
 		}
 		if deleteErr != nil {
+			if spec != nil {
+				spec.trackVMRunCommandDeletion(runCommandsClient, resourceGroup, vmName, runCommandName)
+			}
 			return "", fmt.Errorf("%w (cancel error: %v)", combined, deleteErr)
 		}
 		return "", combined
 	}
+	// Tracking already applied before the LRO error branch.
 	// CreateOrUpdate LRO responses often omit instance view; fetch it explicitly.
 	// Use a bounded timeout derived from the remaining budget.
 	getCtx, getCancel := context.WithTimeout(ctx, max(1*time.Second, time.Until(deadline)))
@@ -251,12 +304,15 @@ func RunVMCommand(ctx context.Context, tc interface {
 	}
 	// Always delete-and-wait: the command is done (or its outcome is unknown), and a retrying caller
 	// must not find a second command queued behind the first.
-	deleteErr := deleteRunCommandAndWait(runCommandsClient, resourceGroup, vmName, runCommandName, 2*time.Minute)
+	deleteErr := deleteRunCommandAndWait(context.Background(), runCommandsClient, resourceGroup, vmName, runCommandName, 2*time.Minute)
 	if deleteErr != nil {
 		if outErr != nil {
-			return "", fmt.Errorf("%w (cancel error: %v)", outErr, deleteErr)
+			return output, fmt.Errorf("%w (cancel error: %v)", outErr, deleteErr)
 		}
-		return "", fmt.Errorf("failed to delete VM run command %q on VM %q: %w", runCommandName, vmName, deleteErr)
+		return output, &VMCommandCleanupError{RunCommandName: runCommandName, VMName: vmName, GuestOutput: output, CleanupErr: deleteErr}
+	}
+	if spec != nil {
+		spec.untrackVMRunCommandDeletion(runCommandName)
 	}
 	return output, outErr
 }
@@ -284,13 +340,14 @@ func outputFromRunCommandInstanceView(instanceView *armcompute.VirtualMachineRun
 // completes, the command is gone, or the budget elapses. Callers use this to make sure the VM is not
 // left with an active command that would stack with the next submission.
 func deleteRunCommandAndWait(
+	ctx context.Context,
 	runCommandsClient *armcompute.VirtualMachineRunCommandsClient,
 	resourceGroup string,
 	vmName string,
 	runCommandName string,
 	budget time.Duration,
 ) error {
-	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	poller, err := runCommandsClient.BeginDelete(ctx, resourceGroup, vmName, runCommandName, nil)
 	if err != nil {

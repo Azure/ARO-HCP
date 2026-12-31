@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -27,7 +28,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 
@@ -357,11 +357,20 @@ var _ = Describe("Authorized CIDRs", func() {
 
 				By("verifying VM is now blocked from API access")
 				output, err := framework.RunVMCommand(ctx, tc, *resourceGroup.Name, vmName, connectivityTest, 2*time.Minute)
-				if err != nil || strings.TrimSpace(output) == "000" || strings.TrimSpace(output) == "" {
+				probeOutput := strings.TrimSpace(output)
+				var cleanupErr *framework.VMCommandCleanupError
+				if errors.As(err, &cleanupErr) {
+					probeOutput = strings.TrimSpace(cleanupErr.GuestOutput)
+				}
+				switch {
+				case (err == nil || cleanupErr != nil) && probeOutput != "" && probeOutput != "000":
+					By(fmt.Sprintf("Note: Connection still allowed (status: %s) - may need time to propagate", probeOutput))
+					return
+				case (err == nil || cleanupErr != nil) && (probeOutput == "" || probeOutput == "000"):
 					By("Connection correctly blocked after removing VM from authorized CIDRs")
-				} else {
-					// May take time to propagate
-					By(fmt.Sprintf("Note: Connection still allowed (status: %s) - may need time to propagate", strings.TrimSpace(output)))
+					return
+				default:
+					Expect(err).NotTo(HaveOccurred(), "VM probe for blocked authorized CIDRs failed without usable guest output")
 				}
 			},
 		)
@@ -453,10 +462,7 @@ func unavailableOperatorNames(output string) []string {
 // concurrent run-command invocations on the same VM cannot collide.
 func collectUnavailableOperatorConditions(
 	ctx context.Context,
-	tc interface {
-		SubscriptionID(ctx context.Context) (string, error)
-		AzureCredential() (azcore.TokenCredential, error)
-	},
+	tc *framework.PerItOrDescribeTestContext,
 	resourceGroup, vmName, kubeconfigB64 string,
 	operatorNames []string,
 ) string {

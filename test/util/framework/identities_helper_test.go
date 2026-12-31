@@ -34,6 +34,21 @@ import (
 	"github.com/Azure/ARO-HCP/test/util/mipool"
 )
 
+func mustOpenFreshPoolLock(t *testing.T, dir string) *os.File {
+	t.Helper()
+	lockFile, err := os.OpenFile(filepath.Join(dir, "identities-pool-state.lock"), os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	// isolate from other tests by keeping a per-temp lock
+	_ = os.Rename(lockFile.Name(), filepath.Join(dir, fmt.Sprintf("lock-%d", time.Now().UnixNano())+".tmp"))
+	lockFile, err = os.OpenFile(filepath.Join(dir, "identities-pool-state.lock"), os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("recreate lock file: %v", err)
+	}
+	return lockFile
+}
+
 func writePoolTestState(t *testing.T, path string, entries []leasedIdentityPoolEntry) {
 	t.Helper()
 	updated, err := yaml.Marshal(entries)
@@ -268,6 +283,61 @@ func TestReleaseLeasedIdentitiesReleasesUnusedReservationsAndKeepsFailedCleanupB
 	}
 }
 
+func TestReleaseLeasedIdentitiesKeepsSucceededAndFailedPendingCleanupAcrossSpecBoundaries(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/pool.yaml"
+	writePoolTestState(t, path, []leasedIdentityPoolEntry{
+		{ResourceGroup: "rg-a", Current: leaseEntry{State: leaseStateBusy, LeasedBy: "spec-1", Generation: 1}},
+	})
+
+	creds := &failTokenCredential{}
+	parent := &perBinaryInvocationTestContext{
+		identityPoolState: &leasedIdentityPoolState{statePath: path, lockFile: mustOpenFreshPoolLock(t, dir), entries: readPoolTestState(t, path)},
+		pooledIdentities:  true,
+		azureCredentials:  creds,
+		subscriptionID:    "sub",
+	}
+	tc := &perItOrDescribeTestContext{
+		perBinaryInvocationTestContext: parent,
+		pooledLeasedIdentityLeases: []leasedIdentityLease{
+			{ResourceGroup: "rg-a", LeasedBy: "spec-1", Generation: 1},
+		},
+	}
+
+	wantErr := fmt.Errorf("fic cleanup failed")
+	err := tc.releaseLeasedIdentities(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "repro token denied") {
+		t.Fatalf("releaseLeasedIdentities() = %v, want wrapped %v", err, wantErr)
+	}
+
+	// Simulate a later spec/context boundary; parent retains the pending lease so the pool is not lost.
+	parent.contextLock.Lock()
+	retained := append([]leasedIdentityLease(nil), parent.pendingCleanupLeases...)
+	parent.contextLock.Unlock()
+	if len(retained) == 0 {
+		t.Fatalf("pendingCleanupLeases = %v, want non-empty after failed cleanup", parent.pendingCleanupLeases)
+	}
+	state2 := &leasedIdentityPoolState{statePath: path, lockFile: mustOpenFreshPoolLock(t, dir), entries: readPoolTestState(t, path)}
+	parent.contextLock.Lock()
+	parent.identityPoolState = state2
+	parent.contextLock.Unlock()
+	child := &perItOrDescribeTestContext{
+		perBinaryInvocationTestContext: parent,
+	}
+	// Drain parent pending work into this child's tracking and retry.
+	child.drainPendingLeasesForSpec()
+	if child.releaseLeasedIdentities(context.Background()) == nil {
+		t.Fatal("child releaseLeasedIdentities() = nil, want failure for retained busy lease")
+	}
+
+	parent.contextLock.Lock()
+	retained = append([]leasedIdentityLease(nil), parent.pendingCleanupLeases...)
+	parent.contextLock.Unlock()
+	if len(retained) == 0 {
+		t.Fatalf("pendingCleanupLeases = %v, want non-empty after retry failure", parent.pendingCleanupLeases)
+	}
+}
+
 func TestReleaseLeasedIdentitiesReturnsUnusedReservationsBeforeAzureDiscovery(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/pool.yaml"
@@ -311,11 +381,12 @@ func TestReleaseLeasedIdentitiesReturnsUnusedReservationsBeforeAzureDiscovery(t 
 			}
 		}
 	}
-	tc.contextLock.Lock()
-	retained := append([]leasedIdentityLease(nil), tc.pooledLeasedIdentityLeases...)
-	tc.contextLock.Unlock()
+	parent := tc.perBinaryInvocationTestContext
+	parent.contextLock.Lock()
+	retained := append([]leasedIdentityLease(nil), parent.pendingCleanupLeases...)
+	parent.contextLock.Unlock()
 	if len(retained) != 1 || retained[0].ResourceGroup != "rg-busy" {
-		t.Fatalf("retained pending leases = %+v, want only rg-busy", retained)
+		t.Fatalf("pending leases = %+v, want only rg-busy", retained)
 	}
 }
 

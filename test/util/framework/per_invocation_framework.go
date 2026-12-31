@@ -64,11 +64,12 @@ type perBinaryInvocationTestContext struct {
 	pooledIdentities         bool
 	compressTimingMetadata   bool
 
-	contextLock       sync.RWMutex
-	subscriptionID    string
-	azureCredentials  azcore.TokenCredential
-	identityPoolState *leasedIdentityPoolState
-	defaultTransport  *http.Transport
+	contextLock          sync.RWMutex
+	pendingCleanupLeases []leasedIdentityLease
+	subscriptionID       string
+	azureCredentials     azcore.TokenCredential
+	identityPoolState    *leasedIdentityPoolState
+	defaultTransport     *http.Transport
 	// virtualMachineResourceSKUsByLocation memoizes the slow Resource SKUs API
 	// for the duration of the whole e2e suite run. All specs in one invocation
 	// target the same location, so a suite-wide cache avoids repeatedly burning
@@ -347,6 +348,41 @@ func (tc *perBinaryInvocationTestContext) Location() string {
 
 func (tc *perBinaryInvocationTestContext) UsePooledIdentities() bool {
 	return tc.pooledIdentities
+}
+
+// addPendingCleanupLeases retains leases whose cleanup did not finish. Leases are stored in the parent context so
+// later specs can retry them even if this spec never reaches teardown.
+func (tc *perBinaryInvocationTestContext) addPendingCleanupLeases(leases []leasedIdentityLease) {
+	if len(leases) == 0 {
+		return
+	}
+	tc.contextLock.Lock()
+	defer tc.contextLock.Unlock()
+	tc.pendingCleanupLeases = mergePendingLeases(tc.pendingCleanupLeases, leases)
+}
+
+// takePendingCleanupLeases detaches pending leases for a bounded retry attempt.
+func (tc *perBinaryInvocationTestContext) takePendingCleanupLeases() []leasedIdentityLease {
+	tc.contextLock.Lock()
+	defer tc.contextLock.Unlock()
+	leases := tc.pendingCleanupLeases
+	tc.pendingCleanupLeases = nil
+	return leases
+}
+
+// mergePendingLeases appends leases deduping on (resource group, owner, generation).
+func mergePendingLeases(existing, incoming []leasedIdentityLease) []leasedIdentityLease {
+	seen := make(map[string]struct{}, len(existing)+len(incoming))
+	out := make([]leasedIdentityLease, 0, len(existing)+len(incoming))
+	for _, l := range append(existing, incoming...) {
+		key := l.ResourceGroup + "|" + l.LeasedBy + "|" + strconv.Itoa(int(l.Generation))
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, l)
+	}
+	return out
 }
 
 func (tc *perBinaryInvocationTestContext) getLeasedIdentityPoolState() (*leasedIdentityPoolState, error) {

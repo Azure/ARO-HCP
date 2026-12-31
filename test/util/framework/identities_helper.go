@@ -578,6 +578,17 @@ func (tc *perItOrDescribeTestContext) leasedIdentityContainers() ([]string, erro
 	return leasedContainers, nil
 }
 
+// drainPendingLeasesForSpec moves caller-owned pending cleanup leases into the caller context so a later spec can retry even if this caller never reaches teardown.
+func (tc *perItOrDescribeTestContext) drainPendingLeasesForSpec() {
+	pending := tc.perBinaryInvocationTestContext.takePendingCleanupLeases()
+	if len(pending) == 0 {
+		return
+	}
+	tc.contextLock.Lock()
+	tc.pooledLeasedIdentityLeases = append(tc.pooledLeasedIdentityLeases, pending...)
+	tc.contextLock.Unlock()
+}
+
 // releaseLeasedIdentities releases all the identity containers leased to the calling test spec.
 // To be used only in the cleanup phase of the test.
 func (tc *perItOrDescribeTestContext) releaseLeasedIdentities(ctx context.Context) error {
@@ -621,6 +632,8 @@ func (tc *perItOrDescribeTestContext) releaseLeasedIdentities(ctx context.Contex
 	tc.contextLock.Unlock()
 
 	if len(leases) == 0 {
+		// No spec-scoped or pending leases require cleanup.
+		// Returning nil keeps callers from opening Azure clients solely for the reserved pool.
 		return nil
 	}
 
@@ -674,33 +687,29 @@ func (tc *perItOrDescribeTestContext) releaseLeasedIdentities(ctx context.Contex
 		return nil
 	}
 
+	persistPending := func(leases []leasedIdentityLease) {
+		// Retain pending work on the parent so a later spec can pick it up even if this spec never reaches teardown.
+		tc.perBinaryInvocationTestContext.addPendingCleanupLeases(leases)
+	}
 	creds, err := tc.perBinaryInvocationTestContext.getAzureCredentials()
 	if err != nil {
-		tc.contextLock.Lock()
-		tc.pooledLeasedIdentityLeases = slices.Clone(busy)
-		tc.contextLock.Unlock()
+		persistPending(busy)
 		return fmt.Errorf("failed to get Azure credentials: %w", err)
 	}
 	subscriptionID, err := tc.SubscriptionID(ctx)
 	if err != nil {
-		tc.contextLock.Lock()
-		tc.pooledLeasedIdentityLeases = slices.Clone(busy)
-		tc.contextLock.Unlock()
+		persistPending(busy)
 		return fmt.Errorf("failed to get subscription ID: %w", err)
 	}
 	client, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
-		tc.contextLock.Lock()
-		tc.pooledLeasedIdentityLeases = slices.Clone(busy)
-		tc.contextLock.Unlock()
+		persistPending(busy)
 		return err
 	}
 
 	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
-		tc.contextLock.Lock()
-		tc.pooledLeasedIdentityLeases = slices.Clone(busy)
-		tc.contextLock.Unlock()
+		persistPending(busy)
 		return err
 	}
 	ficsClient := msiClientFactory.NewFederatedIdentityCredentialsClient()
@@ -746,9 +755,7 @@ func (tc *perItOrDescribeTestContext) releaseLeasedIdentities(ctx context.Contex
 		errs = retryErrs
 	}
 
-	tc.contextLock.Lock()
-	tc.pooledLeasedIdentityLeases = failed
-	tc.contextLock.Unlock()
+	persistPending(failed)
 
 	// Clean up role assignments (role definitions are reusable across e2e tests)
 	if err := tc.cleanupRoleAssignments(ctx, subscriptionID); err != nil {
