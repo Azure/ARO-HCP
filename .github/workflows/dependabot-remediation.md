@@ -412,7 +412,12 @@ safe-outputs:
             fi
             git apply --check --index "$patch"
             git apply --index "$patch"
-            if [[ -n "$(git diff --cached --summary)" ]]; then
+            if [[ -n "$base" ]]; then
+              git diff --cached --summary | grep -Ev '^( create mode 100644 (vendor/|image-sync/oc-mirror/acrauth/vendor/)| rewrite (vendor/|image-sync/oc-mirror/acrauth/vendor/))' | grep -q . && {
+                echo "Rebuild may only create or rewrite files inside the vendor trees" >&2
+                exit 1
+              }
+            elif [[ -n "$(git diff --cached --summary)" ]]; then
               echo "Repair cannot create, delete, rename, or change modes of files" >&2
               exit 1
             fi
