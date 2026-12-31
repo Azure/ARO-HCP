@@ -96,7 +96,7 @@ arobit:
       repository: oss/v2/fluent/fluent-bit
     resources:
       limits:
-        ephemeralStorage: 8Gi
+        ephemeralStorage: 12Gi
         memory: 1248Mi
       requests:
         cpu: 450m
