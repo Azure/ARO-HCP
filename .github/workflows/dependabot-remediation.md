@@ -412,12 +412,17 @@ safe-outputs:
             fi
             git apply --check --index "$patch"
             git apply --index "$patch"
+            if ! summary=$(git diff --cached --summary); then
+              echo "Could not read the staged diff summary" >&2
+              exit 1
+            fi
             if [[ -n "$base" ]]; then
-              git diff --cached --summary | grep -Ev '^( create mode 100644 (vendor/|image-sync/oc-mirror/acrauth/vendor/)| rewrite (vendor/|image-sync/oc-mirror/acrauth/vendor/))' | grep -q . && {
+              forbidden=$(grep -Ev '^( create mode 100644 (vendor/|image-sync/oc-mirror/acrauth/vendor/)| rewrite (vendor/|image-sync/oc-mirror/acrauth/vendor/))' <<< "$summary" || true)
+              if [[ -n "$forbidden" ]]; then
                 echo "Rebuild may only create or rewrite files inside the vendor trees" >&2
                 exit 1
               }
-            elif [[ -n "$(git diff --cached --summary)" ]]; then
+            elif [[ -n "$summary" ]]; then
               echo "Repair cannot create, delete, rename, or change modes of files" >&2
               exit 1
             fi
@@ -470,13 +475,14 @@ safe-outputs:
             fi
             git config user.name "aro-hcp-robot[bot]"
             git config user.email "aro-hcp-robot[bot]@users.noreply.github.com"
-            if git diff --cached --name-only | grep -Eq '^(vendor/|image-sync/oc-mirror/acrauth/vendor/)'; then
-              git reset -- $(git diff --cached --name-only | grep -E '^(vendor/|image-sync/oc-mirror/acrauth/vendor/)' | tr '\n' ' ')
+            git reset -q
+            git add -A -- ':(exclude)vendor' ':(exclude)image-sync/oc-mirror/acrauth/vendor'
+            if ! git diff --cached --quiet; then
               git commit -m "fix(deps): repair agentic dependency PR"
-              git add vendor image-sync/oc-mirror/acrauth/vendor
+            fi
+            git add -A
+            if ! git diff --cached --quiet; then
               git commit -m "chore(deps): regenerate vendor trees"
-            else
-              git commit -m "fix(deps): repair agentic dependency PR"
             fi
             gh auth setup-git
             git push --force-with-lease="refs/heads/$head:$sha" origin "HEAD:refs/heads/$head"
@@ -684,7 +690,7 @@ A `needs-rebase` label on an obsolete PR is not a reason to update-branch.
 
 - **Passing or pending checks**: keep the existing PR; wait for outstanding checks and human approvals. If a check is pending or its evidence is missing, never call the PR healthy or replace it on speculation. If an actionable review thread identifies an incomplete dependency fix, address it as described below.
 - **Behind base**: for an owned, still-needed PR with no conflicting dependency change, request `reconcile_owned_pr` with `pull_request_number`, `expected_head_sha`, and `action: update-branch`. The guarded output merges current `main` into that PR branch after rechecking ownership and SHA; check the new SHA and CI on a later run. It cannot resolve conflicts or change dependency files. Do not request repeated updates for a PR already waiting on CI at its current SHA. Do not update-branch a superseded PR.
-- **Failing CI or merge conflict**: follow the failed check's URL and the PR diff to identify the cause. Compare the same job on `main` and other PRs before calling a failure transient. A failed E2E test is not evidence of a transient failure: diagnose its logs and compare with a passing run of the same job before requesting a retest. If proven transient, request `reconcile_owned_pr` with `pull_request_number`, `expected_head_sha`, `action: retest`, and a short evidence sentence in `body` with the failed-check and comparison-run URLs (no slash commands). The guarded job enforces a 24-hour cooldown and appends `/retest-required`. Verify a new check starts on a later run. For an incomplete fix, validate a repair against the exact PR head and submit it using the artifact instructions below, with the PR number and `expected_head_sha`. For a genuine merge conflict (`DIRTY`), reconstruct the full dependency change on current `main`, rerun generation and tests, and submit the artifact diff against that exact `main` SHA as `expected_base_sha`, also providing `expected_head_sha`. The guarded job checks ownership, both heads, patch paths, and an atomic force-with-lease before pushing to the existing branch. It permits TypeSpec tooling (`api/Makefile`) and generated SDK metadata only with an `api/package.json` update; regenerate generated Go files with `make -C api models testsdk`, never edit them manually. Limit the patch to existing files. Do not request both repair and reconciliation for the same PR. On the next run verify the new head and CI. If regeneration, the size limit, or a changed head prevents safe repair, report a blocker instead of opening a replacement.
+- **Failing CI or merge conflict**: follow the failed check's URL and the PR diff to identify the cause. Compare the same job on `main` and other PRs before calling a failure transient. A failed E2E test is not evidence of a transient failure: diagnose its logs and compare with a passing run of the same job before requesting a retest. If proven transient, request `reconcile_owned_pr` with `pull_request_number`, `expected_head_sha`, `action: retest`, and a short evidence sentence in `body` with the failed-check and comparison-run URLs (no slash commands). The guarded job enforces a 24-hour cooldown and appends `/retest-required`. Verify a new check starts on a later run. For an incomplete fix, validate a repair against the exact PR head and submit it using the artifact instructions below, with the PR number and `expected_head_sha`. For a genuine merge conflict (`DIRTY`), reconstruct the full dependency change on current `main`, rerun generation and tests, and submit the artifact diff against that exact `main` SHA as `expected_base_sha`, also providing `expected_head_sha`. The guarded job checks ownership, both heads, patch paths, and an atomic force-with-lease before pushing to the existing branch. It permits TypeSpec tooling (`api/Makefile`) and generated SDK metadata only with an `api/package.json` update; regenerate generated Go files with `make -C api models testsdk`, never edit them manually. Limit a head-based repair patch to existing files; a rebuild on an exact base may add files inside the vendor trees. Do not request both repair and reconciliation for the same PR. On the next run verify the new head and CI. If regeneration, the size limit, or a changed head prevents safe repair, report a blocker instead of opening a replacement.
 - **Build-log access**: Prow build logs live in the public bucket only. A check URL pointing at `storage.googleapis.com/test-platform-results/` is the private bucket and returns `AccessDenied`; rewrite that host and bucket to `gcs.ci.openshift.org/gcs/test-platform-results-public/` keeping the rest of the path, and fetch the `build-log.txt` from there. The prow view page for a check also links to this public host. Never treat `AccessDenied` on the private bucket as a missing log.
 - **Review feedback**: act only on an unresolved thread about a missing or incorrect dependency fix (section 5b). Do not dismiss or resolve threads on behalf of a reviewer. If review approval is missing, leave it for a human.
 - **No open alert**: do not infer the PR is obsolete just from the alert disappearing. Inspect its actual changes and whether they still provide a needed dependency fix. Never open a replacement solely for an orphaned PR. If the change is proven unnecessary on `main`, request `reconcile_owned_pr` with `pull_request_number`, `expected_head_sha`, `action: close`, and the evidence in `body` (no slash commands); the guarded job appends `/close`. For a superseded PR, request closure only after verifying the replacement is merged and covers the same fixes. Do not rebase or repair that superseded PR. On the next run verify Prow actually closed the PR; never use the GitHub PR-state API or a closing keyword.
