@@ -743,7 +743,7 @@ mgmt:
           sha: 01038e7de14b78d702d2849c3aad72fd25903c4765af63cf16aa3398f5d5f2dd
     kubeStateMetrics:
       image:
-        digest: sha256:7c54cdd90879161df8b28201b0caf11874ab9f12d245f423078d21b5d548467e
+        digest: sha256:554296a67958bf42eaf025cb26165941dd4e9085ed6d0aec2b846edea187ac8f
         registry: mcr.microsoft.com/oss/v2
         repository: kubernetes/kube-state-metrics
     namespace: prometheus
@@ -763,7 +763,7 @@ mgmt:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus
-        sha: 368526c3040a8de374c6a6d2dfcf47c05aff6de7dfd7b74f630583f231a798fa
+        sha: aca8f9e29375b139ef4929bf34c490c9dc7952c8f46b30ba8dfad4a5967793e9
       replicas: 2
       resources:
         limits:
@@ -1110,7 +1110,7 @@ svc:
           sha: 01038e7de14b78d702d2849c3aad72fd25903c4765af63cf16aa3398f5d5f2dd
     kubeStateMetrics:
       image:
-        digest: sha256:7c54cdd90879161df8b28201b0caf11874ab9f12d245f423078d21b5d548467e
+        digest: sha256:554296a67958bf42eaf025cb26165941dd4e9085ed6d0aec2b846edea187ac8f
         registry: mcr.microsoft.com/oss/v2
         repository: kubernetes/kube-state-metrics
     namespace: prometheus
@@ -1130,7 +1130,7 @@ svc:
       image:
         registry: mcr.microsoft.com/oss/v2
         repository: prometheus/prometheus
-        sha: 368526c3040a8de374c6a6d2dfcf47c05aff6de7dfd7b74f630583f231a798fa
+        sha: aca8f9e29375b139ef4929bf34c490c9dc7952c8f46b30ba8dfad4a5967793e9
       replicas: 2
       resources:
         limits:
