@@ -216,7 +216,7 @@ defaults:
           cpu: 250m
           memory: 256Mi
           # Sized to the pod's realistic worst-case buffered footprint (flb-storage
-          # chunks capped at 4Gi via storage.max_size + Kusto store_dir_limit_size
+          # chunks bounded by the emptyDir sizeLimit + Kusto store_dir_limit_size
           # 1.8GB) so kubelet node-pressure eviction ranks the forwarder as
           # "within request" during DiskPressure storms — it was previously
           # evicted first despite its service-lifecycle-critical priority class

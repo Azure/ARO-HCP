@@ -111,9 +111,6 @@ data:
         Buffer_Max_Size   256K
         Skip_Long_Lines   On
         storage.type      filesystem
-        # Cap on-disk chunk backlog for this input; the input pauses (backpressure)
-        # instead of filling node ephemeral storage when downstream is slow (ARO-31422).
-        storage.max_size  512M
         Threaded          On
 
 {{- end }}
@@ -135,9 +132,6 @@ data:
         Buffer_Max_Size   256K
         Skip_Long_Lines   On
         storage.type      filesystem
-        # Cap on-disk chunk backlog for this input; the input pauses (backpressure)
-        # instead of filling node ephemeral storage when downstream is slow (ARO-31422).
-        storage.max_size  2G
         Threaded          On
 
     [INPUT]
@@ -187,9 +181,6 @@ data:
         DB              /var/fluent-bit/flb-storage/flb-systemdb.db
         Threaded          On
         storage.type      filesystem
-        # Cap on-disk chunk backlog for this input; the input pauses (backpressure)
-        # instead of filling node ephemeral storage when downstream is slow (ARO-31422).
-        storage.max_size  1G
   filter.conf: |
 {{- if .Values.forwarder.kusto.enabled }}
     [FILTER]

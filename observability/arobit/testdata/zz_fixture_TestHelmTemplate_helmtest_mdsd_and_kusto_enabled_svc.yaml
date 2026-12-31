@@ -104,9 +104,6 @@ data:
         Buffer_Max_Size   256K
         Skip_Long_Lines   On
         storage.type      filesystem
-        # Cap on-disk chunk backlog for this input; the input pauses (backpressure)
-        # instead of filling node ephemeral storage when downstream is slow (ARO-31422).
-        storage.max_size  512M
         Threaded          On
     [INPUT]
         Name              tail
@@ -126,9 +123,6 @@ data:
         Buffer_Max_Size   256K
         Skip_Long_Lines   On
         storage.type      filesystem
-        # Cap on-disk chunk backlog for this input; the input pauses (backpressure)
-        # instead of filling node ephemeral storage when downstream is slow (ARO-31422).
-        storage.max_size  2G
         Threaded          On
 
     [INPUT]
@@ -178,9 +172,6 @@ data:
         DB              /var/fluent-bit/flb-storage/flb-systemdb.db
         Threaded          On
         storage.type      filesystem
-        # Cap on-disk chunk backlog for this input; the input pauses (backpressure)
-        # instead of filling node ephemeral storage when downstream is slow (ARO-31422).
-        storage.max_size  1G
   filter.conf: |
     [FILTER]
         Name  grep
@@ -747,7 +738,7 @@ spec:
         app: arobit-forwarder
         azure.workload.identity/use: "true"
       annotations:
-        checksum/configmap: 444649600f9b73e9421d3b029ac934a183b81138899376f21892d5970d6ecac2
+        checksum/configmap: f6e320769baa3a3301403af658cab5cf03d04911a23ca428e637bd31736ca5dd
     spec:
       priorityClassName: service-lifecycle-critical
       serviceAccountName: 'arobit-forwarder'
@@ -872,12 +863,14 @@ spec:
             path: /etc/kubernetes/
         - name: flb-storage
           emptyDir:
-            # Hard backstop for fluent-bit input filesystem chunks (storage.path)
-            # and the tail/systemd offset DBs. Inputs are individually capped by
-            # storage.max_size in forwarder-configmap.yaml (512M/2G tails, 1G
-            # systemd); this catches anything that slips past (e.g. irrecoverable
-            # chunk retention) so node ephemeral storage cannot fill unbounded
-            # (ARO-31422 DiskPressure RCA).
+            # Hard bound for fluent-bit input filesystem chunks (storage.path)
+            # and the tail/systemd offset DBs. fluent-bit v5.2.2 offers no
+            # per-input disk cap for tail/systemd (storage.max_size is rejected
+            # by these plugins — verified via --dry-run), so the emptyDir
+            # sizeLimit is the only bound on input chunk accumulation during a
+            # downstream (Kusto) outage. Exceeding it evicts the pod, which the
+            # DaemonSet replaces — bounded, unlike the previous unbounded fill
+            # that drove node DiskPressure (ARO-31422 RCA).
             sizeLimit: 5Gi
         - name: machine-id
           hostPath:

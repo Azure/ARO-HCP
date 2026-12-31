@@ -351,12 +351,14 @@ spec:
             path: /etc/kubernetes/
         - name: flb-storage
           emptyDir:
-            # Hard backstop for fluent-bit input filesystem chunks (storage.path)
-            # and the tail/systemd offset DBs. Inputs are individually capped by
-            # storage.max_size in forwarder-configmap.yaml (512M/2G tails, 1G
-            # systemd); this catches anything that slips past (e.g. irrecoverable
-            # chunk retention) so node ephemeral storage cannot fill unbounded
-            # (ARO-31422 DiskPressure RCA).
+            # Hard bound for fluent-bit input filesystem chunks (storage.path)
+            # and the tail/systemd offset DBs. fluent-bit v5.2.2 offers no
+            # per-input disk cap for tail/systemd (storage.max_size is rejected
+            # by these plugins — verified via --dry-run), so the emptyDir
+            # sizeLimit is the only bound on input chunk accumulation during a
+            # downstream (Kusto) outage. Exceeding it evicts the pod, which the
+            # DaemonSet replaces — bounded, unlike the previous unbounded fill
+            # that drove node DiskPressure (ARO-31422 RCA).
             sizeLimit: 5Gi
         - name: machine-id
           hostPath:
