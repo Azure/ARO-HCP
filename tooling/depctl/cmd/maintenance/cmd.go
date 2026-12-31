@@ -50,7 +50,7 @@ func NewCommand(group string) (*cobra.Command, error) {
 	command.AddCommand(newPipelineDispatchCommand())
 	command.AddCommand(newCompilerVersionsCommand(), newSnapshotEvidenceCommand(), newRecompileTargetCommand())
 	command.AddCommand(newVerifyPushCommand(), newValidateRepairCommand(), newCheckRepairCommand(),
-		newVerifyOwnedCommand(), newStagedRepairCommand(), newPublishRepairCommand())
+		newVerifyOwnedCommand(), newStagedRepairCommand(), newPublishRepairCommand(), newReconcileOwnedCommand())
 	return command, nil
 }
 
