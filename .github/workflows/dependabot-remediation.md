@@ -417,11 +417,12 @@ safe-outputs:
               exit 1
             fi
             if [[ -n "$base" ]]; then
-              forbidden=$(grep -Ev '^( create mode 100644 (vendor/|image-sync/oc-mirror/acrauth/vendor/)| rewrite (vendor/|image-sync/oc-mirror/acrauth/vendor/))' <<< "$summary" || true)
-              if [[ -n "$forbidden" ]]; then
-                echo "Rebuild may only create or rewrite files inside the vendor trees" >&2
-                exit 1
-              }
+              forbidden=$(grep -Ev '^( create mode 100644 (vendor/|image-sync/oc-mirror/acrauth/vendor/)| rewrite (vendor/|image-sync/oc-mirror/acrauth/vendor/))' <<< "$summary")
+              case $? in
+                0) echo "Rebuild may only create or rewrite files inside the vendor trees" >&2; exit 1 ;;
+                1) ;;
+                *) echo "Could not check the staged diff summary" >&2; exit 1 ;;
+              esac
             elif [[ -n "$summary" ]]; then
               echo "Repair cannot create, delete, rename, or change modes of files" >&2
               exit 1
@@ -475,6 +476,8 @@ safe-outputs:
             fi
             git config user.name "aro-hcp-robot[bot]"
             git config user.email "aro-hcp-robot[bot]@users.noreply.github.com"
+            # Commit exactly the validated index: the final tree must match the validated tree.
+            validated_tree=$(git write-tree)
             git reset -q
             git add -A -- ':(exclude)vendor' ':(exclude)image-sync/oc-mirror/acrauth/vendor'
             if ! git diff --cached --quiet; then
@@ -484,6 +487,10 @@ safe-outputs:
             if ! git diff --cached --quiet; then
               git commit -m "chore(deps): regenerate vendor trees"
             fi
+            [[ "$(git rev-parse HEAD^{tree})" == "$validated_tree" ]] || {
+              echo "Committed tree differs from the validated patch" >&2
+              exit 1
+            }
             gh auth setup-git
             git push --force-with-lease="refs/heads/$head:$sha" origin "HEAD:refs/heads/$head"
             git rev-parse HEAD | grep -Fx "$(gh api "repos/$REPO/pulls/$n" --jq '.head.sha')"
