@@ -68,6 +68,29 @@ printf 'Unexpected gh invocation: %s\n' "$*" | tee -a "$TEST_UNEXPECTED_GH" >&2
 exit 1
 `
 
+// repairDepctlStub stands in for the trusted depctl binary the workflow
+// builds before the repair step runs.
+const repairDepctlStub = `#!/bin/sh
+set -eu
+
+if [ "${1:-}" = maintenance ] && [ "${2:-}" = verify-push ]; then
+    head=""
+    prev=""
+    for arg in "$@"; do
+        if [ "$prev" = --head ]; then head="$arg"; fi
+        prev="$arg"
+    done
+    sha=$(git rev-parse HEAD)
+    if [ "$head" != "$sha" ]; then
+        printf 'pushed head is not visible\n' >&2
+        exit 1
+    fi
+    printf '{"head":"%s"}\n' "$sha"
+    exit 0
+fi
+exit 1
+`
+
 type ownedPRRepairFixture struct {
 	root, seed, remote string
 	base, oldHead      string
@@ -143,7 +166,7 @@ func TestOwnedPRRepairRechecksHeldHead(t *testing.T) {
 			patch := f.mustRun(t, f.seed, "git", "diff", "--", repairManifest)
 			output, err := f.attemptRepair(t, "", patch, func(t *testing.T, path string) {
 				nativeCLIWrite(t, path, patch, 0600)
-				guard := fmt.Sprintf("#!/bin/sh\n[ \"$*\" = 'maintenance assess --repository Azure/ARO-HCP --number 42 --head %s --kind dependency' ] || exit 1\nprintf '%%s\\n' '{\"can_repair_held_dependency\":%t}'\n", f.oldHead, tc.allow)
+				guard := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n'maintenance assess --repository Azure/ARO-HCP --number 42 --head %s --kind dependency')\n    printf '%%s\\n' '{\"can_repair_held_dependency\":%t}'\n    exit 0\n    ;;\nmaintenance\\ verify-push*)\n    printf '{\"head\":\"%%s\"}\\n' \"$(git rev-parse HEAD)\"\n    exit 0\n    ;;\nesac\nexit 1\n", f.oldHead, tc.allow)
 				nativeCLIWrite(t, filepath.Join(filepath.Dir(path), "depctl"), guard, 0700)
 			})
 			head := strings.TrimSpace(f.remoteGit(t, "rev-parse", repairBranch))
@@ -341,6 +364,8 @@ func (f ownedPRRepairFixture) attemptRepair(t *testing.T, base, digestOf string,
 	}
 	outputPath := filepath.Join(runDir, "agent-output.json")
 	nativeCLIWrite(t, outputPath, string(payload), 0600)
+	// The default depctl stub is written before staging so a test's own guard can override it.
+	nativeCLIWrite(t, filepath.Join(runDir, "depctl"), repairDepctlStub, 0700)
 	stage(t, filepath.Join(runDir, "aw-owned-pr-repair.patch"))
 	unexpectedGH := filepath.Join(runDir, "unexpected-gh")
 	cmd := exec.CommandContext(t.Context(), "bash", "-c", f.step)

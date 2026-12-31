@@ -49,6 +49,7 @@ func NewCommand(group string) (*cobra.Command, error) {
 	}
 	command.AddCommand(newPipelineDispatchCommand())
 	command.AddCommand(newCompilerVersionsCommand(), newSnapshotEvidenceCommand(), newRecompileTargetCommand())
+	command.AddCommand(newVerifyPushCommand())
 	return command, nil
 }
 
