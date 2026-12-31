@@ -41,11 +41,30 @@ func TestCheckRepairStaged(t *testing.T) {
 			wantErr: "rebuild may only add or remove files inside the vendor trees",
 		},
 		{
-			name:    "rebuild_requires_manifest",
+			name:    "rebuild_requires_declaration",
 			summary: " create mode 100644 vendor/otel/README.md\n",
 			changed: []string{"vendor/otel/README.md"},
 			rebuild: true,
 			wantErr: "rebuilt PR must retain a dependency manifest update",
+		},
+		{
+			name:    "rebuild_lockfile_only_is_not_a_declaration",
+			summary: " create mode 100644 vendor/otel/README.md\n",
+			changed: []string{"go.sum"},
+			rebuild: true,
+			wantErr: "rebuilt PR must retain a dependency manifest update",
+		},
+		{
+			name:    "rebuild_go_mod_satisfies_declaration",
+			summary: " create mode 100644 vendor/otel/README.md\n",
+			changed: []string{"go.mod", "go.sum", "vendor/otel/README.md"},
+			rebuild: true,
+		},
+		{
+			name:    "rebuild_package_json_satisfies_declaration",
+			summary: " create mode 100644 vendor/otel/README.md\n",
+			changed: []string{"package.json", "package-lock.json", "vendor/otel/README.md"},
+			rebuild: true,
 		},
 		{
 			name:    "empty_change_set",

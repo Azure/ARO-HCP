@@ -130,7 +130,7 @@ if [ "${1:-}" = maintenance ] && [ "${2:-}" = check-repair ]; then
     rebuild=false
     prev=""
     for arg in "$@"; do
-        if [ "$prev" = --rebuild ]; then rebuild=true; fi
+        if [ "$arg" = --rebuild ]; then rebuild=true; fi
         prev="$arg"
     done
     summary=$(git diff --cached --no-renames --summary)

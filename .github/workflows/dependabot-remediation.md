@@ -346,7 +346,7 @@ safe-outputs:
           run: |
             set -euo pipefail
             # Fail on unreadable or malformed output; a valid envelope without a repair item is a no-op.
-            jq -e . "$GH_AW_AGENT_OUTPUT" >/dev/null || { echo "Agent output is not valid JSON" >&2; exit 1; }
+            jq -e '(.items | type) == "array"' "$GH_AW_AGENT_OUTPUT" >/dev/null || { echo "Agent output is not a valid repair envelope" >&2; exit 1; }
             if ! jq -e 'any(.items[]; .type == "repair_owned_pr")' "$GH_AW_AGENT_OUTPUT" >/dev/null; then
               exit 0
             fi

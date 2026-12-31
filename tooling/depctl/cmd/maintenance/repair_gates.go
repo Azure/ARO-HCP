@@ -20,9 +20,12 @@ import (
 // repairVendorPrefixes lists the generated vendor trees a base rebuild may add or remove.
 var repairVendorPrefixes = []string{"vendor/", "image-sync/oc-mirror/acrauth/vendor/"}
 
-// repairManifestPattern matches dependency manifests: go.mod, go.sum, package.json,
-// package-lock.json, yarn.lock, and pnpm-lock.yaml at any depth, as basenames.
+// repairManifestPattern matches the dependency declarations a repair may change:
+// go.mod, go.sum, package.json, package-lock.json, yarn.lock, and pnpm-lock.yaml at any depth, as basenames.
 var repairManifestPattern = regexp.MustCompile(`^(?:go\.mod|go\.sum|package\.json|package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$|/(?:go\.mod|go\.sum|package\.json|package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$`)
+
+// repairDeclarationPattern matches the declarations a rebuild must retain: go.mod or package.json.
+var repairDeclarationPattern = regexp.MustCompile(`^(?:go\.mod|package\.json)$|/(?:go\.mod|package\.json)$`)
 
 // repairPathPrefixes lists substrings that mark a protected path a repair may never touch.
 var repairPathPrefixes = []string{".github/"}
@@ -55,7 +58,7 @@ func CheckRepairStaged(summary string, changed []string, rebuild bool) error {
 		if err := checkRepairPath(file, changed); err != nil {
 			return err
 		}
-		if repairManifestPattern.MatchString(file) {
+		if repairDeclarationPattern.MatchString(file) {
 			manifest = true
 		}
 	}
