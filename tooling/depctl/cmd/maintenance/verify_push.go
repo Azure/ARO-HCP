@@ -21,9 +21,10 @@ import (
 )
 
 // verifyPushReadAttempts bounds how often a lagging post-push view is reread.
-const verifyPushReadAttempts = 3
+const verifyPushReadAttempts = 4
 
-// verifyPushReadDelay is the wait between reads when the API lags a push.
+// verifyPushReadDelay is the initial wait between reads when the API lags a
+// push; each further read doubles the wait.
 const verifyPushReadDelay = 5 * time.Second
 
 // newVerifyPushCommand confirms the pushed head is visible on the PR, retrying
@@ -88,7 +89,7 @@ func verifyPushedHead(ctx context.Context, client *githublib.Client, number int,
 			}
 			return fmt.Errorf("pushed head is not visible on PR %d (saw %s): %w", number, seen, githublib.ErrConflict)
 		}
-		timer := time.NewTimer(verifyPushReadDelay)
+		timer := time.NewTimer(verifyPushReadDelay << (attempt - 1))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
