@@ -205,6 +205,11 @@ func TestSwiftRouterQuery(t *testing.T) {
 			t.Errorf("query missing %q", expected)
 		}
 	}
+	if ingest := strings.Index(query, `AtIngested = ingestion_time()`); ingest == -1 {
+		t.Fatal("summaries query missing AtIngested capture")
+	} else if arg := strings.Index(query[ingest:], `summarize arg_max(timestamp, *)`); arg == -1 {
+		t.Fatal("summaries query must aggregate after capturing ingestion_time()")
+	}
 	if got := strings.Count(query, `lookup kind=inner hcp on environment, region, cluster, namespace`); got != 2 {
 		t.Errorf("inventory and summaries must broadcast the distinct HCP mapping with lookups, got %d lookups", got)
 	}
@@ -281,6 +286,11 @@ func TestSwiftRouterPollQuery(t *testing.T) {
 		if !strings.Contains(query, expected) {
 			t.Errorf("poll query missing %q", expected)
 		}
+	}
+	if ingest := strings.Index(query, `AtIngested = ingestion_time()`); ingest == -1 {
+		t.Fatal("poll query missing AtIngested capture")
+	} else if arg := strings.Index(query[ingest:], `summarize arg_max(timestamp, *)`); arg == -1 {
+		t.Fatal("poll query must aggregate after capturing ingestion_time()")
 	}
 	if strings.Contains(query, "cosmosResourceSnapshots") {
 		t.Error("poll query must not scan cosmosResourceSnapshots")
