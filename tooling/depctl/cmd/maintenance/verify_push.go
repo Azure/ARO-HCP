@@ -74,6 +74,24 @@ func verifyPushClient(repository string) (*githublib.Client, error) {
 
 // verifyPushedHead re-reads the PR until the API serves the pushed head.
 func verifyPushedHead(ctx context.Context, client *githublib.Client, number int, head string) error {
+	return verifyPushedHeadWait(ctx, client, number, head, timerWait)
+}
+
+// timerWait waits for the given delay or the context deadline.
+func timerWait(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// verifyPushedHeadWait re-reads the PR until the API serves the pushed head,
+// waiting between reads with the supplied wait function.
+func verifyPushedHeadWait(ctx context.Context, client *githublib.Client, number int, head string, wait func(context.Context, time.Duration) error) error {
 	for attempt := 1; ; attempt++ {
 		pull, err := client.PullRequest(ctx, number)
 		if err != nil {
@@ -89,12 +107,8 @@ func verifyPushedHead(ctx context.Context, client *githublib.Client, number int,
 			}
 			return fmt.Errorf("pushed head is not visible on PR %d (saw %s): %w", number, seen, githublib.ErrConflict)
 		}
-		timer := time.NewTimer(verifyPushInitialDelay << (attempt - 1))
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
+		if err := wait(ctx, verifyPushInitialDelay<<(attempt-1)); err != nil {
+			return err
 		}
 	}
 }

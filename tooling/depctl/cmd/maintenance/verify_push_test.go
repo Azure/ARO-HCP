@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	gh "github.com/google/go-github/v69/github"
 
@@ -21,13 +22,15 @@ func TestVerifyPushedHead(t *testing.T) {
 	const stale = "2222222222222222222222222222222222222222"
 
 	tests := []struct {
-		name    string
-		heads   []string
-		wantErr error
+		name      string
+		heads     []string
+		wantErr   error
+		wantReads int
+		wantDelay []time.Duration
 	}{
-		{name: "immediate visibility", heads: []string{pushed}},
-		{name: "lagging read catches up", heads: []string{stale, pushed}},
-		{name: "persistently different head", heads: []string{stale, stale, stale}, wantErr: githublib.ErrConflict},
+		{name: "immediate visibility", heads: []string{pushed}, wantReads: 1},
+		{name: "lagging read catches up", heads: []string{stale, pushed}, wantReads: 2, wantDelay: []time.Duration{5 * time.Second}},
+		{name: "persistently different head", heads: []string{stale, stale, stale}, wantErr: githublib.ErrConflict, wantReads: verifyPushReadAttempts, wantDelay: []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -51,15 +54,31 @@ func TestVerifyPushedHead(t *testing.T) {
 			if err != nil {
 				t.Fatalf("build client: %v", err)
 			}
-			err = verifyPushedHead(context.Background(), client, 9, pushed)
+			var reads int
+			var delays []time.Duration
+			wait := func(_ context.Context, delay time.Duration) error {
+				reads++
+				delays = append(delays, delay)
+				return nil
+			}
+			err = verifyPushedHeadWait(context.Background(), client, 9, pushed, wait)
 			if test.wantErr == nil {
 				if err != nil {
-					t.Fatalf("verifyPushedHead: unexpected error %v", err)
+					t.Fatalf("verifyPushedHeadWait: unexpected error %v", err)
 				}
-				return
+			} else if !errors.Is(err, test.wantErr) {
+				t.Fatalf("verifyPushedHeadWait: want %v, got %v", test.wantErr, err)
 			}
-			if !errors.Is(err, test.wantErr) {
-				t.Fatalf("verifyPushedHead: want %v, got %v", test.wantErr, err)
+			if reads != test.wantReads-1 {
+				t.Errorf("waits: want %d, got %d", test.wantReads-1, reads)
+			}
+			if len(delays) != len(test.wantDelay) {
+				t.Fatalf("delay count: want %v, got %v", test.wantDelay, delays)
+			}
+			for i := range test.wantDelay {
+				if delays[i] != test.wantDelay[i] {
+					t.Errorf("delay %d: want %v, got %v", i, test.wantDelay[i], delays[i])
+				}
 			}
 		})
 	}
