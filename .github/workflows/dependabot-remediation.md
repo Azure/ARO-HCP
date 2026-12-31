@@ -271,13 +271,17 @@ safe-outputs:
     # gh-aw guards package manifests (go.mod/go.sum, package.json, lockfiles) as
     # supply-chain-sensitive by default and refuses to push them. Managing those files
     # IS this bot's whole job, so exclude the Go and npm manifests from the protected
-    # set. Other protected files (.github/, README, AGENTS.md, security config)
-    # keep the default request-review guard.
+    # set. Vendored third-party content (README/CONTRIBUTING shipped inside vendor/
+    # trees) is pinned by the excluded go.sum and is not a repo protected file, so
+    # exclude the vendor trees with root path globs; the repo's own README and
+    # security files keep the default request-review guard.
     protected-files:
       policy: request-review
       exclude:
         - go.mod
         - go.sum
+        - /vendor/**
+        - /internal/vendor/**
         - package.json
         - package-lock.json
         - yarn.lock
@@ -752,6 +756,7 @@ The proposed PR must:
 - Title: `<package_family> to <target_version>` (the `fix(deps): ` prefix is added automatically).
 - Body: list the alerts fixed (GHSA/CVE, severity, package, from -> to version), the modules or manifests touched, and confirm the workspace is tidy-clean and the build/lint targets pass. State that it is dependency-only.
 - Be dependency-only as described above.
+- Two commits for Go groups: commit the manifests and any non-vendor changes first with message `fix(deps): <package_family> to <target_version>`, then commit both vendor trees as a separate last commit with message `chore(deps): regenerate vendor trees`, and submit one patch covering both commits. Reviewers collapse the vendor commit; the PR stays reviewable.
 
 Follow the repository conventions: plain, human wording, no em-dashes. Do not add `Co-authored-by: Copilot` trailers. Do not create tracking issues. PRs only.
 
