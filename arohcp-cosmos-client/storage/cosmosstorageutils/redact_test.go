@@ -170,6 +170,11 @@ func TestRedactTypedDocumentKubeContent(t *testing.T) {
 			want:  `{"spec":{"targetItem":{"group":"","version":"v1","resource":"secrets"}},"status":{"kubeContent":{}}}`,
 		},
 		{
+			name:  "delete with Secret target and no content",
+			input: `{"spec":{"type":"Delete","targetItem":{"version":"v1","resource":"secrets"}},"status":{"conditions":[{"type":"Degraded","message":"private"}]}}`,
+			want:  `{"spec":{"type":"Delete","targetItem":{"version":"v1","resource":"secrets"}},"status":{"conditions":[{"type":"Degraded"}]}}`,
+		},
+		{
 			name:  "operation with scalar status",
 			input: `{"status":"Succeeded"}`,
 			want:  `{"status":"Succeeded"}`,
@@ -196,7 +201,10 @@ func TestRedactTypedDocumentMalformedContent(t *testing.T) {
 		`{"spec":{"serverSideApply":"private"}}`,
 		`{"status":{"kubeContent":"private"}}`,
 		`{"status":{"kubeContent":{"kind":["private"]}}}`,
+		`{"status":{"kubeContent":{"kind":"Secret","metadata":"private"}}}`,
+		`{"spec":{"targetItem":{"version":"v1","resource":"secrets"},"serverSideApply":{"kubeContent":{"kind":"SecretList","items":[{"data":{"key":"private"}}]}}}}`,
 	} {
+		require.True(t, json.Valid([]byte(input)), "fixture must reach field validation")
 		err := RedactTypedDocument(&TypedDocument{Properties: json.RawMessage(input)})
 		require.Error(t, err)
 		require.NotContains(t, err.Error(), "private")

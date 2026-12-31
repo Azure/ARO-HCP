@@ -89,6 +89,15 @@ func redactDesireSecrets(resourceType string, props map[string]any) error {
 	if err != nil {
 		return errors.New("spec.serverSideApply is malformed")
 	}
+	target, _, err := unstructured.NestedStringMap(props, "spec", "targetItem")
+	if err != nil {
+		return errors.New("spec.targetItem is malformed")
+	}
+	isSecret := kubeapplierapihelpers.IsSecret(kubeapplierapi.ResourceReference{
+		Group:    target["group"],
+		Version:  target["version"],
+		Resource: target["resource"],
+	})
 	// Operations store status as a plain string, which cannot hold kubeContent.
 	status, _ := props["status"].(map[string]any)
 
@@ -102,34 +111,40 @@ func redactDesireSecrets(resourceType string, props map[string]any) error {
 		}
 		apiVersion, _, apiVersionErr := unstructured.NestedString(object, "apiVersion")
 		kind, _, kindErr := unstructured.NestedString(object, "kind")
-		target, _, targetErr := unstructured.NestedStringMap(props, "spec", "targetItem")
-		if apiVersionErr != nil || kindErr != nil || targetErr != nil {
+		if apiVersionErr != nil || kindErr != nil {
 			return errors.New("kubeContent type is malformed")
 		}
 		if kind == "" && (target["resource"] == "" || target["version"] == "") {
 			return errors.New("kubeContent type is missing")
 		}
 
-		isSecretManifest := kind == "Secret" && (apiVersion == "v1" || apiVersion == "")
-		if isSecretManifest || kubeapplierapihelpers.IsSecret(kubeapplierapi.ResourceReference{
-			Group:    target["group"],
-			Version:  target["version"],
-			Resource: target["resource"],
-		}) {
-			kubeapplierapihelpers.RedactSecret(&unstructured.Unstructured{Object: object})
-			// Apply errors can include the full manifest in a condition message.
-			conditions, ok := status["conditions"].([]any)
-			if !ok && status["conditions"] != nil {
-				return errors.New("status.conditions is malformed")
-			}
-			for _, condition := range conditions {
-				fields, ok := condition.(map[string]any)
-				if !ok {
-					return errors.New("status condition is malformed")
-				}
-				delete(fields, "message")
-			}
+		if kind == "Secret" && (apiVersion == "v1" || apiVersion == "") {
+			isSecret = true
 		}
+		if _, hasItems := object["items"]; (isSecret && hasItems) || kind == "SecretList" || kind == "List" {
+			return errors.New("kubeContent must be a single object")
+		}
+		if isSecret {
+			if _, ok := object["metadata"].(map[string]any); !ok && object["metadata"] != nil {
+				return errors.New("kubeContent metadata is malformed")
+			}
+			kubeapplierapihelpers.RedactSecret(&unstructured.Unstructured{Object: object})
+		}
+	}
+	if !isSecret {
+		return nil
+	}
+	// Apply errors can still contain the manifest after a Delete clears kubeContent.
+	conditions, ok := status["conditions"].([]any)
+	if !ok && status["conditions"] != nil {
+		return errors.New("status.conditions is malformed")
+	}
+	for _, condition := range conditions {
+		fields, ok := condition.(map[string]any)
+		if !ok {
+			return errors.New("status condition is malformed")
+		}
+		delete(fields, "message")
 	}
 	return nil
 }
