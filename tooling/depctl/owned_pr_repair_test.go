@@ -70,9 +70,47 @@ exit 1
 
 // repairDepctlStub stands in for the trusted depctl binary the workflow
 // builds before the repair step runs.
-const repairDepctlStub = `#!/bin/sh
+const repairDepctlStub = `#!/bin/bash
 set -eu
 
+if [ "${1:-}" = maintenance ] && [ "${2:-}" = validate-repair ]; then
+    output=""
+    patch=""
+    prev=""
+    for arg in "$@"; do
+        if [ "$prev" = --output ]; then output="$arg"; fi
+        if [ "$prev" = --patch ]; then patch="$arg"; fi
+        prev="$arg"
+    done
+    n=$(jq -r '.items[0].pull_request_number' "$output")
+    head=$(jq -r '.items[0].expected_head_sha' "$output")
+    base=$(jq -r '.items[0].expected_base_sha // empty' "$output")
+    digest=$(jq -r '.items[0].patch_sha256' "$output")
+    if [ ! -f "$patch" ] || [ -L "$patch" ] || [ ! -s "$patch" ]; then
+        printf 'Repair patch must be a nonempty regular file no larger than 2 MiB\n' >&2
+        exit 1
+    fi
+    size=$(wc -c < "$patch")
+    if [ "$size" -gt 2097152 ]; then
+        printf 'Repair patch must be a nonempty regular file no larger than 2 MiB\n' >&2
+        exit 1
+    fi
+    actual=$(sha256sum "$patch" | cut -d' ' -f1)
+    if [ "$actual" != "$digest" ]; then
+        printf 'Repair patch digest %s does not match the declared digest\n' "$actual" >&2
+        exit 1
+    fi
+    if od -An -tx1 "$patch" | grep -qE ' 00( |$)'; then
+        printf 'Repair patch cannot contain NUL bytes\n' >&2
+        exit 1
+    fi
+    if grep -q '^GIT binary patch' "$patch"; then
+        printf 'Repair patch cannot contain a git binary patch\n' >&2
+        exit 1
+    fi
+    printf '{"number":%s,"head":"%s","base":"%s"}\n' "$n" "$head" "$base"
+    exit 0
+fi
 if [ "${1:-}" = maintenance ] && [ "${2:-}" = verify-push ]; then
     head=""
     prev=""
@@ -86,6 +124,34 @@ if [ "${1:-}" = maintenance ] && [ "${2:-}" = verify-push ]; then
         exit 1
     fi
     printf '{"head":"%s"}\n' "$sha"
+    exit 0
+fi
+if [ "${1:-}" = maintenance ] && [ "${2:-}" = check-repair ]; then
+    rebuild=false
+    prev=""
+    for arg in "$@"; do
+        if [ "$arg" = --rebuild ]; then rebuild=true; fi
+        prev="$arg"
+    done
+    summary=$(git diff --cached --no-renames --summary)
+    changed=$(git diff --cached --name-only)
+    if [ -z "$changed" ]; then
+        printf 'repair patch has no changes\n' >&2
+        exit 1
+    fi
+    if [ "$rebuild" = true ]; then
+        while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            case "$line" in
+                " create mode 100644 vendor/"*|" delete mode 100644 vendor/"*|" create mode 100644 image-sync/oc-mirror/acrauth/vendor/"*|" delete mode 100644 image-sync/oc-mirror/acrauth/vendor/"*) ;;
+                *) printf 'rebuild may only add or remove files inside the vendor trees\n' >&2; exit 1 ;;
+            esac
+        done <<< "$summary"
+    elif [ -n "$summary" ]; then
+        printf 'repair cannot create, delete, rename, or change modes of files\n' >&2
+        exit 1
+    fi
+    printf '{"verify_vendor":true}\n'
     exit 0
 fi
 exit 1
@@ -166,7 +232,7 @@ func TestOwnedPRRepairRechecksHeldHead(t *testing.T) {
 			patch := f.mustRun(t, f.seed, "git", "diff", "--", repairManifest)
 			output, err := f.attemptRepair(t, "", patch, func(t *testing.T, path string) {
 				nativeCLIWrite(t, path, patch, 0600)
-				guard := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n'maintenance assess --repository Azure/ARO-HCP --number 42 --head %s --kind dependency')\n    printf '%%s\\n' '{\"can_repair_held_dependency\":%t}'\n    exit 0\n    ;;\nmaintenance\\ verify-push*)\n    printf '{\"head\":\"%%s\"}\\n' \"$(git rev-parse HEAD)\"\n    exit 0\n    ;;\nesac\nexit 1\n", f.oldHead, tc.allow)
+				guard := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n'maintenance assess --repository Azure/ARO-HCP --number 42 --head %s --kind dependency')\n    printf '%%s\\n' '{\"can_repair_held_dependency\":%t}'\n    exit 0\n    ;;\nesac\nexec \"$DEPCTL_DEFAULT_STUB\" \"$@\"\n", f.oldHead, tc.allow)
 				nativeCLIWrite(t, filepath.Join(filepath.Dir(path), "depctl"), guard, 0700)
 			})
 			head := strings.TrimSpace(f.remoteGit(t, "rev-parse", repairBranch))
@@ -232,6 +298,7 @@ func newOwnedPRRepairFixture(t *testing.T) ownedPRRepairFixture {
 		goBin:  goBin,
 		env: []string{
 			"PATH=" + strings.Join([]string{bin, goDir, os.Getenv("PATH")}, string(os.PathListSeparator)),
+			"DEPCTL_DEFAULT_STUB=" + filepath.Join(bin, "depctl"),
 			"HOME=" + root,
 			"LC_ALL=C",
 			"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull,
@@ -242,6 +309,7 @@ func newOwnedPRRepairFixture(t *testing.T) ownedPRRepairFixture {
 		},
 	}
 	nativeCLIWrite(t, filepath.Join(bin, "gh"), repairGHStub, 0700)
+	nativeCLIWrite(t, filepath.Join(bin, "depctl"), repairDepctlStub, 0700)
 	verifyVendor, err := os.ReadFile(filepath.Join("..", "..", repairVerifier))
 	if err != nil {
 		t.Fatalf("read vendor verifier: %v", err)
