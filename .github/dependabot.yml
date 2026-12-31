@@ -1,5 +1,8 @@
 version: 2
 updates:
+# Dependabot runs alerts-only: updates are proposed by depctl and the
+# agentic remediation workflow. Setting open-pull-requests-limit to 0
+# keeps security alerts flowing without opening native PRs.
 - package-ecosystem: 'github-actions'
   directory: /
   groups:
@@ -12,6 +15,7 @@ updates:
     interval: 'daily'
   cooldown:
     default-days: 7
+  open-pull-requests-limit: 0
 - package-ecosystem: 'npm'
   directory: /api
   groups:
@@ -21,6 +25,7 @@ updates:
       - '@azure-tools/*'
   schedule:
     interval: 'weekly'
+  open-pull-requests-limit: 0
 - package-ecosystem: gomod
   directories:
   - '/*'
@@ -39,7 +44,7 @@ updates:
       patterns:
       - 'k8s.io/*'
       - 'sigs.k8s.io/*'
-  open-pull-requests-limit: 3
+  open-pull-requests-limit: 0
 # Docker dependency PRs are republished by depctl as validated aro-hcp-robot replacements.
 - package-ecosystem: docker
   directories:
@@ -49,3 +54,4 @@ updates:
   - '/tooling/*'
   schedule:
     interval: 'weekly'
+  open-pull-requests-limit: 0
