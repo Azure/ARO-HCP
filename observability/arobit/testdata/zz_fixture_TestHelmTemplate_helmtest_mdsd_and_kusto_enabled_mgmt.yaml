@@ -661,7 +661,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -686,7 +686,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -711,7 +711,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -736,7 +736,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -761,7 +761,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -786,7 +786,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -811,7 +811,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -836,7 +836,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -861,7 +861,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -886,7 +886,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -911,7 +911,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -936,7 +936,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -1087,7 +1087,7 @@ spec:
         app: arobit-forwarder
         azure.workload.identity/use: "true"
       annotations:
-        checksum/configmap: fa9412723552b057fcb3fdaa9b68a56bee842ff57506983ef7c70c7734805386
+        checksum/configmap: 80e1e8bfb708d142e357726224f7a45bc503ee71a06e1445c3930c6c2e276eb5
     spec:
       priorityClassName: service-lifecycle-critical
       serviceAccountName: 'arobit-forwarder'

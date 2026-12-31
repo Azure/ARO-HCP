@@ -85,7 +85,12 @@ forwarder:
     upload_file_size: 16M
     buffer_file_delete_early: Off
     unify_tag: On
-    store_dir_limit_size: 1.8GB
+    # Per-output-instance cap (each azure_kusto [OUTPUT] has its own buffer_key
+    # and store dir): 12 outputs x 512M = 6Gi aggregate worst case, which must
+    # fit within the forwarder pod's ephemeral-storage limit (8Gi) so a Kusto
+    # ingestion outage evicts the pod at the limit instead of filling the node
+    # disk unbounded (ARO-31422).
+    store_dir_limit_size: 512M
     blob_uri_length: 128
     scheduler_max_retries: 9
     delete_on_max_upload_error: On

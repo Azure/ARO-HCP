@@ -378,7 +378,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -403,7 +403,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -428,7 +428,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -453,7 +453,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -478,7 +478,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -503,7 +503,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -528,7 +528,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -553,7 +553,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -578,7 +578,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -603,7 +603,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -628,7 +628,7 @@ data:
         upload_file_size            16M
         buffer_file_delete_early    false
         unify_tag                   true
-        store_dir_limit_size        1.8GB
+        store_dir_limit_size        512M
         blob_uri_length             128
         scheduler_max_retries       9
         delete_on_max_upload_error  true
@@ -738,7 +738,7 @@ spec:
         app: arobit-forwarder
         azure.workload.identity/use: "true"
       annotations:
-        checksum/configmap: 6a4eae1d27a8d27c3d1e61e36e9174d073a8f500915d6755599201afc5d5aeaa
+        checksum/configmap: 1da370670f4ed675891f963930d4f34b7d4eb3fd1fefb46e394897a77838075d
     spec:
       priorityClassName: service-lifecycle-critical
       serviceAccountName: 'arobit-forwarder'
