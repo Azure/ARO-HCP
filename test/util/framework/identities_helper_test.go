@@ -25,12 +25,13 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 
 	"github.com/Azure/ARO-HCP/test/pkg/leaseenv"
 	"github.com/Azure/ARO-HCP/test/util/mipool"
-	"gopkg.in/yaml.v3"
 )
 
 func writePoolTestState(t *testing.T, path string, entries []leasedIdentityPoolEntry) {
@@ -57,13 +58,114 @@ func readPoolTestState(t *testing.T, path string) []leasedIdentityPoolEntry {
 	return entries
 }
 
-func unlockPoolTestState(t *testing.T, state *leasedIdentityPoolState) {
-	t.Helper()
-	if err := state.unlock(); err != nil {
-		t.Logf("unlock pool state: %v", err)
+func TestAssignNToReturnsLeaseHandlesForPartialReservations(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/pool.yaml"
+	lockFile, err := os.OpenFile(filepath.Join(dir, "identities-pool-state.lock"), os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
 	}
-	if state.lockFile != nil {
-		_ = state.lockFile.Close()
+	defer lockFile.Close()
+	writePoolTestState(t, path, []leasedIdentityPoolEntry{
+		{ResourceGroup: "rg-a", Current: leaseEntry{State: leaseStateFree, Generation: 3}},
+		{ResourceGroup: "rg-b", Current: leaseEntry{State: leaseStateFree, Generation: 5}},
+		{ResourceGroup: "rg-c", Current: leaseEntry{State: leaseStateFree, Generation: 11}},
+	})
+	state := &leasedIdentityPoolState{statePath: path, lockFile: lockFile, entries: readPoolTestState(t, path)}
+	leases, err := state.assignNTo("spec-1", 2)
+	if err != nil {
+		t.Fatalf("assignNTo error = %v", err)
+	}
+	if len(leases) != 2 {
+		t.Fatalf("assigned %d leases, want 2", len(leases))
+	}
+	want := map[string]uint64{"rg-a": 4, "rg-b": 6}
+	for _, lease := range leases {
+		if wantGen, ok := want[lease.ResourceGroup]; !ok {
+			t.Fatalf("assigned unexpected lease %+v", lease)
+		} else if lease.Generation != wantGen {
+			t.Fatalf("lease %s generation = %d, want %d", lease.ResourceGroup, lease.Generation, wantGen)
+		}
+	}
+
+	got := state.entries
+	assertAssigned := func(resourceGroup string, wantGen uint64) {
+		for _, e := range got {
+			if e.ResourceGroup != resourceGroup {
+				continue
+			}
+			if e.Current.State != leaseStateAssigned {
+				t.Fatalf("pool entry %s state = %q, want assigned", resourceGroup, e.Current.State)
+			}
+			if e.Current.Generation != wantGen {
+				t.Fatalf("pool entry %s generation = %d, want %d", resourceGroup, e.Current.Generation, wantGen)
+			}
+			return
+		}
+		t.Fatalf("pool entry %s missing after assignment", resourceGroup)
+	}
+	assertAssigned("rg-a", 4)
+	assertAssigned("rg-b", 6)
+	for _, e := range got {
+		if e.ResourceGroup == "rg-c" && e.Current.State != leaseStateFree {
+			t.Fatalf("rg-c changed by partial reservation: %q", e.Current.State)
+		}
+	}
+}
+
+func TestAssignNToIgnoredForPartialReservedFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/pool.yaml"
+	lockFile, err := os.OpenFile(filepath.Join(dir, "identities-pool-state.lock"), os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	defer lockFile.Close()
+	writePoolTestState(t, path, []leasedIdentityPoolEntry{
+		{ResourceGroup: "rg-a", Current: leaseEntry{State: leaseStateFree, Generation: 3}},
+	})
+	state := &leasedIdentityPoolState{statePath: path, lockFile: lockFile, entries: readPoolTestState(t, path)}
+	if _, err := state.assignNTo("spec-1", 2); err == nil {
+		t.Fatal("assignNTo succeeded with fewer free containers than requested")
+	}
+	for _, e := range state.entries {
+		if e.ResourceGroup == "rg-a" && e.Current.State != leaseStateFree {
+			t.Fatalf("rg-a changed after failed reservation: %q", e.Current.State)
+		}
+	}
+}
+
+func TestAssignNToIgnoredForPartialReservations(t *testing.T) {
+	// a spec that assigned 3 containers for its clusters should not have them returned after a single-use failure
+	dir := t.TempDir()
+	path := dir + "/pool.yaml"
+	lockFile, err := os.OpenFile(filepath.Join(dir, "identities-pool-state.lock"), os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	defer lockFile.Close()
+	writePoolTestState(t, path, []leasedIdentityPoolEntry{
+		{ResourceGroup: "rg-a", Current: leaseEntry{State: leaseStateAssigned, LeasedBy: "spec-1", Generation: 1}},
+		{ResourceGroup: "rg-b", Current: leaseEntry{State: leaseStateAssigned, LeasedBy: "spec-1", Generation: 1}},
+		{ResourceGroup: "rg-c", Current: leaseEntry{State: leaseStateFree, Generation: 7}},
+	})
+	state := &leasedIdentityPoolState{statePath: path, lockFile: lockFile, entries: readPoolTestState(t, path)}
+	leases := []leasedIdentityLease{
+		{ResourceGroup: "rg-a", LeasedBy: "spec-1", Generation: 1},
+		{ResourceGroup: "rg-b", LeasedBy: "spec-1", Generation: 1},
+	}
+	for _, lease := range leases {
+		if err := state.releaseLease(lease, func() error { return nil }); err != nil {
+			t.Fatalf("releaseLease(%s) error = %v", lease.ResourceGroup, err)
+		}
+	}
+	got := readPoolTestState(t, path)
+	for _, e := range got {
+		if e.ResourceGroup == "rg-a" || e.ResourceGroup == "rg-b" {
+			if e.Current.State != leaseStateFree {
+				t.Fatalf("pool entry %s state = %q, want free", e.ResourceGroup, e.Current.State)
+			}
+		}
 	}
 }
 

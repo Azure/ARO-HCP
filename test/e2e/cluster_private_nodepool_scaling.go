@@ -194,7 +194,7 @@ var _ = Describe("Customer", func() {
 			assertCtx, cancelAssert := context.WithTimeout(ctx, 5*time.Minute)
 			defer cancelAssert()
 			Eventually(func(g Gomega) {
-				output, runErr := framework.RunKubectlOnVM(assertCtx, tc, *resourceGroup.Name, vmName, kubeconfigB64, "version", 5*time.Minute)
+				output, runErr := framework.RunKubectlOnVM(assertCtx, tc, *resourceGroup.Name, vmName, kubeconfigB64, "version", 2*time.Minute)
 				if runErr != nil && (lastKubectlErr == nil || runErr.Error() != lastKubectlErr.Error()) {
 					GinkgoLogr.Info("KAS not yet reachable from VM via DNS", "error", runErr, "output", output)
 					lastKubectlErr = runErr
@@ -209,7 +209,7 @@ var _ = Describe("Customer", func() {
 			assertCtx, cancelAssert = context.WithTimeout(ctx, framework.NodePoolScalingTimeout)
 			defer cancelAssert()
 			Eventually(func(g Gomega) {
-				output, runErr := framework.RunKubectlOnVM(assertCtx, tc, *resourceGroup.Name, vmName, kubeconfigB64, "get nodes --no-headers", framework.NodePoolScalingTimeout)
+				output, runErr := framework.RunKubectlOnVM(assertCtx, tc, *resourceGroup.Name, vmName, kubeconfigB64, "get nodes --no-headers", 2*time.Minute)
 				g.Expect(runErr).NotTo(HaveOccurred(), "failed to get nodes via VM")
 				var nodeLines []string
 				for _, l := range strings.Split(strings.TrimSpace(output), "\n") {
@@ -233,13 +233,13 @@ var _ = Describe("Customer", func() {
 			defer cancelAssert()
 			Eventually(func(g Gomega) {
 				podList, runErr := framework.RunKubectlOnVM(assertCtx, tc, *resourceGroup.Name, vmName, kubeconfigB64,
-					"get pods -n openshift-dns -o name --field-selector=status.phase=Running", 5*time.Minute)
+					"get pods -n openshift-dns -o name --field-selector=status.phase=Running", 2*time.Minute)
 				g.Expect(runErr).NotTo(HaveOccurred(), "failed to list running pods in openshift-dns")
 				podNames := strings.Split(strings.TrimSpace(podList), "\n")
 				g.Expect(podNames[0]).NotTo(BeEmpty(), "no running pods found in openshift-dns")
 				pod := strings.TrimPrefix(podNames[0], "pod/")
 				_, logErr := framework.RunKubectlOnVM(assertCtx, tc, *resourceGroup.Name, vmName, kubeconfigB64,
-					fmt.Sprintf("logs -n openshift-dns %s --tail=1", pod), 5*time.Minute)
+					fmt.Sprintf("logs -n openshift-dns %s --tail=1", pod), 2*time.Minute)
 				g.Expect(logErr).NotTo(HaveOccurred(),
 					"kubectl logs should succeed — KAS→kubelet path must be working for pod %q", pod)
 			}, 5*time.Minute, 15*time.Second).Should(Succeed(),
@@ -272,7 +272,7 @@ var _ = Describe("Customer", func() {
 			assertCtx, cancelAssert = context.WithTimeout(ctx, framework.NodePoolScalingTimeout)
 			defer cancelAssert()
 			Eventually(func(g Gomega) {
-				output, runErr := framework.RunKubectlOnVM(assertCtx, tc, *resourceGroup.Name, vmName, kubeconfigB64, "get nodes --no-headers", framework.NodePoolScalingTimeout)
+				output, runErr := framework.RunKubectlOnVM(assertCtx, tc, *resourceGroup.Name, vmName, kubeconfigB64, "get nodes --no-headers", 2*time.Minute)
 				g.Expect(runErr).NotTo(HaveOccurred(), "failed to get nodes via VM")
 				var nodeLines []string
 				for _, l := range strings.Split(strings.TrimSpace(output), "\n") {
@@ -296,7 +296,7 @@ var _ = Describe("Customer", func() {
 			Eventually(func(g Gomega) {
 				// Get nodes sorted by creation time; the last entry is the newest.
 				nodeOutput, runErr := framework.RunKubectlOnVM(assertCtx, tc, *resourceGroup.Name, vmName, kubeconfigB64,
-					"get nodes --sort-by=.metadata.creationTimestamp -o name", 5*time.Minute)
+					"get nodes --sort-by=.metadata.creationTimestamp -o name", 2*time.Minute)
 				g.Expect(runErr).NotTo(HaveOccurred(), "failed to list nodes sorted by creation time after scale-up")
 				nodeNames := strings.Split(strings.TrimSpace(nodeOutput), "\n")
 				g.Expect(nodeNames).To(HaveLen(int(scaledUpReplicas)),
@@ -307,14 +307,14 @@ var _ = Describe("Customer", func() {
 				// Find a running openshift-dns pod on the new node.
 				podOutput, runErr := framework.RunKubectlOnVM(assertCtx, tc, *resourceGroup.Name, vmName, kubeconfigB64,
 					fmt.Sprintf("get pods -n openshift-dns -o name --field-selector=status.phase=Running,spec.nodeName=%s", newNodeName),
-					5*time.Minute)
+					2*time.Minute)
 				g.Expect(runErr).NotTo(HaveOccurred(), "failed to list openshift-dns pods on new node %q", newNodeName)
 				podNames := strings.Split(strings.TrimSpace(podOutput), "\n")
 				g.Expect(podNames[0]).NotTo(BeEmpty(), "no running openshift-dns pod found on new node %q", newNodeName)
 				pod := strings.TrimPrefix(podNames[0], "pod/")
 
 				_, logErr := framework.RunKubectlOnVM(assertCtx, tc, *resourceGroup.Name, vmName, kubeconfigB64,
-					fmt.Sprintf("logs -n openshift-dns %s --tail=1", pod), 5*time.Minute)
+					fmt.Sprintf("logs -n openshift-dns %s --tail=1", pod), 2*time.Minute)
 				g.Expect(logErr).NotTo(HaveOccurred(),
 					"kubectl logs should succeed for pod %q on new node %q — KAS→kubelet path must work for newly added nodes", pod, newNodeName)
 			}, 5*time.Minute, 15*time.Second).Should(Succeed(),
@@ -349,7 +349,7 @@ var _ = Describe("Customer", func() {
 			assertCtx, cancelAssert = context.WithTimeout(ctx, 30*time.Minute)
 			defer cancelAssert()
 			Eventually(func(g Gomega) {
-				output, runErr := framework.RunKubectlOnVM(assertCtx, tc, *resourceGroup.Name, vmName, kubeconfigB64, "get nodes --no-headers", 30*time.Minute)
+				output, runErr := framework.RunKubectlOnVM(assertCtx, tc, *resourceGroup.Name, vmName, kubeconfigB64, "get nodes --no-headers", 2*time.Minute)
 				g.Expect(runErr).NotTo(HaveOccurred(), "failed to get nodes via VM")
 				var nodeLines []string
 				for _, l := range strings.Split(strings.TrimSpace(output), "\n") {

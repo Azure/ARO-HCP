@@ -90,6 +90,7 @@ type perItOrDescribeTestContext struct {
 	knownAppRegistrations         []graphutil.ApplicationCleanupTarget
 	createdRoleAssignmentIDs      []string
 	pooledLeasedIdentityLeases    []leasedIdentityLease
+	runVMCommandCleanups          *RunVMCommandCleanups
 	subscriptionID                string
 	clientFactory20240610         *hcpsdk20240610preview.ClientFactory
 	clientFactory20251223         *hcpsdk20251223preview.ClientFactory
@@ -263,6 +264,9 @@ func (tc *perItOrDescribeTestContext) BeforeEach(ctx context.Context) {
 		startedAt = time.Now()
 	}
 	tc.contextLock.Lock()
+	// A reused context must not inherit a partially released pool from the previous spec.
+	tc.pooledLeasedIdentityLeases = nil
+	tc.runVMCommandCleanups = nil
 	// The running report includes the It node even for contexts created during tree discovery.
 	// Snapshot once here so later By nodes cannot change the artifact identifier.
 	if report.LeafNodeText != "" {
@@ -345,6 +349,16 @@ func (tc *perItOrDescribeTestContext) logTestEndAndCleanupStart() {
 }
 
 // CloseAzureLogFile closes SDK logging only after all Azure teardown has finished.
+// RunVMCommandCleanups returns (and lazily creates) the spec-scoped VM run command cleanup registry for this context.
+func (tc *perItOrDescribeTestContext) RunVMCommandCleanups() *RunVMCommandCleanups {
+	tc.contextLock.Lock()
+	defer tc.contextLock.Unlock()
+	if tc.runVMCommandCleanups == nil {
+		tc.runVMCommandCleanups = NewRunVMCommandCleanups()
+	}
+	return tc.runVMCommandCleanups
+}
+
 func (tc *perItOrDescribeTestContext) closeAzureLogFile() {
 	if tc.azureLogFile != nil {
 		tc.azureLogFile.Close()
@@ -362,8 +376,18 @@ func (tc *perItOrDescribeTestContext) deleteCreatedResources(ctx context.Context
 	// Always release identity containers — they are shared pool resources,
 	// not test-created resources subject to skipCleanup.
 	defer func() {
-		if err := tc.releaseLeasedIdentities(ctx); err != nil {
+		// Unused pooled reservations are released without Azure calls; busy entries retrying cleanup get a bounded extra pass.
+		// Any lease still pending after the bound is logged and left busy for the next recovery attempt.
+		identityCtx, cancelIdentity := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancelIdentity()
+		if err := tc.releaseLeasedIdentities(identityCtx); err != nil {
 			ginkgo.GinkgoLogr.Error(err, "failed to release leased identities")
+		}
+	}()
+	// Drain detached VM run command deletion work so throttled cleanup cannot outlive the spec's cleanup budget.
+	defer func() {
+		if err := DrainRunVMCommandCleanups(tc.RunVMCommandCleanups(), 2*time.Minute); err != nil {
+			ginkgo.GinkgoLogr.Error(err, "failed to drain VM run command cleanup")
 		}
 	}()
 
