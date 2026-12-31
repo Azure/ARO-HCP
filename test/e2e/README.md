@@ -64,8 +64,13 @@ cannot pass. Kusto returns bounded summaries, not raw probe logs.
 
 Call `VerifySwiftRouterChecks(ctx, credential, resourceID, startTime, workers, timeout)`
 with a nonzero test start and positive worker count/timeout; this test allows
-15 minutes. Every current router needs a latest healthy, complete summary matching
+20 minutes. Every current router needs a latest healthy, complete summary matching
 its UID/node, emitted during the test and ingested within the last eight minutes.
+The budget is extra margin over the 15-minute dedicated-test budget for Kusto
+ingestion lag; the eight-minute ingestion-time freshness bound and every per-router
+health check are unchanged, so an older summary, a missing router, or a failed probe
+still fails. The budget stays bounded so a genuinely broken or absent healthy record
+fails instead of waiting indefinitely.
 All [probe roles and DNS coverage](../../swift-recorder/LOG_RECORDS.md#role-matrix-and-tls-identities)
 must be present, including all peers and at least the requested worker count.
 Non-TCP targets require HTTP success (verified TLS for HTTPS); worker TCP refusal
