@@ -112,7 +112,7 @@ var _ = Describe("Nodepool OS Disk Encryption", func() {
 			creds, err := tc.AzureCredential()
 			Expect(err).NotTo(HaveOccurred(), "failed to get Azure credentials")
 
-			msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, nil)
+			msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, tc.ARMClientOptions())
 			Expect(err).NotTo(HaveOccurred(), "failed to create MSI client factory")
 
 			serviceMI, err := msiClientFactory.NewUserAssignedIdentitiesClient().Get(ctx, serviceMIResourceID.ResourceGroupName, serviceMIResourceID.Name, nil)

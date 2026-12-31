@@ -123,7 +123,7 @@ func RunVMCommand(ctx context.Context, tc interface {
 		return "", err
 	}
 
-	clientFactory, err := armcompute.NewClientFactory(subscriptionID, azCreds, nil)
+	clientFactory, err := armcompute.NewClientFactory(subscriptionID, azCreds, StandaloneARMClientOptions())
 	if err != nil {
 		return "", err
 	}

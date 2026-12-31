@@ -66,7 +66,7 @@ type defaultResourceGroupClient struct {
 }
 
 func (c *defaultResourceGroupClient) Get(ctx context.Context, subscriptionID, resourceGroupName string) error {
-	client, err := armresources.NewResourceGroupsClient(subscriptionID, c.cred, nil)
+	client, err := armresources.NewResourceGroupsClient(subscriptionID, c.cred, StandaloneARMClientOptions())
 	if err != nil {
 		return fmt.Errorf("failed to create resource group client: %w", err)
 	}

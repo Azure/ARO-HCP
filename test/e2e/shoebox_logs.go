@@ -27,14 +27,12 @@ import (
 	"k8s.io/apimachinery/pkg/util/rand"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
-	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/eventhub/armeventhub"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/monitor/armmonitor"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/storage/armstorage"
 
-	"github.com/Azure/ARO-HCP/internal/azsdk"
 	"github.com/Azure/ARO-HCP/test/util/framework"
 	"github.com/Azure/ARO-HCP/test/util/labels"
 	"github.com/Azure/ARO-HCP/test/util/verifiers"
@@ -110,7 +108,7 @@ func createStorageAccount(ctx context.Context, subscriptionID string, creds azco
 
 	storageAccountName := "shoebox" + rand.String(6)
 
-	storageClient, err := armstorage.NewAccountsClient(subscriptionID, creds, nil)
+	storageClient, err := armstorage.NewAccountsClient(subscriptionID, creds, framework.StandaloneARMClientOptions())
 	if err != nil {
 		return nil, fmt.Errorf("failed to create storage accounts client: %w", err)
 	}
@@ -157,7 +155,7 @@ func createEventHub(ctx context.Context, subscriptionID string, creds azcore.Tok
 	// Event Hubs namespace names are globally unique, including across parallel test runs.
 	namespaceName := "shoebox-eh-ns-" + rand.String(5)
 
-	nsClient, err := armeventhub.NewNamespacesClient(subscriptionID, creds, nil)
+	nsClient, err := armeventhub.NewNamespacesClient(subscriptionID, creds, framework.StandaloneARMClientOptions())
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Event Hub namespaces client: %w", err)
 	}
@@ -182,7 +180,7 @@ func createEventHub(ctx context.Context, subscriptionID string, creds azcore.Tok
 		return nil, fmt.Errorf("failed to create Event Hub namespace %s in resource group %s (timeout '%f' minutes): %w", namespaceName, resourceGroupName, pollTimeout.Minutes(), err)
 	}
 
-	hubClient, err := armeventhub.NewEventHubsClient(subscriptionID, creds, nil)
+	hubClient, err := armeventhub.NewEventHubsClient(subscriptionID, creds, framework.StandaloneARMClientOptions())
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Event Hubs client: %w", err)
 	}
@@ -306,9 +304,7 @@ var _ = Describe("Customer", func() {
 			resourceID := clusterResourceID(subscriptionID, *resourceGroup.Name, customerClusterName)
 			logSettings := shoeboxDiagnosticLogSettings()
 
-			diagnosticsClient, err := armmonitor.NewDiagnosticSettingsClient(creds, &azcorearm.ClientOptions{
-				ClientOptions: azsdk.NewClientOptions(azsdk.ComponentE2E),
-			})
+			diagnosticsClient, err := armmonitor.NewDiagnosticSettingsClient(creds, tc.ARMClientOptions())
 			Expect(err).NotTo(HaveOccurred(), "failed to create diagnostics client")
 
 			_, err = diagnosticsClient.CreateOrUpdate(ctx, resourceID, "shoebox-storage-diag", armmonitor.DiagnosticSettingsResource{
@@ -331,7 +327,7 @@ var _ = Describe("Customer", func() {
 			GinkgoLogr.Info("Event Hub diagnostic setting created")
 
 			By("waiting for shoebox logs to appear in storage account and Event Hub")
-			blobContainersClient, err := armstorage.NewBlobContainersClient(subscriptionID, creds, nil)
+			blobContainersClient, err := armstorage.NewBlobContainersClient(subscriptionID, creds, framework.StandaloneARMClientOptions())
 			Expect(err).NotTo(HaveOccurred(), "failed to create blob containers client")
 
 			storageVerifier := verifiers.VerifyShoeboxLogs(blobContainersClient, *resourceGroup.Name, storage.AccountName)

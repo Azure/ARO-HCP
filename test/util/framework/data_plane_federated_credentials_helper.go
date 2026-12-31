@@ -33,7 +33,7 @@ func (tc *perItOrDescribeTestContext) MSIClientFactory(ctx context.Context) (*ar
 	if err != nil {
 		return nil, fmt.Errorf("failed to get subscription ID: %w", err)
 	}
-	factory, err := armmsi.NewClientFactory(subscriptionID, creds, nil)
+	factory, err := armmsi.NewClientFactory(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return nil, fmt.Errorf("failed to create managed identity client factory: %w", err)
 	}

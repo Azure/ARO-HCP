@@ -511,7 +511,7 @@ func (tc *perItOrDescribeTestContext) DeleteUserAssignedIdentities(ctx context.C
 		return fmt.Errorf("failed to get subscription ID: %w", err)
 	}
 
-	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, nil)
+	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return fmt.Errorf("failed to create MSI client factory: %w", err)
 	}
@@ -616,12 +616,12 @@ func (tc *perItOrDescribeTestContext) releaseLeasedIdentities(ctx context.Contex
 	if err != nil {
 		return err
 	}
-	client, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, nil)
+	client, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return err
 	}
 
-	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, nil)
+	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return err
 	}
@@ -783,7 +783,7 @@ func (tc *perItOrDescribeTestContext) cleanupRoleAssignments(ctx context.Context
 		return err
 	}
 
-	roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, nil)
+	roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return fmt.Errorf("failed to create role assignments client: %w", err)
 	}
@@ -847,12 +847,12 @@ func (tc *perItOrDescribeTestContext) cleanupCustomE2ETestRolesAssignmentsForIde
 		"principalID", principalID)
 
 	// List all role assignments for this principal at subscription scope
-	roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, nil)
+	roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return fmt.Errorf("failed to create role assignments client: %w", err)
 	}
 
-	roleDefsClient, err := armauthorization.NewRoleDefinitionsClient(creds, nil)
+	roleDefsClient, err := armauthorization.NewRoleDefinitionsClient(creds, tc.ARMClientOptions())
 	if err != nil {
 		return fmt.Errorf("failed to create role definitions client: %w", err)
 	}
@@ -1490,7 +1490,7 @@ func (tc *perItOrDescribeTestContext) EnsureIdentityRoleAssignments(
 	}
 
 	// Get the managed identity
-	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, nil)
+	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return fmt.Errorf("failed to create MSI client factory: %w", err)
 	}
@@ -1549,7 +1549,7 @@ func (tc *perItOrDescribeTestContext) ensureCustomRole(
 		return "", "", fmt.Errorf("failed to get Azure credentials: %w", err)
 	}
 
-	roleDefsClient, err := armauthorization.NewRoleDefinitionsClient(creds, nil)
+	roleDefsClient, err := armauthorization.NewRoleDefinitionsClient(creds, tc.ARMClientOptions())
 	if err != nil {
 		return "", "", fmt.Errorf("failed to create role definitions client: %w", err)
 	}
@@ -1644,7 +1644,7 @@ func (tc *perItOrDescribeTestContext) assignRoleToIdentity(
 		return fmt.Errorf("failed to get Azure credentials: %w", err)
 	}
 
-	roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, nil)
+	roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return fmt.Errorf("failed to create role assignments client: %w", err)
 	}
@@ -1697,7 +1697,7 @@ func (tc *perItOrDescribeTestContext) GetUserAssignedIdentityPrincipalID(ctx con
 		return "", fmt.Errorf("failed to get Azure credentials: %w", err)
 	}
 
-	msiClientFactory, err := armmsi.NewClientFactory(resourceID.SubscriptionID, creds, nil)
+	msiClientFactory, err := armmsi.NewClientFactory(resourceID.SubscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return "", fmt.Errorf("failed to create MSI client factory: %w", err)
 	}

@@ -101,6 +101,13 @@ var azureRetryOptions = policy.RetryOptions{
 	MaxRetryDelay: 10 * time.Minute,
 }
 
+// StandaloneARMClientOptions returns ARM client options for e2e-managed ARM clients built
+// outside a per-test context. It carries the framework retry budget and throttling instrumentation
+// but intentionally omits the development-environment transport, which belongs to a per-invocation test context.
+func StandaloneARMClientOptions() *azcorearm.ClientOptions {
+	return clientFactoryOptions(false, "", nil)
+}
+
 // InvocationContext requires the following env vars
 // CUSTOMER_SUBSCRIPTION
 // AZURE_TENANT_ID
@@ -189,6 +196,10 @@ func (tc *perBinaryInvocationTestContext) getAzureCredentials() (azcore.TokenCre
 }
 
 func (tc *perBinaryInvocationTestContext) getClientFactoryOptions() *azcorearm.ClientOptions {
+	return clientFactoryOptions(tc.isDevelopmentEnvironment, tc.resourceManagerEndpoint, tc.defaultTransport)
+}
+
+func clientFactoryOptions(isDevelopmentEnvironment bool, resourceManagerEndpoint string, defaultTransport *http.Transport) *azcorearm.ClientOptions {
 	clientOpts := azsdk.NewClientOptions(azsdk.ComponentE2E)
 	clientOpts.Retry = azureRetryOptions
 	clientOpts.PerRetryPolicies = []policy.Policy{&requestAttemptTrackerPolicy{}}
@@ -196,20 +207,20 @@ func (tc *perBinaryInvocationTestContext) getClientFactoryOptions() *azcorearm.C
 		azclient.NewLROPollerRetryPolicy(nil),
 		&sanitizeAuthHeaderPolicy{},
 	}
-	if tc.isDevelopmentEnvironment {
+	if isDevelopmentEnvironment {
 		clientOpts.Transport = &proxiedConnectionTransporter{
-			delegate: tc.defaultTransport,
+			delegate: defaultTransport,
 		}
 		clientOpts.PerCallPolicies = append([]policy.Policy{&requestIDPolicy{}}, clientOpts.PerCallPolicies...)
 	}
 
-	if tc.resourceManagerEndpoint != "" {
+	if resourceManagerEndpoint != "" {
 		clientOpts.Cloud = cloud.Configuration{
 			ActiveDirectoryAuthorityHost: cloud.AzurePublic.ActiveDirectoryAuthorityHost,
 			Services: map[cloud.ServiceName]cloud.ServiceConfiguration{
 				cloud.ResourceManager: {
 					Audience: cloud.AzurePublic.Services[cloud.ResourceManager].Audience,
-					Endpoint: tc.resourceManagerEndpoint,
+					Endpoint: resourceManagerEndpoint,
 				},
 			},
 		}
