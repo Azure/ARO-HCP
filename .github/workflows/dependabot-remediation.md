@@ -281,7 +281,7 @@ safe-outputs:
         - go.mod
         - go.sum
         - /vendor/**
-        - /internal/vendor/**
+        - /image-sync/oc-mirror/acrauth/vendor/**
         - package.json
         - package-lock.json
         - yarn.lock
