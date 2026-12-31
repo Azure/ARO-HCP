@@ -602,10 +602,9 @@ func (tc *perItOrDescribeTestContext) releaseLeasedIdentities(ctx context.Contex
 		return fmt.Errorf("failed to open managed identities pool state file: %w", err)
 	}
 
-	tc.contextLock.Lock()
+	tc.contextLock.RLock()
 	leases := slices.Clone(tc.pooledLeasedIdentityLeases)
-	tc.pooledLeasedIdentityLeases = nil
-	tc.contextLock.Unlock()
+	tc.contextLock.RUnlock()
 
 	if len(leases) == 0 {
 		return nil
@@ -631,6 +630,7 @@ func (tc *perItOrDescribeTestContext) releaseLeasedIdentities(ctx context.Contex
 	ficsClient := msiClientFactory.NewFederatedIdentityCredentialsClient()
 
 	var errs []error
+	var failed []leasedIdentityLease
 	for _, lease := range leases {
 		resourceGroup := lease.ResourceGroup
 		err := state.releaseLease(lease,
@@ -642,9 +642,15 @@ func (tc *perItOrDescribeTestContext) releaseLeasedIdentities(ctx context.Contex
 			},
 		)
 		if err != nil {
+			// Keep the lease tracked so a subsequent cleanup can retry the resources without losing the entry.
+			failed = append(failed, lease)
 			errs = append(errs, fmt.Errorf("failed to release identity container %s: %w", resourceGroup, err))
 		}
 	}
+
+	tc.contextLock.Lock()
+	tc.pooledLeasedIdentityLeases = failed
+	tc.contextLock.Unlock()
 
 	// Clean up role assignments (role definitions are reusable across e2e tests)
 	if err := tc.cleanupRoleAssignments(ctx, subscriptionID); err != nil {
