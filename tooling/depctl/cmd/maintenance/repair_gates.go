@@ -17,8 +17,11 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/cli"
 )
 
-// repairVendorPrefixes lists the generated vendor trees a base rebuild may add or remove.
-var repairVendorPrefixes = []string{"vendor/", "image-sync/oc-mirror/acrauth/vendor/"}
+// repairVendorPrefix is the generated vendor tree every repository has by default.
+const repairVendorPrefix = "vendor/"
+
+// defaultVendorPrefixes lists the generated vendor trees the gates fall back to.
+var defaultVendorPrefixes = []string{repairVendorPrefix}
 
 // repairManifestPattern matches the dependency declarations a repair may change:
 // go.mod, go.sum, package.json, package-lock.json, yarn.lock, and pnpm-lock.yaml at any depth, as basenames.
@@ -38,7 +41,10 @@ var repairTypeSpecMetadata = regexp.MustCompile(`^(api/Makefile|test/sdk/[^/]+/r
 // a head-based repair may not create, delete, rename, or change modes at all.
 // Every staged path must be a dependency manifest, Go source, vendor content,
 // or the TypeSpec metadata that requires an api/package.json update.
-func CheckRepairStaged(summary string, changed []string, rebuild bool) error {
+func CheckRepairStaged(summary string, changed []string, rebuild bool, vendorPrefixes []string) error {
+	if len(vendorPrefixes) == 0 {
+		vendorPrefixes = defaultVendorPrefixes
+	}
 	for _, line := range strings.Split(summary, "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
@@ -46,7 +52,7 @@ func CheckRepairStaged(summary string, changed []string, rebuild bool) error {
 		if !rebuild {
 			return errors.New("repair cannot create, delete, rename, or change modes of files")
 		}
-		if !repairSummaryAllowed(line) {
+		if !repairSummaryAllowed(line, vendorPrefixes) {
 			return fmt.Errorf("rebuild may only add or remove files inside the vendor trees: %s", line)
 		}
 	}
@@ -55,7 +61,7 @@ func CheckRepairStaged(summary string, changed []string, rebuild bool) error {
 	}
 	var manifest bool
 	for _, file := range changed {
-		if err := checkRepairPath(file, changed); err != nil {
+		if err := checkRepairPath(file, changed, vendorPrefixes); err != nil {
 			return err
 		}
 		if repairDeclarationPattern.MatchString(file) {
@@ -69,8 +75,8 @@ func CheckRepairStaged(summary string, changed []string, rebuild bool) error {
 }
 
 // repairSummaryAllowed reports whether one git summary line only adds or removes vendor content.
-func repairSummaryAllowed(line string) bool {
-	for _, prefix := range repairVendorPrefixes {
+func repairSummaryAllowed(line string, vendorPrefixes []string) bool {
+	for _, prefix := range vendorPrefixes {
 		if strings.HasPrefix(line, " create mode 100644 "+prefix) || strings.HasPrefix(line, " delete mode 100644 "+prefix) {
 			return true
 		}
@@ -81,13 +87,13 @@ func repairSummaryAllowed(line string) bool {
 // checkRepairPath validates one staged file path against the repair allowlist.
 // Matching follows the shell gate it replaces: exact basenames for manifests,
 // go.work and go.work.sum only at the repository root, and .go by extension.
-func checkRepairPath(file string, changed []string) error {
+func checkRepairPath(file string, changed []string, vendorPrefixes []string) error {
 	for _, blocked := range repairPathPrefixes {
 		if strings.HasPrefix(file, blocked) || strings.Contains(file, "/"+blocked) || strings.HasPrefix(file, blocked[1:]) {
 			return fmt.Errorf("protected path: %s", file)
 		}
 	}
-	for _, prefix := range repairVendorPrefixes {
+	for _, prefix := range vendorPrefixes {
 		if strings.HasPrefix(file, prefix) {
 			return nil
 		}
@@ -136,12 +142,12 @@ func StagedRepairDiff(ctx context.Context, workingDir string) (string, []string,
 }
 
 // StagedRepair reads the staged state from the working tree and validates it.
-func StagedRepair(ctx context.Context, workingDir string, rebuild bool) error {
+func StagedRepair(ctx context.Context, workingDir string, rebuild bool, vendorPrefixes []string) error {
 	summary, changed, err := StagedRepairDiff(ctx, workingDir)
 	if err != nil {
 		return err
 	}
-	return CheckRepairStaged(summary, changed, rebuild)
+	return CheckRepairStaged(summary, changed, rebuild, vendorPrefixes)
 }
 
 // newCheckRepairCommand validates the staged repair index and reports whether
@@ -149,12 +155,13 @@ func StagedRepair(ctx context.Context, workingDir string, rebuild bool) error {
 func newCheckRepairCommand() *cobra.Command {
 	var workingDir string
 	var rebuild bool
+	var vendorPrefixes []string
 	command := &cobra.Command{Use: "check-repair", Short: "Validate the staged owned-PR repair index", Args: cli.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if workingDir == "" {
 				return cli.Invalid(errors.New("--working-dir is required"))
 			}
-			if err := StagedRepair(cmd.Context(), workingDir, rebuild); err != nil {
+			if err := StagedRepair(cmd.Context(), workingDir, rebuild, vendorPrefixes); err != nil {
 				return cli.Invalid(err)
 			}
 			_, changed, err := StagedRepairDiff(cmd.Context(), workingDir)
@@ -163,10 +170,12 @@ func newCheckRepairCommand() *cobra.Command {
 			}
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(struct {
 				VerifyVendor bool `json:"verify_vendor"`
-			}{RepairNeedsVendorVerify(changed)})
+			}{RepairNeedsVendorVerify(changed, vendorPrefixes)})
 		}}
 	command.Flags().StringVar(&workingDir, "working-dir", "", "repository working directory")
 	command.Flags().BoolVar(&rebuild, "rebuild", false, "the repair rebuilds on a base SHA rather than the PR head")
+	command.Flags().StringArrayVar(&vendorPrefixes, "vendor-prefix", defaultVendorPrefixes,
+		"generated vendor tree prefix; repeat once per tree beyond the default vendor/")
 	_ = command.MarkFlagRequired("working-dir")
 	return command
 }
@@ -188,14 +197,20 @@ func runRepairGit(ctx context.Context, workingDir string, args ...string) ([]byt
 
 // RepairNeedsVendorVerify reports whether the staged changes require make verify-vendor.
 // Each path is matched independently so the answer cannot depend on file order.
-func RepairNeedsVendorVerify(changed []string) bool {
+// Only Go dependency files trigger the Go vendor verification.
+func RepairNeedsVendorVerify(changed, vendorPrefixes []string) bool {
 	for _, file := range changed {
-		if repairVendorPattern.MatchString(file) {
+		if repairGoDependencyPattern.MatchString(file) || file == "go.work" || file == "go.work.sum" {
 			return true
+		}
+		for _, prefix := range vendorPrefixes {
+			if strings.HasPrefix(file, prefix) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-// repairVendorPattern matches one file whose change requires vendor verification.
-var repairVendorPattern = regexp.MustCompile(`^(?:go\.mod|go\.sum|go\.work|go\.work\.sum)$|/(?:go\.mod|go\.sum|go\.work|go\.work\.sum)$|^vendor/|^image-sync/oc-mirror/acrauth/vendor/`)
+// repairGoDependencyPattern matches the Go dependency files whose change requires vendor verification.
+var repairGoDependencyPattern = regexp.MustCompile(`^(?:go\.mod|go\.sum)$|/(?:go\.mod|go\.sum)$`)

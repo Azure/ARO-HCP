@@ -19,18 +19,6 @@ import (
 	githublib "github.com/Azure/ARO-HCP/tooling/github"
 )
 
-// repairRobotLogin is the app login that authors agentic dependency PRs.
-const repairRobotLogin = "aro-hcp-robot[bot]"
-
-// repairTitlePrefix is the title prefix every owned dependency PR carries.
-const repairTitlePrefix = "fix(deps): "
-
-// repairOwnedLabel marks a PR owned by the agentic remediation workflow.
-const repairOwnedLabel = "agentic-dependabot"
-
-// repairHoldLabel marks a PR held by a maintainer.
-const repairHoldLabel = "do-not-merge/hold"
-
 // newVerifyOwnedCommand reads a pull request and confirms it is an owned
 // robot dependency PR whose head matches the expected SHA, replacing the
 // duplicated jq identity checks in the repair workflow.
@@ -69,8 +57,8 @@ func verifyOwnedPull(pr githublib.PullRequest, repository, head string) error {
 	if pr.State != "open" {
 		return fmt.Errorf("pull request %d is not open", pr.Number)
 	}
-	if pr.Author != repairRobotLogin {
-		return fmt.Errorf("pull request %d is not authored by %s", pr.Number, repairRobotLogin)
+	if pr.Author != policy.ToolOwner {
+		return fmt.Errorf("pull request %d is not authored by %s", pr.Number, policy.ToolOwner)
 	}
 	if pr.HeadRepo != repository {
 		return fmt.Errorf("pull request %d head repository is %s, want %s", pr.Number, pr.HeadRepo, repository)
@@ -78,17 +66,17 @@ func verifyOwnedPull(pr githublib.PullRequest, repository, head string) error {
 	if pr.BaseRef != "main" {
 		return fmt.Errorf("pull request %d base branch is %s, want main", pr.Number, pr.BaseRef)
 	}
-	if !strings.HasPrefix(pr.Title, repairTitlePrefix) {
-		return fmt.Errorf("pull request %d title %q lacks the %q prefix", pr.Number, pr.Title, repairTitlePrefix)
+	if !strings.HasPrefix(pr.Title, policy.SecurityTitlePrefix) {
+		return fmt.Errorf("pull request %d title %q lacks the %q prefix", pr.Number, pr.Title, policy.SecurityTitlePrefix)
 	}
 	var owned bool
 	for _, label := range pr.Labels {
-		if label == repairOwnedLabel {
+		if label == policy.SecurityLabel {
 			owned = true
 		}
 	}
 	if !owned {
-		return fmt.Errorf("pull request %d lacks the %s label", pr.Number, repairOwnedLabel)
+		return fmt.Errorf("pull request %d lacks the %s label", pr.Number, policy.SecurityLabel)
 	}
 	if pr.HeadSHA != head {
 		return fmt.Errorf("pull request %d head is %s, want %s", pr.Number, pr.HeadSHA, head)
@@ -117,7 +105,7 @@ func newStagedRepairCommand() *cobra.Command {
 			if err := verifyOwnedPull(pr, repository, head); err != nil {
 				return cli.Invalid(fmt.Errorf("pull request changed before repair could be pushed: %w", err))
 			}
-			if held := hasLabel(pr.Labels, repairHoldLabel); held && base != "" {
+			if held := hasLabel(pr.Labels, policy.MaintenanceHoldLabel); held && base != "" {
 				return cli.Invalid(errors.New("pull request is held; a base rebuild would discard hold provenance"))
 			}
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(struct {
@@ -125,7 +113,7 @@ func newStagedRepairCommand() *cobra.Command {
 				Head    string `json:"head"`
 				HeadRef string `json:"head_ref"`
 				Held    bool   `json:"held"`
-			}{pr.Number, pr.HeadSHA, pr.HeadRef, hasLabel(pr.Labels, repairHoldLabel)})
+			}{pr.Number, pr.HeadSHA, pr.HeadRef, hasLabel(pr.Labels, policy.MaintenanceHoldLabel)})
 		}}
 	command.Flags().StringVar(&repository, "repository", "", "OWNER/REPO")
 	command.Flags().IntVar(&number, "number", 0, "pull request number")

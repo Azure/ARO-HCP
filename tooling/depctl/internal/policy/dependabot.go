@@ -24,6 +24,8 @@ const (
 	SecurityTitlePrefix = "fix(deps): "
 	// SecurityWorkflowMarker identifies the remediation workflow in a body.
 	SecurityWorkflowMarker = "<!-- gh-aw-workflow-id: dependabot-remediation -->"
+	// MaintenanceHoldLabel marks a proposal a maintainer held against merges.
+	MaintenanceHoldLabel = "do-not-merge/hold"
 )
 
 // IsSecurityProposal reports whether a proposal carries the security markers,

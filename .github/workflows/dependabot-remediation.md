@@ -376,7 +376,7 @@ safe-outputs:
             fi
             git apply --check --index "$patch"
             git apply --index "$patch"
-            check=$("$RUNNER_TEMP/depctl" maintenance check-repair --working-dir "$PWD" $([[ -n "$base" ]] && echo --rebuild))
+            check=$("$RUNNER_TEMP/depctl" maintenance check-repair --working-dir "$PWD" --vendor-prefix vendor/ --vendor-prefix image-sync/oc-mirror/acrauth/vendor/ $([[ -n "$base" ]] && echo --rebuild))
             verify_vendor=$(jq -r '.verify_vendor' <<< "$check")
             git diff --cached --check
             # Compare vendor content against module-derived output, not agent claims.
