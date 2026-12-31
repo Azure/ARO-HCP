@@ -236,9 +236,12 @@ func reconcileOne(cmd *cobra.Command, client *github.Client, repository string, 
 // guardReconcileRetest runs the retest eligibility guard so staging and apply
 // make the same retest decision the guarded depctl retest command makes.
 func guardReconcileRetest(ctx context.Context, repository string, number int, item ReconcileItem) error {
-	token := strings.TrimSpace(os.Getenv("GH_TOKEN"))
+	token := strings.TrimSpace(os.Getenv("CI_TOKEN"))
 	if token == "" {
-		return errors.New("GH_TOKEN is required to guard a retest")
+		token = strings.TrimSpace(os.Getenv("GH_TOKEN"))
+	}
+	if token == "" {
+		return errors.New("CI_TOKEN or GH_TOKEN is required to guard a retest")
 	}
 	reader, err := ghapi.NewWithToken(repository, token)
 	if err != nil {
