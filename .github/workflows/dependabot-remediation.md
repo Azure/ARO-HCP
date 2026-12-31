@@ -271,13 +271,19 @@ safe-outputs:
     # gh-aw guards package manifests (go.mod/go.sum, package.json, lockfiles) as
     # supply-chain-sensitive by default and refuses to push them. Managing those files
     # IS this bot's whole job, so exclude the Go and npm manifests from the protected
-    # set. Other protected files (.github/, README, AGENTS.md, security config)
-    # keep the default request-review guard.
+    # set. Vendored third-party content (README/CONTRIBUTING shipped inside vendor/
+    # trees) is pinned by the excluded go.sum and is not a repo protected file, so
+    # exclude the vendor trees with root path globs; the repo's own README and
+    # security files keep the default request-review guard. Trade-off: this also
+    # skips nested AGENTS.md inside vendor, so vendored AGENTS.md files are not
+    # review-gated; their content is pinned by go.sum like the rest of vendor.
     protected-files:
       policy: request-review
       exclude:
         - go.mod
         - go.sum
+        - /vendor/**
+        - /image-sync/oc-mirror/acrauth/vendor/**
         - package.json
         - package-lock.json
         - yarn.lock
@@ -408,7 +414,20 @@ safe-outputs:
             fi
             git apply --check --index "$patch"
             git apply --index "$patch"
-            if [[ -n "$(git diff --cached --summary)" ]]; then
+            if ! summary=$(git diff --cached --no-renames --summary); then
+              echo "Could not read the staged diff summary" >&2
+              exit 1
+            fi
+            if [[ -n "$base" ]]; then
+              while IFS= read -r line; do
+                [[ -z "$line" ]] && continue
+                case "$line" in
+                  " create mode 100644 vendor/"*|" delete mode 100644 vendor/"*) ;;
+                  " create mode 100644 image-sync/oc-mirror/acrauth/vendor/"*|" delete mode 100644 image-sync/oc-mirror/acrauth/vendor/"*) ;;
+                  *) echo "Rebuild may only add or remove files inside the vendor trees" >&2; exit 1 ;;
+                esac
+              done <<< "$summary"
+            elif [[ -n "$summary" ]]; then
               echo "Repair cannot create, delete, rename, or change modes of files" >&2
               exit 1
             fi
@@ -461,7 +480,21 @@ safe-outputs:
             fi
             git config user.name "aro-hcp-robot[bot]"
             git config user.email "aro-hcp-robot[bot]@users.noreply.github.com"
-            git commit -m "fix(deps): repair agentic dependency PR"
+            # Commit exactly the validated index: the final tree must match the validated tree.
+            validated_tree=$(git write-tree)
+            git reset -q
+            git add -A -- ':(exclude)vendor' ':(exclude)image-sync/oc-mirror/acrauth/vendor'
+            if ! git diff --cached --quiet; then
+              git commit -m "fix(deps): repair agentic dependency PR"
+            fi
+            git add -A
+            if ! git diff --cached --quiet; then
+              git commit -m "chore(deps): regenerate vendor trees"
+            fi
+            [[ "$(git rev-parse HEAD^{tree})" == "$validated_tree" ]] || {
+              echo "Committed tree differs from the validated patch" >&2
+              exit 1
+            }
             gh auth setup-git
             git push --force-with-lease="refs/heads/$head:$sha" origin "HEAD:refs/heads/$head"
             git rev-parse HEAD | grep -Fx "$(gh api "repos/$REPO/pulls/$n" --jq '.head.sha')"
@@ -668,7 +701,8 @@ A `needs-rebase` label on an obsolete PR is not a reason to update-branch.
 
 - **Passing or pending checks**: keep the existing PR; wait for outstanding checks and human approvals. If a check is pending or its evidence is missing, never call the PR healthy or replace it on speculation. If an actionable review thread identifies an incomplete dependency fix, address it as described below.
 - **Behind base**: for an owned, still-needed PR with no conflicting dependency change, request `reconcile_owned_pr` with `pull_request_number`, `expected_head_sha`, and `action: update-branch`. The guarded output merges current `main` into that PR branch after rechecking ownership and SHA; check the new SHA and CI on a later run. It cannot resolve conflicts or change dependency files. Do not request repeated updates for a PR already waiting on CI at its current SHA. Do not update-branch a superseded PR.
-- **Failing CI or merge conflict**: follow the failed check's URL and the PR diff to identify the cause. Compare the same job on `main` and other PRs before calling a failure transient. A failed E2E test is not evidence of a transient failure: diagnose its logs and compare with a passing run of the same job before requesting a retest. If proven transient, request `reconcile_owned_pr` with `pull_request_number`, `expected_head_sha`, `action: retest`, and a short evidence sentence in `body` with the failed-check and comparison-run URLs (no slash commands). The guarded job enforces a 24-hour cooldown and appends `/retest-required`. Verify a new check starts on a later run. For an incomplete fix, validate a repair against the exact PR head and submit it using the artifact instructions below, with the PR number and `expected_head_sha`. For a genuine merge conflict (`DIRTY`), reconstruct the full dependency change on current `main`, rerun generation and tests, and submit the artifact diff against that exact `main` SHA as `expected_base_sha`, also providing `expected_head_sha`. The guarded job checks ownership, both heads, patch paths, and an atomic force-with-lease before pushing to the existing branch. It permits TypeSpec tooling (`api/Makefile`) and generated SDK metadata only with an `api/package.json` update; regenerate generated Go files with `make -C api models testsdk`, never edit them manually. Limit the patch to existing files. Do not request both repair and reconciliation for the same PR. On the next run verify the new head and CI. If regeneration, the size limit, or a changed head prevents safe repair, report a blocker instead of opening a replacement.
+- **Failing CI or merge conflict**: follow the failed check's URL and the PR diff to identify the cause. Compare the same job on `main` and other PRs before calling a failure transient. A failed E2E test is not evidence of a transient failure: diagnose its logs and compare with a passing run of the same job before requesting a retest. If proven transient, request `reconcile_owned_pr` with `pull_request_number`, `expected_head_sha`, `action: retest`, and a short evidence sentence in `body` with the failed-check and comparison-run URLs (no slash commands). The guarded job enforces a 24-hour cooldown and appends `/retest-required`. Verify a new check starts on a later run. For an incomplete fix, validate a repair against the exact PR head and submit it using the artifact instructions below, with the PR number and `expected_head_sha`. For a genuine merge conflict (`DIRTY`), reconstruct the full dependency change on current `main`, rerun generation and tests, and submit the artifact diff against that exact `main` SHA as `expected_base_sha`, also providing `expected_head_sha`. The guarded job checks ownership, both heads, patch paths, and an atomic force-with-lease before pushing to the existing branch. It permits TypeSpec tooling (`api/Makefile`) and generated SDK metadata only with an `api/package.json` update; regenerate generated Go files with `make -C api models testsdk`, never edit them manually. Limit a head-based repair patch to existing files; a rebuild on an exact base may add files inside the vendor trees. Do not request both repair and reconciliation for the same PR. On the next run verify the new head and CI. If regeneration, the size limit, or a changed head prevents safe repair, report a blocker instead of opening a replacement.
+- **Build-log access**: For this repo's Prow jobs, build logs live in the public bucket only. A check URL pointing at `storage.googleapis.com/test-platform-results/` is the private bucket and returns `AccessDenied`; rewrite that host and bucket to `gcs.ci.openshift.org/gcs/test-platform-results-public/` keeping the rest of the path, and fetch the `build-log.txt` from there. The prow view page for a check also links to this public host. Never treat `AccessDenied` on the private bucket as a missing log.
 - **Review feedback**: act only on an unresolved thread about a missing or incorrect dependency fix (section 5b). Do not dismiss or resolve threads on behalf of a reviewer. If review approval is missing, leave it for a human.
 - **No open alert**: do not infer the PR is obsolete just from the alert disappearing. Inspect its actual changes and whether they still provide a needed dependency fix. Never open a replacement solely for an orphaned PR. If the change is proven unnecessary on `main`, request `reconcile_owned_pr` with `pull_request_number`, `expected_head_sha`, `action: close`, and the evidence in `body` (no slash commands); the guarded job appends `/close`. For a superseded PR, request closure only after verifying the replacement is merged and covers the same fixes. Do not rebase or repair that superseded PR. On the next run verify Prow actually closed the PR; never use the GitHub PR-state API or a closing keyword.
 
@@ -752,6 +786,7 @@ The proposed PR must:
 - Title: `<package_family> to <target_version>` (the `fix(deps): ` prefix is added automatically).
 - Body: list the alerts fixed (GHSA/CVE, severity, package, from -> to version), the modules or manifests touched, and confirm the workspace is tidy-clean and the build/lint targets pass. State that it is dependency-only.
 - Be dependency-only as described above.
+- Two commits for Go groups: commit the manifests and any non-vendor changes first with message `fix(deps): <package_family> to <target_version>`, then commit both vendor trees as a separate last commit with message `chore(deps): regenerate vendor trees`, and submit one patch covering both commits. Reviewers collapse the vendor commit; the PR stays reviewable.
 
 Follow the repository conventions: plain, human wording, no em-dashes. Do not add `Co-authored-by: Copilot` trailers. Do not create tracking issues. PRs only.
 
