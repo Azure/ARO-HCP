@@ -132,8 +132,13 @@ func RunVMCommand(ctx context.Context, tc interface {
 	runCommandsClient := clientFactory.NewVirtualMachineRunCommandsClient()
 
 	// Bound setup and create calls to the VM command budget so throttled Azure requests cannot
-	// keep this helper alive after the caller's assertion has timed out.
+	// keep this helper alive after the caller's assertion has timed out. Callers that pass a
+	// context with its own deadline get that deadline honored: a single assertion budget covers
+	// every attempt, so one Retry-After cannot outlast the whole assertion window.
 	deadline := time.Now().Add(pollTimeout)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
 	callCtx, callCancel := context.WithDeadline(ctx, deadline)
 	vm, err := vmClient.Get(callCtx, resourceGroup, vmName, nil)
 	callCancel()

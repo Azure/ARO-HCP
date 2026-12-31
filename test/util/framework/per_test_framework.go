@@ -89,6 +89,7 @@ type perItOrDescribeTestContext struct {
 	knownResourceGroups           []string
 	knownAppRegistrations         []graphutil.ApplicationCleanupTarget
 	createdRoleAssignmentIDs      []string
+	pooledLeasedIdentityLeases    []leasedIdentityLease
 	subscriptionID                string
 	clientFactory20240610         *hcpsdk20240610preview.ClientFactory
 	clientFactory20251223         *hcpsdk20251223preview.ClientFactory

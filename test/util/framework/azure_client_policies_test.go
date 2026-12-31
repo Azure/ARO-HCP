@@ -51,6 +51,20 @@ func (f *fakeTransport) Do(req *http.Request) (*http.Response, error) {
 	return f.do(req)
 }
 
+func newTestPipelineWithPolicies(pol policy.Policy, transport *fakeTransport, policies []policy.Policy) runtime.Pipeline {
+	perCall := append([]policy.Policy{pol}, policies...)
+	return runtime.NewPipeline("test", "v0.0.0",
+		runtime.PipelineOptions{
+			PerCall: perCall,
+		},
+		&policy.ClientOptions{
+			Transport: transport,
+			// MaxRetries: -1 disables the SDK's built-in retry (0 is "use default 3")
+			Retry: policy.RetryOptions{MaxRetries: -1},
+		},
+	)
+}
+
 func newTestPipeline(pol policy.Policy, transport *fakeTransport) runtime.Pipeline {
 	return runtime.NewPipeline("test", "v0.0.0",
 		runtime.PipelineOptions{
@@ -227,9 +241,7 @@ func (f *fakeResourceGroupClient) Get(_ context.Context, _, _ string) error {
 func TestResourceGroupValidationPreflightDoesNotConsumeCallerAttemptTracker(t *testing.T) {
 	t.Setenv("FRONTEND_ADDRESS", "https://"+frontendHost)
 
-	// Serve the resource group GET twice with a 5xx so the Azure SDK retries it. The preflight
-	// validation policy runs before a PUT carries its own attempt tracker, so the tracker installed
-	// on the caller's context must not record any of those attempts.
+	// Serve the resource group GET once as 503 so the Azure SDK retries it; the second attempt gets 200. The preflight validation policy runs before a PUT carries its own attempt tracker, so the tracker installed on the caller's context must not record any of those attempts.
 	tracker := &requestAttemptTracker{}
 	ctx := context.WithValue(context.Background(), requestAttemptTrackerKey{}, tracker)
 
@@ -237,8 +249,13 @@ func TestResourceGroupValidationPreflightDoesNotConsumeCallerAttemptTracker(t *t
 	transport := &fakeTransport{
 		do: func(r *http.Request) (*http.Response, error) {
 			calls++
-			body := io.NopCloser(strings.NewReader(`{"error":{"code":"InternalServerError"}}`))
-			return &http.Response{StatusCode: http.StatusInternalServerError, Header: http.Header{}, Body: body, Request: r}, nil
+			if calls == 1 {
+				body := io.NopCloser(strings.NewReader(`{"error":{"code":"ServiceUnavailable"}}`))
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: body, Request: r}, nil
+			}
+			// ARM's resource group GET returns 200 with properties once the RG exists. content-type
+			// does not matter for the retry policy.
+			return okResponse()
 		},
 	}
 
@@ -248,25 +265,26 @@ func TestResourceGroupValidationPreflightDoesNotConsumeCallerAttemptTracker(t *t
 
 	pol := &armResourceGroupValidationPolicy{rgClient: &defaultResourceGroupClient{cred: &azfake.TokenCredential{}, options: opts}}
 
-	commitAttempts := &requestAttemptTracker{}
-	pipeline := newTestPipeline(pol, &fakeTransport{do: func(r *http.Request) (*http.Response, error) {
-		commitAttempts.attempts.Add(1)
-		commitAttempts.outcomeUnknown.Store(true)
+	putTracker := &requestAttemptTracker{}
+	putAttempts := 0
+	pipeline := newTestPipelineWithPolicies(pol, &fakeTransport{do: func(r *http.Request) (*http.Response, error) {
+		putAttempts++
 		return &http.Response{
 			StatusCode: http.StatusConflict,
 			Header:     http.Header{},
 			Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"Conflict"}}`)),
 			Request:    r,
 		}, nil
-	}})
-	putCtx := context.WithValue(ctx, requestAttemptTrackerKey{}, commitAttempts)
+	}}, []policy.Policy{&requestAttemptTrackerPolicy{}})
+	putCtx := context.WithValue(ctx, requestAttemptTrackerKey{}, putTracker)
 	req, err := runtime.NewRequest(putCtx, http.MethodPut, "https://"+frontendHost+"/subscriptions/sub-id/resourceGroups/rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster")
 	require.NoError(t, err)
 
-	_, _ = pipeline.Do(req)
-
-	conflictErr := &azcore.ResponseError{StatusCode: http.StatusConflict, ErrorCode: "Conflict"}
-	got, err := resumeInFlightCreate(context.Background(), conflictErr, tracker, "cluster", func(context.Context) (fakeResource, string, error) {
+	resp, err := pipeline.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	conflictErr := &azcore.ResponseError{StatusCode: resp.StatusCode, ErrorCode: "Conflict"}
+	got, err := resumeInFlightCreate(context.Background(), conflictErr, putTracker, "cluster", func(context.Context) (fakeResource, string, error) {
 		return fakeResource{Name: "cluster-1"}, "Provisioning", nil
 	})
 	if !errors.Is(err, conflictErr) {
@@ -285,7 +303,10 @@ func TestResourceGroupValidationPreflightDoesNotConsumeCallerAttemptTracker(t *t
 		t.Fatal("caller attempt tracker reported RetriedAfterUnknownOutcome from the preflight")
 	}
 	if calls < 2 {
-		t.Fatalf("preflight validation made %d call(s), want at least 2 to exercise the retry path", calls)
+		t.Fatalf("preflight validation made %d call(s), want at least 2 (503 then 200) to exercise the retry path", calls)
+	}
+	if putAttempts != 1 {
+		t.Fatalf("expected the PUT transport to run exactly once, got %d", putAttempts)
 	}
 }
 

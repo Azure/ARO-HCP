@@ -16,8 +16,10 @@ package framework
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -28,7 +30,101 @@ import (
 
 	"github.com/Azure/ARO-HCP/test/pkg/leaseenv"
 	"github.com/Azure/ARO-HCP/test/util/mipool"
+	"gopkg.in/yaml.v3"
 )
+
+func writePoolTestState(t *testing.T, path string, entries []leasedIdentityPoolEntry) {
+	t.Helper()
+	updated, err := yaml.Marshal(entries)
+	if err != nil {
+		t.Fatalf("marshal pool state: %v", err)
+	}
+	if err := os.WriteFile(path, updated, 0666); err != nil {
+		t.Fatalf("write pool state: %v", err)
+	}
+}
+
+func readPoolTestState(t *testing.T, path string) []leasedIdentityPoolEntry {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read pool state: %v", err)
+	}
+	var entries []leasedIdentityPoolEntry
+	if err := yaml.Unmarshal(data, &entries); err != nil {
+		t.Fatalf("unmarshal pool state: %v", err)
+	}
+	return entries
+}
+
+func unlockPoolTestState(t *testing.T, state *leasedIdentityPoolState) {
+	t.Helper()
+	if err := state.unlock(); err != nil {
+		t.Logf("unlock pool state: %v", err)
+	}
+	if state.lockFile != nil {
+		_ = state.lockFile.Close()
+	}
+}
+
+func TestReleaseLeaseCleanupFailureKeepsIdentityBusy(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/pool.yaml"
+	lockFile, err := os.OpenFile(filepath.Join(dir, "identities-pool-state.lock"), os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	defer lockFile.Close()
+	writePoolTestState(t, path, []leasedIdentityPoolEntry{{
+		ResourceGroup: "rg-a",
+		Current:       leaseEntry{State: leaseStateBusy, LeasedBy: "spec-1", Generation: 7},
+	}})
+	state := &leasedIdentityPoolState{statePath: path, lockFile: lockFile, entries: readPoolTestState(t, path)}
+	wantErr := fmt.Errorf("fic cleanup failed")
+	err = state.releaseLease(leasedIdentityLease{ResourceGroup: "rg-a", LeasedBy: "spec-1", Generation: 7}, func() error { return wantErr })
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("releaseLease error = %v, want wrapped %v", err, wantErr)
+	}
+	got := readPoolTestState(t, path)
+	if got[0].Current.State != leaseStateBusy {
+		t.Fatalf("pool state after failed cleanup = %q, want busy", got[0].Current.State)
+	}
+	if got[0].Current.LeasedBy != "spec-1" || got[0].Current.Generation != 7 {
+		t.Fatalf("pool lease after failed cleanup = %+v, want owner spec-1 generation 7", got[0].Current)
+	}
+}
+
+func TestReleaseLeaseOverlappingLeaseKeepsBusyIdentity(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/pool.yaml"
+	lockFile, err := os.OpenFile(filepath.Join(dir, "identities-pool-state.lock"), os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	defer lockFile.Close()
+	writePoolTestState(t, path, []leasedIdentityPoolEntry{{
+		ResourceGroup: "rg-a",
+		Current:       leaseEntry{State: leaseStateBusy, LeasedBy: "spec-1", Generation: 7},
+	}})
+	state := &leasedIdentityPoolState{statePath: path, lockFile: lockFile, entries: readPoolTestState(t, path)}
+	err = state.releaseLease(leasedIdentityLease{ResourceGroup: "rg-a", LeasedBy: "spec-1", Generation: 7}, func() error {
+		writePoolTestState(t, path, []leasedIdentityPoolEntry{{
+			ResourceGroup: "rg-a",
+			Current:       leaseEntry{State: leaseStateBusy, LeasedBy: "spec-2", Generation: 8},
+		}})
+		return nil
+	})
+	if err == nil {
+		t.Fatal("releaseLease succeeded for a stale lease")
+	}
+	got := readPoolTestState(t, path)
+	if got[0].Current.State != leaseStateBusy {
+		t.Fatalf("pool state after overlapping lease = %q, want busy", got[0].Current.State)
+	}
+	if got[0].Current.LeasedBy != "spec-2" || got[0].Current.Generation != 8 {
+		t.Fatalf("pool lease after overlapping lease = %+v, want owner spec-2 generation 8", got[0].Current)
+	}
+}
 
 func TestTransitionToFree(t *testing.T) {
 	t.Parallel()
@@ -374,13 +470,6 @@ func TestEnvAssignedContainersLeftToParent(t *testing.T) {
 	}
 	if string(before) != string(after) {
 		t.Fatalf("file pool changed across env release:\nbefore:\n%s\nafter:\n%s", before, after)
-	}
-	fileLeases, err := state.getLeasedIdentityContainers(specID())
-	if err != nil {
-		t.Fatalf("getLeasedIdentityContainers: %v", err)
-	}
-	if len(fileLeases) != 0 {
-		t.Fatalf("file-pool leases = %v, want empty", fileLeases)
 	}
 }
 
