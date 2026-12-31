@@ -102,6 +102,17 @@ func TestValidateClusterCreate(t *testing.T) {
 			expectErrors: []utils.ExpectedError{},
 		},
 		{
+			name: "missing service managed identity - create",
+			cluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				repointServiceManagedIdentity(c, nil)
+				return c
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{Message: "Required value", FieldPath: "customerProperties.platform.operatorsAuthentication.userAssignedIdentities.serviceManagedIdentity"},
+			},
+		},
+		{
 			name: "OpenShift 5.0 stable allowed on create without experimental release features",
 			cluster: func() *coreapi.Cluster {
 				c := createValidCluster()
@@ -821,7 +832,7 @@ func TestValidateClusterCreate(t *testing.T) {
 				identityResourceID := metadataapi.Must(azcorearm.ParseResourceID(identityID))
 				c.Identity.UserAssignedIdentities[identityID] = &coreapi.UserAssignedIdentity{}
 				repointControlPlaneOperator(c, "ingress", identityResourceID)
-				c.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ServiceManagedIdentity = identityResourceID
+				repointServiceManagedIdentity(c, identityResourceID)
 				return c
 			}(),
 			expectErrors: []utils.ExpectedError{
@@ -850,7 +861,7 @@ func TestValidateClusterCreate(t *testing.T) {
 				c := createValidCluster()
 				identityID := testOperatorIdentityPrefix + "service-identity"
 				c.Identity.UserAssignedIdentities[identityID] = &coreapi.UserAssignedIdentity{}
-				c.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ServiceManagedIdentity = metadataapi.Must(azcorearm.ParseResourceID(identityID))
+				repointServiceManagedIdentity(c, metadataapi.Must(azcorearm.ParseResourceID(identityID)))
 				return c
 			}(),
 			expectErrors: []utils.ExpectedError{},
@@ -1017,7 +1028,7 @@ func TestValidateClusterCreate(t *testing.T) {
 			cluster: func() *coreapi.Cluster {
 				c := createValidCluster()
 				// Service managed identity validation
-				c.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ServiceManagedIdentity = metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/different-sub/resourceGroups/test-rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/service-identity"))
+				repointServiceManagedIdentity(c, metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/different-sub/resourceGroups/test-rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/service-identity")))
 				return c
 			}(),
 			expectErrors: []utils.ExpectedError{
@@ -1612,6 +1623,7 @@ func TestValidateClusterUpdate(t *testing.T) {
 						"/subscriptions/12345678-1234-1234-1234-123456789012/resourceGroups/test-rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/test-identity2": {},
 					},
 				}
+				c.Identity.UserAssignedIdentities[c.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ServiceManagedIdentity.String()] = &coreapi.UserAssignedIdentity{}
 				c.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ControlPlaneOperators = map[string]*azcorearm.ResourceID{
 					"test-operator":   metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/12345678-1234-1234-1234-123456789012/resourceGroups/test-rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/test-identity")),
 					"test-operator-2": metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/12345678-1234-1234-1234-123456789012/resourceGroups/test-rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/test-identity2")),
@@ -1626,6 +1638,7 @@ func TestValidateClusterUpdate(t *testing.T) {
 						"/subscriptions/12345678-1234-1234-1234-123456789012/resourceGroups/test-rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/test-identity": {},
 					},
 				}
+				c.Identity.UserAssignedIdentities[c.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ServiceManagedIdentity.String()] = &coreapi.UserAssignedIdentity{}
 				return c
 			}(),
 			expectErrors: []utils.ExpectedError{
@@ -3068,6 +3081,10 @@ func withAllRequiredOperatorIdentities(cluster *coreapi.Cluster) *coreapi.Cluste
 		userAssignedIdentities.DataPlaneOperators[string(operatorName)] = metadataapi.Must(azcorearm.ParseResourceID(
 			testOperatorIdentityPrefix + string(operatorName) + "-dataplane-identity"))
 	}
+	if userAssignedIdentities.ServiceManagedIdentity == nil {
+		userAssignedIdentities.ServiceManagedIdentity = metadataapi.Must(azcorearm.ParseResourceID(testOperatorIdentityPrefix + "service-managed-identity"))
+	}
+	cluster.Identity.UserAssignedIdentities[userAssignedIdentities.ServiceManagedIdentity.String()] = &coreapi.UserAssignedIdentity{}
 
 	return cluster
 }
@@ -3117,16 +3134,19 @@ func createValidCluster() *coreapi.Cluster {
 
 	// Set up user assigned identities for valid testing with matching subscription and location
 	identityID := "/subscriptions/0465bc32-c654-41b8-8d87-9815d7abe8f6/resourceGroups/some-resource-group/providers/Microsoft.ManagedIdentity/userAssignedIdentities/test-identity"
+	serviceManagedIdentityID := testOperatorIdentityPrefix + "service-managed-identity"
 	// Named "kms" because a valid cluster uses CustomerManaged etcd encryption, which requires it.
 	cluster.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ControlPlaneOperators = map[string]*azcorearm.ResourceID{
 		"kms": metadataapi.Must(azcorearm.ParseResourceID(identityID)),
 	}
+	cluster.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ServiceManagedIdentity = metadataapi.Must(azcorearm.ParseResourceID(serviceManagedIdentityID))
 
 	// Add the identity to the cluster's identity section so it's properly assigned
 	cluster.Identity = &coreapi.ManagedServiceIdentity{
 		Type: coreapi.ManagedServiceIdentityTypeUserAssigned,
 		UserAssignedIdentities: map[string]*coreapi.UserAssignedIdentity{
-			identityID: {},
+			identityID:               {},
+			serviceManagedIdentityID: {},
 		},
 	}
 

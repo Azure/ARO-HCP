@@ -490,6 +490,9 @@ func (c *roleAssignmentsSyncer) expectedRoleAssignments(cluster *coreapi.Cluster
 	// cluster; its role assignment is scoped to the same managed resource group as the
 	// operator identities above.
 	serviceManagedIdentityResourceID := userAssignedIdentities.ServiceManagedIdentity
+	if serviceManagedIdentityResourceID == nil {
+		return nil, fmt.Errorf("service managed identity is not configured")
+	}
 	principalID, ok := serviceManagedIdentityPrincipalID(serviceProviderCluster, serviceManagedIdentityResourceID)
 	if !ok {
 		return nil, fmt.Errorf("principal ID not yet resolved for service managed identity (identity %q)", serviceManagedIdentityResourceID.String())
@@ -553,6 +556,9 @@ func dataPlaneOperatorPrincipalID(serviceProviderCluster *coreapi.ServiceProvide
 // resolved yet, or when the resolved identity's resource ID does not match the configured one
 // (which guards against reading a stale principal ID after an identity replacement).
 func serviceManagedIdentityPrincipalID(serviceProviderCluster *coreapi.ServiceProviderCluster, identityResourceID *azcorearm.ResourceID) (string, bool) {
+	if identityResourceID == nil {
+		return "", false
+	}
 	smi := serviceProviderCluster.Status.MSIManagedIdentities.ServiceManagedIdentity
 	if smi == nil || smi.ResourceID == nil {
 		return "", false

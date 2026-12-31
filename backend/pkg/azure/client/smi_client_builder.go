@@ -41,7 +41,10 @@ import (
 // azcore.ResponseError-based predicates there (which can apply to any ARM call), this
 // error is specific to serviceManagedIdentityClientBuilder and never comes from a raw
 // Azure API response.
-var ErrSMIClientBuilderIdentityNotFound = errors.New("service managed identity does not exist in Azure")
+var (
+	ErrSMIClientBuilderIdentityNotFound = errors.New("service managed identity does not exist in Azure")
+	ErrSMIClientBuilderIdentityRequired = errors.New("service managed identity resource ID is required")
+)
 
 // IsSMIClientBuilderIdentityNotFoundErr reports whether err means
 // serviceManagedIdentityClientBuilder failed to build a client because the cluster's
@@ -103,6 +106,10 @@ func (b *serviceManagedIdentityClientBuilder) BuilderType() ServiceManagedIdenti
 // credentialsForServiceManagedIdentity acquires an azcore.TokenCredential for the cluster's
 // Service Managed Identity by going through the Managed Identities Data Plane.
 func (b *serviceManagedIdentityClientBuilder) credentialsForServiceManagedIdentity(ctx context.Context, clusterIdentityURL string, smiResourceID *azcorearm.ResourceID) (azcore.TokenCredential, error) {
+	if smiResourceID == nil {
+		return nil, ErrSMIClientBuilderIdentityRequired
+	}
+
 	miDataplaneClient, err := b.fpaMIdataplaneClientBuilder.ManagedIdentitiesDataplane(clusterIdentityURL)
 	if err != nil {
 		return nil, err

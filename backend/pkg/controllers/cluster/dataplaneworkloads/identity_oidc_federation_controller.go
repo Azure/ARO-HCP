@@ -868,6 +868,10 @@ func (s *dataPlaneWorkloadIdentityOIDCFederationSyncer) resourceIDsNotIn(ids, ex
 // still exists in Azure by checking it through the Managed Identities Data Plane API (or using the mock miDataplaneClient
 // if the mock mi is enabled).
 func (s *dataPlaneWorkloadIdentityOIDCFederationSyncer) serviceManagedIdentityExists(ctx context.Context, clusterIdentityURL string, smiResourceID *azcorearm.ResourceID) (bool, error) {
+	if smiResourceID == nil {
+		return false, utils.TrackError(fmt.Errorf("cluster ServiceManagedIdentity is nil"))
+	}
+
 	logger := utils.LoggerFromContext(ctx)
 	miDataplaneClient, err := s.fpaMIdataplaneClientBuilder.ManagedIdentitiesDataplane(clusterIdentityURL)
 	if err != nil {
