@@ -15,6 +15,11 @@ timeout-minutes: 120
 
 env:
   GOTOOLCHAIN: local
+  # Keep Go build scratch inside the workspace mount: the runner's /tmp is a
+  # small tmpfs and the default ~/.cache/go-build fills the overlay disk.
+  TMPDIR: ${{ github.workspace }}/.scratch/tmp
+  GOCACHE: ${{ github.workspace }}/.scratch/go-build
+  GOTMPDIR: ${{ github.workspace }}/.scratch/tmp
 
 concurrency:
   group: agentic-tool-version-updates
@@ -47,7 +52,8 @@ steps:
       GH_TOKEN: ${{ github.token }}
     run: |
       set -euo pipefail
-      printf '%s\n' tool-version-inventory.json >> "$(git rev-parse --git-path info/exclude)"
+      printf '%s\n' tool-version-inventory.json .scratch/ >> "$(git rev-parse --git-path info/exclude)"
+      mkdir -p .scratch/tmp .scratch/go-build
       code=0
       "$RUNNER_TEMP/depctl" inventory --repo . --offline=false --output tool-version-inventory.json || code=$?
       # Exit 3 means the record exists but the inventory is incomplete; the
@@ -271,7 +277,11 @@ unverified bump or suppress a genuine infrastructure/authentication error.
   in the background, poll it with `sleep`, and let it run for its natural duration
   (allow at least 20 minutes total for `make verify`). Read the captured log
   before reporting a result: a non-zero exit is that gate's real error, and you
-  must quote its final lines instead of inferring memory pressure. Full-workspace
+  must quote its final lines instead of inferring memory pressure. Build caches
+  and temporary files live under `.scratch/` in the workspace (see the workflow
+  environment); create it with `mkdir -p .scratch/tmp .scratch/go-build` before
+  the first gate, and run `go clean -cache` between families to stop one
+  family's build output from consuming the next family's disk. Full-workspace
   `make lint` runs locally only when the diff changes Go source, generated code,
   workflows or other non-Bingo files. The sandbox cannot complete it for
   Bingo-only diffs, so those candidates rely on `ci/prow/lint` and must say so in
