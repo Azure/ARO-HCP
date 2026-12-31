@@ -345,47 +345,15 @@ safe-outputs:
             GOTOOLCHAIN: local
           run: |
             set -euo pipefail
-            jq -e '
-              .items | type == "array"
-            ' "$GH_AW_AGENT_OUTPUT" >/dev/null
-            jq -e '
-              . as $output |
-              [$output.items[] | select(.type == "repair_owned_pr")] as $repairs |
-              ($repairs | length) <= 1 and
-              all($repairs[];
-                (.pull_request_number | type == "string" and test("^[1-9][0-9]*$")) and
-                (.expected_head_sha | type == "string" and test("^[0-9a-fA-F]{40}$")) and
-                ((.expected_base_sha == null) or (.expected_base_sha | type == "string" and test("^[0-9a-fA-F]{40}$"))) and
-                (.patch_sha256 | type == "string" and test("^[a-f0-9]{64}$"))
-              ) and
-              all($repairs[];
-                .pull_request_number as $n |
-                [$output.items[] | select(.type == "reconcile_owned_pr" and .pull_request_number == $n)] | length == 0
-              )
-            ' "$GH_AW_AGENT_OUTPUT" >/dev/null || {
-              echo "Repair requires one valid PR, patch, and no conflicting reconciliation" >&2
-              exit 1
-            }
             if ! jq -e 'any(.items[]; .type == "repair_owned_pr")' "$GH_AW_AGENT_OUTPUT" >/dev/null; then
               exit 0
             fi
-            n=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .pull_request_number' "$GH_AW_AGENT_OUTPUT")
-            sha=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .expected_head_sha' "$GH_AW_AGENT_OUTPUT")
             patch="$(dirname "$GH_AW_AGENT_OUTPUT")/aw-owned-pr-repair.patch"
-            digest=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .patch_sha256' "$GH_AW_AGENT_OUTPUT")
-            if [[ ! -f "$patch" || -L "$patch" || ! -s "$patch" ]] || (( $(wc -c < "$patch") > 2097152 )); then
-              echo "Repair patch must be a nonempty regular file no larger than 2 MiB" >&2
-              exit 1
-            fi
-            printf '%s  %s\n' "$digest" "$patch" | sha256sum --check --status
-            if ! LC_ALL=C tr -d '\000' < "$patch" | cmp -s "$patch" -; then
-              echo "Repair patch cannot contain NUL bytes" >&2
-              exit 1
-            fi
-            if grep -q '^GIT binary patch' "$patch"; then
-              echo "Repair patch cannot contain Git binary data" >&2
-              exit 1
-            fi
+            # The trusted binary validates the envelope and patch artifact.
+            repair=$(depctl maintenance validate-repair --output "$GH_AW_AGENT_OUTPUT" --patch "$patch")
+            n=$(jq -r '.number' <<< "$repair")
+            sha=$(jq -r '.head' <<< "$repair")
+            base=$(jq -r '.base' <<< "$repair")
             pr=$(gh api "repos/$REPO/pulls/$n")
             jq -e --arg sha "$sha" --arg repo "$REPO" '
               .state == "open" and .user.login == "aro-hcp-robot[bot]" and
@@ -401,7 +369,6 @@ safe-outputs:
               echo "PR $n branch moved from the expected head" >&2
               exit 1
             }
-            base=$(jq -r '.items[] | select(.type == "repair_owned_pr") | .expected_base_sha // empty' "$GH_AW_AGENT_OUTPUT")
             if [[ -n "$base" ]]; then
               git fetch --no-tags origin refs/heads/main
               [[ "$(git rev-parse FETCH_HEAD)" == "$base" ]] || {
