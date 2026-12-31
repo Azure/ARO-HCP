@@ -383,45 +383,11 @@ safe-outputs:
             fi
             git apply --check --index "$patch"
             git apply --index "$patch"
-            if ! summary=$(git diff --cached --no-renames --summary); then
-              echo "Could not read the staged diff summary" >&2
-              exit 1
-            fi
-            if [[ -n "$base" ]]; then
-              while IFS= read -r line; do
-                [[ -z "$line" ]] && continue
-                case "$line" in
-                  " create mode 100644 vendor/"*|" delete mode 100644 vendor/"*) ;;
-                  " create mode 100644 image-sync/oc-mirror/acrauth/vendor/"*|" delete mode 100644 image-sync/oc-mirror/acrauth/vendor/"*) ;;
-                  *) echo "Rebuild may only add or remove files inside the vendor trees" >&2; exit 1 ;;
-                esac
-              done <<< "$summary"
-            elif [[ -n "$summary" ]]; then
-              echo "Repair cannot create, delete, rename, or change modes of files" >&2
-              exit 1
-            fi
-            git diff --cached --name-only -z > "$RUNNER_TEMP/owned-pr-repair-paths"
-            while IFS= read -r -d '' file; do
-              case "$file" in
-                .github/*|*/.github/*) echo "Protected path: $file" >&2; exit 1 ;;
-                vendor/*|image-sync/oc-mirror/acrauth/vendor/*) ;;
-                go.work|go.work.sum|go.mod|go.sum|*/go.mod|*/go.sum|package.json|*/package.json|package-lock.json|*/package-lock.json|yarn.lock|*/yarn.lock|pnpm-lock.yaml|*/pnpm-lock.yaml|*.go) ;;
-                api/Makefile|test/sdk/*/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/testdata/_metadata.json)
-                  if ! git diff --cached --name-only | grep -Fxq 'api/package.json'; then
-                    echo "TypeSpec tooling/generated metadata requires an api/package.json update" >&2; exit 1
-                  fi ;;
-                *) echo "Unexpected repair path: $file" >&2; exit 1 ;;
-              esac
-            done < "$RUNNER_TEMP/owned-pr-repair-paths"
-            git diff --cached --quiet && { echo "Repair patch has no changes" >&2; exit 1; }
+            check=$("$RUNNER_TEMP/depctl" maintenance check-repair --working-dir "$PWD" $([[ -n "$base" ]] && echo --rebuild))
+            verify_vendor=$(jq -r '.verify_vendor' <<< "$check")
             git diff --cached --check
-            if [[ -n "$base" ]]; then
-              git diff --cached --name-only | grep -Eq '(^|/)(go.mod|package.json)$' || {
-                echo "Rebuilt PR must retain a dependency manifest update" >&2; exit 1
-              }
-            fi
             # Compare vendor content against module-derived output, not agent claims.
-            if git diff --cached --name-only | grep -Eq '(^|/)(go\.mod|go\.sum|go\.work|go\.work\.sum)$|^(vendor/|image-sync/oc-mirror/acrauth/vendor/)'; then
+            if [[ "$verify_vendor" == true ]]; then
               make verify-vendor
             fi
             fresh=$(gh api "repos/$REPO/pulls/$n")
