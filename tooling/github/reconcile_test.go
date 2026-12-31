@@ -39,7 +39,7 @@ func TestApplyReconcileAction(t *testing.T) {
 					if !strings.Contains(string(body), "expected_head_sha") {
 						t.Errorf("update-branch body lacks expected_head_sha: %s", body)
 					}
-					w.WriteHeader(http.StatusOK)
+					w.WriteHeader(http.StatusAccepted)
 					_, _ = w.Write([]byte(`{}`))
 				case r.Method == http.MethodPost && r.URL.Path == "/repos/owner/repo/issues/7/comments":
 					var comment gh.IssueComment

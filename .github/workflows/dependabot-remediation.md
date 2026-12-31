@@ -459,7 +459,11 @@ safe-outputs:
             set -euo pipefail
             summary=$("$RUNNER_TEMP/depctl" maintenance reconcile-owned --repository "$REPO" --agent-output "$GH_AW_AGENT_OUTPUT")
             echo "Reconcile summary: $summary"
-            if [ "$(jq -r '.failed' <<<"$summary")" -gt 0 ]; then
+            if ! failed=$(jq -er '.failed | select(type == "number")' <<<"$summary"); then
+              echo "Reconcile summary is not readable" >&2
+              exit 1
+            fi
+            if [ "$failed" -gt 0 ]; then
               exit 1
             fi
 

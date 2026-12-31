@@ -4,6 +4,7 @@
 package maintenance
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,10 +13,13 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/cli"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/dependabot"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge/ghapi"
 	"github.com/Azure/ARO-HCP/tooling/github"
 )
 
@@ -126,7 +130,8 @@ func newReconcileOwnedCommand() *cobra.Command {
 
 // readReconcileItems loads the agent output document, extracts the
 // reconcile_owned_pr items, validates each, deduplicates by PR number, and
-// rejects a PR that also has a repair item in the same document.
+// rejects a PR that also has a repair item in the same document. The items
+// field must be an array; a missing or null field is invalid input.
 func readReconcileItems(source string) ([]ReconcileItem, error) {
 	document, err := os.Open(source)
 	if err != nil {
@@ -141,6 +146,9 @@ func readReconcileItems(source string) ([]ReconcileItem, error) {
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return nil, cli.Invalid(fmt.Errorf("not a valid agent output envelope: %w", err))
 	}
+	if envelope.Items == nil || !json.Valid(raw) || !strings.Contains(string(raw), `"items"`) {
+		return nil, cli.Invalid(errors.New("agent output envelope requires an items array"))
+	}
 	var items []ReconcileItem
 	for _, rawItem := range envelope.Items {
 		if !strings.Contains(string(rawItem), `"reconcile_owned_pr"`) {
@@ -152,9 +160,6 @@ func readReconcileItems(source string) ([]ReconcileItem, error) {
 		}
 		if item.Type != "reconcile_owned_pr" {
 			continue
-		}
-		if err := ValidateReconcileItems([]ReconcileItem{item}); err != nil {
-			return nil, cli.Invalid(err)
 		}
 		if err := validateNoRepairConflict(raw, item.PullRequestNumber); err != nil {
 			return nil, cli.Invalid(err)
@@ -197,6 +202,9 @@ func validateNoRepairConflict(raw []byte, number string) error {
 // A warning is per-item; the run only fails through the failed counter.
 func reconcileOne(cmd *cobra.Command, client *github.Client, repository string, item ReconcileItem, staged bool) (applied, skipped, failed int, warn error) {
 	ctx := cmd.Context()
+	if err := ValidateReconcileItems([]ReconcileItem{item}); err != nil {
+		return 0, 0, 1, fmt.Errorf("PR %s skipped: %v", item.PullRequestNumber, err)
+	}
 	number, _ := strconv.Atoi(item.PullRequestNumber)
 	pr, err := client.PullRequest(ctx, number)
 	if err != nil {
@@ -204,18 +212,37 @@ func reconcileOne(cmd *cobra.Command, client *github.Client, repository string, 
 	}
 	if err := verifyOwnedPull(pr, repository, item.ExpectedHeadSHA); err != nil {
 		if pr.State != "open" {
-			fmt.Fprintf(cmd.OutOrStdout(), "PR %s is already %s; skipping\n", item.PullRequestNumber, pr.State)
+			fmt.Fprintf(cmd.ErrOrStderr(), "PR %s is already %s; skipping\n", item.PullRequestNumber, pr.State)
 			return 0, 1, 0, nil
 		}
 		return 0, 0, 1, fmt.Errorf("PR %s is not an owned PR at the expected head; skipping", item.PullRequestNumber)
 	}
+	if item.Action == "retest" {
+		if err := guardReconcileRetest(ctx, repository, pr.Number, item); err != nil {
+			return 0, 0, 1, fmt.Errorf("PR %s skipped: retest guard refused: %w", item.PullRequestNumber, err)
+		}
+	}
 	if staged {
-		fmt.Fprintf(cmd.OutOrStdout(), "Staged %s for verified PR %s\n", item.Action, item.PullRequestNumber)
+		fmt.Fprintf(cmd.ErrOrStderr(), "Staged %s for verified PR %s\n", item.Action, item.PullRequestNumber)
 		return 1, 0, 0, nil
 	}
 	if err := client.ApplyReconcileAction(ctx, pr.Number, item.ExpectedHeadSHA, item.Action, item.Body); err != nil {
 		return 0, 0, 1, fmt.Errorf("PR %s %s failed; continuing: %w", item.PullRequestNumber, item.Action, err)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "Applied %s for PR %s\n", item.Action, item.PullRequestNumber)
+	fmt.Fprintf(cmd.ErrOrStderr(), "Applied %s for PR %s\n", item.Action, item.PullRequestNumber)
 	return 1, 0, 0, nil
+}
+
+// guardReconcileRetest runs the retest eligibility guard so staging and apply
+// make the same retest decision the guarded depctl retest command makes.
+func guardReconcileRetest(ctx context.Context, repository string, number int, item ReconcileItem) error {
+	token := strings.TrimSpace(os.Getenv("GH_TOKEN"))
+	if token == "" {
+		return errors.New("GH_TOKEN is required to guard a retest")
+	}
+	reader, err := ghapi.NewWithToken(repository, token)
+	if err != nil {
+		return fmt.Errorf("build the retest evidence reader: %w", err)
+	}
+	return dependabot.GuardRetest(ctx, repository, number, item.ExpectedHeadSHA, item.Body, reader.REST, time.Now().UTC())
 }

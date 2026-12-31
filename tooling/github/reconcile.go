@@ -5,6 +5,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	gh "github.com/google/go-github/v69/github"
@@ -25,6 +26,12 @@ func (c *Client) ApplyReconcileAction(ctx context.Context, number int, expectedH
 	case "update-branch":
 		_, _, err := c.writer.PullRequests.UpdateBranch(ctx, c.owner, c.repo, number, &gh.PullRequestBranchUpdateOptions{ExpectedHeadSHA: &expectedHead})
 		if err != nil {
+			// GitHub answers 202 when the update is scheduled; go-github
+			// reports that as an error, but it is the success path.
+			var accepted *gh.AcceptedError
+			if errors.As(err, &accepted) {
+				return nil
+			}
 			return fmt.Errorf("update branch for pull %d: %w", number, err)
 		}
 		return nil

@@ -80,6 +80,10 @@ func TestReadReconcileItems(t *testing.T) {
 		{name: "repair conflict rejected", items: `{"items":[` + jsonItem(t, valid) + `,` +
 			`{"type":"repair_owned_pr","pull_request_number":"42"}]}`, wantErr: "both reconcile and repair"},
 		{name: "malformed envelope", items: `{`, wantErr: "not a valid agent output envelope"},
+		{name: "missing items array rejected", items: `{}`, wantErr: "requires an items array"},
+		{name: "null items rejected", items: `{"items":null}`, wantErr: "requires an items array"},
+		{name: "invalid action continues the batch", items: `{"items":[` + jsonItem(t, valid) + `,` +
+			`{"type":"reconcile_owned_pr","pull_request_number":"43","expected_head_sha":"` + strings.Repeat("a", 40) + `","action":"merge","body":"x"}]}`, want: 2},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
