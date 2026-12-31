@@ -981,7 +981,7 @@ spec:
               ephemeral-storage: 5Gi
             limits:
               memory: 1248Mi
-              ephemeral-storage: 8Gi
+              ephemeral-storage: 12Gi
           volumeMounts:
             - name: var-kusto
               mountPath: /var/kusto
@@ -1007,7 +1007,12 @@ spec:
       volumes:
         - name: var-kusto
           emptyDir:
-            sizeLimit: 12Gi
+            # Backstop for the azure_kusto output upload-file buffers. The
+            # plugin's own store_dir_limit_size (512M per output, 12 outputs)
+            # bounds aggregate usage to 6Gi; this backstop covers that plus
+            # metadata, matching the pod's ephemeral-storage limit budget
+            # (ARO-31422).
+            sizeLimit: 7Gi
         - name: sp-host
           hostPath:
             type: Directory
