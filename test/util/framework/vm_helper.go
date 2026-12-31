@@ -124,11 +124,25 @@ type VMCommandCleanupError struct {
 	CleanupErr     error
 }
 
+// VMCommandFailureError reports a guest-side run command failure while preserving any guest output already observed.
+type VMCommandFailureError struct {
+	RunCommandName string
+	VMName         string
+	GuestOutput    string
+	FailureErr     error
+}
+
 func (e *VMCommandCleanupError) Error() string {
 	return fmt.Sprintf("VM run command %q on VM %q: cleanup failed: %v (guest output: %q)", e.RunCommandName, e.VMName, e.CleanupErr, e.GuestOutput)
 }
 
 func (e *VMCommandCleanupError) Unwrap() error { return e.CleanupErr }
+
+func (e *VMCommandFailureError) Error() string {
+	return fmt.Sprintf("VM run command %q on VM %q: %v (guest output: %q)", e.RunCommandName, e.VMName, e.FailureErr, e.GuestOutput)
+}
+
+func (e *VMCommandFailureError) Unwrap() error { return e.FailureErr }
 
 // RunVMCommand runs a command on a VM. The deletion of the created run command is awaited before returning so retrying callers cannot stack a second command behind an undeleted one. Pass the spec context as tc to track the command across probes and resolve it before the next submission; pass a narrower interface value for an untracked one-shot command.
 func RunVMCommand(ctx context.Context, tc interface {
@@ -306,10 +320,15 @@ func runVMCommand(ctx context.Context, tc interface {
 	// must not find a second command queued behind the first.
 	deleteErr := deleteRunCommandAndWait(context.Background(), runCommandsClient, resourceGroup, vmName, runCommandName, 2*time.Minute)
 	if deleteErr != nil {
-		if outErr != nil {
+		var failureErr *VMCommandFailureError
+		switch {
+		case errors.As(outErr, &failureErr):
+			return output, &VMCommandFailureError{RunCommandName: runCommandName, VMName: vmName, GuestOutput: output, FailureErr: fmt.Errorf("%w (cancel error: %v)", outErr, deleteErr)}
+		case outErr != nil:
 			return output, fmt.Errorf("%w (cancel error: %v)", outErr, deleteErr)
+		default:
+			return output, &VMCommandCleanupError{RunCommandName: runCommandName, VMName: vmName, GuestOutput: output, CleanupErr: deleteErr}
 		}
-		return output, &VMCommandCleanupError{RunCommandName: runCommandName, VMName: vmName, GuestOutput: output, CleanupErr: deleteErr}
 	}
 	if spec != nil {
 		spec.untrackVMRunCommandDeletion(runCommandName)
@@ -322,15 +341,15 @@ func outputFromRunCommandInstanceView(instanceView *armcompute.VirtualMachineRun
 	errorOutput := strings.TrimSpace(ptr.Deref(instanceView.Error, ""))
 
 	if errorOutput != "" {
-		return "", fmt.Errorf("%s", errorOutput)
+		return output, &VMCommandFailureError{RunCommandName: runCommandName, VMName: vmName, GuestOutput: output, FailureErr: fmt.Errorf("%s", errorOutput)}
 	}
 
 	if instanceView.ExitCode != nil && *instanceView.ExitCode != 0 {
-		return "", fmt.Errorf("run command %q failed with exit code %d on VM %q (output: %q)", runCommandName, *instanceView.ExitCode, vmName, output)
+		return output, &VMCommandFailureError{RunCommandName: runCommandName, VMName: vmName, GuestOutput: output, FailureErr: fmt.Errorf("run command %q failed with exit code %d on VM %q (output: %q)", runCommandName, *instanceView.ExitCode, vmName, output)}
 	}
 
 	if instanceView.ExecutionState != nil && *instanceView.ExecutionState != armcompute.ExecutionStateSucceeded {
-		return "", fmt.Errorf("run command %q finished in unexpected state %q on VM %q (output: %q)", runCommandName, *instanceView.ExecutionState, vmName, output)
+		return output, &VMCommandFailureError{RunCommandName: runCommandName, VMName: vmName, GuestOutput: output, FailureErr: fmt.Errorf("run command %q finished in unexpected state %q on VM %q (output: %q)", runCommandName, *instanceView.ExecutionState, vmName, output)}
 	}
 
 	return output, nil

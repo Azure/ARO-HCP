@@ -15,6 +15,7 @@
 package framework
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -83,6 +84,7 @@ func TestOutputFromRunCommandInstanceView(t *testing.T) {
 		name         string
 		instanceView *armcompute.VirtualMachineRunCommandInstanceView
 		wantOutput   string
+		wantFailure  bool
 		wantErr      string
 	}{
 		{
@@ -115,7 +117,9 @@ func TestOutputFromRunCommandInstanceView(t *testing.T) {
 				ExitCode:       to.Ptr(int32(1)),
 				ExecutionState: to.Ptr(armcompute.ExecutionStateFailed),
 			},
-			wantErr: "command failed",
+			wantOutput:  "stdout",
+			wantFailure: true,
+			wantErr:     "command failed",
 		},
 		{
 			name: "non-zero exit code is an error",
@@ -124,7 +128,9 @@ func TestOutputFromRunCommandInstanceView(t *testing.T) {
 				ExitCode:       to.Ptr(int32(2)),
 				ExecutionState: to.Ptr(armcompute.ExecutionStateSucceeded),
 			},
-			wantErr: `run command "e2e-runcommand-1" failed with exit code 2 on VM "test-vm" (output: "partial output")`,
+			wantOutput:  "partial output",
+			wantFailure: true,
+			wantErr:     `run command "e2e-runcommand-1" failed with exit code 2 on VM "test-vm" (output: "partial output")`,
 		},
 		{
 			name: "unexpected execution state is an error",
@@ -133,7 +139,9 @@ func TestOutputFromRunCommandInstanceView(t *testing.T) {
 				ExitCode:       to.Ptr(int32(0)),
 				ExecutionState: to.Ptr(armcompute.ExecutionStateRunning),
 			},
-			wantErr: `run command "e2e-runcommand-1" finished in unexpected state "Running" on VM "test-vm" (output: "still running")`,
+			wantOutput:  "still running",
+			wantFailure: true,
+			wantErr:     `run command "e2e-runcommand-1" finished in unexpected state "Running" on VM "test-vm" (output: "still running")`,
 		},
 	}
 
@@ -152,8 +160,16 @@ func TestOutputFromRunCommandInstanceView(t *testing.T) {
 			if err == nil {
 				t.Fatalf("outputFromRunCommandInstanceView() error = nil, want %q", tc.wantErr)
 			}
-			if got != "" {
-				t.Errorf("outputFromRunCommandInstanceView() output = %q, want empty on error", got)
+			var failureErr *VMCommandFailureError
+			if tc.wantFailure {
+				if !errors.As(err, &failureErr) {
+					t.Errorf("outputFromRunCommandInstanceView() error = %T, want *VMCommandFailureError", err)
+				} else if failureErr.GuestOutput != got {
+					t.Errorf("outputFromRunCommandInstanceView() GuestOutput = %q, want %q", failureErr.GuestOutput, got)
+				}
+			}
+			if got != tc.wantOutput {
+				t.Errorf("outputFromRunCommandInstanceView() output = %q, want %q on error", got, tc.wantOutput)
 			}
 			if err.Error() != tc.wantErr && !strings.Contains(err.Error(), tc.wantErr) {
 				t.Errorf("outputFromRunCommandInstanceView() error = %q, want %q", err.Error(), tc.wantErr)

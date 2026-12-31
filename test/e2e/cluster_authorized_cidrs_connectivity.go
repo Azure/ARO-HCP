@@ -358,15 +358,24 @@ var _ = Describe("Authorized CIDRs", func() {
 				By("verifying VM is now blocked from API access")
 				output, err := framework.RunVMCommand(ctx, tc, *resourceGroup.Name, vmName, connectivityTest, 2*time.Minute)
 				probeOutput := strings.TrimSpace(output)
+				// The probe deliberately fails from the guest when the connection is blocked, so a
+				// returned error is usable evidence only when the guest output was preserved.
+				var evidenceErr error
 				var cleanupErr *framework.VMCommandCleanupError
-				if errors.As(err, &cleanupErr) {
+				var failureErr *framework.VMCommandFailureError
+				switch {
+				case errors.As(err, &cleanupErr):
+					evidenceErr = cleanupErr
 					probeOutput = strings.TrimSpace(cleanupErr.GuestOutput)
+				case errors.As(err, &failureErr):
+					evidenceErr = failureErr
+					probeOutput = strings.TrimSpace(failureErr.GuestOutput)
 				}
 				switch {
-				case (err == nil || cleanupErr != nil) && probeOutput != "" && probeOutput != "000":
+				case (err == nil || evidenceErr != nil) && probeOutput != "" && probeOutput != "000":
 					By(fmt.Sprintf("Note: Connection still allowed (status: %s) - may need time to propagate", probeOutput))
 					return
-				case (err == nil || cleanupErr != nil) && (probeOutput == "" || probeOutput == "000"):
+				case (err == nil || evidenceErr != nil) && (probeOutput == "" || probeOutput == "000"):
 					By("Connection correctly blocked after removing VM from authorized CIDRs")
 					return
 				default:
