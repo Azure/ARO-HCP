@@ -20,17 +20,12 @@ import (
 // repairVendorPrefixes lists the generated vendor trees a base rebuild may add or remove.
 var repairVendorPrefixes = []string{"vendor/", "image-sync/oc-mirror/acrauth/vendor/"}
 
-// repairManifestPattern matches dependency manifests a rebuilt PR must retain.
-var repairManifestPattern = regexp.MustCompile(`(?:^|/)(go\.mod|package\.json)$`)
+// repairManifestPattern matches dependency manifests: go.mod, go.sum, package.json,
+// package-lock.json, yarn.lock, and pnpm-lock.yaml at any depth, as basenames.
+var repairManifestPattern = regexp.MustCompile(`^(?:go\.mod|go\.sum|package\.json|package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$|/(?:go\.mod|go\.sum|package\.json|package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$`)
 
 // repairPathPrefixes lists substrings that mark a protected path a repair may never touch.
 var repairPathPrefixes = []string{".github/"}
-
-// repairAllowedSuffixes lists filename suffixes a repair path may end with.
-var repairAllowedSuffixes = []string{
-	"go.mod", "go.sum", "package.json", "package-lock.json",
-	"yarn.lock", "pnpm-lock.yaml", "go.work", "go.work.sum", ".go",
-}
 
 // repairTypeSpecMetadata matches regenerated TypeSpec metadata that requires an api/package.json update.
 var repairTypeSpecMetadata = regexp.MustCompile(`^(api/Makefile|test/sdk/[^/]+/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/testdata/_metadata\.json)$`)
@@ -81,6 +76,8 @@ func repairSummaryAllowed(line string) bool {
 }
 
 // checkRepairPath validates one staged file path against the repair allowlist.
+// Matching follows the shell gate it replaces: exact basenames for manifests,
+// go.work and go.work.sum only at the repository root, and .go by extension.
 func checkRepairPath(file string, changed []string) error {
 	for _, blocked := range repairPathPrefixes {
 		if strings.HasPrefix(file, blocked) || strings.Contains(file, "/"+blocked) || strings.HasPrefix(file, blocked[1:]) {
@@ -92,15 +89,14 @@ func checkRepairPath(file string, changed []string) error {
 			return nil
 		}
 	}
-	for _, suffix := range repairAllowedSuffixes {
-		if strings.HasSuffix(file, suffix) {
-			return nil
-		}
-	}
-	if repairTypeSpecMetadata.MatchString(file) && !containsPath(changed, "api/package.json") {
-		return fmt.Errorf("TypeSpec tooling/generated metadata requires an api/package.json update: %s", file)
+	if repairManifestPattern.MatchString(file) || strings.HasSuffix(file, ".go") ||
+		file == "go.work" || file == "go.work.sum" {
+		return nil
 	}
 	if repairTypeSpecMetadata.MatchString(file) {
+		if !containsPath(changed, "api/package.json") {
+			return fmt.Errorf("TypeSpec tooling/generated metadata requires an api/package.json update: %s", file)
+		}
 		return nil
 	}
 	return fmt.Errorf("unexpected repair path: %s", file)
@@ -117,16 +113,23 @@ func containsPath(changed []string, path string) bool {
 }
 
 // StagedRepairDiff runs git in the working tree and returns the staged summary and changed paths.
+// The path list is NUL-delimited so filenames with spaces parse as one path each.
 func StagedRepairDiff(ctx context.Context, workingDir string) (string, []string, error) {
 	summary, err := runRepairGit(ctx, workingDir, "diff", "--cached", "--no-renames", "--summary")
 	if err != nil {
 		return "", nil, fmt.Errorf("read staged diff summary: %w", err)
 	}
-	names, err := runRepairGit(ctx, workingDir, "diff", "--cached", "--name-only")
+	names, err := runRepairGit(ctx, workingDir, "diff", "--cached", "--name-only", "-z")
 	if err != nil {
 		return "", nil, fmt.Errorf("read staged paths: %w", err)
 	}
-	return string(summary), strings.Fields(string(names)), nil
+	var changed []string
+	for _, path := range strings.Split(string(names), "\x00") {
+		if path != "" {
+			changed = append(changed, path)
+		}
+	}
+	return string(summary), changed, nil
 }
 
 // StagedRepair reads the staged state from the working tree and validates it.
@@ -181,9 +184,15 @@ func runRepairGit(ctx context.Context, workingDir string, args ...string) ([]byt
 }
 
 // RepairNeedsVendorVerify reports whether the staged changes require make verify-vendor.
+// Each path is matched independently so the answer cannot depend on file order.
 func RepairNeedsVendorVerify(changed []string) bool {
-	return repairVendorPattern.MatchString(strings.Join(changed, "\n"))
+	for _, file := range changed {
+		if repairVendorPattern.MatchString(file) {
+			return true
+		}
+	}
+	return false
 }
 
-// repairVendorPattern matches files whose change requires vendor verification.
-var repairVendorPattern = regexp.MustCompile(`(?:^|/)(go\.mod|go\.sum|go\.work|go\.work\.sum)$|^(?:vendor/|image-sync/oc-mirror/acrauth/vendor/)`)
+// repairVendorPattern matches one file whose change requires vendor verification.
+var repairVendorPattern = regexp.MustCompile(`^(?:go\.mod|go\.sum|go\.work|go\.work\.sum)$|/(?:go\.mod|go\.sum|go\.work|go\.work\.sum)$|^vendor/|^image-sync/oc-mirror/acrauth/vendor/`)

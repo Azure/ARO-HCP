@@ -102,6 +102,22 @@ func TestCheckRepairStaged(t *testing.T) {
 			summary: "",
 			changed: []string{"go.mod", "test/sdk/2025-01-01/resourcemanager/redhatopenshifthcp/armredhatopenshifthcp/testdata/_metadata.json", "api/package.json"},
 		},
+		{
+			name:    "go_work_allowed_only_at_root",
+			summary: "",
+			changed: []string{"go.work", "go.work.sum"},
+		},
+		{
+			name:    "nested_go_work_rejected",
+			summary: "",
+			changed: []string{"go.mod", "docs/go.work"},
+			wantErr: "unexpected repair path: docs/go.work",
+		},
+		{
+			name:    "manifest_with_space_in_directory",
+			summary: "",
+			changed: []string{"go.mod", "dir with space/go.sum"},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -135,6 +151,8 @@ func TestRepairNeedsVendorVerify(t *testing.T) {
 		{"acrauth_vendor", []string{"image-sync/oc-mirror/acrauth/vendor/x/mod.go"}, true},
 		{"go_source_only", []string{"internal/pkg/foo.go"}, false},
 		{"npm_only", []string{"package.json", "package-lock.json"}, false},
+		{"order_reversed_still_true", []string{"internal/pkg/foo.go", "tooling/depctl/go.mod"}, true},
+		{"order_reversed_false", []string{"package.json", "internal/pkg/foo.go"}, false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
