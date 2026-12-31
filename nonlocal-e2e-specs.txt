@@ -18,6 +18,7 @@
   "should deny pods with images from disallowed registries",
   "should report alerts that are new since a control plane upgrade",
   "should see Available resource health for an HCP cluster with a node pool",
+  "should see Unavailable or Degraded resource health for an HCP cluster whose node pool VM is stopped",
   "should successfully provision a nodepool with a disk encryption set when the Reader role is added after creation",
   "validates node pool stability after full region upgrade"
 ]

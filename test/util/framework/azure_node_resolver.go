@@ -29,8 +29,9 @@ import (
 // AzureVMCoordinates holds the Azure resource coordinates of the virtual
 // machine backing a Kubernetes Node.
 type AzureVMCoordinates struct {
-	ResourceGroup string
-	VMName        string
+	SubscriptionID string
+	ResourceGroup  string
+	VMName         string
 }
 
 // ParseNodeProviderID extracts the resource group and VM name from a
@@ -52,8 +53,9 @@ func ParseNodeProviderID(providerID string) (AzureVMCoordinates, error) {
 	}
 
 	return AzureVMCoordinates{
-		ResourceGroup: resourceID.ResourceGroupName,
-		VMName:        resourceID.Name,
+		SubscriptionID: resourceID.SubscriptionID,
+		ResourceGroup:  resourceID.ResourceGroupName,
+		VMName:         resourceID.Name,
 	}, nil
 }
 
