@@ -345,12 +345,14 @@ safe-outputs:
             GOTOOLCHAIN: local
           run: |
             set -euo pipefail
+            # Fail on unreadable or malformed output; a valid envelope without a repair item is a no-op.
+            jq -e . "$GH_AW_AGENT_OUTPUT" >/dev/null || { echo "Agent output is not valid JSON" >&2; exit 1; }
             if ! jq -e 'any(.items[]; .type == "repair_owned_pr")' "$GH_AW_AGENT_OUTPUT" >/dev/null; then
               exit 0
             fi
             patch="$(dirname "$GH_AW_AGENT_OUTPUT")/aw-owned-pr-repair.patch"
             # The trusted binary validates the envelope and patch artifact.
-            repair=$(depctl maintenance validate-repair --output "$GH_AW_AGENT_OUTPUT" --patch "$patch")
+            repair=$("$RUNNER_TEMP/depctl" maintenance validate-repair --output "$GH_AW_AGENT_OUTPUT" --patch "$patch")
             n=$(jq -r '.number' <<< "$repair")
             sha=$(jq -r '.head' <<< "$repair")
             base=$(jq -r '.base' <<< "$repair")
