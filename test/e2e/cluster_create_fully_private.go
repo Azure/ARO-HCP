@@ -250,6 +250,10 @@ var _ = Describe("Customer", func() {
 			GinkgoLogr.Info("Confirmed KAS is not reachable from outside the VNet")
 
 			By("deploying a sample web app to verify ingress connectivity from within the VNet")
+			// Sample app assertions share one absolute budget so VM lookup, execution, and reconciliation cannot outlive the assertion block.
+			assertionCtx, cancelAssertion := context.WithTimeout(ctx, 15*time.Minute)
+			defer cancelAssertion()
+
 			sampleAppManifests, err := framework.SampleAppManifests("e2e-sample-app")
 			Expect(err).NotTo(HaveOccurred(), "failed to generate sample app manifests")
 			applyCmd := fmt.Sprintf(
@@ -262,7 +266,7 @@ var _ = Describe("Customer", func() {
 				kubeconfigB64,
 				base64.StdEncoding.EncodeToString([]byte(sampleAppManifests)),
 			)
-			applyOutput, err := framework.RunVMCommand(ctx, tc, *resourceGroup.Name, vmName, applyCmd, 2*time.Minute)
+			applyOutput, err := framework.RunVMCommand(assertionCtx, tc, *resourceGroup.Name, vmName, applyCmd, 2*time.Minute)
 			Expect(err).NotTo(HaveOccurred(),
 				"failed to deploy sample app from VM (output: %s)", applyOutput)
 			GinkgoLogr.Info("Sample app deployed from VM", "output", applyOutput)
@@ -278,7 +282,7 @@ var _ = Describe("Customer", func() {
 						"kubectl --kubeconfig=$KUBECONFIG get route -n e2e-sample-app agnhost -o jsonpath='{.spec.host}' 2>/dev/null",
 					kubeconfigB64,
 				)
-				output, runErr := framework.RunVMCommand(ctx, tc, *resourceGroup.Name, vmName, routeCmd, 2*time.Minute)
+				output, runErr := framework.RunVMCommand(assertionCtx, tc, *resourceGroup.Name, vmName, routeCmd, 2*time.Minute)
 				g.Expect(runErr).NotTo(HaveOccurred(), "failed to get route host from VM")
 				routeHost = strings.TrimSpace(output)
 				g.Expect(routeHost).NotTo(BeEmpty(), "route host should not be empty")
@@ -290,7 +294,7 @@ var _ = Describe("Customer", func() {
 			By("verifying ingress is reachable from VM inside the VNet")
 			curlCmd := fmt.Sprintf("curl -k -s -o /dev/null -w '%%{http_code}' --connect-timeout 10 %s", appURL)
 			Eventually(func(g Gomega) {
-				output, runErr := framework.RunVMCommand(ctx, tc, *resourceGroup.Name, vmName, curlCmd, 2*time.Minute)
+				output, runErr := framework.RunVMCommand(assertionCtx, tc, *resourceGroup.Name, vmName, curlCmd, 2*time.Minute)
 				g.Expect(runErr).NotTo(HaveOccurred(), "RunVMCommand failed for ingress connectivity test")
 				httpCode := strings.TrimSpace(output)
 				g.Expect(httpCode).To(Equal("200"),

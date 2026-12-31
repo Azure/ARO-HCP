@@ -15,41 +15,12 @@
 package framework
 
 import (
-	"context"
-	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v5"
 )
-
-func TestDrainRunVMCommandCleanupsReportsPendingWork(t *testing.T) {
-	cleanups := NewRunVMCommandCleanups()
-	if err := DrainRunVMCommandCleanups(cleanups, time.Second); err != nil {
-		t.Fatalf("DrainRunVMCommandCleanups() = %v, want nil", err)
-	}
-
-	pending := make(chan error, 1)
-	go func() {
-		time.Sleep(25 * time.Millisecond)
-		pending <- errDrainTest
-	}()
-	trackDetachedCleanup(cleanups, func(ctx context.Context) error {
-		select {
-		case err := <-pending:
-			return err
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	})
-	if err := DrainRunVMCommandCleanups(cleanups, time.Millisecond); err == nil {
-		t.Fatal("DrainRunVMCommandCleanups() = nil, want error for cleanup that did not finish within the budget")
-	}
-}
-
-var errDrainTest = fmt.Errorf("drain test sentinel")
 
 func TestSummarizeVirtualMachineInstanceView(t *testing.T) {
 	tests := []struct {

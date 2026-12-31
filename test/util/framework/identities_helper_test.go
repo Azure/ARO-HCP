@@ -169,6 +169,156 @@ func TestAssignNToIgnoredForPartialReservations(t *testing.T) {
 	}
 }
 
+func TestReleaseLeasedIdentitiesReturnsUnusedReservationsWithoutAzure(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/pool.yaml"
+	lockFile, err := os.OpenFile(filepath.Join(dir, "identities-pool-state.lock"), os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	defer lockFile.Close()
+	writePoolTestState(t, path, []leasedIdentityPoolEntry{
+		{ResourceGroup: "rg-a", Current: leaseEntry{State: leaseStateAssigned, LeasedBy: "spec-1", Generation: 1}},
+		{ResourceGroup: "rg-b", Current: leaseEntry{State: leaseStateAssigned, LeasedBy: "spec-1", Generation: 2}},
+		{ResourceGroup: "rg-c", Current: leaseEntry{State: leaseStateFree, Generation: 9}},
+	})
+
+	tc := &perItOrDescribeTestContext{
+		pooledLeasedIdentityLeases: []leasedIdentityLease{
+			{ResourceGroup: "rg-a", LeasedBy: "spec-1", Generation: 1},
+			{ResourceGroup: "rg-b", LeasedBy: "spec-1", Generation: 2},
+		},
+		perBinaryInvocationTestContext: &perBinaryInvocationTestContext{
+			pooledIdentities: true,
+			// no azure credentials: Azure must not be needed to return unused reservations
+			identityPoolState: &leasedIdentityPoolState{
+				statePath: path,
+				lockFile:  lockFile,
+			},
+		},
+	}
+	if err := tc.releaseLeasedIdentities(context.Background()); err != nil {
+		t.Fatalf("releaseLeasedIdentities: %v", err)
+	}
+	got := readPoolTestState(t, path)
+	for _, want := range []string{"rg-a", "rg-b"} {
+		for _, e := range got {
+			if e.ResourceGroup != want {
+				continue
+			}
+			if e.Current.State != leaseStateFree {
+				t.Fatalf("pool entry %s state = %q, want free", want, e.Current.State)
+			}
+		}
+	}
+}
+
+func TestReleaseLeasedIdentitiesReleasesUnusedReservationsAndKeepsFailedCleanupBusy(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/pool.yaml"
+	lockFile, err := os.OpenFile(filepath.Join(dir, "identities-pool-state.lock"), os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	defer lockFile.Close()
+	writePoolTestState(t, path, []leasedIdentityPoolEntry{
+		{ResourceGroup: "rg-a", Current: leaseEntry{State: leaseStateAssigned, LeasedBy: "spec-1", Generation: 1}},
+		{ResourceGroup: "rg-b", Current: leaseEntry{State: leaseStateBusy, LeasedBy: "spec-1", Generation: 2}},
+	})
+
+	state := &leasedIdentityPoolState{
+		statePath: path,
+		lockFile:  lockFile,
+	}
+
+	credsErr := fmt.Errorf("subscription lookup failed")
+	tc := &perItOrDescribeTestContext{
+		perBinaryInvocationTestContext: &perBinaryInvocationTestContext{
+			pooledIdentities:  true,
+			identityPoolState: state,
+			azureCredentials:  failTokenCredential{},
+			subscriptionID:    "",
+			subscriptionName:  "",
+			tenantID:          "",
+			testUserClientID:  "",
+			location:          "eastus",
+		},
+		pooledLeasedIdentityLeases: []leasedIdentityLease{
+			{ResourceGroup: "rg-a", LeasedBy: "spec-1", Generation: 1},
+			{ResourceGroup: "rg-b", LeasedBy: "spec-1", Generation: 2},
+		},
+	}
+	// rg-a should return locally without Azure clients; rg-b needs Azure and must stay pending
+	err = tc.releaseLeasedIdentities(context.Background())
+	if !errors.Is(err, credsErr) && err == nil {
+		t.Fatalf("releaseLeasedIdentities() error = nil, want subscription lookup error")
+	}
+	got := readPoolTestState(t, path)
+	for _, e := range got {
+		switch e.ResourceGroup {
+		case "rg-a":
+			if e.Current.State != leaseStateFree {
+				t.Fatalf("unused reservation rg-a state = %q, want free", e.Current.State)
+			}
+		case "rg-b":
+			if e.Current.State != leaseStateBusy {
+				t.Fatalf("failed release rg-b state = %q, want busy", e.Current.State)
+			}
+		}
+	}
+}
+
+func TestReleaseLeasedIdentitiesReturnsUnusedReservationsBeforeAzureDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/pool.yaml"
+	writePoolTestState(t, path, []leasedIdentityPoolEntry{
+		{ResourceGroup: "rg-unused", Current: leaseEntry{State: leaseStateAssigned, LeasedBy: "spec-1", Generation: 1}},
+		{ResourceGroup: "rg-busy", Current: leaseEntry{State: leaseStateBusy, LeasedBy: "spec-1", Generation: 2}},
+	})
+	lockPath := dir + "/identities-pool-state.lock"
+	lockFile, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	defer lockFile.Close()
+
+	state := &leasedIdentityPoolState{statePath: path, lockFile: lockFile, entries: readPoolTestState(t, path)}
+	tc := &perItOrDescribeTestContext{
+		perBinaryInvocationTestContext: &perBinaryInvocationTestContext{
+			pooledIdentities:  true,
+			identityPoolState: state,
+			azureCredentials:  failTokenCredential{},
+		},
+		pooledLeasedIdentityLeases: []leasedIdentityLease{
+			{ResourceGroup: "rg-unused", LeasedBy: "spec-1", Generation: 1},
+			{ResourceGroup: "rg-busy", LeasedBy: "spec-1", Generation: 2},
+		},
+	}
+	err = tc.releaseLeasedIdentities(context.Background())
+	if err == nil {
+		t.Fatal("releaseLeasedIdentities() = nil, want Azure failure for the busy entry")
+	}
+	got := readPoolTestState(t, path)
+	for _, e := range got {
+		switch e.ResourceGroup {
+		case "rg-unused":
+			if e.Current.State != leaseStateFree {
+				t.Fatalf("rg-unused state = %q, want free", e.Current.State)
+			}
+		case "rg-busy":
+			if e.Current.State != leaseStateBusy {
+				t.Fatalf("rg-busy state = %q, want busy", e.Current.State)
+			}
+		}
+	}
+	tc.contextLock.Lock()
+	retained := append([]leasedIdentityLease(nil), tc.pooledLeasedIdentityLeases...)
+	tc.contextLock.Unlock()
+	if len(retained) != 1 || retained[0].ResourceGroup != "rg-busy" {
+		t.Fatalf("retained pending leases = %+v, want only rg-busy", retained)
+	}
+}
+
 func TestReleaseLeaseCleanupFailureKeepsIdentityBusy(t *testing.T) {
 	dir := t.TempDir()
 	path := dir + "/pool.yaml"

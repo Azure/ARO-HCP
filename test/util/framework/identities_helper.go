@@ -615,36 +615,99 @@ func (tc *perItOrDescribeTestContext) releaseLeasedIdentities(ctx context.Contex
 		return fmt.Errorf("failed to open managed identities pool state file: %w", err)
 	}
 
-	tc.contextLock.RLock()
+	tc.contextLock.Lock()
 	leases := slices.Clone(tc.pooledLeasedIdentityLeases)
-	tc.contextLock.RUnlock()
+	tc.pooledLeasedIdentityLeases = nil
+	tc.contextLock.Unlock()
 
 	if len(leases) == 0 {
 		return nil
 	}
 
+	// Reservations for leased identities that were never used have no Azure state to delete.
+	// Release them first so an Azure discovery failure cannot leave reservations blocking the pool.
+	var busy []leasedIdentityLease
+	stateErr := func() error {
+		return state.withLockedEntries(func() error {
+			remaining := slices.Clone(leases)
+			for j := 0; j < len(remaining); {
+				lease := remaining[j]
+				i := -1
+				for k := range state.entries {
+					if state.entries[k].ResourceGroup != lease.ResourceGroup {
+						continue
+					}
+					current := state.entries[k].Current
+					if current.LeasedBy != lease.LeasedBy || current.Generation != lease.Generation {
+						continue
+					}
+					i = k
+					break
+				}
+				if i == -1 {
+					j++
+					continue
+				}
+				if state.entries[i].Current.State != leaseStateAssigned {
+					j++
+					continue
+				}
+				if err := state.entries[i].transitionToFree(); err != nil {
+					return fmt.Errorf("failed to mark assigned identity container %q released: %w", lease.ResourceGroup, err)
+				}
+				remaining = append(remaining[:j], remaining[j+1:]...)
+			}
+			busy = remaining
+			return nil
+		})
+	}()
+	if stateErr != nil {
+		// If the pool cannot be read or written, keep the reservations tracked so a future cleanup can retry.
+		tc.contextLock.Lock()
+		tc.pooledLeasedIdentityLeases = slices.Clone(leases)
+		tc.contextLock.Unlock()
+		return stateErr
+	}
+
+	if len(busy) == 0 {
+		// Every lease was an unused reservation and was returned locally above.
+		return nil
+	}
+
 	creds, err := tc.perBinaryInvocationTestContext.getAzureCredentials()
 	if err != nil {
-		return err
+		tc.contextLock.Lock()
+		tc.pooledLeasedIdentityLeases = slices.Clone(busy)
+		tc.contextLock.Unlock()
+		return fmt.Errorf("failed to get Azure credentials: %w", err)
 	}
 	subscriptionID, err := tc.SubscriptionID(ctx)
 	if err != nil {
-		return err
+		tc.contextLock.Lock()
+		tc.pooledLeasedIdentityLeases = slices.Clone(busy)
+		tc.contextLock.Unlock()
+		return fmt.Errorf("failed to get subscription ID: %w", err)
 	}
 	client, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
+		tc.contextLock.Lock()
+		tc.pooledLeasedIdentityLeases = slices.Clone(busy)
+		tc.contextLock.Unlock()
 		return err
 	}
 
 	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
+		tc.contextLock.Lock()
+		tc.pooledLeasedIdentityLeases = slices.Clone(busy)
+		tc.contextLock.Unlock()
 		return err
 	}
 	ficsClient := msiClientFactory.NewFederatedIdentityCredentialsClient()
 
 	var errs []error
 	var failed []leasedIdentityLease
-	for _, lease := range leases {
+	for _, lease := range busy {
 		resourceGroup := lease.ResourceGroup
 		err := state.releaseLease(lease,
 			func() error {
@@ -1235,6 +1298,24 @@ func (state *leasedIdentityPoolState) useNextAssignedLease(me string) (leasedIde
 // them as "assigned". It does not perform any waiting or retries: if there are
 // fewer than n free entries, it returns an error and leaves the state
 // unchanged.
+func (state *leasedIdentityPoolState) withLockedEntries(f func() error) error {
+	if err := state.lock(); err != nil {
+		return fmt.Errorf("failed to acquire managed identities pool state file lock: %w", err)
+	}
+	defer func() {
+		if err := state.unlock(); err != nil {
+			ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", err)
+		}
+	}()
+	if err := state.readUnlocked(); err != nil {
+		return fmt.Errorf("failed to read managed identities pool state file: %w", err)
+	}
+	if err := f(); err != nil {
+		return err
+	}
+	return state.writeUnlocked()
+}
+
 func (state *leasedIdentityPoolState) assignNTo(me string, n uint8) ([]leasedIdentityLease, error) {
 	if err := state.lock(); err != nil {
 		return nil, fmt.Errorf("failed to acquire managed identities pool state file lock: %w", err)
