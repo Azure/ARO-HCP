@@ -106,6 +106,9 @@ data:
         Buffer_Max_Size   256K
         Skip_Long_Lines   On
         storage.type      filesystem
+        # Cap on-disk chunk backlog for this input; the input pauses (backpressure)
+        # instead of filling node ephemeral storage when downstream is slow (ARO-31422).
+        storage.max_size  512M
         Threaded          On
     [INPUT]
         Name              tail
@@ -125,6 +128,9 @@ data:
         Buffer_Max_Size   256K
         Skip_Long_Lines   On
         storage.type      filesystem
+        # Cap on-disk chunk backlog for this input; the input pauses (backpressure)
+        # instead of filling node ephemeral storage when downstream is slow (ARO-31422).
+        storage.max_size  2G
         Threaded          On
 
     [INPUT]
@@ -174,6 +180,9 @@ data:
         DB              /var/fluent-bit/flb-storage/flb-systemdb.db
         Threaded          On
         storage.type      filesystem
+        # Cap on-disk chunk backlog for this input; the input pauses (backpressure)
+        # instead of filling node ephemeral storage when downstream is slow (ARO-31422).
+        storage.max_size  1G
   filter.conf: |
     [FILTER]
         Name  grep
@@ -1087,7 +1096,7 @@ spec:
         app: arobit-forwarder
         azure.workload.identity/use: "true"
       annotations:
-        checksum/configmap: fa9412723552b057fcb3fdaa9b68a56bee842ff57506983ef7c70c7734805386
+        checksum/configmap: ef7b566c1431dee4dd36562e0b71d754ab94db65a96fa4af741196e867674800
     spec:
       priorityClassName: service-lifecycle-critical
       serviceAccountName: 'arobit-forwarder'
@@ -1148,8 +1157,10 @@ spec:
             requests:
               cpu: 450m
               memory: 472Mi
+              ephemeral-storage: 5Gi
             limits:
               memory: 1248Mi
+              ephemeral-storage: 8Gi
           volumeMounts:
             - name: var-kusto
               mountPath: /var/kusto
@@ -1399,7 +1410,14 @@ spec:
             type: Directory
             path: /etc/kubernetes/
         - name: flb-storage
-          emptyDir: {}
+          emptyDir:
+            # Hard backstop for fluent-bit input filesystem chunks (storage.path)
+            # and the tail/systemd offset DBs. Inputs are individually capped by
+            # storage.max_size in forwarder-configmap.yaml (512M/2G tails, 1G
+            # systemd); this catches anything that slips past (e.g. irrecoverable
+            # chunk retention) so node ephemeral storage cannot fill unbounded
+            # (ARO-31422 DiskPressure RCA).
+            sizeLimit: 5Gi
         - name: machine-id
           hostPath:
             path: /etc/machine-id

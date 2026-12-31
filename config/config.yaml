@@ -215,8 +215,16 @@ defaults:
         requests:
           cpu: 250m
           memory: 256Mi
+          # Sized to the pod's realistic worst-case buffered footprint (flb-storage
+          # chunks capped at 4Gi via storage.max_size + Kusto store_dir_limit_size
+          # 1.8GB) so kubelet node-pressure eviction ranks the forwarder as
+          # "within request" during DiskPressure storms — it was previously
+          # evicted first despite its service-lifecycle-critical priority class
+          # because zero ephemeral-storage was requested (ARO-31422).
+          ephemeralStorage: 5Gi
         limits:
           memory: 1248Mi
+          ephemeralStorage: 8Gi
     watson:
       image:
         registry: mcr.microsoft.com
