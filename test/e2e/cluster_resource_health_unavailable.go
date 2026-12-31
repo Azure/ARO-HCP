@@ -260,6 +260,18 @@ var _ = Describe("Customer", func() {
 			coords, err := framework.ParseNodeProviderID(targetNode.Spec.ProviderID)
 			Expect(err).NotTo(HaveOccurred(), "failed to parse providerID %q for node %s", targetNode.Spec.ProviderID, targetNode.Name)
 
+			// Guard: confirm the node's providerID points at a VM in the test
+			// subscription and the cluster's managed resource group before
+			// triggering the destructive deallocate.
+			subID, err := tc.SubscriptionID(ctx)
+			Expect(err).NotTo(HaveOccurred(), "failed to resolve test subscription ID")
+			Expect(strings.EqualFold(coords.SubscriptionID, subID)).To(BeTrue(),
+				"providerID %q is not in test subscription %s — refusing to deallocate",
+				targetNode.Spec.ProviderID, subID)
+			Expect(strings.EqualFold(coords.ResourceGroup, managedResourceGroupName)).To(BeTrue(),
+				"providerID RG %q does not match cluster managed RG %q — refusing to deallocate",
+				coords.ResourceGroup, managedResourceGroupName)
+
 			vmClient := tc.GetARMComputeClientFactoryOrDie(ctx).NewVirtualMachinesClient()
 
 			stoppedAt := time.Now()
@@ -292,7 +304,8 @@ var _ = Describe("Customer", func() {
 			Eventually(func(g Gomega) {
 				node, err := kubeClient.CoreV1().Nodes().Get(notReadyCtx, targetNode.Name, metav1.GetOptions{})
 				g.Expect(err).NotTo(HaveOccurred(), "failed to get node %s", targetNode.Name)
-				ready := nodeReadyCondition(node)
+				ready, found := nodeReadyCondition(node)
+				g.Expect(found).To(BeTrue(), "node %s has no Ready condition yet", targetNode.Name)
 				g.Expect(ready).To(Or(Equal(corev1.ConditionFalse), Equal(corev1.ConditionUnknown)),
 					"expected node %s to be NotReady after VM deallocate, got %s", targetNode.Name, ready)
 			}).WithContext(notReadyCtx).WithTimeout(nodeNotReadyTimeout).WithPolling(nodeNotReadyInterval).
@@ -351,13 +364,14 @@ var _ = Describe("Customer", func() {
 		})
 })
 
-// nodeReadyCondition returns the status of the node's Ready condition,
-// or ConditionUnknown if the condition is absent.
-func nodeReadyCondition(node *corev1.Node) corev1.ConditionStatus {
+// nodeReadyCondition returns the status of the node's Ready condition and
+// whether the condition was present. A missing condition is distinct from
+// Ready=Unknown: the caller can keep polling until the condition appears.
+func nodeReadyCondition(node *corev1.Node) (corev1.ConditionStatus, bool) {
 	for _, c := range node.Status.Conditions {
 		if c.Type == corev1.NodeReady {
-			return c.Status
+			return c.Status, true
 		}
 	}
-	return corev1.ConditionUnknown
+	return "", false
 }
