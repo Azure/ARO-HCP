@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package read_desire_kubernetes
+package kubeapplierapihelpers
 
 import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -20,17 +20,14 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/kubeapplierapi"
 )
 
-// safeSecretDataKeys lists the data keys that are safe to mirror into
-// ReadDesire.status.kubeContent when the target is a v1 Secret. All other
-// data keys are stripped before the object is persisted to Cosmos. This
-// prevents private keys, passwords, and tokens from leaking into the
-// service cluster's database.
+// safeSecretDataKeys lists the Secret data keys safe to include in
+// ReadDesire status and Cosmos snapshots.
 var safeSecretDataKeys = map[string]struct{}{
 	"tls.crt": {},
 }
 
-// isSecret returns true when the ResourceReference points at a core/v1 Secret.
-func isSecret(ref kubeapplierapi.ResourceReference) bool {
+// IsSecret returns true when the ResourceReference points at a core/v1 Secret.
+func IsSecret(ref kubeapplierapi.ResourceReference) bool {
 	return ref.Group == "" && ref.Version == "v1" && ref.Resource == "secrets"
 }
 
@@ -41,7 +38,7 @@ var unsafeAnnotations = map[string]struct{}{
 	"kubectl.kubernetes.io/last-applied-configuration": {},
 }
 
-// redactSecret strips all unsafe fields from a Secret. Structural fields
+// RedactSecret strips all unsafe fields from a Secret. Structural fields
 // (apiVersion, kind, type) and metadata are preserved, except for
 // annotations that can embed the full Secret (e.g.
 // kubectl.kubernetes.io/last-applied-configuration). In the data map, only
@@ -51,13 +48,14 @@ var unsafeAnnotations = map[string]struct{}{
 // sensitive payloads as data but hold no key we mirror. The object is
 // modified in place; callers must pass a deep copy if the original must be
 // preserved (e.g. informer cache objects).
-func redactSecret(obj *unstructured.Unstructured) {
+func RedactSecret(obj *unstructured.Unstructured) {
 	data, found, err := unstructured.NestedMap(obj.Object, "data")
 	if err != nil {
 		unstructured.RemoveNestedField(obj.Object, "data")
 	} else if found {
-		for key := range data {
-			if _, safe := safeSecretDataKeys[key]; !safe {
+		for key, value := range data {
+			_, isString := value.(string)
+			if _, safe := safeSecretDataKeys[key]; !safe || !isString {
 				delete(data, key)
 			}
 		}

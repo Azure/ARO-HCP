@@ -15,10 +15,14 @@
 package serverutils
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"testing"
 
+	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/require"
 
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
@@ -26,9 +30,48 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/fleetapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/metadataapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/kubeappliercosmosstorage"
+	"github.com/Azure/ARO-HCP/internal/database/cosmosstoragetesting/kubeappliercosmosstoragetesting"
 	"github.com/Azure/ARO-HCP/internal/database/listertesting/fleetlistertesting"
+	"github.com/Azure/ARO-HCP/internal/utils"
 )
+
+func TestDumpKubeApplierRedactsAndSkipsMalformedDocuments(t *testing.T) {
+	var logs bytes.Buffer
+	ctx := utils.ContextWithLogger(t.Context(), logr.FromSlogHandler(slog.NewJSONHandler(&logs, nil)))
+	mcID := metadataapi.Must(azcorearm.ParseResourceID("/providers/Microsoft.RedHatOpenShift/stamps/1/managementClusters/default"))
+	resourceID := metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/sub/resourceGroups/rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster"))
+	lister := &fleetlistertesting.SliceManagementClusterLister{ManagementClusters: []*fleetapi.ManagementCluster{{CosmosMetadata: coreapi.CosmosMetadata{ResourceID: mcID}}}}
+	clients := kubeappliercosmosstoragetesting.NewMockKubeApplierDBClients()
+	client := kubeappliercosmosstoragetesting.NewMockKubeApplierDBClient()
+	clients.Register(mcID, client)
+	for name, props := range map[string]string{
+		"invalid": `{"status":{"kubeContent":"private"}}`,
+		"valid": `{"systemData":{"createdBy":"private-user","lastModifiedBy":"private-modifier"},
+			"spec":{"serverSideApply":{"kubeContent":{"apiVersion":"v1","kind":"Secret","data":{"password":"private"}}}}}`,
+	} {
+		id := metadataapi.Must(azcorearm.ParseResourceID(resourceID.String() + "/applyDesires/" + name))
+		data, err := json.Marshal(cosmosstorageutils.TypedDocument{
+			BaseDocument: cosmosstorageutils.BaseDocument{ID: name},
+			ResourceID:   id,
+			ResourceType: id.ResourceType.String(),
+			Properties:   json.RawMessage(props),
+		})
+		require.NoError(t, err)
+		client.StoreDocument(name, data)
+	}
+
+	err := dumpKubeApplierData(ctx, clients, lister, resourceID)
+	require.ErrorContains(t, err, "applyDesires/invalid")
+	require.NotContains(t, err.Error(), "private")
+	require.NotContains(t, logs.String(), "private")
+	var entry struct {
+		Content cosmosstorageutils.TypedDocument `json:"content"`
+	}
+	require.NoError(t, json.Unmarshal(logs.Bytes(), &entry), "expected exactly one snapshot")
+	require.Equal(t, "valid", entry.Content.ID)
+}
 
 type unavailableDumpClients struct{ err error }
 

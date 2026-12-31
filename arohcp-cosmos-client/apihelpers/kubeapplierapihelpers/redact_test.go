@@ -12,14 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package read_desire_kubernetes
+package kubeapplierapihelpers
 
 import (
-	"context"
-	"encoding/json"
 	"testing"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/kubeapplierapi"
@@ -49,8 +46,8 @@ func TestIsSecret(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := isSecret(tc.ref); got != tc.want {
-				t.Errorf("isSecret(%+v) = %v, want %v", tc.ref, got, tc.want)
+			if got := IsSecret(tc.ref); got != tc.want {
+				t.Errorf("IsSecret(%+v) = %v, want %v", tc.ref, got, tc.want)
 			}
 		})
 	}
@@ -122,7 +119,7 @@ func TestRedactSecret(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			redactSecret(tc.obj)
+			RedactSecret(tc.obj)
 
 			data, found, _ := unstructured.NestedMap(tc.obj.Object, "data")
 			if tc.wantDataKeys == nil {
@@ -192,7 +189,7 @@ func TestRedactSecret_StripsUnsafeAnnotations(t *testing.T) {
 				"kind":       "Secret",
 				"metadata":   md,
 			}}
-			redactSecret(obj)
+			RedactSecret(obj)
 
 			got, found, _ := unstructured.NestedStringMap(obj.Object, "metadata", "annotations")
 			if tc.wantAnnotations == nil {
@@ -230,7 +227,7 @@ func TestRedactSecret_RemovesBinaryData(t *testing.T) {
 		},
 	}}
 
-	redactSecret(obj)
+	RedactSecret(obj)
 
 	if _, found, _ := unstructured.NestedMap(obj.Object, "binaryData"); found {
 		t.Error("binaryData should have been removed entirely")
@@ -263,7 +260,7 @@ func TestRedactSecret_FailsClosedOnUnparseableAnnotations(t *testing.T) {
 		},
 	}}
 
-	redactSecret(obj)
+	RedactSecret(obj)
 
 	md, ok := obj.Object["metadata"].(map[string]any)
 	if !ok {
@@ -271,72 +268,5 @@ func TestRedactSecret_FailsClosedOnUnparseableAnnotations(t *testing.T) {
 	}
 	if got, present := md["annotations"]; present {
 		t.Errorf("annotations should have been removed entirely (fail closed), got %v", got)
-	}
-}
-
-func secretTarget(name string) kubeapplierapi.ResourceReference {
-	return kubeapplierapi.ResourceReference{
-		Group: "", Version: "v1", Resource: "secrets", Namespace: testTargetNs, Name: name,
-	}
-}
-
-func TestSyncOnce_SecretTarget_RedactsUnsafeKeys(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	target := secretTarget("my-tls-secret")
-	desire := newReadDesire(t, target)
-	dyn := dynamicForTestdata(t, "testdata/secret_present")
-
-	c, w := startSyncedController(t, ctx, target, desire, dyn)
-	if err := c.SyncOnce(ctx); err != nil {
-		t.Fatalf("SyncOnce: %v", err)
-	}
-	if len(w.updates) == 0 {
-		t.Fatal("no status update recorded")
-	}
-	last := w.updates[len(w.updates)-1]
-	if last.Status.KubeContent == nil || len(last.Status.KubeContent.Raw) == 0 {
-		t.Fatal("KubeContent is empty after sync")
-	}
-
-	var got map[string]any
-	if err := json.Unmarshal(last.Status.KubeContent.Raw, &got); err != nil {
-		t.Fatalf("unmarshal kubeContent: %v", err)
-	}
-
-	if got["kind"] != "Secret" {
-		t.Errorf("kind = %v, want Secret", got["kind"])
-	}
-
-	md, _ := got["metadata"].(map[string]any)
-	if md == nil || md["name"] != "my-tls-secret" {
-		t.Errorf("metadata.name = %v, want my-tls-secret", md["name"])
-	}
-
-	data, _ := got["data"].(map[string]any)
-	if data == nil {
-		t.Fatal("data should be present (tls.crt is safe)")
-	}
-	if _, ok := data["tls.crt"]; !ok {
-		t.Error("data[tls.crt] should be preserved")
-	}
-	if _, ok := data["tls.key"]; ok {
-		t.Error("data[tls.key] should have been redacted")
-	}
-	if _, ok := data["ca.crt"]; ok {
-		t.Error("data[ca.crt] should have been redacted")
-	}
-
-	annotations, _ := md["annotations"].(map[string]any)
-	if annotations != nil {
-		if _, ok := annotations["kubectl.kubernetes.io/last-applied-configuration"]; ok {
-			t.Error("last-applied-configuration annotation should have been stripped")
-		}
-	}
-
-	cond := findCond(last.Status.Conditions, kubeapplierapi.ConditionTypeSuccessful)
-	if cond == nil || cond.Status != metav1.ConditionTrue {
-		t.Errorf("Successful=%v, want True", cond)
 	}
 }

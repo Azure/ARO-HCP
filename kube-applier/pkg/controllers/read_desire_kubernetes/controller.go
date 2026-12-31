@@ -39,6 +39,7 @@ import (
 	"k8s.io/client-go/util/workqueue"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/kubeapplierapi"
+	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/apihelpers/kubeapplierapihelpers"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/kubeappliercosmosstorage"
 	internalcontrollerutils "github.com/Azure/ARO-HCP/internal/controllerutils"
@@ -310,9 +311,9 @@ func (c *ReadDesireKubernetesController) SyncOnce(ctx context.Context) error {
 					fmt.Errorf("informer cached unexpected type %T", rawObj)))
 			})
 		}
-		if isSecret(c.target) {
+		if kubeapplierapihelpers.IsSecret(c.target) {
 			obj = obj.DeepCopy()
-			redactSecret(obj)
+			kubeapplierapihelpers.RedactSecret(obj)
 		}
 		newRaw, err = json.Marshal(obj)
 		if err != nil {

@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
@@ -150,6 +152,54 @@ func TestRedactTypedDocument_RedactsSupportedResourceTypes(t *testing.T) {
 				t.Fatal("expected object was nil")
 			}
 		})
+	}
+}
+
+func TestRedactTypedDocumentKubeContent(t *testing.T) {
+	for _, tc := range []struct{ name, resourceType, input, want string }{
+		{
+			name: "apply desire with Secret manifest",
+			input: `{"spec":{"serverSideApply":{"kubeContent":{"apiVersion":"v1","kind":"Secret","data":{"tls.crt":"public","tls.key":"private"},"stringData":{"token":"private"}}}},
+				"status":{"conditions":[{"type":"Degraded","message":"invalid manifest: private"}]}}`,
+			want: `{"spec":{"serverSideApply":{"kubeContent":{"apiVersion":"v1","kind":"Secret","data":{"tls.crt":"public"}}}},
+				"status":{"conditions":[{"type":"Degraded"}]}}`,
+		},
+		{
+			name:  "read desire with Secret target and no kind",
+			input: `{"spec":{"targetItem":{"group":"","version":"v1","resource":"secrets"}},"status":{"kubeContent":{"data":{"password":"private","tls.crt":{"key":"private"}}}}}`,
+			want:  `{"spec":{"targetItem":{"group":"","version":"v1","resource":"secrets"}},"status":{"kubeContent":{}}}`,
+		},
+		{
+			name:  "operation with scalar status",
+			input: `{"status":"Succeeded"}`,
+			want:  `{"status":"Succeeded"}`,
+		},
+		{
+			name:         "management cluster content list",
+			resourceType: coreapi.ClusterScopedManagementClusterContentResourceType.String(),
+			input:        `{"status":{"kubeContent":{"metadata":{},"items":[{"kind":"ConfigMap","data":{"key":"keep"}}]}}}`,
+			want:         `{"status":{"kubeContent":{"metadata":{},"items":[{"kind":"ConfigMap","data":{"key":"keep"}}]}}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := &TypedDocument{ResourceType: tc.resourceType, Properties: json.RawMessage(tc.input)}
+			require.NoError(t, RedactTypedDocument(doc))
+			require.JSONEq(t, tc.want, string(doc.Properties))
+		})
+	}
+}
+
+func TestRedactTypedDocumentMalformedContent(t *testing.T) {
+	for _, input := range []string{
+		`{"systemData":{"createdBy":["private"]}}`,
+		`{"status":{"kubeContent":{"items":[],"data":{"password":"private"}}}}`,
+		`{"spec":{"serverSideApply":"private"}}`,
+		`{"status":{"kubeContent":"private"}}`,
+		`{"status":{"kubeContent":{"kind":["private"]}}}`,
+	} {
+		err := RedactTypedDocument(&TypedDocument{Properties: json.RawMessage(input)})
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), "private")
 	}
 }
 
