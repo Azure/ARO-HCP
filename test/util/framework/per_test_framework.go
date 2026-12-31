@@ -48,6 +48,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	armauthorization "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/authorization/armauthorization/v3"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v5"
@@ -70,6 +71,8 @@ import (
 
 type perItOrDescribeTestContext struct {
 	perBinaryInvocationTestContext *perBinaryInvocationTestContext
+	// armTestTransport, when set by a test, installs an offline transport on every ARM client built through this context.
+	armTestTransport policy.Transporter
 
 	// miEnvAssigned is true when ASSIGNED_MI_CONTAINERS was accepted for this
 	// test. When true, leasing, release, and debug collection use
@@ -762,7 +765,7 @@ func (tc *perItOrDescribeTestContext) resourceGroupHasSystemProtectedDenyAssignm
 	if err != nil {
 		return false, err
 	}
-	denyAssignmentsClient, err := armauthorization.NewDenyAssignmentsClient(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
+	denyAssignmentsClient, err := armauthorization.NewDenyAssignmentsClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return false, err
 	}
@@ -996,7 +999,7 @@ func (tc *perItOrDescribeTestContext) purgeDeletedKeyVaultsInResourceGroup(ctx c
 		ginkgo.GinkgoLogr.Error(err, "unable to purge soft-deleted key vaults: failed to get subscription id", "resourceGroup", resourceGroupName)
 		return
 	}
-	vaultsClient, err := armkeyvault.NewVaultsClient(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
+	vaultsClient, err := armkeyvault.NewVaultsClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		ginkgo.GinkgoLogr.Error(err, "unable to purge soft-deleted key vaults: failed to build key vault client", "resourceGroup", resourceGroupName)
 		return
@@ -1082,7 +1085,7 @@ func (tc *perItOrDescribeTestContext) purgeDeletedManagedHSMsInResourceGroup(ctx
 		ginkgo.GinkgoLogr.Error(err, "unable to purge soft-deleted managed HSMs: failed to get subscription id", "resourceGroup", resourceGroupName)
 		return
 	}
-	hsmsClient, err := armkeyvault.NewManagedHsmsClient(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
+	hsmsClient, err := armkeyvault.NewManagedHsmsClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		ginkgo.GinkgoLogr.Error(err, "unable to purge soft-deleted managed HSMs: failed to build managed HSM client", "resourceGroup", resourceGroupName)
 		return
@@ -1374,7 +1377,7 @@ func (tc *perItOrDescribeTestContext) getARMSubscriptionsClientFactoryUnlocked()
 	if err != nil {
 		return nil, err
 	}
-	clientFactory, err := armsubscriptions.NewClientFactory(creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
+	clientFactory, err := armsubscriptions.NewClientFactory(creds, tc.ARMClientOptions())
 	if err != nil {
 		return nil, err
 	}
@@ -1413,7 +1416,7 @@ func (tc *perItOrDescribeTestContext) getARMNetworkClientFactoryUnlocked(ctx con
 		return nil, err
 	}
 
-	clientFactory, err := armnetwork.NewClientFactory(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
+	clientFactory, err := armnetwork.NewClientFactory(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return nil, err
 	}
@@ -1461,7 +1464,7 @@ func (tc *perItOrDescribeTestContext) getARMResourcesClientFactoryUnlocked(ctx c
 	if err != nil {
 		return nil, err
 	}
-	clientFactory, err := armresources.NewClientFactory(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
+	clientFactory, err := armresources.NewClientFactory(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return nil, err
 	}
@@ -1483,7 +1486,7 @@ func (tc *perItOrDescribeTestContext) getARMComputeClientFactoryUnlocked(ctx con
 	if err != nil {
 		return nil, err
 	}
-	clientFactory, err := armcompute.NewClientFactory(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
+	clientFactory, err := armcompute.NewClientFactory(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return nil, err
 	}
@@ -1594,8 +1597,13 @@ func (tc *perItOrDescribeTestContext) AzureCredential() (azcore.TokenCredential,
 }
 
 // ARMClientOptions returns the ARM client options used for e2e ARM clients, including the retry policy for transient subscription throttling.
+// A test may install an explicit transport on the context to run against an in-memory ARM endpoint; it never inherits the development proxy settings.
 func (tc *perItOrDescribeTestContext) ARMClientOptions() *azcorearm.ClientOptions {
-	return tc.perBinaryInvocationTestContext.getClientFactoryOptions()
+	options := tc.perBinaryInvocationTestContext.getClientFactoryOptions()
+	if tc.armTestTransport != nil {
+		options.Transport = tc.armTestTransport
+	}
+	return options
 }
 
 func (tc *perItOrDescribeTestContext) TenantID() string {
@@ -1830,7 +1838,7 @@ func (tc *perItOrDescribeTestContext) harvestDeploymentOperations(ctx context.Co
 		subscriptionID,
 		operationsClient,
 		creds,
-		tc.perBinaryInvocationTestContext.getClientFactoryOptions(),
+		tc.ARMClientOptions(),
 	)
 	for _, info := range deployments {
 		resourceGroupName, deploymentName := info.resourceGroupName, info.deploymentName

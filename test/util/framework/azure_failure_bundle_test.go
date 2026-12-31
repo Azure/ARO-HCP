@@ -972,12 +972,12 @@ func TestAzureFailureBundleHookDetachesCancellation(t *testing.T) {
 		LogDirPath:     t.TempDir(),
 		subscriptionID: fakeSubscriptionID,
 		perBinaryInvocationTestContext: &perBinaryInvocationTestContext{
-			azureCredentials:         &azfake.TokenCredential{},
-			resourceManagerEndpoint:  server.URL,
-			isDevelopmentEnvironment: true,
-			defaultTransport:         server.Client().Transport.(*http.Transport),
+			azureCredentials:        &azfake.TokenCredential{},
+			resourceManagerEndpoint: server.URL,
 		},
+		armTestTransport: &fakeTransport{do: server.Client().Transport.RoundTrip},
 	}
+
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Minute))
 	defer cancel()
 	require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)

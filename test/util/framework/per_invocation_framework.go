@@ -196,12 +196,12 @@ func (tc *perBinaryInvocationTestContext) getAzureCredentials() (azcore.TokenCre
 }
 
 func (tc *perBinaryInvocationTestContext) getClientFactoryOptions() *azcorearm.ClientOptions {
+	// ARM provider calls hit real Azure endpoints and must not inherit the development
+	// proxy transport or its certificate verification setting. Tests inject a transport explicitly.
 	return clientFactoryOptions(tc.resourceManagerEndpoint)
 }
 
 func clientFactoryOptions(resourceManagerEndpoint string) *azcorearm.ClientOptions {
-	// ARM provider calls hit real Azure endpoints and must not inherit the development
-	// proxy transport or its certificate verification setting.
 	clientOpts := azsdk.NewClientOptions(azsdk.ComponentE2E)
 	clientOpts.Retry = azureRetryOptions
 	clientOpts.PerRetryPolicies = []policy.Policy{&requestAttemptTrackerPolicy{}}

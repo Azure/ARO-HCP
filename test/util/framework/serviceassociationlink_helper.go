@@ -61,7 +61,7 @@ func (tc *perItOrDescribeTestContext) newFPAResourcesClient(
 	creds FPACredentials,
 ) (*armresources.Client, error) {
 	certReader := certificate.NewAzureIdentityFileReader(creds.CertPath)
-	clientOptions := tc.perBinaryInvocationTestContext.getClientFactoryOptions()
+	clientOptions := tc.ARMClientOptions()
 
 	credentialRetriever, err := fpa.NewFirstPartyApplicationTokenCredentialRetriever(
 		creds.ClientID,
