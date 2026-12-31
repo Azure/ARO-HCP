@@ -17,7 +17,6 @@ env:
   GOTOOLCHAIN: local
   # Keep Go build scratch inside the workspace mount: the runner's /tmp is a
   # small tmpfs and the default ~/.cache/go-build fills the overlay disk.
-  TMPDIR: ${{ github.workspace }}/.scratch/tmp
   GOCACHE: ${{ github.workspace }}/.scratch/go-build
   GOTMPDIR: ${{ github.workspace }}/.scratch/tmp
 
