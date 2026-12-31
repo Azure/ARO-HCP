@@ -417,12 +417,14 @@ safe-outputs:
               exit 1
             fi
             if [[ -n "$base" ]]; then
-              forbidden=$(grep -Ev '^( create mode 100644 (vendor/|image-sync/oc-mirror/acrauth/vendor/)| rewrite (vendor/|image-sync/oc-mirror/acrauth/vendor/))' <<< "$summary")
-              case $? in
-                0) echo "Rebuild may only create or rewrite files inside the vendor trees" >&2; exit 1 ;;
-                1) ;;
-                *) echo "Could not check the staged diff summary" >&2; exit 1 ;;
-              esac
+              while IFS= read -r line; do
+                [[ -z "$line" ]] && continue
+                case "$line" in
+                  " create mode 100644 vendor/"*|" create mode 100644 image-sync/oc-mirror/acrauth/vendor/"*) ;;
+                  " rewrite vendor/"*|" rewrite image-sync/oc-mirror/acrauth/vendor/"*) ;;
+                  *) echo "Rebuild may only create or rewrite files inside the vendor trees" >&2; exit 1 ;;
+                esac
+              done <<< "$summary"
             elif [[ -n "$summary" ]]; then
               echo "Repair cannot create, delete, rename, or change modes of files" >&2
               exit 1
