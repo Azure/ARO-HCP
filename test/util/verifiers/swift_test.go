@@ -82,6 +82,16 @@ func TestCheckSwiftRouterRows(t *testing.T) {
 			r[0].AtIngested = now
 			return r
 		}, want: "matching summary"},
+		{name: "future emission and ingestion", edit: func(r []swiftRouterRow, _ *swiftSummary) []swiftRouterRow {
+			r[0].At = now.Add(20 * time.Second)
+			r[0].AtIngested = now.Add(30 * time.Second)
+			return r
+		}, want: "matching summary"},
+		{name: "stale emission but fresh ingestion is fresh", edit: func(r []swiftRouterRow, _ *swiftSummary) []swiftRouterRow {
+			r[0].At = now.Add(-20 * time.Minute)
+			r[0].AtIngested = now
+			return r
+		}},
 		{name: "malformed summary", edit: func(r []swiftRouterRow, _ *swiftSummary) []swiftRouterRow { r[0].Summary = "{"; return r }, want: "decode summary"},
 		{name: "failed outcome", edit: func(r []swiftRouterRow, s *swiftSummary) []swiftRouterRow { s.Outcome = "failed"; return r }, want: "healthy complete coverage"},
 		{name: "partial", edit: func(r []swiftRouterRow, s *swiftSummary) []swiftRouterRow { s.Partial = true; return r }, want: "healthy complete coverage"},
@@ -187,7 +197,9 @@ func TestSwiftRouterQuery(t *testing.T) {
 		`distinct environment, region, cluster, namespace`,
 		`where timestamp >= start and objectKind in ("Pod", "Deployment")`,
 		`where timestamp >= start and container_name == "swift-recorder"`,
-		"SummaryUID", `AtIngested`, `ingestion_time()`, "| take 101",
+		"SummaryUID", `AtIngested`, `extend namespace`, `AtIngested = ingestion_time()`, "| take 101",
+		`summarize arg_max(timestamp, *) by environment, region, cluster, namespace, UID`,
+		`At = timestamp, AtIngested`,
 	} {
 		if !strings.Contains(query, expected) {
 			t.Errorf("query missing %q", expected)
@@ -262,7 +274,8 @@ func TestSwiftRouterPollQuery(t *testing.T) {
 		`container_name == "swift-recorder"`,
 		`log.controller_name == "swift-router-check"`,
 		`tostring(log.pod_namespace) == ns`,
-		`ingestion_time()`,
+		`AtIngested = ingestion_time()`,
+		`At = timestamp, AtIngested`,
 		`| take 101`,
 	} {
 		if !strings.Contains(query, expected) {

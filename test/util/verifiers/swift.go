@@ -152,11 +152,11 @@ let deployments = inventory
 let summaries = containerLogs
 | where timestamp >= start and container_name == "swift-recorder"
 | where log.controller_name == "swift-router-check" and log.field == "summary"
-| extend namespace = tostring(log.pod_namespace), UID = tostring(log.pod_uid)
+| extend namespace = tostring(log.pod_namespace), UID = tostring(log.pod_uid), AtIngested = ingestion_time()
 | lookup kind=inner hcp on environment, region, cluster, namespace
 | summarize arg_max(timestamp, *) by environment, region, cluster, namespace, UID
 | project environment, region, cluster, namespace, UID, SummaryUID = tostring(log.pod_uid),
-    SummaryNode = tostring(log.node_name), Pass = tostring(log.pass_id), At = timestamp, AtIngested = ingestion_time(), Summary = tostring(log.record);
+    SummaryNode = tostring(log.node_name), Pass = tostring(log.pass_id), At = timestamp, AtIngested, Summary = tostring(log.record);
 hcp
 | join kind=leftouter deployments on environment, region, cluster, namespace
 | join kind=leftouter counts on environment, region, cluster, namespace
@@ -228,10 +228,10 @@ let summaries = containerLogs
 | where container_name == "swift-recorder"
 | where log.controller_name == "swift-router-check" and log.field == "summary"
 | where tostring(log.pod_namespace) == ns
-| extend UID = tostring(log.pod_uid)
+| extend UID = tostring(log.pod_uid), AtIngested = ingestion_time()
 | summarize arg_max(timestamp, *) by UID
 | project UID, SummaryUID = tostring(log.pod_uid),
-    SummaryNode = tostring(log.node_name), Pass = tostring(log.pass_id), At = timestamp, AtIngested = ingestion_time(), Summary = tostring(log.record);
+    SummaryNode = tostring(log.node_name), Pass = tostring(log.pass_id), At = timestamp, AtIngested, Summary = tostring(log.record);
 pods
 | join kind=leftouter summaries on UID
 | extend Scope = scope, Desired = coalesce(desired, tolong(0)), Current = coalesce(current, tolong(0))
@@ -291,7 +291,7 @@ func checkSwiftRouterRows(rows []swiftRouterRow, start, now time.Time, workers i
 		if row.AtIngested.IsZero() {
 			return fmt.Errorf("%s router=%s node=%s: expected ingestion time for summary pass=%s", row.Scope, row.UID, row.Node, row.Pass)
 		}
-		if row.SummaryUID != row.UID || row.Node == "" || row.SummaryNode != row.Node || row.Pass == "" || row.At.Before(start) || row.At.After(row.AtIngested) || row.AtIngested.After(now.Add(time.Minute)) || row.AtIngested.Before(now.Add(-8*time.Minute)) {
+		if row.SummaryUID != row.UID || row.Node == "" || row.SummaryNode != row.Node || row.Pass == "" || row.At.Before(start) || row.At.After(now) || row.At.After(row.AtIngested) || row.AtIngested.After(now.Add(time.Minute)) || row.AtIngested.Before(now.Add(-8*time.Minute)) {
 			return fmt.Errorf("%s router=%s node=%s: expected matching summary after test start and ingested within 8m; summaryUID=%s node=%s pass=%s at=%s ingestedAt=%s", row.Scope, row.UID, row.Node, row.SummaryUID, row.SummaryNode, row.Pass, row.At.Format(time.RFC3339), row.AtIngested.Format(time.RFC3339))
 		}
 		var s swiftSummary
