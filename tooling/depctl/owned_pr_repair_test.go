@@ -154,6 +154,56 @@ if [ "${1:-}" = maintenance ] && [ "${2:-}" = check-repair ]; then
     printf '{"verify_vendor":true}\n'
     exit 0
 fi
+if [ "${1:-}" = maintenance ] && { [ "${2:-}" = verify-owned ] || [ "${2:-}" = verify-staged ]; }; then
+    sub="${2:-}"
+    head=""
+    base=""
+    prev=""
+    for arg in "$@"; do
+        if [ "$prev" = --head ]; then head="$arg"; fi
+        if [ "$prev" = --base ]; then base="$arg"; fi
+        prev="$arg"
+    done
+    sha=$(git --git-dir="$TEST_REMOTE" rev-parse refs/heads/bot/typespec)
+    if [ "$head" != "$sha" ]; then
+        printf 'pull request 42 head is %s, want %s\n' "$sha" "$head" >&2
+        exit 1
+    fi
+    held=false
+    if [ "${TEST_HELD_PR:-}" = true ]; then held=true; fi
+    if [ "$sub" = verify-staged ] && [ "$held" = true ] && [ -n "$base" ]; then
+        printf 'pull request is held; a base rebuild would discard hold provenance\n' >&2
+        exit 1
+    fi
+    printf '{"number":42,"head":"%s","headRef":"bot/typespec","held":%s}\n' "$sha" "$held"
+    exit 0
+fi
+if [ "${1:-}" = maintenance ] && [ "${2:-}" = publish-repair ]; then
+    branch=""
+    head=""
+    remote=""
+    prev=""
+    for arg in "$@"; do
+        if [ "$prev" = --branch ]; then branch="$arg"; fi
+        if [ "$prev" = --head ]; then head="$arg"; fi
+        if [ "$prev" = --remote ]; then remote="$arg"; fi
+        prev="$arg"
+    done
+    git config user.name "aro-hcp-robot[bot]"
+    git config user.email "aro-hcp-robot[bot]@users.noreply.github.com"
+    validated_tree=$(git write-tree)
+    git reset -q
+    git add -A -- ':(exclude)vendor' ':(exclude)image-sync/oc-mirror/acrauth/vendor'
+    git diff --cached --quiet || git commit -m "fix(deps): repair agentic dependency PR"
+    git add -A
+    git diff --cached --quiet || git commit -m "chore(deps): regenerate vendor trees"
+    if [ "$(git rev-parse HEAD^{tree})" != "$validated_tree" ]; then
+        printf 'committed tree differs from the validated patch\n' >&2
+        exit 1
+    fi
+    git push --force-with-lease="refs/heads/$branch:$head" "$remote" "HEAD:refs/heads/$branch"
+    exit 0
+fi
 exit 1
 `
 

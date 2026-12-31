@@ -356,15 +356,8 @@ safe-outputs:
             n=$(jq -r '.number' <<< "$repair")
             sha=$(jq -r '.head' <<< "$repair")
             base=$(jq -r '.base' <<< "$repair")
-            pr=$(gh api "repos/$REPO/pulls/$n")
-            jq -e --arg sha "$sha" --arg repo "$REPO" '
-              .state == "open" and .user.login == "aro-hcp-robot[bot]" and
-              .head.repo.full_name == $repo and .base.ref == "main" and
-              (.title | startswith("fix(deps): ")) and
-              any(.labels[]; .name == "agentic-dependabot") and
-              .head.sha == $sha
-            ' <<< "$pr" >/dev/null || { echo "PR $n is not an owned PR at the expected head" >&2; exit 1; }
-            head=$(jq -r '.head.ref' <<< "$pr")
+            # The trusted binary confirms the PR is an owned robot PR at the expected head.
+            head=$("$RUNNER_TEMP/depctl" maintenance verify-owned --repository "$REPO" --number "$n" --head "$sha" | jq -r '.headRef')
             git check-ref-format "refs/heads/$head"
             git fetch --no-tags origin "refs/heads/$head"
             [[ "$(git rev-parse FETCH_HEAD)" == "$sha" ]] || {
@@ -390,19 +383,9 @@ safe-outputs:
             if [[ "$verify_vendor" == true ]]; then
               make verify-vendor
             fi
-            fresh=$(gh api "repos/$REPO/pulls/$n")
-            jq -e --arg sha "$sha" --arg repo "$REPO" '
-              .state == "open" and .user.login == "aro-hcp-robot[bot]" and
-              .head.repo.full_name == $repo and .base.ref == "main" and
-              (.title | startswith("fix(deps): ")) and
-              any(.labels[]; .name == "agentic-dependabot") and
-              .head.sha == $sha
-            ' <<< "$fresh" >/dev/null || { echo "PR $n changed before repair could be pushed" >&2; exit 1; }
-            if jq -e 'any(.labels[]; .name == "do-not-merge/hold")' <<< "$fresh" >/dev/null; then
-              if [[ -n "$base" ]]; then
-                echo "PR $n is held; a base rebuild would discard hold provenance" >&2
-                exit 1
-              fi
+            # The trusted binary rechecks identity, head, and hold policy immediately before the write.
+            staged=$("$RUNNER_TEMP/depctl" maintenance verify-staged --repository "$REPO" --number "$n" --head "$sha" --base "$base")
+            if [[ "$(jq -r '.held' <<< "$staged")" == true ]]; then
               "$RUNNER_TEMP/depctl" maintenance assess --repository "$REPO" --number "$n" --head "$sha" --kind dependency |
                 jq -e '.can_repair_held_dependency == true' >/dev/null || {
                 echo "PR $n hold does not authorize an exact-head repair" >&2
@@ -413,25 +396,9 @@ safe-outputs:
               echo "Staged repair for verified PR $n"
               exit 0
             fi
-            git config user.name "aro-hcp-robot[bot]"
-            git config user.email "aro-hcp-robot[bot]@users.noreply.github.com"
-            # Commit exactly the validated index: the final tree must match the validated tree.
-            validated_tree=$(git write-tree)
-            git reset -q
-            git add -A -- ':(exclude)vendor' ':(exclude)image-sync/oc-mirror/acrauth/vendor'
-            if ! git diff --cached --quiet; then
-              git commit -m "fix(deps): repair agentic dependency PR"
-            fi
-            git add -A
-            if ! git diff --cached --quiet; then
-              git commit -m "chore(deps): regenerate vendor trees"
-            fi
-            [[ "$(git rev-parse HEAD^{tree})" == "$validated_tree" ]] || {
-              echo "Committed tree differs from the validated patch" >&2
-              exit 1
-            }
             gh auth setup-git
-            git push --force-with-lease="refs/heads/$head:$sha" origin "HEAD:refs/heads/$head"
+            # The trusted binary commits the validated index and pushes it with a lease on the expected head.
+            "$RUNNER_TEMP/depctl" maintenance publish-repair --working-dir "$PWD" --branch "$head" --head "$sha" --remote origin
             "$RUNNER_TEMP/depctl" maintenance verify-push --repository "$REPO" --number "$n" --head "$(git rev-parse HEAD)"
     reconcile-owned-pr:
       description: Update the base or post an evidenced Prow command on owned agentic Dependabot PRs (max 20 unique PRs per run)
