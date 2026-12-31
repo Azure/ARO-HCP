@@ -109,7 +109,7 @@ var _ = Describe("Engineering", func() {
 			Expect(err).NotTo(HaveOccurred(), "failed to get test Azure credential for Kusto")
 			resourceID := fmt.Sprintf("/subscriptions/%s/resourceGroups/%s/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/%s",
 				subscriptionID, *resourceGroup.Name, engineeringClusterName)
-			err = verifiers.VerifySwiftRouterChecks(ctx, credential, resourceID, startTime, int(nodePoolParams.Replicas), 15*time.Minute)
+			err = verifiers.VerifySwiftRouterChecks(ctx, credential, resourceID, startTime, int(nodePoolParams.Replicas), 20*time.Minute)
 			Expect(err).NotTo(HaveOccurred(), "expected complete healthy SWIFT router, ignition, KAS, DNS and worker checks for %s", resourceID)
 		})
 })
