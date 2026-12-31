@@ -497,7 +497,15 @@ safe-outputs:
             }
             gh auth setup-git
             git push --force-with-lease="refs/heads/$head:$sha" origin "HEAD:refs/heads/$head"
-            git rev-parse HEAD | grep -Fx "$(gh api "repos/$REPO/pulls/$n" --jq '.head.sha')"
+            for _ in 1 2 3; do
+              remote_head=$(gh api "repos/$REPO/pulls/$n" --jq '.head.sha')
+              [[ "$remote_head" == "$(git rev-parse HEAD)" ]] && break
+              sleep 5
+            done
+            [[ "$remote_head" == "$(git rev-parse HEAD)" ]] || {
+              echo "Pushed head not yet visible on PR $n" >&2
+              exit 1
+            }
     reconcile-owned-pr:
       description: Update the base or post an evidenced Prow command on owned agentic Dependabot PRs (max 20 unique PRs per run)
       max: 20                               # gh-aw defaults custom jobs to 1 and silently drops extras
