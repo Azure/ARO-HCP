@@ -34,10 +34,11 @@ import (
 	"github.com/google/go-github/v69/github"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/forge"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/policy"
 )
 
 // holdLabel is the label whose transitions block merging.
-const holdLabel = "do-not-merge/hold"
+const holdLabel = policy.MaintenanceHoldLabel
 
 // Reader reads evidence through the GitHub REST API.
 type Reader struct {

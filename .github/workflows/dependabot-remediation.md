@@ -356,15 +356,8 @@ safe-outputs:
             n=$(jq -r '.number' <<< "$repair")
             sha=$(jq -r '.head' <<< "$repair")
             base=$(jq -r '.base' <<< "$repair")
-            pr=$(gh api "repos/$REPO/pulls/$n")
-            jq -e --arg sha "$sha" --arg repo "$REPO" '
-              .state == "open" and .user.login == "aro-hcp-robot[bot]" and
-              .head.repo.full_name == $repo and .base.ref == "main" and
-              (.title | startswith("fix(deps): ")) and
-              any(.labels[]; .name == "agentic-dependabot") and
-              .head.sha == $sha
-            ' <<< "$pr" >/dev/null || { echo "PR $n is not an owned PR at the expected head" >&2; exit 1; }
-            head=$(jq -r '.head.ref' <<< "$pr")
+            # The trusted binary confirms the PR is an owned robot PR at the expected head.
+            head=$("$RUNNER_TEMP/depctl" maintenance verify-owned --repository "$REPO" --number "$n" --head "$sha" | jq -r '.headRef')
             git check-ref-format "refs/heads/$head"
             git fetch --no-tags origin "refs/heads/$head"
             [[ "$(git rev-parse FETCH_HEAD)" == "$sha" ]] || {
@@ -383,26 +376,16 @@ safe-outputs:
             fi
             git apply --check --index "$patch"
             git apply --index "$patch"
-            check=$("$RUNNER_TEMP/depctl" maintenance check-repair --working-dir "$PWD" $([[ -n "$base" ]] && echo --rebuild))
+            check=$("$RUNNER_TEMP/depctl" maintenance check-repair --working-dir "$PWD" --vendor-prefix vendor/ --vendor-prefix image-sync/oc-mirror/acrauth/vendor/ $([[ -n "$base" ]] && echo --rebuild))
             verify_vendor=$(jq -r '.verify_vendor' <<< "$check")
             git diff --cached --check
             # Compare vendor content against module-derived output, not agent claims.
             if [[ "$verify_vendor" == true ]]; then
               make verify-vendor
             fi
-            fresh=$(gh api "repos/$REPO/pulls/$n")
-            jq -e --arg sha "$sha" --arg repo "$REPO" '
-              .state == "open" and .user.login == "aro-hcp-robot[bot]" and
-              .head.repo.full_name == $repo and .base.ref == "main" and
-              (.title | startswith("fix(deps): ")) and
-              any(.labels[]; .name == "agentic-dependabot") and
-              .head.sha == $sha
-            ' <<< "$fresh" >/dev/null || { echo "PR $n changed before repair could be pushed" >&2; exit 1; }
-            if jq -e 'any(.labels[]; .name == "do-not-merge/hold")' <<< "$fresh" >/dev/null; then
-              if [[ -n "$base" ]]; then
-                echo "PR $n is held; a base rebuild would discard hold provenance" >&2
-                exit 1
-              fi
+            # The trusted binary rechecks identity, head, and hold policy immediately before the write.
+            staged=$("$RUNNER_TEMP/depctl" maintenance verify-staged --repository "$REPO" --number "$n" --head "$sha" --base "$base")
+            if [[ "$(jq -r '.held' <<< "$staged")" == true ]]; then
               "$RUNNER_TEMP/depctl" maintenance assess --repository "$REPO" --number "$n" --head "$sha" --kind dependency |
                 jq -e '.can_repair_held_dependency == true' >/dev/null || {
                 echo "PR $n hold does not authorize an exact-head repair" >&2
@@ -413,25 +396,9 @@ safe-outputs:
               echo "Staged repair for verified PR $n"
               exit 0
             fi
-            git config user.name "aro-hcp-robot[bot]"
-            git config user.email "aro-hcp-robot[bot]@users.noreply.github.com"
-            # Commit exactly the validated index: the final tree must match the validated tree.
-            validated_tree=$(git write-tree)
-            git reset -q
-            git add -A -- ':(exclude)vendor' ':(exclude)image-sync/oc-mirror/acrauth/vendor'
-            if ! git diff --cached --quiet; then
-              git commit -m "fix(deps): repair agentic dependency PR"
-            fi
-            git add -A
-            if ! git diff --cached --quiet; then
-              git commit -m "chore(deps): regenerate vendor trees"
-            fi
-            [[ "$(git rev-parse HEAD^{tree})" == "$validated_tree" ]] || {
-              echo "Committed tree differs from the validated patch" >&2
-              exit 1
-            }
             gh auth setup-git
-            git push --force-with-lease="refs/heads/$head:$sha" origin "HEAD:refs/heads/$head"
+            # The trusted binary commits the validated index and pushes it with a lease on the expected head.
+            "$RUNNER_TEMP/depctl" maintenance publish-repair --working-dir "$PWD" --branch "$head" --head "$sha" --remote origin
             "$RUNNER_TEMP/depctl" maintenance verify-push --repository "$REPO" --number "$n" --head "$(git rev-parse HEAD)"
     reconcile-owned-pr:
       description: Update the base or post an evidenced Prow command on owned agentic Dependabot PRs (max 20 unique PRs per run)
@@ -490,103 +457,13 @@ safe-outputs:
             REPO: ${{ github.repository }}
           run: |
             set -euo pipefail
-            jq -e '
-              . as $output |
-              [$output.items[] | select(.type == "reconcile_owned_pr") | .pull_request_number] as $numbers |
-              all($numbers[]; type == "string" and test("^[1-9][0-9]*$")) and
-              all($numbers[];
-                . as $n |
-                [$output.items[] | select(.type == "repair_owned_pr" and .pull_request_number == $n)] | length == 0
-              )
-            ' "$GH_AW_AGENT_OUTPUT" >/dev/null || {
-              echo "Reconciliation requires valid PR numbers and no conflicting repair" >&2
+            summary=$("$RUNNER_TEMP/depctl" maintenance reconcile-owned --repository "$REPO" --agent-output "$GH_AW_AGENT_OUTPUT")
+            echo "Reconcile summary: $summary"
+            if ! failed=$(jq -er '.failed | select(type == "number")' <<<"$summary"); then
+              echo "Reconcile summary is not readable" >&2
               exit 1
-            }
-            items_file="$RUNNER_TEMP/reconcile-owned-pr-items.jsonl"
-            jq -c '[.items[] | select(.type == "reconcile_owned_pr")] | unique_by(.pull_request_number)[]' "$GH_AW_AGENT_OUTPUT" > "$items_file"
-            applied=0
-            skipped=0
-            failed=0
-            while IFS= read -r item || [[ -n "${item:-}" ]]; do
-              [[ -z "${item:-}" ]] && continue
-              n=$(jq -er '.pull_request_number | select(type == "string" and test("^[1-9][0-9]*$"))' <<< "$item") || {
-                echo "::warning::Skipping reconcile item with invalid pull_request_number"
-                failed=$((failed+1))
-                continue
-              }
-              sha=$(jq -er '.expected_head_sha | select(type == "string" and test("^[0-9a-fA-F]{40}$"))' <<< "$item") || {
-                echo "::warning::PR $n skipped: invalid expected_head_sha"
-                failed=$((failed+1))
-                continue
-              }
-              action=$(jq -er '.action | select(. == "update-branch" or . == "retest" or . == "close")' <<< "$item") || {
-                echo "::warning::PR $n skipped: invalid action"
-                failed=$((failed+1))
-                continue
-              }
-              if ! pr=$(gh api "repos/$REPO/pulls/$n"); then
-                echo "::warning::PR $n skipped: failed to fetch"
-                failed=$((failed+1))
-                continue
-              fi
-              state=$(jq -r '.state' <<< "$pr")
-              if [[ "$state" != open ]]; then
-                echo "PR $n is already $state; skipping"
-                skipped=$((skipped+1))
-                continue
-              fi
-              if ! jq -e --arg sha "$sha" --arg repo "$REPO" '
-                .user.login == "aro-hcp-robot[bot]" and
-                .head.repo.full_name == $repo and .base.ref == "main" and
-                (.title | startswith("fix(deps): ")) and
-                any(.labels[]; .name == "agentic-dependabot") and
-                .head.sha == $sha
-              ' <<< "$pr" >/dev/null; then
-                echo "::warning::PR $n is not an owned PR at the expected head; skipping"
-                failed=$((failed+1))
-                continue
-              fi
-              evidence=""
-              if [[ "$action" != update-branch ]]; then
-                evidence=$(jq -er '.body | select(type == "string" and length > 0 and length <= 4096 and (contains("\r") | not) and (contains("\u0000") | not) and (test("(?m)^[[:space:]]*/") | not))' <<< "$item") || {
-                  echo "::warning::PR $n skipped: invalid evidence body"
-                  failed=$((failed+1))
-                  continue
-                }
-              fi
-              if [[ "$action" == retest ]]; then
-                if ! "$RUNNER_TEMP/depctl" dependabot retest --repository "$REPO" --pull-request "$n" --head "$sha" --evidence "$evidence"; then
-                  echo "::warning::PR $n skipped: retest guard refused"
-                  failed=$((failed+1))
-                  continue
-                fi
-              fi
-              if [[ "${GH_AW_SAFE_OUTPUTS_STAGED:-false}" == true ]]; then
-                echo "Staged $action for verified PR $n"
-                applied=$((applied+1))
-                continue
-              fi
-              if [[ "$action" == update-branch ]]; then
-                if gh api -X PUT "repos/$REPO/pulls/$n/update-branch" -f expected_head_sha="$sha" --silent; then
-                  echo "Updated branch for PR $n"
-                  applied=$((applied+1))
-                else
-                  echo "::warning::PR $n update-branch failed; continuing"
-                  failed=$((failed+1))
-                fi
-                continue
-              fi
-              if [[ "$action" == retest ]]; then command=/retest-required; else command=/close; fi
-              if gh api -X POST "repos/$REPO/issues/$n/comments" -f body="$(printf '%s\n\n%s' "$evidence" "$command")" --silent; then
-                echo "Posted $command on PR $n"
-                applied=$((applied+1))
-              else
-                echo "::warning::PR $n $action comment failed; continuing"
-                failed=$((failed+1))
-              fi
-            done < "$items_file"
-            echo "Reconcile summary: applied=$applied skipped=$skipped failed=$failed"
-            if (( failed > 0 )); then
+            fi
+            if [ "$failed" -gt 0 ]; then
               exit 1
             fi
 

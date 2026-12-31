@@ -51,6 +51,25 @@ func testPull() *gh.PullRequest {
 	return &gh.PullRequest{Number: gh.Ptr(7), User: &gh.User{Login: gh.Ptr("robot")}, State: gh.Ptr("open"), Draft: gh.Ptr(true), Merged: gh.Ptr(false), Title: gh.Ptr("title"), Body: gh.Ptr("body\n<!-- owned -->"), Labels: []*gh.Label{{Name: gh.Ptr("area/tooling")}}, Head: &gh.PullRequestBranch{Ref: gh.Ptr("update"), SHA: gh.Ptr(testHead), Repo: &gh.Repository{FullName: gh.Ptr("owner/repo")}}, Base: &gh.PullRequestBranch{Ref: gh.Ptr("main"), SHA: gh.Ptr(testBase), Repo: &gh.Repository{FullName: gh.Ptr("owner/repo")}}}
 }
 
+// testWriterClient returns a client whose writer and reader share one API
+// endpoint, for exercising trusted write paths in tests.
+func testWriterClient(t *testing.T, handler http.HandlerFunc) *Client {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	api := gh.NewClient(server.Client())
+	api.BaseURL, _ = url.Parse(server.URL + "/")
+	client, err := NewClient("owner/repo", api)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err = client.WithWriter(api)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
 // TestListedPull omits detail-only merge state from a complete list record.
 func testListedPull(p *gh.PullRequest) *gh.PullRequest {
 	clone := *p

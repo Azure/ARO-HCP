@@ -7,6 +7,9 @@ import (
 	"testing"
 )
 
+// repairTestVendorPrefixes lists the two generated trees this repository vendors into.
+var repairTestVendorPrefixes = []string{"vendor/", "image-sync/oc-mirror/acrauth/vendor/"}
+
 // TestCheckRepairStaged covers the staged-index gates for head repairs and base rebuilds.
 func TestCheckRepairStaged(t *testing.T) {
 	tests := []struct {
@@ -140,7 +143,7 @@ func TestCheckRepairStaged(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			err := CheckRepairStaged(test.summary, test.changed, test.rebuild)
+			err := CheckRepairStaged(test.summary, test.changed, test.rebuild, repairTestVendorPrefixes)
 			if test.wantErr == "" {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
@@ -175,7 +178,7 @@ func TestRepairNeedsVendorVerify(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := RepairNeedsVendorVerify(test.changed); got != test.want {
+			if got := RepairNeedsVendorVerify(test.changed, repairTestVendorPrefixes); got != test.want {
 				t.Fatalf("RepairNeedsVendorVerify(%v) = %v, want %v", test.changed, got, test.want)
 			}
 		})
