@@ -15,6 +15,10 @@ timeout-minutes: 120
 
 env:
   GOTOOLCHAIN: local
+  # Keep Go build scratch inside the workspace mount: the runner's /tmp is a
+  # small tmpfs and the default ~/.cache/go-build fills the overlay disk.
+  GOCACHE: ${{ github.workspace }}/.scratch/go-build
+  GOTMPDIR: ${{ github.workspace }}/.scratch/tmp
 
 concurrency:
   group: agentic-tool-version-updates
@@ -33,6 +37,10 @@ steps:
     uses: actions/checkout@v7.0.1
     with:
       persist-credentials: false
+  - name: Create workspace build scratch
+    run: |
+      mkdir -p .scratch/tmp .scratch/go-build
+      printf '%s\n' .scratch/ >> "$(git rev-parse --git-path info/exclude)"
   - name: Set up Go from go.work
     uses: actions/setup-go@v7.1.0
     with:
@@ -271,7 +279,13 @@ unverified bump or suppress a genuine infrastructure/authentication error.
   in the background, poll it with `sleep`, and let it run for its natural duration
   (allow at least 20 minutes total for `make verify`). Read the captured log
   before reporting a result: a non-zero exit is that gate's real error, and you
-  must quote its final lines instead of inferring memory pressure. Full-workspace
+  must quote its final lines instead of inferring memory pressure. Build scratch
+  lives under `.scratch/` in the workspace: the workflow environment points Go's
+  `GOCACHE` and `GOTMPDIR` there, and the directories are created right after
+  checkout. The sandbox does not inherit `TMPDIR`, so export
+  `TMPDIR="$PWD/.scratch/tmp"` in the shell that runs each gate, for tools that
+  use it instead of Go's settings. Run `go clean -cache` between families to
+  stop one family's build output from consuming the next family's disk. Full-workspace
   `make lint` runs locally only when the diff changes Go source, generated code,
   workflows or other non-Bingo files. The sandbox cannot complete it for
   Bingo-only diffs, so those candidates rely on `ci/prow/lint` and must say so in
