@@ -45,16 +45,53 @@ func TestCheckSwiftRouterRows(t *testing.T) {
 		{name: "missing summary", edit: func(r []swiftRouterRow, _ *swiftSummary) []swiftRouterRow { r[0].Pass = ""; return r }, want: "matching summary"},
 		{name: "stale summary", edit: func(r []swiftRouterRow, _ *swiftSummary) []swiftRouterRow {
 			r[0].At = now.Add(-9 * time.Minute)
+			r[0].AtIngested = now.Add(-9 * time.Minute)
 			return r
 		}, want: "within 8m"},
+		{name: "late-ingested summary", edit: func(r []swiftRouterRow, _ *swiftSummary) []swiftRouterRow {
+			r[0].At = now.Add(-20 * time.Minute)
+			r[0].AtIngested = now
+			return r
+		}},
 		{name: "before test start", edit: func(r []swiftRouterRow, _ *swiftSummary) []swiftRouterRow {
 			r[0].At = start.Add(-time.Second)
+			r[0].AtIngested = now
 			return r
 		}, want: "after test start"},
-		{name: "future summary", edit: func(r []swiftRouterRow, _ *swiftSummary) []swiftRouterRow {
-			r[0].At = now.Add(time.Second)
+		{name: "missing ingestion time", edit: func(r []swiftRouterRow, _ *swiftSummary) []swiftRouterRow {
+			r[0].AtIngested = time.Time{}
+			return r
+		}, want: "ingestion time"},
+		{name: "ingestion older than freshness window", edit: func(r []swiftRouterRow, _ *swiftSummary) []swiftRouterRow {
+			r[0].At = now.Add(-10 * time.Minute)
+			r[0].AtIngested = now.Add(-9 * time.Minute)
+			return r
+		}, want: "within 8m"},
+		{name: "emission after ingestion", edit: func(r []swiftRouterRow, _ *swiftSummary) []swiftRouterRow {
+			r[0].At = now
+			r[0].AtIngested = now.Add(-time.Minute)
 			return r
 		}, want: "matching summary"},
+		{name: "summary emitted minutes after test start is fresh when ingested promptly", edit: func(r []swiftRouterRow, _ *swiftSummary) []swiftRouterRow {
+			r[0].At = start.Add(time.Second)
+			r[0].AtIngested = now
+			return r
+		}},
+		{name: "future summary", edit: func(r []swiftRouterRow, _ *swiftSummary) []swiftRouterRow {
+			r[0].At = now.Add(time.Second)
+			r[0].AtIngested = now
+			return r
+		}, want: "matching summary"},
+		{name: "future emission and ingestion", edit: func(r []swiftRouterRow, _ *swiftSummary) []swiftRouterRow {
+			r[0].At = now.Add(20 * time.Second)
+			r[0].AtIngested = now.Add(30 * time.Second)
+			return r
+		}, want: "matching summary"},
+		{name: "stale emission but fresh ingestion is fresh", edit: func(r []swiftRouterRow, _ *swiftSummary) []swiftRouterRow {
+			r[0].At = now.Add(-20 * time.Minute)
+			r[0].AtIngested = now
+			return r
+		}},
 		{name: "malformed summary", edit: func(r []swiftRouterRow, _ *swiftSummary) []swiftRouterRow { r[0].Summary = "{"; return r }, want: "decode summary"},
 		{name: "failed outcome", edit: func(r []swiftRouterRow, s *swiftSummary) []swiftRouterRow { s.Outcome = "failed"; return r }, want: "healthy complete coverage"},
 		{name: "partial", edit: func(r []swiftRouterRow, s *swiftSummary) []swiftRouterRow { s.Partial = true; return r }, want: "healthy complete coverage"},
@@ -83,7 +120,7 @@ func TestCheckSwiftRouterRows(t *testing.T) {
 					"kas-service": 1, "kas-endpoint": 2, "worker-outbound": 2}}
 			var rows []swiftRouterRow
 			for _, uid := range []string{"router-a", "router-b", "router-c"} {
-				rows = append(rows, swiftRouterRow{Environment: "pers", Region: "westus3", Cluster: "mgmt-1", Namespace: "hcp", Scope: "pers/westus3/mgmt-1/hcp", Desired: 3, Current: 3, UID: uid, SummaryUID: uid, Node: uid + "-node", SummaryNode: uid + "-node", Pass: uid + "-pass", At: now.Add(-time.Minute)})
+				rows = append(rows, swiftRouterRow{Environment: "pers", Region: "westus3", Cluster: "mgmt-1", Namespace: "hcp", Scope: "pers/westus3/mgmt-1/hcp", Desired: 3, Current: 3, UID: uid, SummaryUID: uid, Node: uid + "-node", SummaryNode: uid + "-node", Pass: uid + "-pass", At: now.Add(-time.Minute), AtIngested: now})
 			}
 			if tt.edit != nil {
 				rows = tt.edit(rows, &s)
@@ -127,7 +164,7 @@ func TestCheckSwiftRouterRowsRecordedSummary(t *testing.T) {
 			Environment: "dev", Region: "westus3", Cluster: "pers-usw3stev-mgmt-1", Namespace: "ocm-arohcppers-2t9ld2sicdamq97in1jqjgiksi70grc4-a9v9q1b9t7s9x6w",
 			Scope:   "dev/westus3/pers-usw3stev-mgmt-1/ocm-arohcppers-2t9ld2sicdamq97in1jqjgiksi70grc4-a9v9q1b9t7s9x6w",
 			Desired: 3, Current: 3, UID: uid, SummaryUID: uid, Node: uid + "-node", SummaryNode: uid + "-node",
-			Pass: uid + "-pass", At: now.Add(-time.Minute), Summary: summary,
+			Pass: uid + "-pass", At: now.Add(-time.Minute), AtIngested: now, Summary: summary,
 		})
 	}
 	if err := checkSwiftRouterRows(rows, now.Add(-20*time.Minute), now, 2); err != nil {
@@ -160,11 +197,18 @@ func TestSwiftRouterQuery(t *testing.T) {
 		`distinct environment, region, cluster, namespace`,
 		`where timestamp >= start and objectKind in ("Pod", "Deployment")`,
 		`where timestamp >= start and container_name == "swift-recorder"`,
-		"SummaryUID", "| take 101",
+		"SummaryUID", `AtIngested`, `extend namespace`, `AtIngested = ingestion_time()`, "| take 101",
+		`summarize arg_max(timestamp, *) by environment, region, cluster, namespace, UID`,
+		`At = timestamp, AtIngested`,
 	} {
 		if !strings.Contains(query, expected) {
 			t.Errorf("query missing %q", expected)
 		}
+	}
+	if ingest := strings.Index(query, `AtIngested = ingestion_time()`); ingest == -1 {
+		t.Fatal("summaries query missing AtIngested capture")
+	} else if arg := strings.Index(query[ingest:], `summarize arg_max(timestamp, *)`); arg == -1 {
+		t.Fatal("summaries query must aggregate after capturing ingestion_time()")
 	}
 	if got := strings.Count(query, `lookup kind=inner hcp on environment, region, cluster, namespace`); got != 2 {
 		t.Errorf("inventory and summaries must broadcast the distinct HCP mapping with lookups, got %d lookups", got)
@@ -235,11 +279,18 @@ func TestSwiftRouterPollQuery(t *testing.T) {
 		`container_name == "swift-recorder"`,
 		`log.controller_name == "swift-router-check"`,
 		`tostring(log.pod_namespace) == ns`,
+		`AtIngested = ingestion_time()`,
+		`At = timestamp, AtIngested`,
 		`| take 101`,
 	} {
 		if !strings.Contains(query, expected) {
 			t.Errorf("poll query missing %q", expected)
 		}
+	}
+	if ingest := strings.Index(query, `AtIngested = ingestion_time()`); ingest == -1 {
+		t.Fatal("poll query missing AtIngested capture")
+	} else if arg := strings.Index(query[ingest:], `summarize arg_max(timestamp, *)`); arg == -1 {
+		t.Fatal("poll query must aggregate after capturing ingestion_time()")
 	}
 	if strings.Contains(query, "cosmosResourceSnapshots") {
 		t.Error("poll query must not scan cosmosResourceSnapshots")
