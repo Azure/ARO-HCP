@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	golang.org/x/tools v0.53.0
-	k8s.io/apimachinery v0.37.1
+	k8s.io/apimachinery v0.37.2
 )
 
 require (
