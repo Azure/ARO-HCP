@@ -73,7 +73,6 @@ var nativeGoEntry = regexp.MustCompile(`^(?:require\s+)?([A-Za-z0-9._~+/-]+)\s+(
 var nativeGoBlock = regexp.MustCompile(`^(require|replace|exclude|retract|godebug)\s*\($`)
 var nativeGoRequireBlock = regexp.MustCompile(`^require\s*\($`)
 var nativeGoMaskedEntry = regexp.MustCompile(`^(?:require\s+)?[A-Za-z0-9._~+/-]+\s+v[0-9][A-Za-z0-9.+_-]*(?:\s*//.*)?$`)
-var nativeCompilerHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Native lines match Python splitlines for ordinary repository text.
 func nativeLines(text string) []string {

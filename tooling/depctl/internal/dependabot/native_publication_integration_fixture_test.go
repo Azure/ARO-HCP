@@ -4,7 +4,6 @@
 package dependabot
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -155,34 +154,6 @@ func (f *nativeIntegrationFixture) addSource(number int, filename, content strin
 // Pull supplies all detail and list fields required for complete shared and native authorization.
 func (f *nativeIntegrationFixture) pull(number int, actor, ref, sha, title, body string) map[string]any {
 	return map[string]any{"number": number, "state": "open", "merged": false, "draft": false, "title": title, "body": body, "labels": []any{}, "user": map[string]any{"login": actor, "type": "Bot"}, "head": map[string]any{"ref": ref, "sha": sha, "repo": map[string]any{"full_name": "owner/repo"}}, "base": map[string]any{"ref": "main", "sha": f.base, "repo": map[string]any{"full_name": "owner/repo"}}, "commits": 1, "changed_files": 1, "comments": 0}
-}
-
-// Request preserves exact real diff bytes for all regenerated dependency consumers.
-func (f *nativeIntegrationFixture) request(version, revision string, numbers ...int) *NativePublicationRequest {
-	f.t.Helper()
-	f.writeGo(version, revision)
-	patch := f.git("diff", "--no-ext-diff", "--no-textconv", "--no-renames") + "\n"
-	f.git("restore", ".")
-	sources := make([]nativePublicationSource, 0, len(numbers))
-	for _, number := range numbers {
-		sources = append(sources, nativePublicationSource{Number: number, HeadSHA: f.pulls[number]["head"].(map[string]any)["sha"].(string)})
-	}
-	return &NativePublicationRequest{request: nativePublicationRequest{SourcePRs: sources, ExpectedBaseSHA: f.base, Patch: patch, Title: "chore(deps): upgrade @library", Body: "Validated @library consumers. Unicode: café."}}
-}
-
-// Publish invokes the actual production publication entry point with the local SDK clients.
-func (f *nativeIntegrationFixture) publish(request *NativePublicationRequest) (map[string]any, error) {
-	return f.publisher.Publish(context.Background(), NativePublishOptions{Root: f.root, Request: request})
-}
-
-// Published requires a successful verified production receipt, not merely an accepted HTTP mutation.
-func (f *nativeIntegrationFixture) published(request *NativePublicationRequest) map[string]any {
-	f.t.Helper()
-	result, err := f.publish(request)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return result
 }
 
 // Detail reflects real remote branch movement for open proposals, as GitHub does after a push.

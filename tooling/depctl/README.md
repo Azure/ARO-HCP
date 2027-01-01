@@ -35,8 +35,8 @@ packaging and read-only failure investigation.
 | Exercise without publication | `run --mode simulate` | a full lifecycle against fixture repositories and fake services |
 
 General publication and continuation require injected engine adapters. The
-`maintenance` CLI exposes bounded comment actions; native dependency replacements
-use the separate guarded `dependabot native publish` command below.
+`maintenance` CLI exposes bounded comment actions; dependency updates publish
+through the direct robot pipeline and the guarded remediation workflows.
 
 ## Commands
 
@@ -358,123 +358,6 @@ depctl dependabot retest --repository OWNER/REPO --pull-request N --head SHA \
 Requires a current failing check URL plus a distinct comparison URL and enforces
 the 24-hour retest cooldown. Reads with `CI_TOKEN`, falling back to `GH_TOKEN`.
 
-### dependabot native inventory
-
-```bash
-depctl dependabot native inventory --repository OWNER/REPO
-```
-
-Prints native source groups, verified replacement PRs, and the next eligible
-action for each group as JSON. The command reads GitHub with `GH_TOKEN` or
-`GITHUB_TOKEN`; `CI_TOKEN` optionally supplies separate check and status reads.
-It does not mutate PRs, branches, or repository files.
-
-Supported replacement ecosystems are Go, npm, GitHub Actions and digest-pinned
-base images in Dockerfiles/Containerfiles. Docker replacements change only the
-`FROM` digests requested by the selected PRs. The image reference is
-`repository@sha256:<digest>`; pass only the 64 lowercase hex characters to
-`select-group --target`, without the repository or `sha256:` prefix.
-
-### dependabot native select-group
-
-```bash
-depctl dependabot native select-group --repository OWNER/REPO \
-  --inventory FILE --group ID --target TARGET
-```
-
-Selects exactly one eligible native dependency inventory entry by its stable
-family group and exact target. Repository, base revision, source identities,
-dependency intents and manifest paths must be consistent. Ambiguous pairs,
-mixed source targets and unsafe paths are rejected.
-
-Prints `{base_sha, group, manifests}` as JSON, preserving the selected group's
-metadata and returning sorted unique manifest paths. The command is local and
-read-only; it requires no GitHub credentials and performs no publication.
-
-Candidate validation and request preparation use this shared Go selection
-policy. Family markers, publication request shape and branch identity do not
-change when multiple target versions coexist.
-
-The read-only `dependabot native check-tree`, `check-coverage` (or
-`--paths-only`) and `check-admission` commands accept JSON evidence on stdin,
-not executable commands. Go owns replacement scope, immutable consumer coverage
-and native admission eligibility. These commands use the trusted default-branch
-binary and official release GETs through `gh`; a missing binary or rejected check
-fails closed.
-
-### dependabot native validate-candidate
-
-```bash
-depctl dependabot native validate-candidate --repository OWNER/REPO --repo PATH \
-  --inventory FILE --group ID --target TARGET --title-file FILE --body-file FILE \
-  --artifact-dir DIR [--compiler PATH]
-```
-
-Selects the exact inventory entry, runs its fixed Go/npm/Actions consumers,
-compares generated output with an isolated baseline and checks generation
-convergence. Scope and coverage guards run before consumer execution and against
-the complete committed candidate. Late changes to the candidate or request
-inputs prevent publication-request construction.
-
-Artifacts and complete per-step logs stay outside the checkout. Successful
-execution prints only the prepared request digest; failures retain machine
-evidence and logs without leaving a publication request. The compiler is
-required for Actions and must be the trusted pinned executable.
-
-The command uses the read-only `gh` CLI proxy inside the sandbox without
-exporting a GitHub credential. Run `depctl dependabot native check-sandbox-read`
-inside that sandbox before executing candidate consumers. Keep the binary and
-compiler from the original trusted checkout, not the candidate.
-
-### dependabot native prepare-request
-
-```bash
-depctl dependabot native prepare-request --repository OWNER/REPO --repo PATH \
-  --inventory FILE --group ID --target TARGET --title-file FILE --body-file FILE \
-  --artifact-dir DIR
-```
-
-Packages the complete tracked candidate diff and notification-safe metadata into
-`native-replacement-request.json`, returning its SHA-256 digest as JSON. This
-offline packaging step follows candidate validation; it neither validates
-dependency consumers nor authorizes publication.
-
-### dependabot native publish
-
-```bash
-depctl dependabot native publish --repository OWNER/REPO --repo PATH \
-  --output-file agent_output.json --verified-request-sha256 SHA256
-```
-
-Publishes the replacement prepared by `validate-candidate` and `prepare-request`.
-The workflow obtains the digest from `verify-request` in a separate container
-before minting a write credential. The verifier rebuilds TypeSpec Go metadata
-from the pinned base and npm inputs. The publisher checks that digest before
-reading credentials, then checks the current base, exact source PRs, dependency
-changes and hold history. It applies
-the patch in a temporary Git repository and repeats the checks before pushing.
-It never runs candidate code and never force-pushes. A new publication targets
-`native-dependabot-<group>` by default. When that branch is an abandoned
-interrupted publication on an older base that no pull request references, the
-publisher leaves it alone and targets
-`native-dependabot-<group>-<base-prefix>` instead. A retry publishes on the head
-branch of its authorized pull request.
-Historical PR rechecks compare ownership, source mappings and merge identities,
-not repository activity timestamps or unrelated PR text.
-
-The shared `tooling/github` library creates or updates the robot-owned PR and
-reads it back to verify the result. The ownership-marker format, branch names
-and labels are preserved; updates do not change a PR's readiness. A conflicting
-PR, stale evidence or an uncertain write blocks publication rather than a blind retry.
-
-The trusted workflow supplies `GH_TOKEN` (or `GITHUB_TOKEN`) for App reads and
-writes, plus `CI_TOKEN` for check and status reads. Missing `CI_TOKEN` falls back
-to the ordinary token. No request returns `{"status":"no-request"}` without
-credentials or Git access.
-
-Run `make verify-agentic-maintenance` from the repository root for Go publication
-and validation checks, including a Darwin/arm64 build.
-
 ### actions upgrade
 
 ```bash
@@ -575,9 +458,11 @@ robot token. Existing PR descriptions and run links are retained.
 for an existing proposal or `new branch` when a new branch is needed. A new
 branch requires `--run-id`; `--expect-pr`, if supplied, must be a positive PR number.
 
-`maintenance snapshot-evidence` reads a complete hold/CI snapshot on stdin and
-returns the shared policy assessment without network access or mutation. Native
-dependency maintenance uses this command rather than a separate policy engine.
+Non-compiler dependency maintenance runs `maintenance inventory` and
+`maintenance pipeline-required`, then `release-hold` or `recover-retry` when
+the assessment marks a proposal eligible. `maintenance snapshot-evidence` reads
+a complete hold/CI snapshot on stdin and returns the shared policy assessment
+without network access or mutation.
 
 ### evidence prow
 

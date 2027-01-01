@@ -15,7 +15,6 @@
 package dependabot
 
 import (
-	"context"
 	"slices"
 	"strconv"
 	"strings"
@@ -170,41 +169,6 @@ func nativeDockerChanges(filename, before, after string, mode nativeDockerMode) 
 }
 
 // NativeDockerSiblingImages identifies digest-only changes without authorizing any stage updates.
-func (p *NativePublisher) nativeDockerSiblingImages(ctx context.Context, snapshot nativePublicationSnapshot) (map[string]bool, error) {
-	if len(snapshot.files) == 0 {
-		return nil, nil
-	}
-	for _, file := range snapshot.files {
-		if nativePublicationSiblingEcosystem(file) != "docker" {
-			return nil, nil
-		}
-	}
-	base, err := p.nativePublicationMergeBase(ctx, snapshot.pull)
-	if err != nil {
-		return nil, err
-	}
-	head := snapshot.pull.GetHead().GetSHA()
-	images := map[string]bool{}
-	for _, file := range snapshot.files {
-		filename := file.GetFilename()
-		before, err := p.nativePublicationContent(ctx, base, filename)
-		if err != nil {
-			return nil, err
-		}
-		after, err := p.nativePublicationContent(ctx, head, filename)
-		if err != nil {
-			return nil, err
-		}
-		changes, err := nativeDockerChanges(filename, before, after, nativeDockerSiblingScope)
-		if err != nil {
-			return nil, nil
-		}
-		for _, change := range changes {
-			images[change["package"].(string)] = true
-		}
-	}
-	return images, nil
-}
 
 // NativeVerifyDockerChanges allows only exact stage transitions requested by selected source PRs.
 func nativeVerifyDockerChanges(changes []map[string]any, sources []any) error {

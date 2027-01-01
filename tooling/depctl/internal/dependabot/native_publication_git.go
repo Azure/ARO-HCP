@@ -5,12 +5,13 @@ package dependabot
 
 import (
 	"context"
-	"errors"
+	"crypto/sha1"
+	"encoding/base64"
 	"fmt"
-	"reflect"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	gh "github.com/google/go-github/v69/github"
 
@@ -18,102 +19,7 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 )
 
-// PreparePublication applies the safe patch and proves every predecessor/orphan before constructing a commit.
-func (p *NativePublisher) preparePublication(ctx context.Context, git repository.PublicationGit, request nativePublicationRequest, authorization nativePublicationAuthorization, paths []string, marker, title, branch string) (string, string, *gh.PullRequest, bool, error) {
-	base := request.ExpectedBaseSHA
-	if err := git.Fetch(ctx, "main"); err != nil {
-		return "", "", nil, false, err
-	}
-	fetched, err := git.Run(ctx, nil, "rev-parse", "FETCH_HEAD")
-	if err != nil {
-		return "", "", nil, false, fmt.Errorf("resolve fetched publication base: %w", err)
-	}
-	if fetched != base {
-		return "", "", nil, false, repository.ErrPublicationBaseMoved
-	}
-	old, err := git.RemoteHead(ctx, branch)
-	if err != nil {
-		return "", "", nil, false, err
-	}
-	if authorization.existing != nil && (old == "" || old != authorization.existing.GetHead().GetSHA()) {
-		return "", "", nil, false, fmt.Errorf("verified replacement branch missing or moved")
-	}
-	if old != "" {
-		if err := git.Fetch(ctx, branch); err != nil {
-			return "", "", nil, false, err
-		}
-		fetched, err := git.Run(ctx, nil, "rev-parse", "FETCH_HEAD")
-		if err != nil || fetched != old {
-			return "", "", nil, false, fmt.Errorf("replacement branch moved during fetch")
-		}
-	}
-	if _, err := git.Run(ctx, nil, "read-tree", base); err != nil {
-		return "", "", nil, false, fmt.Errorf("read publication base tree: %w", err)
-	}
-	if _, err := git.Run(ctx, nil, "checkout-index", "--all", "--index"); err != nil {
-		return "", "", nil, false, fmt.Errorf("materialize publication base: %w", err)
-	}
-	if _, err := git.Run(ctx, []byte(request.Patch), "apply", "--index", "--whitespace=error", "-"); err != nil {
-		return "", "", nil, false, fmt.Errorf("apply publication patch: %w", err)
-	}
-	tree, err := git.Run(ctx, nil, "write-tree")
-	if err != nil {
-		return "", "", nil, false, fmt.Errorf("write publication tree: %w", err)
-	}
-	if err := NativeValidateTree(ctx, p.nativePublicationRead, git.Repo.Path, base, tree, paths, authorization.group, true); err != nil {
-		return "", "", nil, false, fmt.Errorf("validate publication tree: %w", err)
-	}
-	var previous *gh.PullRequest
-	if old != "" && authorization.existing == nil {
-		previous, err = p.publicationPredecessor(ctx, old, base, authorization)
-		if err != nil {
-			return "", "", nil, false, err
-		}
-		if previous == nil {
-			previous, err = p.verifyPublicationOrphan(ctx, git, old, base, tree, marker, authorization)
-			if err != nil {
-				return "", "", nil, false, err
-			}
-		}
-	}
-	covered, err := p.publicationAlreadyCovered(ctx, git, base, authorization.group)
-	if err != nil {
-		return "", "", nil, false, err
-	}
-	if covered {
-		return "", "", nil, false, fmt.Errorf("current main already covers native intent; do not create another PR")
-	}
-	if old != "" {
-		oldTree, err := git.Run(ctx, nil, "rev-parse", old+"^{tree}")
-		if err != nil {
-			return "", "", nil, false, fmt.Errorf("read previous publication tree: %w", err)
-		}
-		if oldTree == tree {
-			return old, old, previous, true, nil
-		}
-	}
-	bot, _, err := p.api.Users.Get(ctx, nativePublicationRobot)
-	if err != nil {
-		return "", "", nil, false, fmt.Errorf("read publishing App bot identity: %w", err)
-	}
-	if bot == nil || bot.GetLogin() != nativePublicationRobot || bot.GetType() != "Bot" || bot.GetID() <= 0 {
-		return "", "", nil, false, fmt.Errorf("missing publishing App bot identity")
-	}
-	parents := []string{}
-	if old != "" {
-		parents = append(parents, old)
-	}
-	if old != base {
-		parents = append(parents, base)
-	}
-	head, err := commitPublication(ctx, git, tree, parents, bot.GetID(), title+"\n\n"+marker+"\nnative-dependabot-base: "+base+"\n")
-	if err != nil {
-		return "", "", nil, false, err
-	}
-	return head, old, previous, false, nil
-}
-
-// Use the same GitHub App address when creating and recognizing publication commits.
+// PublicationEmail is the robot GitHub noreply address for the given app ID.
 func publicationEmail(botID int64) string {
 	return strconv.FormatInt(botID, 10) + "+" + nativePublicationRobot + "@users.noreply.github.com"
 }
@@ -139,113 +45,46 @@ func commitPublication(ctx context.Context, g repository.PublicationGit, tree st
 }
 
 // PublicationPredecessor rejects closed-unmerged revival and proves merged predecessor ancestry on exact main.
-func (p *NativePublisher) publicationPredecessor(ctx context.Context, head, base string, authorization nativePublicationAuthorization) (*gh.PullRequest, error) {
-	for _, pull := range authorization.closed {
-		if pull.GetHead().GetSHA() == head {
-			return nil, fmt.Errorf("closed-unmerged replacement branch must not be revived")
-		}
+// NativePublicationContent reads a regular immutable file and verifies complete Git blob bytes.
+func (p *NativePublisher) nativePublicationContent(ctx context.Context, sha, filename string) (string, error) {
+	if !nativeSHA.MatchString(sha) || !policy.SafeRepositoryPath(filename) {
+		return "", nativeReject("invalid immutable content identity")
 	}
-	var prior *gh.PullRequest
-	for _, pull := range authorization.merged {
-		if pull.GetHead().GetSHA() != head {
-			continue
-		}
-		if prior != nil {
-			return nil, fmt.Errorf("ambiguous merged replacement branch ownership")
-		}
-		prior = pull
-	}
-	if prior == nil {
-		return nil, nil
-	}
-	if _, err := p.validateReplacement(prior, true, false); err != nil {
-		return nil, fmt.Errorf("validate merged predecessor: %w", err)
-	}
-	merge := prior.GetMergeCommitSHA()
-	if !nativeSHA.MatchString(merge) {
-		return nil, fmt.Errorf("missing predecessor merge commit")
-	}
-	comparison, _, err := p.api.Repositories.CompareCommits(ctx, p.owner, p.repo, merge, base, nil)
+	file, directory, _, err := p.api.Repositories.GetContents(ctx, p.owner, p.repo, filename, &gh.RepositoryContentGetOptions{Ref: sha})
 	if err != nil {
-		return nil, fmt.Errorf("compare predecessor merge with main: %w", err)
+		return "", fmt.Errorf("read immutable file %s at %s: %w", filename, sha, err)
 	}
-	if comparison == nil || comparison.GetStatus() != "ahead" && comparison.GetStatus() != "identical" || comparison.GetMergeBaseCommit().GetSHA() != merge {
-		return nil, fmt.Errorf("previous replacement merge is not an ancestor of current main")
+	if file == nil || directory != nil || file.GetType() != "file" || !nativeSHA.MatchString(file.GetSHA()) || file.Size == nil || file.GetSize() < 0 {
+		return "", nativeReject("missing immutable regular file")
 	}
-	return prior, nil
-}
-
-// VerifyPublicationOrphan recovers only an exact robot-attributed interrupted publication, never an arbitrary branch.
-func (p *NativePublisher) verifyPublicationOrphan(ctx context.Context, git repository.PublicationGit, old, base, tree, marker string, authorization nativePublicationAuthorization) (*gh.PullRequest, error) {
-	detail, _, err := p.api.Repositories.GetCommit(ctx, p.owner, p.repo, old, nil)
-	if err != nil {
-		return nil, fmt.Errorf("read orphan publication identity: %w", err)
-	}
-	if detail == nil || detail.GetSHA() != old || detail.GetAuthor().GetLogin() != nativePublicationRobot || detail.GetAuthor().GetType() != "Bot" {
-		return nil, fmt.Errorf("orphan publication commit is not attributed to the robot")
-	}
-	message, err := git.Run(ctx, nil, "show", "-s", "--format=%B", old)
-	if err != nil {
-		return nil, fmt.Errorf("read orphan publication message: %w", err)
-	}
-	actual, err := nativePublicationMetadata(message)
-	if err != nil {
-		return nil, fmt.Errorf("read orphan ownership marker: %w", err)
-	}
-	expected, err := nativePublicationMetadata(marker)
-	if err != nil {
-		return nil, fmt.Errorf("read requested ownership marker: %w", err)
-	}
-	parentsText, err := git.Run(ctx, nil, "show", "-s", "--format=%P", old)
-	if err != nil {
-		return nil, fmt.Errorf("read orphan publication parents: %w", err)
-	}
-	parents := strings.Fields(parentsText)
-	var previous *gh.PullRequest
-	if len(parents) == 2 && parents[1] == base {
-		previous, err = p.publicationPredecessor(ctx, parents[0], base, authorization)
+	blobSHA := file.GetSHA()
+	size := file.GetSize()
+	encoding, encoded := file.GetEncoding(), file.Content
+	if encoding == "none" {
+		blob, _, err := p.api.Git.GetBlob(ctx, p.owner, p.repo, blobSHA)
 		if err != nil {
-			return nil, err
+			return "", fmt.Errorf("read large immutable blob %s: %w", filename, err)
 		}
+		if blob == nil || blob.GetSHA() != blobSHA || blob.Size == nil || blob.GetSize() != size {
+			return "", nativeReject("large-file blob identity or size changed")
+		}
+		encoding, encoded = blob.GetEncoding(), blob.Content
 	}
-	validParents := len(parents) == 1 && parents[0] == base || len(parents) == 2 && parents[1] == base && previous != nil
-	actualTree, err := git.Run(ctx, nil, "rev-parse", old+"^{tree}")
+	if encoding != "base64" || encoded == nil {
+		return "", nativeReject("missing complete immutable file content")
+	}
+	decoded, err := base64.StdEncoding.DecodeString(*encoded)
 	if err != nil {
-		return nil, fmt.Errorf("read orphan publication tree: %w", err)
+		return "", fmt.Errorf("%w in %s: %w", nativeReject("invalid immutable file encoding"), filename, err)
 	}
-	hasBase := false
-	for _, line := range strings.Split(message, "\n") {
-		if line == "native-dependabot-base: "+base {
-			hasBase = true
-		}
+	if len(decoded) != size || !utf8.Valid(decoded) {
+		return "", nativeReject("truncated or non-UTF-8 immutable content")
 	}
-	if !reflect.DeepEqual(actual, expected) || !hasBase || !validParents || actualTree != tree {
-		return nil, fmt.Errorf("orphan branch does not match exact authorized publication")
+	hash := sha1.New()
+	_, _ = fmt.Fprintf(hash, "blob %d\x00", len(decoded))
+	_, _ = hash.Write(decoded)
+	if fmt.Sprintf("%x", hash.Sum(nil)) != blobSHA {
+		return "", nativeReject("immutable content does not match blob identity")
 	}
-	return previous, nil
-}
-
-// PublicationAlreadyCovered checks every selected intent against current main before reusing a merged predecessor.
-func (p *NativePublisher) publicationAlreadyCovered(ctx context.Context, git repository.PublicationGit, base string, group map[string]any) (bool, error) {
-	listing, err := git.Run(ctx, nil, "ls-tree", "-r", "--name-only", base)
-	if err != nil {
-		return false, fmt.Errorf("read main coverage paths: %w", err)
-	}
-	available := nativePathSet(listing)
-	reader := func(path string) (string, error) { return git.Run(ctx, nil, "show", base+":"+path) }
-	for _, raw := range group["sources"].([]any) {
-		source := raw.(map[string]any)
-		intents := []map[string]any{}
-		for _, rawIntent := range source["intents"].([]any) {
-			intents = append(intents, rawIntent.(map[string]any))
-		}
-		if err := NativeVerifyCoverage(ctx, p.nativePublicationRead, intents, reader, available); err != nil {
-			var rejection *policy.EvidenceRejection
-			if errors.As(err, &rejection) {
-				return false, nil
-			}
-			return false, fmt.Errorf("verify main intent coverage: %w", err)
-		}
-	}
-	return true, nil
+	return string(decoded), nil
 }

@@ -89,7 +89,7 @@ that a failure is safe to retry remain with the calling tool.
   races but cannot provide compare-and-swap or exactly-once execution.
 - Do not cancel human or unexplained holds or provide approval and merge bypasses.
 
-`depctl dependabot native publish` uses this library for replacement PR
+`depctl` uses this library for dependency proposal
 publication. Other consumers can adopt it through their existing Go commands
 without introducing a helper executable.
 
