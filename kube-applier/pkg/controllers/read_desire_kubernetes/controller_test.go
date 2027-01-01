@@ -57,6 +57,73 @@ var (
 		"/providers/microsoft.redhatopenshift/stamps/1/managementclusters/mgmt-1"))
 )
 
+func secretTarget(name string) kubeapplierapi.ResourceReference {
+	return kubeapplierapi.ResourceReference{
+		Group: "", Version: "v1", Resource: "secrets", Namespace: testTargetNs, Name: name,
+	}
+}
+
+func TestSyncOnce_SecretTarget_RedactsUnsafeKeys(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	target := secretTarget("my-tls-secret")
+	desire := newReadDesire(t, target)
+	dyn := dynamicForTestdata(t, "testdata/secret_present")
+
+	c, w := startSyncedController(t, ctx, target, desire, dyn)
+	if err := c.SyncOnce(ctx); err != nil {
+		t.Fatalf("SyncOnce: %v", err)
+	}
+	if len(w.updates) == 0 {
+		t.Fatal("no status update recorded")
+	}
+	last := w.updates[len(w.updates)-1]
+	if last.Status.KubeContent == nil || len(last.Status.KubeContent.Raw) == 0 {
+		t.Fatal("KubeContent is empty after sync")
+	}
+
+	var got map[string]any
+	if err := json.Unmarshal(last.Status.KubeContent.Raw, &got); err != nil {
+		t.Fatalf("unmarshal kubeContent: %v", err)
+	}
+
+	if got["kind"] != "Secret" {
+		t.Errorf("kind = %v, want Secret", got["kind"])
+	}
+
+	md, _ := got["metadata"].(map[string]any)
+	if md == nil || md["name"] != "my-tls-secret" {
+		t.Errorf("metadata.name = %v, want my-tls-secret", md["name"])
+	}
+
+	data, _ := got["data"].(map[string]any)
+	if data == nil {
+		t.Fatal("data should be present (tls.crt is safe)")
+	}
+	if _, ok := data["tls.crt"]; !ok {
+		t.Error("data[tls.crt] should be preserved")
+	}
+	if _, ok := data["tls.key"]; ok {
+		t.Error("data[tls.key] should have been redacted")
+	}
+	if _, ok := data["ca.crt"]; ok {
+		t.Error("data[ca.crt] should have been redacted")
+	}
+
+	annotations, _ := md["annotations"].(map[string]any)
+	if annotations != nil {
+		if _, ok := annotations["kubectl.kubernetes.io/last-applied-configuration"]; ok {
+			t.Error("last-applied-configuration annotation should have been stripped")
+		}
+	}
+
+	cond := findCond(last.Status.Conditions, kubeapplierapi.ConditionTypeSuccessful)
+	if cond == nil || cond.Status != metav1.ConditionTrue {
+		t.Errorf("Successful=%v, want True", cond)
+	}
+}
+
 func mustParseID(t *testing.T, s string) *azcorearm.ResourceID {
 	t.Helper()
 	id, err := azcorearm.ParseResourceID(s)

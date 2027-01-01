@@ -183,6 +183,10 @@ func dumpKubeApplierData(
 			continue
 		}
 		for _, doc := range desireIterator.Items(ctx) {
+			if err := cosmosstorageutils.RedactTypedDocument(doc); err != nil {
+				errs = append(errs, utils.TrackError(err))
+				continue
+			}
 			mcLogger.Info(fmt.Sprintf("dumping kube-applier resourceID %v", doc.ResourceID),
 				"snapshotType", "cosmos",
 				"currentResourceID", resourceIDToString(doc.ResourceID),
