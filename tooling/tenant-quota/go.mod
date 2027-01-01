@@ -9,7 +9,7 @@ require (
 	github.com/Azure/ARO-HCP/tooling/hcpctl v0.0.0-00010101000000-000000000000
 	github.com/Azure/ARO-HCP/tooling/metricscache v0.0.0-00010101000000-000000000000
 	github.com/Azure/azure-kusto-go/azkustodata v1.2.4
-	github.com/Azure/azure-kusto-go/azkustoingest v1.2.1
+	github.com/Azure/azure-kusto-go/azkustoingest v1.2.4
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0
 	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0
 	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v6 v6.4.0
