@@ -201,13 +201,19 @@ func compilerFixtureRepoInit(t *testing.T, version string) string {
 	t.Helper()
 	t.Chdir(t.TempDir())
 	// A CI job exporting its own bot identity must not override the checkout
-	// identity that the candidate commit is required to carry. Global and
-	// system Git configuration stay active so that a developer machine's
-	// identity, fetch rewrites and aliases keep working.
+	// identity that the candidate commit is required to carry. The fixture
+	// isolates Git configuration behind an empty global file and no system
+	// file so a developer's personal settings (signing keys, aliases,
+	// rewrites) cannot change what the test runs; tests that cover global
+	// configuration set their own instead.
 	t.Setenv("GIT_AUTHOR_NAME", "github-actions[bot]")
 	t.Setenv("GIT_AUTHOR_EMAIL", "github-actions[bot]@users.noreply.github.com")
 	t.Setenv("GIT_COMMITTER_NAME", "github-actions[bot]")
 	t.Setenv("GIT_COMMITTER_EMAIL", "github-actions[bot]@users.noreply.github.com")
+	if os.Getenv("GIT_CONFIG_GLOBAL") == "" {
+		t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	}
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	compilerFixtureGit(t, "init", "--quiet", "--initial-branch=main")
 	compilerFixtureGit(t, "config", "user.name", "Fixture")
 	compilerFixtureGit(t, "config", "user.email", "fixture@example.invalid")
@@ -324,46 +330,75 @@ func TestRecompilePreparationCommitsOnlyUpgrade(t *testing.T) {
 
 // Verifies that preparation keeps reading the developer's global Git
 // configuration: a candidate identity resolved from it (with no
-// checkout-local identity and no bootstrap) and a url.*.insteadOf fetch
-// rewrite must both survive the hostile runner identity variables.
+// checkout-local identity and no bootstrap) must survive the hostile
+// runner identity variables, and a url.*.insteadOf rewrite must remain
+// active for the fetch of an existing proposal from a local mirror
+// that the rewritten remote URL alone can reach.
 func TestRecompilePreparationKeepsGlobalGitConfig(t *testing.T) {
 	binary := compilerFixtureCLI(t)
-	global := filepath.Join(t.TempDir(), "gitconfig")
-	t.Setenv("GIT_CONFIG_GLOBAL", global)
 	for _, tc := range []struct {
-		name, setting string
-		unsetIdentity bool
+		name     string
+		identity string
+		setting  func(mirror string) string
+		extra    func(t *testing.T, target *orchestration.RecompileTarget, mirror string)
 	}{
-		{name: "identity from global config", setting: "[user]\n\tname = Global Identity\n\temail = global@example.invalid\n", unsetIdentity: true},
-		{name: "url rewrite from global config", setting: "[url \"https://example.invalid/rewrite\"]\n\tinsteadOf = https://github.com/Azure/ARO-HCP.git\n"},
+		{name: "identity from global config", identity: "Global Identity <global@example.invalid>", setting: func(string) string {
+			return "[user]\n\tname = Global Identity\n\temail = global@example.invalid\n"
+		}, extra: func(t *testing.T, _ *orchestration.RecompileTarget, _ string) {
+			// Without a checkout identity the candidate must fall back to
+			// the global one instead of failing to resolve an author.
+			compilerFixtureGit(t, "config", "--unset", "user.name")
+			compilerFixtureGit(t, "config", "--unset", "user.email")
+		}},
+		{name: "url rewrite from global config", identity: "Fixture <fixture@example.invalid>", setting: func(mirror string) string {
+			return "[url \"" + mirror + "\"]\n\tinsteadOf = https://example.invalid/rewrite\n"
+		}, extra: func(t *testing.T, target *orchestration.RecompileTarget, mirror string) {
+			// The proposal branch lives only in the local mirror; origin
+			// points at the unreachable rewritten URL, so the preparation
+			// fetch fails unless global configuration stays active. The
+			// branch carries the same stale Copilot release comment as main,
+			// so the candidate is the comment-only repair.
+			t.Setenv("DEPCTL_FIXTURE_NO_COMPILE", "1")
+			compilerFixtureGit(t, "init", "--bare", "--quiet", mirror)
+			compilerFixtureGit(t, "switch", "-q", "--detach")
+			compilerFixtureGit(t, "commit", "--allow-empty", "-qm", "Existing proposal")
+			target.Head = compilerFixtureGit(t, "rev-parse", "HEAD")
+			compilerFixtureGit(t, "push", "--quiet", mirror, "HEAD:refs/heads/"+target.Branch)
+			compilerFixtureGit(t, "switch", "-q", "main")
+			compilerFixtureGit(t, "remote", "add", "origin", "https://example.invalid/rewrite")
+			target.Existing, target.Number = true, 7184
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := os.WriteFile(global, []byte(tc.setting), 0o600); err != nil {
+			// The per-case config file replaces the developer's own global
+			// configuration for this test.
+			global := filepath.Join(t.TempDir(), "gitconfig")
+			mirror := filepath.Join(t.TempDir(), "mirror.git")
+			if err := os.WriteFile(global, []byte(tc.setting(mirror)), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			compilerFixtureRepoInit(t, "v1.4.7")
-			if tc.unsetIdentity {
-				// Without a checkout identity the candidate must fall back to
-				// the global one instead of failing to resolve an author.
-				compilerFixtureGit(t, "config", "--unset", "user.name")
-				compilerFixtureGit(t, "config", "--unset", "user.email")
-			}
-			copilot := compilerFixtureCopilot("v1.4.7", compilerFixtureSetupOld)
-			compilerFixtureWrite(t, copilotSetupWorkflow, strings.Replace(copilot, " # v1.4.7", " # v1.4.6", 1))
+			t.Setenv("GIT_CONFIG_GLOBAL", global)
+			compilerFixtureRepoInit(t, "v1.4.8")
+			copilot := compilerFixtureCopilot("v1.4.8", compilerFixtureSetupNew)
+			compilerFixtureWrite(t, copilotSetupWorkflow, strings.Replace(copilot, " # v1.4.8", " # v1.4.6", 1))
 			compilerFixtureGit(t, "commit", "-qam", "Stale Copilot release comment")
 			compilerFixtureGit(t, "update-ref", "refs/remotes/origin/main", "HEAD")
+			var target orchestration.RecompileTarget
+			target.Branch = compilerFixtureBranch
+			tc.extra(t, &target, mirror)
 			var log bytes.Buffer
 			p := recompilePreparation{binary: binary, log: &log}
 			// No bootstrap: the local preparation path runs with whatever
 			// identity the Git configuration files provide.
-			result, err := p.run(t.Context(), compilerFixtureRepo, "refs/remotes/origin/main", orchestration.RecompileTarget{Branch: compilerFixtureBranch}, "")
+			result, err := p.run(t.Context(), compilerFixtureRepo, "refs/remotes/origin/main", target, "")
 			if err != nil || !result.ready {
 				t.Fatalf("result=%+v, err=%v\n%s", result, err, &log)
 			}
-			if tc.unsetIdentity {
-				if got := compilerFixtureGit(t, "show", "-s", "--format=%an <%ae>", "HEAD"); got != "Global Identity <global@example.invalid>" {
-					t.Fatalf("candidate author = %q", got)
-				}
+			if got := compilerFixtureGit(t, "show", "-s", "--format=%an <%ae>", "HEAD"); got != tc.identity {
+				t.Fatalf("candidate author = %q", got)
+			}
+			if got := compilerFixtureGit(t, "show", "-s", "--format=%cn <%ce>", "HEAD"); got != tc.identity {
+				t.Fatalf("candidate committer = %q", got)
 			}
 		})
 	}
