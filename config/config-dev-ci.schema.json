@@ -284,6 +284,7 @@
                 "exitOnPanic": { "type": "boolean", "default": false, "description": "Exit on a recovered controller panic instead of logging it and continuing" },
                 "image": { "$ref": "#/$defs/Image" },
                 "prow": { "$ref": "#/$defs/ProwMetricsConfig" },
+                "imageBumperPRs": { "$ref": "#/$defs/ImageBumperPRsConfig" },
                 "ciJobOutcomes": { "$ref": "#/$defs/CIJobOutcomesConfig" },
                 "ciFailurePatterns": { "$ref": "#/$defs/CIFailurePatternsConfig" },
                 "ciRunRefs": { "$ref": "#/$defs/CIRunRefsConfig" },
@@ -688,6 +689,41 @@
         }
       },
       "required": ["enabled", "baseURL", "interval", "retention", "repository", "excludeJobs"]
+    },
+    "ImageBumperPRsConfig": {
+      "type": "object",
+      "description": "Configuration for monitoring open image-bumper pull requests",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "baseURL": { "type": "string", "format": "uri" },
+        "interval": { "type": "string", "description": "GitHub PR inventory polling interval as a Go duration" },
+        "repository": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "org": { "type": "string" },
+            "name": { "type": "string" }
+          },
+          "required": ["org", "name"]
+        },
+        "authorLogin": {
+          "type": "string",
+          "minLength": 1,
+          "description": "GitHub login owning image-bumper pull requests"
+        },
+        "branchPrefix": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Head branch prefix identifying image-bumper bundle pull requests"
+        },
+        "tokenKeyVaultSecretName": {
+          "type": "string",
+          "description": "Optional opstool Key Vault secret name holding a read-only GitHub token mounted as GITHUB_TOKEN_FILE",
+          "pattern": "^([A-Za-z0-9-]{1,127})?$"
+        }
+      },
+      "required": ["enabled", "baseURL", "interval", "repository", "authorLogin", "branchPrefix"]
     }
   }
 }

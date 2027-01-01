@@ -272,6 +272,22 @@ clouds:
             # The ProwCITrackedJob* rules in tooling/tenant-quota/alerting.bicep hardcode these job names.
             trackedJobs: "periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-add-ons,periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-control-plane,periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-observability"
             gcsBucket: "test-platform-results-public"
+          imageBumperPRs:
+            enabled: true
+            baseURL: "https://api.github.com"
+            # Hourly polling keeps worst-case unauthenticated requests (~10/h for
+            # 3 open PRs) plus ciPullRequests (~30/h) within GitHub's shared 60/h
+            # anonymous limit; tighten after setting tokenKeyVaultSecretName.
+            interval: "1h"
+            repository:
+              org: "Azure"
+              name: "ARO-HCP"
+            authorLogin: "aro-hcp-robot[bot]"
+            branchPrefix: "bot/image-updater-"
+            # Optional opstool Key Vault secret holding a read-only GitHub token.
+            # When non-empty, mounted via SecretProviderClass as GITHUB_TOKEN_FILE;
+            # when empty, ETag conditional requests are sent unauthenticated.
+            tokenKeyVaultSecretName: ""
           # Tenants are keyed by name. redHat0 monitors every ci.<env>
           # subscription (infrastructure + E2E) in the ci.<env>.regions regions;
           # its subscription list is derived by the tenant-quota chart.

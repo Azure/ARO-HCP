@@ -18,6 +18,16 @@ prow:
   excludeJobs: "{{ .opstool.tenantQuota.prow.excludeJobs }}"
   trackedJobs: "{{ .opstool.tenantQuota.prow.trackedJobs }}"
   gcsBucket: "{{ .opstool.tenantQuota.prow.gcsBucket }}"
+imageBumperPRs:
+  enabled: {{ .opstool.tenantQuota.imageBumperPRs.enabled }}
+  baseURL: "{{ .opstool.tenantQuota.imageBumperPRs.baseURL }}"
+  interval: "{{ .opstool.tenantQuota.imageBumperPRs.interval }}"
+  repository:
+    org: "{{ .opstool.tenantQuota.imageBumperPRs.repository.org }}"
+    name: "{{ .opstool.tenantQuota.imageBumperPRs.repository.name }}"
+  authorLogin: "{{ .opstool.tenantQuota.imageBumperPRs.authorLogin }}"
+  branchPrefix: "{{ .opstool.tenantQuota.imageBumperPRs.branchPrefix }}"
+  tokenKeyVaultSecretName: "{{ with index .opstool.tenantQuota.imageBumperPRs "tokenKeyVaultSecretName" }}{{ . }}{{ end }}"
 ciJobOutcomes:
   enabled: {{ .opstool.tenantQuota.ciJobOutcomes.enabled }}
   clusterURI: "{{ .opstool.tenantQuota.ciJobOutcomes.clusterURI }}"

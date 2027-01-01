@@ -157,6 +157,7 @@ func TestTenantQuotaCIJobOutcomes(t *testing.T) {
 				require.Equal(t, value, outcomes[key], "controller setting %s", key)
 			}
 			prow := runtime["prow"].(map[string]any)
+			bumperPRs := runtime["imageBumperPRs"].(map[string]any)
 			if tc.values == "values.yaml.tmpl" {
 				require.Equal(t, expectedTenants(testConfig), runtime["tenants"])
 				require.Equal(t, []any{
@@ -165,14 +166,68 @@ func TestTenantQuotaCIJobOutcomes(t *testing.T) {
 					"periodic-ci-Azure-ARO-HCP-main-image-updater-image-updater-observability",
 				}, prow["trackedJobs"])
 				require.Equal(t, "test-platform-results-public", prow["gcsBucket"])
+				require.Equal(t, true, bumperPRs["enabled"])
+				require.Equal(t, "aro-hcp-robot[bot]", bumperPRs["authorLogin"])
+				require.Equal(t, "bot/image-updater-", bumperPRs["branchPrefix"])
+				require.NotContains(t, pod.Spec.Containers[0].Env, corev1.EnvVar{
+					Name: "GITHUB_TOKEN_FILE", Value: "/mnt/secrets-store/",
+				})
 			} else {
 				require.Equal(t, []any{}, prow["trackedJobs"])
 				require.Equal(t, "", prow["gcsBucket"])
+				require.Equal(t, false, bumperPRs["enabled"])
 				expected["enabled"] = false
 				require.Equal(t, expected, outcomes)
 			}
 		})
 	}
+
+	t.Run("imageBumperPRs token secret mounts SecretProviderClass and GITHUB_TOKEN_FILE", func(t *testing.T) {
+		var testConfig map[string]any
+		require.NoError(t, yaml.Unmarshal(resolved, &testConfig))
+		bumperPRs := testConfig["opstool"].(map[string]any)["tenantQuota"].(map[string]any)["imageBumperPRs"].(map[string]any)
+		bumperPRs["tokenKeyVaultSecretName"] = "github-readonly-token"
+
+		data, err := yaml.Marshal(testConfig)
+		require.NoError(t, err)
+		require.NoError(t, validateSchema(testConfig))
+		configPath := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(configPath, data, 0600))
+		manifest, err := runTest(t.Context(), &internal.Settings{ConfigPath: configPath}, internal.TestCase{
+			Name:         "tenant-quota",
+			Namespace:    "tenant-quota",
+			Values:       filepath.Join(chartDir, "values.yaml.tmpl"),
+			HelmChartDir: chartDir,
+		})
+		require.NoError(t, err)
+
+		var cm corev1.ConfigMap
+		var deployment appsv1.Deployment
+		var spcObjects string
+		for _, document := range releaseutil.SplitManifests(manifest) {
+			var object map[string]any
+			require.NoError(t, yaml.Unmarshal([]byte(document), &object))
+			switch object["kind"] {
+			case "ConfigMap":
+				require.NoError(t, yaml.Unmarshal([]byte(document), &cm))
+			case "Deployment":
+				require.NoError(t, yaml.Unmarshal([]byte(document), &deployment))
+			case "SecretProviderClass":
+				spec := object["spec"].(map[string]any)
+				params := spec["parameters"].(map[string]any)
+				spcObjects = params["objects"].(string)
+			}
+		}
+		require.Contains(t, spcObjects, `objectName: "github-readonly-token"`)
+		require.Contains(t, deployment.Spec.Template.Spec.Containers[0].Env, corev1.EnvVar{
+			Name:  "GITHUB_TOKEN_FILE",
+			Value: "/mnt/secrets-store/github-readonly-token",
+		})
+		var runtime map[string]any
+		require.NoError(t, yaml.Unmarshal([]byte(cm.Data["config.yaml"]), &runtime))
+		rendered := runtime["imageBumperPRs"].(map[string]any)
+		require.Equal(t, "github-readonly-token", rendered["tokenKeyVaultSecretName"])
+	})
 
 	for _, tc := range []struct {
 		field string
