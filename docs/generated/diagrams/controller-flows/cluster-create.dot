@@ -2,7 +2,7 @@ digraph cluster_create {
   graph [rankdir=TB, bgcolor="white", pad="0.3", nodesep="0.4", ranksep="0.55", fontname="DejaVu Sans", fontsize=18, labelloc=t, label="Cluster create · admission and provisioning prerequisites", dpi=110];
   node [shape=box, style="rounded,filled", fillcolor="#e6f0fa", color="#35648a", fontname="DejaVu Sans", fontsize=12, margin="0.16,0.10"];
   edge [color="#536577", fontname="DejaVu Sans", fontsize=10, arrowsize=0.7];
-  put [label="Frontend PUT cluster\nbest-effort collisions: cached clusters + pools\nthen Cluster + Create Operation", fillcolor="#eee7fb", color="#7b59a4"];
+  put [label="Frontend PUT cluster\nAPI allow-list if set: 1–491 disjoint IPv4 networks (/1–/32)\ninvalid list: HTTP 400 before writes\nbest-effort collisions: cached clusters + pools\nthen Cluster + Create Operation", fillcolor="#eee7fb", color="#7b59a4"];
   sp [label="CreateServiceProviderCluster", fillcolor="#e6f0fa", color="#35648a"];
   id [label="ClusterPendingClusterServiceIDAssign\nlive Replace sets only pending ID", fillcolor="#e6f0fa", color="#35648a"];
   ver [label="InitialNormalClusterDesiredVersion\nor ForcedClusterDesiredVersion", fillcolor="#e6f0fa", color="#35648a"];
@@ -18,15 +18,15 @@ digraph cluster_create {
   sp -> ver [label="normal: assign unset version from channel\nor backfill missing transition time\nforced: policy-specific gates"];
   rollout -> ver [label="normal target or provider-pin release", style=dashed];
   sp -> place [label="placement unresolved"];
-  fleet -> place [label="Ready + Schedulable +\ncapacity and scaling data current"];
+  fleet -> place [label="evaluate each candidate’s policy, Ready,\ncapacity and scaling conditions"];
   place -> place [label="no fit: record condition;\nretry after 29s", style=dashed, color="#857456", constraint=false];
   sp -> azure [label="group + identity inputs"];
   id -> azure [label="pending ID enables denies"];
   id -> create [label="pending ID non-nil"];
   id -> federation [label="pending ID permits credential naming"];
   put -> federation [label="desired operator identities"];
-  federation -> create [label="required before adoption / POST\nAND other prerequisites"];
-  ver -> create [label="desired exact version"];
+  federation -> create:ne [label="required before adoption / POST\nAND other prerequisites"];
+  ver -> create [label="assigned exact version\nadoption / POST can precede minor acceptance"];
   place -> create [label="Spec.ManagementClusterResourceID"];
   azure -> create [label="mode-specific grant readiness\nAND other common prerequisites"];
   allocation [label="ClusterDNSAllocation\nnondeleting; nil confirmed ID; empty base domain\nexisting CS cluster: defer to adoption", fillcolor="#e6f0fa", color="#35648a"];
@@ -41,7 +41,7 @@ digraph cluster_create {
   sub [label="Cached subscription\nProperties.TenantId present", fillcolor="#e4f2e5", color="#4c8053"];
   sub -> allocation [label="tenant ID for existing-cluster lookup"];
   sub -> create [label="tenant ID for adoption lookup"];
-  monitor [label="OperationClusterCreate\nSee convergence panel for all ten checks"];
+  monitor [label="OperationClusterCreate\ncached nondeleting cluster owns active Create\nSee convergence panel for all ten checks"];
   result [label="ARM operation: Succeeded or Failed", fillcolor="#e4f2e5", color="#4c8053"];
   put -> monitor [label="active create operation + deadline"];
   confirmed [label="Cluster document\nClusterServiceID set, pending ID cleared", fillcolor="#e4f2e5", color="#4c8053"];
@@ -49,7 +49,7 @@ digraph cluster_create {
   confirmed -> monitor [label="confirmed ID for status read"];
   cs -> monitor [label="CS status is one observation", style=dashed];
   monitor -> result [label="completion, observed failure or expiry"];
-  cs -> create [label="lookup match: adopt returned HREF", style=dashed, constraint=false];
+  cs -> create:se [label="lookup match: adopt returned HREF", style=dashed, constraint=false];
   create -> cs [label="lookup miss + POST prerequisites: create\nout of band: resolve recognized CS version\ncheck returned ID against pending UID"];
-  create -> create [label="missing prerequisite: wait", style=dashed, color="#857456", constraint=false];
+  create -> create [label="readiness gate or POST DNS pending: wait\nsubscription / tenant or POST shard missing:\nrate-limited error", style=dashed, color="#857456", constraint=false];
 }

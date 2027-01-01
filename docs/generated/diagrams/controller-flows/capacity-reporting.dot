@@ -17,6 +17,7 @@ digraph capacity_reporting {
   scheduling [label="Fleet CapacityReportingController\nlive ManagementCluster GET required\ncurrent + overall totals: replace observations\nand drop observed pending reservations"];
   retained [label="Non-current / missing overall totals\nCapacityDataCurrent=False / Unknown\nretain observations, IDs and reservations", fillcolor="#fbe8e5", color="#a64f43"];
   scale [label="ManagementClusterScaleCeilingReportingController\nAKS worker pools + per-SKU allocatable or SKU/tag fallback\npublish ScaleCeiling and ScalingDataCurrent"];
+  denied [label="ARM agent-pool or SKU read denied\nKeep prior ceiling, conditions and timestamp\nMissing scheduling stays absent", fillcolor="#fff0da", color="#b27624"];
   average [label="HCPResourceRequirementsController\ncurrent reports with ready IDs only\ndefault: readyResources / ready-ID count\nper size: bucket readyResources / readyCount"];
   requirements [label="default + observed + existing configurations\nSamplesAvailable; no samples clears averages\nETag replace only on change; LastUpdatedAt\nnot a freshness or placement gate", fillcolor="#e4f2e5", color="#4c8053"];
   cache -> collect [label="after sync: create singleton or AlreadyExists\neach pass: GET report before collection"];
@@ -27,7 +28,7 @@ digraph capacity_reporting {
   totals -> buckets [label="ready workload by attributed size"];
   sizes -> buckets [label="invalid/missing attribution omitted\noverall accounting retained"];
   nodes -> report [label="per-SKU capacity"];
-  totals -> report [label="zero maps for empty populations\nARM IDs not required for resource totals"];
+  totals -> report [label="empty population: CPU, memory and SWIFT NIC\nusage and requests are zero\nARM IDs not required for resource totals"];
   buckets -> report [label="sorted buckets; not exhaustive\nno ready HCP: zero totals/count"];
   collect -> failure [label="collection error"];
   ensure -> mirror [label="observation target: CapacityReport cluster"];
@@ -35,8 +36,10 @@ digraph capacity_reporting {
   failure -> mirror [label="status apply succeeds: retained payload + False", style=dashed, color="#857456"];
   mirror -> scheduling [label="overall HCP totals + ID lists\nno legacy fallback / no age check"];
   scheduling -> retained [label="ReportCurrent not True\nor overall totals absent"];
-  ensure -> scale [label="desire must exist; empty content permits fallback"];
+  ensure -> scale [label="read existing desire on reconcile\nempty content permits fallback", style=dashed];
   mirror -> scale [label="read on Stamp / MC reconcile\noptional node samples; no ReportCurrent gate", style=dashed, color="#857456"];
+  scale -> denied [label="AuthorizationFailed: skip publication"];
+  denied -> scale [label="Stamp / management-cluster change\nor eligible 5m Stamp resync", style=dashed, color="#857456", constraint=false];
   mirror -> average [label="ready-only / size populations\nskip unavailable or non-current reports"];
   average -> requirements [label="positive samples: True/Computed\nzero samples: False/NoSamples"];
   failure -> collect [label="next periodic pass", style=dashed, color="#857456", constraint=false];

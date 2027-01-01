@@ -7,7 +7,7 @@ digraph serving_certificate_delivery {
   gates [label="Shared live-delivery gates\nobserved placement + scoped read/apply storage\nHostedCluster namespace + CS ID\nMC found by stamp; fleet vault + identity\nobserved cert name + parseable vault URL + service tenant", fillcolor="#e4f2e5", color="#4c8053"];
   ingress [label="IngressServingCertificateK8sResources\nIngressCertificate* read/apply pairs\ndefault kube-applier field manager"];
   kas [label="KubeAPIServerServingCertificateK8sResources\nKubeAPIServerServingCert* read/apply pairs\nretain work-agent field manager"];
-  intents [label="ReadDesire then ApplyDesire\nSecretProviderClass + SecretSync\ncloudName passed through without validation\nno certificate/private-key contents in Cosmos", fillcolor="#e4f2e5", color="#4c8053"];
+  intents [label="ReadDesire then ApplyDesire\nSecretProviderClass + SecretSync\ncloudName passed through without validation\nthese delivery intents carry object references", fillcolor="#e4f2e5", color="#4c8053"];
   kube [label="ApplyDesireController\napply objects in HostedCluster namespace"];
   sync [label="External secret-sync / Key Vault\nmaterialize named TLS Secret", fillcolor="#fff0da", color="#b27624"];
   dns [label="DNS allocation / backfill: persisted base domain\n+ customer DNS prefix\nBOTH nonempty", fillcolor="#e4f2e5", color="#4c8053"];
