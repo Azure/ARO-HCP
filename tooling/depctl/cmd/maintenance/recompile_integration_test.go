@@ -197,22 +197,35 @@ func compilerFixtureWrite(t *testing.T, path, value string) {
 	}
 }
 
+// FixtureGlobalConfig creates the fixture's empty global Git configuration
+// file and points the environment at it, so the test never inherits a
+// developer's personal settings. Tests that cover global configuration write
+// their settings into the returned file after calling it.
+func fixtureGlobalConfig(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", path)
+	return path
+}
+
 func compilerFixtureRepoInit(t *testing.T, version string) string {
 	t.Helper()
 	t.Chdir(t.TempDir())
 	// A CI job exporting its own bot identity must not override the checkout
 	// identity that the candidate commit is required to carry. The fixture
-	// isolates Git configuration behind an empty global file and no system
-	// file so a developer's personal settings (signing keys, aliases,
-	// rewrites) cannot change what the test runs; tests that cover global
-	// configuration set their own instead.
+	// isolates Git configuration behind an empty test-owned global file and
+	// no system file so a developer's personal settings (signing keys,
+	// aliases, comment characters, cleanup modes) cannot change what the
+	// test runs, even when GIT_CONFIG_GLOBAL is already set in the
+	// environment.
 	t.Setenv("GIT_AUTHOR_NAME", "github-actions[bot]")
 	t.Setenv("GIT_AUTHOR_EMAIL", "github-actions[bot]@users.noreply.github.com")
 	t.Setenv("GIT_COMMITTER_NAME", "github-actions[bot]")
 	t.Setenv("GIT_COMMITTER_EMAIL", "github-actions[bot]@users.noreply.github.com")
-	if os.Getenv("GIT_CONFIG_GLOBAL") == "" {
-		t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
-	}
+	fixtureGlobalConfig(t)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	compilerFixtureGit(t, "init", "--quiet", "--initial-branch=main")
 	compilerFixtureGit(t, "config", "user.name", "Fixture")
@@ -370,15 +383,13 @@ func TestRecompilePreparationKeepsGlobalGitConfig(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// The per-case config file replaces the developer's own global
-			// configuration for this test.
-			global := filepath.Join(t.TempDir(), "gitconfig")
 			mirror := filepath.Join(t.TempDir(), "mirror.git")
-			if err := os.WriteFile(global, []byte(tc.setting(mirror)), 0o600); err != nil {
+			// The fixture's own empty config file becomes this test's global
+			// configuration; the per-case settings are written into it.
+			compilerFixtureRepoInit(t, "v1.4.8")
+			if err := os.WriteFile(os.Getenv("GIT_CONFIG_GLOBAL"), []byte(tc.setting(mirror)), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv("GIT_CONFIG_GLOBAL", global)
-			compilerFixtureRepoInit(t, "v1.4.8")
 			copilot := compilerFixtureCopilot("v1.4.8", compilerFixtureSetupNew)
 			compilerFixtureWrite(t, copilotSetupWorkflow, strings.Replace(copilot, " # v1.4.8", " # v1.4.6", 1))
 			compilerFixtureGit(t, "commit", "-qam", "Stale Copilot release comment")
