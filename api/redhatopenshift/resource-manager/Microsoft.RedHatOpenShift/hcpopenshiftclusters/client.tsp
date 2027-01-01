@@ -243,9 +243,9 @@ namespace Microsoft.RedHatOpenShift {
     /** The internet visibility of the OpenShift API server. */
     visibility?: Visibility = Visibility.Public;
 
-    /** The list of authorized IPv4 CIDR blocks allowed to access the API server. Maximum 500 entries. */
+    /** The list of authorized IPv4 CIDR blocks allowed to access the API server. Maximum 491 entries. */
     @clientName("authorizedCIDRs")
-    @maxItems(500)
+    @maxItems(491)
     authorizedCidrs?: string[];
   }
 

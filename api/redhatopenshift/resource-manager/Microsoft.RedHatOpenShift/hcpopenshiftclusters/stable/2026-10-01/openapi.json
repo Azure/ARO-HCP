@@ -1459,8 +1459,8 @@
         },
         "authorizedCidrs": {
           "type": "array",
-          "description": "The list of authorized IPv4 CIDR blocks allowed to access the API server. Maximum 500 entries.",
-          "maxItems": 500,
+          "description": "The list of authorized IPv4 CIDR blocks allowed to access the API server. Maximum 491 entries.",
+          "maxItems": 491,
           "items": {
             "type": "string"
           },
@@ -1482,8 +1482,8 @@
       "properties": {
         "authorizedCidrs": {
           "type": "array",
-          "description": "The list of authorized IPv4 CIDR blocks allowed to access the API server. Maximum 500 entries.",
-          "maxItems": 500,
+          "description": "The list of authorized IPv4 CIDR blocks allowed to access the API server. Maximum 491 entries.",
+          "maxItems": 491,
           "items": {
             "type": "string"
           },
