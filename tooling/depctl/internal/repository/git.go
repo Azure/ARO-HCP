@@ -97,10 +97,12 @@ func sanitizedEnvironment() []string {
 	return environment
 }
 
-// WithoutGitIdentity copies environment without inherited author, committer or
-// Git configuration variables, so that commits keep the identity configured in
-// the checkout instead of a CI job's bot identity. A nil environment inherits
-// the current process environment before filtering, matching exec's nil rule.
+// WithoutGitIdentity copies environment without inherited author or committer
+// variables, so that commits keep the identity configured in the checkout or
+// the user's Git configuration files instead of a CI job's bot identity.
+// Configuration files themselves stay active: only the identity overrides that
+// a runner exports are removed. A nil environment inherits the current process
+// environment before filtering, matching exec's nil rule.
 func WithoutGitIdentity(environment []string) []string {
 	if environment == nil {
 		environment = os.Environ()
@@ -108,16 +110,13 @@ func WithoutGitIdentity(environment []string) []string {
 	filtered := make([]string, 0, len(environment))
 	for _, item := range environment {
 		name, _, _ := strings.Cut(item, "=")
-		if strings.HasPrefix(name, "GIT_CONFIG_") {
-			continue
-		}
 		switch name {
-		case "GIT_CONFIG", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL":
+		case "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL":
 			continue
 		}
 		filtered = append(filtered, item)
 	}
-	return append(filtered, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
+	return filtered
 }
 
 // Runs Git plumbing and returns its standard output.

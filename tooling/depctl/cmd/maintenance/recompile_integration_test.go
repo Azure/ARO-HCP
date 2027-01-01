@@ -201,13 +201,13 @@ func compilerFixtureRepoInit(t *testing.T, version string) string {
 	t.Helper()
 	t.Chdir(t.TempDir())
 	// A CI job exporting its own bot identity must not override the checkout
-	// identity that the candidate commit is required to carry.
+	// identity that the candidate commit is required to carry. Global and
+	// system Git configuration stay active so that a developer machine's
+	// identity, fetch rewrites and aliases keep working.
 	t.Setenv("GIT_AUTHOR_NAME", "github-actions[bot]")
 	t.Setenv("GIT_AUTHOR_EMAIL", "github-actions[bot]@users.noreply.github.com")
 	t.Setenv("GIT_COMMITTER_NAME", "github-actions[bot]")
 	t.Setenv("GIT_COMMITTER_EMAIL", "github-actions[bot]@users.noreply.github.com")
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	compilerFixtureGit(t, "init", "--quiet", "--initial-branch=main")
 	compilerFixtureGit(t, "config", "user.name", "Fixture")
 	compilerFixtureGit(t, "config", "user.email", "fixture@example.invalid")
@@ -302,8 +302,12 @@ func TestRecompilePreparationCommitsOnlyUpgrade(t *testing.T) {
 			if got := compilerFixtureGit(t, "show", "HEAD:"+compilerFixtureAgent); !strings.Contains(got, promptRoot+compilerFixtureSHA+"/") {
 				t.Fatalf("candidate did not pin its dispatcher prompt: %s", got)
 			}
-			if got := compilerFixtureGit(t, "show", "-s", "--format=%an <%ae>", "HEAD"); got != "aro-hcp-robot[bot] <42+aro-hcp-robot[bot]@users.noreply.github.com>" {
+			const identity = "aro-hcp-robot[bot] <42+aro-hcp-robot[bot]@users.noreply.github.com>"
+			if got := compilerFixtureGit(t, "show", "-s", "--format=%an <%ae>", "HEAD"); got != identity {
 				t.Fatalf("candidate author = %q", got)
+			}
+			if got := compilerFixtureGit(t, "show", "-s", "--format=%cn <%ce>", "HEAD"); got != identity {
+				t.Fatalf("candidate committer = %q", got)
 			}
 			got, err := os.ReadFile(copilotSetupWorkflow)
 			if err != nil || string(got) != compilerFixtureCopilot(version, compilerFixtureSetupNew) {
@@ -313,6 +317,53 @@ func TestRecompilePreparationCommitsOnlyUpgrade(t *testing.T) {
 			log.Reset()
 			if result, err := p.run(t.Context(), compilerFixtureRepo, head, orchestration.RecompileTarget{Branch: "unused"}, version); err != nil || result.ready {
 				t.Fatalf("second run emitted another candidate: result=%+v, err=%v\n%s", result, err, &log)
+			}
+		})
+	}
+}
+
+// Verifies that preparation keeps reading the developer's global Git
+// configuration: a candidate identity resolved from it (with no
+// checkout-local identity and no bootstrap) and a url.*.insteadOf fetch
+// rewrite must both survive the hostile runner identity variables.
+func TestRecompilePreparationKeepsGlobalGitConfig(t *testing.T) {
+	binary := compilerFixtureCLI(t)
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	for _, tc := range []struct {
+		name, setting string
+		unsetIdentity bool
+	}{
+		{name: "identity from global config", setting: "[user]\n\tname = Global Identity\n\temail = global@example.invalid\n", unsetIdentity: true},
+		{name: "url rewrite from global config", setting: "[url \"https://example.invalid/rewrite\"]\n\tinsteadOf = https://github.com/Azure/ARO-HCP.git\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(global, []byte(tc.setting), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			compilerFixtureRepoInit(t, "v1.4.7")
+			if tc.unsetIdentity {
+				// Without a checkout identity the candidate must fall back to
+				// the global one instead of failing to resolve an author.
+				compilerFixtureGit(t, "config", "--unset", "user.name")
+				compilerFixtureGit(t, "config", "--unset", "user.email")
+			}
+			copilot := compilerFixtureCopilot("v1.4.7", compilerFixtureSetupOld)
+			compilerFixtureWrite(t, copilotSetupWorkflow, strings.Replace(copilot, " # v1.4.7", " # v1.4.6", 1))
+			compilerFixtureGit(t, "commit", "-qam", "Stale Copilot release comment")
+			compilerFixtureGit(t, "update-ref", "refs/remotes/origin/main", "HEAD")
+			var log bytes.Buffer
+			p := recompilePreparation{binary: binary, log: &log}
+			// No bootstrap: the local preparation path runs with whatever
+			// identity the Git configuration files provide.
+			result, err := p.run(t.Context(), compilerFixtureRepo, "refs/remotes/origin/main", orchestration.RecompileTarget{Branch: compilerFixtureBranch}, "")
+			if err != nil || !result.ready {
+				t.Fatalf("result=%+v, err=%v\n%s", result, err, &log)
+			}
+			if tc.unsetIdentity {
+				if got := compilerFixtureGit(t, "show", "-s", "--format=%an <%ae>", "HEAD"); got != "Global Identity <global@example.invalid>" {
+					t.Fatalf("candidate author = %q", got)
+				}
 			}
 		})
 	}
