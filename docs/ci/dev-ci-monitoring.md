@@ -47,7 +47,8 @@ General remediation is intentionally not prescribed here. Each alert's `runbook_
 | `E2EExpiredResourceGroups*`, `E2EExpiredResourceGroupStale` | [Expired resource groups](#expired-e2e-resource-groups) below and [CI Cleanup](cleanup.md) |
 | `ProwCIHealthcheckProvisionSuccessRateLow` | [DEV CI Regional Load Management](dev-region-load-management.md) |
 | Other `ProwCI*` job-health alerts | [CI Operations](operations.md) |
-| `*MetricsStale`, `*CollectionStale`, `TenantQuotaCollectorUp`, `ProwCINoCachedRuns`, `ProwCIInvalidJobsDetected` | [Exporter Health Checks](#exporter-health-checks) |
+| `GitHubActionsDepsToolsWorkflowFailing` | [GitHub Actions workflow alerts](#github-actions-workflow-alerts) below |
+| `*MetricsStale`, `*CollectionStale`, `TenantQuotaCollectorUp`, `ProwCINoCachedRuns`, `ProwCIInvalidJobsDetected`, `GitHubActionsNoMatchedWorkflows` | [Exporter Health Checks](#exporter-health-checks) |
 
 ### Quota alerts
 
@@ -96,6 +97,18 @@ Failures you are likely to see:
 - `ResourceGroupDeletionBlocked` means a child resource or managed resource group is preventing deletion.
 - A timeout waiting for an already-deleting cluster means an earlier deletion request is stuck in ARM.
 - Deny-assignment errors mean a managed resource group's deny assignments are blocking deletion (see AROSLSRE-10).
+
+### GitHub Actions workflow alerts
+
+`GitHubActionsDepsToolsWorkflowFailing` fires when the newest decisive completed run of any active `Deps & Tools: ` workflow in `Azure/ARO-HCP` ends in `failure`, `timed_out`, `startup_failure`, or `action_required`, the failure persists across polls for 15 minutes, the workflow's poll is still fresh, and the collector can currently read that workflow. Non-decisive runs (`cancelled`, `skipped`, `stale`) neither trigger nor clear the alert.
+
+`GitHubActionsWorkflowUnverified` fires when the collector cannot read a tracked workflow's decisive history, for example when the run history exceeds the page budget, the GitHub API errors, or `total_count` reports more runs than were read. The failure alert is suppressed while this holds and the workflow's last verified failure state is kept; `GitHubActionsCollectionStale` fires from the shared last-success timestamp once no sweep can verify every workflow.
+
+Triage:
+
+1. Check the workflow run linked from `github_actions_workflow_last_run_info` (`html_url`) when a decisive run has been observed; outcome and last-run metrics are absent until then. If this metric is missing, inspect the workflow history in [GitHub Actions](https://github.com/Azure/ARO-HCP/actions) for `workflow_name` instead.
+2. Check the rolling failure issue labeled `agentic-alert` in `Azure/ARO-HCP` for any matching agentic workflow run details.
+3. If `GitHubActionsCollectionStale` fires with rate-limit errors in `tenant-quota-collector` logs, store a read-only GitHub token in `opstool-kv-usw3` and set `opstool.tenantQuota.githubActions.tokenKeyVaultSecretName` in [`config/config-dev-ci.yaml`](../../config/config-dev-ci.yaml) so the chart mounts it as `GITHUB_TOKEN_FILE`.
 
 ## Exporter Health Checks
 
