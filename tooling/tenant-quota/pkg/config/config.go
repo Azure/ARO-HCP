@@ -28,12 +28,16 @@ import (
 )
 
 const (
-	DefaultTimeout       = 30 * time.Second
-	DefaultInterval      = 15 * time.Minute
-	DefaultCacheTTL      = 24 * time.Hour
-	DefaultScope         = "https://graph.microsoft.com/.default"
-	DefaultProwInterval  = 5 * time.Minute
-	DefaultProwRetention = 24 * time.Hour
+	DefaultTimeout                    = 30 * time.Second
+	DefaultInterval                   = 15 * time.Minute
+	DefaultCacheTTL                   = 24 * time.Hour
+	DefaultScope                      = "https://graph.microsoft.com/.default"
+	DefaultProwInterval               = 5 * time.Minute
+	DefaultProwRetention              = 24 * time.Hour
+	DefaultImageBumperPRsBaseURL      = "https://api.github.com"
+	DefaultImageBumperPRsInterval     = 15 * time.Minute
+	DefaultImageBumperPRsAuthor       = "aro-hcp-robot[bot]"
+	DefaultImageBumperPRsBranchPrefix = "bot/image-updater-"
 
 	DefaultCIJobOutcomesGCSBucket         = "test-platform-results-public"
 	DefaultCIJobOutcomesInterval          = 15 * time.Minute
@@ -64,12 +68,13 @@ var gcsBucketPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 var keyVaultSecretNamePattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,127}$`)
 
 type Config struct {
-	ExitOnPanic bool           `yaml:"exitOnPanic"`
-	Interval    string         `yaml:"interval"`
-	Timeout     string         `yaml:"timeout"`
-	CacheTTL    string         `yaml:"cacheTTL,omitempty"`
-	Tenants     []TenantConfig `yaml:"tenants"`
-	Prow        ProwConfig     `yaml:"prow,omitempty"`
+	ExitOnPanic    bool                 `yaml:"exitOnPanic"`
+	Interval       string               `yaml:"interval"`
+	Timeout        string               `yaml:"timeout"`
+	CacheTTL       string               `yaml:"cacheTTL,omitempty"`
+	Tenants        []TenantConfig       `yaml:"tenants"`
+	Prow           ProwConfig           `yaml:"prow,omitempty"`
+	ImageBumperPRs ImageBumperPRsConfig `yaml:"imageBumperPRs,omitempty"`
 
 	CIJobOutcomes     CIJobOutcomesConfig     `yaml:"ciJobOutcomes,omitempty"`
 	CIFailurePatterns CIFailurePatternsConfig `yaml:"ciFailurePatterns,omitempty"`
@@ -358,6 +363,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.Prow.validate(); err != nil {
+		return err
+	}
+	if err := c.ImageBumperPRs.validate(); err != nil {
 		return err
 	}
 	if err := c.CIJobOutcomes.validate(); err != nil {
@@ -707,6 +715,67 @@ func (c *CIPullRequestsConfig) validate() error {
 		"ciPullRequests.repository.org":                strings.TrimSpace(c.Repository.Org),
 		"ciPullRequests.repository.name":               strings.TrimSpace(c.Repository.Name),
 	})
+}
+
+// ImageBumperPRsConfig configures polling open image-bumper pull requests for
+// stuck-PR age and blocker metrics.
+type ImageBumperPRsConfig struct {
+	Enabled                 bool                 `yaml:"enabled"`
+	BaseURL                 string               `yaml:"baseURL,omitempty"`
+	Interval                string               `yaml:"interval,omitempty"`
+	Repository              ProwRepositoryConfig `yaml:"repository"`
+	AuthorLogin             string               `yaml:"authorLogin,omitempty"`
+	BranchPrefix            string               `yaml:"branchPrefix,omitempty"`
+	TokenKeyVaultSecretName string               `yaml:"tokenKeyVaultSecretName,omitempty"`
+
+	intervalDuration time.Duration
+}
+
+// GetInterval returns the validated image bumper PR polling interval.
+func (c *ImageBumperPRsConfig) GetInterval() time.Duration {
+	return c.intervalDuration
+}
+
+// GetBaseURL returns the GitHub API base URL with any trailing slash removed.
+func (c *ImageBumperPRsConfig) GetBaseURL() string {
+	return strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
+}
+
+// validate normalizes and checks image bumper PR collector configuration.
+func (c *ImageBumperPRsConfig) validate() error {
+	if err := parseDuration(c.Interval, DefaultImageBumperPRsInterval, &c.intervalDuration, "imageBumperPRs.interval"); err != nil {
+		return err
+	}
+	if strings.TrimSpace(c.TokenKeyVaultSecretName) != "" {
+		c.TokenKeyVaultSecretName = strings.TrimSpace(c.TokenKeyVaultSecretName)
+		if !keyVaultSecretNamePattern.MatchString(c.TokenKeyVaultSecretName) {
+			return fmt.Errorf("imageBumperPRs.tokenKeyVaultSecretName must be a Key Vault secret name (1-127 letters, digits or hyphens)")
+		}
+	}
+	if !c.Enabled {
+		return nil
+	}
+	if strings.TrimSpace(c.BaseURL) == "" {
+		c.BaseURL = DefaultImageBumperPRsBaseURL
+	}
+	if err := validateHTTPURL(c.BaseURL); err != nil {
+		return fmt.Errorf("imageBumperPRs.baseURL %w", err)
+	}
+	if strings.TrimSpace(c.Repository.Org) == "" {
+		return fmt.Errorf("imageBumperPRs.repository.org is required")
+	}
+	if strings.TrimSpace(c.Repository.Name) == "" {
+		return fmt.Errorf("imageBumperPRs.repository.name is required")
+	}
+	if strings.TrimSpace(c.AuthorLogin) == "" {
+		c.AuthorLogin = DefaultImageBumperPRsAuthor
+	}
+	c.AuthorLogin = strings.TrimSpace(c.AuthorLogin)
+	if strings.TrimSpace(c.BranchPrefix) == "" {
+		c.BranchPrefix = DefaultImageBumperPRsBranchPrefix
+	}
+	c.BranchPrefix = strings.TrimSpace(c.BranchPrefix)
+	return nil
 }
 
 // requireSettings reports the first setting that is empty.

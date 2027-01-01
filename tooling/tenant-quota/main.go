@@ -48,6 +48,7 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/cirunrefs"
 	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/config"
 	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/credentials"
+	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/imagebumperprs"
 	prowmetrics "github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/prow"
 	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/resourcegroups"
 	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/subscriptionquota"
@@ -145,6 +146,12 @@ func run(logger *slog.Logger) error {
 		prowCollector := prowmetrics.NewCollector(cfg, logger)
 		registry.MustRegister(prowCollector)
 		go runCollector(ctx, prowCollector.Start)
+	}
+
+	if cfg.ImageBumperPRs.Enabled {
+		bumperPRCollector := imagebumperprs.NewCollector(cfg, logger, imagebumperprs.WithTokenProvider(githubToken))
+		registry.MustRegister(bumperPRCollector)
+		go runCollector(ctx, bumperPRCollector.Start)
 	}
 
 	var controllers []func(context.Context)
