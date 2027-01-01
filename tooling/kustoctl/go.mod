@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/Azure/ARO-Tools/tools/kustoctl v0.0.0-20261208122720-0ede7e9dcbe5
-	github.com/Azure/azure-kusto-go/azkustodata v1.2.3
+	github.com/Azure/azure-kusto-go/azkustodata v1.2.4
 	github.com/dusted-go/logging v1.3.0
 	github.com/go-logr/logr v1.4.4
 	github.com/spf13/cobra v1.10.2

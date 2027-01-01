@@ -93,8 +93,8 @@ github.com/Azure/ARO-Tools/tools/stackctl v0.0.0-20261208122720-0ede7e9dcbe5 h1:
 github.com/Azure/ARO-Tools/tools/stackctl v0.0.0-20261208122720-0ede7e9dcbe5/go.mod h1:JgL2wd65l0kUGhkEp740npv/b+MzZsxH7icbuf8TrPY=
 github.com/Azure/ARO-Tools/tools/yamlwrap v0.0.0-20261208122720-0ede7e9dcbe5 h1:r3p5Caa+TYiWariVVFZD8uZmcCnnmVmRoBV+r+mM4DA=
 github.com/Azure/ARO-Tools/tools/yamlwrap v0.0.0-20261208122720-0ede7e9dcbe5/go.mod h1:L+1WHDxFaHpZ5cyFCrB7NlDSLnadRnRVQnAH3BIlhTs=
-github.com/Azure/azure-kusto-go/azkustodata v1.2.3 h1:ibMvbLBn4tTc1lwgjK7+HmJQnqjmE4ml9NocYNn6FJg=
-github.com/Azure/azure-kusto-go/azkustodata v1.2.3/go.mod h1:nVZRkSE5p7eT2k9jMWSo9Uosi/H6Lig2pxtETP+rX/U=
+github.com/Azure/azure-kusto-go/azkustodata v1.2.4 h1:H/aNM3iOvcWHJS8iZ/PdQ3drlPZCA2YAb6ZiMjUzX9g=
+github.com/Azure/azure-kusto-go/azkustodata v1.2.4/go.mod h1:JaVTzDp0jdvvwMm+BBYVmxQbhIX0jif1Ij/vmeqMS6s=
 github.com/Azure/azure-sdk-for-go v68.0.0+incompatible h1:fcYLmCpyNYRnvJbPerq7U0hS+6+I79yEDJBqVNcqUzU=
 github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0 h1:5H6YRLGMoC8z5aXpxqcD6FfswI8mwoVNHSecvIoazt4=
 github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0/go.mod h1:Sk63W6X/TElfcE2BknMYg0Q9JuCpebgjnHcbs5md4NM=

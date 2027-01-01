@@ -20,8 +20,8 @@ cloud.google.com/go/storage v1.72.0 h1:9WTkWw8J47XsoMrmidNcbQa+1xM/f/IGUTeetFgSY
 cloud.google.com/go/storage v1.72.0/go.mod h1:9GjqMhIuQUG74PwfyJETPMqc91w0qyfzoij+Skbscp4=
 cloud.google.com/go/trace v1.17.0 h1:7+RAkTVGq3rmO2G74BdhpP1Bvbk3rFWzGt1MfMfHBt8=
 cloud.google.com/go/trace v1.17.0/go.mod h1:GTuZUt8sliPaEYVumjlXAjc4ClYld/nxWBALepV7Mx4=
-github.com/Azure/azure-kusto-go/azkustodata v1.2.3 h1:ibMvbLBn4tTc1lwgjK7+HmJQnqjmE4ml9NocYNn6FJg=
-github.com/Azure/azure-kusto-go/azkustodata v1.2.3/go.mod h1:nVZRkSE5p7eT2k9jMWSo9Uosi/H6Lig2pxtETP+rX/U=
+github.com/Azure/azure-kusto-go/azkustodata v1.2.4 h1:H/aNM3iOvcWHJS8iZ/PdQ3drlPZCA2YAb6ZiMjUzX9g=
+github.com/Azure/azure-kusto-go/azkustodata v1.2.4/go.mod h1:JaVTzDp0jdvvwMm+BBYVmxQbhIX0jif1Ij/vmeqMS6s=
 github.com/Azure/azure-kusto-go/azkustoingest v1.2.1 h1:VM846Tko7Pm8XoyxSbe+dUxgLooT+zCBI7ZX3d0lg5Q=
 github.com/Azure/azure-kusto-go/azkustoingest v1.2.1/go.mod h1:rQO8D24q/a/2OMgtsiIo2HcBC6Ub3f+6WF2ttK7aN3I=
 github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0 h1:5H6YRLGMoC8z5aXpxqcD6FfswI8mwoVNHSecvIoazt4=

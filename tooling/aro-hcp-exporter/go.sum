@@ -1,5 +1,5 @@
-github.com/Azure/azure-kusto-go/azkustodata v1.2.3 h1:ibMvbLBn4tTc1lwgjK7+HmJQnqjmE4ml9NocYNn6FJg=
-github.com/Azure/azure-kusto-go/azkustodata v1.2.3/go.mod h1:nVZRkSE5p7eT2k9jMWSo9Uosi/H6Lig2pxtETP+rX/U=
+github.com/Azure/azure-kusto-go/azkustodata v1.2.4 h1:H/aNM3iOvcWHJS8iZ/PdQ3drlPZCA2YAb6ZiMjUzX9g=
+github.com/Azure/azure-kusto-go/azkustodata v1.2.4/go.mod h1:JaVTzDp0jdvvwMm+BBYVmxQbhIX0jif1Ij/vmeqMS6s=
 github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0 h1:5H6YRLGMoC8z5aXpxqcD6FfswI8mwoVNHSecvIoazt4=
 github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0/go.mod h1:Sk63W6X/TElfcE2BknMYg0Q9JuCpebgjnHcbs5md4NM=
 github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0 h1:w3gDUJlJ0BfBsHH02DCBDwbkmMSXJqBj6nBOCo9iocY=
