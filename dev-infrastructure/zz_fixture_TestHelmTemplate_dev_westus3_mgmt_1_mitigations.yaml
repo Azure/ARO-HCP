@@ -18,6 +18,7 @@ kind: ServiceAccount
 metadata:
   name: azure-cns-cpu-patcher
   namespace: 'aro-hcp-mitigations'
+
 ---
 # Source: ARO HCP MC Mitigations/templates/azure-cns-cpu-limits.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -36,6 +37,7 @@ rules:
   - get
   - patch
   - watch
+
 ---
 # Source: ARO HCP MC Mitigations/templates/azure-cns-cpu-limits.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -51,6 +53,7 @@ subjects:
 - kind: ServiceAccount
   name: azure-cns-cpu-patcher
   namespace: 'aro-hcp-mitigations'
+
 
 ---
 # Source: ARO HCP MC Mitigations/templates/azure-cns-cpu-limits.yaml
@@ -164,3 +167,4 @@ spec:
           echo "azure-cns rollout complete"
       restartPolicy: OnFailure
       serviceAccountName: azure-cns-cpu-patcher
+

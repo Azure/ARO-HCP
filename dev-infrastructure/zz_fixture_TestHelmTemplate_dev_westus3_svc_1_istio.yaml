@@ -16,6 +16,9 @@ data:
         port: "8080"
         includeRequestHeadersInCheck: ["x-ext-authz", "mise-inbound-policies-to-filter"]
         pathPrefix: "/v1/EnvoyValidateRequest"
+
+
+
 ---
 # Source: istio/templates/ops-ingress.gateway.yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -54,6 +57,7 @@ spec:
     allowedRoutes:
       namespaces:
         from: All
+
 ---
 # Source: istio/templates/strict_mtls.yml
 apiVersion: security.istio.io/v1beta1
@@ -64,6 +68,7 @@ metadata:
 spec:
   mtls:
     mode: STRICT
+
 ---
 # Source: istio/templates/envoy-stats.podmonitor.yml
 apiVersion: monitoring.coreos.com/v1
@@ -91,6 +96,7 @@ spec:
     - action: replace
       replacement: service
       targetLabel: microsoft_metrics_include_label
+
 ---
 # Source: istio/templates/mise.serviceentry.yml
 apiVersion: networking.istio.io/v1
@@ -108,6 +114,7 @@ spec:
     number: 8080
     protocol: http
   resolution: STATIC
+
 ---
 # Source: istio/templates/istiod.servicemonitor.yml
 apiVersion: monitoring.coreos.com/v1
@@ -138,6 +145,7 @@ spec:
     - action: replace
       replacement: service
       targetLabel: microsoft_metrics_include_label
+
 ---
 # Source: istio/templates/mesh-logging.telemetry.yml
 apiVersion: telemetry.istio.io/v1
@@ -149,4 +157,5 @@ spec:
   accessLogging:
   - providers:
     - name: envoy
+
 

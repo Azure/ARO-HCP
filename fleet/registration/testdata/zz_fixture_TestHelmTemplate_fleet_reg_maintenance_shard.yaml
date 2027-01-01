@@ -70,3 +70,4 @@ spec:
         - --kube-applier-cosmos-container-max-scale
         - '19000'
 
+

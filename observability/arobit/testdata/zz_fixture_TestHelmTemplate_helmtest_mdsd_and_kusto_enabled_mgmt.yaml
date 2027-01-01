@@ -10,6 +10,7 @@ metadata:
     app.kubernetes.io/instance: 'helmtest-mdsd-and-kusto-enabled-mgmt'
   annotations:
     azure.workload.identity/client-id: '__msiClientId__'
+
 ---
 # Source: arobit/templates/forwarder-configmap.yaml
 apiVersion: v1
@@ -951,6 +952,7 @@ data:
         Host  127.0.0.1
         Port  5001
         Tag   akskubesystem
+
 ---
 # Source: arobit/templates/forwarder-clusterrole.yaml
 kind: ClusterRole
@@ -971,6 +973,7 @@ rules:
   - "get"
   - "watch"
   - "list"
+
 ---
 # Source: arobit/templates/forwarder-clusterrolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -988,6 +991,7 @@ subjects:
 - kind: ServiceAccount
   name: 'arobit-forwarder'
   namespace: 'arobit'
+
 ---
 # Source: arobit/templates/forwarder-watchdog-rbac.yaml
 # AROSLSRE-879: namespace-scoped permissions for the mdsd-cert-watchdog sidecar
@@ -1011,6 +1015,7 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["delete"]
+
 ---
 # Source: arobit/templates/forwarder-watchdog-rbac.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -1029,6 +1034,7 @@ subjects:
   - kind: ServiceAccount
     name: 'arobit-forwarder'
     namespace: 'arobit'
+
 ---
 # Source: arobit/templates/forwarder-service.yaml
 apiVersion: v1
@@ -1058,6 +1064,7 @@ spec:
   selector:
     app.kubernetes.io/name: arobit-forwarder
     app.kubernetes.io/instance: 'helmtest-mdsd-and-kusto-enabled-mgmt'
+
 ---
 # Source: arobit/templates/forwarder-daemonset.yaml
 apiVersion: apps/v1
@@ -1429,6 +1436,7 @@ spec:
             readOnly: true
             volumeAttributes:
               secretProviderClass: arobit-secretprovider-clusterlogs
+
 ---
 # Source: arobit/templates/forwarder-secretprovider.yaml
 apiVersion: secrets-store.csi.x-k8s.io/v1
@@ -1450,6 +1458,7 @@ spec:
           objectType: secret
     tenantId: "__tenantId__"
     usePodIdentity: "false"
+
 ---
 # Source: arobit/templates/forwarder-servicemonitor.yaml
 apiVersion: monitoring.coreos.com/v1
@@ -1473,4 +1482,5 @@ spec:
   selector:
     matchLabels:
       app: arobit-forwarder
+
 

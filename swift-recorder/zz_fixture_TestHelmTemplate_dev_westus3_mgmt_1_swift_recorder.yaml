@@ -5,6 +5,7 @@ kind: ServiceAccount
 metadata:
   name: swift-recorder
   namespace: swift-recorder
+
 ---
 # Source: swift-recorder/templates/rbac.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -82,6 +83,7 @@ rules:
   - get
   - list
   - watch
+
 ---
 # Source: swift-recorder/templates/rbac.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -96,6 +98,7 @@ subjects:
 - kind: ServiceAccount
   name: swift-recorder
   namespace: swift-recorder
+
 ---
 # Source: swift-recorder/templates/metrics.yaml
 apiVersion: v1
@@ -114,6 +117,7 @@ spec:
     port: 8091
     targetPort: metrics
     protocol: TCP
+
 ---
 # Source: swift-recorder/templates/daemonset.yaml
 apiVersion: apps/v1
@@ -247,6 +251,7 @@ spec:
         hostPath:
           path: /run/containerd
           type: Directory
+
 ---
 # Source: swift-recorder/templates/metrics.yaml
 apiVersion: monitoring.coreos.com/v1
@@ -271,4 +276,5 @@ spec:
     matchLabels:
       app.kubernetes.io/name: swift-recorder
       port: metrics
+
 

@@ -5,6 +5,7 @@ kind: ServiceAccount
 metadata:
   name: cs-shell-script-executor
   namespace: 'clusters-service'
+
 ---
 # Source: cs-debug-jobs/templates/configmap.yaml
 apiVersion: v1
@@ -79,6 +80,8 @@ data:
     echo -n "${OUTPUT}" | jq ${COMPACT_JSON_JQ_FLAG} .
     
     echo "end of script"
+    
+
 ---
 # Source: cs-debug-jobs/templates/serviceaccount.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -93,6 +96,7 @@ rules:
 - apiGroups: ["apps"]
   resources: ["deployments"]
   verbs: ["get", "list", "watch"]
+
 ---
 # Source: cs-debug-jobs/templates/serviceaccount.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -108,6 +112,7 @@ roleRef:
   kind: Role
   name: cs-shell-script-executor-role
   apiGroup: rbac.authorization.k8s.io
+
 ---
 # Source: cs-debug-jobs/templates/shell-script-executor.yaml
 apiVersion: batch/v1
@@ -155,6 +160,7 @@ spec:
         volumeMounts:
         - name: scripts
           mountPath: /scripts
+
 ---
 # Source: cs-debug-jobs/templates/istio.yaml
 apiVersion: security.istio.io/v1
@@ -176,4 +182,5 @@ spec:
   selector:
     matchLabels:
       app: "clusters-service"
+
 
