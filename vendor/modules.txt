@@ -194,8 +194,8 @@ github.com/Azure/azure-kusto-go/kusto/kql
 github.com/Azure/azure-kusto-go/kusto/trustedendpoints
 github.com/Azure/azure-kusto-go/kusto/unsafe
 github.com/Azure/azure-kusto-go/kusto/utils
-# github.com/Azure/azure-kusto-go/azkustodata v1.2.3
-## explicit; go 1.24.0
+# github.com/Azure/azure-kusto-go/azkustodata v1.2.4
+## explicit; go 1.25.0
 github.com/Azure/azure-kusto-go/azkustodata
 github.com/Azure/azure-kusto-go/azkustodata/errors
 github.com/Azure/azure-kusto-go/azkustodata/internal/response
