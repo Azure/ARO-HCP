@@ -96,7 +96,7 @@ require (
 	cloud.google.com/go/iam v1.15.1 // indirect
 	cloud.google.com/go/monitoring v1.31.0 // indirect
 	cloud.google.com/go/storage v1.72.0 // indirect
-	dario.cat/mergo v1.0.1 // indirect
+	dario.cat/mergo v1.0.2 // indirect
 	github.com/Azure/ARO-Tools/pipelines v0.0.0-20261208122720-0ede7e9dcbe5 // indirect
 	github.com/Azure/ARO-Tools/tools/cmdutils v0.0.0-20261208122720-0ede7e9dcbe5 // indirect
 	github.com/Azure/ARO-Tools/tools/grafanactl v0.0.0-20261208122720-0ede7e9dcbe5 // indirect
