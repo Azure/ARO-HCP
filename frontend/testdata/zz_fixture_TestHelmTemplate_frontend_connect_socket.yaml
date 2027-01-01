@@ -11,6 +11,7 @@ spec:
   selector:
     matchLabels:
       app: aro-hcp-frontend
+
 ---
 # Source: frontend/templates/serviceaccount.yaml
 apiVersion: v1
@@ -21,6 +22,7 @@ metadata:
     azure.workload.identity/tenant-id: '__frontendMsiTenantId__'
   name: frontend
   namespace: 'aro-hcp'
+
 ---
 # Source: frontend/templates/frontend.configmap.yaml
 apiVersion: v1
@@ -33,6 +35,7 @@ data:
   DB_URL: '__cosmosDBDocumentEndpoint__'
   FRONTEND_MI_CLIENT_ID: '__frontendMsiClientId__'
   LOCATION: 'westus3'
+
 ---
 # Source: frontend/templates/frontend.service.yaml
 apiVersion: v1
@@ -50,6 +53,7 @@ spec:
   selector:
     app: aro-hcp-frontend
   type: ClusterIP
+
 ---
 # Source: frontend/templates/metrics.service.yaml
 apiVersion: v1
@@ -68,6 +72,7 @@ spec:
     name: metrics
   selector:
     app.kubernetes.io/part-of: aro-hcp-frontend
+
 ---
 # Source: frontend/templates/frontend.deployment.yaml
 apiVersion: apps/v1
@@ -187,6 +192,7 @@ spec:
             type: Directory
       restartPolicy: Always
       terminationGracePeriodSeconds: 30
+
 ---
 # Source: frontend/templates/frontend.secret-refresher.yaml
 ################################
@@ -229,6 +235,7 @@ spec:
           readOnly: true
           volumeAttributes:
             secretProviderClass: "frontend-scp"
+
 ---
 # Source: frontend/templates/acrpullbinding.yaml
 apiVersion: acrpull.microsoft.com/v1beta2
@@ -247,6 +254,7 @@ spec:
       clientID: '__imagePullerMsiClientId__'
       tenantID: '__imagePullerMsiTenantId__'
   serviceAccountName: 'frontend'
+
 ---
 # Source: frontend/templates/allow-admin.authorizationpolicy.yaml
 apiVersion: security.istio.io/v1
@@ -268,6 +276,7 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/part-of: "aro-hcp-frontend"
+
 ---
 # Source: frontend/templates/allow-ingress.authorizationpolicy.yaml
 apiVersion: security.istio.io/v1beta1
@@ -286,6 +295,7 @@ spec:
         methods: ["GET", "PUT", "POST", "PATCH", "DELETE"]
         ports:
         - "8443"
+
 ---
 # Source: frontend/templates/allow-metrics.authorizationpolicy.yaml
 apiVersion: security.istio.io/v1
@@ -304,6 +314,7 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/part-of: "aro-hcp-frontend"
+
 ---
 # Source: frontend/templates/authorizationpolicy.yaml
 apiVersion: security.istio.io/v1
@@ -312,6 +323,7 @@ metadata:
   name: allow-nothing
   namespace: 'aro-hcp'
 spec: {}
+
 ---
 # Source: frontend/templates/frontend.gateway.yaml
 apiVersion: networking.istio.io/v1beta1
@@ -344,6 +356,7 @@ spec:
       credentialName: admin-api-credential
     hosts:
     - "admin.westus3.hcpsvc.osadev.cloud"
+
 ---
 # Source: frontend/templates/peerauthentication.yaml
 apiVersion: security.istio.io/v1beta1
@@ -358,6 +371,7 @@ spec:
   portLevelMtls:
     8081:
       mode: PERMISSIVE
+
 ---
 # Source: frontend/templates/frontend.secretproviderclass.yaml
 ################################
@@ -393,6 +407,7 @@ spec:
       key: tls.crt
     - objectName: frontend-cert
       key: tls.key
+
 ---
 # Source: frontend/templates/servicemonitor.yaml
 apiVersion: monitoring.coreos.com/v1
@@ -417,6 +432,7 @@ spec:
     matchLabels:
       app.kubernetes.io/part-of: aro-hcp-frontend
       port: metrics
+
 ---
 # Source: frontend/templates/frontend.virtualservice.yaml
 apiVersion: networking.istio.io/v1beta1
@@ -442,4 +458,5 @@ spec:
         host: aro-hcp-frontend
         port:
           number: 8443
+
 

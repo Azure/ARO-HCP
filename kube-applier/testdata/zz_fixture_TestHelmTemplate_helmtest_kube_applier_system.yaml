@@ -11,6 +11,7 @@ spec:
   selector:
     matchLabels:
       app: kube-applier
+
 ---
 # Source: kube-applier/templates/serviceaccount.yaml
 apiVersion: v1
@@ -21,6 +22,7 @@ metadata:
     azure.workload.identity/tenant-id: '__kubeApplierMsiTenantId__'
   name: 'kube-applier'
   namespace: 'kube-applier'
+
 ---
 # Source: kube-applier/templates/clusterrole.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -168,6 +170,7 @@ rules:
   - update
   - patch
   - delete
+
 ---
 # Source: kube-applier/templates/clusterrolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -182,6 +185,7 @@ subjects:
 - kind: ServiceAccount
   name: 'kube-applier'
   namespace: 'kube-applier'
+
 ---
 # Source: kube-applier/templates/clusterrolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -196,6 +200,7 @@ subjects:
 - kind: ServiceAccount
   name: 'kube-applier'
   namespace: 'kube-applier'
+
 ---
 # Source: kube-applier/templates/leader-election.role.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -215,6 +220,7 @@ rules:
   - update
   - watch
   - patch
+
 ---
 # Source: kube-applier/templates/leader-election.rolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -230,6 +236,7 @@ subjects:
 - kind: ServiceAccount
   name: 'kube-applier'
   namespace: 'kube-applier'
+
 ---
 # Source: kube-applier/templates/metrics.service.yaml
 apiVersion: v1
@@ -248,6 +255,7 @@ spec:
     name: metrics
   selector:
     app: kube-applier
+
 ---
 # Source: kube-applier/templates/deployment.yaml
 apiVersion: apps/v1
@@ -360,6 +368,7 @@ spec:
             memory: 224Mi
       restartPolicy: Always
       terminationGracePeriodSeconds: 30
+
 ---
 # Source: kube-applier/templates/acrpullbinding.yaml
 apiVersion: acrpull.microsoft.com/v1beta2
@@ -378,6 +387,7 @@ spec:
       clientID: '__imagePullerMsiClientId__'
       tenantID: '__imagePullerMsiTenantId__'
   serviceAccountName: 'kube-applier'
+
 ---
 # Source: kube-applier/templates/servicemonitor.yaml
 apiVersion: monitoring.coreos.com/v1
@@ -402,4 +412,5 @@ spec:
     matchLabels:
       app: kube-applier
       port: metrics
+
 

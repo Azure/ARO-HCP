@@ -7,6 +7,7 @@ metadata:
   namespace: 'velero'
   annotations:
     azure.workload.identity/client-id: '__veleroMsiClientId__'
+
 ---
 # Source: velero-hcp-cli/templates/serviceaccount.yaml
 apiVersion: v1
@@ -16,6 +17,7 @@ metadata:
     azure.workload.identity/client-id: '__veleroMsiClientId__'
   name: velero
   namespace: 'velero'
+
 ---
 # Source: velero-hcp-cli/templates/credentials-secret.yaml
 apiVersion: v1
@@ -31,6 +33,7 @@ stringData:
     AZURE_CLIENT_ID=__veleroMsiClientId__
     AZURE_RESOURCE_GROUP=hcp-underlay-dev-westus3-mgmt-1
     AZURE_CLOUD_NAME=AzureUSGovernmentCloud
+
 ---
 # Source: velero-hcp-cli/templates/installer-rbac.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -83,6 +86,7 @@ rules:
   resources:
   - customresourcedefinitions
   verbs: ["get", "list", "watch", "create", "update", "patch"]
+
 ---
 # Source: velero-hcp-cli/templates/velero-rbac.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -235,6 +239,7 @@ rules:
   - multitenantpodnetworkconfigs
   - podnetworkinstances
   verbs: ["get", "list", "watch", "create", "update", "patch"]
+
 ---
 # Source: velero-hcp-cli/templates/installer-rbac.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -249,6 +254,7 @@ roleRef:
   kind: ClusterRole
   name: velero-installer
   apiGroup: rbac.authorization.k8s.io
+
 ---
 # Source: velero-hcp-cli/templates/velero-rbac.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -265,6 +271,7 @@ roleRef:
   kind: ClusterRole
   name: velero-cluster-role
   apiGroup: rbac.authorization.k8s.io
+
 ---
 # Source: velero-hcp-cli/templates/acrpullbinding.yaml
 apiVersion: acrpull.microsoft.com/v1beta2
@@ -283,6 +290,7 @@ spec:
       clientID: '__imagePullerMsiClientId__'
       tenantID: '__imagePullerMsiTenantId__'
   serviceAccountName: velero
+
 ---
 # Source: velero-hcp-cli/templates/node-agent-podmonitor.yaml
 apiVersion: monitoring.coreos.com/v1
@@ -306,6 +314,7 @@ spec:
     - action: replace
       replacement: service
       targetLabel: microsoft_metrics_include_label
+
 ---
 # Source: velero-hcp-cli/templates/velero-podmonitor.yaml
 apiVersion: monitoring.coreos.com/v1
@@ -343,6 +352,7 @@ spec:
       regex: 'velero_([^;]+);ocm-[^-]+-[^-]+-.+'
       targetLabel: __name__
       replacement: 'velero_hcp_${1}'
+
 ---
 # Source: velero-hcp-cli/templates/volumesnapshotclass.yaml
 apiVersion: snapshot.storage.k8s.io/v1
@@ -357,6 +367,7 @@ parameters:
   incremental: "true"
   # instantAccessDurationMinutes documented here https://github.com/kubernetes-sigs/azuredisk-csi-driver/blob/36e24171a3ed6ffa4a5c515e194e00e08c059da5/docs/driver-parameters.md?plain=1#L101
   instantAccessDurationMinutes: "60" # 60 minutes is the minimum duration for instant access snapshots
+
 
 ---
 # Source: velero-hcp-cli/templates/kustomize-patch.yaml
@@ -406,6 +417,7 @@ data:
       template:
         spec:
           priorityClassName: service-lifecycle-critical
+
 ---
 # Source: velero-hcp-cli/templates/install-job.yaml
 apiVersion: batch/v1
@@ -519,3 +531,4 @@ spec:
         configMap:
           name: velero-kustomize-patch
       restartPolicy: Never
+

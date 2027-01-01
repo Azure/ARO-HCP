@@ -10,6 +10,7 @@ metadata:
     app.kubernetes.io/instance: 'dev-westus3-svc-1-aro-hcp-exporter'
   annotations:
     azure.workload.identity/client-id: '__msiClientId__'
+
 ---
 # Source: aro-hcp-exporter/templates/service.yaml
 apiVersion: v1
@@ -31,6 +32,7 @@ spec:
   selector:
     app.kubernetes.io/name: 'aro-hcp-exporter'
     app.kubernetes.io/instance: 'dev-westus3-svc-1-aro-hcp-exporter'
+
 ---
 # Source: aro-hcp-exporter/templates/deployment.yaml
 apiVersion: apps/v1
@@ -114,6 +116,7 @@ spec:
           requests:
             cpu: 100m
             memory: 128Mi
+
 ---
 # Source: aro-hcp-exporter/templates/servicemonitor.yaml
 apiVersion: monitoring.coreos.com/v1
@@ -137,4 +140,5 @@ spec:
   selector:
     matchLabels:
       app: 'aro-hcp-exporter'
+
 

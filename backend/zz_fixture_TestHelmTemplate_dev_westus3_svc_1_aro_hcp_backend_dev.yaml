@@ -11,6 +11,7 @@ spec:
   selector:
     matchLabels:
       app: aro-hcp-backend
+
 ---
 # Source: backend/templates/serviceaccount.yaml
 apiVersion: v1
@@ -21,6 +22,7 @@ metadata:
     azure.workload.identity/tenant-id: '__backendMsiTenantId__'
   name: 'backend'
   namespace: 'aro-hcp'
+
 ---
 # Source: backend/templates/backend.azure-runtime-config.configmap.yaml
 apiVersion: v1
@@ -47,6 +49,7 @@ data:
     tlsCertificatesConfig:
       issuer: "Self"
       certificatesGenerationSource: AzureKeyVault
+
 ---
 # Source: backend/templates/backend.configmap.yaml
 apiVersion: v1
@@ -59,6 +62,7 @@ data:
   BACKEND_MI_CLIENT_ID: '__backendMsiClientId__'
   CURRENT_VERSION: ''
   LOCATION: 'westus3'
+
 ---
 # Source: backend/templates/leader-election.role.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -78,6 +82,7 @@ rules:
   - update
   - watch
   - patch
+
 ---
 # Source: backend/templates/leader-election.rolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -93,6 +98,7 @@ subjects:
 - kind: ServiceAccount
   name: 'backend'
   namespace: 'aro-hcp'
+
 ---
 # Source: backend/templates/metrics.service.yaml
 apiVersion: v1
@@ -111,6 +117,7 @@ spec:
     name: metrics
   selector:
     app: aro-hcp-backend
+
 ---
 # Source: backend/templates/backend.deployment.yaml
 apiVersion: apps/v1
@@ -272,6 +279,7 @@ spec:
           readOnly: true
       restartPolicy: Always
       terminationGracePeriodSeconds: 30
+
 ---
 # Source: backend/templates/acrpullbinding.yaml
 apiVersion: acrpull.microsoft.com/v1beta2
@@ -290,6 +298,7 @@ spec:
       clientID: '__imagePullerMsiClientId__'
       tenantID: '__imagePullerMsiTenantId__'
   serviceAccountName: 'backend'
+
 ---
 # Source: backend/templates/allow-metrics.authorizationpolicy.yaml
 apiVersion: security.istio.io/v1
@@ -308,6 +317,7 @@ spec:
   selector:
     matchLabels:
       app: "aro-hcp-backend"
+
 ---
 # Source: backend/templates/peerauthentication.yaml
 apiVersion: security.istio.io/v1beta1
@@ -322,6 +332,7 @@ spec:
   portLevelMtls:
     8081:
       mode: PERMISSIVE
+
 ---
 # Source: backend/templates/backend.service-key-vault.secretproviderclass.yaml
 apiVersion: secrets-store.csi.x-k8s.io/v1
@@ -351,6 +362,7 @@ spec:
     tenantId: '__tenantId__'
     usePodIdentity: "false"
   provider: azure
+
 ---
 # Source: backend/templates/servicemonitor.yaml
 apiVersion: monitoring.coreos.com/v1
@@ -375,4 +387,5 @@ spec:
     matchLabels:
       app: aro-hcp-backend
       port: metrics
+
 

@@ -9,6 +9,7 @@ metadata:
     app: clusters-service
   annotations:
     azure.workload.identity/client-id: '__azureCsMiClientId__'
+
 ---
 # Source: clusters-service/templates/clusters-service.secret.yaml
 apiVersion: v1
@@ -19,6 +20,7 @@ metadata:
 stringData:
   client.id: 'foo'
   client.secret: 'bar'
+
 ---
 # Source: clusters-service/templates/database.secret.yaml
 apiVersion: v1
@@ -32,6 +34,7 @@ stringData:
   db.password: '__databasePassword__'
   db.user: '__databaseUser__'
   db.port: "5432"
+
 ---
 # Source: clusters-service/templates/provisioning-shards.secret.yaml
 apiVersion: v1
@@ -44,6 +47,7 @@ metadata:
 stringData:
   config: |
     provision_shards: []
+
 ---
 # Source: clusters-service/templates/aro-hcp-ocp-versions-config.configmap.yaml
 apiVersion: v1
@@ -73,6 +77,7 @@ data:
         channelGroupName: nightly
         minVersion: 4.20.0-0.nightly-20200101
         maxVersion: ""
+
 ---
 # Source: clusters-service/templates/authentication.configmap.yaml
 apiVersion: v1
@@ -83,6 +88,7 @@ metadata:
 data:
   jwks.json: ""
   acl.yml: ""
+
 ---
 # Source: clusters-service/templates/azure-operators-managed-identities-config.configmap.yaml
 apiVersion: v1
@@ -187,6 +193,7 @@ data:
       roleDefinitions:
         - resourceId: '/providers/Microsoft.Authorization/roleDefinitions/c0ff367d-66d8-445e-917c-583feb0ef0d4'
           name: 'Azure Red Hat OpenShift Hosted Control Planes Service Managed Identity'
+
 ---
 # Source: clusters-service/templates/azure-runtime-config.configmap.yaml
 apiVersion: v1
@@ -219,6 +226,7 @@ data:
         "database_name": "arohcpdev-rp-usw3"
       }
     }
+
 ---
 # Source: clusters-service/templates/cloud-resource-constraints-config.configmap.yaml
 apiVersion: v1
@@ -743,6 +751,7 @@ kind: ConfigMap
 metadata:
   name: cloud-resource-constraints-config
   namespace: 'clusters-service'
+
 ---
 # Source: clusters-service/templates/cloud-resources-config.configmap.yaml
 apiVersion: v1
@@ -7777,6 +7786,7 @@ kind: ConfigMap
 metadata:
   name: cloud-resources-config
   namespace: 'clusters-service'
+
 ---
 # Source: clusters-service/templates/cluster-proxy-service-config.configmap.yaml
 apiVersion: v1
@@ -7795,6 +7805,7 @@ data:
     # Readiness endpoints that verify proxy connectivity
     readinessEndpoints:
       - "https://api.openshift.com"
+
 ---
 # Source: clusters-service/templates/region-constraints-config.configmap.yaml
 apiVersion: v1
@@ -7810,6 +7821,7 @@ data:
         - name: 'westus3'
           version_constraints:
             min_version: 4.11.0
+
 ---
 # Source: clusters-service/templates/database.pvc.yaml
 apiVersion: v1
@@ -7823,6 +7835,7 @@ spec:
   resources:
     requests:
       storage: '512Mi'
+
 ---
 # Source: clusters-service/templates/database.service.yaml
 apiVersion: v1
@@ -7841,6 +7854,7 @@ spec:
     name: 'ocm-cs-db'
   sessionAffinity: None
   type: ClusterIP
+
 ---
 # Source: clusters-service/templates/service.yaml
 apiVersion: v1
@@ -7858,6 +7872,7 @@ spec:
   - port: 8000
     targetPort: 8000
     protocol: TCP
+
 ---
 # Source: clusters-service/templates/service.yaml
 # Services for diagnostic ports (not part of main service because we
@@ -7879,6 +7894,7 @@ spec:
     targetPort: 8080
     name: metrics
     protocol: TCP
+
 ---
 # Source: clusters-service/templates/service.yaml
 apiVersion: v1
@@ -7897,6 +7913,7 @@ spec:
     targetPort: 8083
     name: healthcheck
     protocol: TCP
+
 ---
 # Source: clusters-service/templates/database.deployment.yaml
 apiVersion: apps/v1
@@ -7967,6 +7984,7 @@ spec:
       - name: 'ocm-cs-db-data'
         persistentVolumeClaim:
           claimName: 'ocm-cs-db'
+
 ---
 # Source: clusters-service/templates/deployment.yaml
 apiVersion: apps/v1
@@ -8345,6 +8363,7 @@ spec:
       volumes:
       - name: breakglass
         emptyDir: {}
+
 ---
 # Source: clusters-service/templates/acrpullbinding.yaml
 apiVersion: acrpull.microsoft.com/v1beta2
@@ -8363,6 +8382,7 @@ spec:
       clientID: '__imagePullerMsiClientId__'
       tenantID: '__tenantId__'
   serviceAccountName: 'clusters-service'
+
 ---
 # Source: clusters-service/templates/istio.yml
 apiVersion: security.istio.io/v1
@@ -8381,6 +8401,7 @@ spec:
   selector:
     matchLabels:
       app: "clusters-service"
+
 ---
 # Source: clusters-service/templates/istio.yml
 apiVersion: security.istio.io/v1
@@ -8389,6 +8410,7 @@ metadata:
   name: allow-nothing
   namespace: 'clusters-service'
 spec: {}
+
 ---
 # Source: clusters-service/templates/istio.yml
 apiVersion: security.istio.io/v1
@@ -8411,6 +8433,7 @@ spec:
   selector:
     matchLabels:
       app: "clusters-service"
+
 ---
 # Source: clusters-service/templates/istio.yml
 apiVersion: security.istio.io/v1
@@ -8432,6 +8455,7 @@ spec:
   selector:
     matchLabels:
       app: "clusters-service"
+
 ---
 # Source: clusters-service/templates/istio.yml
 apiVersion: security.istio.io/v1
@@ -8453,6 +8477,7 @@ spec:
   selector:
     matchLabels:
       app: "clusters-service"
+
 ---
 # Source: clusters-service/templates/istio.yml
 # TODO: Remove when migration to Azure Postgres completes
@@ -8474,6 +8499,7 @@ spec:
   selector:
     matchLabels:
       name: "ocm-cs-db"
+
 ---
 # Source: clusters-service/templates/istio.yml
 apiVersion: security.istio.io/v1beta1
@@ -8488,6 +8514,7 @@ spec:
   portLevelMtls:
     8080:
       mode: PERMISSIVE
+
 ---
 # Source: clusters-service/templates/cs-keyvault.secret.yaml
 apiVersion: secrets-store.csi.x-k8s.io/v1
@@ -8517,6 +8544,7 @@ spec:
     tenantId: '__tenantId__'
     usePodIdentity: "false"
   provider: azure
+
 ---
 # Source: clusters-service/templates/servicemonitor.yaml
 apiVersion: monitoring.coreos.com/v1
@@ -8541,4 +8569,5 @@ spec:
     matchLabels:
       app: clusters-service
       port: metrics
+
 

@@ -5,6 +5,7 @@ kind: ServiceAccount
 metadata:
   name: ke-serviceaccount
   namespace: 'monitoring'
+
 ---
 # Source: kube-events/templates/clusterrole.yaml
 kind: ClusterRole
@@ -15,6 +16,7 @@ rules:
 - apiGroups: ['']
   resources: [events]
   verbs: [get, watch, list]
+
 ---
 # Source: kube-events/templates/clusterrolebinding.yaml
 kind: ClusterRoleBinding
@@ -29,6 +31,7 @@ roleRef:
   kind: ClusterRole
   name: ke-clusterrole
   apiGroup: rbac.authorization.k8s.io
+
 ---
 # Source: kube-events/templates/deployment.yaml
 kind: Deployment
@@ -79,4 +82,6 @@ spec:
           requests:
             cpu: 300m
             memory: 512Mi
+
+
 

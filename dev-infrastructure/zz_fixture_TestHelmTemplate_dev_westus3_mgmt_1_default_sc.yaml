@@ -5,6 +5,7 @@ kind: ServiceAccount
 metadata:
   name: annotator
   namespace: 'default-sc'
+
 ---
 # Source: DefaultStorageClass/templates/managed-csi-premiumv2.storageclass.yaml
 apiVersion: storage.k8s.io/v1
@@ -19,6 +20,7 @@ provisioner: disk.csi.azure.com
 reclaimPolicy: Delete
 volumeBindingMode: WaitForFirstConsumer
 allowVolumeExpansion: true
+
 ---
 # Source: DefaultStorageClass/templates/unannotate-default.job.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -34,6 +36,7 @@ rules:
   - get
   - patch
   - update
+
 ---
 # Source: DefaultStorageClass/templates/unannotate-default.job.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -48,6 +51,7 @@ subjects:
 - kind: ServiceAccount
   name: annotator
   namespace: 'default-sc'
+
 
 ---
 # Source: DefaultStorageClass/templates/delete-sc-pre-upgrade.job.yaml
@@ -66,6 +70,7 @@ rules:
   verbs:
   - get
   - delete
+
 ---
 # Source: DefaultStorageClass/templates/delete-sc-pre-upgrade.job.yaml
 apiVersion: batch/v1
@@ -101,6 +106,7 @@ spec:
         name: delete-sc
       restartPolicy: OnFailure
       serviceAccountName: annotator
+
 ---
 # Source: DefaultStorageClass/templates/unannotate-default.job.yaml
 apiVersion: batch/v1
@@ -131,3 +137,4 @@ spec:
         name: finalize
       restartPolicy: OnFailure
       serviceAccountName: annotator
+

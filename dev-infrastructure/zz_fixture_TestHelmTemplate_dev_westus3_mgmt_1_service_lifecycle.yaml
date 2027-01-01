@@ -8,6 +8,7 @@ value: 1e+06
 globalDefault: false
 preemptionPolicy: PreemptLowerPriority
 description: "Priority class for ARO-HCP service lifecycle critical DaemonSets"
+
 ---
 # Source: service-lifecycle/templates/ama-metrics-settings-configmap.yaml
 kind: ConfigMap
@@ -85,4 +86,5 @@ data:
 metadata:
   name: ama-metrics-settings-configmap
   namespace: kube-system
+
 

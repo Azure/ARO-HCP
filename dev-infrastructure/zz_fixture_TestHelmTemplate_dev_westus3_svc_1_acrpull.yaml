@@ -11,6 +11,7 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: acrpull
+
 ---
 # Source: acrpull/templates/serviceaccount.yaml
 apiVersion: v1
@@ -21,6 +22,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
   name: acrpull
   namespace: 'acrpull'
+
 ---
 # Source: acrpull/templates/validatingadmissionpolicyparameters.yaml
 # This is the configuration file for the MSI-ACRPull Controller. These values will be passed to the helm chart.
@@ -40,6 +42,7 @@ data:
   controllerServiceAccountName: 'acrpull'
   controllerNamespace: 'acrpull'
   tokenAudience: 'api://AzureCRTokenExchange'
+
 ---
 # Source: acrpull/templates/acrpull.microsoft.com_acrpullbindings.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -245,6 +248,7 @@ spec:
     storage: true
     subresources:
       status: {}
+
 ---
 # Source: acrpull/templates/msi-acrpull.microsoft.com_acrpullbindings.yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -330,6 +334,7 @@ spec:
     storage: true
     subresources:
       status: {}
+
 ---
 # Source: acrpull/templates/controller_role.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -411,6 +416,7 @@ rules:
   - get
   - patch
   - update
+
 ---
 # Source: acrpull/templates/controller_role_binding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -428,6 +434,7 @@ subjects:
 - kind: ServiceAccount
   name: acrpull
   namespace: 'acrpull'
+
 ---
 # Source: acrpull/templates/leader_election_role.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -470,6 +477,7 @@ rules:
   verbs:
   - create
   - patch
+
 ---
 # Source: acrpull/templates/leader_election_role_binding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -488,6 +496,7 @@ subjects:
 - kind: ServiceAccount
   name: acrpull
   namespace: 'acrpull'
+
 ---
 # Source: acrpull/templates/deployment.yaml
 apiVersion: apps/v1
@@ -556,6 +565,7 @@ spec:
             memory: 20Mi
       serviceAccountName: acrpull
       terminationGracePeriodSeconds: 10
+
 ---
 # Source: acrpull/templates/podmonitor.yaml
 apiVersion: monitoring.coreos.com/v1
@@ -577,6 +587,7 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: acrpull
+
 ---
 # Source: acrpull/templates/validatingadmissionpolicies.yaml
 # This policy validates the configuration of the tokens that are created by the msi-acrpull controller.
@@ -619,6 +630,7 @@ spec:
   - expression: "variables.hasCorrectAudience == true && variables.requestHasOnlyOneAudience == true" # if the expression evaluates to false, the validation check is enforced according to the failurePolicy
     messageExpression: "string(params.data.controllerServiceAccountName)  + ' has failed to ' +  string(request.operation) + ' ' + string(request.name) + ' token in the ' + string(request.namespace) + ' namespace. Check the configuration.'"
     reason: "Forbidden"
+
 ---
 # Source: acrpull/templates/validatingadmissionpolicies.yaml
 # This policy is used to restrict the types of secrets that the controller can create or update. We only allow the controller
@@ -671,6 +683,7 @@ spec:
   - expression: "variables.hasOwner == true && variables.matchesPreviousOwner == true && variables.hasSecretType == true && variables.matchesPreviousSecretType == true && variables.hasLabel == true && variables.matchesPreviousLabel == true"
     messageExpression: "string(params.data.controllerServiceAccountName)  + ' has failed to ' +  string(request.operation) + ' secret with ' + string(object.type) + ' type ' + 'in the ' + string(request.namespace) + ' namespace. The controller can only create or update secrets that it owns, with the correct type and having the correct label.' + string(variables.hasOwner == true) + string(variables.matchesPreviousOwner == true) + string(variables.hasSecretType == true) + string(variables.matchesPreviousSecretType == true) + string(variables.hasLabel == true) + string(variables.matchesPreviousLabel == true )"
     reason: "Forbidden"
+
 ---
 # Source: acrpull/templates/validatingadmissionpolicies.yaml
 # This policy will deny updates to serviceAccounts that do something other than changing the list of managed pull secrets.
@@ -724,6 +737,7 @@ spec:
   - expression: "variables.secretsUnchanged == true && variables.automountUnchanged == true && variables.onlyCorrectPullSecretsAdded == true && variables.onlyCorrectPullSecretsRemoved == true"
     messageExpression: "string(params.data.controllerServiceAccountName) + ' has failed to ' + string(request.operation) + ' service account ' + string(request.name) + ' in the ' + string(request.namespace) + ' namespace. The controller may only update service accounts to add or remove pull secrets that the controller manages.' + string(variables.automountUnchanged == true) + string(variables.automountUnchanged == true) + string(variables.onlyCorrectPullSecretsAdded == true) + string(variables.onlyCorrectPullSecretsRemoved == true)"
     reason: "Forbidden"
+
 ---
 # Source: acrpull/templates/validatingadmissionpolicybindings.yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -740,6 +754,7 @@ spec:
     name: "admission-policies-controller-config"
     namespace: 'acrpull'
     parameterNotFoundAction: "Allow"
+
 ---
 # Source: acrpull/templates/validatingadmissionpolicybindings.yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -756,6 +771,7 @@ spec:
     name: "admission-policies-controller-config"
     namespace: 'acrpull'
     parameterNotFoundAction: "Allow"
+
 ---
 # Source: acrpull/templates/validatingadmissionpolicybindings.yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -772,4 +788,5 @@ spec:
     name: "admission-policies-controller-config"
     namespace: 'acrpull'
     parameterNotFoundAction: "Allow"
+
 

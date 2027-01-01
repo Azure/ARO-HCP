@@ -67605,6 +67605,7 @@ metadata:
     app.kubernetes.io/name: kube-prometheus-stack-prometheus-operator
     app.kubernetes.io/component: prometheus-operator
 automountServiceAccountToken: true
+
 ---
 # Source: hcp-prometheus/templates/prometheus.serviceaccount.yaml
 apiVersion: v1
@@ -67615,6 +67616,7 @@ metadata:
   namespace: 'prometheus'
   annotations:
     azure.workload.identity/client-id: '__prometheusUAMIClientId__'
+
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/charts/kube-state-metrics/templates/role.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -67771,6 +67773,8 @@ rules:
   resources:
     - volumeattachments
   verbs: ["list", "watch"]
+
+
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/templates/prometheus-operator/clusterrole.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -67880,6 +67884,7 @@ rules:
   - storageclasses
   verbs:
   - get
+
 ---
 # Source: hcp-prometheus/templates/prometheus.clusterrole.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -67920,6 +67925,7 @@ rules:
   - /metrics/cadvisor
   verbs:
   - get
+
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/charts/kube-state-metrics/templates/clusterrolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -67969,6 +67975,7 @@ subjects:
 - kind: ServiceAccount
   name: prometheus-operator
   namespace: prometheus
+
 ---
 # Source: hcp-prometheus/templates/prometheus.clusterrolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -67983,6 +67990,7 @@ subjects:
 - kind: ServiceAccount
   name: prometheus
   namespace: prometheus
+
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/charts/kube-state-metrics/templates/service.yaml
 apiVersion: v1
@@ -68011,6 +68019,7 @@ spec:
   selector:    
     app.kubernetes.io/name: kube-state-metrics
     app.kubernetes.io/instance: helmtest-svc-resources
+
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/templates/prometheus-operator/service.yaml
 apiVersion: v1
@@ -68039,6 +68048,7 @@ spec:
     app: kube-prometheus-stack-operator
     release: "helmtest-svc-resources"
   type: "ClusterIP"
+
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/charts/kube-state-metrics/templates/deployment.yaml
 apiVersion: apps/v1
@@ -68127,6 +68137,7 @@ spec:
             drop:
             - ALL
           readOnlyRootFilesystem: true
+
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/templates/prometheus-operator/deployment.yaml
 apiVersion: apps/v1
@@ -68256,6 +68267,7 @@ spec:
           key: infra
           operator: Equal
           value: "true"
+
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/templates/prometheus-operator/admission-webhooks/mutatingWebhookConfiguration.yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -68297,6 +68309,7 @@ webhooks:
     timeoutSeconds: 10
     admissionReviewVersions: ["v1", "v1beta1"]
     sideEffects: None
+
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/templates/prometheus-operator/admission-webhooks/validatingWebhookConfiguration.yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -68338,6 +68351,7 @@ webhooks:
     timeoutSeconds: 10
     admissionReviewVersions: ["v1", "v1beta1"]
     sideEffects: None
+
 ---
 # Source: hcp-prometheus/templates/azure-cns.podmonitor.yaml
 apiVersion: monitoring.coreos.com/v1
@@ -68358,6 +68372,7 @@ spec:
   selector:
     matchLabels:
       k8s-app: azure-cns
+
 ---
 # Source: hcp-prometheus/templates/konnectivity-server.podmonitor.yaml
 apiVersion: monitoring.coreos.com/v1
@@ -68380,6 +68395,7 @@ spec:
   selector:
     matchLabels:
       app: kube-apiserver
+
 ---
 # Source: hcp-prometheus/templates/prometheus.podmonitor.yaml
 apiVersion: monitoring.coreos.com/v1
@@ -68401,6 +68417,7 @@ spec:
     matchLabels:
       app.kubernetes.io/instance: prometheus
       app.kubernetes.io/managed-by: prometheus-operator
+
 ---
 # Source: hcp-prometheus/templates/prometheus.yaml
 apiVersion: monitoring.coreos.com/v1alpha1
@@ -68557,6 +68574,7 @@ spec:
         separator: ;
         regex: '(ocm-arohcpdev[^;]*;.*|.*;ocm-arohcpdev.*)'
         action: keep
+
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/templates/prometheus/rules-1.14/alertmanager.rules.yaml
 apiVersion: monitoring.coreos.com/v1
@@ -70931,6 +70949,7 @@ spec:
         - action: replace
           replacement: service
           targetLabel: microsoft_metrics_include_label
+
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/templates/prometheus-operator/servicemonitor.yaml
 apiVersion: monitoring.coreos.com/v1
@@ -70971,6 +70990,7 @@ spec:
     matchNames:
       - "prometheus"
 
+
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/templates/prometheus-operator/admission-webhooks/job-patch/serviceaccount.yaml
 apiVersion: v1
@@ -70994,6 +71014,7 @@ metadata:
     app.kubernetes.io/name: kube-prometheus-stack-prometheus-operator
     app.kubernetes.io/component: prometheus-operator-webhook
 automountServiceAccountToken: true
+
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/templates/prometheus-operator/admission-webhooks/job-patch/clusterrole.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -71024,6 +71045,7 @@ rules:
     verbs:
       - get
       - update
+
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/templates/prometheus-operator/admission-webhooks/job-patch/clusterrolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -71053,6 +71075,7 @@ subjects:
   - kind: ServiceAccount
     name: prometheus-admission
     namespace: prometheus
+
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/templates/prometheus-operator/admission-webhooks/job-patch/role.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -71083,6 +71106,7 @@ rules:
     verbs:
       - get
       - create
+
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/templates/prometheus-operator/admission-webhooks/job-patch/rolebinding.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -71113,6 +71137,7 @@ subjects:
   - kind: ServiceAccount
     name: prometheus-admission
     namespace: prometheus
+
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/templates/prometheus-operator/admission-webhooks/job-patch/job-createSecret.yaml
 apiVersion: batch/v1
@@ -71179,6 +71204,7 @@ spec:
         runAsUser: 2000
         seccompProfile:
           type: RuntimeDefault
+
 ---
 # Source: hcp-prometheus/charts/kube-prometheus-stack/templates/prometheus-operator/admission-webhooks/job-patch/job-patchWebhook.yaml
 apiVersion: batch/v1
@@ -71246,3 +71272,4 @@ spec:
         runAsUser: 2000
         seccompProfile:
           type: RuntimeDefault
+

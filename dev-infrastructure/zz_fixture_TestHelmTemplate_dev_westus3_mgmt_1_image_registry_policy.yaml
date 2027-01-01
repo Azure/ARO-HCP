@@ -10,6 +10,7 @@ metadata:
     app.kubernetes.io/managed-by: Helm
 data:
   allowedRegistries: 'arohcpsvcdev.azurecr.io,arohcpocpdev.azurecr.io,arohcpocpcontrolplaneembargodev.azurecr.io,mcr.microsoft.com,kubernetesshared.azurecr.io,docker.io/grafana,docker.io/library/postgres,quay.io/redhat-user-workloads/crt-redhat-acm-tenant,quay.io/openshift-release-dev/ocp-release'
+
 ---
 # Source: image-registry-policy/templates/validatingadmissionpolicy.yaml
 # This policy enforces FSI image sourcing requirements by restricting all pod
@@ -66,6 +67,7 @@ spec:
   - expression: "variables.disallowedImages.size() == 0"
     messageExpression: "'One or more container images are not from an allowed registry. Allowed registries: ' + params.data.allowedRegistries + '. Images: ' + variables.disallowedImages.join(', ')"
     reason: Forbidden
+
 ---
 # Source: image-registry-policy/templates/validatingadmissionpolicybinding.yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -83,4 +85,5 @@ spec:
     name: "image-registry-allowlist-config"
     namespace: 'image-registry-policy'
     parameterNotFoundAction: Deny
+
 
