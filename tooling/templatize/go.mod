@@ -54,7 +54,7 @@ require (
 	cloud.google.com/go/storage v1.72.0 // indirect
 	dario.cat/mergo v1.0.2 // indirect
 	github.com/Azure/ARO-Tools/tools/yamlwrap v0.0.0-20261208122720-0ede7e9dcbe5 // indirect
-	github.com/Azure/azure-kusto-go/azkustodata v1.2.3 // indirect
+	github.com/Azure/azure-kusto-go/azkustodata v1.2.4 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/internal v1.13.0 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/containerservice/armcontainerservice/v6 v6.6.0 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/dashboard/armdashboard/v2 v2.0.0 // indirect
