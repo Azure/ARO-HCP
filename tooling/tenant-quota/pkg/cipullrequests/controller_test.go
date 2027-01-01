@@ -226,7 +226,7 @@ func newControllerWithToken(t *testing.T, token string, pulls ...ghPull) (*Contr
 		Tenants: []config.TenantConfig{{TenantID: "t", ClientIDKeyVaultSecretName: "c", ClientSecretKeyVaultSecretName: "s"}},
 	}
 	require.NoError(t, cfg.Validate())
-	c := NewController(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), token)
+	c := NewController(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), func() string { return token })
 	baseURL, err := url.Parse(server.URL + "/")
 	require.NoError(t, err)
 	c.github.BaseURL = baseURL
@@ -591,6 +591,46 @@ func TestPlainForbiddenIsAFailureNotARateLimit(t *testing.T) {
 	c, gh, _ := newController(t, open(1, "a", epoch))
 	gh.set(func(g *fakeGitHub) { g.status = http.StatusForbidden })
 	require.ErrorContains(t, c.scanHead(t.Context()), "403")
+}
+
+func TestTokenProviderIsConsultedPerRequest(t *testing.T) {
+	var mu sync.Mutex
+	token := "first"
+	provider := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return token
+	}
+	gh := &fakeGitHub{pulls: []ghPull{open(1, "a", epoch)}}
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	cfg := &config.Config{
+		CIJobOutcomes: config.CIJobOutcomesConfig{ClusterURI: "http://127.0.0.1:8080", IngestionURI: "http://127.0.0.1:8081", Database: "test", Outcomes: config.KustoTableConfig{Table: "ciJobOutcomes", IngestionMapping: "m"},
+			TestNames: config.KustoTableConfig{Table: "ciTestNames"}, TestResults: config.KustoTableConfig{Table: "ciTestResults"}},
+		CIFailurePatterns: config.CIFailurePatternsConfig{Results: config.KustoTableConfig{Table: "p", IngestionMapping: "m"}, Control: config.KustoTableConfig{Table: "c", IngestionMapping: "m"}},
+		CIRunRefs:         config.CIRunRefsConfig{Refs: config.KustoTableConfig{Table: "ciRunRefs", IngestionMapping: "ciRunRefsMapping"}},
+		CIPullRequests: config.CIPullRequestsConfig{CacheTTL: "1h", Lookback: "720h",
+			Repository:   config.ProwRepositoryConfig{Org: "Azure", Name: "ARO-HCP"},
+			PullRequests: config.KustoTableConfig{Table: "ciPullRequests", IngestionMapping: "ciPullRequestsMapping"}},
+		Tenants: []config.TenantConfig{{TenantID: "t", ClientIDKeyVaultSecretName: "c", ClientSecretKeyVaultSecretName: "s"}},
+	}
+	require.NoError(t, cfg.Validate())
+	c := NewController(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), provider)
+	baseURL, err := url.Parse(server.URL + "/")
+	require.NoError(t, err)
+	c.github.BaseURL = baseURL
+	c.now = func() time.Time { return epoch }
+	k := &fakeKusto{}
+	k.attach(c)
+
+	require.NoError(t, c.scanHead(t.Context()))
+	require.Equal(t, "Bearer first", gh.auth)
+
+	mu.Lock()
+	token = "second"
+	mu.Unlock()
+	require.NoError(t, c.scanHead(t.Context()))
+	require.Equal(t, "Bearer second", gh.auth, "rotated token must be used on the next request")
 }
 
 func TestTokenIsSentOnlyWhenConfigured(t *testing.T) {

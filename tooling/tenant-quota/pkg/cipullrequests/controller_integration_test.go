@@ -58,7 +58,7 @@ func TestControllerKustoIntegration(t *testing.T) {
 		Tenants: []config.TenantConfig{{TenantID: "t", ClientIDKeyVaultSecretName: "c", ClientSecretKeyVaultSecretName: "s"}},
 	}
 	require.NoError(t, cfg.Validate())
-	c := NewController(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), "")
+	c := NewController(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	baseURL, err := url.Parse(server.URL + "/")
 	require.NoError(t, err)
 	c.github.BaseURL = baseURL
