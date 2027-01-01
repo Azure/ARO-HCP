@@ -989,3 +989,132 @@ func TestRunRefsAndPullRequestsRequireTheirOwnSettings(t *testing.T) {
 		})
 	}
 }
+
+func validGitHubActionsConfig() GitHubActionsConfig {
+	return GitHubActionsConfig{
+		Enabled:            true,
+		Repository:         ProwRepositoryConfig{Org: "Azure", Name: "ARO-HCP"},
+		WorkflowNamePrefix: "Deps & Tools: ",
+	}
+}
+
+func TestGitHubActionsConfigValidate(t *testing.T) {
+	testCases := []struct {
+		name       string
+		mutate     func(*Config)
+		wantErrSub string
+		assertions func(*testing.T, Config)
+	}{
+		{
+			name: "defaults when enabled",
+			mutate: func(c *Config) {
+				c.GitHubActions = validGitHubActionsConfig()
+			},
+			assertions: func(t *testing.T, c Config) {
+				t.Helper()
+				if c.GitHubActions.GetBaseURL() != DefaultGitHubActionsBaseURL {
+					t.Fatalf("baseURL = %q, want %q", c.GitHubActions.GetBaseURL(), DefaultGitHubActionsBaseURL)
+				}
+				if c.GitHubActions.GetInterval() != DefaultGitHubActionsInterval {
+					t.Fatalf("interval = %v, want %v", c.GitHubActions.GetInterval(), DefaultGitHubActionsInterval)
+				}
+				if c.GitHubActions.WorkflowNamePrefix != "Deps & Tools: " {
+					t.Fatalf("workflowNamePrefix = %q, trailing space lost", c.GitHubActions.WorkflowNamePrefix)
+				}
+			},
+		},
+		{
+			name: "exclusions normalized and deduplicated",
+			mutate: func(c *Config) {
+				c.GitHubActions = validGitHubActionsConfig()
+				c.GitHubActions.ExcludeWorkflows = []string{" workflow-b ", "workflow-a", "workflow-b"}
+				c.GitHubActions.TokenKeyVaultSecretName = " github-readonly-token "
+			},
+			assertions: func(t *testing.T, c Config) {
+				t.Helper()
+				if !slices.Equal(c.GitHubActions.ExcludeWorkflows, []string{"workflow-a", "workflow-b"}) {
+					t.Fatalf("excludeWorkflows = %v, want [workflow-a workflow-b]", c.GitHubActions.ExcludeWorkflows)
+				}
+				if c.GitHubActions.TokenKeyVaultSecretName != "github-readonly-token" {
+					t.Fatalf("tokenKeyVaultSecretName = %q", c.GitHubActions.TokenKeyVaultSecretName)
+				}
+			},
+		},
+		{
+			name: "invalid interval",
+			mutate: func(c *Config) {
+				c.GitHubActions = validGitHubActionsConfig()
+				c.GitHubActions.Interval = "0s"
+			},
+			wantErrSub: "githubActions.interval",
+		},
+		{
+			name: "invalid baseURL",
+			mutate: func(c *Config) {
+				c.GitHubActions = validGitHubActionsConfig()
+				c.GitHubActions.BaseURL = "api.github.com"
+			},
+			wantErrSub: "githubActions.baseURL",
+		},
+		{
+			name: "missing repository org",
+			mutate: func(c *Config) {
+				c.GitHubActions = validGitHubActionsConfig()
+				c.GitHubActions.Repository.Org = ""
+			},
+			wantErrSub: "githubActions.repository.org",
+		},
+		{
+			name: "missing repository name",
+			mutate: func(c *Config) {
+				c.GitHubActions = validGitHubActionsConfig()
+				c.GitHubActions.Repository.Name = " "
+			},
+			wantErrSub: "githubActions.repository.name",
+		},
+		{
+			name: "missing workflowNamePrefix",
+			mutate: func(c *Config) {
+				c.GitHubActions = validGitHubActionsConfig()
+				c.GitHubActions.WorkflowNamePrefix = "   "
+			},
+			wantErrSub: "githubActions.workflowNamePrefix",
+		},
+		{
+			name: "empty exclusion",
+			mutate: func(c *Config) {
+				c.GitHubActions = validGitHubActionsConfig()
+				c.GitHubActions.ExcludeWorkflows = []string{" "}
+			},
+			wantErrSub: "githubActions.excludeWorkflows[0]",
+		},
+		{
+			name: "invalid token secret name",
+			mutate: func(c *Config) {
+				c.GitHubActions = validGitHubActionsConfig()
+				c.GitHubActions.TokenKeyVaultSecretName = "bad/secret"
+			},
+			wantErrSub: "githubActions.tokenKeyVaultSecretName",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := minimalValidConfig()
+			tc.mutate(&cfg)
+			err := cfg.Validate()
+			if tc.wantErrSub != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErrSub) {
+					t.Fatalf("got %v; want error containing %q", err, tc.wantErrSub)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Validate() unexpected error: %v", err)
+			}
+			if tc.assertions != nil {
+				tc.assertions(t, cfg)
+			}
+		})
+	}
+}
