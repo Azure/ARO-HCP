@@ -208,7 +208,6 @@ func TestValidateClusterCreate(t *testing.T) {
 			}(),
 			expectErrors: []utils.ExpectedError{
 				{Message: "invalid CIDR address", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
-				{Message: "not an IP", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
 			},
 		},
 		{
@@ -243,7 +242,6 @@ func TestValidateClusterCreate(t *testing.T) {
 			expectErrors: []utils.ExpectedError{
 				{Message: "must not contain extra whitespace", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
 				{Message: "invalid CIDR address", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
-				{Message: "not an IP", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
 			},
 		},
 		{
@@ -256,7 +254,6 @@ func TestValidateClusterCreate(t *testing.T) {
 			expectErrors: []utils.ExpectedError{
 				{Message: "must not contain extra whitespace", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
 				{Message: "invalid CIDR address", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
-				{Message: "not an IP", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
 			},
 		},
 		{
@@ -268,17 +265,18 @@ func TestValidateClusterCreate(t *testing.T) {
 			}(),
 			expectErrors: []utils.ExpectedError{
 				{Message: "invalid CIDR address", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
-				{Message: "not an IP", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
 			},
 		},
 		{
-			name: "valid IPv4 address in authorized CIDRs - create",
+			name: "bare IPv4 address without prefix in authorized CIDRs - create",
 			cluster: func() *coreapi.Cluster {
 				c := createValidCluster()
 				c.CustomerProperties.API.AuthorizedCIDRs = []string{"192.168.1.1"}
 				return c
 			}(),
-			expectErrors: []utils.ExpectedError{},
+			expectErrors: []utils.ExpectedError{
+				{Message: "invalid CIDR address", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
+			},
 		},
 		{
 			name: "valid CIDR ranges in authorized CIDRs - create",
@@ -298,7 +296,6 @@ func TestValidateClusterCreate(t *testing.T) {
 			}(),
 			expectErrors: []utils.ExpectedError{
 				{Message: "invalid CIDR address", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
-				{Message: "not IPv4", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
 			},
 		},
 		{
@@ -309,8 +306,19 @@ func TestValidateClusterCreate(t *testing.T) {
 				return c
 			}(),
 			expectErrors: []utils.ExpectedError{
-				{Message: "not an IP", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
 				{Message: "not IPv4", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
+			},
+		},
+		{
+			name: "IPv4-mapped IPv6 CIDRs in authorized CIDRs - create",
+			cluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.API.AuthorizedCIDRs = []string{"::ffff:192.0.2.0/120", "::ffff:0.0.0.0/96"}
+				return c
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{Message: "not IPv4", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
+				{Message: "not IPv4", FieldPath: "customerProperties.api.authorizedCidrs[1]"},
 			},
 		},
 		{
@@ -322,7 +330,6 @@ func TestValidateClusterCreate(t *testing.T) {
 			}(),
 			expectErrors: []utils.ExpectedError{
 				{Message: "invalid CIDR address", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
-				{Message: "not an IP", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
 			},
 		},
 		{
@@ -335,23 +342,62 @@ func TestValidateClusterCreate(t *testing.T) {
 			expectErrors: []utils.ExpectedError{
 				{Message: "Required value", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
 				{Message: "invalid CIDR address", FieldPath: "customerProperties.api.authorizedCidrs[1]"},
-				{Message: "not an IP", FieldPath: "customerProperties.api.authorizedCidrs[1]"},
 				{Message: "must not contain extra whitespace", FieldPath: "customerProperties.api.authorizedCidrs[2]"},
 				{Message: "invalid CIDR address", FieldPath: "customerProperties.api.authorizedCidrs[2]"},
-				{Message: "not an IP", FieldPath: "customerProperties.api.authorizedCidrs[2]"},
 				{Message: "invalid CIDR address", FieldPath: "customerProperties.api.authorizedCidrs[3]"},
-				{Message: "not IPv4", FieldPath: "customerProperties.api.authorizedCidrs[3]"},
 			},
 		},
 		{
-			name: "501 unique authorized CIDR blocks - create",
+			name: "0.0.0.0/0 in authorized CIDRs - create",
 			cluster: func() *coreapi.Cluster {
 				c := createValidCluster()
-				c.CustomerProperties.API.AuthorizedCIDRs = makeUniqueCIDRs(501)
+				c.CustomerProperties.API.AuthorizedCIDRs = []string{"0.0.0.0/0"}
 				return c
 			}(),
 			expectErrors: []utils.ExpectedError{
-				{Message: "must have at most 500 items", FieldPath: "customerProperties.api.authorizedCidrs"},
+				{Message: "must not be 0.0.0.0/0", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
+			},
+		},
+		{
+			name: "492 unique authorized CIDR blocks - create",
+			cluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.API.AuthorizedCIDRs = makeUniqueCIDRs(492)
+				return c
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{Message: "must have at most 491 items", FieldPath: "customerProperties.api.authorizedCidrs"},
+			},
+		},
+		{
+			name: "491 unique authorized CIDR blocks - create",
+			cluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.API.AuthorizedCIDRs = makeUniqueCIDRs(491)
+				return c
+			}(),
+			expectErrors: []utils.ExpectedError{},
+		},
+		{
+			name: "overlapping authorized CIDRs - create",
+			cluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.API.AuthorizedCIDRs = []string{"10.0.0.0/8", "192.168.0.0/16", "10.1.0.0/16"}
+				return c
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{Message: "overlaps with \"10.0.0.0/8\" at index 0", FieldPath: "customerProperties.api.authorizedCidrs[2]"},
+			},
+		},
+		{
+			name: "duplicate authorized CIDRs - create",
+			cluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.API.AuthorizedCIDRs = []string{"10.0.0.0/16", "10.0.0.0/16"}
+				return c
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{Message: "overlaps with \"10.0.0.0/16\" at index 0", FieldPath: "customerProperties.api.authorizedCidrs[1]"},
 			},
 		},
 		{
@@ -2244,7 +2290,6 @@ func TestValidateClusterUpdate(t *testing.T) {
 			oldCluster: createValidCluster(),
 			expectErrors: []utils.ExpectedError{
 				{Message: "invalid CIDR address", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
-				{Message: "not an IP", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
 			},
 		},
 		{
@@ -2270,7 +2315,6 @@ func TestValidateClusterUpdate(t *testing.T) {
 			expectErrors: []utils.ExpectedError{
 				{Message: "must not contain extra whitespace", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
 				{Message: "invalid CIDR address", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
-				{Message: "not an IP", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
 			},
 		},
 		{
@@ -2282,7 +2326,18 @@ func TestValidateClusterUpdate(t *testing.T) {
 			}(),
 			oldCluster: createValidCluster(),
 			expectErrors: []utils.ExpectedError{
-				{Message: "not IPv4", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
+				{Message: "invalid CIDR address", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
+			},
+		},
+		{
+			name: "bare IP in authorized CIDRs on update - update",
+			newCluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.API.AuthorizedCIDRs = []string{"192.168.1.1"}
+				return c
+			}(),
+			oldCluster: createValidCluster(),
+			expectErrors: []utils.ExpectedError{
 				{Message: "invalid CIDR address", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
 			},
 		},
@@ -2299,12 +2354,28 @@ func TestValidateClusterUpdate(t *testing.T) {
 			},
 		},
 		{
+			name: "newly added 0.0.0.0/0 - update",
+			newCluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.API.AuthorizedCIDRs = []string{"0.0.0.0/0"}
+				return c
+			}(),
+			oldCluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.API.AuthorizedCIDRs = []string{"10.0.0.0/16"}
+				return c
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{Message: "must not be 0.0.0.0/0", FieldPath: "customerProperties.api.authorizedCidrs[0]"},
+			},
+		},
+		{
 			name: "too many authorized CIDRs on update - update",
 			newCluster: func() *coreapi.Cluster {
 				c := createValidCluster()
 				c.CustomerProperties.API.AuthorizedCIDRs = make([]string, 501)
 				for i := range c.CustomerProperties.API.AuthorizedCIDRs {
-					c.CustomerProperties.API.AuthorizedCIDRs[i] = "10.0.0.1"
+					c.CustomerProperties.API.AuthorizedCIDRs[i] = "10.0.0.1/32"
 				}
 				return c
 			}(),
@@ -2314,15 +2385,31 @@ func TestValidateClusterUpdate(t *testing.T) {
 			},
 		},
 		{
-			name: "501 unique authorized CIDR blocks on update - update",
+			name: "overlapping authorized CIDR added on update - update",
 			newCluster: func() *coreapi.Cluster {
 				c := createValidCluster()
-				c.CustomerProperties.API.AuthorizedCIDRs = makeUniqueCIDRs(501)
+				c.CustomerProperties.API.AuthorizedCIDRs = []string{"10.0.0.0/8", "10.1.0.0/16"}
+				return c
+			}(),
+			oldCluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.API.AuthorizedCIDRs = []string{"10.0.0.0/8"}
+				return c
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{Message: "overlaps with \"10.0.0.0/8\" at index 0", FieldPath: "customerProperties.api.authorizedCidrs[1]"},
+			},
+		},
+		{
+			name: "492 unique authorized CIDR blocks on update - update",
+			newCluster: func() *coreapi.Cluster {
+				c := createValidCluster()
+				c.CustomerProperties.API.AuthorizedCIDRs = makeUniqueCIDRs(492)
 				return c
 			}(),
 			oldCluster: createValidCluster(),
 			expectErrors: []utils.ExpectedError{
-				{Message: "must have at most 500 items", FieldPath: "customerProperties.api.authorizedCidrs"},
+				{Message: "must have at most 491 items", FieldPath: "customerProperties.api.authorizedCidrs"},
 			},
 		},
 		{
@@ -3005,7 +3092,7 @@ func makeUniqueCIDRs(n int) []string {
 	for i := range cidrs {
 		octet3 := i / 256
 		octet4 := i % 256
-		cidrs[i] = fmt.Sprintf("10.0.%d.%d", octet3, octet4)
+		cidrs[i] = fmt.Sprintf("10.0.%d.%d/32", octet3, octet4)
 	}
 	return cidrs
 }

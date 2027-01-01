@@ -421,14 +421,15 @@ func CIDRv4(_ context.Context, _ operation.Operation, fldPath *field.Path, value
 	if len(*value) == 0 {
 		return nil
 	}
-	ip, net, err := net.ParseCIDR(*value)
+	ip, ipNet, err := net.ParseCIDR(*value)
 	if err != nil {
 		return field.ErrorList{field.Invalid(fldPath, *value, err.Error())}
 	}
-	if ip.To4() == nil {
+	// An IPv4-mapped IPv6 block such as ::ffff:192.0.2.0/120 has a 16-byte mask and is not a dotted-quad CIDR.
+	if ip.To4() == nil || len(ipNet.Mask) != net.IPv4len {
 		return field.ErrorList{field.Invalid(fldPath, *value, "not IPv4")}
 	}
-	if !net.IP.Equal(ip) {
+	if !ipNet.IP.Equal(ip) {
 		return field.ErrorList{field.Invalid(fldPath, *value, "not IPv4 CIDR")}
 	}
 	return nil
@@ -452,6 +453,46 @@ func IPv4(_ context.Context, _ operation.Operation, fldPath *field.Path, value, 
 	}
 
 	return nil
+}
+
+// NotAllAddressesCIDRv4 rejects 0.0.0.0/0; all addresses are allowed by omitting the list on create or
+// setting it to null on update. HyperShift accepts the block, so this check exists only because Cluster
+// Service rejects it.
+func NotAllAddressesCIDRv4(_ context.Context, _ operation.Operation, fldPath *field.Path, value, _ *string) field.ErrorList {
+	if value == nil {
+		return nil
+	}
+	_, ipNet, err := net.ParseCIDR(*value)
+	if err != nil || ipNet.IP.To4() == nil {
+		return nil
+	}
+	if ones, _ := ipNet.Mask.Size(); ones == 0 {
+		return field.ErrorList{field.Invalid(fldPath, *value, "must not be 0.0.0.0/0; to allow all addresses, omit the list on create or set it to null on update")}
+	}
+	return nil
+}
+
+// NonOverlappingCIDRsv4 reports each IPv4 CIDR that overlaps an earlier entry. HyperShift's
+// allowedCIDRBlocks is a set, so duplicates are invalid. Rejecting nested blocks as well exists only
+// because Cluster Service rejects overlaps. Entries that are not valid IPv4 CIDRs are skipped; the
+// per-item validators report them. The check is quadratic, so callers must bound the list length first.
+func NonOverlappingCIDRsv4(_ context.Context, _ operation.Operation, fldPath *field.Path, value, _ []string) field.ErrorList {
+	var errs field.ErrorList
+	networks := make([]*net.IPNet, len(value))
+	for i, cidr := range value {
+		_, ipNet, err := net.ParseCIDR(cidr)
+		if err != nil || len(ipNet.Mask) != net.IPv4len {
+			continue
+		}
+		for j, earlier := range networks[:i] {
+			if earlier != nil && (ipNet.Contains(earlier.IP) || earlier.Contains(ipNet.IP)) {
+				errs = append(errs, field.Invalid(fldPath.Index(i), cidr, fmt.Sprintf("overlaps with %q at index %d", value[j], j)))
+				break
+			}
+		}
+		networks[i] = ipNet
+	}
+	return errs
 }
 
 func HostPort(_ context.Context, _ operation.Operation, fldPath *field.Path, value, _ *string) field.ErrorList {
@@ -738,12 +779,6 @@ func Or[T any](ctx context.Context, op operation.Operation, fldPath *field.Path,
 	}
 
 	return errs
-}
-
-func newOr[T any](validateFns ...validate.ValidateFunc[T]) validate.ValidateFunc[T] {
-	return func(ctx context.Context, op operation.Operation, fldPath *field.Path, newValue, oldValue T) field.ErrorList {
-		return Or(ctx, op, fldPath, newValue, oldValue, validateFns...)
-	}
 }
 
 // EachMapKey validates each element of newMap with the specified validation function.
