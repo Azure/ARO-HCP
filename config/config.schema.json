@@ -2621,12 +2621,25 @@
             "audience": {
               "type": "string",
               "description": "The audience of the Session Gate applications auth tokens."
+            },
+            "applicationIds": {
+              "type": "array",
+              "description": "Approved client application IDs for the MISE Session Gate policy. An empty list preserves the existing inbound policy.",
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                "not": {
+                  "const": "00000000-0000-0000-0000-000000000000"
+                }
+              },
+              "uniqueItems": true
             }
           },
           "required": [
             "policyLabel",
             "authorityFQDN",
-            "audience"
+            "audience",
+            "applicationIds"
           ],
           "additionalProperties": false
         },

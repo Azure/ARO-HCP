@@ -67,6 +67,9 @@ data:
             "Label": "{{ .Values.sessiongatePolicy.label }}",
             "Authority": "{{ .Values.sessiongatePolicy.authority }}",
             "Audiences": ["{{ .Values.sessiongatePolicy.audience }}"],
+            {{- with .Values.sessiongatePolicy.applicationIds }}
+            "ValidApplicationIds": {{ . | mustToJson }},
+            {{- end }}
             "Protocols": {
               "Bearer": {
                 "TokenTypes": {

@@ -1095,6 +1095,8 @@ defaults:
       policyLabel: "Session Gate"
       authorityFQDN: "{{ .ev2.entra.fqdn.sts }}"
       audience: "6dae42f8-4368-4678-94ff-3960e28e3630"
+      # Set the approved caller application IDs to enable the allowlist in this environment.
+      applicationIds: []
     imageV2:
       registry: "empty-sentinel"
       repository: "mise-1p-container-image"
