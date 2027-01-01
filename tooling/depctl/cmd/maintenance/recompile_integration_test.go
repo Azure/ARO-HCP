@@ -200,6 +200,12 @@ func compilerFixtureWrite(t *testing.T, path, value string) {
 func compilerFixtureRepoInit(t *testing.T, version string) string {
 	t.Helper()
 	t.Chdir(t.TempDir())
+	// A CI job exporting its own bot identity must not override the checkout
+	// identity that the candidate commit is required to carry.
+	t.Setenv("GIT_AUTHOR_NAME", "github-actions[bot]")
+	t.Setenv("GIT_AUTHOR_EMAIL", "github-actions[bot]@users.noreply.github.com")
+	t.Setenv("GIT_COMMITTER_NAME", "github-actions[bot]")
+	t.Setenv("GIT_COMMITTER_EMAIL", "github-actions[bot]@users.noreply.github.com")
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	compilerFixtureGit(t, "init", "--quiet", "--initial-branch=main")
