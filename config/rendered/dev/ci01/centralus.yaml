@@ -515,7 +515,7 @@ hcpRecovery:
     replicas: 2
     serviceAccountName: hcp-recovery
 hypershift:
-  additionalInstallArg: --enable-cpo-overrides --disable-capi-migration
+  additionalInstallArg: --enable-cpo-overrides
   image:
     digest: sha256:57ad3a698d636ced0382c85cd21d08420d0811d1601591cd915e21dd7b899616
     registry: quay.io
