@@ -27,9 +27,9 @@ digraph deployment_stack_lifecycle {
   gate -> gate [label="missing / stale / incomplete: wait", style=dashed, constraint=false];
   mrg [label="EnsureManagedResourceGroup\nchecks Azure existence and ManagedBy"];
   group [label="Owned Azure resource group", fillcolor="#fff0da", color="#b27624"];
-  mrg -> group [label="both deletion timestamps + nil/empty CS ID\nreported state other than Deleting: BeginDelete"];
+  mrg -> group [label="During cluster deletion:\npending only: GET now\nconfirmed: GET if deadline unset or reached\nBeginDelete: owned + both stamps + nil/empty CS ID\n+ reported state other than Deleting"];
   group -> azure [label="group removal expected to remove stack and grants", style=dashed];
-  mrg -> refs [label="on teardown: promote owned pending ref\nclear both on 404 or ownership mismatch"];
+  mrg -> refs [label="owned pending on teardown: promote and return\nclear both on ResourceGroupNotFound or ownership mismatch"];
   refs -> retirement [label="cached confirmed ref nil, including pending-only"];
   refs -> cleanup [label="live provider read during sweep", style=dashed];
   retirement -> desire [label="remove Cosmos record", constraint=false];

@@ -16,8 +16,8 @@ digraph externalauth_create {
   exists -> api [label="frontend prerequisites"];
   api -> create [label="nondeleting child\nCS ID nil or empty"];
   parent -> create [label="cached parent ID nonempty"];
-  create -> create [label="parent ID missing: retry", style=dashed, color="#857456", constraint=false];
-  cs -> create [label="GET deterministic child HREF: adopt on hit", style=dashed, constraint=false];
+  create -> create [label="cached parent ID nil or empty:\nrate-limited error", style=dashed, color="#857456", constraint=false];
+  cs -> create:se [label="GET deterministic child HREF: adopt on hit", style=dashed, constraint=false];
   create -> cs [label="typed CS 404: POST external auth"];
   create -> child [label="Replace with deterministic child HREF\nafter adoption or POST"];
   api -> op [label="Operation.ExternalID locates\nresource; ActiveOperationID matches"];
@@ -25,5 +25,5 @@ digraph externalauth_create {
   cs -> op [label="GET succeeds"];
   op -> done [label="resource existence confirms\ncompletion"];
   cs -> external [label="external desired configuration"];
-  op -> op [label="pending: observe again", style=dashed, color="#857456", constraint=false];
+  op -> op [label="missing ID or CS GET 404\ndeadline absent or not yet passed:\nProvisioning; poll again", style=dashed, color="#857456", constraint=false];
 }
