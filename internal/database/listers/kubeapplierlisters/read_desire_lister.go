@@ -43,6 +43,7 @@ type ReadDesireLister interface {
 	ListForManagementCluster(ctx context.Context, managementClusterResourceID *azcorearm.ResourceID) ([]*kubeapplierapi.ReadDesire, error)
 	ListForCluster(ctx context.Context, subscriptionID, resourceGroupName, clusterName string) ([]*kubeapplierapi.ReadDesire, error)
 	ListForNodePool(ctx context.Context, subscriptionID, resourceGroupName, clusterName, nodePoolName string) ([]*kubeapplierapi.ReadDesire, error)
+	ListForExternalAuth(ctx context.Context, subscriptionID, resourceGroupName, clusterName, externalAuthName string) ([]*kubeapplierapi.ReadDesire, error)
 }
 
 type readDesireLister struct {
@@ -127,5 +128,13 @@ func (l *readDesireLister) ListForNodePool(
 ) ([]*kubeapplierapi.ReadDesire, error) {
 	return listerutils.ListFromIndex[kubeapplierapi.ReadDesire](
 		l.indexer, ByNodePool, listerutils.NodePoolIndexKey(subscriptionID, resourceGroupName, clusterName, nodePoolName),
+	)
+}
+
+func (l *readDesireLister) ListForExternalAuth(
+	ctx context.Context, subscriptionID, resourceGroupName, clusterName, externalAuthName string,
+) ([]*kubeapplierapi.ReadDesire, error) {
+	return listerutils.ListFromIndex[kubeapplierapi.ReadDesire](
+		l.indexer, ByExternalAuth, listerutils.ExternalAuthIndexKey(subscriptionID, resourceGroupName, clusterName, externalAuthName),
 	)
 }

@@ -812,6 +812,9 @@ func (l *errorReadDesireLister) ListForCluster(_ context.Context, _, _, _ string
 func (l *errorReadDesireLister) ListForNodePool(_ context.Context, _, _, _, _ string) ([]*kubeapplierapi.ReadDesire, error) {
 	return nil, l.err
 }
+func (l *errorReadDesireLister) ListForExternalAuth(_ context.Context, _, _, _, _ string) ([]*kubeapplierapi.ReadDesire, error) {
+	return nil, l.err
+}
 
 func newClusterWithAPIURL(url string, createdAt *time.Time) *coreapi.Cluster {
 	fixture := operationtesting.NewClusterTestFixture()

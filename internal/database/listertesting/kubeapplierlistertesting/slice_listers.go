@@ -162,6 +162,18 @@ func (l *SliceApplyDesireLister) ListForNodePool(
 	return out, nil
 }
 
+func (l *SliceApplyDesireLister) ListForExternalAuth(
+	ctx context.Context, subscriptionID, resourceGroupName, clusterName, externalAuthName string,
+) ([]*kubeapplierapi.ApplyDesire, error) {
+	var out []*kubeapplierapi.ApplyDesire
+	for _, d := range l.Desires {
+		if listertestingutils.UnderExternalAuth(listertestingutils.ResourceIDOf(d), subscriptionID, resourceGroupName, clusterName, externalAuthName) {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
 // SliceReadDesireLister implements kubeapplierlisters.ReadDesireLister backed by a slice.
 type SliceReadDesireLister struct {
 	Desires []*kubeapplierapi.ReadDesire
@@ -290,6 +302,18 @@ func (l *SliceReadDesireLister) ListForNodePool(
 	var out []*kubeapplierapi.ReadDesire
 	for _, d := range l.Desires {
 		if listertestingutils.UnderNodePool(listertestingutils.ResourceIDOf(d), subscriptionID, resourceGroupName, clusterName, nodePoolName) {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+func (l *SliceReadDesireLister) ListForExternalAuth(
+	ctx context.Context, subscriptionID, resourceGroupName, clusterName, externalAuthName string,
+) ([]*kubeapplierapi.ReadDesire, error) {
+	var out []*kubeapplierapi.ReadDesire
+	for _, d := range l.Desires {
+		if listertestingutils.UnderExternalAuth(listertestingutils.ResourceIDOf(d), subscriptionID, resourceGroupName, clusterName, externalAuthName) {
 			out = append(out, d)
 		}
 	}

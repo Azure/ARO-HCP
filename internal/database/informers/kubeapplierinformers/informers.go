@@ -41,6 +41,7 @@ func desireIndexers() cache.Indexers {
 		kubeapplierlisters.ByManagementCluster: managementClusterIndexFunc,
 		kubeapplierlisters.ByCluster:           clusterResourceIDIndexFunc,
 		kubeapplierlisters.ByNodePool:          nodePoolResourceIDIndexFunc,
+		kubeapplierlisters.ByExternalAuth:      externalAuthResourceIDIndexFunc,
 	}
 }
 

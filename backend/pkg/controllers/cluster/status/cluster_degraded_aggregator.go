@@ -175,11 +175,11 @@ func (c *clusterDegradedAggregator) SyncOnce(ctx context.Context, key controller
 		return utils.TrackError(fmt.Errorf("failed to list StackDesires from cache: %w", err))
 	}
 
-	// ListForCluster also returns node-pool-nested desires; the cluster
-	// aggregator only folds in cluster-scoped desires (immediate parent is the
-	// Cluster), matching the cluster-scoped, maxDepth-1 desire
-	// watch. Node-pool-nested desires are aggregated onto their node pool, not
-	// the cluster.
+	// ListForCluster also returns node-pool- and external-auth-nested desires;
+	// the cluster aggregator only folds in cluster-scoped desires (immediate
+	// parent is the Cluster), matching the cluster-scoped, maxDepth-1 desire
+	// watch. Node-pool-nested desires are aggregated onto their node pool and
+	// external-auth-scoped desires onto their external auth, not the cluster.
 	clusterApplyDesires := clusterScopedDesires(applyDesires, kubeapplierapi.ClusterScopedApplyDesireResourceType)
 	clusterReadDesires := clusterScopedDesires(readDesires, kubeapplierapi.ClusterScopedReadDesireResourceType)
 

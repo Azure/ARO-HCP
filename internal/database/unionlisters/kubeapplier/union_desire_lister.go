@@ -53,6 +53,7 @@ type DesireLister[T any] interface {
 	ListForManagementCluster(ctx context.Context, managementClusterResourceID *azcorearm.ResourceID) ([]*T, error)
 	ListForCluster(ctx context.Context, subscriptionID, resourceGroupName, clusterName string) ([]*T, error)
 	ListForNodePool(ctx context.Context, subscriptionID, resourceGroupName, clusterName, nodePoolName string) ([]*T, error)
+	ListForExternalAuth(ctx context.Context, subscriptionID, resourceGroupName, clusterName, externalAuthName string) ([]*T, error)
 }
 
 // UnionDesireLister fans every read out to a set of DesireLister[T]
@@ -272,6 +273,21 @@ func (u *UnionDesireLister[T]) ListForNodePool(
 	var all []*T
 	for _, sub := range u.snapshot() {
 		items, err := sub.ListForNodePool(ctx, subscriptionID, resourceGroupName, clusterName, nodePoolName)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, items...)
+	}
+	return all, nil
+}
+
+// ListForExternalAuth concatenates every sublister's ListForExternalAuth output.
+func (u *UnionDesireLister[T]) ListForExternalAuth(
+	ctx context.Context, subscriptionID, resourceGroupName, clusterName, externalAuthName string,
+) ([]*T, error) {
+	var all []*T
+	for _, sub := range u.snapshot() {
+		items, err := sub.ListForExternalAuth(ctx, subscriptionID, resourceGroupName, clusterName, externalAuthName)
 		if err != nil {
 			return nil, err
 		}

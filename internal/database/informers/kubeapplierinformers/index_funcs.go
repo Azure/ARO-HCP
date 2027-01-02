@@ -93,6 +93,25 @@ func nodePoolResourceIDIndexFunc(obj any) ([]string, error) {
 	return []string{strings.ToLower(npID.String())}, nil
 }
 
+// externalAuthResourceIDIndexFunc walks a *Desire's resource-ID parent chain to
+// find the containing ExternalAuth. *Desires without an ExternalAuth ancestor
+// (cluster- or node-pool-scoped, for example) produce no key.
+func externalAuthResourceIDIndexFunc(obj any) ([]string, error) {
+	d, err := asDesire(obj)
+	if err != nil {
+		return nil, err
+	}
+	id := d.GetResourceID()
+	if id == nil {
+		return nil, utils.TrackError(fmt.Errorf("desire has nil ResourceID: %T %v", obj, obj))
+	}
+	externalAuthID := findAncestorOfType(id, coreapi.ExternalAuthResourceType)
+	if externalAuthID == nil {
+		return nil, nil
+	}
+	return []string{strings.ToLower(externalAuthID.String())}, nil
+}
+
 // findAncestorOfType walks parent pointers up from id and returns the first
 // ancestor whose ResourceType matches target (compared case-insensitively on
 // both namespace and full nested type). Returns nil if no ancestor matches.

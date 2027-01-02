@@ -194,6 +194,22 @@ func (l *DBApplyDesireLister) ListForNodePool(
 	return out, nil
 }
 
+func (l *DBApplyDesireLister) ListForExternalAuth(
+	ctx context.Context, subscriptionID, resourceGroupName, clusterName, externalAuthName string,
+) ([]*kubeapplierapi.ApplyDesire, error) {
+	all, err := l.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []*kubeapplierapi.ApplyDesire
+	for _, d := range all {
+		if listertestingutils.UnderExternalAuth(listertestingutils.ResourceIDOf(d), subscriptionID, resourceGroupName, clusterName, externalAuthName) {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
 // findClusterDesireInAnyClient tries Get on each configured per-MC client; first
 // hit wins. Stops on the first non-NotFound error. crudFor lets the caller
 // pick which per-scope CRUD method (ForCluster vs ForNodePool) to invoke.
@@ -367,6 +383,22 @@ func (l *DBReadDesireLister) ListForNodePool(
 	var out []*kubeapplierapi.ReadDesire
 	for _, d := range all {
 		if listertestingutils.UnderNodePool(listertestingutils.ResourceIDOf(d), subscriptionID, resourceGroupName, clusterName, nodePoolName) {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+func (l *DBReadDesireLister) ListForExternalAuth(
+	ctx context.Context, subscriptionID, resourceGroupName, clusterName, externalAuthName string,
+) ([]*kubeapplierapi.ReadDesire, error) {
+	all, err := l.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []*kubeapplierapi.ReadDesire
+	for _, d := range all {
+		if listertestingutils.UnderExternalAuth(listertestingutils.ResourceIDOf(d), subscriptionID, resourceGroupName, clusterName, externalAuthName) {
 			out = append(out, d)
 		}
 	}

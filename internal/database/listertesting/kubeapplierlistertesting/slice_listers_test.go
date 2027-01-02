@@ -103,10 +103,11 @@ func TestSliceManagementClusterLister(t *testing.T) {
 }
 
 const (
-	testSub      = "00000000-0000-0000-0000-000000000001"
-	testRG       = "rg"
-	testCluster  = "c"
-	testNodePool = "np"
+	testSub          = "00000000-0000-0000-0000-000000000001"
+	testRG           = "rg"
+	testCluster      = "c"
+	testNodePool     = "np"
+	testExternalAuth = "ea"
 )
 
 // Management cluster identifiers. *ID values go into Spec.ManagementCluster
@@ -282,5 +283,29 @@ func TestSliceApplyDesireLister_ListForNodePool_OnlyNodePoolScoped(t *testing.T)
 	// Only the nodepool-scoped a2 should match — NOT the cluster-scoped a1.
 	if len(got) != 1 {
 		t.Errorf("ListForNodePool len = %d, want 1 (nodepool-scoped only)", len(got))
+	}
+}
+
+func TestSliceApplyDesireLister_ListForExternalAuth_OnlyExternalAuthScoped(t *testing.T) {
+	ctx := context.Background()
+	externalAuthScopedID := kubeapplierapihelpers.ToExternalAuthScopedApplyDesireResourceIDString(testSub, testRG, testCluster, testExternalAuth, "a3")
+	l := &SliceApplyDesireLister{Desires: append(fixtureDesires(t),
+		newApplyDesire(t, externalAuthScopedID, testMgmtAID),
+		newApplyDesire(t,
+			kubeapplierapihelpers.ToExternalAuthScopedApplyDesireResourceIDString(testSub, testRG, testCluster, "other-ea", "a4"),
+			testMgmtAID),
+	)}
+
+	got, err := l.ListForExternalAuth(ctx, testSub, testRG, testCluster, testExternalAuth)
+	if err != nil {
+		t.Fatalf("ListForExternalAuth: %v", err)
+	}
+	// Only a3 should match — NOT the cluster- or nodepool-scoped fixtures, nor
+	// the other external auth's a4.
+	if len(got) != 1 {
+		t.Fatalf("ListForExternalAuth len = %d, want 1 (this external auth only)", len(got))
+	}
+	if id := got[0].GetResourceID(); id == nil || !strings.EqualFold(id.String(), externalAuthScopedID) {
+		t.Errorf("ListForExternalAuth returned %v, want %q", id, externalAuthScopedID)
 	}
 }

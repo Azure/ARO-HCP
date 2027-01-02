@@ -34,10 +34,11 @@ import (
 )
 
 const (
-	testSub      = "00000000-0000-0000-0000-000000000001"
-	testRG       = "rg"
-	testCluster  = "c"
-	testNodePool = "np"
+	testSub          = "00000000-0000-0000-0000-000000000001"
+	testRG           = "rg"
+	testCluster      = "c"
+	testNodePool     = "np"
+	testExternalAuth = "ea"
 )
 
 var (
@@ -149,6 +150,53 @@ func TestUnionApplyDesireLister_EmptyUnion(t *testing.T) {
 	}
 	if got, err := u.ListForNodePool(ctx, testSub, testRG, testCluster, testNodePool); err != nil || len(got) != 0 {
 		t.Errorf("empty ListForNodePool: got (%v, %v), want (empty, nil)", got, err)
+	}
+	if got, err := u.ListForExternalAuth(ctx, testSub, testRG, testCluster, testExternalAuth); err != nil || len(got) != 0 {
+		t.Errorf("empty ListForExternalAuth: got (%v, %v), want (empty, nil)", got, err)
+	}
+}
+
+func TestUnionApplyDesireLister_ListForExternalAuth_AggregatesAcrossSublisters(t *testing.T) {
+	ctx := context.Background()
+	a := &kubeapplierlistertesting.SliceApplyDesireLister{
+		Desires: []*kubeapplierapi.ApplyDesire{
+			newApplyDesire(t,
+				kubeapplierapihelpers.ToExternalAuthScopedApplyDesireResourceIDString(testSub, testRG, testCluster, testExternalAuth, "a1"),
+				mgmtAID),
+			newApplyDesire(t,
+				kubeapplierapihelpers.ToClusterScopedApplyDesireResourceIDString(testSub, testRG, testCluster, "a2"),
+				mgmtAID),
+		},
+	}
+	b := &kubeapplierlistertesting.SliceApplyDesireLister{
+		Desires: []*kubeapplierapi.ApplyDesire{
+			newApplyDesire(t,
+				kubeapplierapihelpers.ToExternalAuthScopedApplyDesireResourceIDString(testSub, testRG, testCluster, testExternalAuth, "b1"),
+				mgmtBID),
+			newApplyDesire(t,
+				kubeapplierapihelpers.ToExternalAuthScopedApplyDesireResourceIDString(testSub, testRG, testCluster, "other-ea", "b2"),
+				mgmtBID),
+		},
+	}
+	u := unionkubeapplier.NewUnionDesireLister[kubeapplierapi.ApplyDesire]()
+	u.Add(mgmtAID, a)
+	u.Add(mgmtBID, b)
+
+	got, err := u.ListForExternalAuth(ctx, testSub, testRG, testCluster, testExternalAuth)
+	if err != nil {
+		t.Fatalf("ListForExternalAuth: %v", err)
+	}
+	if len(got) != 2 {
+		t.Errorf("ListForExternalAuth len = %d, want 2 (a1 from mgmt-a + b1 from mgmt-b)", len(got))
+	}
+
+	// A sublister error short-circuits the fan-out.
+	sentinel := errors.New("boom")
+	erroring := unionkubeapplier.NewUnionDesireLister[kubeapplierapi.ApplyDesire]()
+	erroring.Add(mgmtAID, a)
+	erroring.Add(mgmtBID, &erroringApplyLister{err: sentinel})
+	if _, err := erroring.ListForExternalAuth(ctx, testSub, testRG, testCluster, testExternalAuth); !errors.Is(err, sentinel) {
+		t.Errorf("ListForExternalAuth: want sentinel error, got %v", err)
 	}
 }
 
@@ -461,5 +509,8 @@ func (e *erroringApplyLister) ListForCluster(ctx context.Context, _, _, _ string
 	return nil, e.err
 }
 func (e *erroringApplyLister) ListForNodePool(ctx context.Context, _, _, _, _ string) ([]*kubeapplierapi.ApplyDesire, error) {
+	return nil, e.err
+}
+func (e *erroringApplyLister) ListForExternalAuth(ctx context.Context, _, _, _, _ string) ([]*kubeapplierapi.ApplyDesire, error) {
 	return nil, e.err
 }

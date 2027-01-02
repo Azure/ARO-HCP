@@ -137,8 +137,14 @@ func TestCredentialAndExternalAuthChildWatches(t *testing.T) {
 		{"revocation deletion", "systemAdminCredentialRevocations", "apply", "legacy", func(db corecosmosstorage.ResourcesDBClient, inf coreinformers.BackendInformers, u *unioninformers.UnionKubeApplierInformers, _ chan string) controllerutils.Controller {
 			return revocationdeletion.NewRevocationDeletionController(db, nil, inf, u)
 		}, true},
-		{"external auth status", "externalAuths", "controller", "worker", func(db corecosmosstorage.ResourcesDBClient, inf coreinformers.BackendInformers, _ *unioninformers.UnionKubeApplierInformers, observed chan string) controllerutils.Controller {
-			return externalauthstatus.NewExternalAuthDegradedAggregatorController(db, childObservedExternalAuth{observed: observed}, nil, inf, nil)
+		{"external auth status", "externalAuths", "controller", "worker", func(db corecosmosstorage.ResourcesDBClient, inf coreinformers.BackendInformers, u *unioninformers.UnionKubeApplierInformers, observed chan string) controllerutils.Controller {
+			return externalauthstatus.NewExternalAuthDegradedAggregatorController(db, childObservedExternalAuth{observed: observed}, nil, inf, u, nil)
+		}, true},
+		{"external auth status apply desires", "externalAuths", "apply", "future-desire", func(db corecosmosstorage.ResourcesDBClient, inf coreinformers.BackendInformers, u *unioninformers.UnionKubeApplierInformers, observed chan string) controllerutils.Controller {
+			return externalauthstatus.NewExternalAuthDegradedAggregatorController(db, childObservedExternalAuth{observed: observed}, nil, inf, u, nil)
+		}, true},
+		{"external auth status read desires", "externalAuths", "read", "future-mirror", func(db corecosmosstorage.ResourcesDBClient, inf coreinformers.BackendInformers, u *unioninformers.UnionKubeApplierInformers, observed chan string) controllerutils.Controller {
+			return externalauthstatus.NewExternalAuthDegradedAggregatorController(db, childObservedExternalAuth{observed: observed}, nil, inf, u, nil)
 		}, true},
 	} {
 		for _, mode := range []string{"add", "update", "delete", "tombstone"} {
@@ -159,8 +165,11 @@ func TestCredentialAndExternalAuthChildWatches(t *testing.T) {
 				handlers := sources[tc.source].handlers
 				require.NotEmpty(t, handlers)
 				leaf := "applyDesires"
-				if tc.source == "controller" {
+				switch tc.source {
+				case "controller":
 					leaf = "hcpOpenShiftControllers"
+				case "read":
+					leaf = "readDesires"
 				}
 				prefix := "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster/"
 				events := []struct {

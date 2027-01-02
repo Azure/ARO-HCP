@@ -35,10 +35,11 @@ import (
 )
 
 const (
-	testSub      = "00000000-0000-0000-0000-000000000001"
-	testRG       = "rg"
-	testCluster  = "c"
-	testNodePool = "np"
+	testSub          = "00000000-0000-0000-0000-000000000001"
+	testRG           = "rg"
+	testCluster      = "c"
+	testNodePool     = "np"
+	testExternalAuth = "ea"
 )
 
 // Management cluster identifiers. The *ID values are the resourceIDs the
@@ -186,6 +187,55 @@ func TestKubeApplierInformers_ListForCluster_UnionsClusterAndNodePool(t *testing
 	}
 	if len(gotNP) != 1 {
 		t.Errorf("ListForNodePool len = %d, want 1 (nodepool only)", len(gotNP))
+	}
+}
+
+func TestKubeApplierInformers_ListForExternalAuth_OnlyExternalAuthScoped(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	externalAuthScopedID := kubeapplierapihelpers.ToExternalAuthScopedApplyDesireResourceIDString(testSub, testRG, testCluster, testExternalAuth, "a3")
+	mock, err := kubeappliercosmosstoragetesting.NewMockKubeApplierDBClientWithResources(ctx, []any{
+		newApplyDesire(t,
+			kubeapplierapihelpers.ToClusterScopedApplyDesireResourceIDString(testSub, testRG, testCluster, "a1"),
+			testMgmtAID),
+		newApplyDesire(t,
+			kubeapplierapihelpers.ToNodePoolScopedApplyDesireResourceIDString(testSub, testRG, testCluster, testNodePool, "a2"),
+			testMgmtAID),
+		newApplyDesire(t, externalAuthScopedID, testMgmtAID),
+		// Different external auth under the same cluster: should NOT show up under our external auth's index.
+		newApplyDesire(t,
+			kubeapplierapihelpers.ToExternalAuthScopedApplyDesireResourceIDString(testSub, testRG, testCluster, "other-ea", "a4"),
+			testMgmtAID),
+	})
+	if err != nil {
+		t.Fatalf("NewMockKubeApplierDBClientWithResources: %v", err)
+	}
+
+	relistDuration := 250 * time.Millisecond
+	info := kubeapplierinformers.NewKubeApplierInformersWithRelistDuration(ctx, mock.Listers(), mock, &relistDuration)
+	startAndSync(t, ctx, info)
+
+	_, lister := info.ApplyDesires()
+
+	got, err := lister.ListForExternalAuth(ctx, testSub, testRG, testCluster, testExternalAuth)
+	if err != nil {
+		t.Fatalf("ListForExternalAuth: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("ListForExternalAuth len = %d, want 1 (this external auth's desire only)", len(got))
+	}
+	if id := got[0].GetResourceID(); id == nil || !strings.EqualFold(id.String(), externalAuthScopedID) {
+		t.Errorf("ListForExternalAuth returned %v, want %q", id, externalAuthScopedID)
+	}
+
+	// The index key is lower-cased, so lookups are case-insensitive.
+	gotUpper, err := lister.ListForExternalAuth(ctx, strings.ToUpper(testSub), strings.ToUpper(testRG), strings.ToUpper(testCluster), strings.ToUpper(testExternalAuth))
+	if err != nil {
+		t.Fatalf("ListForExternalAuth uppercased: %v", err)
+	}
+	if len(gotUpper) != 1 {
+		t.Errorf("ListForExternalAuth uppercased len = %d, want 1 (case-insensitive)", len(gotUpper))
 	}
 }
 
