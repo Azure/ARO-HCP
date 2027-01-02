@@ -39,7 +39,7 @@ type Cluster struct {
 	ServiceProviderProperties ClusterServiceProviderProperties `json:"serviceProviderProperties,omitempty"`
 	// Written by: ClusterIdentitySync, Frontend PUT/PATCH Cluster (Create/Update)
 	Identity *ManagedServiceIdentity `json:"identity,omitempty"`
-	// Written by: ClusterDegradedAggregator, ClusterRequirementsValidAggregator
+	// Written by: ClusterDegradedAggregator, ClusterRequirementsValidAggregator, ClusterSubscriptionStateValidController
 	Status ClusterStatus `json:"status"`
 }
 
@@ -63,7 +63,7 @@ type ClusterStatus struct {
 	// Addition of new conditions here should be done only when strictly necessary, sparingly and only done
 	// when there is a clear benefit to doing so. We expect the number of conditions at this
 	// level to be kept to a minimum.
-	// Written by: ClusterRequirementsValidAggregator
+	// Written by: ClusterRequirementsValidAggregator, ClusterSubscriptionStateValidController
 	// +optional
 	// +patchMergeKey=type
 	// +patchStrategy=merge
