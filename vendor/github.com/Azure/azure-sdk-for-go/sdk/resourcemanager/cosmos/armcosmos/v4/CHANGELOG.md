@@ -1,5 +1,19 @@
 # Release History
 
+## 4.1.0 (2026-11-11)
+### Features Added
+
+- New struct `ThroughputBucketResource`
+- New field `BackupRetentionLockExpirationTimestamp` in struct `BackupPolicy`
+- New field `BackupRetentionLockExpirationTimestamp` in struct `ContinuousModeBackupPolicy`
+- New field `PerPartitionAutomaticFailoverEnabled` in struct `DatabaseAccountCreateUpdateProperties`
+- New field `PerPartitionAutomaticFailoverEnabled` in struct `DatabaseAccountGetProperties`
+- New field `PerPartitionAutomaticFailoverEnabled` in struct `DatabaseAccountUpdateProperties`
+- New field `BackupRetentionLockExpirationTimestamp` in struct `PeriodicModeBackupPolicy`
+- New field `ThroughputBuckets` in struct `ThroughputSettingsGetPropertiesResource`
+- New field `ThroughputBuckets` in struct `ThroughputSettingsResource`
+
+
 ## 4.0.0 (2026-07-01)
 ### Breaking Changes
 

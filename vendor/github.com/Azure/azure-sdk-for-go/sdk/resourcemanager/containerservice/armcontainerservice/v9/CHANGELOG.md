@@ -1,5 +1,12 @@
 # Release History
 
+## 9.8.0 (2026-11-11)
+### Features Added
+
+- New field `NextLink` in struct `PrivateEndpointConnectionListResult`
+- New field `NextLink` in struct `PrivateLinkResourcesListResult`
+
+
 ## 9.7.0 (2026-10-19)
 ### Features Added
 

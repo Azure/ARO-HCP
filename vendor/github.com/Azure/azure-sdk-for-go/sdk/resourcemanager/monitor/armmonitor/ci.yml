@@ -3,7 +3,6 @@ trigger:
   branches:
     include:
       - main
-      - feature/*
       - hotfix/*
       - release/*
   paths:
@@ -21,8 +20,8 @@ pr:
     include:
     - sdk/resourcemanager/monitor/armmonitor/
 
-stages:
-- template: /eng/pipelines/templates/jobs/archetype-sdk-client.yml
+extends:
+  template: /eng/pipelines/templates/jobs/archetype-sdk-client.yml
   parameters:
-    IncludeRelease: true
     ServiceDirectory: 'resourcemanager/monitor/armmonitor'
+    UsePipelineProxy: false

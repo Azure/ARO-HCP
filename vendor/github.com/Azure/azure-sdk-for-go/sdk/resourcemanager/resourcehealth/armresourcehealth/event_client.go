@@ -19,7 +19,7 @@ import (
 // EventClient contains the methods for the Event group.
 // Don't use this type directly, use NewEventClient() instead.
 //
-// Generated from API version 2025-05-01
+// Generated from API version 2026-07-01
 type EventClient struct {
 	internal       *arm.Client
 	subscriptionID string
@@ -30,6 +30,9 @@ type EventClient struct {
 //   - credential - used to authorize requests. Usually a credential from azidentity.
 //   - options - Contains optional client configuration. Pass nil to accept the default values.
 func NewEventClient(subscriptionID string, credential azcore.TokenCredential, options *arm.ClientOptions) (*EventClient, error) {
+	if subscriptionID == "" {
+		return nil, errors.New("parameter subscriptionID cannot be empty")
+	}
 	cl, err := arm.NewClient(moduleName, moduleVersion, credential, options)
 	if err != nil {
 		return nil, err
@@ -61,11 +64,7 @@ func (client *EventClient) FetchBilllingCommunicationDetailsBySubscriptionIDAndT
 	if err != nil {
 		return EventClientFetchBilllingCommunicationDetailsBySubscriptionIDAndTrackingIDResponse{}, err
 	}
-	if !runtime.HasStatusCode(httpResp, http.StatusOK) {
-		err = runtime.NewResponseError(httpResp)
-		return EventClientFetchBilllingCommunicationDetailsBySubscriptionIDAndTrackingIDResponse{}, err
-	}
-	resp, err := client.fetchBilllingCommunicationDetailsBySubscriptionIDAndTrackingIDHandleResponse(httpResp)
+	resp, err := client.fetchBilllingCommunicationDetailsBySubscriptionIDAndTrackingIDHandleResponse(httpResp, http.StatusOK)
 	return resp, err
 }
 
@@ -73,7 +72,7 @@ func (client *EventClient) FetchBilllingCommunicationDetailsBySubscriptionIDAndT
 func (client *EventClient) fetchBilllingCommunicationDetailsBySubscriptionIDAndTrackingIDCreateRequest(ctx context.Context, eventTrackingID string, _ *EventClientFetchBilllingCommunicationDetailsBySubscriptionIDAndTrackingIDOptions) (*policy.Request, error) {
 	urlPath := "/subscriptions/{subscriptionId}/providers/Microsoft.ResourceHealth/events/{eventTrackingId}/fetchBillingCommunicationDetails"
 	if client.subscriptionID == "" {
-		return nil, errors.New("parameter client.subscriptionID cannot be empty")
+		return nil, errors.New("parameter subscriptionID cannot be empty")
 	}
 	urlPath = strings.ReplaceAll(urlPath, "{subscriptionId}", url.PathEscape(client.subscriptionID))
 	if eventTrackingID == "" {
@@ -85,15 +84,18 @@ func (client *EventClient) fetchBilllingCommunicationDetailsBySubscriptionIDAndT
 		return nil, err
 	}
 	reqQP := req.Raw().URL.Query()
-	reqQP.Set("api-version", version20250501)
+	reqQP.Set("api-version", version20260701)
 	req.Raw().URL.RawQuery = strings.ReplaceAll(reqQP.Encode(), "+", "%20")
 	req.Raw().Header["Accept"] = []string{"application/json"}
 	return req, nil
 }
 
 // fetchBilllingCommunicationDetailsBySubscriptionIDAndTrackingIDHandleResponse handles the FetchBilllingCommunicationDetailsBySubscriptionIDAndTrackingID response.
-func (client *EventClient) fetchBilllingCommunicationDetailsBySubscriptionIDAndTrackingIDHandleResponse(resp *http.Response) (EventClientFetchBilllingCommunicationDetailsBySubscriptionIDAndTrackingIDResponse, error) {
+func (client *EventClient) fetchBilllingCommunicationDetailsBySubscriptionIDAndTrackingIDHandleResponse(resp *http.Response, successCodes ...int) (EventClientFetchBilllingCommunicationDetailsBySubscriptionIDAndTrackingIDResponse, error) {
 	result := EventClientFetchBilllingCommunicationDetailsBySubscriptionIDAndTrackingIDResponse{}
+	if !runtime.HasStatusCode(resp, successCodes...) {
+		return result, runtime.NewResponseError(resp)
+	}
 	if err := runtime.UnmarshalAsJSON(resp, &result.Event); err != nil {
 		return EventClientFetchBilllingCommunicationDetailsBySubscriptionIDAndTrackingIDResponse{}, err
 	}
@@ -120,11 +122,7 @@ func (client *EventClient) FetchDetailsBySubscriptionIDAndTrackingID(ctx context
 	if err != nil {
 		return EventClientFetchDetailsBySubscriptionIDAndTrackingIDResponse{}, err
 	}
-	if !runtime.HasStatusCode(httpResp, http.StatusOK) {
-		err = runtime.NewResponseError(httpResp)
-		return EventClientFetchDetailsBySubscriptionIDAndTrackingIDResponse{}, err
-	}
-	resp, err := client.fetchDetailsBySubscriptionIDAndTrackingIDHandleResponse(httpResp)
+	resp, err := client.fetchDetailsBySubscriptionIDAndTrackingIDHandleResponse(httpResp, http.StatusOK)
 	return resp, err
 }
 
@@ -132,7 +130,7 @@ func (client *EventClient) FetchDetailsBySubscriptionIDAndTrackingID(ctx context
 func (client *EventClient) fetchDetailsBySubscriptionIDAndTrackingIDCreateRequest(ctx context.Context, eventTrackingID string, _ *EventClientFetchDetailsBySubscriptionIDAndTrackingIDOptions) (*policy.Request, error) {
 	urlPath := "/subscriptions/{subscriptionId}/providers/Microsoft.ResourceHealth/events/{eventTrackingId}/fetchEventDetails"
 	if client.subscriptionID == "" {
-		return nil, errors.New("parameter client.subscriptionID cannot be empty")
+		return nil, errors.New("parameter subscriptionID cannot be empty")
 	}
 	urlPath = strings.ReplaceAll(urlPath, "{subscriptionId}", url.PathEscape(client.subscriptionID))
 	if eventTrackingID == "" {
@@ -144,15 +142,18 @@ func (client *EventClient) fetchDetailsBySubscriptionIDAndTrackingIDCreateReques
 		return nil, err
 	}
 	reqQP := req.Raw().URL.Query()
-	reqQP.Set("api-version", version20250501)
+	reqQP.Set("api-version", version20260701)
 	req.Raw().URL.RawQuery = strings.ReplaceAll(reqQP.Encode(), "+", "%20")
 	req.Raw().Header["Accept"] = []string{"application/json"}
 	return req, nil
 }
 
 // fetchDetailsBySubscriptionIDAndTrackingIDHandleResponse handles the FetchDetailsBySubscriptionIDAndTrackingID response.
-func (client *EventClient) fetchDetailsBySubscriptionIDAndTrackingIDHandleResponse(resp *http.Response) (EventClientFetchDetailsBySubscriptionIDAndTrackingIDResponse, error) {
+func (client *EventClient) fetchDetailsBySubscriptionIDAndTrackingIDHandleResponse(resp *http.Response, successCodes ...int) (EventClientFetchDetailsBySubscriptionIDAndTrackingIDResponse, error) {
 	result := EventClientFetchDetailsBySubscriptionIDAndTrackingIDResponse{}
+	if !runtime.HasStatusCode(resp, successCodes...) {
+		return result, runtime.NewResponseError(resp)
+	}
 	if err := runtime.UnmarshalAsJSON(resp, &result.Event); err != nil {
 		return EventClientFetchDetailsBySubscriptionIDAndTrackingIDResponse{}, err
 	}
@@ -179,11 +180,7 @@ func (client *EventClient) FetchDetailsByTenantIDAndTrackingID(ctx context.Conte
 	if err != nil {
 		return EventClientFetchDetailsByTenantIDAndTrackingIDResponse{}, err
 	}
-	if !runtime.HasStatusCode(httpResp, http.StatusOK) {
-		err = runtime.NewResponseError(httpResp)
-		return EventClientFetchDetailsByTenantIDAndTrackingIDResponse{}, err
-	}
-	resp, err := client.fetchDetailsByTenantIDAndTrackingIDHandleResponse(httpResp)
+	resp, err := client.fetchDetailsByTenantIDAndTrackingIDHandleResponse(httpResp, http.StatusOK)
 	return resp, err
 }
 
@@ -199,15 +196,18 @@ func (client *EventClient) fetchDetailsByTenantIDAndTrackingIDCreateRequest(ctx 
 		return nil, err
 	}
 	reqQP := req.Raw().URL.Query()
-	reqQP.Set("api-version", version20250501)
+	reqQP.Set("api-version", version20260701)
 	req.Raw().URL.RawQuery = strings.ReplaceAll(reqQP.Encode(), "+", "%20")
 	req.Raw().Header["Accept"] = []string{"application/json"}
 	return req, nil
 }
 
 // fetchDetailsByTenantIDAndTrackingIDHandleResponse handles the FetchDetailsByTenantIDAndTrackingID response.
-func (client *EventClient) fetchDetailsByTenantIDAndTrackingIDHandleResponse(resp *http.Response) (EventClientFetchDetailsByTenantIDAndTrackingIDResponse, error) {
+func (client *EventClient) fetchDetailsByTenantIDAndTrackingIDHandleResponse(resp *http.Response, successCodes ...int) (EventClientFetchDetailsByTenantIDAndTrackingIDResponse, error) {
 	result := EventClientFetchDetailsByTenantIDAndTrackingIDResponse{}
+	if !runtime.HasStatusCode(resp, successCodes...) {
+		return result, runtime.NewResponseError(resp)
+	}
 	if err := runtime.UnmarshalAsJSON(resp, &result.Event); err != nil {
 		return EventClientFetchDetailsByTenantIDAndTrackingIDResponse{}, err
 	}
@@ -233,11 +233,7 @@ func (client *EventClient) GetBySubscriptionIDAndTrackingID(ctx context.Context,
 	if err != nil {
 		return EventClientGetBySubscriptionIDAndTrackingIDResponse{}, err
 	}
-	if !runtime.HasStatusCode(httpResp, http.StatusOK) {
-		err = runtime.NewResponseError(httpResp)
-		return EventClientGetBySubscriptionIDAndTrackingIDResponse{}, err
-	}
-	resp, err := client.getBySubscriptionIDAndTrackingIDHandleResponse(httpResp)
+	resp, err := client.getBySubscriptionIDAndTrackingIDHandleResponse(httpResp, http.StatusOK)
 	return resp, err
 }
 
@@ -245,7 +241,7 @@ func (client *EventClient) GetBySubscriptionIDAndTrackingID(ctx context.Context,
 func (client *EventClient) getBySubscriptionIDAndTrackingIDCreateRequest(ctx context.Context, eventTrackingID string, options *EventClientGetBySubscriptionIDAndTrackingIDOptions) (*policy.Request, error) {
 	urlPath := "/subscriptions/{subscriptionId}/providers/Microsoft.ResourceHealth/events/{eventTrackingId}"
 	if client.subscriptionID == "" {
-		return nil, errors.New("parameter client.subscriptionID cannot be empty")
+		return nil, errors.New("parameter subscriptionID cannot be empty")
 	}
 	urlPath = strings.ReplaceAll(urlPath, "{subscriptionId}", url.PathEscape(client.subscriptionID))
 	if eventTrackingID == "" {
@@ -260,7 +256,7 @@ func (client *EventClient) getBySubscriptionIDAndTrackingIDCreateRequest(ctx con
 	if options != nil && options.Filter != nil {
 		reqQP.Set("$filter", *options.Filter)
 	}
-	reqQP.Set("api-version", version20250501)
+	reqQP.Set("api-version", version20260701)
 	if options != nil && options.QueryStartTime != nil {
 		reqQP.Set("queryStartTime", *options.QueryStartTime)
 	}
@@ -270,8 +266,11 @@ func (client *EventClient) getBySubscriptionIDAndTrackingIDCreateRequest(ctx con
 }
 
 // getBySubscriptionIDAndTrackingIDHandleResponse handles the GetBySubscriptionIDAndTrackingID response.
-func (client *EventClient) getBySubscriptionIDAndTrackingIDHandleResponse(resp *http.Response) (EventClientGetBySubscriptionIDAndTrackingIDResponse, error) {
+func (client *EventClient) getBySubscriptionIDAndTrackingIDHandleResponse(resp *http.Response, successCodes ...int) (EventClientGetBySubscriptionIDAndTrackingIDResponse, error) {
 	result := EventClientGetBySubscriptionIDAndTrackingIDResponse{}
+	if !runtime.HasStatusCode(resp, successCodes...) {
+		return result, runtime.NewResponseError(resp)
+	}
 	if err := runtime.UnmarshalAsJSON(resp, &result.Event); err != nil {
 		return EventClientGetBySubscriptionIDAndTrackingIDResponse{}, err
 	}
@@ -297,11 +296,7 @@ func (client *EventClient) GetByTenantIDAndTrackingID(ctx context.Context, event
 	if err != nil {
 		return EventClientGetByTenantIDAndTrackingIDResponse{}, err
 	}
-	if !runtime.HasStatusCode(httpResp, http.StatusOK) {
-		err = runtime.NewResponseError(httpResp)
-		return EventClientGetByTenantIDAndTrackingIDResponse{}, err
-	}
-	resp, err := client.getByTenantIDAndTrackingIDHandleResponse(httpResp)
+	resp, err := client.getByTenantIDAndTrackingIDHandleResponse(httpResp, http.StatusOK)
 	return resp, err
 }
 
@@ -320,7 +315,7 @@ func (client *EventClient) getByTenantIDAndTrackingIDCreateRequest(ctx context.C
 	if options != nil && options.Filter != nil {
 		reqQP.Set("$filter", *options.Filter)
 	}
-	reqQP.Set("api-version", version20250501)
+	reqQP.Set("api-version", version20260701)
 	if options != nil && options.QueryStartTime != nil {
 		reqQP.Set("queryStartTime", *options.QueryStartTime)
 	}
@@ -330,8 +325,11 @@ func (client *EventClient) getByTenantIDAndTrackingIDCreateRequest(ctx context.C
 }
 
 // getByTenantIDAndTrackingIDHandleResponse handles the GetByTenantIDAndTrackingID response.
-func (client *EventClient) getByTenantIDAndTrackingIDHandleResponse(resp *http.Response) (EventClientGetByTenantIDAndTrackingIDResponse, error) {
+func (client *EventClient) getByTenantIDAndTrackingIDHandleResponse(resp *http.Response, successCodes ...int) (EventClientGetByTenantIDAndTrackingIDResponse, error) {
 	result := EventClientGetByTenantIDAndTrackingIDResponse{}
+	if !runtime.HasStatusCode(resp, successCodes...) {
+		return result, runtime.NewResponseError(resp)
+	}
 	if err := runtime.UnmarshalAsJSON(resp, &result.Event); err != nil {
 		return EventClientGetByTenantIDAndTrackingIDResponse{}, err
 	}

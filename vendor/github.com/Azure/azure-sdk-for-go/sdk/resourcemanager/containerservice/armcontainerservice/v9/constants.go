@@ -5,7 +5,7 @@
 package armcontainerservice
 
 const (
-	version20260801 string = "2026-08-01"
+	version20260901 string = "2026-09-01"
 )
 
 // AccelerationMode - Enable advanced network acceleration options. This allows users to configure acceleration using BPF

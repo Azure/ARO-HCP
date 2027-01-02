@@ -6,6 +6,18 @@ package armresourcehealth
 
 import "time"
 
+// APIOperationLink - An API operation associated with an event.
+type APIOperationLink struct {
+	// READ-ONLY; HTTP method to use. Resource Health returns GET for Advisor recommendations.
+	HTTPMethod *string
+
+	// READ-ONLY; Opaque absolute ARM URL for the associated API operation.
+	URL *string
+
+	// READ-ONLY; Human-readable description of the operation. Clients must not parse this value.
+	Description *string
+}
+
 // AvailabilityStatus - availabilityStatus of a resource.
 type AvailabilityStatus struct {
 	// Azure Resource Manager Identity for the availabilityStatuses resource.
@@ -266,12 +278,13 @@ type EventProperties struct {
 	// A list of metadata tags associated with the event. Possible values include:
 	// -Action Recommended: Action may be required by you to avoid possible disruptions or mitigate risks for your services. It
 	// is recommended to evaluate these actions and the potential impact on your services.
-	// - False Positive: After investigation, we've determined your service is healthy and service issues did not impact your
-	// services as originally communicated.
-	// - Preliminary PIR: For our largest, most impactful service issues a Preliminary Post Incident Review (PIR) is published
-	// generally within 72 hours of mitigation, to summarize what we have learned so far from the still-in-progress investigation.
-	// - Final PIR: For service issues, a Final Post Incident Review (PIR) may be published to provide additional details or learnings.
-	// Sometimes this requires us to complete an internal retrospective, generally within 14 days of mitigation.
+	//
+	//   - False Positive: After investigation, we've determined your service is healthy and service issues did not impact your services
+	//     as originally communicated.
+	//   - Preliminary PIR: For our largest, most impactful service issues a Preliminary Post Incident Review (PIR) is published generally
+	//     within 72 hours of mitigation, to summarize what we have learned so far from the still-in-progress investigation.
+	//   - Final PIR: For service issues, a Final Post Incident Review (PIR) may be published to provide additional details or learnings.
+	//     Sometimes this requires us to complete an internal retrospective, generally within 14 days of mitigation.
 	EventTags []*string
 
 	// Type of event.
@@ -345,6 +358,9 @@ type EventProperties struct {
 
 	// Title text of event.
 	Title *string
+
+	// READ-ONLY; Operation for listing Advisor recommendations associated with this event's tracking ID in the response subscription.
+	AdvisorRecommendations *APIOperationLink
 }
 
 // EventPropertiesAdditionalInformation - Additional information
@@ -706,12 +722,13 @@ type Update struct {
 	// A list of metadata tags associated with the event. Possible values include:
 	// -Action Recommended: Action may be required by you to avoid possible disruptions or mitigate risks for your services. It
 	// is recommended to evaluate these actions and the potential impact on your services.
-	// - False Positive: After investigation, we've determined your service is healthy and service issues did not impact your
-	// services as originally communicated.
-	// - Preliminary PIR: For our largest, most impactful service issues a Preliminary Post Incident Review (PIR) is published
-	// generally within 72 hours of mitigation, to summarize what we have learned so far from the still-in-progress investigation.
-	// - Final PIR: For service issues, a Final Post Incident Review (PIR) may be published to provide additional details or learnings.
-	// Sometimes this requires us to complete an internal retrospective, generally within 14 days of mitigation.
+	//
+	//   - False Positive: After investigation, we've determined your service is healthy and service issues did not impact your services
+	//     as originally communicated.
+	//   - Preliminary PIR: For our largest, most impactful service issues a Preliminary Post Incident Review (PIR) is published generally
+	//     within 72 hours of mitigation, to summarize what we have learned so far from the still-in-progress investigation.
+	//   - Final PIR: For service issues, a Final Post Incident Review (PIR) may be published to provide additional details or learnings.
+	//     Sometimes this requires us to complete an internal retrospective, generally within 14 days of mitigation.
 	EventTags []*string
 
 	// Summary text for the given update for the service health event.
