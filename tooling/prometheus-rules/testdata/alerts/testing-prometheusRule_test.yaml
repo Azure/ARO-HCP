@@ -22,5 +22,6 @@ tests:
       exp_annotations:
         summary: "All instances of the App are down"
         description: "All instances of the App are down"
+        runbook_url: "https://aka.ms/arohcp-runbook-example"
   - eval_time: 15m
     alertname: InstancesDownV1

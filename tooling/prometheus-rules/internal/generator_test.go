@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
+	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -31,6 +32,9 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/prometheusrulegroups/armprometheusrulegroups"
 )
+
+// testRunbookURL satisfies the generator's runbook_url checks in test fixtures.
+const testRunbookURL = "https://aka.ms/arohcp-runbook-example"
 
 func TestNewOptions(t *testing.T) {
 	opts := NewOptions()
@@ -648,7 +652,9 @@ func TestOptionsGenerate(t *testing.T) {
 												"component": "test",
 											},
 											Annotations: map[string]string{
-												"summary": "Test alert",
+												"summary":     "Test alert",
+												"description": "Test alert description",
+												"runbook_url": testRunbookURL,
 											},
 										},
 									},
@@ -701,8 +707,15 @@ func TestOptionsGenerate(t *testing.T) {
 												"severity":  "critical",
 												"component": "test",
 											},
+											Annotations: map[string]string{
+												"summary":     "Allowed alert",
+												"description": "Allowed alert description",
+												"runbook_url": testRunbookURL,
+											},
 										},
 										{
+											// Excluded alerts are not generated, so their
+											// missing annotations are not reported.
 											Alert: "BlockedAlert",
 											Expr:  intstr.FromString("down == 1"),
 											Labels: map[string]string{
@@ -799,6 +812,8 @@ func TestOptionsGenerate(t *testing.T) {
 											},
 											Annotations: map[string]string{
 												"summary":       "High KubeAPIServer error budget burn for HostedCluster {{ $labels.name }}",
+												"description":   "KubeAPIServer error budget burn is high",
+												"runbook_url":   testRunbookURL,
 												"correlationId": "hostedcluster-KubeAPIServer-ErrorBudgetBurn/{{ $labels.cluster }}/{{ $labels._id }}",
 											},
 										},
@@ -847,6 +862,7 @@ func TestOptionsGenerate(t *testing.T) {
 											Annotations: map[string]string{
 												"summary":     "Pod {{ $labels.namespace }}/{{ $labels.pod }} is unhealthy",
 												"description": "Pod {{ $labels.namespace }}/{{ $labels.pod }} on {{ $labels.cluster }} has issues",
+												"runbook_url": testRunbookURL,
 											},
 										},
 									},
@@ -897,6 +913,7 @@ func TestOptionsGenerate(t *testing.T) {
 											Annotations: map[string]string{
 												"summary":     "Issue on {{ $labels.namespace }}/{{ $labels.pod }} node {{ $labels.node }}",
 												"description": "Issue on {{ $labels.namespace }}/{{ $labels.pod }} node {{ $labels.node }}",
+												"runbook_url": testRunbookURL,
 											},
 										},
 									},
@@ -917,52 +934,6 @@ func TestOptionsGenerate(t *testing.T) {
 
 		// "pod" is in labelsToExtract so it comes first, then "namespace" and "node" follow in description order
 		assert.Contains(t, generated, "correlationId: 'OrderingAlert/{{ $labels.cluster }}/{{ $labels.pod }}/{{ $labels.namespace }}/{{ $labels.node }}'")
-	})
-
-	t.Run("does not enrich title when summary is absent", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		outputFile := filepath.Join(tmpDir, "generatedAlertingRules.bicep")
-
-		opts := &Options{
-			outputBicep:     outputFile,
-			labelsToExtract: []string{"namespace", "pod"},
-			ruleFiles: []alertingRuleFile{
-				{
-					Rules: monitoringv1.PrometheusRule{
-						Spec: monitoringv1.PrometheusRuleSpec{
-							Groups: []monitoringv1.RuleGroup{
-								{
-									Name: "test-group",
-									Rules: []monitoringv1.Rule{
-										{
-											Alert: "NoSummaryAlert",
-											Expr:  intstr.FromString("up == 0"),
-											Labels: map[string]string{
-												"severity":  "warning",
-												"component": "test",
-											},
-											Annotations: map[string]string{
-												"description": "Pod {{ $labels.namespace }}/{{ $labels.pod }} has issues",
-											},
-										},
-									},
-								},
-							},
-						},
-					},
-				},
-			},
-		}
-
-		err := opts.Generate()
-		assert.NoError(t, err)
-
-		content, err := os.ReadFile(outputFile)
-		assert.NoError(t, err)
-		generated := string(content)
-
-		assert.Contains(t, generated, "title: 'NoSummaryAlert'")
-		assert.NotContains(t, generated, "title: 'NoSummaryAlert namespace:")
 	})
 
 	t.Run("auto-extracts labels from description into correlationId when labelsToExtract is not configured", func(t *testing.T) {
@@ -990,6 +961,7 @@ func TestOptionsGenerate(t *testing.T) {
 											Annotations: map[string]string{
 												"summary":     "Pod {{ $labels.pod }} in {{ $labels.namespace }} on node {{ $labels.node }} is down",
 												"description": "Pod {{ $labels.namespace }}/{{ $labels.pod }} on node {{ $labels.node }} has issues",
+												"runbook_url": testRunbookURL,
 											},
 										},
 									},
@@ -1038,6 +1010,7 @@ func TestOptionsGenerate(t *testing.T) {
 											Annotations: map[string]string{
 												"summary":     "Operation stuck in {{ $labels.phase }}",
 												"description": "Operation for {{ $labels.resource_id }} is stuck in {{ $labels.phase }}",
+												"runbook_url": testRunbookURL,
 											},
 										},
 									},
@@ -1083,6 +1056,11 @@ func TestOptionsGenerate(t *testing.T) {
 												"severity":  "critical",
 												"component": "test",
 											},
+											Annotations: map[string]string{
+												"summary":     "Real alert",
+												"description": "Real alert description",
+												"runbook_url": testRunbookURL,
+											},
 										},
 									},
 								},
@@ -1100,6 +1078,8 @@ func TestOptionsGenerate(t *testing.T) {
 									Name: "recording-group",
 									Rules: []monitoringv1.Rule{
 										{
+											// Test dependencies are not generated, so their
+											// missing annotations are not reported.
 											Alert: "DependencyAlert",
 											Expr:  intstr.FromString("sum(up)"),
 											Labels: map[string]string{
@@ -1155,7 +1135,9 @@ func TestOptionsGenerate(t *testing.T) {
 												"component": "test",
 											},
 											Annotations: map[string]string{
-												"summary": "Quota almost full",
+												"summary":     "Quota almost full",
+												"description": "Quota almost full description",
+												"runbook_url": testRunbookURL,
 											},
 										},
 									},
@@ -1206,7 +1188,9 @@ func TestOptionsGenerate(t *testing.T) {
 												"component": "test",
 											},
 											Annotations: map[string]string{
-												"summary": "Already scoped alert",
+												"summary":     "Already scoped alert",
+												"description": "Already scoped alert description",
+												"runbook_url": testRunbookURL,
 											},
 										},
 									},
@@ -1256,7 +1240,9 @@ func TestOptionsGenerate(t *testing.T) {
 												"exclude_internal_subscriptions": "true",
 											},
 											Annotations: map[string]string{
-												"summary": "test {{ $labels.cluster }}",
+												"summary":     "test {{ $labels.cluster }}",
+												"description": "test description",
+												"runbook_url": testRunbookURL,
 											},
 										},
 										{
@@ -1267,7 +1253,9 @@ func TestOptionsGenerate(t *testing.T) {
 												"component": "test",
 											},
 											Annotations: map[string]string{
-												"summary": "test {{ $labels.cluster }}",
+												"summary":     "test {{ $labels.cluster }}",
+												"description": "test description",
+												"runbook_url": testRunbookURL,
 											},
 										},
 									},
@@ -1325,7 +1313,9 @@ func TestOptionsGenerate(t *testing.T) {
 												"exclude_internal_subscriptions": "true",
 											},
 											Annotations: map[string]string{
-												"summary": "test {{ $labels.cluster }}",
+												"summary":     "test {{ $labels.cluster }}",
+												"description": "test description",
+												"runbook_url": testRunbookURL,
 											},
 										},
 									},
@@ -1341,6 +1331,359 @@ func TestOptionsGenerate(t *testing.T) {
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "exclude_internal_subscriptions label but internalSubscriptionFilter is not enabled")
 	})
+}
+
+func TestGenerateRequiredAlertFields(t *testing.T) {
+	// newGroup returns a group whose only alert sets every required field.
+	// Each case breaks the field it covers.
+	newGroup := func() monitoringv1.RuleGroup {
+		return monitoringv1.RuleGroup{
+			Name: "test-group",
+			Rules: []monitoringv1.Rule{
+				{
+					Alert: "TestAlert",
+					Expr:  intstr.FromString("up == 0"),
+					Labels: map[string]string{
+						"severity":  "3",
+						"component": "test",
+					},
+					Annotations: map[string]string{
+						"summary":     "Test alert",
+						"description": "Test alert description",
+						"runbook_url": testRunbookURL,
+					},
+				},
+			},
+		}
+	}
+	setAnnotation := func(name, value string) func(*monitoringv1.RuleGroup) {
+		return func(g *monitoringv1.RuleGroup) { g.Rules[0].Annotations[name] = value }
+	}
+	deleteAnnotation := func(name string) func(*monitoringv1.RuleGroup) {
+		return func(g *monitoringv1.RuleGroup) { delete(g.Rules[0].Annotations, name) }
+	}
+	const alert = `alert "TestAlert" in group "test-group": `
+	const nonAkaMSWarning = "does not match https://aka.ms/*"
+
+	tests := []struct {
+		name   string
+		mutate func(*monitoringv1.RuleGroup)
+		// wantErrs holds one substring per expected violation; empty means
+		// that generation succeeds.
+		wantErrs []string
+		// wantWarning is a runbook_url that must be logged as a warning.
+		wantWarning string
+	}{
+		{
+			name:   "all required fields set",
+			mutate: func(*monitoringv1.RuleGroup) {},
+		},
+		{
+			name: "severity and component set at group level",
+			mutate: func(g *monitoringv1.RuleGroup) {
+				g.Labels = map[string]string{"severity": "3", "component": "test"}
+				g.Rules[0].Labels = nil
+			},
+		},
+		{
+			name:     "missing severity",
+			mutate:   func(g *monitoringv1.RuleGroup) { delete(g.Rules[0].Labels, "severity") },
+			wantErrs: []string{alert + `missing required "severity" label`},
+		},
+		{
+			name:     "empty severity",
+			mutate:   func(g *monitoringv1.RuleGroup) { g.Rules[0].Labels["severity"] = "" },
+			wantErrs: []string{alert + `missing required "severity" label`},
+		},
+		{
+			name: "empty rule severity overrides group severity",
+			mutate: func(g *monitoringv1.RuleGroup) {
+				g.Labels = map[string]string{"severity": "3"}
+				g.Rules[0].Labels["severity"] = ""
+			},
+			wantErrs: []string{alert + `missing required "severity" label`},
+		},
+		{
+			name:     "invalid severity",
+			mutate:   func(g *monitoringv1.RuleGroup) { g.Rules[0].Labels["severity"] = "urgent" },
+			wantErrs: []string{alert + `invalid severity label "urgent" (use 2, 2.5, 3, or 4)`},
+		},
+		{
+			name:     "reserved Sev 1 severity",
+			mutate:   func(g *monitoringv1.RuleGroup) { g.Rules[0].Labels["severity"] = "1" },
+			wantErrs: []string{alert + `invalid severity label "1": Sev 1 is reserved for declared major incidents`},
+		},
+		{
+			name:     "missing component",
+			mutate:   func(g *monitoringv1.RuleGroup) { delete(g.Rules[0].Labels, "component") },
+			wantErrs: []string{alert + `missing required "component" label`},
+		},
+		{
+			name:     "missing summary",
+			mutate:   deleteAnnotation("summary"),
+			wantErrs: []string{alert + `missing required "summary" annotation`},
+		},
+		{
+			name:     "empty summary",
+			mutate:   setAnnotation("summary", ""),
+			wantErrs: []string{alert + `required "summary" annotation is empty`},
+		},
+		{
+			name:     "whitespace-only summary",
+			mutate:   setAnnotation("summary", " \n\t"),
+			wantErrs: []string{alert + `required "summary" annotation is empty`},
+		},
+		{
+			name:     "missing description",
+			mutate:   deleteAnnotation("description"),
+			wantErrs: []string{alert + `missing required "description" annotation`},
+		},
+		{
+			name:     "empty description",
+			mutate:   setAnnotation("description", ""),
+			wantErrs: []string{alert + `required "description" annotation is empty`},
+		},
+		{
+			name:     "whitespace-only description",
+			mutate:   setAnnotation("description", "   "),
+			wantErrs: []string{alert + `required "description" annotation is empty`},
+		},
+		{
+			name:     "missing runbook_url",
+			mutate:   deleteAnnotation("runbook_url"),
+			wantErrs: []string{alert + `missing required "runbook_url" annotation`},
+		},
+		{
+			name:     "empty runbook_url",
+			mutate:   setAnnotation("runbook_url", ""),
+			wantErrs: []string{alert + `required "runbook_url" annotation is empty`},
+		},
+		{
+			name:     "whitespace-only runbook_url",
+			mutate:   setAnnotation("runbook_url", "  "),
+			wantErrs: []string{alert + `required "runbook_url" annotation is empty`},
+		},
+		{
+			name:     "placeholder runbook_url TBD",
+			mutate:   setAnnotation("runbook_url", "TBD"),
+			wantErrs: []string{alert + `runbook_url annotation "TBD" is a placeholder, not a link`},
+		},
+		{
+			name:     "placeholder runbook_url is case-insensitive",
+			mutate:   setAnnotation("runbook_url", "tbd"),
+			wantErrs: []string{alert + `runbook_url annotation "tbd" is a placeholder, not a link`},
+		},
+		{
+			name:     "placeholder runbook_url ignores surrounding whitespace and trailing slashes",
+			mutate:   setAnnotation("runbook_url", " TODO/ "),
+			wantErrs: []string{alert + `runbook_url annotation "TODO/" is a placeholder, not a link`},
+		},
+		{
+			name:     "placeholder runbook_url FIXME",
+			mutate:   setAnnotation("runbook_url", "FIXME"),
+			wantErrs: []string{alert + `runbook_url annotation "FIXME" is a placeholder, not a link`},
+		},
+		{
+			name:     "placeholder runbook_url N/A",
+			mutate:   setAnnotation("runbook_url", "N/A"),
+			wantErrs: []string{alert + `runbook_url annotation "N/A" is a placeholder, not a link`},
+		},
+		{
+			name:     "placeholder runbook_url none",
+			mutate:   setAnnotation("runbook_url", "None"),
+			wantErrs: []string{alert + `runbook_url annotation "None" is a placeholder, not a link`},
+		},
+		{
+			name:     "placeholder runbook_url dash",
+			mutate:   setAnnotation("runbook_url", "-"),
+			wantErrs: []string{alert + `runbook_url annotation "-" is a placeholder, not a link`},
+		},
+		{
+			name:        "runbook_url outside https://aka.ms/ is accepted with a warning",
+			mutate:      setAnnotation("runbook_url", "https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodnotready"),
+			wantWarning: "https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodnotready",
+		},
+		{
+			name:        "schemeless aka.ms runbook_url is accepted with a warning",
+			mutate:      setAnnotation("runbook_url", "aka.ms/arohcp-runbook-example"),
+			wantWarning: "aka.ms/arohcp-runbook-example",
+		},
+		{
+			name: "every violation of an alert is reported",
+			mutate: func(g *monitoringv1.RuleGroup) {
+				g.Rules[0].Labels = nil
+				g.Rules[0].Annotations = map[string]string{"runbook_url": "TBD"}
+			},
+			wantErrs: []string{
+				alert + `missing required "severity" label`,
+				alert + `missing required "component" label`,
+				alert + `missing required "summary" annotation`,
+				alert + `missing required "description" annotation`,
+				alert + `runbook_url annotation "TBD" is a placeholder, not a link`,
+			},
+		},
+		{
+			name: "invalid severity is reported with the other violations",
+			mutate: func(g *monitoringv1.RuleGroup) {
+				g.Rules[0].Labels = map[string]string{"severity": "urgent"}
+				delete(g.Rules[0].Annotations, "summary")
+			},
+			wantErrs: []string{
+				alert + `invalid severity label "urgent" (use 2, 2.5, 3, or 4)`,
+				alert + `missing required "component" label`,
+				alert + `missing required "summary" annotation`,
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			group := newGroup()
+			tt.mutate(&group)
+			outputFile := filepath.Join(t.TempDir(), "generatedAlertingRules.bicep")
+			opts := &Options{
+				outputBicep: outputFile,
+				ruleFiles: []alertingRuleFile{
+					{
+						Rules: monitoringv1.PrometheusRule{
+							Spec: monitoringv1.PrometheusRuleSpec{
+								Groups: []monitoringv1.RuleGroup{group},
+							},
+						},
+					},
+				},
+			}
+
+			err := opts.Generate()
+
+			if len(tt.wantErrs) == 0 {
+				require.NoError(t, err)
+				content, err := os.ReadFile(outputFile)
+				require.NoError(t, err)
+				assert.Contains(t, string(content), "alert: 'TestAlert'")
+			} else {
+				// The count also proves that no other violation was reported.
+				require.ErrorContains(t, err, fmt.Sprintf("%d alerting rule field violation(s)", len(tt.wantErrs)))
+				for _, want := range tt.wantErrs {
+					assert.ErrorContains(t, err, want)
+				}
+			}
+
+			if tt.wantWarning != "" {
+				assert.Contains(t, logs.String(), "level=warning")
+				assert.Contains(t, logs.String(), tt.wantWarning)
+				assert.Contains(t, logs.String(), nonAkaMSWarning)
+			} else {
+				assert.NotContains(t, logs.String(), nonAkaMSWarning)
+			}
+		})
+	}
+}
+
+// captureLogs redirects the standard logrus logger to a buffer until the test
+// ends.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	logs := &bytes.Buffer{}
+	previousOutput := logrus.StandardLogger().Out
+	logrus.SetOutput(logs)
+	t.Cleanup(func() { logrus.SetOutput(previousOutput) })
+	return logs
+}
+
+func TestGenerateReportsAllAlertFieldViolations(t *testing.T) {
+	logs := captureLogs(t)
+	newAlert := func(name string, annotations map[string]string) monitoringv1.Rule {
+		return monitoringv1.Rule{
+			Alert:       name,
+			Expr:        intstr.FromString("up == 0"),
+			Labels:      map[string]string{"severity": "3"},
+			Annotations: annotations,
+		}
+	}
+	serviceAFile := filepath.Join("service-a", "alerts", "service-a-prometheusRule.yaml")
+	serviceBFile := filepath.Join("service-b", "alerts", "service-b-prometheusRule.yaml")
+
+	opts := &Options{
+		outputBicep: filepath.Join(t.TempDir(), "generatedAlertingRules.bicep"),
+		ruleFiles: []alertingRuleFile{
+			{
+				FolderName:   filepath.Dir(serviceAFile),
+				FileBaseName: filepath.Base(serviceAFile),
+				Rules: monitoringv1.PrometheusRule{
+					Spec: monitoringv1.PrometheusRuleSpec{
+						Groups: []monitoringv1.RuleGroup{
+							{
+								Name:   "service-a",
+								Labels: map[string]string{"component": "service-a"},
+								Rules: []monitoringv1.Rule{
+									newAlert("ValidAlert", map[string]string{
+										"summary":     "Valid alert",
+										"description": "Valid alert description",
+										"runbook_url": testRunbookURL,
+									}),
+									newAlert("NoRunbookAlert", map[string]string{
+										"summary":     "No runbook alert",
+										"description": "No runbook alert description",
+									}),
+									newAlert("UpstreamRunbookAlert", map[string]string{
+										"summary":     "Upstream runbook alert",
+										"description": "Upstream runbook alert description",
+										"runbook_url": "https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodnotready",
+									}),
+								},
+							},
+						},
+					},
+				},
+			},
+			{
+				// Untested rule files keep their whole path in FileBaseName.
+				FileBaseName: serviceBFile,
+				Rules: monitoringv1.PrometheusRule{
+					Spec: monitoringv1.PrometheusRuleSpec{
+						Groups: []monitoringv1.RuleGroup{
+							{
+								Name: "service-b",
+								Rules: []monitoringv1.Rule{
+									newAlert("PlaceholderAlert", map[string]string{
+										"summary":     "Placeholder alert",
+										"description": "Placeholder alert description",
+										"runbook_url": "TBD",
+									}),
+									{
+										// An invalid severity is collected like the other
+										// violations, so it does not hide the ones above.
+										Alert:  "InvalidSeverityAlert",
+										Expr:   intstr.FromString("up == 0"),
+										Labels: map[string]string{"severity": "urgent", "component": "service-b"},
+										Annotations: map[string]string{
+											"summary":     "Invalid severity alert",
+											"description": "Invalid severity alert description",
+											"runbook_url": testRunbookURL,
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	err := opts.Generate()
+
+	assert.EqualError(t, err, "4 alerting rule field violation(s) (see docs/alerts.md):\n"+
+		serviceAFile+`: alert "NoRunbookAlert" in group "service-a": missing required "runbook_url" annotation`+"\n"+
+		serviceBFile+`: alert "PlaceholderAlert" in group "service-b": missing required "component" label (set at group or rule level)`+"\n"+
+		serviceBFile+`: alert "PlaceholderAlert" in group "service-b": runbook_url annotation "TBD" is a placeholder, not a link`+"\n"+
+		serviceBFile+`: alert "InvalidSeverityAlert" in group "service-b": invalid severity label "urgent" (use 2, 2.5, 3, or 4)`)
+	// A valid alert whose runbook_url is not an https://aka.ms/ link is not a
+	// violation, but its warning locates the rule.
+	assert.Contains(t, logs.String(), "level=warning")
+	assert.Contains(t, logs.String(), "alert=UpstreamRunbookAlert file="+serviceAFile+" group=service-a")
 }
 
 func TestWriteGroups(t *testing.T) {
@@ -1453,7 +1796,9 @@ func TestSeverityFor(t *testing.T) {
 		{map[string]*string{"severity": ptr.To("1")}, nil, true},
 		// Unknown values fail fast instead of silently defaulting to Sev 4.
 		{map[string]*string{"severity": ptr.To("unknown")}, nil, true},
-		// No severity label: nil, no error.
+		// No severity label: nil, no error. severityFor only validates values;
+		// requireSeverity rejects a missing or empty label before calling it
+		// (see TestGenerateRequiredAlertFields).
 		{map[string]*string{}, nil, false},
 		{map[string]*string{"other": ptr.To("value")}, nil, false},
 	}

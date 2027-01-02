@@ -122,6 +122,10 @@ spec:
       labels:
         severity: critical
         component: testing
+      annotations:
+        summary: Test alert
+        description: Test alert description
+        runbook_url: https://aka.ms/arohcp-runbook-example
     - record: test:metric:rate5m
       expr: rate(test_metric[5m])
 `
