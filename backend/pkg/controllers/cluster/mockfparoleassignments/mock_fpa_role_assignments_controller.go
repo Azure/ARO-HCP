@@ -300,7 +300,8 @@ func (s *mockFPARoleAssignmentsSyncer) desiredDeploymentStackDesireSpec(
 		Authentication: azureresourcesapi.DeploymentStackDesireAuthentication{
 			Type: azureresourcesapi.DeploymentStackDesireAuthenticationTypeInsecureARMPermissionsManager,
 		},
-		Action: azureresourcesapi.DeploymentStackDesireActionTypeApply,
+		Action:            azureresourcesapi.DeploymentStackDesireActionTypeApply,
+		ReconcileBehavior: azureresourcesapi.DeploymentStackDesireReconcileBehaviorUnrestricted,
 		Stack: &armdeploymentstacks.DeploymentStack{
 			Properties: &armdeploymentstacks.DeploymentStackProperties{
 				Template: map[string]any{
@@ -412,6 +413,12 @@ func (s *mockFPARoleAssignmentsSyncer) publishDeploymentStackDesire(ctx context.
 	if err != nil {
 		return utils.TrackError(fmt.Errorf("failed to get mock FPA role assignments DeploymentStackDesire: %w", err))
 	}
+
+	// Spec.AdminOverrides is owned by the Admin API, not by this controller: carry the
+	// stored value forward unchanged. Without this, an admin override would make the hashes
+	// differ and the replace below would erase it. Because the stored overrides are part of
+	// both hashes, an unchanged intent still compares equal and is not rewritten.
+	existing.Spec.AdminOverrides.DeepCopyInto(&desiredSpec.AdminOverrides)
 
 	existingHash, err := azureresourcesapihelpers.DeploymentStackDesireSpecHash(existing.Spec)
 	if err != nil {

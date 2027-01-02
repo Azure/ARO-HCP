@@ -26,6 +26,8 @@ This prefix is abbreviated as `{resourceId}` below.
 | `GET` | `/admin/v1/hcp{resourceId}/backups` | List on-demand backups |
 | `POST` | `/admin/v1/hcp{resourceId}/controlplaneversionpin` | Pin a cluster's control plane to a version in its release line, or clear the pin (omit `exactVersion`) |
 | `POST` | `/admin/v1/versionrollouts/{channel}/controlplaneversionpin` | Set or clear control-plane pins for existing clusters in a regional y-stream channel |
+| `POST` | `/admin/v1/deploymentstackdesires/reconcilebehavioroverride` | Restrict, or stop restricting, how the selected DeploymentStackDesires are reconciled |
+| `POST` | `/admin/v1/deploymentstackdesires/bypassstackoutofsyncerroroverride` | Set or clear the `bypassStackOutOfSyncError` value sent to Azure for the selected DeploymentStackDesires |
 | `GET` | `/healthz/ready` | Readiness probe |
 | `GET` | `/healthz/live` | Liveness probe |
 | `GET` | `/metrics` | Prometheus metrics (served on the metrics port) |
@@ -140,6 +142,150 @@ channel/release-line and nightly restrictions, applies even to an empty selectio
 Inspect failed clusters before retrying; a new fleet request recomputes membership
 and can include newly created clusters.
 For a narrowly scoped retry, use the single-cluster endpoint on the failed IDs.
+
+### DeploymentStackDesire admin overrides
+
+Backend controllers (producers) publish the desired state of each Azure deployment stack as a
+DeploymentStackDesire, and the `AzureDeploymentStackDesires` controller applies it to Azure.
+These two endpoints store an SRE override in the desire's `spec.adminOverrides`. Producers
+carry it forward unchanged, and the controller applies it on its next reconcile. Each endpoint
+manages exactly one override and never touches the producer's spec, the other override, or
+the status. Desires are never created.
+
+| Endpoint | Body field | Values | Effect |
+|----------|------------|--------|--------|
+| `reconcilebehavioroverride` | `reconcileBehavior` | `ApplyBlocked`, `ObserveOnly` or `Suspended` | The controller applies the stricter of the producer's and the admin's behavior, so an override can only restrict processing. `Unrestricted` is rejected because it could never change anything. |
+| `bypassstackoutofsyncerroroverride` | `bypassStackOutOfSyncError` | `true` or `false` | Replaces the producer's value on Apply and Delete submissions, in both directions. |
+
+Reconcile behaviors:
+
+| Behavior | What the controller does |
+|----------|--------------------------|
+| `Unrestricted` | Observe, Apply, Delete and periodic repair (the producer's normal behavior). |
+| `ApplyBlocked` | Observes the stack and still runs a Delete action. Never applies. |
+| `ObserveOnly` | Observes the stack. Never applies or deletes; an already absent stack still confirms a Delete. |
+| `Suspended` | Does not call Azure at all. |
+
+A blocked or suspended desire is reported as not applied (reason `BlockedByReconcileBehavior` or
+`ReconcileSuspended`), but not as degraded. `ObserveOnly` therefore holds cluster deletion while
+the stack exists; use `ApplyBlocked` to freeze a stack without blocking deletion.
+
+Both endpoints take the same body: a `selector`, an `action`, and for `Set` the value field.
+
+| `action` | Body | Effect |
+|----------|------|--------|
+| `Set` | requires the value field | Stores the value as the override. |
+| `Clear` | must not include the value field | Removes the override, so the producer's value applies again. |
+
+A missing or unknown `action`, `Set` without a value (or with `null`), `Clear` with a value, and
+unknown fields at any level are all rejected with HTTP 400, so nothing is cleared by accident.
+`selector` is a discriminated union: `type` names the variant and exactly that member must be set.
+
+```json
+POST /admin/v1/deploymentstackdesires/reconcilebehavioroverride
+{
+  "selector": {
+    "type": "ResourceID",
+    "resourceID": { "id": "/subscriptions/.../hcpOpenShiftClusters/cluster-name/azureDeploymentStackDesires/deny-assignments-over-mrg" }
+  },
+  "action": "Set",
+  "reconcileBehavior": "ObserveOnly"
+}
+```
+
+```json
+POST /admin/v1/deploymentstackdesires/bypassstackoutofsyncerroroverride?dryRun=true
+{
+  "selector": {
+    "type": "ResourceTypeAndName",
+    "resourceTypeAndName": {
+      "resourceType": "Microsoft.RedHatOpenShift/hcpOpenShiftClusters/azureDeploymentStackDesires",
+      "name": "deny-assignments-over-mrg"
+    }
+  },
+  "action": "Set",
+  "bypassStackOutOfSyncError": true
+}
+```
+
+```json
+POST /admin/v1/deploymentstackdesires/reconcilebehavioroverride
+{
+  "selector": { "type": "ResourceID", "resourceID": { "id": "/subscriptions/.../azureDeploymentStackDesires/deny-assignments-over-mrg" } },
+  "action": "Clear"
+}
+```
+
+| Selector type | Matches |
+|---------------|---------|
+| `ResourceID` | Exactly one desire. HTTP 404 if it does not exist. |
+| `ResourceTypeAndName` | Every existing desire with that type and name in this region, for example the desire with that name under every cluster. Desires created after the request are not covered. Matching nothing returns HTTP 200 with zero counts. |
+| `AncestorTypeAndName` | Every existing desire with that type and name anywhere below `ancestorID`, for example the desire with that name under every cluster of a subscription or resource group. See *Choosing the ancestor* below. Reads only that subscription's partition. Desires created after the request are not covered. Matching nothing returns HTTP 200 with zero counts. |
+
+```json
+"selector": {
+  "type": "AncestorTypeAndName",
+  "ancestorTypeAndName": {
+    "ancestorID": "/subscriptions/<subscription>/resourceGroups/<resource-group>",
+    "resourceType": "Microsoft.RedHatOpenShift/hcpOpenShiftClusters/azureDeploymentStackDesires",
+    "name": "deny-assignments-over-mrg"
+  }
+}
+```
+
+**Choosing the ancestor.**
+
+`ancestorID` can be **any number of levels above** the desires' direct parent; it does not have
+to be the parent's own parent. Every desire below it, at any depth, is considered, and those with
+the exact `resourceType` and `name` are selected. Only the direct parent itself is rejected,
+because it holds at most one desire per name: use `ResourceID` for that.
+
+For cluster-scoped desires (`.../hcpOpenShiftClusters/<cluster>/azureDeploymentStackDesires/<name>`),
+whose direct parent is the cluster:
+
+| `ancestorID` | Levels above the direct parent | Selects |
+|--------------|--------------------------------|---------|
+| `/subscriptions/<sub>` | 2 | the desire under every cluster in the subscription |
+| `/subscriptions/<sub>/resourceGroups/<rg>` | 1 | the desire under every cluster in the resource group |
+| `.../hcpOpenShiftClusters/<cluster>` | 0 (direct parent) | rejected: use `ResourceID` |
+| a resource of another provider, or not in the desires' path | n/a | rejected |
+
+Accepted ancestors are subscriptions, resource groups, and resources of the desires' own provider
+whose type is a strict prefix of the direct parent's type, at any depth. For desires nested under
+node pools (direct parent: the node pool), that adds the cluster (one level above), and the
+resource group and subscription are then two and three levels above.
+
+`?dryRun=true` reports what would change without writing. Run it first for
+`ResourceTypeAndName` selectors.
+
+The response reports each matched desire, sorted by resource ID:
+
+```json
+{
+  "dryRun": false,
+  "matchedCount": 2,
+  "changedCount": 1,
+  "unchangedCount": 0,
+  "failedCount": 1,
+  "results": [
+    { "resourceID": "/subscriptions/.../cluster-a/azureDeploymentStackDesires/deny-assignments-over-mrg", "result": "Changed", "previousOverride": null, "override": true },
+    { "resourceID": "/subscriptions/.../cluster-b/azureDeploymentStackDesires/deny-assignments-over-mrg", "result": "Failed", "previousOverride": null, "override": true, "code": "Conflict", "message": "ETag conflict, retry the request" }
+  ]
+}
+```
+
+`result` is `Changed`, `WouldChange` (dry run), `Unchanged` (the override already had that
+value, nothing written), or `Failed`. `previousOverride` and `override` are the override before and after the
+request; `null` means no override is set. Each desire is written with its own ETag, so the request
+is not atomic across desires: HTTP 200 means every write succeeded, HTTP 409 means at least one
+ETag conflict, and HTTP 500 means at least one other write failure. Retrying is safe, since
+desires already updated are reported as `Unchanged`.
+
+The response shows the stored overrides, not their effect. The controller records the effect
+in the desire's status: `status.reconcileBehavior` is the effective behavior, and
+`status.submittedBypassStackOutOfSyncError` is the value sent with the latest submission. The
+Admin API does not expose desires for reading yet (`cosmosdump` covers the Resources container,
+while desires live in the AzureResources container).
 
 ## Authentication
 

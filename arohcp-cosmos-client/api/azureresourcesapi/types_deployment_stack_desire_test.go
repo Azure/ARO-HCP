@@ -69,6 +69,11 @@ func TestDeploymentStackDesireRuntimeAndDeepCopy(t *testing.T) {
 					BypassStackOutOfSyncError: ptr.To(true),
 				},
 			},
+			ReconcileBehavior: DeploymentStackDesireReconcileBehaviorUnrestricted,
+			AdminOverrides: DeploymentStackDesireAdminOverrides{
+				ReconcileBehavior:    ptr.To(DeploymentStackDesireReconcileBehaviorObserveOnly),
+				ByPassOutOfSyncError: ptr.To(true),
+			},
 		},
 		Status: DeploymentStackDesireStatus{
 			ObservedSpecHash: "hash",
@@ -90,7 +95,9 @@ func TestDeploymentStackDesireRuntimeAndDeepCopy(t *testing.T) {
 				Details:        []*armdeploymentstacks.ErrorDetail{{Message: ptr.To("detail")}},
 				AdditionalInfo: []*armdeploymentstacks.ErrorAdditionalInfo{{Info: map[string]any{"nested": []any{"info"}}}},
 			},
-			Conditions: []metav1.Condition{{Type: DeploymentStackDesireConditionTypeSuccessfullyApplied}},
+			Conditions:                         []metav1.Condition{{Type: DeploymentStackDesireConditionTypeSuccessfullyApplied}},
+			ReconcileBehavior:                  ptr.To(DeploymentStackDesireReconcileBehaviorObserveOnly),
+			SubmittedBypassStackOutOfSyncError: ptr.To(true),
 		},
 	}
 	metadata, err := meta.Accessor(desire)
@@ -124,6 +131,10 @@ func TestDeploymentStackDesireRuntimeAndDeepCopy(t *testing.T) {
 	copy.Status.Error.AdditionalInfo[0].Info.(map[string]any)["nested"].([]any)[0] = "changed"
 	copy.Status.ObservedAt.Time = time.Time{}
 	copy.Status.Conditions[0].Type = "Changed"
+	*copy.Spec.AdminOverrides.ReconcileBehavior = DeploymentStackDesireReconcileBehaviorSuspended
+	*copy.Spec.AdminOverrides.ByPassOutOfSyncError = false
+	*copy.Status.ReconcileBehavior = DeploymentStackDesireReconcileBehaviorSuspended
+	*copy.Status.SubmittedBypassStackOutOfSyncError = false
 	require.Equal(t, "value", *desire.Spec.Stack.Tags["tag"])
 	require.Equal(t, "resource", desire.Spec.Stack.Properties.Template.(map[string]any)["resources"].([]any)[0].(map[string]any)["name"])
 	require.Equal(t, "value", desire.Spec.Stack.Properties.Parameters["parameter"].Value.(map[string]any)["key"])
@@ -141,6 +152,10 @@ func TestDeploymentStackDesireRuntimeAndDeepCopy(t *testing.T) {
 	require.Equal(t, "info", desire.Status.Error.AdditionalInfo[0].Info.(map[string]any)["nested"].([]any)[0])
 	require.False(t, desire.Status.ObservedAt.IsZero())
 	require.Equal(t, DeploymentStackDesireConditionTypeSuccessfullyApplied, desire.Status.Conditions[0].Type)
+	require.Equal(t, DeploymentStackDesireReconcileBehaviorObserveOnly, *desire.Spec.AdminOverrides.ReconcileBehavior, "admin reconcile behavior must not be aliased by deepcopy")
+	require.True(t, *desire.Spec.AdminOverrides.ByPassOutOfSyncError, "admin bypass must not be aliased by deepcopy")
+	require.Equal(t, DeploymentStackDesireReconcileBehaviorObserveOnly, *desire.Status.ReconcileBehavior, "status reconcile behavior must not be aliased by deepcopy")
+	require.True(t, *desire.Status.SubmittedBypassStackOutOfSyncError, "status submitted bypass must not be aliased by deepcopy")
 	list := &DeploymentStackDesireList{Items: []DeploymentStackDesire{*desire}}
 	var object runtime.Object = list
 	items, err := meta.ExtractList(object.DeepCopyObject())

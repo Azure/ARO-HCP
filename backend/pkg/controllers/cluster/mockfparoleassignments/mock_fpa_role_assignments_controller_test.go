@@ -25,8 +25,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/resources/armdeploymentstacks/v2"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/azureresourcesapi"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
@@ -261,4 +263,79 @@ func TestDeleteDeploymentStackDesireDatabaseEntry(t *testing.T) {
 	_, err = crud.Get(ctx, azureresourcesapi.MockFPARoleAssignmentsDeploymentStackDesireName)
 	assert.True(t, cosmosstorageutils.IsNotFoundError(err),
 		"expected the mock FPA DeploymentStackDesire to be deleted (Get should return NotFound), got err=%v", err)
+}
+
+// TestPublishDeploymentStackDesirePreservesAdminOverrides is a regression test for the
+// publisher erasing Spec.AdminOverrides. The overrides are owned by the Admin API: the
+// publisher must carry them forward, must not rewrite a desire whose intent is unchanged just
+// because an override is set, and must keep them when it replaces a changed intent.
+func TestPublishDeploymentStackDesirePreservesAdminOverrides(t *testing.T) {
+	const (
+		subscriptionID    = "00000000-0000-0000-0000-000000000000"
+		resourceGroupName = "test-rg"
+		clusterName       = "test-cluster"
+	)
+	key := controllerutils.HCPClusterKey{SubscriptionID: subscriptionID, ResourceGroupName: resourceGroupName, HCPClusterName: clusterName}
+	target := metadataapi.Must(azcorearm.ParseResourceID(testManagedRGScope + "/providers/Microsoft.Resources/deploymentStacks/" + mockFPARoleAssignmentsAzureDeploymentStackName))
+	specWithTemplate := func(resourceName string) azureresourcesapi.DeploymentStackDesireSpec {
+		return azureresourcesapi.DeploymentStackDesireSpec{
+			TargetResourceID:  target,
+			Authentication:    azureresourcesapi.DeploymentStackDesireAuthentication{Type: azureresourcesapi.DeploymentStackDesireAuthenticationTypeInsecureARMPermissionsManager},
+			Action:            azureresourcesapi.DeploymentStackDesireActionTypeApply,
+			ReconcileBehavior: azureresourcesapi.DeploymentStackDesireReconcileBehaviorUnrestricted,
+			Stack: &armdeploymentstacks.DeploymentStack{Properties: &armdeploymentstacks.DeploymentStackProperties{
+				Template: map[string]any{"resources": []any{map[string]any{"name": resourceName}}},
+			}},
+		}
+	}
+	adminOverrides := azureresourcesapi.DeploymentStackDesireAdminOverrides{
+		ReconcileBehavior:    ptr.To(azureresourcesapi.DeploymentStackDesireReconcileBehaviorObserveOnly),
+		ByPassOutOfSyncError: ptr.To(true),
+	}
+
+	for _, test := range []struct {
+		name         string
+		desiredSpec  azureresourcesapi.DeploymentStackDesireSpec
+		wantRewrite  bool
+		wantResource string
+	}{
+		{name: "unchanged intent is not rewritten", desiredSpec: specWithTemplate("original"), wantRewrite: false, wantResource: "original"},
+		{name: "changed intent keeps the admin overrides", desiredSpec: specWithTemplate("changed"), wantRewrite: true, wantResource: "changed"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
+			stored := &azureresourcesapi.DeploymentStackDesire{
+				CosmosMetadata: coreapi.CosmosMetadata{
+					ResourceID: metadataapi.Must(azureresourcesapihelpers.ToClusterScopedDeploymentStackDesireResourceID(
+						subscriptionID, resourceGroupName, clusterName, azureresourcesapi.MockFPARoleAssignmentsDeploymentStackDesireName)),
+					PartitionKey: strings.ToLower(subscriptionID),
+				},
+				Spec: specWithTemplate("original"),
+			}
+			stored.Spec.AdminOverrides = adminOverrides
+			azureDB, err := azureresourcescosmosstoragetesting.NewMockAzureResourcesDBClientWithResources(ctx, []any{stored})
+			require.NoError(t, err, "failed to seed the desire")
+			crud, err := azureDB.DeploymentStackDesiresForCluster(subscriptionID, resourceGroupName, clusterName)
+			require.NoError(t, err, "failed to get the desire CRUD")
+			before, err := crud.Get(ctx, azureresourcesapi.MockFPARoleAssignmentsDeploymentStackDesireName)
+			require.NoError(t, err, "failed to read the seeded desire")
+
+			s := &mockFPARoleAssignmentsSyncer{
+				azureResourcesDBClient:      azureDB,
+				deploymentStackDesireLister: &fakeDeploymentStackDesireLister{desire: before},
+			}
+			require.NoError(t, s.publishDeploymentStackDesire(ctx, key, test.desiredSpec), "publish failed")
+
+			after, err := crud.Get(ctx, azureresourcesapi.MockFPARoleAssignmentsDeploymentStackDesireName)
+			require.NoError(t, err, "failed to read the published desire")
+			if test.wantRewrite {
+				assert.NotEqual(t, before.CosmosETag, after.CosmosETag, "a changed intent must be published")
+			} else {
+				assert.Equal(t, before.CosmosETag, after.CosmosETag, "an unchanged intent must not be rewritten because of the admin overrides")
+			}
+			assert.Equal(t, adminOverrides, after.Spec.AdminOverrides, "the admin overrides must be preserved")
+			resources := after.Spec.Stack.Properties.Template.(map[string]any)["resources"].([]any)
+			assert.Equal(t, test.wantResource, resources[0].(map[string]any)["name"], "unexpected published template")
+		})
+	}
 }

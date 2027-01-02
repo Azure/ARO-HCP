@@ -20,6 +20,8 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"k8s.io/utils/ptr"
+
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/azureresourcesapi"
 )
 
@@ -46,4 +48,68 @@ func DeploymentStackDesireSpecHash(spec azureresourcesapi.DeploymentStackDesireS
 		return "", fmt.Errorf("canonicalize deployment stack desire spec: %w", err)
 	}
 	return fmt.Sprintf("%x", sha256.Sum256(canonical)), nil
+}
+
+// EffectiveReconcileBehavior returns the reconcile behavior the AzureDeploymentStackDesires
+// controller applies to spec: the stricter of the producer's spec.ReconcileBehavior and the
+// Admin API's spec.AdminOverrides.ReconcileBehavior. An admin override can restrict the
+// producer's behavior further but never loosen it.
+//
+// Unknown values, including an empty producer value, are treated as Suspended. They fail the
+// controller's local validation, so the desire is not processed at all, which is what
+// Suspended means.
+func EffectiveReconcileBehavior(spec azureresourcesapi.DeploymentStackDesireSpec) azureresourcesapi.DeploymentStackDesireReconcileBehavior {
+	effective := knownReconcileBehaviorOrSuspended(spec.ReconcileBehavior)
+	if spec.AdminOverrides.ReconcileBehavior != nil {
+		adminBehavior := knownReconcileBehaviorOrSuspended(*spec.AdminOverrides.ReconcileBehavior)
+		if reconcileBehaviorStrictness(adminBehavior) > reconcileBehaviorStrictness(effective) {
+			effective = adminBehavior
+		}
+	}
+	return effective
+}
+
+// EffectiveBypassStackOutOfSyncError returns the BypassStackOutOfSyncError value the
+// AzureDeploymentStackDesires controller submits to Azure for spec, on both Apply and Delete:
+// the Admin API's spec.AdminOverrides.ByPassOutOfSyncError when set, and otherwise the
+// producer's spec.Stack.Properties.BypassStackOutOfSyncError. Unlike the reconcile behavior,
+// the admin value replaces the producer's in both directions. Nil means neither sets it, so
+// Azure applies its default (false). The returned pointer is never shared with spec.
+func EffectiveBypassStackOutOfSyncError(spec azureresourcesapi.DeploymentStackDesireSpec) *bool {
+	if spec.AdminOverrides.ByPassOutOfSyncError != nil {
+		return ptr.To(*spec.AdminOverrides.ByPassOutOfSyncError)
+	}
+	if spec.Stack != nil && spec.Stack.Properties != nil && spec.Stack.Properties.BypassStackOutOfSyncError != nil {
+		return ptr.To(*spec.Stack.Properties.BypassStackOutOfSyncError)
+	}
+	return nil
+}
+
+// knownReconcileBehaviorOrSuspended returns behavior if it is a known reconcile behavior, and
+// Suspended otherwise.
+func knownReconcileBehaviorOrSuspended(behavior azureresourcesapi.DeploymentStackDesireReconcileBehavior) azureresourcesapi.DeploymentStackDesireReconcileBehavior {
+	switch behavior {
+	case azureresourcesapi.DeploymentStackDesireReconcileBehaviorUnrestricted,
+		azureresourcesapi.DeploymentStackDesireReconcileBehaviorApplyBlocked,
+		azureresourcesapi.DeploymentStackDesireReconcileBehaviorObserveOnly,
+		azureresourcesapi.DeploymentStackDesireReconcileBehaviorSuspended:
+		return behavior
+	default:
+		return azureresourcesapi.DeploymentStackDesireReconcileBehaviorSuspended
+	}
+}
+
+// reconcileBehaviorStrictness orders known reconcile behaviors from the least to the most
+// restrictive: Unrestricted < ApplyBlocked < ObserveOnly < Suspended.
+func reconcileBehaviorStrictness(behavior azureresourcesapi.DeploymentStackDesireReconcileBehavior) int {
+	switch behavior {
+	case azureresourcesapi.DeploymentStackDesireReconcileBehaviorUnrestricted:
+		return 0
+	case azureresourcesapi.DeploymentStackDesireReconcileBehaviorApplyBlocked:
+		return 1
+	case azureresourcesapi.DeploymentStackDesireReconcileBehaviorObserveOnly:
+		return 2
+	default:
+		return 3
+	}
 }

@@ -259,6 +259,7 @@ func NewIntegrationTestInfoFromEnv(ctx context.Context, t *testing.T, withMock b
 		storageIntegrationTestInfo.ResourcesDBClient(),
 		storageIntegrationTestInfo.BillingDBClient(),
 		storageIntegrationTestInfo.FleetDBClient(),
+		storageIntegrationTestInfo.AzureResourcesDBClient(),
 		clusterServiceMockInfo.MockClusterServiceClient,
 		nil,
 		nil,
