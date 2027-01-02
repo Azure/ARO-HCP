@@ -106,14 +106,18 @@ type VMSizeSelector struct {
 	// EphemeralOSDiskSupported capability ("True"). SKUs without a cache, temp or
 	// NVMe disk (e.g. Dsv5) do not support ephemeral OS disks and are excluded.
 	RequireEphemeralOSDisk bool
-	// IgnoreRPAllowlist, when true, skips filtering candidates against the
-	// ARO-HCP RP's node pool VM size allowlist. Use for selectors that create
+	// IgnoreRPBlocklist, when true, skips filtering candidates against the
+	// ARO-HCP RP's node pool VM size blocklist. Use for selectors that create
 	// VMs directly via Azure Compute (e.g. jumpbox) rather than through the
 	// ARO-HCP RP.
-	IgnoreRPAllowlist bool
+	IgnoreRPBlocklist bool
 	// policyErr preserves constructor errors until the error-returning selection
 	// path, so malformed overrides cannot fall back to historical SKUs.
 	policyErr error
+}
+
+func (selector VMSizeSelector) blockedByRP(name string) bool {
+	return !selector.IgnoreRPBlocklist && validation.IsNodePoolAzureVMSizeBlocked(name)
 }
 
 // SelectVMSize queries the Azure Resource SKUs API for the test location and
@@ -156,16 +160,16 @@ type vmSizeSelectionTrace struct {
 	// viaFallback is true when selection used the deterministic fallback rather
 	// than a preferred candidate.
 	viaFallback bool
-	// filteredByRPAllowlist counts SKUs that passed Azure-side checks but were
-	// excluded by the RP allowlist. Helps distinguish Azure restriction issues
-	// from allowlist gaps when debugging CI failures.
-	filteredByRPAllowlist int
+	// filteredByRPBlocklist counts SKUs that passed Azure-side checks but were
+	// excluded by the RP blocklist. Helps distinguish Azure restriction issues
+	// from RP policy exclusions when debugging CI failures.
+	filteredByRPBlocklist int
 }
 
 type vmSizePreferredAttempt struct {
-	name             string
-	usable           bool
-	notInRPAllowlist bool
+	name        string
+	usable      bool
+	blockedByRP bool
 }
 
 // logVMSizeSelection writes a human-readable decision trace to the Ginkgo
@@ -179,14 +183,14 @@ func logVMSizeSelection(selector VMSizeSelector, location string, trace vmSizeSe
 		switch {
 		case attempt.usable:
 			fmt.Fprintf(ginkgo.GinkgoWriter, "  preferred candidate %q: available/usable\n", attempt.name)
-		case attempt.notInRPAllowlist:
-			fmt.Fprintf(ginkgo.GinkgoWriter, "  preferred candidate %q: NOT in RP allowlist (skipping)\n", attempt.name)
+		case attempt.blockedByRP:
+			fmt.Fprintf(ginkgo.GinkgoWriter, "  preferred candidate %q: blocked by RP (skipping)\n", attempt.name)
 		default:
 			fmt.Fprintf(ginkgo.GinkgoWriter, "  preferred candidate %q: NOT available/usable in this subscription/region (skipping)\n", attempt.name)
 		}
 	}
-	if trace.filteredByRPAllowlist > 0 {
-		fmt.Fprintf(ginkgo.GinkgoWriter, "  %d SKU(s) passed Azure checks but excluded by RP allowlist\n", trace.filteredByRPAllowlist)
+	if trace.filteredByRPBlocklist > 0 {
+		fmt.Fprintf(ginkgo.GinkgoWriter, "  %d SKU(s) passed Azure checks but excluded by RP blocklist\n", trace.filteredByRPBlocklist)
 	}
 	switch {
 	case selErr != nil:
@@ -254,14 +258,9 @@ func selectVMSize(skus []*armcompute.ResourceSKU, location string, selector VMSi
 	if selector.policyErr != nil {
 		return "", vmSizeSelectionTrace{}, selector.policyErr
 	}
-	var rpAllowlist sets.Set[string]
-	if !selector.IgnoreRPAllowlist {
-		rpAllowlist = validation.EnabledNodePoolAzureVMSizes()
-	}
-
 	var trace vmSizeSelectionTrace
 	if selector.Families != nil {
-		return selectVMSizeInFamilies(skus, location, selector, rpAllowlist)
+		return selectVMSizeInFamilies(skus, location, selector)
 	}
 
 	usable := map[string]struct{}{}
@@ -272,8 +271,8 @@ func selectVMSize(skus []*armcompute.ResourceSKU, location string, selector VMSi
 		if !skuUsable(sku, location, selector) {
 			continue
 		}
-		if rpAllowlist != nil && !rpAllowlist.Has(*sku.Name) {
-			trace.filteredByRPAllowlist++
+		if selector.blockedByRP(*sku.Name) {
+			trace.filteredByRPBlocklist++
 			continue
 		}
 		usable[*sku.Name] = struct{}{}
@@ -283,11 +282,9 @@ func selectVMSize(skus []*armcompute.ResourceSKU, location string, selector VMSi
 	// Record every attempt (including misses) so the caller can log the path.
 	for _, name := range selector.Preferred {
 		_, ok := usable[name]
-		attempt := vmSizePreferredAttempt{name: name, usable: ok}
-		if !ok && rpAllowlist != nil && !rpAllowlist.Has(name) {
-			attempt.notInRPAllowlist = true
-		}
-		trace.preferredAttempts = append(trace.preferredAttempts, attempt)
+		trace.preferredAttempts = append(trace.preferredAttempts, vmSizePreferredAttempt{
+			name: name, usable: ok, blockedByRP: selector.blockedByRP(name),
+		})
 	}
 	for _, attempt := range trace.preferredAttempts {
 		if attempt.usable {
@@ -319,7 +316,7 @@ func selectVMSize(skus []*armcompute.ResourceSKU, location string, selector VMSi
 	return "", trace, fmt.Errorf("selector %q matched no usable VM size in %s: %w", selector.Name, location, ErrNoUsableVMSize)
 }
 
-func selectVMSizeInFamilies(skus []*armcompute.ResourceSKU, location string, selector VMSizeSelector, allowlist sets.Set[string]) (string, vmSizeSelectionTrace, error) {
+func selectVMSizeInFamilies(skus []*armcompute.ResourceSKU, location string, selector VMSizeSelector) (string, vmSizeSelectionTrace, error) {
 	var trace vmSizeSelectionTrace
 	for _, family := range selector.Families {
 		usable := func(sku *armcompute.ResourceSKU) bool {
@@ -332,13 +329,13 @@ func selectVMSizeInFamilies(skus []*armcompute.ResourceSKU, location string, sel
 			found := false
 			for _, candidate := range skus {
 				if candidate != nil && candidate.Name != nil && *candidate.Name == preferred &&
-					usable(candidate) && (allowlist == nil || allowlist.Has(preferred)) {
+					usable(candidate) && !selector.blockedByRP(preferred) {
 					found = true
 					break
 				}
 			}
 			trace.preferredAttempts = append(trace.preferredAttempts, vmSizePreferredAttempt{
-				name: preferred, usable: found, notInRPAllowlist: allowlist != nil && !allowlist.Has(preferred),
+				name: preferred, usable: found, blockedByRP: selector.blockedByRP(preferred),
 			})
 			if found {
 				trace.selected = preferred
@@ -349,8 +346,8 @@ func selectVMSizeInFamilies(skus []*armcompute.ResourceSKU, location string, sel
 			if !usable(sku) {
 				continue
 			}
-			if allowlist != nil && !allowlist.Has(*sku.Name) {
-				trace.filteredByRPAllowlist++
+			if selector.blockedByRP(*sku.Name) {
+				trace.filteredByRPBlocklist++
 				continue
 			}
 			trace.fallbackCandidates = append(trace.fallbackCandidates, *sku.Name)
@@ -517,20 +514,8 @@ func skuCapabilityInt(sku *armcompute.ResourceSKU, name string) (int, bool) {
 // DefaultWorkerVMSizeSelector selects the general-purpose worker SKU used by the
 // default node pool.
 //
-// Candidates are restricted to SKU families that are enabled in the ARO-HCP RP
-// instance-type allowlist (see cluster-service
-// cloud-resource-constraints-config: only the plain "s" and AMD "as" D-series
-// variants are enabled; the "ds"/"lds"/"ads" local-disk variants are NOT). A
-// SKU that Azure advertises but the RP rejects would otherwise be selected as a
-// fallback and fail node pool creation with InvalidRequestContent.
-//
-// The fallback pattern is capped at D8 (8 vCPUs) to avoid selecting large SKUs
-// (D32, D64, D96) that are slow to provision and easily exhaust subscription
-// quota in test environments. The alternation matches only the RP-allowlisted
-// versions of each family: plain "s" is enabled for v3-v6, but AMD "as" is
-// enabled only for v4/v5 (as_v3 and as_v6 are NOT allowlisted). The pattern
-// also excludes the non-allowlisted local-disk ("ds", "lds", "ads") and Arm64
-// "p" (e.g. Standard_D8ps_v6) variants.
+// Fallback discovery is limited to plain "s" and AMD "as" D-series SKUs
+// up to D8 to keep provisioning time and subscription quota use low.
 // Configured family policy instead requires exactly 8 x64 vCPUs.
 func DefaultWorkerVMSizeSelector() VMSizeSelector {
 	return withVMFamilyPolicy(VMSizeSelector{
@@ -544,11 +529,8 @@ func DefaultWorkerVMSizeSelector() VMSizeSelector {
 // SmallWorkerVMSizeSelector selects a smaller general-purpose worker SKU used by
 // tests that want faster provisioning.
 //
-// Candidates are restricted to RP-allowlisted D-series families (plain "s" for
-// v3-v6 and AMD "as" for v4/v5 only); see DefaultWorkerVMSizeSelector for the
-// rationale. The fallback pattern is capped at D4 to keep provisioning fast and
-// quota use low. MinVCPUs=4 additionally excludes the 2-vCPU (D2) sizes the
-// [2-4] range would otherwise admit.
+// Fallback discovery uses the same D-series families as the default worker.
+// The pattern is capped at D4 and MinVCPUs excludes smaller sizes.
 // Configured family policy instead requires exactly 4 x64 vCPUs.
 func SmallWorkerVMSizeSelector() VMSizeSelector {
 	return withVMFamilyPolicy(VMSizeSelector{
@@ -571,7 +553,7 @@ func JumpboxVMSizeSelector() VMSizeSelector {
 		Preferred:         []string{JumpboxVMSize, "Standard_D2s_v4", "Standard_D2ds_v5", "Standard_D2lds_v6"},
 		NamePattern:       jumpboxVMSizePattern,
 		MinVCPUs:          2,
-		IgnoreRPAllowlist: true,
+		IgnoreRPBlocklist: true,
 	}, true)
 }
 
@@ -610,11 +592,10 @@ func vmFamilyPolicyFromEnv() (vmfamily.VMFamilyPolicy, error) {
 }
 
 // EphemeralOSDiskWorkerVMSizeSelector selects a general-purpose worker SKU that
-// supports ephemeral OS disks (placed on the VM's cache, temp or NVMe disk) and
-// is enabled in the ARO-HCP RP instance-type allowlist.
+// supports ephemeral OS disks (placed on the VM's cache, temp or NVMe disk).
 //
 // Ephemeral OS disk support depends on the SKU generation, not just the family:
-// among the RP-allowlisted x86 families, only a subset of 8-vCPU SKUs advertise
+// among the preferred x86 families, only a subset of 8-vCPU SKUs advertise
 // EphemeralOSDiskSupported=True. The fallbacks are drawn from distinct families
 // (Intel/AMD, D/E series) rather than larger sizes of the same family, because
 // SKU restrictions typically apply to an entire family in a region, so a

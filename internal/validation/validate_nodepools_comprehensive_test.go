@@ -31,6 +31,82 @@ import (
 	"github.com/Azure/ARO-HCP/internal/utils"
 )
 
+func TestPreviouslyAllowedFsv2NodePoolSizes(t *testing.T) {
+	for _, size := range []string{"Standard_F4s_v2", "Standard_F8s_v2", "Standard_F16s_v2", "Standard_F32s_v2", "Standard_F72s_v2"} {
+		t.Run(size, func(t *testing.T) {
+			np := createValidNodePool()
+			np.Properties.Platform.VMSize = size
+			errs := ValidateNodePool(t.Context(), operation.Operation{Type: operation.Create}, np, nil)
+			utils.VerifyErrorsMatch(t, nil, errs)
+		})
+	}
+}
+
+func TestPreviouslyAllowedTwoVCPUNodePoolSizes(t *testing.T) {
+	for _, size := range []string{
+		"Standard_D2pds_v6", "Standard_D2plds_v6", "Standard_D2pls_v6", "Standard_D2ps_v6", "Standard_D2s_v6",
+		"Standard_E2pds_v6", "Standard_E2ps_v6", "Standard_E2s_v6",
+		"Standard_L2s_v4",
+	} {
+		t.Run(size, func(t *testing.T) {
+			pool := createValidNodePool()
+			pool.Properties.Platform.VMSize = size
+			errs := ValidateNodePool(t.Context(), operation.Operation{Type: operation.Create}, pool, nil)
+			utils.VerifyErrorsMatch(t, []utils.ExpectedError{
+				{Message: "VM size is blocked for node pools", FieldPath: "properties.platform.vmSize"},
+			}, errs)
+
+			updated := pool.DeepCopy()
+			updated.Properties.Replicas++
+			errs = ValidateNodePool(t.Context(), operation.Operation{Type: operation.Update}, updated, pool)
+			utils.VerifyErrorsMatch(t, nil, errs)
+
+			updated.Properties.Platform.VMSize = "Standard_D4s_v6"
+			errs = ValidateNodePool(t.Context(), operation.Operation{Type: operation.Update}, updated, pool)
+			utils.VerifyErrorsMatch(t, []utils.ExpectedError{
+				{Message: "field is immutable", FieldPath: "properties.platform"},
+				{Message: "field is immutable", FieldPath: "properties.platform.vmSize"},
+			}, errs)
+		})
+	}
+}
+
+func TestNodePoolVMSizeBlocklist(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		size    string
+		blocked bool
+	}{
+		{"current Dsv5 with two vCPUs", "Standard_D2s_v5", true},
+		{"current Dasv5 with two vCPUs", "Standard_D2as_v5", true},
+		{"current Ddsv5 with two vCPUs", "Standard_D2ds_v5", true},
+		{"current Esv5 with two vCPUs", "Standard_E2s_v5", true},
+		{"retired Basic A0", "Basic_A0", true},
+		{"retired Basic A1", "Basic_A1", true},
+		{"retired Standard A0", "Standard_A0", true},
+		{"retired Standard A1", "Standard_A1", true},
+		{"retired Standard A3 with four vCPUs", "Standard_A3", true},
+		{"previously allowed with four vCPUs", "Standard_D4s_v6", false},
+		{"globally retired with eight vCPUs", "Standard_DC8_v2", true},
+		{"constrained Ev6 with two active vCPUs", "Standard_E8-2s_v6", true},
+		{"one-vCPU Dpsv7 worker", "Standard_D1ps_v7", true},
+		{"two active vCPUs", "Standard_FX8-2ms_v2", true},
+		{"exactly four active vCPUs", "Standard_DS13-4_v2", false},
+		{"older generation with sixteen vCPUs", "Standard_D5_v2", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			np := createValidNodePool()
+			np.Properties.Platform.VMSize = tc.size
+			var want []utils.ExpectedError
+			if tc.blocked {
+				want = []utils.ExpectedError{{Message: "VM size is blocked for node pools", FieldPath: "properties.platform.vmSize"}}
+			}
+			errs := ValidateNodePool(t.Context(), operation.Operation{Type: operation.Create}, np, nil)
+			utils.VerifyErrorsMatch(t, want, errs)
+		})
+	}
+}
+
 // Comprehensive tests for ValidateNodePoolCreate
 func TestValidateNodePoolCreate(t *testing.T) {
 	ctx := context.Background()
@@ -335,19 +411,27 @@ func TestValidateNodePoolCreate(t *testing.T) {
 			}(),
 			expectErrors: []utils.ExpectedError{
 				{Message: "Required value", FieldPath: "properties.platform.vmSize"},
-				{Message: "Unsupported value", FieldPath: "properties.platform.vmSize"},
 			},
 		},
 		{
-			name: "invalid VM size - create",
+			name: "blocked VM size - create",
 			nodePool: func() *coreapi.NodePool {
 				np := createValidNodePool()
-				np.Properties.Platform.VMSize = "invalid_vm_size"
+				np.Properties.Platform.VMSize = "Standard_F2s_v2"
 				return np
 			}(),
 			expectErrors: []utils.ExpectedError{
-				{Message: "Unsupported value", FieldPath: "properties.platform.vmSize"},
+				{Message: "VM size is blocked for node pools", FieldPath: "properties.platform.vmSize"},
 			},
+		},
+		{
+			name: "unlisted VM size - create",
+			nodePool: func() *coreapi.NodePool {
+				np := createValidNodePool()
+				np.Properties.Platform.VMSize = "Standard_D8ds_v5"
+				return np
+			}(),
+			expectErrors: []utils.ExpectedError{},
 		},
 		{
 			name: "OS disk size too small - create",
@@ -865,7 +949,6 @@ func TestValidateNodePoolCreate(t *testing.T) {
 				{Message: "No Major.Minor.Patch elements found", FieldPath: "properties.version.id"},
 				{Message: "Short version cannot contain PreRelease/Build meta data", FieldPath: "properties.version.id"},
 				{Message: "Required value", FieldPath: "properties.platform.vmSize"},
-				{Message: "Unsupported value", FieldPath: "properties.platform.vmSize"},
 				{Message: "must be greater than or equal to 64", FieldPath: "properties.platform.osDisk.sizeGiB"},
 				{Message: "must be greater than or equal to 0", FieldPath: "properties.replicas"},
 			},
@@ -1285,10 +1368,25 @@ func TestValidateNodePoolUpdate(t *testing.T) {
 			},
 		},
 		{
-			name: "immutable platform profile - update",
+			name: "keep blocked VM size when scaling - update",
 			newNodePool: func() *coreapi.NodePool {
 				np := createValidNodePool()
-				np.Properties.Platform.VMSize = "Standard_D4s_v3"
+				np.Properties.Platform.VMSize = "Standard_F2s_v2"
+				np.Properties.Replicas = 4
+				return np
+			}(),
+			oldNodePool: func() *coreapi.NodePool {
+				np := createValidNodePool()
+				np.Properties.Platform.VMSize = "Standard_F2s_v2"
+				return np
+			}(),
+			expectErrors: []utils.ExpectedError{},
+		},
+		{
+			name: "change to a blocked VM size - update",
+			newNodePool: func() *coreapi.NodePool {
+				np := createValidNodePool()
+				np.Properties.Platform.VMSize = "Standard_F2s_v2"
 				return np
 			}(),
 			oldNodePool: func() *coreapi.NodePool {
@@ -1299,6 +1397,7 @@ func TestValidateNodePoolUpdate(t *testing.T) {
 			expectErrors: []utils.ExpectedError{
 				{Message: "field is immutable", FieldPath: "properties.platform"},
 				{Message: "field is immutable", FieldPath: "properties.platform.vmSize"},
+				{Message: "VM size is blocked for node pools", FieldPath: "properties.platform.vmSize"},
 			},
 		},
 		{

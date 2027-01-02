@@ -14,7 +14,7 @@
 		],
 		"nodeDrainTimeoutMinutes": 2,
 		"platform": {
-			"vmSize": "Standard_D8s_v3"
+			"vmSize": "Standard_F8s_v2"
 		},
 		"taints": [
 			{
