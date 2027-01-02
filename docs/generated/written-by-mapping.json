@@ -360,6 +360,20 @@
         "NodePoolActiveVersions"
       ]
     },
+    "MarketplaceImage": {
+      "Offer": [
+        "Frontend PUT NodePool (Create)"
+      ],
+      "Publisher": [
+        "Frontend PUT NodePool (Create)"
+      ],
+      "SKU": [
+        "Frontend PUT NodePool (Create)"
+      ],
+      "Version": [
+        "Frontend PUT NodePool (Create)"
+      ]
+    },
     "NodePool": {
       "Properties": [
         "Frontend PUT/PATCH NodePool",
@@ -435,11 +449,11 @@
       "DeletionTimestamp": [
         "Frontend DELETE NodePool"
       ],
+      "MarketplaceImage": [
+        "Frontend PUT NodePool (Create)"
+      ],
       "UpdateOperationCompletionDeadline": [
         "Frontend PUT/PATCH NodePool (via admission)"
-      ],
-      "MarketplaceImage": [
-        "Frontend PUT NodePool (Create) via admission"
       ]
     },
     "NodePoolStatus": {
@@ -451,20 +465,6 @@
       ],
       "UserFacingConditions": [
         "NodePoolRequirementsValidAggregator"
-      ]
-    },
-    "MarketplaceImage": {
-      "Publisher": [
-        "Frontend PUT NodePool (Create) via admission"
-      ],
-      "Offer": [
-        "Frontend PUT NodePool (Create) via admission"
-      ],
-      "SKU": [
-        "Frontend PUT NodePool (Create) via admission"
-      ],
-      "Version": [
-        "Frontend PUT NodePool (Create) via admission"
       ]
     }
   },
