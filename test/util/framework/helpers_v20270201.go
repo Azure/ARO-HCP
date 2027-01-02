@@ -300,6 +300,9 @@ func (tc *perItOrDescribeTestContext) CreateClusterCustomerResources20270201(ctx
 		WithClusterResourceGroup(*resourceGroup.Name),
 		WithParameters(infraParameters),
 		WithTimeout(45*time.Minute),
+		// Customer infra (VNet, Key Vault, NSG) is exactly the resource set
+		// ARO-31078 transient Azure-internal errors hit; resubmit on them.
+		WithResubmitOnAzureInternalError(true),
 	)
 	if err != nil {
 		return clusterParams, fmt.Errorf("failed to create customer-infra: %w", err)

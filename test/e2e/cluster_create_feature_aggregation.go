@@ -150,6 +150,8 @@ var _ = Describe("Customer", func() {
 						"vmSize":       vmSize,
 					}),
 					framework.WithTimeout(30*time.Minute),
+					// Test resource: a transient Azure-internal error must not fail the spec.
+					framework.WithResubmitOnAzureInternalError(true),
 				)
 				if deployErr == nil || !strings.Contains(deployErr.Error(), "SkuNotAvailable") {
 					break

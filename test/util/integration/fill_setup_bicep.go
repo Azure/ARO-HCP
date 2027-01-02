@@ -82,6 +82,9 @@ func FallbackCreateClusterWithBicep(ctx context.Context, bicepJSONFileName strin
 		framework.WithClusterResourceGroup(resourceGroupName),
 		framework.WithParameters(parameters),
 		framework.WithTimeout(45*time.Minute),
+		// Full bicep setup deploys service components; a failure here must
+		// surface instead of being retried away.
+		framework.WithResubmitOnAzureInternalError(false),
 	)
 	if err != nil {
 		return setup, fmt.Errorf("failed to deploy ARM template: %w", err)
