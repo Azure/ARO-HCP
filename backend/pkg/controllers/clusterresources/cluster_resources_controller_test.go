@@ -1497,6 +1497,150 @@ func TestEnsureBoundServiceAccountSigningKeySecretSyncPreservesSourcePaths(t *te
 		"public key sourcePath must be preserved")
 }
 
+// TestBoundSASigningKeySecretSyncRewriteFailureDoesNotDelete pins the call-site
+// contract that the targetKey rewrite falls through on error rather than skipping
+// the resource.
+//
+// Every other error handler in the same switch branch does
+// `errs = append(...); continue`. Making the rewrite "consistent" with them would
+// drop the desire from desiredResourceIDs, so deleteStaleApplyDesires converts the
+// ApplyDesire to Type=Delete, kube-applier deletes the SecretSync, and the signing
+// key Secret is garbage collected with it through its ownerReference — destroying a
+// live cluster's service account signing key over a manifest parse failure.
+//
+// The helper-level tests cannot catch that: they call
+// ensureBoundServiceAccountSigningKeySecretSync directly and would all still pass.
+// See ARO-31251.
+func TestBoundSASigningKeySecretSyncRewriteFailureDoesNotDelete(t *testing.T) {
+	t.Parallel()
+	ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
+
+	// A SecretSync whose spec.secretObject.data is a string rather than a list, so
+	// unstructured.NestedSlice fails and the rewrite returns an error.
+	const malformedSecretSync = `{"apiVersion":"secret-sync.x-k8s.io/v1alpha1","kind":"SecretSync",` +
+		`"metadata":{"name":"bound-service-account-signing-key","namespace":"ns"},` +
+		`"spec":{"secretObject":{"type":"Opaque","data":"not-a-list"}}}`
+
+	// Seed the ApplyDesire a provisioned cluster would already carry.
+	existingDesireName := DesireNameBoundServiceAccountSigningKeySecretSync
+	existingResourceIDStr := kubeapplierapihelpers.ToClusterScopedApplyDesireResourceIDString(
+		testSubscriptionID, testResourceGroupName, testClusterName, existingDesireName,
+	)
+	existingDesire := &kubeapplierapi.ApplyDesire{
+		CosmosMetadata: coreapi.CosmosMetadata{
+			ResourceID:   metadataapi.Must(azcorearm.ParseResourceID(existingResourceIDStr)),
+			PartitionKey: strings.ToLower(testManagementClusterResourceID.String()),
+		},
+		Tags: map[string]string{kubeapplierapi.TagControllerName: ClusterResourcesControllerName},
+		Spec: kubeapplierapi.ApplyDesireSpec{
+			ManagementCluster: testManagementClusterResourceID,
+			Type:              kubeapplierapi.ApplyDesireTypeServerSideApply,
+			TargetItem: kubeapplierapi.ResourceReference{
+				Group: "secret-sync.x-k8s.io", Version: "v1alpha1", Resource: "secretsyncs",
+				Name: "bound-service-account-signing-key", Namespace: "ns",
+			},
+			ServerSideApply: &kubeapplierapi.ServerSideApplyConfig{
+				KubeContent: &runtime.RawExtension{Raw: []byte(`{}`)},
+			},
+		},
+	}
+
+	mockKubeApplierClient := kubeappliercosmosstoragetesting.NewMockKubeApplierDBClient()
+	mockClients := kubeappliercosmosstoragetesting.NewMockKubeApplierDBClients()
+	mockClients.Register(testManagementClusterResourceID, mockKubeApplierClient)
+
+	crud, err := mockKubeApplierClient.ApplyDesiresForCluster(testSubscriptionID, testResourceGroupName, testClusterName)
+	require.NoError(t, err)
+	_, err = crud.Create(ctx, existingDesire, nil)
+	require.NoError(t, err)
+
+	// A genuinely stale desire, so the test proves cleanup still ran rather than
+	// passing because deleteStaleApplyDesires was a no-op.
+	staleName := "configmaps.ns.stale"
+	staleResourceIDStr := kubeapplierapihelpers.ToClusterScopedApplyDesireResourceIDString(
+		testSubscriptionID, testResourceGroupName, testClusterName, staleName,
+	)
+	staleDesire := &kubeapplierapi.ApplyDesire{
+		CosmosMetadata: coreapi.CosmosMetadata{
+			ResourceID:   metadataapi.Must(azcorearm.ParseResourceID(staleResourceIDStr)),
+			PartitionKey: strings.ToLower(testManagementClusterResourceID.String()),
+		},
+		Tags: map[string]string{kubeapplierapi.TagControllerName: ClusterResourcesControllerName},
+		Spec: kubeapplierapi.ApplyDesireSpec{
+			ManagementCluster: testManagementClusterResourceID,
+			Type:              kubeapplierapi.ApplyDesireTypeServerSideApply,
+			TargetItem: kubeapplierapi.ResourceReference{
+				Group: "", Version: "v1", Resource: "configmaps",
+				Name: staleName, Namespace: "ns",
+			},
+			ServerSideApply: &kubeapplierapi.ServerSideApplyConfig{
+				KubeContent: &runtime.RawExtension{Raw: []byte(`{}`)},
+			},
+		},
+	}
+	_, err = crud.Create(ctx, staleDesire, nil)
+	require.NoError(t, err)
+
+	resources := buildClusterResources(map[string]string{
+		"signing-key-secretsync": malformedSecretSync,
+	})
+
+	ctrl := gomock.NewController(t)
+	csClient := ocm.NewMockClusterServiceClientSpec(ctrl)
+	csClient.EXPECT().GetClusterResources(gomock.Any(), gomock.Any()).Return(resources, nil)
+
+	syncer := &clusterResourcesController{
+		clusterLister: &corelistertesting.SliceClusterLister{Clusters: []*coreapi.Cluster{newCluster()}},
+		serviceProviderClusterLister: &corelistertesting.SliceServiceProviderClusterLister{
+			ServiceProviderClusters: []*coreapi.ServiceProviderCluster{newSPC(testManagementClusterResourceID)},
+		},
+		clustersServiceClient: csClient,
+		kubeApplierDBClients:  mockClients,
+		applyDesireLister: &kubeapplierlistertesting.DBApplyDesireLister{
+			Clients: mockClients,
+			Lister: &fleetlistertesting.SliceManagementClusterLister{
+				ManagementClusters: []*fleetapi.ManagementCluster{
+					{CosmosMetadata: coreapi.CosmosMetadata{ResourceID: testManagementClusterResourceID}},
+				},
+			},
+		},
+		readDesireLister: &kubeapplierlistertesting.DBReadDesireLister{
+			Clients: mockClients,
+			Lister: &fleetlistertesting.SliceManagementClusterLister{
+				ManagementClusters: []*fleetapi.ManagementCluster{
+					{CosmosMetadata: coreapi.CosmosMetadata{ResourceID: testManagementClusterResourceID}},
+				},
+			},
+		},
+		resourcesCache: lru.New(resourcesCacheCapacity),
+		clock:          utilsclock.RealClock{},
+	}
+
+	err = syncer.SyncOnce(ctx, testKey())
+	require.NoError(t, err, "a targetKey rewrite failure must be logged, not surfaced as a sync error")
+
+	preserved, err := crud.Get(ctx, existingDesireName)
+	require.NoError(t, err, "signing key SecretSync ApplyDesire should still exist")
+	assert.Equal(t, kubeapplierapi.ApplyDesireTypeServerSideApply, preserved.Spec.Type,
+		"a failed targetKey rewrite must not mark the signing key SecretSync for deletion")
+	require.NotNil(t, preserved.Spec.ServerSideApply,
+		"signing key SecretSync ServerSideApply must not be cleared")
+
+	// The Cluster Service manifest must be applied through untouched: a partial
+	// rewrite would be worse than no rewrite.
+	var applied map[string]interface{}
+	require.NoError(t, json.Unmarshal(preserved.Spec.ServerSideApply.KubeContent.Raw, &applied),
+		"applied KubeContent should be valid JSON")
+	assert.Equal(t, "not-a-list",
+		applied["spec"].(map[string]interface{})["secretObject"].(map[string]interface{})["data"],
+		"the unmodified Cluster Service manifest should have been applied")
+
+	stale, err := crud.Get(ctx, staleName)
+	require.NoError(t, err, "stale desire should still exist (marked for deletion, not purged yet)")
+	assert.Equal(t, kubeapplierapi.ApplyDesireTypeDelete, stale.Spec.Type,
+		"stale desires should still be reaped, proving cleanup ran in this sync")
+}
+
 func TestHostedClusterOverlayNotReadyDoesNotDelete(t *testing.T) {
 	t.Parallel()
 	ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
