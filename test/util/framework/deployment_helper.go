@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/onsi/ginkgo/v2"
+
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
@@ -215,21 +217,72 @@ func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 		return nil, fmt.Errorf("failed to unmarshal Bicep template JSON: %w", err)
 	}
 
-	deploymentProperties := armresources.Deployment{
-		Location: to.Ptr(cfg.location),
-		Properties: &armresources.DeploymentProperties{
-			DebugSetting: &armresources.DebugSetting{DetailLevel: to.Ptr(cfg.debugDetailLevel)},
-			Template:     bicepTemplateMap,
-			Parameters:   bicepParameters,
-			Mode:         to.Ptr(armresources.DeploymentModeIncremental),
-		},
-	}
+	// Retry under a different Key Vault name when Azure refuses the generated
+	// one. Deploying the same template again would ask for the same name, which
+	// is why this is a loop over the whole deployment rather than a resubmit.
+	for keyVaultNameRetries := 0; ; keyVaultNameRetries++ {
+		deploymentProperties := armresources.Deployment{
+			Location: to.Ptr(cfg.location),
+			Properties: &armresources.DeploymentProperties{
+				DebugSetting: &armresources.DebugSetting{DetailLevel: to.Ptr(cfg.debugDetailLevel)},
+				Template:     bicepTemplateMap,
+				Parameters:   bicepParameters,
+				Mode:         to.Ptr(armresources.DeploymentModeIncremental),
+			},
+		}
 
+		deployment, err := deployBicepTemplate(ctx, deploymentsClient, cfg, deploymentProperties)
+		if err == nil {
+			return deployment, nil
+		}
+		if !shouldRetryWithFreshKeyVaultName(err, bicepTemplateMap, keyVaultNameRetries) {
+			if isKeyVaultNameUnavailableError(err) {
+				// Azure refused the name and the deployment is still not being
+				// sent again, because either the template does not derive its
+				// vault name from the salt or the retries are spent. Record
+				// which, so a recurrence is distinguishable in CI logs from a
+				// name that is genuinely taken by somebody else. The
+				// deployWithResubmit diagnostic does not cover this: a refused
+				// vault name is not a self-collision code, so that path never
+				// examines it. See ARO-30683.
+				ginkgo.GinkgoLogr.Info("Azure refused the Key Vault name this deployment generated, and it is not being deployed again under a fresh name",
+					"deployment", cfg.deploymentName, "resourceGroup", cfg.resourceGroup,
+					"templateDeclaresSalt", templateDeclaresParameter(bicepTemplateMap, keyVaultNameSaltParameter),
+					"retriesUsed", keyVaultNameRetries, "maxRetries", maxKeyVaultNameSaltRetries,
+					"error", err.Error())
+			}
+			return nil, err
+		}
+
+		salt := freshKeyVaultNameSalt()
+		bicepParameters[keyVaultNameSaltParameter] = map[string]interface{}{"value": salt}
+		ginkgo.GinkgoLogr.Info("Azure refused the Key Vault name this deployment generated, so it is being deployed again under a different name",
+			"deployment", cfg.deploymentName, "resourceGroup", cfg.resourceGroup,
+			"keyVaultNameSalt", salt, "retry", keyVaultNameRetries+1, "error", err.Error())
+	}
+}
+
+// deployBicepTemplate submits one deployment at the configured scope and waits
+// for it to finish.
+func deployBicepTemplate(
+	ctx context.Context,
+	deploymentsClient *armresources.DeploymentsClient,
+	cfg *bicepDeploymentConfig,
+	deploymentProperties armresources.Deployment,
+) (*armresources.DeploymentExtended, error) {
 	switch cfg.scope {
 	case BicepDeploymentScopeResourceGroup:
-		pollerResp, err := beginDeploymentWithResubmit(ctx, fmt.Sprintf("%q in resourcegroup=%q", cfg.deploymentName, cfg.resourceGroup),
-			func(ctx context.Context) (*runtime.Poller[armresources.DeploymentsClientCreateOrUpdateResponse], error) {
-				return deploymentsClient.BeginCreateOrUpdate(ctx, cfg.resourceGroup, cfg.deploymentName, deploymentProperties, nil)
+		resp, phase, err := deployWithResubmit(ctx, fmt.Sprintf("%q in resourcegroup=%q", cfg.deploymentName, cfg.resourceGroup), deploymentResubmitBackoff,
+			func(ctx context.Context) (func(context.Context) (armresources.DeploymentsClientCreateOrUpdateResponse, error), error) {
+				poller, err := deploymentsClient.BeginCreateOrUpdate(ctx, cfg.resourceGroup, cfg.deploymentName, deploymentProperties, nil)
+				if err != nil {
+					return nil, err
+				}
+				return func(ctx context.Context) (armresources.DeploymentsClientCreateOrUpdateResponse, error) {
+					return poller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{
+						Frequency: StandardPollInterval,
+					})
+				}, nil
 			},
 			func(ctx context.Context) (string, error) {
 				resp, err := deploymentsClient.Get(ctx, cfg.resourceGroup, cfg.deploymentName, nil)
@@ -240,21 +293,26 @@ func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 			},
 		)
 		if err != nil {
-			return nil, fmt.Errorf("failed creating deployment %q in resourcegroup=%q: %w", cfg.deploymentName, cfg.resourceGroup, err)
-		}
-		resp, err := pollerResp.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{
-			Frequency: StandardPollInterval,
-		})
-		if err != nil {
+			if phase == deploymentPhaseSubmit {
+				return nil, fmt.Errorf("failed creating deployment %q in resourcegroup=%q: %w", cfg.deploymentName, cfg.resourceGroup, err)
+			}
 			return nil, fmt.Errorf("failed waiting for deployment %q in resourcegroup=%q to finish: %w", cfg.deploymentName, cfg.resourceGroup, err)
 		}
 
 		return &resp.DeploymentExtended, nil
 
 	case BicepDeploymentScopeSubscription:
-		pollerResp, err := beginDeploymentWithResubmit(ctx, fmt.Sprintf("%q at subscription scope", cfg.deploymentName),
-			func(ctx context.Context) (*runtime.Poller[armresources.DeploymentsClientCreateOrUpdateAtSubscriptionScopeResponse], error) {
-				return deploymentsClient.BeginCreateOrUpdateAtSubscriptionScope(ctx, cfg.deploymentName, deploymentProperties, nil)
+		resp, phase, err := deployWithResubmit(ctx, fmt.Sprintf("%q at subscription scope", cfg.deploymentName), deploymentResubmitBackoff,
+			func(ctx context.Context) (func(context.Context) (armresources.DeploymentsClientCreateOrUpdateAtSubscriptionScopeResponse, error), error) {
+				poller, err := deploymentsClient.BeginCreateOrUpdateAtSubscriptionScope(ctx, cfg.deploymentName, deploymentProperties, nil)
+				if err != nil {
+					return nil, err
+				}
+				return func(ctx context.Context) (armresources.DeploymentsClientCreateOrUpdateAtSubscriptionScopeResponse, error) {
+					return poller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{
+						Frequency: StandardPollInterval,
+					})
+				}, nil
 			},
 			func(ctx context.Context) (string, error) {
 				resp, err := deploymentsClient.GetAtSubscriptionScope(ctx, cfg.deploymentName, nil)
@@ -265,12 +323,9 @@ func (tc *perItOrDescribeTestContext) CreateBicepTemplateAndWait(
 			},
 		)
 		if err != nil {
-			return nil, fmt.Errorf("failed creating deployment %q at subscription scope: %w", cfg.deploymentName, err)
-		}
-		resp, err := pollerResp.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{
-			Frequency: StandardPollInterval,
-		})
-		if err != nil {
+			if phase == deploymentPhaseSubmit {
+				return nil, fmt.Errorf("failed creating deployment %q at subscription scope: %w", cfg.deploymentName, err)
+			}
 			return nil, fmt.Errorf("failed waiting for deployment %q at subscription scope to finish: %w", cfg.deploymentName, err)
 		}
 

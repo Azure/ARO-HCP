@@ -22,11 +22,22 @@ param privateKeyVault bool = false
 @description('Assign Key Vault Crypto Officer role to the deployer on the customer KeyVault that contains etcd encryption key')
 param assignKeyVaultCryptoOfficer bool = false
 
+@description('Extra salt mixed into the generated customer Key Vault name. Leave empty for the default name. The e2e framework re-deploys with a fresh value when Azure reports the generated name as unavailable, so the retry asks for a different name instead of the one that was refused. See ARO-30683.')
+param keyVaultNameSalt string = ''
+
 //
 // Variables
 //
 
-var randomSuffix = toLower(uniqueString(resourceGroup().id, clusterName))
+// The empty-salt case keeps the original two-argument expression on purpose.
+// uniqueString hashes its arguments joined together, so passing an extra empty
+// argument would change the generated name for every ordinary deployment, not
+// just a retried one, and re-applying an existing setup would target a
+// different vault and etcd encryption key. Only a deployment that was actually
+// handed a fresh salt gets a different name.
+var randomSuffix = toLower(empty(keyVaultNameSalt)
+  ? uniqueString(resourceGroup().id, clusterName)
+  : uniqueString(resourceGroup().id, clusterName, keyVaultNameSalt))
 
 // The Key Vault Name is defined here in a variable instead of using a
 // parameter because of strict Azure requirements for KeyVault names

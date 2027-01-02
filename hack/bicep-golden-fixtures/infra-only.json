@@ -175,6 +175,13 @@
               },
               "type": "bool"
             },
+            "keyVaultNameSalt": {
+              "defaultValue": "",
+              "metadata": {
+                "description": "Extra salt mixed into the generated customer Key Vault name. Leave empty for the default name. The e2e framework re-deploys with a fresh value when Azure reports the generated name as unavailable, so the retry asks for a different name instead of the one that was refused. See ARO-30683."
+              },
+              "type": "string"
+            },
             "keyVaultSoftDeleteRetentionInDays": {
               "defaultValue": 7,
               "metadata": {
@@ -377,7 +384,7 @@
             "addressPrefix": "10.0.0.0/16",
             "customerKeyVaultName": "[format('cust-kv-{0}', variables('randomSuffix'))]",
             "keyVaultCryptoOfficerRoleId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '14b46e9e-c2b7-41b4-b07b-48a6ebf60603')]",
-            "randomSuffix": "[toLower(uniqueString(resourceGroup().id, parameters('clusterName')))]",
+            "randomSuffix": "[toLower(if(empty(parameters('keyVaultNameSalt')), uniqueString(resourceGroup().id, parameters('clusterName')), uniqueString(resourceGroup().id, parameters('clusterName'), parameters('keyVaultNameSalt'))))]",
             "subnetPrefix": "10.0.0.0/24",
             "vnetIntegrationSubnetPrefix": "10.0.1.0/24"
           }
