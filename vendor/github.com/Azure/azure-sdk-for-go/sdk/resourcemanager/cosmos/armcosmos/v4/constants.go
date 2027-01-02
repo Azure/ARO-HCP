@@ -5,7 +5,7 @@
 package armcosmos
 
 const (
-	version20260315 string = "2026-03-15"
+	version20260715 string = "2026-07-15"
 )
 
 // APIType - Enum to indicate the API type of the restorable database account.

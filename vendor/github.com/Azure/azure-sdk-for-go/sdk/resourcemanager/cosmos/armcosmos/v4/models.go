@@ -83,6 +83,10 @@ type BackupPolicy struct {
 	// REQUIRED; Describes the mode of backups.
 	Type *BackupPolicyType
 
+	// The UTC timestamp until which changes that reduce backup retention are locked.
+	// While active, this timestamp can only be extended.
+	BackupRetentionLockExpirationTimestamp *time.Time
+
 	// The object representing the state of the migration between the backup policies.
 	MigrationState *BackupPolicyMigrationState
 }
@@ -940,6 +944,10 @@ type ContinuousModeBackupPolicy struct {
 	// Field has constant value BackupPolicyTypeContinuous, any specified value is ignored.
 	Type *BackupPolicyType
 
+	// The UTC timestamp until which changes that reduce backup retention are locked.
+	// While active, this timestamp can only be extended.
+	BackupRetentionLockExpirationTimestamp *time.Time
+
 	// Configuration values for continuous mode backup
 	ContinuousModeProperties *ContinuousModeProperties
 
@@ -950,8 +958,9 @@ type ContinuousModeBackupPolicy struct {
 // GetBackupPolicy implements the BackupPolicyClassification interface for type ContinuousModeBackupPolicy.
 func (c *ContinuousModeBackupPolicy) GetBackupPolicy() *BackupPolicy {
 	return &BackupPolicy{
-		MigrationState: c.MigrationState,
-		Type:           c.Type,
+		BackupRetentionLockExpirationTimestamp: c.BackupRetentionLockExpirationTimestamp,
+		MigrationState:                         c.MigrationState,
+		Type:                                   c.Type,
 	}
 }
 
@@ -1284,6 +1293,10 @@ type DatabaseAccountCreateUpdateProperties struct {
 	// An array that contains the Resource Ids for Network Acl Bypass for the Cosmos DB account.
 	NetworkACLBypassResourceIDs []*string
 
+	// Flag to indicate enabling/disabling of per-partition automatic failover on the account, which automatically fails over
+	// individual partitions to available regions during a regional outage. Opt-in; defaults to false.
+	PerPartitionAutomaticFailoverEnabled *bool
+
 	// Whether requests from Public Network are allowed
 	PublicNetworkAccess *PublicNetworkAccess
 
@@ -1394,6 +1407,10 @@ type DatabaseAccountGetProperties struct {
 
 	// An array that contains the Resource Ids for Network Acl Bypass for the Cosmos DB account.
 	NetworkACLBypassResourceIDs []*string
+
+	// Flag to indicate enabling/disabling of per-partition automatic failover on the account, which automatically fails over
+	// individual partitions to available regions during a regional outage. Opt-in; defaults to false.
+	PerPartitionAutomaticFailoverEnabled *bool
 
 	// Whether requests from Public Network are allowed
 	PublicNetworkAccess *PublicNetworkAccess
@@ -1638,6 +1655,10 @@ type DatabaseAccountUpdateProperties struct {
 
 	// An array that contains the Resource Ids for Network Acl Bypass for the Cosmos DB account.
 	NetworkACLBypassResourceIDs []*string
+
+	// Flag to indicate enabling/disabling of per-partition automatic failover on the account, which automatically fails over
+	// individual partitions to available regions during a regional outage. Opt-in; defaults to false.
+	PerPartitionAutomaticFailoverEnabled *bool
 
 	// Whether requests from Public Network are allowed
 	PublicNetworkAccess *PublicNetworkAccess
@@ -3424,6 +3445,10 @@ type PeriodicModeBackupPolicy struct {
 	// Field has constant value BackupPolicyTypePeriodic, any specified value is ignored.
 	Type *BackupPolicyType
 
+	// The UTC timestamp until which changes that reduce backup retention are locked.
+	// While active, this timestamp can only be extended.
+	BackupRetentionLockExpirationTimestamp *time.Time
+
 	// The object representing the state of the migration between the backup policies.
 	MigrationState *BackupPolicyMigrationState
 
@@ -3434,8 +3459,9 @@ type PeriodicModeBackupPolicy struct {
 // GetBackupPolicy implements the BackupPolicyClassification interface for type PeriodicModeBackupPolicy.
 func (p *PeriodicModeBackupPolicy) GetBackupPolicy() *BackupPolicy {
 	return &BackupPolicy{
-		MigrationState: p.MigrationState,
-		Type:           p.Type,
+		BackupRetentionLockExpirationTimestamp: p.BackupRetentionLockExpirationTimestamp,
+		MigrationState:                         p.MigrationState,
+		Type:                                   p.Type,
 	}
 }
 
@@ -5406,6 +5432,18 @@ type TableRoleDefinitionResourceProperties struct {
 	Type *RoleDefinitionType
 }
 
+// ThroughputBucketResource - Cosmos DB throughput bucket object
+type ThroughputBucketResource struct {
+	// REQUIRED; Represents the throughput bucket id
+	ID *int32
+
+	// REQUIRED; Represents maximum percentage throughput that can be used by the bucket
+	MaxThroughputPercentage *int32
+
+	// Indicates whether this is the default throughput bucket
+	IsDefaultBucket *bool
+}
+
 // ThroughputPolicyResource - Cosmos DB resource throughput policy
 type ThroughputPolicyResource struct {
 	// Represents the percentage by which throughput can increase every time throughput policy kicks in.
@@ -5426,6 +5464,9 @@ type ThroughputSettingsGetPropertiesResource struct {
 
 	// Value of the Cosmos DB resource throughput. Either throughput is required or autoscaleSettings is required, but not both.
 	Throughput *int32
+
+	// Array of throughput bucket limits to be applied to the Cosmos DB container
+	ThroughputBuckets []*ThroughputBucketResource
 
 	// READ-ONLY; A system generated property representing the resource etag required for optimistic concurrency control.
 	Etag *string
@@ -5488,6 +5529,9 @@ type ThroughputSettingsResource struct {
 
 	// Value of the Cosmos DB resource throughput. Either throughput is required or autoscaleSettings is required, but not both.
 	Throughput *int32
+
+	// Array of throughput bucket limits to be applied to the Cosmos DB container
+	ThroughputBuckets []*ThroughputBucketResource
 
 	// READ-ONLY; The offer throughput value to instantly scale up without triggering splits
 	InstantMaximumThroughput *string

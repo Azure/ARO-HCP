@@ -2859,6 +2859,9 @@ type PrivateEndpointConnection struct {
 
 // PrivateEndpointConnectionListResult - A list of private endpoint connections
 type PrivateEndpointConnectionListResult struct {
+	// The link to the next page, if any. Omitted when all results are returned in a single response.
+	NextLink *string
+
 	// The collection value.
 	Value []*PrivateEndpointConnection
 }
@@ -2898,6 +2901,9 @@ type PrivateLinkResource struct {
 
 // PrivateLinkResourcesListResult - A list of private link resources
 type PrivateLinkResourcesListResult struct {
+	// The link to the next page, if any. Omitted when all results are returned in a single response.
+	NextLink *string
+
 	// The collection value.
 	Value []*PrivateLinkResource
 }
