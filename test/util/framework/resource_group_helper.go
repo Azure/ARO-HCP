@@ -45,7 +45,7 @@ func GetPrivateKASInternalIP(ctx context.Context, tc interface {
 		return "", fmt.Errorf("failed to get Azure credentials: %w", err)
 	}
 
-	lbClient, err := armnetwork.NewLoadBalancersClient(subscriptionID, azCreds, nil)
+	lbClient, err := armnetwork.NewLoadBalancersClient(subscriptionID, azCreds, StandaloneARMClientOptions())
 	if err != nil {
 		return "", fmt.Errorf("failed to create load balancers client: %w", err)
 	}

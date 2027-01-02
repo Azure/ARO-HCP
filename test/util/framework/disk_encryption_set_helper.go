@@ -124,7 +124,7 @@ func (tc *perItOrDescribeTestContext) CreateDiskEncryptionSet(ctx context.Contex
 		return "", fmt.Errorf("disk encryption set has no system-assigned identity principal ID")
 	}
 
-	roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, nil)
+	roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return "", fmt.Errorf("failed to create role assignments client: %w", err)
 	}
@@ -172,7 +172,7 @@ func (tc *perItOrDescribeTestContext) GrantDiskEncryptionSetReaderRole(ctx conte
 		return fmt.Errorf("failed to get Azure credentials: %w", err)
 	}
 
-	roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, nil)
+	roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return fmt.Errorf("failed to create role assignments client: %w", err)
 	}

@@ -36,7 +36,7 @@ func (tc *perItOrDescribeTestContext) NewAvailabilityStatusesClient(ctx context.
 	if err != nil {
 		return nil, fmt.Errorf("failed to get subscription ID for resource health client: %w", err)
 	}
-	client, err := armresourcehealth.NewAvailabilityStatusesClient(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
+	client, err := armresourcehealth.NewAvailabilityStatusesClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return nil, fmt.Errorf("failed to create resource health availability statuses client for subscription %s: %w", subscriptionID, err)
 	}

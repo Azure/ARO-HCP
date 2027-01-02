@@ -185,8 +185,10 @@ var _ = Describe("Customer", func() {
 			// Retry because the internal LB backend pool may take a short
 			// while to become healthy after node pool creation.
 			var lastKubectlErr error
+			assertCtx, cancelAssert := context.WithTimeout(ctx, 5*time.Minute)
+			defer cancelAssert()
 			Eventually(func(g Gomega) {
-				output, runErr := framework.RunKubectlOnVM(ctx, tc, *resourceGroup.Name, vmName, kubeconfigB64, "version", 2*time.Minute)
+				output, runErr := framework.RunKubectlOnVM(assertCtx, tc, *resourceGroup.Name, vmName, kubeconfigB64, "version", 2*time.Minute)
 				if runErr != nil && (lastKubectlErr == nil || runErr.Error() != lastKubectlErr.Error()) {
 					GinkgoLogr.Info("KAS not yet reachable from VM via DNS", "error", runErr, "output", output)
 					lastKubectlErr = runErr

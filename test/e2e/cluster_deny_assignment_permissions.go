@@ -212,7 +212,7 @@ var _ = Describe("Deny Assignment Permissions", func() {
 
 			By("verifying ActionGroups write and delete")
 			agName := "e2e-deny-test-ag"
-			agClient, err := armmonitor.NewActionGroupsClient(subscriptionID, cred, nil)
+			agClient, err := armmonitor.NewActionGroupsClient(subscriptionID, cred, tc.ARMClientOptions())
 			Expect(err).NotTo(HaveOccurred(), "failed to create action groups client")
 
 			By("creating an action group (ActionGroups/write)")
@@ -231,7 +231,7 @@ var _ = Describe("Deny Assignment Permissions", func() {
 
 			By("verifying MetricAlerts write and delete")
 			alertName := "e2e-deny-test-metric-alert"
-			maClient, err := armmonitor.NewMetricAlertsClient(subscriptionID, cred, nil)
+			maClient, err := armmonitor.NewMetricAlertsClient(subscriptionID, cred, tc.ARMClientOptions())
 			Expect(err).NotTo(HaveOccurred(), "failed to create metric alerts client")
 
 			Expect(vms[0].ID).NotTo(BeNil(), "VM ID is nil for metric alert scope")
@@ -269,7 +269,7 @@ var _ = Describe("Deny Assignment Permissions", func() {
 
 			By("verifying ActivityLogAlerts write and delete")
 			activityAlertName := "e2e-deny-test-activity-alert"
-			alaClient, err := armmonitor.NewActivityLogAlertsClient(subscriptionID, cred, nil)
+			alaClient, err := armmonitor.NewActivityLogAlertsClient(subscriptionID, cred, tc.ARMClientOptions())
 			Expect(err).NotTo(HaveOccurred(), "failed to create activity log alerts client")
 
 			By("creating an activity log alert (ActivityLogAlerts/write)")
@@ -327,7 +327,7 @@ var _ = Describe("Deny Assignment Permissions", func() {
 			// service-managed RBAC). The Reader role assignment created here is cleaned up
 			// when the managed resource group is deleted during test teardown.
 			By("verifying roleAssignments write")
-			raClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, cred, nil)
+			raClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, cred, tc.ARMClientOptions())
 			Expect(err).NotTo(HaveOccurred(), "failed to create role assignments client")
 
 			By("looking up the current identity's object ID")
@@ -349,7 +349,7 @@ var _ = Describe("Deny Assignment Permissions", func() {
 			Expect(err).NotTo(HaveOccurred(), "failed to create role assignment on managed resource group %q", managedResourceGroupName)
 
 			By("finding a DNS zone in the managed resource group")
-			zoneClient, err := armdns.NewZonesClient(subscriptionID, cred, nil)
+			zoneClient, err := armdns.NewZonesClient(subscriptionID, cred, tc.ARMClientOptions())
 			Expect(err).NotTo(HaveOccurred(), "failed to create DNS zone client")
 
 			var zoneName string
@@ -364,7 +364,7 @@ var _ = Describe("Deny Assignment Permissions", func() {
 			}
 			Expect(zoneName).NotTo(BeEmpty(), "no DNS zones found in managed resource group %q", managedResourceGroupName)
 
-			recordSetsClient, err := armdns.NewRecordSetsClient(subscriptionID, cred, nil)
+			recordSetsClient, err := armdns.NewRecordSetsClient(subscriptionID, cred, tc.ARMClientOptions())
 			Expect(err).NotTo(HaveOccurred(), "failed to create DNS record sets client")
 
 			By("writing a CAA record (dnszones/CAA/write)")
@@ -398,7 +398,7 @@ var _ = Describe("Deny Assignment Permissions", func() {
 			Expect(err).NotTo(HaveOccurred(), "failed to delete TXT record on zone %q in managed resource group %q", zoneName, managedResourceGroupName)
 
 			By("verifying NIC effectiveRouteTable action")
-			nicsClient, err := armnetwork.NewInterfacesClient(subscriptionID, cred, nil)
+			nicsClient, err := armnetwork.NewInterfacesClient(subscriptionID, cred, tc.ARMClientOptions())
 			Expect(err).NotTo(HaveOccurred(), "failed to create network interfaces client")
 
 			By("finding a NIC in the managed resource group")

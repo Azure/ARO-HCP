@@ -281,7 +281,7 @@ var _ = Describe("Customer", func() {
 			cred, err := tc.AzureCredential()
 			Expect(err).NotTo(HaveOccurred(), "failed to get Azure credential")
 
-			msiClient, err := armmsi.NewUserAssignedIdentitiesClient(subscriptionID, cred, nil)
+			msiClient, err := armmsi.NewUserAssignedIdentitiesClient(subscriptionID, cred, tc.ARMClientOptions())
 			Expect(err).NotTo(HaveOccurred(), "failed to create user-assigned identities client")
 
 			msiResp, err := msiClient.CreateOrUpdate(ctx, *resourceGroup.Name, testManagedIdentity, armmsi.Identity{
@@ -294,7 +294,7 @@ var _ = Describe("Customer", func() {
 			GinkgoWriter.Printf("Created managed identity with client ID: %s\n", clientID)
 
 			By("creating a federated identity credential for the service account")
-			ficClient, err := armmsi.NewFederatedIdentityCredentialsClient(subscriptionID, cred, nil)
+			ficClient, err := armmsi.NewFederatedIdentityCredentialsClient(subscriptionID, cred, tc.ARMClientOptions())
 			Expect(err).NotTo(HaveOccurred(), "failed to create federated identity credentials client")
 
 			subject := fmt.Sprintf("system:serviceaccount:%s:%s", testNamespace, testServiceAccount)

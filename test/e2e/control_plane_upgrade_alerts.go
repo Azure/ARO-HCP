@@ -165,7 +165,7 @@ func deployFiringAlert(ctx context.Context, cred azcore.TokenCredential, locatio
 	Expect(err).NotTo(HaveOccurred(), "read the HCP workspace name")
 	regionalResourceGroup := servicesWorkspace.Parent.String()
 
-	factory, err := armresources.NewClientFactory(servicesWorkspace.SubscriptionID, cred, nil)
+	factory, err := armresources.NewClientFactory(servicesWorkspace.SubscriptionID, cred, framework.StandaloneARMClientOptions())
 	Expect(err).NotTo(HaveOccurred(), "create regional ARM client")
 	resourceGroups := factory.NewResourceGroupsClient()
 	name := "upgrade-alert-rules-" + rand.String(8)

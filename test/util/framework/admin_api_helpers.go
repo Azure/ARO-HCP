@@ -360,7 +360,7 @@ func (tc *perItOrDescribeTestContext) GetFirstVMFromManagedResourceGroup(ctx con
 		return "", fmt.Errorf("failed to get subscription ID: %w", err)
 	}
 
-	computeClient, err := armcompute.NewVirtualMachinesClient(subscriptionID, cred, nil)
+	computeClient, err := armcompute.NewVirtualMachinesClient(subscriptionID, cred, tc.ARMClientOptions())
 	if err != nil {
 		return "", fmt.Errorf("failed to create compute client: %w", err)
 	}
@@ -392,7 +392,7 @@ func (tc *perItOrDescribeTestContext) DisableVMBootDiagnostics(ctx context.Conte
 		return fmt.Errorf("failed to get subscription ID: %w", err)
 	}
 
-	computeClient, err := armcompute.NewVirtualMachinesClient(subscriptionID, cred, nil)
+	computeClient, err := armcompute.NewVirtualMachinesClient(subscriptionID, cred, tc.ARMClientOptions())
 	if err != nil {
 		return fmt.Errorf("failed to create compute client: %w", err)
 	}

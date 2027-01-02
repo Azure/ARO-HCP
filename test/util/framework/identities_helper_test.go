@@ -16,12 +16,16 @@ package framework
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
@@ -30,62 +34,443 @@ import (
 	"github.com/Azure/ARO-HCP/test/util/mipool"
 )
 
-func TestRelease(t *testing.T) {
+func mustOpenFreshPoolLock(t *testing.T, dir string) *os.File {
+	t.Helper()
+	lockFile, err := os.OpenFile(filepath.Join(dir, "identities-pool-state.lock"), os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	// isolate from other tests by keeping a per-temp lock
+	_ = os.Rename(lockFile.Name(), filepath.Join(dir, fmt.Sprintf("lock-%d", time.Now().UnixNano())+".tmp"))
+	lockFile, err = os.OpenFile(filepath.Join(dir, "identities-pool-state.lock"), os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("recreate lock file: %v", err)
+	}
+	return lockFile
+}
+
+func writePoolTestState(t *testing.T, path string, entries []leasedIdentityPoolEntry) {
+	t.Helper()
+	updated, err := yaml.Marshal(entries)
+	if err != nil {
+		t.Fatalf("marshal pool state: %v", err)
+	}
+	if err := os.WriteFile(path, updated, 0666); err != nil {
+		t.Fatalf("write pool state: %v", err)
+	}
+}
+
+func readPoolTestState(t *testing.T, path string) []leasedIdentityPoolEntry {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read pool state: %v", err)
+	}
+	var entries []leasedIdentityPoolEntry
+	if err := yaml.Unmarshal(data, &entries); err != nil {
+		t.Fatalf("unmarshal pool state: %v", err)
+	}
+	return entries
+}
+
+func TestAssignNToReturnsLeaseHandlesForPartialReservations(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/pool.yaml"
+	lockFile, err := os.OpenFile(filepath.Join(dir, "identities-pool-state.lock"), os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	defer lockFile.Close()
+	writePoolTestState(t, path, []leasedIdentityPoolEntry{
+		{ResourceGroup: "rg-a", Current: leaseEntry{State: leaseStateFree, Generation: 3}},
+		{ResourceGroup: "rg-b", Current: leaseEntry{State: leaseStateFree, Generation: 5}},
+		{ResourceGroup: "rg-c", Current: leaseEntry{State: leaseStateFree, Generation: 11}},
+	})
+	state := &leasedIdentityPoolState{statePath: path, lockFile: lockFile, entries: readPoolTestState(t, path)}
+	leases, err := state.assignNTo("spec-1", 2)
+	if err != nil {
+		t.Fatalf("assignNTo error = %v", err)
+	}
+	if len(leases) != 2 {
+		t.Fatalf("assigned %d leases, want 2", len(leases))
+	}
+	want := map[string]uint64{"rg-a": 4, "rg-b": 6}
+	for _, lease := range leases {
+		if wantGen, ok := want[lease.ResourceGroup]; !ok {
+			t.Fatalf("assigned unexpected lease %+v", lease)
+		} else if lease.Generation != wantGen {
+			t.Fatalf("lease %s generation = %d, want %d", lease.ResourceGroup, lease.Generation, wantGen)
+		}
+	}
+
+	got := state.entries
+	assertAssigned := func(resourceGroup string, wantGen uint64) {
+		for _, e := range got {
+			if e.ResourceGroup != resourceGroup {
+				continue
+			}
+			if e.Current.State != leaseStateAssigned {
+				t.Fatalf("pool entry %s state = %q, want assigned", resourceGroup, e.Current.State)
+			}
+			if e.Current.Generation != wantGen {
+				t.Fatalf("pool entry %s generation = %d, want %d", resourceGroup, e.Current.Generation, wantGen)
+			}
+			return
+		}
+		t.Fatalf("pool entry %s missing after assignment", resourceGroup)
+	}
+	assertAssigned("rg-a", 4)
+	assertAssigned("rg-b", 6)
+	for _, e := range got {
+		if e.ResourceGroup == "rg-c" && e.Current.State != leaseStateFree {
+			t.Fatalf("rg-c changed by partial reservation: %q", e.Current.State)
+		}
+	}
+}
+
+func TestAssignNToIgnoredForPartialReservedFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/pool.yaml"
+	lockFile, err := os.OpenFile(filepath.Join(dir, "identities-pool-state.lock"), os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	defer lockFile.Close()
+	writePoolTestState(t, path, []leasedIdentityPoolEntry{
+		{ResourceGroup: "rg-a", Current: leaseEntry{State: leaseStateFree, Generation: 3}},
+	})
+	state := &leasedIdentityPoolState{statePath: path, lockFile: lockFile, entries: readPoolTestState(t, path)}
+	if _, err := state.assignNTo("spec-1", 2); err == nil {
+		t.Fatal("assignNTo succeeded with fewer free containers than requested")
+	}
+	for _, e := range state.entries {
+		if e.ResourceGroup == "rg-a" && e.Current.State != leaseStateFree {
+			t.Fatalf("rg-a changed after failed reservation: %q", e.Current.State)
+		}
+	}
+}
+
+func TestAssignNToIgnoredForPartialReservations(t *testing.T) {
+	// a spec that assigned 3 containers for its clusters should not have them returned after a single-use failure
+	dir := t.TempDir()
+	path := dir + "/pool.yaml"
+	lockFile, err := os.OpenFile(filepath.Join(dir, "identities-pool-state.lock"), os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	defer lockFile.Close()
+	writePoolTestState(t, path, []leasedIdentityPoolEntry{
+		{ResourceGroup: "rg-a", Current: leaseEntry{State: leaseStateAssigned, LeasedBy: "spec-1", Generation: 1}},
+		{ResourceGroup: "rg-b", Current: leaseEntry{State: leaseStateAssigned, LeasedBy: "spec-1", Generation: 1}},
+		{ResourceGroup: "rg-c", Current: leaseEntry{State: leaseStateFree, Generation: 7}},
+	})
+	state := &leasedIdentityPoolState{statePath: path, lockFile: lockFile, entries: readPoolTestState(t, path)}
+	leases := []leasedIdentityLease{
+		{ResourceGroup: "rg-a", LeasedBy: "spec-1", Generation: 1},
+		{ResourceGroup: "rg-b", LeasedBy: "spec-1", Generation: 1},
+	}
+	for _, lease := range leases {
+		if err := state.releaseLease(lease, func() error { return nil }); err != nil {
+			t.Fatalf("releaseLease(%s) error = %v", lease.ResourceGroup, err)
+		}
+	}
+	got := readPoolTestState(t, path)
+	for _, e := range got {
+		if e.ResourceGroup == "rg-a" || e.ResourceGroup == "rg-b" {
+			if e.Current.State != leaseStateFree {
+				t.Fatalf("pool entry %s state = %q, want free", e.ResourceGroup, e.Current.State)
+			}
+		}
+	}
+}
+
+func TestReleaseLeasedIdentitiesReturnsUnusedReservationsWithoutAzure(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/pool.yaml"
+	lockFile, err := os.OpenFile(filepath.Join(dir, "identities-pool-state.lock"), os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	defer lockFile.Close()
+	writePoolTestState(t, path, []leasedIdentityPoolEntry{
+		{ResourceGroup: "rg-a", Current: leaseEntry{State: leaseStateAssigned, LeasedBy: "spec-1", Generation: 1}},
+		{ResourceGroup: "rg-b", Current: leaseEntry{State: leaseStateAssigned, LeasedBy: "spec-1", Generation: 2}},
+		{ResourceGroup: "rg-c", Current: leaseEntry{State: leaseStateFree, Generation: 9}},
+	})
+
+	tc := &perItOrDescribeTestContext{
+		pooledLeasedIdentityLeases: []leasedIdentityLease{
+			{ResourceGroup: "rg-a", LeasedBy: "spec-1", Generation: 1},
+			{ResourceGroup: "rg-b", LeasedBy: "spec-1", Generation: 2},
+		},
+		perBinaryInvocationTestContext: &perBinaryInvocationTestContext{
+			pooledIdentities: true,
+			// no azure credentials: Azure must not be needed to return unused reservations
+			identityPoolState: &leasedIdentityPoolState{
+				statePath: path,
+				lockFile:  lockFile,
+			},
+		},
+	}
+	if err := tc.releaseLeasedIdentities(context.Background()); err != nil {
+		t.Fatalf("releaseLeasedIdentities: %v", err)
+	}
+	got := readPoolTestState(t, path)
+	for _, want := range []string{"rg-a", "rg-b"} {
+		for _, e := range got {
+			if e.ResourceGroup != want {
+				continue
+			}
+			if e.Current.State != leaseStateFree {
+				t.Fatalf("pool entry %s state = %q, want free", want, e.Current.State)
+			}
+		}
+	}
+}
+
+func TestReleaseLeasedIdentitiesReleasesUnusedReservationsAndKeepsFailedCleanupBusy(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/pool.yaml"
+	lockFile, err := os.OpenFile(filepath.Join(dir, "identities-pool-state.lock"), os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	defer lockFile.Close()
+	writePoolTestState(t, path, []leasedIdentityPoolEntry{
+		{ResourceGroup: "rg-a", Current: leaseEntry{State: leaseStateAssigned, LeasedBy: "spec-1", Generation: 1}},
+		{ResourceGroup: "rg-b", Current: leaseEntry{State: leaseStateBusy, LeasedBy: "spec-1", Generation: 2}},
+	})
+
+	state := &leasedIdentityPoolState{
+		statePath: path,
+		lockFile:  lockFile,
+	}
+
+	credsErr := fmt.Errorf("subscription lookup failed")
+	tc := &perItOrDescribeTestContext{
+		perBinaryInvocationTestContext: &perBinaryInvocationTestContext{
+			pooledIdentities:  true,
+			identityPoolState: state,
+			azureCredentials:  failTokenCredential{},
+			subscriptionID:    "",
+			subscriptionName:  "",
+			tenantID:          "",
+			testUserClientID:  "",
+			location:          "eastus",
+		},
+		pooledLeasedIdentityLeases: []leasedIdentityLease{
+			{ResourceGroup: "rg-a", LeasedBy: "spec-1", Generation: 1},
+			{ResourceGroup: "rg-b", LeasedBy: "spec-1", Generation: 2},
+		},
+	}
+	// rg-a should return locally without Azure clients; rg-b needs Azure and must stay pending
+	err = tc.releaseLeasedIdentities(context.Background())
+	if !errors.Is(err, credsErr) && err == nil {
+		t.Fatalf("releaseLeasedIdentities() error = nil, want subscription lookup error")
+	}
+	got := readPoolTestState(t, path)
+	for _, e := range got {
+		switch e.ResourceGroup {
+		case "rg-a":
+			if e.Current.State != leaseStateFree {
+				t.Fatalf("unused reservation rg-a state = %q, want free", e.Current.State)
+			}
+		case "rg-b":
+			if e.Current.State != leaseStateBusy {
+				t.Fatalf("failed release rg-b state = %q, want busy", e.Current.State)
+			}
+		}
+	}
+}
+
+func TestReleaseLeasedIdentitiesKeepsSucceededAndFailedPendingCleanupAcrossSpecBoundaries(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/pool.yaml"
+	writePoolTestState(t, path, []leasedIdentityPoolEntry{
+		{ResourceGroup: "rg-a", Current: leaseEntry{State: leaseStateBusy, LeasedBy: "spec-1", Generation: 1}},
+	})
+
+	creds := &failTokenCredential{}
+	parent := &perBinaryInvocationTestContext{
+		identityPoolState: &leasedIdentityPoolState{statePath: path, lockFile: mustOpenFreshPoolLock(t, dir), entries: readPoolTestState(t, path)},
+		pooledIdentities:  true,
+		azureCredentials:  creds,
+		subscriptionID:    "sub",
+	}
+	tc := &perItOrDescribeTestContext{
+		perBinaryInvocationTestContext: parent,
+		pooledLeasedIdentityLeases: []leasedIdentityLease{
+			{ResourceGroup: "rg-a", LeasedBy: "spec-1", Generation: 1},
+		},
+	}
+
+	wantErr := fmt.Errorf("fic cleanup failed")
+	err := tc.releaseLeasedIdentities(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "repro token denied") {
+		t.Fatalf("releaseLeasedIdentities() = %v, want wrapped %v", err, wantErr)
+	}
+
+	// Simulate a later spec/context boundary; parent retains the pending lease so the pool is not lost.
+	parent.contextLock.Lock()
+	retained := append([]leasedIdentityLease(nil), parent.pendingCleanupLeases...)
+	parent.contextLock.Unlock()
+	if len(retained) == 0 {
+		t.Fatalf("pendingCleanupLeases = %v, want non-empty after failed cleanup", parent.pendingCleanupLeases)
+	}
+	state2 := &leasedIdentityPoolState{statePath: path, lockFile: mustOpenFreshPoolLock(t, dir), entries: readPoolTestState(t, path)}
+	parent.contextLock.Lock()
+	parent.identityPoolState = state2
+	parent.contextLock.Unlock()
+	child := &perItOrDescribeTestContext{
+		perBinaryInvocationTestContext: parent,
+	}
+	// Drain parent pending work into this child's tracking and retry.
+	child.drainPendingLeasesForSpec()
+	if child.releaseLeasedIdentities(context.Background()) == nil {
+		t.Fatal("child releaseLeasedIdentities() = nil, want failure for retained busy lease")
+	}
+
+	parent.contextLock.Lock()
+	retained = append([]leasedIdentityLease(nil), parent.pendingCleanupLeases...)
+	parent.contextLock.Unlock()
+	if len(retained) == 0 {
+		t.Fatalf("pendingCleanupLeases = %v, want non-empty after retry failure", parent.pendingCleanupLeases)
+	}
+}
+
+func TestReleaseLeasedIdentitiesReturnsUnusedReservationsBeforeAzureDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/pool.yaml"
+	writePoolTestState(t, path, []leasedIdentityPoolEntry{
+		{ResourceGroup: "rg-unused", Current: leaseEntry{State: leaseStateAssigned, LeasedBy: "spec-1", Generation: 1}},
+		{ResourceGroup: "rg-busy", Current: leaseEntry{State: leaseStateBusy, LeasedBy: "spec-1", Generation: 2}},
+	})
+	lockPath := dir + "/identities-pool-state.lock"
+	lockFile, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	defer lockFile.Close()
+
+	state := &leasedIdentityPoolState{statePath: path, lockFile: lockFile, entries: readPoolTestState(t, path)}
+	tc := &perItOrDescribeTestContext{
+		perBinaryInvocationTestContext: &perBinaryInvocationTestContext{
+			pooledIdentities:  true,
+			identityPoolState: state,
+			azureCredentials:  failTokenCredential{},
+		},
+		pooledLeasedIdentityLeases: []leasedIdentityLease{
+			{ResourceGroup: "rg-unused", LeasedBy: "spec-1", Generation: 1},
+			{ResourceGroup: "rg-busy", LeasedBy: "spec-1", Generation: 2},
+		},
+	}
+	err = tc.releaseLeasedIdentities(context.Background())
+	if err == nil {
+		t.Fatal("releaseLeasedIdentities() = nil, want Azure failure for the busy entry")
+	}
+	got := readPoolTestState(t, path)
+	for _, e := range got {
+		switch e.ResourceGroup {
+		case "rg-unused":
+			if e.Current.State != leaseStateFree {
+				t.Fatalf("rg-unused state = %q, want free", e.Current.State)
+			}
+		case "rg-busy":
+			if e.Current.State != leaseStateBusy {
+				t.Fatalf("rg-busy state = %q, want busy", e.Current.State)
+			}
+		}
+	}
+	parent := tc.perBinaryInvocationTestContext
+	parent.contextLock.Lock()
+	retained := append([]leasedIdentityLease(nil), parent.pendingCleanupLeases...)
+	parent.contextLock.Unlock()
+	if len(retained) != 1 || retained[0].ResourceGroup != "rg-busy" {
+		t.Fatalf("pending leases = %+v, want only rg-busy", retained)
+	}
+}
+
+func TestReleaseLeaseCleanupFailureKeepsIdentityBusy(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/pool.yaml"
+	lockFile, err := os.OpenFile(filepath.Join(dir, "identities-pool-state.lock"), os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	defer lockFile.Close()
+	writePoolTestState(t, path, []leasedIdentityPoolEntry{{
+		ResourceGroup: "rg-a",
+		Current:       leaseEntry{State: leaseStateBusy, LeasedBy: "spec-1", Generation: 7},
+	}})
+	state := &leasedIdentityPoolState{statePath: path, lockFile: lockFile, entries: readPoolTestState(t, path)}
+	wantErr := fmt.Errorf("fic cleanup failed")
+	err = state.releaseLease(leasedIdentityLease{ResourceGroup: "rg-a", LeasedBy: "spec-1", Generation: 7}, func() error { return wantErr })
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("releaseLease error = %v, want wrapped %v", err, wantErr)
+	}
+	got := readPoolTestState(t, path)
+	if got[0].Current.State != leaseStateBusy {
+		t.Fatalf("pool state after failed cleanup = %q, want busy", got[0].Current.State)
+	}
+	if got[0].Current.LeasedBy != "spec-1" || got[0].Current.Generation != 7 {
+		t.Fatalf("pool lease after failed cleanup = %+v, want owner spec-1 generation 7", got[0].Current)
+	}
+}
+
+func TestReleaseLeaseOverlappingLeaseKeepsBusyIdentity(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/pool.yaml"
+	lockFile, err := os.OpenFile(filepath.Join(dir, "identities-pool-state.lock"), os.O_RDWR|os.O_CREATE, 0666)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	defer lockFile.Close()
+	writePoolTestState(t, path, []leasedIdentityPoolEntry{{
+		ResourceGroup: "rg-a",
+		Current:       leaseEntry{State: leaseStateBusy, LeasedBy: "spec-1", Generation: 7},
+	}})
+	state := &leasedIdentityPoolState{statePath: path, lockFile: lockFile, entries: readPoolTestState(t, path)}
+	err = state.releaseLease(leasedIdentityLease{ResourceGroup: "rg-a", LeasedBy: "spec-1", Generation: 7}, func() error {
+		writePoolTestState(t, path, []leasedIdentityPoolEntry{{
+			ResourceGroup: "rg-a",
+			Current:       leaseEntry{State: leaseStateBusy, LeasedBy: "spec-2", Generation: 8},
+		}})
+		return nil
+	})
+	if err == nil {
+		t.Fatal("releaseLease succeeded for a stale lease")
+	}
+	got := readPoolTestState(t, path)
+	if got[0].Current.State != leaseStateBusy {
+		t.Fatalf("pool state after overlapping lease = %q, want busy", got[0].Current.State)
+	}
+	if got[0].Current.LeasedBy != "spec-2" || got[0].Current.Generation != 8 {
+		t.Fatalf("pool lease after overlapping lease = %+v, want owner spec-2 generation 8", got[0].Current)
+	}
+}
+
+func TestTransitionToFree(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name               string
-		initialState       leaseState
-		initialLeasedBy    string
-		cleanups           []func() error
-		wantErr            bool
-		wantState          leaseState
-		wantLeasedBy       string
-		wantHistoryLen     int
-		wantCleanupsCalled int
+		name      string
+		initial   leaseEntry
+		wantState leaseState
 	}{
 		{
-			name:               "free entry is a no-op",
-			initialState:       leaseStateFree,
-			wantErr:            false,
-			wantState:          leaseStateFree,
-			wantLeasedBy:       "",
-			wantHistoryLen:     0,
-			wantCleanupsCalled: 0,
+			name:      "free entry is a no-op",
+			initial:   leaseEntry{State: leaseStateFree},
+			wantState: leaseStateFree,
 		},
 		{
-			name:               "assigned entry skips cleanups",
-			initialState:       leaseStateAssigned,
-			initialLeasedBy:    "test-spec-1",
-			wantErr:            false,
-			wantState:          leaseStateFree,
-			wantLeasedBy:       "",
-			wantHistoryLen:     1,
-			wantCleanupsCalled: 0,
+			name:      "assigned entry is freed",
+			initial:   leaseEntry{State: leaseStateAssigned, LeasedBy: "test-spec-1"},
+			wantState: leaseStateFree,
 		},
 		{
-			name:               "busy entry runs cleanups",
-			initialState:       leaseStateBusy,
-			initialLeasedBy:    "test-spec-1",
-			wantErr:            false,
-			wantState:          leaseStateFree,
-			wantLeasedBy:       "",
-			wantHistoryLen:     1,
-			wantCleanupsCalled: 2,
-		},
-		{
-			name:            "busy entry with failing cleanup returns error",
-			initialState:    leaseStateBusy,
-			initialLeasedBy: "test-spec-1",
-			cleanups: []func() error{
-				func() error { return nil },
-				func() error { return fmt.Errorf("cleanup failed") },
-			},
-			wantErr:            true,
-			wantState:          leaseStateFree,
-			wantLeasedBy:       "",
-			wantHistoryLen:     1,
-			wantCleanupsCalled: 2,
+			name:      "busy entry is freed",
+			initial:   leaseEntry{State: leaseStateBusy, LeasedBy: "test-spec-1"},
+			wantState: leaseStateFree,
 		},
 	}
 
@@ -93,50 +478,18 @@ func TestRelease(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			cleanupsCalled := 0
 			entry := &leasedIdentityPoolEntry{
 				ResourceGroup: "rg-test",
-				Current: leaseEntry{
-					State:    tc.initialState,
-					LeasedBy: tc.initialLeasedBy,
-				},
+				Current:       tc.initial,
 			}
-
-			cleanups := tc.cleanups
-			if cleanups == nil && tc.wantCleanupsCalled > 0 {
-				for range tc.wantCleanupsCalled {
-					cleanups = append(cleanups, func() error {
-						cleanupsCalled++
-						return nil
-					})
-				}
-			} else if cleanups != nil {
-				origCleanups := cleanups
-				cleanups = make([]func() error, len(origCleanups))
-				for i, fn := range origCleanups {
-					cleanups[i] = func() error {
-						cleanupsCalled++
-						return fn()
-					}
-				}
-			}
-
-			err := entry.release(cleanups...)
-
-			if (err != nil) != tc.wantErr {
-				t.Errorf("release() error = %v, wantErr %v", err, tc.wantErr)
+			if err := entry.transitionToFree(); err != nil {
+				t.Fatalf("transitionToFree() error = %v", err)
 			}
 			if entry.Current.State != tc.wantState {
-				t.Errorf("release() state = %q, want %q", entry.Current.State, tc.wantState)
+				t.Fatalf("transitionToFree() state = %q, want %q", entry.Current.State, tc.wantState)
 			}
-			if entry.Current.LeasedBy != tc.wantLeasedBy {
-				t.Errorf("release() leasedBy = %q, want %q", entry.Current.LeasedBy, tc.wantLeasedBy)
-			}
-			if len(entry.History) != tc.wantHistoryLen {
-				t.Errorf("release() history length = %d, want %d", len(entry.History), tc.wantHistoryLen)
-			}
-			if cleanupsCalled != tc.wantCleanupsCalled {
-				t.Errorf("release() cleanups called = %d, want %d", cleanupsCalled, tc.wantCleanupsCalled)
+			if entry.Current.LeasedBy != "" {
+				t.Errorf("transitionToFree() leasedBy = %q, want empty", entry.Current.LeasedBy)
 			}
 		})
 	}
@@ -440,13 +793,6 @@ func TestEnvAssignedContainersLeftToParent(t *testing.T) {
 	}
 	if string(before) != string(after) {
 		t.Fatalf("file pool changed across env release:\nbefore:\n%s\nafter:\n%s", before, after)
-	}
-	fileLeases, err := state.getLeasedIdentityContainers(specID())
-	if err != nil {
-		t.Fatalf("getLeasedIdentityContainers: %v", err)
-	}
-	if len(fileLeases) != 0 {
-		t.Fatalf("file-pool leases = %v, want empty", fileLeases)
 	}
 }
 

@@ -114,7 +114,7 @@ func (tc *perItOrDescribeTestContext) collectNodePoolFailureArtifacts(ctx contex
 		if err != nil {
 			return err
 		}
-		bundle.effectiveClient, err = azcorearm.NewClient("azure-failure-bundle", "v0.0.0", credential, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
+		bundle.effectiveClient, err = azcorearm.NewClient("azure-failure-bundle", "v0.0.0", credential, tc.ARMClientOptions())
 		return err
 	})
 	bundle.operation(ctx, "", "private-dns-client", "", func(op *azureFailureOperation) error {
@@ -126,7 +126,7 @@ func (tc *perItOrDescribeTestContext) collectNodePoolFailureArtifacts(ctx contex
 		if err != nil {
 			return err
 		}
-		dns, err = armprivatedns.NewClientFactory(subscription, credential, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
+		dns, err = armprivatedns.NewClientFactory(subscription, credential, tc.ARMClientOptions())
 		return err
 	})
 	if err := bundle.collect(ctx, compute, network, dns); err != nil {

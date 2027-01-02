@@ -17,6 +17,7 @@ package framework
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -31,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	azfake "github.com/Azure/azure-sdk-for-go/sdk/azcore/fake"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/streaming"
@@ -47,6 +49,20 @@ type fakeTransport struct {
 
 func (f *fakeTransport) Do(req *http.Request) (*http.Response, error) {
 	return f.do(req)
+}
+
+func newTestPipelineWithPolicies(pol policy.Policy, transport *fakeTransport, policies []policy.Policy) runtime.Pipeline {
+	perCall := append([]policy.Policy{pol}, policies...)
+	return runtime.NewPipeline("test", "v0.0.0",
+		runtime.PipelineOptions{
+			PerCall: perCall,
+		},
+		&policy.ClientOptions{
+			Transport: transport,
+			// MaxRetries: -1 disables the SDK's built-in retry (0 is "use default 3")
+			Retry: policy.RetryOptions{MaxRetries: -1},
+		},
+	)
 }
 
 func newTestPipeline(pol policy.Policy, transport *fakeTransport) runtime.Pipeline {
@@ -220,6 +236,78 @@ type fakeResourceGroupClient struct {
 
 func (f *fakeResourceGroupClient) Get(_ context.Context, _, _ string) error {
 	return f.err
+}
+
+func TestResourceGroupValidationPreflightDoesNotConsumeCallerAttemptTracker(t *testing.T) {
+	t.Setenv("FRONTEND_ADDRESS", "https://"+frontendHost)
+
+	// Serve the resource group GET once as 503 so the Azure SDK retries it; the second attempt gets 200. The preflight validation policy runs before a PUT carries its own attempt tracker, so the tracker installed on the caller's context must not record any of those attempts.
+	tracker := &requestAttemptTracker{}
+	ctx := context.WithValue(context.Background(), requestAttemptTrackerKey{}, tracker)
+
+	calls := 0
+	transport := &fakeTransport{
+		do: func(r *http.Request) (*http.Response, error) {
+			calls++
+			if calls == 1 {
+				body := io.NopCloser(strings.NewReader(`{"error":{"code":"ServiceUnavailable"}}`))
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: body, Request: r}, nil
+			}
+			// ARM's resource group GET returns 200 with properties once the RG exists. content-type
+			// does not matter for the retry policy.
+			return okResponse()
+		},
+	}
+
+	opts := StandaloneARMClientOptions()
+	opts.Transport = transport
+	opts.Retry = policy.RetryOptions{MaxRetries: 2, RetryDelay: time.Millisecond, MaxRetryDelay: 5 * time.Millisecond}
+
+	pol := &armResourceGroupValidationPolicy{rgClient: &defaultResourceGroupClient{cred: &azfake.TokenCredential{}, options: opts}}
+
+	putTracker := &requestAttemptTracker{}
+	putAttempts := 0
+	pipeline := newTestPipelineWithPolicies(pol, &fakeTransport{do: func(r *http.Request) (*http.Response, error) {
+		putAttempts++
+		return &http.Response{
+			StatusCode: http.StatusConflict,
+			Header:     http.Header{},
+			Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"Conflict"}}`)),
+			Request:    r,
+		}, nil
+	}}, []policy.Policy{&requestAttemptTrackerPolicy{}})
+	putCtx := context.WithValue(ctx, requestAttemptTrackerKey{}, putTracker)
+	req, err := runtime.NewRequest(putCtx, http.MethodPut, "https://"+frontendHost+"/subscriptions/sub-id/resourceGroups/rg/providers/Microsoft.RedHatOpenShift/hcpOpenShiftClusters/cluster")
+	require.NoError(t, err)
+
+	resp, err := pipeline.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	conflictErr := &azcore.ResponseError{StatusCode: resp.StatusCode, ErrorCode: "Conflict"}
+	got, err := resumeInFlightCreate(context.Background(), conflictErr, putTracker, "cluster", func(context.Context) (fakeResource, string, error) {
+		return fakeResource{Name: "cluster-1"}, "Provisioning", nil
+	})
+	if !errors.Is(err, conflictErr) {
+		t.Fatalf("resumeInFlightCreate() error = %v, want the original conflict error", err)
+	}
+	if got != nil {
+		t.Fatalf("resumeInFlightCreate returned a poller for a PUT rejected on its first attempt: %T", got)
+	}
+
+	// With the preflight isolated, the caller's tracker is untouched and it cannot report a
+	// RetriedAfterUnknownOutcome caused only by validation traffic.
+	if tracker.Attempts() != 0 {
+		t.Fatalf("caller attempt tracker recorded %d attempts from the preflight, want 0", tracker.Attempts())
+	}
+	if tracker.RetriedAfterUnknownOutcome() {
+		t.Fatal("caller attempt tracker reported RetriedAfterUnknownOutcome from the preflight")
+	}
+	if calls < 2 {
+		t.Fatalf("preflight validation made %d call(s), want at least 2 (503 then 200) to exercise the retry path", calls)
+	}
+	if putAttempts != 1 {
+		t.Fatalf("expected the PUT transport to run exactly once, got %d", putAttempts)
+	}
 }
 
 func TestArmResourceGroupValidationPolicy(t *testing.T) {

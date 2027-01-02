@@ -185,8 +185,10 @@ var _ = Describe("Customer", func() {
 			// is functional end-to-end. Retry because the internal LB backend pool
 			// may take time to become healthy after node pool creation.
 			var lastKubectlErr error
+			assertCtx, cancelAssert := context.WithTimeout(ctx, 5*time.Minute)
+			defer cancelAssert()
 			Eventually(func(g Gomega) {
-				output, runErr := framework.RunKubectlOnVM(ctx, tc, *resourceGroup.Name, vmName, kubeconfigB64, "version", 2*time.Minute)
+				output, runErr := framework.RunKubectlOnVM(assertCtx, tc, *resourceGroup.Name, vmName, kubeconfigB64, "version", 2*time.Minute)
 				if runErr != nil && (lastKubectlErr == nil || runErr.Error() != lastKubectlErr.Error()) {
 					GinkgoLogr.Info("KAS not yet reachable from VM via DNS", "error", runErr, "output", output)
 					lastKubectlErr = runErr
@@ -198,8 +200,10 @@ var _ = Describe("Customer", func() {
 			GinkgoLogr.Info("KAS is reachable from VM inside VNet via DNS")
 
 			By("verifying initial node count and ready status")
+			axNodeCtx, cancelNodeAssert := context.WithTimeout(ctx, framework.NodePoolScalingTimeout)
+			defer cancelNodeAssert()
 			Eventually(func(g Gomega) {
-				output, runErr := framework.RunKubectlOnVM(ctx, tc, *resourceGroup.Name, vmName, kubeconfigB64, "get nodes --no-headers", 2*time.Minute)
+				output, runErr := framework.RunKubectlOnVM(axNodeCtx, tc, *resourceGroup.Name, vmName, kubeconfigB64, "get nodes --no-headers", 2*time.Minute)
 				g.Expect(runErr).NotTo(HaveOccurred(), "failed to get nodes via VM")
 				var nodeLines []string
 				for _, l := range strings.Split(strings.TrimSpace(output), "\n") {
@@ -219,14 +223,16 @@ var _ = Describe("Customer", func() {
 			// worker node — a separate Swift connection from the kubelet→KAS
 			// registration path. openshift-dns DaemonSet pods run on every worker
 			// node and are guaranteed to be present once nodes are Ready.
+			podsCtx, cancelPodsAssert := context.WithTimeout(ctx, 5*time.Minute)
+			defer cancelPodsAssert()
 			Eventually(func(g Gomega) {
-				podList, runErr := framework.RunKubectlOnVM(ctx, tc, *resourceGroup.Name, vmName, kubeconfigB64,
+				podList, runErr := framework.RunKubectlOnVM(podsCtx, tc, *resourceGroup.Name, vmName, kubeconfigB64,
 					"get pods -n openshift-dns -o name --field-selector=status.phase=Running", 2*time.Minute)
 				g.Expect(runErr).NotTo(HaveOccurred(), "failed to list running pods in openshift-dns")
 				podNames := strings.Split(strings.TrimSpace(podList), "\n")
 				g.Expect(podNames[0]).NotTo(BeEmpty(), "no running pods found in openshift-dns")
 				pod := strings.TrimPrefix(podNames[0], "pod/")
-				_, logErr := framework.RunKubectlOnVM(ctx, tc, *resourceGroup.Name, vmName, kubeconfigB64,
+				_, logErr := framework.RunKubectlOnVM(podsCtx, tc, *resourceGroup.Name, vmName, kubeconfigB64,
 					fmt.Sprintf("logs -n openshift-dns %s --tail=1", pod), 2*time.Minute)
 				g.Expect(logErr).NotTo(HaveOccurred(),
 					"kubectl logs should succeed — KAS→kubelet path must be working for pod %q", pod)
@@ -244,6 +250,12 @@ var _ = Describe("Customer", func() {
 			GinkgoLogr.Info("Confirmed KAS is not reachable from outside the VNet")
 
 			By("deploying a sample web app to verify ingress connectivity from within the VNet")
+			// Sample app assertions share one absolute budget so VM lookup, execution, and reconciliation cannot outlive the assertion block.
+			routeCtx, cancelRoute := context.WithTimeout(ctx, 15*time.Minute)
+			defer cancelRoute()
+			curlCtx, cancelCurl := context.WithTimeout(ctx, 10*time.Minute)
+			defer cancelCurl()
+
 			sampleAppManifests, err := framework.SampleAppManifests("e2e-sample-app")
 			Expect(err).NotTo(HaveOccurred(), "failed to generate sample app manifests")
 			applyCmd := fmt.Sprintf(
@@ -256,7 +268,7 @@ var _ = Describe("Customer", func() {
 				kubeconfigB64,
 				base64.StdEncoding.EncodeToString([]byte(sampleAppManifests)),
 			)
-			applyOutput, err := framework.RunVMCommand(ctx, tc, *resourceGroup.Name, vmName, applyCmd, 2*time.Minute)
+			applyOutput, err := framework.RunVMCommand(routeCtx, tc, *resourceGroup.Name, vmName, applyCmd, 5*time.Minute)
 			Expect(err).NotTo(HaveOccurred(),
 				"failed to deploy sample app from VM (output: %s)", applyOutput)
 			GinkgoLogr.Info("Sample app deployed from VM", "output", applyOutput)
@@ -272,7 +284,7 @@ var _ = Describe("Customer", func() {
 						"kubectl --kubeconfig=$KUBECONFIG get route -n e2e-sample-app agnhost -o jsonpath='{.spec.host}' 2>/dev/null",
 					kubeconfigB64,
 				)
-				output, runErr := framework.RunVMCommand(ctx, tc, *resourceGroup.Name, vmName, routeCmd, 2*time.Minute)
+				output, runErr := framework.RunVMCommand(routeCtx, tc, *resourceGroup.Name, vmName, routeCmd, 2*time.Minute)
 				g.Expect(runErr).NotTo(HaveOccurred(), "failed to get route host from VM")
 				routeHost = strings.TrimSpace(output)
 				g.Expect(routeHost).NotTo(BeEmpty(), "route host should not be empty")
@@ -284,7 +296,7 @@ var _ = Describe("Customer", func() {
 			By("verifying ingress is reachable from VM inside the VNet")
 			curlCmd := fmt.Sprintf("curl -k -s -o /dev/null -w '%%{http_code}' --connect-timeout 10 %s", appURL)
 			Eventually(func(g Gomega) {
-				output, runErr := framework.RunVMCommand(ctx, tc, *resourceGroup.Name, vmName, curlCmd, 2*time.Minute)
+				output, runErr := framework.RunVMCommand(curlCtx, tc, *resourceGroup.Name, vmName, curlCmd, 2*time.Minute)
 				g.Expect(runErr).NotTo(HaveOccurred(), "RunVMCommand failed for ingress connectivity test")
 				httpCode := strings.TrimSpace(output)
 				g.Expect(httpCode).To(Equal("200"),

@@ -218,7 +218,7 @@ var _ = Describe("Customer", func() {
 			GinkgoLogr.Info("derived DNS zone", "zone", delegatedDomain, "resourceGroup", managedResourceGroupName, "resourceID", dnsZoneResourceID)
 
 			By("creating a CAA record to authorize Let's Encrypt to issue certificates for the zone")
-			recordSetsClient, err := armdns.NewRecordSetsClient(subscriptionID, cred, nil)
+			recordSetsClient, err := armdns.NewRecordSetsClient(subscriptionID, cred, tc.ARMClientOptions())
 			Expect(err).NotTo(HaveOccurred(), "failed to create DNS record sets client")
 			_, err = recordSetsClient.CreateOrUpdate(ctx, managedResourceGroupName, delegatedDomain, "@", armdns.RecordTypeCAA, armdns.RecordSet{
 				Properties: &armdns.RecordSetProperties{
@@ -235,7 +235,7 @@ var _ = Describe("Customer", func() {
 			Expect(err).NotTo(HaveOccurred(), "failed to create CAA record authorizing letsencrypt.org")
 
 			By("creating a UAMI for cert-manager and federating it to the in-cluster ServiceAccount")
-			msiClient, err := armmsi.NewUserAssignedIdentitiesClient(subscriptionID, cred, nil)
+			msiClient, err := armmsi.NewUserAssignedIdentitiesClient(subscriptionID, cred, tc.ARMClientOptions())
 			Expect(err).NotTo(HaveOccurred(), "failed to create UAMI client")
 			msiResp, err := msiClient.CreateOrUpdate(ctx, *resourceGroup.Name, "cert-manager", armmsi.Identity{
 				Location: resourceGroup.Location,
@@ -253,7 +253,7 @@ var _ = Describe("Customer", func() {
 				tenantID = *msiResp.Properties.TenantID
 			}
 
-			ficClient, err := armmsi.NewFederatedIdentityCredentialsClient(subscriptionID, cred, nil)
+			ficClient, err := armmsi.NewFederatedIdentityCredentialsClient(subscriptionID, cred, tc.ARMClientOptions())
 			Expect(err).NotTo(HaveOccurred(), "failed to create FIC client")
 			ficSubject := fmt.Sprintf("system:serviceaccount:%s:%s", certManagerNamespace, certManagerSAName)
 			_, err = ficClient.CreateOrUpdate(ctx, *resourceGroup.Name, "cert-manager", "cert-manager-fic", armmsi.FederatedIdentityCredential{
@@ -268,8 +268,11 @@ var _ = Describe("Customer", func() {
 			By("granting the UAMI DNS Zone Contributor on the DNS zone in the managed resource group")
 			// DNS Zone Contributor built-in role: befefa01-2a29-4197-83a8-272ff33ce314
 			const dnsZoneContributorRoleID = "befefa01-2a29-4197-83a8-272ff33ce314"
+			assertionDeadline := time.Now().Add(5 * time.Minute)
 			Eventually(func() error {
-				err := assignBuiltInRoleAtScope(ctx, newRoleAssignmentsClient(subscriptionID, cred), subscriptionID, dnsZoneResourceID, uamiPrincipalID, dnsZoneContributorRoleID)
+				attemptCtx, cancel := context.WithDeadline(ctx, assertionDeadline)
+				defer cancel()
+				err := assignBuiltInRoleAtScope(attemptCtx, newRoleAssignmentsClient(subscriptionID, cred), subscriptionID, dnsZoneResourceID, uamiPrincipalID, dnsZoneContributorRoleID)
 				if err != nil && !isPrincipalNotFoundError(err) {
 					return StopTrying(err.Error()).Wrap(err)
 				}
@@ -409,7 +412,7 @@ var _ = Describe("Customer", func() {
 				"ClusterIssuer should become Ready (ACME account registered)")
 
 			By("allowing DNS propagation headroom before requesting a certificate")
-			zonesClient, err := armdns.NewZonesClient(subscriptionID, cred, nil)
+			zonesClient, err := armdns.NewZonesClient(subscriptionID, cred, tc.ARMClientOptions())
 			Expect(err).NotTo(HaveOccurred(), "failed to create DNS zones client")
 			zone, err := zonesClient.Get(ctx, managedResourceGroupName, delegatedDomain, nil)
 			Expect(err).NotTo(HaveOccurred(), "failed to get authoritative nameservers for the delegated zone")
@@ -858,7 +861,7 @@ func expectTLSSecretIssuedByLetsEncrypt(ctx context.Context, kubeClient kubernet
 // newRoleAssignmentsClient creates a role assignments client. Extracted to keep
 // the test body readable.
 func newRoleAssignmentsClient(subscriptionID string, cred azcore.TokenCredential) *armauthorization.RoleAssignmentsClient {
-	client, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, cred, nil)
+	client, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, cred, framework.StandaloneARMClientOptions())
 	Expect(err).NotTo(HaveOccurred(), "failed to create role assignments client")
 	return client
 }

@@ -64,11 +64,12 @@ type perBinaryInvocationTestContext struct {
 	pooledIdentities         bool
 	compressTimingMetadata   bool
 
-	contextLock       sync.RWMutex
-	subscriptionID    string
-	azureCredentials  azcore.TokenCredential
-	identityPoolState *leasedIdentityPoolState
-	defaultTransport  *http.Transport
+	contextLock          sync.RWMutex
+	pendingCleanupLeases []leasedIdentityLease
+	subscriptionID       string
+	azureCredentials     azcore.TokenCredential
+	identityPoolState    *leasedIdentityPoolState
+	defaultTransport     *http.Transport
 	// virtualMachineResourceSKUsByLocation memoizes the slow Resource SKUs API
 	// for the duration of the whole e2e suite run. All specs in one invocation
 	// target the same location, so a suite-wide cache avoids repeatedly burning
@@ -99,6 +100,13 @@ const (
 var azureRetryOptions = policy.RetryOptions{
 	MaxRetries:    6,
 	MaxRetryDelay: 10 * time.Minute,
+}
+
+// StandaloneARMClientOptions returns ARM client options for e2e-managed ARM clients built
+// outside a per-test context. It carries the framework retry budget and throttling instrumentation
+// and intentionally keeps the SDK default transport for real Azure RP calls.
+func StandaloneARMClientOptions() *azcorearm.ClientOptions {
+	return clientFactoryOptions("")
 }
 
 // InvocationContext requires the following env vars
@@ -189,6 +197,12 @@ func (tc *perBinaryInvocationTestContext) getAzureCredentials() (azcore.TokenCre
 }
 
 func (tc *perBinaryInvocationTestContext) getClientFactoryOptions() *azcorearm.ClientOptions {
+	// ARM provider calls hit real Azure endpoints and must not inherit the development
+	// proxy transport or its certificate verification setting. Tests inject a transport explicitly.
+	return clientFactoryOptions(tc.resourceManagerEndpoint)
+}
+
+func clientFactoryOptions(resourceManagerEndpoint string) *azcorearm.ClientOptions {
 	clientOpts := azsdk.NewClientOptions(azsdk.ComponentE2E)
 	clientOpts.Retry = azureRetryOptions
 	clientOpts.PerRetryPolicies = []policy.Policy{&requestAttemptTrackerPolicy{}}
@@ -196,20 +210,13 @@ func (tc *perBinaryInvocationTestContext) getClientFactoryOptions() *azcorearm.C
 		azclient.NewLROPollerRetryPolicy(nil),
 		&sanitizeAuthHeaderPolicy{},
 	}
-	if tc.isDevelopmentEnvironment {
-		clientOpts.Transport = &proxiedConnectionTransporter{
-			delegate: tc.defaultTransport,
-		}
-		clientOpts.PerCallPolicies = append([]policy.Policy{&requestIDPolicy{}}, clientOpts.PerCallPolicies...)
-	}
-
-	if tc.resourceManagerEndpoint != "" {
+	if resourceManagerEndpoint != "" {
 		clientOpts.Cloud = cloud.Configuration{
 			ActiveDirectoryAuthorityHost: cloud.AzurePublic.ActiveDirectoryAuthorityHost,
 			Services: map[cloud.ServiceName]cloud.ServiceConfiguration{
 				cloud.ResourceManager: {
 					Audience: cloud.AzurePublic.Services[cloud.ResourceManager].Audience,
-					Endpoint: tc.resourceManagerEndpoint,
+					Endpoint: resourceManagerEndpoint,
 				},
 			},
 		}
@@ -341,6 +348,41 @@ func (tc *perBinaryInvocationTestContext) Location() string {
 
 func (tc *perBinaryInvocationTestContext) UsePooledIdentities() bool {
 	return tc.pooledIdentities
+}
+
+// addPendingCleanupLeases retains leases whose cleanup did not finish. Leases are stored in the parent context so
+// later specs can retry them even if this spec never reaches teardown.
+func (tc *perBinaryInvocationTestContext) addPendingCleanupLeases(leases []leasedIdentityLease) {
+	if len(leases) == 0 {
+		return
+	}
+	tc.contextLock.Lock()
+	defer tc.contextLock.Unlock()
+	tc.pendingCleanupLeases = mergePendingLeases(tc.pendingCleanupLeases, leases)
+}
+
+// takePendingCleanupLeases detaches pending leases for a bounded retry attempt.
+func (tc *perBinaryInvocationTestContext) takePendingCleanupLeases() []leasedIdentityLease {
+	tc.contextLock.Lock()
+	defer tc.contextLock.Unlock()
+	leases := tc.pendingCleanupLeases
+	tc.pendingCleanupLeases = nil
+	return leases
+}
+
+// mergePendingLeases appends leases deduping on (resource group, owner, generation).
+func mergePendingLeases(existing, incoming []leasedIdentityLease) []leasedIdentityLease {
+	seen := make(map[string]struct{}, len(existing)+len(incoming))
+	out := make([]leasedIdentityLease, 0, len(existing)+len(incoming))
+	for _, l := range append(existing, incoming...) {
+		key := l.ResourceGroup + "|" + l.LeasedBy + "|" + strconv.Itoa(int(l.Generation))
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, l)
+	}
+	return out
 }
 
 func (tc *perBinaryInvocationTestContext) getLeasedIdentityPoolState() (*leasedIdentityPoolState, error) {

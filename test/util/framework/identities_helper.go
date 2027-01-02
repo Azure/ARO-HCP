@@ -380,8 +380,11 @@ func (tc *perItOrDescribeTestContext) assignFromFileState(ctx context.Context, c
 	var lastErrMsg string
 	for {
 		attempt++
-		err := state.assignNTo(specID(), count)
+		leases, err := state.assignNTo(specID(), count)
 		if err == nil {
+			tc.contextLock.Lock()
+			tc.pooledLeasedIdentityLeases = append(tc.pooledLeasedIdentityLeases, leases...)
+			tc.contextLock.Unlock()
 			ginkgo.GinkgoLogr.Info("Successfully assigned identity containers",
 				"count", count, "attempt", attempt, "elapsed", time.Since(startTime).Round(time.Second))
 			return nil
@@ -459,13 +462,28 @@ func (tc *perItOrDescribeTestContext) leaseFromFileState() (LeasedIdentityPool, 
 		return LeasedIdentityPool{}, fmt.Errorf("failed to open managed identities pool state file: %w", err)
 	}
 
-	leasedRG, err := state.useNextAssigned(specID())
+	lease, err := state.useNextAssignedLease(specID())
 	if err != nil {
 		return LeasedIdentityPool{}, fmt.Errorf("failed to lease next managed identities resource group: %w", err)
 	}
+	if len(lease.ResourceGroup) > 0 {
+		tc.contextLock.Lock()
+		replaced := false
+		for i := range tc.pooledLeasedIdentityLeases {
+			if tc.pooledLeasedIdentityLeases[i].ResourceGroup == lease.ResourceGroup && tc.pooledLeasedIdentityLeases[i].LeasedBy == lease.LeasedBy {
+				tc.pooledLeasedIdentityLeases[i] = lease
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			tc.pooledLeasedIdentityLeases = append(tc.pooledLeasedIdentityLeases, lease)
+		}
+		tc.contextLock.Unlock()
+	}
 
 	return LeasedIdentityPool{
-		ResourceGroupName: leasedRG,
+		ResourceGroupName: lease.ResourceGroup,
 		Identities:        NewDefaultIdentities(),
 	}, nil
 }
@@ -511,7 +529,7 @@ func (tc *perItOrDescribeTestContext) DeleteUserAssignedIdentities(ctx context.C
 		return fmt.Errorf("failed to get subscription ID: %w", err)
 	}
 
-	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, nil)
+	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return fmt.Errorf("failed to create MSI client factory: %w", err)
 	}
@@ -550,16 +568,25 @@ func (tc *perItOrDescribeTestContext) leasedIdentityContainers() ([]string, erro
 		return nil, nil
 	}
 
-	state, err := tc.perBinaryInvocationTestContext.getLeasedIdentityPoolState()
-	if err != nil {
-		return nil, fmt.Errorf("failed to open managed identities pool state file: %w", err)
-	}
-
-	leasedContainers, err := state.getLeasedIdentityContainers(specID())
-	if err != nil {
-		return nil, fmt.Errorf("failed to get leased identity containers: %w", err)
+	tc.contextLock.RLock()
+	leases := slices.Clone(tc.pooledLeasedIdentityLeases)
+	tc.contextLock.RUnlock()
+	leasedContainers := make([]string, 0, len(leases))
+	for _, lease := range leases {
+		leasedContainers = append(leasedContainers, lease.ResourceGroup)
 	}
 	return leasedContainers, nil
+}
+
+// drainPendingLeasesForSpec moves caller-owned pending cleanup leases into the caller context so a later spec can retry even if this caller never reaches teardown.
+func (tc *perItOrDescribeTestContext) drainPendingLeasesForSpec() {
+	pending := tc.perBinaryInvocationTestContext.takePendingCleanupLeases()
+	if len(pending) == 0 {
+		return
+	}
+	tc.contextLock.Lock()
+	tc.pooledLeasedIdentityLeases = append(tc.pooledLeasedIdentityLeases, pending...)
+	tc.contextLock.Unlock()
 }
 
 // releaseLeasedIdentities releases all the identity containers leased to the calling test spec.
@@ -599,37 +626,99 @@ func (tc *perItOrDescribeTestContext) releaseLeasedIdentities(ctx context.Contex
 		return fmt.Errorf("failed to open managed identities pool state file: %w", err)
 	}
 
-	leasedContainers, err := state.getLeasedIdentityContainers(specID())
-	if err != nil {
-		return fmt.Errorf("failed to get leased identity containers: %w", err)
-	}
+	tc.contextLock.Lock()
+	leases := slices.Clone(tc.pooledLeasedIdentityLeases)
+	tc.pooledLeasedIdentityLeases = nil
+	tc.contextLock.Unlock()
 
-	if len(leasedContainers) == 0 {
+	if len(leases) == 0 {
+		// No spec-scoped or pending leases require cleanup.
+		// Returning nil keeps callers from opening Azure clients solely for the reserved pool.
 		return nil
 	}
 
+	// Reservations for leased identities that were never used have no Azure state to delete.
+	// Release them first so an Azure discovery failure cannot leave reservations blocking the pool.
+	var busy []leasedIdentityLease
+	stateErr := func() error {
+		return state.withLockedEntries(func() error {
+			remaining := slices.Clone(leases)
+			for j := 0; j < len(remaining); {
+				lease := remaining[j]
+				i := -1
+				for k := range state.entries {
+					if state.entries[k].ResourceGroup != lease.ResourceGroup {
+						continue
+					}
+					current := state.entries[k].Current
+					if current.LeasedBy != lease.LeasedBy || current.Generation != lease.Generation {
+						continue
+					}
+					i = k
+					break
+				}
+				if i == -1 {
+					j++
+					continue
+				}
+				if state.entries[i].Current.State != leaseStateAssigned {
+					j++
+					continue
+				}
+				if err := state.entries[i].transitionToFree(); err != nil {
+					return fmt.Errorf("failed to mark assigned identity container %q released: %w", lease.ResourceGroup, err)
+				}
+				remaining = append(remaining[:j], remaining[j+1:]...)
+			}
+			busy = remaining
+			return nil
+		})
+	}()
+	if stateErr != nil {
+		// If the pool cannot be read or written, keep the reservations tracked so a future cleanup can retry.
+		tc.contextLock.Lock()
+		tc.pooledLeasedIdentityLeases = slices.Clone(leases)
+		tc.contextLock.Unlock()
+		return stateErr
+	}
+
+	if len(busy) == 0 {
+		// Every lease was an unused reservation and was returned locally above.
+		return nil
+	}
+
+	persistPending := func(leases []leasedIdentityLease) {
+		// Retain pending work on the parent so a later spec can pick it up even if this spec never reaches teardown.
+		tc.perBinaryInvocationTestContext.addPendingCleanupLeases(leases)
+	}
 	creds, err := tc.perBinaryInvocationTestContext.getAzureCredentials()
 	if err != nil {
-		return err
+		persistPending(busy)
+		return fmt.Errorf("failed to get Azure credentials: %w", err)
 	}
 	subscriptionID, err := tc.SubscriptionID(ctx)
 	if err != nil {
-		return err
+		persistPending(busy)
+		return fmt.Errorf("failed to get subscription ID: %w", err)
 	}
-	client, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, nil)
+	client, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
+		persistPending(busy)
 		return err
 	}
 
-	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, nil)
+	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
+		persistPending(busy)
 		return err
 	}
 	ficsClient := msiClientFactory.NewFederatedIdentityCredentialsClient()
 
 	var errs []error
-	for _, resourceGroup := range leasedContainers {
-		err := state.releaseByContainerName(resourceGroup,
+	var failed []leasedIdentityLease
+	for _, lease := range busy {
+		resourceGroup := lease.ResourceGroup
+		err := state.releaseLease(lease,
 			func() error {
 				return tc.cleanupLeasedIdentityContainerFICs(ctx, ficsClient, resourceGroup)
 			},
@@ -638,9 +727,35 @@ func (tc *perItOrDescribeTestContext) releaseLeasedIdentities(ctx context.Contex
 			},
 		)
 		if err != nil {
+			// Keep the lease tracked so a subsequent cleanup can retry the resources without losing the entry.
+			failed = append(failed, lease)
 			errs = append(errs, fmt.Errorf("failed to release identity container %s: %w", resourceGroup, err))
 		}
 	}
+	if len(failed) > 0 && ctx.Err() == nil {
+		// One bounded retry within the spec's cleanup budget rechecks owner/generation and either frees the entry or keeps it busy.
+		firstFailed := failed
+		failed = nil
+		var retryErrs []error
+		for _, lease := range firstFailed {
+			resourceGroup := lease.ResourceGroup
+			err := state.releaseLease(lease,
+				func() error {
+					return tc.cleanupLeasedIdentityContainerFICs(ctx, ficsClient, resourceGroup)
+				},
+				func() error {
+					return tc.cleanupLeasedIdentityContainerRoleAssignments(ctx, client, resourceGroup)
+				},
+			)
+			if err != nil {
+				failed = append(failed, lease)
+				retryErrs = append(retryErrs, fmt.Errorf("failed to release identity container %s on retry: %w", resourceGroup, err))
+			}
+		}
+		errs = retryErrs
+	}
+
+	persistPending(failed)
 
 	// Clean up role assignments (role definitions are reusable across e2e tests)
 	if err := tc.cleanupRoleAssignments(ctx, subscriptionID); err != nil {
@@ -783,7 +898,7 @@ func (tc *perItOrDescribeTestContext) cleanupRoleAssignments(ctx context.Context
 		return err
 	}
 
-	roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, nil)
+	roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return fmt.Errorf("failed to create role assignments client: %w", err)
 	}
@@ -847,12 +962,12 @@ func (tc *perItOrDescribeTestContext) cleanupCustomE2ETestRolesAssignmentsForIde
 		"principalID", principalID)
 
 	// List all role assignments for this principal at subscription scope
-	roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, nil)
+	roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return fmt.Errorf("failed to create role assignments client: %w", err)
 	}
 
-	roleDefsClient, err := armauthorization.NewRoleDefinitionsClient(creds, nil)
+	roleDefsClient, err := armauthorization.NewRoleDefinitionsClient(creds, tc.ARMClientOptions())
 	if err != nil {
 		return fmt.Errorf("failed to create role definitions client: %w", err)
 	}
@@ -1020,9 +1135,11 @@ const (
 )
 
 type leaseEntry struct {
-	State          leaseState `json:"state"`
-	LeasedBy       string     `json:"leasedBy,omitempty"`
-	TransitionedAt string     `json:"transitionedAt,omitempty"`
+	State    leaseState `json:"state"`
+	LeasedBy string     `json:"leasedBy,omitempty"`
+	// Generation identifies one exact busy interval. It lets lease owners tell after regaining the lock whether the entry was released and reallocated while cleanup was in flight.
+	Generation     uint64 `json:"generation,omitempty"`
+	TransitionedAt string `json:"transitionedAt,omitempty"`
 }
 
 type leasedIdentityPoolEntry struct {
@@ -1050,6 +1167,21 @@ func (e *leasedIdentityPoolEntry) assignTo(me string) error {
 	e.History = append(e.History, e.Current)
 	e.Current.State = leaseStateAssigned
 	e.Current.LeasedBy = me
+	e.Current.Generation++
+	e.Current.TransitionedAt = time.Now().UTC().Format(time.RFC3339)
+
+	return nil
+}
+
+// transitionToFree flips the entry back to free without running any cleanup functions, recording the outcome with the caller.
+func (e *leasedIdentityPoolEntry) transitionToFree() error {
+	if e.Current.State == leaseStateFree {
+		return nil
+	}
+
+	e.History = append(e.History, e.Current)
+	e.Current.State = leaseStateFree
+	e.Current.LeasedBy = ""
 	e.Current.TransitionedAt = time.Now().UTC().Format(time.RFC3339)
 
 	return nil
@@ -1061,39 +1193,17 @@ func (e *leasedIdentityPoolEntry) use(me string) error {
 	}
 	e.History = append(e.History, e.Current)
 	e.Current.State = leaseStateBusy
+	e.Current.LeasedBy = me
+	e.Current.Generation++
 	e.Current.TransitionedAt = time.Now().UTC().Format(time.RFC3339)
 
 	return nil
 }
 
-// release transitions the entry back to free. Cleanup functions are only
-// executed when the entry was busy; assigned-only entries have not created
-// resources (FICs, role assignments) that need cleanup.
-func (e *leasedIdentityPoolEntry) release(cleanups ...func() error) error {
-	if e.Current.State == leaseStateFree {
-		return nil
-	}
-	assignedOnly := e.Current.State == leaseStateAssigned
-
-	e.History = append(e.History, e.Current)
-	e.Current.State = leaseStateFree
-	e.Current.LeasedBy = ""
-	e.Current.TransitionedAt = time.Now().UTC().Format(time.RFC3339)
-
-	if assignedOnly {
-		return nil
-	}
-
-	errs := []error{}
-	for _, cleanup := range cleanups {
-		if err := cleanup(); err != nil {
-			errs = append(errs, fmt.Errorf("failed to cleanup: %w", err))
-		}
-	}
-	if len(errs) > 0 {
-		return fmt.Errorf("failed cleanup operations: %w", errors.Join(errs...))
-	}
-	return nil
+type leasedIdentityLease struct {
+	ResourceGroup string
+	LeasedBy      string
+	Generation    uint64
 }
 
 type leasedIdentityPoolState struct {
@@ -1150,10 +1260,10 @@ func newLeasedIdentityPoolState(path string) (*leasedIdentityPoolState, error) {
 	return &state, nil
 }
 
-// useNextAssigned uses the next "assigned" identity container for the caller.
-func (state *leasedIdentityPoolState) useNextAssigned(me string) (string, error) {
+// useNextAssignedLease allocates the next assigned identity container and returns the lease generation so callers can finish or recover that exact lease.
+func (state *leasedIdentityPoolState) useNextAssignedLease(me string) (leasedIdentityLease, error) {
 	if err := state.lock(); err != nil {
-		return "", fmt.Errorf("failed to acquire managed identities pool state file lock: %w", err)
+		return leasedIdentityLease{}, fmt.Errorf("failed to acquire managed identities pool state file lock: %w", err)
 	}
 	defer func() {
 		if err := state.unlock(); err != nil {
@@ -1163,36 +1273,39 @@ func (state *leasedIdentityPoolState) useNextAssigned(me string) (string, error)
 
 	err := state.readUnlocked()
 	if err != nil {
-		return "", fmt.Errorf("failed to read managed identities pool state file: %w", err)
+		return leasedIdentityLease{}, fmt.Errorf("failed to read managed identities pool state file: %w", err)
 	}
 
-	var leasedRG string
+	var lease leasedIdentityLease
 	for i := range state.entries {
 
 		if err := state.entries[i].use(me); err != nil {
 			continue
 		}
-
-		leasedRG = state.entries[i].ResourceGroup
+		lease = leasedIdentityLease{
+			ResourceGroup: state.entries[i].ResourceGroup,
+			LeasedBy:      me,
+			Generation:    state.entries[i].Current.Generation,
+		}
 		break
 	}
 
-	if leasedRG == "" {
-		return "", fmt.Errorf("no assigned identity containers available for %s", me)
+	if lease.ResourceGroup == "" {
+		return leasedIdentityLease{}, fmt.Errorf("no assigned identity containers available for %s", me)
 	}
 
 	if err = state.writeUnlocked(); err != nil {
-		return "", fmt.Errorf("failed to write managed identities pool state file: %w", err)
+		return leasedIdentityLease{}, fmt.Errorf("failed to write managed identities pool state file: %w", err)
 	}
 
-	return leasedRG, nil
+	return lease, nil
 }
 
 // assignNTo attempts to assign n free identity containers to the caller by marking
 // them as "assigned". It does not perform any waiting or retries: if there are
 // fewer than n free entries, it returns an error and leaves the state
 // unchanged.
-func (state *leasedIdentityPoolState) assignNTo(me string, n uint8) error {
+func (state *leasedIdentityPoolState) withLockedEntries(f func() error) error {
 	if err := state.lock(); err != nil {
 		return fmt.Errorf("failed to acquire managed identities pool state file lock: %w", err)
 	}
@@ -1201,68 +1314,16 @@ func (state *leasedIdentityPoolState) assignNTo(me string, n uint8) error {
 			ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", err)
 		}
 	}()
-
 	if err := state.readUnlocked(); err != nil {
 		return fmt.Errorf("failed to read managed identities pool state file: %w", err)
 	}
-
-	count := 0
-	for i := range state.entries {
-		if err := state.entries[i].assignTo(me); err != nil {
-			continue
-		}
-		count++
-		if count == int(n) {
-			break
-		}
+	if err := f(); err != nil {
+		return err
 	}
-
-	if count < int(n) {
-		// return and don't persist the partial in-memory state to file
-		return fmt.Errorf("%w: requested %d identity containers but only %d are assigned", ErrNotEnoughFreeIdentityContainers, n, count)
-	}
-
-	if err := state.writeUnlocked(); err != nil {
-		return fmt.Errorf("failed to write managed identities pool state file: %w", err)
-	}
-
-	return nil
+	return state.writeUnlocked()
 }
 
-// releaseByContainerName releases the identity container by the given name.
-func (state *leasedIdentityPoolState) releaseByContainerName(resourceGroup string, cleanupFn ...func() error) error {
-	if err := state.lock(); err != nil {
-		return fmt.Errorf("failed to acquire managed identities pool state file lock: %w", err)
-	}
-	defer func() {
-		if err := state.unlock(); err != nil {
-			ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", err)
-		}
-	}()
-
-	err := state.readUnlocked()
-	if err != nil {
-		return fmt.Errorf("failed to read managed identities pool state file: %w", err)
-	}
-	for i := range state.entries {
-		if state.entries[i].ResourceGroup == resourceGroup {
-			if err := state.entries[i].release(cleanupFn...); err != nil {
-				// cleanup is best effort, just log errors and continue
-				ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities resource group", "resourceGroup", resourceGroup, "error", err)
-			}
-			if err := state.writeUnlocked(); err != nil {
-				return fmt.Errorf("failed to write managed identities pool state file: %w", err)
-			}
-			break
-		}
-	}
-
-	return nil
-}
-
-// getLeasedIdentityContainers returns the list of resource groups that are currently leased
-// to the caller.
-func (state *leasedIdentityPoolState) getLeasedIdentityContainers(me string) ([]string, error) {
+func (state *leasedIdentityPoolState) assignNTo(me string, n uint8) ([]leasedIdentityLease, error) {
 	if err := state.lock(); err != nil {
 		return nil, fmt.Errorf("failed to acquire managed identities pool state file lock: %w", err)
 	}
@@ -1276,13 +1337,152 @@ func (state *leasedIdentityPoolState) getLeasedIdentityContainers(me string) ([]
 		return nil, fmt.Errorf("failed to read managed identities pool state file: %w", err)
 	}
 
-	resourceGroups := make([]string, 0, len(state.entries))
-	for _, entry := range state.entries {
-		if entry.Current.LeasedBy == me {
-			resourceGroups = append(resourceGroups, entry.ResourceGroup)
+	backup := append([]leasedIdentityPoolEntry(nil), state.entries...)
+	assigned := make([]leasedIdentityLease, 0, n)
+	for i := range state.entries {
+		if err := state.entries[i].assignTo(me); err != nil {
+			continue
+		}
+		assigned = append(assigned, leasedIdentityLease{
+			ResourceGroup: state.entries[i].ResourceGroup,
+			LeasedBy:      me,
+			Generation:    state.entries[i].Current.Generation,
+		})
+		if len(assigned) == int(n) {
+			break
 		}
 	}
-	return resourceGroups, nil
+
+	if len(assigned) < int(n) {
+		// Roll the in-memory entries back so the caller sees no change when the request cannot be satisfied.
+		state.entries = backup
+		return nil, fmt.Errorf("%w: requested %d identity containers but only %d are assigned", ErrNotEnoughFreeIdentityContainers, n, len(assigned))
+	}
+
+	if err := state.writeUnlocked(); err != nil {
+		return nil, fmt.Errorf("failed to write managed identities pool state file: %w", err)
+	}
+
+	return assigned, nil
+}
+
+// releaseLease releases one exact lease. Recovery from a throttled cleanup must not block
+// unrelated workers, so the pool file and process locks are dropped around the Azure calls and
+// reacquired afterwards to record the outcome. FICs and role assignments stay busy in the pool
+// until cleanup succeeds. The final transition is ignored when the lease owner or generation in
+// file no longer matches the busy entry this cleanup was running for. Assigned-only entries,
+// which have no resources to delete, are released without dropping the lock.
+func (state *leasedIdentityPoolState) releaseLease(lease leasedIdentityLease, cleanupFn ...func() error) error {
+	if err := state.lock(); err != nil {
+		return fmt.Errorf("failed to acquire managed identities pool state file lock: %w", err)
+	}
+	if err := state.readUnlocked(); err != nil {
+		if unlockErr := state.unlock(); unlockErr != nil {
+			ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", unlockErr)
+		}
+		return fmt.Errorf("failed to read managed identities pool state file: %w", err)
+	}
+
+	i := -1
+	for entry := range state.entries {
+		if state.entries[entry].ResourceGroup == lease.ResourceGroup {
+			i = entry
+			break
+		}
+	}
+	if i == -1 {
+		if err := state.unlock(); err != nil {
+			ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", err)
+		}
+		return nil
+	}
+
+	entry := state.entries[i]
+	ownsLease := entry.Current.LeasedBy == lease.LeasedBy && entry.Current.Generation == lease.Generation
+	if !ownsLease {
+		if err := state.unlock(); err != nil {
+			ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", err)
+		}
+		return fmt.Errorf("managed identities pool entry %q changed from lease generation %d while cleanup was running; leaving current state alone", lease.ResourceGroup, lease.Generation)
+	}
+	if entry.Current.State == leaseStateFree {
+		if err := state.unlock(); err != nil {
+			ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", err)
+		}
+		return nil
+	}
+	if entry.Current.State == leaseStateAssigned {
+		if err := state.entries[i].transitionToFree(); err != nil {
+			ginkgo.GinkgoLogr.Info("WARN: failed to mark managed identities resource group released", "resourceGroup", lease.ResourceGroup, "error", err)
+		}
+		if err := state.writeUnlocked(); err != nil {
+			if unlockErr := state.unlock(); unlockErr != nil {
+				ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", unlockErr)
+			}
+			return fmt.Errorf("failed to write managed identities pool state file: %w", err)
+		}
+		if err := state.unlock(); err != nil {
+			return fmt.Errorf("failed to release managed identities pool state file lock: %w", err)
+		}
+		return nil
+	}
+	if err := state.unlock(); err != nil {
+		return fmt.Errorf("failed to release managed identities pool state file lock before cleanup: %w", err)
+	}
+	var cleanupErr error
+	for _, fn := range cleanupFn {
+		if fn == nil {
+			continue
+		}
+		if err := fn(); err != nil {
+			cleanupErr = errors.Join(cleanupErr, err)
+		}
+	}
+
+	if err := state.lock(); err != nil {
+		return fmt.Errorf("failed to reacquire managed identities pool state file lock after cleanup: %w", err)
+	}
+	if err := state.readUnlocked(); err != nil {
+		if unlockErr := state.unlock(); unlockErr != nil {
+			ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", unlockErr)
+		}
+		return fmt.Errorf("failed to re-read managed identities pool state file after cleanup: %w", err)
+	}
+	for entry := range state.entries {
+		if state.entries[entry].ResourceGroup != lease.ResourceGroup {
+			continue
+		}
+		current := state.entries[entry].Current
+		if current.State != leaseStateBusy || current.LeasedBy != lease.LeasedBy || current.Generation != lease.Generation {
+			if unlockErr := state.unlock(); unlockErr != nil {
+				ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", unlockErr)
+			}
+			return fmt.Errorf("managed identities pool entry %q changed from lease generation %d while cleanup was running; leaving current state alone", lease.ResourceGroup, lease.Generation)
+		}
+		if cleanupErr != nil {
+			if unlockErr := state.unlock(); unlockErr != nil {
+				ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", unlockErr)
+			}
+			return fmt.Errorf("failed cleanup operations for managed identities resource group %s: %w", lease.ResourceGroup, cleanupErr)
+		}
+		if err := state.entries[entry].transitionToFree(); err != nil {
+			if unlockErr := state.unlock(); unlockErr != nil {
+				ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", unlockErr)
+			}
+			return fmt.Errorf("failed to mark managed identities resource group %s released: %w", lease.ResourceGroup, err)
+		}
+		break
+	}
+	if err := state.writeUnlocked(); err != nil {
+		if unlockErr := state.unlock(); unlockErr != nil {
+			ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities pool state file lock", "error", unlockErr)
+		}
+		return fmt.Errorf("failed to write managed identities pool state file: %w", err)
+	}
+	if err := state.unlock(); err != nil {
+		return fmt.Errorf("failed to release managed identities pool state file lock: %w", err)
+	}
+	return cleanupErr
 }
 
 func (state *leasedIdentityPoolState) readUnlocked() error {
@@ -1490,7 +1690,7 @@ func (tc *perItOrDescribeTestContext) EnsureIdentityRoleAssignments(
 	}
 
 	// Get the managed identity
-	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, nil)
+	msiClientFactory, err := armmsi.NewClientFactory(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return fmt.Errorf("failed to create MSI client factory: %w", err)
 	}
@@ -1549,7 +1749,7 @@ func (tc *perItOrDescribeTestContext) ensureCustomRole(
 		return "", "", fmt.Errorf("failed to get Azure credentials: %w", err)
 	}
 
-	roleDefsClient, err := armauthorization.NewRoleDefinitionsClient(creds, nil)
+	roleDefsClient, err := armauthorization.NewRoleDefinitionsClient(creds, tc.ARMClientOptions())
 	if err != nil {
 		return "", "", fmt.Errorf("failed to create role definitions client: %w", err)
 	}
@@ -1644,7 +1844,7 @@ func (tc *perItOrDescribeTestContext) assignRoleToIdentity(
 		return fmt.Errorf("failed to get Azure credentials: %w", err)
 	}
 
-	roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, nil)
+	roleAssignmentsClient, err := armauthorization.NewRoleAssignmentsClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return fmt.Errorf("failed to create role assignments client: %w", err)
 	}
@@ -1697,7 +1897,7 @@ func (tc *perItOrDescribeTestContext) GetUserAssignedIdentityPrincipalID(ctx con
 		return "", fmt.Errorf("failed to get Azure credentials: %w", err)
 	}
 
-	msiClientFactory, err := armmsi.NewClientFactory(resourceID.SubscriptionID, creds, nil)
+	msiClientFactory, err := armmsi.NewClientFactory(resourceID.SubscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return "", fmt.Errorf("failed to create MSI client factory: %w", err)
 	}

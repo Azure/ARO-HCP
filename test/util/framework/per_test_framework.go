@@ -48,6 +48,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
 	armauthorization "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/authorization/armauthorization/v3"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v5"
@@ -68,8 +69,13 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/templatize/pkg/pipeline"
 )
 
+// PerItOrDescribeTestContext aliases the per-spec context so helpers outside this package can name the type.
+type PerItOrDescribeTestContext = perItOrDescribeTestContext
+
 type perItOrDescribeTestContext struct {
 	perBinaryInvocationTestContext *perBinaryInvocationTestContext
+	// armTestTransport, when set by a test, installs an offline transport on every ARM client built through this context.
+	armTestTransport policy.Transporter
 
 	// miEnvAssigned is true when ASSIGNED_MI_CONTAINERS was accepted for this
 	// test. When true, leasing, release, and debug collection use
@@ -82,10 +88,12 @@ type perItOrDescribeTestContext struct {
 	// miEnvAssignedContainers.
 	miEnvAssignedIdx int
 
+	pendingVMRunCommandDeletions  []vmRunCommandDeletion
 	contextLock                   sync.RWMutex
 	knownResourceGroups           []string
 	knownAppRegistrations         []graphutil.ApplicationCleanupTarget
 	createdRoleAssignmentIDs      []string
+	pooledLeasedIdentityLeases    []leasedIdentityLease
 	subscriptionID                string
 	clientFactory20240610         *hcpsdk20240610preview.ClientFactory
 	clientFactory20251223         *hcpsdk20251223preview.ClientFactory
@@ -259,6 +267,9 @@ func (tc *perItOrDescribeTestContext) BeforeEach(ctx context.Context) {
 		startedAt = time.Now()
 	}
 	tc.contextLock.Lock()
+	// A reused context must not inherit a partially released pool from the previous spec. The shared pool
+	// tracks failed busy identities there, and each spec retries their cleanup in teardown.
+	tc.pooledLeasedIdentityLeases = nil
 	// The running report includes the It node even for contexts created during tree discovery.
 	// Snapshot once here so later By nodes cannot change the artifact identifier.
 	if report.LeafNodeText != "" {
@@ -358,10 +369,20 @@ func (tc *perItOrDescribeTestContext) deleteCreatedResources(ctx context.Context
 	// Always release identity containers — they are shared pool resources,
 	// not test-created resources subject to skipCleanup.
 	defer func() {
-		if err := tc.releaseLeasedIdentities(ctx); err != nil {
+		// Unused pooled reservations are released without Azure calls; busy entries retrying cleanup get a bounded extra pass.
+		// Any lease still pending after the bound is logged and left busy for the next recovery attempt.
+		identityCtx, cancelIdentity := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancelIdentity()
+		// Pull pending leases from the previous spec into this teardown so retry happens before we report success.
+		tc.drainPendingLeasesForSpec()
+		if err := tc.releaseLeasedIdentities(identityCtx); err != nil {
 			ginkgo.GinkgoLogr.Error(err, "failed to release leased identities")
 		}
 	}()
+
+	if err := tc.drainPendingVMRunCommandDeletions(ctx, 2*time.Minute); err != nil {
+		ginkgo.GinkgoLogr.Error(err, "failed to delete pending VM run commands")
+	}
 
 	if tc.perBinaryInvocationTestContext.skipCleanup {
 		ginkgo.GinkgoLogr.Info("skipping resource cleanup")
@@ -762,7 +783,7 @@ func (tc *perItOrDescribeTestContext) resourceGroupHasSystemProtectedDenyAssignm
 	if err != nil {
 		return false, err
 	}
-	denyAssignmentsClient, err := armauthorization.NewDenyAssignmentsClient(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
+	denyAssignmentsClient, err := armauthorization.NewDenyAssignmentsClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return false, err
 	}
@@ -996,7 +1017,7 @@ func (tc *perItOrDescribeTestContext) purgeDeletedKeyVaultsInResourceGroup(ctx c
 		ginkgo.GinkgoLogr.Error(err, "unable to purge soft-deleted key vaults: failed to get subscription id", "resourceGroup", resourceGroupName)
 		return
 	}
-	vaultsClient, err := armkeyvault.NewVaultsClient(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
+	vaultsClient, err := armkeyvault.NewVaultsClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		ginkgo.GinkgoLogr.Error(err, "unable to purge soft-deleted key vaults: failed to build key vault client", "resourceGroup", resourceGroupName)
 		return
@@ -1082,7 +1103,7 @@ func (tc *perItOrDescribeTestContext) purgeDeletedManagedHSMsInResourceGroup(ctx
 		ginkgo.GinkgoLogr.Error(err, "unable to purge soft-deleted managed HSMs: failed to get subscription id", "resourceGroup", resourceGroupName)
 		return
 	}
-	hsmsClient, err := armkeyvault.NewManagedHsmsClient(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
+	hsmsClient, err := armkeyvault.NewManagedHsmsClient(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		ginkgo.GinkgoLogr.Error(err, "unable to purge soft-deleted managed HSMs: failed to build managed HSM client", "resourceGroup", resourceGroupName)
 		return
@@ -1374,7 +1395,7 @@ func (tc *perItOrDescribeTestContext) getARMSubscriptionsClientFactoryUnlocked()
 	if err != nil {
 		return nil, err
 	}
-	clientFactory, err := armsubscriptions.NewClientFactory(creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
+	clientFactory, err := armsubscriptions.NewClientFactory(creds, tc.ARMClientOptions())
 	if err != nil {
 		return nil, err
 	}
@@ -1413,7 +1434,7 @@ func (tc *perItOrDescribeTestContext) getARMNetworkClientFactoryUnlocked(ctx con
 		return nil, err
 	}
 
-	clientFactory, err := armnetwork.NewClientFactory(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
+	clientFactory, err := armnetwork.NewClientFactory(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return nil, err
 	}
@@ -1461,7 +1482,7 @@ func (tc *perItOrDescribeTestContext) getARMResourcesClientFactoryUnlocked(ctx c
 	if err != nil {
 		return nil, err
 	}
-	clientFactory, err := armresources.NewClientFactory(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
+	clientFactory, err := armresources.NewClientFactory(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return nil, err
 	}
@@ -1483,7 +1504,7 @@ func (tc *perItOrDescribeTestContext) getARMComputeClientFactoryUnlocked(ctx con
 	if err != nil {
 		return nil, err
 	}
-	clientFactory, err := armcompute.NewClientFactory(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
+	clientFactory, err := armcompute.NewClientFactory(subscriptionID, creds, tc.ARMClientOptions())
 	if err != nil {
 		return nil, err
 	}
@@ -1594,8 +1615,13 @@ func (tc *perItOrDescribeTestContext) AzureCredential() (azcore.TokenCredential,
 }
 
 // ARMClientOptions returns the ARM client options used for e2e ARM clients, including the retry policy for transient subscription throttling.
+// A test may install an explicit transport on the context to run against an in-memory ARM endpoint; it never inherits the development proxy settings.
 func (tc *perItOrDescribeTestContext) ARMClientOptions() *azcorearm.ClientOptions {
-	return tc.perBinaryInvocationTestContext.getClientFactoryOptions()
+	options := tc.perBinaryInvocationTestContext.getClientFactoryOptions()
+	if tc.armTestTransport != nil {
+		options.Transport = tc.armTestTransport
+	}
+	return options
 }
 
 func (tc *perItOrDescribeTestContext) TenantID() string {
@@ -1801,6 +1827,100 @@ func (tc *perItOrDescribeTestContext) closeTimingSpanUnlocked(index int, finishe
 	step.Outcome = timing.OutcomeSucceeded
 }
 
+// trackVMRunCommandDeletion records a submitted VM run command until the inline delete confirms it.
+func (tc *perItOrDescribeTestContext) trackVMRunCommandDeletion(client *armcompute.VirtualMachineRunCommandsClient, resourceGroup, vmName, runCommandName string) {
+	tc.contextLock.Lock()
+	tc.pendingVMRunCommandDeletions = append(tc.pendingVMRunCommandDeletions, vmRunCommandDeletion{
+		RunCommandsClient: client,
+		ResourceGroup:     resourceGroup,
+		VMName:            vmName,
+		RunCommandName:    runCommandName,
+	})
+	tc.contextLock.Unlock()
+}
+
+// untrackVMRunCommandDeletion removes a confirmed deletion from teardown tracking.
+func (tc *perItOrDescribeTestContext) untrackVMRunCommandDeletion(runCommandName string) {
+	tc.contextLock.Lock()
+	for i := 0; i < len(tc.pendingVMRunCommandDeletions); i++ {
+		if tc.pendingVMRunCommandDeletions[i].RunCommandName != runCommandName {
+			continue
+		}
+		copy(tc.pendingVMRunCommandDeletions[i:], tc.pendingVMRunCommandDeletions[i+1:])
+		tc.pendingVMRunCommandDeletions[len(tc.pendingVMRunCommandDeletions)-1] = vmRunCommandDeletion{}
+		tc.pendingVMRunCommandDeletions = tc.pendingVMRunCommandDeletions[:len(tc.pendingVMRunCommandDeletions)-1]
+		break
+	}
+	tc.contextLock.Unlock()
+}
+
+// drainPendingVMRunCommandDeletions is the teardown belt-and-braces pass: it deletes commands whose inline delete failed.
+func (tc *perItOrDescribeTestContext) drainPendingVMRunCommandDeletions(ctx context.Context, budget time.Duration) error {
+	tc.contextLock.Lock()
+	pending := slices.Clone(tc.pendingVMRunCommandDeletions)
+	tc.contextLock.Unlock()
+	if len(pending) == 0 {
+		return nil
+	}
+	drainCtx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	var errs []error
+	for _, d := range pending {
+		delCtx, delCancel := context.WithTimeout(drainCtx, 30*time.Second)
+		poller, err := d.RunCommandsClient.BeginDelete(delCtx, d.ResourceGroup, d.VMName, d.RunCommandName, nil)
+		if err != nil {
+			delCancel()
+			if IsNotFoundError(err) {
+				tc.untrackVMRunCommandDeletion(d.RunCommandName)
+				continue
+			}
+			errs = append(errs, fmt.Errorf("delete pending VM run command %q on %q/%q: %w", d.RunCommandName, d.ResourceGroup, d.VMName, err))
+			continue
+		}
+		_, err = poller.PollUntilDone(delCtx, nil)
+		delCancel()
+		if err != nil && !IsNotFoundError(err) {
+			errs = append(errs, fmt.Errorf("wait for VM run command %q on %q/%q: %w", d.RunCommandName, d.ResourceGroup, d.VMName, err))
+			continue
+		}
+		tc.untrackVMRunCommandDeletion(d.RunCommandName)
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	return nil
+}
+
+// resolvePendingVMRunCommandDeletions unblocks a retrying caller on the same VM: earlier submitted commands must be gone before another one starts.
+// resolvePendingVMRunCommandDeletions best-effort waits for pending VM run command deletions so the next probe does not operate on a stale command.
+func (tc *perItOrDescribeTestContext) resolvePendingVMRunCommandDeletions(ctx context.Context, resourceGroup, vmName string) error {
+	tc.contextLock.Lock()
+	pending := slices.Clone(tc.pendingVMRunCommandDeletions)
+	tc.contextLock.Unlock()
+	for _, d := range pending {
+		if d.VMName != vmName || d.ResourceGroup != resourceGroup {
+			continue
+		}
+		delCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		poller, err := d.RunCommandsClient.BeginDelete(delCtx, d.ResourceGroup, d.VMName, d.RunCommandName, nil)
+		if err != nil {
+			cancel()
+			if IsNotFoundError(err) {
+				tc.untrackVMRunCommandDeletion(d.RunCommandName)
+				continue
+			}
+			return fmt.Errorf("resolving pending VM run command %q on VM %q: %w", d.RunCommandName, d.VMName, err)
+		}
+		_, err = poller.PollUntilDone(delCtx, nil)
+		cancel()
+		if err != nil && !IsNotFoundError(err) {
+			return fmt.Errorf("deleting pending VM run command %q on VM %q: %w", d.RunCommandName, d.VMName, err)
+		}
+		tc.untrackVMRunCommandDeletion(d.RunCommandName)
+	}
+	return nil
+}
+
 // HarvestDeploymentOperations fetches ARM evidence while deployment resources still exist.
 func (tc *perItOrDescribeTestContext) harvestDeploymentOperations(ctx context.Context) {
 	startedAt := time.Now()
@@ -1830,7 +1950,7 @@ func (tc *perItOrDescribeTestContext) harvestDeploymentOperations(ctx context.Co
 		subscriptionID,
 		operationsClient,
 		creds,
-		tc.perBinaryInvocationTestContext.getClientFactoryOptions(),
+		tc.ARMClientOptions(),
 	)
 	for _, info := range deployments {
 		resourceGroupName, deploymentName := info.resourceGroupName, info.deploymentName
