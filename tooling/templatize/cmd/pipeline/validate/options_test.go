@@ -118,3 +118,28 @@ func TestValidateHelmStep(t *testing.T) {
 		})
 	}
 }
+
+func TestInertAutomatedRetries(t *testing.T) {
+	t.Parallel()
+
+	pipeline := &types.Pipeline{
+		ResourceGroups: []*types.ResourceGroup{
+			{
+				ResourceGroupMeta: &types.ResourceGroupMeta{Name: "rg"},
+				Steps: []types.Step{
+					&types.ShellStep{StepMeta: types.StepMeta{Name: "no-retry"}},
+					&types.ShellStep{StepMeta: types.StepMeta{
+						Name:           "without-rules",
+						AutomatedRetry: &types.AutomatedRetry{MaximumRetryCount: 3},
+					}},
+					&types.ShellStep{StepMeta: types.StepMeta{
+						Name:           "with-rules",
+						AutomatedRetry: &types.AutomatedRetry{ErrorContainsAny: []string{"transient"}, MaximumRetryCount: 3},
+					}},
+				},
+			},
+		},
+	}
+
+	assert.Equal(t, []string{"rg/without-rules"}, inertAutomatedRetries(pipeline))
+}

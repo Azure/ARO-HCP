@@ -22,8 +22,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -1342,6 +1344,30 @@ func TestShouldRetryError(t *testing.T) {
 			expected: false,
 		},
 		{
+			name: "matches case-insensitively per the documented contract",
+			step: &types.ShellStep{
+				StepMeta: types.StepMeta{
+					AutomatedRetry: &types.AutomatedRetry{
+						ErrorContainsAny: []string{"500 Internal Server Error"},
+					},
+				},
+			},
+			err:      fmt.Errorf("500 Internal server error"),
+			expected: true,
+		},
+		{
+			name: "matches case-insensitively in the other direction",
+			step: &types.ShellStep{
+				StepMeta: types.StepMeta{
+					AutomatedRetry: &types.AutomatedRetry{
+						ErrorContainsAny: []string{"internal server error"},
+					},
+				},
+			},
+			err:      fmt.Errorf("500 Internal Server Error"),
+			expected: true,
+		},
+		{
 			name: "no retries",
 			step: &types.ShellStep{
 				StepMeta: types.StepMeta{
@@ -1408,6 +1434,139 @@ func TestShouldExecuteStep(t *testing.T) {
 			assert.Equal(t, tc.expected, result)
 		})
 	}
+}
+
+func TestNoRetryReason(t *testing.T) {
+	withRules := func() types.Step {
+		return &types.ShellStep{StepMeta: types.StepMeta{
+			AutomatedRetry: &types.AutomatedRetry{
+				ErrorContainsAny:  []string{"transient"},
+				MaximumRetryCount: 3,
+			},
+		}}
+	}
+	testCases := []struct {
+		name         string
+		step         types.Step
+		retryMatched bool
+		expected     string
+	}{
+		{
+			name:     "no retries configured",
+			step:     &types.ShellStep{StepMeta: types.StepMeta{}},
+			expected: noRetryReasonNotConfigured,
+		},
+		{
+			name: "retry configured without rules",
+			step: &types.ShellStep{StepMeta: types.StepMeta{
+				AutomatedRetry: &types.AutomatedRetry{MaximumRetryCount: 3},
+			}},
+			expected: noRetryReasonNoRules,
+		},
+		{
+			name:         "rules configured but none matched",
+			step:         withRules(),
+			retryMatched: false,
+			expected:     noRetryReasonNoRuleMatched,
+		},
+		{
+			name:         "rule matched but budget spent",
+			step:         withRules(),
+			retryMatched: true,
+			expected:     noRetryReasonBudgetSpent,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.expected, noRetryReason(tc.step, tc.retryMatched))
+		})
+	}
+}
+
+// runFailingStep runs a one-step pipeline whose every attempt is handled by executor, and returns
+// the runner log together with the pipeline error.
+func runFailingStep(t *testing.T, retry *types.AutomatedRetry, executor Executor) (string, error) {
+	t.Helper()
+	var logs lockedBuffer
+	ctx := logr.NewContext(t.Context(), testr.NewWithInterface(&bufferT{T: t, out: &logs}, testr.Options{}))
+	pipeline := &types.Pipeline{ServiceGroup: "test", ResourceGroups: []*types.ResourceGroup{{
+		ResourceGroupMeta: &types.ResourceGroupMeta{Name: "rg", ResourceGroup: "rg", Subscription: "subscription"},
+		Steps:             []types.Step{&types.ShellStep{StepMeta: types.StepMeta{Name: "failing", AutomatedRetry: retry}}},
+	}}}
+	_, err := RunPipeline(&topology.Service{ServiceGroup: "test"}, pipeline, ctx, &PipelineRunOptions{
+		Concurrency:           1,
+		SubsciptionLookupFunc: func(context.Context, string) (string, error) { return syntheticSubscription, nil },
+		TopoDirLookupFunc:     func(string) (string, error) { return ".", nil },
+	}, executor)
+	return string(logs.Snapshot()), err
+}
+
+// failWith returns an executor whose every attempt fails with msg.
+func failWith(msg string) Executor {
+	return func(graph.Identifier, types.Step, context.Context, ExecutionTarget, *StepRunOptions, *ExecutionState) (Output, DetailsProducer, error) {
+		return nil, nil, errors.New(msg)
+	}
+}
+
+// Without this line, a step whose error matched no rule looks identical to one with no rules.
+func TestStepNotRetriedIsLogged(t *testing.T) {
+	out, err := runFailingStep(t, &types.AutomatedRetry{
+		ErrorContainsAny:       []string{"transient"},
+		MaximumRetryCount:      3,
+		DurationBetweenRetries: "0s",
+	}, failWith("permanent failure"))
+	require.Error(t, err)
+
+	assert.Contains(t, out, "Step failed; not retrying")
+	assert.Contains(t, out, noRetryReasonNoRuleMatched)
+	assert.Contains(t, out, "transient", "the rules that were tested should be reported")
+	assert.NotContains(t, out, "Retrying step", "a rule that did not match must not announce a retry")
+}
+
+// Rules may quote a subscription ID and are redacted like reported errors. The ID is bare:
+// the generic patterns catch labeled forms, so only the step's known-ID list redacts this one.
+func TestStepNotRetriedRedactsRetryRules(t *testing.T) {
+	const rulePrefix = "quota exceeded for "
+	out, err := runFailingStep(t, &types.AutomatedRetry{
+		ErrorContainsAny:       []string{rulePrefix + syntheticSubscription},
+		MaximumRetryCount:      3,
+		DurationBetweenRetries: "0s",
+	}, failWith("permanent failure"))
+	require.Error(t, err)
+
+	require.Contains(t, out, "Step failed; not retrying", "the terminal failure should be reported")
+	assert.Contains(t, out, rulePrefix+"<redacted>", "the reported rule should be redacted")
+	assert.NotContains(t, out, syntheticSubscription, "the raw subscription ID must not reach the log")
+}
+
+// The terminal attempt must neither announce a retry nor sleep one last interval, and the fake
+// clock makes elapsed time an exact count of the waits rather than a wall-clock bound.
+func TestRetryBudgetExhaustedStopsWithoutWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const transient = "transient failure"
+		const interval = 2 * time.Minute
+		const maxRetries = 3
+		var attempts []int
+		executor := func(_ graph.Identifier, _ types.Step, _ context.Context, _ ExecutionTarget, options *StepRunOptions, _ *ExecutionState) (Output, DetailsProducer, error) {
+			attempts = append(attempts, options.RetryAttempt)
+			return nil, nil, errors.New(transient)
+		}
+		start := time.Now()
+		out, err := runFailingStep(t, &types.AutomatedRetry{
+			ErrorContainsAny:       []string{transient},
+			MaximumRetryCount:      maxRetries,
+			DurationBetweenRetries: interval.String(),
+		}, executor)
+		elapsed := time.Since(start)
+		require.Error(t, err)
+		require.Equal(t, []int{0, 1, 2}, attempts, "every attempt in the budget should run")
+
+		assert.Equal(t, maxRetries-1, strings.Count(out, "Retrying step"),
+			"a retry should only be announced when another attempt follows it")
+		assert.Contains(t, out, noRetryReasonBudgetSpent)
+		assert.Equal(t, (maxRetries-1)*interval, elapsed,
+			"the loop should wait between attempts and not after the final one")
+	})
 }
 
 func TestStepAttemptTimeout(t *testing.T) {
