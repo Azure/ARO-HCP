@@ -35,10 +35,7 @@ import (
 	"k8s.io/utils/set"
 
 	"github.com/Azure/azure-kusto-go/kusto"
-	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/cloud"
-	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
-	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/alertprocessingrules/armalertprocessingrules"
 
 	sdk "github.com/openshift-online/ocm-sdk-go"
 
@@ -72,10 +69,6 @@ func DefaultOptions() *RawOptions {
 		CosmosURL:               os.Getenv("COSMOS_URL"),
 		CosmosName:              os.Getenv("COSMOS_NAME"),
 		KustoEndpoint:           os.Getenv("KUSTO_ENDPOINT"),
-		AprSubscriptionID:       os.Getenv("APR_SUBSCRIPTION_ID"),
-		AprResourceGroup:        os.Getenv("APR_RESOURCE_GROUP"),
-		AprSvcAmwName:           os.Getenv("APR_SVC_AMW_NAME"),
-		AprHcpAmwName:           os.Getenv("APR_HCP_AMW_NAME"),
 		FpaCertBundlePath:       os.Getenv("FPA_CERT_BUNDLE_PATH"),
 		FpaClientID:             os.Getenv("FPA_CLIENT_ID"),
 		AuditConnectSocket:      os.Getenv("AUDIT_CONNECT_SOCKET") == "true",
@@ -98,10 +91,6 @@ type RawOptions struct {
 	CosmosURL               string
 	CosmosName              string
 	KustoEndpoint           string
-	AprSubscriptionID       string
-	AprResourceGroup        string
-	AprSvcAmwName           string
-	AprHcpAmwName           string
 	FpaCertBundlePath       string
 	FpaClientID             string
 	AuditLogQueueSize       int
@@ -122,10 +111,6 @@ func (opts *RawOptions) BindOptions(cmd *cobra.Command) error {
 	cmd.Flags().StringVar(&opts.CosmosURL, "cosmos-url", opts.CosmosURL, "URL of the Cosmos DB.")
 	cmd.Flags().StringVar(&opts.CosmosName, "cosmos-name", opts.CosmosName, "Name of the Cosmos DB.")
 	cmd.Flags().StringVar(&opts.KustoEndpoint, "kusto-endpoint", opts.KustoEndpoint, "Endpoint of the Kusto cluster.")
-	cmd.Flags().StringVar(&opts.AprSubscriptionID, "apr-subscription-id", opts.AprSubscriptionID, "Azure subscription ID hosting the Azure Monitor Workspaces that scope alert processing rules.")
-	cmd.Flags().StringVar(&opts.AprResourceGroup, "apr-resource-group", opts.AprResourceGroup, "Azure resource group in which to manage alert processing rules.")
-	cmd.Flags().StringVar(&opts.AprSvcAmwName, "apr-svc-amw-name", opts.AprSvcAmwName, "Name of the services Azure Monitor Workspace used as a scope for alert processing rules.")
-	cmd.Flags().StringVar(&opts.AprHcpAmwName, "apr-hcp-amw-name", opts.AprHcpAmwName, "Name of the HCP Azure Monitor Workspace used as a scope for alert processing rules.")
 	cmd.Flags().StringVar(&opts.FpaClientID, "fpa-client-id", opts.FpaClientID, "Client ID of the FPA application.")
 	cmd.Flags().StringVar(&opts.FpaCertBundlePath, "fpa-cert-bundle-path", opts.FpaCertBundlePath, "Path to the FPA certificate bundle.")
 	cmd.Flags().IntVar(&opts.AuditLogQueueSize, "audit-log-queue-size", opts.AuditLogQueueSize, "Log queue size for audit logging client.")
@@ -137,25 +122,6 @@ func (opts *RawOptions) BindOptions(cmd *cobra.Command) error {
 	cmd.Flags().DurationVar(&opts.MaxSessionTTL, "max-session-ttl", opts.MaxSessionTTL, "Maximum breakglass session TTL.")
 	cmd.Flags().StringSliceVar(&opts.AllowedBreakglassGroups, "allowed-breakglass-groups", opts.AllowedBreakglassGroups, "Allowed breakglass groups.")
 	return nil
-}
-
-// alertProcessingRuleAMWResourceIDs builds the fully-qualified Azure Monitor
-// Workspace resource IDs that scope alert processing rules from the subscription,
-// regional resource group, and workspace names. Each ID is round-tripped through
-// azcorearm so it is validated and emitted in canonical ARM form, keeping it
-// byte-for-byte comparable with the scopes clients supply on PUT.
-func alertProcessingRuleAMWResourceIDs(subscriptionID, resourceGroup string, workspaceNames ...string) ([]string, error) {
-	ids := make([]string, 0, len(workspaceNames))
-	for _, name := range workspaceNames {
-		raw := fmt.Sprintf("/subscriptions/%s/resourceGroups/%s/providers/Microsoft.Monitor/accounts/%s",
-			subscriptionID, resourceGroup, name)
-		parsed, err := azcorearm.ParseResourceID(raw)
-		if err != nil {
-			return nil, utils.TrackError(fmt.Errorf("failed to build AMW resource ID for workspace %q: %w", name, err))
-		}
-		ids = append(ids, parsed.String())
-	}
-	return ids, nil
 }
 
 func getEnvDuration(key string, defaultDuration time.Duration) time.Duration {
@@ -197,10 +163,6 @@ type completedOptions struct {
 	AllowedBreakglassGroups set.Set[string]
 	Registry                *prometheus.Registry
 	KubeApplierDBClients    kubeappliercosmosstorage.KubeApplierDBClients
-
-	AprClient         *armalertprocessingrules.Client
-	AprResourceGroup  string
-	AprAmwResourceIDs []string
 }
 
 type Options struct {
@@ -229,20 +191,6 @@ func (o *RawOptions) Validate() (*ValidatedOptions, error) {
 	}
 	if o.MaxSessionTTL < o.MinSessionTTL {
 		return nil, fmt.Errorf("max-session-ttl must be greater than min-session-ttl")
-	}
-	if o.AprSubscriptionID != "" {
-		if o.AprResourceGroup == "" {
-			return nil, fmt.Errorf("apr-resource-group is required when alert processing rules are configured")
-		}
-		if o.AprSvcAmwName == "" {
-			return nil, fmt.Errorf("apr-svc-amw-name is required when alert processing rules are configured")
-		}
-		if o.AprHcpAmwName == "" {
-			return nil, fmt.Errorf("apr-hcp-amw-name is required when alert processing rules are configured")
-		}
-		if _, err := alertProcessingRuleAMWResourceIDs(o.AprSubscriptionID, o.AprResourceGroup, o.AprSvcAmwName, o.AprHcpAmwName); err != nil {
-			return nil, err
-		}
 	}
 	serviceTreeID, err := uuid.Parse(o.AuditServiceTreeID)
 	if err != nil {
@@ -365,31 +313,6 @@ func (o *ValidatedOptions) Complete(ctx context.Context) (*Options, error) {
 	mcLister := kubeappliercosmosstorage.NewDBBackedManagementClusterLister(fleetDBClient)
 	kubeApplierDBClients := kubeappliercosmosstorage.NewKubeApplierDBClients(o.CosmosURL, o.CosmosName, storageOptions, func(string, int32) (*cosmosratelimit.TokenBucket, error) { return bucket, nil }, mcLister)
 
-	// Create the alert processing rules client when the feature is configured.
-	var alertProcessingRulesClient *armalertprocessingrules.Client
-	var aprAmwResourceIDs []string
-	if o.AprSubscriptionID != "" {
-		aprAmwResourceIDs, err = alertProcessingRuleAMWResourceIDs(o.AprSubscriptionID, o.AprResourceGroup, o.AprSvcAmwName, o.AprHcpAmwName)
-		if err != nil {
-			return nil, err
-		}
-		azureCredential, err := azidentity.NewDefaultAzureCredential(&azidentity.DefaultAzureCredentialOptions{
-			ClientOptions:                clientOpts,
-			RequireAzureTokenCredentials: true,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("failed to create Azure credential: %w", err)
-		}
-		alertProcessingRulesClient, err = armalertprocessingrules.NewClient(
-			o.AprSubscriptionID,
-			azureCredential,
-			&azcorearm.ClientOptions{ClientOptions: clientOpts},
-		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create the alert processing rules client: %w", err)
-		}
-	}
-
 	return &Options{
 		completedOptions: &completedOptions{
 			Port:                    o.Port,
@@ -409,9 +332,6 @@ func (o *ValidatedOptions) Complete(ctx context.Context) (*Options, error) {
 			AllowedBreakglassGroups: set.New[string](o.AllowedBreakglassGroups...),
 			Registry:                registry,
 			KubeApplierDBClients:    kubeApplierDBClients,
-			AprClient:               alertProcessingRulesClient,
-			AprResourceGroup:        o.AprResourceGroup,
-			AprAmwResourceIDs:       aprAmwResourceIDs,
 		},
 	}, nil
 }
@@ -470,9 +390,6 @@ func (opts *Options) Run(ctx context.Context) error {
 		opts.Registry,
 		opts.Registry,
 		opts.KubeApplierDBClients,
-		opts.AprClient,
-		opts.AprResourceGroup,
-		opts.AprAmwResourceIDs,
 	)
 
 	runErrCh := make(chan error, 1)

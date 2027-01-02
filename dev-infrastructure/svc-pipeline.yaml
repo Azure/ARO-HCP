@@ -85,13 +85,33 @@ resourceGroups:
     dependsOn:
     - resourceGroup: service
       step: cluster
-  - name: adminapi-apr-assignment
+  - name: fleet-alertsuppression-permissions
     action: ARM
-    template: templates/adminapi-alert-processing-rule-assignment.bicep
-    parameters: configurations/adminapi-alert-processing-rule-assignment.tmpl.bicepparam
+    template: templates/fleet-alertsuppression-permissions.bicep
+    parameters: configurations/fleet-alertsuppression-permissions.tmpl.bicepparam
     deploymentLevel: ResourceGroup
+    dependsOn:
+    - resourceGroup: service
+      step: cluster
+  # Temporary migration (ARO-30656): remove after rollout.
+  - name: adminapi-monitoring-cleanup
+    action: Shell
+    command: ./adminapi-monitoring-contributor-cleanup.sh
+    workingDir: ./scripts
+    shellIdentity:
+      input:
+        resourceGroup: global
+        step: output
+        name: globalMSIId
     variables:
-    - name: adminApiPrincipalId
+    - name: SUBSCRIPTION_ID
+      input:
+        resourceGroup: service
+        step: subscription-output
+        name: subscriptionId
+    - name: RESOURCE_GROUP
+      configRef: regionRG
+    - name: ADMIN_API_PRINCIPAL_ID
       input:
         resourceGroup: service
         step: cluster-output
@@ -99,6 +119,20 @@ resourceGroups:
     dependsOn:
     - resourceGroup: service
       step: cluster-output
+    - resourceGroup: service
+      step: subscription-output
+- name: apr
+  resourceGroup: '{{ .aprRG }}'
+  subscription: '{{ .svc.subscription.key }}'
+  steps:
+  - name: fleet-apr-permissions
+    action: ARM
+    template: templates/fleet-apr-permissions.bicep
+    parameters: configurations/fleet-apr-permissions.tmpl.bicepparam
+    deploymentLevel: ResourceGroup
+    dependsOn:
+    - resourceGroup: service
+      step: cluster
 - name: auditLogs
   resourceGroup: '{{ .auditLogsEventHub.rg }}'
   subscription: '{{ .svc.subscription.key }}'
