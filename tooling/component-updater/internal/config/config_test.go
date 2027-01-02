@@ -15,6 +15,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,7 +42,7 @@ func TestLoadValidationErrors(t *testing.T) {
 		{"unsupported provider", "azure-istio", "azure-grafana", "unsupported provider"},
 		{"missing locations", "    locations: [westus3]\n", "", "at least one location"},
 		{"duplicate locations", "[westus3]", "[westus3, westus3]", "empty or duplicate location"},
-		{"missing targets", "    targets:\n    - jsonPath: defaults.svc.istio.versions\n      filePath: ../../config/config.yaml\n", "", "exactly one target"},
+		{"missing targets", "    targets:\n    - jsonPath: defaults.svc.istio.versions\n      filePath: ../../config/config.yaml\n", "", "at least one target"},
 		{"missing AKS path", "    constraintVersionPath: defaults.svc.aks.kubernetesVersion\n", "", "constraintVersionPath is required"},
 		{"unknown field", "components:", "unknown: true\ncomponents:", "field unknown not found"},
 		{"invalid pause flag", "    provider:", "    paused: invalid\n    provider:", "cannot unmarshal"},
@@ -108,8 +109,8 @@ func TestLoadShippedConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Components) != 1 || len(cfg.Components["istio-mesh-revision"].Targets) != 1 {
-		t.Fatalf("expected an Istio-only configuration: %+v", cfg)
+	if len(cfg.Components) != 1 || len(cfg.Components["istio-mesh-revision"].Targets) != 2 {
+		t.Fatalf("expected an Istio-only configuration with both targets: %+v", cfg)
 	}
 	component := cfg.Components["istio-mesh-revision"]
 	if !slices.Equal(component.Locations, []string{"all"}) || component.Targets[0].JsonPath != "defaults.svc.istio.versions" {
@@ -128,5 +129,98 @@ func TestLoadShippedConfiguration(t *testing.T) {
 	cfg, err = Load(path)
 	if err != nil || !cfg.Components["istio-mesh-revision"].Paused {
 		t.Fatalf("pause flag must be loaded from configuration: %+v, %v", cfg, err)
+	}
+}
+
+// TestLoadRejectsSharedTargets covers the cross-component guard: one field
+// belongs to one bumper, so two components may not claim the same target.
+func TestLoadRejectsSharedTargets(t *testing.T) {
+	const istio = `    provider: azure-istio
+    locations: [westus3]
+    constraintVersionPath: defaults.svc.aks.kubernetesVersion
+    targets:
+    - jsonPath: defaults.svc.istio.versions
+      filePath: ../../config/config.yaml
+`
+	for _, tt := range []struct {
+		name, other, wantError string
+	}{
+		{
+			name: "shared target",
+			other: `    provider: azure-istio
+    locations: [uksouth]
+    constraintVersionPath: defaults.svc.aks.kubernetesVersion
+    targets:
+    - jsonPath: defaults.svc.istio.versions
+      filePath: ../../config/config.yaml
+`,
+			wantError: `components "istio" and "other" share the target defaults.svc.istio.versions in ../../config/config.yaml`,
+		},
+		{
+			name: "shared target spelled differently",
+			other: `    provider: azure-istio
+    locations: [uksouth]
+    constraintVersionPath: defaults.svc.aks.kubernetesVersion
+    targets:
+    - jsonPath: defaults.svc.istio.versions
+      filePath: ../../config/./config.yaml
+`,
+			wantError: `components "istio" and "other" share the target defaults.svc.istio.versions`,
+		},
+		{
+			name: "target listed twice in one component",
+			other: `    provider: azure-istio
+    locations: [uksouth]
+    constraintVersionPath: defaults.svc.aks.kubernetesVersion
+    targets:
+    - jsonPath: clouds.dev.defaults.svc.istio.versions
+      filePath: ../../config/config-dev-ci.yaml
+    - jsonPath: clouds.dev.defaults.svc.istio.versions
+      filePath: ../../config/config-dev-ci.yaml
+`,
+			wantError: `component "other" lists the target clouds.dev.defaults.svc.istio.versions in ../../config/config-dev-ci.yaml twice`,
+		},
+		{
+			name: "distinct targets",
+			other: `    provider: azure-istio
+    locations: [uksouth]
+    constraintVersionPath: defaults.svc.aks.kubernetesVersion
+    targets:
+    - jsonPath: clouds.dev.defaults.svc.istio.versions
+      filePath: ../../config/config-dev-ci.yaml
+`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			content := "components:\n  istio:\n" + istio + "  other:\n" + tt.other
+			if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Load(path)
+			if tt.wantError == "" {
+				if err != nil {
+					t.Fatalf("Load() error = %v, want distinct targets accepted", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
+				t.Fatalf("expected validation error %q, got %v", tt.wantError, err)
+			}
+		})
+	}
+}
+
+// TestLoadRejectsNamesDifferingOnlyByCase pins that one --component cannot
+// select two components, since selection ignores case.
+func TestLoadRejectsNamesDifferingOnlyByCase(t *testing.T) {
+	component := "    provider: azure-istio\n    locations: [westus3]\n    constraintVersionPath: defaults.svc.aks.kubernetesVersion\n    targets:\n    - jsonPath: %s\n      filePath: ../../config/config.yaml\n"
+	content := "components:\n  istio:\n" + fmt.Sprintf(component, "a.versions") + "  Istio:\n" + fmt.Sprintf(component, "b.versions")
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "differ only by case") {
+		t.Fatalf("Load() error = %v, want the case collision refused", err)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -34,7 +35,10 @@ type ComponentConfig struct {
 	Provider  string   `yaml:"provider"`
 	Paused    bool     `yaml:"paused"`
 	Locations []string `yaml:"locations"`
-	Targets   []Target `yaml:"targets"`
+	// Targets lists the files and JSON paths one bump reads and writes. Every
+	// target must hold the same current value; the first target is primary:
+	// ConstraintVersionPath resolves against its file.
+	Targets []Target `yaml:"targets"`
 	// ConstraintVersionPath points at a second configured value in the target
 	// file that constrains candidate selection. Its meaning is
 	// provider-specific (for azure-istio: the configured AKS version); the
@@ -75,9 +79,46 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("at least one component is required")
 	}
 
-	for name, comp := range cfg.Components {
-		if err := validateComponent(name, comp); err != nil {
+	// Names are visited in order so the reported error is deterministic.
+	names := make([]string, 0, len(cfg.Components))
+	for name := range cfg.Components {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	// Selection matches names case-insensitively, so two names that differ
+	// only by case would both be selected by one --component.
+	folded := map[string]string{}
+	for _, name := range names {
+		if other, exists := folded[strings.ToLower(name)]; exists {
+			return nil, fmt.Errorf("components %q and %q differ only by case", other, name)
+		}
+		folded[strings.ToLower(name)] = name
+		if err := validateComponent(name, cfg.Components[name]); err != nil {
 			return nil, err
+		}
+	}
+
+	// Two bumpers must never fight over one field, and one component must not
+	// list a field twice. Targets are keyed by canonical path, so two
+	// spellings of one file are the same target.
+	type field struct{ file, jsonPath string }
+	claimed := map[field]string{}
+	for _, name := range names {
+		for _, target := range cfg.Components[name].Targets {
+			file := target.FilePath
+			if !filepath.IsAbs(file) {
+				file = filepath.Join(filepath.Dir(path), file)
+			}
+			key := field{file: CanonicalPath(file), jsonPath: target.JsonPath}
+			owner, exists := claimed[key]
+			switch {
+			case !exists:
+				claimed[key] = name
+			case owner == name:
+				return nil, fmt.Errorf("component %q lists the target %s in %s twice", name, target.JsonPath, target.FilePath)
+			default:
+				return nil, fmt.Errorf("components %q and %q share the target %s in %s; one field belongs to one bumper", owner, name, target.JsonPath, target.FilePath)
+			}
 		}
 	}
 
@@ -85,8 +126,8 @@ func Load(path string) (*Config, error) {
 }
 
 func validateComponent(name string, comp ComponentConfig) error {
-	if len(comp.Targets) != 1 {
-		return fmt.Errorf("component %q: exactly one target is supported", name)
+	if len(comp.Targets) < 1 {
+		return fmt.Errorf("component %q: at least one target is required", name)
 	}
 	for i, t := range comp.Targets {
 		if t.JsonPath == "" {
@@ -175,37 +216,54 @@ func findNode(node *yaml.Node, parts []string) *yaml.Node {
 	return nil
 }
 
+// WriteVersion edits one target in place.
 func WriteVersion(filePath, jsonPath, expected, newValue string) error {
+	updated, err := PrepareVersion(filePath, jsonPath, expected, newValue)
+	if err != nil {
+		return err
+	}
+	return WriteFile(filePath, updated)
+}
+
+// PrepareVersion returns the target file's content with the version edited,
+// without writing it, so a multi-target bump validates every edit first.
+func PrepareVersion(filePath, jsonPath, expected, newValue string) ([]byte, error) {
 	data, err := os.ReadFile(filePath)
 	if err != nil {
-		return fmt.Errorf("reading %s: %w", filePath, err)
+		return nil, fmt.Errorf("reading %s: %w", filePath, err)
 	}
+	return EditVersion(data, filePath, jsonPath, expected, newValue)
+}
+
+// EditVersion edits the version in data, the content of filePath, so several
+// targets in one file can compose their edits before a single write.
+func EditVersion(data []byte, filePath, jsonPath, expected, newValue string) ([]byte, error) {
 
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {
-		return fmt.Errorf("parsing %s: %w", filePath, err)
+		return nil, fmt.Errorf("parsing %s: %w", filePath, err)
 	}
 
 	node := findNode(&root, strings.Split(jsonPath, "."))
 	if node == nil {
-		return fmt.Errorf("path %q not found in %s", jsonPath, filePath)
+		return nil, fmt.Errorf("path %q not found in %s", jsonPath, filePath)
 	}
 	if node.Kind != yaml.ScalarNode || node.Tag != "!!str" || node.Value != expected {
-		return fmt.Errorf("path %q changed since discovery or is not a string scalar", jsonPath)
+		return nil, fmt.Errorf("path %q changed since discovery or is not a string scalar", jsonPath)
 	}
 	if node.Value == newValue {
-		return nil
+		return data, nil
 	}
 	lines := strings.Split(string(data), "\n")
 	lineIdx := node.Line - 1
 	if lineIdx < 0 || lineIdx >= len(lines) {
-		return fmt.Errorf("line %d out of range in %s", node.Line, filePath)
+		return nil, fmt.Errorf("line %d out of range in %s", node.Line, filePath)
 	}
 
 	line := []rune(lines[lineIdx])
 	start := node.Column - 1
 	if start < 0 || start >= len(line) {
-		return fmt.Errorf("invalid scalar position for %q", jsonPath)
+		return nil, fmt.Errorf("invalid scalar position for %q", jsonPath)
 	}
 	oldToken, newToken := node.Value, newValue
 	switch node.Style {
@@ -216,21 +274,26 @@ func WriteVersion(filePath, jsonPath, expected, newValue string) error {
 		newToken = "'" + strings.ReplaceAll(newValue, "'", "''") + "'"
 	case 0:
 	default:
-		return fmt.Errorf("unsupported scalar style for %q", jsonPath)
+		return nil, fmt.Errorf("unsupported scalar style for %q", jsonPath)
 	}
 	if !strings.HasPrefix(string(line[start:]), oldToken) {
-		return fmt.Errorf("unsupported scalar encoding for %q", jsonPath)
+		return nil, fmt.Errorf("unsupported scalar encoding for %q", jsonPath)
 	}
 	lines[lineIdx] = string(line[:start]) + newToken + string(line[start+len([]rune(oldToken)):])
 	updated := []byte(strings.Join(lines, "\n"))
 	var verified yaml.Node
 	if err := yaml.Unmarshal(updated, &verified); err != nil {
-		return fmt.Errorf("validating edited YAML: %w", err)
+		return nil, fmt.Errorf("validating edited YAML: %w", err)
 	}
 	value := findNode(&verified, strings.Split(jsonPath, "."))
 	if value == nil || value.Tag != "!!str" || value.Value != newValue {
-		return fmt.Errorf("edited YAML does not contain expected version at %q", jsonPath)
+		return nil, fmt.Errorf("edited YAML does not contain expected version at %q", jsonPath)
 	}
+	return updated, nil
+}
+
+// WriteFile atomically replaces filePath with data, keeping its mode.
+func WriteFile(filePath string, updated []byte) error {
 	info, err := os.Stat(filePath)
 	if err != nil {
 		return err
@@ -258,4 +321,21 @@ func WriteVersion(filePath, jsonPath, expected, newValue string) error {
 		return fmt.Errorf("replacing %s: %w", filePath, err)
 	}
 	return nil
+}
+
+// CanonicalPath returns path absolute, cleaned and with symlinks resolved, so
+// two spellings of one file compare equal. A file that does not exist yet is
+// resolved through its directory.
+func CanonicalPath(path string) string {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		absolute = filepath.Clean(path)
+	}
+	if resolved, err := filepath.EvalSymlinks(absolute); err == nil {
+		return resolved
+	}
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(absolute)); err == nil {
+		return filepath.Join(dir, filepath.Base(absolute))
+	}
+	return absolute
 }

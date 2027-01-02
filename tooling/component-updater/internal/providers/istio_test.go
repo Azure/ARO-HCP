@@ -80,25 +80,26 @@ func TestIstioDiscovery(t *testing.T) {
 	tests := []struct {
 		name, body, current, kubernetes, want string
 		wantError                             bool
+		wantBlocked                           bool
 	}{
-		{"eligible", profile(`["asm-1-30"]`, `["1.35"]`), "asm-1-29", "1.35", "asm-1-30", false},
-		{"patch version", profile(`["asm-1-30"]`, `["1.35"]`), "asm-1-29", "1.35.2", "asm-1-30", false},
-		{"incompatible", profile(`["asm-1-30"]`, `["1.36"]`), "asm-1-29", "1.35", "", false},
-		{"official only", profileWithCompatibility(`["asm-1-30"]`, `[{"name":"KubernetesOfficial","versions":["1.35"]}]`), "asm-1-29", "1.35", "asm-1-30", false},
-		{"LTS only", profileWithCompatibility(`["asm-1-30"]`, `[{"name":"AKSLongTermSupport","versions":["1.35"]}]`), "asm-1-29", "1.35", "", false},
-		{"LTS cannot override official incompatibility", profileWithCompatibility(`["asm-1-30"]`, `[{"name":"KubernetesOfficial","versions":["1.36"]},{"name":"AKSLongTermSupport","versions":["1.35"]}]`), "asm-1-29", "1.35", "", false},
-		{"unknown category", profileWithCompatibility(`["asm-1-30"]`, `[{"name":"kubernetes","versions":["1.35"]}]`), "asm-1-29", "1.35", "", false},
-		{"missing compatibility", profileWithCompatibility(`["asm-1-30"]`, `[]`), "asm-1-29", "1.35", "", false},
-		{"unadvertised upgrade", profile(`[]`, `["1.35"]`), "asm-1-29", "1.35", "", false},
-		{"no next version", profile(`["asm-1-30"]`, `["1.35"]`), "asm-1-30", "1.35", "", false},
-		{"invalid revision", profile(`[]`, `[]`), "not-a-revision", "1.35", "", true},
-		{"invalid Kubernetes", profile(`[]`, `[]`), "asm-1-29", "invalid", "", true},
-		{"current unavailable", profile(`["asm-1-30"]`, `["1.35"]`), "asm-1-28", "1.35", "", true},
-		{"current incompatible", profile(`["asm-1-30"]`, `["1.36"]`), "asm-1-29", "1.36", "", true},
+		{"eligible", profile(`["asm-1-30"]`, `["1.35"]`), "asm-1-29", "1.35", "asm-1-30", false, false},
+		{"patch version", profile(`["asm-1-30"]`, `["1.35"]`), "asm-1-29", "1.35.2", "asm-1-30", false, false},
+		{"incompatible", profile(`["asm-1-30"]`, `["1.36"]`), "asm-1-29", "1.35", "", false, true},
+		{"official only", profileWithCompatibility(`["asm-1-30"]`, `[{"name":"KubernetesOfficial","versions":["1.35"]}]`), "asm-1-29", "1.35", "asm-1-30", false, false},
+		{"LTS only", profileWithCompatibility(`["asm-1-30"]`, `[{"name":"AKSLongTermSupport","versions":["1.35"]}]`), "asm-1-29", "1.35", "", false, true},
+		{"LTS cannot override official incompatibility", profileWithCompatibility(`["asm-1-30"]`, `[{"name":"KubernetesOfficial","versions":["1.36"]},{"name":"AKSLongTermSupport","versions":["1.35"]}]`), "asm-1-29", "1.35", "", false, true},
+		{"unknown category", profileWithCompatibility(`["asm-1-30"]`, `[{"name":"kubernetes","versions":["1.35"]}]`), "asm-1-29", "1.35", "", false, true},
+		{"missing compatibility", profileWithCompatibility(`["asm-1-30"]`, `[]`), "asm-1-29", "1.35", "", false, true},
+		{"unadvertised upgrade", profile(`[]`, `["1.35"]`), "asm-1-29", "1.35", "", false, true},
+		{"no next version", profile(`["asm-1-30"]`, `["1.35"]`), "asm-1-30", "1.35", "", false, false},
+		{"invalid revision", profile(`[]`, `[]`), "not-a-revision", "1.35", "", true, false},
+		{"invalid Kubernetes", profile(`[]`, `[]`), "asm-1-29", "invalid", "", true, false},
+		{"current unavailable", profile(`["asm-1-30"]`, `["1.35"]`), "asm-1-28", "1.35", "", true, false},
+		{"current incompatible", profile(`["asm-1-30"]`, `["1.36"]`), "asm-1-29", "1.36", "", true, false},
 		{"advertised two-minor jump", `{"value":[{"name":"istio","properties":{"meshRevisions":[
 			{"revision":"asm-1-29","upgrades":["asm-1-31"],"compatibleWith":[{"name":"KubernetesOfficial","versions":["1.35"]}]},
 			{"revision":"asm-1-31","compatibleWith":[{"name":"KubernetesOfficial","versions":["1.35"]}]}
-		]}}]}`, "asm-1-29", "1.35", "asm-1-31", false},
+		]}}]}`, "asm-1-29", "1.35", "asm-1-31", false, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -108,6 +109,9 @@ func TestIstioDiscovery(t *testing.T) {
 			result, err := p.Check(context.Background(), CheckRequest{Current: tt.current, Locations: []string{"uksouth"}, ConstraintVersions: []string{tt.kubernetes}})
 			if (err != nil) != tt.wantError || result.Next != tt.want {
 				t.Fatalf("got %+v, %v; want next %q, error %v", result, err, tt.want, tt.wantError)
+			}
+			if err == nil && result.Blocked != tt.wantBlocked {
+				t.Fatalf("got blocked %v, want %v: %+v", result.Blocked, tt.wantBlocked, result)
 			}
 			if err == nil && (result.Detail == "" || result.Compatibility != "AKS "+tt.kubernetes) {
 				t.Fatalf("missing provider-specific compatibility context: %+v", result)
@@ -149,14 +153,15 @@ func TestDiscoveredCandidatesStayWithinTwoMinors(t *testing.T) {
 	}
 	for _, tt := range []struct {
 		name, westus3, uksouth, candidate, next string
+		wantBlocked                             bool
 	}{
-		{"prefer n+1", catalog(`["asm-1-31","asm-1-32"]`, "asm-1-31", "asm-1-32"), "", "asm-1-31", "asm-1-31"},
-		{"n+2 when n+1 is regionally blocked", catalog(`["asm-1-31","asm-1-32"]`, "asm-1-31", "asm-1-32"), catalog(`["asm-1-32"]`, "asm-1-32"), "asm-1-32", "asm-1-32"},
-		{"skipped n+1", catalog(`["asm-1-32"]`, "asm-1-32"), "", "asm-1-32", "asm-1-32"},
-		{"n+2 requires every upgrade path", catalog(`["asm-1-32"]`, "asm-1-32"), catalog(`[]`, "asm-1-32"), "asm-1-32", ""},
-		{"n+3 excluded even when advertised", catalog(`["asm-1-33"]`, "asm-1-33"), "", "", ""},
-		{"major change excluded", catalog(`["asm-2-0"]`, "asm-2-0"), "", "", ""},
-		{"announced target awaits catalog availability", catalog(`["asm-1-31"]`), "", "asm-1-31", ""},
+		{"prefer n+1", catalog(`["asm-1-31","asm-1-32"]`, "asm-1-31", "asm-1-32"), "", "asm-1-31", "asm-1-31", false},
+		{"n+2 when n+1 is regionally blocked", catalog(`["asm-1-31","asm-1-32"]`, "asm-1-31", "asm-1-32"), catalog(`["asm-1-32"]`, "asm-1-32"), "asm-1-32", "asm-1-32", false},
+		{"skipped n+1", catalog(`["asm-1-32"]`, "asm-1-32"), "", "asm-1-32", "asm-1-32", false},
+		{"n+2 requires every upgrade path", catalog(`["asm-1-32"]`, "asm-1-32"), catalog(`[]`, "asm-1-32"), "asm-1-32", "", true},
+		{"n+3 excluded even when advertised", catalog(`["asm-1-33"]`, "asm-1-33"), "", "", "", false},
+		{"major change excluded", catalog(`["asm-2-0"]`, "asm-2-0"), "", "", "", false},
+		{"announced target awaits catalog availability", catalog(`["asm-1-31"]`), "", "asm-1-31", "", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			p := testProvider(t, func(request *http.Request) (*http.Response, error) {
@@ -169,6 +174,9 @@ func TestDiscoveredCandidatesStayWithinTwoMinors(t *testing.T) {
 			result, err := p.Check(context.Background(), CheckRequest{Current: "asm-1-30", Locations: []string{"westus3", "uksouth"}, ConstraintVersions: []string{"1.35"}})
 			if err != nil || result.Candidate != tt.candidate || result.Next != tt.next {
 				t.Fatalf("unexpected discovered selection: %+v, %v; want candidate %q, next %q", result, err, tt.candidate, tt.next)
+			}
+			if result.Blocked != tt.wantBlocked {
+				t.Fatalf("got blocked %v, want %v: %+v", result.Blocked, tt.wantBlocked, result)
 			}
 			for _, region := range result.Regions {
 				if result.Next != "" && region.Candidate != "READY" {
@@ -202,11 +210,14 @@ func TestDiscoveredRegionsMustAgree(t *testing.T) {
 	if err != nil || result.Next != "" || strings.Join(result.Available, ",") != "asm-1-30" {
 		t.Fatalf("EUAP-only revision should not be proposed: %+v, %v", result, err)
 	}
+	if result.Blocked {
+		t.Fatalf("EUAP-only availability is rollout lag, not a blocked discovery: %+v", result)
+	}
 	if len(result.Regions) != 3 {
 		t.Fatalf("expected every discovered region in the report: %+v", result)
 	}
-	if result.Detail != "update deferred: asm-1-31 is not ready in every region" {
-		t.Fatalf("expected a concise summary without repeated regional details: %q", result.Detail)
+	if result.Detail != "update deferred: asm-1-31 not yet available in every region" {
+		t.Fatalf("expected the rollout-lag defer detail: %q", result.Detail)
 	}
 	for _, region := range result.Regions {
 		want := "BLOCKED"

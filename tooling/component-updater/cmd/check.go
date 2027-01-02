@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -32,6 +31,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 
 	"github.com/Azure/ARO-HCP/tooling/component-updater/internal/config"
+	"github.com/Azure/ARO-HCP/tooling/component-updater/internal/makeexec"
 	"github.com/Azure/ARO-HCP/tooling/component-updater/internal/output"
 	"github.com/Azure/ARO-HCP/tooling/component-updater/internal/providers"
 	"github.com/Azure/ARO-HCP/tooling/component-updater/internal/updater"
@@ -116,11 +116,11 @@ func newCommand(action string, run runFunc) *cobra.Command {
 			// materialization status at all.
 			if action == "update" && (runErr == nil || hasSuccessfulUpdate(results)) {
 				if err := materializeUpdates(cmd.Context(), cfg, configDir, results, func(ctx context.Context, directory string) error {
-					executable, err := lookPathMake()
+					executable, err := makeexec.LookPath()
 					if err != nil {
 						return err
 					}
-					process := exec.CommandContext(ctx, executable, "materialize")
+					process := makeexec.Command(ctx, executable, "materialize")
 					process.Dir = directory
 					// Keep make quiet on success so Slack/CI digests stay readable; dump
 					// combined output only when materialize fails.
@@ -157,16 +157,4 @@ func hasSuccessfulUpdate(results []updater.ComponentResult) bool {
 		}
 	}
 	return false
-}
-
-// Prefer GNU Make (gmake on macOS Homebrew) when both are present.
-func lookPathMake() (string, error) {
-	if path, err := exec.LookPath("gmake"); err == nil {
-		return path, nil
-	}
-	path, err := exec.LookPath("make")
-	if err != nil {
-		return "", fmt.Errorf("make or gmake is required: %w", err)
-	}
-	return path, nil
 }

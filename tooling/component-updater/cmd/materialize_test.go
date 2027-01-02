@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -78,5 +79,29 @@ func TestMaterializeUpdates(t *testing.T) {
 				t.Fatalf("failed materialization must include make output: %v", err)
 			}
 		})
+	}
+}
+
+// TestMaterializeUpdatesCoversEveryTargetDirectory pins that a component whose
+// targets span directories materializes each directory once.
+func TestMaterializeUpdatesCoversEveryTargetDirectory(t *testing.T) {
+	cfg := &config.Config{Components: map[string]config.ComponentConfig{
+		"istio": {Targets: []config.Target{
+			{FilePath: filepath.Join("config", "config.yaml")},
+			{FilePath: filepath.Join("config", "config-dev-ci.yaml")},
+			{FilePath: filepath.Join("other", "values.yaml")},
+		}},
+	}}
+	var directories []string
+	err := materializeUpdates(context.Background(), cfg, "root", []updater.ComponentResult{{Name: "istio", Updated: true}}, func(_ context.Context, directory string) error {
+		directories = append(directories, directory)
+		return nil
+	}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("materializeUpdates() error = %v", err)
+	}
+	want := []string{filepath.Join("root", "config"), filepath.Join("root", "other")}
+	if !slices.Equal(directories, want) {
+		t.Fatalf("materialized %v, want %v", directories, want)
 	}
 }

@@ -112,6 +112,8 @@ func (p *IstioProvider) Check(ctx context.Context, req CheckRequest) (Result, er
 	}
 	var common map[string]bool
 	blocked := false
+	deferred := false
+	firstBlocker := ""
 	var failures []error
 	type catalog struct {
 		revisions map[string]*armcontainerservice.MeshRevision
@@ -216,6 +218,13 @@ func (p *IstioProvider) Check(ctx context.Context, req CheckRequest) (Result, er
 		if reason := istioUpgradeBlocker(revisions, req.Current, next, kubeVersions); reason != "" {
 			region.Candidate, region.Detail = "BLOCKED", reason
 			blocked = true
+			if reason == rolloutLagReason {
+				// The candidate is announced but not yet in this region's
+				// catalog: rollout lag no human can resolve.
+				deferred = true
+			} else if firstBlocker == "" {
+				firstBlocker = location + ": " + reason
+			}
 		}
 		result.Regions = append(result.Regions, region)
 	}
@@ -231,16 +240,31 @@ func (p *IstioProvider) Check(ctx context.Context, req CheckRequest) (Result, er
 		return result, errors.Join(failures...)
 	}
 	if blocked {
-		result.Detail = fmt.Sprintf("update deferred: %s is not ready in every region", next)
 		if next == "" {
+			// Every region refused for lack of a candidate: a healthy no-op,
+			// not a deferred update a human must unblock.
 			result.Detail = "no newer revision discovered within n+2 of the configured version"
+			return result, nil
 		}
+		if deferred && firstBlocker == "" {
+			// Only rollout lag refused the candidate: quiet until every
+			// regional catalog carries it.
+			result.Detail = fmt.Sprintf("update deferred: %s not yet available in every region", next)
+			return result, nil
+		}
+		result.Blocked = true
+		result.Detail = fmt.Sprintf("update deferred: %s is not ready in every region (%s)", next, firstBlocker)
 		return result, nil
 	}
 	result.Next = next
 	result.Detail = "advertised upgrade and Kubernetes compatibility confirmed in all discovery regions"
 	return result, nil
 }
+
+// rolloutLagReason is the one blocker no human can resolve: the candidate is
+// announced but not yet in a region's catalog. It defers quietly instead of
+// blocking.
+const rolloutLagReason = "next revision unavailable"
 
 func istioUpgradeBlocker(revisions map[string]*armcontainerservice.MeshRevision, current, candidate string, kubeVersions []string) string {
 	source := revisions[current]
@@ -250,7 +274,7 @@ func istioUpgradeBlocker(revisions map[string]*armcontainerservice.MeshRevision,
 	case candidate == "":
 		return "no newer revision discovered within n+2"
 	case revisions[candidate] == nil:
-		return "next revision unavailable"
+		return rolloutLagReason
 	case !contains(source.Upgrades, candidate):
 		return "upgrade path not advertised"
 	case !supportsAllKubernetes(revisions[candidate], kubeVersions):

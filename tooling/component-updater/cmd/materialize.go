@@ -34,20 +34,23 @@ func materializeUpdates(ctx context.Context, cfg *config.Config, configDir strin
 		if !result.Updated || result.Error != nil {
 			continue
 		}
-		file := cfg.Components[result.Name].Targets[0].FilePath
-		if !filepath.IsAbs(file) {
-			file = filepath.Join(configDir, file)
-		}
-		directory := filepath.Dir(file)
-		if seen[directory] {
-			continue
-		}
-		seen[directory] = true
-		if err := run(ctx, directory); err != nil {
-			return fmt.Errorf("source configuration was updated, but materialization failed; rerun make -C %q materialize: %w", directory, err)
-		}
-		if _, err := fmt.Fprintln(output, "Materialization completed."); err != nil {
-			return err
+		for _, target := range cfg.Components[result.Name].Targets {
+			file := target.FilePath
+			if !filepath.IsAbs(file) {
+				file = filepath.Join(configDir, file)
+			}
+			directory := filepath.Dir(file)
+			key := filepath.Dir(config.CanonicalPath(file))
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if err := run(ctx, directory); err != nil {
+				return fmt.Errorf("source configuration was updated, but materialization failed; rerun make -C %q materialize: %w", directory, err)
+			}
+			if _, err := fmt.Fprintln(output, "Materialization completed."); err != nil {
+				return err
+			}
 		}
 	}
 	if len(seen) == 0 {
