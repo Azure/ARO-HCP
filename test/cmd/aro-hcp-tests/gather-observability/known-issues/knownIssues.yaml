@@ -19,18 +19,19 @@ knownIssues:
 - name: "KubePodNotReady"
   labels:
     namespace: "ocm-.*"
-    pod: "(packageserver|olm-operator|catalog-operator)-.*"
-  reason: "OLM pods in hosted control plane namespaces are simply uninteresting to us."
+  maxDuration: "15m"
+  reason: "Control-plane operand pods in hosted control plane namespaces are transiently not-ready during HCP bootstrap: availability-prober init containers gate on the guest kube-apiserver, the capi-provider mounts a secret the KAS component applies late (fixed upstream in https://github.com/openshift/hypershift/pull/10205), and image pulls race high-concurrency provisioning. Measured CI firing durations cluster at 6-19 minutes and self-resolve (ARO-30374 analysis, Oct-Nov 2026). Only firings that self-resolve within 15 minutes are suppressed; still-firing, sustained, or long-tail (35m+) bootstrap failures remain failures. This consolidates the previous per-pod entries (OLM packageserver/olm-operator/catalog-operator, HCCO, capi-provider — three entries covering five pods) and newly extends duration-bounded suppression to the remaining bootstrap-phase operands (etcd, CNO, openshift-apiserver, ignition, router), so new operand pods do not need individual enumeration."
 - name: "KubePodNotReady"
   labels:
-    namespace: "ocm-.*"
-    pod: "hosted-cluster-config-operator-.*"
-  reason: "HCCO pods are transiently not-ready during cluster provisioning because the init container (availability-prober) blocks until the guest cluster kube-apiserver and 18+ CRDs are bootstrapped, which routinely exceeds the 5-minute KubePodNotReady threshold."
+    cluster: ".*-svc"
+    namespace: "(kube-system|aks-istio-system)"
+  maxDuration: "15m"
+  reason: "AKS-managed addon pods on service clusters are transiently not-ready for 5-15 minutes during Azure planned host maintenance (VMEventScheduled scheduled restarts followed by AKS node auto-repair reboots) and kubelet ephemeral-storage DiskPressure eviction waves on fresh 3-node system pools; the pods reschedule and self-resolve once the node recovers (ARO-31422 RCA, Dec 2026: Dec 17 maintenance reboot storm, Dec 15/16 DiskPressure storms lasting 5-7 minutes per node). kube-system and aks-istio-system on service clusters contain only AKS-managed addons (ama-metrics-node, aks-secrets-store-csi-driver, cilium, eraser, istio-cni, hubble-relay, konnectivity-agent, metrics-server, csi-azuredisk/azurefile-node, retina-agent, azure-cns), so the entry does not need per-pod enumeration. Only firings that self-resolve within 15 minutes are suppressed; still-firing, sustained, or longer failures remain failures. Note a run that ends while the maintenance recovery is still in progress (firings not yet resolved) still fails."
 - name: "KubePodNotReady"
   labels:
-    namespace: "ocm-.*"
-    pod: "capi-provider-.*"
-  reason: "capi-provider pods are transiently not-ready during HCP provisioning due to a deliberate bootstrap dependency cycle: the pod mounts the service-network-admin-kubeconfig secret (created by the KAS component), but capi-provider is intentionally excluded from the KAS dependency gate in HyperShift (componentsExcludedFromKubeAPIServerDependency) because node provisioning cannot wait for KAS to fully roll out. The pod sits in ContainerCreating with FailedMount errors until KAS reconciles and creates the secret, then the availability-prober init container gates on KAS /livez before starting the main container. This is by design and consistently exceeds the 5-minute KubePodNotReady threshold during provisioning (~56 alerts/day across 32 pods)."
+    namespace: "sessiongate"
+  maxDuration: "10m"
+  reason: "sessiongate pods on the service cluster are transiently not-ready (~6 minute firings) when the scheduler preempts them to fit service-lifecycle-critical pods on the CPU-tight fresh system pool, or when they are evicted by node DiskPressure; replacement pods reschedule and self-resolve (ARO-31422, related preemption family tracked in ARO-31299). Only firings that self-resolve within 10 minutes are suppressed; still-firing, sustained, or longer failures remain failures."
 - name: "KubeDeploymentReplicasMismatch"
   labels:
     namespace: "ocm-.*"
