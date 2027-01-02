@@ -1,0 +1,1350 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "code": {
+          "language": "plaintext",
+          "showLineNumbers": false,
+          "showMiniMap": false
+        },
+        "content": "### Ingress SLO Dashboard\n\nFleet-wide view of the Ingress user journey's synthetic canary SLIs, spanning **all** HCP regions by default (the Data Source variable above is multi-select, defaulting to \"All\"; pick a single region to drill down).\n\n| SLI | Source | SLO |\n|-----|--------|-----|\n| **Availability** | `errors:ingress_canary:succeeded_Xm` / `total_Xm` (summed across all live HCPs, all regions) | ≥ 99.5% |\n| **Latency (published baseline)** | `latency:ingress_canary:ratio` (`le=\"200.0\"`, #6516/ARO-22170), fixed 5-minute window matching the recording rule | ≥ 99.5% of checks ≤ 200ms |\n| **Latency (percentiles)** | raw `histogram_quantile` over `ingress_canary_check_duration_bucket` | informational, no SLO target |\n\n**Cross-region aggregation methodology** (same approach as `etcd-availability.json`): stat panels use Grafana's `Mixed` datasource to query every selected region and combine results client-side. Sums/counts (availability, canary-absent count, error budget) are mathematically correct fleet-wide totals. Latency percentiles show the **worst single region**, not a true cross-region percentile -- PromQL cannot reconstruct a histogram across independent Prometheus workspaces. Timeseries panels show one line **per region** rather than a blended total, for the same reason (and because it's more useful for spotting which region is degrading).\n\n**Errors, Traffic, and Saturation** (the ADR's other two baseline metrics) are not covered yet: this journey has no router/haproxy traffic or resource-utilization metrics wired into Managed Prometheus today, only the synthetic canary probe. Tracked as a follow-up under [ARO-22171](https://redhat.atlassian.net/browse/ARO-22171).\n\nAlerting (burn-rate MWMBR on availability, canary-absence liveness) lives in [ARO-25969](https://redhat.atlassian.net/browse/ARO-25969) / `observability/alerts/ingress-availability-slo-prometheusRule.yaml`. Latency alerting was tried and dropped: no path through it ends in an SRE-actionable remediation step, so paging on it would add noise with nothing to do about it -- the 200ms baseline stays here for dashboards only.\n\n**Runbook:** [aka.ms/arohcp-runbook-ingress](https://aka.ms/arohcp-runbook-ingress)",
+        "mode": "markdown"
+      },
+      "pluginVersion": "11.6.9",
+      "title": "Dashboard Info",
+      "type": "text"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 6
+      },
+      "id": 10,
+      "panels": [],
+      "title": "Availability",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "description": "Fleet-wide availability across all selected regions: sum of successful canary observations over sum of total observations in the last 5 minutes, restricted to live HCPs (hostedClusterAPI_kubeapiserver_available:live, same scope the alerts use). SLO target >= 99.5%.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 3,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red"
+              },
+              {
+                "color": "yellow",
+                "value": 99
+              },
+              {
+                "color": "green",
+                "value": 99.5
+              }
+            ]
+          },
+          "unit": "percent",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 0,
+        "y": 7
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "sum(errors:ingress_canary:succeeded_5m and on (_id) hostedClusterAPI_kubeapiserver_available:live) * 100",
+          "instant": true,
+          "legendFormat": "Succeeded x100",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "sum(errors:ingress_canary:total_5m and on (_id) hostedClusterAPI_kubeapiserver_available:live)",
+          "instant": true,
+          "legendFormat": "Total",
+          "refId": "B"
+        }
+      ],
+      "title": "Fleet Availability (5m)",
+      "transformations": [
+        {
+          "id": "seriesToRows",
+          "options": {}
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "groupBy",
+          "options": {
+            "fields": {
+              "Metric": {
+                "aggregations": [],
+                "operation": "groupby"
+              },
+              "Value": {
+                "aggregations": [
+                  "sum"
+                ],
+                "operation": "aggregate"
+              }
+            }
+          }
+        },
+        {
+          "id": "rowsToFields",
+          "options": {
+            "mappings": [
+              {
+                "fieldName": "Metric",
+                "handlerKey": "field.name"
+              },
+              {
+                "fieldName": "Value (sum)",
+                "handlerKey": "field.value"
+              }
+            ]
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "Availability %",
+            "mode": "binary",
+            "replaceFields": true,
+            "binary": {
+              "left": "Succeeded x100",
+              "operator": "/",
+              "reducer": "sum",
+              "right": "Total"
+            }
+          }
+        }
+      ],
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "description": "Fleet-wide availability across all selected regions over the longest pre-aggregated window available (3d), restricted to live HCPs. SLO target >= 99.5%.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 3,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red"
+              },
+              {
+                "color": "yellow",
+                "value": 99
+              },
+              {
+                "color": "green",
+                "value": 99.5
+              }
+            ]
+          },
+          "unit": "percent",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 6,
+        "y": 7
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "sum(errors:ingress_canary:succeeded_3d and on (_id) hostedClusterAPI_kubeapiserver_available:live) * 100",
+          "instant": true,
+          "legendFormat": "Succeeded x100",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "sum(errors:ingress_canary:total_3d and on (_id) hostedClusterAPI_kubeapiserver_available:live)",
+          "instant": true,
+          "legendFormat": "Total",
+          "refId": "B"
+        }
+      ],
+      "title": "Fleet Availability (3d avg)",
+      "transformations": [
+        {
+          "id": "seriesToRows",
+          "options": {}
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "groupBy",
+          "options": {
+            "fields": {
+              "Metric": {
+                "aggregations": [],
+                "operation": "groupby"
+              },
+              "Value": {
+                "aggregations": [
+                  "sum"
+                ],
+                "operation": "aggregate"
+              }
+            }
+          }
+        },
+        {
+          "id": "rowsToFields",
+          "options": {
+            "mappings": [
+              {
+                "fieldName": "Metric",
+                "handlerKey": "field.name"
+              },
+              {
+                "fieldName": "Value (sum)",
+                "handlerKey": "field.value"
+              }
+            ]
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "Availability %",
+            "mode": "binary",
+            "replaceFields": true,
+            "binary": {
+              "left": "Succeeded x100",
+              "operator": "/",
+              "reducer": "sum",
+              "right": "Total"
+            }
+          }
+        }
+      ],
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "description": "Number of distinct HCPs with userJourneyIngressCanaryAbsent pending or firing, summed across all selected regions -- canaries that have gone dark, a failure mode the ratio-based availability SLI cannot see.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green"
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 12,
+        "y": 7
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "count(ALERTS{alertname=\"userJourneyIngressCanaryAbsent\", alertstate=~\"pending|firing\"}) or vector(0)",
+          "instant": true,
+          "legendFormat": "HCPs canary-absent",
+          "refId": "A"
+        }
+      ],
+      "title": "HCPs with Canary Absent",
+      "transformations": [
+        {
+          "id": "seriesToRows",
+          "options": {}
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "reduce",
+          "options": {
+            "mode": "reduceFields",
+            "reducers": [
+              "sum"
+            ]
+          }
+        }
+      ],
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "description": "Error budget remaining for the 99.5% availability SLO using the 3d fleet-wide succeeded/total window, summed across all selected regions: (avail - 0.995) / (1 - 0.995) * 100, reformulated as a linear combination (Numerator = (succeeded - 0.995*total)*100, Denominator = 0.005*total) so it stays correct when Grafana sums per-region contributions before dividing. Not clamped at 0 -- a negative value means the budget is already exhausted, which is itself useful information.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 1,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red"
+              },
+              {
+                "color": "yellow",
+                "value": 25
+              },
+              {
+                "color": "green",
+                "value": 50
+              }
+            ]
+          },
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 18,
+        "y": 7
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "(sum(errors:ingress_canary:succeeded_3d and on (_id) hostedClusterAPI_kubeapiserver_available:live) - 0.995 * sum(errors:ingress_canary:total_3d and on (_id) hostedClusterAPI_kubeapiserver_available:live)) * 100",
+          "instant": true,
+          "legendFormat": "Budget Numerator x100",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "0.005 * sum(errors:ingress_canary:total_3d and on (_id) hostedClusterAPI_kubeapiserver_available:live)",
+          "instant": true,
+          "legendFormat": "Budget Denominator x0.005",
+          "refId": "B"
+        }
+      ],
+      "title": "Error Budget Remaining (3d)",
+      "transformations": [
+        {
+          "id": "seriesToRows",
+          "options": {}
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "groupBy",
+          "options": {
+            "fields": {
+              "Metric": {
+                "aggregations": [],
+                "operation": "groupby"
+              },
+              "Value": {
+                "aggregations": [
+                  "sum"
+                ],
+                "operation": "aggregate"
+              }
+            }
+          }
+        },
+        {
+          "id": "rowsToFields",
+          "options": {
+            "mappings": [
+              {
+                "fieldName": "Metric",
+                "handlerKey": "field.name"
+              },
+              {
+                "fieldName": "Value (sum)",
+                "handlerKey": "field.value"
+              }
+            ]
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "Budget Remaining %",
+            "mode": "binary",
+            "replaceFields": true,
+            "binary": {
+              "left": "Budget Numerator x100",
+              "operator": "/",
+              "reducer": "sum",
+              "right": "Budget Denominator x0.005"
+            }
+          }
+        }
+      ],
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "description": "Availability over time, one line per region (sum succeeded_1h / sum total_1h, restricted to live HCPs). Shown per-region rather than blended into a single fleet line, since Grafana can't correctly sum across independent per-region Prometheus instances over a time range the way it can for a single instant value -- see Dashboard Info. SLO target line at 99.5%.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "decimals": 3,
+          "max": 100,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red"
+              },
+              {
+                "color": "green",
+                "value": 99.5
+              }
+            ]
+          },
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 12
+      },
+      "id": 6,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "min"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "(\n  sum by (region) (errors:ingress_canary:succeeded_1h and on (_id) hostedClusterAPI_kubeapiserver_available:live)\n  /\n  sum by (region) (errors:ingress_canary:total_1h and on (_id) hostedClusterAPI_kubeapiserver_available:live)\n) * 100",
+          "legendFormat": "{{region}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Availability Over Time by Region (SLO 99.5%)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "description": "Every live HCP across all selected regions, sorted worst-first by instantaneous availability ratio, with an Active Alert column flagging any HCP currently pending/firing on userJourneyIngressAvailabilityErrors*. An alerting HCP whose canary has gone silent (no instantaneous ratio data at all, e.g. mid-outage) still shows up as a fallback row with Availability shown as Unknown (-1, mapped below), rather than silently disappearing from the table exactly when it matters most.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red"
+              },
+              {
+                "color": "yellow",
+                "value": 99
+              },
+              {
+                "color": "green",
+                "value": 99.5
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Availability %"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "-1": {
+                        "text": "Unknown",
+                        "color": "orange",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "mode": "basic",
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Active Alert"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "yes": {
+                        "color": "red",
+                        "index": 0,
+                        "text": "yes"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "mode": "basic",
+                  "type": "color-background"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 12
+      },
+      "id": 7,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "countRows": false,
+          "enablePagination": true,
+          "fields": "",
+          "reducer": [
+            "count"
+          ],
+          "show": false
+        },
+        "showHeader": true,
+        "sortBy": [
+          {
+            "desc": false,
+            "displayName": "Availability %"
+          }
+        ]
+      },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "(\n  (\n    (availability:ingress_canary:ratio and on (_id) hostedClusterAPI_kubeapiserver_available:live) * 100\n  )\n  * on (_id) group_left(alerting)\n  (\n    label_replace(count by (_id) (ALERTS{alertname=~\"userJourneyIngressAvailabilityErrors.*\", alertstate=~\"pending|firing\"}) * 0 + 1, \"alerting\", \"yes\", \"\", \"\")\n  )\n)\nor\n(\n  (\n    (availability:ingress_canary:ratio and on (_id) hostedClusterAPI_kubeapiserver_available:live) * 100\n  )\n  unless on (_id)\n  (count by (_id) (ALERTS{alertname=~\"userJourneyIngressAvailabilityErrors.*\", alertstate=~\"pending|firing\"}))\n)\nor\n(\n  (\n    label_replace(count by (_id, cluster, region) (ALERTS{alertname=~\"userJourneyIngressAvailabilityErrors.*\", alertstate=~\"pending|firing\"}) * 0 - 1, \"alerting\", \"yes\", \"\", \"\")\n  )\n  unless on (_id)\n  (availability:ingress_canary:ratio and on (_id) hostedClusterAPI_kubeapiserver_available:live)\n)",
+          "format": "table",
+          "instant": true,
+          "legendFormat": "__auto",
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "title": "Worst HCPs by Availability (with Active Alerts)",
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true
+            },
+            "indexByName": {
+              "_id": 0,
+              "cluster": 1,
+              "region": 2,
+              "alerting": 3,
+              "Value": 4
+            },
+            "renameByName": {
+              "_id": "HCP",
+              "cluster": "Mgmt Cluster",
+              "region": "Region",
+              "alerting": "Active Alert",
+              "Value": "Availability %"
+            }
+          }
+        }
+      ],
+      "type": "table"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 20
+      },
+      "id": 11,
+      "panels": [],
+      "title": "Latency",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "description": "The highest p95 canary check duration observed in any single selected region, computed directly from the raw histogram (not a recording rule). NOT a true cross-region p95 -- PromQL can't reconstruct a histogram across independent Prometheus workspaces, same limitation documented in etcd-availability.json. HA replicas deduped by pinning every bucket to the winning replica by +inf volume, same as the published SLI's own dedup, and filtered to live HCPs.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green"
+              },
+              {
+                "color": "yellow",
+                "value": 200
+              },
+              {
+                "color": "red",
+                "value": 400
+              }
+            ]
+          },
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 0,
+        "y": 21
+      },
+      "id": 8,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95,\n  sum by (le) (\n    rate(ingress_canary_check_duration_bucket[$__rate_interval] offset 5m)\n    and ignoring (le) (\n      topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval] offset 5m)) without (prometheus_replica, le)\n    )\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n)",
+          "instant": true,
+          "legendFormat": "p95",
+          "refId": "A"
+        }
+      ],
+      "title": "Worst-Region Latency p95 (raw)",
+      "transformations": [
+        {
+          "id": "seriesToRows",
+          "options": {}
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "reduce",
+          "options": {
+            "mode": "reduceFields",
+            "reducers": [
+              "max"
+            ]
+          }
+        }
+      ],
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "description": "The highest p99 canary check duration observed in any single selected region. Same cross-region caveat and replica dedup as the p95 panel.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green"
+              },
+              {
+                "color": "yellow",
+                "value": 200
+              },
+              {
+                "color": "red",
+                "value": 400
+              }
+            ]
+          },
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 8,
+        "y": 21
+      },
+      "id": 9,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99,\n  sum by (le) (\n    rate(ingress_canary_check_duration_bucket[$__rate_interval] offset 5m)\n    and ignoring (le) (\n      topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval] offset 5m)) without (prometheus_replica, le)\n    )\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n)",
+          "instant": true,
+          "legendFormat": "p99",
+          "refId": "A"
+        }
+      ],
+      "title": "Worst-Region Latency p99 (raw)",
+      "transformations": [
+        {
+          "id": "seriesToRows",
+          "options": {}
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "reduce",
+          "options": {
+            "mode": "reduceFields",
+            "reducers": [
+              "max"
+            ]
+          }
+        }
+      ],
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "description": "Fleet-wide, volume-weighted version of the published #6516/ARO-22170 200ms baseline SLI, summed across all selected regions: sum of fast checks over sum of total checks across all live HCPs, recomputed directly from the raw histogram (not an average of per-HCP ratios, which can mask a real fleet-wide breach when check volumes differ across HCPs). Fixed 5-minute window with offset 5m, matching latency:ingress_canary:ratio's own definition exactly regardless of the dashboard's zoom level -- not $__rate_interval, which would otherwise drift with the selected time range. SLO target >= 99.5%.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 3,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red"
+              },
+              {
+                "color": "yellow",
+                "value": 99
+              },
+              {
+                "color": "green",
+                "value": 99.5
+              }
+            ]
+          },
+          "unit": "percent",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 16,
+        "y": 21
+      },
+      "id": 12,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "sum(\n  rate(ingress_canary_check_duration_bucket{le=\"200.0\"}[5m] offset 5m)\n  and ignoring (le) (\n    topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[5m] offset 5m)) without (prometheus_replica, le)\n  )\n  and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n) * 100",
+          "instant": true,
+          "legendFormat": "Succeeded x100",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "sum(\n  topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[5m] offset 5m)) without (prometheus_replica, le)\n  and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n)",
+          "instant": true,
+          "legendFormat": "Total",
+          "refId": "B"
+        }
+      ],
+      "title": "Fleet Latency SLI (200ms baseline)",
+      "transformations": [
+        {
+          "id": "seriesToRows",
+          "options": {}
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "groupBy",
+          "options": {
+            "fields": {
+              "Metric": {
+                "aggregations": [],
+                "operation": "groupby"
+              },
+              "Value": {
+                "aggregations": [
+                  "sum"
+                ],
+                "operation": "aggregate"
+              }
+            }
+          }
+        },
+        {
+          "id": "rowsToFields",
+          "options": {
+            "mappings": [
+              {
+                "fieldName": "Metric",
+                "handlerKey": "field.name"
+              },
+              {
+                "fieldName": "Value (sum)",
+                "handlerKey": "field.value"
+              }
+            ]
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "alias": "Availability %",
+            "mode": "binary",
+            "replaceFields": true,
+            "binary": {
+              "left": "Succeeded x100",
+              "operator": "/",
+              "reducer": "sum",
+              "right": "Total"
+            }
+          }
+        }
+      ],
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "description": "p50/p95/p99 canary check duration over time, one line per region per percentile, computed directly from the raw histogram. Shown per-region for the same reason as the worst-region stat panels -- PromQL can't combine histograms across independent Prometheus workspaces. Reference lines at 200ms (published baseline) and 400ms (former alerting threshold, dropped -- see Dashboard Info).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "decimals": 0,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green"
+              },
+              {
+                "color": "yellow",
+                "value": 200
+              },
+              {
+                "color": "red",
+                "value": 400
+              }
+            ]
+          },
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 26
+      },
+      "id": 13,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.50,\n  sum by (region, le) (\n    rate(ingress_canary_check_duration_bucket[$__rate_interval] offset 5m)\n    and ignoring (le) (\n      topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval] offset 5m)) without (prometheus_replica, le)\n    )\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n)",
+          "legendFormat": "{{region}} p50",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95,\n  sum by (region, le) (\n    rate(ingress_canary_check_duration_bucket[$__rate_interval] offset 5m)\n    and ignoring (le) (\n      topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval] offset 5m)) without (prometheus_replica, le)\n    )\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n)",
+          "legendFormat": "{{region}} p95",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99,\n  sum by (region, le) (\n    rate(ingress_canary_check_duration_bucket[$__rate_interval] offset 5m)\n    and ignoring (le) (\n      topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[$__rate_interval] offset 5m)) without (prometheus_replica, le)\n    )\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n)",
+          "legendFormat": "{{region}} p99",
+          "refId": "C"
+        }
+      ],
+      "title": "p50 / p95 / p99 Latency Over Time by Region (raw)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "description": "The published 200ms baseline SLI over time, one line per region. Fixed 5-minute window with offset 5m, matching latency:ingress_canary:ratio's own definition exactly regardless of dashboard zoom. SLO target >= 99.5%.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "decimals": 3,
+          "max": 100,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red"
+              },
+              {
+                "color": "green",
+                "value": 99.5
+              }
+            ]
+          },
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 26
+      },
+      "id": 14,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "lastNotNull",
+            "min"
+          ],
+          "displayMode": "table",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "11.6.9",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "editorMode": "code",
+          "expr": "(\n  sum by (region) (\n    rate(ingress_canary_check_duration_bucket{le=\"200.0\"}[5m] offset 5m)\n    and ignoring (le) (\n      topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[5m] offset 5m)) without (prometheus_replica, le)\n    )\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n  /\n  sum by (region) (\n    topk(1, rate(ingress_canary_check_duration_bucket{le=\"+inf\"}[5m] offset 5m)) without (prometheus_replica, le)\n    and on (_id) (hostedClusterAPI_kubeapiserver_available:live)\n  )\n) * 100",
+          "legendFormat": "{{region}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Latency SLI (200ms baseline) Over Time by Region",
+      "type": "timeseries"
+    }
+  ],
+  "schemaVersion": 39,
+  "tags": [
+    "aro-hcp",
+    "ingress",
+    "slo",
+    "user-journey"
+  ],
+  "templating": {
+    "list": [
+      {
+        "allowCustomValue": false,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "includeAll": true,
+        "label": "Data Source",
+        "multi": true,
+        "name": "datasource",
+        "options": [],
+        "query": "prometheus",
+        "refresh": 1,
+        "regex": "^Managed_Prometheus_hcps-.*$",
+        "type": "datasource"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Ingress SLO",
+  "uid": "ingress-slo",
+  "version": 1
+}
