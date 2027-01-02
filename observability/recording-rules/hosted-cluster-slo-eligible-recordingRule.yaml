@@ -1,0 +1,22 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  labels:
+    app.kubernetes.io/name: kube-prometheus
+    app.kubernetes.io/part-of: kube-prometheus
+    prometheus: k8s
+    role: recording-rules
+  name: hosted-cluster-slo-eligible-recording-rules
+  namespace: monitoring
+spec:
+  groups:
+  - name: arohcp_hosted_cluster_slo_eligibility
+    interval: 1m
+    rules:
+    # A positive lifecycle signal wins over a replica that still reports zero.
+    # Multiplication of the three booleans requires all inputs for the same HostedCluster.
+    - record: hostedClusterAPI:slo_eligible
+      expr: |
+        (max by (cluster, namespace, name, _id, resource_id) (hostedClusterAPI_has_been_available) == bool 1)
+        * (max by (cluster, namespace, name, _id, resource_id) (hostedClusterAPI_install_completed_time_seconds) > bool 0)
+        * (max by (cluster, namespace, name, _id, resource_id) (hostedClusterAPI_deletion_timestamp_seconds) == bool 0)

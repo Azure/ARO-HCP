@@ -520,6 +520,24 @@ resource arohcpIngressLatencySloRecordingRules 'Microsoft.AlertsManagement/prome
   }
 }
 
+resource arohcpHostedClusterSloEligibility 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
+  name: 'arohcp_hosted_cluster_slo_eligibility'
+  location: location
+  properties: {
+    scopes: [
+      azureMonitoring
+    ]
+    enabled: true
+    interval: 'PT1M'
+    rules: [
+      {
+        record: 'hostedClusterAPI:slo_eligible'
+        expression: '(max by (cluster, namespace, name, _id, resource_id, region) (hostedClusterAPI_has_been_available) == bool 1) * (max by (cluster, namespace, name, _id, resource_id, region) (hostedClusterAPI_install_completed_time_seconds) > bool 0) * (max by (cluster, namespace, name, _id, resource_id, region) (hostedClusterAPI_deletion_timestamp_seconds) == bool 0)'
+      }
+    ]
+  }
+}
+
 resource arohcpNodeDrainRecordingRules 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
   name: 'arohcp_node_drain_recording_rules'
   location: location

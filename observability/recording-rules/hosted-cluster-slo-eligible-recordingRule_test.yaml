@@ -1,0 +1,132 @@
+rule_files:
+- hosted-cluster-slo-eligible-recordingRule.yaml
+evaluation_interval: 1m
+tests:
+- name: first install, outage and recovery, upgrade, and deletion
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_has_been_available{cluster="mgmt-a",namespace="ocm-a",name="example",_id="id-a",resource_id="/cluster/example",region="eastus",pod="ksm-current",prometheus_replica="a"}'
+    values: '0 1 1 1 1 1 1 stale'
+  - series: 'hostedClusterAPI_has_been_available{cluster="mgmt-a",namespace="ocm-a",name="example",_id="id-a",resource_id="/cluster/example",region="eastus",pod="ksm-lagging",prometheus_replica="b"}'
+    values: '0+0x6 stale'
+  - series: 'hostedClusterAPI_install_completed_time_seconds{cluster="mgmt-a",namespace="ocm-a",name="example",_id="id-a",resource_id="/cluster/example",region="eastus",pod="ksm-current",prometheus_replica="a"}'
+    values: '0 0 1000 1000 1100 1100 1100 stale'
+  - series: 'hostedClusterAPI_install_completed_time_seconds{cluster="mgmt-a",namespace="ocm-a",name="example",_id="id-a",resource_id="/cluster/example",region="eastus",pod="ksm-lagging",prometheus_replica="b"}'
+    values: '0+0x6 stale'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-a",namespace="ocm-a",name="example",_id="id-a",resource_id="/cluster/example",region="eastus",pod="ksm-current",prometheus_replica="a"}'
+    values: '0 0 0 0 0 1200 1200 stale'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-a",namespace="ocm-a",name="example",_id="id-a",resource_id="/cluster/example",region="eastus",pod="ksm-lagging",prometheus_replica="b"}'
+    values: '0+0x6 stale'
+  - series: 'hostedClusterAPI_available{cluster="mgmt-a",namespace="ocm-a",name="example",_id="id-a",resource_id="/cluster/example",status="True"}'
+    values: '0 1 1 0 1 0 0 stale'
+  - series: 'hostedClusterAPI_kubeapiserver_available{cluster="mgmt-a",namespace="ocm-a",name="example",_id="id-a",resource_id="/cluster/example",status="True"}'
+    values: '0 1 1 0 1 0 0 stale'
+  - series: 'hostedClusterAPI_progressing{cluster="mgmt-a",namespace="ocm-a",name="example",_id="id-a",resource_id="/cluster/example",status="True"}'
+    values: '1 0 0 1 0 0 0 stale'
+  promql_expr_test:
+  - expr: hostedClusterAPI:slo_eligible
+    eval_time: 0m
+    exp_samples:
+    - labels: &example '{__name__="hostedClusterAPI:slo_eligible",cluster="mgmt-a",namespace="ocm-a",name="example",_id="id-a",resource_id="/cluster/example"}'
+      value: 0
+  - expr: hostedClusterAPI:slo_eligible
+    eval_time: 1m
+    exp_samples:
+    - labels: *example
+      value: 0
+  - expr: hostedClusterAPI:slo_eligible
+    eval_time: 2m
+    exp_samples:
+    - labels: *example
+      value: 1
+  - expr: hostedClusterAPI:slo_eligible
+    eval_time: 3m
+    exp_samples:
+    - labels: *example
+      value: 1
+  - expr: hostedClusterAPI:slo_eligible
+    eval_time: 4m
+    exp_samples:
+    - labels: *example
+      value: 1
+  - expr: hostedClusterAPI:slo_eligible
+    eval_time: 5m
+    exp_samples:
+    - labels: *example
+      value: 0
+  - expr: hostedClusterAPI:slo_eligible
+    eval_time: 6m
+    exp_samples:
+    - labels: *example
+      value: 0
+  - expr: hostedClusterAPI:slo_eligible
+    eval_time: 7m
+    exp_samples: []
+- name: missing inputs produce no series and eligibility resumes when inputs return
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_has_been_available{cluster="mgmt-a",namespace="ocm-a",name="example",_id="id-a",resource_id="/cluster/example"}'
+    values: '0 1 stale 1 1 1'
+  - series: 'hostedClusterAPI_install_completed_time_seconds{cluster="mgmt-a",namespace="ocm-a",name="example",_id="id-a",resource_id="/cluster/example"}'
+    values: '1000 1000 1000 stale 1000 1000'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-a",namespace="ocm-a",name="example",_id="id-a",resource_id="/cluster/example"}'
+    values: '0 0 0 0 stale 0'
+  - series: 'hostedClusterAPI_install_completed_time_seconds{cluster="mgmt-a",namespace="ocm-a",name="example",_id="id-other",resource_id="/cluster/example"}'
+    values: '1000+0x5'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-a",namespace="ocm-a",name="example",_id="id-a",resource_id="/cluster/other"}'
+    values: '0+0x5'
+  promql_expr_test:
+  - expr: hostedClusterAPI:slo_eligible
+    eval_time: 0m
+    exp_samples:
+    - labels: *example
+      value: 0
+  - expr: hostedClusterAPI:slo_eligible
+    eval_time: 1m
+    exp_samples:
+    - labels: *example
+      value: 1
+  - expr: hostedClusterAPI:slo_eligible
+    eval_time: 2m
+    exp_samples: []
+  - expr: hostedClusterAPI:slo_eligible
+    eval_time: 3m
+    exp_samples: []
+  - expr: hostedClusterAPI:slo_eligible
+    eval_time: 4m
+    exp_samples: []
+  - expr: hostedClusterAPI:slo_eligible
+    eval_time: 5m
+    exp_samples:
+    - labels: *example
+      value: 1
+- name: control plane join filters across HCPs and within a management cluster
+  interval: 1m
+  input_series:
+  - series: 'hostedClusterAPI_has_been_available{cluster="mgmt-a",namespace="ocm-a",name="example",_id="id-a",resource_id="/cluster/example"}'
+    values: '1'
+  - series: 'hostedClusterAPI_install_completed_time_seconds{cluster="mgmt-a",namespace="ocm-a",name="example",_id="id-a",resource_id="/cluster/example"}'
+    values: '1000'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-a",namespace="ocm-a",name="example",_id="id-a",resource_id="/cluster/example"}'
+    values: '0'
+  - series: 'hostedClusterAPI_has_been_available{cluster="mgmt-a",namespace="ocm-b",name="installing",_id="id-b",resource_id="/cluster/installing"}'
+    values: '0'
+  - series: 'hostedClusterAPI_install_completed_time_seconds{cluster="mgmt-a",namespace="ocm-b",name="installing",_id="id-b",resource_id="/cluster/installing"}'
+    values: '0'
+  - series: 'hostedClusterAPI_deletion_timestamp_seconds{cluster="mgmt-a",namespace="ocm-b",name="installing",_id="id-b",resource_id="/cluster/installing"}'
+    values: '0'
+  - series: 'kube_deployment_spec_replicas{cluster="mgmt-a",namespace="ocm-a-example",deployment="router",job="kube-state-metrics"}'
+    values: '2'
+  - series: 'kube_deployment_spec_replicas{cluster="mgmt-a",namespace="ocm-b-installing",deployment="router",job="kube-state-metrics"}'
+    values: '2'
+  - series: 'kube_deployment_spec_replicas{cluster="mgmt-b",namespace="ocm-a-example",deployment="router",job="kube-state-metrics"}'
+    values: '2'
+  promql_expr_test:
+  - expr: |
+      kube_deployment_spec_replicas{job="kube-state-metrics", deployment="router"}
+      and on (cluster, namespace)
+      label_join(hostedClusterAPI:slo_eligible == 1, "namespace", "-", "namespace", "name")
+    eval_time: 0m
+    exp_samples:
+    - labels: '{__name__="kube_deployment_spec_replicas",cluster="mgmt-a",namespace="ocm-a-example",deployment="router",job="kube-state-metrics"}'
+      value: 2

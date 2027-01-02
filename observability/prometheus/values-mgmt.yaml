@@ -155,6 +155,13 @@ kube-prometheus-stack:
                   path: [status, conditions, "[type=KubeAPIServerAvailable]", status]
                   labelName: status
                   list: ["True", "False", "Unknown"]
+            - name: "has_been_available"
+              help: "1 when HyperShift has marked the HostedCluster available at least once, otherwise 0."
+              each:
+                type: Gauge
+                gauge:
+                  path: [metadata, annotations, "hypershift.openshift.io/HasBeenAvailable=true"]
+                  nilIsZero: true
             - name: "available"
               help: "Cluster availability condition"
               each:
