@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/orchestration"
+	"github.com/Azure/ARO-HCP/tooling/depctl/internal/repository"
 	"github.com/Azure/ARO-HCP/tooling/depctl/internal/semver"
 )
 
@@ -428,9 +429,12 @@ func (p recompilePreparation) readTokenEnv() []string {
 }
 
 // Sends command output to the workflow log, not the publication result stream.
+// Environment never carries an inherited Git identity, so candidate commits
+// keep the identity configured in the checkout even under a CI job that
+// exports its own bot author variables.
 func (p recompilePreparation) step(ctx context.Context, env []string, name string, args ...string) error {
 	command := exec.CommandContext(ctx, name, args...)
-	command.Env, command.Stdout, command.Stderr = env, p.log, p.log
+	command.Env, command.Stdout, command.Stderr = repository.WithoutGitIdentity(env), p.log, p.log
 	if err := command.Run(); err != nil {
 		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
 	}
@@ -440,7 +444,7 @@ func (p recompilePreparation) step(ctx context.Context, env []string, name strin
 // Reads command output separately from stderr so the caller can parse it.
 func runPreparationCommand(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
 	command := exec.CommandContext(ctx, name, args...)
-	command.Env = env
+	command.Env = repository.WithoutGitIdentity(env)
 	out, err := command.Output()
 	if err != nil {
 		var failed *exec.ExitError
