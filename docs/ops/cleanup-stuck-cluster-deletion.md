@@ -522,6 +522,8 @@ kubectl exec -n maestro deployment/maestro -c maestro-server -- sh -c \
 
 **Fix**: First verify that the corresponding Azure resources are gone, then patch all four machine-resource kinds before clearing Deployment, CAPI `Cluster`, or `HostedControlPlane` finalizers (see Strategy 4, step 2). Clearing parent finalizers first can hide the actual blockers and leave cluster-scoped or cloud resources orphaned.
 
+**Automated cleanup**: The mgmt-agent cleanup controller checks for remaining AzureMachines before it clears Machine finalizers. If CAPZ is unavailable and an AzureMachine remains, the controller logs the object and requeues. Use the manual procedure above to verify Azure cleanup and clear the AzureMachine blocker. The controller resumes the remaining cleanup steps once Kubernetes reports all AzureMachines absent.
+
 ### Scenario 6: ManagedCluster Stuck Detaching - Addon Finalizers Held
 
 **Symptoms**: HCP deletion never advances past the ACM layer. `kubectl get managedcluster ${CLUSTER_ID}` shows the cluster in `Detaching` state for an extended period. `kubectl get managedclusteraddon -n ${CLUSTER_ID}` lists addons (typically `config-policy-controller`, `governance-policy-framework`) with `hosting-manifests-cleanup` and/or `hosting-addon-pre-delete` finalizers held. The CP namespace cleanup is never attempted because the destruct chain is blocked upstream at `hypershift-managed-cluster-destructor`.

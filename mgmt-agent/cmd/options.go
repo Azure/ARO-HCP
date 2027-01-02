@@ -58,6 +58,7 @@ import (
 	hypershiftinformers "github.com/openshift/hypershift/client/informers/externalversions"
 
 	sharedleaderelection "github.com/Azure/ARO-HCP/internal/leaderelection"
+	"github.com/Azure/ARO-HCP/internal/utils"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/acmuninstall"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/amanetpolicy"
@@ -66,6 +67,7 @@ import (
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/ksmhcp"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/monitortranslator"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/nodehealth"
+	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/orphanednamespacecleanup"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/repositorycleanup"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/repositorycleanup/storage"
 	"github.com/Azure/ARO-HCP/mgmt-agent/pkg/controller/snapshotpvcfinalizercleanup"
@@ -138,6 +140,7 @@ type completedControllerOptions struct {
 	acmUninstall                *acmuninstall.Controller
 	acmOwnershipCleanup         *acmuninstall.OwnershipCleanupController
 	orphanedKlusterlet          *acmuninstall.OrphanedKlusterletNamespaceController
+	orphanedNamespaceCleanup    *orphanednamespacecleanup.Controller
 	veleroInformers             dynamicinformer.DynamicSharedInformerFactory
 	resourceWatcher             *controller.ResourceWatcher
 	podWatcher                  *controller.PodWatcher
@@ -306,6 +309,13 @@ func (o *ValidatedControllerOptions) Complete(ctx context.Context) (*ControllerO
 		return nil, fmt.Errorf("failed to create hypershift clientset: %w", err)
 	}
 	hsInformers := hypershiftinformers.NewSharedInformerFactory(hsClient, 10*time.Minute)
+	orphanedNamespaceCleanup, err := orphanednamespacecleanup.NewController(
+		dynamicClient,
+		clusterWideKubeInformers.Core().V1().Namespaces(),
+	)
+	if err != nil {
+		return nil, utils.TrackError(fmt.Errorf("failed to create orphaned namespace cleanup controller: %w", err))
+	}
 	veleroInformers := dynamicinformer.NewFilteredDynamicSharedInformerFactory(dynamicClient, 0, backupcleanup.Namespace, nil)
 	backupCleanup, err := backupcleanup.NewController(
 		dynamicClient,
@@ -474,6 +484,7 @@ func (o *ValidatedControllerOptions) Complete(ctx context.Context) (*ControllerO
 			acmUninstall:                acmUninstall,
 			acmOwnershipCleanup:         acmOwnershipCleanup,
 			orphanedKlusterlet:          orphanedKlusterlet,
+			orphanedNamespaceCleanup:    orphanedNamespaceCleanup,
 			veleroInformers:             veleroInformers,
 			resourceWatcher:             resourceWatcher,
 			podWatcher:                  podWatcher,
@@ -723,6 +734,13 @@ func (o *ControllerOptions) runControllersUnderLeaderElection(ctx context.Contex
 					defer utilruntime.HandleCrash()
 					if err := o.orphanedKlusterlet.Run(ctx); err != nil {
 						logger.Error(err, "orphaned klusterlet namespace cleanup controller failed")
+					}
+				}()
+
+				go func() {
+					defer utilruntime.HandleCrash()
+					if err := o.orphanedNamespaceCleanup.Run(ctx, o.workers); err != nil {
+						logger.Error(err, "orphaned namespace cleanup controller failed")
 					}
 				}()
 
