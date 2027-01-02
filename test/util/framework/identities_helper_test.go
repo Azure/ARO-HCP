@@ -142,6 +142,31 @@ func TestRelease(t *testing.T) {
 	}
 }
 
+// TestReleaseByContainerNameReturnsCleanupFailure ensures a failed container
+// cleanup reaches the caller even though the release is persisted.
+func TestReleaseByContainerNameReturnsCleanupFailure(t *testing.T) {
+	t.Setenv("ARTIFACT_DIR", t.TempDir())
+	t.Setenv(leaseenv.MSIContainers, "rg-a")
+
+	state, err := newLeasedIdentityPoolState(msiPoolStateFilePath())
+	if err != nil {
+		t.Fatalf("newLeasedIdentityPoolState: %v", err)
+	}
+	state.entries[0].Current = leaseEntry{State: leaseStateBusy, LeasedBy: "spec"}
+	if err := state.writeUnlocked(); err != nil {
+		t.Fatalf("write pool state: %v", err)
+	}
+
+	cleanupErr := fmt.Errorf("federated credential delete failed")
+	err = state.releaseByContainerName("rg-a", func() error { return cleanupErr })
+	if err == nil || !strings.Contains(err.Error(), cleanupErr.Error()) {
+		t.Fatalf("releaseByContainerName error = %v, want the cleanup failure", err)
+	}
+	if state.entries[0].Current.State != leaseStateFree {
+		t.Fatalf("entry state = %q, want the release persisted as %q", state.entries[0].Current.State, leaseStateFree)
+	}
+}
+
 func TestAssignFromEnv(t *testing.T) {
 
 	tests := []struct {
@@ -447,6 +472,33 @@ func TestEnvAssignedContainersLeftToParent(t *testing.T) {
 	}
 	if len(fileLeases) != 0 {
 		t.Fatalf("file-pool leases = %v, want empty", fileLeases)
+	}
+}
+
+// TestReleaseCleansTrackedAssignmentsWithoutLeasedContainers verifies the
+// pooled no-container path still runs the asserting tracked-assignment retry.
+func TestReleaseCleansTrackedAssignmentsWithoutLeasedContainers(t *testing.T) {
+	t.Setenv("ARTIFACT_DIR", t.TempDir())
+	t.Setenv(leaseenv.MSIContainers, "rg-a")
+
+	// The credential fails every token request, so the tracked-assignment
+	// cleanup fails once it runs.
+	inv := &perBinaryInvocationTestContext{
+		pooledIdentities: true,
+		azureCredentials: failTokenCredential{},
+	}
+	tc := &perItOrDescribeTestContext{
+		perBinaryInvocationTestContext: inv,
+		subscriptionID:                 fakeSubscriptionID,
+	}
+	tc.trackRoleAssignment("/subscriptions/" + fakeSubscriptionID + "/providers/Microsoft.Authorization/roleAssignments/11111111-1111-1111-1111-111111111111")
+
+	err := tc.releaseLeasedIdentities(context.Background())
+	if err == nil {
+		t.Fatal("the release must run the tracked-assignment cleanup even with no leased containers")
+	}
+	if !strings.Contains(err.Error(), "failed to cleanup role assignments") {
+		t.Fatalf("release error = %v, want the tracked-assignment cleanup failure", err)
 	}
 }
 

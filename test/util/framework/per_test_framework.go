@@ -355,12 +355,10 @@ func (tc *perItOrDescribeTestContext) deleteCreatedResources(ctx context.Context
 		tc.RecordTestStepID(StepIDDeleteCreatedResources, "Delete created resources", startTime, finishTime)
 	}()
 
-	// Always release identity containers — they are shared pool resources,
-	// not test-created resources subject to skipCleanup.
+	// Always release shared identity containers, even with skipCleanup, and
+	// fail the spec on error so a release leak cannot hide behind a pass.
 	defer func() {
-		if err := tc.releaseLeasedIdentities(ctx); err != nil {
-			ginkgo.GinkgoLogr.Error(err, "failed to release leased identities")
-		}
+		gomega.Expect(tc.releaseLeasedIdentities(ctx)).ToNot(gomega.HaveOccurred(), "failed to release leased identities")
 	}()
 
 	if tc.perBinaryInvocationTestContext.skipCleanup {
@@ -393,6 +391,8 @@ func (tc *perItOrDescribeTestContext) deleteCreatedResources(ctx context.Context
 	}
 
 	// Remove role assignments only after cluster teardown; deletion path still needs some (e.g. DES Reader).
+	// Log-only first pass; the deferred releaseLeasedIdentities retries the
+	// still-tracked assignments and asserts the final outcome.
 	if subscriptionID, err := tc.SubscriptionID(ctx); err != nil {
 		ginkgo.GinkgoLogr.Error(err, "failed to get subscription ID for role assignment cleanup")
 	} else if err := tc.cleanupRoleAssignments(ctx, subscriptionID); err != nil {
@@ -948,39 +948,40 @@ func (tc *perItOrDescribeTestContext) cleanupResourceGroupNoRP(ctx context.Conte
 	return nil
 }
 
-// purgeDeletedVaultsInResourceGroup purges soft-deleted Key Vaults and Managed HSMs
-// concurrently, recording a best-effort cleanup stage for each. Both purges act on
-// different resource types, so overlapping their control-plane latency shortens teardown.
+// purgeDeletedVaultsInResourceGroup purges soft-deleted Key Vaults and Managed
+// HSMs concurrently, recording each outcome. Failures fail the stage but never
+// cleanup; the random resource-group suffix already prevents name collisions.
 func (tc *perItOrDescribeTestContext) purgeDeletedVaultsInResourceGroup(ctx context.Context, resourceGroupName string) {
 	var purgeWG sync.WaitGroup
 	purgeWG.Add(2)
 	go func() {
 		defer purgeWG.Done()
-		tc.recordBestEffortCleanupStage(StepIDPurgeDeletedKeyVaults, fmt.Sprintf("Purge deleted Key Vaults in %s", resourceGroupName), func() {
-			tc.purgeDeletedKeyVaultsInResourceGroup(ctx, resourceGroupName)
+		err := tc.recordCleanupStage(StepIDPurgeDeletedKeyVaults, fmt.Sprintf("Purge deleted Key Vaults in %s", resourceGroupName), func() error {
+			return tc.purgeDeletedKeyVaultsInResourceGroup(ctx, resourceGroupName)
 		})
+		if err != nil {
+			ginkgo.GinkgoLogr.Error(err, "best-effort key vault purge failed; colliding vault names may block later runs until purged or expired",
+				"resourceGroup", resourceGroupName)
+		}
 	}()
 	go func() {
 		defer purgeWG.Done()
-		tc.recordBestEffortCleanupStage(StepIDPurgeDeletedManagedHSMs, fmt.Sprintf("Purge deleted Managed HSMs in %s", resourceGroupName), func() {
-			tc.purgeDeletedManagedHSMsInResourceGroup(ctx, resourceGroupName)
+		err := tc.recordCleanupStage(StepIDPurgeDeletedManagedHSMs, fmt.Sprintf("Purge deleted Managed HSMs in %s", resourceGroupName), func() error {
+			return tc.purgeDeletedManagedHSMsInResourceGroup(ctx, resourceGroupName)
 		})
+		if err != nil {
+			ginkgo.GinkgoLogr.Error(err, "best-effort managed HSM purge failed; colliding HSM names may block later runs until purged or expired",
+				"resourceGroup", resourceGroupName)
+		}
 	}()
 	purgeWG.Wait()
 }
 
-// purgeDeletedKeyVaultsInResourceGroup purges any soft-deleted Key Vaults that
-// belonged to the given resource group. Deleting a resource group only places
-// its vaults into a recoverable (soft-deleted) state, and Azure keeps the
-// globally-unique vault name reserved for the soft-delete retention window (up
-// to 90 days). Because the e2e customer Key Vault name is derived
-// deterministically from the resource group id
-// (cust-kv-${uniqueString(resourceGroup().id, ...)}), a not-yet-purged vault
-// would cause a VaultAlreadyExists collision on a later run that reuses the
-// name. This is best-effort: failures (including a missing
-// Microsoft.KeyVault/locations/deletedVaults/purge/action permission) are
-// logged but never fail cleanup.
-func (tc *perItOrDescribeTestContext) purgeDeletedKeyVaultsInResourceGroup(ctx context.Context, resourceGroupName string) {
+// purgeDeletedKeyVaultsInResourceGroup purges the resource group's soft-deleted
+// Key Vaults so their globally-unique names are reusable. Best-effort: errors
+// fail the cleanup stage, never cleanup; purge-protected vaults are skipped and
+// expire with the retention window.
+func (tc *perItOrDescribeTestContext) purgeDeletedKeyVaultsInResourceGroup(ctx context.Context, resourceGroupName string) error {
 	// Bound the whole best-effort purge so a stuck vault purge or Azure
 	// control-plane stall cannot hang teardown indefinitely.
 	ctx, cancel := context.WithTimeout(ctx, keyVaultPurgeTimeout)
@@ -988,30 +989,28 @@ func (tc *perItOrDescribeTestContext) purgeDeletedKeyVaultsInResourceGroup(ctx c
 
 	creds, err := tc.AzureCredential()
 	if err != nil {
-		ginkgo.GinkgoLogr.Error(err, "unable to purge soft-deleted key vaults: failed to get azure credentials", "resourceGroup", resourceGroupName)
-		return
+		return fmt.Errorf("failed to get azure credentials: %w", err)
 	}
 	subscriptionID, err := tc.SubscriptionID(ctx)
 	if err != nil {
-		ginkgo.GinkgoLogr.Error(err, "unable to purge soft-deleted key vaults: failed to get subscription id", "resourceGroup", resourceGroupName)
-		return
+		return fmt.Errorf("failed to get subscription id: %w", err)
 	}
 	vaultsClient, err := armkeyvault.NewVaultsClient(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
 	if err != nil {
-		ginkgo.GinkgoLogr.Error(err, "unable to purge soft-deleted key vaults: failed to build key vault client", "resourceGroup", resourceGroupName)
-		return
+		return fmt.Errorf("failed to build key vault client: %w", err)
 	}
 
 	// Soft-deleted vaults expose their original resource id via VaultID; match
 	// the resource group segment case-insensitively.
 	rgMarker := strings.ToLower("/resourcegroups/" + resourceGroupName + "/")
 
+	var errs []error
 	pager := vaultsClient.NewListDeletedPager(nil)
 	for pager.More() {
 		page, err := pager.NextPage(ctx)
 		if err != nil {
-			ginkgo.GinkgoLogr.Error(err, "unable to list soft-deleted key vaults", "resourceGroup", resourceGroupName)
-			return
+			errs = append(errs, fmt.Errorf("failed to list soft-deleted key vaults: %w", err))
+			break
 		}
 		for _, deleted := range page.Value {
 			if deleted == nil || deleted.Name == nil || deleted.Properties == nil ||
@@ -1038,6 +1037,7 @@ func (tc *perItOrDescribeTestContext) purgeDeletedKeyVaultsInResourceGroup(ctx c
 				}
 				ginkgo.GinkgoLogr.Error(err, "failed to start purge of soft-deleted key vault; a colliding name may block a later run until it is purged or expires",
 					"keyVault", *deleted.Name, "resourceGroup", resourceGroupName)
+				errs = append(errs, fmt.Errorf("failed to start purge of soft-deleted key vault %q: %w", *deleted.Name, err))
 				continue
 			}
 			if _, err := poller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{Frequency: StandardPollInterval}); err != nil {
@@ -1046,9 +1046,12 @@ func (tc *perItOrDescribeTestContext) purgeDeletedKeyVaultsInResourceGroup(ctx c
 				}
 				ginkgo.GinkgoLogr.Error(err, "failed to purge soft-deleted key vault; a colliding name may block a later run until it is purged or expires",
 					"keyVault", *deleted.Name, "resourceGroup", resourceGroupName)
+				errs = append(errs, fmt.Errorf("failed to purge soft-deleted key vault %q: %w", *deleted.Name, err))
 			}
 		}
 	}
+
+	return errors.Join(errs...)
 }
 
 // keyVaultPurgeProtected reports whether a soft-deleted vault has purge
@@ -1067,33 +1070,33 @@ func deletedMHSMBelongsToResourceGroup(deleted *armkeyvault.DeletedManagedHsm, s
 	return strings.EqualFold(*deleted.Properties.MhsmID, expectedID)
 }
 
-// purgeDeletedManagedHSMsInResourceGroup purges any soft-deleted Managed HSMs that belonged to the given resource group, mirroring purgeDeletedKeyVaultsInResourceGroup for the separate Managed HSM resource type whose globally-unique name is likewise reserved until purged. Best-effort: failures are logged but never fail cleanup.
-func (tc *perItOrDescribeTestContext) purgeDeletedManagedHSMsInResourceGroup(ctx context.Context, resourceGroupName string) {
+// purgeDeletedManagedHSMsInResourceGroup purges the resource group's
+// soft-deleted Managed HSMs, mirroring the Key Vault purge for this separately
+// named resource type. Best-effort: failures fail the stage, never cleanup.
+func (tc *perItOrDescribeTestContext) purgeDeletedManagedHSMsInResourceGroup(ctx context.Context, resourceGroupName string) error {
 	ctx, cancel := context.WithTimeout(ctx, keyVaultPurgeTimeout)
 	defer cancel()
 
 	creds, err := tc.AzureCredential()
 	if err != nil {
-		ginkgo.GinkgoLogr.Error(err, "unable to purge soft-deleted managed HSMs: failed to get azure credentials", "resourceGroup", resourceGroupName)
-		return
+		return fmt.Errorf("failed to get azure credentials: %w", err)
 	}
 	subscriptionID, err := tc.SubscriptionID(ctx)
 	if err != nil {
-		ginkgo.GinkgoLogr.Error(err, "unable to purge soft-deleted managed HSMs: failed to get subscription id", "resourceGroup", resourceGroupName)
-		return
+		return fmt.Errorf("failed to get subscription id: %w", err)
 	}
 	hsmsClient, err := armkeyvault.NewManagedHsmsClient(subscriptionID, creds, tc.perBinaryInvocationTestContext.getClientFactoryOptions())
 	if err != nil {
-		ginkgo.GinkgoLogr.Error(err, "unable to purge soft-deleted managed HSMs: failed to build managed HSM client", "resourceGroup", resourceGroupName)
-		return
+		return fmt.Errorf("failed to build managed HSM client: %w", err)
 	}
 
+	var errs []error
 	pager := hsmsClient.NewListDeletedPager(nil)
 	for pager.More() {
 		page, err := pager.NextPage(ctx)
 		if err != nil {
-			ginkgo.GinkgoLogr.Error(err, "unable to list soft-deleted managed HSMs", "resourceGroup", resourceGroupName)
-			return
+			errs = append(errs, fmt.Errorf("failed to list soft-deleted managed HSMs: %w", err))
+			break
 		}
 		for _, deleted := range page.Value {
 			if deleted == nil || deleted.Name == nil || deleted.Properties == nil ||
@@ -1117,6 +1120,7 @@ func (tc *perItOrDescribeTestContext) purgeDeletedManagedHSMsInResourceGroup(ctx
 				}
 				ginkgo.GinkgoLogr.Error(err, "failed to start purge of soft-deleted managed HSM; a colliding name may block a later run until it is purged or expires",
 					"managedHSM", *deleted.Name, "resourceGroup", resourceGroupName)
+				errs = append(errs, fmt.Errorf("failed to start purge of soft-deleted managed HSM %q: %w", *deleted.Name, err))
 				continue
 			}
 			if _, err := poller.PollUntilDone(ctx, &runtime.PollUntilDoneOptions{Frequency: StandardPollInterval}); err != nil {
@@ -1125,9 +1129,12 @@ func (tc *perItOrDescribeTestContext) purgeDeletedManagedHSMsInResourceGroup(ctx
 				}
 				ginkgo.GinkgoLogr.Error(err, "failed to purge soft-deleted managed HSM; a colliding name may block a later run until it is purged or expires",
 					"managedHSM", *deleted.Name, "resourceGroup", resourceGroupName)
+				errs = append(errs, fmt.Errorf("failed to purge soft-deleted managed HSM %q: %w", *deleted.Name, err))
 			}
 		}
 	}
+
+	return errors.Join(errs...)
 }
 
 // IsNotFoundError reports whether err is an Azure 404 (Not Found) response.
@@ -1669,15 +1676,6 @@ func (tc *perItOrDescribeTestContext) recordCleanupStage(id, name string, run fu
 		tc.recordOperationFromGeneration(generation, id, "", name, startedAt, time.Now(), operationErr)
 	}()
 	return run()
-}
-
-// recordBestEffortCleanupStage runs a stage that reports no error, recording only its duration.
-// Purge helpers log and suppress their failures, so an outcome here would be fabricated.
-func (tc *perItOrDescribeTestContext) recordBestEffortCleanupStage(id, name string, run func()) {
-	startedAt := time.Now()
-	generation := tc.specGenerationNow()
-	run()
-	tc.recordStageFromGeneration(generation, id, "", name, "", startedAt, time.Now())
 }
 
 // specGenerationNow reads the current spec generation.

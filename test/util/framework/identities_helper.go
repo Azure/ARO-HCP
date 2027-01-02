@@ -605,6 +605,15 @@ func (tc *perItOrDescribeTestContext) releaseLeasedIdentities(ctx context.Contex
 	}
 
 	if len(leasedContainers) == 0 {
+		// This release is the asserting retry for tracked assignments; the
+		// first deletion pass in deleteCreatedResources is log-only (ARO-29067).
+		subscriptionID, err := tc.SubscriptionID(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to get subscription ID: %w", err)
+		}
+		if err := tc.cleanupRoleAssignments(ctx, subscriptionID); err != nil {
+			return fmt.Errorf("failed to cleanup role assignments: %w", err)
+		}
 		return nil
 	}
 
@@ -787,6 +796,10 @@ func (tc *perItOrDescribeTestContext) cleanupRoleAssignments(ctx context.Context
 	if err != nil {
 		return fmt.Errorf("failed to create role assignments client: %w", err)
 	}
+	rgClient, err := armresources.NewResourceGroupsClient(subscriptionID, creds, nil)
+	if err != nil {
+		return fmt.Errorf("failed to create resource groups client: %w", err)
+	}
 
 	// Delete only the role assignments we created
 	var errs []error
@@ -802,6 +815,21 @@ func (tc *perItOrDescribeTestContext) cleanupRoleAssignments(ctx context.Context
 				ginkgo.GinkgoLogr.Info("Role assignment already deleted", "assignmentID", assignmentID)
 				deleted[assignmentID] = true
 				continue
+			}
+			if errors.As(err, &respErr) && respErr.StatusCode == http.StatusForbidden {
+				// A deleted scope yields 403, not 404; check whether the
+				// resource group is gone before treating it as a real failure.
+				scopeGone, checkErr := assignmentScopeGone(ctx, rgClient, assignmentID)
+				if checkErr == nil && scopeGone {
+					ginkgo.GinkgoLogr.Info("Role assignment scope was deleted with its resource group; treating assignment as deleted",
+						"assignmentID", assignmentID)
+					deleted[assignmentID] = true
+					continue
+				}
+				if checkErr != nil {
+					ginkgo.GinkgoLogr.Error(checkErr, "failed to check whether role assignment scope still exists",
+						"assignmentID", assignmentID)
+				}
 			}
 			errs = append(errs, fmt.Errorf("failed to delete role assignment %s: %w", assignmentID, err))
 		} else {
@@ -821,6 +849,26 @@ func (tc *perItOrDescribeTestContext) cleanupRoleAssignments(ctx context.Context
 	}
 
 	return nil
+}
+
+// assignmentScopeGone reports whether the assignment's resource group was
+// deleted. ARM rejects deletes against a deleted scope with 403 (not 404);
+// subscription-scoped assignments are always treated as live.
+func assignmentScopeGone(ctx context.Context, rgClient *armresources.ResourceGroupsClient, assignmentID string) (bool, error) {
+	id, err := azcorearm.ParseResourceID(assignmentID)
+	if err != nil {
+		return false, fmt.Errorf("failed to parse role assignment ID %q: %w", assignmentID, err)
+	}
+	if id.ResourceGroupName == "" {
+		return false, nil
+	}
+	if _, err := rgClient.Get(ctx, id.ResourceGroupName, nil); err != nil {
+		if isResourceGroupNotFoundError(err) {
+			return true, nil
+		}
+		return false, fmt.Errorf("failed to check existence of resource group %q: %w", id.ResourceGroupName, err)
+	}
+	return false, nil
 }
 
 // cleanupCustomE2ETestRolesAssignmentsForIdentity finds all role assignments
@@ -1244,12 +1292,15 @@ func (state *leasedIdentityPoolState) releaseByContainerName(resourceGroup strin
 	if err != nil {
 		return fmt.Errorf("failed to read managed identities pool state file: %w", err)
 	}
+	var errs []error
 	for i := range state.entries {
 		if state.entries[i].ResourceGroup == resourceGroup {
 			if err := state.entries[i].release(cleanupFn...); err != nil {
-				// cleanup is best effort, just log errors and continue
 				ginkgo.GinkgoLogr.Info("WARN: failed to release managed identities resource group", "resourceGroup", resourceGroup, "error", err)
+				errs = append(errs, err)
 			}
+			// Persist the free state even when cleanup failed so the spec
+			// does not keep the container leased; the caller reports the error.
 			if err := state.writeUnlocked(); err != nil {
 				return fmt.Errorf("failed to write managed identities pool state file: %w", err)
 			}
@@ -1257,7 +1308,7 @@ func (state *leasedIdentityPoolState) releaseByContainerName(resourceGroup strin
 		}
 	}
 
-	return nil
+	return errors.Join(errs...)
 }
 
 // getLeasedIdentityContainers returns the list of resource groups that are currently leased
