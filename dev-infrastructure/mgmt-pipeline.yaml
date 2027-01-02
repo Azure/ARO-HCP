@@ -873,6 +873,8 @@ resourceGroups:
         step: output
         name: globalMSIId
     automatedRetry:
+      errorContainsAny:
+      - "Client.Timeout exceeded while awaiting headers"
       maximumRetryCount: 3
       durationBetweenRetries: 1m
   - name: storageclass
