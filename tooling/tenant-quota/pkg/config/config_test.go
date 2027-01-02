@@ -989,3 +989,114 @@ func TestRunRefsAndPullRequestsRequireTheirOwnSettings(t *testing.T) {
 		})
 	}
 }
+
+func validImageBumperPRsConfig() ImageBumperPRsConfig {
+	return ImageBumperPRsConfig{
+		Enabled:    true,
+		Repository: ProwRepositoryConfig{Org: "Azure", Name: "ARO-HCP"},
+	}
+}
+
+func TestImageBumperPRsConfigValidate(t *testing.T) {
+	testCases := []struct {
+		name       string
+		mutate     func(*Config)
+		wantErrSub string
+		assertions func(*testing.T, Config)
+	}{
+		{
+			name: "defaults when enabled",
+			mutate: func(c *Config) {
+				c.ImageBumperPRs = validImageBumperPRsConfig()
+			},
+			assertions: func(t *testing.T, c Config) {
+				t.Helper()
+				if c.ImageBumperPRs.GetBaseURL() != DefaultImageBumperPRsBaseURL {
+					t.Fatalf("baseURL = %q, want %q", c.ImageBumperPRs.GetBaseURL(), DefaultImageBumperPRsBaseURL)
+				}
+				if c.ImageBumperPRs.GetInterval() != DefaultImageBumperPRsInterval {
+					t.Fatalf("interval = %v, want %v", c.ImageBumperPRs.GetInterval(), DefaultImageBumperPRsInterval)
+				}
+				if c.ImageBumperPRs.AuthorLogin != DefaultImageBumperPRsAuthor {
+					t.Fatalf("authorLogin = %q, want %q", c.ImageBumperPRs.AuthorLogin, DefaultImageBumperPRsAuthor)
+				}
+				if c.ImageBumperPRs.BranchPrefix != DefaultImageBumperPRsBranchPrefix {
+					t.Fatalf("branchPrefix = %q, want %q", c.ImageBumperPRs.BranchPrefix, DefaultImageBumperPRsBranchPrefix)
+				}
+			},
+		},
+		{
+			name: "token secret normalized",
+			mutate: func(c *Config) {
+				c.ImageBumperPRs = validImageBumperPRsConfig()
+				c.ImageBumperPRs.TokenKeyVaultSecretName = " github-readonly-token "
+			},
+			assertions: func(t *testing.T, c Config) {
+				t.Helper()
+				if c.ImageBumperPRs.TokenKeyVaultSecretName != "github-readonly-token" {
+					t.Fatalf("tokenKeyVaultSecretName = %q", c.ImageBumperPRs.TokenKeyVaultSecretName)
+				}
+			},
+		},
+		{
+			name: "invalid interval",
+			mutate: func(c *Config) {
+				c.ImageBumperPRs = validImageBumperPRsConfig()
+				c.ImageBumperPRs.Interval = "0s"
+			},
+			wantErrSub: "imageBumperPRs.interval",
+		},
+		{
+			name: "invalid baseURL",
+			mutate: func(c *Config) {
+				c.ImageBumperPRs = validImageBumperPRsConfig()
+				c.ImageBumperPRs.BaseURL = "api.github.com"
+			},
+			wantErrSub: "imageBumperPRs.baseURL",
+		},
+		{
+			name: "missing repository org",
+			mutate: func(c *Config) {
+				c.ImageBumperPRs = validImageBumperPRsConfig()
+				c.ImageBumperPRs.Repository.Org = ""
+			},
+			wantErrSub: "imageBumperPRs.repository.org",
+		},
+		{
+			name: "missing repository name",
+			mutate: func(c *Config) {
+				c.ImageBumperPRs = validImageBumperPRsConfig()
+				c.ImageBumperPRs.Repository.Name = " "
+			},
+			wantErrSub: "imageBumperPRs.repository.name",
+		},
+		{
+			name: "invalid token secret name",
+			mutate: func(c *Config) {
+				c.ImageBumperPRs = validImageBumperPRsConfig()
+				c.ImageBumperPRs.TokenKeyVaultSecretName = "bad/secret"
+			},
+			wantErrSub: "imageBumperPRs.tokenKeyVaultSecretName",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := minimalValidConfig()
+			tc.mutate(&cfg)
+			err := cfg.Validate()
+			if tc.wantErrSub != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErrSub) {
+					t.Fatalf("got %v; want error containing %q", err, tc.wantErrSub)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Validate() unexpected error: %v", err)
+			}
+			if tc.assertions != nil {
+				tc.assertions(t, cfg)
+			}
+		})
+	}
+}

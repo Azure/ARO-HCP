@@ -25,7 +25,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -391,4 +393,128 @@ func TestServeShutdown(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNewGitHubTokenProvider(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	t.Run("falls back to GITHUB_TOKEN env", func(t *testing.T) {
+		t.Setenv("GITHUB_TOKEN_FILE", "")
+		t.Setenv("GITHUB_TOKEN", " env-token ")
+		provider, err := newGitHubTokenProvider(logger)
+		require.NoError(t, err)
+		require.Equal(t, "env-token", provider())
+	})
+
+	t.Run("rejects missing GITHUB_TOKEN_FILE", func(t *testing.T) {
+		t.Setenv("GITHUB_TOKEN_FILE", filepath.Join(t.TempDir(), "missing"))
+		_, err := newGitHubTokenProvider(logger)
+		require.ErrorContains(t, err, "read GITHUB_TOKEN_FILE:")
+	})
+
+	t.Run("does not overwrite newer cached token during concurrent rotation", func(t *testing.T) {
+		var calls atomic.Int32
+		slowReadStarted := make(chan struct{})
+		releaseSlowRead := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() {
+			releaseOnce.Do(func() {
+				close(releaseSlowRead)
+			})
+		}
+		defer release()
+
+		reader := func(string) (string, error) {
+			switch calls.Add(1) {
+			case 1:
+				return "initial-token", nil
+			case 2:
+				close(slowReadStarted)
+				<-releaseSlowRead
+				return "initial-token", nil
+			case 3:
+				return "rotated-token", nil
+			default:
+				return "", os.ErrNotExist
+			}
+		}
+
+		provider, err := newGitHubTokenProviderWithReader(logger, filepath.Join(t.TempDir(), "github-token"), reader)
+		require.NoError(t, err)
+
+		g1Done := make(chan string, 1)
+		go func() {
+			g1Done <- provider()
+		}()
+
+		select {
+		case <-slowReadStarted:
+		case <-time.After(5 * time.Second):
+			t.Fatal("slow token read did not start")
+		}
+
+		g2Starting := make(chan struct{})
+		g2Done := make(chan string, 1)
+		go func() {
+			close(g2Starting)
+			g2Done <- provider()
+		}()
+
+		select {
+		case <-g2Starting:
+		case <-time.After(5 * time.Second):
+			t.Fatal("second token read goroutine did not start")
+		}
+		runtime.Gosched()
+
+		select {
+		case got := <-g2Done:
+			require.Equal(t, "rotated-token", got)
+			release()
+		case <-time.After(150 * time.Millisecond):
+			release()
+			select {
+			case got := <-g2Done:
+				require.Equal(t, "rotated-token", got)
+			case <-time.After(5 * time.Second):
+				t.Fatal("second token read did not complete")
+			}
+		}
+
+		select {
+		case got := <-g1Done:
+			require.Equal(t, "initial-token", got)
+		case <-time.After(5 * time.Second):
+			t.Fatal("first token read did not complete")
+		}
+
+		// File is now unavailable; the fallback must be the rotated token, never
+		// overwritten by the earlier slow read.
+		require.Equal(t, "rotated-token", provider())
+	})
+
+	t.Run("keeps latest cached token when file becomes unavailable", func(t *testing.T) {
+		tokenPath := filepath.Join(t.TempDir(), "github-token")
+		require.NoError(t, os.WriteFile(tokenPath, []byte("initial-token\n"), 0600))
+		provider, err := newGitHubTokenProviderWithReader(logger, tokenPath, readTrimmedTokenFile)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(tokenPath, []byte("rotated-token\n"), 0600))
+		require.Equal(t, "rotated-token", provider())
+		require.NoError(t, os.Remove(tokenPath))
+		require.Equal(t, "rotated-token", provider())
+	})
+
+	t.Run("reads and refreshes GITHUB_TOKEN_FILE", func(t *testing.T) {
+		tokenPath := filepath.Join(t.TempDir(), "github-token")
+		require.NoError(t, os.WriteFile(tokenPath, []byte("initial-token\n"), 0600))
+		t.Setenv("GITHUB_TOKEN_FILE", tokenPath)
+		t.Setenv("GITHUB_TOKEN", "ignored-env-token")
+
+		provider, err := newGitHubTokenProvider(logger)
+		require.NoError(t, err)
+		require.Equal(t, "initial-token", provider())
+
+		require.NoError(t, os.WriteFile(tokenPath, []byte("rotated-token\n"), 0600))
+		require.Equal(t, "rotated-token", provider())
+	})
 }

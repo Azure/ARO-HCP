@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -47,6 +48,7 @@ import (
 	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/cirunrefs"
 	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/config"
 	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/credentials"
+	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/imagebumperprs"
 	prowmetrics "github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/prow"
 	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/resourcegroups"
 	"github.com/Azure/ARO-HCP/tooling/tenant-quota/pkg/subscriptionquota"
@@ -135,10 +137,21 @@ func run(logger *slog.Logger) error {
 		go runCollector(ctx, e2eRGCollector.Start)
 	}
 
+	githubToken, err := newGitHubTokenProvider(logger)
+	if err != nil {
+		return err
+	}
+
 	if cfg.Prow.Enabled {
 		prowCollector := prowmetrics.NewCollector(cfg, logger)
 		registry.MustRegister(prowCollector)
 		go runCollector(ctx, prowCollector.Start)
+	}
+
+	if cfg.ImageBumperPRs.Enabled {
+		bumperPRCollector := imagebumperprs.NewCollector(cfg, logger, imagebumperprs.WithTokenProvider(githubToken))
+		registry.MustRegister(bumperPRCollector)
+		go runCollector(ctx, bumperPRCollector.Start)
 	}
 
 	var controllers []func(context.Context)
@@ -157,8 +170,8 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("register CI run refs metrics: %w", err)
 	}
 	controllers = append(controllers, refs.Start)
-	// GITHUB_TOKEN is optional; unauthenticated reads are limited to 60 per hour.
-	pullRequests := cipullrequests.NewController(cfg, logger, os.Getenv("GITHUB_TOKEN"))
+	// GitHub token is optional; unauthenticated reads are limited to 60 per hour.
+	pullRequests := cipullrequests.NewController(cfg, logger, githubToken)
 	if err := pullRequests.RegisterMetrics(registry); err != nil {
 		return fmt.Errorf("register CI pull request metrics: %w", err)
 	}
@@ -305,6 +318,65 @@ func resolveSubscriptionIDs(ctx context.Context, cfg *config.Config,
 		}
 	}
 	return nil
+}
+
+// tokenFileReader reads and trims the token file; injectable for tests.
+type tokenFileReader func(path string) (string, error)
+
+// newGitHubTokenProvider reads GITHUB_TOKEN_FILE when configured, falling back
+// to GITHUB_TOKEN, and refreshes from disk on subsequent reads so Key Vault
+// rotations take effect without restarting.
+func newGitHubTokenProvider(logger *slog.Logger) (func() string, error) {
+	tokenFile := strings.TrimSpace(os.Getenv("GITHUB_TOKEN_FILE"))
+	if tokenFile == "" {
+		return func() string {
+			return strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
+		}, nil
+	}
+	provider, err := newGitHubTokenProviderWithReader(logger, tokenFile, readTrimmedTokenFile)
+	if err != nil {
+		return nil, fmt.Errorf("read GITHUB_TOKEN_FILE: %w", err)
+	}
+	return provider, nil
+}
+
+// Build a refreshable token provider backed by read.
+func newGitHubTokenProviderWithReader(logger *slog.Logger, tokenFile string, read tokenFileReader) (func() string, error) {
+	initial, err := read(tokenFile)
+	if err != nil {
+		return nil, err
+	}
+	var mu sync.Mutex
+	lastToken := initial
+	return func() string {
+		// Hold the mutex across the read and the cache update so a slow read
+		// from before a rotation cannot overwrite the newer token with a
+		// stale value after another caller already saw the replacement.
+		mu.Lock()
+		value, readErr := read(tokenFile)
+		if readErr != nil {
+			cached := lastToken
+			mu.Unlock()
+			logger.Warn("Failed to re-read GitHub token file; keeping previous token", "error", readErr)
+			return cached
+		}
+		lastToken = value
+		mu.Unlock()
+		return value
+	}, nil
+}
+
+// readTrimmedTokenFile reads a secret file and rejects empty values.
+func readTrimmedTokenFile(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	value := strings.TrimSpace(string(data))
+	if value == "" {
+		return "", fmt.Errorf("token file is empty")
+	}
+	return value, nil
 }
 
 func envOrDefault(key, defaultValue string) string {

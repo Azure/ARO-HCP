@@ -47,6 +47,7 @@ General remediation is intentionally not prescribed here. Each alert's `runbook_
 | `E2EExpiredResourceGroups*`, `E2EExpiredResourceGroupStale` | [Expired resource groups](#expired-e2e-resource-groups) below and [CI Cleanup](cleanup.md) |
 | `ProwCIHealthcheckProvisionSuccessRateLow` | [DEV CI Regional Load Management](dev-region-load-management.md) |
 | Other `ProwCI*` job-health alerts | [CI Operations](operations.md) |
+| `ImageBumperPROpenTooLong`, `ImageBumperPRsCollectionStale` | [CI Operations](operations.md#image-bumper-pr-alerts) |
 | `*MetricsStale`, `*CollectionStale`, `TenantQuotaCollectorUp`, `ProwCINoCachedRuns`, `ProwCIInvalidJobsDetected` | [Exporter Health Checks](#exporter-health-checks) |
 
 ### Quota alerts

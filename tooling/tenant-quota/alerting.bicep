@@ -10,6 +10,9 @@ param sharedActionGroupId string
 @description('Enable or disable alerting')
 param alertingEnabled bool = true
 
+@description('Whether the tenant-quota image bumper PR collector is enabled')
+param imageBumperPRsCollectionEnabled bool = true
+
 // Usage/limit ratio excluding Network Watchers
 var azureQuotaUsageRatioFiltered = 'azure_quota_usage{localized_name!~"(?i)^network watchers$"} / azure_quota_limit{localized_name!~"(?i)^network watchers$"}'
 
@@ -40,6 +43,10 @@ var prowTrackedJobStallControlPlaneMaxSeconds = 36000 // 10h
 var prowTrackedJobStallObservabilityMaxSeconds = 50400 // 14h
 var prowTrackedJobMaxDurationSeconds = 1800 // 30 minutes
 var prowTrackedJobFailureStreak = 2 // consecutive failed completed runs
+
+// Image bumper PR age alert thresholds
+var imageBumperPRMaxAgeSeconds = 86400 // 24 hours
+var imageBumperPRCollectionMaxAgeSeconds = 10800 // 3 hours (3x 1h poll interval)
 
 // Job names are lowercase: Azure Monitor Prometheus lowercases label values at
 // ingestion. Expressions must be inline literals interpolating only plain vars:
@@ -713,7 +720,70 @@ resource prowCIAlerts 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-0
   }
 }
 
+resource imageBumperPRAlerts 'Microsoft.AlertsManagement/prometheusRuleGroups@2023-03-01' = {
+  name: 'image-bumper-pr-alerts'
+  location: resourceGroup().location
+  properties: {
+    enabled: alertingEnabled
+    interval: 'PT1M'
+    scopes: [
+      azureMonitorWorkspaceId
+    ]
+    rules: [
+      {
+        alert: 'ImageBumperPROpenTooLong'
+        enabled: imageBumperPRsCollectionEnabled
+        expression: 'max(image_bumper_prs_collection_last_success_timestamp_seconds) - on() group_right() max by (pr_number, bundle, html_url) (image_bumper_pr_created_timestamp_seconds) > ${imageBumperPRMaxAgeSeconds} and on() (time() - image_bumper_prs_collection_last_success_timestamp_seconds < ${imageBumperPRCollectionMaxAgeSeconds})'
+        for: 'PT15M'
+        severity: 3
+        labels: {
+          severity: 'warning'
+        }
+        annotations: {
+          summary: 'Image bumper PR open longer than 24h: {{ $labels.bundle }} (#{{ $labels.pr_number }})'
+          description: '{{ $labels.bundle }} image bumper PR #{{ $labels.pr_number }} has been open for {{ $value | humanizeDuration }}: {{ $labels.html_url }}. Check image_bumper_pr_info for current blocker.'
+          runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ci/operations.md#image-bumper-pr-alerts'
+        }
+        actions: [
+          {
+            actionGroupId: sharedActionGroupId
+          }
+        ]
+        resolveConfiguration: {
+          autoResolved: true
+          timeToResolve: 'PT10M'
+        }
+      }
+      {
+        alert: 'ImageBumperPRsCollectionStale'
+        enabled: imageBumperPRsCollectionEnabled
+        expression: 'absent(image_bumper_prs_collection_last_success_timestamp_seconds) or time() - image_bumper_prs_collection_last_success_timestamp_seconds > ${imageBumperPRCollectionMaxAgeSeconds}'
+        for: 'PT15M'
+        severity: 2
+        labels: {
+          severity: 'critical'
+        }
+        annotations: {
+          summary: 'Image bumper PR inventory collection is stale or its metric is absent'
+          description: 'The image bumper PR inventory collection succeeded too long ago, or the collection success metric is absent (for example because the exporter does not register the collector or lacks GitHub access). Check that the collector is enabled, the rollout is complete, and the configured GitHub API is reachable.'
+          runbook_url: 'https://github.com/Azure/ARO-HCP/blob/main/docs/ci/dev-ci-monitoring.md#exporter-health-checks'
+        }
+        actions: [
+          {
+            actionGroupId: sharedActionGroupId
+          }
+        ]
+        resolveConfiguration: {
+          autoResolved: true
+          timeToResolve: 'PT10M'
+        }
+      }
+    ]
+  }
+}
+
 output alertRuleGroupId string = tenantQuotaAlerts.id
 output subscriptionAlertRuleGroupId string = subscriptionQuotaAlerts.id
 output e2eExpiredRGAlertRuleGroupId string = e2eExpiredRGAlerts.id
 output prowCIAlertRuleGroupId string = prowCIAlerts.id
+output imageBumperPRAlertRuleGroupId string = imageBumperPRAlerts.id

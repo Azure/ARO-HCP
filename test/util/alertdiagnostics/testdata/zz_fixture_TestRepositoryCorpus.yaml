@@ -22915,6 +22915,59 @@
         thresholds: []
         unsupported: absence construct has no numeric pre-absence signal without rewriting internal semantics
 - source: tooling/tenant-quota/alerting.bicep
+  group: image-bumper-pr-alerts
+  alert: ImageBumperPROpenTooLong
+  occurrence: 1
+  input: max(image_bumper_prs_collection_last_success_timestamp_seconds) - on() group_right() max by (pr_number, bundle, html_url) (image_bumper_pr_created_timestamp_seconds) > 86400 and on() (time() - image_bumper_prs_collection_last_success_timestamp_seconds < 10800)
+  uses:
+    - image_bumper_pr_created_timestamp_seconds
+    - image_bumper_prs_collection_last_success_timestamp_seconds
+  plan:
+    expression: max(image_bumper_prs_collection_last_success_timestamp_seconds) - on () group_right () max by (pr_number, bundle, html_url) (image_bumper_pr_created_timestamp_seconds) > 86400 and on () (time() - image_bumper_prs_collection_last_success_timestamp_seconds < 10800)
+    conditions:
+      - expression: max(image_bumper_prs_collection_last_success_timestamp_seconds) - on () group_right () max by (pr_number, bundle, html_url) (image_bumper_pr_created_timestamp_seconds) > 86400
+        path: root/and:left
+        queries:
+          - expression: max(image_bumper_prs_collection_last_success_timestamp_seconds) - on () group_right () max by (pr_number, bundle, html_url) (image_bumper_pr_created_timestamp_seconds)
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 86400
+        unsupported: ""
+      - expression: time() - image_bumper_prs_collection_last_success_timestamp_seconds < 10800
+        path: root/and:right
+        queries:
+          - expression: time() - image_bumper_prs_collection_last_success_timestamp_seconds
+            role: signal
+        thresholds:
+          - operator: <
+            value: 10800
+        unsupported: ""
+- source: tooling/tenant-quota/alerting.bicep
+  group: image-bumper-pr-alerts
+  alert: ImageBumperPRsCollectionStale
+  occurrence: 1
+  input: absent(image_bumper_prs_collection_last_success_timestamp_seconds) or time() - image_bumper_prs_collection_last_success_timestamp_seconds > 10800
+  uses:
+    - image_bumper_prs_collection_last_success_timestamp_seconds
+  plan:
+    expression: absent(image_bumper_prs_collection_last_success_timestamp_seconds) or time() - image_bumper_prs_collection_last_success_timestamp_seconds > 10800
+    conditions:
+      - expression: absent(image_bumper_prs_collection_last_success_timestamp_seconds)
+        path: root/or:left
+        queries: []
+        thresholds: []
+        unsupported: absence construct has no numeric pre-absence signal without rewriting internal semantics
+      - expression: time() - image_bumper_prs_collection_last_success_timestamp_seconds > 10800
+        path: root/or:right
+        queries:
+          - expression: time() - image_bumper_prs_collection_last_success_timestamp_seconds
+            role: signal
+        thresholds:
+          - operator: '>'
+            value: 10800
+        unsupported: ""
+- source: tooling/tenant-quota/alerting.bicep
   group: prow-ci-alerts
   alert: ProwCICollectionStale
   occurrence: 1
