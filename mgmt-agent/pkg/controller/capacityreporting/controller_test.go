@@ -565,13 +565,15 @@ func TestRetainStatusWithCondition(t *testing.T) {
 	tests := []struct {
 		name           string
 		existingStatus capacityreportv1alpha1.CapacityReportStatus
+		legacyTotals   bool
 	}{
 		{
 			name:           "empty_status_produces_valid_required_fields",
 			existingStatus: capacityreportv1alpha1.CapacityReportStatus{},
 		},
 		{
-			name: "preserves_full_existing_status",
+			name:         "preserves_full_existing_status",
+			legacyTotals: true,
 			existingStatus: capacityreportv1alpha1.CapacityReportStatus{
 				Conditions: []metav1.Condition{
 					{
@@ -590,12 +592,6 @@ func TestRetainStatusWithCondition(t *testing.T) {
 							corev1.ResourceMemory: resource.MustParse("256Gi"),
 						},
 					},
-				},
-				Usage: corev1.ResourceList{
-					corev1.ResourceMemory: resource.MustParse("4Gi"),
-				},
-				Requested: corev1.ResourceList{
-					corev1.ResourceMemory: resource.MustParse("8Gi"),
 				},
 				HostedControlPlanes: capacityreportv1alpha1.HostedControlPlanes{
 					Resources: &capacityreportv1alpha1.HostedControlPlaneResourceTotals{
@@ -625,7 +621,8 @@ func TestRetainStatusWithCondition(t *testing.T) {
 			},
 		},
 		{
-			name: "preserves_status_without_optional_fields",
+			name:         "preserves_status_without_optional_fields",
+			legacyTotals: true,
 			existingStatus: capacityreportv1alpha1.CapacityReportStatus{
 				HostedControlPlanes: capacityreportv1alpha1.HostedControlPlanes{
 					ReadyResourceIDs: []string{
@@ -668,6 +665,12 @@ func TestRetainStatusWithCondition(t *testing.T) {
 				hcpLister:       hs.Hypershift().V1beta1().HostedControlPlanes().Lister(),
 				hcLister:        hs.Hypershift().V1beta1().HostedClusters().Lister(),
 				metricsClient:   metricsClient,
+			}
+			// A previous agent could have written root totals with or without nested totals.
+			if tt.legacyTotals {
+				if err := json.Unmarshal([]byte(`{"usage":{"memory":"4Gi"},"requested":{"memory":"8Gi"}}`), &tt.existingStatus); err != nil {
+					t.Fatal(err)
+				}
 			}
 			got, err := c.buildCapacityReportUpdate(t.Context(), tt.existingStatus, fixedTime)
 			if !errors.Is(err, collectionErr) {

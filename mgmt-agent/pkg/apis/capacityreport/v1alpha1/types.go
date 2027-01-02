@@ -72,17 +72,6 @@ type CapacityReportStatus struct {
 	// Only nodes labeled aro-hcp.azure.com/role=worker are included.
 	Nodes []NodeSKUCapacity `json:"nodes,omitempty"`
 
-	// +optional
-	// usage reports consumption across HCP namespaces from PodMetrics, except
-	// aro.openshift.io/swift-nic usage, which equals its requested allocation.
-	Usage corev1.ResourceList `json:"usage,omitempty"`
-
-	// +optional
-	// requested sums regular-container requests for Pending and Running pods in
-	// HCP namespaces, excluding init containers and pod overhead. This approximates
-	// steady-state reservation and may differ from actual usage.
-	Requested corev1.ResourceList `json:"requested,omitempty"`
-
 	// hostedControlPlanes reports the state of HostedControlPlane resources on
 	// the management cluster. An HCP is "ready" when its Available condition is True.
 	HostedControlPlanes HostedControlPlanes `json:"hostedControlPlanes"`
@@ -124,8 +113,7 @@ type HostedControlPlanes struct {
 	// +optional
 	// resources reports usage and requests for all HCPs, including those without
 	// usable size attribution. Nil means not reported, not zero. Successful
-	// collections by new collectors always include this object, even with no HCPs,
-	// and dual-write the same totals to the legacy status.usage and status.requested.
+	// collections include this object even when there are no HCPs.
 	Resources *HostedControlPlaneResourceTotals `json:"resources,omitempty"`
 
 	// +optional

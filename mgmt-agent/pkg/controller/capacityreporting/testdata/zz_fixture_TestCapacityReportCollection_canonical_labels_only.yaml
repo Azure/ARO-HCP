@@ -49,11 +49,3 @@ status:
         cpu: "6"
         memory: "0"
   lastReportedAt: "2026-01-01T00:00:00Z"
-  requested:
-    aro.openshift.io/swift-nic: "6"
-    cpu: "12"
-    memory: "0"
-  usage:
-    aro.openshift.io/swift-nic: "6"
-    cpu: "6"
-    memory: "0"

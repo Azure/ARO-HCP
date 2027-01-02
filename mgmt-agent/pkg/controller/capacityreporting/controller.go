@@ -221,7 +221,7 @@ func (c *CapacityReportController) buildCapacityReportUpdate(ctx context.Context
 	hostedControlPlanes := c.collectHostedControlPlanes(hcps, resources)
 
 	condition := buildReportCurrentCondition(existingStatus.Conditions, metav1.ConditionTrue, capacityreportv1alpha1.ReasonDataCollected, "", now)
-	return buildReport(nodeCapacity, hostedControlPlanes.Resources.Usage, hostedControlPlanes.Resources.Requested, hostedControlPlanes, condition, now), nil
+	return buildReport(nodeCapacity, hostedControlPlanes, condition, now), nil
 }
 
 func retainStatusWithCondition(existingStatus capacityreportv1alpha1.CapacityReportStatus, status metav1.ConditionStatus, reason, message string, now time.Time) *applyconfigv1alpha1.CapacityReportApplyConfiguration {
@@ -237,12 +237,6 @@ func retainStatusWithCondition(existingStatus capacityreportv1alpha1.CapacityRep
 		WithConditions(condition).
 		WithNodes(nodeConfigs...).
 		WithHostedControlPlanes(hostedControlPlanesApplyConfiguration(existingStatus.HostedControlPlanes))
-	if existingStatus.Usage != nil {
-		statusConfig.WithUsage(existingStatus.Usage)
-	}
-	if existingStatus.Requested != nil {
-		statusConfig.WithRequested(existingStatus.Requested)
-	}
 
 	if existingStatus.LastReportedAt != nil {
 		statusConfig = statusConfig.WithLastReportedAt(*existingStatus.LastReportedAt)
@@ -270,8 +264,6 @@ func buildReportCurrentCondition(existingConditions []metav1.Condition, status m
 
 func buildReport(
 	nodes []capacityreportv1alpha1.NodeSKUCapacity,
-	usage corev1.ResourceList,
-	requested corev1.ResourceList,
 	hostedControlPlanes capacityreportv1alpha1.HostedControlPlanes,
 	condition *metaac.ConditionApplyConfiguration,
 	now time.Time,
@@ -291,8 +283,6 @@ func buildReport(
 		WithConditions(condition).
 		WithLastReportedAt(metav1.NewTime(now)).
 		WithNodes(nodeConfigs...).
-		WithUsage(usage).
-		WithRequested(requested).
 		WithHostedControlPlanes(hostedControlPlanesApplyConfiguration(hostedControlPlanes))
 
 	return applyconfigv1alpha1.CapacityReport(capacityReportResourceName).

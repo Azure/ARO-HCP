@@ -41,7 +41,3 @@ status:
     notReady: 1
     ready: 2
     sku: Standard_D32s_v3
-  requested:
-    memory: 8Gi
-  usage:
-    memory: 4Gi

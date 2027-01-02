@@ -136,30 +136,6 @@ spec:
                         # Standard Kubernetes resource.Quantity validation pattern
                         pattern: "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$"
                         x-kubernetes-int-or-string: true
-              usage:
-                description: >-
-                  Consumption across HCP namespaces from PodMetrics, except aro.openshift.io/swift-nic usage, which equals its requested allocation.
-                type: object
-                maxProperties: 16
-                additionalProperties:
-                  anyOf:
-                  - type: integer
-                  - type: string
-                  # Standard Kubernetes resource.Quantity validation pattern
-                  pattern: "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$"
-                  x-kubernetes-int-or-string: true
-              requested:
-                description: >-
-                  Sum of regular-container requests for Pending and Running pods in HCP namespaces, excluding init containers and pod overhead. This approximates steady-state reservation and may differ from actual usage.
-                type: object
-                maxProperties: 16
-                additionalProperties:
-                  anyOf:
-                  - type: integer
-                  - type: string
-                  # Standard Kubernetes resource.Quantity validation pattern
-                  pattern: "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$"
-                  x-kubernetes-int-or-string: true
               hostedControlPlanes:
                 description: >-
                   Reported as a single atomic unit: the whole object is replaced on every apply, since mgmt-agent is the sole writer. This removes stale identities and size buckets, including the final named bucket. Resource totals measure HCP workloads; overall identity lists and per-size ready counts deduplicate ARM resource IDs by exact, case-sensitive string equality, rather than counting measured HCP objects. Legacy reports may omit resources, readyResources and byClusterSizingConfiguration. Failed collections preserve the existing payload, including absent fields.
@@ -182,7 +158,7 @@ spec:
                     x-kubernetes-list-type: set
                   resources:
                     description: >-
-                      Usage and requests for all HCPs, including HCPs without usable size attribution. Absence means not reported, not zero. Successful collections by new collectors always include this object and dual-write the same totals to the legacy status.usage and status.requested. Both maps include CPU, memory and aro.openshift.io/swift-nic, with zero values when no matching workload exists.
+                      Usage and requests for all HCPs, including HCPs without usable size attribution. Absence means not reported, not zero. Successful collections include this object even when there are no HCPs. Both maps include CPU, memory and aro.openshift.io/swift-nic, with zero values when no matching workload exists.
                     type: object
                     required:
                     - usage

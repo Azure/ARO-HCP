@@ -106,20 +106,6 @@ func (in *CapacityReportStatus) DeepCopyInto(out *CapacityReportStatus) {
 			(*in)[i].DeepCopyInto(&(*out)[i])
 		}
 	}
-	if in.Usage != nil {
-		in, out := &in.Usage, &out.Usage
-		*out = make(corev1.ResourceList, len(*in))
-		for key, val := range *in {
-			(*out)[key] = val.DeepCopy()
-		}
-	}
-	if in.Requested != nil {
-		in, out := &in.Requested, &out.Requested
-		*out = make(corev1.ResourceList, len(*in))
-		for key, val := range *in {
-			(*out)[key] = val.DeepCopy()
-		}
-	}
 	in.HostedControlPlanes.DeepCopyInto(&out.HostedControlPlanes)
 	return
 }

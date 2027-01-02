@@ -35,11 +35,3 @@ status:
         cpu: "0"
         memory: 4Gi
   lastReportedAt: "2025-01-01T00:00:00Z"
-  requested:
-    aro.openshift.io/swift-nic: "6"
-    cpu: "0"
-    memory: 8Gi
-  usage:
-    aro.openshift.io/swift-nic: "6"
-    cpu: "0"
-    memory: 4Gi
