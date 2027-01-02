@@ -31,6 +31,7 @@ import (
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/cosmosstorageutils"
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/storage/kubeappliercosmosstorage"
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/clusterresources"
+	"github.com/Azure/ARO-HCP/backend/pkg/controllers/namespace"
 	"github.com/Azure/ARO-HCP/backend/pkg/utils/controllerutils"
 	"github.com/Azure/ARO-HCP/internal/backup"
 	"github.com/Azure/ARO-HCP/internal/database/informers/coreinformers"
@@ -652,13 +653,12 @@ func (c *clusterChildResourcesCleanupController) extraDeleteGateShouldDeleteRead
 			return false, utils.TrackError(fmt.Errorf("failed to get ReadDesire %q: %w", readDesireResourceID.String(), err))
 		}
 
-		// Only skip ReadDesires owned by ClusterResourcesController, which has its own
-		// cleanup path (paired with ApplyDesire removal). All other ReadDesires,
-		// including those from CreateClusterScopedReadDesires, are cleaned up here
+		// Skip ReadDesires whose owner deletes them with the paired ApplyDesire.
+		// Other ReadDesires, including those from CreateClusterScopedReadDesires, are cleaned up here
 		// since those controllers don't implement their own deletion logic.
-		if owningController := readDesire.Tags[kubeapplierapi.TagControllerName]; owningController == clusterresources.ClusterResourcesControllerName {
-			logger.Info("waiting for ClusterResources controller to tear down cluster-scoped ReadDesire",
-				"readDesireResourceID", readDesireResourceID.String())
+		if owningController := readDesire.Tags[kubeapplierapi.TagControllerName]; owningController == clusterresources.ClusterResourcesControllerName || namespace.OwnsDesire(readDesire.Tags) {
+			logger.Info("waiting for owning controller to tear down cluster-scoped ReadDesire",
+				"readDesireResourceID", readDesireResourceID.String(), "owningController", owningController)
 			return false, nil
 		}
 

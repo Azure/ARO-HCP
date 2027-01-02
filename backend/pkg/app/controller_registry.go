@@ -31,6 +31,7 @@ import (
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/externalauth"
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/metrics"
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/mismatch"
+	"github.com/Azure/ARO-HCP/backend/pkg/controllers/namespace"
 	"github.com/Azure/ARO-HCP/backend/pkg/controllers/nodepool"
 	unionkubeapplierinformers "github.com/Azure/ARO-HCP/internal/database/unioninformers/kubeapplier"
 	"github.com/Azure/ARO-HCP/internal/utils"
@@ -74,6 +75,7 @@ func newControllerRegistry() map[string]ControllerRegistration {
 	billing.Register(registry)
 	cluster.Register(registry)
 	clusterresources.Register(registry)
+	namespace.Register(registry)
 	cosmosmigration.Register(registry)
 	datadump.Register(registry)
 	externalauth.Register(registry)

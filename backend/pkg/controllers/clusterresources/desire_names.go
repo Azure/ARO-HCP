@@ -63,3 +63,11 @@ func managedByKubeAPIServerServingCertificate(name string) bool {
 	return strings.EqualFold(name, DesireNameKubeAPIServerServingCertSecretSync) ||
 		strings.EqualFold(name, DesireNameKubeAPIServerServingCertSecretProviderClass)
 }
+
+// IsNamespaceApplyDesireName reports desires owned by the namespace controllers,
+// including documents that still carry the ClusterResources tag before adoption.
+// ClusterResources must not create, stale-reap, or sweep them.
+func IsNamespaceApplyDesireName(name string) bool {
+	return strings.EqualFold(name, DesireNameHostedClusterNamespace) ||
+		strings.EqualFold(name, DesireNameControlPlaneNamespace)
+}
