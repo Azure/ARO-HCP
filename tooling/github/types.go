@@ -34,6 +34,9 @@ var ErrPublicationBaseMoved = fmt.Errorf("publication base moved: %w", ErrConfli
 // ErrIndeterminate reports a write whose result could not be verified; callers must reconcile, not blindly retry.
 var ErrIndeterminate = errors.New("remote write result is indeterminate")
 
+// ErrNotFound reports that GitHub holds no such resource.
+var ErrNotFound = errors.New("remote resource is absent")
+
 // Indeterminate retains the operation and underlying failure alongside the uncertain-write classification.
 func indeterminate(operation string, cause error) error {
 	if cause != nil {
@@ -58,6 +61,13 @@ type PullRequest struct {
 	BaseRef  string   `json:"baseRef"`
 	BaseSHA  string   `json:"baseSHA"`
 	BaseRepo string   `json:"baseRepo"`
+}
+
+// PullRequestLifecycle is the state of one pull request, with the time it
+// closed. ClosedAt is the zero time while the pull request is open.
+type PullRequestLifecycle struct {
+	State    string    `json:"state"`
+	ClosedAt time.Time `json:"closedAt"`
 }
 
 // URL returns the canonical proposal URL.
