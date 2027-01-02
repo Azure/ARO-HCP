@@ -688,6 +688,10 @@ resource arohcpUserJourneyClusterUpgradeRecordingRules 'Microsoft.AlertsManageme
         record: 'hosted_control_plane_upgrade:duration_in_progress:seconds'
         expression: '((time() - min without (state) (hosted_control_plane_upgrade:version_state_first_seen:timestamp{state=~"desired|partial"})) and on (cluster, resource_id) (hosted_control_plane_upgrade:upgrade_eligible:info == 1) unless on (cluster, resource_id, subscription_id, cluster_uuid, version) (max by (cluster, resource_id, subscription_id, cluster_uuid, version, region) (backend_cluster_version_info{state="completed"} == 1))) * on (cluster, resource_id, subscription_id, cluster_uuid, version) group_left (state) (max by (cluster, resource_id, subscription_id, cluster_uuid, version, state, region) (backend_cluster_version_info{state="partial"} == 1 or (backend_cluster_version_info{state="desired"} == 1 unless on (cluster, resource_id, subscription_id, cluster_uuid, version) max by (cluster, resource_id, subscription_id, cluster_uuid, version, region) (backend_cluster_version_info{state="partial"} == 1))))'
       }
+      {
+        record: 'hosted_control_plane_upgrade:cluster_deleting:info'
+        expression: 'max by (cluster, resource_id, region) (backend_cluster_provision_state{phase="deleting"} == 1 or (backend_cluster_provision_state{phase="failed"} == 1 and on (cluster, resource_id) (max by (cluster, resource_id, region) (backend_resource_operation_start_time_seconds{operation_type="delete",phase=~"accepted|deleting|failed"}) >= on (cluster, resource_id) max by (cluster, resource_id, region) (backend_cluster_created_time_seconds))))'
+      }
     ]
   }
 }

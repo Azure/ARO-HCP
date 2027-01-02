@@ -140,3 +140,25 @@ spec:
               )
             )
           )
+    # 1 while a cluster is being deleted, used by the stuck alerts to skip upgrades on those
+    # clusters. A failed cluster counts only when its delete operation is accepted, deleting,
+    # or failed (an allowlist, so a new operation phase keeps alerting) and started at or after
+    # the cluster's created time. The delete operation series stays for the 7-day TTL, so an
+    # older delete can belong to a previous cluster recreated with the same name. The inner
+    # max by collapses the old and new phase series that briefly overlap after a phase change.
+    # Kept in this group so a missed evaluation drops it together with the duration series.
+    - record: hosted_control_plane_upgrade:cluster_deleting:info
+      expr: |
+        max by (cluster, resource_id) (
+          backend_cluster_provision_state{phase="deleting"} == 1
+          or
+          (
+            backend_cluster_provision_state{phase="failed"} == 1
+            and on (cluster, resource_id)
+            (
+              max by (cluster, resource_id) (backend_resource_operation_start_time_seconds{operation_type="delete", phase=~"accepted|deleting|failed"})
+              >= on (cluster, resource_id)
+              max by (cluster, resource_id) (backend_cluster_created_time_seconds)
+            )
+          )
+        )
