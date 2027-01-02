@@ -17,6 +17,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	coreinformers "k8s.io/client-go/informers/core/v1"
@@ -54,7 +55,7 @@ func NewPodWatcher(podInformer coreinformers.PodInformer) (*PodWatcher, error) {
 			if !ok {
 				return
 			}
-			if containerStateChanged(oldPod, newPod) {
+			if podStateChanged(oldPod, newPod) {
 				logPodEvent("Update", newPod)
 			}
 		},
@@ -90,6 +91,40 @@ func (w *PodWatcher) Run(ctx context.Context) error {
 	<-ctx.Done()
 	logger.Info("Shutting down pod watcher")
 	return nil
+}
+
+// podStateChanged reports changes to the pod's phase, assigned node, IPs,
+// deletion timestamp, Ready status, or container state types. Recording the
+// deletion timestamp lets consumers exclude terminating pods as soon as
+// deletion begins.
+func podStateChanged(oldPod, newPod *corev1.Pod) bool {
+	if oldPod.Status.Phase != newPod.Status.Phase {
+		return true
+	}
+	if oldPod.Spec.NodeName != newPod.Spec.NodeName {
+		return true
+	}
+	if oldPod.Status.PodIP != newPod.Status.PodIP || !slices.Equal(oldPod.Status.PodIPs, newPod.Status.PodIPs) {
+		return true
+	}
+	if !oldPod.DeletionTimestamp.Equal(newPod.DeletionTimestamp) {
+		return true
+	}
+	if podReadyStatus(oldPod) != podReadyStatus(newPod) {
+		return true
+	}
+	return containerStateChanged(oldPod, newPod)
+}
+
+// podReadyStatus returns the status of the pod's Ready condition, or
+// ConditionUnknown when the condition is absent.
+func podReadyStatus(pod *corev1.Pod) corev1.ConditionStatus {
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == corev1.PodReady {
+			return condition.Status
+		}
+	}
+	return corev1.ConditionUnknown
 }
 
 // containerStateChanged returns true if any container's state type changed
