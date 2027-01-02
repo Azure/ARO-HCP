@@ -196,6 +196,7 @@ func TestExternalAuthOperationCompletionDeadline(t *testing.T) {
 							resourcesDBClient:      client,
 							activeOperationsLister: operationLister,
 							externalAuthLister:     eaLister,
+							applyDesireLister:      &kubeapplierlistertesting.SliceApplyDesireLister{},
 							clusterServiceClient:   cs,
 							notificationClient:     server.Client(),
 						}
@@ -210,6 +211,7 @@ func TestExternalAuthOperationCompletionDeadline(t *testing.T) {
 							externalAuthLister:     eaLister,
 							clusterServiceClient:   cs,
 							readDesireLister:       &kubeapplierlistertesting.SliceReadDesireLister{},
+							applyDesireLister:      &kubeapplierlistertesting.SliceApplyDesireLister{},
 							notificationClient:     server.Client(),
 						}
 						updateSyncer.statusCalculators, err = updateSyncer.newStatusCalculators()

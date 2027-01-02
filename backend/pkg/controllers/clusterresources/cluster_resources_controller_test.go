@@ -39,6 +39,7 @@ import (
 	azcorearm "github.com/Azure/azure-sdk-for-go/sdk/azcore/arm"
 
 	arohcpv1alpha1 "github.com/openshift-online/ocm-sdk-go/arohcp/v1alpha1"
+	configv1 "github.com/openshift/api/config/v1"
 	hsv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 
 	"github.com/Azure/ARO-HCP/arohcp-cosmos-client/api/coreapi"
@@ -123,6 +124,12 @@ func newSPC(mcResourceID *azcorearm.ResourceID) *coreapi.ServiceProviderCluster 
 			DesiredHostedCluster: &hsv1beta1.HostedCluster{
 				Spec: hsv1beta1.HostedClusterSpec{
 					Release: hsv1beta1.Release{Image: "quay.io/openshift-release-dev/ocp-release@sha256:testimage"},
+					Configuration: &hsv1beta1.ClusterConfiguration{
+						Authentication: &configv1.AuthenticationSpec{
+							Type:          configv1.AuthenticationTypeOIDC,
+							OIDCProviders: []configv1.OIDCProvider{},
+						},
+					},
 				},
 			},
 		},
@@ -202,7 +209,7 @@ func TestLegacyIngressDesireSuppression(test *testing.T) {
 	serviceProviderCluster := newSPC(testManagementClusterResourceID)
 	csClient := ocm.NewMockClusterServiceClientSpec(gomock.NewController(test))
 	resources := buildClusterResources(map[string]string{
-		"hosted":       `{"apiVersion":"hypershift.openshift.io/v1beta1","kind":"HostedCluster","metadata":{"name":"test-cluster","namespace":"hc"}}`,
+		"hosted":       `{"apiVersion":"hypershift.openshift.io/v1beta1","kind":"HostedCluster","metadata":{"name":"test-cluster","namespace":"hc"},"spec":{"configuration":{"authentication":{}}}}`,
 		"managed":      `{"apiVersion":"cluster.open-cluster-management.io/v1","kind":"ManagedCluster","metadata":{"name":"test-cluster"}}`,
 		"config":       `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"default-ingress","namespace":"open-cluster-management-policies"}}`,
 		"sync":         `{"apiVersion":"secret-sync.x-k8s.io/v1alpha1","kind":"SecretSync","metadata":{"name":"default-ingress-tls-cert-test","namespace":"open-cluster-management-policies"}}`,
@@ -349,11 +356,11 @@ func TestSyncOnce(t *testing.T) {
 			},
 			setupCSMock: func(ctrl *gomock.Controller) ocm.ClusterServiceClientSpec {
 				mock := ocm.NewMockClusterServiceClientSpec(ctrl)
-				configMap := `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"external-auth-ca","namespace":"ocm-env-abc","labels":{"api.openshift.com/type":"ext-auth"}},"data":{"key":"value"}}`
+				pullSecret := `{"apiVersion":"v1","kind":"Secret","metadata":{"name":"pull-secret","namespace":"ocm-env-abc"}}`
 				mock.EXPECT().
 					GetClusterResources(gomock.Any(), gomock.Any()).
 					Return(buildClusterResources(map[string]string{
-						"default-ingress-configmap": configMap,
+						"pull-secret": pullSecret,
 					}), nil)
 				return mock
 			},
@@ -363,14 +370,14 @@ func TestSyncOnce(t *testing.T) {
 				crud, err := kaClient.ApplyDesiresForCluster(testSubscriptionID, testResourceGroupName, testClusterName)
 				require.NoError(t, err, "failed to get ApplyDesires CRUD")
 
-				desire, err := crud.Get(ctx, "externalauthcaconfigmap")
-				require.NoError(t, err, "ApplyDesire for ExternalAuthCAConfigMap should exist")
+				desire, err := crud.Get(ctx, "ocppullsecret")
+				require.NoError(t, err, "ApplyDesire for OCPPullSecret should exist")
 
 				assert.Equal(t, kubeapplierapi.ApplyDesireTypeServerSideApply, desire.Spec.Type, "desire type should be ServerSideApply")
 				assert.Equal(t, testManagementClusterResourceID.String(), desire.Spec.ManagementCluster.String(), "management cluster should match")
-				assert.Equal(t, "external-auth-ca", desire.Spec.TargetItem.Name, "target name should match")
+				assert.Equal(t, "pull-secret", desire.Spec.TargetItem.Name, "target name should match")
 				assert.Equal(t, "ocm-env-abc", desire.Spec.TargetItem.Namespace, "target namespace should match")
-				assert.Equal(t, "configmaps", desire.Spec.TargetItem.Resource, "target resource should be the plural resource name")
+				assert.Equal(t, "secrets", desire.Spec.TargetItem.Resource, "target resource should be the plural resource name")
 				assert.NotNil(t, desire.Spec.ServerSideApply, "ServerSideApply config should be set")
 				assert.NotNil(t, desire.Spec.ServerSideApply.KubeContent, "KubeContent should be set")
 			},
@@ -404,18 +411,14 @@ func TestSyncOnce(t *testing.T) {
 				assert.Equal(t, "pull-secret", desireA.Spec.TargetItem.Name, "secret target name should match")
 				assert.Equal(t, "secrets", desireA.Spec.TargetItem.Resource, "secret target resource should match")
 
-				externalAuthDesire, err := crud.Get(ctx, "externalauthclientsecret")
-				require.NoError(t, err, "ApplyDesire for ExternalAuthClientSecret should exist")
-				assert.Equal(t, "external-auth-console-openshift-console", externalAuthDesire.Spec.TargetItem.Name, "external auth secret target name should match")
-				assert.Equal(t, "secrets", externalAuthDesire.Spec.TargetItem.Resource, "external auth secret target resource should match")
+				_, err = crud.Get(ctx, "externalauthclientsecret")
+				require.Error(t, err, "ApplyDesire for ExternalAuthClientSecret should be left to the external-auth controller")
 
 				_, err = crud.Get(ctx, "defaultingressconfigmap")
 				require.Error(t, err, "ApplyDesire for DefaultIngressConfigMap should be suppressed; ingress is now managed by HyperShift")
 
-				externalAuthCA, err := crud.Get(ctx, "externalauthcaconfigmap")
-				require.NoError(t, err, "ApplyDesire for ExternalAuthCAConfigMap should exist")
-				assert.Equal(t, "external-auth-ca", externalAuthCA.Spec.TargetItem.Name, "external auth CA target name should match")
-				assert.Equal(t, "configmaps", externalAuthCA.Spec.TargetItem.Resource, "external auth CA target resource should match")
+				_, err = crud.Get(ctx, "externalauthcaconfigmap")
+				require.Error(t, err, "ApplyDesire for ExternalAuthCAConfigMap should be left to the external-auth controller")
 			},
 		},
 		{
@@ -429,9 +432,9 @@ func TestSyncOnce(t *testing.T) {
 				mock.EXPECT().
 					GetClusterResources(gomock.Any(), gomock.Any()).
 					Return(buildClusterResources(map[string]string{
-						"hostedcluster":     `{"apiVersion":"hypershift.openshift.io/v1beta1","kind":"HostedCluster","metadata":{"name":"test-cluster","namespace":"ocm-env-abc"}}`,
-						"pull-secret":       `{"apiVersion":"v1","kind":"Secret","metadata":{"name":"pull-secret","namespace":"ocm-env-abc"}}`,
-						"ingress-configmap": `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"external-auth-ca","namespace":"ocm-env-abc","labels":{"api.openshift.com/type":"ext-auth"}},"data":{"ca-bundle.crt":"test-ca"}}`,
+						"hostedcluster": `{"apiVersion":"hypershift.openshift.io/v1beta1","kind":"HostedCluster","metadata":{"name":"test-cluster","namespace":"ocm-env-abc"},"spec":{"configuration":{"authentication":{}}}}`,
+						"pull-secret":   `{"apiVersion":"v1","kind":"Secret","metadata":{"name":"pull-secret","namespace":"ocm-env-abc"}}`,
+						"pod-network":   `{"apiVersion":"multitenancy.acn.azure.com/v1alpha1","kind":"PodNetwork","metadata":{"name":"pn-abc"}}`,
 					}), nil)
 				return mock
 			},
@@ -475,9 +478,9 @@ func TestSyncOnce(t *testing.T) {
 						"Secret should NOT have the MHC annotation")
 				}
 
-				// Verify ConfigMap does NOT have the annotation
-				cmDesire, err := crud.Get(ctx, "externalauthcaconfigmap")
-				require.NoError(t, err, "ApplyDesire for ConfigMap should exist")
+				// Verify PodNetwork does NOT have the annotation
+				cmDesire, err := crud.Get(ctx, "podnetwork")
+				require.NoError(t, err, "ApplyDesire for PodNetwork should exist")
 
 				var cmContent map[string]interface{}
 				err = json.Unmarshal(cmDesire.Spec.ServerSideApply.KubeContent.Raw, &cmContent)
@@ -497,7 +500,28 @@ func TestSyncOnce(t *testing.T) {
 			name:    "removes null username prefix from HostedCluster ApplyDesire",
 			cluster: newCluster(),
 			dbResources: []any{
-				newSPC(testManagementClusterResourceID),
+				func() *coreapi.ServiceProviderCluster {
+					spc := newSPC(testManagementClusterResourceID)
+					spc.Spec.DesiredHostedCluster.Spec.Configuration.Authentication.OIDCProviders = []configv1.OIDCProvider{
+						{
+							Name: "no-opinion",
+							ClaimMappings: configv1.TokenClaimMappings{
+								Username: configv1.UsernameClaimMapping{Claim: "sub"},
+							},
+						},
+						{
+							Name: "explicit",
+							ClaimMappings: configv1.TokenClaimMappings{
+								Username: configv1.UsernameClaimMapping{
+									Claim:        "email",
+									PrefixPolicy: configv1.Prefix,
+									Prefix:       &configv1.UsernamePrefix{PrefixString: "custom:"},
+								},
+							},
+						},
+					}
+					return spc
+				}(),
 			},
 			setupCSMock: func(ctrl *gomock.Controller) ocm.ClusterServiceClientSpec {
 				mock := ocm.NewMockClusterServiceClientSpec(ctrl)
@@ -553,7 +577,7 @@ func TestSyncOnce(t *testing.T) {
 				mock.EXPECT().
 					GetClusterResources(gomock.Any(), gomock.Any()).
 					Return(buildClusterResources(map[string]string{
-						"ingress-configmap": `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"external-auth-ca","namespace":"ocm-env-abc","labels":{"api.openshift.com/type":"ext-auth"}},"data":{"key":"updated-value"}}`,
+						"pull-secret": `{"apiVersion":"v1","kind":"Secret","metadata":{"name":"pull-secret","namespace":"ocm-env-abc"},"data":{"dockerconfigjson":"updated-value"}}`,
 					}), nil)
 				return mock
 			},
@@ -563,7 +587,7 @@ func TestSyncOnce(t *testing.T) {
 				crud, err := kaClient.ApplyDesiresForCluster(testSubscriptionID, testResourceGroupName, testClusterName)
 				require.NoError(t, err, "failed to get ApplyDesires CRUD")
 
-				desire, err := crud.Get(ctx, "externalauthcaconfigmap")
+				desire, err := crud.Get(ctx, "ocppullsecret")
 				require.NoError(t, err, "ApplyDesire should exist after replacement")
 
 				var content map[string]interface{}
@@ -571,7 +595,7 @@ func TestSyncOnce(t *testing.T) {
 				require.NoError(t, err, "should unmarshal KubeContent")
 				data, ok := content["data"].(map[string]interface{})
 				require.True(t, ok, "data field should be a map")
-				assert.Equal(t, "updated-value", data["key"], "KubeContent should reflect the updated value")
+				assert.Equal(t, "updated-value", data["dockerconfigjson"], "KubeContent should reflect the updated value")
 			},
 		},
 	}
@@ -804,6 +828,42 @@ func TestDeleteStaleApplyDesires(t *testing.T) {
 		current, err := crud.Get(ctx, "configmaps.ns.current")
 		require.NoError(t, err, "current desire should still exist")
 		assert.Equal(t, kubeapplierapi.ApplyDesireTypeServerSideApply, current.Spec.Type, "current desire should be unchanged")
+	})
+
+	t.Run("drops stale external auth desire documents without deleting the object", func(t *testing.T) {
+		t.Parallel()
+		ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
+
+		mockKubeApplierClient := kubeappliercosmosstoragetesting.NewMockKubeApplierDBClient()
+		mockClients := kubeappliercosmosstoragetesting.NewMockKubeApplierDBClients()
+		mockClients.Register(testManagementClusterResourceID, mockKubeApplierClient)
+
+		crud, _ := mockKubeApplierClient.ApplyDesiresForCluster(testSubscriptionID, testResourceGroupName, testClusterName)
+		_, _ = crud.Create(ctx, makeTaggedDesire(DesireNameExternalAuthCAConfigMap), nil)
+		_, _ = crud.Create(ctx, makeTaggedDesire(DesireNameExternalAuthClientSecret), nil)
+		_, _ = crud.Create(ctx, makeTaggedDesire("configmaps.ns.stale"), nil)
+
+		mcLister := &fleetlistertesting.SliceManagementClusterLister{
+			ManagementClusters: []*fleetapi.ManagementCluster{
+				{CosmosMetadata: coreapi.CosmosMetadata{ResourceID: testManagementClusterResourceID}},
+			},
+		}
+		syncer := &clusterResourcesController{
+			kubeApplierDBClients: mockClients,
+			applyDesireLister:    &kubeapplierlistertesting.DBApplyDesireLister{Clients: mockClients, Lister: mcLister},
+			readDesireLister:     &kubeapplierlistertesting.DBReadDesireLister{Clients: mockClients, Lister: mcLister},
+		}
+
+		require.NoError(t, syncer.deleteStaleApplyDesires(ctx, testKey(), testManagementClusterResourceID, map[string]bool{}))
+
+		_, err := crud.Get(ctx, DesireNameExternalAuthCAConfigMap)
+		require.Error(t, err, "external auth CA document should be gone")
+		_, err = crud.Get(ctx, DesireNameExternalAuthClientSecret)
+		require.Error(t, err, "external auth client secret document should be gone")
+
+		stale, err := crud.Get(ctx, "configmaps.ns.stale")
+		require.NoError(t, err, "other stale desires still wait for object deletion")
+		assert.Equal(t, kubeapplierapi.ApplyDesireTypeDelete, stale.Spec.Type)
 	})
 
 	t.Run("does not touch untagged desires", func(t *testing.T) {
@@ -1675,7 +1735,7 @@ func TestSyncOnceOverlaysHostedClusterVersion(t *testing.T) {
 		return syncer, crud
 	}
 
-	baseHostedClusterJSON := `{"apiVersion":"hypershift.openshift.io/v1beta1","kind":"HostedCluster","metadata":{"name":"test-cluster","namespace":"ns"},"spec":{"release":{"image":"quay.io/openshift-release-dev/ocp-release@sha256:old"}}}`
+	baseHostedClusterJSON := `{"apiVersion":"hypershift.openshift.io/v1beta1","kind":"HostedCluster","metadata":{"name":"test-cluster","namespace":"ns"},"spec":{"configuration":{"authentication":{}},"release":{"image":"quay.io/openshift-release-dev/ocp-release@sha256:old"}}}`
 
 	t.Run("in-band SyncOnce writes release image and ForceUpgradeTo and clears controlPlaneRelease", func(t *testing.T) {
 		t.Parallel()
@@ -1725,7 +1785,7 @@ func TestSyncOnceOverlaysHostedClusterVersion(t *testing.T) {
 		t.Parallel()
 		ctx := utils.ContextWithLogger(context.Background(), testr.New(t))
 		// CS still returns HostedCluster with stale out-of-band state; SPC has moved to in-band
-		hostedWithCP := `{"apiVersion":"hypershift.openshift.io/v1beta1","kind":"HostedCluster","metadata":{"name":"test-cluster","namespace":"ns","annotations":{"hypershift.openshift.io/force-upgrade-to":"` + controlPlaneImage + `"}},"spec":{"release":{"image":"quay.io/openshift-release-dev/ocp-release@sha256:old"},"controlPlaneRelease":{"image":"` + controlPlaneImage + `"}}}`
+		hostedWithCP := `{"apiVersion":"hypershift.openshift.io/v1beta1","kind":"HostedCluster","metadata":{"name":"test-cluster","namespace":"ns","annotations":{"hypershift.openshift.io/force-upgrade-to":"` + controlPlaneImage + `"}},"spec":{"configuration":{"authentication":{}},"release":{"image":"quay.io/openshift-release-dev/ocp-release@sha256:old"},"controlPlaneRelease":{"image":"` + controlPlaneImage + `"}}}`
 
 		spc := newSPC(testManagementClusterResourceID)
 		spc.Spec.DesiredHostedCluster.Spec.Release.Image = releaseImage
@@ -1993,4 +2053,75 @@ func TestOverlayDesiredHostedClusterVersion(t *testing.T) {
 			return s
 		}())
 	})
+}
+
+func TestOverlayDesiredHostedClusterAuthentication(t *testing.T) {
+	newHostedCluster := func() *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "hypershift.openshift.io/v1beta1",
+			"kind":       "HostedCluster",
+			"spec": map[string]any{
+				"configuration": map[string]any{
+					"authentication": map[string]any{
+						"oidcProviders": []any{map[string]any{"name": "stale"}},
+					},
+				},
+			},
+		}}
+	}
+	ctx := utils.ContextWithLogger(context.Background(), logr.Discard())
+	testCases := []struct {
+		name                     string
+		serviceProviderCluster   *coreapi.ServiceProviderCluster
+		wantReady                bool
+		wantProviderName         string
+		wantCertificateAuthority string
+	}{
+		{
+			name: "leaves the manifest alone until authentication is desired",
+			serviceProviderCluster: &coreapi.ServiceProviderCluster{
+				Spec: coreapi.ServiceProviderClusterSpec{DesiredHostedCluster: &hsv1beta1.HostedCluster{}},
+			},
+			wantProviderName: "stale",
+		},
+		{
+			name: "replaces providers from the desired hosted cluster",
+			serviceProviderCluster: &coreapi.ServiceProviderCluster{
+				Spec: coreapi.ServiceProviderClusterSpec{DesiredHostedCluster: &hsv1beta1.HostedCluster{
+					Spec: hsv1beta1.HostedClusterSpec{Configuration: &hsv1beta1.ClusterConfiguration{
+						Authentication: &configv1.AuthenticationSpec{OIDCProviders: []configv1.OIDCProvider{{
+							Name: "myauth",
+							Issuer: configv1.TokenIssuer{
+								URL:                  "https://issuer.example.com",
+								CertificateAuthority: configv1.ConfigMapNameReference{Name: "myauth-ca"},
+							},
+						}}},
+					}},
+				}},
+			},
+			wantReady:                true,
+			wantProviderName:         "myauth",
+			wantCertificateAuthority: "myauth-ca",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			hostedCluster := newHostedCluster()
+			ready, err := overlayDesiredHostedClusterAuthentication(ctx, hostedCluster, tc.serviceProviderCluster)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantReady, ready)
+			providers, found, err := unstructured.NestedSlice(hostedCluster.Object, "spec", "configuration", "authentication", "oidcProviders")
+			require.NoError(t, err)
+			require.True(t, found)
+			require.Len(t, providers, 1)
+			provider := providers[0].(map[string]any)
+			require.Equal(t, tc.wantProviderName, provider["name"])
+			if len(tc.wantCertificateAuthority) == 0 {
+				return
+			}
+			issuer := provider["issuer"].(map[string]any)
+			certificateAuthority := issuer["issuerCertificateAuthority"].(map[string]any)
+			require.Equal(t, tc.wantCertificateAuthority, certificateAuthority["name"])
+		})
+	}
 }

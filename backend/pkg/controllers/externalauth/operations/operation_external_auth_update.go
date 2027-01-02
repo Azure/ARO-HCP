@@ -45,6 +45,7 @@ type operationExternalAuthUpdate struct {
 	clusterServiceClient   ocm.ClusterServiceClientSpec
 	externalAuthLister     corelisters.ExternalAuthLister
 	readDesireLister       kubeapplierlisters.ReadDesireLister
+	applyDesireLister      kubeapplierlisters.ApplyDesireLister
 	activeOperationsLister corelisters.ActiveOperationLister
 	notificationClient     *http.Client
 	statusCalculators      operationbase.OperationStatusCalculators[*externalAuthUpdateOperationStatusInput]
@@ -71,6 +72,7 @@ func NewOperationExternalAuthUpdateController(
 	resourcesDBClient corecosmosstorage.ResourcesDBClient,
 	clusterServiceClient ocm.ClusterServiceClientSpec,
 	readDesireLister kubeapplierlisters.ReadDesireLister,
+	applyDesireLister kubeapplierlisters.ApplyDesireLister,
 	notificationClient *http.Client,
 	activeOperationInformer cache.SharedIndexInformer,
 	backendInformers coreinformers.BackendInformers,
@@ -84,6 +86,7 @@ func NewOperationExternalAuthUpdateController(
 		clusterServiceClient:   clusterServiceClient,
 		externalAuthLister:     externalAuthLister,
 		readDesireLister:       readDesireLister,
+		applyDesireLister:      applyDesireLister,
 		activeOperationsLister: activeOperationsLister,
 		notificationClient:     notificationClient,
 	}
@@ -109,6 +112,8 @@ func (c *operationExternalAuthUpdate) newStatusCalculators() (operationbase.Oper
 	return operationbase.NewOperationStatusCalculators[*externalAuthUpdateOperationStatusInput](
 		&externalAuthUpdateClusterServiceSpecCheck{externalAuthLister: c.externalAuthLister},
 		&externalAuthUpdateHypershiftHostedClusterCheck{externalAuthLister: c.externalAuthLister, readDesireLister: c.readDesireLister},
+		newExternalAuthIssuerCertificateAuthorityConfigMapCheck[*externalAuthUpdateOperationStatusInput](c.externalAuthLister, c.applyDesireLister, coreapi.ProvisioningStateUpdating),
+		newExternalAuthConfidentialClientSecretCheck[*externalAuthUpdateOperationStatusInput](c.externalAuthLister, c.applyDesireLister, coreapi.ProvisioningStateUpdating),
 	)
 }
 
