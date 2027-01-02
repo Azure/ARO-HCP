@@ -136,6 +136,10 @@ var _ MIDataplaneBasedIdentityAccessTokenRetrieverBuilder = (*miDataplaneBasedId
 // Build creates a new MIDataplaneBasedIdentityAccessTokenRetriever bound to the given identity. It resolves the cluster-scoped MI Dataplane client for clusterIdentityURL;
 // credential fetch and token exchange are deferred to each GetToken call.
 func (b *miDataplaneBasedIdentityAccessTokenRetrieverBuilder) Build(clusterIdentityURL string, identityResourceID *azcorearm.ResourceID) (MIDataplaneBasedIdentityAccessTokenRetriever, error) {
+	if identityResourceID == nil {
+		return nil, ErrSMIClientBuilderIdentityRequired
+	}
+
 	miDataplaneClient, err := b.fpaMIdataplaneClientBuilder.ManagedIdentitiesDataplane(clusterIdentityURL)
 	if err != nil {
 		return nil, utils.TrackError(fmt.Errorf("failed to get managed identity dataplane client: %w", err))

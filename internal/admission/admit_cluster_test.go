@@ -1642,6 +1642,8 @@ func TestAdmitCluster_PlatformResourceIDs(t *testing.T) {
 		"/subscriptions/" + subscriptionID + "/resourceGroups/customer/providers/Microsoft.Network/networkSecurityGroups/cluster-nsg"))
 	otherNsgID := metadataapi.Must(azcorearm.ParseResourceID(
 		"/subscriptions/" + subscriptionID + "/resourceGroups/other/providers/Microsoft.Network/networkSecurityGroups/other-nsg"))
+	smiID := metadataapi.Must(azcorearm.ParseResourceID(
+		"/subscriptions/" + subscriptionID + "/resourceGroups/customer/providers/Microsoft.ManagedIdentity/userAssignedIdentities/service-managed-identity"))
 
 	makeCluster := func(name, managedResourceGroup string, subnet, nsg *azcorearm.ResourceID) *coreapi.Cluster {
 		resourceID := metadataapi.Must(azcorearm.ParseResourceID(fmt.Sprintf(
@@ -1654,6 +1656,11 @@ func TestAdmitCluster_PlatformResourceIDs(t *testing.T) {
 					ManagedResourceGroup:   managedResourceGroup,
 					SubnetID:               subnet,
 					NetworkSecurityGroupID: nsg,
+					OperatorsAuthentication: coreapi.OperatorsAuthenticationProfile{
+						UserAssignedIdentities: coreapi.UserAssignedIdentitiesProfile{
+							ServiceManagedIdentity: smiID,
+						},
+					},
 				},
 			},
 		}
@@ -1685,6 +1692,21 @@ func TestAdmitCluster_PlatformResourceIDs(t *testing.T) {
 			subscriptionClusters: nil,
 			newCluster:           makeCluster("new-cluster", "mrg-new", subnetID, nsgID),
 			expectErrors:         []utils.ExpectedError{},
+		},
+		{
+			// Defense-in-depth guard: a nil service managed identity must be rejected by admission
+			// (in addition to static validation) so it can never reach the backend reconcilers,
+			// which dereference it unconditionally and would crash-loop the region.
+			name:                 "create rejects a nil service managed identity",
+			subscriptionClusters: nil,
+			newCluster: func() *coreapi.Cluster {
+				c := makeCluster("new-cluster", "mrg-new", subnetID, nsgID)
+				c.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ServiceManagedIdentity = nil
+				return c
+			}(),
+			expectErrors: []utils.ExpectedError{
+				{FieldPath: "properties.platform.operatorsAuthentication.userAssignedIdentities.serviceManagedIdentity", Message: "a service managed identity is required"},
+			},
 		},
 		{
 			name: "create rejects duplicate subnet",
@@ -2373,6 +2395,7 @@ func TestAdmitCluster_WiresV5DataPlaneMirrorAdmission(t *testing.T) {
 							"file-csi-driver": metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/file-csi-driver")),
 							"image-registry":  metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/image-registry")),
 						},
+						ServiceManagedIdentity: metadataapi.Must(azcorearm.ParseResourceID("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/service-managed-identity")),
 					},
 				},
 			},

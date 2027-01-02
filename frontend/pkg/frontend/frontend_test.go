@@ -438,6 +438,7 @@ func TestDeploymentPreflight(t *testing.T) {
 							"file-csi-driver": coreapitesting.NewTestOperatorUserAssignedIdentity("dp-file-csi-driver").String(),
 							"image-registry":  coreapitesting.NewTestOperatorUserAssignedIdentity("dp-image-registry").String(),
 						},
+						"serviceManagedIdentity": coreapitesting.NewTestOperatorUserAssignedIdentity("service-managed-identity").String(),
 					},
 				},
 			},
@@ -470,6 +471,7 @@ func TestDeploymentPreflight(t *testing.T) {
 				coreapitesting.NewTestOperatorUserAssignedIdentity("image-registry").String():           map[string]any{},
 				coreapitesting.NewTestOperatorUserAssignedIdentity("cloud-network-config").String():     map[string]any{},
 				coreapitesting.NewTestOperatorUserAssignedIdentity("kms").String():                      map[string]any{},
+				coreapitesting.NewTestOperatorUserAssignedIdentity("service-managed-identity").String(): map[string]any{},
 			},
 		},
 	}
@@ -541,9 +543,40 @@ func TestDeploymentPreflight(t *testing.T) {
 				{message: "Unsupported value: \"invisible\": supported values: \"Private\", \"Public\"", target: "properties.api.visibility"},
 				{message: "Required value", target: "properties.platform.subnetId"},
 				{message: "Required value", target: "properties.platform.networkSecurityGroupId"},
+				// Static validation (validateUserAssignedIdentitiesProfile) requires the service managed identity.
+				{message: "Required value", target: "properties.platform.operatorsAuthentication.userAssignedIdentities.serviceManagedIdentity"},
 				{message: "Unsupported value: \"PlatformManaged\": supported values: \"CustomerManaged\"", target: "properties.etcd.dataEncryption.keyManagementMode"},
 				{message: "Required value", target: "properties.platform.subnetId"},
 				{message: "Required value", target: "properties.platform.networkSecurityGroupId"},
+				// Admission (admitClusterUserAssignedIdentities) re-asserts the requirement as defense in depth,
+				// mirroring the subnetId / networkSecurityGroupId validation+admission pair above.
+				{message: "Required value: a service managed identity is required", target: "properties.platform.operatorsAuthentication.userAssignedIdentities.serviceManagedIdentity"},
+			},
+		},
+		{
+			// Regression test for the nil service-managed-identity crash: a create that omits the SMI must
+			// be rejected by the frontend (static validation + admission) so a nil SMI can never reach
+			// persistence, where the backend reconcilers would dereference it and crash-loop.
+			name:     "Preflight rejects a cluster create missing the service managed identity",
+			resource: wellFormedClusterResource,
+			mutateResource: func(resource map[string]any) {
+				properties := resource["properties"].(map[string]any)
+				// Same kms.visibility trim as the well-formed case so the body unmarshals under TestAPIVersion.
+				kms := properties["etcd"].(map[string]any)["dataEncryption"].(map[string]any)["customerManaged"].(map[string]any)["kms"].(map[string]any)
+				delete(kms, "visibility")
+				// Drop the SMI from both the operators profile and the identity map, so the only resulting
+				// errors are the required-SMI errors (not an "identity assigned but not used" error).
+				uai := properties["platform"].(map[string]any)["operatorsAuthentication"].(map[string]any)["userAssignedIdentities"].(map[string]any)
+				delete(uai, "serviceManagedIdentity")
+				delete(resource["identity"].(map[string]any)["userAssignedIdentities"].(map[string]any),
+					coreapitesting.NewTestOperatorUserAssignedIdentity("service-managed-identity").String())
+			},
+			expectStatus: coreapi.DeploymentPreflightStatusFailed,
+			expectErrors: []expectedPreflightError{
+				// Static validation (validateUserAssignedIdentitiesProfile) requires it...
+				{message: "Required value", target: "properties.platform.operatorsAuthentication.userAssignedIdentities.serviceManagedIdentity"},
+				// ...and admission (admitClusterUserAssignedIdentities) re-asserts it as defense in depth.
+				{message: "Required value: a service managed identity is required", target: "properties.platform.operatorsAuthentication.userAssignedIdentities.serviceManagedIdentity"},
 			},
 		},
 		{

@@ -679,6 +679,9 @@ func admitClusterOperatorsAuthentication(admissionContext *ClusterAdmissionConte
 
 func admitClusterUserAssignedIdentities(admissionContext *ClusterAdmissionContext, fldPath *field.Path, newObj *coreapi.UserAssignedIdentitiesProfile, clusterProperties *coreapi.ClusterCustomerProperties) field.ErrorList {
 	errs := field.ErrorList{}
+	if newObj.ServiceManagedIdentity == nil {
+		errs = append(errs, field.Required(fldPath.Child("serviceManagedIdentity"), "a service managed identity is required"))
+	}
 
 	errs = append(errs, admitRequiredOperatorIdentities(admissionContext, fldPath, newObj, clusterProperties)...)
 	errs = append(errs, admitOperatorIdentityNames(admissionContext, fldPath, newObj, clusterProperties)...)

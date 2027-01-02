@@ -132,7 +132,10 @@ func MinimumValidClusterTestCase() *coreapi.Cluster {
 		controlPlaneOperators[string(operatorName)] = identityID
 		assignedIdentities[identityID.String()] = &coreapi.UserAssignedIdentity{}
 	}
+	serviceManagedIdentity := NewTestOperatorUserAssignedIdentity("service-managed-identity")
+	assignedIdentities[serviceManagedIdentity.String()] = &coreapi.UserAssignedIdentity{}
 	resource.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ControlPlaneOperators = controlPlaneOperators
+	resource.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ServiceManagedIdentity = serviceManagedIdentity
 	resource.Identity = &coreapi.ManagedServiceIdentity{
 		Type:                   coreapi.ManagedServiceIdentityTypeUserAssigned,
 		UserAssignedIdentities: assignedIdentities,

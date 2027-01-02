@@ -135,6 +135,14 @@ func TestServiceManagedIdentityClientBuilder_NotFoundPropagation(t *testing.T) {
 		}
 	}
 
+	t.Run("returns an error instead of panicking when the service managed identity is nil", func(t *testing.T) {
+		builder := &serviceManagedIdentityClientBuilder{}
+
+		_, err := builder.credentialsForServiceManagedIdentity(context.Background(), "https://example.com", nil)
+
+		require.ErrorIs(t, err, ErrSMIClientBuilderIdentityRequired)
+	})
+
 	t.Run("UserAssignedIdentitiesClient: does not short-circuit as SMI not found when the dataplane response has all required fields set", func(t *testing.T) {
 		completeCredential := dataplane.UserAssignedIdentityCredentials{
 			ResourceID:             ptr.To(smiResourceIDStr),

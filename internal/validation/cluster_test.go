@@ -144,6 +144,10 @@ func TestClusterRequired(t *testing.T) {
 				},
 				{
 					Message:   "Required value",
+					FieldPath: "customerProperties.platform.operatorsAuthentication.userAssignedIdentities.serviceManagedIdentity",
+				},
+				{
+					Message:   "Required value",
 					FieldPath: "customerProperties.autoscaling.maxPodGracePeriodSeconds",
 				},
 				{
@@ -216,6 +220,10 @@ func TestClusterRequired(t *testing.T) {
 					FieldPath: "customerProperties.platform.networkSecurityGroupId",
 				},
 				{
+					Message:   "Required value",
+					FieldPath: "customerProperties.platform.operatorsAuthentication.userAssignedIdentities.serviceManagedIdentity",
+				},
+				{
 					Message:   "Unsupported value",
 					FieldPath: "customerProperties.etcd.dataEncryption.keyManagementMode",
 				},
@@ -270,6 +278,14 @@ func clusterWithOperatorIdentities(mutate func(*coreapi.Cluster)) *coreapi.Clust
 	cluster := coreapitesting.MinimumValidClusterTestCase()
 	mutate(cluster)
 	return cluster
+}
+
+func repointServiceManagedIdentity(cluster *coreapi.Cluster, identity *azcorearm.ResourceID) {
+	userAssignedIdentities := &cluster.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities
+	if previous := userAssignedIdentities.ServiceManagedIdentity; previous != nil {
+		delete(cluster.Identity.UserAssignedIdentities, previous.String())
+	}
+	userAssignedIdentities.ServiceManagedIdentity = identity
 }
 
 func TestClusterValidate(t *testing.T) {
@@ -916,7 +932,7 @@ func TestClusterValidate(t *testing.T) {
 			name: "Cluster with differently-cased identities",
 			resource: clusterWithOperatorIdentities(func(c *coreapi.Cluster) {
 				repointControlPlaneOperator(c, "ingress", metadataapi.Must(azcorearm.ParseResourceID(strings.ToLower(managedIdentity1.String()))))
-				c.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ServiceManagedIdentity = metadataapi.Must(azcorearm.ParseResourceID(strings.ToLower(managedIdentity2.String())))
+				repointServiceManagedIdentity(c, metadataapi.Must(azcorearm.ParseResourceID(strings.ToLower(managedIdentity2.String()))))
 				c.Identity.UserAssignedIdentities[strings.ToUpper(managedIdentity1.String())] = &coreapi.UserAssignedIdentity{}
 				c.Identity.UserAssignedIdentities[strings.ToUpper(managedIdentity2.String())] = &coreapi.UserAssignedIdentity{}
 			}),
@@ -925,7 +941,7 @@ func TestClusterValidate(t *testing.T) {
 			name: "Cluster with broken identities",
 			resource: clusterWithOperatorIdentities(func(c *coreapi.Cluster) {
 				repointControlPlaneOperator(c, "ingress", managedIdentity1)
-				c.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ServiceManagedIdentity = managedIdentity2
+				repointServiceManagedIdentity(c, managedIdentity2)
 				c.Identity.UserAssignedIdentities[managedIdentity3.String()] = &coreapi.UserAssignedIdentity{}
 			}),
 			expectErrors: []utils.ExpectedError{
@@ -948,7 +964,7 @@ func TestClusterValidate(t *testing.T) {
 			resource: clusterWithOperatorIdentities(func(c *coreapi.Cluster) {
 				repointControlPlaneOperator(c, "ingress", managedIdentity1)
 				repointControlPlaneOperator(c, "control-plane", managedIdentity1)
-				c.CustomerProperties.Platform.OperatorsAuthentication.UserAssignedIdentities.ServiceManagedIdentity = managedIdentity1
+				repointServiceManagedIdentity(c, managedIdentity1)
 				c.Identity.UserAssignedIdentities[managedIdentity1.String()] = &coreapi.UserAssignedIdentity{}
 			}),
 			expectErrors: []utils.ExpectedError{
